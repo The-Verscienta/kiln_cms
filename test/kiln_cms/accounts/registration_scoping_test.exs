@@ -158,7 +158,7 @@ defmodule KilnCMS.Accounts.RegistrationScopingTest do
       assert admin_approved.id in admins
       refute admin_pending.id in admins
 
-      roster = ctx.site |> Notifications.mention_roster() |> Enum.map(& &1.id)
+      roster = ctx.site |> Notifications.mention_roster("page") |> Enum.map(& &1.id)
       assert ctx.approved.id in roster
       refute ctx.pending.id in roster
     end
@@ -180,7 +180,7 @@ defmodule KilnCMS.Accounts.RegistrationScopingTest do
       assert Scoping.effective_tier(pending, nil) == :none
       assert Scoping.audiences(pending, other.id) == []
 
-      default_roster = nil |> Notifications.mention_roster() |> Enum.map(& &1.id)
+      default_roster = nil |> Notifications.mention_roster("page") |> Enum.map(& &1.id)
       refute pending.id in default_roster
     end
   end

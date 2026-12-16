@@ -16741,8 +16741,8 @@ msgstr "À améliorer"
 
 #: lib/kiln_cms_web/live/automation_live/preview.ex
 #, elixir-autogen, elixir-format
-msgid "Neither the author nor the fallback assignee is an editor, so nobody could hold the task."
-msgstr "Ni l’auteur ni le responsable de secours n’est éditeur : personne ne pourrait prendre la tâche."
+msgid "Neither the author nor the fallback assignee can open this content type's tasks, so nobody could hold the task."
+msgstr "Ni l’auteur ni le responsable de secours ne peut ouvrir les tâches de ce type de contenu : personne ne pourrait prendre la tâche."
 
 #: lib/kiln_cms_web/live/social_live.ex
 #, elixir-autogen, elixir-format
@@ -33491,6 +33491,11 @@ msgstr "Votre rôle peut voir ce champ, mais pas le modifier."
 #, elixir-autogen, elixir-format
 msgid "Your role cannot copy this content's blocks, so it cannot be translated."
 msgstr "Votre rôle ne peut pas copier les blocs de ce contenu, il ne peut donc pas être traduit."
+
+#: lib/kiln_cms_web/components/block_discussion_components.ex
+#, elixir-autogen, elixir-format
+msgid "Your role doesn't include discussions on this content type."
+msgstr "Votre rôle n’inclut pas les discussions sur ce type de contenu."
 
 #: lib/kiln_cms_web/live/robots_txt_live.ex
 #, elixir-autogen, elixir-format

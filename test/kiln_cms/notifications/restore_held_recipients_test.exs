@@ -115,7 +115,7 @@ defmodule KilnCMS.Notifications.RestoreHeldRecipientsTest do
       held_editor = held(:editor)
       editor = user(:editor)
 
-      roster = ids(Notifications.mention_roster(nil))
+      roster = ids(Notifications.mention_roster(nil, "page"))
       refute held_editor.id in roster
       assert editor.id in roster
     end

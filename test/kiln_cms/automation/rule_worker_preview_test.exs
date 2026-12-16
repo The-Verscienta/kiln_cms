@@ -124,6 +124,34 @@ defmodule KilnCMS.Automation.RuleWorkerPreviewTest do
       assert task.assignee_id == fallback.id
     end
 
+    # The author is passed over when their editorial read scope leaves the
+    # type out: they could not open the task (`AssigneeReadsContentType`).
+    test "passes over an author scoped away from the type to the configured assignee" do
+      author = user(:editor)
+      record = page(author)
+      fallback = user(:editor)
+
+      Ash.Seed.seed!(KilnCMS.Accounts.OrgMembership, %{
+        user_id: author.id,
+        organization_id: org_id(),
+        role: :editor,
+        readable_types: ["post"]
+      })
+
+      assert [{:task, task}] =
+               preview(
+                 :create_task,
+                 %{"assignee_id" => fallback.id},
+                 record,
+                 "page.health_overdue"
+               )
+
+      assert task.assignee_id == fallback.id
+
+      assert [{:skipped, :no_assignee}] =
+               preview(:create_task, %{}, record, "page.health_overdue")
+    end
+
     test "on an editorial event it has no author to assign — as the real reaction wouldn't" do
       # Only the health sweep's payload names the author; a publish carries the
       # serialized document, which doesn't. With no fallback, the real worker

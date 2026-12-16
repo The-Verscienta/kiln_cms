@@ -104,6 +104,80 @@ defmodule KilnCMS.Accounts.Scoping do
     end
   end
 
+  @typedoc """
+  The content-type scope groups an editor reads editorially: `:all` (no
+  `readable_types` restriction) or the group names (`"post"`, `"entry"`, …).
+  """
+  @type read_groups :: :all | [String.t()]
+
+  @typedoc """
+  An account's relationship to one org, as a bulk caller read it itself:
+  `{:member, membership}` (its row on the org, `custom_role` loaded),
+  `:foreign_org` (rows elsewhere only) or `:unaffiliated` (no rows at all).
+  """
+  @type affiliation :: {:member, map()} | :foreign_org | :unaffiliated
+
+  @doc """
+  The scope groups the actor reads **editorially** on the subject's org: the
+  same grant `KilnCMS.CMS.Checks.ReadableContentType` makes for content, as a
+  value rather than one type at a time.
+
+    * an empty effective `readable_types` scope is `:all` (unrestricted);
+    * a non-empty one is its groups plus every group an **explicit**
+      `editable_types` entry names (an editor always reads what they were
+      granted to author; an empty editable scope widens nothing);
+    * a foreign org, or a membership that is not `:active`, is `[]`.
+
+  The tier is not part of it: the caller decides who is an editor
+  (`KilnCMS.CMS.EditorialReadScope`). Used for what hangs off content by
+  type rather than by row (comments, tasks), where the decision has to be a
+  filter over many types at once.
+  """
+  @spec editorial_read_groups(map(), org_subject()) :: read_groups()
+  def editorial_read_groups(actor, subject) do
+    org_id = scope_org_id(subject)
+    read_groups(actor, affiliation(actor, org_id))
+  end
+
+  @doc """
+  `effective_tier/2` and `editorial_read_groups/2` together, decided from an
+  affiliation the caller read itself, for a roster over many accounts at once
+  (the mention roster, the assignee picker) that must not read memberships
+  once per account.
+
+  The membership in `{:member, membership}` must have `custom_role` loaded:
+  a role's scope is part of the answer, and a `%Ash.NotLoaded{}` would read as
+  "no role" and widen the scope to the user column. It raises instead.
+  """
+  @spec editorial_read_for_affiliation(map(), org_subject(), affiliation()) ::
+          {:admin | :editor | :viewer | :none, read_groups()}
+  def editorial_read_for_affiliation(%{} = user, org, affiliation) do
+    with {:member, %{custom_role: %Ash.NotLoaded{}}} <- affiliation do
+      raise ArgumentError,
+            "Scoping.editorial_read_for_affiliation/3 needs the membership's custom_role loaded"
+    end
+
+    org_id = scope_org_id(org)
+    {tier, _source, _record} = decide(user, fn -> {org_id, affiliation} end)
+    {tier, read_groups(user, affiliation)}
+  end
+
+  defp read_groups(actor, affiliation) do
+    case scope_in(actor, affiliation, :readable_types) do
+      :denied ->
+        []
+
+      [] ->
+        :all
+
+      readable ->
+        case scope_in(actor, affiliation, :editable_types) do
+          editable when is_list(editable) -> Enum.uniq(readable ++ editable)
+          :denied -> readable
+        end
+    end
+  end
+
   @doc """
   The actor's effective per-field write grant for `type_name` (slice 3).
 
@@ -716,8 +790,11 @@ defmodule KilnCMS.Accounts.Scoping do
   def subject_org_id(%KilnCMS.Accounts.Organization{id: id}), do: id
   def subject_org_id(subject), do: org_id(subject)
 
-  defp scope(actor, subject, axis) do
-    case affiliation(actor, scope_org_id(subject)) do
+  defp scope(actor, subject, axis),
+    do: scope_in(actor, affiliation(actor, scope_org_id(subject)), axis)
+
+  defp scope_in(actor, affiliation, axis) do
+    case affiliation do
       {:member, %{status: :active} = membership} ->
         list_axis(membership, axis) || list_axis(role_of(membership), axis) ||
           list_axis(actor, axis) || []

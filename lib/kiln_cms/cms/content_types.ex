@@ -372,6 +372,98 @@ defmodule KilnCMS.CMS.ContentTypes do
     end
   end
 
+  @doc """
+  The scope group (`editable_types`/`readable_types` key) a **stored** type
+  name belongs to on `org` — the `content_type` string a comment or task
+  carries — or `nil` when the name names no type there.
+
+    * a compiled type's name is its own group (`"post"` → `"post"`);
+    * an admin-defined type's name (`"recipe"`) is the shared `"entry"` group,
+      archived definitions included: archiving a type keeps its entries
+      editable, so what hangs off them keeps its group too;
+    * any other name (a type since deleted, another site's type) is `nil`,
+      which only an unrestricted scope admits.
+
+  `scope_group_name/1`, for what stores the name rather than the module.
+  """
+  @spec scope_group_for_stored_name(
+          String.t() | nil,
+          KilnCMS.Accounts.Organization.t() | Ash.UUID.t() | nil
+        ) ::
+          String.t() | nil
+  def scope_group_for_stored_name(name, org) when is_binary(name) do
+    cond do
+      name in compiled_names() -> name
+      dynamic_name?(name, org) -> "entry"
+      true -> nil
+    end
+  end
+
+  def scope_group_for_stored_name(_name, _org), do: nil
+
+  @doc """
+  Every stored type name on `org` whose scope group is in `groups` — the
+  inverse of `scope_group_for_stored_name/2`, for a filter over rows that
+  store the name (`content_type in ^names`). `"entry"` expands to every
+  admin-defined type's name, archived definitions included; the dynamic
+  definitions are read only when it is asked for.
+  """
+  @spec stored_names_in_groups(
+          [String.t()],
+          KilnCMS.Accounts.Organization.t() | Ash.UUID.t() | nil
+        ) ::
+          [String.t()]
+  def stored_names_in_groups(groups, org) when is_list(groups) do
+    compiled = Enum.filter(compiled_names(), &(&1 in groups))
+
+    if "entry" in groups,
+      do: Enum.uniq(compiled ++ dynamic_names_including_archived(org)),
+      else: compiled
+  end
+
+  defp compiled_names, do: Enum.map(all(), &to_string(&1.type))
+
+  # The registry's live definitions plus the archived ones it leaves out.
+  defp dynamic_names_including_archived(org) do
+    org_id = KilnCMS.Accounts.org_id(org)
+    Enum.uniq(live_dynamic_names(org_id) ++ archived_dynamic_names(org_id))
+  end
+
+  defp dynamic_name?(name, org) do
+    org_id = KilnCMS.Accounts.org_id(org)
+    name in live_dynamic_names(org_id) or name in archived_dynamic_names(org_id)
+  end
+
+  defp live_dynamic_names(org_id), do: Enum.map(dynamic_all(org_id), &to_string(&1.type))
+
+  # Cached beside the live registry and busted with it (`BustTypeRegistry`
+  # fires on archive and restore too): every Comment and Task read asks. As
+  # with `dynamic_all/1`, `KilnCMS.Cache.fetch/3` serves a miss inside a
+  # transaction on the caller's own connection and stores nothing.
+  defp archived_dynamic_names(org_id) do
+    if cache_registry?() do
+      KilnCMS.Cache.fetch(
+        KilnCMS.Cache.archived_type_names_key(org_id),
+        @registry_ttl,
+        fn -> load_archived_names(org_id) end
+      )
+    else
+      load_archived_names(org_id)
+    end
+  end
+
+  # As the registry's own system actor, which `TypeDefinition` admits for
+  # reads; `authorize_with: :error`, because "no archived types" would drop a
+  # group from someone's scope rather than fail, and would be cached.
+  defp load_archived_names(org_id) do
+    KilnCMS.CMS.list_archived_type_definitions!(
+      actor: KilnCMS.CMS.Housekeeping.system(:cms_registry),
+      authorize_with: :error,
+      tenant: org_id
+    )
+    |> Enum.map(& &1.name)
+  end
+
   defp describe(resource) do
     type = resource.__kiln_content_type__()
     plural = resource.__kiln_content_plural__()

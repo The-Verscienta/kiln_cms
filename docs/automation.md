@@ -91,7 +91,7 @@ What can go wrong:
 | `send_email` | Deliver an email via the MTA | `to`, `subject`, `body` (templated) |
 | `broadcast` | `Phoenix.PubSub` broadcast `{:automation_event, event, payload}` | `topic` (default `"automation"`) |
 | `invalidate_cache` | Bust the record's content cache (+ sitemap/llms) | — |
-| `create_task` | Raise an editorial `Task` on the record, assigned to its author (falling back to `assignee_id`). Idempotent per {content, kind} | `assignee_id`, `due_in_days` (1–365, default 7), `note` (templated) |
+| `create_task` | Raise an editorial `Task` on the record, assigned to its author (falling back to `assignee_id`). Either must be an editor or admin who can open the record's content type (their `readable_types` scope covers it); with neither, no task is raised. Idempotent per {content, kind} | `assignee_id`, `due_in_days` (1–365, default 7), `note` (templated) |
 | `reindex` | Re-fire the record (refreshes artifacts + search indexes) | — |
 | `newsletter` | Send the published document to subscribers (#376) | `segment_id` (omit = all confirmed), `subject` (defaults to the title) |
 | `flag_duplicates` | Email near-duplicate findings for the document (#377) | `to` |
@@ -168,7 +168,10 @@ Two consequences worth knowing:
   suppression list and the rule's site's own before the reaction loads the
   document or calls a generator, so a skip spends no tokens. Findings
   delivered as a comment or a task (`"deliver_as": "comment"` or `"task"`)
-  send no mail and are not checked.
+  send no mail and are not checked. A `"task"` delivery's `assignee` must be
+  able to open the document's content type; when they can't, the task is
+  refused, and the refusal is logged and dropped like any other delivery
+  failure.
 - **The SEO draft budget is shared with the editor panel, but people keep a
   reserve.** The org ceiling is `KilnCMS.Seo` `per_org_limit` (default
   200/hour) and every caller draws on it. A `suggest_metadata` rule is keyed

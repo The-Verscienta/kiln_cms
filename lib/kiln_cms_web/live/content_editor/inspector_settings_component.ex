@@ -167,6 +167,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorSettingsComponent do
           draft={@task_draft}
           assignable_users={@assignable_users}
           auto_complete_default={@auto_complete_default}
+          can_assign?={@can_task?}
         />
       </.inspector_section>
 

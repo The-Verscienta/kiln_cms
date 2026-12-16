@@ -276,10 +276,10 @@ that chose the recipient, and sends nothing if the rule no longer holds
 |------|------|
 | Review requested | an admin of the site: a member admin, a platform admin, or someone with a live temporary admin grant |
 | Published, returned to draft | the content's author |
-| Comment added, comment resolved | someone with a comment on the comment's thread, or the content's author |
-| Mentioned | on the site's mention roster (an active member; on the default site, an account with no site memberships at all; on any site, a platform admin with none), or on the comment's thread, or the content's author |
-| Task assigned | the task's assignee, with the task still open |
-| Task digest | sent with only the lines whose task is still open and still theirs, each with the task's due date now; not sent if no line is left |
+| Comment added, comment resolved | someone with a comment on the comment's thread, or the content's author, and able to open threads on the comment's content type (an admin, or an editor whose read scope covers it) |
+| Mentioned | on the site's mention roster (an active member; on the default site, an account with no site memberships at all; on any site, a platform admin with none), or on the comment's thread, or the content's author, and in every case able to open threads on the comment's content type |
+| Task assigned | the task's assignee, with the task still open and on a content type they can open |
+| Task digest | sent with only the lines whose task is still open, still theirs and on a content type they can open, each with the task's due date now; not sent if no line is left |
 
 Then the address is checked against the instance suppression list and the
 site's own (`KilnCMS.Mail.suppressed?/2`, #3036): an address on either is
