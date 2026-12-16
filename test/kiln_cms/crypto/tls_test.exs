@@ -47,11 +47,20 @@ defmodule KilnCMS.Crypto.TLSTest do
     end
 
     test "refuses a link it doesn't know, so a typo can't pass unrestricted" do
-      assert_raise FunctionClauseError, fn -> TLS.client_opts(:databse, @base) end
-      assert_raise FunctionClauseError, fn -> TLS.ssh_opts(:backup, []) end
-      assert_raise FunctionClauseError, fn -> TLS.req_transport(:hooks, "https://x.test") end
+      # Each link through `unknown/1`: written directly, the type checker
+      # rejects it at compile time, which is the point, but this tests the
+      # runtime guard.
+      assert_raise FunctionClauseError, fn -> TLS.client_opts(unknown(:databse), @base) end
+      assert_raise FunctionClauseError, fn -> TLS.ssh_opts(unknown(:backup), []) end
+
+      assert_raise FunctionClauseError, fn ->
+        TLS.req_transport(unknown(:hooks), "https://x.test")
+      end
     end
   end
+
+  # A value the type checker can't narrow (`Process.get/2` is dynamic).
+  defp unknown(link), do: Process.get({__MODULE__, :never_set}, link)
 
   describe "every call site goes through it" do
     test "SafeFetch: a pinned HTTPS request, as a third party unless the caller says" do

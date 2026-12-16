@@ -502,7 +502,8 @@ defmodule KilnCMS.Mail do
   end
 
   defp handle_failure(email, reason, relay, org_id) do
-    safe_reason = redact_reason(reason)
+    safe_reason =
+      redact_reason(reason) <> KilnCMS.Crypto.TLS.refusal_hint(tls_link(relay), reason)
 
     case failure_class(reason) do
       :recipient -> cancel_permanent(email, safe_reason, true, relay, org_id)
@@ -510,6 +511,16 @@ defmodule KilnCMS.Mail do
       :relay -> retry_relay_refused(email, safe_reason, relay)
       :transient -> retry_transient(email, reason, safe_reason, relay)
     end
+  end
+
+  # The `KilnCMS.Crypto.TLS` link a relay's connections serve, for the hint a
+  # failed handshake gets under KILN_CRYPTO_PROFILE=pq_required.
+  defp tls_link(:site), do: :mail_site
+
+  defp tls_link(_operator) do
+    if Application.get_env(:kiln_cms, KilnCMS.Mailer, [])[:adapter] == KilnCMS.Mailer.DirectMX,
+      do: :mail_direct,
+      else: :mail
   end
 
   # One delivery attempt through whichever relay the site resolves to: the

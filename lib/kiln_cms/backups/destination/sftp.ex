@@ -242,11 +242,33 @@ defmodule KilnCMS.Backups.Destination.Sftp do
   def match(%Config{} = config, expected, opts \\ []) do
     with {:ok, _target} <- permanent(Target.parse(config.settings)) do
       case HostKey.normalize_fingerprint(expected) do
-        {:ok, expected} -> match_types(config, expected, HostKey.types(), opts, :no_match)
-        :error -> {:error, {:permanent, "that is not a SHA256 fingerprint"}}
+        {:ok, expected} ->
+          config
+          |> match_types(expected, HostKey.types(), opts, :no_match)
+          |> explain_no_match(config, opts)
+
+        :error ->
+          {:error, {:permanent, "that is not a SHA256 fingerprint"}}
       end
     end
   end
+
+  # Under KILN_CRYPTO_PROFILE=pq_required a server without the hybrid key
+  # exchange fails every per-type scan the same way a type it doesn't offer
+  # does. One scan for whatever it prefers then tells the two apart, and its
+  # refusal says so (`KilnCMS.Crypto.TLS.refusal_hint/2`).
+  defp explain_no_match({:error, :no_match} = result, config, opts) do
+    if KilnCMS.Crypto.TLS.strict?(:backups) do
+      case scan(config, nil, opts) do
+        {:error, {:permanent, _message}} = refused -> refused
+        _offered_or_unreachable -> result
+      end
+    else
+      result
+    end
+  end
+
+  defp explain_no_match(result, _config, _opts), do: result
 
   defp match_types(_config, _expected, [], _opts, last), do: {:error, last}
 

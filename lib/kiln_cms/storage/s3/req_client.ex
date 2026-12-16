@@ -44,6 +44,13 @@ defmodule KilnCMS.Storage.S3.ReqClient do
 
   @impl true
   def request(method, url, body, headers, http_opts) do
+    case KilnCMS.Crypto.TLS.plaintext_refusal(tls_link(http_opts), url) do
+      nil -> send_request(method, url, body, headers, http_opts)
+      refusal -> {:error, %{reason: {:refused, refusal}}}
+    end
+  end
+
+  defp send_request(method, url, body, headers, http_opts) do
     case Req.request(Req.new(build_options(method, url, body, headers, http_opts))) do
       {:ok, response} ->
         {:ok,
@@ -75,6 +82,7 @@ defmodule KilnCMS.Storage.S3.ReqClient do
     |> Keyword.merge(site_options(url, http_opts, connect_timeout, link))
     |> Keyword.merge(Keyword.get(config, :req_options, []))
     |> Keyword.merge(caller_options(http_opts))
+    |> then(&KilnCMS.Crypto.TLS.req_finalize(link, url, &1))
   end
 
   # A backup destination's own bound and Req options, over the config's.

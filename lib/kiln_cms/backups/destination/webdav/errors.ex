@@ -174,8 +174,13 @@ defmodule KilnCMS.Backups.Destination.Webdav.Errors do
           "supported yet)"
       )
 
-  def transport({:tls_alert, {alert, _description}}) when is_atom(alert),
-    do: permanent(nil, "the TLS handshake with the server failed (#{alert})")
+  def transport({:tls_alert, {alert, _description}} = reason) when is_atom(alert),
+    do:
+      permanent(
+        nil,
+        "the TLS handshake with the server failed (#{alert})" <>
+          KilnCMS.Crypto.TLS.refusal_hint(:backups, reason)
+      )
 
   def transport(:timeout), do: transient(nil, "the server didn't answer in time")
 

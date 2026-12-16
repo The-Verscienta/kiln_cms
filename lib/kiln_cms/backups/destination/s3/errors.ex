@@ -143,6 +143,27 @@ defmodule KilnCMS.Backups.Destination.S3.Errors do
   @spec transport(term()) :: error()
   def transport(%{reason: reason}), do: transport(reason)
 
+  # Under KILN_CRYPTO_PROFILE=pq_required: a plain http:// endpoint, refused
+  # before anything is sent, and a handshake the store may have refused for
+  # want of hybrid key exchange. Neither gets better with a retry.
+  def transport({:refused, message}) when is_binary(message),
+    do: %Error{class: :permanent, code: nil, status: nil, message: message}
+
+  def transport({:tls_alert, {alert, _description}} = reason) when is_atom(alert) do
+    case KilnCMS.Crypto.TLS.refusal_hint(:backups, reason) do
+      "" ->
+        transient(nil, nil, "couldn't reach the store")
+
+      hint ->
+        %Error{
+          class: :permanent,
+          code: nil,
+          status: nil,
+          message: "the TLS handshake with the store failed (#{alert})" <> hint
+        }
+    end
+  end
+
   def transport(reason) when is_atom(reason),
     do: transient(nil, nil, "couldn't reach the store (#{reason})")
 

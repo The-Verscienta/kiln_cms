@@ -818,9 +818,19 @@ defmodule KilnCMS.Application do
   # #3817, or a self-built one), and nothing else would say so. A warning, not
   # a raise: classical key exchange still works, and a strict profile that
   # refuses it is opt-in (#3822).
+  #
+  # Under KILN_CRYPTO_PROFILE=pq_required (#3822) a runtime without the hybrids
+  # refuses to boot instead: a strict profile that silently ran classical would
+  # be worse than none. Links it leaves unencrypted or unrestricted are named
+  # at boot (`KilnCMS.Crypto.Strict.gaps/0`).
   defp log_crypto_capabilities do
     caps = KilnCMS.Crypto.Capabilities.report()
     summary = KilnCMS.Crypto.Capabilities.summary(caps)
+
+    if KilnCMS.Crypto.TLS.profile() == :pq_required do
+      KilnCMS.Crypto.Strict.check_boot!(caps)
+      Enum.each(KilnCMS.Crypto.Strict.gaps(), &KilnCMS.Config.Report.warn("crypto", &1))
+    end
 
     if Application.get_env(:kiln_cms, :compile_env) == :prod and
          not KilnCMS.Crypto.Capabilities.post_quantum_key_exchange?(caps) do
