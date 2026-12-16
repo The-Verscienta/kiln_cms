@@ -30,6 +30,16 @@ carries the reasoning.
   A value that is not a whole number in range keeps the default with a boot warning. A withheld mail shows nowhere in the editor and the visitor sees the usual page, so the signals are the log and telemetry: a full ceiling logs a warning naming the site and the limit (at most once a minute per node), and every withheld mail emits `[:kiln_cms, :anonymous_mail, :withheld]` with `purpose` and `scope`. A site that runs a sign-up campaign or a busy form with an autoresponder above 300 an hour should raise `KILN_ANONYMOUS_MAIL_SITE_HOURLY` before upgrading. See [environment-variables.md](../environment-variables.md#mail-a-visitor-can-make-kiln-send) and [observability.md](../observability.md#mail-withheld-from-anonymous-requests).
   - No migration. The counts live in the existing throttle table; rolling the pin back is safe and drops the limits.
 
+## Upgrade notes
+
+<a id="security-log-minimum-retention-upgrade"></a>
+
+- **A site's security log keeps events for at least 90 days after the upgrade.** A site's retention window is now `0` (forever) or at least the operator's minimum, `KILN_SECURITY_LOG_MIN_RETENTION_DAYS` (90 when unset).
+  - **Who is affected.** Sites whose admin saved a window from 1 to 89 days on **Security log**. Their stored value is not rewritten: it reads as 90, the prune keeps 90 days of events, and the page shows "Events are deleted 90 days after they happen." with a note that the site's setting is below the server's minimum. Saving a value below 90 is refused with "Enter 0, or a whole number of days from 90 to 36500.", for every account, platform admins included.
+  - **What to do.** Nothing, to keep 90 days. To let sites keep fewer, set `KILN_SECURITY_LOG_MIN_RETENTION_DAYS` (1 to 36500) on every node and restart; a site's stored window then applies again down to that value. Only the operator can lower it; no page or setting does. A value outside the range warns on stderr and keeps 90.
+  - **Not affected.** The instance security log keeps its own window, `KILN_INSTANCE_SECURITY_LOG_RETENTION_DAYS`, with no minimum. Erasure still scrubs a person's events whatever their age.
+  - No migration. Rolling the pin back is safe: the stored values are unchanged, so the older release prunes on them again. Events of the new type `security_log_retention_changed` show as "Unrecognized event" there, and a notice still waiting to be sent goes out with the older release's general wording.
+
 ## Added
 
 <a id="audiences-changed-event"></a>
@@ -50,6 +60,14 @@ carries the reasoning.
   - **What to expect.** Windows are fixed by the database's clock; the hourly ceilings turn on the clock hour. A full ceiling withholds legitimate mail too until then, and the deployment's pool is shared by every site. Five sign-ups for one address on any sites withhold its confirmations everywhere for the rest of the day. A refund goes to the window current when it is made. When the database cannot be reached, counts are kept per node. How long a sign-up request takes can vary with the address's recent sign-up count, never with its subscription status.
   - **Signals.** Every withheld mail emits `[:kiln_cms, :anonymous_mail, :withheld]` (measurement `count`; metadata `purpose`, `:newsletter` or `:form_autoresponder`, and `scope`, `:address`, `:site` or `:instance`; never the address or site). A full ceiling logs a warning with the site and the limit, at most once a minute per node per purpose and scope; a per-address refusal logs at info (ten-minute window) or warning (day). See [observability.md](../observability.md#mail-withheld-from-anonymous-requests).
   - No migration. New settings: the three variables above ([environment-variables.md](../environment-variables.md#mail-a-visitor-can-make-kiln-send)).
+
+<a id="security-log-minimum-retention"></a>
+
+- **A site's security log keeps events for at least the operator's minimum, and shortening its retention notifies the site's admins.** Set on **Security log** (`/editor/security-log`) under **Retention**, a site's window is `0` (forever) or at least `KILN_SECURITY_LOG_MIN_RETENTION_DAYS` days (90 when unset).
+  - **The minimum.** Refused on every write below it, whoever the actor, platform admins included; there is no in-app override. A stored value below it reads as the minimum (`KilnCMS.Security.retention_days/1`; `KilnCMS.Security.stored_retention_days/1` gives the value as saved), and `KilnCMS.Security.prune/1` never deletes an event younger than it, moving a cutoff inside it back with a warning in the log. With no saved window and a minimum above 365, a site keeps the minimum. The page's hint and error name the minimum in force.
+  - **The event.** Every save, and a reset to the default, records `security_log_retention_changed` in place of `org_setting_changed`, targeting `site_security_log`, with `days`, `previous_days`, `effective_days`, `previous_effective_days`, `change` (`lowered`, `raised` or `unchanged`, from the windows in force) and `via` (`admin` or `server`).
+  - **The notices.** A write that shortens the window in force writes, in its own transaction, a site notice `security_log_retention_lowered` to the site's member admins (the platform admins when it has none), which no setting or mute turns off, and to its webhooks subscribed to `security.alerts_silenced`, whose payload gains `days` and `previous_days`. When the site has member admins, every platform admin also gets the platform notice `site_security_log_retention_lowered` (`site_id`, `days`, `previous_days`), whose mail and bell row link to that site's `/editor/security-log`. The mail subject is "The security log on *site* now keeps events for less time", and the page says "Retention saved. The site's administrators were notified." A notice that cannot be written refuses the save. Lengthening the window notifies nobody.
+  - See [Set how long events are kept](../security-events.md#set-how-long-events-are-kept), [Silencing notices](../security-alerts.md#silencing-notices) and [environment-variables.md](../environment-variables.md).
 
 <a id="relay-visitor-ip-and-honeypot-docs"></a>
 

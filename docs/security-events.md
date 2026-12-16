@@ -168,15 +168,60 @@ Responses other than the file:
 
 ## Set how long events are kept
 
-On the same page, under **Retention**:
+You need to be an admin on the site. On the same page, under **Retention**:
 
-1. Type a whole number in **Keep events for (days)**. `0` keeps events forever.
-   The maximum is 36500.
+1. Type a whole number in **Keep events for (days)**: `0` keeps events
+   forever; any other value must be at least the server's minimum (90 days
+   unless the operator changed it) and at most 36500. The hint under the field
+   gives the minimum in force: "0 keeps them forever; otherwise at least 90
+   days."
 2. Select **Save**. You see "Retention saved." and the sentence above the form
-   reads "Events are deleted N days after they happen."
+   reads "Events are deleted N days after they happen." If the new window is
+   shorter than the old one, the message is "Retention saved. The site's
+   administrators were notified." instead (see
+   [Shortening the window notifies the admins](#shortening-the-window-notifies-the-admins)).
 
-The default is **365 days**, and a site that never saved a value gets it.
-An invalid value shows "Enter a whole number of days from 0 to 36500."
+The default is **365 days**, and a site that never saved a value gets it. A
+value below the minimum, above 36500 or not a whole number shows "Enter 0, or
+a whole number of days from 90 to 36500." with the minimum in force.
+
+### Minimum retention
+
+The minimum is the operator's, `KILN_SECURITY_LOG_MIN_RETENTION_DAYS`
+([environment-variables.md](environment-variables.md), 90 when unset). No
+account can save a window below it from the console or any other path,
+platform admins included, and no page lowers it. The prune job never deletes
+an event younger than it, whatever a site's setting says.
+
+A site that saved a window below the minimum before it applied keeps events
+for the minimum. The page shows the window in force ("Events are deleted 90
+days after they happen.") and, under it, "This site's setting of 30 days is
+below the server's minimum of 90 days; events are kept 90 days." The field
+shows the window in force, so **Save** with it unchanged stores the minimum;
+the stored value below it cannot be saved again. If the operator raises the minimum above 365, a site that never saved
+a value keeps events for the minimum.
+
+### Shortening the window notifies the admins
+
+Every save, and every reset of the window to the default
+(`CMS.reset_site_security_log`, which no page offers), records
+`security_log_retention_changed` in the log (see
+[What is recorded](#what-is-recorded)). A save that shortens the window in
+force, such as 365 to 90 or forever (`0`) to 400, also sends a notice that no
+setting or mute turns off:
+
+- the site's member admins (the platform admins when it has none) get it by
+  bell and email, and the site's webhooks subscribed to
+  `security.alerts_silenced` get it too;
+- when the site has member admins of its own, every platform admin also gets
+  a platform notice naming the site.
+
+The email's subject is "The security log on *site* now keeps events for less
+time", and it gives both windows and links to the site's **Security log**.
+The notices are written with the save: if they cannot be written, the save is
+refused with "The retention window could not be saved." and nothing changes.
+Lengthening the window, or saving it unchanged, notifies nobody. See
+[Silencing notices](security-alerts.md#silencing-notices).
 
 **Retention 0 keeps raw IP addresses and browser details of everyone who signs
 in indefinitely.** The page says so in a warning while the value is 0. Keep 0
@@ -316,6 +361,7 @@ a type may carry only the keys below; anything else is dropped.
 | `api_key_revoked` | API key revoked | A key was revoked by an admin, or when an invitation took over its unconfirmed account (a repeat revoke records nothing) | `name` |
 | `sso_config_changed` | Single sign-on changed | The site's identity provider or a verified SSO domain was saved, verified or removed | `provider`, `change` |
 | `org_setting_changed` | Site setting changed | Any other site-level setting, or a blocked-address rule, was saved or removed. Also an admin's **Rename the key in these N entries too** in the form builder (#2344), with `setting` `form_entries` and the form as target, written only when an entry was renamed; never a field name | `setting` (the field-definition import adds `created`, `updated`, `deleted`, `prune`, `data_loss`; the form entries key rename adds `updated`, the number of entries renamed) |
+| `security_log_retention_changed` | Security log retention changed | The site's security log retention window was saved or reset to the default, by an admin or with no actor (the server). Every write, an unchanged one included. One that shortens the window in force also sends a notice ([Shortening the window notifies the admins](#shortening-the-window-notifies-the-admins)). The target is the site's retention setting (`site_security_log`) | `days`, `previous_days`, `effective_days`, `previous_effective_days`, `change`, `via` |
 | `ip_auto_blocked` | Address blocked automatically | The [scanner guard](ip-blocking.md#block-scanners-automatically) temporarily blocked an address for racking up 404s or probing bait paths. The address is the event's IP; there is no acting person | `reason`, `count`, `window_minutes`, `block_minutes`, `fetch_metadata` (see below) |
 | `session_idle_expired` | Signed out after inactivity | A browser session (with its remember-me cookie) was signed out by the site's [idle timeout](account-administration.md#sign-people-out-when-idle). The person is the account signed out | `timeout_minutes`, `tier`, `surface` |
 | `socket_session_ended` | Signed-out socket closed | A `/ws/gql` subscription socket was closed by the periodic re-check because the bearer JWT it opened with is no longer a live sign-in — revoked, deleted or expired, with no idle timeout involved. The person is the account the ended sign-in belonged to; the target is the session (target type `session`, no target id). Sampled: see below | `surface` |
@@ -532,6 +578,19 @@ role but doubling the grace, is `weakened`. `via` is `admin` for an admin's
 save and `console` for `KilnCMS.Release.second_factor_requirement_off/1`. This
 event replaces `org_setting_changed` for this setting, so a write is still
 exactly one event.
+
+For `security_log_retention_changed`, `days` and `previous_days` are the
+window as stored after and before the write (365, the default, when the site
+had no saved window, and after a reset). `effective_days` and
+`previous_effective_days` are the windows in force once the server's minimum
+applied ([Minimum retention](#minimum-retention)); `0` is forever in all
+four. `change` compares the windows in force: `lowered` when events are now
+kept for less time (365 to 90, `0` to 400, a reset from 400 to the default),
+`raised` when for longer, else `unchanged`. A stored value below the minimum
+counts as the minimum, so saving 120 over a stored 30 with a minimum of 90 is
+`raised`. `via` is `admin` for a person's save and `server` for a write with
+no actor. This event replaces `org_setting_changed` for this setting, so a
+write is still exactly one event.
 
 For `second_factor_required` (#2247), `tier` is the account's role on the
 site, `surface` the sign-in door (`browser` or `api`), and `reason` is
@@ -773,7 +832,8 @@ All sites write through `KilnCMS.Security.Recorder` (`record/2` in txn,
 | `api_key_created` | `Accounts.ApiKey` `:create` and `:rotate` (`lib/kiln_cms/accounts/api_key.ex`) | in txn; `name`, `scope` (the key's `access`), and `via: "rotate"` from `:rotate`; never the key or its hash |
 | `api_key_revoked` | `Accounts.ApiKey` `:revoke` and `:retire_rotated`; `:revoke` is also called by `Changes.ForgetPriorCredentials` (#2453) for each live key of an account an invitation takes over, with no person | in txn; only when the key was not already revoked; target is the key |
 | `sso_config_changed` | `CMS.SiteSsoProvider` (every write, via the `audit: :sso_config` option of `use KilnCMS.CMS.OrgSettings`, `lib/kiln_cms/cms/site_sso_provider.ex`), and `CMS.SiteSsoDomain` `:add`, `:verify`, `:remove` (`lib/kiln_cms/cms/site_sso_domain.ex`) | in txn; never the issuer, client id, secret or domain |
-| `org_setting_changed` | `lib/kiln_cms/cms/org_settings.ex`: the `use KilnCMS.CMS.OrgSettings` macro adds `Changes.RecordOrgSetting` to every write of every settings resource, and `CMS.IpBlockRule` `:create`, `:destroy` (`lib/kiln_cms/cms/ip_block_rule.ex`) | in txn; names the setting, never a value. The retention setting itself is one of them. Also `CMS.FormSubmission` `:rename_key` (`lib/kiln_cms/cms/form_submission/rename_key.ex`, #2344), in txn with the rewrite, as `setting` `form_entries` |
+| `org_setting_changed` | `lib/kiln_cms/cms/org_settings.ex`: the `use KilnCMS.CMS.OrgSettings` macro adds `Changes.RecordOrgSetting` to every write of every settings resource, and `CMS.IpBlockRule` `:create`, `:destroy` (`lib/kiln_cms/cms/ip_block_rule.ex`) | in txn; names the setting, never a value. The security log's own retention setting is not one of them: it records `security_log_retention_changed`. Also `CMS.FormSubmission` `:rename_key` (`lib/kiln_cms/cms/form_submission/rename_key.ex`, #2344), in txn with the rewrite, as `setting` `form_entries` |
+| `security_log_retention_changed` | `lib/kiln_cms/cms/changes/record_security_log_retention_change.ex`, on `CMS.SiteSecurityLog` `:save`, `:update` and `:destroy` (the `audit: {:change, ...}` option of `use KilnCMS.CMS.OrgSettings`), reached through `KilnCMS.Security.set_retention_days/2` from the security log page | in txn, for every write, a person's or one with no actor. The row as it stood is read and locked in the same transaction; if it cannot be read the write fails. A write that shortens the window in force also writes the site notice and, when the site has member admins, the platform notice, in the same transaction; if either cannot be written the write and its event roll back. The notices do not depend on the event: they are written when the event is skipped (an actor being erased) |
 | `ip_auto_blocked` | `lib/kiln_cms/security/scanner_guard.ex`, after the guard's `CMS.IpBlockRule` `:create` succeeds, via `Recorder.record_after_commit/2` | outside the transaction, off the request path; skipped when the guard is off, the cap is reached or a recent sign-in from the address exists |
 | `session_idle_expired` | `lib/kiln_cms/accounts/idle_timeout.ex`: `check/3`, once the expiring UPDATE matched the row (a racing tab that kept the session awake records nothing). Reached from `KilnCMSWeb.Plugs.IdleTimeout` (requests, remember-me), `KilnCMSWeb.IdleSession` (open pages) and, through `check_row/3`, `KilnCMSWeb.CollabSocket.session_refused?/3` (the collab connect and `KilnCMSWeb.CollabChannel`'s re-check) | after commit; tenant is the site the request was on; target type `session`, no target id |
 | `all_sessions_revoked` | `lib/kiln_cms/accounts/sign_out_all.ex`: `run/3`, the `:sign_out_all` action of `CMS.SiteSessionPolicy` | in txn, with the revocation and the watermark: if the event cannot be written nothing is signed out |
@@ -811,12 +871,13 @@ KilnCMS.CMS.OrgSettings`, so a new settings resource cannot forget it:
 `CMS.FeedSettings`, `FormSpamSettings`, `SiteAiProvider`, `SiteBotBudgets`, `SiteBranding`,
 `SiteCodeInjection`, `SiteCompliance`, `SiteEditorialSettings`,
 `SiteEmbedSettings`, `SiteFormRedirects`, `SiteLinkCheck`, `SiteLocaleSettings`, `SiteMailRelay`,
-`SiteMeilisearch`, `SitePasswordPolicy`, `SiteRegistration`, `SiteRobots`, `SiteSafetyFields`, `SiteSecurityAlerts`, `SiteSecurityLog`,
+`SiteMeilisearch`, `SitePasswordPolicy`, `SiteRegistration`, `SiteRobots`, `SiteSafetyFields`, `SiteSecurityAlerts`,
 `SiteSecurityTxt`, `SiteSessionPolicy`, `SiteStorage`, `SiteVapidKey` and
 `Federation.SiteFederation`. (`SiteSsoProvider` is the exception that records
 `sso_config_changed` instead, `SiteAdminAllowlist` the one that records
-`admin_allowlist_changed`, and `SiteSecondFactorPolicy` the one that records
-`second_factor_policy_changed`.)
+`admin_allowlist_changed`, `SiteSecondFactorPolicy` the one that records
+`second_factor_policy_changed`, and `SiteSecurityLog` the one that records
+`security_log_retention_changed`.)
 
 For `SiteFormRedirects` (#2264), the event records only that the
 `site_form_redirects` setting changed, not its list or the old value.
@@ -863,8 +924,10 @@ recorded as long as it names a user actor and a tenant.
 The log stores the raw IP address and the user agent of each event, and an
 email snapshot for known accounts. It does not truncate or hash the address.
 They stay until the retention prune or an erasure removes them, so set a window
-you can defend (default 365 days), and list the table in your records of
-processing. [data-flows.md](data-flows.md) has the full inventory.
+you can defend (default 365 days, never fewer days than the server's minimum,
+90 unless the operator changed it; see
+[Minimum retention](#minimum-retention)), and list the table in your
+records of processing. [data-flows.md](data-flows.md) has the full inventory.
 
 **Erasure.** When an admin erases a user
 (see *Erasure (GDPR Art. 17)* in [data-flows.md](data-flows.md)), the same
@@ -962,4 +1025,6 @@ person sees the usual error, so a credential change is never unrecorded.
 | An expected event is missing | Check the "Not recorded" table; then the sampling cap for failed sign-ins; then `[:kiln_cms, :security, :event_failed]` and the log. |
 | "Unrecognized event (some_name)" in a gray badge | A newer release recorded this event, and the release now running does not know the type: usually during a rolling deploy, or after rolling back. The row is kept and shown, the CSV carries the raw name in `type`, the erasure sweep scrubs it and the prune deletes it on schedule. The **Event** filter lists only the types this release knows, so filtering by one hides these rows. They read normally again once every node runs the newer release. |
 | `413` on the CSV | More rows match than the export cap. Narrow the date range. |
-| Old events are still there | The prune runs once a day, and `KILN_SECURITY_LOG_PRUNE_CRON=false` turns it off; or retention is 0. |
+| Old events are still there | The prune runs once a day, and `KILN_SECURITY_LOG_PRUNE_CRON=false` turns it off; or retention is 0; or the site's saved window is below the server's minimum, which the prune keeps instead (the page says so under **Retention**). |
+| "Enter 0, or a whole number of days from 90 to 36500." | The value is below the server's minimum (`KILN_SECURITY_LOG_MIN_RETENTION_DAYS`), above 36500 or not a whole number. Only the operator can lower the minimum. |
+| "The retention window could not be saved." | The save failed, or the notice that a shorter window sends could not be written, so nothing changed. Try again, and check the application log. |

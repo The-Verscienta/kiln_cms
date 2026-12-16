@@ -51,7 +51,9 @@ defmodule KilnCMS.Security.Alerts do
   admins, else the platform admins) that no setting turns off and no
   mute silences: `classify/2` derives two of them from events (another person
   removing or demoting a site admin, and a change to the site's mail relay);
-  settings and webhook changes raise their own. See `notice_changes/0`.
+  settings and webhook changes raise their own, and so does shortening the
+  site's security log retention, which also sends the platform admins a
+  platform notice when the site has member admins. See `notice_changes/0`.
 
   The platform's own settings have one too (#2811): turning off a kind in
   `platform_optional_kinds/0` sends a **platform notice** to every platform
@@ -97,7 +99,7 @@ defmodule KilnCMS.Security.Alerts do
 
   @notice_changes ~w(kind_disabled admin_notifications_off webhook_changed webhook_removed
                      webhook_secret_rotated webhook_auto_disabled admin_removed admin_demoted
-                     admin_grant_revoked mail_relay_changed)
+                     admin_grant_revoked mail_relay_changed security_log_retention_lowered)
 
   # The changes a platform notice can name (#2811): its own list, so a site
   # notice can never name one and the other way round.
@@ -105,8 +107,12 @@ defmodule KilnCMS.Security.Alerts do
   # everyone on every site. `second_factor_reset_from_server` (#3844): the
   # operator reset an account's two-step sign-in with
   # `KilnCMS.Release.reset_second_factor/2`.
+  # `site_security_log_retention_lowered`: a site's security log retention
+  # was shortened, for the platform admins too when the site has member
+  # admins of its own (`KilnCMS.CMS.Changes.RecordSecurityLogRetentionChange`).
   @platform_notice_changes ~w(platform_kind_disabled all_sessions_revoked_everywhere
-                              second_factor_reset_from_server)
+                              second_factor_reset_from_server
+                              site_security_log_retention_lowered)
 
   @default_disabled ["failed_sign_ins"]
 
@@ -189,7 +195,9 @@ defmodule KilnCMS.Security.Alerts do
   `all_sessions_revoked_everywhere` (#3487), a platform admin signing out
   everyone on every site (`KilnCMS.Accounts.SignOutEveryone`), and
   `second_factor_reset_from_server` (#3844), an account's two-step sign-in
-  reset on the server (`KilnCMS.Release.reset_second_factor/2`). Not in
+  reset on the server (`KilnCMS.Release.reset_second_factor/2`), and
+  `site_security_log_retention_lowered`, a site's security log retention
+  shortened while the site has member admins of its own. Not in
   `notice_changes/0`.
   """
   @spec platform_notice_changes() :: [String.t()]

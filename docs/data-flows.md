@@ -57,7 +57,7 @@ your deployment.
 | In-app notifications | `notifications` | Yes | One row per recipient (#1320): event, content title, a comment excerpt, and the acting user's display name (`actor_name`) plus `actor_id`. Readable only by the recipient — no admin bypass. Deleted when the recipient is erased (#2514); `actor_name`/`actor_id` nulled when the *actor* is erased. No retention purge yet. A "registrations waiting" row (#2251) is titled with the site's name and carries no applicant data: no address, name, excerpt or actor. A security alert or notice row (#2245) is titled with the site's name and has no actor; its excerpt names what happened and, for an alert, the client's network (`/24`, `/48`), or the full IP address when the site opted in. Its `details` map holds the same facts as the excerpt (phase, kind, change, count, that address, the event type) so the inbox can say it in the reader's language. A blocked-address alert names no address: its excerpt and `details` carry the block rule that matched, masked the same way. |
 | Auth tokens | `tokens` | Pseudonymous | jti, subject (`user?id=<uuid>`), purpose, expiry; for a session, browser and OS family, last use and the site it signed in on; for a revoked one, why. See [Auth tokens](#auth-token-retention-218). |
 | Audit / version history | `document_events`, AshPaperTrail versions | Pseudonymous | Carries `actor_id`. See [Audit trail vs erasure](#audit-trail-vs-user-erasure-219). |
-| Security log | `security_events` | Yes | Admin-only audit log (#2241): the acting user's id and an **email snapshot** (known accounts only), the target, the **raw IP address** and **user agent** of the request, and a short allowlisted metadata map with no secrets. Kept 365 days by default (per-site setting, `0` keeps forever; then raw IPs are kept indefinitely). Scrubbed on erasure, purged on retention and by the staging scrub. A request refused by the site's block list (`ip_block_refused`, #2245) is the exception: it records the rule and surface only, with no IP address or user agent. See [Security log](security-events.md). |
+| Security log | `security_events` | Yes | Admin-only audit log (#2241): the acting user's id and an **email snapshot** (known accounts only), the target, the **raw IP address** and **user agent** of the request, and a short allowlisted metadata map with no secrets. Kept 365 days by default (per-site setting, `0` keeps forever; then raw IPs are kept indefinitely). Any other window is at least the operator's minimum, `KILN_SECURITY_LOG_MIN_RETENTION_DAYS` (90 days unless changed), which no site setting lowers. Scrubbed on erasure, purged on retention and by the staging scrub. A request refused by the site's block list (`ip_block_refused`, #2245) is the exception: it records the rule and surface only, with no IP address or user agent. See [Security log](security-events.md). |
 | Instance security log | `instance_security_events` | Yes | Platform-admin-only audit log of events about the installation rather than a site (#2541; today `backup_canceled`): the same columns as the site log (acting user's id and **email snapshot**, target, **raw IP address**, **user agent**, allowlisted metadata), with no site. Kept 365 days by default (`KILN_INSTANCE_SECURITY_LOG_RETENTION_DAYS`, `0` keeps forever). Scrubbed on erasure, purged on retention and by the staging scrub. See [The instance log](security-events.md#the-instance-log). |
 | Backup history | `backup_runs` | Possibly | One row per backup (#2217): its stamp, trigger, status, files and a step log. The log and error of a backup a platform admin canceled say "Canceled by a platform admin"; who canceled is in the instance security log (`backup_canceled`) only ([#3029](https://github.com/The-Verscienta/kiln_cms/issues/3029)). A run canceled before #3029 shipped still names that admin by email in its log, and erasure does not rewrite it (see [What erasure does not reach](#what-erasure-does-not-reach)). Platform-admin only. Purged by the staging scrub. See [Backups](backups.md). |
 | Security alert queue | `security_alert_dispatches` | Pseudonymous (transient) | One row per security alert window or silencing notice (#2245), or platform notice (#2811, filed under the default site): the site, the alert kind, the window, the id of the security event that raised it, delivery stamps, and for a notice what changed, the kinds, the webhook endpoint's id and the acting user's id. Never an address, email, URL or token. Deleted by an hourly prune a day after its window ends, and by the staging scrub. Not touched by erasure: it holds ids only and is gone within a day. See [Security alerts](security-alerts.md). |
@@ -535,7 +535,13 @@ invitation or a newsletter confirmation queued by the previous release.
 The security log (`security_events`) is pruned daily by
 `KilnCMS.Security.PruneWorker` (`20 3 * * *`; `KILN_SECURITY_LOG_PRUNE_CRON`,
 `false` disables). The window is per site: 365 days by default, set by an admin on
-`/editor/security-log`, and `0` keeps events forever. It holds raw IP addresses
+`/editor/security-log`, and `0` keeps events forever. Any other window is at
+least the operator's minimum, `KILN_SECURITY_LOG_MIN_RETENTION_DAYS` (90 days
+when unset, `1` to `36500`). Only the operator can lower it: a site that wants
+a shorter window for data minimisation needs the operator to lower the
+minimum. A site whose saved window is below the minimum keeps events for the
+minimum, and the prune never deletes an event younger than it. Erasure is
+unaffected: it scrubs a person's events whatever their age. It holds raw IP addresses
 and user agents, so with `0` (or the cron off) they are kept until the person is
 erased. It is not one of the AshOban triggers in the table above. The staging
 scrub deletes the whole table from a clone. See [Security log](security-events.md).
@@ -543,7 +549,8 @@ scrub deletes the whole table from a clone. See [Security log](security-events.m
 The instance security log (`instance_security_events`, #2541: events about the
 installation rather than a site, such as a canceled backup) is pruned by the
 same job, first, on `KILN_INSTANCE_SECURITY_LOG_RETENTION_DAYS` (365 by default,
-`0` keeps forever) rather than a site's setting. The staging scrub deletes it
+`0` keeps forever) rather than a site's setting, and the site minimum does not
+apply to it. The staging scrub deletes it
 too. See [The instance log](security-events.md#the-instance-log).
 
 The security alert queue (`security_alert_dispatches`, #2245) is pruned every

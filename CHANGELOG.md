@@ -73,6 +73,12 @@ Every summary line below that was shortened links to its own entry there.
   Watch the warning log line or the `[:kiln_cms, :anonymous_mail, :withheld]` event. No migration; rolling back is safe.
   ([long form](docs/changelog/unreleased.md#anonymous-mail-ceilings-upgrade))
 
+### Upgrade notes
+
+- **A site whose security log retention is below 90 days now keeps events for 90 days and can't save a lower value; set `KILN_SECURITY_LOG_MIN_RETENTION_DAYS` to lower the minimum.**
+  The stored value is left as it is and the Security log page says it is below the minimum. No migration; rolling the pin back is safe.
+  ([long form](docs/changelog/unreleased.md#security-log-minimum-retention-upgrade))
+
 ### Added
 
 - **`KILN_CRYPTO_PROFILE=pq_required` refuses classical key exchange on Postgres, the mail relays, backup destinations and webhooks (TLS 1.3 with `x25519mlkem768` only; SSH `mlkem768x25519-sha256`), and refuses to boot without the hybrid.**
@@ -84,6 +90,9 @@ Every summary line below that was shortened links to its own entry there.
 
 ### Changed
 
+- **A site's security log keeps events for at least the operator's minimum (`KILN_SECURITY_LOG_MIN_RETENTION_DAYS`, 90 days), and shortening its retention notifies the site's admins.**
+  Every change is recorded as `security_log_retention_changed`; a shorter window also sends an unmutable notice and, for a site with member admins, a platform notice.
+  ([long form](docs/changelog/unreleased.md#security-log-minimum-retention))
 - **New guide, [Post-quantum key exchange](docs/post-quantum.md): which edges negotiate `X25519MLKEM768` and how to check from outside, the Postgres 18 `ssl_groups` setting it needs (its default leaves the hybrid out), and a checklist for sites that hold health data. Docs only.**
   ([#3823](https://github.com/The-Verscienta/kiln_cms/issues/3823))
 - **Human verification guide: how a server relaying form submissions passes the visitor's IP (`TRUSTED_PROXIES` and `X-Forwarded-For`), and the one honeypot answer a bot can tell apart. Docs only.**

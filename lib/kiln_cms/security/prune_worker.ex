@@ -4,8 +4,11 @@ defmodule KilnCMS.Security.PruneWorker do
 
   Scheduled from `KilnCMS.Application` (`KILN_SECURITY_LOG_PRUNE_CRON`), daily
   by default. For every org it resolves `KilnCMS.Security.retention_days/1`
-  (the org's `KilnCMS.CMS.SiteSecurityLog` row, else 365; `0` keeps forever)
-  and calls `KilnCMS.Security.prune/1`. An org whose window is `0`, or whose
+  (the org's `KilnCMS.CMS.SiteSecurityLog` row, else 365; `0` keeps forever;
+  never below the operator's minimum,
+  `KilnCMS.CMS.SiteSecurityLog.min_days/0`) and calls
+  `KilnCMS.Security.prune/1`, which applies the minimum as well, so a row
+  stored below it deletes nothing younger. An org whose window is `0`, or whose
   setting could not be read, is skipped: nothing is deleted on a window nobody
   could confirm. The instance log (#2541) is pruned too, on
   `KilnCMS.Security.instance_retention_days/0`. Every log is attempted even

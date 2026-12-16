@@ -115,7 +115,13 @@ defmodule KilnCMS.Security.Event do
     # away on a site, by an admin's save, a membership edit or create, or the
     # billing recompute. Never written for a write that left the set as it
     # was, nor by erasure. The target is the account.
-    :audiences_changed
+    :audiences_changed,
+    # The site's own security log retention window saved or reset, by an
+    # admin or with no actor (the server). Every write, unchanged ones
+    # included; one that shortens the window also raises notices
+    # (`KilnCMS.CMS.Changes.RecordSecurityLogRetentionChange`). The target is
+    # the settings row.
+    :security_log_retention_changed
   ]
 
   # The only metadata keys each type may carry. None names a person: who is in
@@ -219,7 +225,15 @@ defmodule KilnCMS.Security.Event do
     # `via`: "console" (the audiences panel), "edit" (a membership edit),
     # "create" (a new membership), "billing" (the entitlement recompute) or
     # "legacy_carry" (a legacy account's first membership).
-    audiences_changed: ~w(added removed audiences previous_audiences via)
+    audiences_changed: ~w(added removed audiences previous_audiences via),
+    # `days` / `previous_days`: the window as stored after and before the
+    # write (the default, 365, with no row; after a reset, the default).
+    # `effective_days` / `previous_effective_days`: what each gave once the
+    # floor applied, `0` being forever. `change`: "lowered", "raised" or
+    # "unchanged", from the effective windows. `via`: "admin" (a person's
+    # write) or "server" (no actor).
+    security_log_retention_changed:
+      ~w(days previous_days effective_days previous_effective_days change via)
   }
 
   @max_metadata_keys 8
