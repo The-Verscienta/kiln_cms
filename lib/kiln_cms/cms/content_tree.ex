@@ -352,27 +352,30 @@ defmodule KilnCMS.CMS.ContentTree do
   end
 
   @doc """
-  The trashed row `id` of `resource` — `%{id, parent_id, slug}` — or `nil` when
-  no such row is in the trash (#3378).
+  The trashed row `id` of `resource` — `%{id, parent_id}`, plus `slug` when
+  `scope[:select]` asks for it — or `nil` when no such row is in the trash
+  (#3378).
 
   For the walks that must step **through** a trashed ancestor, which still
   counts toward the depth cap and still lends its slug to an `[ancestors]`
-  path: `KilnCMS.CMS.Validations.ContentPlacement` and `KilnCMS.CMS.Slugs`.
+  path: `KilnCMS.CMS.Validations.ContentPlacement` (ids only) and
+  `KilnCMS.CMS.Slugs` (`select: [:slug]`, the only caller that reads one).
   Read through `:trashed` **without authorization** (it is admin-only), so it is
   scoped explicitly: `scope[:org_id]` (required) and, for a dynamic entry,
   `scope[:type_definition_id]` — entries of every type share one table, and an
-  unauthorized read must not reach into another type's trash. Ids and slug only.
+  unauthorized read must not reach into another type's trash.
   """
-  @spec trashed_row(module(), Ecto.UUID.t(), keyword()) ::
-          %{id: Ecto.UUID.t(), parent_id: Ecto.UUID.t() | nil, slug: String.t() | nil} | nil
+  @spec trashed_row(module(), Ecto.UUID.t(), keyword()) :: map() | nil
   def trashed_row(resource, id, scope) do
+    extra = scope |> Keyword.get(:select, []) |> Enum.filter(&(&1 == :slug))
+
     resource
-    |> trashed_query(scope)
+    |> trashed_query(scope, extra)
     |> Ash.Query.filter(id == ^id)
     |> Ash.read_one!(trashed_opts(scope))
     |> case do
       nil -> nil
-      row -> %{id: row.id, parent_id: row.parent_id, slug: row.slug}
+      row -> Map.take(row, [:id, :parent_id | extra])
     end
   end
 
@@ -383,7 +386,7 @@ defmodule KilnCMS.CMS.ContentTree do
   @spec trashed_child_ids(module(), Ecto.UUID.t(), keyword()) :: [Ecto.UUID.t()]
   def trashed_child_ids(resource, id, scope) do
     resource
-    |> trashed_query(scope)
+    |> trashed_query(scope, [])
     |> Ash.Query.filter(parent_id == ^id)
     |> Ash.read!(trashed_opts(scope))
     |> Enum.map(& &1.id)
@@ -400,11 +403,13 @@ defmodule KilnCMS.CMS.ContentTree do
       do: Ash.Changeset.get_attribute(changeset, :type_definition_id)
   end
 
-  defp trashed_query(resource, scope) do
+  # `id` and `parent_id` always; `extra` is `[:slug]` for the `[ancestors]`
+  # climb alone.
+  defp trashed_query(resource, scope, extra) do
     query =
       resource
       |> Ash.Query.for_read(:trashed, %{}, trashed_opts(scope))
-      |> Ash.Query.select([:id, :parent_id, :slug])
+      |> Ash.Query.select([:id, :parent_id | extra])
 
     case Keyword.get(scope, :type_definition_id) do
       nil -> query
@@ -412,7 +417,7 @@ defmodule KilnCMS.CMS.ContentTree do
     end
   end
 
-  # authorize?: false — `:trashed` is admin-only; one org (required), one type for an entry, ids and slug only (#3378)
+  # authorize?: false — `:trashed` is admin-only; one org, one type for an entry, ids (+ slug for [ancestors]) (#3378)
   defp trashed_opts(scope), do: [authorize?: false, tenant: Keyword.fetch!(scope, :org_id)]
 
   defp table(resource), do: AshPostgres.DataLayer.Info.table(resource)

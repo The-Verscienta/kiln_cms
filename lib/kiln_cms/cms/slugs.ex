@@ -498,6 +498,7 @@ defmodule KilnCMS.CMS.Slugs do
       nil ->
         KilnCMS.CMS.ContentTree.trashed_row(changeset.resource, id,
           org_id: org_id,
+          select: [:slug],
           type_definition_id: KilnCMS.CMS.ContentTree.type_definition_id(changeset)
         )
 

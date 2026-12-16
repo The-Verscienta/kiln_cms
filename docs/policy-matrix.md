@@ -397,7 +397,10 @@ same way. A live ancestor the caller cannot read still raises `Forbidden`, and
 a trashed direct parent is still refused. The editor's parent picker
 (`KilnCMS.CMS.ContentTree.candidate_parents/3`) and the structure page read the
 type's trashed `id`/`parent_id` the same way, to offer exactly those placements;
-they show no trashed row's title.
+they show no trashed row's title. One more walk reads a trashed ancestor the
+same way and also reads its `slug`: `KilnCMS.CMS.Slugs` derives a document's
+`[ancestors]` path through it, so the path keeps the trashed segment, as
+`ContentTree.chain/3` already does for its descendants.
 
 **Over MCP, `update` refuses a published record** (#3347). This is a
 validation on `update`, not a policy row: `KilnCMS.CMS.Validations.McpDraftOnly`
