@@ -29967,6 +29967,7 @@ msgid "This site has no tags yet."
 msgstr "Ce site n'a pas encore d'étiquettes."
 
 #: lib/kiln_cms_web/live/registrations_live.ex
+#: lib/kiln_cms_web/live/team_live.ex
 #, elixir-autogen, elixir-format
 msgid "This site has sent that address too many invitations in the last hour."
 msgstr "Ce site a envoyé trop d’invitations à cette adresse au cours de la dernière heure."

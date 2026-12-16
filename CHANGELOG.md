@@ -67,37 +67,25 @@ Every summary line below that was shortened links to its own entry there.
   Overlays that set `bait_paths` keep their list; drop `/wp-includes` from it on a site migrated from WordPress. No migration; rolling back restores the old behaviour.
   ([long form](docs/changelog/unreleased.md#scanner-guard-browser-misses-upgrade))
 
-### Upgrade notes
-
 - **Newsletter confirmations and form autoresponders past new hourly ceilings and a per-address daily budget are withheld without telling anyone; check the defaults against your traffic: `KILN_ANONYMOUS_MAIL_SITE_HOURLY` 300, `KILN_ANONYMOUS_MAIL_INSTANCE_HOURLY` 10000, `KILN_NEWSLETTER_CONFIRM_ADDRESS_DAILY` 5.**
   Watch the warning log line or the `[:kiln_cms, :anonymous_mail, :withheld]` event. No migration; rolling back is safe.
   ([long form](docs/changelog/unreleased.md#anonymous-mail-ceilings-upgrade))
-
-### Upgrade notes
 
 - **A site whose security log retention is below 90 days now keeps events for 90 days and can't save a lower value; set `KILN_SECURITY_LOG_MIN_RETENTION_DAYS` to lower the minimum.**
   The stored value is left as it is and the Security log page says it is below the minimum. No migration; rolling the pin back is safe.
   ([long form](docs/changelog/unreleased.md#security-log-minimum-retention-upgrade))
 
-### Upgrade notes
-
 - **Editors whose `readable_types` scope leaves a content type out don't see, join or get mail about its comments and tasks, published content included; viewers are not mentionable and get no comment mail.**
   Tasks already assigned to such an editor leave their queue and digest; admins still see them. Widen the role's or member's read scope on `/editor/team` where that is wanted. No migration; rolling back is safe.
   ([long form](docs/changelog/unreleased.md#editorial-read-scope-upgrade))
-
-### Upgrade notes
 
 - **MCP: `update_tag`, `update_category`, `create_content_link` and `update_content_link` now need a read + write key minted with Live writes; existing keys lose them at deploy.**
   To keep them, mint a new key with Live writes at `/editor/api-keys`. Ships a migration in a patch release (adds `api_keys.live_writes`, boolean, default false); rolling back is safe.
   ([long form](docs/changelog/unreleased.md#mcp-live-writes-upgrade))
 
-### Upgrade notes
-
 - **`GET /api/ask` returns `answer` as plain text: a front end that rendered it as Markdown or HTML now gets text with links, images, emphasis and code fences removed and list nesting flattened.**
   Render it as text and build citation links from `sources[].url`. No server-side step.
   ([long form](docs/changelog/unreleased.md#ask-answer-plain-text-upgrade))
-
-### Upgrade notes
 
 - **Human verification: with a provider and `CHALLENGE_API_SIGN_IN` off, the posture check now says Review; every address's sign-in check count starts again on upgrade.**
   During a rolling deploy old and new nodes count separately until it finishes. No migration; rolling back is safe.

@@ -15,8 +15,6 @@ carries the reasoning.
   - **Watch.** `ip_auto_blocked` events with `fetch_metadata: true` in the security log are blocks tripped by such requests. Remove a rule on `/editor/ip-blocks`, or raise `KILN_SCANNER_BLOCKING_THRESHOLD` (it sizes the allowance too).
   - No migration, no new setting. Rolling the pin back restores the previous counting; rules created meanwhile stay until they expire or are removed.
 
-## Upgrade notes
-
 <a id="anonymous-mail-ceilings-upgrade"></a>
 
 - **New limits on newsletter confirmations and form autoresponders withhold mail without telling anyone, so check their defaults against your traffic.** The two mails a visitor without an account can cause now count against hourly ceilings and, for the confirmation, a daily budget per address across all sites ([what changed](#anonymous-mail-ceilings)). The defaults:
@@ -30,8 +28,6 @@ carries the reasoning.
   A value that is not a whole number in range keeps the default with a boot warning. A withheld mail shows nowhere in the editor and the visitor sees the usual page, so the signals are the log and telemetry: a full ceiling logs a warning naming the site and the limit (at most once a minute per node), and every withheld mail emits `[:kiln_cms, :anonymous_mail, :withheld]` with `purpose` and `scope`. A site that runs a sign-up campaign or a busy form with an autoresponder above 300 an hour should raise `KILN_ANONYMOUS_MAIL_SITE_HOURLY` before upgrading. See [environment-variables.md](../environment-variables.md#mail-a-visitor-can-make-kiln-send) and [observability.md](../observability.md#mail-withheld-from-anonymous-requests).
   - No migration. The counts live in the existing throttle table; rolling the pin back is safe and drops the limits.
 
-## Upgrade notes
-
 <a id="security-log-minimum-retention-upgrade"></a>
 
 - **A site's security log keeps events for at least 90 days after the upgrade.** A site's retention window is now `0` (forever) or at least the operator's minimum, `KILN_SECURITY_LOG_MIN_RETENTION_DAYS` (90 when unset).
@@ -39,8 +35,6 @@ carries the reasoning.
   - **What to do.** Nothing, to keep 90 days. To let sites keep fewer, set `KILN_SECURITY_LOG_MIN_RETENTION_DAYS` (1 to 36500) on every node and restart; a site's stored window then applies again down to that value. Only the operator can lower it; no page or setting does. A value outside the range warns on stderr and keeps 90.
   - **Not affected.** The instance security log keeps its own window, `KILN_INSTANCE_SECURITY_LOG_RETENTION_DAYS`, with no minimum. Erasure still scrubs a person's events whatever their age.
   - No migration. Rolling the pin back is safe: the stored values are unchanged, so the older release prunes on them again. Events of the new type `security_log_retention_changed` show as "Unrecognized event" there, and a notice still waiting to be sent goes out with the older release's general wording.
-
-## Upgrade notes
 
 <a id="editorial-read-scope-upgrade"></a>
 
@@ -51,8 +45,6 @@ carries the reasoning.
   - **What to do.** If an editor should keep a type's discussions, widen their read scope on `/editor/team`: under **Content types they may read in the editor**, tick the type on their custom role or in their member override (see [Scope a custom role](../granular-rbac.md#scope-a-custom-role)). Automation rules that assign lifecycle tasks fall back to the rule's own assignee when the author can't open the type, so check that assignee's scope too.
   - No migration and no setting. Queued mail keeps its shape, so rolling the pin back needs no other step.
 
-## Upgrade notes
-
 <a id="mcp-live-writes-upgrade"></a>
 
 - **MCP: the four tools that change the public site at once now need a key minted with Live writes.** `update_tag`, `update_category`, `create_content_link` and `update_content_link` are offered over `/mcp` only to a read + write key that has the new **Live writes** capability (see [the change](#mcp-live-writes-capability)). Every key minted before this release has it off, so from the moment you deploy, no existing key is offered these four tools: they drop out of `tools/list`, and a call naming one is answered `Tool not found`.
@@ -61,13 +53,9 @@ carries the reasoning.
   - **Also over MCP, whatever the key.** No tool sets, moves or clears a publish date (`scheduled_at`), and `update_*` refuses a record that has one or is pending in a content release that is scheduled or publishing. Scheduling is a person's step, in the editor or over JSON:API or GraphQL.
   - **A migration in a patch release.** This release adds the column `api_keys.live_writes` (boolean, not null, default `false`). It is additive: the previous release doesn't read it, so rolling the pin back is safe. Rolling the migration itself back drops the column, and with it the record of which keys had Live writes.
 
-## Upgrade notes
-
 <a id="ask-answer-plain-text-upgrade"></a>
 
 - **`GET /api/ask` returns `answer` as plain text.** If your front end passed `answer` to a Markdown or HTML renderer, it now gets text with the formatting already removed: no links, images, headings, emphasis or HTML, code without its fences or indentation, and list items without their nesting (the markers `1.` and `-` stay). Render `answer` as text, and if you want clickable citations, split on the `[n]` markers and link each to `sources[n - 1].url`. Render the echoed `question` as text too. Nothing to do on the server, and rolling the pin back restores the previous behaviour. Details in [rag.md](../rag.md#the-answer-is-plain-text).
-
-## Upgrade notes
 
 <a id="failed-sign-in-count-upgrade"></a>
 
