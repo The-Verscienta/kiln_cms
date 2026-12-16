@@ -14,6 +14,11 @@
 //   * drag-to-reorder of a list's rows (SortableJS, as the gallery block's
 //     `GallerySortable`). Dragging is an enhancement: every row also has
 //     move up/down buttons, so a pointer is never the only way to reorder.
+//   * a refused dropdown change (#3253, #3792): the server keeps its pick and
+//     bumps the select's `data-refusals`, but LiveView won't patch a focused
+//     select back (it morphs it with the client's value copied over the
+//     server's). When `data-refusals` changes, the select is set back to
+//     `data-current`, the pick the hidden input holds.
 //
 // The hook sits on the component's root, so `pushEventTo(this.el, …)` lands
 // on the component, not the editor.
@@ -36,6 +41,7 @@ export const ReferencePicker = {
     this.el.addEventListener("input", this.onInput)
     this.el.addEventListener("click", this.onClick, true)
     this.setupSorter()
+    this.refusals = this.dropdown()?.dataset.refusals
     // A failed card save moves focus to its first invalid input.
     this.handleEvent("inline_focus", ({id}) => {
       if (this.el.querySelector(`[id="${id}"]`)) document.getElementById(id)?.focus()
@@ -46,6 +52,7 @@ export const ReferencePicker = {
     this.setupSorter()
     this.highlight()
     this.restoreFocus()
+    this.snapBack()
   },
 
   destroyed() {
@@ -57,6 +64,25 @@ export const ReferencePicker = {
 
   search() {
     return this.el.querySelector("[data-ref-search]")
+  },
+
+  // The dropdown widget's select (#2284), if this picker shows one.
+  dropdown() {
+    return this.el.querySelector("select[data-refusals]")
+  },
+
+  // Put a refused dropdown change back (#3253): the option the server holds,
+  // and its `selected` attribute, which the focused-select patch moved.
+  snapBack() {
+    const select = this.dropdown()
+    const refusals = select?.dataset.refusals
+    if (refusals === this.refusals) return
+    const refused = this.refusals !== undefined && refusals !== undefined
+    this.refusals = refusals
+    if (!refused) return
+    const current = select.dataset.current
+    for (const option of select.options) option.toggleAttribute("selected", option.value === current)
+    select.value = current
   },
 
   options() {

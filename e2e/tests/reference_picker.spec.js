@@ -15,6 +15,12 @@
 // The filters while picking (#3224) are selects inside the editor form with a
 // `phx-change` of their own: changing one must narrow the results without
 // the form's own change event marking the document dirty.
+//
+// A dropdown change refused because the connected record's card has unsaved
+// edits (#3253) changes nothing on the server, and LiveView's patch of the
+// focused select keeps the refused option (#3792): the hook puts it back when
+// `data-refusals` changes. LiveViewTest renders the attributes but runs no
+// client code: only a browser shows the select returning to its record.
 const {
   test,
   expect,
@@ -71,8 +77,13 @@ test.describe("reference picker", () => {
     }
   });
 
-  /** A type with a list-of-pages reference field. @param {import("@playwright/test").Page} page */
-  async function createTypeWithReferences(page, { inline = false } = {}) {
+  /**
+   * A type with a list-of-pages reference field, or a single one with
+   * `multiple: false`, shown as `widget` when given.
+   * @param {import("@playwright/test").Page} page
+   * @param {{inline?: boolean, multiple?: boolean, widget?: string}} [opts]
+   */
+  async function createTypeWithReferences(page, { inline = false, multiple = true, widget } = {}) {
     await page.goto("/editor/types");
     await page.fill('#new-type-form input[name="type_definition[label]"]', `E2E Refs ${stamp}`);
     await page.fill('#new-type-form input[name="type_definition[plural_label]"]', `E2E Refs ${stamp}s`);
@@ -87,7 +98,8 @@ test.describe("reference picker", () => {
     // "Links to" is a set of checkboxes since R2 (#2004): one ticked type is
     // saved as `target_type`.
     await page.locator("#new-field-targets-page").check();
-    await page.locator("#new-field-multiple-true").check();
+    if (multiple) await page.locator("#new-field-multiple-true").check();
+    if (widget) await page.locator(`#new-field-widget-${widget}`).check();
     // "Let editors edit the related record here" (#2283).
     if (inline) await page.locator("#new-field-rules-edit-inline").check();
     await page.locator("#new-field-form button[type=submit]").click();
@@ -323,5 +335,58 @@ test.describe("reference picker", () => {
     await expect(rows.nth(0).locator('input[id$="-inline-title"]')).toHaveValue(
       `Linden renamed ${stamp}`,
     );
+  });
+
+  test("a refused dropdown change snaps the select back to its record (#3253)", async ({ page }) => {
+    const lindenId = await newDraftContent(page, "page");
+    pageIds.push(lindenId);
+    await saveDraft(page, { title: `Linden ${stamp}`, slug: `linden-${stamp}` });
+    const mapleId = await newDraftContent(page, "page");
+    pageIds.push(mapleId);
+    await saveDraft(page, { title: `Maple ${stamp}`, slug: `maple-${stamp}` });
+
+    await createTypeWithReferences(page, { inline: true, multiple: false, widget: "dropdown" });
+    await newDraftContent(page, name);
+
+    const field = `${name}_see`;
+    const select = page.locator(`#custom-field-${field}-select`);
+    const rows = page.locator(`#custom-field-${field}-items > li`);
+
+    await select.selectOption(lindenId);
+    await expect(rows).toHaveCount(1);
+    await saveDraft(page, { title: `Refs ${stamp}`, slug: `refs-${stamp}` });
+    await expect(select).toHaveValue(lindenId);
+    await expect(select).toHaveAttribute("data-refusals", "0");
+
+    // Unsaved edits in Linden's card.
+    await rows.nth(0).locator("[data-inline-toggle]").click();
+    const card = rows.nth(0).locator("[data-inline-card]");
+    const title = card.locator('input[id$="-inline-title"]');
+    await title.fill(`Linden renamed ${stamp}`);
+    await expect(card.locator("[data-inline-chip]")).toHaveText("Unsaved changes");
+
+    // Choosing Maple would drop the card: refused, and the select — still
+    // focused from the choice — goes back to Linden instead of showing Maple.
+    await select.focus();
+    await select.selectOption(mapleId);
+    await expect(
+      page.locator('p[aria-live="polite"]', {
+        hasText: "Save or discard the changes to this record before removing it.",
+      }),
+    ).toHaveCount(1);
+    await expect(select).toHaveAttribute("data-refusals", "1");
+    await expect(select).toHaveValue(lindenId);
+    await expect(rows).toHaveCount(1);
+    await expect(card.locator("[data-inline-chip]")).toHaveText("Unsaved changes");
+    await expect(title).toHaveValue(`Linden renamed ${stamp}`);
+
+    // The refused value the select posted is not picked up later: Save keeps
+    // Linden connected and saves its card with it.
+    await save(page);
+    await page.reload();
+    await expect(select).toHaveValue(lindenId);
+    await expect(rows).toHaveCount(1);
+    await rows.nth(0).locator("[data-inline-toggle]").click();
+    await expect(rows.nth(0).locator('input[id$="-inline-title"]')).toHaveValue(`Linden renamed ${stamp}`);
   });
 });

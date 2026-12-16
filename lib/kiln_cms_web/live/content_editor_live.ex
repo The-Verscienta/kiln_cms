@@ -6220,11 +6220,18 @@ defmodule KilnCMSWeb.ContentEditorLive do
 
   defp card_id(picker_id, key), do: "#{picker_id}-inline-#{key}"
 
-  # A dirty row whose card is not mounted (#3249) — its row left the field, or
-  # its picker was re-rendered away, between the dirty report and the Save —
-  # would never answer the cascade, and Save would wait out `@cascade_timeout`
-  # for nothing. Its edits went with the card, so the row is dropped here, from
-  # the unsaved-changes guard as well as from the queue.
+  # A dirty row whose card is not open (#3249) — its row left the field
+  # between the dirty report and the Save — would never answer the cascade,
+  # and Save would wait out `@cascade_timeout` for nothing. Its edits went
+  # with the card, so the row is dropped here, from the unsaved-changes guard
+  # as well as from the queue.
+  #
+  # "Open" is what each picker last reported (`inline_cards`, from its
+  # `report_open`); an unmounted picker reports nothing, so this does not cover
+  # a picker that leaves the page (#3792). None does today: only a top-level
+  # custom field's picker reports dirty rows, `field_definitions` is read once
+  # at mount, and conditions, tabs and accordions hide a field without
+  # removing it.
   defp drop_unmounted_dirty(socket) do
     mounted = socket.assigns.inline_cards
 
