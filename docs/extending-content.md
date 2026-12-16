@@ -451,8 +451,9 @@ UI" workflow, scoped to fields.
   also moves what names the field by its key, in the same transaction (#3374):
   the per-field write and read grants of the site's roles and memberships
   (and, on the default site, the user-level grants of accounts with no other
-  site), and the conditions and field sort of the site's saved views of that
-  type. A delete leaves grants as they are: an entry for a field that no
+  site), the conditions and field sort of the site's saved views of that
+  type, and the custom-field columns editors picked for that type's content
+  list on that site. A delete leaves grants as they are: an entry for a field that no
   longer exists grants nothing until a field of that name is defined again.
 - **References are edges too**: a `:reference` value is stored as a snapshot
   (`%{"id", "type", "slug", "title"}`) *and* as a `ContentLink` edge

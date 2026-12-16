@@ -232,10 +232,71 @@ defmodule KilnCMS.CMS.RenameFieldReferencesTest do
            }
   end
 
-  test "a role that does not name the field is not rewritten", ctx do
-    role = role!(%{field_grants: %{"post" => ["title", "title"]}})
+  test "a row with only unrelated grants for the type is not rewritten", ctx do
+    # Another field whose name starts with the renamed one's: not under it.
+    near = "custom_fields.#{ctx.notes.name}0"
+    grants = %{"post" => ["title", "title", near, "custom_fields.#{ctx.secret.name}"]}
+    role = role!(%{field_grants: grants, field_read_grants: grants})
+    editor = user(:editor, %{field_grants: grants})
+    # A membership's insert takes its own user's row `FOR KEY SHARE`, which
+    # would show as a lock below, so it hangs off another account.
+    member = user(:editor)
+    membership = membership!(member, Accounts.default_org_id(), %{field_grants: grants})
+
     rename!(ctx.notes, ctx.to, ctx.admin)
-    assert raw("roles", role.id, "field_grants") == %{"post" => ["title", "title"]}
+
+    assert grants("roles", role) == {grants, grants}
+    assert raw("org_memberships", membership.id, "field_grants") == grants
+    assert raw("users", editor.id, "field_grants") == grants
+
+    # Nor locked: the test's transaction is still open, so a row the rename
+    # locked `FOR NO KEY UPDATE` would still carry its xmax.
+    for {table, id} <- [
+          {"roles", role.id},
+          {"org_memberships", membership.id},
+          {"users", editor.id}
+        ] do
+      assert raw(table, id, "xmax::text") == "0", "#{table} row was locked"
+    end
+  end
+
+  describe "content list columns" do
+    test "move on the field's site and type, deduped, and nowhere else", ctx do
+      org = Accounts.default_org_id()
+      other_org = Ecto.UUID.generate()
+      old = ctx.notes.name
+
+      columns = %{
+        org => %{"post" => ["a", old, ctx.to], "page" => [old]},
+        other_org => %{"post" => [old]}
+      }
+
+      # A member of another site too: the columns are per site, so they move.
+      editor = user(:editor, %{content_list_columns: columns})
+      elsewhere = Ash.Seed.seed!(Organization, %{name: "Other #{n()}", slug: "other-#{n()}"})
+      membership!(editor, elsewhere.id, %{})
+      untouched = user(:editor, %{content_list_columns: %{org => %{"post" => ["a"]}}})
+
+      rename!(ctx.notes, ctx.to, ctx.admin)
+
+      assert raw("users", editor.id, "content_list_columns") == %{
+               org => %{"post" => ["a", ctx.to], "page" => [old]},
+               other_org => %{"post" => [old]}
+             }
+
+      assert raw("users", untouched.id, "content_list_columns") == %{org => %{"post" => ["a"]}}
+    end
+
+    test "a sub-field rename moves no column", ctx do
+      group = field!(ctx.admin, %{name: "dosages_#{n()}", field_type: :group, multiple: true})
+      unit = field!(ctx.admin, %{name: "unit", group_of_id: group.id, content_type: nil})
+      columns = %{Accounts.default_org_id() => %{"post" => ["unit"]}}
+      editor = user(:editor, %{content_list_columns: columns})
+
+      rename!(unit, "measure", ctx.admin)
+
+      assert raw("users", editor.id, "content_list_columns") == columns
+    end
   end
 
   test "an entry already naming the new key is not duplicated", ctx do
