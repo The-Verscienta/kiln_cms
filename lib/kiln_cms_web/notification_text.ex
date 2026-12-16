@@ -108,6 +108,12 @@ defmodule KilnCMSWeb.NotificationText do
       }),
       do: gettext("A two-step sign-in was reset on the server")
 
+  # A site's security log retention was shortened: the site's own notice and
+  # the platform admins' alike.
+  def headline(%{event: :security_notice, details: %{"change" => change}})
+      when change in ["security_log_retention_lowered", "site_security_log_retention_lowered"],
+      do: gettext("Security log retention was shortened")
+
   # The un-mutable notice that a site's alerts were made quieter (#2245).
   def headline(%{event: :security_notice}), do: gettext("Security alerts were turned down")
 

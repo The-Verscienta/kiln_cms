@@ -166,6 +166,52 @@ defmodule KilnCMSWeb.NotificationTextTest do
       end)
     end
 
+    test "a shortened security log retention says so and links to the log, site and platform alike" do
+      for {channel, change, excerpt} <- [
+            {"notice", "security_log_retention_lowered",
+             "The security log now keeps events for less time"},
+            {"platform_notice", "site_security_log_retention_lowered",
+             "A site's security log now keeps events for less time"}
+          ] do
+        notice = %{
+          event: :security_notice,
+          excerpt: "stored",
+          details: %{"phase" => "notice", "channel" => channel, "change" => change}
+        }
+
+        assert NotificationText.headline(notice) == "Security log retention was shortened"
+        assert NotificationText.excerpt(notice) == excerpt
+        assert KilnCMS.Notifications.Link.editor_path(notice) == "/editor/security-log"
+        assert KilnCMS.Notifications.Link.external_url(notice) == nil
+      end
+    end
+
+    test "the platform admins' copy links to the site's own console, as its mail does" do
+      url = "https://site-b.example.test/editor/security-log"
+
+      notice = %{
+        event: :security_notice,
+        excerpt: "stored",
+        details: %{
+          "phase" => "notice",
+          "channel" => "platform_notice",
+          "change" => "site_security_log_retention_lowered",
+          "console_url" => url
+        }
+      }
+
+      assert KilnCMS.Notifications.Link.external_url(notice) == url
+      assert KilnCMS.Notifications.Link.editor_url(notice) == url
+
+      # Only that notice, and only an http(s) URL.
+      for other <- [
+            put_in(notice.details["change"], "security_log_retention_lowered"),
+            put_in(notice.details["console_url"], "javascript:alert(1)")
+          ] do
+        assert KilnCMS.Notifications.Link.external_url(other) == nil
+      end
+    end
+
     test "an instance-wide sign-out's notice says everyone was signed out, not turned down (#3487)" do
       notice = %{
         event: :security_notice,

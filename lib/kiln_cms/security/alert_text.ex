@@ -191,6 +191,9 @@ defmodule KilnCMS.Security.AlertText do
 
   def change_label("mail_relay_changed"), do: gettext("The site's mail relay was changed")
 
+  def change_label("security_log_retention_lowered"),
+    do: gettext("The security log now keeps events for less time")
+
   def change_label("platform_kind_disabled"),
     do: gettext("Some platform security alerts were turned off")
 
@@ -199,6 +202,9 @@ defmodule KilnCMS.Security.AlertText do
 
   def change_label("second_factor_reset_from_server"),
     do: gettext("An account's two-step sign-in was reset on the server")
+
+  def change_label("site_security_log_retention_lowered"),
+    do: gettext("A site's security log now keeps events for less time")
 
   def change_label(_unknown), do: gettext("Security alerts were made quieter")
 end

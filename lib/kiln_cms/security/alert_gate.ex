@@ -99,12 +99,16 @@ defmodule KilnCMS.Security.AlertGate do
   RETURNING id::text
   """
 
-  @notice_keys ~w(change kinds endpoint_id actor_id)
+  # `days` / `previous_days`: a shortened security log retention window,
+  # after and before (`0` is forever).
+  @notice_keys ~w(change kinds endpoint_id actor_id days previous_days)
 
   # A platform notice's own keys: no webhook endpoint, the `count` of
-  # sessions an instance-wide sign-out ended (#3487), and the `user_id` of
-  # the account whose two-step sign-in was reset on the server (#3844).
-  @platform_notice_keys ~w(change kinds actor_id count user_id)
+  # sessions an instance-wide sign-out ended (#3487), the `user_id` of
+  # the account whose two-step sign-in was reset on the server (#3844), and
+  # the `site_id`, `days` and `previous_days` of a site whose security log
+  # retention was shortened.
+  @platform_notice_keys ~w(change kinds actor_id count user_id site_id days previous_days)
 
   @typedoc """
   A dispatch's channel: `:site` or `:platform` for a claim, `:notice` or
@@ -227,8 +231,9 @@ defmodule KilnCMS.Security.AlertGate do
   Write an `alerts_silenced` notice for `org_id`, in the caller's transaction,
   and return its dispatch id. `notice` holds the `change` (one of
   `KilnCMS.Security.Alerts.notice_changes/0`) and, where they apply, the
-  `kinds` turned off, the webhook `endpoint_id` and the `actor_id`; any other
-  key is dropped.
+  `kinds` turned off, the webhook `endpoint_id`, the `actor_id`, and the
+  `days` and `previous_days` of a shortened security log retention; any
+  other key is dropped.
 
   **Fails closed**: raises on any failure, so the change that would have gone
   unannounced rolls back with it.
@@ -249,9 +254,10 @@ defmodule KilnCMS.Security.AlertGate do
   transaction, and return its dispatch id: one for every platform admin,
   whoever they are when it is delivered. `notice` holds the `change` (one of
   `KilnCMS.Security.Alerts.platform_notice_changes/0`, which no site notice
-  may name), the `kinds` turned off, the `count` of sessions signed out or
-  the `user_id` of an account reset on the server, and the `actor_id`; any
-  other key is dropped. The row's org is the default
+  may name), the `kinds` turned off, the `count` of sessions signed out,
+  the `user_id` of an account reset on the server, the `site_id`, `days`
+  and `previous_days` of a site's shortened security log retention, and the
+  `actor_id`; any other key is dropped. The row's org is the default
   org, where its bell rows go.
 
   **Fails closed**, like `insert_notice!/2`: raises on any failure.

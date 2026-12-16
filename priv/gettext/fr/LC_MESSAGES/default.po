@@ -1827,8 +1827,10 @@ msgstr[1] "+%{count} de plus"
 
 #: lib/kiln_cms_web/live/security_log_live.ex
 #, elixir-autogen, elixir-format
-msgid "0 keeps them forever."
-msgstr "0 les conserve indéfiniment."
+msgid "0 keeps them forever; otherwise at least %{count} day."
+msgid_plural "0 keeps them forever; otherwise at least %{count} days."
+msgstr[0] "0 les conserve indéfiniment ; sinon, au moins %{count} jour."
+msgstr[1] "0 les conserve indéfiniment ; sinon, au moins %{count} jours."
 
 #: lib/kiln_cms_web/live/accounts_live.ex
 #, elixir-autogen, elixir-format
@@ -2773,6 +2775,11 @@ msgstr "Un site qui n’existe plus"
 #, elixir-autogen, elixir-format
 msgid "A site you use requires two-step sign-in, so you can't remove your last second factor. Add another one first."
 msgstr "Un site que vous utilisez exige la connexion en deux étapes : vous ne pouvez donc pas retirer votre dernier second facteur. Ajoutez-en d'abord un autre."
+
+#: lib/kiln_cms/security/alert_text.ex
+#, elixir-autogen, elixir-format
+msgid "A site's security log now keeps events for less time"
+msgstr "Le journal de sécurité d'un site conserve désormais les événements moins longtemps"
 
 #: lib/kiln_cms/cms/field_types/range.ex
 #, elixir-autogen, elixir-format
@@ -11185,6 +11192,11 @@ msgstr "Points de terminaison"
 msgid "Endpoints that describe the API to anyone are on."
 msgstr "Des points d'accès qui décrivent l'API à n'importe qui sont activés."
 
+#: lib/kiln_cms_web/live/security_log_live.ex
+#, elixir-autogen, elixir-format
+msgid "Enter 0, or a whole number of days from %{min} to %{max}."
+msgstr "Saisissez 0, ou un nombre entier de jours de %{min} à %{max}."
+
 #: lib/kiln_cms_web/live/settings_live.ex
 #, elixir-autogen, elixir-format
 msgid "Enter a current code to generate new recovery codes"
@@ -11259,11 +11271,6 @@ msgstr "Saisissez une adresse web commençant par http:// ou https://."
 #, elixir-autogen, elixir-format
 msgid "Enter a whole number from %{min} to %{max}, or leave it blank."
 msgstr "Saisissez un nombre entier de %{min} à %{max}, ou laissez le champ vide."
-
-#: lib/kiln_cms_web/live/security_log_live.ex
-#, elixir-autogen, elixir-format
-msgid "Enter a whole number of days from 0 to %{max}."
-msgstr "Saisissez un nombre entier de jours de 0 à %{max}."
 
 #: lib/kiln_cms_web/components/block_components.ex
 #, elixir-autogen, elixir-format
@@ -11483,8 +11490,14 @@ msgstr "Événement"
 msgid "Events"
 msgstr "Événements"
 
-#: lib/kiln_cms_web/live/instance_security_log_live.ex
 #: lib/kiln_cms_web/live/security_log_live.ex
+#, elixir-autogen, elixir-format
+msgid "Events are deleted %{count} day after they happen."
+msgid_plural "Events are deleted %{count} days after they happen."
+msgstr[0] "Les événements sont supprimés %{count} jour après s'être produits."
+msgstr[1] "Les événements sont supprimés %{count} jours après s'être produits."
+
+#: lib/kiln_cms_web/live/instance_security_log_live.ex
 #, elixir-autogen, elixir-format
 msgid "Events are deleted %{days} days after they happen."
 msgstr "Les événements sont supprimés %{days} jours après leur survenue."
@@ -22531,6 +22544,11 @@ msgstr "La rétention sur %{name} a été ignorée lors de la sauvegarde du %{da
 msgid "Retention saved."
 msgstr "Durée de conservation enregistrée."
 
+#: lib/kiln_cms_web/live/security_log_live.ex
+#, elixir-autogen, elixir-format
+msgid "Retention saved. The site's administrators were notified."
+msgstr "Durée de conservation enregistrée. Les administrateurs du site ont été prévenus."
+
 #: lib/kiln_cms_web/components/backup_components.ex
 #, elixir-autogen, elixir-format
 msgid "Retention stopped part-way on the backup of %{date}: %{reason}. What it hadn't reached stays until this is fixed."
@@ -23979,6 +23997,16 @@ msgstr "Les correctifs de sécurité n'arrivent sur une installation que lorsqu'
 #, elixir-autogen, elixir-format
 msgid "Security log"
 msgstr "Journal de sécurité"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Security log retention changed"
+msgstr "Durée de conservation du journal de sécurité modifiée"
+
+#: lib/kiln_cms_web/notification_text.ex
+#, elixir-autogen, elixir-format
+msgid "Security log retention was shortened"
+msgstr "La durée de conservation du journal de sécurité a été raccourcie"
 
 #: lib/kiln_cms_web/live/system_live.ex
 #, elixir-autogen, elixir-format
@@ -28315,6 +28343,11 @@ msgstr "La section sous laquelle les éditeurs le voient"
 msgid "The security alert settings could not be saved."
 msgstr "Les réglages des alertes de sécurité n'ont pas pu être enregistrés."
 
+#: lib/kiln_cms/security/alert_text.ex
+#, elixir-autogen, elixir-format
+msgid "The security log now keeps events for less time"
+msgstr "Le journal de sécurité conserve désormais les événements moins longtemps"
+
 #: lib/kiln_cms/security/posture/checks/core_security_notices.ex
 #: lib/kiln_cms_web/live/system_live.ex
 #, elixir-autogen, elixir-format
@@ -30034,6 +30067,13 @@ msgstr "Le relais de ce site a indiqué que ces adresses n'existent pas, donc le
 #, elixir-autogen, elixir-format
 msgid "This site's robots.txt rules could not be read. Reload the page and try again."
 msgstr "Les règles robots.txt de ce site n’ont pas pu être lues. Rechargez la page et réessayez."
+
+#: lib/kiln_cms_web/live/security_log_live.ex
+#, elixir-autogen, elixir-format
+msgid "This site's setting of %{count} day is below the server's minimum of %{min} days; events are kept %{min} days."
+msgid_plural "This site's setting of %{count} days is below the server's minimum of %{min} days; events are kept %{min} days."
+msgstr[0] "Le réglage de ce site, %{count} jour, est inférieur au minimum du serveur, %{min} jours ; les événements sont conservés %{min} jours."
+msgstr[1] "Le réglage de ce site, %{count} jours, est inférieur au minimum du serveur, %{min} jours ; les événements sont conservés %{min} jours."
 
 #: lib/kiln_cms_web/live/site_sso_live.ex
 #, elixir-autogen, elixir-format

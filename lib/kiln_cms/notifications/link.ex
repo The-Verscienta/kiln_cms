@@ -57,7 +57,9 @@ defmodule KilnCMS.Notifications.Link do
   site's alerts were turned down links to `/editor/security-alerts`, where the
   change can be seen and undone. A notice that everyone was signed out on
   every site (#3487) links to `/editor/instance-security-log`, where it is
-  recorded.
+  recorded. A notice that a site's security log retention was shortened links
+  to `/editor/security-log`; the platform admins' copy links to that site's
+  own console (`external_url/1`).
 
   ## A backup notice links to the Backups page
 
@@ -126,6 +128,11 @@ defmodule KilnCMS.Notifications.Link do
       when change in ["all_sessions_revoked_everywhere", "second_factor_reset_from_server"],
       do: ~p"/editor/instance-security-log"
 
+  # A shortened security log retention is set, and seen, on the log's page.
+  def editor_path(%{event: :security_notice, details: %{"change" => change}})
+      when change in ["security_log_retention_lowered", "site_security_log_retention_lowered"],
+      do: ~p"/editor/security-log"
+
   def editor_path(%{event: :security_notice}), do: ~p"/editor/security-alerts"
 
   def editor_path(%{event: :retraction_lost, content_type: content_type, content_id: content_id}),
@@ -161,6 +168,10 @@ defmodule KilnCMS.Notifications.Link do
     end
   end
 
+  def editor_url(%{event: :security_notice} = subject) when is_map_key(subject, :details) do
+    external_url(subject) || KilnCMSWeb.Endpoint.url() <> editor_path(subject)
+  end
+
   def editor_url(%{event: event} = subject)
       when event in [
              :retraction_lost,
@@ -175,6 +186,28 @@ defmodule KilnCMS.Notifications.Link do
 
   def editor_url(%{content_type: content_type, content_id: content_id} = subject),
     do: editor_url(content_type, content_id, Map.get(subject, :block_id))
+
+  @doc """
+  The absolute URL a row links to on **another** console, or `nil` when it
+  links within this one (`editor_path/1`). Only a platform notice that a
+  site's security log retention was shortened has one: its row is in the
+  default org's console, and it links to that site's security log on the
+  site's own console host, the URL its mail carries
+  (`details["console_url"]`, written at delivery). Followed with a full page
+  load, not a live navigation.
+  """
+  @spec external_url(map()) :: String.t() | nil
+  def external_url(%{
+        event: :security_notice,
+        details: %{
+          "change" => "site_security_log_retention_lowered",
+          "console_url" => "http" <> _ = url
+        }
+      }) do
+    if String.starts_with?(url, ["https://", "http://"]), do: url
+  end
+
+  def external_url(_subject), do: nil
 
   @doc """
   Where the "N unread platform alerts" entry another site's console shows

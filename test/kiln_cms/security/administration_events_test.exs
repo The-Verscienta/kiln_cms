@@ -684,8 +684,22 @@ defmodule KilnCMS.Security.AdministrationEventsTest do
                  context: ctx()
                )
 
-      assert [event] = events(nil, :org_setting_changed)
-      assert event.metadata == %{"setting" => "site_security_log"}
+      # Its own event, saying from what to what, in place of the generic one.
+      assert events(nil, :org_setting_changed) == []
+      assert [event] = events(nil, :security_log_retention_changed)
+
+      assert event.metadata == %{
+               "days" => 90,
+               "previous_days" => 365,
+               "effective_days" => 90,
+               "previous_effective_days" => 365,
+               "change" => "lowered",
+               "via" => "admin"
+             }
+
+      assert event.actor_id == admin.id
+      assert event.target_type == "site_security_log"
+      assert_request(event)
     end
 
     test "an IP block rule is audited on create and removal" do
