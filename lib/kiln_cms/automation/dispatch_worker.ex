@@ -18,8 +18,9 @@ defmodule KilnCMS.Automation.DispatchWorker do
   alias KilnCMS.Jobs.PrivateArgs
 
   # The payload is the event's serialized document, drafts included (#2992):
-  # it is read in either shape `Automation.job_payload/1` accepts and dropped
-  # from the job's row once the job is finished.
+  # it is read sealed (`Automation.job_payload/1`; a pre-1.12 job's clear
+  # `"payload"` is cancelled, #3445) and dropped from the job's row once the
+  # job is finished.
   @impl Oban.Worker
   def perform(%Oban.Job{args: %{"event" => event} = args} = job) do
     PrivateArgs.finishing(job, PrivateArgs.keys(__MODULE__), fn ->

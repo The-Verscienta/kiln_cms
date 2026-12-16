@@ -28,6 +28,14 @@ defmodule KilnCMS.VisualEditing do
 
   The document `title` is always prose. Rich-text bodies (Portable Text
   arrays) aren't string leaves: each span's text is encoded instead.
+
+  An `{:array, :map}` field whose block declares its translatable item keys
+  (`translatable: [:question, :answer]`, which `Kiln.Block.Info.translatable/1`
+  reports as `{:map_keys, keys}`) has those keys encoded in every item, under
+  the same value check (#3384): FAQ items, how-to steps, gallery `alt` and
+  `caption`, accordion panels, and any plugin block that declares item keys.
+  Other keys of an item (a gallery image's `url` and `media_id`) are left as
+  they are.
   """
 
   alias Kiln.Block.Info
@@ -54,7 +62,11 @@ defmodule KilnCMS.VisualEditing do
       `/editor/site/<type>/<slug>?locale=<locale>`);
     * `field` — the field name;
     * `block` — the block's stable id for a block field (absent for a document
-      scalar like `title`), used as the editor `?focus=` target.
+      scalar like `title`), used as the editor `?focus=` target;
+    * `item` / `key` — for prose inside an item list (#3384): the item's
+      zero-based position in the field's array, and the item key that holds
+      the value. `field` is then the array field (`"items"`, `"steps"`, …).
+      Both are absent everywhere else.
 
   Returns the map unchanged if it lacks the `type`/`id` address.
   """
@@ -121,13 +133,21 @@ defmodule KilnCMS.VisualEditing do
       not Regex.match?(@identifier, trimmed)
   end
 
-  # `_type` → the block fields that hold plain prose, for every registered
-  # block, core and plugin. Built once per `annotate/1` call rather than per
-  # block.
+  # `_type` → `{text_fields, item_fields}` for every registered block, core
+  # and plugin: the block fields that hold plain prose, and each `{:array,
+  # :map}` field that declares translatable item keys, mapped to those keys.
+  # Built once per `annotate/1` call rather than per block.
   defp prose_keys do
     Map.new(KilnCMS.Blocks.modules(), fn module ->
-      keys = for {name, :text} <- Info.translatable(module), do: Atom.to_string(name)
-      {Atom.to_string(Info.name(module)), keys}
+      translatable = Info.translatable(module)
+      text = for {name, :text} <- translatable, do: Atom.to_string(name)
+
+      items =
+        for {name, {:map_keys, keys}} <- translatable,
+            into: %{},
+            do: {Atom.to_string(name), Enum.map(keys, &Atom.to_string/1)}
+
+      {Atom.to_string(Info.name(module)), {text, items}}
     end)
   end
 
@@ -139,7 +159,7 @@ defmodule KilnCMS.VisualEditing do
 
   defp annotate_block(%{} = block, base, prose) do
     block_id = block["_id"]
-    prose_keys = Map.get(prose, block["_type"], [])
+    {prose_keys, item_keys} = Map.get(prose, block["_type"], {[], %{}})
 
     Map.new(block, fn
       # Recurse into nested containers (e.g. the `columns` block).
@@ -156,6 +176,11 @@ defmodule KilnCMS.VisualEditing do
         {"body",
          annotate_portable_text(body, Map.merge(base, %{"field" => "body", "block" => block_id}))}
 
+      # An item list whose block type names its prose keys (#3384).
+      {k, items} when is_list(items) and not is_nil(block_id) and is_map_key(item_keys, k) ->
+        payload = Map.merge(base, %{"field" => k, "block" => block_id})
+        {k, annotate_items(items, payload, Map.fetch!(item_keys, k))}
+
       # Only a field its block type declares as prose (see the moduledoc).
       {k, v} when is_binary(v) and not is_nil(block_id) ->
         if k in prose_keys and prose_value?(v) do
@@ -170,6 +195,39 @@ defmodule KilnCMS.VisualEditing do
   end
 
   defp annotate_block(other, _base, _prose), do: other
+
+  # Each item's declared prose keys, addressed down to the item: `item` is its
+  # position in the delivered array, `key` the key that holds the value. The
+  # core renderers (faq, how_to, gallery, accordion) drop only non-map entries,
+  # so for them the position matches storage; a plugin's `:json` render may
+  # filter or reorder, so the position is only ever "as delivered". An edit
+  # that adds, removes or reorders items shifts it, and the bridge re-fetches
+  # the annotated preview on save. A plugin list field named `blocks`,
+  # `columns` or `body` is taken by the container and rich-text clauses above.
+  defp annotate_items(items, payload, keys) do
+    items
+    |> Enum.with_index()
+    |> Enum.map(fn
+      {%{} = item, index} ->
+        item_payload = Map.put(payload, "item", index)
+        Enum.reduce(keys, item, &annotate_item_key(&2, &1, item_payload))
+
+      {other, _index} ->
+        other
+    end)
+  end
+
+  defp annotate_item_key(item, key, payload) do
+    case Map.get(item, key) do
+      v when is_binary(v) ->
+        if prose_value?(v),
+          do: Map.put(item, key, Stega.encode(v, Map.put(payload, "key", key))),
+          else: item
+
+      _ ->
+        item
+    end
+  end
 
   # Walk a Portable Text body (`[%{"children" => [spans]}]`) and stega-encode each
   # span's text. Spans have no stable key, so the address is block-level (the edit

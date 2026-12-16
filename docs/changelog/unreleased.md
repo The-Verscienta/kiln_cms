@@ -151,6 +151,12 @@ carries the reasoning.
   - **Documents unpublished before the upgrade aren't covered.** Nothing recorded their `Delete`, so their next publish still uses the bare object id, and Mastodon still refuses it. Publish such a document as a new document if it must reach Mastodon (a new slug alone does not help: the object id comes from the record id).
   - **Rolling back** is safe for the database: an older release ignores the table. But it has no `/ap/object/:id/:suffix` route, so the suffixed object URLs of re-published documents answer 404, and their later `Update`s and `Delete`s go out under the bare id, which Mastodon has tombstoned.
 
+<a id="legacy-job-args-removed-upgrade"></a>
+
+- **Upgrading from 1.10 or earlier (form mail) or from 1.11.x or earlier (automation): step through a release from 1.11.0 (form mail) or 1.12.0 (automation) up to 1.15.1 first, and let the `mail` and `default` queues drain there (#3445).** This release cancels form notification and autoresponder jobs queued by a release before 1.11, and automation jobs queued before 1.12, instead of running them.
+  - **Stop-the-world deploys.** You can instead drain the `mail` and `default` queues before starting this release. Draining while old nodes still serve does not help, because they keep queuing the old shape.
+  - **What was not sent.** The cancelled mail jobs are listed on `/editor/mail`, and the submissions are on each form's Entries tab.
+  - **Rolling back** cannot resend them, because their data is dropped. [Rolling back past form mail jobs that carry ids](../releasing.md#rolling-back-past-form-mail-jobs-that-carry-ids) has the SQL for the drain check and for finding what was not sent. See [Legacy job shapes are no longer read](#legacy-job-args-removed).
 
 ## Breaking
 
@@ -506,6 +512,15 @@ carries the reasoning.
   - **Time zone notice.** Changing a form's Time zone keeps the clock times typed in Opens and Closes, so the moments the form opens and closes move. While the drafted zone differs from the saved one and Opens or Closes has a value, the General tab now says so before you save, naming the new zone. A zone still being typed, one the server doesn't know, shows nothing.
   - No migration. See [Open and close a form on a schedule](../forms.md#open-and-close-a-form-on-a-schedule) and [Limit how many entries a form takes](../forms.md#limit-how-many-entries-a-form-takes).
 
+<a id="content-list-plugin-field-filters"></a>
+
+- **Filter and sort the content list by plugin custom fields (#3412).** The content list's field filters, field sort and Columns picker now offer a plugin field type whose `graphql_kind/1` is a scalar. Before, no plugin field could be filtered, sorted or shown in the list.
+  - **As a core type.** The field is offered as the core type its kind maps to: `:int` as an integer (Is, Greater than, At least, Less than, At most), `:float` as a float, `:boolean` as Yes/No, `:date` as a date (Is, From, Until), and `:string` or `:datetime` as text (Is, Contains). A `:datetime` plugin field is matched as text, because a plugin's date-time spelling is its own.
+  - **Typed comparison.** The value typed is checked as that core type (an `:int` field refuses `ten`), and the comparison is the API's `custom_filter`, so `9` sorts and compares below `10`.
+  - **Sort, columns, export.** Single-valued plugin fields of these kinds can also order the list, and can be shown as columns and exported.
+  - **Not offered.** A plugin type with no `graphql_kind/1` (or one answering `:json`), and a plugin field that holds a list. Plugin authors: implement `graphql_kind/1` to get console filtering and sorting.
+  - No migration, no setting.
+
 
 ## Changed
 
@@ -703,6 +718,14 @@ carries the reasoning.
   - If you pass neither, nothing changes: the defaults are the script's, and a build reuses the same cached layers as before. `KILN_FETCH_ATTEMPTS=1` turns retries off. The runtime image carries neither variable. Changing either one rebuilds every layer from the dependency compile on.
   - Each retry already printed a `::warning::` line, but BuildKit's line prefix kept GitHub from reading it. CI's image job and the release workflow now read the build's record back (`docker buildx history logs`, through `rel/docker/fetch_warnings.sh`) and show each retry as an "Image build retried a download" annotation, including when the build fails or times out. Neither workflow passes the build args.
   - No upgrade action. See [Building the image](../deploy.md#building-the-image).
+
+<a id="legacy-job-args-removed"></a>
+
+- **Legacy job shapes are no longer read (#3445).** Since 1.11 (#2992), form notification and autoresponder jobs carry the submission's id and read the submission when they run, and since 1.12 automation jobs carry the event payload sealed. Until now, the workers still read the older shapes (the submitted `data` and the autoresponder's `to` address in the job, or the automation payload in the clear) so that jobs queued before an upgrade still ran. That reading is removed.
+  - **Form mail.** A form mail job in the old shape is now cancelled unsent. It is not completed: completing it would leave no trace that the mail never went out. It is listed as a delivery failure on `/editor/mail` (platform admins) with the reason "queued by a release before 1.11".
+  - **Automation.** An automation job in the old shape is cancelled without running its rule, with the reason "event payload not available".
+  - **The job's data.** Either way, the data in the job is dropped from its row. The `data`, `to` and `payload` keys stay registered in `KilnCMS.Jobs.PrivateArgs`, so the daily scrub and the Sentry filter still cover rows that hold them.
+  - `docs/releasing.md` now covers job args as an expand/contract step. Upgrade path: [upgrade note](#legacy-job-args-removed-upgrade).
 
 
 ## Fixed
@@ -934,6 +957,36 @@ carries the reasoning.
   - `GET /ap/object/:id/:suffix` serves the suffixed object, and the outbox lists each `Create` under the id it was delivered with. Only the current id resolves; any other answers 404.
   - Documents whose `Delete` went out before this release have no record of it, so their next publish still uses the bare id ([upgrade note](#federation-objects-upgrade)). See [What federates](../federation.md#what-federates).
 
+<a id="field-delete-retype-refires"></a>
+
+- **Deleting or retyping a custom field re-fires its type (#3416).** `BustTypeRegistry` now re-fires every published document of the owning type whenever a field definition is destroyed, at any depth (top-level field, group or item-type sub-field, link field, item type), and whenever its `field_type` changes. Before, a delete re-fired only when the field carried a delivery flag, so `/api/content`, `/api/sync` and the other fired artifacts kept serving a deleted unflagged field's value — `SyncFieldValues` purges the stored key in SQL but never touches artifacts.
+  - **Retype.** The re-fire rebuilds everything the fire derives from the type (a computed value, reference and media snapshots, location, plain/portable/LLM text, search text). It does not convert the stored value: a string field retyped to integer still serves the old text until the document is edited.
+  - **Cost.** Deleting a field on a type with many published documents now queues one fire per document, as renaming one already did.
+  - No migration; rolling back is safe.
+
+<a id="custom-field-errors-translated"></a>
+
+- **Custom-field coercion errors are translated (#3324).** Every message `ApplyCustomFields` and `FieldValue` build ("must be a whole number", "must be an existing media item", "is not a sub-field of this group…", reference-list item errors, …) goes through the `errors` gettext domain, and a list item's type error names the item with the same `"%{field} item %{position}"` a value rule has used since #2683 (`FieldConstraints.item_label/2`). In fr/es one list no longer reports "item 2" next to "élément 2".
+  - The JSON:API `code`/`source.pointer` and GraphQL `code`/`fields` are unchanged; only `detail`/`message` text follows the locale. English wording is unchanged.
+  - Messages from plugin field types' `cast/2` are still the plugin's own text.
+
+<a id="visual-editing-item-lists"></a>
+
+- **Item lists are click-to-edit in visual editing (#3384).** The annotated preview (`GET /api/visual-editing/:type/:slug`) used to stega-encode a block's plain-text fields but never the prose inside its item lists. FAQ questions and answers, how-to step names and text, gallery `alt` and `caption`, and accordion panel titles and content could not be clicked. They are encoded now. So is every key a plugin block declares with `translatable: [...]` on an `{:array, :map}` field. Clicking one opens the in-context editor on its block, as for any block field.
+  - **Payload.** Each payload gains two keys, which are additive: `item`, the item's zero-based position in the delivered array, and `key`, the item key holding the value. Here `field` is the list field (`items`, `steps`, `images`, `panels`). A client that reads only `field` and `block` keeps working. Explicit annotations take `data-kiln-item`, `data-kiln-key` and now `data-kiln-locale`.
+  - **Front ends.** These strings now carry an invisible stega tail in preview mode, as heading text already does. Run one through `KilnBridge.clean()` before you use it as a React key, an anchor id, or a length, or compare it with another value. URLs and media ids in the same items are untouched.
+  - **Plugin authors.** A key named in `translatable: [...]` is now also encoded for visual editing. Leave out a key that holds an identifier the value check cannot recognize, such as a person's name used as a lookup.
+
+<a id="in-context-editor-single-locale-slug"></a>
+
+- **A locale-less link to a single-language slug opens it (#3370).** The in-context editor (`/editor/site/:type/:slug`) opened a link with no `?locale=` only when the slug's one variant was in the default locale. For a slug that exists only in, say, `fr`, it answered "No such content to edit". It now opens the one variant you can read, whatever its locale, and the edit bar shows that locale's code.
+  - A slug with variants you can read in more than one locale is still refused rather than guessed. "One" counts the variants you can read.
+
+<a id="calendar-follows-releases-and-trash"></a>
+
+- **An open calendar keeps up with releases and the trash (#3442).** The Calendar re-queries when something it plots changes, but only content writes told it so. A release's go-live chip stayed on an open grid after the release was rescheduled, started or canceled elsewhere, and a trashed page's chip stayed until some unrelated write or a reload. Dragging such a chip was refused, so nothing wrong was written; the grid was just out of date.
+  - Every release action that changes a release's state, go-live time, publish time or name now broadcasts to the org's open calendars after it commits, and so do trashing and restoring content.
+  - Nothing to do on upgrade.
 
 ## Security
 

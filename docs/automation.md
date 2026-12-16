@@ -279,10 +279,12 @@ When post.in_review        → suggest_metadata  {"to": "editors@example.com"}
   succeeded, was canceled or discarded, or failed for the last time (#2992);
   a job that fails with attempts left keeps it for the retry. Since 1.12 it
   is written sealed, so a pending job's row and Oban's `job:start` /
-  `job:stop` log lines show ciphertext; a job queued by an earlier release
-  carries it in the clear and still runs. A job whose payload can't be read
+  `job:stop` log lines show ciphertext. A job whose payload can't be read
   (sealed under a `SECRET_KEY_BASE` the deployment no longer has, or missing)
-  is canceled with a reason saying so. See
+  is canceled with a reason saying so. So is a job queued by a release
+  before 1.12, which carries it in the clear: this release no longer reads
+  that shape (#3445): upgrading from one, step through a release from 1.12.0
+  to 1.15.1 first ([Releasing](releasing.md#rolling-back-past-form-mail-jobs-that-carry-ids)). See
   [Job args retention](data-flows.md#job-args-retention).
 
 Modules: `KilnCMS.Automation` (domain + executor), `KilnCMS.Automation.Rule`

@@ -10,9 +10,14 @@ defmodule KilnCMS.Forms.NotificationWorker do
   (`KilnCMS.Forms.delivery_submission/2`). A submission deleted or marked
   spam in the meantime sends nothing.
 
-  A job queued by a release before that carries the `data` itself. It is
-  still delivered, and the `data` is dropped from its row once it finishes
-  (`KilnCMS.Jobs.PrivateArgs`).
+  A job queued by a release before 1.11 carried the `data` itself. This
+  release no longer reads that shape (#3445): such a job is cancelled, so it
+  is listed as a delivery failure on /editor/mail rather than completing
+  unsent, and its `data` is dropped from its row (`KilnCMS.Jobs.PrivateArgs`).
+  The submission itself is stored and on the form's Entries tab. Upgrading
+  from a release before 1.11 means stepping through one from 1.11 to 1.15.1
+  first (`docs/releasing.md`, "Rolling back past form mail jobs that carry
+  ids").
 
   ## Suppressed addresses (#3051)
 
@@ -20,8 +25,7 @@ defmodule KilnCMS.Forms.NotificationWorker do
   own (`KilnCMS.Mail.check_suppression/2`), is sent nothing: the job
   completes (it is not a delivery failure on /editor/mail) and logs a warning
   naming the job, the form and the site, never the address. A list that
-  cannot be read raises, so the job retries rather than sending past it. Both
-  job shapes are checked.
+  cannot be read raises, so the job retries rather than sending past it.
   """
   require Logger
 
@@ -31,6 +35,11 @@ defmodule KilnCMS.Forms.NotificationWorker do
 
   alias KilnCMS.{CMS, Forms, Mail}
   alias KilnCMS.Jobs.PrivateArgs
+
+  # The cancel reason of a pre-1.11 job, shown on /editor/mail (first line,
+  # at most 240 characters with Oban's prefix; no address).
+  @legacy_shape "queued by a release before 1.11, whose job args this release no longer " <>
+                  "reads: notification not sent; the submission is on the form's Entries tab"
 
   @impl Oban.Worker
   def perform(
@@ -49,33 +58,29 @@ defmodule KilnCMS.Forms.NotificationWorker do
     end
   end
 
-  # Queued before #2992, with the submitted data in the args. Remove once no
-  # release that wrote this shape can still have a job queued (the Pruner
-  # deletes finished rows after a week; a retrying mail job is done within a
-  # day): no earlier than the release after the one that stopped writing it.
-  def perform(%Oban.Job{args: %{"form_id" => form_id, "data" => data} = args} = job) do
+  # Queued by a release before 1.11 (#2992), with the submitted data in the
+  # args. No longer read (#3445): cancelled, not completed, so the unsent mail
+  # is listed as a delivery failure on /editor/mail instead of vanishing, and
+  # the data is dropped from the row like any finished job's.
+  def perform(%Oban.Job{args: %{"data" => _data}} = job) do
     PrivateArgs.finishing(job, PrivateArgs.keys(__MODULE__), fn ->
-      tenant = tenant(args)
-
-      with {:ok, form} <- notifying_form(form_id, tenant),
-           :ok <- Mail.check_suppression(form.notify_email, org_id: tenant) do
-        deliver(job, form, data, tenant)
-      else
-        :skip -> :ok
-        {:skip, :suppressed} -> suppressed(job, form_id, tenant)
-        {:error, error} -> {:error, error}
-      end
+      {:cancel, @legacy_shape}
     end)
   end
 
   # A job holding neither shape: a legacy job whose `data` was already dropped
   # (`PrivateArgs.finishing/3` forgets before Oban acks it, so a node lost in
-  # between leaves it executing with no data, and Lifeline re-queues it). The
-  # mail went out; nothing is left to send.
-  def perform(%Oban.Job{id: id}) do
-    # `:ok`, not `{:cancel, _}`: a cancelled `mail` job is listed as a delivery
-    # failure on /editor/mail, and nothing failed here.
-    Logger.info("form notification job #{id}: submission no longer in the job, nothing sent")
+  # between leaves it executing with no data, and Lifeline re-queues it). On
+  # this release that run was the cancel above, so its mail was not sent, but
+  # an earlier release's run may have sent it: nothing tells them apart.
+  # `:ok`, not `{:cancel, _}`, so a sent mail is not reported as failed; the
+  # warning is the trace left of an unsent one.
+  def perform(%Oban.Job{id: id, args: args}) do
+    Logger.warning(
+      "form notification job #{id} (form #{args["form_id"]}): submission no longer " <>
+        "in the job, nothing sent; if a release before 1.11 queued it, its mail never went out"
+    )
+
     :ok
   end
 

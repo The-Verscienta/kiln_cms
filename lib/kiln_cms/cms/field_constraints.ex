@@ -205,15 +205,19 @@ defmodule KilnCMS.CMS.FieldConstraints do
     if validation == %{} or blank?(item) do
       []
     else
-      field =
-        dgettext("errors", "%{field} item %{position}",
-          field: field(def, base),
-          position: index + 1
-        )
-
-      scalar(def, validation, "#{base}[#{index}]", field, item)
+      scalar(def, validation, "#{base}[#{index}]", item_label(field(def, base), index + 1), item)
     end
   end
+
+  @doc """
+  A list item named by its `position` from 1 within the field text `field`:
+  `Scores (scores) item 2`. Shared with the coercion errors of
+  `KilnCMS.CMS.Changes.ApplyCustomFields` (#3324), so a type error and a rule
+  error on the same list name the item in the same words in every locale.
+  """
+  @spec item_label(String.t(), pos_integer()) :: String.t()
+  def item_label(field, position),
+    do: dgettext("errors", "%{field} item %{position}", field: field, position: position)
 
   @doc "Check one group row's sub-field values; `path` names the row."
   @spec check_row(map(), term(), String.t()) :: [problem()]

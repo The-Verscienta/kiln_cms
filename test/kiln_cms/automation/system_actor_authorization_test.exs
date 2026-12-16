@@ -12,6 +12,7 @@ defmodule KilnCMS.Automation.SystemActorAuthorizationTest do
 
   alias KilnCMS.Automation
   alias KilnCMS.Automation.{DispatchWorker, Rule, RuleWorker}
+  alias KilnCMS.Jobs.PrivateArgs
   alias KilnCMS.SystemActor
 
   defp rule! do
@@ -72,7 +73,7 @@ defmodule KilnCMS.Automation.SystemActorAuthorizationTest do
                  Automation.with_actor(nil, fn ->
                    perform_job(DispatchWorker, %{
                      "event" => "post.published",
-                     "payload" => payload(),
+                     "sealed" => PrivateArgs.seal(payload()),
                      "org_id" => KilnCMS.Accounts.default_org_id()
                    })
                  end)

@@ -94,7 +94,7 @@ defmodule KilnCMS.Firing.Sweep do
 
     counts =
       Map.new(resources(), fn {type, resource} ->
-        {type, sweep_org(type, resource, org_id, args, :all)}
+        {type, sweep_org(type, resource, org_id, args, {:all, false})}
       end)
 
     total = counts |> Map.values() |> Enum.sum()
@@ -111,11 +111,11 @@ defmodule KilnCMS.Firing.Sweep do
 
   defp sweep(type, resource, args) do
     KilnCMS.Accounts.list_org_ids()
-    |> Enum.map(&sweep_org(type, resource, &1, args, :all))
+    |> Enum.map(&sweep_org(type, resource, &1, args, {:all, false}))
     |> Enum.sum()
   end
 
-  defp sweep_org(type, resource, org_id, args, only) do
+  defp sweep_org(type, resource, org_id, args, {only, dedupe?}) do
     # authorize?: false — kept deliberately (#1402): converting this to the firing system
     # actor would mean admitting `Checks.SystemActor` on the `Content` read
     # policy — a standing grant over every document on every site, drafts
@@ -128,16 +128,8 @@ defmodule KilnCMS.Firing.Sweep do
     |> only(only)
     |> Ash.Query.select([:id, :org_id])
     |> Ash.stream!(authorize?: false, tenant: org_id, stream_with: :full_read)
-    |> Stream.map(fn record ->
-      args
-      |> Map.merge(%{"org_id" => record.org_id, "type" => to_string(type), "id" => record.id})
-      |> FireWorker.new()
-    end)
-    |> Stream.chunk_every(@chunk)
-    |> Enum.reduce(0, fn jobs, count ->
-      Oban.insert_all(jobs)
-      count + length(jobs)
-    end)
+    |> Stream.map(&{&1.org_id, to_string(type), &1.id})
+    |> enqueue(args, dedupe?)
   end
 
   @doc """
@@ -155,12 +147,18 @@ defmodule KilnCMS.Firing.Sweep do
       are the rows a field's `:fallback` mode can fill (#2905). The default
       locale ends every chain, so its artifacts never inherit
       (`KilnCMS.I18n.RefireInheritingWorker` skips it for the same reason).
+    * `:dedupe` (default `false`) — skip a document that already has a fire
+      waiting to start (`KilnCMS.Firing.FireWorker.enqueue_backfill/2` with
+      `change: true`), so a burst of sweeps of one type (a field-sync import
+      deleting several fields, #3416) queues each document once, not once
+      per sweep. A fire already running does not count: it may have read the
+      row before the change that asked for this sweep.
   """
   @spec sweep_type(Ash.UUID.t(), String.t() | atom(), keyword()) :: non_neg_integer()
   def sweep_type(org_id, type_name, opts \\ [])
       when is_binary(type_name) or is_atom(type_name) do
     type_str = to_string(type_name)
-    only = Keyword.get(opts, :only, :all)
+    only = {Keyword.get(opts, :only, :all), Keyword.get(opts, :dedupe, false)}
 
     case Enum.find(KilnCMS.CMS.ContentTypes.all(), fn ct -> to_string(ct.type) == type_str end) do
       %{type: type, resource: resource} ->
@@ -178,7 +176,7 @@ defmodule KilnCMS.Firing.Sweep do
     end
   end
 
-  defp sweep_dynamic_type(org_id, type_definition_id, only) do
+  defp sweep_dynamic_type(org_id, type_definition_id, {only, dedupe?}) do
     # authorize?: false — as in `sweep_org/5` above: a system content grant
     # would cover every draft on every site, while this is one tenant,
     # published only, ids only — and one dynamic type narrower.
@@ -187,15 +185,33 @@ defmodule KilnCMS.Firing.Sweep do
     |> only(only)
     |> Ash.Query.select([:id, :org_id])
     |> Ash.stream!(authorize?: false, tenant: org_id, stream_with: :full_read)
-    |> Stream.map(fn record ->
-      FireWorker.new(%{"org_id" => record.org_id, "type" => "entry", "id" => record.id})
-    end)
-    |> Stream.chunk_every(@chunk)
-    |> Enum.reduce(0, fn jobs, count ->
-      Oban.insert_all(jobs)
-      count + length(jobs)
-    end)
+    |> Stream.map(&{&1.org_id, "entry", &1.id})
+    |> enqueue(%{}, dedupe?)
   end
+
+  # Fire jobs for `{org_id, type, id}` targets, `@chunk` at a time. Counts
+  # the jobs inserted.
+  defp enqueue(targets, args, dedupe?) do
+    targets
+    |> Stream.chunk_every(@chunk)
+    |> Enum.reduce(0, fn chunk, count -> count + insert(chunk, args, dedupe?) end)
+  end
+
+  defp insert(chunk, args, false) do
+    chunk
+    |> Enum.map(fn {org_id, type, id} ->
+      args
+      |> Map.merge(%{"org_id" => org_id, "type" => type, "id" => id})
+      |> FireWorker.new()
+    end)
+    |> Oban.insert_all()
+
+    length(chunk)
+  end
+
+  # Only `sweep_type/3` asks for this, and its jobs carry no extra args.
+  defp insert(chunk, args, true) when map_size(args) == 0,
+    do: FireWorker.enqueue_backfill(chunk, change: true)
 
   # `is_nil/1` too, to keep the rows `RefireInheritingWorker` keeps: SQL's
   # `!=` would drop a row with no locale.

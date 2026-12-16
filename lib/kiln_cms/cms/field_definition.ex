@@ -729,11 +729,6 @@ defmodule KilnCMS.CMS.FieldDefinition do
     # (#2044): it is private whatever was submitted.
     change KilnCMS.CMS.Changes.PrivateUserField
 
-    # Whether a type is event-shaped (#480) is decided by whether it carries a
-    # `datetime_range` field, so the cached answer has to drop on a field write,
-    # not only on a type write.
-    change KilnCMS.CMS.Changes.BustTypeRegistry, on: [:create, :update, :destroy]
-
     # Versions are hash-chained and keep the key a field had when they were
     # saved, so a rename is written down here (`former_names`, #3371) for a
     # restore to translate the old key back to the field's current name.
@@ -751,10 +746,23 @@ defmodule KilnCMS.CMS.FieldDefinition do
     # edit came to destroy three paragraphs of prose. A rename never asked for
     # that at all; a destroy did, but here, not months later.
     #
-    # Declared last: its rewrite runs in this write's transaction (#3372),
-    # locks every row that carries the key and holds them to the commit, so a
-    # cheaper refusal above (a section layout that cannot follow) comes first.
+    # Declared after every change that can refuse: its rewrite runs in this
+    # write's transaction (#3372), locks every row that carries the key and
+    # holds them to the commit, so a cheaper refusal above (a section layout
+    # that cannot follow) comes first.
     change KilnCMS.CMS.Changes.SyncFieldValues, on: [:update, :destroy]
+
+    # Whether a type is event-shaped (#480) is decided by whether it carries a
+    # `datetime_range` field, so the cached answer has to drop on a field write,
+    # not only on a type write.
+    #
+    # Declared AFTER `SyncFieldValues` (#3416): hooks run in declaration order,
+    # and the re-fire sweep this queues must follow the sync's purge, rename or
+    # reshape of the stored values. Queued first, a fire could read a row
+    # before the rewrite is visible and re-deliver the value the change
+    # removed, with nothing to fire it again. It refuses nothing, so it does
+    # not undo the ordering above.
+    change KilnCMS.CMS.Changes.BustTypeRegistry, on: [:create, :update, :destroy]
   end
 
   validations do
