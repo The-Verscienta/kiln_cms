@@ -98,6 +98,33 @@ defmodule KilnCMS.CacheIsolationTest do
       end
     end
 
+    # #3314: one key per owner, so not among the reflected `*_key/1` keys.
+    test "drops the default org's cached custom-field definitions, every owner" do
+      org_id = Accounts.default_org_id()
+      other = Ash.UUID.generate()
+
+      keys =
+        for owner <- ["type:page", "all_dynamic", "definition:#{Ash.UUID.generate()}"],
+            do: {owner, Cache.field_definitions_key(org_id, owner)}
+
+      other_key = Cache.field_definitions_key(other, "type:page")
+      poison(keys ++ [{:other, other_key}])
+
+      for {owner, key} <- keys do
+        assert {:ok, @poison} = cached(key),
+               "could not poison #{owner} — this test proves nothing"
+      end
+
+      DataCase.bust_default_org_aggregates()
+
+      for {owner, key} <- keys do
+        assert {:ok, nil} = cached(key),
+               "the default org's #{owner} field definitions survived the per-test reset"
+      end
+
+      assert {:ok, @poison} = cached(other_key), "the reset reached beyond the default org"
+    end
+
     test "leaves another org's identically-shaped keys alone" do
       other = Ash.UUID.generate()
       keys = other |> DataCase.org_aggregate_keys() |> poison()
