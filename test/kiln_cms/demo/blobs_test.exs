@@ -126,4 +126,59 @@ defmodule KilnCMS.Demo.BlobsTest do
                {:ok, ~w(orig-a.png poster-a.jpg small-a.webp trashed.png)}
     end
   end
+
+  describe "check_files/0" do
+    test "names files the database references that the store doesn't have",
+         %{public: public, private: private} do
+      put!(public, "here.png")
+      put!(public, "small-here.webp")
+      put!(private, "quarantined.mp4")
+      File.write!(Path.join(public, "empty.txt"), "")
+
+      Ash.Seed.seed!(MediaItem, %{
+        filename: "here.png",
+        url: "/uploads/here.png",
+        storage_key: "here.png",
+        variants: %{
+          "small" => %{"key" => "small-here.webp"},
+          "card" => %{"key" => "card-gone.webp"}
+        }
+      })
+
+      Ash.Seed.seed!(MediaItem, %{
+        filename: "gone.png",
+        url: "/uploads/gone.png",
+        storage_key: "gone.png"
+      })
+
+      # On the private side only, as a quarantined upload is.
+      Ash.Seed.seed!(MediaItem, %{
+        filename: "quarantined.mp4",
+        url: "/uploads/quarantined.mp4",
+        storage_key: "quarantined.mp4"
+      })
+
+      # An empty file is there, not missing.
+      Ash.Seed.seed!(MediaItem, %{
+        filename: "empty.txt",
+        url: "/uploads/empty.txt",
+        storage_key: "empty.txt"
+      })
+
+      # In an image backend: its file was never in this store, so it isn't checked.
+      Ash.Seed.seed!(MediaItem, %{
+        filename: "remote.png",
+        url: "https://images.example/remote.png",
+        storage_key: "remote-key",
+        image_backend: "cloudinary"
+      })
+
+      assert Blobs.check_files() ==
+               {:ok, %{missing: ~w(card-gone.webp gone.png), unchecked: []}}
+    end
+
+    test "with no media, nothing is missing" do
+      assert Blobs.check_files() == {:ok, %{missing: [], unchecked: []}}
+    end
+  end
 end

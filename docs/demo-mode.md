@@ -162,6 +162,17 @@ mistakenly shares a bucket deletes nothing another deployment wrote. The one
 leftover is an upload that failed before any row or deferral recorded it, the
 same residue production has.
 
+The opposite failure is a golden snapshot whose rows point at files the store
+never had, or no longer has: every reset then restores broken images, and the
+restore itself succeeds (#2155). So `capture_golden!` reads one byte of every
+file the database references in the operator's store and refuses to capture
+while any is missing, naming them. Re-upload or delete those media items, or
+pass `allow_missing_media: true` to capture anyway. Each reset runs the same
+check against the restored database and logs what is missing (`media files
+missing` in `reset!`'s summary). A file that couldn't be checked (a timeout, a
+`5xx`, a `403`) is reported but never counted as missing. Image-backend files
+and a site's own store aren't checked: golden media isn't kept in either.
+
 ### 4. Guard rails
 
 `KilnCMS.Demo.Guard` re-checks at **every** reset, not once at boot:
@@ -270,6 +281,9 @@ verified:
 ```bash
 /app/bin/kiln_cms rpc 'KilnCMS.Demo.capture_golden!()'
 ```
+
+It refuses if any media item references a file that isn't in storage
+([Media](#3-media)).
 
 The capture's `pg_dump` gives up on a table lock after
 `BACKUP_LOCK_WAIT_SECONDS` (default 600), and the error then reads "pg_dump
