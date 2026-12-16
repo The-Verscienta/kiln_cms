@@ -14,8 +14,9 @@ defmodule KilnCMS.Newsletter.ConfirmationThrottle do
     * at most **three per day**,
 
   per address **per site**. The key is the site's id and the address in a
-  canonical form (`key/2`): trimmed, lower-cased, with any `+tag` dropped from
-  the local part and any trailing dot from the domain. So `victim+1@x.com` and
+  canonical form (`key/2`, `KilnCMS.Mail.canonical_mailbox/1`): trimmed,
+  lower-cased, with any `+tag` dropped from the local part and any trailing
+  dot from the domain. So `victim+1@x.com` and
   `victim@x.com.` spend `victim@x.com`'s budget, though each is its own
   subscriber row. The cost: a variant's sign-up can withhold the plain
   address's own first mail, and the link the variant was mailed confirms the
@@ -126,23 +127,7 @@ defmodule KilnCMS.Newsletter.ConfirmationThrottle do
   # The budget's key. Exported for tests, which pre-spend a window.
   @spec key(String.t(), String.t() | Ash.CiString.t()) :: String.t()
   def key(org_id, email) do
-    "#{org_id}:#{canonical(email)}"
-  end
-
-  # `victim+tag@Example.com.` -> `victim@example.com`. Only the forms every
-  # mail system treats as one mailbox: subaddress tags and the root dot.
-  defp canonical(email) do
-    normalized = email |> to_string() |> String.trim() |> String.downcase()
-
-    case String.split(normalized, "@") do
-      [local, domain] ->
-        [mailbox | _tag] = String.split(local, "+", parts: 2)
-        mailbox = if mailbox == "", do: local, else: mailbox
-        mailbox <> "@" <> String.trim_trailing(domain, ".")
-
-      _other ->
-        normalized
-    end
+    "#{org_id}:#{KilnCMS.Mail.canonical_mailbox(email)}"
   end
 
   @doc false

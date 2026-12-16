@@ -29880,6 +29880,11 @@ msgstr "Ce site n'a pas d'administrateurs à lui."
 msgid "This site has no tags yet."
 msgstr "Ce site n'a pas encore d'étiquettes."
 
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "This site has sent that address too many invitations in the last hour."
+msgstr "Ce site a envoyé trop d’invitations à cette adresse au cours de la dernière heure."
+
 #: lib/kiln_cms_web/live/compliance_live.ex
 #: lib/kiln_cms_web/live/feed_settings_live.ex
 #: lib/kiln_cms_web/live/locale_settings_live.ex

@@ -785,6 +785,32 @@ defmodule KilnCMS.Mail do
     do: address |> String.split("@") |> List.last() |> String.downcase()
 
   @doc """
+  The mailbox an address delivers to, for keying a per-address mail budget:
+  trimmed, lower-cased, with any `+tag` dropped from the local part and any
+  trailing dot from the domain. `Victim+1@Example.com.` -> `victim@example.com`.
+
+  A local part that is all tag (`+x@`) is kept whole, and anything without
+  exactly one `@` is only trimmed and lower-cased.
+
+  One copy, so the budgets that fold the tag (the newsletter confirmation
+  mail, a site's invitations) agree on what one mailbox is.
+  """
+  @spec canonical_mailbox(String.t() | Ash.CiString.t()) :: String.t()
+  def canonical_mailbox(address) do
+    normalized = address |> to_string() |> String.trim() |> String.downcase()
+
+    case String.split(normalized, "@") do
+      [local, domain] ->
+        [mailbox | _tag] = String.split(local, "+", parts: 2)
+        mailbox = if mailbox == "", do: local, else: mailbox
+        mailbox <> "@" <> String.trim_trailing(domain, ".")
+
+      _other ->
+        normalized
+    end
+  end
+
+  @doc """
   Deliver synchronously, bypassing the queue — the admin "send test email"
   path, where the operator wants the SMTP outcome (receipt or error) now
   instead of a retrying background job.

@@ -356,83 +356,219 @@ defmodule KilnCMS.Accounts.InvitationBudgetTest do
   The per-address invitation mail budget (#2135) is spent by invites and
   resends, and a refusal is named to the admin rather than dropped.
 
-  `async: false`: it narrows `KilnCMS.Accounts.AccountThrottle`'s mail budget
-  with `Application.put_env`, which is node-wide.
+  Split by who sends: a platform admin spends the operator's share, anyone
+  else their site's own share and then a ceiling across sites
+  (`KilnCMS.Accounts.AccountThrottle.allow_site_invitation?/2`). So one site's
+  invitations never refuse another site's, or the platform admins'.
+
+  `async: false`: it narrows `KilnCMS.Accounts.AccountThrottle`'s mail budgets
+  with `Application.put_env`, which is node-wide. The console host is
+  declared, so a platform admin's power is not withheld while several sites
+  exist.
   """
   use KilnCMS.DataCase, async: false
+
+  import KilnCMS.OrgFixtures, only: [org: 1]
 
   alias KilnCMS.Accounts
   alias KilnCMS.Accounts.AccountThrottle
   alias KilnCMS.Accounts.Errors.InvitationRefused
+  alias KilnCMS.Accounts.Invitations
 
   @moduletag :capture_log
+  @moduletag :console_host_declared
 
+  # The operator's share and each site's share are 2; the ceiling across
+  # sites is 4, so two sites fill it.
   setup do
     original = Application.get_env(:kiln_cms, AccountThrottle, [])
-    Application.put_env(:kiln_cms, AccountThrottle, Keyword.put(original, :mail_budget, 2))
+
+    Application.put_env(
+      :kiln_cms,
+      AccountThrottle,
+      Keyword.merge(original,
+        mail_budget: 2,
+        invitation_site_mail_budget: 2,
+        invitation_tenant_ceiling: 4
+      )
+    )
+
     on_exit(fn -> Application.put_env(:kiln_cms, AccountThrottle, original) end)
-    :ok
+
+    # A test fills a window and expects the next send refused.
+    KilnCMS.ChallengeFixtures.pin_windows!([:mail])
   end
 
-  test "a site admin over the address's budget is told only that it couldn't be sent" do
-    site = KilnCMS.OrgFixtures.org("budget-site")
+  defp uniq, do: System.unique_integer([:positive])
 
-    site_admin =
-      Ash.Seed.seed!(Accounts.User, %{
-        email: "budget-site-admin-#{System.unique_integer([:positive])}@example.com",
-        hashed_password: Bcrypt.hash_pwd_salt("password123456"),
-        confirmed_at: DateTime.utc_now(),
-        role: :viewer
-      })
+  # A fresh address, with every budget it can spend here forgotten afterwards.
+  defp address(sites) do
+    email = "budget-#{uniq()}@example.com"
 
-    Ash.Seed.seed!(KilnCMS.Accounts.OrgMembership, %{
+    on_exit(fn ->
+      AccountThrottle.reset(email)
+      Enum.each(sites, &AccountThrottle.forget_site_invitation(&1.id, email))
+    end)
+
+    email
+  end
+
+  defp user(role) do
+    Ash.Seed.seed!(Accounts.User, %{
+      email: "budget-#{role}-#{uniq()}@example.com",
+      hashed_password: Bcrypt.hash_pwd_salt("password123456"),
+      confirmed_at: DateTime.utc_now(),
+      role: role
+    })
+  end
+
+  defp site_admin(site) do
+    admin = user(:viewer)
+
+    Ash.Seed.seed!(Accounts.OrgMembership, %{
       organization_id: site.id,
-      user_id: site_admin.id,
+      user_id: admin.id,
       role: :admin
     })
 
-    email = "budget-site-#{System.unique_integer([:positive])}@example.com"
-    on_exit(fn -> AccountThrottle.reset(email) end)
-
-    # Spent by other sites' invitations: the budget is per address, instance-wide.
-    assert AccountThrottle.allow_mail?(:invitation, email)
-    assert AccountThrottle.allow_mail?(:invitation, email)
-
-    assert {:error, error} =
-             Accounts.invite_to_org(
-               %{organization_id: site.id, email: email, role: :editor},
-               actor: site_admin,
-               tenant: site
-             )
-
-    assert InvitationRefused.in?(error, :undeliverable)
-    refute InvitationRefused.in?(error, :mail_budget)
+    admin
   end
 
-  test "the third send within the window is refused by name" do
-    admin =
-      Ash.Seed.seed!(Accounts.User, %{
-        email: "budget-admin-#{System.unique_integer([:positive])}@example.com",
-        hashed_password: Bcrypt.hash_pwd_salt("password123456"),
-        confirmed_at: DateTime.utc_now(),
-        role: :admin
-      })
+  defp invite(actor, site, email),
+    do:
+      Accounts.invite_to_org(%{organization_id: site.id, email: email, role: :editor},
+        actor: actor,
+        tenant: site
+      )
 
-    email = "budget-#{System.unique_integer([:positive])}@example.com"
-    on_exit(fn -> AccountThrottle.reset(email) end)
+  defp resend(invitation, actor, site),
+    do: Accounts.resend_invitation(invitation, %{}, actor: actor, tenant: site)
+
+  # Two sends to `email` from `site`: its whole share.
+  defp spend_share!(actor, site, email) do
+    assert {:ok, invitation} = invite(actor, site, email)
+    assert {:ok, resent} = resend(invitation, actor, site)
+    resent
+  end
+
+  test "a site admin is not refused because the platform admins spent the address's share" do
+    site = org("budget-site")
+    admin = site_admin(site)
+    email = address([site])
+
+    assert AccountThrottle.allow_mail?(:invitation, email)
+    assert AccountThrottle.allow_mail?(:invitation, email)
+    refute AccountThrottle.allow_mail?(:invitation, email)
+
+    assert {:ok, _invitation} = invite(admin, site, email)
+  end
+
+  test "one site spending its share leaves other sites and the platform admins free to invite" do
+    [a, b] = [org("budget-a"), org("budget-b")]
+    [admin_a, admin_b] = [site_admin(a), site_admin(b)]
+    email = address([a, b])
+
+    resent = spend_share!(admin_a, a, email)
+
+    # A's own third send is refused by name: it is A's own sending.
+    assert {:error, error} = resend(resent, admin_a, a)
+    assert InvitationRefused.in?(error, :mail_budget)
+
+    assert {:ok, _invitation} = invite(admin_b, b, email)
+
+    assert {:ok, _invitation} =
+             Accounts.invite_to_org(
+               %{organization_id: Accounts.default_org_id(), email: email},
+               actor: user(:admin)
+             )
+  end
+
+  test "the platform admins spending their share leaves a site free to invite" do
+    site = org("budget-reverse")
+    platform = user(:admin)
+    email = address([site])
 
     invitation =
       Accounts.invite_to_org!(%{organization_id: Accounts.default_org_id(), email: email},
-        actor: admin
+        actor: platform
       )
 
-    resent = Accounts.resend_invitation!(invitation, %{}, actor: admin)
-
-    assert {:error, error} = Accounts.resend_invitation(resent, %{}, actor: admin)
+    resent = Accounts.resend_invitation!(invitation, %{}, actor: platform)
+    assert {:error, error} = Accounts.resend_invitation(resent, %{}, actor: platform)
     assert InvitationRefused.in?(error, :mail_budget)
 
-    # The refused resend changed nothing: the last mailed link still works.
-    assert KilnCMS.Accounts.Invitations.peek(resent.__metadata__.token)
+    assert {:ok, _invitation} = invite(site_admin(site), site, email)
+  end
+
+  test "the default site's own admin spends that site's share, not the platform admins'" do
+    default = Accounts.default_org()
+    platform = user(:admin)
+    email = address([default])
+
+    assert AccountThrottle.allow_mail?(:invitation, email)
+    assert AccountThrottle.allow_mail?(:invitation, email)
+
+    admin = site_admin(default)
+    resent = spend_share!(admin, default, email)
+    assert {:error, error} = resend(resent, admin, default)
+    assert InvitationRefused.in?(error, :mail_budget)
+
+    # …and the platform admins' share was spent before any of it.
+    assert {:error, error} = Accounts.resend_invitation(resent, %{}, actor: platform)
+    assert InvitationRefused.in?(error, :mail_budget)
+  end
+
+  test "over the ceiling across sites, a site's first send goes and its resend is undeliverable" do
+    [a, b, c] = [org("budget-ca"), org("budget-cb"), org("budget-cc")]
+    admin_c = site_admin(c)
+    email = address([a, b, c])
+
+    spend_share!(site_admin(a), a, email)
+    spend_share!(site_admin(b), b, email)
+
+    # The ceiling is full, but this is c's first send to the address this
+    # window: it always goes.
+    assert {:ok, invitation} = invite(admin_c, c, email)
+    token = invitation.__metadata__.token
+
+    # Every later send meets the ceiling, so c is told only that it could not
+    # be sent: c itself has sent one invitation, not its share.
+    for _ <- 1..3 do
+      assert {:error, error} = resend(invitation, admin_c, c)
+      assert InvitationRefused.in?(error, :undeliverable)
+      refute InvitationRefused.in?(error, :mail_budget)
+    end
+
+    # The refused resend rotated nothing: the mailed link still works.
+    assert Invitations.peek(token).id == invitation.id
+  end
+
+  test "a site's resend spends its share, and a refused one keeps the mailed link" do
+    site = org("budget-resend")
+    admin = site_admin(site)
+    email = address([site])
+
+    resent = spend_share!(admin, site, email)
+
+    assert {:error, error} = resend(resent, admin, site)
+    assert InvitationRefused.in?(error, :mail_budget)
+    assert Invitations.peek(resent.__metadata__.token).id == resent.id
+  end
+
+  test "a +tag spends the plain address's share and ceiling" do
+    [a, b, c] = [org("budget-ta"), org("budget-tb"), org("budget-tc")]
+    [admin_a, admin_c] = [site_admin(a), site_admin(c)]
+    email = address([a, b, c])
+    [local, domain] = String.split(email, "@")
+
+    spend_share!(admin_a, a, "#{local}+1@#{domain}")
+    assert {:error, error} = invite(admin_a, a, email)
+    assert InvitationRefused.in?(error, :mail_budget)
+
+    spend_share!(site_admin(b), b, "#{local}+2@#{domain}")
+    assert {:ok, invitation} = invite(admin_c, c, email)
+    assert {:error, error} = resend(invitation, admin_c, c)
+    assert InvitationRefused.in?(error, :undeliverable)
   end
 end
 
