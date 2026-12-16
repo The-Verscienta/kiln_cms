@@ -116,7 +116,14 @@ build if a resource is ever registered without that authorizer.
 - **Authorization** — per-resource `policies`, field policies hiding `role` and
   author PII, a `state == :published` filter as the public-read boundary, the
   orthogonal audience axis, granular per-type and per-field editor grants, and
-  block-level `editable_by` field policies (below). Backed by the policy test
+  block-level `editable_by` field policies (below). The per-type read scope
+  (`readable_types`) also covers what hangs off content by type: comment
+  threads and tasks are filtered by their stored `content_type`
+  (`KilnCMS.CMS.EditorialReadScope`), whatever the document's state, so a
+  scoped editor who can read a published page of another type still gets none
+  of its editorial discussion. Mention rosters, assignee pickers and comment
+  and task mail apply the same rule to recipients, and queued mail asks again
+  when it is sent. Backed by the policy test
   suite and [`policy-matrix.md`](policy-matrix.md).
 - **API-key scoping** — keys store only a SHA-256 hash, carry an immutable
   `:read` / `:read_write` / `:draft_write` access scope, require an expiry, and

@@ -61,6 +61,12 @@ Long form: [docs/changelog/unreleased.md](docs/changelog/unreleased.md) —
 the Unreleased entries as they were written when each change merged.
 Every summary line below that was shortened links to its own entry there.
 
+### Upgrade notes
+
+- **Editors whose `readable_types` scope leaves a content type out don't see, join or get mail about its comments and tasks, published content included; viewers are not mentionable and get no comment mail.**
+  Tasks already assigned to such an editor leave their queue and digest; admins still see them. Widen the role's or member's read scope on `/editor/team` where that is wanted. No migration; rolling back is safe.
+  ([long form](docs/changelog/unreleased.md#editorial-read-scope-upgrade))
+
 ### Added
 
 - **`KILN_CRYPTO_PROFILE=pq_required` refuses classical key exchange on Postgres, the mail relays, backup destinations and webhooks (TLS 1.3 with `x25519mlkem768` only; SSH `mlkem768x25519-sha256`), and refuses to boot without the hybrid.**
@@ -72,6 +78,8 @@ Every summary line below that was shortened links to its own entry there.
 
 ### Changed
 
+- **Comments and tasks follow the editorial read scope (`readable_types`): an editor sees, adds to, assigns and works on the discussions and tasks of the content types their scope covers, and mentions, task pickers and comment and task mail follow the same rule.**
+  ([long form](docs/changelog/unreleased.md#editorial-read-scope))
 - **New guide, [Post-quantum key exchange](docs/post-quantum.md): which edges negotiate `X25519MLKEM768` and how to check from outside, the Postgres 18 `ssl_groups` setting it needs (its default leaves the hybrid out), and a checklist for sites that hold health data. Docs only.**
   ([#3823](https://github.com/The-Verscienta/kiln_cms/issues/3823))
 - **Human verification guide: how a server relaying form submissions passes the visitor's IP (`TRUSTED_PROXIES` and `X-Forwarded-For`), and the one honeypot answer a bot can tell apart. Docs only.**

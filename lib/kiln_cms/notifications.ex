@@ -82,11 +82,13 @@ defmodule KilnCMS.Notifications do
 
   It re-checks each event's own rule too (#3037, `entitled/3`), through the
   same functions the enqueue used (`KilnCMS.Accounts.Scoping.has_tier?/3`,
-  `comment_audience_ids/2`, `mention_roster_member?/2`), so the two sides
+  `comment_audience_ids/2`, `mention_roster_member?/3`), so the two sides
   cannot drift: a review request goes only to someone still an admin of the
   site, a published or returned-to-draft notice only to the content's author
   now, a comment notice only to someone still on the thread or the author,
-  and a mention only to someone still on the mention roster.
+  and a mention only to someone still on the mention roster. Every comment
+  event also needs the recipient to be able to open the comment's content
+  type (`KilnCMS.CMS.EditorialReadScope.reader?/3`).
 
   Best-effort, like the other two: a notification that cannot be written is
   logged and dropped, never raised into the editorial action that caused it.

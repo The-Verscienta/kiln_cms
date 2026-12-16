@@ -5,6 +5,17 @@ The long-form entries behind the Unreleased section of
 merged. `CHANGELOG.md` carries the one-line summary of each; this file
 carries the reasoning.
 
+## Upgrade notes
+
+<a id="editorial-read-scope-upgrade"></a>
+
+- **Scoped editors see the comments and tasks of their own content types only, and viewers are out of mentions and comment mail.** What to check after upgrading, on any site that sets `readable_types` on a custom role, a membership or an account (see [Comments and tasks follow the editorial read scope](#editorial-read-scope) below for the rule itself):
+  - **Scoped editors.** An editor whose read scope (`readable_types`, plus any type named in an explicit `editable_types`) leaves a content type out doesn't see that type's discussion threads, pins or tasks, can't add to or resolve its threads or assign, edit, complete or reopen its tasks, and gets no comment, mention or task mail for it. This holds for published documents of that type too: the editor can open one, and its discussion panel says "Your role doesn't include discussions on this content type." Admins, and editors with an empty `readable_types` (no restriction), are unaffected.
+  - **Tasks already assigned.** A task on a type its assignee's scope leaves out stays assigned but drops out of that person's `/editor/tasks`, calendar, sidebar count and daily digest, and its queued assignment mail isn't sent. Admins and in-scope editors still see it, under **Team workload** on `/editor/tasks` and on the document, and can close it there with **Mark done** and assign a new task to someone who can open the type.
+  - **Viewers.** A viewer can't open a discussion, so they aren't on the `@` roster and get no comment mail. A mention of a viewer reaches nobody; where a viewer and an editor share a handle, it reaches the editor.
+  - **What to do.** If an editor should keep a type's discussions, widen their read scope on `/editor/team`: under **Content types they may read in the editor**, tick the type on their custom role or in their member override (see [Scope a custom role](../granular-rbac.md#scope-a-custom-role)). Automation rules that assign lifecycle tasks fall back to the rule's own assignee when the author can't open the type, so check that assignee's scope too.
+  - No migration and no setting. Queued mail keeps its shape, so rolling the pin back needs no other step.
+
 ## Added
 
 <a id="audiences-changed-event"></a>
@@ -15,6 +26,17 @@ carries the reasoning.
   - Raises no security alert. No migration, no setting. See [security-events.md](../security-events.md).
 
 ## Changed
+
+<a id="editorial-read-scope"></a>
+
+- **Comments and tasks follow the editorial read scope (`readable_types`).** A comment or task points at its content by type and id, and who reads and works on it is decided by that type, the same way the content editor's drafts are:
+  - **The rule.** An admin (by effective tier on the site) reads every type. An editor reads a type whose scope group is in their `readable_types`, or in an explicit `editable_types` entry; an empty `readable_types` is no restriction. Anyone else, viewers included, reads none. Built-in types are their own group; every admin-defined type, archived ones included, is the `entry` group; a type name the site doesn't know is readable only with an unrestricted scope. The rule is by type, not by document state, so a published document's discussion and tasks follow it as its drafts do.
+  - **Where it applies.** Threads, pins in the editor and the shared preview, the composer, resolving and reopening, the document's tasks and the **+ Assign** form, `/editor/tasks` (**My tasks** and **Team workload**), task due dates on the calendar, the overview's discussion and task counts, and the sidebar's task count. On a published document of a type outside their scope, an editor sees "Your role doesn't include discussions on this content type." in place of the composer, and no task form.
+  - **Assignees.** A task's assignee must be able to open its type: assigning or reassigning it to anyone else is refused with "can't open tasks on this content type" on `assignee_id`, and the content editor's assignee picker leaves them out. Changing a task's due date or completing it is not affected by the assignee's scope. An automation rule that opens a lifecycle review task gives it to the content's author only when the author can open the type, then to the rule's own assignee under the same test, and otherwise opens none (the rule's **Try it** preview reports that nobody could hold the task).
+  - **Mentions.** The `@` roster for a comment is the site's members who can open a thread on that comment's type, so viewers and out-of-scope editors are neither suggested nor notified. `KilnCMS.Notifications.mention_roster/2` and `fetch_mention_roster/2` take the content type (they replace the one-argument forms), and `mention_roster_member?/3` takes it last.
+  - **Mail when it is sent.** Comment, mention, task-assigned and digest mail checks the recipient's scope again when the job runs: someone whose scope has narrowed away from the type is skipped (`:cannot_read_thread` for comment mail, `:cannot_read_task` for task mail), and a digest drops those lines. Thread notices go only to participants and the content's author who can still open the thread.
+  - For developers: `KilnCMS.CMS.EditorialReadScope` holds the rule (`allowed/2`, `reader?/3`, `readers/3`), `KilnCMS.CMS.Checks.EditorialAnchorReadable` is the policy check on `Comment` and `Task`, and `KilnCMS.CMS.Validations.AssigneeReadsContentType` vets the assignee. See [Who can see a discussion](../comments.md#who-can-see-a-discussion) and the [policy matrix](../policy-matrix.md#editorial-discussions-and-tasks).
+  - No migration, no setting, no API change: comments and tasks are not exposed through JSON:API, GraphQL or MCP.
 
 <a id="relay-visitor-ip-and-honeypot-docs"></a>
 
