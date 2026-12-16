@@ -61,6 +61,12 @@ Long form: [docs/changelog/unreleased.md](docs/changelog/unreleased.md) —
 the Unreleased entries as they were written when each change merged.
 Every summary line below that was shortened links to its own entry there.
 
+### Upgrade notes
+
+- **Newsletter confirmations and form autoresponders past new hourly ceilings and a per-address daily budget are withheld without telling anyone; check the defaults against your traffic: `KILN_ANONYMOUS_MAIL_SITE_HOURLY` 300, `KILN_ANONYMOUS_MAIL_INSTANCE_HOURLY` 10000, `KILN_NEWSLETTER_CONFIRM_ADDRESS_DAILY` 5.**
+  Watch the warning log line or the `[:kiln_cms, :anonymous_mail, :withheld]` event. No migration; rolling back is safe.
+  ([long form](docs/changelog/unreleased.md#anonymous-mail-ceilings-upgrade))
+
 ### Added
 
 - **`KILN_CRYPTO_PROFILE=pq_required` refuses classical key exchange on Postgres, the mail relays, backup destinations and webhooks (TLS 1.3 with `x25519mlkem768` only; SSH `mlkem768x25519-sha256`), and refuses to boot without the hybrid.**
@@ -76,6 +82,9 @@ Every summary line below that was shortened links to its own entry there.
   ([#3823](https://github.com/The-Verscienta/kiln_cms/issues/3823))
 - **Human verification guide: how a server relaying form submissions passes the visitor's IP (`TRUSTED_PROXIES` and `X-Forwarded-For`), and the one honeypot answer a bot can tell apart. Docs only.**
   (part of [#2503](https://github.com/The-Verscienta/kiln_cms/issues/2503) · [long form](docs/changelog/unreleased.md#relay-visitor-ip-and-honeypot-docs))
+- **Newsletter confirmation mail and form autoresponders count against hourly ceilings per site and per deployment, and one address gets at most five confirmation mails a day from all sites together.**
+  Past a limit only that mail is withheld; the page the visitor sees is unchanged. Per-address budgets now treat Gmail's dots and `googlemail.com` as one mailbox.
+  ([long form](docs/changelog/unreleased.md#anonymous-mail-ceilings))
 
 ### Fixed
 

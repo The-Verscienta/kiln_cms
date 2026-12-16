@@ -70,12 +70,12 @@ the router so preflights are answered before route matching).
 | Security posture (monitoring) | `GET /api/security/posture` (#2521) | **JWT or API key of an administrator of the request's site required** (never a `:draft_write` key); behind the site's admin allowlist, checked first | `:api` |
 | Plugin health (monitoring) | `GET /api/security/plugin-health` (#2571) | **JWT or API key of a platform administrator required** (a site administrator is refused; never a `:draft_write` key); behind the host site's admin allowlist, checked first; answers from the node's cache and never makes an outbound request | `:api` |
 | Plugin health check (monitoring) | `POST /api/security/plugin-health/check` (#3136) | **JWT or `read_write` API key of a platform administrator required** (a site administrator, a `read` key and a `:draft_write` key are refused; a platform administrator too while the console shares an origin, ADR 0093); behind the host site's admin allowlist, checked first; starts a forced plugin health check on the node in the background (hex.pm and the notices feed), at most once a minute per node, a floor shared with **Check plugins now**; answers `202` at once and logs the caller's id | `:api` |
-| Public forms | `GET /api/forms/:slug`, `POST /forms/:slug`, `POST /api/forms/:slug` | none (no CSRF by design) | `:form` |
+| Public forms | `GET /api/forms/:slug`, `POST /forms/:slug`, `POST /api/forms/:slug` | none (no CSRF by design) | `:form`; the autoresponder also has a per-address budget per site (`KilnCMS.Forms.AutoresponderThrottle`) and hourly ceilings per site and per deployment, its own pool; past them only the autoresponder is withheld |
 | Form embed | `GET /forms/:slug/embed` | none | `:delivery` (framing CSP) |
 | Form page | `GET /forms/:slug` (#2138): not a route, the last fallback of `/:type/:slug` delivery; active forms of the serving org only | none | `:delivery` (site CSP) |
 | Preview | `/preview/:token`, `/preview/:token/live`, `/preview/release/:token` | signed token *is* the credential | `:preview` |
 | Headless draft mode | `GET /api/json/*`, `GET /api/content/:type/:slug` and `GET /api/visual-editing/:type/:slug` with `x-kiln-preview-token` / `?preview_token=` (#1887) | signed token, pinned to the serving site, admits its one record on the primary read only; never read on a write | `:api` + `:preview_api` |
-| Newsletter | `POST /newsletter/subscribe`, `/newsletter/confirm/:token`, `/newsletter/unsubscribe/:token` | honeypot / opaque token; the confirm and unsubscribe GETs only render a page, the POST changes the subscription (#1664) — confirm's POST is also CSRF-checked | `:form`; the confirmation mail also has a per-address, per-site cooldown (#2500) |
+| Newsletter | `POST /newsletter/subscribe`, `/newsletter/confirm/:token`, `/newsletter/unsubscribe/:token` | honeypot / opaque token; the confirm and unsubscribe GETs only render a page, the POST changes the subscription (#1664) — confirm's POST is also CSRF-checked | `:form`; the confirmation mail also has a per-address cooldown per site (#2500) and a per-address day across sites, then hourly ceilings per site and per deployment (`KilnCMS.Mail.AnonymousCeiling`), all withholding silently |
 | Billing webhook | `POST /billing/webhooks/stripe` | HMAC over raw body | `:billing_webhook` |
 | ActivityPub | `GET /.well-known/webfinger`, `/actor`, `/actor/outbox`, `/actor/followers`, `/ap/object/:id`, `/ap/object/:id/:suffix`; `POST /actor/inbox` | none (GET) / HTTP Signature over the raw body (inbox) | `:probe` (GET) / `:api` (inbox) |
 | Calendars / feeds | `/calendar.ics`, `/:plural/calendar.ics`, `/:plural/:slug/calendar.ics`, `/:plural/index.json`, `/feed.xml`, `/feed.json`, `/:plural/feed.{xml,json}` (and the category/tag variants) | none (published only) | `:probe` |
@@ -2443,6 +2443,11 @@ creates an account and grants a site tier.
   (`mail:membership_notice`) and is dropped silently when spent. The mail
   carries no free text from the inviter (that would be a phishing channel from
   this instance's address), and the site and inviter names are HTML-escaped.
+  The per-address budgets key on the mailbox (`KilnCMS.Mail.canonical_mailbox/1`),
+  as the newsletter confirmation and the form autoresponder budgets do: case,
+  `+tag`, a trailing dot and, on `gmail.com` and `googlemail.com`, dots in the
+  local part are folded, for the budget key only; the invitation stores the
+  address as it was typed.
 - **Submit flooding.** Both password accepts and the one-click accept charge the
   per-client registration budget (`ThrottleRegistration`, the `:register`
   bucket), because they arrive over `/live`, past every router plug.
@@ -3714,14 +3719,27 @@ reset and magic-link mail) and is dropped silently once spent.
   someone who controls the address at the identity provider.
 - **Newsletter pending address.** An address awaiting confirmation can be mailed
   the confirmation link again, at most once per ten minutes and three times a
-  day per site (#2500, `KilnCMS.Newsletter.ConfirmationThrottle`). Within that
-  budget a stranger can still cause the mail. `+tag` and trailing-dot variants
-  share the address's budget, but provider-specific aliases (Gmail's ignored
-  dots, another domain for the same mailbox) each get their own, as does each
-  site of a multi-site deployment. So this bounds repeating one address, not
-  mail-bombing an inbox through its aliases. Spending the budget withholds
-  later mails from the owner for up to a day; the link in an earlier mail still
-  confirms unless the row was deleted since.
+  day per site (#2500, `KilnCMS.Newsletter.ConfirmationThrottle`), and at most
+  five times a day across every site of the deployment
+  (`KILN_NEWSLETTER_CONFIRM_ADDRESS_DAILY`). Within that budget a stranger can
+  still cause the mail. The budget is keyed on the mailbox
+  (`KilnCMS.Mail.canonical_mailbox/1`): case, `+tag`, a trailing dot and, on
+  `gmail.com` and `googlemail.com`, dots in the local part are folded, and
+  `googlemail.com` counts as `gmail.com`. Other aliases (another domain for the
+  same mailbox, a provider's own alias scheme) each get their own budget.
+  Spending the budget withholds later mails from the owner for up to a day,
+  and five sign-ups for one address on any sites withhold its confirmations on
+  every site for the rest of the day; the link in an earlier mail still
+  confirms unless the row was deleted since. Past the per-address budget,
+  confirmations count against hourly ceilings per site (300) and per
+  deployment (10,000) (`KilnCMS.Mail.AnonymousCeiling`). A full ceiling
+  withholds every confirmation it covers, legitimate ones included, until the
+  clock hour turns, and the deployment's pool is shared by every site. A refund
+  goes to the window current when it is made. A withheld mail changes nothing
+  the visitor sees, and every sign-up is charged the same whatever the row's
+  status, so how long a request takes can vary with the address's recent
+  sign-up count but never with whether it is pending, confirmed or
+  unsubscribed.
 - **Passkey unknown credential.** An unknown credential skips the signature
   check a known one pays for. The credential id is a random value held by the
   authenticator, not an address a stranger can guess.

@@ -186,6 +186,42 @@ slows. Any sustained non-zero rate is worth an alert: it means a flood from
 many addresses, or tasks running slowly because the database is; check both
 before anything else.
 
+## Mail withheld from anonymous requests
+
+Two mails go to an address a visitor without an account types in: the
+newsletter's confirmation link and a form's autoresponder. Each has a budget
+per address and hourly ceilings per site and for the deployment
+(`KILN_ANONYMOUS_MAIL_SITE_HOURLY`, `KILN_ANONYMOUS_MAIL_INSTANCE_HOURLY`,
+`KILN_NEWSLETTER_CONFIRM_ADDRESS_DAILY`; see
+[environment variables](environment-variables.md#mail-a-visitor-can-make-kiln-send)).
+A mail past any of them is withheld without telling the visitor or the
+editor, so these signals are the only way to see it:
+
+| Event | Measurement | Metadata |
+|-------|-------------|----------|
+| `[:kiln_cms, :anonymous_mail, :withheld]` | `count`, always `1` | `purpose`: `:newsletter` or `:form_autoresponder`; `scope`: `:address` (the address's own budget), `:site` or `:instance` (the hourly ceilings) |
+
+The event never carries the address or the site. It is emitted once per
+withheld mail and is not exported to Prometheus; attach a handler with
+`:telemetry.attach/4` to count it.
+
+A full ceiling also logs a warning that names the site and the limit, at most
+once a minute per node for each purpose and scope:
+
+```text
+Withheld a newsletter confirmation mail from site 0c4d6e2a-8b7f-4a19-b3e5-71f2c9d0a6b4: the per-site ceiling of 300 an hour is reached. Further mail of this kind is withheld until the hour turns; this is logged at most once a minute.
+```
+
+An address over its own budget is logged without the address: at `info`
+inside the ten-minute window, at `warning` once a day's budget is spent
+("Withheld a newsletter confirmation mail: …", "Withheld a form autoresponder:
+…").
+
+A `:site` or `:instance` refusal means a real reader may not be getting their
+link until the clock hour turns. If the site's own traffic explains it, raise
+the ceiling; if not, the sign-ups or submissions are worth a look at the
+request log.
+
 ## Sessions refused for held accounts
 
 After a database restore, staff accounts are held until a platform admin

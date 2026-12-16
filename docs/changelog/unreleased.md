@@ -5,6 +5,21 @@ The long-form entries behind the Unreleased section of
 merged. `CHANGELOG.md` carries the one-line summary of each; this file
 carries the reasoning.
 
+## Upgrade notes
+
+<a id="anonymous-mail-ceilings-upgrade"></a>
+
+- **New limits on newsletter confirmations and form autoresponders withhold mail without telling anyone, so check their defaults against your traffic.** The two mails a visitor without an account can cause now count against hourly ceilings and, for the confirmation, a daily budget per address across all sites ([what changed](#anonymous-mail-ceilings)). The defaults:
+
+  | Variable | Default | What it caps |
+  |----------|---------|--------------|
+  | `KILN_ANONYMOUS_MAIL_SITE_HOURLY` | 300 (1 to 1,000,000) | Confirmations, and separately autoresponders, one site sends in a clock hour |
+  | `KILN_ANONYMOUS_MAIL_INSTANCE_HOURLY` | 10,000 (1 to 10,000,000) | The same, for every site together |
+  | `KILN_NEWSLETTER_CONFIRM_ADDRESS_DAILY` | 5 (1 to 1,000) | Confirmation mails one address gets in a day from every site together |
+
+  A value that is not a whole number in range keeps the default with a boot warning. A withheld mail shows nowhere in the editor and the visitor sees the usual page, so the signals are the log and telemetry: a full ceiling logs a warning naming the site and the limit (at most once a minute per node), and every withheld mail emits `[:kiln_cms, :anonymous_mail, :withheld]` with `purpose` and `scope`. A site that runs a sign-up campaign or a busy form with an autoresponder above 300 an hour should raise `KILN_ANONYMOUS_MAIL_SITE_HOURLY` before upgrading. See [environment-variables.md](../environment-variables.md#mail-a-visitor-can-make-kiln-send) and [observability.md](../observability.md#mail-withheld-from-anonymous-requests).
+  - No migration. The counts live in the existing throttle table; rolling the pin back is safe and drops the limits.
+
 ## Added
 
 <a id="audiences-changed-event"></a>
@@ -15,6 +30,16 @@ carries the reasoning.
   - Raises no security alert. No migration, no setting. See [security-events.md](../security-events.md).
 
 ## Changed
+
+<a id="anonymous-mail-ceilings"></a>
+
+- **Newsletter confirmation mail and form autoresponders have hourly ceilings, and one address gets at most five confirmation mails a day from all sites together.** Both mails go to an address a visitor without an account types in. Each now has a budget per address and limits on the total.
+  - **Newsletter.** The per-site cooldown is unchanged: one mail per ten minutes and three a day per address. After it come, in order, a daily budget per address across every site (`KILN_NEWSLETTER_CONFIRM_ADDRESS_DAILY`, default 5), an hourly ceiling per site (`KILN_ANONYMOUS_MAIL_SITE_HOURLY`, default 300) and one for the deployment (`KILN_ANONYMOUS_MAIL_INSTANCE_HOURLY`, default 10,000). Past any of them the mail is withheld and nothing else changes: the same "check your inbox" page, the same stored row and token, so a later sign-up mails the original link. Units an earlier step charged are handed back when a later one withholds. An administrator adding a subscriber at `/editor/newsletter` is never charged. See [Hourly ceilings on confirmation mail](../newsletter.md#hourly-ceilings-on-confirmation-mail).
+  - **Form autoresponder.** Each address gets at most one per ten minutes and five a day per site, shared by every form (fixed), then the same two hourly ceilings, counted apart from the newsletter's. A refusal skips only the autoresponder: the submission, the notification, the webhook and an experiment's conversion are unchanged. A submission scored or held as spam charges nothing. See [How often an autoresponder is sent](../forms.md#how-often-an-autoresponder-is-sent).
+  - **One mailbox, one budget.** The per-address budgets (these two and a site's invitations) fold case, `+tag` and a trailing dot as before, and now also the dots in the local part on `gmail.com` and `googlemail.com`, with `googlemail.com` counted as `gmail.com`. Only the budget key changes; stored addresses are kept as typed.
+  - **What to expect.** Windows are fixed by the database's clock; the hourly ceilings turn on the clock hour. A full ceiling withholds legitimate mail too until then, and the deployment's pool is shared by every site. Five sign-ups for one address on any sites withhold its confirmations everywhere for the rest of the day. A refund goes to the window current when it is made. When the database cannot be reached, counts are kept per node. How long a sign-up request takes can vary with the address's recent sign-up count, never with its subscription status.
+  - **Signals.** Every withheld mail emits `[:kiln_cms, :anonymous_mail, :withheld]` (measurement `count`; metadata `purpose`, `:newsletter` or `:form_autoresponder`, and `scope`, `:address`, `:site` or `:instance`; never the address or site). A full ceiling logs a warning with the site and the limit, at most once a minute per node per purpose and scope; a per-address refusal logs at info (ten-minute window) or warning (day). See [observability.md](../observability.md#mail-withheld-from-anonymous-requests).
+  - No migration. New settings: the three variables above ([environment-variables.md](../environment-variables.md#mail-a-visitor-can-make-kiln-send)).
 
 <a id="relay-visitor-ip-and-honeypot-docs"></a>
 
