@@ -166,12 +166,14 @@ defmodule KilnCMSWeb.NotificationTextTest do
       end)
     end
 
-    test "a shortened security log retention says so and links to the log, site and platform alike" do
-      for {channel, change, excerpt} <- [
+    test "a shortened security log retention says so, site and platform alike" do
+      for {channel, change, excerpt, path} <- [
             {"notice", "security_log_retention_lowered",
-             "The security log now keeps events for less time"},
+             "The security log now keeps events for less time", "/editor/security-log"},
+            # No `console_url`: never the default console's own log.
             {"platform_notice", "site_security_log_retention_lowered",
-             "A site's security log now keeps events for less time"}
+             "A site's security log now keeps events for less time",
+             "/editor/instance-security-log"}
           ] do
         notice = %{
           event: :security_notice,
@@ -181,7 +183,7 @@ defmodule KilnCMSWeb.NotificationTextTest do
 
         assert NotificationText.headline(notice) == "Security log retention was shortened"
         assert NotificationText.excerpt(notice) == excerpt
-        assert KilnCMS.Notifications.Link.editor_path(notice) == "/editor/security-log"
+        assert KilnCMS.Notifications.Link.editor_path(notice) == path
         assert KilnCMS.Notifications.Link.external_url(notice) == nil
       end
     end
@@ -202,6 +204,15 @@ defmodule KilnCMSWeb.NotificationTextTest do
 
       assert KilnCMS.Notifications.Link.external_url(notice) == url
       assert KilnCMS.Notifications.Link.editor_url(notice) == url
+
+      # Without the site's URL (the site was gone at delivery) it never links
+      # to this console's own log, which is another site's.
+      bare = %{notice | details: Map.delete(notice.details, "console_url")}
+      assert KilnCMS.Notifications.Link.external_url(bare) == nil
+      assert KilnCMS.Notifications.Link.editor_path(bare) == "/editor/instance-security-log"
+
+      assert KilnCMS.Notifications.Link.editor_url(bare) ==
+               KilnCMSWeb.Endpoint.url() <> "/editor/instance-security-log"
 
       # Only that notice, and only an http(s) URL.
       for other <- [

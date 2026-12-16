@@ -59,7 +59,8 @@ defmodule KilnCMS.Notifications.Link do
   every site (#3487) links to `/editor/instance-security-log`, where it is
   recorded. A notice that a site's security log retention was shortened links
   to `/editor/security-log`; the platform admins' copy links to that site's
-  own console (`external_url/1`).
+  own console (`external_url/1`), or, when the site was gone at delivery, to
+  `/editor/instance-security-log`, never to the default console's own log.
 
   ## A backup notice links to the Backups page
 
@@ -129,9 +130,21 @@ defmodule KilnCMS.Notifications.Link do
       do: ~p"/editor/instance-security-log"
 
   # A shortened security log retention is set, and seen, on the log's page.
-  def editor_path(%{event: :security_notice, details: %{"change" => change}})
-      when change in ["security_log_retention_lowered", "site_security_log_retention_lowered"],
+  def editor_path(%{
+        event: :security_notice,
+        details: %{"change" => "security_log_retention_lowered"}
+      }),
       do: ~p"/editor/security-log"
+
+  # The platform admins' copy is about another site: its link is that site's
+  # console (`external_url/1`). Without one (the site was gone at delivery)
+  # it is never this console's own log, which is the wrong site's; the
+  # instance security log is where platform admins look instead.
+  def editor_path(%{
+        event: :security_notice,
+        details: %{"change" => "site_security_log_retention_lowered"}
+      }),
+      do: ~p"/editor/instance-security-log"
 
   def editor_path(%{event: :security_notice}), do: ~p"/editor/security-alerts"
 
