@@ -120,7 +120,7 @@ defmodule KilnCMS.OrgSettingsTest do
 
           exit(
             {{:shutdown, DBConnection.ConnectionError.exception("owner #PID<0.1.0> exited")},
-             {DBConnection.Holder, :checkout, [self(), []]}}
+             {DBConnection.Holder, :checkout, [self(), [cast_params: ["secret-param-3314"]]]}}
           )
         end,
         build: fn _ -> :never end,
@@ -139,6 +139,9 @@ defmodule KilnCMS.OrgSettingsTest do
       assert :counters.get(calls, 1) == 2
       assert log =~ "widget lookup failed"
       assert log =~ "owner #PID<0.1.0> exited"
+      # Only the inner reason: the checkout's opts carry the query parameters.
+      refute log =~ "secret-param-3314"
+      refute log =~ "cast_params"
     end
 
     test "an exit that is not a connection checkout is not swallowed" do

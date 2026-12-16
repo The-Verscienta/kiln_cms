@@ -219,8 +219,10 @@ defmodule KilnCMS.OrgSettings do
     # _}}`). It is the same infrastructure failure as a pool timeout, so it
     # degrades the same way. Left alone, it would crash the request or mount,
     # and on a courier read it would crash every caller waiting on the key.
-    # Any other exit is not a failed read and propagates as before.
-    :exit, {_reason, {DBConnection.Holder, :checkout, _args}} = reason ->
+    # Any other exit is not a failed read and propagates as before. Only the
+    # inner reason is logged: the checkout's opts carry the query's
+    # `cast_params:`, which must not reach the log.
+    :exit, {reason, {DBConnection.Holder, :checkout, _args}} ->
       degrade(opts, Exception.format_exit(reason))
   end
 
