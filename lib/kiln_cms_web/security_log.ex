@@ -183,6 +183,7 @@ defmodule KilnCMSWeb.SecurityLog do
   def type_label(:second_factor_reset), do: gettext("Two-step sign-in reset by an admin")
   def type_label(:role_granted), do: gettext("Role granted")
   def type_label(:role_revoked), do: gettext("Role revoked")
+  def type_label(:audiences_changed), do: gettext("Audiences changed")
   def type_label(:member_invited), do: gettext("Member invited")
   def type_label(:invitation_revoked), do: gettext("Invitation revoked")
   def type_label(:invitation_accepted), do: gettext("Invitation accepted")

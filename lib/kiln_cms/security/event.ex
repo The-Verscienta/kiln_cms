@@ -110,7 +110,12 @@ defmodule KilnCMS.Security.Event do
     # authenticator app, recovery codes and passkeys removed, every session
     # ended. The actor is the admin, the target the person. Also written to
     # the instance log.
-    :second_factor_reset
+    :second_factor_reset,
+    # A membership's audiences changed (#3395): gated access granted or taken
+    # away on a site, by an admin's save, a membership edit or create, or the
+    # billing recompute. Never written for a write that left the set as it
+    # was, nor by erasure. The target is the account.
+    :audiences_changed
   ]
 
   # The only metadata keys each type may carry. None names a person: who is in
@@ -207,7 +212,12 @@ defmodule KilnCMS.Security.Event do
     # `recovery_codes` and `passkeys`. `via`: "release" when it was done on
     # the server (`KilnCMS.Release.reset_second_factor/2`, #3844); absent
     # when a platform admin did it from the console.
-    second_factor_reset: ~w(totp recovery_codes passkeys via)
+    second_factor_reset: ~w(totp recovery_codes passkeys via),
+    # Audience names, comma-joined and sorted; an empty set is left out.
+    # `via`: "console" (the audiences panel), "edit" (a membership edit),
+    # "create" (a new membership), "billing" (the entitlement recompute) or
+    # "legacy_carry" (a legacy account's first membership).
+    audiences_changed: ~w(added removed audiences previous_audiences via)
   }
 
   @max_metadata_keys 8
