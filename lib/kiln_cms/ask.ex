@@ -106,6 +106,7 @@ defmodule KilnCMS.Ask do
   require Logger
 
   alias KilnCMS.Accounts.AccountThrottle
+  alias KilnCMS.Ask.Answer
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.I18n
   alias KilnCMS.LLM
@@ -151,6 +152,10 @@ defmodule KilnCMS.Ask do
   """
   @type generation :: :disabled | :rate_limited | :failed | :no_question | nil
 
+  @typedoc """
+  What `answer/2` returns. `answer` is plain text when present — see
+  `KilnCMS.Ask.Answer` for exactly what that means.
+  """
   @type result :: %{
           question: String.t(),
           answer: String.t() | nil,
@@ -274,7 +279,10 @@ defmodule KilnCMS.Ask do
   @spec endpoint_host() :: String.t() | nil
   def endpoint_host, do: LLM.endpoint_host(model(), cfg(:base_url, nil))
 
-  @doc "Largest answer kept, in characters."
+  @doc """
+  Largest answer kept, in characters. `KilnCMS.Ask.Answer` cuts to it after
+  removing markup, so it bounds the plain text a caller receives.
+  """
   @spec max_output_chars() :: pos_integer()
   def max_output_chars, do: cfg(:max_output_chars, 4_000)
 
@@ -579,7 +587,11 @@ defmodule KilnCMS.Ask do
     with :ok <- check_budget(opts) do
       module
       |> invoke(question, sources, locale, route)
-      |> normalize()
+      # Every generator's output reaches `answer` through
+      # `KilnCMS.Ask.Answer`, which normalizes it to capped plain text: the
+      # answer goes to an anonymous HTTP client and to front ends this repo
+      # does not own.
+      |> Answer.normalize_result(sources)
     end
   end
 
@@ -609,20 +621,6 @@ defmodule KilnCMS.Ask do
   defp generator_opts(%Route{source: :site} = route, opts), do: Keyword.put(opts, :llm, route)
   defp generator_opts(_route, opts), do: opts
 
-  # No generator can hand a caller text it hasn't been through here: an answer
-  # is echoed to an anonymous HTTP client, and a model that ignores the length
-  # rule (or a compromised endpoint that streams megabytes) must not be able to
-  # decide the response size.
-  defp normalize({:ok, text}) when is_binary(text) do
-    case text |> String.trim() |> String.slice(0, max_output_chars()) do
-      "" -> {:error, :empty}
-      answer -> {:ok, answer}
-    end
-  end
-
-  defp normalize({:error, reason}), do: {:error, reason}
-  defp normalize(other), do: {:error, {:unexpected, other}}
-
   # The caller bucket falls back to the client address for anonymous callers;
   # without that the only real ceiling on a public endpoint would be the org
   # bucket, which one client could exhaust for everybody. The controller
@@ -633,11 +631,12 @@ defmodule KilnCMS.Ask do
       :ok ->
         :ok
 
-      # Re-tagged, not passed through. `normalize/1` hands a generator's own
-      # `{:error, reason}` back untouched, so an adapter forwarding a provider
-      # 429 as `{:error, {:rate_limited, ms}}` would otherwise land in the same
-      # clause and be reported as one of OUR buckets — sending an operator to
-      # inspect `per_user_limit` for a limit that lives at the provider.
+      # Re-tagged, not passed through. `Answer.normalize_result/2` hands a
+      # generator's own `{:error, reason}` back untouched, so an adapter
+      # forwarding a provider 429 as `{:error, {:rate_limited, ms}}` would
+      # otherwise land in the same clause and be reported as one of OUR
+      # buckets — sending an operator to inspect `per_user_limit` for a limit
+      # that lives at the provider.
       {:error, {:rate_limited, retry_after_ms}} ->
         Logger.info("Ask generation rate-limited; degrading to retrieval-only")
         {:error, {:budget, retry_after_ms}}

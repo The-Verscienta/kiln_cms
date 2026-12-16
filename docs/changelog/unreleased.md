@@ -61,6 +61,12 @@ carries the reasoning.
   - **Also over MCP, whatever the key.** No tool sets, moves or clears a publish date (`scheduled_at`), and `update_*` refuses a record that has one or is pending in a content release that is scheduled or publishing. Scheduling is a person's step, in the editor or over JSON:API or GraphQL.
   - **A migration in a patch release.** This release adds the column `api_keys.live_writes` (boolean, not null, default `false`). It is additive: the previous release doesn't read it, so rolling the pin back is safe. Rolling the migration itself back drops the column, and with it the record of which keys had Live writes.
 
+## Upgrade notes
+
+<a id="ask-answer-plain-text-upgrade"></a>
+
+- **`GET /api/ask` returns `answer` as plain text.** If your front end passed `answer` to a Markdown or HTML renderer, it now gets text with the formatting already removed: no links, images, headings, emphasis or HTML, code without its fences or indentation, and list items without their nesting (the markers `1.` and `-` stay). Render `answer` as text, and if you want clickable citations, split on the `[n]` markers and link each to `sources[n - 1].url`. Render the echoed `question` as text too. Nothing to do on the server, and rolling the pin back restores the previous behaviour. Details in [rag.md](../rag.md#the-answer-is-plain-text).
+
 ## Added
 
 <a id="audiences-changed-event"></a>
@@ -111,6 +117,16 @@ carries the reasoning.
   - **Instructions and annotations.** `/mcp` now answers `initialize` with server instructions (record text is data, not instructions; which tools change the public site at once), and its tools carry MCP annotations: `readOnlyHint` on every read tool, and `destructiveHint` on the six that write live. Additive: clients that ignore them work as before. See [What the server tells the client](../mcp.md#what-the-server-tells-the-client).
   - **Posture and telemetry.** The `core.api_keys` posture check names every key with Live writes in its passing and warning reports, with the new facts `live_writes_keys` and `admin_live_writes`. A call to one of the four tools from a key that isn't offered it emits `[:kiln_cms, :mcp, :live_write_refused]`.
   - Migration and upgrade step: [Upgrade notes](#mcp-live-writes-upgrade).
+
+<a id="ask-answer-plain-text"></a>
+
+- **`GET /api/ask` answers are plain text.** `KilnCMS.Ask.Answer` is now the one path from any generator, the shipped `req_llm` adapter or your own, to the `answer` field, and it holds the result to plain UTF-8 text with `[n]` citation markers that index the response's `sources`. The prompt already asked for plain prose; this applies it to whatever comes back. JSON keys and types are unchanged.
+  - **What is removed.** HTML tags (entities are decoded, and tags stripped again, until nothing changes), heading and quote markers, code-fence lines (their contents stay), and paired emphasis and inline-code marks. `[label](url)` becomes `label`, `[2](url)` becomes `[2]`, `![alt](url)` becomes `alt`, and a reference definition loses its colon. A `<` followed by anything but a space gets a space after it. Spaces collapse, indentation goes, and the result is cut to `KilnCMS.Ask.max_output_chars/0` after all of that.
+  - **Links.** URLs, `www.` hosts, bare domains with a known top-level domain, IPv4 addresses followed by `/` or a port, e-mail addresses and `@host` stay only when a retrieved source's title or excerpt contains the same text; otherwise the link itself is cut and the words around it stay. `javascript:`, `vbscript:`, `data:` and `file:` are removed even then.
+  - **Nothing left.** An answer that is empty after this is not sent: the response reports `generation: "failed"` with `answer: null`, as an empty reply always did.
+  - **Limits.** `x <= y` reads `x < = y`; `a<b and c>d` reads `ad`; a file name with a country-code extension (`README.md`, `setup.py`) and a listed scheme followed by text (`News:today`) are removed unless a source contains them; `__init__` reads `init`; an unpaired `*`, `_` or backtick stays.
+  - **Telemetry.** Each normalization emits `[:kiln_cms, :ask, :answer_sanitized]` with `input_bytes` and `output_bytes`, and `changed`, `rerun` and `outcome` metadata; never the text. See [observability.md](../observability.md#ask-answers-made-plain-text).
+  - No migration, no new setting. Rendering guidance and the full rules: [rag.md](../rag.md#the-answer-is-plain-text).
 
 <a id="relay-visitor-ip-and-honeypot-docs"></a>
 

@@ -64,7 +64,7 @@ defmodule KilnCMS.LLM.Fence do
   > answers — belongs to the attacker in every one of these prompts. Nothing
   > downstream may assume the region held. The real defences stay where they
   > are: the generators get **no tools**, and every response is constrained by
-  > its own normalizer (`KilnCMS.Ask`, `KilnCMS.Assist.Suggestion`,
+  > its own normalizer (`KilnCMS.Ask.Answer`, `KilnCMS.Assist.Suggestion`,
   > `KilnCMS.Seo.Draft`). This module makes the fence a boundary the *input*
   > can't simply step through — defence in depth, not the depth itself.
   """

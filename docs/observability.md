@@ -841,6 +841,29 @@ Why the budget kills after a grace rather than bounding each query with a
 `statement_timeout`, and when to revisit that, is
 [ADR 0104](decisions/0104-a-search-the-budget-cuts-gets-a-grace-window-then-a-kill-not-a-server-side-statement-timeout.md).
 
+## Ask answers made plain text
+
+Every generated `/api/ask` answer is normalized to plain text before it is
+sent ([rag.md](rag.md#the-answer-is-plain-text)), and each normalization
+emits `[:kiln_cms, :ask, :answer_sanitized]` from
+[`ask/answer.ex`](../lib/kiln_cms/ask/answer.ex). It fires once per generator
+reply that came back as text; a generator that errored, or a disabled or
+rate-limited generation, emits nothing. The event carries sizes and flags,
+never the question or the answer. It is not in `KilnCMSWeb.Telemetry.metrics/0`,
+so attach a handler to read it.
+
+| Event | Measurements | Metadata |
+|-------|--------------|----------|
+| `[:kiln_cms, :ask, :answer_sanitized]` | `input_bytes` (the generator's reply), `output_bytes` (the answer sent; `0` when it was dropped) | `changed` (the answer differs from the trimmed reply), `rerun` (the first pass failed its final check and the rules ran again), `outcome` (`:ok`, or `:empty` when nothing was left and the response reports `generation: "failed"`) |
+
+A high share of `changed: true` means the model is not following the prompt's
+plain-prose rule, which is worth knowing when you choose or tune a model:
+those replies lose their formatting and any link no source contains. Any
+`rerun: true` with `outcome: :empty` is an answer the rules could not make
+plain, dropped rather than sent. If the normalizer itself raises, the answer is
+dropped the same way, the event is not emitted, and
+`Ask answer normalization failed: <exception module>` is logged at `error`.
+
 ## Billing webhooks
 
 The billing webhook sweeper re-enqueues a recorded provider event that has no

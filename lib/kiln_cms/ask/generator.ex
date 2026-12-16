@@ -21,6 +21,12 @@ defmodule KilnCMS.Ask.Generator do
   order the endpoint will return them; an implementation should ground its
   answer in them, cite them by position, and must not invent facts.
 
+  Whatever a generator returns is normalized to plain text before it reaches
+  a caller (`KilnCMS.Ask.Answer`): markup is removed, Markdown links collapse
+  to their label, and a link-looking token survives only when a source's title
+  or excerpt contains the same token. Return prose with `[n]` citations; any
+  formatting is lost.
+
   ## Why there are two arities
 
   `c:generate/2` is the original contract and is still the required one, so a
