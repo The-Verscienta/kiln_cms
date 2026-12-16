@@ -166,7 +166,18 @@ defmodule KilnCMS.DataCase do
       key = apply(KilnCMS.Cache, name, [org_id])
       Cachex.del(KilnCMS.Cache.store_for(key), key)
     end)
+
+    # The site's custom-field definitions (#3314) are an aggregate too, one key
+    # per owner (`type:page`, `all_dynamic`, ...), so the reflection above
+    # (arity 1) cannot reach them. A test that adds a field definition to the
+    # default org would otherwise leave it cached, and a later test's editor
+    # would render and validate a field that does not exist in its database.
+    # An empty owner is the key's site prefix, the one the type-registry bust
+    # drops.
+    KilnCMS.Cache.drop_prefix(field_definitions_prefix(org_id))
   end
+
+  defp field_definitions_prefix(org_id), do: KilnCMS.Cache.field_definitions_key(org_id, "")
 
   @doc """
   The `KilnCMS.Cache` key-building functions `bust_default_org_aggregates/0`
