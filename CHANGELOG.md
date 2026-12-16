@@ -96,7 +96,7 @@ Every summary line below that was shortened links to its own entry there.
 
 ### Security
 
-- **AshPhoenix `FilterForm` filters could reference fields the actor's field policies hide; upgraded `ash_phoenix` 2.3.26 → 2.3.27 to clear it (GHSA-9j89-x2fw-gqv7 / EEF-CVE-2026-149224, medium).** Kiln does not use `AshPhoenix.FilterForm`, so the bypass was not reachable here. The plugin SDK's locks also move to `decimal` 3.2.1 (and its test fixture to `yaml_elixir` 2.13.1) for two more advisories. ([advisory](https://github.com/advisories/GHSA-9j89-x2fw-gqv7))
+- **AshPhoenix `FilterForm` filters could reference fields the actor's field policies hide; upgraded `ash_phoenix` 2.3.26 → 2.3.27 to clear it (GHSA-9j89-x2fw-gqv7 / EEF-CVE-2026-149224, medium).** Kiln does not use `AshPhoenix.FilterForm`, so the bypass was not reachable here. The plugin SDK's locks also move to `decimal` 3.2.1 (and its test fixture to `yaml_elixir` 2.13.1) for two more advisories. ([#3905](https://github.com/The-Verscienta/kiln_cms/pull/3905) · [advisory](https://github.com/advisories/GHSA-9j89-x2fw-gqv7))
 
 ## [1.16.0] - 2026-12-15
 
