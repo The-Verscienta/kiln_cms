@@ -38,7 +38,8 @@ defmodule KilnCMS.Security.Posture.Checks.HumanVerificationTest do
 
     result = run()
     assert result.status == :warn
-    assert result.summary =~ "sign-ins through the API aren't (CHALLENGE_API_SIGN_IN)"
+    assert result.summary =~ "sign-ins through the API aren't. CHALLENGE_API_SIGN_IN asks"
+    assert result.summary =~ "the check per network stays on the browser sign-in"
 
     assert %{
              provider: "fake",

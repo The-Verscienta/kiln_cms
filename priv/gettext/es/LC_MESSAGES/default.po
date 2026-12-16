@@ -26216,8 +26216,8 @@ msgstr "A los inicios de sesión y registros sospechosos se les pide demostrar q
 
 #: lib/kiln_cms/security/posture/checks/human_verification.ex
 #, elixir-autogen, elixir-format
-msgid "Suspicious sign-ins in the browser are asked to prove they're human, but sign-ins through the API aren't (CHALLENGE_API_SIGN_IN)."
-msgstr "A los inicios de sesión sospechosos en el navegador se les pide demostrar que son humanos, pero no a los inicios de sesión a través de la API (CHALLENGE_API_SIGN_IN)."
+msgid "Suspicious sign-ins in the browser are asked to prove they're human, but sign-ins through the API aren't. CHALLENGE_API_SIGN_IN asks them too, per account and address; the check per network stays on the browser sign-in."
+msgstr "A los inicios de sesión sospechosos en el navegador se les pide demostrar que son humanos, pero no a los inicios de sesión a través de la API. CHALLENGE_API_SIGN_IN también se lo pide a estos, por cuenta y por dirección; la comprobación por red se queda en el inicio de sesión del navegador."
 
 #: lib/kiln_cms_web/live/release_live.ex
 #, elixir-autogen, elixir-format

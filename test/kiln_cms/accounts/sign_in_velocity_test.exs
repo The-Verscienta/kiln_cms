@@ -589,6 +589,12 @@ defmodule KilnCMS.Accounts.SignInVelocityTest do
 
       assert AlertText.headline(AlertText.details(data)) ==
                "Failed sign-ins on many accounts across the installation"
+
+      KilnCMS.Security.AlertMail.deliver!(ctx.platform, data, false)
+      Oban.drain_queue(queue: :mail, with_recursion: true)
+      assert_received {:email, %{html_body: html}}
+      assert html =~ "/editor/instance-security-log"
+      assert html =~ "Open the instance security log"
     end
 
     test "turned off by a platform admin, the event is still recorded and no alert claimed",

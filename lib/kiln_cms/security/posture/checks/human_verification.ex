@@ -10,9 +10,10 @@ defmodule KilnCMS.Security.Posture.Checks.HumanVerification do
 
   A usable provider that challenges browser sign-ins but leaves
   `POST /api/auth/sign_in` exempt (`CHALLENGE_API_SIGN_IN` off, the default)
-  warns too: the deployment-wide failed sign-in signal
-  (`KilnCMS.Accounts.SignInVelocity`) can mark a network on that door, and
-  nothing there asks it for a challenge. With no provider the warning says
+  warns too: nothing on that door is asked for a challenge. Turning it on
+  challenges the API per account and address; the per-network check of the
+  deployment-wide failed sign-in signal (`KilnCMS.Accounts.SignInVelocity`)
+  is the browser sign-in's alone either way. With no provider the warning says
   that such failures are detected and alerted on, but not challenged. The
   facts carry the signal's thresholds.
   """
@@ -91,13 +92,12 @@ defmodule KilnCMS.Security.Posture.Checks.HumanVerification do
   end
 
   # A usable provider that challenges browser sign-ins while the API door is
-  # exempt warns: a network the failed sign-in signal marks is asked for
-  # nothing there.
+  # exempt warns: nothing on that door is asked for a challenge.
   defp enabled(%Challenge.Config{sign_in: sign_in, api_sign_in: false} = config, opts)
        when sign_in != :off do
     warn(
       gettext(
-        "Suspicious sign-ins in the browser are asked to prove they're human, but sign-ins through the API aren't (CHALLENGE_API_SIGN_IN)."
+        "Suspicious sign-ins in the browser are asked to prove they're human, but sign-ins through the API aren't. CHALLENGE_API_SIGN_IN asks them too, per account and address; the check per network stays on the browser sign-in."
       ),
       Keyword.put(opts, :facts, provider_facts(config))
     )

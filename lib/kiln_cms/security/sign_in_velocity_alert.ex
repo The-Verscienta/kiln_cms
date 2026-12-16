@@ -20,12 +20,14 @@ defmodule KilnCMS.Security.SignInVelocityAlert do
   The event's metadata: `failures` (credential failures in the window so
   far), `distinct` (unresolved addresses, when that threshold is the one
   crossed), `window_minutes`, and
-  `challenge`, what a sign-in that the signal marks is asked for:
-  `"enforced"` (a usable provider challenges every door), `"api_exempt"`
-  (the browser doors are challenged, `POST /api/auth/sign_in` is not:
-  `CHALLENGE_API_SIGN_IN` is off), or `"no_provider"` (nothing can challenge
-  a sign-in: no usable provider, or sign-in challenges switched off). No
-  address, network or account is named.
+  `challenge`, the challenge configuration in effect: `"enforced"` (a
+  usable provider; the browser sign-in is challenged for its network, its
+  account and its address, and `POST /api/auth/sign_in` per account and
+  address, never per network), `"api_exempt"` (the browser sign-in is
+  challenged, `POST /api/auth/sign_in` is not: `CHALLENGE_API_SIGN_IN` is
+  off), or `"no_provider"` (nothing can challenge a sign-in: no usable
+  provider, or sign-in challenges switched off). No address, network or
+  account is named.
 
   The alert is a platform kind a platform admin can turn off
   (`KilnCMS.Security.Alerts.platform_optional_kinds/0`); the event is
