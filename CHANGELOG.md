@@ -148,22 +148,6 @@ Every summary line below that was shortened links to its own entry there.
   No migration. Defaults saved before keep pre-selecting nothing, as before, until someone edits the default, the options, the type or the stars.
   ([#2718](https://github.com/The-Verscienta/kiln_cms/issues/2718) · [long form](docs/changelog/unreleased.md#form-field-default-value-422))
 
-
-### Known issues
-
-- **Editing a group sub-field can drop a default value set through the API.**
-  Affects media, reference and flexible sub-fields with an API-set default. Set the default again through the API after editing the group.
-  ([#3409](https://github.com/The-Verscienta/kiln_cms/issues/3409))
-- **A page whose parent or grandparent is in the trash can't take child pages and is missing from the parent picker.**
-  Restore or move the trashed ancestor first.
-  ([#3378](https://github.com/The-Verscienta/kiln_cms/issues/3378))
-- **Purging a media item from the admin data browser (/admin) leaves its files in storage.**
-  Purge media from the Media library instead; files already left behind need removing from the bucket by hand.
-  ([#3295](https://github.com/The-Verscienta/kiln_cms/issues/3295))
-- **A section layout row written by a newer release can't be removed after rolling back, and blocks saving that field.**
-  Affects rollbacks only. Delete the row from `field_sections` by hand, or upgrade again.
-  ([#3293](https://github.com/The-Verscienta/kiln_cms/issues/3293))
-
 ### Added
 
 - **`mix kiln.crypto.check` (on a release, `bin/kiln_cms eval 'KilnCMS.Release.crypto_check()'`) tests whether the site's edge, Postgres, the SMTP relay and each enabled SFTP backup destination accept hybrid post-quantum key exchange, and prints a pass/fail table with a fix per failure.**
@@ -413,6 +397,16 @@ Every summary line below that was shortened links to its own entry there.
   ([#2790](https://github.com/The-Verscienta/kiln_cms/issues/2790) · [long form](docs/changelog/unreleased.md#cron-off-spellings-any-case))
 - **A form whose retention prune raises no longer stops the daily form retention run for every form and site after it; it is logged and counted as failed, and the run retries.**
   (part of [#3843](https://github.com/The-Verscienta/kiln_cms/issues/3843) · [long form](docs/changelog/unreleased.md#form-retention-skips-raising-form))
+
+- **After a rollback, a section layout written by a newer release no longer breaks its type: it shows as an accordion, and `KilnCMS.Release.prune_section_layouts(delete_unloadable: true)` deletes the ones no field is in.**
+  The editor, fields admin, field Save and delete, schema export, field sync and boot sweep stop failing on it; the Sections panel shows "From a newer release".
+  ([#3293](https://github.com/The-Verscienta/kiln_cms/issues/3293) · [long form](docs/changelog/unreleased.md#section-layouts-newer-release))
+- **Editing a group or item-type sub-field keeps a default set through the API, and billing says "That tier no longer exists." when you edit, delete or save a tier another admin deleted.**
+  ([#3409](https://github.com/The-Verscienta/kiln_cms/issues/3409) · [long form](docs/changelog/unreleased.md#sub-field-default-and-deleted-tier))
+- **The developer admin (AshAdmin, `/admin`) no longer offers a permanent delete for media, which removed the row but left its files in storage; delete media permanently from the media library's trash.**
+  (part of [#3295](https://github.com/The-Verscienta/kiln_cms/issues/3295) · [long form](docs/changelog/unreleased.md#ashadmin-media-purge-removed))
+- **A page whose parent is in the trash can take child pages and is offered in the Parent picker, under "Parent in the trash"; trashed ancestors still count toward the five-level limit.**
+  ([#3378](https://github.com/The-Verscienta/kiln_cms/issues/3378) · [long form](docs/changelog/unreleased.md#trashed-ancestor-takes-children))
 
 - **Add or invite no longer lowers an account with no membership that holds a legacy editor or admin role: a lower pick keeps the legacy tier and says so. Approving a registration is confirmed never to lower one.**
   ([#3178](https://github.com/The-Verscienta/kiln_cms/issues/3178) · [#3179](https://github.com/The-Verscienta/kiln_cms/issues/3179) · [long form](docs/changelog/unreleased.md#legacy-tier-add-kept))
