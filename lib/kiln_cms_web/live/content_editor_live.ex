@@ -3989,8 +3989,16 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # reads the room. It changes only how this session saves its own form, so
   # there is nothing to authorize beyond the mount's own editor gate.
   #
-  # Idempotent: every collab-bound block that falls back sends it.
+  # Idempotent: every collab-bound block that falls back sends it. The first
+  # one marks this tab solo in presence too (#3387), so the other sessions
+  # leave it out of their persister election: its form holds none of the
+  # room's text.
+  def handle_event("collab_unavailable", _params, %{assigns: %{collab_solo?: true}} = socket),
+    do: {:noreply, socket}
+
   def handle_event("collab_unavailable", _params, socket) do
+    %{kind: kind, record: record, actor: actor} = socket.assigns
+    if record, do: Presence.mark_solo(self(), kind, record.id, actor.id)
     {:noreply, assign(socket, :collab_solo?, true)}
   end
 
@@ -5353,9 +5361,12 @@ defmodule KilnCMSWeb.ContentEditorLive do
       # Re-fetched, as Mark reviewed is: the action's result has no `health`
       # or `due_at`, and on a live document with a working copy it carries
       # the row's tags and related content rather than the held ones.
+      # Told to the other open editors too (#3285), as a Save is: their
+      # parent picker and version list are as stale as this tab's was.
       {:ok, moved} ->
         socket
         |> assign_record(fetch!(kind, moved.id, actor, record.org_id))
+        |> broadcast_saved()
         |> put_flash(:info, gettext("Moved."))
 
       {:error, error} ->
@@ -5810,6 +5821,11 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # "Discard the changes": the published text is back, and every rich-text
   # block remounts onto it (`live_transition/3`). Unsaved Settings go with the
   # rest: discarding is deliberate, and the rebuilt form clears the flag.
+  #
+  # The timer is cancelled so it cannot write the text being discarded. A
+  # refused discard (#3285) leaves that text `:pending`, so it gets its timer
+  # back (`resume_autosave/1`) rather than waiting for the next keystroke; a
+  # discard that landed marked the session saved, and nothing is re-armed.
   defp run_workflow(socket, "discard_changes") do
     socket
     |> cancel_autosave_timer()
@@ -5817,6 +5833,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
       "discard_changes",
       gettext("Discarded the changes — the published text is back.")
     )
+    |> resume_autosave()
   end
 
   defp run_workflow(socket, _action), do: socket
@@ -6097,9 +6114,11 @@ defmodule KilnCMSWeb.ContentEditorLive do
         # Re-fetched rather than assigning the action's own result: `health`
         # and `due_at` are calculations, so the returned record carries them
         # as `%Ash.NotLoaded{}` — which is truthy, so the pill would render
-        # from a value that is not there.
+        # from a value that is not there. The other open editors hear of it
+        # (#3285), so their health pill and version list refresh too.
         socket
         |> assign_record(fetch!(kind, record.id, actor, record.org_id))
+        |> broadcast_saved()
         |> put_flash(:info, gettext("Marked reviewed — the freshness clock is reset."))
 
       {:error, error} ->
@@ -7055,6 +7074,11 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # put back over the peer's settings they would revert them at the next Save
   # without a word (the browser posts every input, not only the changed ones),
   # so that case is a conflict instead.
+  #
+  # The access passphrase is no `:update` accept (it is an argument, stored
+  # only as a hash), so it is compared by its fingerprint (#3285): a peer who
+  # only set, changed or removed a passphrase moved a setting too. The
+  # fingerprint alone, never the hash, and nothing else of the row.
   defp settings_moved?(before, after_save),
     do: settings_side(before) != settings_side(after_save)
 
@@ -7068,7 +7092,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
         {relationship, linked_ids(Map.get(record, relationship))}
       end)
 
-    {Map.take(view, fields), links}
+    {Map.take(view, fields), links, Map.get(record, :password_fingerprint)}
   end
 
   defp linked_ids(loaded) when is_list(loaded),
