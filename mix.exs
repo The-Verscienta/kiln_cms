@@ -384,6 +384,7 @@ defmodule KilnCMS.MixProject do
       "docs/security-events.md": [title: "The security log"],
       "docs/security-alerts.md": [title: "Security alerts"],
       "docs/security-posture.md": [title: "Security posture"],
+      "docs/post-quantum.md": [title: "Post-quantum key exchange"],
       "docs/secrets-rotation.md": [],
       # Contributing to Kiln — for people working on Kiln itself. Published
       # under their own heading, last on the /docs index (#2157).
@@ -603,6 +604,7 @@ defmodule KilnCMS.MixProject do
         "docs/security-events.md",
         "docs/security-alerts.md",
         "docs/security-posture.md",
+        "docs/post-quantum.md",
         "docs/secrets-rotation.md"
       ],
       "Contributing to Kiln": [

@@ -526,6 +526,9 @@ whatever terminates TLS in front of Kiln (a proxy, a load balancer or a CDN),
 and this check doesn't read it. The line is shown on every build, since a
 developer's OTP can lack ML-KEM as well.
 
+To set up the edge and Postgres for the hybrid, and for a checklist for
+sites that hold health data, see [Post-quantum key exchange](post-quantum.md).
+
 ### Require post-quantum key exchange
 
 `KILN_CRYPTO_PROFILE=pq_required` turns hybrid key exchange from an offer
@@ -561,7 +564,11 @@ Some gaps remain under this profile:
   supported setup. `MAIL_MODE=direct` warns too.
 - **Backup dumps negotiate their own TLS.** `pg_dump` and `pg_restore` use
   libpq, which Kiln can't restrict. To cover them, require the group on the
-  server: on Postgres 18, set `ssl_groups = 'X25519MLKEM768'`.
+  server: on Postgres 18, set `ssl_groups = 'X25519MLKEM768'`
+  ([Post-quantum key exchange](post-quantum.md#postgres)).
+- **rclone negotiates its own TLS too.** rclone backup destinations and
+  `BACKUP_RCLONE_REMOTE` run the `rclone` program, which the profile
+  doesn't restrict and the check doesn't test.
 - **Inbound HTTPS is outside Kiln.** Kiln can't refuse what the edge in
   front of it negotiates.
 

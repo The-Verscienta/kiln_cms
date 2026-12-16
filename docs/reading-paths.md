@@ -84,7 +84,9 @@ You install, run and upgrade a Kiln site.
 8. [Threat model](threat-model.md): what the public APIs expose, and how each
    risk is handled. [Security posture](security-posture.md) then checks which
    security settings a running site has on, and what to fix first, including
-   whether its connections offer post-quantum key exchange, and
+   whether its connections offer post-quantum key exchange
+   ([Post-quantum key exchange](post-quantum.md) sets up the edge and
+   Postgres for it, with a checklist for health data), and
    [Security alerts](security-alerts.md) tells admins, a webhook or a Slack
    channel when something needs a look.
 
