@@ -335,8 +335,10 @@ defmodule KilnCMS.CMS.SectionLayoutsTest do
 
     test "a prune that fails rolls back the update, and the destroy", %{admin: admin} do
       latin = field!(admin, "slay_latin", "Slay Identity")
-      layout = layout!(admin, "Slay Identity")
-      unloadable!(layout)
+      layout!(admin, "Slay Identity")
+      # Another field of the type this release cannot load: the prune's read
+      # of the type's fields fails outright.
+      NewerReleaseRows.field_width!(field!(admin, "slay_other", nil).id)
 
       assert {:error, error} =
                CMS.update_field_definition(latin, %{section: "Slay Names"}, actor: admin)
@@ -349,6 +351,72 @@ defmodule KilnCMS.CMS.SectionLayoutsTest do
       assert not_kept?(error)
       assert {:ok, _still_there} = CMS.get_field_definition(latin.id, actor: admin)
       assert stored_layout_count() == 1
+    end
+  end
+
+  describe "a layout a newer release wrote (#3293)" do
+    test "loads, and renders as the default", %{admin: admin} do
+      field!(admin, "slay_latin", "Slay Identity")
+      newer!(layout!(admin, "Slay Identity"))
+
+      assert %{"Slay Identity" => row} = layouts()
+      assert %KilnCMS.Types.UnknownAtom{value: "zz_from_a_newer_release_3293"} = row.display
+      assert KilnCMS.CMS.FieldSection.unloadable?(row)
+      assert KilnCMS.CMS.FieldSection.display_of(row) == :accordion
+      assert KilnCMS.CMS.FieldSection.initially_of(row) == :auto
+    end
+
+    test "is pruned when its section's last field leaves it, or is deleted",
+         %{admin: admin} do
+      latin = field!(admin, "slay_latin", "Slay Identity")
+      newer!(layout!(admin, "Slay Identity"))
+
+      rename!(admin, latin, "Slay Names", false)
+      assert layouts() == %{}
+
+      pinyin = field!(admin, "slay_pinyin", "Slay Other")
+      newer!(layout!(admin, "Slay Other"), "initially")
+
+      :ok = CMS.destroy_field_definition!(pinyin, actor: admin)
+      assert layouts() == %{}
+    end
+
+    test "a rename carries what the editor shows: the default, so nothing",
+         %{admin: admin} do
+      latin = field!(admin, "slay_latin", "Slay Identity")
+      newer!(layout!(admin, "Slay Identity"))
+
+      rename!(admin, latin, "Slay Names")
+
+      assert layouts() == %{}
+    end
+
+    test "a rename carries a known display beside an unknown initially",
+         %{admin: admin} do
+      latin = field!(admin, "slay_latin", "Slay Identity")
+      newer!(layout!(admin, "Slay Identity", %{display: :fieldset}), "initially")
+
+      rename!(admin, latin, "Slay Names")
+
+      assert %{"Slay Names" => %{display: :fieldset, initially: :auto}} = layouts()
+      refute Map.has_key?(layouts(), "Slay Identity")
+    end
+
+    test "a prune of the whole type keeps it; one naming its section does not",
+         %{admin: admin} do
+      field!(admin, "slay_latin", "Slay Identity")
+      layout = layout!(admin, "Slay Identity")
+      newer!(layout)
+      # Its last field moved away behind the layout's back (a sync import
+      # defers its prune), so no field carries it.
+      KilnCMS.Repo.query!("UPDATE field_definitions SET section = NULL WHERE name = 'slay_latin'")
+      orphan_layout!(%{name: "Slay Gone"})
+
+      assert :ok = SectionLayouts.prune({:compiled, :page}, actor: admin)
+      assert Map.keys(layouts()) == ["Slay Identity"]
+
+      assert :ok = SectionLayouts.prune({:compiled, :page}, actor: admin, only: ["Slay Identity"])
+      assert layouts() == %{}
     end
   end
 
@@ -419,11 +487,11 @@ defmodule KilnCMS.CMS.SectionLayoutsTest do
     })
   end
 
-  # A row no read can load: the layouts read under the prune fails.
-  defp unloadable!(layout) do
+  # A layout a newer release wrote (#3293): it loads, as an `UnknownAtom`.
+  defp newer!(layout, column \\ "display") do
     KilnCMS.Repo.query!(
-      "UPDATE field_sections SET display = $1 WHERE id = $2",
-      ["zz_display_from_a_newer_release_2652", Ecto.UUID.dump!(layout.id)]
+      ~s(UPDATE field_sections SET "#{column}" = $1 WHERE id = $2),
+      ["zz_from_a_newer_release_3293", Ecto.UUID.dump!(layout.id)]
     )
   end
 

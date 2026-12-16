@@ -61,6 +61,18 @@ Long form: [docs/changelog/unreleased.md](docs/changelog/unreleased.md) —
 the Unreleased entries as they were written when each change merged.
 Every summary line below that was shortened links to its own entry there.
 
+### Fixed
+
+- **After a rollback, a section layout written by a newer release no longer breaks its type: it shows as an accordion, and `KilnCMS.Release.prune_section_layouts(delete_unloadable: true)` deletes the ones no field is in.**
+  The editor, fields admin, field Save and delete, schema export, field sync and boot sweep stop failing on it; the Sections panel shows "From a newer release".
+  ([#3293](https://github.com/The-Verscienta/kiln_cms/issues/3293) · [long form](docs/changelog/unreleased.md#section-layouts-newer-release))
+- **Editing a group or item-type sub-field keeps a default set through the API, and billing says "That tier no longer exists." when you edit, delete or save a tier another admin deleted.**
+  ([#3409](https://github.com/The-Verscienta/kiln_cms/issues/3409) · [long form](docs/changelog/unreleased.md#sub-field-default-and-deleted-tier))
+- **The developer admin (AshAdmin, `/admin`) no longer offers a permanent delete for media, which removed the row but left its files in storage; delete media permanently from the media library's trash.**
+  (part of [#3295](https://github.com/The-Verscienta/kiln_cms/issues/3295) · [long form](docs/changelog/unreleased.md#ashadmin-media-purge-removed))
+- **A page whose parent is in the trash can take child pages and is offered in the Parent picker, under "Parent in the trash"; trashed ancestors still count toward the five-level limit.**
+  ([#3378](https://github.com/The-Verscienta/kiln_cms/issues/3378) · [long form](docs/changelog/unreleased.md#trashed-ancestor-takes-children))
+
 ## [1.16.0] - 2026-12-15
 
 Long form: [docs/changelog/v1.16.0.md](docs/changelog/v1.16.0.md) —

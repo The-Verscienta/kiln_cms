@@ -2687,6 +2687,11 @@ msgstr "Un second facteur protège votre compte même si quelqu'un connaît votr
 msgid "A second factor was removed"
 msgstr "Un second facteur a été supprimé"
 
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "A section's layout goes with its fields: renaming, moving or deleting a section's last field moves or deletes the layout in the same save. If that fails, the field is not saved either."
+msgstr "La disposition d'une section suit ses champs : renommer, déplacer ou supprimer le dernier champ d'une section déplace ou supprime la disposition dans le même enregistrement. Si cela échoue, le champ n'est pas enregistré non plus."
+
 #: lib/kiln_cms/security/posture/checks/core_security_notices.ex
 #, elixir-autogen, elixir-format
 msgid "A security notice covers Kiln %{version}."
@@ -3101,6 +3106,11 @@ msgstr "À propos des sauvegardes importées"
 #, elixir-autogen, elixir-format
 msgid "About lanes"
 msgstr "À propos des voies"
+
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "About section layouts"
+msgstr "À propos de la disposition des sections"
 
 #: lib/kiln_cms_web/live/backup_schedule_live.ex
 #, elixir-autogen, elixir-format
@@ -12777,6 +12787,11 @@ msgstr "Du (UTC)"
 msgid "From BACKUP_RCLONE_REMOTE — change it in the server's environment"
 msgstr "Depuis BACKUP_RCLONE_REMOTE — modifiez-la dans l'environnement du serveur"
 
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "From a newer release"
+msgstr "D'une version plus récente"
+
 #: lib/kiln_cms_web/live/image_backend_live.ex
 #, elixir-autogen, elixir-format
 msgid "From a release, such as Kiln's Docker image (in /app):"
@@ -19775,6 +19790,12 @@ msgstr "Texte du paragraphe"
 msgid "Parent"
 msgstr "Élément parent"
 
+#: lib/kiln_cms_web/components/content_editor/inspector_components.ex
+#, elixir-autogen, elixir-format
+msgid "Parent in the trash"
+msgstr "Parent dans la corbeille"
+
+#: lib/kiln_cms_web/components/content_editor/inspector_components.ex
 #: lib/kiln_cms_web/live/structure_live.ex
 #, elixir-autogen, elixir-format
 msgid "Parent unavailable"
@@ -23824,6 +23845,11 @@ msgstr "Section"
 #, elixir-autogen, elixir-format
 msgid "Section break — no editable fields."
 msgstr "Saut de section — aucun champ modifiable."
+
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "Section layouts"
+msgstr "Disposition des sections"
 
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format

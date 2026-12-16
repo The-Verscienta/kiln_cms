@@ -674,19 +674,19 @@ defmodule KilnCMSWeb.FlexibleFieldsAdminTest do
     } do
       sections = CMS.update_field_definition!(sections, %{section: "Ffa Page"}, actor: admin)
 
-      layout =
-        CMS.create_field_section!(%{content_type: :post, name: "Ffa Page", display: :tab},
-          actor: admin
-        )
+      other =
+        def!(admin, %{content_type: :post, name: "ffa_other_width", field_type: :string})
+
+      CMS.create_field_section!(%{content_type: :post, name: "Ffa Page", display: :tab},
+        actor: admin
+      )
 
       {lv, _html} = open(conn, admin)
       lv |> element("#field-#{sections.id}-delete") |> render_click()
 
-      # A row this release cannot load (#3062): the delete can't remove it.
-      KilnCMS.Repo.query!("UPDATE field_sections SET display = $1 WHERE id = $2", [
-        "zz_display_from_a_newer_release_3062",
-        Ecto.UUID.dump!(layout.id)
-      ])
+      # A field of the type this release cannot load (#3062, #3293): the
+      # delete's prune can't read the type's fields, so the layout can't go.
+      KilnCMS.NewerReleaseRows.field_width!(other.id)
 
       html = lv |> element("#item-delete-#{sections.id}-confirm") |> render_click()
 

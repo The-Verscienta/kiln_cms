@@ -118,6 +118,21 @@ defmodule KilnCMSWeb.FieldLayoutTest do
              ] = CustomFieldsPanel.layout(defs, rows)
     end
 
+    test "a layout a newer release wrote renders as an auto accordion (#3293)" do
+      defs = [%{name: "a", section: "One"}, %{name: "b", section: "Two"}]
+      unknown = %KilnCMS.Types.UnknownAtom{value: "zz_from_a_newer_release_3293"}
+
+      rows = [
+        %{name: "One", display: unknown, initially: :expanded},
+        %{name: "Two", display: :fieldset, initially: unknown}
+      ]
+
+      assert [
+               %{display: :accordion, name: "One", initially: :expanded},
+               %{display: :fieldset, name: "Two", initially: :auto}
+             ] = CustomFieldsPanel.layout(defs, rows)
+    end
+
     test "with no layout rows every section is an auto accordion" do
       defs = [%{name: "a", section: "One"}, %{name: "b", section: nil}]
 

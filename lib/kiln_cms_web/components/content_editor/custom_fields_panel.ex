@@ -23,6 +23,7 @@ defmodule KilnCMSWeb.ContentEditor.CustomFieldsPanel do
   import KilnCMSWeb.BlockComponents, only: [field_width_class: 1]
 
   alias KilnCMS.CMS.FieldDefinition
+  alias KilnCMS.CMS.FieldSection
   alias KilnCMS.CMS.FieldTypes.DatetimeRange
   alias KilnCMS.CMS.FieldTypes.Recurrence
   alias KilnCMS.CMS.FieldWidgets
@@ -688,7 +689,7 @@ defmodule KilnCMSWeb.ContentEditor.CustomFieldsPanel do
           name: name,
           definitions: defs,
           index: index,
-          initially: (row && row.initially) || :auto
+          initially: if(row, do: FieldSection.initially_of(row), else: :auto)
         }
       end
 
@@ -705,9 +706,11 @@ defmodule KilnCMSWeb.ContentEditor.CustomFieldsPanel do
     end
   end
 
+  # A layout this release does not know (a newer release's, #3293) renders as
+  # the default accordion.
   defp display(nil, _row), do: :none
-  defp display(_name, %{display: display}) when display in [:fieldset, :tab], do: display
-  defp display(_name, _row), do: :accordion
+  defp display(_name, nil), do: :accordion
+  defp display(_name, row), do: FieldSection.display_of(row)
 
   defp errors?(form, definitions),
     do: Enum.any?(definitions, &(custom_field_errors(form, &1.name) != []))

@@ -750,7 +750,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
     with {owner, definitions} <-
            Enum.find(assigns.grouped, fn {owner, _} -> owner_param(owner) == scope end),
          true <- name in section_names(definitions),
-         {:ok, display} <- layout_value(layout["display"], FieldSection.displays()),
+         {:ok, display} <- display_value(layout["display"], assigns, owner, name),
          {:ok, initially} <- initially_value(layout["initially"], assigns, owner, name) do
       save_section_layout(socket, owner, name, display, initially)
     else
@@ -897,11 +897,21 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
 
   defp layout_value(_value, _allowed), do: :error
 
+  # "Shown as" posts "" while it shows a display a newer release wrote
+  # (#3293): a change of "Starts" alone keeps the display it renders as.
+  defp display_value("", assigns, owner, name),
+    do: {:ok, FieldSection.display_of(section_layout(assigns.field_sections, owner, name))}
+
+  defp display_value(value, _assigns, _owner, _name),
+    do: layout_value(value, FieldSection.displays())
+
   # The "Opens" select is disabled unless the section is an accordion, and a
   # disabled select posts nothing: the stored choice then stands, so it is
-  # still there when the section is an accordion again.
+  # still there when the section is an accordion again. One this release
+  # does not know (#3293) stands as the default it renders as: it can't be
+  # written back.
   defp initially_value(nil, assigns, owner, name),
-    do: {:ok, section_layout(assigns.field_sections, owner, name).initially}
+    do: {:ok, FieldSection.initially_of(section_layout(assigns.field_sections, owner, name))}
 
   defp initially_value(value, _assigns, _owner, _name),
     do: layout_value(value, FieldSection.initial_states())
@@ -1462,8 +1472,16 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
     end
   end
 
-  defp link_params(params, _link_form, _assigns),
-    do: params |> normalize() |> without_unique() |> Map.drop(["link_of_id", "group_of_id"])
+  # An edit normalizes against the stored sub-field, as the top-level edit
+  # does (#3409): a type with no default input keeps the default the API set
+  # while the type stays the same (#2786), and the stored validation
+  # constraints the form has no input for survive (#2780).
+  defp link_params(params, link_form, _assigns) do
+    params
+    |> normalize(nil, link_form.form.source.data)
+    |> without_unique()
+    |> Map.drop(["link_of_id", "group_of_id"])
+  end
 
   defp reorder_links(socket, parent_id, order),
     do:
@@ -6276,7 +6294,15 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
         layout =
           Enum.find(assigns.layouts, %{display: :accordion, initially: :auto}, &(&1.name == name))
 
-        %{name: name, index: index, display: layout.display, initially: layout.initially}
+        # A layout a newer release wrote (#3293) renders as the default, and
+        # its "Shown as" select names that, so choosing Accordion is a change.
+        %{
+          name: name,
+          index: index,
+          display: FieldSection.display_of(layout),
+          initially: FieldSection.initially_of(layout),
+          newer?: match?(%KilnCMS.Types.UnknownAtom{}, layout.display)
+        }
       end
 
     assigns = assign(assigns, :rows, rows)
@@ -6284,8 +6310,18 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
     ~H"""
     <section id={@id} aria-labelledby={"#{@id}-heading"} class="card card-pad space-y-3">
       <div class="space-y-1">
-        <h4 id={"#{@id}-heading"} class="text-sm font-semibold">
+        <h4 id={"#{@id}-heading"} class="flex items-center gap-1 text-sm font-semibold">
           {gettext("Sections of %{type}", type: @heading)}
+          <.help_tip
+            id={"#{@id}-help"}
+            label={gettext("About section layouts")}
+            title={gettext("Section layouts")}
+            learn_more={docs_url("extending-content.md#if-a-section-layout-does-not-save")}
+          >
+            {gettext(
+              "A section's layout goes with its fields: renaming, moving or deleting a section's last field moves or deletes the layout in the same save. If that fails, the field is not saved either."
+            )}
+          </.help_tip>
         </h4>
         <p class="text-xs text-base-content/70">
           {gettext(
@@ -6316,7 +6352,8 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
               id={"#{@id}-#{row.index}-display"}
               name="section[display]"
               label={gettext("Shown as")}
-              value={to_string(row.display)}
+              value={if(row.newer?, do: "", else: to_string(row.display))}
+              prompt={row.newer? && gettext("From a newer release")}
               options={display_options()}
             />
             <.input

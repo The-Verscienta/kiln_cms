@@ -639,6 +639,30 @@ defmodule KilnCMS.SchemaExportTest do
       refute Map.has_key?(fields["loose"], "x-kiln-section-display")
     end
 
+    test "a display a newer release wrote is not reported (#3293)", %{actor: actor, org: org} do
+      CMS.create_field_definition!(
+        %{content_type: :page, name: "dose", label: "Dose", section: "Clinical"},
+        actor: actor,
+        tenant: org
+      )
+
+      layout =
+        CMS.create_field_section!(%{content_type: :page, name: "Clinical", display: :tab},
+          actor: actor,
+          tenant: org
+        )
+
+      KilnCMS.Repo.query!("UPDATE field_sections SET display = $1 WHERE id = $2", [
+        "zz_display_from_a_newer_release_3293",
+        Ecto.UUID.dump!(layout.id)
+      ])
+
+      fields = custom_fields(org, "content_page")["properties"]
+
+      assert fields["dose"]["x-kiln-section"] == "Clinical"
+      refute Map.has_key?(fields["dose"], "x-kiln-section-display")
+    end
+
     test "a dynamic type's fieldset is reported, and another site's layout is not",
          %{actor: actor, org: org} do
       name = type_name()

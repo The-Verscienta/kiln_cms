@@ -16,6 +16,7 @@ defmodule KilnCMS.ReleaseSectionLayoutsTest do
   import KilnCMS.SectionLayoutFixtures, only: [orphan_layout!: 1]
 
   alias KilnCMS.CMS
+  alias KilnCMS.NewerReleaseRows
   alias KilnCMS.Release
 
   defp capture_info(fun) do
@@ -48,7 +49,9 @@ defmodule KilnCMS.ReleaseSectionLayoutsTest do
           end)
 
         assert output =~ ~s(Deleted "Rel Gone" of {:compiled, :page} in org #{site.id})
-        assert output =~ "Section layouts: 1 pruned, 0 skipped (unknown type), 0 failed"
+
+        assert output =~
+                 "Section layouts: 1 pruned, 0 skipped (unknown type), 0 kept (unknown layout), 0 failed"
       end)
 
     # Logged with what it would take to recreate it.
@@ -71,6 +74,75 @@ defmodule KilnCMS.ReleaseSectionLayoutsTest do
 
     assert log =~ ~s(would delete the layout of section "Rel Gone")
     assert names(site) == ["Rel Gone"]
+  end
+
+  describe "a layout a newer release wrote (#3293)" do
+    setup %{site: site} do
+      NewerReleaseRows.field_section!(%{
+        org_id: site.id,
+        content_type: "page",
+        name: "Rel Newer",
+        display: "zz_display_3293",
+        initially: "zz_initially_3293"
+      })
+
+      :ok
+    end
+
+    test "is kept by default, printed with its stored values and the option",
+         %{site: site} do
+      output =
+        capture_io(fn ->
+          assert %{pruned: 1, unloadable: 1, failed: 0} =
+                   Release.run_section_layout_prune([org_id: site.id], true)
+        end)
+
+      assert output =~ ~s(Deleted "Rel Gone")
+
+      assert output =~
+               ~s(Kept "Rel Newer" of {:compiled, :page} in org #{site.id} ) <>
+                 "(display: zz_display_3293, initially: zz_initially_3293): " <>
+                 "this release does not know that layout; delete_unloadable: true deletes it"
+
+      assert output =~ "1 kept (unknown layout)"
+      assert Enum.sort(names(site)) == ["Rel Newer"]
+    end
+
+    test "delete_unloadable: true deletes it, printing the values to restore", %{site: site} do
+      log =
+        capture_info(fn ->
+          output =
+            capture_io(fn ->
+              assert %{pruned: 2, unloadable: 0, failed: 0} =
+                       Release.run_section_layout_prune(
+                         [org_id: site.id, delete_unloadable: true],
+                         true
+                       )
+            end)
+
+          assert output =~
+                   ~s(Deleted "Rel Newer" of {:compiled, :page} in org #{site.id} ) <>
+                     "(display: zz_display_3293, initially: zz_initially_3293)"
+        end)
+
+      assert log =~ ~s(deleted the layout of section "Rel Newer")
+      assert log =~ "(display: zz_display_3293, initially: zz_initially_3293)"
+      assert names(site) == []
+    end
+
+    test "a dry run with delete_unloadable: true deletes nothing", %{site: site} do
+      output =
+        capture_io(fn ->
+          assert %{pruned: 2} =
+                   Release.run_section_layout_prune(
+                     [org_id: site.id, delete_unloadable: true, dry_run: true],
+                     true
+                   )
+        end)
+
+      assert output =~ ~s(Would delete "Rel Newer")
+      assert Enum.sort(names(site)) == ["Rel Gone", "Rel Newer"]
+    end
   end
 
   test "under eval it refuses, and deletes nothing", %{site: site} do

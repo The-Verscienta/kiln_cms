@@ -40,6 +40,8 @@ defmodule KilnCMS.CMS.FieldSection do
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer]
 
+  alias KilnCMS.Types.UnknownAtom
+
   @displays [:accordion, :fieldset, :tab]
   @initial_states [:auto, :expanded, :collapsed]
 
@@ -64,6 +66,31 @@ defmodule KilnCMS.CMS.FieldSection do
     value(layout, :display) in [:accordion, "accordion"] and
       value(layout, :initially) in [:auto, "auto"]
   end
+
+  @doc """
+  How this release lays out a row's section: its `display`, or `:accordion`
+  for one this release does not know (a newer release's, loaded as a
+  `KilnCMS.Types.UnknownAtom`, #3293).
+  """
+  @spec display_of(map()) :: atom()
+  def display_of(%{display: display}) when display in @displays, do: display
+  def display_of(_layout), do: :accordion
+
+  @doc "`display_of/1` for `initially`: `:auto` for a value this release does not know."
+  @spec initially_of(map()) :: atom()
+  def initially_of(%{initially: initially}) when initially in @initial_states, do: initially
+  def initially_of(_layout), do: :auto
+
+  @doc """
+  Whether a stored row holds a `display` or `initially` this release does
+  not know (#3293): it renders as the default here, and only
+  `KilnCMS.Release.prune_section_layouts(delete_unloadable: true)` deletes
+  one no field carries.
+  """
+  @spec unloadable?(map()) :: boolean()
+  def unloadable?(%{display: %UnknownAtom{}}), do: true
+  def unloadable?(%{initially: %UnknownAtom{}}), do: true
+  def unloadable?(_layout), do: false
 
   defp value(layout, key), do: Map.get(layout, key, Map.get(layout, Atom.to_string(key)))
 
@@ -185,14 +212,18 @@ defmodule KilnCMS.CMS.FieldSection do
       public?: true,
       constraints: [max_length: KilnCMS.Limits.line()]
 
-    attribute :display, :atom do
+    # `KnownAtom` (#3293): a value a newer release wrote loads as a
+    # `KilnCMS.Types.UnknownAtom` instead of failing every read of the
+    # owner's layouts. Input stays strict. Read through `display_of/1` and
+    # `initially_of/1`, which render it as the default.
+    attribute :display, KilnCMS.Types.KnownAtom do
       allow_nil? false
       default :accordion
       constraints one_of: @displays
       public? true
     end
 
-    attribute :initially, :atom do
+    attribute :initially, KilnCMS.Types.KnownAtom do
       allow_nil? false
       default :auto
       constraints one_of: @initial_states

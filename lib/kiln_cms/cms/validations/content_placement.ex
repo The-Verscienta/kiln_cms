@@ -40,6 +40,34 @@ defmodule KilnCMS.CMS.Validations.ContentPlacement do
   `KilnCMS.CMS.Validations.Lookup`), so a refused read is a `Forbidden` rejection
   rather than a quietly short answer — a subtree read short would under-count its
   height and accept a move that nests too deep.
+
+  ## Trashed rows (#3378)
+
+  Trash is a soft delete (AshArchival): the row stays, its children keep their
+  `parent_id`, and restoring it puts the subtree back exactly as it was. So a
+  trashed document still **counts** — as an ancestor in the walk and as a
+  descendant in the height — and the cap holds over every row, trashed or not.
+  Without that, restoring a parent could nest its children past the cap, or a
+  move made while it sat in the trash could.
+
+  The caller's read cannot see a trashed row (no read but `:trashed` returns
+  one, and `:trashed` is admin-only), so the walk makes **one** exception to
+  reading as the caller: when an ancestor *above the direct parent* comes back
+  `nil`, it reads that row through `:trashed` **without authorization**, under
+  the writer's own org, for its `id` and `parent_id` only, and if it is trashed
+  carries on from its parent — read as the caller again. The height adds each
+  level's trashed children the same way. Nothing else is read unauthorized:
+
+    * a **live** ancestor the caller cannot read still raises `Forbidden`, above
+      a trashed one as anywhere else;
+    * the **direct** parent must be live and readable: a trashed one is "not a
+      document in this site", as before. A document cannot be filed under the
+      trash, only left there by it;
+    * what the walk learns of a trashed row is that it exists and where it
+      sits, which is what the depth arithmetic needs and no more.
+
+  `KilnCMS.CMS.ContentTree.candidate_parents/3` loads trashed rows the same way,
+  so the picker offers exactly these placements.
   """
   use Ash.Resource.Validation
 
@@ -89,7 +117,7 @@ defmodule KilnCMS.CMS.Validations.ContentPlacement do
 
           # `chain` is the new ancestors, `+ 1` is the document itself, and
           # `height` is how many further levels it drags along.
-          length(chain) + 1 + height(changeset.resource, read_opts, id) >
+          length(chain) + 1 + height(changeset, read_opts, id) >
               ContentTree.max_depth() ->
             {:error,
              invalid(
@@ -111,31 +139,50 @@ defmodule KilnCMS.CMS.Validations.ContentPlacement do
       {:error, "is nested too deeply"}
     else
       case fetch(changeset.resource, read_opts, parent_id) do
-        nil -> {:error, "is not a #{label(changeset)} in this site"}
+        nil -> through_trash(changeset, read_opts, parent_id, acc)
         %{parent_id: nil} = record -> {:ok, Enum.reverse([record | acc])}
         record -> ancestors(changeset, read_opts, record.parent_id, [record | acc])
       end
     end
   end
 
+  # An ancestor the caller's read did not return (#3378). The DIRECT parent
+  # (`acc == []`) must be a live document the caller can read: a trashed one is
+  # refused here, an unreadable live one already raised `Forbidden`. Above it, a
+  # trashed ancestor is stepped through — read without authorization, under the
+  # writer's org, for its `id` and `parent_id` only — and still counted towards
+  # the cap. Anything above it is read as the caller again.
+  defp through_trash(changeset, _read_opts, _id, []), do: not_a_document(changeset)
+
+  defp through_trash(changeset, read_opts, id, acc) do
+    case fetch_trashed(changeset, read_opts, id) do
+      nil -> not_a_document(changeset)
+      %{parent_id: nil} = row -> {:ok, Enum.reverse([row | acc])}
+      row -> ancestors(changeset, read_opts, row.parent_id, [row | acc])
+    end
+  end
+
+  defp not_a_document(changeset), do: {:error, "is not a #{label(changeset)} in this site"}
+
   # Levels of descendants below `id` (0 for a leaf, and for a create — a new
   # document has no children yet). Stops once it has seen more than `max_depth`
   # levels: past that the answer is "too deep" either way, and the bound is what
   # keeps a corrupt cycle from spinning.
-  defp height(resource, read_opts, id, level \\ 0)
+  defp height(changeset, read_opts, id, level \\ 0)
 
-  defp height(_resource, _read_opts, nil, level), do: level
+  defp height(_changeset, _read_opts, nil, level), do: level
 
-  defp height(resource, read_opts, id, level) do
+  defp height(changeset, read_opts, id, level) do
     if level > ContentTree.max_depth() do
       level
     else
-      case child_ids(resource, read_opts, id) do
+      case child_ids(changeset.resource, read_opts, id) ++
+             trashed_child_ids(changeset, read_opts, id) do
         [] ->
           level
 
         children ->
-          children |> Enum.map(&height(resource, read_opts, &1, level + 1)) |> Enum.max()
+          children |> Enum.map(&height(changeset, read_opts, &1, level + 1)) |> Enum.max()
       end
     end
   end
@@ -153,6 +200,22 @@ defmodule KilnCMS.CMS.Validations.ContentPlacement do
     |> Ash.Query.select([:id])
     |> Ash.read!(read_opts)
     |> Enum.map(& &1.id)
+  end
+
+  # The two reads that run WITHOUT authorization (#3378), both under the
+  # writer's own org and, for an entry, its own type. See the moduledoc,
+  # "Trashed rows".
+  defp fetch_trashed(changeset, read_opts, id),
+    do: ContentTree.trashed_row(changeset.resource, id, scope(changeset, read_opts))
+
+  defp trashed_child_ids(changeset, read_opts, id),
+    do: ContentTree.trashed_child_ids(changeset.resource, id, scope(changeset, read_opts))
+
+  defp scope(changeset, read_opts) do
+    [
+      org_id: Keyword.fetch!(read_opts, :tenant),
+      type_definition_id: ContentTree.type_definition_id(changeset)
+    ]
   end
 
   defp invalid(value, message),

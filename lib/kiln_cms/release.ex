@@ -267,9 +267,20 @@ defmodule KilnCMS.Release do
       bin/kiln_cms rpc 'KilnCMS.Release.prune_section_layouts(dry_run: true)'
       bin/kiln_cms rpc 'KilnCMS.Release.prune_section_layouts()'
 
+  A layout whose `display` or `initially` a newer release wrote (#3293, after
+  a rollback) renders as the default here, and is kept: it is listed as
+  kept, with its stored values. `delete_unloadable: true` deletes those that
+  no field carries too, through the same checked destroy; note the printed
+  values to set the layout again after rolling forward. A carried one is
+  never deleted: lay it out again in the fields admin.
+
+      bin/kiln_cms rpc 'KilnCMS.Release.prune_section_layouts(delete_unloadable: true, dry_run: true)'
+      bin/kiln_cms rpc 'KilnCMS.Release.prune_section_layouts(delete_unloadable: true)'
+
   Options: `dry_run: true` lists what it would delete and deletes nothing;
-  `org_id: "<uuid>"` limits it to one site. Prints each layout and a
-  summary, and returns the sweep's result, or `{:error, message}`.
+  `org_id: "<uuid>"` limits it to one site; `delete_unloadable: true` (see
+  above). Prints each layout and a summary, and returns the sweep's result,
+  or `{:error, message}`.
 
   Through `rpc`, not `eval`: each delete busts the type registry and the
   delivery schema, which must reach the serving node's caches.
@@ -286,9 +297,13 @@ defmodule KilnCMS.Release do
       verb = if opts[:dry_run] == true, do: "Would delete", else: "Deleted"
 
       for layout <- result.layouts do
+        IO.puts("#{verb} #{describe_layout(layout)}")
+      end
+
+      for layout <- result.kept do
         IO.puts(
-          "#{verb} #{inspect(layout.name)} of #{inspect(layout.owner)} in org #{layout.org_id} " <>
-            "(display: #{layout.display}, initially: #{layout.initially})"
+          "Kept #{describe_layout(layout)}: this release does not know that layout; " <>
+            "delete_unloadable: true deletes it"
         )
       end
 
@@ -298,6 +313,14 @@ defmodule KilnCMS.Release do
       IO.puts(@needs_running_node)
       {:error, @needs_running_node}
     end
+  end
+
+  # The stored `display` and `initially`, as text: for a layout this release
+  # does not know, what the operator needs to set it again after rolling
+  # forward.
+  defp describe_layout(layout) do
+    "#{inspect(layout.name)} of #{inspect(layout.owner)} in org #{layout.org_id} " <>
+      "(display: #{layout.display}, initially: #{layout.initially})"
   end
 
   @doc """

@@ -172,6 +172,57 @@ defmodule KilnCMSWeb.ContentEditorTreeTest do
     assert is_nil(reload(mover).parent_id)
   end
 
+  describe "under a trashed ancestor (#3378)" do
+    defp under_trash(admin) do
+      trashed = page(admin, "Binned")
+      live = CMS.move_page!(page(admin, "Survivor"), %{parent_id: trashed.id}, actor: admin)
+      CMS.destroy_page!(trashed, actor: admin)
+      live
+    end
+
+    test "its subtree is offered, grouped apart, and choosing it moves", %{conn: conn} do
+      admin = authed_user(:admin)
+      editor = authed_user(:editor)
+      live = under_trash(admin)
+      mover = page(admin, "Mover")
+
+      {:ok, lv, html} = open(conn, editor, mover)
+
+      refute html =~ "Binned"
+
+      assert has_element?(
+               lv,
+               ~s(#parent-select optgroup[label="Parent in the trash"] option[value="#{live.id}"]),
+               "— Survivor"
+             )
+
+      lv |> element("#parent-field select") |> render_change(%{"parent_id" => live.id})
+
+      assert reload(mover).parent_id == live.id
+    end
+
+    test "the breadcrumb and the select say the parent is unavailable", %{conn: conn} do
+      admin = authed_user(:admin)
+      live = under_trash(admin)
+      leaf = CMS.move_page!(page(admin, "Leaf"), %{parent_id: live.id}, actor: admin)
+
+      {:ok, _lv, html} = open(conn, admin, leaf)
+      assert html =~ "In: Parent unavailable / Survivor"
+
+      # The direct parent is the trashed one: the select must not claim "No
+      # parent".
+      {:ok, lv, _html} = open(conn, admin, live)
+
+      assert has_element?(
+               lv,
+               ~s(#parent-select option[value="#{live.parent_id}"][selected][disabled]),
+               "Parent unavailable"
+             )
+
+      refute has_element?(lv, ~s(#parent-select option[value=""][selected]))
+    end
+  end
+
   defp chain(actor, depth) do
     Enum.reduce(1..depth, [], fn i, acc ->
       record = page(actor, "C#{i}")

@@ -499,11 +499,16 @@ defmodule KilnCMS.SchemaExport do
   end
 
   # How each section of the type is laid out (#2280), by name — only the ones
-  # that are not the default accordion, which is all the export reports.
+  # that are not the default accordion, which is all the export reports. A
+  # display this release does not know (#3293) is laid out as an accordion
+  # here, so it is not reported either.
   defp put_section_displays(ct, sections) do
     displays =
-      for %{display: display, name: name} <- sections, display != :accordion, into: %{} do
-        {name, to_string(display)}
+      for section <- sections,
+          display = KilnCMS.CMS.FieldSection.display_of(section),
+          display != :accordion,
+          into: %{} do
+        {section.name, to_string(display)}
       end
 
     Map.put(ct, :section_displays, displays)

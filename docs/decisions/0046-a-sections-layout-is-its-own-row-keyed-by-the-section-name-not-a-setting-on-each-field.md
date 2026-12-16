@@ -236,6 +236,14 @@ three gaps were left:
   layout was the cause. `KeepSectionLayouts` now keeps the layouts inside a
   nested transaction, where that rollback ends and its error is tagged
   `SectionLayoutNotKept`; the field write still rolls back with it.
+- **A newer release's layout (#3293).** That unloadable row was the usual
+  cause, and nothing could delete it but SQL. `display` and `initially` are
+  now `KilnCMS.Types.KnownAtom`, so such a row loads and renders as the
+  default. A field leaving its section prunes it like any other; a save of
+  another section's layout and the boot sweep keep it when no field is in
+  it (counted as `unloadable`), and
+  `prune_section_layouts(delete_unloadable: true)` deletes those, printing
+  the stored values. A rename carries what the editor shows, the default.
 
 Rejected along the way: a data migration with a SQL `DELETE` (it skips
 `SectionLayouts`' carrier rule for unregistered types, its fail-closed reads

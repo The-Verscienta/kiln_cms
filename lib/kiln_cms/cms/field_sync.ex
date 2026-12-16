@@ -239,13 +239,16 @@ defmodule KilnCMS.CMS.FieldSync do
 
   # Only the layouts of sections a field of the owner still carries: a row a
   # renamed or deleted section left behind lays nothing out. A row at the
-  # defaults renders as no row does, so it is no entry either (#2652).
+  # defaults renders as no row does, so it is no entry either (#2652), and
+  # neither is one this release does not know (#3293): it renders as the
+  # default here, and importing the file into this release would refuse
+  # its value.
   defp section_docs(sections, fields) do
     carried = MapSet.new(fields, & &1.section)
 
     sections
     |> Enum.filter(&MapSet.member?(carried, &1.name))
-    |> Enum.reject(&FieldSection.default?/1)
+    |> Enum.reject(&(FieldSection.default?(&1) or FieldSection.unloadable?(&1)))
     |> Enum.sort_by(& &1.name)
     |> Enum.map(&attrs_doc(&1, section_keys()))
   end
@@ -784,8 +787,12 @@ defmodule KilnCMS.CMS.FieldSync do
 
     extra =
       for record <- existing, not MapSet.member?(file_names, record.name) do
+        # The export leaves out a layout this release does not know (#3293),
+        # so a prune does not read its absence as a deletion.
+        delete? = prune? and not FieldSection.unloadable?(record)
+
         %{
-          op: if(prune?, do: :delete, else: :untouched),
+          op: if(delete?, do: :delete, else: :untouched),
           kind: :section,
           path: path.(record.name),
           attrs: nil,

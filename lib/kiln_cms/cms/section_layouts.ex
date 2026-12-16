@@ -110,7 +110,8 @@ defmodule KilnCMS.CMS.SectionLayouts do
 
   @doc """
   Destroys the owner's layouts whose name no top-level field carries any
-  more. With `only:` a list of names, only those are candidates.
+  more. With `only:` a list of names, only those are candidates; without it,
+  a layout this release does not know is kept (`prune_uncarried/2`).
   """
   @spec prune(owner(), keyword()) :: :ok | {:error, term()}
   def prune(owner, opts) do
@@ -121,15 +122,24 @@ defmodule KilnCMS.CMS.SectionLayouts do
   end
 
   @doc """
-  `prune/2`, returning the layouts it destroyed. On an error nothing is
+  `prune/2`, returning the layouts it destroyed. Without `only:`, a layout
+  this release does not know (`FieldSection.unloadable?/1`, #3293) is left
+  alone. On an error nothing is
   reported destroyed: inside a transaction the earlier destroys roll back
   with it, and outside one the next run finds what is left.
   """
+  #
+  # A layout this release does not know (a newer release's, #3293) is a
+  # candidate only when `only:` names it: a field leaving that very section.
+  # A save of some other section's layout must not discard it; the operator
+  # deletes the rest with `KilnCMS.Release.prune_section_layouts/1`
+  # (`delete_unloadable: true`).
   @spec prune_uncarried(owner(), keyword()) :: {:ok, [struct()]} | {:error, term()}
   def prune_uncarried(owner, opts) do
     {only, opts} = Keyword.pop(opts, :only)
 
     with {:ok, rows} <- uncarried(owner, [only: only] ++ opts),
+         rows = Enum.reject(rows, &(is_nil(only) and FieldSection.unloadable?(&1))),
          :ok <- Enum.reduce_while(rows, :ok, &destroy(&1, &2, opts)) do
       {:ok, rows}
     end
@@ -241,6 +251,9 @@ defmodule KilnCMS.CMS.SectionLayouts do
       replaced by `from`'s layout;
     * `to` has a layout of its own: it is kept.
 
+  A layout of `from` this release does not know (#3293) carries as what the
+  editor shows for it: the default, so nothing moves.
+
   `from`'s row is left for the `prune/2` that follows the rename to drop.
   Returns `:ok` or the first refused read or write.
   """
@@ -252,6 +265,10 @@ defmodule KilnCMS.CMS.SectionLayouts do
          {:ok, rows} <- layouts(owner, opts) do
       source = Enum.find(rows, &(&1.name == from))
       target = Enum.find(rows, &(&1.name == to))
+
+      # What the editor shows is what moves: a layout this release does not
+      # know (#3293) renders, and so carries, as the default (`rendered/1`).
+      source = source && rendered(source)
 
       cond do
         MapSet.member?(carried, from) -> :ok
@@ -292,6 +309,9 @@ defmodule KilnCMS.CMS.SectionLayouts do
       {:error, error} -> {:error, error}
     end
   end
+
+  defp rendered(row),
+    do: %{display: FieldSection.display_of(row), initially: FieldSection.initially_of(row)}
 
   defp identity({:compiled, _type}), do: :unique_section
   defp identity({:dynamic, _id}), do: :unique_definition_section
