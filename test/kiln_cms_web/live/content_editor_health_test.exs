@@ -98,6 +98,30 @@ defmodule KilnCMSWeb.ContentEditorHealthTest do
     refute html =~ "Mark reviewed"
   end
 
+  # #3285: Mark reviewed used to tell nobody, so another open editor kept the
+  # Overdue pill (and its version list) until its own next save.
+  test "Mark reviewed refreshes another open editor of the document", %{conn: conn} do
+    admin = authed_user(:admin)
+    page = published_page(admin, %{review_after_days: 5}) |> backdate!(40)
+    Phoenix.PubSub.subscribe(KilnCMS.PubSub, KilnCMSWeb.Presence.topic("page", page.id))
+
+    {:ok, lv, _html} = conn |> log_in(admin) |> live(~p"/editor/content/page/#{page.id}")
+
+    {:ok, other, other_html} =
+      build_conn() |> log_in(authed_user(:admin)) |> live(~p"/editor/content/page/#{page.id}")
+
+    assert other_html =~ "Overdue"
+
+    lv |> element("button[phx-click='mark_reviewed']") |> render_click()
+
+    pid = lv.pid
+    assert_receive {:record_saved, ^pid}
+
+    KilnCMS.Test.Eventually.eventually(fn -> not (render(other) =~ "Overdue") end,
+      message: fn -> "the other editor kept the Overdue pill" end
+    )
+  end
+
   # #2777: the form is rebuilt from the re-fetched record, so unsaved Settings
   # on a live page stop the attestation rather than vanishing with the form.
   test "Mark reviewed asks for a Save while Settings are unsaved", %{conn: conn} do

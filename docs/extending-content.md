@@ -447,7 +447,14 @@ UI" workflow, scoped to fields.
   and what a failure does"), and if the values can't be rewritten (a malformed stored
   draft, a lock that fails), the rename or delete is refused and nothing
   changes. The rewrite holds a lock on each record it rewrites until the
-  definition commits, so on a large type, saves to those records wait for it.
+  definition commits, so on a large type, saves to those records wait for it. A rename
+  also moves what names the field by its key, in the same transaction (#3374):
+  the per-field write and read grants of the site's roles and memberships
+  (and, on the default site, the user-level grants of accounts with no other
+  site), the conditions and field sort of the site's saved views of that
+  type, and the custom-field columns editors picked for that type's content
+  list on that site. A delete leaves grants as they are: an entry for a field that no
+  longer exists grants nothing until a field of that name is defined again.
 - **References are edges too**: a `:reference` value is stored as a snapshot
   (`%{"id", "type", "slug", "title"}`) *and* as a `ContentLink` edge
   (`kind: :reference`, `field` the field's name; a list of references has one

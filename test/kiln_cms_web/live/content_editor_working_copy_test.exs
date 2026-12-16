@@ -613,6 +613,35 @@ defmodule KilnCMSWeb.ContentEditorWorkingCopyTest do
     end
   end
 
+  # #3285: Discard cancels the autosave timer so it cannot write the text
+  # being discarded. A refused discard (here, by a scope narrowed under the
+  # open session) used to leave that text `:pending` with no timer, unsaved
+  # until the next keystroke.
+  test "a refused Discard gives text waiting for autosave its timer back", %{conn: conn} do
+    editor = authed_user(:editor)
+    page = live_page(authed_user(:admin))
+    {:ok, lv, _html} = open(conn, editor, page)
+
+    type_title(lv, "Saved into the copy")
+    autosave(lv)
+    type_title(lv, "Still waiting")
+    assert %{save_state: :pending} = :sys.get_state(lv.pid).socket.assigns
+
+    # The editor may now author posts only, so the discard is refused by policy.
+    :sys.replace_state(lv.pid, fn state ->
+      put_in(state.socket.assigns.actor.editable_types, ["post"])
+    end)
+
+    html = render_click(lv, "workflow", %{"action" => "discard_changes"})
+
+    refute html =~ "the published text is back"
+    assert reload(page).working_title == "Saved into the copy"
+
+    assert %{save_state: :pending, autosave_timer: timer} = :sys.get_state(lv.pid).socket.assigns
+    assert is_reference(timer)
+    assert has_element?(lv, ~s(input[name="form[title]"][value="Still waiting"]))
+  end
+
   test "Discard the changes puts the published settings back too", %{conn: conn} do
     editor = authed_user(:editor)
     page = live_page(authed_user(:admin))

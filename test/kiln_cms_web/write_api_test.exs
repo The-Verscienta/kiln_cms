@@ -889,6 +889,84 @@ defmodule KilnCMSWeb.WriteApiTest do
     end
   end
 
+  # #2891: `:update_metadata` refuses a trashed row. A media item trashed
+  # before the request is a 404, because the route's own read hides it (as
+  # for content above). The race this closes is an item trashed between that
+  # read and the write. That is a 404 too, not the 409 a `StaleRecord` maps
+  # to: JSON:API runs a PATCH as a bulk update, and Ash's stream strategy
+  # drops a record whose `UPDATE` matched nothing instead of raising, so the
+  # route sees no record. What matters is that nothing is written.
+  describe "a media item someone trashed (#2891)" do
+    setup do
+      admin = user(:admin)
+      item = Ash.Seed.seed!(KilnCMS.CMS.MediaItem, %{filename: "held.png", url: "/u/#{slug()}"})
+      %{admin: admin, item: item, key: mint(user(:editor), :read_write)}
+    end
+
+    defp media_row(item) do
+      %{rows: [row]} =
+        KilnCMS.Repo.query!(
+          "SELECT alt, caption, updated_at, archived_at FROM media_items WHERE id = $1",
+          [Ecto.UUID.dump!(item.id)]
+        )
+
+      row
+    end
+
+    defp patch_media(item, key),
+      do:
+        patch_json("/api/json/media-items/#{item.id}", item.id, %{alt: "Into the trash"},
+          type: "media_item",
+          bearer: key
+        )
+
+    test "PATCH of an item trashed before the request is a 404", ctx do
+      CMS.destroy_media_item!(ctx.item, actor: ctx.admin)
+      before = media_row(ctx.item)
+
+      assert {404, _} = patch_media(ctx.item, ctx.key)
+      assert media_row(ctx.item) == before
+    end
+
+    test "PATCH of an item trashed after the request read it is a 404 and writes nothing",
+         ctx do
+      trash_after_the_request_reads(ctx.item)
+
+      assert {404, %{"errors" => [error]}} = patch_media(ctx.item, ctx.key)
+      assert error["code"] == "not_found"
+
+      assert [nil, nil, _updated_at, archived_at] = media_row(ctx.item)
+      assert archived_at
+    end
+  end
+
+  # Trash the row once the request has read it: JSON:API runs a PATCH as a
+  # bulk update that streams the record through `:read`, then writes it. Raw
+  # SQL, so nothing of the trash action runs inside the request. The request
+  # runs in this process, and only its first media read counts.
+  defp trash_after_the_request_reads(item) do
+    test_pid = self()
+    handler = "trash-mid-request-#{item.id}"
+
+    :telemetry.attach(
+      handler,
+      [:ash, Ash.Domain.Info.short_name(CMS), :read, :stop],
+      fn _event, _measurements, metadata, _config ->
+        if self() == test_pid and metadata.resource == KilnCMS.CMS.MediaItem and
+             !Process.get(handler) do
+          Process.put(handler, true)
+
+          KilnCMS.Repo.query!("UPDATE media_items SET archived_at = now() WHERE id = $1", [
+            Ecto.UUID.dump!(item.id)
+          ])
+        end
+      end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+  end
+
   describe "GraphQL mutations" do
     test "createPost with a :read_write editor key creates a draft" do
       owner = user(:editor)
