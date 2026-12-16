@@ -3124,6 +3124,17 @@ and [ADR 0029](decisions/0029-security-alert-email-stays-english-until-accounts-
   is held to the same rule (#2811): turning it off writes a platform notice
   to every platform admin, the one who saved included, in the save's
   transaction, as well as the instance security log event.
+- **A site's security log keeps at least the operator's minimum.** A site's
+  retention window is `0` (forever) or at least
+  `KILN_SECURITY_LOG_MIN_RETENTION_DAYS` (90 days unless the operator
+  changed it). Every write below it is refused, whoever the actor, platform
+  admins included; a stored value below it reads as the minimum; and the
+  prune never deletes an event younger than it. A write that shortens the
+  window in force sends the site's admins an unmutable notice
+  (`security_log_retention_lowered`), and the platform admins a platform
+  notice when the site has member admins of its own, in the write's
+  transaction: a notice that cannot be written rolls the write back. See
+  [security-events.md](security-events.md#minimum-retention).
 - **The mail does not depend on what a site admin controls.** Alert email
   goes through the instance relay (`KilnCMS.Mailer`), never the site's own
   SMTP relay, which a site admin can change.
