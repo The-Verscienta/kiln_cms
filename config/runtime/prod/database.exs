@@ -65,6 +65,11 @@ config :kiln_cms,
        # warning on every boot and every `bin/kiln_cms eval`.
        ssl:
          if(database_ssl?,
-           do: KilnCMS.Crypto.TLS.client_opts(:database, database_ssl_opts),
+           do:
+             KilnCMS.Crypto.TLS.client_opts(
+               :database,
+               database_ssl_opts,
+               KilnCMS.Crypto.TLS.env_profile!()
+             ),
            else: false
          )

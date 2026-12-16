@@ -309,7 +309,16 @@ defmodule KilnCMS.SafeFetch do
     end)
   end
 
+  # Every hop: under KILN_CRYPTO_PROFILE=pq_required a strict link sends
+  # nothing in the clear, a redirect to http:// included.
   defp dispatch(method, url, pinned_ip, opts) do
+    case KilnCMS.Crypto.TLS.plaintext_refusal(Keyword.get(opts, :tls_link, :third_party), url) do
+      nil -> send_pinned(method, url, pinned_ip, opts)
+      refusal -> {:error, refusal}
+    end
+  end
+
+  defp send_pinned(method, url, pinned_ip, opts) do
     max_bytes = Keyword.get(opts, :max_bytes, @default_max_bytes)
 
     options =
@@ -333,6 +342,9 @@ defmodule KilnCMS.SafeFetch do
         pinned_target(url, pinned_ip, opts) ++
         Keyword.get(opts, :req_options, [])
 
+    link = Keyword.get(opts, :tls_link, :third_party)
+    options = KilnCMS.Crypto.TLS.req_finalize(link, url, options)
+
     case request(options, Keyword.get(opts, :pool, [])) do
       {:ok, %{status: status, headers: headers, body: body}} when is_binary(body) ->
         {:ok, %{status: status, headers: headers, body: body}}
@@ -353,7 +365,8 @@ defmodule KilnCMS.SafeFetch do
         {:error, "unexpected response body: #{inspect(body, limit: 5)}"}
 
       {:error, reason} ->
-        {:error, "request failed: #{inspect(reason)}"}
+        {:error,
+         "request failed: #{inspect(reason)}" <> KilnCMS.Crypto.TLS.refusal_hint(link, reason)}
     end
   end
 

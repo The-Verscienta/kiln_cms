@@ -84,14 +84,16 @@ defmodule KilnCMS.Backups.Destination.Sftp.Errors do
       {:permanent,
        "the server no longer offers its trusted #{type} host key, or no algorithm Kiln " <>
          "accepts (Kiln refuses SHA-1); if its key changed, a platform admin checks and " <>
-         "trusts its new key"}
+         "trusts its new key" <> KilnCMS.Crypto.TLS.refusal_hint(:backups, "key exchange failed")}
 
   # A scan for one type: the caller asks for the next.
   defp no_common_host_key({:scan, type}) when is_binary(type), do: {:not_offered, type}
 
   defp no_common_host_key(_mode),
     do:
-      {:permanent, "the server offers no host key or algorithm Kiln accepts (Kiln refuses SHA-1)"}
+      {:permanent,
+       "the server offers no host key or algorithm Kiln accepts (Kiln refuses SHA-1)" <>
+         KilnCMS.Crypto.TLS.refusal_hint(:backups, "key exchange failed")}
 
   defp unknown_connect(_mode), do: "couldn't connect to the server"
 

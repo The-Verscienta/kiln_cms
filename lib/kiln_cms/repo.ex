@@ -130,9 +130,17 @@ defmodule KilnCMS.Repo do
   # `normalize!/1` raising here stops the pool from starting at all — a
   # measurement replica with an unusable `vector_scan:` must not boot onto the
   # default and report approximate numbers as if they were exact.
+  #
+  # The crypto profile has the last word on the Postgres link here too (#3822):
+  # Ecto merges a `DATABASE_URL` query (`?ssl=true`, `?ssl=false`) over `ssl:`
+  # after this callback, which would replace the options
+  # `config/runtime/prod/database.exs` got from `KilnCMS.Crypto.TLS`. So
+  # `KilnCMS.Crypto.TLS.repo_config/1` folds that parameter into `:ssl`, applies
+  # the profile, and takes the parameter out of the URL.
   @impl true
   def init(type, config) do
     {:ok, config} = super(type, config)
+    config = KilnCMS.Crypto.TLS.repo_config(config)
 
     statements =
       config

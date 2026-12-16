@@ -158,6 +158,7 @@ fragment.("search.exs")
 # Production-only. Each fragment holds the block it always had; the guard stays
 # here so the whole production surface reads as one list.
 if config_env() == :prod do
+  fragment.("prod/crypto.exs")
   fragment.("prod/database.exs")
   fragment.("prod/web.exs")
   fragment.("prod/sso.exs")

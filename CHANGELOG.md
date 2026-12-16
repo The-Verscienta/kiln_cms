@@ -61,6 +61,12 @@ Long form: [docs/changelog/unreleased.md](docs/changelog/unreleased.md) —
 the Unreleased entries as they were written when each change merged.
 Every summary line below that was shortened links to its own entry there.
 
+### Added
+
+- **`KILN_CRYPTO_PROFILE=pq_required` refuses classical key exchange on Postgres, the mail relays, backup destinations and webhooks (TLS 1.3 with `x25519mlkem768` only; SSH `mlkem768x25519-sha256`), and refuses to boot without the hybrid.**
+  The default, `pq_preferred`, changes nothing. Webhooks and backups also refuse plain `http://`, and a refused handshake's error names the profile as the likely cause. Run `mix kiln.crypto.check` first.
+  ([#3822](https://github.com/The-Verscienta/kiln_cms/issues/3822) · [docs](docs/security-posture.md#require-post-quantum-key-exchange))
+
 ### Changed
 
 - **Human verification guide: how a server relaying form submissions passes the visitor's IP (`TRUSTED_PROXIES` and `X-Forwarded-For`), and the one honeypot answer a bot can tell apart. Docs only.**

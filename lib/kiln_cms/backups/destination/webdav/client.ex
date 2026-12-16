@@ -132,10 +132,16 @@ defmodule KilnCMS.Backups.Destination.Webdav.Client do
     body = Keyword.get(opts, :body)
 
     result =
-      client
-      |> req_options(method, url, headers, body, Keyword.get(opts, :into))
-      |> Req.request()
-      |> response(method, Keyword.get(opts, :expect, []))
+      case KilnCMS.Crypto.TLS.plaintext_refusal(:backups, url) do
+        nil ->
+          client
+          |> req_options(method, url, headers, body, Keyword.get(opts, :into))
+          |> Req.request()
+          |> response(method, Keyword.get(opts, :expect, []))
+
+        refusal ->
+          {:error, %Error{class: :permanent, status: nil, message: refusal}}
+      end
 
     emit(started, Keyword.get(opts, :operation, method), method, result)
     result
@@ -168,6 +174,7 @@ defmodule KilnCMS.Backups.Destination.Webdav.Client do
     ]
     |> Keyword.merge(pinned)
     |> merge(Keyword.get(config(), :req_options, []))
+    |> then(&KilnCMS.Crypto.TLS.req_finalize(:backups, url, &1))
   end
 
   defp merge(options, overrides) do

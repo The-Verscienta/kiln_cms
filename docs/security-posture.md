@@ -526,6 +526,48 @@ whatever terminates TLS in front of Kiln (a proxy, a load balancer or a CDN),
 and this check doesn't read it. The line is shown on every build, since a
 developer's OTP can lack ML-KEM as well.
 
+### Require post-quantum key exchange
+
+`KILN_CRYPTO_PROFILE=pq_required` turns hybrid key exchange from an offer
+into a requirement on the links that carry the most sensitive data. Run the
+check below first: under this profile, any of these links whose server
+can't do the hybrid stops working.
+
+| Link | Under `pq_required` | When the server can't do the hybrid |
+|---|---|---|
+| Postgres | TLS 1.3, `x25519mlkem768` only | The node can't connect, so it doesn't start |
+| SMTP relay, and each site's own relay | TLS 1.3, `x25519mlkem768` only | Mail isn't sent: it is held and retried, and the log names the likely cause |
+| Backup destinations (S3, WebDAV, SFTP) | TLS 1.3 and `x25519mlkem768`; SSH `mlkem768x25519-sha256` | The run fails, and the failure notice says why |
+| Webhooks | TLS 1.3, `x25519mlkem768` only | The delivery fails, and repeated failures disable the endpoint, which sends an alert |
+
+When a handshake is refused, the error names the profile as the likely
+cause. For Postgres, the operator's relay and SFTP destinations it points at
+the check below. That check doesn't test webhooks, S3 or WebDAV
+destinations, or a site's own relay, so for those, ask whoever runs the
+server whether it offers `X25519MLKEM768`. A Postgres refusal shows only as
+a connection error in the log, so check Postgres before you switch. Webhooks
+and backups also refuse a plain `http://` URL.
+
+Some links stay on the default profile, because Kiln can't expect their
+servers to support the hybrid:
+- media storage;
+- `MAIL_MODE=direct` delivery to each recipient's server;
+- outside services: AI providers, oEmbed, link checks, single sign-on, and
+  the update check.
+
+Some gaps remain under this profile:
+- **Unencrypted Postgres and SMTP still boot.** `DATABASE_SSL=false` and
+  `SMTP_TLS=false` start with a warning, because a private network is a
+  supported setup. `MAIL_MODE=direct` warns too.
+- **Backup dumps negotiate their own TLS.** `pg_dump` and `pg_restore` use
+  libpq, which Kiln can't restrict. To cover them, require the group on the
+  server: on Postgres 18, set `ssl_groups = 'X25519MLKEM768'`.
+- **Inbound HTTPS is outside Kiln.** Kiln can't refuse what the edge in
+  front of it negotiates.
+
+Boot refuses `pq_required` on a runtime that can't offer the hybrid, and
+any value other than `pq_preferred` or `pq_required`.
+
 ### Check the other side of each link
 
 To find out whether each link actually accepts the hybrid, run the check

@@ -47,6 +47,7 @@ defmodule KilnCMS.Config.RuntimeEnvFlagsTest do
   # docs/environment-variables.md instructs to set KILN_UPDATE_REPO, would
   # otherwise get a red suite for a reason unrelated to what is asserted.
   @vars ~w(
+            KILN_CRYPTO_PROFILE
             DATABASE_SSL DATABASE_SSL_CACERTFILE ECTO_IPV6 PHX_SERVER
             VISUAL_EDITING_ENABLED KILN_UPDATE_CHECK KILN_ANALYTICS_REFERRERS
             KILN_ANALYTICS_LOW_COUNT_THRESHOLD
@@ -240,6 +241,35 @@ defmodule KilnCMS.Config.RuntimeEnvFlagsTest do
 
       {_config, calls} = Trace.calls(fn -> eval(%{"DATABASE_SSL" => "false"}) end)
       assert Trace.links(calls, :client_opts) == []
+    end
+  end
+
+  describe "KILN_CRYPTO_PROFILE (#3822)" do
+    @strict_tls [versions: [:"tlsv1.3"], supported_groups: [:x25519mlkem768]]
+    @smtp %{"MAIL_MODE" => "smtp", "SMTP_HOST" => "smtp.example.com"}
+
+    defp crypto_profile(config), do: get_in(config, [:kiln_cms, KilnCMS.Crypto.TLS, :profile])
+    defp crypto_repo_ssl(config), do: get_in(config, [:kiln_cms, KilnCMS.Repo, :ssl])
+    defp crypto_smtp_tls(config), do: get_in(config, [:kiln_cms, KilnCMS.Mailer, :tls_options])
+
+    test "unset: pq_preferred, and Postgres and the relay get only their own options" do
+      config = eval(@smtp)
+      assert crypto_profile(config) == :pq_preferred
+      assert crypto_repo_ssl(config) == [verify: :verify_none]
+      refute Keyword.has_key?(crypto_smtp_tls(config), :supported_groups)
+    end
+
+    test "pq_required: Postgres and the SMTP relay offer only the hybrid over TLS 1.3" do
+      config = eval(Map.put(@smtp, "KILN_CRYPTO_PROFILE", "pq_required"))
+      assert crypto_profile(config) == :pq_required
+      assert crypto_repo_ssl(config) == [verify: :verify_none] ++ @strict_tls
+      assert Keyword.take(crypto_smtp_tls(config), [:versions, :supported_groups]) == @strict_tls
+    end
+
+    test "any other value stops the node from booting" do
+      assert_raise ArgumentError, ~r/KILN_CRYPTO_PROFILE="strict" is not a profile/, fn ->
+        eval(%{"KILN_CRYPTO_PROFILE" => "strict"})
+      end
     end
   end
 
