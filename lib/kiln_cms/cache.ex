@@ -553,14 +553,14 @@ defmodule KilnCMS.Cache do
   key, this aggregate isn't touched by per-record `bust/3`, so
   `Changes.BustTypeRegistry` calls it explicitly with the writing record's org.
 
-  Also drops the site's cached custom-field definitions
-  (`field_definitions_key/2`) on **every node**, through
-  `KilnCMS.Cache.ClusterBust.broadcast_prefix/1`: they decide which fields a
-  `custom_filter` may name, so a field made private stops answering anonymous
-  filters on every node, not only on the one that took the write. The rest of
-  this bust (the type registry, private and name fields among it) stays
-  node-local, as it was. The prefix walk is one more per field or type write
-  on each node, beside `bust_all_feeds/1`'s.
+  Every key is dropped on **every node**, not only the one that took the
+  write: the site's cached custom-field definitions (`field_definitions_key/2`)
+  through `KilnCMS.Cache.ClusterBust.broadcast_prefix/1`, and the rest (the type
+  registry, name, private and calendar fields, the exported delivery schema
+  and the syndicated types) through `KilnCMS.Cache.ClusterBust.broadcast/1`. A
+  type or field change therefore shows on every node at once instead of after
+  the TTL. Its callers run after the commit, so a broadcast cannot be undone by
+  a fill that read the old row.
   """
   @spec bust_type_registry(Ash.UUID.t()) :: :ok
   def bust_type_registry(org_id) do
@@ -572,8 +572,7 @@ defmodule KilnCMS.Cache do
         for format <- KilnCMS.SchemaExport.served_formats(),
             do: delivery_schema_key(org_id, format)
 
-      FillGuard.bust(
-        @cache,
+      ClusterBust.broadcast(
         [
           type_registry_key(org_id),
           name_fields_key(org_id),
