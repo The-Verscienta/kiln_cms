@@ -61,6 +61,12 @@ Long form: [docs/changelog/unreleased.md](docs/changelog/unreleased.md) —
 the Unreleased entries as they were written when each change merged.
 Every summary line below that was shortened links to its own entry there.
 
+### Upgrade notes
+
+- **Sites with `KILN_SCANNER_BLOCKING` on: requests that carry browser Fetch Metadata (`Sec-Fetch-*`) now count toward the 404 guard, so a browser visitor can be blocked; `/wp-includes` is no longer a default bait path.**
+  Overlays that set `bait_paths` keep their list; drop `/wp-includes` from it on a site migrated from WordPress. No migration; rolling back restores the old behaviour.
+  ([long form](docs/changelog/unreleased.md#scanner-guard-browser-misses-upgrade))
+
 ### Added
 
 - **`KILN_CRYPTO_PROFILE=pq_required` refuses classical key exchange on Postgres, the mail relays, backup destinations and webhooks (TLS 1.3 with `x25519mlkem768` only; SSH `mlkem768x25519-sha256`), and refuses to boot without the hybrid.**
@@ -76,6 +82,10 @@ Every summary line below that was shortened links to its own entry there.
   ([#3823](https://github.com/The-Verscienta/kiln_cms/issues/3823))
 - **Human verification guide: how a server relaying form submissions passes the visitor's IP (`TRUSTED_PROXIES` and `X-Forwarded-For`), and the one honeypot answer a bot can tell apart. Docs only.**
   (part of [#2503](https://github.com/The-Verscienta/kiln_cms/issues/2503) · [long form](docs/changelog/unreleased.md#relay-visitor-ip-and-honeypot-docs))
+
+- **404 guard: browser Fetch Metadata headers give a client an allowance of `threshold` misses per window instead of exempting it; a browser-only client is blocked on miss `2 × threshold + 1` (121 by default), and bait paths count whatever headers a request carries.**
+  The `ip_auto_blocked` event gains `fetch_metadata: true` when the tripping request carried them. See [ADR 0113](docs/decisions/0113-browser-fetch-metadata-sizes-a-404-allowance-and-never-exempts-a-request-from-the-scanner-guard.md).
+  ([long form](docs/changelog/unreleased.md#scanner-guard-browser-misses))
 
 ### Fixed
 
