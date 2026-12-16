@@ -61,6 +61,12 @@ Long form: [docs/changelog/unreleased.md](docs/changelog/unreleased.md) —
 the Unreleased entries as they were written when each change merged.
 Every summary line below that was shortened links to its own entry there.
 
+### Upgrade notes
+
+- **MCP: `update_tag`, `update_category`, `create_content_link` and `update_content_link` now need a read + write key minted with Live writes; existing keys lose them at deploy.**
+  To keep them, mint a new key with Live writes at `/editor/api-keys`. Ships a migration in a patch release (adds `api_keys.live_writes`, boolean, default false); rolling back is safe.
+  ([long form](docs/changelog/unreleased.md#mcp-live-writes-upgrade))
+
 ### Added
 
 - **`KILN_CRYPTO_PROFILE=pq_required` refuses classical key exchange on Postgres, the mail relays, backup destinations and webhooks (TLS 1.3 with `x25519mlkem768` only; SSH `mlkem768x25519-sha256`), and refuses to boot without the hybrid.**
@@ -72,6 +78,9 @@ Every summary line below that was shortened links to its own entry there.
 
 ### Changed
 
+- **API keys gain a Live writes capability, chosen at mint; MCP writes never set a publish date or edit a scheduled record; API-key writes to taxonomy and links record `api_key_live_write`.**
+  `/mcp` also sends server instructions and tool annotations. JSON:API and GraphQL rules are unchanged.
+  ([long form](docs/changelog/unreleased.md#mcp-live-writes-capability))
 - **New guide, [Post-quantum key exchange](docs/post-quantum.md): which edges negotiate `X25519MLKEM768` and how to check from outside, the Postgres 18 `ssl_groups` setting it needs (its default leaves the hybrid out), and a checklist for sites that hold health data. Docs only.**
   ([#3823](https://github.com/The-Verscienta/kiln_cms/issues/3823))
 - **Human verification guide: how a server relaying form submissions passes the visitor's IP (`TRUSTED_PROXIES` and `X-Forwarded-For`), and the one honeypot answer a bot can tell apart. Docs only.**

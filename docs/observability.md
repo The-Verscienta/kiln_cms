@@ -216,6 +216,24 @@ module>` or `Sign-in unlock request exited`, at `warning`, and never the
 address. A mailed link, a redeemed one and a refused one are recorded in the
 site's [security log](security-events.md#what-is-recorded), not as telemetry.
 
+## MCP calls to tools a key was not given
+
+`/mcp` offers `update_tag`, `update_category`, `create_content_link` and
+`update_content_link` only to an API key minted with
+[Live writes](mcp.md#live-writes). A `tools/call` naming one of them from any
+other key is answered `Tool not found` before any action runs, and emits
+`[:kiln_cms, :mcp, :live_write_refused]` (`KilnCMSWeb.Mcp.LiveWrites`):
+
+| Measurement | Metadata |
+|---|---|
+| `count`, always `1` | `tool_name`, `key_id`, `key_access` (`:read`, `:read_write` or `:draft_write`), `tenant` |
+
+The tool's arguments are never included. The event is not in
+`KilnCMSWeb.Telemetry.metrics/0`; attach a `:telemetry` handler to count it.
+A key that keeps asking for tools it was not given is worth a look: its
+client may be a model steered by text it read in your content. Nothing was
+written, so the call is not in the security log.
+
 ## Delivery client classes
 
 Every request on the `:delivery` rate limit (public pages, `/search`, media

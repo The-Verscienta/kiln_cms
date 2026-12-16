@@ -312,8 +312,9 @@ a type may carry only the keys below; anything else is dropped.
 | `invitation_revoked` | Invitation revoked | An admin revoked a pending invitation, or changed the tier or custom role of the person it names, or removed them, or added the address directly, which retires it | `role` |
 | `invitation_accepted` | Invitation accepted | Someone accepted an invitation to the site, whatever it changed: recorded beside the `role_granted` or `registration_approved` of the membership, and on its own when they already held the invited tier or a higher one. The person is the invitee | `outcome`, `role`, `via` |
 | `elevation_granted` | Temporary elevation granted | A time-boxed role was granted | `role`, `minutes`, `level`, `via` |
-| `api_key_created` | API key created | A key was minted, or a draft-write key was rotated into a new one | `name`, `scope`, `via` |
+| `api_key_created` | API key created | A key was minted, or a draft-write key was rotated into a new one | `name`, `scope`, `via`, `live_writes` |
 | `api_key_revoked` | API key revoked | A key was revoked by an admin, or when an invitation took over its unconfirmed account (a repeat revoke records nothing) | `name` |
+| `api_key_live_write` | Live change made with an API key | An API key created or changed a tag, category or tag group, or created, changed or deleted a payload link (`ContentLink`), on any surface: these are public the moment they commit. Every key, with or without [Live writes](mcp.md#live-writes); a person's own write in the console is not recorded. The person is the key's owner; the target is the record (target type `tag`, `category`, `tag_group` or `content_link`). Raises no security alert. See [API key live writes](#api-key-live-writes) | `key_id`, `key_name`, `surface`, `action`, `from_name`, `to_name`, `from_slug`, `to_slug`, `source_state`, `from_label`, `to_label` |
 | `sso_config_changed` | Single sign-on changed | The site's identity provider or a verified SSO domain was saved, verified or removed | `provider`, `change` |
 | `org_setting_changed` | Site setting changed | Any other site-level setting, or a blocked-address rule, was saved or removed. Also an admin's **Rename the key in these N entries too** in the form builder (#2344), with `setting` `form_entries` and the form as target, written only when an entry was renamed; never a field name | `setting` (the field-definition import adds `created`, `updated`, `deleted`, `prune`, `data_loss`; the form entries key rename adds `updated`, the number of entries renamed) |
 | `ip_auto_blocked` | Address blocked automatically | The [scanner guard](ip-blocking.md#block-scanners-automatically) temporarily blocked an address for racking up 404s or probing bait paths. The address is the event's IP; there is no acting person | `reason`, `count`, `window_minutes`, `block_minutes` |
@@ -460,7 +461,9 @@ or nothing if it already held the seat's tier. Before #2641 a new seat was
 written straight to the database and recorded nothing.
 
 For `api_key_created`, `via` is `rotate` when the key was minted by rotating
-its predecessor (absent for a key an admin minted). For
+its predecessor (absent for a key an admin minted), and `live_writes` is
+`true` when the key was minted with [Live writes](mcp.md#live-writes)
+(`false` otherwise; absent on a rotation, which only draft-write keys do). For
 `api_key_reuse_detected`, `name` is the presented key's name and `revoked` the
 number of live keys of its lineage the detection revoked; a lineage that is
 already dead records nothing.
@@ -651,6 +654,43 @@ to one, take it over the same way (#2594) and record the same events, with
 came from (the default site when it names none). A reset or a magic link on a
 confirmed account removes nothing and records none of these.
 
+### API key live writes
+
+Tags, categories, tag groups and payload links have no draft and no version
+history: a write to one is public the moment it commits. So every such write
+made with an API key records `api_key_live_write`, in the same transaction as
+the write. If the event cannot be written, the write is rolled back.
+
+- **Which writes.** A tag, category or tag group created or changed
+  (`:create`, `:update`), and a content link created, changed or deleted
+  (`:create_link`, `:update_link`, `:destroy_link`). With any key, on any
+  surface, whether or not the key has [Live writes](mcp.md#live-writes).
+  A person's own write (the console, a signed-in session) records nothing.
+- **Who and what.** The person is the key's owner. The target is the record:
+  target type `tag`, `category`, `tag_group` or `content_link`, and its id.
+  The event goes to the log of the site the write was made on. It carries
+  the request's IP address and user agent when the write came over `/mcp`,
+  and none when it came over JSON:API or GraphQL.
+- **`metadata`.** At most eight keys on one event:
+  - `key_id` and `key_name`: the key the write came through.
+  - `surface`: `mcp` for an `/mcp` tool call, `api` for anything else
+    (JSON:API or GraphQL).
+  - `action`: `created`, `updated` or `deleted`.
+  - A tag, category or tag group: `to_name` and `to_slug`, the values
+    written. On an update, `from_name` and `from_slug` are the values before,
+    and are present only when that value changed.
+  - A content link: `source_state`, the state of the link's source record
+    (`draft`, `in_review`, `published`, `archived`), or `scheduled` for an
+    unpublished source with a publish date; and `to_label` (the label
+    written) and `from_label` (the label before, on an update that changed
+    it, or the label removed, on a delete).
+
+Values are cut at the usual 200 characters. A category's description, a
+link's `metadata` and the rest of a long label are not kept, so the event says
+who changed what through which key; it is not a copy to restore from. Like
+every event, it is pruned with the log's
+[retention](#set-how-long-events-are-kept).
+
 ### Failed sign-ins, refusals and rate-limited keys are sampled, lockouts are not
 
 A password-guessing flood must not fill the log, so at most **5 failed
@@ -763,8 +803,9 @@ All sites write through `KilnCMS.Security.Recorder` (`record/2` in txn,
 | `invitation_revoked` | `Accounts.Invitation` `:revoke`, and `:retire` (#2452, from `Changes.RetirePendingInvitation` on `OrgMembership` `:update` and `:destroy`, and from `Invitations.AddOrInvite` when a direct add supersedes the invitation, both as `SystemActor.new(:invitations)`) | in txn (for a direct add, just after the membership commits); `role` is the invitation's tier; for `:retire`, the person is the admin who made the membership change or the add, or none when system code made it |
 | `invitation_accepted` | `KilnCMS.Accounts.Invitations.honour/4` (#2575), from `Invitation` `:accept_existing` (`Invitations.AcceptExisting`) and `User` `:register_with_invitation` and `:accept_invitation_with_password` (`Changes.AcceptInvitation`), and from single sign-on for an address with no account (#2450): a site's own provider (`KilnCMS.Accounts.SiteSso.Admission`) and the operator's (`User` `:register_with_sso`, `Changes.RegisterWithSso`) | in txn, after the membership and the consume; `outcome` is `joined`, `raised` or `already_member`; `role` is the tier the invitee now holds; `via` is `link` (the mailed token) or `sso` (a single sign-on); target is the invitation; a refused or rolled-back accept records nothing |
 | `elevation_granted`, and `role_revoked` when cleared early or when a live admin grant is replaced by a lower one | `lib/kiln_cms/security/changes/record_elevation.ex`, on `User` and `OrgMembership` `:grant_temporary_role` | in txn; `minutes` until it lapses; `level`; `change: "grant_revoked"` on the `role_revoked` |
-| `api_key_created` | `Accounts.ApiKey` `:create` and `:rotate` (`lib/kiln_cms/accounts/api_key.ex`) | in txn; `name`, `scope` (the key's `access`), and `via: "rotate"` from `:rotate`; never the key or its hash |
+| `api_key_created` | `Accounts.ApiKey` `:create` and `:rotate` (`lib/kiln_cms/accounts/api_key.ex`) | in txn; `name`, `scope` (the key's `access`), `live_writes` from `:create`, and `via: "rotate"` from `:rotate`; never the key or its hash |
 | `api_key_revoked` | `Accounts.ApiKey` `:revoke` and `:retire_rotated`; `:revoke` is also called by `Changes.ForgetPriorCredentials` (#2453) for each live key of an account an invitation takes over, with no person | in txn; only when the key was not already revoked; target is the key |
+| `api_key_live_write` | `lib/kiln_cms/cms/changes/record_api_key_live_write.ex` (`KilnCMS.CMS.Changes.RecordApiKeyLiveWrite`), on the taxonomy resources' `:create` and `:update` (`use KilnCMS.CMS.Taxonomy`, `lib/kiln_cms/cms/taxonomy.ex`: `Tag`, `Category`, `TagGroup`) and on `CMS.ContentLink` `:create_link`, `:update_link` and `:destroy_link` (`lib/kiln_cms/cms/content_link.ex`) | in txn, through `KilnCMS.Security.Changes.Record`; only when the actor is an API-key user. Has an atomic form for `Category`'s atomic `:update`, and declines it when the row was not loaded (a bulk update, as the `/mcp` `update_*` tools run), since `from_*` is read off the row |
 | `sso_config_changed` | `CMS.SiteSsoProvider` (every write, via the `audit: :sso_config` option of `use KilnCMS.CMS.OrgSettings`, `lib/kiln_cms/cms/site_sso_provider.ex`), and `CMS.SiteSsoDomain` `:add`, `:verify`, `:remove` (`lib/kiln_cms/cms/site_sso_domain.ex`) | in txn; never the issuer, client id, secret or domain |
 | `org_setting_changed` | `lib/kiln_cms/cms/org_settings.ex`: the `use KilnCMS.CMS.OrgSettings` macro adds `Changes.RecordOrgSetting` to every write of every settings resource, and `CMS.IpBlockRule` `:create`, `:destroy` (`lib/kiln_cms/cms/ip_block_rule.ex`) | in txn; names the setting, never a value. The retention setting itself is one of them. Also `CMS.FormSubmission` `:rename_key` (`lib/kiln_cms/cms/form_submission/rename_key.ex`, #2344), in txn with the rewrite, as `setting` `form_entries` |
 | `ip_auto_blocked` | `lib/kiln_cms/security/scanner_guard.ex`, after the guard's `CMS.IpBlockRule` `:create` succeeds, via `Recorder.record_after_commit/2` | outside the transaction, off the request path; skipped when the guard is off, the cap is reached or a recent sign-in from the address exists |
@@ -850,6 +891,8 @@ recorded as long as it names a user actor and a tenant.
 | A save of the two-step sign-in requirement refused for a missing or wrong second factor, or `second_factor_requirement_off/1` on a site that requires nothing | Not recorded | Nothing changed. A refusal because the account's second-factor budget ran out records `sign_in_locked` with `scope: "settings"`, as turning two-step sign-in off does. |
 | The admin allowlist kill switch (`KILN_ADMIN_ALLOWLIST_DISABLED`) | Not recorded | It is an environment variable read at boot, with no site and no person. The boot log warns while it is set, and your platform's own record of environment changes is the trail. See [admin-allowlist.md](admin-allowlist.md#recovering-from-a-lock-out). |
 | Anything that is not a person's write to a settings resource | Not recorded | See above. |
+| A person's own write to a tag, category, tag group or content link (the console, a signed-in session) | Not recorded | `api_key_live_write` is there to say which key made a live change; a person's write in the console is their own act, made with a session that has its own sign-in events. |
+| An `/mcp` call to a tool the key is not offered (`update_tag` and the other [Live writes](mcp.md#live-writes) tools, from a key without it) | Not in the log | Nothing was written, and a client can repeat the call as often as it likes. It emits the telemetry event `[:kiln_cms, :mcp, :live_write_refused]` instead ([mcp.md](mcp.md#operational-notes)). |
 
 ## Privacy: IP addresses, erasure and staging
 
