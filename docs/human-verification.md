@@ -892,9 +892,35 @@ Draw a fresh widget and send again: a token is good for one request. A form
 that does not ask answers exactly as it did before, with no `challenge`
 key. Full reference: [the API guide](api.md#human-verification-on-forms).
 
-If the operator turned `send_remote_ip` on, Kiln sends the provider the
-address of whoever made the request, which for a server relaying a browser's
-submission is the server's own address.
+A submission that trips the honeypot is not checked and gets the same
+answer, `"verified"` with any token and `"held"` without one, except where a
+real submission would get the `422`: a bot that sends a junk token can tell
+the two apart. The [threat model](threat-model.md) keeps this as a known
+residual.
+
+#### A server that relays submissions
+
+If your front end's server posts submissions to Kiln for the browser, Kiln
+sees the server's address, not the visitor's. Every relayed submission then
+shares one per-address `:form` rate-limit bucket, and with `send_remote_ip`
+on, the provider is sent the server's address for every visitor.
+
+To pass the visitor's address on:
+
+1. The relay adds the address its own visitor connected from to
+   `X-Forwarded-For` on each request it sends Kiln. It takes that address
+   from the connection, never from a header the browser sent.
+2. The operator sets `TRUSTED_PROXIES` to comma-separated CIDRs that cover
+   the relay's address, and every proxy in front of Kiln (see
+   [`TRUSTED_PROXIES`](environment-variables.md#server-and-networking)).
+   Kiln reads `X-Forwarded-For` from the right and takes the first address
+   that is not a listed proxy or a private range. A relay on a public
+   address must be listed, or Kiln takes the relay's address.
+
+With `TRUSTED_PROXIES` unset, Kiln ignores `X-Forwarded-For`, so every
+relayed submission carries the relay's address. On a platform where
+`CLIENT_IP_HEADER` is honoured (Fly.io, Railway, DigitalOcean App Platform),
+the platform's own header wins, and it names the relay.
 
 ### Turn forms off for the whole deployment
 
