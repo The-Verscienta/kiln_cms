@@ -39,3 +39,17 @@ export function isPersister(dataset) {
 export function pushEventName({collab, pendingLocal}) {
   return !collab || pendingLocal ? "rich_text_body" : "rich_text_mirror"
 }
+
+// What a rich-text block says to the server when the LiveView socket rejoins
+// (#3387). The rejoin is a new LiveView process that knows nothing of this
+// tab: it tracks presence as an ordinary collab tab. A block that fell back
+// to a single-user editor (`collab_unavailable`, #2772) must say so again,
+// first, or that tab stands in the persister election once more and either
+// saves its own form over the room's text or stands down and never saves its
+// own. Then the body goes up only when nobody else wrote the record meanwhile
+// and this block was edited; a moved record reloads instead (`onReconnected`).
+export function rejoinEvents({fellBack, versionMoved, everEdited}) {
+  const events = fellBack ? ["collab_unavailable"] : []
+  if (!versionMoved && everEdited) events.push("rich_text_body")
+  return events
+}

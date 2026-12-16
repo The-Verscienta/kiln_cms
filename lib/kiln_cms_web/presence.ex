@@ -36,8 +36,10 @@ defmodule KilnCMSWeb.Presence do
   session's own form instead. Such a tab still shows in the roster (somebody
   *is* editing), but it holds none of the room's text, so it is no candidate
   in the collab persister election (`KilnCMSWeb.ContentEditor.Session`). Like
-  `block_id` it is per tab and ephemeral: a reconnect re-tracks with
-  `solo: false`, and the browser says so again if the room still refuses it.
+  `block_id` it is per tab and ephemeral: a rejoined LiveView re-tracks with
+  `solo: false`, and the fallen-back block's hook pushes `collab_unavailable`
+  again on reconnect, ahead of any body (`onReconnected` in
+  `assets/js/rich_text.js`), which marks the new entry solo.
   """
   use Phoenix.Presence,
     otp_app: :kiln_cms,
