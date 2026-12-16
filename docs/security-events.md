@@ -416,11 +416,14 @@ tell a new site admin from a new platform admin (#2245):
 `audiences_changed` (#3395) records a member's audiences before and after.
 `added` and `removed` are what the write put in and took out, and `audiences`
 and `previous_audiences` the whole set after and before, each as sorted,
-comma-joined audience names (`member,public`); an empty set is left out.
+comma-joined audience names (`member,public`); an empty set is left out. A
+list longer than the 200-character cap keeps as many whole names as fit and
+ends in how many were left out (`gold,member,…+3`).
 `via` says which write it was:
 
 - `console`: an admin's save on the audiences panel (`OrgMembership`
-  `:change_audiences`).
+  `:change_audiences`), including the first membership it gives an account
+  that had none.
 - `edit`: any other membership edit that changed the audiences
   (`OrgMembership` `:update`).
 - `create`: a new membership created with audiences.
@@ -428,7 +431,10 @@ comma-joined audience names (`member,public`); an empty set is left out.
   membership started, lapsed or was comped. No person.
 - `legacy_carry`: an account from before multi-site memberships got its first
   membership, and its account-wide audiences were copied onto it. It held them
-  already.
+  already. When an admin's save on the audiences panel gives such an account
+  its first membership, the audiences are the ones the admin chose, so the
+  event says `console`; the role event of the same write still says
+  `legacy_carry`.
 
 An approved registration records none: the row was queued with no audiences
 and approval keeps them, so nothing changed. The account-wide audiences

@@ -99,6 +99,27 @@ defmodule KilnCMS.Security.AudienceChangeEventTest do
              }
     end
 
+    test "a membership-less account's first membership is the console's grant, not a legacy carry" do
+      admin = user(:admin)
+      # A legacy account: no membership, no account-wide audiences.
+      subject = user(:viewer)
+
+      assert {:ok, :created} =
+               SiteAudiences.change(subject, default_org(), [], [:member],
+                 actor: admin,
+                 context: ctx()
+               )
+
+      assert [event] = events()
+      assert event.actor_id == admin.id
+
+      assert event.metadata == %{
+               "added" => "member",
+               "audiences" => "member",
+               "via" => "console"
+             }
+    end
+
     test "a save that changes nothing on the row as it stands records nothing" do
       admin = user(:admin)
       subject = user(:viewer)
@@ -288,6 +309,37 @@ defmodule KilnCMS.Security.AudienceChangeEventTest do
       assert [event] = events()
       assert event.metadata["via"] == "billing"
       assert event.metadata["added"] == "member"
+    end
+  end
+
+  describe "a long audience list" do
+    alias KilnCMS.Security.Changes.RecordAudienceChange
+
+    test "is cut at a name, with a count of the names left out" do
+      max = KilnCMS.Security.Event.max_metadata_value()
+      # 40 names of 9 characters: 399 characters joined, twice the cap.
+      names = for n <- 1..40, do: "audience" <> <<?a + rem(n, 26)>>
+      value = RecordAudienceChange.join(names)
+
+      assert String.length(value) <= max
+      [marker | kept] = value |> String.split(",") |> Enum.reverse()
+      kept = Enum.reverse(kept)
+
+      assert kept == Enum.take(names, length(kept))
+      assert marker == "…+#{40 - length(kept)}"
+      # As many whole names as fit: one more would not.
+      assert String.length(
+               Enum.join(Enum.take(names, length(kept) + 1), ",") <> ",…+#{40 - length(kept) - 1}"
+             ) > max
+    end
+
+    test "a short list, or none, is kept whole" do
+      assert RecordAudienceChange.join([:member, :public]) == "member,public"
+      assert RecordAudienceChange.join([]) == nil
+    end
+
+    test "a name longer than the cap leaves only the count" do
+      assert RecordAudienceChange.join([String.duplicate("x", 300), "y"]) == "…+2"
     end
   end
 
