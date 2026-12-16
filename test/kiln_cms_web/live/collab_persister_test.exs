@@ -194,6 +194,43 @@ defmodule KilnCMSWeb.CollabPersisterTest do
     assert [%{solo?: true}] = Enum.filter(Presence.editors("page", page.id), &(&1.id == low.id))
   end
 
+  # #3387: a socket rejoin is a new LiveView that tracks the tab as an
+  # ordinary collab tab again. The browser re-sends `collab_unavailable` on
+  # reconnect (`onReconnected` in rich_text.js), and the new process must mark
+  # presence solo again: its `collab_solo?` starts false, so the idempotence
+  # guard does not swallow it.
+  test "a remounted solo tab is marked solo again by its second report", %{conn: conn} do
+    {low, high} = two_editors()
+    page = CMS.create_page!(%{title: "Rejoin", slug: slug()}, actor: low)
+    solo_low? = fn -> Enum.find(Presence.editors("page", page.id), &(&1.id == low.id)) end
+
+    {:ok, lv_low, _} = conn |> log_in(low) |> live(~p"/editor/content/page/#{page.id}")
+    {:ok, lv_high, _} = build_conn() |> log_in(high) |> live(~p"/editor/content/page/#{page.id}")
+    await(lv_high, &(&1 =~ "2 editing"))
+    render_hook(lv_low, "collab_unavailable", %{})
+
+    # The socket drops: the old process goes, the rejoin mounts a new one.
+    GenServer.stop(lv_low.pid)
+    await(lv_high, &(not (&1 =~ "2 editing")))
+
+    {:ok, lv_rejoined, _} =
+      build_conn() |> log_in(low) |> live(~p"/editor/content/page/#{page.id}")
+
+    await(lv_high, &(&1 =~ "2 editing"))
+    assert %{solo?: false} = solo_low?.()
+
+    render_hook(lv_rejoined, "collab_unavailable", %{})
+
+    KilnCMS.Test.Eventually.eventually(fn -> match?(%{solo?: true}, solo_low?.()) end,
+      message: fn -> "the rejoined tab was not marked solo again" end
+    )
+
+    lv_high |> form("#page-editor", form: %{title: "Saved by the room"}) |> render_change()
+    send(lv_high.pid, :autosave)
+    await(lv_high, &(&1 =~ "Saved"))
+    assert CMS.get_page!(page.id, actor: high).title == "Saved by the room"
+  end
+
   # A user counts while ANY of their tabs is in the room: that tab holds the
   # room's text and saves it. Only when every tab is solo do they stand down.
   test "a user with one solo tab and one room tab still stands", %{conn: conn} do

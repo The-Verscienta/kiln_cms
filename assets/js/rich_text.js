@@ -24,7 +24,7 @@ import {Table, TableRow, TableHeader, TableCell} from "@tiptap/extension-table"
 import {markdownPaste} from "./markdown_paste"
 import {ListDetect} from "./list_detect"
 import {EmptyHeadings} from "./empty_headings"
-import {isPersister, pushEventName, updateKind} from "./rich_text_push"
+import {isPersister, pushEventName, rejoinEvents, updateKind} from "./rich_text_push"
 
 // StarterKit v3 bundles Link, Underline, ListKeymap and TrailingNode. Link is
 // switched off here because LINK_EXTENSIONS registers its own, gated by
@@ -833,6 +833,9 @@ async function mountCollab(hook, {token, topic, fragment}) {
   if (solo) {
     handle.release()
     hook.collab = null
+    // Remembered for a socket rejoin, whose new LiveView must hear it again
+    // (`onReconnected`, #3387).
+    hook._fellBack = true
     // Before the editor exists, so the server hears it ahead of any body push:
     // this session must save its own text rather than stand down for a
     // persister that reads the room (`collab_unavailable` in the LiveView).
@@ -1216,8 +1219,16 @@ function buildEditor(hook, extensions, content = null, {isRemote = () => false} 
   hook.onReconnected = () => {
     if (hook.collab) return
     const now = hook.el.dataset.recordVersion
+    const events = rejoinEvents({
+      fellBack: hook._fellBack === true,
+      versionMoved: now !== hook._serverVersion,
+      everEdited: hook._everEdited,
+    })
+    // A fallen-back block re-reports itself first, ahead of any body push, as
+    // at mount: the rejoined LiveView starts out as a collab tab (#3387).
+    if (events.includes("collab_unavailable")) hook.pushEvent("collab_unavailable", {})
     if (now === hook._serverVersion) {
-      if (hook._everEdited) pushBody()
+      if (events.includes("rich_text_body")) pushBody()
     } else {
       // v3's setContent emits an update by default; this reload must not, or
       // onUpdate would push the server's own words back as a fresh edit.

@@ -7,7 +7,7 @@
 import {test} from "node:test"
 import assert from "node:assert/strict"
 
-import {isPersister, pushEventName, updateKind} from "../js/rich_text_push.js"
+import {isPersister, pushEventName, rejoinEvents, updateKind} from "../js/rich_text_push.js"
 
 test("the person's own change is pushed, persister or not", () => {
   assert.equal(updateKind({remote: false, persister: true}), "local")
@@ -34,4 +34,28 @@ test("a push is the person's own whenever it carries a local edit", () => {
   assert.equal(pushEventName({collab: true, pendingLocal: false}), "rich_text_mirror")
   assert.equal(pushEventName({collab: false, pendingLocal: false}), "rich_text_body")
   assert.equal(pushEventName({collab: false, pendingLocal: undefined}), "rich_text_body")
+})
+
+// #3387: a rejoined LiveView starts as an ordinary collab tab, so a block that
+// fell back to single-user editing says so again, before any body.
+test("a fallen-back block re-reports itself on rejoin, ahead of its body", () => {
+  assert.deepEqual(rejoinEvents({fellBack: true, versionMoved: false, everEdited: true}), [
+    "collab_unavailable",
+    "rich_text_body",
+  ])
+  assert.deepEqual(rejoinEvents({fellBack: true, versionMoved: false, everEdited: false}), [
+    "collab_unavailable",
+  ])
+  // Someone saved meanwhile: the block reloads, but is still solo.
+  assert.deepEqual(rejoinEvents({fellBack: true, versionMoved: true, everEdited: true}), [
+    "collab_unavailable",
+  ])
+})
+
+test("a block that never fell back rejoins as before", () => {
+  assert.deepEqual(rejoinEvents({fellBack: false, versionMoved: false, everEdited: true}), [
+    "rich_text_body",
+  ])
+  assert.deepEqual(rejoinEvents({fellBack: false, versionMoved: true, everEdited: true}), [])
+  assert.deepEqual(rejoinEvents({fellBack: false, versionMoved: false, everEdited: false}), [])
 })
