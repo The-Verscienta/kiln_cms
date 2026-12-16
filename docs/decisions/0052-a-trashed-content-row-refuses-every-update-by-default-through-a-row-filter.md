@@ -3,13 +3,16 @@
 - **Status** — accepted (2026-11-13), recording the rule #2528 shipped
   (merged 2026-11-09). It is written after the fact, so it argues against the
   code as it is now, which includes the two backfill exemptions #2533 added.
-  Amended 2026-12-11 by #2530, which gave overlays an opt-out at the action.
+  Amended 2026-12-11 by #2530, which gave overlays an opt-out at the action,
+  and 2026-12-15 by #2891, which settled `MediaItem`: its two editor writes
+  refuse a trashed row too.
 - **References** — [#2332](https://github.com/The-Verscienta/kiln_cms/issues/2332)
   and [#2528](https://github.com/The-Verscienta/kiln_cms/pull/2528), which
   built it; [#2534](https://github.com/The-Verscienta/kiln_cms/issues/2534),
   which asked for this record; #2533 for the backfill exemptions; #2621 for
   `:set_next_occurrence`; [#2530](https://github.com/The-Verscienta/kiln_cms/issues/2530)
-  for the overlay opt-out.
+  for the overlay opt-out; [#2891](https://github.com/The-Verscienta/kiln_cms/issues/2891)
+  for media.
 - **Changelog** — [1.9.0](../changelog/v1.9.0.md#trashed-row-update-actions-refuse)
   (Changed), with the [Fixed entry](../changelog/v1.9.0.md#trashed-row-updates-refused)
   for the bug.
@@ -111,22 +114,39 @@ instead (#2621).
 - **One gap.** A bulk update run with the stream strategy whose changeset
   changes nothing returns the record without consulting the filter, so a
   no-op bulk write on a trashed row is not reported as refused. It writes
-  nothing either.
-- **The rule covers content only.** Two other resources are soft-deleted with
-  AshArchival, and neither carries the change:
+  none of the row's own columns, but an action that manages a relationship
+  (tags) still writes that, found with #2891.
+- **The rule covers content, and media's editor writes.** Two other
+  resources are soft-deleted with AshArchival, and neither carries the
+  change:
   - `KilnCMS.CMS.TypeDefinition` need not. Only admins write it, its
     `:update` writes presentational settings and busts the type registry
     cache, and the registry stops resolving a trashed type. Nothing is fired
     or announced, and a restore brings back the row as last saved.
-  - `KilnCMS.CMS.MediaItem` is undecided ([#2891](https://github.com/The-Verscienta/kiln_cms/issues/2891)). The open question is
-    its two editor writes, `:update` and `:update_metadata`. In the media
-    library, a drawer opened before someone trashed the item still saves
-    with `:update`: it reports *Saved details.*, and a changed alt text fires
-    the published documents that use the item again
-    (`KilnCMS.CMS.Changes.RefireMediaReferrers`). The system writes are a separate matter: the
-    media workers load the item through the ordinary read, so whether a
-    trashed item is processed at all is decided there, not by a filter on
-    their writes.
+  - `KilnCMS.CMS.MediaItem` refuses a trashed row in its two editor writes,
+    `:update` and `:update_metadata` ([#2891](https://github.com/The-Verscienta/kiln_cms/issues/2891)).
+    Each carries the same row filter, `is_nil(archived_at)`, written on the
+    action, as `:restore`'s opposite filter is, rather than registered for
+    every media update the way `RefuseTrashed` is for content: the system
+    writes below are left as they were. Before, a media
+    library drawer opened before someone trashed the item still saved: it
+    reported *Saved details.*, and a changed alt text fired the published
+    documents that use the item again
+    (`KilnCMS.CMS.Changes.RefireMediaReferrers`). Now the write is a
+    `StaleRecord`, nothing after it runs, and the drawer says *This item
+    was moved to the trash or deleted.* Over JSON:API (`PATCH
+    /api/json/media-items/:id`) and GraphQL (`updateMediaItem`) the race
+    answers not-found, not a `409`: both run the write as a bulk update, and
+    Ash's stream strategy drops a record whose `UPDATE` matched nothing
+    instead of raising, so the route sees no record. One case still gets
+    through over the APIs: a write that carries only tag arguments changes
+    no column, so the bulk path skips the filtered `UPDATE` (the gap above)
+    and still writes the tags onto the trashed item. `:restore` and `:purge` keep their opposite filter. The
+    system writes (`:record_processing`, `:release_quarantine`,
+    `:increment_downloads`, `:adopt_into_image_backend`) are a separate
+    matter and carry no filter: the media workers load the item through the
+    ordinary read, so whether a trashed item is processed at all is decided
+    there.
 
 See [Trash and restore](../trash.md) for what trashing does, and
 [the overlay contract](../overlay-contract.md) for what it means for an

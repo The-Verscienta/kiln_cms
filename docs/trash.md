@@ -235,6 +235,15 @@ trash. Either way, a refused click says what happened (see
 - *Couldn't restore that item.* or *Couldn't delete that item.* (Media,
   Trash view) The action failed for another reason. Nothing was written, and
   the row stays in the list.
+- *This item was moved to the trash or deleted.* (Media, an item's details
+  panel) You saved its details, changed its tags, set its focal point or
+  rotated it after someone else trashed it, or saved, tagged or set the
+  focal point after someone deleted it permanently (#2891). A rotate after
+  a permanent delete says *Couldn't edit that image.*, since the file is
+  already gone.
+  Nothing was saved, the panel closes and the library reloads without the
+  item. Before, the save went into the trashed item. To keep editing, an
+  admin restores it from the media trash first.
 
 ## If someone is still editing it
 
@@ -471,6 +480,21 @@ from the restored document.
   restored or purged it, instead of a restore that "succeeds" on a live item.
   The media trash tells the two apart with one ordinary read by id
   (`CMS.get_media_item`): found means restored, not found means deleted.
+- `KilnCMS.CMS.MediaItem`'s editor writes, `:update`
+  (`CMS.update_media_item`) and `:update_metadata`
+  (`CMS.update_media_item_metadata`), take only a row that is out of the
+  trash (#2891, [ADR 0052](decisions/0052-a-trashed-content-row-refuses-every-update-by-default-through-a-row-filter.md)).
+  A struct loaded before someone trashed or purged the item gets a
+  `StaleRecord`, and nothing after the write runs: no cache bust, no re-fire
+  of the documents that use it, no variant job. Over JSON:API and GraphQL
+  that race answers not-found, as a trashed id always did, because both run
+  the write as a bulk update that drops a record whose `UPDATE` matched
+  nothing. A write there that carries only tag arguments is the exception:
+  it changes no column, so the bulk update skips the filtered `UPDATE` and
+  still tags the trashed item. So does the media library's bulk tagging
+  (`KilnCMS.Media.Bulk`), which writes the tags directly. A rotate or flip (`KilnCMS.Media.Transform.apply/3`) stores the
+  edited file before the write, so a refused one leaves that copy
+  unreferenced.
 - `KilnCMS.CMS.ContentTypes.can_restore?/4` and
   `KilnCMS.CMS.ContentTypes.can_purge?/4` ask the `:restore` and `:purge`
   policies for one record, like `can_destroy?/4` above. The Trash page asks

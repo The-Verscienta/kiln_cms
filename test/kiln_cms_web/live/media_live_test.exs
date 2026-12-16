@@ -624,6 +624,55 @@ defmodule KilnCMSWeb.MediaLiveTest do
     end
   end
 
+  # #2891: a drawer opened before someone trashed the item saved into the
+  # trashed row, said "Saved details.", and re-fired every published document
+  # using it. `:update` now refuses a trashed row.
+  describe "a drawer whose item someone trashed meanwhile (#2891)" do
+    setup %{conn: conn} do
+      editor = authed_user(:editor)
+      item = typed_media("held-#{System.unique_integer([:positive])}.png", "image/png")
+      # Before mount: the drawer's tag picker offers the tags loaded then.
+      tag = make_tag(editor, "held")
+      {:ok, lv, _html} = conn |> log_in(editor) |> live(~p"/media?id=#{item.id}")
+
+      admin = authed_user(:admin)
+      assert :ok = CMS.destroy_media_item!(item, actor: admin)
+      %{lv: lv, item: item, tag: tag, admin: admin}
+    end
+
+    test "save says it was trashed, writes nothing and closes the drawer", ctx do
+      html =
+        ctx.lv
+        |> form("form[phx-submit=save_meta]", %{alt: "Into the trash", caption: "Nope"})
+        |> render_submit()
+
+      assert html =~ "This item was moved to the trash or deleted."
+      refute html =~ "Saved details."
+      assert_patch(ctx.lv, ~p"/media")
+
+      assert [%{alt: nil, caption: nil}] =
+               ctx.admin
+               |> then(&CMS.list_trashed_media_items!(actor: &1))
+               |> Enum.filter(&(&1.id == ctx.item.id))
+    end
+
+    test "tagging says it was trashed and tags nothing", ctx do
+      html =
+        ctx.lv
+        |> form("#media-detail-tag-form", %{tag_id: ctx.tag.id})
+        |> render_change()
+
+      assert html =~ "This item was moved to the trash or deleted."
+      refute html =~ "Couldn&#39;t update the tags."
+      assert_patch(ctx.lv, ~p"/media")
+
+      assert [%{tags: []}] =
+               ctx.admin
+               |> then(&CMS.list_trashed_media_items!(actor: &1, load: [:tags]))
+               |> Enum.filter(&(&1.id == ctx.item.id))
+    end
+  end
+
   describe "detail panel" do
     test "opens a panel with metadata and saves alt text + caption", %{conn: conn} do
       item =
