@@ -71,7 +71,7 @@ Every summary line below that was shortened links to its own entry there.
   ([#3395](https://github.com/The-Verscienta/kiln_cms/issues/3395) · [long form](docs/changelog/unreleased.md#audiences-changed-event))
 - **`scripts/restore.sh` restores encrypted (`.age`) backups with the key in `RESTORE_IDENTITY_FILE` (or the server's own), and `scripts/backup.sh verify` decrypts and lists them in key mode; no decrypted copy touches the disk. Needs `age` 1.3 or later on the host.**
   Nothing writes encrypted backups yet. The in-app `bin/backup verify` and `preflight` don't decrypt yet.
-  (part of [#3824](https://github.com/The-Verscienta/kiln_cms/issues/3824) · [long form](docs/changelog/unreleased.md#restore-sh-decrypts-age-backups))
+  ([#3923](https://github.com/The-Verscienta/kiln_cms/pull/3923), part of [#3824](https://github.com/The-Verscienta/kiln_cms/issues/3824) · [long form](docs/changelog/unreleased.md#restore-sh-decrypts-age-backups))
 
 ### Changed
 
