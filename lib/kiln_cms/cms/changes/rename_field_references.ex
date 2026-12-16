@@ -1,0 +1,474 @@
+defmodule KilnCMS.CMS.Changes.RenameFieldReferences do
+  @moduledoc """
+  Moves what names a custom field by its key to the field's new name when it
+  is renamed (#3374): the per-field **grants** and the content list's **saved
+  views**. `Changes.SyncFieldValues` moves the stored values; this moves the
+  rules about them.
+
+  Left alone, a rename quietly changes who may do what. A grant entry names
+  `custom_fields.<name>`, so after a rename it names a field that no longer
+  exists:
+
+    * a **write grant** (`field_grants`) that listed the field stops letting
+      its editors write it;
+    * a **read grant** (`field_read_grants`) that kept a private field visible
+      stops keeping it visible, so its editors lose sight of it;
+    * a saved view's custom-field conditions (`cf`) and field sort (`sort`)
+      read as stale and stop narrowing.
+
+  ## What moves
+
+  For a renamed **top-level** field, every grant entry `custom_fields.<old>`
+  becomes `custom_fields.<new>`, and every `custom_fields.<old>.<sub>` (a
+  group's sub-field, a flexible field's item type) becomes
+  `custom_fields.<new>.<sub>`. For a renamed **group sub-field** or **item
+  type** of a top-level field, `custom_fields.<parent>.<old>` becomes
+  `custom_fields.<parent>.<new>`. Only the entries of the field's own type
+  key move (`KilnCMS.CMS.ReadGrants.type_name/2`); a field of the same name
+  on another type is another field. Link fields, sub-fields of an item type
+  and nested flexible fields are not grantable on their own
+  (`KilnCMS.CMS.FieldAccess`), so their renames move nothing here.
+
+  Where the grants live:
+
+    * every **role** of the field's site;
+    * every **membership** of the field's site;
+    * the **user** column (the legacy, site-less grant), only when the field
+      belongs to the default site, the site those grants were written for,
+      and only for an account with no membership on any other site. The
+      column is the last fallback on every site a user works on
+      (`KilnCMS.Accounts.Scoping`), so moving it for a member of another site
+      would change what they may do there, where the new name may be another
+      field. Such an account's column is left as it is, as is every column
+      when a field of another site is renamed: a site-less grant cannot tell
+      its sites' fields apart.
+
+  A saved view of the field's site whose `type` names the field's type has
+  its `cf` conditions on the field and its `field:` / `-field:` sort moved.
+  A view that names no type is left as it is: it reads no custom fields
+  unless the list has only one type in play, which depends on who opens it.
+
+  A definition whose type no longer resolves (an orphaned compiled type, a
+  dynamic type gone from the registry) moves nothing: no screen offers its
+  grants or views any more.
+
+  An entry already naming the new key is not duplicated: the list keeps the
+  first, and a `cf` keeps one condition per field and operator (the moved
+  one) in the content list's canonical order, trimmed from the end to the
+  length a saved view stores.
+
+  A destroy moves nothing and evicts nothing. A grant naming a deleted field
+  grants nothing until a field of that name exists, as the team screen
+  already allows (it shows such an entry as not found).
+
+  ## How
+
+  In the definition's own transaction, as an `after_action` (the path #3372
+  opened for the values): the rename and the rules that name it commit
+  together or not at all. Declared before `Changes.SyncFieldValues`, so this
+  cheap rewrite runs (and can refuse) before that one locks every record
+  carrying the key.
+
+  As a system write, in SQL, not as the renaming admin:
+
+    * roles are platform-admin only and memberships are org administration, so
+      a site admin renaming a field could not write them, yet a rename that
+      skipped them is the very bug this fixes;
+    * it is upkeep of a name, not an access change anybody asked for: going
+      through `Role`'s `:update` would end every member's live session
+      (`Accounts.Changes.EvictRoleMembers`) for a rename that widens and
+      narrows nothing.
+
+  Each table's matching rows are read `FOR NO KEY UPDATE` (users first, then
+  memberships, the order `KilnCMS.Accounts.AccountLock` sets for account
+  rows), rewritten in Elixir and written back by id; a row nothing in moves
+  is not written. `NO KEY` so that inserts referencing a locked account (its
+  tokens, its audit events) do not wait for the rename. Timestamps are left
+  alone, as the value sync leaves them.
+
+  A failed statement, or a raise, refuses the rename with
+  `KilnCMS.CMS.Errors.FieldValuesNotSynced` (the fields admin already says
+  that nothing changed), and is logged. Likewise a refusal after this change
+  (the value sync's) rolls these rewrites back with the rename.
+
+  A live session keeps the user struct it loaded, so a user-column grant it
+  holds reads the old key until that session next loads the account.
+  """
+  use Ash.Resource.Change
+
+  alias KilnCMS.Accounts
+  alias KilnCMS.CMS.Errors.FieldValuesNotSynced
+  alias KilnCMS.CMS.FieldDefinition
+  alias KilnCMS.CMS.Housekeeping
+  alias KilnCMS.CMS.ReadGrants
+  alias KilnCMS.CMS.SavedView
+  alias KilnCMS.Repo
+
+  require Logger
+
+  @prefix "custom_fields"
+
+  @impl true
+  def change(changeset, _opts, _context) do
+    Ash.Changeset.after_action(changeset, &rename(&1, &2))
+  end
+
+  defp rename(%{action_type: :update} = changeset, definition) do
+    from = changeset.data.name
+
+    if from == definition.name or is_nil(definition.org_id) do
+      {:ok, definition}
+    else
+      case safe_plan(definition, from) do
+        :none -> {:ok, definition}
+        {:ok, plan} -> apply_plan(plan, definition, from)
+        {:error, reason} -> {:error, refused(from, definition.name, reason)}
+      end
+    end
+  end
+
+  defp rename(_changeset, definition), do: {:ok, definition}
+
+  # The type key of a dynamic type is read from the type registry, which can
+  # raise on a cold cache: a refusal like any other, not an unknown error.
+  defp safe_plan(definition, from) do
+    plan(definition, from)
+  rescue
+    error -> {:error, error}
+  end
+
+  # What moves: the type key, the grant entry rewrite, and (for a top-level
+  # field) the saved-view field rename.
+  defp plan(definition, from) do
+    cond do
+      FieldDefinition.orphaned?(definition) ->
+        :none
+
+      FieldDefinition.top_level?(definition) ->
+        with_type(definition, fn type ->
+          %{
+            type: type,
+            entry: top_level_entry(from, definition.name),
+            view: {from, definition.name}
+          }
+        end)
+
+      parent_id = definition.group_of_id || definition.flex_of_id ->
+        nested_plan(parent_id, definition, from)
+
+      # A link field rides on its reference's grant.
+      true ->
+        :none
+    end
+  end
+
+  defp nested_plan(parent_id, definition, from) do
+    case parent(parent_id, definition.org_id) do
+      {:ok, parent} ->
+        if FieldDefinition.top_level?(parent),
+          do: with_type(parent, &nested_entry_plan(&1, parent.name, from, definition.name)),
+          # A sub-field of an item type, or an item type of a nested flexible
+          # field: not grantable on its own.
+          else: :none
+
+      :gone ->
+        :none
+
+      {:error, _reason} = error ->
+        error
+    end
+  end
+
+  defp nested_entry_plan(type, parent, from, to) do
+    old = key([parent, from])
+    new = key([parent, to])
+    %{type: type, entry: &if(&1 == old, do: new, else: &1), view: nil}
+  end
+
+  defp with_type(definition, fun) do
+    case ReadGrants.type_name(definition, definition.org_id) do
+      nil -> :none
+      type -> {:ok, fun.(type)}
+    end
+  end
+
+  defp top_level_entry(from, to) do
+    old = key([from])
+    old_prefix = old <> "."
+    new = key([to])
+
+    fn
+      ^old ->
+        new
+
+      entry ->
+        if String.starts_with?(entry, old_prefix),
+          do: new <> String.replace_prefix(entry, old, ""),
+          else: entry
+    end
+  end
+
+  defp key(path), do: Enum.join([@prefix | path], ".")
+
+  defp parent(id, org_id) do
+    case KilnCMS.CMS.get_field_definition(id,
+           actor: Housekeeping.system(:cms_registry),
+           tenant: org_id,
+           not_found_error?: false
+         ) do
+      {:ok, %{} = parent} -> {:ok, parent}
+      {:ok, nil} -> :gone
+      {:error, error} -> {:error, error}
+    end
+  end
+
+  defp apply_plan(plan, definition, from) do
+    org = Ecto.UUID.dump!(definition.org_id)
+
+    # Users, then memberships: the order every account path takes its locks
+    # in (`KilnCMS.Accounts.AccountLock`); a role is no account row.
+    with :ok <- rewrite_user_grants(definition.org_id, org, plan),
+         :ok <- rewrite_grants(:roles, org, plan),
+         :ok <- rewrite_grants(:memberships, org, plan),
+         :ok <- rewrite_views(org, plan) do
+      {:ok, definition}
+    else
+      {:error, reason} -> {:error, refused(from, definition.name, reason)}
+    end
+  rescue
+    error -> {:error, refused(from, definition.name, error)}
+  end
+
+  # Writes back, by id, each row whose rewritten values differ; stops at the
+  # first failed write.
+  defp write_changed(rows, rewrite, write) do
+    Enum.reduce_while(rows, :ok, fn [id | values], :ok ->
+      rewritten = rewrite.(values)
+      if rewritten == values, do: {:cont, :ok}, else: continue_on_ok(write.(id, rewritten))
+    end)
+  end
+
+  defp continue_on_ok({:ok, _result}), do: {:cont, :ok}
+  defp continue_on_ok({:error, _reason} = error), do: {:halt, error}
+
+  # --- grants -----------------------------------------------------------------
+
+  # The user column has no site: the default site's, for accounts that hold
+  # no membership anywhere else (see the moduledoc).
+  defp rewrite_user_grants(org_id, org, plan) do
+    if org_id == Accounts.default_org_id(),
+      do: rewrite_grants(:users, org, plan),
+      else: :ok
+  end
+
+  defp rewrite_grants(table, org, plan) do
+    with {:ok, %{rows: rows}} <- select_grants(table, org, plan.type) do
+      write_changed(
+        rows,
+        fn [write, read] -> [rewrite_grant_map(write, plan), rewrite_grant_map(read, plan)] end,
+        fn id, [write, read] -> update_grants(table, id, write, read) end
+      )
+    end
+  end
+
+  # One literal statement per table: no identifier is ever interpolated, and
+  # every value is a bound parameter.
+  defp select_grants(:roles, org, type) do
+    Repo.query(
+      """
+      SELECT id, field_grants, field_read_grants FROM roles
+       WHERE org_id = $1 AND (field_grants ? $2 OR field_read_grants ? $2)
+       ORDER BY id FOR NO KEY UPDATE
+      """,
+      [org, type]
+    )
+  end
+
+  defp select_grants(:memberships, org, type) do
+    Repo.query(
+      """
+      SELECT id, field_grants, field_read_grants FROM org_memberships
+       WHERE organization_id = $1 AND (field_grants ? $2 OR field_read_grants ? $2)
+       ORDER BY id FOR NO KEY UPDATE
+      """,
+      [org, type]
+    )
+  end
+
+  defp select_grants(:users, org, type) do
+    Repo.query(
+      """
+      SELECT u.id, u.field_grants, u.field_read_grants FROM users u
+       WHERE (u.field_grants ? $2 OR u.field_read_grants ? $2)
+         AND NOT EXISTS (SELECT 1 FROM org_memberships m
+                          WHERE m.user_id = u.id AND m.organization_id <> $1)
+       ORDER BY u.id FOR NO KEY UPDATE OF u
+      """,
+      [org, type]
+    )
+  end
+
+  defp update_grants(:roles, id, write, read),
+    do:
+      Repo.query(
+        "UPDATE roles SET field_grants = $2, field_read_grants = $3 WHERE id = $1",
+        [id, write, read]
+      )
+
+  defp update_grants(:memberships, id, write, read),
+    do:
+      Repo.query(
+        "UPDATE org_memberships SET field_grants = $2, field_read_grants = $3 WHERE id = $1",
+        [id, write, read]
+      )
+
+  defp update_grants(:users, id, write, read),
+    do:
+      Repo.query(
+        "UPDATE users SET field_grants = $2, field_read_grants = $3 WHERE id = $1",
+        [id, write, read]
+      )
+
+  @doc false
+  # The grant map with `plan.type`'s entries moved, kept unique in their
+  # order. Anything that is not a list of strings is left as it is: the shape
+  # validation guards what is written, and this is not the place to repair it.
+  # A list nothing in moves is left as it is, duplicates and all.
+  @spec rewrite_grant_map(term(), map()) :: term()
+  def rewrite_grant_map(%{} = grants, %{type: type, entry: entry}) do
+    with entries when is_list(entries) <- Map.get(grants, type),
+         true <- Enum.all?(entries, &is_binary/1),
+         moved = Enum.map(entries, entry),
+         false <- moved == entries do
+      Map.put(grants, type, Enum.uniq(moved))
+    else
+      _unmoved -> grants
+    end
+  end
+
+  def rewrite_grant_map(grants, _plan), do: grants
+
+  # --- saved views ------------------------------------------------------------
+
+  defp rewrite_views(_org, %{view: nil}), do: :ok
+
+  defp rewrite_views(org, %{type: type, view: {from, to}}) do
+    select =
+      Repo.query(
+        """
+        SELECT id, params FROM saved_views
+         WHERE org_id = $1 AND params ->> 'type' = $2
+         ORDER BY id FOR NO KEY UPDATE
+        """,
+        [org, type]
+      )
+
+    with {:ok, %{rows: rows}} <- select do
+      write_changed(
+        rows,
+        fn [params] -> [rewrite_view_params(params, from, to)] end,
+        fn id, [params] ->
+          Repo.query("UPDATE saved_views SET params = $2 WHERE id = $1", [id, params])
+        end
+      )
+    end
+  end
+
+  @doc false
+  # A saved view's `params` with the field `from` renamed `to` in its `cf`
+  # conditions and its field sort (`KilnCMSWeb.EditorLive.Filters`).
+  @spec rewrite_view_params(term(), String.t(), String.t()) :: term()
+  def rewrite_view_params(%{} = params, from, to) do
+    params
+    |> rewrite_param("cf", &rewrite_cf(&1, from, to))
+    |> rewrite_param("sort", &rewrite_sort(&1, from, to))
+  end
+
+  def rewrite_view_params(params, _from, _to), do: params
+
+  defp rewrite_param(params, key, fun) do
+    case Map.get(params, key) do
+      value when is_binary(value) -> Map.put(params, key, fun.(value))
+      _other -> params
+    end
+  end
+
+  defp rewrite_sort("field:" <> from, from, to), do: "field:" <> to
+  defp rewrite_sort("-field:" <> from, from, to), do: "-field:" <> to
+  defp rewrite_sort(sort, _from, _to), do: sort
+
+  # `field:op:value` segments joined by `;`, the field URL-encoded, in
+  # canonical order (by field, then op), one condition per field and op. A
+  # `cf` that names no `from` is returned untouched, byte for byte; a segment
+  # that does not parse is kept as it was, after the others (the list reads it
+  # as absent either way).
+  defp rewrite_cf(cf, from, to) do
+    segments = cf |> String.split(";", trim: true) |> Enum.map(&parse_segment/1)
+
+    if Enum.any?(segments, &match?({^from, _op, _value}, &1)) do
+      {conditions, raw} = Enum.split_with(segments, &is_tuple/1)
+
+      {moved, kept} = Enum.split_with(conditions, &match?({^from, _op, _value}, &1))
+
+      encoded =
+        moved
+        |> Enum.map(fn {_from, op, value} -> {to, op, value} end)
+        # The moved condition wins a clash: it is the one on a field that exists.
+        |> Enum.concat(kept)
+        |> Enum.uniq_by(fn {field, op, _value} -> {field, op} end)
+        |> Enum.sort_by(fn {field, op, _value} -> {field, op} end)
+        |> Enum.map(&encode_segment/1)
+
+      encoded |> Kernel.++(raw) |> fit_cf()
+    else
+      cf
+    end
+  end
+
+  # A longer name can push `cf` past what a saved view stores
+  # (`SavedView.max_cf_length/0`): drop from the end until it fits, as the
+  # content list does when it reads one (`Filters`), rather than store a `cf`
+  # the view's next save would drop whole.
+  defp fit_cf(segments) do
+    cf = Enum.join(segments, ";")
+
+    if String.length(cf) <= SavedView.max_cf_length() or segments == [],
+      do: cf,
+      else: segments |> Enum.drop(-1) |> fit_cf()
+  end
+
+  defp encode_segment({field, op, value}),
+    do: URI.encode_www_form(field) <> ":" <> op <> ":" <> value
+
+  # The field decoded, the op and the still-encoded value; the raw segment
+  # when it does not parse.
+  defp parse_segment(segment) do
+    with [field, op, value] <- String.split(segment, ":", parts: 3),
+         {:ok, field} <- decode(field) do
+      {field, op, value}
+    else
+      _ -> segment
+    end
+  end
+
+  defp decode(part) do
+    decoded = URI.decode_www_form(part)
+    if String.valid?(decoded), do: {:ok, decoded}, else: :error
+  rescue
+    ArgumentError -> :error
+  end
+
+  # --- refusal ----------------------------------------------------------------
+
+  defp refused(from, to, reason) do
+    error =
+      FieldValuesNotSynced.exception(
+        operation:
+          "moved the grants and saved views naming #{inspect(from)} to #{inspect(to)} on",
+        reason: reason
+      )
+
+    Logger.error("custom_fields: #{Exception.message(error)}")
+    error
+  end
+end
