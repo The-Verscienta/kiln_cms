@@ -139,12 +139,23 @@ defmodule KilnCMS.Scripts.BackupOverlayTest do
   end
 
   describe "core files" do
-    test "are off for preflight, for good, and left as they were for every other command", ctx do
+    test "are off for preflight and verify, for good, and left as they were for every other " <>
+           "command",
+         ctx do
       {hard, 0} = System.cmd(@shell, ["-c", "ulimit -Hc"])
       hard = String.trim(hard)
       assert hard != "0", "this shell can't have core files, so nothing here can be told apart"
 
-      for args <- [["preflight", "x"], ["preflight"], ["preflight", "x", "--json"]] do
+      # verify decrypts a backup with a key (#3824): the key and the plaintext
+      # are in memory too.
+      for args <- [
+            ["preflight", "x"],
+            ["preflight"],
+            ["preflight", "x", "--json"],
+            ["verify", "x"],
+            ["verify", "x", "--identity-file", "/k", "--json"],
+            ["verify", "preflight"]
+          ] do
         assert {_out, 0} = backup_with_cores(ctx, args)
         assert core_limits(ctx) == ["0", "0"], inspect(args)
         assert mode(ctx) == "eval"
@@ -153,8 +164,6 @@ defmodule KilnCMS.Scripts.BackupOverlayTest do
 
       for args <- [
             ["list"],
-            ["verify", "x"],
-            ["verify", "preflight"],
             ["help"],
             [],
             ["bogus"],
@@ -168,7 +177,7 @@ defmodule KilnCMS.Scripts.BackupOverlayTest do
       end
     end
 
-    test "that can't be turned off stop preflight, and no other command", ctx do
+    test "that can't be turned off stop preflight and verify, and no other command", ctx do
       for before <- [
             # Refused outright.
             "ulimit() { return 1; }; ",
@@ -179,11 +188,15 @@ defmodule KilnCMS.Scripts.BackupOverlayTest do
             ~s|ulimit() { case $1 in -Hc) echo 0 ;; -Sc) echo 1024 ;; esac; }; |
           ] do
         File.rm(Path.join(ctx.bin, "calls"))
-        assert {out, 1} = backup_with_cores(ctx, ["preflight", "x"], before: before)
-        assert out =~ "couldn't turn off core files"
+
+        for command <- ["preflight", "verify"] do
+          assert {out, 1} = backup_with_cores(ctx, [command, "x"], before: before)
+          assert out =~ "couldn't turn off core files, so #{command} read nothing"
+        end
+
         assert calls(ctx) == 0, before
 
-        for args <- [["list"], ["verify", "x"], ["run"]] do
+        for args <- [["list"], ["help"], ["run"]] do
           assert {_out, 0} = backup_with_cores(ctx, args, before: before)
         end
 
@@ -194,15 +207,14 @@ defmodule KilnCMS.Scripts.BackupOverlayTest do
     test "that can't be turned off give the CLI's own JSON failure on stdout with --json " <>
            "(#3561)",
          ctx do
-      argv = ["preflight", "20261118-031700", "--json"]
-      message = "couldn't turn off core files, so preflight read nothing"
-      {1, expected} = KilnCMS.Backups.CLI.failure(argv, "core_limit", message)
-
-      for before <- [
+      for command <- ["preflight", "verify"],
+          before <- [
             "ulimit() { return 1; }; ",
             ~s|ulimit() { [ "$1" = -c ] \|\| echo unlimited; }; |
           ],
-          args <- [argv, ["preflight", "--json", "20261118-031700"]] do
+          args <- [[command, "20261118-031700", "--json"], [command, "--json", "20261118-031700"]] do
+        message = "couldn't turn off core files, so #{command} read nothing"
+        {1, expected} = KilnCMS.Backups.CLI.failure(args, "core_limit", message)
         File.rm(Path.join(ctx.bin, "calls"))
         # Output is stdout and stderr together: one JSON line and nothing else.
         # Key order is the encoder's own, so the objects are compared.
@@ -213,7 +225,7 @@ defmodule KilnCMS.Scripts.BackupOverlayTest do
 
         assert %{
                  "schema" => 1,
-                 "command" => "preflight",
+                 "command" => ^command,
                  "ok" => false,
                  "exit_code" => 1,
                  "error" => %{"code" => "core_limit", "message" => ^message}

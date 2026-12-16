@@ -16,6 +16,7 @@ defmodule KilnCMS.Backups.CLITest do
 
   alias KilnCMS.Backups
   alias KilnCMS.Backups.{Artifact, Checksum, CLI, WorkState}
+  alias KilnCMS.Backups.Restore.Preflight
   alias KilnCMS.Test.{BackupDestinations, BackupSchedules}
 
   @moduletag :capture_log
@@ -124,6 +125,10 @@ defmodule KilnCMS.Backups.CLITest do
           ["verify", "2026-bad"],
           ["verify", "20261118-031700", "b"],
           ["verify", "$(id)"],
+          ["verify", "20261118-031700", "--identity-file", "key.txt"],
+          ["verify", "20261118-031700", "--identity-file", ""],
+          ["verify", "20261118-031700", "--identity-file"],
+          ["preflight", "20261118-031700", "--identity-file", "./key.txt"],
           ["preflight"],
           ["preflight", "2026-bad"],
           ["preflight", "/var/backups/kiln"],
@@ -151,6 +156,34 @@ defmodule KilnCMS.Backups.CLITest do
         {2, decoded} = json(argv)
         assert %{"code" => "usage", "message" => _} = decoded["error"]
       end
+    end
+
+    test "an age secret key in an argument is never repeated (#3824)" do
+      key = "AGE-SECRET-KEY-PQ-1" <> String.duplicate("QPZRY9X8", 8)
+
+      for argv <- [
+            ["verify", key],
+            ["verify", String.downcase(key)],
+            ["verify", "AGE-SECRET-KEY-1" <> String.duplicate("QPZRY9X8", 7)],
+            ["list", key],
+            [key]
+          ] do
+        {2, text} = main(argv)
+        {2, decoded} = json(argv)
+
+        for output <- [text, Jason.encode!(decoded)] do
+          refute output =~ ~r/QPZRY9X8/i
+          assert output =~ "looks like an age secret key (not printed)"
+        end
+      end
+
+      # A second positional argument isn't repeated at all.
+      {2, text} = main(["preflight", "20261118-031700", key])
+      refute text =~ ~r/QPZRY9X8/i
+
+      # Anything else is still quoted.
+      {2, text} = main(["verify", "2026-bad"])
+      assert text =~ ~s("2026-bad")
     end
 
     test "prune's usage says where a real prune runs" do
@@ -506,6 +539,29 @@ defmodule KilnCMS.Backups.CLITest do
       )
     end
 
+    test "--identity-file reaches the preflight, and a bad one exits 1 (#3824)", %{
+      dir: dir,
+      base: base
+    } do
+      media!(dir, @stamp)
+      key_file = Path.join(base, "key.txt")
+      File.write!(key_file, "KEYMARKER\n")
+      test = self()
+
+      passthrough = fn target, opts ->
+        send(test, {:preflight_opts, opts})
+        Preflight.run(target, opts)
+      end
+
+      {1, decoded} =
+        json(["preflight", @stamp, "--identity-file", key_file], preflight: passthrough)
+
+      assert_received {:preflight_opts, opts}
+      assert opts[:identity_file] == key_file
+      assert decoded["error"]["code"] == "identity_file_invalid"
+      refute inspect(decoded) =~ "KEYMARKER"
+    end
+
     test "a blocked backup exits 1, with its blocks in the checks", %{dir: dir} do
       media!(dir, @stamp)
       File.write!(Path.join([dir, "media", "kiln-media-#{@stamp}.tar.gz"]), "changed")
@@ -582,7 +638,10 @@ defmodule KilnCMS.Backups.CLITest do
     test "the help says what it checks and what exit 0 means, in both forms" do
       for {mode, name} <- [{:eval, "bin/backup preflight"}, {:mix, "mix kiln.backup.preflight"}] do
         {0, help} = main(["help"], mode: mode)
-        assert help =~ name <> " <stamp|id> [--components db,media] [--json]"
+
+        assert help =~
+                 name <> " <stamp|id> [--components db,media] [--identity-file PATH] [--json]"
+
         assert help =~ "restores nothing"
         one_line = String.replace(help, ~r/\s+/, " ")
         assert one_line =~ KilnCMS.Backups.Restore.Report.exit_meaning()
@@ -659,6 +718,133 @@ defmodule KilnCMS.Backups.CLITest do
       refusing = fn _opts -> {:error, %DBConnection.ConnectionError{message: "refused"}} end
       {1, decoded} = json(["verify", "20261118-031700"], read_runs: refusing)
       assert decoded["error"]["code"] == "database_unreachable"
+    end
+  end
+
+  describe "verify --identity-file (#3824)" do
+    alias KilnCMS.Backups.Crypt
+    alias KilnCMS.Backups.Crypt.Bech32
+    alias KilnCMS.Test.FakeAge
+
+    @stamp "20261118-031700"
+
+    setup %{base: base} do
+      key =
+        "age-secret-key-pq-" |> Bech32.encode(:crypto.strong_rand_bytes(32)) |> String.upcase()
+
+      {:ok, identity} = Crypt.parse_identity(key)
+      key_file = Path.join(base, "key.txt")
+      File.write!(key_file, key <> "\n")
+      %{key: key, identity: identity, key_file: key_file}
+    end
+
+    # An encrypted media part: decrypted in full, never listed.
+    defp encrypted_media!(dir, data) do
+      name = "kiln-media-#{@stamp}.tar.gz.age"
+      File.write!(Path.join([dir, "media", name]), data)
+
+      :ok =
+        Checksum.write_sidecar(Path.join([dir, "media", Artifact.sidecar_name(:media, @stamp)]), [
+          {name, sha(data)}
+        ])
+
+      import!(@stamp, [
+        %{
+          kind: :media,
+          name: name,
+          bytes: byte_size(data),
+          sha256: sha(data),
+          verified: true,
+          encrypted?: true
+        }
+      ])
+    end
+
+    defp seams(test) do
+      [
+        decryptor: FakeAge.decryptor(),
+        crash_files: fn ->
+          send(test, :crash_files_off)
+          :ok
+        end
+      ]
+    end
+
+    test "decrypts with the key file, with crash files off first", ctx do
+      encrypted_media!(ctx.dir, FakeAge.encrypt("media bytes", ctx.identity))
+
+      {0, decoded} = json(["verify", @stamp, "--identity-file", ctx.key_file], seams(self()))
+      assert_received :crash_files_off
+      assert %{"verified" => true} = decoded
+
+      assert [%{"check" => "decrypt", "result" => "ok", "code" => nil}] =
+               Enum.filter(decoded["checks"], &(&1["check"] == "decrypt"))
+
+      {0, text} = main(["verify", @stamp, "--identity-file", ctx.key_file], seams(self()))
+      assert text =~ "decrypts with the key"
+      refute text =~ ctx.key
+    end
+
+    test "the wrong key exits 1 and names the key it needs", ctx do
+      needed = "sha256:" <> String.duplicate("ab", 32)
+      encrypted_media!(ctx.dir, FakeAge.encrypt("media bytes", needed))
+
+      {1, decoded} = json(["verify", @stamp, "--identity-file", ctx.key_file], seams(self()))
+      assert decoded["error"]["code"] == "not_verified"
+
+      assert [%{"result" => "failed", "code" => "wrong_key_or_damaged"}] =
+               Enum.filter(decoded["checks"], &(&1["check"] == "decrypt"))
+    end
+
+    test "a key that was asked for but couldn't decrypt exits 1, never verified", ctx do
+      encrypted_media!(ctx.dir, FakeAge.encrypt("media bytes", ctx.identity))
+
+      no_ml_kem =
+        Keyword.put(seams(self()), :decryptor, FakeAge.decryptor(unavailable: true))
+
+      {1, decoded} = json(["verify", @stamp, "--identity-file", ctx.key_file], no_ml_kem)
+      assert %{"verified" => false, "error" => %{"code" => "not_verified"}} = decoded
+
+      assert [%{"result" => "failed", "code" => "no_ml_kem"}] =
+               Enum.filter(decoded["checks"], &(&1["check"] == "decrypt"))
+
+      {1, text} = main(["verify", @stamp, "--identity-file", ctx.key_file], no_ml_kem)
+      assert text =~ "NOT verified"
+    end
+
+    test "a key file that isn't a key exits 1 and never shows its text", ctx do
+      encrypted_media!(ctx.dir, FakeAge.encrypt("media bytes", ctx.identity))
+      marker = "KEYMARKER#{System.unique_integer([:positive])}"
+      File.write!(ctx.key_file, marker <> "\n")
+
+      {1, decoded} = json(["verify", @stamp, "--identity-file", ctx.key_file], seams(self()))
+      assert decoded["error"]["code"] == "identity_file_invalid"
+      refute inspect(decoded) =~ marker
+
+      {1, text} = main(["verify", @stamp, "--identity-file", ctx.key_file], seams(self()))
+      assert text =~ "--identity-file"
+      refute text =~ marker
+      refute text =~ ctx.key_file
+
+      missing = Path.join(ctx.base, "absent.txt")
+      {1, decoded} = json(["verify", @stamp, "--identity-file", missing], seams(self()))
+      assert decoded["error"]["code"] == "identity_file_unreadable"
+    end
+
+    test "crash files that stay on stop it before the key is read", ctx do
+      encrypted_media!(ctx.dir, FakeAge.encrypt("media bytes", ctx.identity))
+      on = [crash_files: fn -> {:error, :crash_files_on} end, decryptor: FakeAge.decryptor()]
+
+      {1, decoded} = json(["verify", @stamp, "--identity-file", ctx.key_file], on)
+      assert decoded["error"]["code"] == "crash_files_on"
+      refute Map.has_key?(decoded, "checks")
+    end
+
+    test "without a key nothing is decrypted and crash files are left alone", ctx do
+      encrypted_media!(ctx.dir, FakeAge.encrypt("media bytes", ctx.identity))
+      {0, decoded} = json(["verify", @stamp], seams(self()))
+      refute_received :crash_files_off
+      refute Enum.any?(decoded["checks"], &(&1["check"] == "decrypt"))
     end
   end
 

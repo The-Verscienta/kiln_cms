@@ -194,6 +194,198 @@ defmodule KilnCMS.Backups.Restore.ReaderTest do
     end
   end
 
+  describe "read_stdin/4 (#3824)" do
+    defp stdin(script, input, opts \\ []) do
+      length = input |> Enum.map(&byte_size/1) |> Enum.sum()
+      Reader.read_stdin(@sh, ["-c", script], {length, input}, Keyword.merge(@limits, opts))
+    end
+
+    defp chunks(n, size \\ 65_536),
+      do: Stream.map(1..n, fn i -> :binary.copy(<<rem(i, 251)>>, size) end)
+
+    test "the command reads exactly the input, then the end of it" do
+      input = ["first ", "second ", "third"]
+      assert stdin("cat; echo; echo end", input) == {:ok, "first second third\nend\n"}
+      assert stdin("wc -c", Enum.to_list(chunks(40)), max_bytes: 100) |> elem(1) =~ "2621440"
+    end
+
+    test "empty input is the end of input at once" do
+      assert stdin("wc -c | tr -d ' '", []) == {:ok, "0\n"}
+    end
+
+    test "a command that stops reading early is normal, and nothing waits on the rest" do
+      started = System.monotonic_time(:millisecond)
+      # 64 MiB, far more than any pipe holds.
+      assert stdin("head -c 5", chunks(1024)) == {:ok, <<1, 1, 1, 1, 1>>}
+      assert System.monotonic_time(:millisecond) - started < 30_000
+      assert stdin("exit 0", chunks(64)) == {:ok, ""}
+    end
+
+    test "a failed command's output is dropped" do
+      assert stdin("cat; exit 3", ["ROWMARKER"]) == {:error, :command_failed}
+    end
+
+    test "input that raises part way is input_failed, and the output is dropped" do
+      input =
+        Stream.concat(
+          ["ROWMARKER\n"],
+          Stream.map([:boom], fn :boom -> raise KilnCMS.Backups.Crypt.Error, reason: :payload end)
+        )
+
+      assert Reader.read_stdin(@sh, ["-c", "cat; sleep 5"], {100, input}, @limits) ==
+               {:error, :input_failed}
+
+      assert Process.info(self(), :messages) == {:messages, []}
+    end
+
+    test "input shorter than its length is input_failed, not a hang" do
+      assert Reader.read_stdin(
+               @sh,
+               ["-c", "cat"],
+               {100, ["short"]},
+               Keyword.put(@limits, :timeout, :infinity)
+             )
+             |> elem(1) ==
+               :input_failed
+    end
+
+    test "input longer than its length is input_failed while the command runs" do
+      assert Reader.read_stdin(@sh, ["-c", "cat; sleep 5"], {3, ["ROWMARKER"]}, @limits) ==
+               {:error, :input_failed}
+    end
+
+    test "the limits of read/3 still apply" do
+      assert stdin("cat", Enum.to_list(chunks(1, 20_000))) == {:error, :byte_limit}
+      assert stdin("sleep 30", ["x"], timeout: 200) == {:error, :timeout}
+
+      assert stdin("ulimit -Hc; ulimit -Hf; pwd; echo \"$TMPDIR\"", ["x"]) ==
+               {:ok, "0\n0\n/\n/dev/null\n"}
+    end
+
+    @tag :tmp_dir
+    test "no data from the input can be written to a file", %{tmp_dir: dir} do
+      path = Path.join(dir, "plaintext")
+
+      assert Reader.read_stdin(
+               @sh,
+               ["-c", "cat > \"$1\"", "sh", path],
+               {9, ["ROWMARKER"]},
+               @limits
+             ) ==
+               {:error, :command_failed}
+
+      assert File.read(path) in [{:ok, ""}, {:error, :enoent}]
+    end
+
+    test "a killed caller takes the command and the feeder with it" do
+      tag = "kiln-reader-stdin-killed-#{System.unique_integer([:positive])}"
+      test = self()
+
+      caller =
+        spawn(fn ->
+          Reader.read_stdin(
+            @sh,
+            ["-c", "sleep 30; :", tag],
+            # An input that never ends: the feeder blocks on a full pipe.
+            {1_000_000_000_000, Stream.repeatedly(fn -> :binary.copy("x", 65_536) end)},
+            Keyword.put(@limits, :timeout, 60_000)
+          )
+
+          send(test, :returned)
+        end)
+
+      Eventually.eventually(fn -> processes(tag) != [] end, timeout_ms: 10_000)
+      {:links, [_port_or_feeder | _] = links} = Process.info(caller, :links)
+      feeders = Enum.filter(links, &is_pid/1)
+      assert feeders != []
+
+      Process.exit(caller, :kill)
+      assert_no_process(tag)
+      for feeder <- feeders, do: Eventually.eventually(fn -> not Process.alive?(feeder) end)
+      refute_received :returned
+    end
+
+    test "a 0 exit counts only once the feeder says how the input went" do
+      # The command has its 3 bytes and exits 0; the input fails after.
+      failing =
+        Stream.concat(
+          ["abc"],
+          Stream.map([:boom], fn :boom ->
+            Process.sleep(200)
+            raise KilnCMS.Backups.Crypt.Error, reason: :payload
+          end)
+        )
+
+      assert Reader.read_stdin(@sh, ["-c", "head -c 3"], {6, failing}, @limits) ==
+               {:error, :input_failed}
+
+      # Longer than its length, and the command exits 0 having read it all.
+      assert Reader.read_stdin(@sh, ["-c", "cat"], {3, ["abcdef"]}, @limits) ==
+               {:error, :input_failed}
+
+      # A feeder that never says (its input never ends after the length the
+      # command read in full): the command's 0 is not enough.
+      stuck = Stream.concat(["a"], Stream.map([:never], fn _ -> Process.sleep(:infinity) end))
+      assert Reader.read_stdin(@sh, ["-c", "cat"], {1, stuck}, @limits) == {:error, :input_failed}
+
+      # Stuck short of its length, it never gets that far: the copier waits.
+      assert Reader.read_stdin(@sh, ["-c", "head -c 1"], {2, stuck}, @limits) ==
+               {:error, :timeout}
+
+      assert Process.info(self(), :messages) == {:messages, []}
+    end
+
+    test "a caller killed at any moment of the start leaves nothing running" do
+      tag = "kiln-reader-stdin-start-#{System.unique_integer([:positive])}"
+
+      for delay_us <- [0, 50, 200, 500, 1_000, 2_000, 5_000, 10_000] do
+        caller =
+          spawn(fn ->
+            Reader.read_stdin(
+              @sh,
+              ["-c", "sleep 30; :", tag],
+              {1_000_000_000_000, Stream.repeatedly(fn -> :binary.copy("x", 65_536) end)},
+              Keyword.put(@limits, :timeout, 60_000)
+            )
+          end)
+
+        :timer.sleep(div(delay_us, 1000))
+        Process.exit(caller, :kill)
+      end
+
+      assert_no_process(tag)
+    end
+
+    test "a command that stops reading is still stopped at a limit" do
+      tag = "kiln-reader-stdin-stuck-#{System.unique_integer([:positive])}"
+
+      # More input than any pipe holds, and a command that never reads it:
+      # the copier blocks, so only killing the group stops it.
+      assert Reader.read_stdin(
+               @sh,
+               ["-c", "sleep 30; :", tag],
+               {64 * 65_536, chunks(64)},
+               Keyword.put(@limits, :timeout, 500)
+             ) == {:error, :timeout}
+
+      assert_no_process(tag)
+      assert Process.info(self(), :messages) == {:messages, []}
+    end
+
+    test "no message is left behind, and the feeder is gone" do
+      assert {:ok, _} = stdin("head -c 1", chunks(64))
+      assert {:error, :command_failed} = stdin("exit 1", chunks(64))
+      assert Process.info(self(), :messages) == {:messages, []}
+      assert {:links, []} = Process.info(self(), :links)
+    end
+
+    test "a bare program name is refused" do
+      assert_raise ArgumentError, ~r/absolute/, fn ->
+        Reader.read_stdin("cat", [], {0, []}, @limits)
+      end
+    end
+  end
+
   test "a bare program name is refused" do
     assert_raise ArgumentError, ~r/absolute/, fn -> Reader.read("kill", ["-0", "1"], @limits) end
   end

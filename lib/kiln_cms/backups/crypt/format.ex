@@ -275,6 +275,41 @@ defmodule KilnCMS.Backups.Crypt.Format do
     end
   end
 
+  @doc """
+  The size of the header at the start of `prefix` (the first bytes of an
+  age file), through the LF that ends its MAC line, or `:error` when
+  `prefix` holds no complete header or the header is over 1 MiB. Checks
+  nothing else: `decrypt/2` does.
+  """
+  @spec header_size(binary()) :: {:ok, pos_integer()} | :error
+  def header_size(prefix) when is_binary(prefix) do
+    case split_header(prefix) do
+      {:ok, header, _payload} when byte_size(header) <= @max_header -> {:ok, byte_size(header)}
+      _incomplete_or_too_long -> :error
+    end
+  end
+
+  @doc """
+  The plaintext size of a payload of `payload_size` bytes (the nonce and
+  every sealed chunk), or `:error` when no valid payload has that size: one
+  shorter than the nonce and a tag, a final chunk shorter than its tag, or an
+  empty final chunk after a full one.
+  """
+  @spec plaintext_size(non_neg_integer()) :: {:ok, non_neg_integer()} | :error
+  def plaintext_size(payload_size) when is_integer(payload_size) and payload_size >= 16 + @tag do
+    sealed = payload_size - 16
+    chunks = div(sealed + @sealed_chunk - 1, @sealed_chunk)
+    last = sealed - (chunks - 1) * @sealed_chunk
+
+    cond do
+      last < @tag -> :error
+      last == @tag and chunks > 1 -> :error
+      true -> {:ok, sealed - chunks * @tag}
+    end
+  end
+
+  def plaintext_size(_payload_size), do: :error
+
   # The header ends at the first line that starts with "---", which no stanza
   # line can (an argument line starts with "->", a body line is base64), and
   # runs through that line's LF.

@@ -23,6 +23,13 @@ defmodule KilnCMS.Backups.Restore.Archive do
   Only version 12 and later is asked to read. Before 12, `--file=-` isn't
   known to mean standard output: if it named a file called `-`, reading would
   create one.
+
+  ## An encrypted dump
+
+  Its plaintext is passed on standard input (`{:stdin, input}`, from
+  `KilnCMS.Backups.Restore.Decrypt.plaintext/3`), never written to disk:
+  `pg_restore` reads an archive from standard input when it is given no file
+  (`KilnCMS.Backups.Restore.Reader.read_stdin/4`).
   """
 
   alias KilnCMS.Backups.ArchiveHeader
@@ -40,6 +47,9 @@ defmodule KilnCMS.Backups.Restore.Archive do
 
   @typedoc "A `pg_restore` that may be asked to read."
   @type tool :: %{exe: Path.t(), major: pos_integer()}
+
+  @typedoc "A dump on disk, or a decrypted one's plaintext for standard input."
+  @type source :: Path.t() | {:stdin, Reader.input()}
 
   @type contents :: %{
           source_major: pos_integer() | :unknown,
@@ -74,9 +84,10 @@ defmodule KilnCMS.Backups.Restore.Archive do
   end
 
   @doc "What the archive's table of contents says. `limits` are the `Reader`'s."
-  @spec contents(tool(), Path.t(), keyword()) :: {:ok, contents()} | {:error, Reader.error()}
-  def contents(tool, path, limits) do
-    with {:ok, listing} <- Reader.read(tool.exe, ["--list", Path.expand(path)], limits) do
+  @spec contents(tool(), source(), keyword()) ::
+          {:ok, contents()} | {:error, Reader.error() | :input_failed}
+  def contents(tool, source, limits) do
+    with {:ok, listing} <- read(tool, ["--list"], source, limits) do
       {:ok,
        %{
          source_major: ArchiveHeader.source_major(listing),
@@ -87,19 +98,20 @@ defmodule KilnCMS.Backups.Restore.Archive do
   end
 
   @doc "The migration versions recorded in the archive. `limits` are the `Reader`'s."
-  @spec versions(tool(), Path.t(), keyword()) ::
-          {:ok, MapSet.t(non_neg_integer())} | {:error, Reader.error() | :versions_unreadable}
-  def versions(tool, path, limits) do
-    args = [
-      "--data-only",
-      "--schema=public",
-      "--table=schema_migrations",
-      "--file=-",
-      Path.expand(path)
-    ]
-
-    with {:ok, text} <- Reader.read(tool.exe, args, limits), do: parse(text)
+  @spec versions(tool(), source(), keyword()) ::
+          {:ok, MapSet.t(non_neg_integer())}
+          | {:error, Reader.error() | :input_failed | :versions_unreadable}
+  def versions(tool, source, limits) do
+    args = ["--data-only", "--schema=public", "--table=schema_migrations", "--file=-"]
+    with {:ok, text} <- read(tool, args, source, limits), do: parse(text)
   end
+
+  # The archive is the last argument, or standard input when there is none.
+  defp read(tool, args, {:stdin, input}, limits),
+    do: Reader.read_stdin(tool.exe, args, input, limits)
+
+  defp read(tool, args, path, limits) when is_binary(path),
+    do: Reader.read(tool.exe, args ++ [Path.expand(path)], limits)
 
   # The output ends with a newline, so its last piece is empty. One that was
   # cut short has no such piece, and is refused.
