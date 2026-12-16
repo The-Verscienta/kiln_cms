@@ -5,29 +5,38 @@ defmodule KilnCMS.Newsletter.ConfirmationThrottle do
 
   `POST /newsletter/subscribe` is anonymous, and every sign-up for an address
   that is still `:pending` mails the confirmation link again — people lose the
-  first one. Its only other bound is the per-IP `:form` bucket, so someone
-  rotating client IPs could make a site mail a victim's inbox as often as they
-  liked, and spend the site's sender reputation doing it. The abuse is per
-  *address*, so the bound is too:
+  first one. Each address is mailed:
 
     * at most **one mail per ten minutes**, and
     * at most **three per day**,
 
-  per address **per site**. The key is the site's id and the address in a
-  canonical form (`key/2`, `KilnCMS.Mail.canonical_mailbox/1`): trimmed,
-  lower-cased, with any `+tag` dropped from the local part and any trailing
-  dot from the domain. So `victim+1@x.com` and
-  `victim@x.com.` spend `victim@x.com`'s budget, though each is its own
-  subscriber row. The cost: a variant's sign-up can withhold the plain
-  address's own first mail, and the link the variant was mailed confirms the
-  variant's row, not the plain one. On the rare mail system where `+` is an
-  ordinary character, `a+b@` and `a@` are two people sharing one budget. Provider-specific aliases (Gmail's ignored dots, other
-  domains pointing to the same mailbox) are not folded: each of those is a
-  separate budget, and the residual in `docs/threat-model.md` says so.
-  `KilnCMS.Accounts.ThrottleStore` stores the key only as an HMAC, so the table
-  never names an address. One site's sign-ups never spend another's budget for
-  the same person, so a deployment of N sites can mail one inbox 3·N times a
-  day.
+  per address **per site**, and
+
+    * at most **five per day** per address **across every site**
+      (`instance_daily`, `KILN_NEWSLETTER_CONFIRM_ADDRESS_DAILY`),
+
+  so a deployment of many sites cannot be made to mail one inbox three times
+  a day from each of them.
+
+  The key is the address in a canonical form (`key/2`, `instance_key/1`,
+  `KilnCMS.Mail.canonical_mailbox/1`): trimmed, lower-cased, with any `+tag`
+  dropped from the local part and any trailing dot from the domain, and for
+  Gmail (`gmail.com`, `googlemail.com`) the dots dropped from the local part
+  and the domain made `gmail.com`. So `victim+1@x.com` and `victim@x.com.`
+  spend `victim@x.com`'s budget, and `v.ictim@googlemail.com` spends
+  `victim@gmail.com`'s, though each is its own subscriber row. The cost: a
+  variant's sign-up can withhold the plain address's own first mail, and the
+  link the variant was mailed confirms the variant's row, not the plain one.
+  On the rare mail system where `+` is an ordinary character, `a+b@` and `a@`
+  are two people sharing one budget. Other providers' aliases (other domains
+  pointing to the same mailbox) are not folded: each of those is a separate
+  budget. `KilnCMS.Accounts.ThrottleStore` stores the key only as an HMAC, so
+  the table never names an address.
+
+  Past the per-address budget, the mail is charged to
+  `KilnCMS.Mail.AnonymousCeiling`'s hourly ceilings per site and per instance
+  (`KilnCMS.Newsletter.Changes.ThrottleConfirmation`). A mail a ceiling
+  withholds hands its per-address units back (`refund/2`).
 
   ## Charged on every attempt
 
@@ -38,9 +47,10 @@ defmodule KilnCMS.Newsletter.ConfirmationThrottle do
   "under budget". A confirmed or unsubscribed address is never mailed anyway,
   so its charge withholds nothing.
 
-  The daily window is charged only when the short one admits: a sign-up the
-  ten-minute window refused sends nothing, so it must not use up one of the
-  day's three mails.
+  The daily window is charged only when the short one admits, and the day
+  across sites only when both site windows admit: a sign-up a window refused
+  sends nothing, so it must not use up one of the later windows' mails. A
+  refusal by the day across sites hands the two site windows back.
 
   ## What a refusal does
 
@@ -48,9 +58,12 @@ defmodule KilnCMS.Newsletter.ConfirmationThrottle do
   answers exactly as it does when it mails, so the cooldown is not an oracle
   for which addresses are pending. Only the mail is withheld. The refusal is
   logged without the address: at `:info` for the ten-minute window, which any
-  repeat sign-up trips, and at `:warning` for the day's cap, which at most one
-  sign-up per ten minutes per address can reach. So an attacker cannot turn
-  the cooldown into a warning flood.
+  repeat sign-up trips, and at `:warning` for the days' caps, which at most one
+  sign-up per ten minutes per address per site can reach. So the cooldown
+  cannot be turned into a stream of warnings. Every refusal also emits
+  `[:kiln_cms, :anonymous_mail, :withheld]` with
+  `%{purpose: :newsletter, scope: :address}`
+  (`KilnCMS.Mail.AnonymousCeiling.withheld/2`).
 
   Spending the budget also withholds mail from the address's real owner, for
   at most a day. (Only on the anonymous endpoint: an admin's add at
@@ -68,11 +81,18 @@ defmodule KilnCMS.Newsletter.ConfirmationThrottle do
   fixed time after the first mail. Two mails can therefore go out seconds apart
   across a ten-minute boundary, and up to six across midnight UTC. That is the
   worst case: bounded, where before it was not.
+
+  ## Configuration
+
+      config :kiln_cms, KilnCMS.Newsletter.ConfirmationThrottle, instance_daily: 5
+
+  The two per-site windows are fixed.
   """
 
   require Logger
 
   alias KilnCMS.Accounts.ThrottleStore
+  alias KilnCMS.Mail.AnonymousCeiling
 
   @short_bucket "newsletter:confirm"
   @short_window :timer.minutes(10)
@@ -82,9 +102,16 @@ defmodule KilnCMS.Newsletter.ConfirmationThrottle do
   @day_window :timer.hours(24)
   @day_limit 3
 
+  @instance_bucket "newsletter:confirm:instance"
+  @instance_daily 5
+
   @doc """
   Charges one confirmation mail to `email` on site `org_id`. `true` when the
   mail may go out.
+
+  Charges the ten-minute window, then the site's day, then the day across
+  every site, each only once the one before it admits. A refusal by the day
+  across sites hands back the two site windows it charged.
 
   Raises inside a transaction (`ThrottleStore.hit/5`): a rollback would refund
   the charge.
@@ -95,7 +122,7 @@ defmodule KilnCMS.Newsletter.ConfirmationThrottle do
 
     case ThrottleStore.hit(@short_bucket, key, @short_window, @short_limit) do
       {:allow, _count} ->
-        day_allows?(key)
+        day_allows?(key) and instance_allows?(org_id, email)
 
       {:deny, retry_after_ms} ->
         Logger.info(
@@ -103,6 +130,7 @@ defmodule KilnCMS.Newsletter.ConfirmationThrottle do
             "within ten minutes (#{div(retry_after_ms, 1000)}s left in the window)."
         )
 
+        AnonymousCeiling.withheld(:newsletter, :address)
         false
     end
   end
@@ -119,8 +147,56 @@ defmodule KilnCMS.Newsletter.ConfirmationThrottle do
             "for one address may be someone mailing an inbox that never asked."
         )
 
+        AnonymousCeiling.withheld(:newsletter, :address)
         false
     end
+  end
+
+  # Charged only once both site windows admit, and on a refusal hands them
+  # back: they count only mail that went.
+  defp instance_allows?(org_id, email) do
+    case ThrottleStore.hit(
+           @instance_bucket,
+           instance_key(email),
+           @day_window,
+           instance_daily()
+         ) do
+      {:allow, _count} ->
+        true
+
+      {:deny, retry_after_ms} ->
+        refund_site_windows(key(org_id, email))
+
+        Logger.warning(
+          "Withheld a newsletter confirmation mail: this address's daily budget " <>
+            "across all sites is spent (#{div(retry_after_ms, 1000)}s remaining). " <>
+            "Sign-ups for one address on several sites may be someone mailing an " <>
+            "inbox that never asked."
+        )
+
+        AnonymousCeiling.withheld(:newsletter, :address)
+        false
+    end
+  end
+
+  @doc """
+  Hands back the units a successful `allow?/2` charged to `email` on site
+  `org_id`: the ten-minute window, the site's day and the day across sites.
+
+  For a mail `allow?/2` admitted that was withheld after all, by
+  `KilnCMS.Mail.AnonymousCeiling`: the address's owner is not short a mail for
+  one that never went. Only the current windows; a window that has rolled
+  since has nothing to give back.
+  """
+  @spec refund(String.t(), String.t() | Ash.CiString.t()) :: :ok
+  def refund(org_id, email) do
+    refund_site_windows(key(org_id, email))
+    ThrottleStore.refund(@instance_bucket, instance_key(email), @day_window)
+  end
+
+  defp refund_site_windows(key) do
+    ThrottleStore.refund(@short_bucket, key, @short_window)
+    ThrottleStore.refund(@day_bucket, key, @day_window)
   end
 
   @doc false
@@ -131,14 +207,34 @@ defmodule KilnCMS.Newsletter.ConfirmationThrottle do
   end
 
   @doc false
+  # The key of the day across every site. Exported for tests.
+  @spec instance_key(String.t() | Ash.CiString.t()) :: String.t()
+  def instance_key(email), do: "instance:" <> KilnCMS.Mail.canonical_mailbox(email)
+
+  @doc false
   # Test seam: the buckets and their windows, so a test spends the same ones
   # this module charges.
-  @spec buckets() :: %{short: {String.t(), pos_integer()}, day: {String.t(), pos_integer()}}
-  def buckets, do: %{short: {@short_bucket, @short_window}, day: {@day_bucket, @day_window}}
+  @spec buckets() :: %{
+          short: {String.t(), pos_integer()},
+          day: {String.t(), pos_integer()},
+          instance: {String.t(), pos_integer()}
+        }
+  def buckets,
+    do: %{
+      short: {@short_bucket, @short_window},
+      day: {@day_bucket, @day_window},
+      instance: {@instance_bucket, @day_window}
+    }
 
   @doc false
   # Test seam: lets the ten-minute window elapse without waiting for it. The
-  # daily count is kept, so a test can still reach the day's cap.
+  # daily counts are kept, so a test can still reach the day's caps.
   @spec forget_cooldown(String.t(), String.t() | Ash.CiString.t()) :: :ok
   def forget_cooldown(org_id, email), do: ThrottleStore.forget(@short_bucket, key(org_id, email))
+
+  defp instance_daily do
+    :kiln_cms
+    |> Application.get_env(__MODULE__, [])
+    |> Keyword.get(:instance_daily, @instance_daily)
+  end
 end

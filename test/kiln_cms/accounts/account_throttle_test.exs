@@ -519,6 +519,28 @@ defmodule KilnCMS.Accounts.AccountThrottleTest do
       assert AccountThrottle.allow_site_invitation?(c, address) == {:refused, :ceiling}
     end
 
+    test "Gmail's dots and googlemail.com spend the plain mailbox's share and ceiling" do
+      [a, b, c] = sites = [site_id(), site_id(), site_id()]
+      n = System.unique_integer([:positive])
+      address = "throttle#{n}@gmail.com"
+      forget_sites(sites, address)
+
+      assert AccountThrottle.allow_site_invitation?(a, "thr.ottle#{n}@gmail.com") == :allow
+      assert AccountThrottle.allow_site_invitation?(a, "T.hrottle#{n}@GoogleMail.com") == :allow
+
+      assert AccountThrottle.allow_site_invitation?(a, address) == {:refused, :site_share}
+
+      # Another domain's dots are another mailbox.
+      assert AccountThrottle.allow_site_invitation?(a, "thr.ottle#{n}@example.com") == :allow
+
+      assert AccountThrottle.allow_site_invitation?(b, "throt.tle#{n}@googlemail.com") == :allow
+      assert AccountThrottle.allow_site_invitation?(b, address) == :allow
+      assert AccountThrottle.allow_site_invitation?(c, address) == :allow
+
+      assert AccountThrottle.allow_site_invitation?(c, "t.h.r.o.t.t.l.e#{n}@gmail.com") ==
+               {:refused, :ceiling}
+    end
+
     test "the ceiling refuses a site's second send once the sites together reach it" do
       [a, b, c] = sites = [site_id(), site_id(), site_id()]
       address = email()

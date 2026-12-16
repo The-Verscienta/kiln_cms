@@ -605,3 +605,11 @@ config :kiln_cms, KilnCMS.Backups.PingWorker,
 config :kiln_cms, KilnCMS.IndexNow,
   submit: false,
   req_options: [plug: {Req.Test, KilnCMS.IndexNow}]
+
+# The hourly ceilings on anonymous mail (`KilnCMS.Mail.AnonymousCeiling`) are
+# one counter row per site and one for the instance, so every async test that
+# signs someone up or submits an autoresponding form in the default site would
+# write the same rows and wait on each other's open sandbox transactions. Off
+# here; the ceilings' own tests, all `async: false`, turn them back on
+# (`KilnCMS.AnonymousCeilingFixtures.enable!/1`).
+config :kiln_cms, KilnCMS.Mail.AnonymousCeiling, enabled: false

@@ -62,14 +62,21 @@ defmodule KilnCMS.Newsletter.ConfirmationThrottleTest do
     assert [] = queued_mails(dotted)
   end
 
-  test "the canonical key folds only tags and the root dot" do
+  test "the canonical key folds tags, the root dot and Gmail's dots, nothing else" do
     org = Ash.UUID.generate()
 
     assert ConfirmationThrottle.key(org, " Name+News@Example.COM. ") ==
              ConfirmationThrottle.key(org, "name@example.com")
 
+    # Another domain's dots are part of the mailbox.
     refute ConfirmationThrottle.key(org, "n.ame@example.com") ==
              ConfirmationThrottle.key(org, "name@example.com")
+
+    # Gmail ignores them, and answers to googlemail.com too.
+    for variant <- ["n.a.me@gmail.com", "N.ame+x@GoogleMail.com.", "name@googlemail.com"] do
+      assert ConfirmationThrottle.key(org, variant) == "#{org}:name@gmail.com"
+      assert ConfirmationThrottle.instance_key(variant) == "instance:name@gmail.com"
+    end
 
     # A local part that is all tag keeps it, rather than becoming "@domain".
     assert ConfirmationThrottle.key(org, "+x@example.com") == "#{org}:+x@example.com"
@@ -148,6 +155,108 @@ defmodule KilnCMS.Newsletter.ConfirmationThrottleTest do
 
     assert {:ok, %{status: :pending}} = subscribe(%{email: address})
     assert [] = queued_mails(address)
+  end
+
+  test "Gmail dot and googlemail.com variants spend one mailbox's budget" do
+    n = System.unique_integer([:positive])
+    address = "cooldown.gmail.#{n}@gmail.com"
+    variants = ["cooldowngmail#{n}@gmail.com", "Cool.Down.Gmail.#{n}@googlemail.com"]
+
+    {:ok, _} = subscribe(%{email: address})
+    for variant <- variants, do: {:ok, _} = subscribe(%{email: variant})
+
+    assert [_one] = queued_mails(address)
+    for variant <- variants, do: assert([] = queued_mails(variant))
+  end
+
+  describe "the day across every site" do
+    defp sites(n), do: for(i <- 1..n, do: KilnCMS.OrgFixtures.org("cooldown-site-#{i}"))
+
+    # Every sign-up for `address` on `site` the site's own windows allow in a day.
+    defp spend_site_day(site, address) do
+      for _ <- 1..3 do
+        :ok = ConfirmationThrottle.forget_cooldown(site.id, address)
+        {:ok, _} = subscribe(%{email: address}, tenant: site.id)
+      end
+    end
+
+    test "one address gets at most five confirmation mails a day from all sites" do
+      address = email_for("instance")
+
+      for site <- sites(3), do: spend_site_day(site, address)
+
+      # Three from the first site, two from the second, none from the third.
+      assert length(queued_mails(address)) == 5
+    end
+
+    test "a sign-up the day across sites refuses hands back the site's own windows" do
+      address = email_for("instance-refund")
+      [a, b, c] = sites(3)
+      spend_site_day(a, address)
+      :ok = ConfirmationThrottle.forget_cooldown(b.id, address)
+      {:ok, _} = subscribe(%{email: address}, tenant: b.id)
+      :ok = ConfirmationThrottle.forget_cooldown(b.id, address)
+      {:ok, _} = subscribe(%{email: address}, tenant: b.id)
+      assert length(queued_mails(address)) == 5
+
+      {:ok, %{status: :pending}} = subscribe(%{email: address}, tenant: c.id)
+      assert length(queued_mails(address)) == 5
+
+      %{short: {short, short_window}, day: {day, day_window}} = ConfirmationThrottle.buckets()
+      key = ConfirmationThrottle.key(c.id, address)
+      assert ThrottleStore.peek(short, key, short_window) == 0
+      assert ThrottleStore.peek(day, key, day_window) == 0
+    end
+
+    test "tags, case, the root dot and Gmail's dots share it" do
+      n = System.unique_integer([:positive])
+      [a, b] = sites(2)
+
+      spend_site_day(a, "in.stance#{n}@gmail.com")
+      spend_site_day(b, "IN.STANCE#{n}+b@googlemail.com.")
+
+      mails =
+        Enum.flat_map(
+          ["in.stance#{n}@gmail.com", "IN.STANCE#{n}+b@googlemail.com."],
+          &queued_mails/1
+        )
+
+      assert length(mails) == 5
+    end
+
+    test "is set by instance_daily" do
+      config = Application.get_env(:kiln_cms, ConfirmationThrottle, [])
+      Application.put_env(:kiln_cms, ConfirmationThrottle, instance_daily: 1)
+      on_exit(fn -> Application.put_env(:kiln_cms, ConfirmationThrottle, config) end)
+
+      address = email_for("instance-config")
+      [a, b] = sites(2)
+
+      {:ok, _} = subscribe(%{email: address}, tenant: a.id)
+      {:ok, _} = subscribe(%{email: address}, tenant: b.id)
+
+      assert [_one] = queued_mails(address)
+    end
+
+    test "is not spent by an admin's add" do
+      address = email_for("instance-admin")
+      [a, b] = sites(2)
+
+      admin =
+        Ash.Seed.seed!(KilnCMS.Accounts.User, %{
+          email: "cooldown-admin-#{System.unique_integer([:positive])}@example.com",
+          hashed_password: Bcrypt.hash_pwd_salt("password123456"),
+          confirmed_at: DateTime.utc_now(),
+          role: :admin
+        })
+
+      for _ <- 1..5, do: {:ok, _} = Newsletter.subscribe(%{email: address}, actor: admin)
+      spend_site_day(a, address)
+      spend_site_day(b, address)
+
+      # Five from the admin, then the anonymous five.
+      assert length(queued_mails(address)) == 10
+    end
   end
 
   test "a refused short window does not spend the day's budget" do
