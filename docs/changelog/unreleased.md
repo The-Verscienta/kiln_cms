@@ -5,7 +5,26 @@ The long-form entries behind the Unreleased section of
 merged. `CHANGELOG.md` carries the one-line summary of each; this file
 carries the reasoning.
 
+## Upgrade notes
+
+<a id="failed-sign-in-count-upgrade"></a>
+
+- **Upgrading to the failed sign-in count across accounts: the posture check may turn Review, every address's sign-in check count starts again, and a rolling deploy counts on two sets of keys until it finishes.** No migration and no new setting.
+  - **Security posture.** With a usable human-verification provider and `CHALLENGE_API_SIGN_IN` off (the default), the **Human verification** check on **Security posture** now says **Review**: "Suspicious sign-ins in the browser are asked to prove they're human, but sign-ins through the API aren't. CHALLENGE_API_SIGN_IN asks them too, per account and address; the check per network stays on the browser sign-in." Turn `CHALLENGE_API_SIGN_IN` on if every client that signs in through the API can draw the widget ([For API clients](../human-verification.md#for-api-clients)); otherwise the line stays Review, which is expected.
+  - **Counts start afresh.** The sign-in check's per-address count is now kept under a new key per client range (see the Changed entry), so every address's count starts at zero in the window the upgrade lands in. A rollback starts them at zero again.
+  - **Rolling deploys.** Until every node runs this release, old and new nodes keep separate per-address counts, and only upgraded nodes count failed sign-ins per network and for the installation. The counts are right again once the deploy finishes; nothing needs doing.
+  - **Rolling back.** Safe. An older release ignores the new counter rows. A `sign_in_velocity` alert an older node picks up during the deploy is logged as "Security alert … names an unknown kind; not sent." and is lost; recorded `sign_in_velocity_exceeded` events read as "Unrecognized event (sign_in_velocity_exceeded)" in the instance log; a stored opt-out of the alert is kept.
+
 ## Added
+
+<a id="failed-sign-ins-across-accounts"></a>
+
+- **Failed sign-ins are counted across accounts, per network and for the installation, with a browser check per network and a platform alert.** Kiln already counted failed password sign-ins per account and per client address. It now also counts them across accounts, as a monitoring signal that refuses nothing on its own.
+  - **What is counted.** Every password sign-in that fails on its credentials (a wrong password, or an email address with no account, counted the same way) on `/sign-in` and `POST /api/auth/sign_in`, whether or not a provider is configured: per email address as typed, per network (IPv4 `/24`, IPv6 `/56`) and across the installation, in 15-minute windows. A failure is resolved when the same address then signs in (password, completed reset, second factor or passkey). Loopback, private, the shared address space inside a carrier-grade NAT, unique-local and link-local addresses and `TRUSTED_PROXIES` are never a network; they count only for the installation. The public address of a carrier-grade NAT is a `/24` like any other.
+  - **In the browser.** Where a human-verification provider is configured, a network with failed sign-ins on 10 different addresses that none of them has resolved gets the check on every `/sign-in` attempt, shown from page load, until the window ends or enough of them sign in. `POST /api/auth/sign_in` never reads the network count.
+  - **For the platform admins.** Past 50 unresolved addresses or 500 failures across the installation in one window, the instance security log records **Failed sign-ins across many accounts** (`sign_in_velocity_exceeded`: `failures`, `distinct`, `window_minutes`, `challenge`), at most once per window across every node, and every platform admin gets the platform alert `sign_in_velocity`, "Failed sign-ins on many accounts across the installation", at most once an hour. It names no address, network or account. A platform admin can turn the alert off under **Security alerts**, **Failed sign-ins across many accounts**; the event is still recorded.
+  - **Thresholds** are in `config :kiln_cms, KilnCMS.Accounts.SignInVelocity` (`window`, `network_challenge`, `instance_distinct`, `instance_failures`). Telemetry: `[:kiln_cms, :sign_in, :velocity]`.
+  - See [Failed sign-ins across many accounts](../human-verification.md#failed-sign-ins-across-many-accounts), [security-alerts.md](../security-alerts.md#failed-sign-ins-across-many-accounts), [security-events.md](../security-events.md) and [observability.md](../observability.md#failed-sign-ins-across-many-accounts).
 
 <a id="audiences-changed-event"></a>
 
@@ -15,6 +34,14 @@ carries the reasoning.
   - Raises no security alert. No migration, no setting. See [security-events.md](../security-events.md).
 
 ## Changed
+
+<a id="challenge-counts-per-client-range"></a>
+
+- **The sign-in check counts per client range, and a right password hands back only its own free attempt.** The per-address count behind the human-verification check on sign-in now counts one client per range: an IPv4 address, or an IPv6 `/64`, the way a device's IPv6 address changes within its `/64`. A successful password sign-in hands back the free attempt its own attempt used, in the current window, and nothing once the range has failed `ip_threshold` (5) times in the window. An attempt on `POST /api/auth/sign_in` with `CHALLENGE_API_SIGN_IN` off uses none, so it hands none back. See [Who sees a check, and when](../human-verification.md#who-sees-a-check-and-when). Counts start afresh on upgrade (Upgrade notes).
+
+<a id="posture-api-sign-in-unchallenged"></a>
+
+- **The Human verification posture check says Review when the browser sign-in is checked and the API sign-in is not.** A usable provider with sign-in on and `CHALLENGE_API_SIGN_IN` off now reads "Suspicious sign-ins in the browser are asked to prove they're human, but sign-ins through the API aren't. CHALLENGE_API_SIGN_IN asks them too, per account and address; the check per network stays on the browser sign-in." With no provider, the line now adds "Failed sign-ins across many accounts are detected and alerted on, but not challenged." The check's facts carry `api_sign_in` and the failed sign-in count's thresholds. See [security-posture.md](../security-posture.md#human-verification).
 
 <a id="relay-visitor-ip-and-honeypot-docs"></a>
 

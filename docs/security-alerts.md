@@ -3,7 +3,8 @@
 The [security log](security-events.md) records what happened. Security alerts
 tell someone while it still matters: a new admin, a lockout, two-factor turned
 off, a changed single sign-on provider, a stolen API key used again, a blocked
-address knocking, an API key over a rate limit (#2245).
+address knocking, an API key over a rate limit (#2245), failed sign-ins
+across many accounts.
 Each alert arrives as a bell notification and an email, and a site can also
 send its alerts to a webhook.
 
@@ -19,9 +20,11 @@ down always sends a notice are argued in
 There are two channels. A **site** alert is about one site and goes to that
 site's own admins, who can turn each kind off. A **platform** alert is about
 the whole installation and goes to every platform admin. Nobody can mute a
-platform alert, and only one platform kind, `api_key_rate_limited`, can be
-turned off, by a platform admin, which sends every platform admin a notice
-([Turn off rate-limit alerts for API keys](#turn-off-rate-limit-alerts-for-api-keys)).
+platform alert, and only two platform kinds, `api_key_rate_limited` and
+`sign_in_velocity`, can be turned off, by a platform admin, which sends
+every platform admin a notice
+([Turn off rate-limit alerts for API keys](#turn-off-rate-limit-alerts-for-api-keys),
+[Turn off alerts for failed sign-ins across many accounts](#turn-off-alerts-for-failed-sign-ins-across-many-accounts)).
 
 Site alerts (each one can be turned off on the site's
 [Security alerts](#choose-which-alerts-your-site-sends) page):
@@ -46,6 +49,7 @@ Platform alerts:
 | `api_key_abuse` | A rotated-away API key is presented to `POST /api/keys/rotate` again more than 120 seconds after its rotation: two parties held the key, and Kiln revoked the whole chain ([self-rotation](headless-consumer-guide.md#keeping-the-key-alive-self-rotation)) | No |
 | `api_key_rate_limited` | A verified API key goes over a rate limit (see [API keys over a rate limit](#api-keys-over-a-rate-limit)) | Yes, by a platform admin. On by default |
 | `backup_host_key_changed` | An SFTP backup destination's server presented a host key other than the one a platform admin trusted, so the destination failed (#2222). Names the destination and links to the instance security log. At most once an hour per destination. Each destination has an alert window of its own (#3201), so a second server whose key changes in the same 15-minute window raises its own alert, naming it. Its event is in the instance security log (`backup_destination_host_key_mismatch`); see [backups.md](backups.md#when-the-servers-host-key-changes) | No |
+| `sign_in_velocity` | Failed password sign-ins across the whole installation pass a threshold in one 15-minute window: 50 different email addresses with a failure none of them has resolved by signing in, or 500 failures in all (see [Failed sign-ins across many accounts](#failed-sign-ins-across-many-accounts)). Links to the instance security log, where its event is (`sign_in_velocity_exceeded`). At most once an hour | Yes, by a platform admin. On by default |
 
 ### What does not raise an alert
 
@@ -187,7 +191,7 @@ or for failed sign-ins more than the count the alert carried (see below).
 
 Windows are per site for site alerts, and one for the whole installation for
 platform alerts, except `backup_host_key_changed`, which has one per backup
-destination (#3201). Each kind has its own window, so an API key going over a rate
+destination (#3201), and `sign_in_velocity`, whose window is an hour. Each kind has its own window, so an API key going over a rate
 limit never uses up the window a stolen key's `api_key_abuse` alert is sent
 in. Silencing notices are never grouped: each one is sent.
 
@@ -356,6 +360,39 @@ too, and alerts. If that is routine for your installation (clients that batch
 heavily, shared egress), a platform admin can
 [turn this alert off](#turn-off-rate-limit-alerts-for-api-keys).
 
+### Failed sign-ins across many accounts
+
+`sign_in_velocity` is a platform alert about the whole installation. Kiln
+counts failed password sign-ins (a wrong password, or an email address with
+no account) across every site and both sign-in doors, `/sign-in` and
+`POST /api/auth/sign_in`. A failure is resolved when the same email address
+then signs in. The alert is raised when, in one 15-minute window, the
+installation has 50 different email addresses with an unresolved failure,
+or 500 failures in all. How the count works, and what it does on the
+sign-in page, is in
+[human-verification.md](human-verification.md#failed-sign-ins-across-many-accounts).
+
+- **What it says.** The bell row and the email read "Failed sign-ins on many
+  accounts across the installation"; the email's subject is "Security alert
+  on (site name): Failed sign-ins on many accounts across the installation",
+  naming the default site. The link opens the instance security log. The
+  alert carries one figure, the count that crossed its threshold
+  (unresolved addresses, or failures). It names no address, network or
+  account.
+- **How often.** At most one alert an hour for the whole installation,
+  whichever node counts the crossing. It has no summary.
+- **The event.** Each crossing is recorded in the
+  [instance security log](security-events.md#the-instance-log) as
+  **Failed sign-ins across many accounts** (`sign_in_velocity_exceeded`), at
+  most once per 15-minute window, whether or not the alert is on.
+- **Who gets it.** Every platform admin, like the other platform alerts. No
+  webhook carries it.
+
+An installation that serves many people can cross these thresholds in
+normal use; that is why a platform admin can turn it off. The thresholds
+are in Elixir config
+([Change the failed sign-in thresholds](human-verification.md#change-the-failed-sign-in-thresholds)).
+
 ## Choose which alerts your site sends
 
 You need the admin role on the site (a platform admin has it on every site).
@@ -400,7 +437,9 @@ Saving the page is itself recorded in the security log, as
 
 ## Turn off rate-limit alerts for API keys
 
-`api_key_rate_limited` is the one platform alert that can be turned off. It
+`api_key_rate_limited` is one of the two platform alerts that can be turned
+off (the other is
+[`sign_in_velocity`](#turn-off-alerts-for-failed-sign-ins-across-many-accounts)). It
 starts on. Only a platform admin can change it, and the change applies to
 the whole installation, not one site.
 
@@ -476,6 +515,32 @@ What can go wrong:
   kind as on and logs "Security alerts: the platform alert settings could
   not be read (…); every platform kind is treated as on."
 
+## Turn off alerts for failed sign-ins across many accounts
+
+`sign_in_velocity` starts on. Only a platform admin can turn it off, for the
+whole installation, on the same form as
+[rate-limit alerts](#turn-off-rate-limit-alerts-for-api-keys).
+
+1. Open **Security alerts** (`/editor/security-alerts`) on any site. Below
+   the site's form you see **Platform alerts**.
+2. Untick **Failed sign-ins across many accounts**. The line under it reads
+   "Password sign-ins fail on many different accounts across the
+   installation. One alert every 60 minutes, to every platform admin."
+3. Select **Save platform alerts**. You see "Platform alert settings saved.
+   Every platform admin will be sent a notice."
+4. Every platform admin gets the platform notice, as for rate-limit alerts;
+   its email says "Turned off: Failed sign-ins across many accounts."
+5. In the **Instance log**, the save is **Platform security alerts changed**
+   (`platform_alerts_changed`), with `disabled_kinds` `sign_in_velocity`
+   (with `api_key_rate_limited` too, comma-joined, when both are off).
+
+From then on no alert is raised for the kind: unlike a rate-limit alert, its
+window is not claimed at all. The instance log keeps recording
+`sign_in_velocity_exceeded`, and `/sign-in` keeps asking for the check on a
+network past its threshold. Tick the box and save to turn it back on.
+
+What can go wrong is the same as for rate-limit alerts, above.
+
 ## Mute the alert emails for yourself
 
 Each member admin can stop the emails for site alerts without turning
@@ -535,7 +600,7 @@ admin can take them. A site notice goes to one site's admins, so these send a
 
 | Change | `change` in the notice | What triggers it | What it says |
 |---|---|---|---|
-| A platform alert turned off | `platform_kind_disabled` | A save of **Platform alerts** on **Security alerts** that turns off **API keys over a rate limit** (#2811). See [Turn off rate-limit alerts for API keys](#turn-off-rate-limit-alerts-for-api-keys) | Bell "Security alerts were turned down", inbox line "Some platform security alerts were turned off"; email "Platform security alerts were changed", "Turned off: API keys over a rate limit.", linking to **Security alerts** |
+| A platform alert turned off | `platform_kind_disabled` | A save of **Platform alerts** on **Security alerts** that turns off **API keys over a rate limit** (#2811) or **Failed sign-ins across many accounts**. See [Turn off rate-limit alerts for API keys](#turn-off-rate-limit-alerts-for-api-keys) and [Turn off alerts for failed sign-ins across many accounts](#turn-off-alerts-for-failed-sign-ins-across-many-accounts) | Bell "Security alerts were turned down", inbox line "Some platform security alerts were turned off"; email "Platform security alerts were changed", "Turned off: API keys over a rate limit." (or the kinds turned off, as their checkboxes name them), linking to **Security alerts** |
 | Everyone signed out on every site | `all_sessions_revoked_everywhere` | A platform admin used [Sign everyone out on every site](account-administration.md#sign-everyone-out-on-every-site) on **Sessions** (#3487). Sent even when nobody else was signed in | Bell "Everyone was signed out on every site", inbox line "Everyone on every site was signed out"; email "Everyone was signed out on every site", "Signed out 240 sessions on every site.", linking to the instance security log |
 | A two-step sign-in reset on the server | `second_factor_reset_from_server` | Whoever runs the server ran [`KilnCMS.Release.reset_second_factor/2`](account-administration.md#reset-a-platform-admins-two-step-sign-in-on-the-server) (#3844), the only way to reset a platform admin's two-step sign-in. Written in the reset's transaction, with the account's `user_id`; one that can't be written rolls the reset back | Bell "A two-step sign-in was reset on the server", inbox line "An account's two-step sign-in was reset on the server"; email "A two-step sign-in was reset on the server", naming the account by address, linking to the instance security log |
 
