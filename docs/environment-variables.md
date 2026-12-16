@@ -539,6 +539,26 @@ relay belongs here, where the operator sets it.
 | `MAIL_HELO_HOST` | `PHX_HOST` | Direct mode only: HELO/EHLO hostname. Deliverability requires the sending IP's PTR record to resolve to this name. | [`config/runtime/prod/mailer.exs:132`](../config/runtime/prod/mailer.exs#L132) |
 | `DKIM_PRIVATE_KEY` | unset | Direct mode's DKIM signing key (PKCS#1 RSA PEM, same shape as the provenance key). **Most deployments should not set this**: `/editor/mail` generates the keypair, picks a selector, prints the TXT record to publish and then verifies it against DNS alongside SPF, DMARC, PTR and outbound port 25. This variable exists for a deployment whose policy forbids a private key in the database — select the env provider on that page (it falls back to this variable name when none is given, [`KilnCMS.Keys.Providers.Env`](../lib/kiln_cms/keys/providers/env.ex#L4)) and supply the PEM yourself, because that provider is read-only and the Generate button can no longer help. A blank value counts as unset. Being a multi-line PEM, it takes the same forms as `KILN_PROVENANCE_PRIVATE_KEY` — an escaped one-line double-quoted value (literal `\n`, unescaped on read, #609), a true multi-line double-quoted value, or the file provider. Generate with `openssl genrsa -traditional -out kiln-dkim.pem 2048`, and stay at 2048 bits — a 4096-bit public half overflows the 255-byte TXT string limit. See [direct-email-delivery.md](direct-email-delivery.md). | [`KilnCMS.Keys.Providers.Env`](../lib/kiln_cms/keys/providers/env.ex) |
 
+### mail a visitor can make Kiln send
+
+Hourly ceilings on the two mails an anonymous visitor can cause, the
+newsletter's confirmation link and a form's autoresponder, and the daily
+budget of confirmation mails one address gets from all sites together. Each
+purpose has its own pool. Past a limit the mail is withheld and the visitor
+sees the same page; nothing tells the editor, so watch the warning log line or
+the `[:kiln_cms, :anonymous_mail, :withheld]` event
+([Mail withheld from anonymous requests](observability.md#mail-withheld-from-anonymous-requests)).
+Each takes a whole number in its range; anything else, out-of-range numbers
+included, keeps the default with a boot warning. Skipped in `:test`. See
+[Hourly ceilings on confirmation mail](newsletter.md#hourly-ceilings-on-confirmation-mail)
+and [How often an autoresponder is sent](forms.md#how-often-an-autoresponder-is-sent).
+
+| Variable | Default | Purpose | Where it's read |
+|----------|---------|---------|-----------------|
+| `KILN_ANONYMOUS_MAIL_SITE_HOURLY` | `300` | Newsletter confirmations, and separately form autoresponders, one site sends in a clock hour. 1 to 1,000,000. Raise it for a site whose own sign-ups or form submissions exceed it. | [`config/runtime/console.exs`](../config/runtime/console.exs) |
+| `KILN_ANONYMOUS_MAIL_INSTANCE_HOURLY` | `10000` | The same, for every site of the deployment together. 1 to 10,000,000. | [`config/runtime/console.exs`](../config/runtime/console.exs) |
+| `KILN_NEWSLETTER_CONFIRM_ADDRESS_DAILY` | `5` | Newsletter confirmation mails one address gets in a day (UTC) from every site together, on top of each site's fixed one per ten minutes and three a day. 1 to 1,000. | [`config/runtime/console.exs`](../config/runtime/console.exs) |
+
 ### search (Meilisearch)
 
 Opt into the typo-tolerant search backend by setting `MEILI_URL`; otherwise

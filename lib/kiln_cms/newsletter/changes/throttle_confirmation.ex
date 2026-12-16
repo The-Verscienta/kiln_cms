@@ -1,13 +1,22 @@
 defmodule KilnCMS.Newsletter.Changes.ThrottleConfirmation do
   @moduledoc """
   Charges `:subscribe`'s confirmation mail against its per-address budget
-  (#2500, `KilnCMS.Newsletter.ConfirmationThrottle`).
+  (#2500, `KilnCMS.Newsletter.ConfirmationThrottle`), then, once that admits,
+  against the hourly ceilings per site and per instance
+  (`KilnCMS.Mail.AnonymousCeiling`, purpose `:newsletter`). A mail a ceiling
+  withholds hands its per-address units back
+  (`KilnCMS.Newsletter.ConfirmationThrottle.refund/2`), so the address's owner
+  is not short a mail for one that never went.
+
+  Every sign-up is charged the same way whatever the address's row turns out
+  to be, and nothing is refunded by status: a pending, confirmed or
+  unsubscribed address costs the same, so the charge says nothing about it.
 
   A refusal is not an error. It sets `confirmation_throttled?: true` in the
   changeset's context, the subscribe goes ahead, and
   `KilnCMS.Newsletter.Changes.SendConfirmationEmail` sends nothing. The caller
-  sees the same success either way, so the cooldown says nothing about which
-  addresses are pending.
+  sees the same success either way, so neither the cooldown nor a ceiling
+  says anything about which addresses are pending.
 
   Charged from `before_transaction`, for the reason in
   `KilnCMS.Accounts.Changes.ThrottleRegistration`: the budget lives in
@@ -25,6 +34,7 @@ defmodule KilnCMS.Newsletter.Changes.ThrottleConfirmation do
   """
   use Ash.Resource.Change
 
+  alias KilnCMS.Mail.AnonymousCeiling
   alias KilnCMS.Newsletter.ConfirmationThrottle
 
   @impl true
@@ -35,11 +45,26 @@ defmodule KilnCMS.Newsletter.Changes.ThrottleConfirmation do
       org_id = Ash.Changeset.get_attribute(changeset, :org_id)
       email = Ash.Changeset.get_attribute(changeset, :email)
 
-      if ConfirmationThrottle.allow?(org_id, email) do
+      if may_mail?(org_id, email) do
         changeset
       else
         Ash.Changeset.set_context(changeset, %{confirmation_throttled?: true})
       end
     end)
+  end
+
+  defp may_mail?(org_id, email) do
+    ConfirmationThrottle.allow?(org_id, email) and ceiling_allows?(org_id, email)
+  end
+
+  defp ceiling_allows?(org_id, email) do
+    case AnonymousCeiling.charge(:newsletter, org_id) do
+      :allow ->
+        true
+
+      {:withhold, _scope} ->
+        :ok = ConfirmationThrottle.refund(org_id, email)
+        false
+    end
   end
 end

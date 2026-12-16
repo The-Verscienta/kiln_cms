@@ -159,3 +159,39 @@ if config_env() != :test do
     config :kiln_cms, KilnCMS.Challenge, forms: forms?
   end
 end
+
+# ## Mail a visitor with no account can make Kiln send
+#
+# Hourly ceilings on the newsletter confirmation mail and form autoresponders
+# (`KilnCMS.Mail.AnonymousCeiling`), each purpose its own pool, and the
+# per-address day across every site for the newsletter confirmation
+# (`KilnCMS.Newsletter.ConfirmationThrottle`). Past a ceiling the mail is
+# withheld; the visitor sees the same page.
+#
+#   KILN_ANONYMOUS_MAIL_SITE_HOURLY        per site, per purpose
+#                                          (default 300; 1-1000000)
+#   KILN_ANONYMOUS_MAIL_INSTANCE_HOURLY    all sites together, per purpose
+#                                          (default 10000; 1-10000000)
+#   KILN_NEWSLETTER_CONFIRM_ADDRESS_DAILY  confirmation mails one address gets
+#                                          a day from all sites together
+#                                          (default 5; 1-1000)
+#
+# Only an in-range integer writes config, so an unset var keeps the default; a
+# bad value warns and is ignored rather than being interpreted. Skipped in
+# :test so an exported value cannot change what the suite asserts.
+if config_env() != :test do
+  with {:ok, hourly} <-
+         KilnCMS.Config.Env.integer_in("KILN_ANONYMOUS_MAIL_SITE_HOURLY", 1, 1_000_000) do
+    config :kiln_cms, KilnCMS.Mail.AnonymousCeiling, site_hourly: hourly
+  end
+
+  with {:ok, hourly} <-
+         KilnCMS.Config.Env.integer_in("KILN_ANONYMOUS_MAIL_INSTANCE_HOURLY", 1, 10_000_000) do
+    config :kiln_cms, KilnCMS.Mail.AnonymousCeiling, instance_hourly: hourly
+  end
+
+  with {:ok, daily} <-
+         KilnCMS.Config.Env.integer_in("KILN_NEWSLETTER_CONFIRM_ADDRESS_DAILY", 1, 1_000) do
+    config :kiln_cms, KilnCMS.Newsletter.ConfirmationThrottle, instance_daily: daily
+  end
+end

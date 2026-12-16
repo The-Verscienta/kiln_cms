@@ -40,7 +40,11 @@ defmodule KilnCMS.Forms do
     * **autoresponder** (#468) — when the form has one turned on and declares
       an `:email` field the submission filled in, a token-templated
       confirmation email goes back to the *submitter* — see
-      `KilnCMS.Forms.Autoresponder`. Same `:spam` exclusion;
+      `KilnCMS.Forms.Autoresponder`. Same `:spam` exclusion. It is withheld,
+      and only it, once the address's budget (`KilnCMS.Forms.AutoresponderThrottle`,
+      one per ten minutes and five a day per site) or the hourly ceilings on
+      anonymous mail (`KilnCMS.Mail.AnonymousCeiling`) are spent; the visitor
+      sees no difference;
     * **webhook** — dispatches the `form.submitted` event with the form slug
       and coerced data, same `:spam` exclusion.
 
@@ -63,9 +67,11 @@ defmodule KilnCMS.Forms do
   alias KilnCMS.CMS.Errors.FormEntryLimit
   alias KilnCMS.CMS.Validations.FormFieldConfig
   alias KilnCMS.Forms.Autoresponder
+  alias KilnCMS.Forms.AutoresponderThrottle
   alias KilnCMS.Forms.Availability
   alias KilnCMS.Forms.DateLimits
   alias KilnCMS.Forms.Logic
+  alias KilnCMS.Mail.AnonymousCeiling
   alias KilnCMS.StorableText
 
   # See `with_actor/2`.
@@ -586,16 +592,37 @@ defmodule KilnCMS.Forms do
   # the single place that decides whether there's anyone to send it to. Asked
   # here so a submission with no one to confirm queues no job, and asked again
   # by the worker, which mails the address the submission holds when it runs.
+  #
+  # The address's own budget and then the hourly ceilings decide whether it
+  # goes (`AutoresponderThrottle`, `AnonymousCeiling`). Charged here, after the
+  # submission is stored and outside its transaction; a refusal skips this job
+  # and nothing else.
   defp autorespond(form, form_fields, submission) do
-    case Autoresponder.eligible?(form, submission.data, form_fields) do
-      {true, _to} ->
-        form
-        |> delivery_args(submission)
-        |> KilnCMS.Forms.AutoresponderWorker.new()
-        |> Oban.insert!()
+    with {true, to} <- Autoresponder.eligible?(form, submission.data, form_fields),
+         true <- may_autorespond?(form.org_id, to) do
+      form
+      |> delivery_args(submission)
+      |> KilnCMS.Forms.AutoresponderWorker.new()
+      |> Oban.insert!()
+    else
+      false -> :ok
+    end
+  end
 
-      false ->
-        :ok
+  defp may_autorespond?(org_id, to) do
+    AutoresponderThrottle.allow?(org_id, to) and ceiling_allows?(org_id, to)
+  end
+
+  # A mail the ceiling withholds hands its per-address units back, so the
+  # address's owner is not short an autoresponder for one that never went.
+  defp ceiling_allows?(org_id, to) do
+    case AnonymousCeiling.charge(:form_autoresponder, org_id) do
+      :allow ->
+        true
+
+      {:withhold, _scope} ->
+        :ok = AutoresponderThrottle.refund(org_id, to)
+        false
     end
   end
 

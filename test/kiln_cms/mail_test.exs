@@ -164,6 +164,32 @@ defmodule KilnCMS.MailTest do
 
   # #1779: the admin test-send panel phrases a failure from this instead of
   # rendering the raw term, so each gen_smtp shape must land on its sentence.
+  describe "canonical_mailbox/1" do
+    test "folds case, padding, a +tag and the root dot" do
+      assert Mail.canonical_mailbox(" Name+News@Example.COM. ") == "name@example.com"
+    end
+
+    test "drops Gmail's dots and maps googlemail.com to gmail.com" do
+      for address <- ["n.a.me@gmail.com", "N.ame+x@GoogleMail.com.", "name@googlemail.com"] do
+        assert Mail.canonical_mailbox(address) == "name@gmail.com"
+      end
+    end
+
+    test "keeps every other domain's dots" do
+      assert Mail.canonical_mailbox("n.ame@example.com") == "n.ame@example.com"
+      assert Mail.canonical_mailbox("n.ame@gmail.com.example") == "n.ame@gmail.com.example"
+    end
+
+    test "keeps a local part that is all tag, or all dots on Gmail" do
+      assert Mail.canonical_mailbox("+x@example.com") == "+x@example.com"
+      assert Mail.canonical_mailbox("...@gmail.com") == "...@gmail.com"
+    end
+
+    test "only trims and lower-cases what is not one address" do
+      assert Mail.canonical_mailbox(" A.B@c@D.com ") == "a.b@c@d.com"
+    end
+  end
+
   describe "display_error/1 (#1843)" do
     test "keeps the first line of an ordinary error" do
       error = """

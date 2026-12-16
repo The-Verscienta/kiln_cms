@@ -83,6 +83,9 @@ defmodule KilnCMS.Application do
       # Cooldown bucket for the aggregated "relay unreachable" mail alert — one
       # fixed key, so the table stays tiny; a periodic clean keeps it honest.
       {KilnCMS.Mail.RelayAlert, clean_period: :timer.minutes(5)},
+      # Once-a-minute log cooldown for mail the anonymous-mail ceilings
+      # withhold: one fixed key per purpose and scope.
+      {KilnCMS.Mail.AnonymousCeiling, clean_period: :timer.minutes(5)},
       # Cooldown buckets for the aggregated tenant-refusal-flood alert (#678) —
       # one fixed key per surface (`:plug`/`:live`/`:gql`/`:bridge`/`:collab`).
       {KilnCMSWeb.TenantRefusalAlert, clean_period: :timer.minutes(5)},
