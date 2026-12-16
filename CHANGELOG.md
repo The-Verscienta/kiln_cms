@@ -94,6 +94,10 @@ Every summary line below that was shortened links to its own entry there.
 - **Renaming a custom field now keeps its per-field grants and saved views: role and membership grants, default-site user grants, and saved-view conditions and field sorts, and chosen content-list columns move to the new name in the same transaction.**
   ([#3374](https://github.com/The-Verscienta/kiln_cms/issues/3374) · [long form](docs/changelog/unreleased.md#rename-moves-grants-and-saved-views))
 
+### Security
+
+- **AshPhoenix `FilterForm` filters could reference fields the actor's field policies hide; upgraded `ash_phoenix` 2.3.26 → 2.3.27 to clear it (GHSA-9j89-x2fw-gqv7 / EEF-CVE-2026-149224, medium).** Kiln does not use `AshPhoenix.FilterForm`, so the bypass was not reachable here. The plugin SDK's locks also move to `decimal` 3.2.1 (and its test fixture to `yaml_elixir` 2.13.1) for two more advisories. ([#3905](https://github.com/The-Verscienta/kiln_cms/pull/3905) · [advisory](https://github.com/advisories/GHSA-9j89-x2fw-gqv7))
+
 ## [1.16.0] - 2026-12-15
 
 Long form: [docs/changelog/v1.16.0.md](docs/changelog/v1.16.0.md) —
