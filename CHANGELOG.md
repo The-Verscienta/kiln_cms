@@ -85,7 +85,7 @@ Every summary line below that was shortened links to its own entry there.
   ([#3387](https://github.com/The-Verscienta/kiln_cms/issues/3387) · [long form](docs/changelog/unreleased.md#collab-solo-tab-election))
 - **Publishing a working copy no longer reports a false conflict after a cleared reference or a shared-field sync rewrote it: when the copy had never changed the rewritten field, its recorded base now follows the copy, as it already did for a field rename.**
   ([#3373](https://github.com/The-Verscienta/kiln_cms/issues/3373) · [long form](docs/changelog/unreleased.md#working-copy-rebase-follows-the-copy))
-- **Renaming a custom field now keeps its per-field grants and saved views: role and membership grants, default-site user grants, and saved-view conditions and field sorts move to the new name in the same transaction.**
+- **Renaming a custom field now keeps its per-field grants and saved views: role and membership grants, default-site user grants, and saved-view conditions and field sorts, and chosen content-list columns move to the new name in the same transaction.**
   ([#3374](https://github.com/The-Verscienta/kiln_cms/issues/3374) · [long form](docs/changelog/unreleased.md#rename-moves-grants-and-saved-views))
 
 ## [1.16.0] - 2026-12-15
