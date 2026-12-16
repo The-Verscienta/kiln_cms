@@ -109,7 +109,7 @@ carries the reasoning.
 
 <a id="settings-read-checkout-exit"></a>
 
-- **A settings read whose connection checkout exits degrades (#3314).** `KilnCMS.OrgSettings` resolves every per-org settings row (branding, code injection, feeds, session and security policies…) and degrades to the caller's fallback when the read fails, for one request and uncached. It rescued raises only. When the connection's owner or the pool went away while the read queued, `DBConnection.Holder.checkout/3` *exits* instead. That exit crashed the request or LiveView mount, and when the read ran on the cache's courier every caller waiting on the same key was re-raised the exit and crashed too.
+- **A settings read whose connection checkout exits degrades (#3314).** `KilnCMS.OrgSettings` resolves every per-org settings row (branding, code injection, feeds, session and security policies…) and degrades to the caller's fallback when the read fails, for one request and uncached. It rescued raises only. When the connection's owner or the pool went away while the read queued, the connection checkout *exits* instead. That exit crashed the request or LiveView mount, and when the read ran on the cache's courier every caller waiting on the same key was re-raised the exit and crashed too.
   - That exit shape is now treated as the infrastructure failure it is: logged ("… lookup failed, serving the fallback"), not cached, answered with the fallback. Other exits are not read failures and still propagate.
   - It is rare in production; the test suite's sandbox hits it when a test's owner exits mid-read. Test support also now resets the default org's cached custom-field definitions between tests. No migration, no upgrade step.
 
