@@ -215,12 +215,8 @@ defmodule KilnCMS.Accounts.Invitations.AddOrInvite do
     with {:ok, membership} <-
            Accounts.approve_registration_by_invitation(
              registration,
-             %{
-               role: args.role,
-               role_id: args.role_id,
-               invited_at: DateTime.utc_now(),
-               via: :added
-             },
+             # No invitation: a direct add, recorded `via: added` (#2515).
+             %{role: args.role, role_id: args.role_id},
              opts
            ) do
       retire_pending(args, opts)

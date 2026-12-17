@@ -18,7 +18,8 @@ defmodule KilnCMS.Security.Changes.RecordRegistration do
       `Changes.EraseRejectedAccount`, declared before this change so its hook
       has run). An erased rejection has **no target**: the event is recorded
       after the erasure, and naming the tombstone would only point at an
-      account that no longer identifies anyone.
+      account that no longer identifies anyone. A row rejected by a bulk
+      rejection (#2515) also carries `bulk: true`.
 
   None of them is a `role_granted`: a queued row grants nothing, and approving
   one is recorded as what it is. The target is the applicant, and the event
@@ -28,6 +29,7 @@ defmodule KilnCMS.Security.Changes.RecordRegistration do
   """
   use Ash.Resource.Change
 
+  alias KilnCMS.Accounts.Changes.ResolveRegistrationInvitation
   alias KilnCMS.Security.Changes.Record
 
   @impl true
@@ -70,11 +72,24 @@ defmodule KilnCMS.Security.Changes.RecordRegistration do
   defp metadata(record, %{action: %{name: :approve_registration}}),
     do: %{"role" => record.role, "via" => "queue"}
 
-  defp metadata(record, %{action: %{name: :approve_registration_by_invitation}} = changeset),
-    do: %{"role" => record.role, "via" => to_string(Ash.Changeset.get_argument(changeset, :via))}
+  # `via` as `ResolveRegistrationInvitation` read it from the invitation (#2515).
+  defp metadata(record, %{action: %{name: :approve_registration_by_invitation}} = changeset) do
+    via =
+      case ResolveRegistrationInvitation.facts(changeset) do
+        %{via: via} -> to_string(via)
+        nil -> nil
+      end
 
-  defp metadata(record, %{action: %{name: :reject_registration}}),
-    do: %{"outcome" => to_string(outcome(record))}
+    %{"role" => record.role, "via" => via}
+  end
+
+  # `bulk` (#2515): one row of a bulk rejection
+  # (`KilnCMS.Accounts.Registrations.bulk_reject/3`), which sets it in the
+  # action's context — never an argument a caller could assert.
+  defp metadata(record, %{action: %{name: :reject_registration}} = changeset) do
+    base = %{"outcome" => to_string(outcome(record))}
+    if changeset.context[:registration_bulk] == true, do: Map.put(base, "bulk", true), else: base
+  end
 
   defp metadata(_record, _changeset), do: %{}
 end

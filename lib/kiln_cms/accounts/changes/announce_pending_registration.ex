@@ -28,19 +28,38 @@ defmodule KilnCMS.Accounts.Changes.AnnouncePendingRegistration do
   queues mail, and none of that may roll back, or fail, the confirmation that
   caused it. `KilnCMS.Notifications.Registrations.announce/1` never raises.
 
+  The same hook records a `:registration_confirmed` security event in the log
+  of every site where the applicant waits (#2515), which raises that site's
+  `registration_pending` alert (`KilnCMS.Security.Alerts`). Read after the
+  commit too, so a row the same transaction approved (an unconfirmed
+  applicant accepting an invitation to the site it waits on) is not waiting
+  any more and raises nothing; and recorded with
+  `KilnCMS.Security.Recorder.record_after_commit/2`, which never raises, so a
+  failed audit write cannot fail the confirmation.
+
   `atomic/3` leaves the changeset alone: no update that runs atomically sets
   `confirmed_at`, and without it every atomic `User` update would be refused.
   """
   use Ash.Resource.Change
 
+  alias KilnCMS.Accounts
   alias KilnCMS.AfterCommit
   alias KilnCMS.Notifications.Registrations
+  alias KilnCMS.Security.Recorder
+
+  require Logger
 
   @impl true
   def change(%{data: %{confirmed_at: nil}} = changeset, _opts, _context) do
     Ash.Changeset.after_transaction(changeset, fn
-      _changeset, {:ok, %{confirmed_at: %DateTime{}} = user} = result ->
-        AfterCommit.run(fn -> Registrations.announce(user) end)
+      changeset, {:ok, %{confirmed_at: %DateTime{}} = user} = result ->
+        request = changeset.context[Recorder.context_key()]
+
+        AfterCommit.run(fn ->
+          record_confirmed(user, request)
+          Registrations.announce(user)
+        end)
+
         result
 
       _changeset, result ->
@@ -49,6 +68,37 @@ defmodule KilnCMS.Accounts.Changes.AnnouncePendingRegistration do
   end
 
   def change(changeset, _opts, _context), do: changeset
+
+  # One `:registration_confirmed` per site the applicant waits on, read as the
+  # applicant (the self-only read admits their own rows). Never raises.
+  defp record_confirmed(user, request) do
+    case Accounts.list_memberships_for_user(user.id, actor: user, authorize_with: :error) do
+      {:ok, memberships} ->
+        memberships
+        |> Enum.filter(&(&1.status == :pending))
+        |> Enum.map(& &1.organization_id)
+        |> Enum.uniq()
+        |> Enum.each(fn org_id ->
+          Recorder.record_after_commit(:registration_confirmed,
+            tenant: org_id,
+            user: user,
+            target_type: "user",
+            target_id: user.id,
+            request: request
+          )
+        end)
+
+      {:error, error} ->
+        Logger.error(
+          "registration_confirmed not recorded: could not read the applicant's memberships: " <>
+            Exception.message(error)
+        )
+    end
+  rescue
+    error ->
+      Logger.error("registration_confirmed not recorded: #{Exception.message(error)}")
+      :ok
+  end
 
   @impl true
   def atomic(changeset, _opts, _context), do: {:ok, changeset}

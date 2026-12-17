@@ -22,8 +22,9 @@ defmodule KilnCMS.Accounts.Changes.DecideRegistration do
       row and its confirmation but scrubs the address and the credentials, so
       there is nobody left to let in;
     * approving by invitation is approving, plus: a `:rejected` row is
-      approved only when the invitation postdates the rejection (the
-      `invited_at` argument later than the row's `decided_at`), and is
+      approved only when the invitation postdates the rejection (sent later
+      than the row's `decided_at`, as `Changes.ResolveRegistrationInvitation`
+      read it from the invitation, #2515), and is
       otherwise refused (`:rejected_after_invitation`); a platform admin's
       direct add (`via: :added`) is a decision of its own and skips that
       comparison. The row then takes the
@@ -38,6 +39,7 @@ defmodule KilnCMS.Accounts.Changes.DecideRegistration do
   use Ash.Resource.Change
 
   alias KilnCMS.Accounts
+  alias KilnCMS.Accounts.Changes.ResolveRegistrationInvitation
   alias KilnCMS.Accounts.Errors.RegistrationRefused
 
   @impl true
@@ -87,15 +89,13 @@ defmodule KilnCMS.Accounts.Changes.DecideRegistration do
          %{data: %{status: :rejected} = row} = changeset,
          :approve_by_invitation
        ) do
-    Ash.Changeset.get_argument(changeset, :via) != :added and
-      older_than_rejection?(changeset, row)
+    %{via: via, invited_at: invited_at} = ResolveRegistrationInvitation.facts(changeset)
+    via != :added and older_than_rejection?(invited_at, row)
   end
 
   defp superseded_invitation?(_changeset, _outcome), do: false
 
-  defp older_than_rejection?(changeset, row) do
-    invited_at = Ash.Changeset.get_argument(changeset, :invited_at)
-
+  defp older_than_rejection?(invited_at, row) do
     case row.decided_at do
       %DateTime{} = decided_at -> DateTime.compare(invited_at, decided_at) != :gt
       nil -> true

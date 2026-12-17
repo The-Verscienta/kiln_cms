@@ -109,6 +109,15 @@ defmodule KilnCMS.Accounts.RegistrationNotificationsTest do
 
   defp reload(user), do: Accounts.get_user!(user.id, authorize?: false)
 
+  defp confirmed_events(org_id) do
+    KilnCMS.Security.list_events!(actor: user(:admin), tenant: org_id, page: [limit: 100])
+    |> then(fn
+      %{results: results} -> results
+      list -> list
+    end)
+    |> Enum.filter(&(&1.type == :registration_confirmed))
+  end
+
   # Every mail the drained jobs delivered to this process, oldest first.
   defp delivered do
     KilnCMS.DataCase.drain_oban()
@@ -174,6 +183,34 @@ defmodule KilnCMS.Accounts.RegistrationNotificationsTest do
 
       # Nothing to the applicant: they are not an admin anywhere.
       assert mails_to(mails, applicant) |> Enum.reject(&(&1.subject =~ "confirm")) == []
+    end
+
+    # #2515: what raises the site's `registration_pending` security alert.
+    test "confirming records registration_confirmed on each site where they wait, and only there",
+         ctx do
+      other = org("regnote-confirmed-other")
+      decided = org("regnote-confirmed-decided")
+      {applicant, _row} = applicant(ctx.site.id)
+      member!(applicant, other.id, :viewer, %{status: :pending})
+      member!(applicant, decided.id, :viewer, %{status: :rejected})
+
+      assert {:ok, _confirmed} = confirm(applicant)
+
+      for {org_id, expected} <- [{ctx.site.id, 1}, {other.id, 1}, {decided.id, 0}] do
+        events = confirmed_events(org_id)
+        assert length(events) == expected
+
+        for event <- events do
+          assert event.target_id == applicant.id
+          assert event.actor_id == applicant.id
+        end
+      end
+    end
+
+    test "an applicant already confirmed records no registration_confirmed", ctx do
+      {applicant, _row} = applicant(ctx.site.id, confirmed?: true)
+      assert {:ok, _reset} = reset_password(applicant)
+      assert confirmed_events(ctx.site.id) == []
     end
 
     test "a password reset that confirms an unconfirmed applicant announces them", ctx do

@@ -15,6 +15,12 @@ defmodule KilnCMS.Accounts.Errors.RegistrationRefused do
     * `:rejected_after_invitation` — the registration was rejected after the
       invitation being honoured was sent, so that invitation does not overrule
       the rejection (#2514);
+    * `:invitation_mismatch` — `approve_registration_by_invitation` named an
+      invitation that is not for this applicant, site and tier, or none
+      exists, or a system actor named none (#2515);
+    * `:confirmed` — a rejection meant for unconfirmed applicants only (the
+      bulk "unconfirmed, older than N days" run, #2515) found the applicant
+      had confirmed their address since the run chose the row;
     * `:not_approved` — the account's registration on this site awaits
       approval or was rejected, so a paid membership here is refused;
     * `:settings_unavailable` — the site's registration settings could not be
@@ -37,6 +43,12 @@ defmodule KilnCMS.Accounts.Errors.RegistrationRefused do
 
   def message(%{reason: :rejected_after_invitation}),
     do: "was rejected after this invitation was sent, so the invitation can't approve it"
+
+  def message(%{reason: :invitation_mismatch}),
+    do: "can't be approved by that invitation: it is for someone else, or no longer exists"
+
+  def message(%{reason: :confirmed}),
+    do: "was left waiting: the applicant has confirmed their email address since"
 
   def message(%{reason: :not_approved}),
     do: "can't start a membership until the registration on this site is approved"

@@ -401,7 +401,8 @@ More event names exist outside the `<type>.<verb>` pattern:
 - **`security.new_admin`**, **`security.role_elevation`**,
   **`security.failed_sign_ins`**, **`security.lockout`**,
   **`security.two_factor_disabled`**, **`security.sso_config_changed`**,
-  **`security.blocked_ip`** and **`security.alerts_silenced`** — the site's
+  **`security.blocked_ip`**, **`security.registration_pending`** and
+  **`security.alerts_silenced`** — the site's
   [security alerts](security-alerts.md) and the notice that someone turned
   them down ([#2245](https://github.com/The-Verscienta/kiln_cms/issues/2245));
   opt in. See [Security alert events](#security-alert-events) below.
@@ -538,6 +539,9 @@ site's mail relay changed).
   A kind added in a later release is not ticked on existing endpoints either:
   `security.blocked_ip` (a request refused by a block rule an admin added;
   the scanner guard's temporary rules send nothing) reaches an endpoint, Slack-format ones included, only once someone ticks it.
+  So does `security.registration_pending` (#2515: someone waiting for
+  approval confirmed their address), which is sent by webhook only: the
+  site's admins already get the registration notice by bell and email.
 - **To a chat channel.** A [Slack-format endpoint](#slack-format-endpoints)
   receives these events as a chat message instead of this JSON envelope.
 - **When.** Within about a minute of the event. Alerts are grouped per kind

@@ -38,6 +38,7 @@ Site alerts (each one can be turned off on the site's
 | `two_factor_disabled` | Second factor removed | A second factor is removed from an account: the authenticator app turned off, or a passkey removed, by the owner or a platform admin; or a platform admin [resets someone's two-step sign-in](account-administration.md#reset-two-step-sign-in-for-someone-else) (#2536), whose alert reads "An administrator reset someone's two-step sign-in", or whoever runs the server resets it with `KilnCMS.Release.reset_second_factor/2` (#3844), whose alert reads "Someone's two-step sign-in was reset on the server" | Yes |
 | `sso_config_changed` | Single sign-on changed | The site's identity provider or a single sign-on domain is saved, verified or removed | Yes |
 | `blocked_ip` | Requests from blocked addresses | A request or socket connect from an address on the site's [block list](ip-blocking.md) is refused by a rule an admin added (see [Blocked addresses](#blocked-addresses-raise-one-alert-per-window)). A temporary rule the scanner guard added raises nothing | Yes |
+| `registration_pending` | Registration waiting | Someone whose registration waits for [approval](account-administration.md#approving-registrations) on the site confirms their address, or the site's own single sign-on queues a new account (whose address the provider verified). Not a sign-up alone: anyone can sign up with an address they don't own. **Sent by webhook only**: the site's standing admins already get the registration notice in the bell and by email, so this alert adds no bell row and no email (#2515) | Yes |
 
 Platform alerts:
 
@@ -673,10 +674,12 @@ webhook in this release.
    want: `security.new_admin`, `security.role_elevation`,
    `security.failed_sign_ins`, `security.lockout`,
    `security.two_factor_disabled`, `security.sso_config_changed`,
-   `security.blocked_ip` and `security.alerts_silenced`. **Select all** in
+   `security.blocked_ip`, `security.registration_pending` and
+   `security.alerts_silenced`. **Select all** in
    the group ticks them all. None of them is in the defaults, so an existing
    endpoint receives nothing until you tick them, and an endpoint made before
-   `security.blocked_ip` existed does not receive it until you tick it. The **Select all** above the whole list leaves them
+   `security.blocked_ip` or `security.registration_pending` existed does not
+   receive it until you tick it. The **Select all** above the whole list leaves them
    out, so an endpoint never picks them up by accident.
 4. Save. The next alert of a ticked kind is delivered to the endpoint within
    about a minute, and is listed in its delivery history.
@@ -939,6 +942,16 @@ What can go wrong:
     or **Requests from blocked addresses** (then labeled **Blocked
     addresses**) is turned off;
   - platform admins get `api_key_rate_limited`.
+- **Upgrade to the registration-waiting alert** (#2515). No migration. From
+  the deploy on, every site raises `registration_pending` when someone
+  waiting for approval confirms their address, on by default and sent by
+  webhook only. Existing endpoints don't receive
+  `security.registration_pending` until an admin ticks it. On a site whose
+  alerts go only by webhook, the **Security alerts reach someone** posture
+  line reads **Review** ("Some security alerts on this site reach
+  nobody…") until an endpoint ticks it or **Registration waiting** is turned
+  off. The site's admins still get the registration notice and its email
+  either way.
 
   During a rolling deploy, a `blocked_ip` or `api_key_rate_limited` alert
   that a node still on the previous release picks up is logged as "Security
@@ -1374,7 +1387,7 @@ ways.
 | A blocked-address summary counts far fewer than the refusals | The summary counts client networks (at most 20 per server per window), not requests. `kiln_cms.ip_block.refused.count` counts every refusal. |
 | An API key went over a rate limit and no alert came | That server no longer remembered the key (it forgets one between 2.5 and 5 minutes after the key's last successful request there; see [API keys over a rate limit](#api-keys-over-a-rate-limit)), the route was `/ws/gql`, the limit is not one of the [nine covered](#api-keys-over-a-rate-limit), the key was revoked in the meantime, or a platform admin turned the kind off. |
 | An API key alert for a client that did nothing wrong | Limits are per address: someone else behind the same NAT or proxy used up the limit. |
-| "Security alerts reach someone" says some alerts reach nobody after an upgrade | Alerts go only by webhook on this site, and no endpoint has `security.blocked_ip` ticked. Tick it, or untick **Requests from blocked addresses**. |
+| "Security alerts reach someone" says some alerts reach nobody after an upgrade | Alerts go only by webhook on this site, and no endpoint has `security.blocked_ip` (or, from #2515, `security.registration_pending`) ticked. Tick it, or untick **Requests from blocked addresses** (**Registration waiting**). |
 | "You don't have permission to change this site's security alerts." | Your role on the site was lowered while the page was open. Reload. |
 | "The security alert settings could not be saved." | The save failed, for example because its notice could not be written; nothing changed. Try again, and check the application log. |
 | "can only be changed by the account holder" | Someone other than the account holder tried to change its security alert email setting. |

@@ -133,6 +133,7 @@ defmodule KilnCMS.Security.AlertText do
   def kind_label("api_key_abuse"), do: gettext("A rotated API key was used again")
   def kind_label("api_key_rate_limited"), do: gettext("An API key hit a rate limit")
   def kind_label("blocked_ip"), do: gettext("A blocked address was refused")
+  def kind_label("registration_pending"), do: gettext("Someone is waiting for approval")
 
   def kind_label("backup_host_key_changed"),
     do: gettext("A backup server's host key changed")
@@ -163,6 +164,7 @@ defmodule KilnCMS.Security.AlertText do
   def setting_label("sso_config_changed"), do: gettext("Single sign-on changed")
   # Not "Blocked addresses": that is the block list's own page (#2810).
   def setting_label("blocked_ip"), do: gettext("Requests from blocked addresses")
+  def setting_label("registration_pending"), do: gettext("Registration waiting")
   def setting_label("api_key_rate_limited"), do: gettext("API keys over a rate limit")
   def setting_label("sign_in_velocity"), do: gettext("Failed sign-ins across many accounts")
   def setting_label(kind), do: kind_label(kind)
