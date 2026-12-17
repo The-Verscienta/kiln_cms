@@ -9,7 +9,7 @@ defmodule KilnCMS.Firing.SweepTest do
 
   alias KilnCMS.CMS
   alias KilnCMS.Firing
-  alias KilnCMS.Firing.{Engine, FireWorker, Sweep}
+  alias KilnCMS.Firing.{Engine, FireWorker, Sweep, SweepPurgeWorker}
 
   defp admin do
     Ash.Seed.seed!(KilnCMS.Accounts.User, %{
@@ -142,6 +142,7 @@ defmodule KilnCMS.Firing.SweepTest do
       assert deliveries(org) == []
       refute_enqueued(worker: KilnCMS.CDN.PurgeWorker)
       refute_enqueued(worker: KilnCMS.Automation.DispatchWorker)
+      refute_enqueued(worker: SweepPurgeWorker)
     end
 
     test "notify: true tells the webhook endpoints and the change feed, and nobody else",
@@ -216,6 +217,99 @@ defmodule KilnCMS.Firing.SweepTest do
       assert {:ok, _} = Engine.read(org, :page, page.id, :json)
       assert deliveries(org) == []
       refute_enqueued(worker: KilnCMS.CDN.PurgeWorker)
+      refute_enqueued(worker: SweepPurgeWorker)
     end
+
+    # #2584: one purge per site, once the sweep's fires there have finished.
+    test "a notifying sweep purges each site once, when its fires have finished",
+         %{org: org} do
+      Sweep.run(notify: true)
+
+      assert [%{args: %{"org_id" => ^org, "deadline" => deadline}}] =
+               all_enqueued(worker: SweepPurgeWorker)
+
+      args = %{"org_id" => org, "deadline" => deadline}
+
+      # Fires still queued: it waits, and purges nothing yet.
+      assert {:snooze, _seconds} = perform_job(SweepPurgeWorker, args)
+      refute_enqueued(worker: KilnCMS.CDN.PurgeWorker)
+
+      Oban.drain_queue(queue: :firing, with_recursion: true, with_limit: 1)
+
+      assert :ok = perform_job(SweepPurgeWorker, args)
+      assert [_one] = all_enqueued(worker: KilnCMS.CDN.PurgeWorker, args: %{"org_id" => org})
+    end
+
+    test "only that site's sweep fires hold its purge", %{org: org} do
+      other = Ecto.UUID.generate()
+
+      # Another site's sweep fire, and this site's ordinary (edit) fire.
+      Oban.insert!(
+        FireWorker.new(%{
+          "org_id" => other,
+          "type" => "page",
+          "id" => Ecto.UUID.generate(),
+          "announce" => "delivery"
+        })
+      )
+
+      Oban.insert!(
+        FireWorker.new(%{"org_id" => org, "type" => "page", "id" => Ecto.UUID.generate()})
+      )
+
+      refute SweepPurgeWorker.unfinished?(org)
+      assert SweepPurgeWorker.unfinished?(other)
+
+      deadline = DateTime.utc_now() |> DateTime.add(3600, :second) |> DateTime.to_iso8601()
+      assert :ok = perform_job(SweepPurgeWorker, %{"org_id" => org, "deadline" => deadline})
+      assert_enqueued(worker: KilnCMS.CDN.PurgeWorker, args: %{"org_id" => org})
+    end
+
+    test "past its deadline it purges anyway, once", %{org: org} do
+      Sweep.run(notify: true)
+      assert SweepPurgeWorker.unfinished?(org)
+
+      past = DateTime.utc_now() |> DateTime.add(-1, :second) |> DateTime.to_iso8601()
+      assert :ok = perform_job(SweepPurgeWorker, %{"org_id" => org, "deadline" => past})
+      assert_enqueued(worker: KilnCMS.CDN.PurgeWorker, args: %{"org_id" => org})
+    end
+
+    test "with no purge URL a notifying sweep queues no purge" do
+      cdn = Application.get_env(:kiln_cms, KilnCMS.CDN, [])
+      Application.put_env(:kiln_cms, KilnCMS.CDN, Keyword.delete(cdn, :purge_url))
+
+      Sweep.run(notify: true)
+      assert [_fire] = all_enqueued(worker: FireWorker)
+      refute_enqueued(worker: SweepPurgeWorker)
+    end
+
+    test "run_org/2 sweeps one site, and queues only its purge", %{org: org, page: page} do
+      other = seed_org()
+
+      theirs =
+        Ash.Seed.seed!(
+          CMS.Page,
+          %{title: "Theirs", slug: slug(), state: :published, blocks: []},
+          tenant: other.id
+        )
+
+      assert %{page: 1} = Sweep.run_org(other.id, notify: true)
+
+      assert [%{args: %{"id" => id, "org_id" => org_id}}] = all_enqueued(worker: FireWorker)
+      assert {id, org_id} == {theirs.id, other.id}
+      refute id == page.id
+
+      assert [%{args: %{"org_id" => watched}}] = all_enqueued(worker: SweepPurgeWorker)
+      assert watched == other.id
+      refute watched == org
+    end
+  end
+
+  defp seed_org do
+    Ash.Seed.seed!(KilnCMS.Accounts.Organization, %{
+      name: "Swept Site",
+      slug: "swept-#{System.unique_integer([:positive])}",
+      status: :active
+    })
   end
 end

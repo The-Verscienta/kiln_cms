@@ -709,6 +709,11 @@ defmodule KilnCMS.CMS do
       define :recent_webhook_deliveries, action: :recent
       define :record_webhook_delivery_attempt, action: :record_attempt
       define :mark_webhook_delivery_recovered, action: :mark_recovered
+      define :mark_webhook_delivery_redelivered, action: :mark_redelivered
+
+      define :redeliver_failed_webhook_deliveries,
+        action: :redeliver_failed,
+        args: [:endpoint_id, :since]
     end
 
     # 301 redirects from retired public paths (pathauto companion) — written

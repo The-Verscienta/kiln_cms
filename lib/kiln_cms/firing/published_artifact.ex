@@ -25,6 +25,17 @@ defmodule KilnCMS.Firing.PublishedArtifact do
       index [:document_type, :document_id, :surface],
         name: "published_artifacts_doc_surface_lookup_index",
         all_tenants?: true
+
+      # The sync API's second delta source (#2584, `KilnCMS.Firing.Sync`):
+      # the documents of one type re-fired in a window. Partial on `:json`
+      # (every fire writes all surfaces with one `fired_at`), and covering
+      # the id, so a window holding a whole re-fired corpus is read from the
+      # index alone. Concurrent: the table has a row per document and surface.
+      index [:org_id, :document_type, :fired_at],
+        name: "published_artifacts_org_json_fired_at_index",
+        include: ["document_id"],
+        where: "surface = 'json'",
+        concurrently: true
     end
   end
 

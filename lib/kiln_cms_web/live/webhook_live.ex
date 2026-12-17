@@ -54,6 +54,18 @@ defmodule KilnCMSWeb.WebhookLive do
      |> assign(:revealed, MapSet.new())
      |> assign(:rotated, MapSet.new())
      |> assign(:revealed_urls, MapSet.new())
+     |> assign(:redeliver_since, %{})
+     |> assign(
+       :can_redeliver_failed,
+       # The policy is a check on the actor alone; the arguments only fill
+       # the action's shape.
+       CMS.can_redeliver_failed_webhook_deliveries?(
+         actor,
+         Ecto.UUID.generate(),
+         DateTime.utc_now(),
+         tenant: socket.assigns.current_org
+       )
+     )
      |> assign(:form, create_form(actor, socket.assigns.current_org))
      |> load_endpoints()
      |> mark_health_notices_read()
@@ -274,6 +286,38 @@ defmodule KilnCMSWeb.WebhookLive do
     {:noreply, socket}
   end
 
+  # Send an endpoint's failed deliveries again, after an auto-disable
+  # (#2584). Admin-only; the action decides which rows and how many
+  # (`KilnCMS.Webhooks.Redelivery`).
+  def handle_event("redeliver_failed", params, socket) when is_map(params) do
+    endpoint_id = KilnCMSWeb.Params.string(params, "endpoint_id", "")
+    value = KilnCMSWeb.Params.string(params, "since", "")
+    endpoint = Enum.find(socket.assigns.endpoints, &(&1.id == endpoint_id))
+    since = parse_since(value)
+    socket = update(socket, :redeliver_since, &Map.put(&1, endpoint_id, value))
+
+    socket =
+      cond do
+        is_nil(endpoint) ->
+          put_flash(socket, :error, gettext("Couldn't redeliver that webhook."))
+
+        not endpoint.active ->
+          put_flash(
+            socket,
+            :error,
+            gettext("Enable this endpoint first: deliveries to a disabled endpoint aren't sent.")
+          )
+
+        is_nil(since) ->
+          put_flash(socket, :error, gettext("Enter the date and time to redeliver from."))
+
+        true ->
+          redeliver_failed(socket, endpoint, since)
+      end
+
+    {:noreply, socket}
+  end
+
   # Replay a delivery as a fresh ledger row.
   def handle_event("redeliver", %{"id" => id}, socket) when is_binary(id) do
     actor = socket.assigns.actor
@@ -293,6 +337,12 @@ defmodule KilnCMSWeb.WebhookLive do
               )
 
             _queued ->
+              # So "Redeliver failed since" does not send it again (#2584).
+              CMS.mark_webhook_delivery_redelivered(delivery,
+                actor: actor,
+                tenant: socket.assigns.current_org
+              )
+
               socket |> load_deliveries() |> put_flash(:info, gettext("Redelivery queued."))
           end
 
@@ -323,6 +373,53 @@ defmodule KilnCMSWeb.WebhookLive do
 
   # A revealed secret stays revealed across a refresh only while its endpoint
   # is still listed.
+  defp redeliver_failed(socket, endpoint, since) do
+    case CMS.redeliver_failed_webhook_deliveries(endpoint.id, since,
+           actor: socket.assigns.actor,
+           tenant: socket.assigns.current_org
+         ) do
+      {:ok, %{queued: 0}} ->
+        put_flash(
+          socket,
+          :info,
+          gettext(
+            "No failed deliveries to send again since then. Events from while the endpoint was disabled were never recorded: re-announce the site, or have the receiver read /api/sync."
+          )
+        )
+
+      {:ok, %{queued: count, more: more?}} ->
+        queued =
+          ngettext(
+            "Queued %{count} failed delivery to send again.",
+            "Queued %{count} failed deliveries to send again.",
+            count
+          )
+
+        message =
+          if more?,
+            do: queued <> " " <> gettext("More remain: redeliver again for the next batch."),
+            else: queued
+
+        socket |> load_deliveries() |> put_flash(:info, message)
+
+      {:error, _error} ->
+        put_flash(socket, :error, gettext("Couldn't redeliver that webhook."))
+    end
+  end
+
+  # A `datetime-local` value, read as UTC (`KilnCMSWeb.RoleGrantForm` does
+  # the same): minute precision, or with seconds from some browsers.
+  defp parse_since(""), do: nil
+
+  defp parse_since(value) do
+    with {:error, _} <- NaiveDateTime.from_iso8601(value),
+         {:error, _} <- NaiveDateTime.from_iso8601(value <> ":00") do
+      nil
+    else
+      {:ok, naive} -> DateTime.from_naive!(naive, "Etc/UTC")
+    end
+  end
+
   defp load_endpoints(socket) do
     endpoints =
       CMS.list_webhook_endpoints!(
@@ -338,7 +435,27 @@ defmodule KilnCMSWeb.WebhookLive do
     |> update(:revealed, &MapSet.intersection(&1, listed))
     |> update(:rotated, &MapSet.intersection(&1, listed))
     |> update(:revealed_urls, &MapSet.intersection(&1, listed))
+    |> update(:redeliver_since, fn since ->
+      # First seen while disabled, an endpoint's default is its disable time,
+      # and it is kept: enabling it clears `auto_disabled_at`, and the form is
+      # only of use once it is enabled.
+      endpoints
+      |> Map.new(&{&1.id, default_since(&1)})
+      |> Map.merge(Map.take(since, MapSet.to_list(listed)))
+    end)
   end
+
+  # An hour before the auto-disable, when there was one (the failures that
+  # tripped it came before it); otherwise the last day. Minute precision,
+  # UTC, as `datetime-local` takes it.
+  defp default_since(%{auto_disabled_at: %DateTime{} = at}),
+    do: at |> DateTime.add(-3600, :second) |> local_value()
+
+  defp default_since(_endpoint),
+    do: DateTime.utc_now() |> DateTime.add(-86_400, :second) |> local_value()
+
+  defp local_value(at),
+    do: at |> DateTime.truncate(:second) |> Calendar.strftime("%Y-%m-%dT%H:%M")
 
   # Opening the page is reading the news: the signed-in admin's own unread
   # webhook health notices for this site's endpoints are marked read
@@ -761,6 +878,48 @@ defmodule KilnCMSWeb.WebhookLive do
                   </button>
                 </div>
               </div>
+
+              <%!-- Recovery after an auto-disable (#2584): the delivery
+                   list shows the newest 25 rows, so sending what failed
+                   one row at a time was never practical. --%>
+              <form
+                :if={@can_redeliver_failed && !editing?(@edit, endpoint.id)}
+                id={"redeliver-failed-#{endpoint.id}"}
+                phx-submit="redeliver_failed"
+                class="mt-3 flex flex-col gap-2 border-t border-base-content/10 pt-3 sm:flex-row sm:items-end"
+              >
+                <input type="hidden" name="endpoint_id" value={endpoint.id} />
+                <div class="sm:w-64">
+                  <.input
+                    id={"redeliver-failed-#{endpoint.id}-since"}
+                    type="datetime-local"
+                    name="since"
+                    value={@redeliver_since[endpoint.id]}
+                    label={gettext("Failed since (UTC)")}
+                    required
+                  />
+                </div>
+                <div class="space-y-1">
+                  <button
+                    type="submit"
+                    phx-disable-with={gettext("Queuing…")}
+                    aria-label={
+                      gettext("Redeliver failed deliveries to %{url}",
+                        url: Webhooks.display_url(endpoint.url)
+                      )
+                    }
+                    class="btn btn-sm btn-default"
+                  >
+                    {gettext("Redeliver failed")}
+                  </button>
+                  <p class="text-xs text-base-content/70">
+                    {gettext(
+                      "Sends the newest failed delivery of each document again, up to %{count} at a time. Events from while the endpoint was disabled weren't recorded.",
+                      count: KilnCMS.Webhooks.Redelivery.cap()
+                    )}
+                  </p>
+                </div>
+              </form>
 
               <.form
                 :if={editing?(@edit, endpoint.id)}

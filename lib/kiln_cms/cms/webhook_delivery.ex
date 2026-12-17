@@ -80,6 +80,11 @@ defmodule KilnCMS.CMS.WebhookDelivery do
     custom_indexes do
       # `KilnCMS.Webhooks.lost_retractions/3`, on every governance trail view.
       index [:org_id, :document_id], where: "document_id IS NOT NULL", concurrently: true
+
+      # "Redeliver failed since" (#2584, `KilnCMS.Webhooks.Redelivery`): one
+      # endpoint's deliveries from a time on, both to pick the failed ones and
+      # to find a later delivery of the same document that supersedes one.
+      index [:org_id, :endpoint_id, :inserted_at], concurrently: true
     end
   end
 
@@ -206,6 +211,33 @@ defmodule KilnCMS.CMS.WebhookDelivery do
     end
 
     # Recent history for the admin panel, newest first.
+    # Stamped on a failed row once it has been sent again (#2584), by the
+    # row's own button or by `:redeliver_failed`, so a bulk redelivery never
+    # sends the same row twice. History stays immutable otherwise: the
+    # resend is a new row.
+    update :mark_redelivered do
+      accept []
+      change set_attribute(:redelivered_at, &DateTime.utc_now/0)
+    end
+
+    # Send one endpoint's failed deliveries again, after an auto-disable
+    # (#2584). Admin-only (the policy below); bounded, idempotent and
+    # superseded rows left out — `KilnCMS.Webhooks.Redelivery` says how.
+    action :redeliver_failed, :map do
+      description "Queue the failed deliveries of one endpoint sent since a time again."
+      argument :endpoint_id, :uuid, allow_nil?: false
+      argument :since, :utc_datetime_usec, allow_nil?: false
+      transaction? true
+
+      run fn input, context ->
+        KilnCMS.Webhooks.Redelivery.run(
+          input.arguments.endpoint_id,
+          input.arguments.since,
+          context
+        )
+      end
+    end
+
     read :recent do
       prepare build(sort: [inserted_at: :desc], limit: 25)
     end
@@ -223,6 +255,12 @@ defmodule KilnCMS.CMS.WebhookDelivery do
     # per delivery, re-reads it in the worker and records each attempt on it.
     # It may NOT `destroy` one: the ledger is pruned by the trigger above, and
     # a system caller cannot erase the record of whether a POST went out.
+    # Sending again is an admin's decision, as the row button is; no system
+    # caller has it (the `forbid_unless` below agrees).
+    policy action(:redeliver_failed) do
+      authorize_if KilnCMS.CMS.Checks.OrgAdmin
+    end
+
     policy always() do
       authorize_if KilnCMS.CMS.Checks.OrgAdmin
 
@@ -312,6 +350,9 @@ defmodule KilnCMS.CMS.WebhookDelivery do
     # `updated_at`, which a later recovery stamp or the payload scrub moves.
     # Nil on rows given up on before this column existed.
     attribute :failed_at, :utc_datetime_usec, public?: true
+
+    # When this failed row was sent again (`:mark_redelivered`, #2584).
+    attribute :redelivered_at, :utc_datetime_usec, public?: true
 
     timestamps()
   end

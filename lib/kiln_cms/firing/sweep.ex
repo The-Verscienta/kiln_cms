@@ -33,7 +33,14 @@ defmodule KilnCMS.Firing.Sweep do
   federation: a re-render is not an edit, and every published document at once
   would run every "on updated" rule and announce the whole site to its
   followers. Not to the CDN purge either, which would fire once per document
-  for the length of the sweep; purge once when `pending/0` reaches `0`.
+  for the length of the sweep. Instead, each site it queued fires for gets
+  one purge once those fires have finished (`KilnCMS.Firing.SweepPurgeWorker`,
+  #2584), when a purge URL is configured.
+
+  ## One site
+
+  `run_org/2` (`mix kiln.refire_all --org <id>` or `--site <slug|domain>`)
+  sweeps one org, with the same options.
 
   Multi-tenancy (epic #336, strict mode #419): reads iterate
   `KilnCMS.Accounts.list_org_ids/0` and run per-tenant — the same pattern as
@@ -67,10 +74,15 @@ defmodule KilnCMS.Firing.Sweep do
   """
   @spec run(keyword()) :: %{atom() => non_neg_integer()}
   def run(opts \\ []) do
-    args = job_args(Keyword.get(opts, :notify, false))
+    notify? = Keyword.get(opts, :notify, false)
+    args = job_args(notify?)
+
+    zero = Map.new(resources(), fn {type, _resource} -> {type, 0} end)
 
     counts =
-      Map.new(resources(), fn {type, resource} -> {type, sweep(type, resource, args)} end)
+      KilnCMS.Accounts.list_org_ids()
+      |> Enum.map(&sweep_org_types(&1, args, notify?))
+      |> Enum.reduce(zero, &Map.merge(&2, &1, fn _type, a, b -> a + b end))
 
     total = counts |> Map.values() |> Enum.sum()
     Logger.info("Re-fire sweep enqueued #{total} documents: #{inspect(counts)}")
@@ -90,12 +102,8 @@ defmodule KilnCMS.Firing.Sweep do
   """
   @spec run_org(Ash.UUID.t(), keyword()) :: %{atom() => non_neg_integer()}
   def run_org(org_id, opts \\ []) when is_binary(org_id) do
-    args = job_args(Keyword.get(opts, :notify, false))
-
-    counts =
-      Map.new(resources(), fn {type, resource} ->
-        {type, sweep_org(type, resource, org_id, args, {:all, false})}
-      end)
+    notify? = Keyword.get(opts, :notify, false)
+    counts = sweep_org_types(org_id, job_args(notify?), notify?)
 
     total = counts |> Map.values() |> Enum.sum()
     Logger.info("Re-fire sweep of org #{org_id} enqueued #{total} documents: #{inspect(counts)}")
@@ -109,10 +117,18 @@ defmodule KilnCMS.Firing.Sweep do
   defp job_args(true), do: %{"announce" => "delivery"}
   defp job_args(false), do: %{}
 
-  defp sweep(type, resource, args) do
-    KilnCMS.Accounts.list_org_ids()
-    |> Enum.map(&sweep_org(type, resource, &1, args, {:all, false}))
-    |> Enum.sum()
+  # Every type of one org; a notifying sweep that queued anything there also
+  # queues that site's end-of-sweep purge (#2584).
+  defp sweep_org_types(org_id, args, notify?) do
+    counts =
+      Map.new(resources(), fn {type, resource} ->
+        {type, sweep_org(type, resource, org_id, args, {:all, false})}
+      end)
+
+    if notify? and Enum.any?(counts, fn {_type, n} -> n > 0 end),
+      do: KilnCMS.Firing.SweepPurgeWorker.schedule(org_id)
+
+    counts
   end
 
   defp sweep_org(type, resource, org_id, args, {only, dedupe?}) do
