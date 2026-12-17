@@ -38,6 +38,7 @@ Site alerts (each one can be turned off on the site's
 | `two_factor_disabled` | Second factor removed | A second factor is removed from an account: the authenticator app turned off, or a passkey removed, by the owner or a platform admin; or a platform admin [resets someone's two-step sign-in](account-administration.md#reset-two-step-sign-in-for-someone-else) (#2536), whose alert reads "An administrator reset someone's two-step sign-in", or whoever runs the server resets it with `KilnCMS.Release.reset_second_factor/2` (#3844), whose alert reads "Someone's two-step sign-in was reset on the server" | Yes |
 | `sso_config_changed` | Single sign-on changed | The site's identity provider or a single sign-on domain is saved, verified or removed | Yes |
 | `blocked_ip` | Requests from blocked addresses | A request or socket connect from an address on the site's [block list](ip-blocking.md) is refused by a rule an admin added (see [Blocked addresses](#blocked-addresses-raise-one-alert-per-window)). A temporary rule the scanner guard added raises nothing | Yes |
+| `form_held_wrong_host` | Form entries held for another host | A form's first entry is held in Spam because its human-verification check was completed on a host this deployment does not serve (#2503): almost always a headless site missing from `CHALLENGE_HOSTNAMES`. Once per form, not per entry; the alert names the form, and its email names the fix (see [Review held submissions](human-verification.md#review-held-submissions)). Another form's first hold in the same 15-minute window is only counted in that window's summary: the security log's `form_entry_held_wrong_host` events name every form. A form held while the kind was off does not alert when it is turned back on | Yes |
 
 Platform alerts:
 
@@ -673,10 +674,12 @@ webhook in this release.
    want: `security.new_admin`, `security.role_elevation`,
    `security.failed_sign_ins`, `security.lockout`,
    `security.two_factor_disabled`, `security.sso_config_changed`,
-   `security.blocked_ip` and `security.alerts_silenced`. **Select all** in
+   `security.blocked_ip`, `security.form_held_wrong_host` and
+   `security.alerts_silenced`. **Select all** in
    the group ticks them all. None of them is in the defaults, so an existing
    endpoint receives nothing until you tick them, and an endpoint made before
-   `security.blocked_ip` existed does not receive it until you tick it. The **Select all** above the whole list leaves them
+   `security.blocked_ip` or `security.form_held_wrong_host` existed does not
+   receive it until you tick it. The **Select all** above the whole list leaves them
    out, so an endpoint never picks them up by accident.
 4. Save. The next alert of a ticked kind is delivered to the endpoint within
    about a minute, and is listed in its delivery history.

@@ -127,7 +127,12 @@ defmodule KilnCMS.Security.Event do
     # created, changed or removed. Recorded in the write's transaction, for
     # every key and surface (`KilnCMS.CMS.Changes.RecordApiKeyLiveWrite`).
     # The actor is the key's owner; the target is the record written.
-    :api_key_live_write
+    :api_key_live_write,
+    # A form entry held because its human-verification check was completed on
+    # a host this deployment does not serve (#2503): once per form, on the
+    # first such hold (`KilnCMS.Forms.WrongHostHold`). No person, no address:
+    # the target is the form.
+    :form_entry_held_wrong_host
   ]
 
   # The only metadata keys each type may carry. None names a person: who is in
@@ -249,7 +254,11 @@ defmodule KilnCMS.Security.Event do
     # label, a description or link metadata is not kept here. At most eight
     # of these are ever set on one event.
     api_key_live_write:
-      ~w(key_id key_name surface action from_name to_name from_slug to_slug source_state from_label to_label)
+      ~w(key_id key_name surface action from_name to_name from_slug to_slug source_state from_label to_label),
+    # `form_id` / `form_slug`: the form the entry was held on. Never the
+    # submitter's address, the entry's values, or the host the provider
+    # reported (anyone can solve a check on a site of their own choosing).
+    form_entry_held_wrong_host: ~w(form_id form_slug)
   }
 
   @max_metadata_keys 8
@@ -340,6 +349,16 @@ defmodule KilnCMS.Security.Event do
       prepare build(sort: [inserted_at: :asc, id: :asc], limit: 10_000)
     end
 
+    # Whether `form_id` already has its `:form_entry_held_wrong_host` event
+    # (#2503): the once-per-form check before recording one. At most one row.
+    read :form_wrong_host_hold do
+      argument :form_id, :uuid, allow_nil?: false
+
+      filter expr(type == :form_entry_held_wrong_host and target_id == ^arg(:form_id))
+
+      prepare build(limit: 1)
+    end
+
     # The retention prune's read: events strictly older than the cutoff.
     read :older_than do
       argument :cutoff, :utc_datetime_usec, allow_nil?: false
@@ -386,10 +405,18 @@ defmodule KilnCMS.Security.Event do
     # reads their subsystem needs, never to the plain `read` / `list`.
     policy action_type(:read) do
       authorize_if KilnCMS.CMS.Checks.OrgAdmin
-      forbid_unless action([:by_actor, :older_than, :sign_in_from_ip, :for_alert, :alert_window])
+
+      forbid_unless action([
+                      :by_actor,
+                      :older_than,
+                      :sign_in_from_ip,
+                      :for_alert,
+                      :alert_window,
+                      :form_wrong_host_hold
+                    ])
 
       authorize_if {KilnCMS.Checks.SystemActor,
-                    subsystem: :security, action: [:by_actor, :older_than]}
+                    subsystem: :security, action: [:by_actor, :older_than, :form_wrong_host_hold]}
 
       # Security alerts (#2245): the event an alert names, and a closed
       # window's events for its summary.
