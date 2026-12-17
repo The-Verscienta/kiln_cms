@@ -61,6 +61,12 @@ Long form: [docs/changelog/unreleased.md](docs/changelog/unreleased.md) —
 the Unreleased entries as they were written when each change merged.
 Every summary line below that was shortened links to its own entry there.
 
+### Added
+
+- **`scripts/restore.sh` restores encrypted (`.age`) backups with the key in `RESTORE_IDENTITY_FILE` (or the server's own), and `scripts/backup.sh verify` decrypts and lists them in key mode; no decrypted copy touches the disk. Needs `age` 1.3 or later on the host.**
+  Nothing writes encrypted backups yet. The in-app `bin/backup verify` and `preflight` don't decrypt yet.
+  ([#3923](https://github.com/The-Verscienta/kiln_cms/pull/3923), part of [#3824](https://github.com/The-Verscienta/kiln_cms/issues/3824) · [long form](docs/changelog/unreleased.md#restore-sh-decrypts-age-backups))
+
 ### Changed
 
 - **Account administration, policy matrix and threat model: how invitation mail is budgeted per site under a per-address ceiling across sites (shipped in 1.16.1), and the `invitation_site_mail_budget` and `invitation_tenant_ceiling` settings. Docs only.**

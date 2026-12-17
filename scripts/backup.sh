@@ -60,6 +60,14 @@
 #   BACKUP_PING_URL      optional URL curl'd on success (healthchecks.io-style
 #                        dead-man's switch; the check fires when pings STOP)
 #   BACKUP_TRIGGER       label recorded in the manifest (default: "cron")
+#   BACKUP_ENCRYPTION_KEY_FILE, BACKUP_ENCRYPTION_KEY
+#                        the node's age key (key mode), the same variables
+#                        the app reads; set only one. `verify` decrypts the
+#                        newest encrypted (`.age`) dump and media parts with
+#                        it and lists them; without it, an encrypted backup
+#                        is checked against its sidecar only. Decrypting
+#                        needs age 1.3 or later and age-keygen on PATH. This
+#                        script never encrypts (#3824)
 #
 # `all` writes $BACKUP_DIR/manifest.json — the file the in-app backup panel
 # reads (#484). Kept in the same format KilnCMS.Backups.Manifest writes, so
@@ -2047,18 +2055,136 @@ verify_part_contiguity() {
   } || die "media part set ${2} is not contiguous from part01"
 }
 
-# An encrypted file (`<name>.age`, #3824) is checked against its sidecar only:
-# listing it (pg_restore --list, tar -tzf) needs the key, which this script
-# never has. So one without a sidecar has nothing to check and fails.
+# An encrypted file (`<name>.age`, #3824) with no key on this host (recipient
+# mode, where the node holds only the public key) is checked against its
+# sidecar only: listing it (pg_restore --list, tar -tzf) needs the key. So one
+# without a sidecar has nothing to check and fails.
 # $1 = what it is ("dump" or "media"), $2 = directory, $3 = sidecar name.
 verify_encrypted() {
-  echo "    ${1}: encrypted (age): listing needs the key; checksum only"
+  echo "    ${1}: encrypted (age), and this host has no key (BACKUP_ENCRYPTION_KEY_FILE): checksum only"
   [ -f "$2/$3" ] || die "encrypted ${1} has no sidecar ($3) — nothing can be checked without the key"
   verify_sidecar "$2" "$3"
 }
 
+# --- decrypting (#3824) ------------------------------------------------------
+# With the node's own key (key mode: BACKUP_ENCRYPTION_KEY_FILE, or the value
+# in BACKUP_ENCRYPTION_KEY, as the app reads them), `verify` decrypts an
+# encrypted file: once into nothing, which authenticates every byte of it,
+# then streamed into pg_restore --list or tar -tzf. Nothing decrypted is
+# written, and the key reaches age only through a pipe: never a command line,
+# never this script's output. scripts/restore.sh has the same helpers.
+IDENTITY_SOURCE=""
+IDENTITY_FILE=""
+# $1 is set and not only whitespace (a blank key variable counts as unset,
+# as the app treats it).
+nonblank() { [ -n "${1//[[:space:]]/}" ]; }
+find_identity() {
+  if nonblank "${BACKUP_ENCRYPTION_KEY_FILE:-}" && nonblank "${BACKUP_ENCRYPTION_KEY:-}"; then
+    die "both BACKUP_ENCRYPTION_KEY and BACKUP_ENCRYPTION_KEY_FILE are set: unset one"
+  elif nonblank "${BACKUP_ENCRYPTION_KEY_FILE:-}"; then
+    IDENTITY_SOURCE=BACKUP_ENCRYPTION_KEY_FILE
+    IDENTITY_FILE="$BACKUP_ENCRYPTION_KEY_FILE"
+    if [ ! -f "$IDENTITY_FILE" ] || [ ! -r "$IDENTITY_FILE" ]; then
+      die "BACKUP_ENCRYPTION_KEY_FILE does not name a readable file"
+    fi
+  elif nonblank "${BACKUP_ENCRYPTION_KEY:-}"; then
+    IDENTITY_SOURCE=BACKUP_ENCRYPTION_KEY
+  else
+    return 1
+  fi
+}
+
+# The key, each line trimmed as the app trims it (a stray space or CR would
+# otherwise make age refuse a key the node boots with). Only ever piped.
+identity_text() {
+  if [ "$IDENTITY_SOURCE" = BACKUP_ENCRYPTION_KEY ]; then
+    printf '%s\n' "$BACKUP_ENCRYPTION_KEY"
+  else
+    cat -- "$IDENTITY_FILE"
+  fi | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//'
+}
+
+# The key ids of the key in use (sha256: + the SHA-256 of its recipient, as
+# Kiln records them), comma-separated; for error messages.
+identity_key_ids() {
+  local r ids="" hex
+  while IFS= read -r r; do
+    [ -n "$r" ] || continue
+    if command -v sha256sum >/dev/null 2>&1; then
+      hex="$(printf '%s' "$r" | sha256sum | cut -d' ' -f1)"
+    else
+      hex="$(printf '%s' "$r" | shasum -a 256 | cut -d' ' -f1)"
+    fi
+    ids="${ids:+${ids}, }sha256:${hex}"
+  done < <(identity_text | age-keygen -y 2>/dev/null || true)
+  printf '%s' "${ids:-unknown}"
+}
+
+# age 1.3 or later: a round trip through a throwaway post-quantum key, which an
+# older age (Debian 13's apt package is 1.2) cannot make.
+AGE_CHECKED=0
+require_age() {
+  local k r out=""
+  [ "$AGE_CHECKED" = 0 ] || return 0
+  if ! command -v age >/dev/null 2>&1 || ! command -v age-keygen >/dev/null 2>&1; then
+    die "${IDENTITY_SOURCE} is set, so verify decrypts, but age is not installed: it needs age 1.3 or later and age-keygen on PATH (docs/backups.md, \"Restoring an encrypted backup\")"
+  fi
+  if k="$(age-keygen -pq 2>/dev/null)" && r="$(printf '%s\n' "$k" | age-keygen -y 2>/dev/null)"; then
+    out="$(printf ok | age -r "$r" 2>/dev/null | age -d -i <(printf '%s\n' "$k") 2>/dev/null)" || out=""
+  fi
+  [ "$out" = ok ] ||
+    die "this age ($(age --version 2>/dev/null || echo "version unknown")) cannot read post-quantum keys: verify needs age 1.3 or later (docs/backups.md, \"Restoring an encrypted backup\")"
+  AGE_CHECKED=1
+}
+
+age_decrypt() { age -d -i <(identity_text) "$@"; }
+
+# Runs "$@" on stdin, then reads the rest of it into nothing, so a reader that
+# stops early (pg_restore --list reads only the table of contents) doesn't
+# leave age to die of SIGPIPE.
+drained() {
+  local s=0
+  "$@" || s=$?
+  cat >/dev/null
+  return "$s"
+}
+
+# Decrypts $1 into nothing: a wrong key, a damaged file or a truncated one
+# fails here, before anything reads its contents.
+authenticate_encrypted() {
+  local err name why
+  name="$(basename -- "$1")"
+  if ! err="$(age_decrypt -o /dev/null -- "$1" 2>&1)"; then
+    case "$err" in
+      *"no identity matched"*)
+        why="it was encrypted to another key (this one's key id is $(identity_key_ids)), or its header is damaged"
+        ;;
+      *'reading "/dev/fd'* | *"malformed secret key"* | *"unknown identity type"* | *"no identities"* | *"no secret keys"*)
+        why="the key in ${IDENTITY_SOURCE} could not be read: it must hold an age post-quantum identity (AGE-SECRET-KEY-PQ-1…)"
+        ;;
+      *) why="the file is damaged or cut short" ;;
+    esac
+    err="$(printf '%s\n' "$err" | sed -n 's/^age: error: //p' | head -n 1)"
+    die "could not decrypt ${name}: ${why} (age: ${err:-failed})"
+  fi
+}
+
+# Prints one encrypted (`.age`) dump or media file under $1, if there is any.
+newest_encrypted() {
+  local f
+  for f in "$1"/db/kiln-db-*.dump.age "$1"/media/kiln-media-*.tar.gz.age; do
+    if [ -f "$f" ]; then
+      echo "$f"
+      return 0
+    fi
+  done
+}
+
 cmd_verify() {
-  local dump_stamp media_stamp f plain=0 encrypted=0
+  local dump_stamp media_stamp f plain=0 encrypted=0 have_key=0
+  # The key is looked at only once an encrypted file is found, so a key
+  # variable set wrongly never fails the verify of a plaintext backup.
+  if [ -n "$(newest_encrypted "$BACKUP_DIR")" ] && find_identity; then have_key=1; fi
 
   dump_stamp="$(newest_stamp "$BACKUP_DIR/db" kiln-db)"
   [ -n "$dump_stamp" ] || die "no dumps found under $BACKUP_DIR/db"
@@ -2070,7 +2196,14 @@ cmd_verify() {
     f="${f}.age"
   fi
   echo "==> Newest dump: $(basename "$f") ($(du -h "$f" | cut -f1))"
-  if [ "${f%.age}" != "$f" ]; then
+  if [ "${f%.age}" != "$f" ] && [ "$have_key" = 1 ]; then
+    require_age
+    authenticate_encrypted "$f"
+    age_decrypt -- "$f" 2>/dev/null | drained pg_restore --list >/dev/null ||
+      die "dump $(basename "$f") failed pg_restore --list"
+    echo "    dump: ok (decrypted with the key from ${IDENTITY_SOURCE})"
+    verify_sidecar "$BACKUP_DIR/db" "kiln-db-${dump_stamp}.sha256"
+  elif [ "${f%.age}" != "$f" ]; then
     verify_encrypted dump "$BACKUP_DIR/db" "kiln-db-${dump_stamp}.sha256"
   else
     # `|| die`, not `&& echo`: `set -e` ignores a failure that is not the last
@@ -2111,10 +2244,20 @@ cmd_verify() {
       "$BACKUP_DIR/media/kiln-media-${media_stamp}".part*.tar.gz.age; do
       [ -f "$f" ] || continue
       echo "    $(basename "$f") ($(du -h "$f" | cut -f1))"
+      if [ "$encrypted" = 1 ] && [ "$have_key" = 1 ]; then
+        require_age
+        authenticate_encrypted "$f"
+        age_decrypt -- "$f" 2>/dev/null | drained tar -tzf - >/dev/null ||
+          die "media archive $(basename "$f") failed tar -tzf"
+        continue
+      fi
       if [ "$encrypted" = 1 ]; then continue; fi
       tar -tzf "$f" >/dev/null || die "media archive $(basename "$f") failed tar -tzf"
     done
-    if [ "$encrypted" = 1 ]; then
+    if [ "$encrypted" = 1 ] && [ "$have_key" = 1 ]; then
+      echo "    media: ok (decrypted with the key from ${IDENTITY_SOURCE})"
+      verify_sidecar "$BACKUP_DIR/media" "kiln-media-${media_stamp}.sha256"
+    elif [ "$encrypted" = 1 ]; then
       verify_encrypted media "$BACKUP_DIR/media" "kiln-media-${media_stamp}.sha256"
     else
       echo "    media: ok"
