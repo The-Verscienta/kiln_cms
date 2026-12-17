@@ -436,6 +436,7 @@ defmodule KilnCMSWeb.ApiKeyLive do
                   <th class="py-2 pr-3">{gettext("User")}</th>
                   <th class="py-2 pr-3">{gettext("Access")}</th>
                   <th class="py-2 pr-3">{gettext("Status")}</th>
+                  <th class="py-2 pr-3">{gettext("Last used")}</th>
                   <th class="py-2 pr-3">{gettext("Expires")}</th>
                   <th class="py-2"></th>
                 </tr>
@@ -496,6 +497,19 @@ defmodule KilnCMSWeb.ApiKeyLive do
                     >
                       {label}
                     </span>
+                  </td>
+                  <td
+                    class="whitespace-nowrap py-2 pr-3 text-base-content/70"
+                    title={
+                      key.last_used_at &&
+                        gettext("Recorded at most once an hour. %{at}",
+                          at: Calendar.strftime(key.last_used_at, "%Y-%m-%d %H:%M UTC")
+                        )
+                    }
+                  >
+                    {if key.last_used_at,
+                      do: Calendar.strftime(key.last_used_at, "%Y-%m-%d"),
+                      else: gettext("Never")}
                   </td>
                   <td class="whitespace-nowrap py-2 pr-3 text-base-content/70">
                     {Calendar.strftime(key.expires_at, "%Y-%m-%d")}

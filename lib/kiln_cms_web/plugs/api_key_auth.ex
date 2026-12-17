@@ -92,12 +92,17 @@ defmodule KilnCMSWeb.Plugs.ApiKeyAuth do
   end
 
   # A key that authenticated is remembered on this node, so a later
-  # rate-limit refusal can tell it was a real key (`KilnCMS.Security.ApiKeyTrip`).
+  # rate-limit refusal can tell it was a real key (`KilnCMS.Security.ApiKeyTrip`),
+  # and its last use is noted, at most once an hour (`KilnCMS.Accounts.ApiKeyUse`,
+  # #2523; best-effort, never fails the request).
   defp authenticate_key(conn, key, opts) do
     conn = verify_key(conn, key, opts)
 
-    unless conn.halted,
-      do: KilnCMS.Security.ApiKeyTrip.remember(key, Ash.PlugHelpers.get_actor(conn))
+    unless conn.halted do
+      actor = Ash.PlugHelpers.get_actor(conn)
+      KilnCMS.Security.ApiKeyTrip.remember(key, actor)
+      KilnCMS.Accounts.ApiKeyUse.note(actor)
+    end
 
     conn
   end

@@ -212,6 +212,31 @@ defmodule KilnCMS.Accounts.ApiKey do
               metadata: fn record, _changeset -> %{"name" => record.name} end}
     end
 
+    # Bookkeeping (#2523): the key just authenticated a request. Written at
+    # most once per interval by the filter, so a burst of requests (or a
+    # second node that missed this one's in-memory gate,
+    # `KilnCMS.Accounts.ApiKeyUse`) matches no row. Nothing else: no event,
+    # no notification. Called with `authorize?: false` by `ApiKeyUse` only;
+    # every caller is refused by name below.
+    update :touch_last_used do
+      description "Note that a key was just used, at most once per interval."
+      accept []
+
+      argument :interval_seconds, :integer,
+        default: 3600,
+        constraints: [min: 1, max: 86_400]
+
+      change filter(
+               expr(
+                 is_nil(revoked_at) and
+                   (is_nil(last_used_at) or
+                      last_used_at < ago(^arg(:interval_seconds), :second))
+               )
+             )
+
+      change atomic_update(:last_used_at, expr(now()))
+    end
+
     update :revoke do
       description "Revoke a key immediately (idempotent). Sets `revoked_at`."
       accept []
@@ -276,6 +301,14 @@ defmodule KilnCMS.Accounts.ApiKey do
     policy action(:create) do
       authorize_if KilnCMS.Accounts.Checks.PlatformAdmin
     end
+
+    # Bookkeeping with no actor to authorize (#2523): run by
+    # `KilnCMS.Accounts.ApiKeyUse` with `authorize?: false` once a key has
+    # authenticated. Refused to every caller by name, admins included; the
+    # update policy above would otherwise let a platform admin set it.
+    policy action(:touch_last_used) do
+      forbid_if always()
+    end
   end
 
   attributes do
@@ -331,6 +364,13 @@ defmodule KilnCMS.Accounts.ApiKey do
     # The id shared by every key in a rotation lineage: the original mint's id.
     # nil on a key that has never been rotated from (its lineage is its own id).
     attribute :lineage_id, :uuid, public?: true
+
+    # When the key last authenticated a request (#2523), to the hour: written
+    # at most once an hour per key (`:touch_last_used`). nil = never used
+    # since this column was added, or never used at all. A rotated key's
+    # successor starts at nil. `core.api_keys` reads it as
+    # `coalesce(last_used_at, created_at)`.
+    attribute :last_used_at, :utc_datetime_usec, public?: true
 
     create_timestamp :created_at
   end
