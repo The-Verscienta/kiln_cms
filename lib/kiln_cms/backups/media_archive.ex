@@ -114,6 +114,9 @@ defmodule KilnCMS.Backups.MediaArchive do
         }
 
   @type plan :: %{
+          # Set in memory by `KilnCMS.Backups.Steps` from the run's recorded
+          # decision (#3824); never written to `plan.json`.
+          optional(:encryption) => KilnCMS.Backups.Seal.decision() | nil,
           stamp: String.t(),
           media_dir: Path.t(),
           work_dir: Path.t(),

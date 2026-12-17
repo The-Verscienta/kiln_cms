@@ -89,7 +89,7 @@ defmodule KilnCMS.Backups.Before.MigrateEncryptedTest do
 
     script(bin, "pg_dump", """
     for a in "$@"; do case "$a" in --file=*) f="${a#--file=}";; esac; done
-    echo "$(stat -f %Lp "$f" 2>/dev/null || stat -c %a "$f") $f" >> '#{log}'
+    echo "$(stat -c %a "$f" 2>/dev/null || stat -f %Lp "$f") $f" >> '#{log}'
     printf 'dump' > "$f"
     """)
 

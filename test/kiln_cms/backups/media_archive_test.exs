@@ -1043,7 +1043,7 @@ defmodule KilnCMS.Backups.MediaArchiveTest do
       tar =
         stub_tar(ctx.tmp, "tar-mode", """
         if [ "$1" = "-czf" ]; then
-          echo "$(stat -f %Lp "$2" 2>/dev/null || stat -c %a "$2") $2" >> "#{log}"
+          echo "$(stat -c %a "$2" 2>/dev/null || stat -f %Lp "$2") $2" >> "#{log}"
         fi
         exec "#{real_tar()}" "$@"
         """)
