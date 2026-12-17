@@ -78,6 +78,7 @@ defmodule KilnCMS.Config.RuntimeEnvFlagsTest do
             KILN_FEDERATION_ENABLED
             KILN_ANONYMOUS_MAIL_SITE_HOURLY KILN_ANONYMOUS_MAIL_INSTANCE_HOURLY
             KILN_NEWSLETTER_CONFIRM_ADDRESS_DAILY KILN_SIGN_IN_INSTANCE_CHALLENGE
+            CHALLENGE_API_SIGN_IN
             BREACHED_PASSWORD_CHECK BREACHED_PASSWORD_POLICY
             KILN_BOT_BUDGET_SEARCH_ENGINE_PERCENT KILN_BOT_BUDGET_AI_CRAWLER_PERCENT
             KILN_BOT_BUDGET_DECLARED_BOT_PERCENT KILN_BOT_BUDGET_EMPTY_UA_PERCENT
@@ -723,6 +724,31 @@ defmodule KilnCMS.Config.RuntimeEnvFlagsTest do
     test "the suite's own environment never reads it" do
       assert {nil, _stderr} =
                instance_challenge(%{"KILN_SIGN_IN_INSTANCE_CHALLENGE" => "false"}, :test)
+    end
+  end
+
+  describe "CHALLENGE_API_SIGN_IN" do
+    defp api_sign_in(vars) do
+      config = eval(vars)
+
+      {get_in(config, [:kiln_cms, KilnCMS.Challenge])
+       |> List.wrap()
+       |> Keyword.fetch(:api_sign_in), get_in(config, [:kiln_cms, :config_warnings])}
+    end
+
+    test "unset writes nothing, so a deployment that never chose can be told apart" do
+      assert {:error, []} = api_sign_in(%{})
+      assert {:error, []} = api_sign_in(%{"CHALLENGE_API_SIGN_IN" => ""})
+    end
+
+    test "true and false are written as set" do
+      assert {{:ok, true}, []} = api_sign_in(%{"CHALLENGE_API_SIGN_IN" => "true"})
+      assert {{:ok, false}, []} = api_sign_in(%{"CHALLENGE_API_SIGN_IN" => " False "})
+    end
+
+    test "an unrecognized value writes nothing and is recorded for the posture check" do
+      assert {:error, [{"CHALLENGE_API_SIGN_IN", "sometimes", :boolean}]} =
+               api_sign_in(%{"CHALLENGE_API_SIGN_IN" => "sometimes"})
     end
   end
 

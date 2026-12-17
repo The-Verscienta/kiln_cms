@@ -50,6 +50,7 @@ defmodule KilnCMS.Accounts.SecondFactor do
   alias KilnCMS.Accounts.Totp
   alias KilnCMS.Accounts.TotpSecrets
   alias KilnCMS.Accounts.WebAuthn
+  alias KilnCMS.Challenge.Gate
   alias KilnCMS.Security.AuthEvents
 
   @doc """
@@ -160,10 +161,12 @@ defmodule KilnCMS.Accounts.SecondFactor do
   #
   # It resolves the address's failed sign-ins on the deployment-wide signal
   # too (`SignInVelocity.release/2`), for a sign-in whose password step did
-  # not already.
+  # not already, and clears the API sign-in's count for this address from the
+  # client range that finished it (`Gate.forgive_sign_in/2`).
   defp forgive_on_success({:ok, verified}, context) do
     AccountThrottle.forgive_second_factor(verified.id)
     AccountThrottle.forgive(to_string(verified.email))
+    Gate.forgive_sign_in(context, to_string(verified.email))
     SignInVelocity.release(to_string(verified.email), SignInVelocity.client_ip(context))
     {:ok, verified}
   end

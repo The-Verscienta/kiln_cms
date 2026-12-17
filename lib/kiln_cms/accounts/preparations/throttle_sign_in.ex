@@ -105,11 +105,14 @@ defmodule KilnCMS.Accounts.Preparations.ThrottleSignIn do
   with every credential failure, whether or not a provider is configured. The
   keys are the submitted address and the caller's network, never an account,
   so an address with no account is counted exactly as one with an account. A
-  password that verifies resolves that address's failures. On the browser
-  sign-in, a network with many unresolved addresses is asked for the
-  challenge where the gate applies; the installation crossing its thresholds
-  raises the platform alert `sign_in_velocity`
-  (`KilnCMS.Security.SignInVelocityAlert`). The signal refuses nothing.
+  password that verifies resolves that address's failures. A network with
+  many unresolved addresses is asked for the challenge where the gate applies
+  (the browser sign-in, and the API sign-in with `api_sign_in` on); the
+  installation crossing its thresholds raises the platform alert
+  `sign_in_velocity` (`KilnCMS.Security.SignInVelocityAlert`) and asks the
+  browser sign-in for it while it lasts. A browser that signed in to the
+  address typed before is not asked for either
+  (`KilnCMS.Accounts.KnownDevice`). The signal refuses nothing.
   """
   use Ash.Resource.Preparation
 
@@ -268,8 +271,10 @@ defmodule KilnCMS.Accounts.Preparations.ThrottleSignIn do
     org_id = Map.get(query.context, Recorder.tenant_key())
 
     Query.after_action(query, fn _query, records ->
-      if Enum.any?(records, &completed_sign_in?(&1, org_id)),
-        do: AccountThrottle.forgive(identifier)
+      if Enum.any?(records, &completed_sign_in?(&1, org_id)) do
+        AccountThrottle.forgive(identifier)
+        Gate.forgive_sign_in(query.context, identifier)
+      end
 
       {:ok, records}
     end)

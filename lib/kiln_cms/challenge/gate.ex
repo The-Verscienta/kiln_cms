@@ -6,7 +6,8 @@ defmodule KilnCMS.Challenge.Gate do
   Called from the actions — `KilnCMS.Accounts.Preparations.ThrottleSignIn` and
   `KilnCMS.Accounts.Changes.RequireRegistrationChallenge` — so every door is
   covered by one check: the sign-in LiveView, the no-JavaScript form POST and
-  `POST /api/auth/sign_in` (when the operator turned `api_sign_in` on).
+  `POST /api/auth/sign_in` (when the operator turned `api_sign_in` on; see
+  `KilnCMS.Challenge.api_sign_in_setting/0` for its default).
 
   ## Spend a free attempt, never the budget
 
@@ -24,14 +25,22 @@ defmodule KilnCMS.Challenge.Gate do
   ## When a sign-in needs one
 
   `:adaptive` asks for a challenge once either allowance is spent
-  (`KilnCMS.Challenge.threshold/1`):
+  (`KilnCMS.Challenge.threshold/1`), or while there is crowd pressure:
 
     * **account** — `account_threshold` attempts on the *submitted* address in
       the account budget's window, cleared by any completed sign-in
       (`AccountThrottle.forgive/1`). Keyed on what was typed, never on a
       resolved account, so an address with no account is asked exactly when one
       with an account would be: the challenge is no oracle for which addresses
-      exist.
+      exist. The browser counts every attempt on the address, from anywhere.
+      The API sign-in counts it per address **and** client range
+      (`AccountThrottle.spend_free_api_attempt/3`), so failures from one
+      range do not make an app signing people in from another range draw a
+      widget it may have no way to show; a sign-in completed from a range
+      clears that range's count (`forgive_sign_in/2`). Every attempt still
+      counts towards the browser's account-wide allowance, and the account's
+      own budget (`AccountThrottle`, 20 a window across every door) is the
+      same either way.
     * **client address** — `ip_threshold` attempts from the caller's address,
       read from the request context every door attaches
       (`KilnCMS.Security.AuthEvents`), and counted per
@@ -44,12 +53,29 @@ defmodule KilnCMS.Challenge.Gate do
       attempt reserved (an attempt on the exempt API door reserves none),
       and nothing once the range has failed `ip_threshold` times in the
       window.
-    * **client network** — `KilnCMS.Accounts.SignInVelocity.network_pressure/1`:
-      the caller's network has failed sign-ins on `network_challenge` (10)
-      different addresses in its window that none of them has since resolved.
-      Read on the browser sign-in only, never on the API sign-in (whether or
-      not `api_sign_in` is on), and only where this gate applies at all (a
-      usable provider): the signal never refuses a sign-in on its own.
+    * **crowd pressure** — one of two signals from
+      `KilnCMS.Accounts.SignInVelocity`, neither of which reads the address
+      typed:
+      * *client network*: `network_pressure/1`, the caller's network has
+        failed sign-ins on `network_challenge` (10) different addresses in its
+        window that none of them has since resolved. Read on the browser
+        sign-in, and on the API sign-in while `api_sign_in` is on;
+      * *installation*: `instance_pressure/0`, failed sign-ins across the
+        whole installation are past the platform alert's thresholds. Read on
+        the browser sign-in only: a headless client usually cannot draw the
+        widget, and anyone who keeps the installation's failures up could
+        otherwise make every app that signs people in through the API ask.
+
+      A browser whose known-device cookie (`KilnCMS.Accounts.KnownDevice`)
+      vouches for the address typed, on this site, is not asked for crowd
+      pressure: it has completed a sign-in to that account before. The
+      cookie lifts nothing else — the account and address allowances and the
+      account's budget hold it like any other browser — and it is opened only
+      under pressure, whatever the address, so a cookie for one account with
+      another account's address costs exactly what no cookie costs.
+
+  All of it applies only where this gate does at all (a usable provider):
+  with none, crowd pressure is counted and alerted on, and asks nothing.
 
   The address axis counts in a new key format (one key per range), so its
   counts start at zero in the window this version is deployed in.
@@ -69,9 +95,18 @@ defmodule KilnCMS.Challenge.Gate do
   A check that this node could not run (`{:overloaded, reason}`, see
   `KilnCMS.Challenge`) is not the provider failing, so it admits nothing: the
   attempt is refused as `:unavailable`, whatever the failure count, with the
-  decision `:overloaded`. The one exception is an outage window that was
-  already open when the check began. An attempt with no token would get the
-  bounded treatment above, so this one gets exactly the same.
+  decision `:overloaded`. Two exceptions get the bounded treatment above
+  instead:
+
+    * an outage window that was already open when the check began. An
+      attempt with no token would get the bounded treatment, so this one
+      gets exactly the same;
+    * an attempt asked for a challenge by crowd pressure alone, with neither
+      the account's nor the address's allowance spent. Refusing it would turn
+      a node too busy to run the check into a refusal of every sign-in during
+      pressure, which a caller can keep up; admitting it within
+      `ip_closed_after` and the account's budget gives up nothing the two
+      allowances held before crowd pressure was read.
 
   A missing token is a refusal — unless this node has just seen the provider
   fail (`KilnCMS.Challenge.outage?/0`). Then the widget most likely could not
@@ -112,6 +147,7 @@ defmodule KilnCMS.Challenge.Gate do
   require Logger
 
   alias KilnCMS.Accounts.AccountThrottle
+  alias KilnCMS.Accounts.KnownDevice
   alias KilnCMS.Accounts.SignInVelocity
   alias KilnCMS.Accounts.ThrottleStore
   alias KilnCMS.Challenge
@@ -222,10 +258,10 @@ defmodule KilnCMS.Challenge.Gate do
   client address's free attempts, `true` or `false`, so a success hands
   back only what was reserved.
 
-  On the browser sign-in, a client network under pressure
-  (`SignInVelocity.network_pressure/1`) makes the attempt need a challenge
-  too, read only when neither allowance already asked for one. The API
-  sign-in never reads it.
+  Crowd pressure (see "When a sign-in needs one") is read on every attempt
+  the gate applies to, whatever the account and address axes say, so the
+  work it does never depends on the address typed. It decides only when
+  neither axis already asked for a challenge.
   """
   @spec sign_in_reserving(map(), String.t() | nil, term()) :: {verdict(), map()}
   def sign_in_reserving(context, identifier, token) do
@@ -235,17 +271,15 @@ defmodule KilnCMS.Challenge.Gate do
       ip = client_ip(context)
       range = client_range(ip)
 
-      account =
-        identifier &&
-          AccountThrottle.spend_free_attempt(identifier, Challenge.threshold(:account))
-
+      account = identifier && spend_free_account(context, identifier, range)
       address = range && spend_free_ip(range)
       reservation = %{@reserved_key => address != nil}
+      crowd = crowd_pressure(config, context, identifier)
 
       verdict =
-        if account == :spent or address == :spent or network_pressure?(context),
-          do: verify_sign_in(config, ip, range, token),
-          else: decided(:ok, :sign_in, :not_required)
+        if account == :spent or address == :spent,
+          do: verify_sign_in(config, ip, range, token, false),
+          else: crowd_verdict(crowd, config, ip, range, token)
 
       {verdict, reservation}
     else
@@ -253,22 +287,106 @@ defmodule KilnCMS.Challenge.Gate do
     end
   end
 
-  defp network_pressure?(context) do
-    if network_pressure_read?(context) do
-      SignInVelocity.emit(%{event: :network_pressure})
-      true
-    else
-      false
+  # Neither allowance asked for a challenge, so crowd pressure decides, and
+  # its telemetry says why only here, where it is the reason.
+  defp crowd_verdict({:challenge, axis}, config, ip, range, token) do
+    SignInVelocity.emit(%{event: pressure_event(axis)})
+    verify_sign_in(config, ip, range, token, true)
+  end
+
+  defp crowd_verdict({:known_device, axis}, _config, _ip, _range, _token) do
+    SignInVelocity.emit(%{event: :known_device, axis: axis})
+    decided(:ok, :sign_in, :not_required)
+  end
+
+  defp crowd_verdict(:none, _config, _ip, _range, _token),
+    do: decided(:ok, :sign_in, :not_required)
+
+  # The account axis. The browser counts the address typed, whoever sends it.
+  # The API sign-in counts it per client range as well (`api_sign_in` on, or
+  # the gate would not apply), so failures from one range do not make another
+  # range's API sign-ins to the same address ask for a challenge. The
+  # account-wide count is charged by both doors either way, so what the browser
+  # sees is what it saw before.
+  defp spend_free_account(context, identifier, range) do
+    free = Challenge.threshold(:account)
+    account_wide = AccountThrottle.spend_free_attempt(identifier, free)
+
+    if is_binary(range) and surface(context) == :api,
+      do: AccountThrottle.spend_free_api_attempt(identifier, range, free),
+      else: account_wide
+  end
+
+  # Whether the client network or the whole installation is under pressure,
+  # and if so whether this browser's known-device cookie lifts it for the
+  # address typed. The cookie is opened only under pressure, and pressure is
+  # read without the address, so whether it is opened never depends on it.
+  defp crowd_pressure(config, context, identifier) do
+    case pressure_axis(config, context) do
+      nil ->
+        :none
+
+      axis ->
+        if known_device?(context, identifier),
+          do: {:known_device, axis},
+          else: {:challenge, axis}
     end
   end
 
-  # The network axis is the browser sign-in's alone: a door that does not say
-  # it is the browser's (`Challenge.context(:browser)`) never reads it.
-  defp network_pressure_read?(context) do
-    browser?(context) and SignInVelocity.network_pressure(context) == :challenge
+  defp pressure_axis(config, context) do
+    cond do
+      network_pressure_read?(config, context) -> :network
+      instance_pressure_read?(context) -> :instance
+      true -> nil
+    end
   end
 
-  defp verify_sign_in(config, ip, range, token) do
+  defp pressure_event(:network), do: :network_pressure
+  defp pressure_event(:instance), do: :instance_pressure
+
+  # The network axis is read on the browser sign-in, and on the API sign-in
+  # while `api_sign_in` is on. A door that names neither never reads it.
+  defp network_pressure_read?(config, context) do
+    (browser?(context) or api_door?(config, context)) and
+      SignInVelocity.network_pressure(context) == :challenge
+  end
+
+  # Installation-wide pressure is the browser sign-in's alone: a headless
+  # client usually cannot draw the widget, and anyone who keeps the
+  # installation's failures up could otherwise make every API sign-in ask.
+  defp instance_pressure_read?(context) do
+    browser?(context) and SignInVelocity.instance_pressure() == :challenge
+  end
+
+  defp api_door?(%Challenge.Config{api_sign_in: true}, context),
+    do: match?(%{surface: :api}, challenge_context(context))
+
+  defp api_door?(_config, _context), do: false
+
+  defp known_device?(context, identifier) do
+    KnownDevice.vouches?(known_device_cookie(context), identifier, org_id(context), secret())
+  end
+
+  defp known_device_entries?(context) do
+    KnownDevice.entries?(known_device_cookie(context), org_id(context), secret())
+  end
+
+  defp known_device_cookie(context), do: challenge_context(context)[:known_device_cookie]
+
+  defp org_id(context) when is_map(context) do
+    case Map.get(context, Recorder.tenant_key()) do
+      org_id when is_binary(org_id) -> org_id
+      _none -> nil
+    end
+  end
+
+  defp org_id(_context), do: nil
+
+  # The endpoint's, which the cookie is encrypted under. Read here rather than
+  # carried in the context, which the sign-in page's LiveView session holds.
+  defp secret, do: KilnCMSWeb.KnownDeviceCookie.secret_key_base()
+
+  defp verify_sign_in(config, ip, range, token, crowd_only?) do
     ip_failures =
       if range, do: ThrottleStore.peek(@sign_in_ip_bucket, range, ip_window()), else: 0
 
@@ -280,6 +398,7 @@ defmodule KilnCMS.Challenge.Gate do
     config
     |> Challenge.verify(token, :sign_in, verify_opts(ip))
     |> overloaded_during_outage(outage_before?)
+    |> overloaded_crowd_only(crowd_only?)
     |> outage_aware(probe)
     |> sign_in_verdict(ip_failures)
     |> decided(:sign_in)
@@ -302,6 +421,17 @@ defmodule KilnCMS.Challenge.Gate do
 
   defp overloaded_during_outage(result, _outage_before?), do: result
 
+  # A check this node could not run, for an attempt asked for one only because
+  # of crowd pressure: the same bounded treatment as an outage. Neither of this
+  # account's nor this address's own allowances is spent, so admitting it
+  # within `ip_closed_after` and the account's budget gives up nothing those
+  # two allowances held before crowd pressure existed. An attempt either
+  # allowance asked for is still refused.
+  defp overloaded_crowd_only({:error, {:overloaded, _reason}}, true),
+    do: {:error, {:unavailable, :overloaded}}
+
+  defp overloaded_crowd_only(result, _crowd_only?), do: result
+
   # A missing token while this node has just seen the provider fail is the
   # provider being down — the widget could not load — and gets the same
   # bounded treatment as a token the provider could not check. When nothing
@@ -320,20 +450,29 @@ defmodule KilnCMS.Challenge.Gate do
   defp probe(config), do: Challenge.probe_outage(config)
 
   @doc """
-  Whether a sign-in from this context would be asked for a challenge on the
-  client-address or client-network axis alone — for the sign-in page to show
-  the widget on its first render (`KilnCMSWeb.SignInLive`). Charges nothing.
+  Whether a sign-in from this context would be asked for a challenge before
+  any address is typed — for the sign-in page to show the widget on its first
+  render (`KilnCMSWeb.SignInLive`): the client address's allowance is spent,
+  or there is crowd pressure and the browser carries no known-device entry
+  for this site. Whose entry it is plays no part: no address is known yet.
+  Charges nothing.
   """
   @spec sign_in_preshow?(map()) :: boolean()
   def sign_in_preshow?(context) do
     config = Challenge.config()
 
-    with true <- applies?(config, context),
-         range when is_binary(range) <- client_range(client_ip(context)) do
-      ThrottleStore.peek(@free_ip_bucket, range, ip_window()) >= Challenge.threshold(:ip) or
-        network_pressure_read?(context)
-    else
-      _no -> false
+    applies?(config, context) and
+      (address_spent?(context) or
+         (pressure_axis(config, context) != nil and not known_device_entries?(context)))
+  end
+
+  defp address_spent?(context) do
+    case client_range(client_ip(context)) do
+      range when is_binary(range) ->
+        ThrottleStore.peek(@free_ip_bucket, range, ip_window()) >= Challenge.threshold(:ip)
+
+      nil ->
+        false
     end
   end
 
@@ -376,6 +515,20 @@ defmodule KilnCMS.Challenge.Gate do
     end
 
     :ok
+  end
+
+  @doc """
+  Clears the API sign-in's count of attempts on `identifier` from the client
+  range in `context` (`AccountThrottle.forgive_api_attempts/2`), at the same
+  moments `AccountThrottle.forgive/1` clears the account-wide one: a sign-in
+  that completed, from that range.
+  """
+  @spec forgive_sign_in(map(), String.t()) :: :ok
+  def forgive_sign_in(context, identifier) when is_binary(identifier) do
+    case client_range(client_ip(context)) do
+      range when is_binary(range) -> AccountThrottle.forgive_api_attempts(identifier, range)
+      nil -> :ok
+    end
   end
 
   defp reserved?(context) when is_map(context), do: Map.get(context, @reserved_key) == true

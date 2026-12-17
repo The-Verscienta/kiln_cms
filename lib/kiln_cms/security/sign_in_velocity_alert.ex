@@ -28,7 +28,7 @@ defmodule KilnCMS.Security.SignInVelocityAlert do
   `challenge`, the challenge configuration in effect: `"enforced"` (a
   usable provider; the browser sign-in is challenged for its network, its
   account and its address, and `POST /api/auth/sign_in` per account and
-  address, never per network), `"api_exempt"` (the browser sign-in is
+  client range, address and network), `"api_exempt"` (the browser sign-in is
   challenged, `POST /api/auth/sign_in` is not: `CHALLENGE_API_SIGN_IN` is
   off), or `"no_provider"` (nothing can challenge a sign-in: no usable
   provider, or sign-in challenges switched off); and

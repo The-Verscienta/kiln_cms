@@ -30,7 +30,12 @@ defmodule KilnCMS.Challenge do
                                           # or CHALLENGE_SECRET_KEY_FILE
         sign_in: :adaptive,               # :off | :adaptive
         registration: :adaptive,          # :off | :adaptive | :always
-        api_sign_in: false,               # challenge POST /api/auth/sign_in too
+        api_sign_in: false,               # CHALLENGE_API_SIGN_IN: challenge
+                                          # POST /api/auth/sign_in too. Left
+                                          # unset, it is false today and will
+                                          # change to true with a provider in
+                                          # a later release (see
+                                          # `api_sign_in_setting/0`)
         forms: true,                      # CHALLENGE_FORMS: let a form ask for
                                           # one (`KilnCMS.CMS.Form.challenge`)
         hostnames: [],                    # CHALLENGE_HOSTNAMES: extra hosts a
@@ -896,6 +901,66 @@ defmodule KilnCMS.Challenge do
     end
 
     :ok
+  end
+
+  @doc """
+  How the operator set `api_sign_in`: `true` or `false` when it is set to a
+  boolean, `:unset` when nothing set it, and `:unrecognized` when
+  `CHALLENGE_API_SIGN_IN` held a value `KilnCMS.Config.Env` could not read
+  (recorded in `:config_warnings`) or the setting is not a boolean.
+
+  `config/0` reads anything but `true` as off, as it always has. The
+  difference matters to what the operator is told: the default is due to
+  change to `true` with a usable provider in a later release, and only a
+  deployment that has not chosen is affected by that
+  (`api_sign_in_boot_warning/0`,
+  `KilnCMS.Security.Posture.Checks.HumanVerification`).
+  """
+  @spec api_sign_in_setting() :: boolean() | :unset | :unrecognized
+  def api_sign_in_setting do
+    case Keyword.get(settings(), :api_sign_in) do
+      value when is_boolean(value) ->
+        value
+
+      nil ->
+        if api_sign_in_unrecognized?(), do: :unrecognized, else: :unset
+
+      _other ->
+        :unrecognized
+    end
+  end
+
+  defp api_sign_in_unrecognized? do
+    :kiln_cms
+    |> Application.get_env(:config_warnings, [])
+    |> Enum.any?(
+      &(is_tuple(&1) and tuple_size(&1) >= 2 and elem(&1, 0) == "CHALLENGE_API_SIGN_IN")
+    )
+  end
+
+  @doc """
+  The boot warning for a deployment with a usable provider and sign-in
+  challenges on that has not set `CHALLENGE_API_SIGN_IN`, or set it to
+  something unreadable, or `nil`. Its default is due to change, so the
+  operator is asked to choose now.
+  """
+  @spec api_sign_in_boot_warning() :: String.t() | nil
+  def api_sign_in_boot_warning do
+    config = config()
+    setting = api_sign_in_setting()
+
+    if config.provider != nil and config.sign_in != :off and
+         setting in [:unset, :unrecognized] do
+      what =
+        if setting == :unset,
+          do: "is not set",
+          else: "has a value that could not be read"
+
+      "CHALLENGE_API_SIGN_IN #{what}, so POST /api/auth/sign_in is not asked for a " <>
+        "human-verification check. A later release will ask it by default whenever a " <>
+        "provider is configured. Set CHALLENGE_API_SIGN_IN=true to ask it now, or " <>
+        "CHALLENGE_API_SIGN_IN=false to keep today's behaviour."
+    end
   end
 
   @doc """

@@ -349,7 +349,7 @@ defmodule KilnCMS.Accounts.SignInVelocityTest do
       assert SignInVelocity.network_pressure(context("203.0.113.250")) == :challenge
     end
 
-    test "the API sign-in is not challenged for its network, even with api_sign_in on" do
+    test "with api_sign_in on, the API sign-in is challenged for its network too" do
       enable!(api_sign_in: true)
       threshold = SignInVelocity.threshold(:network_challenge)
 
@@ -359,12 +359,14 @@ defmodule KilnCMS.Accounts.SignInVelocityTest do
       known = email()
       user!(known)
 
-      assert {:ok, _} = sign_in(known, @password, "203.0.113.251", :api)
-      refute refusal(sign_in(email(), "wrong", "203.0.113.252", :api))
-
-      # The browser sign-in from the same network is asked.
       assert %ChallengeRequired{reason: :required} =
-               refusal(sign_in(email(), "wrong", "203.0.113.253"))
+               refusal(sign_in(known, @password, "203.0.113.251", :api))
+
+      assert %ChallengeRequired{reason: :required} =
+               refusal(sign_in(email(), "wrong", "203.0.113.252", :api))
+
+      # Another network is not.
+      assert {:ok, _} = sign_in(known, @password, "198.51.100.251", :api)
     end
 
     test "with no provider nothing is refused: the failures are only counted" do

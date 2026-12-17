@@ -11,14 +11,15 @@ defmodule KilnCMS.Accounts.SignInVelocity do
 
   It is a signal, never a budget: nothing here refuses a sign-in. A network
   past `network_challenge` makes the gate ask for a challenge on the browser
-  sign-in, where the gate applies (a usable provider); the API sign-in never
-  reads it. The installation past `instance_distinct` or `instance_failures`
+  sign-in, and on the API sign-in while `api_sign_in` is on, where the gate
+  applies (a usable provider). The installation past `instance_distinct` or `instance_failures`
   records `sign_in_velocity_exceeded` and raises the platform alert
   `sign_in_velocity` (`KilnCMS.Security.SignInVelocityAlert`), and puts the
   installation under pressure (`instance_pressure/0`, "Installation-wide
   pressure" below), which the gate reads for the browser sign-in as it reads
-  a network's. With no provider, and on the API sign-in, failures are
-  counted and alerted on but not challenged.
+  a network's (never for the API sign-in). With no provider failures are
+  counted and alerted on but not challenged, and so they are on the API
+  sign-in while `api_sign_in` is off.
 
   ## What is counted
 
