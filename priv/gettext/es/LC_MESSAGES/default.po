@@ -576,6 +576,13 @@ msgid_plural "%{count} parts missing: %{parts}"
 msgstr[0] "%{count} parte ausente: %{parts}"
 msgstr[1] "%{count} partes ausentes: %{parts}"
 
+#: lib/kiln_cms_web/components/content_editor/inspector_components.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} person"
+msgid_plural "%{count} people"
+msgstr[0] "%{count} persona"
+msgstr[1] "%{count} personas"
+
 #: lib/kiln_cms/security/posture/checks/second_factor_required.ex
 #, elixir-autogen, elixir-format
 msgid "%{count} person hasn't set up two-step sign-in yet. It's enforced for them from %{date}."
@@ -870,10 +877,10 @@ msgstr "Quedan %{count} códigos de recuperación sin usar."
 
 #: lib/kiln_cms/security/posture/checks/api_keys.ex
 #, elixir-autogen, elixir-format
-msgid "%{count} valid key, none of them an administrator's write key, old or long-lived."
-msgid_plural "%{count} valid keys, none of them an administrator's write key, old or long-lived."
-msgstr[0] "%{count} clave válida; ninguna es una clave de escritura de un administrador, antigua ni de larga duración."
-msgstr[1] "%{count} claves válidas; ninguna es una clave de escritura de un administrador, antigua ni de larga duración."
+msgid "%{count} valid key, none of them an administrator's write key, unused or long-lived."
+msgid_plural "%{count} valid keys, none of them an administrator's write key, unused or long-lived."
+msgstr[0] "%{count} clave válida, ninguna es una clave de escritura de administrador, sin uso o de larga duración."
+msgstr[1] "%{count} claves válidas, ninguna es una clave de escritura de administrador, sin uso o de larga duración."
 
 #: lib/kiln_cms_web/live/experiments_live.ex
 #, elixir-autogen, elixir-format
@@ -1117,13 +1124,33 @@ msgstr "%{id} (%{severity}): aún no figura ninguna versión corregida."
 
 #: lib/kiln_cms/security/posture/checks/core_security_notices.ex
 #, elixir-autogen, elixir-format
+msgid "%{id} (%{severity}, plugin SDK): fixed in %{patched}."
+msgstr "%{id} (%{severity}, SDK de plugins): corregido en %{patched}."
+
+#: lib/kiln_cms/security/posture/checks/core_security_notices.ex
+#, elixir-autogen, elixir-format
+msgid "%{id} (%{severity}, plugin SDK): no fixed release is listed yet."
+msgstr "%{id} (%{severity}, SDK de plugins): aún no se indica ninguna versión corregida."
+
+#: lib/kiln_cms/security/posture/checks/core_security_notices.ex
+#, elixir-autogen, elixir-format
 msgid "%{id} names several packages; whether it covers Kiln can't be told."
 msgstr "%{id} nombra varios paquetes; no se puede saber si afecta a Kiln."
 
 #: lib/kiln_cms/security/posture/checks/core_security_notices.ex
 #, elixir-autogen, elixir-format
+msgid "%{id} names several packages; whether it covers the plugin SDK can't be told."
+msgstr "%{id} nombra varios paquetes; no se puede saber si afecta al SDK de plugins."
+
+#: lib/kiln_cms/security/posture/checks/core_security_notices.ex
+#, elixir-autogen, elixir-format
 msgid "%{id}: its affected versions can't be read."
 msgstr "%{id}: no se pueden leer sus versiones afectadas."
+
+#: lib/kiln_cms/security/posture/checks/core_security_notices.ex
+#, elixir-autogen, elixir-format
+msgid "%{id}: its affected versions of the plugin SDK can't be read."
+msgstr "%{id}: no se pueden leer sus versiones afectadas del SDK de plugins."
 
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
 #, elixir-autogen, elixir-format
@@ -1682,8 +1709,8 @@ msgstr[1] "%{units} y %{count} más"
 
 #: lib/kiln_cms/security/posture/checks/api_keys.ex
 #, elixir-autogen, elixir-format
-msgid "%{unrecognized} Some keys are also over 180 days old (their age stands in for last use, which keys don't record yet) or expire more than a year from now."
-msgstr "%{unrecognized} Algunas claves también tienen más de 180 días (su antigüedad sustituye al último uso, que las claves aún no registran) o caducan dentro de más de un año."
+msgid "%{unrecognized} Some keys have also not been used for 90 days or expire more than a year from now."
+msgstr "%{unrecognized} Algunas claves tampoco se han usado en 90 días o caducan dentro de más de un año."
 
 #: lib/kiln_cms_web/live/media_live.ex
 #, elixir-autogen, elixir-format
@@ -2745,8 +2772,25 @@ msgstr[1] "%{count} avisos de seguridad afectan a Kiln %{version}."
 
 #: lib/kiln_cms/security/posture/checks/core_security_notices.ex
 #, elixir-autogen, elixir-format
+msgid "A security notice covers the plugin SDK this Kiln bundles (kiln_plugin %{version})."
+msgid_plural "%{count} security notices cover the plugin SDK this Kiln bundles (kiln_plugin %{version})."
+msgstr[0] "Un aviso de seguridad afecta al SDK de plugins que incluye este Kiln (kiln_plugin %{version})."
+msgstr[1] "%{count} avisos de seguridad afectan al SDK de plugins que incluye este Kiln (kiln_plugin %{version})."
+
+#: lib/kiln_cms/security/posture/checks/core_security_notices.ex
+#, elixir-autogen, elixir-format
 msgid "A security notice names Kiln but can't be matched to this version."
 msgstr "Un aviso de seguridad nombra Kiln, pero no se puede contrastar con esta versión."
+
+#: lib/kiln_cms/security/posture/checks/core_security_notices.ex
+#, elixir-autogen, elixir-format
+msgid "A security notice names the plugin SDK (kiln_plugin) but can't be matched to its version."
+msgstr "Un aviso de seguridad nombra el SDK de plugins (kiln_plugin), pero no se puede contrastar con su versión."
+
+#: lib/kiln_cms/security/posture/checks/core_security_notices.ex
+#, elixir-autogen, elixir-format
+msgid "A security notice names the plugin SDK (kiln_plugin), but the version this Kiln bundles can't be read."
+msgstr "Un aviso de seguridad nombra el SDK de plugins (kiln_plugin), pero no se puede leer la versión que incluye este Kiln."
 
 #: lib/kiln_cms_web/live/release_live.ex
 #, elixir-autogen, elixir-format
@@ -2782,6 +2826,11 @@ msgstr "Una sola línea de texto. Para valores cortos como un subtítulo, un SKU
 #, elixir-autogen, elixir-format
 msgid "A single option — a status, a size."
 msgstr "Una sola opción — un estado, una talla."
+
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "A single person on the site — an owner, a reviewer."
+msgstr "Una sola persona del sitio: un responsable, un revisor."
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
@@ -3513,6 +3562,16 @@ msgstr "Añadir una redirección manual"
 #, elixir-autogen, elixir-format
 msgid "Add a passkey"
 msgstr "Añadir una clave de acceso"
+
+#: lib/kiln_cms_web/components/content_editor/inspector_components.ex
+#, elixir-autogen, elixir-format
+msgid "Add a person to %{field}"
+msgstr "Añadir una persona a %{field}"
+
+#: lib/kiln_cms_web/components/content_editor/inspector_components.ex
+#, elixir-autogen, elixir-format
+msgid "Add a person…"
+msgstr "Añadir una persona…"
 
 #: lib/kiln_cms_web/live/automation_live.ex
 #: lib/kiln_cms_web/live/search_synonym_live.ex
@@ -5027,6 +5086,11 @@ msgstr "Archivos generados"
 #, elixir-autogen, elixir-format
 msgid "As many as the editor picks, as tags, in the order they arrange them."
 msgstr "Tantos como elija el editor, como etiquetas, en el orden en que los disponga."
+
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "As many people as the editor picks, in the order they arrange them."
+msgstr "Tantas personas como elija el editor, en el orden en que las coloque."
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
@@ -7942,7 +8006,6 @@ msgid "Could not reach the security notices feed. Open System to check."
 msgstr "No se pudo contactar con el canal de avisos de seguridad. Abre Sistema para comprobarlo."
 
 #: lib/kiln_cms/security/posture/checks/core_security_notices.ex
-#: lib/kiln_cms_web/live/system_live.ex
 #, elixir-autogen, elixir-format
 msgid "Could not read this Kiln's version."
 msgstr "No se pudo leer la versión de este Kiln."
@@ -10163,6 +10226,11 @@ msgstr "Documentos de este lanzamiento"
 #, elixir-autogen, elixir-format
 msgid "Documents: PDF, Word, Excel, PowerPoint, ZIP up to 25 MB"
 msgstr "Documentos: PDF, Word, Excel, PowerPoint, ZIP hasta 25 MB"
+
+#: lib/kiln_cms_web/live/editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "Doesn't have"
+msgstr "No tiene"
 
 #: lib/kiln_cms_web/live/site_sso_live.ex
 #, elixir-autogen, elixir-format
@@ -13359,6 +13427,11 @@ msgstr "Media fila"
 msgid "Handle"
 msgstr "Identificador"
 
+#: lib/kiln_cms_web/live/editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "Has"
+msgstr "Tiene"
+
 #: lib/kiln_cms_web/live/type_definition_live.ex
 #, elixir-autogen, elixir-format
 msgid "Has a public index"
@@ -13822,6 +13895,11 @@ msgstr "Cuántos elementos"
 msgid "How many on each side"
 msgstr "Cuántos en cada lado"
 
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "How many people"
+msgstr "Cuántas personas"
+
 #: lib/kiln_cms_web/live/bot_budgets_live.ex
 #, elixir-autogen, elixir-format
 msgid "How many public page requests one address may make, by what its browser or tool says it is. Each is a share of what a browser gets."
@@ -13842,6 +13920,11 @@ msgstr "Cuántas filas"
 msgid "How many terms"
 msgstr "Cuántos términos"
 
+#: lib/kiln_cms/cms/computed.ex
+#, elixir-autogen, elixir-format
+msgid "How many values aren't empty, a list's items each on its own."
+msgstr "Cuántos valores no están vacíos, cada elemento de una lista por separado."
+
 #: lib/kiln_cms/cms/computed/recipes.ex
 #, elixir-autogen, elixir-format
 msgid "How many words a text has."
@@ -13856,6 +13939,11 @@ msgstr "Cuántas palabras tiene el texto."
 #, elixir-autogen, elixir-format
 msgid "How much does this change matter?"
 msgstr "¿Qué importancia tiene este cambio?"
+
+#: lib/kiln_cms_web/live/system_live.ex
+#, elixir-autogen, elixir-format
+msgid "How notices are matched"
+msgstr "Cómo se contrastan los avisos"
 
 #: lib/kiln_cms_web/live/backup_schedule_live.ex
 #, elixir-autogen, elixir-format
@@ -15306,6 +15394,11 @@ msgstr "La última prueba se superó el %{at} en %{node}"
 #, elixir-autogen, elixir-format
 msgid "Last updated"
 msgstr "Última actualización"
+
+#: lib/kiln_cms_web/live/api_key_live.ex
+#, elixir-autogen, elixir-format
+msgid "Last used"
+msgstr "Último uso"
 
 #: lib/kiln_cms_web/components/backup_components.ex
 #, elixir-autogen, elixir-format
@@ -16883,6 +16976,7 @@ msgstr "Red no permitida"
 msgid "Networks that can open the console and sign in."
 msgstr "Redes desde las que se puede abrir la consola e iniciar sesión."
 
+#: lib/kiln_cms_web/live/api_key_live.ex
 #: lib/kiln_cms_web/live/backup_settings_live.ex
 #: lib/kiln_cms_web/live/session_policy_live.ex
 #, elixir-autogen, elixir-format
@@ -17661,6 +17755,11 @@ msgstr "Ya no está disponible"
 msgid "No longer available — it may have been deleted."
 msgstr "Ya no está disponible — puede que se haya eliminado."
 
+#: lib/kiln_cms_web/components/content_editor/inspector_components.ex
+#, elixir-autogen, elixir-format
+msgid "No longer on this site. Remove them, or leave them here."
+msgstr "Ya no está en este sitio. Quítala o déjala aquí."
+
 #: lib/kiln_cms_web/components/content_editor/reference_picker.ex
 #, elixir-autogen, elixir-format
 msgid "No matches for “%{query}”."
@@ -17866,8 +17965,8 @@ msgstr "Ningún contenido publicado en este sitio tiene una cadencia de revisió
 
 #: lib/kiln_cms/security/posture/checks/core_security_notices.ex
 #, elixir-autogen, elixir-format
-msgid "No published security notice covers Kiln %{version}."
-msgstr "Ningún aviso de seguridad publicado afecta a Kiln %{version}."
+msgid "No published security notice covers Kiln %{version} or the plugin SDK it bundles."
+msgstr "Ningún aviso de seguridad publicado afecta a Kiln %{version} ni al SDK de plugins que incluye."
 
 #: lib/kiln_cms_web/live/newsletter_live.ex
 #, elixir-autogen, elixir-format
@@ -18760,6 +18859,11 @@ msgstr "Número (rango)"
 msgid "Number box"
 msgstr "Cuadro numérico"
 
+#: lib/kiln_cms_web/live/editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "Number of items"
+msgstr "Número de elementos"
+
 #: lib/kiln_cms_web/components/computed_builder_components.ex
 #, elixir-autogen, elixir-format
 msgid "Numbers"
@@ -19130,6 +19234,11 @@ msgstr "Uno por línea. Se sugieren a los editores, que también pueden añadir 
 #, elixir-autogen, elixir-format
 msgid "One per line: an IPv4 or IPv6 address, or a range like 198.51.100.0/24. Leave empty to turn the allowlist off."
 msgstr "Una por línea: una dirección IPv4 o IPv6, o un rango como 198.51.100.0/24. Déjalo vacío para desactivar la lista."
+
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "One person"
+msgstr "Una persona"
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
@@ -21309,8 +21418,8 @@ msgstr "Lectura + escritura (creación MCP)"
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
-msgid "Read by a formula in %{fields}. A formula skips a list: sum, min, max and text leave this field out once it holds one."
-msgstr "Lo lee una fórmula en %{fields}. Una fórmula omite las listas: sum, min, max y el texto dejan fuera este campo cuando contiene una."
+msgid "Read by a formula in %{fields}. Once this field holds a list, sum, min and max use every item and text joins them with commas. Stored values are recomputed on each record's next save."
+msgstr "Lo lee una fórmula en %{fields}. Cuando este campo contiene una lista, sum, min y max usan cada elemento y el texto los une con comas. Los valores guardados se recalculan la próxima vez que se guarda cada contenido."
 
 #: lib/kiln_cms_web/controllers/page_html/home.html.heex
 #, elixir-autogen, elixir-format
@@ -21463,6 +21572,11 @@ msgstr "Registrar un consentimiento"
 #, elixir-autogen, elixir-format
 msgid "Record consent"
 msgstr "Registrar consentimiento"
+
+#: lib/kiln_cms_web/live/api_key_live.ex
+#, elixir-autogen, elixir-format
+msgid "Recorded at most once an hour. %{at}"
+msgstr "Se registra como máximo una vez por hora. %{at}"
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
@@ -22004,6 +22118,11 @@ msgstr "Quitar %{label} del elemento %{position} de %{field}"
 #, elixir-autogen, elixir-format
 msgid "Remove %{path} from the 404 list"
 msgstr "Quitar %{path} de la lista de 404"
+
+#: lib/kiln_cms_web/components/content_editor/inspector_components.ex
+#, elixir-autogen, elixir-format
+msgid "Remove %{person}"
+msgstr "Quitar a %{person}"
 
 #: lib/kiln_cms_web/components/content_editor/inspector_components.ex
 #, elixir-autogen, elixir-format
@@ -23685,6 +23804,11 @@ msgstr "Al guardar se conserva solo el primer elemento de cada lista ya rellenad
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
+msgid "Saving keeps only the first person of each list already filled in. The others are removed from the content; their accounts are not touched."
+msgstr "Al guardar se conserva solo la primera persona de cada lista ya rellenada. Las demás se quitan del contenido; sus cuentas no cambian."
+
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
 msgid "Saving keeps only the first row of each list already filled in. The other rows are removed from the content."
 msgstr "Al guardar se conserva solo la primera fila de cada lista ya rellenada. Las demás filas se quitan del contenido."
 
@@ -24237,6 +24361,11 @@ msgstr "La comprobación de avisos de seguridad está desactivada (KILN_UPDATE_C
 #, elixir-autogen, elixir-format
 msgid "Security notices"
 msgstr "Avisos de seguridad"
+
+#: lib/kiln_cms/security/posture/checks/core_security_notices.ex
+#, elixir-autogen, elixir-format
+msgid "Security notices cover Kiln %{version} and the plugin SDK it bundles (kiln_plugin %{sdk_version})."
+msgstr "Varios avisos de seguridad afectan a Kiln %{version} y al SDK de plugins que incluye (kiln_plugin %{sdk_version})."
 
 #: lib/kiln_cms/security/posture/checks/core_security_notices.ex
 #, elixir-autogen, elixir-format
@@ -24836,6 +24965,11 @@ msgstr "Varias líneas"
 #, elixir-autogen, elixir-format
 msgid "Several lines of plain text. For notes, a summary or a postal address."
 msgstr "Varias líneas de texto sin formato. Para notas, un resumen o una dirección postal."
+
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "Several people"
+msgstr "Varias personas"
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
@@ -25719,8 +25853,8 @@ msgstr "Parte del contenido no se pudo leer y no se procesó: %{types}."
 
 #: lib/kiln_cms/security/posture/checks/api_keys.ex
 #, elixir-autogen, elixir-format
-msgid "Some keys are over 180 days old (their age stands in for last use, which keys don't record yet) or expire more than a year from now."
-msgstr "Algunas claves tienen más de 180 días (su antigüedad sustituye al último uso, que las claves aún no registran) o caducan dentro de más de un año."
+msgid "Some keys have not been used for 90 days or expire more than a year from now."
+msgstr "Algunas claves no se han usado en 90 días o caducan dentro de más de un año."
 
 #: lib/kiln_cms_web/live/backup_log_live.ex
 #, elixir-autogen, elixir-format
@@ -27651,6 +27785,11 @@ msgstr "La respuesta automática ahora usa [field:%{new}] donde usaba [field:%{o
 msgid "The autoresponder uses %{token}: remove it from the Confirmations template first."
 msgstr "La respuesta automática usa %{token}: quítelo primero de la plantilla de Confirmaciones."
 
+#: lib/kiln_cms/cms/computed.ex
+#, elixir-autogen, elixir-format
+msgid "The average of the numbers, a list's items each on its own."
+msgstr "La media de los números, cada elemento de una lista por separado."
+
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format
 msgid "The backup changed meanwhile. Try again."
@@ -28203,8 +28342,8 @@ msgstr "Los tipos de elemento que un editor puede añadir a este campo (una port
 
 #: lib/kiln_cms/cms/computed.ex
 #, elixir-autogen, elixir-format
-msgid "The largest of the numbers."
-msgstr "El mayor de los números."
+msgid "The largest of the numbers, or with no number the latest date."
+msgstr "El mayor de los números o, si no hay números, la fecha más reciente."
 
 #: lib/kiln_cms_web/live/overview_live.ex
 #, elixir-autogen, elixir-format
@@ -28769,8 +28908,8 @@ msgstr "El pequeño icono de la pestaña del navegador. Usa un PNG cuadrado. Par
 
 #: lib/kiln_cms/cms/computed.ex
 #, elixir-autogen, elixir-format
-msgid "The smallest of the numbers."
-msgstr "El menor de los números."
+msgid "The smallest of the numbers, or with no number the earliest date."
+msgstr "El menor de los números o, si no hay números, la fecha más antigua."
 
 #: lib/kiln_cms_web/live/content_editor/inspector_settings_component.ex
 #, elixir-autogen, elixir-format
@@ -28926,8 +29065,8 @@ msgstr "El valor, o el valor alternativo cuando el valor está vacío."
 
 #: lib/kiln_cms/cms/computed.ex
 #, elixir-autogen, elixir-format
-msgid "The values added up. Values that aren't numbers are skipped."
-msgstr "Los valores sumados. Los valores que no son números se omiten."
+msgid "The values added up, a list's items each on its own. Values that aren't numbers are skipped."
+msgstr "La suma de los valores, cada elemento de una lista por separado. Se omiten los valores que no son números."
 
 #: lib/kiln_cms/cms/computed.ex
 #, elixir-autogen, elixir-format
@@ -28941,8 +29080,8 @@ msgstr "Los valores multiplicados entre sí."
 
 #: lib/kiln_cms/cms/computed.ex
 #, elixir-autogen, elixir-format
-msgid "The values that aren't empty, joined by the separator."
-msgstr "Los valores que no están vacíos, unidos por el separador."
+msgid "The values that aren't empty, a list's items each on its own, joined by the separator."
+msgstr "Los valores no vacíos, cada elemento de una lista por separado, unidos por el separador."
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
@@ -31171,6 +31310,7 @@ msgstr "¿Desarchivar %{count} elemento(s) seleccionado(s)? Vuelven a borrador."
 msgid "Unassigned"
 msgstr "Sin asignar"
 
+#: lib/kiln_cms/cms/people_lists.ex
 #: lib/kiln_cms_web/components/content_editor/reference_picker.ex
 #: lib/kiln_cms_web/live/editor_live/field_cells.ex
 #, elixir-autogen, elixir-format
@@ -34676,6 +34816,11 @@ msgstr "no contiene"
 msgid "doesn't contain"
 msgstr "no contiene"
 
+#: lib/kiln_cms_web/live/editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "doesn't have"
+msgstr "no tiene"
+
 #: lib/kiln_cms/cms/field_schema.ex
 #, elixir-autogen, elixir-format
 msgid "doesn't match the schema"
@@ -34953,6 +35098,11 @@ msgstr "se publica cuando se publique «%{title}»"
 #, elixir-autogen, elixir-format
 msgid "hard bounce"
 msgstr "rebote permanente"
+
+#: lib/kiln_cms_web/live/editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "has"
+msgstr "tiene"
 
 #: lib/kiln_cms/cms/validations/form_field_condition.ex
 #, elixir-autogen, elixir-format
@@ -35338,6 +35488,11 @@ msgstr "se solapa con otro destino"
 #, elixir-autogen, elixir-format
 msgid "it took too long to answer."
 msgstr "tardó demasiado en responder."
+
+#: lib/kiln_cms_web/live/editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "item count ="
+msgstr "número de elementos ="
 
 #: lib/kiln_cms_web/live/overview_live.ex
 #, elixir-autogen, elixir-format
