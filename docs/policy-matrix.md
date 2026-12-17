@@ -950,6 +950,7 @@ by name; see [The system actor](#the-system-actor).
 | `reset_second_factor` | ✅ standing admin only, with their own second factor; refuses their own account, an erased one, a platform admin's (standing or temporary, #3844), one that is not a member of the site in the action context, and one with nothing to reset | ❌ | ❌ | ❌ |
 | `reset_second_factor_from_server` | ❌ | ❌ | ❌ | ❌ (⚙️ system actor, `:release_second_factor_reset`; `KilnCMS.Release.reset_second_factor/2`) |
 | `restore_held_accounts` (read) | ✅ (admin bypass only) | ❌ | ❌ | ❌ |
+| `known_device_stamp` (read) | ✅ (admin bypass only) | ❌ | ❌ | ❌ (⚙️ system actor, `:known_device`; `KilnCMS.Accounts.KnownDevice`, on the sign-in page) |
 | `anonymize` | ✅ | ❌ | ❌ | ❌ (⚙️ system actor, `:registrations`, guarded) |
 | `expire_role_grant` | ✅ | ❌ | ❌ | ❌ (⚙️ AshOban sweep) |
 | auth flows (sign-in, register, reset) | ✅ | ✅ | ✅ | ✅ (AshAuthentication bypass) |

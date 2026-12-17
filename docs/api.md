@@ -239,8 +239,8 @@ Notes:
 
 An operator can ask for a human-verification check (Cloudflare Turnstile,
 Google reCAPTCHA v2 or a plugin's provider) on password sign-in once
-an email address or an IP address has had too many attempts
-([Human verification](human-verification.md)). **`POST /api/auth/sign_in` is
+an email address, an IP address or (for an IPv6 client) its network has had
+too many attempts ([Human verification](human-verification.md)). **`POST /api/auth/sign_in` is
 only challenged when the operator also sets `CHALLENGE_API_SIGN_IN=true`.**
 With that off, which is the default, the endpoint never asks for a check and
 none of the responses below occur.

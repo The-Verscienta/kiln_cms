@@ -281,8 +281,10 @@ bin/backup verify 20261126-031700 --identity-file /root/kiln-backup-key.txt
    any other: the backup is not verified, and the command exits `1`.
 
 2. **`pg_restore`**, for a dump that decrypted: its plaintext is streamed
-   into `pg_restore --list`'s standard input, with the same output and time
-   limits as `preflight`'s listing. When the listing fails, `pg_restore`'s
+   into `pg_restore --list`'s standard input, with the same output limits
+   as `preflight`'s listing (32 MiB and 500,000 lines; `pg_restore_stopped`
+   past them). It has no time limit of its own: the command's 24 hours
+   bound it. When the listing fails, `pg_restore`'s
    output isn't shown, since it would be the backup's. A dump that stops
    decrypting part way through the listing changed after it was checked
    (`decrypt_changed`): the listing decrypts the file a second time, after
@@ -584,9 +586,9 @@ For media, the In-app restore section reports this site's media storage
   decrypted in full into nothing first (`decrypt`), then a dump's plaintext
   is streamed into `pg_restore`'s standard input for the listing and the
   migration versions, never written to disk. From a pipe `pg_restore` can't
-  seek, so reading the versions decrypts most of the dump again: those reads
-  get one more second per 4 MiB of plaintext on top of their 2 minutes,
-  within the command's 3 hours. A file that doesn't decrypt
+  seek, so reading the versions decrypts most of the dump again. Both reads,
+  the listing and the versions, get one more second per 4 MiB of plaintext
+  on top of their 2 minutes, within the command's 3 hours. A file that doesn't decrypt
   blocks with `wrong_key` (its `values` are the key ids it needs),
   `header_damaged`, `wrong_key_or_damaged` or `encrypted_damaged`. A key on
   a node without ML-KEM-768 blocks (`no_ml_kem`); it is never skipped here.

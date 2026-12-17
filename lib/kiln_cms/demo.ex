@@ -38,7 +38,8 @@ defmodule KilnCMS.Demo do
       restore  (wipe + golden, ONE transaction — failure changes nothing)
         │
         ▼
-      reconnect pool ─ evict again ─ flush caches ─ migrate ─ reap media ─ flush
+      reconnect pool ─ evict again ─ flush caches ─ migrate ─ reap media
+        ─ check golden media ─ flush
         │
         ▼
       resume   (always, even after a failure)
