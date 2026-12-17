@@ -61,9 +61,11 @@ Long form: [docs/changelog/unreleased.md](docs/changelog/unreleased.md) —
 the Unreleased entries as they were written when each change merged.
 Every summary line below that was shortened links to its own entry there.
 
-### Security
+### Added
 
-- **A GraphQL request could make `absinthe` process its variable values over and over, tying up the server; upgraded `absinthe` 1.14.1 → 1.14.2 to clear it (GHSA-qxc5-q82w-4wjr / EEF-CVE-2026-149194, high).** Kiln's `/gql` endpoint runs on absinthe and takes anonymous requests, so treat it as reachable on any deployment that serves GraphQL. Lock-only; no setting, no migration. ([advisory](https://github.com/advisories/GHSA-qxc5-q82w-4wjr))
+- **`scripts/restore.sh` restores encrypted (`.age`) backups with the key in `RESTORE_IDENTITY_FILE` (or the server's own), and `scripts/backup.sh verify` decrypts and lists them in key mode; no decrypted copy touches the disk. Needs `age` 1.3 or later on the host.**
+  Nothing writes encrypted backups yet. The in-app `bin/backup verify` and `preflight` don't decrypt yet.
+  ([#3923](https://github.com/The-Verscienta/kiln_cms/pull/3923), part of [#3824](https://github.com/The-Verscienta/kiln_cms/issues/3824) · [long form](docs/changelog/unreleased.md#restore-sh-decrypts-age-backups))
 
 ### Changed
 
@@ -74,6 +76,10 @@ Every summary line below that was shortened links to its own entry there.
 
 - **The security log no longer records a false `role_granted` when the billing recompute or the legacy carry meets a membership that already exists; the event named that row's role, which could be `admin`. Nothing was granted.**
   ([#3921](https://github.com/The-Verscienta/kiln_cms/pull/3921) · [long form](docs/changelog/unreleased.md#upsert-role-granted))
+
+### Security
+
+- **A GraphQL request could make `absinthe` process its variable values over and over, tying up the server; upgraded `absinthe` 1.14.1 → 1.14.2 to clear it (GHSA-qxc5-q82w-4wjr / EEF-CVE-2026-149194, high).** Kiln's `/gql` endpoint runs on absinthe and takes anonymous requests, so treat it as reachable on any deployment that serves GraphQL. Lock-only; no setting, no migration. ([advisory](https://github.com/advisories/GHSA-qxc5-q82w-4wjr))
 
 ## [1.16.1] - 2026-12-16
 

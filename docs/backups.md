@@ -7318,7 +7318,9 @@ environment (`config/runtime/prod/backups.exs`).
 > the encryption setting so you can prepare it. A later release encrypts the
 > database dump and the media parts in the app and in `scripts/backup.sh`
 > together. Until then, every backup is written as before, in plaintext,
-> even with a key set.
+> even with a key set. What already reads encrypted files (`scripts/restore.sh`
+> and `scripts/backup.sh verify` decrypt them) is in
+> [the next section](#encrypted-backup-files-what-this-release-already-reads).
 
 Kiln encrypts backups as standard [age](https://age-encryption.org) files,
 to age's post-quantum recipient type (ML-KEM-768 + X25519). So a backup can
@@ -7332,8 +7334,10 @@ recover it. Keep a copy somewhere that does not depend on this server.
 There are two modes:
 
 - **Key mode** (`BACKUP_ENCRYPTION_KEY_FILE`): the server holds the key, so
-  it can encrypt and, in the later release, verify and restore its own
-  backups. If the server is compromised, so are the backups it can read.
+  it can encrypt and also decrypt its own backups to verify and restore
+  them. `scripts/backup.sh verify` and `scripts/restore.sh` already decrypt
+  with this key when it is set in their environment; the app's own checks
+  don't yet. If the server is compromised, so are the backups it can read.
 - **Recipient mode** (`BACKUP_ENCRYPTION_RECIPIENT`): the server holds only
   a public recipient. It can encrypt and never decrypt. A compromised
   server can't read its old backups. Restoring needs the key, from wherever
@@ -7384,9 +7388,10 @@ and restart. The variables are in
 ### Encrypted backup files: what this release already reads
 
 Nothing writes an encrypted backup yet. This release does teach every part
-of Kiln that reads backup files to recognise one, so the release that
-starts encrypting finds the rest ready, and so do your scripts. If you
-encrypt files by hand with `age`, this is how Kiln treats them.
+of Kiln that reads backup files to recognise one, and `scripts/restore.sh`
+and `scripts/backup.sh verify` to decrypt one, so every release that can
+write an encrypted backup can also read it back. If you encrypt files by
+hand with `age`, this is how Kiln treats them.
 
 **Names.** An encrypted file is the plaintext name with `.age` added:
 
@@ -7412,13 +7417,34 @@ encrypted, whatever its entry says.
 **History.** An imported `.age` file is recorded as encrypted. Without a
 manifest entry its key ids aren't known, and none are shown.
 
-**Verify** (`bin/backup verify`, and the in-app check after a backup)
-checks an encrypted dump's checksum, size and sidecar as usual. It does not
-run `pg_restore --list` on it, since that needs the key: the check reads
+**Verify.** `bin/backup verify`
+([Verify a backup](backup-cli.md#verify-a-backup)) checks an encrypted
+dump's checksum, size and sidecar as usual. It does not decrypt in this
+release, so it does not run `pg_restore --list` on it: the check reads
 `skipped  pg_restore  … encrypted: listing needs the key`, and that is not a
 failure. Encrypted media parts are hashed like plaintext ones.
-`scripts/backup.sh verify` does the same: it prints
-`dump: encrypted (age): listing needs the key; checksum only`.
+
+`scripts/backup.sh verify` decrypts when it has the key:
+
+- **With the key** (`BACKUP_ENCRYPTION_KEY_FILE` or `BACKUP_ENCRYPTION_KEY`
+  set in its environment, as on a key-mode server), it decrypts the newest
+  dump once into nothing, which authenticates every byte of it, then
+  decrypts it again straight into `pg_restore --list`. Each media part is
+  checked the same way, through `tar -tzf`. Then it checks the sidecar as it
+  does for a plaintext backup. It prints
+  `dump: ok (decrypted with the key from BACKUP_ENCRYPTION_KEY_FILE)`, and
+  the same line for `media`. Nothing decrypted is written to disk. It needs
+  `age` 1.3 or later on the host, and fails with the messages listed under
+  [Restoring an encrypted backup](#restoring-an-encrypted-backup) for a
+  wrong key, a damaged file, or a missing or old `age`. Setting both
+  variables, or a `BACKUP_ENCRYPTION_KEY_FILE` that names no readable file,
+  fails `verify` once it finds an encrypted file; a directory of plaintext
+  backups is verified as before.
+- **Without a key** (recipient mode, or a host that holds none), it checks
+  the sidecar only, and prints
+  `dump: encrypted (age), and this host has no key (BACKUP_ENCRYPTION_KEY_FILE): checksum only`.
+  An encrypted dump or media set with no sidecar then fails, since the
+  sidecar is the only thing it can check.
 
 **Retention and pruning.** An encrypted file belongs to its stamp's backup
 like the plaintext file would: the in-app retention and `scripts/backup.sh
@@ -7448,19 +7474,141 @@ encrypted copy, say) is left alone.
 > `scripts/backup.sh verify` fails when the newest stamp holds both. Keep
 > such copies elsewhere, or under another name.
 
-**Restoring.** Nothing restores an encrypted file yet:
+**Restoring.** There is no restore in the app. Of the restore tools:
 
-- The restore preflight (`bin/backup preflight`, and the in-app checks)
-  blocks an encrypted component: "this component is encrypted (age), and
-  this release can't decrypt it".
-- `scripts/restore.sh` refuses a `.age` file before it reads or changes
-  anything. It first checks the file against its sidecar, if there is one.
-  Then it prints the command to decrypt it.
+- The restore preflight (`bin/backup preflight`) still blocks an encrypted
+  component: "this component is encrypted (age), and this release can't
+  decrypt it".
+- `scripts/restore.sh db`, `drill` and `media` decrypt a `.age` file with a
+  key you give them, as the next section describes. With no key set, they
+  refuse it before they read or change anything, as before: they check it
+  against its sidecar if there is one, then say how to give a key, and print
+  the `age -d` command that decrypts it by hand.
 
-To restore an encrypted backup today, decrypt it into another directory
-with your key, then restore the decrypted file:
+Backups written before encryption stay plaintext, and keep restoring as
+before. Nothing re-encrypts them.
+
+### Restoring an encrypted backup
+
+`scripts/restore.sh` restores an encrypted dump or media set as it restores
+a plaintext one, given the private key the files were encrypted to: the
+offline key you made, or the server's own key in key mode. It runs on the
+host, not in the image, so the host needs `age`.
+
+Starting point: the `.age` files and their `.sha256` sidecar are in one
+directory on the host that will run `restore.sh` (steps 2 and 4 of the
+Restore runbook, below), and you have the key file.
+
+1. **Install `age` 1.3 or later, with `age-keygen`, on that host.** Debian
+   13's `age` package is 1.2.1 and Ubuntu 24.04's is older: neither reads
+   post-quantum keys. Install an upstream release from
+   [github.com/FiloSottile/age/releases](https://github.com/FiloSottile/age/releases)
+   (1.4.0 is current), or build it with Go
+   (`go install filippo.io/age/cmd/...@latest`). On Linux x86-64:
+
+   ```sh
+   curl -fsSLO https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-linux-amd64.tar.gz
+   tar -xzf age-v1.4.0-linux-amd64.tar.gz
+   sudo install -m 0755 age/age age/age-keygen /usr/local/bin/
+   age --version     # v1.4.0
+   ```
+
+   `restore.sh` checks it for you before it touches the target: it makes a
+   throwaway post-quantum key and decrypts one byte with it, and refuses an
+   `age` that can't.
+2. **Put the key in a file that only you can read**, for example
+   `install -m 0600 /dev/null ~/kiln-restore-key.txt`, then copy the key in
+   with an editor or from the file `age-keygen -pq -o` wrote. Its `#`
+   comment lines are fine. Never paste a key on a command line: it lands in
+   your shell history and in the process list.
+3. **Run the restore with `RESTORE_IDENTITY_FILE` set to that file**, and
+   the `.age` file as the argument. For the database:
+
+   ```bash
+   RESTORE_IDENTITY_FILE=$HOME/kiln-restore-key.txt \
+   RESTORE_DATABASE_URL=postgres://…/kiln_prod \
+   RESTORE_KEEP_ADMIN=you@example.com \
+     ./scripts/restore.sh db kiln-db-<stamp>.dump.age
+   ```
+
+   Expect `==> Verifying checksum from kiln-db-<stamp>.sha256` and
+   `kiln-db-<stamp>.dump.age: OK`, then
+   `==> Decrypting kiln-db-<stamp>.dump.age to check it (key from RESTORE_IDENTITY_FILE)`,
+   then the confirmation prompt and the rest of the output step 3 of the
+   runbook describes, ending in the same `KILN_RESTORE_ACCESS_STATUS=…`
+   line. `drill` takes the key the same way. For media, give any part, as
+   for plaintext:
+
+   ```bash
+   RESTORE_IDENTITY_FILE=$HOME/kiln-restore-key.txt \
+   RESTORE_MEDIA_DIR=/data/kiln/uploads \
+     ./scripts/restore.sh media kiln-media-<stamp>.part01.tar.gz.age
+   ```
+
+   Expect the checksum lines, one `==> Decrypting … to check it` line per
+   part, then `==> [1/N] Extracting …` per part and `done.`
+4. **Remove the key file** from the host if it doesn't belong there (the
+   offline key, say).
+
+Without `RESTORE_IDENTITY_FILE`, `restore.sh` uses the backup server's own
+key when it runs where that is set: `BACKUP_ENCRYPTION_KEY_FILE`, or the
+value in `BACKUP_ENCRYPTION_KEY`. `RESTORE_IDENTITY_FILE` wins over both;
+with both of those set and no `RESTORE_IDENTITY_FILE`, it refuses. The
+output always says which variable the key came from, and never shows the
+key.
+
+What it does, in order, for each encrypted file:
+
+1. checks the file against its sidecar, over the encrypted bytes. With no
+   sidecar it warns, and `RESTORE_REQUIRE_CHECKSUM=1` refuses, as for a
+   plaintext dump; a media set gets the same no-sidecar handling as a
+   plaintext one, so a part set without its sidecar also needs
+   `RESTORE_ALLOW_PARTS_WITHOUT_CHECKSUM=1`;
+2. decrypts it once into nothing. `age` authenticates every chunk and checks
+   the end of the file, so a wrong key, a damaged file or one cut short
+   stops here, before anything reads its contents. For media, every part is
+   checked before any is read;
+3. decrypts it again, streaming the bytes into `pg_restore` (the listing
+   that checks it is a dump, then the load) or into `tar` (the listing that
+   checks for unsafe paths, then the extraction).
+
+No decrypted copy of a dump or archive is written to disk, and the key
+reaches `age` only through a pipe, never a command line. Each file is
+decrypted several times (three for a dump, four for a media part), so an
+encrypted restore takes longer than a plaintext one.
+
+Decrypting proves the file is whole and was encrypted to your key. It does
+not prove Kiln wrote it: anyone who has a recipient (the public half of a
+key) can make a valid file for it. Fetch backups from storage you trust, as
+for plaintext ones.
+
+What can go wrong. Each message ends with "nothing was restored" (`db`,
+`drill`) or "nothing was extracted" (`media`) unless the table says
+otherwise:
+
+| Message (abridged) | Meaning |
+|---|---|
+| `<file> is encrypted (age), and no key is set to decrypt it. Set RESTORE_IDENTITY_FILE …` | No key was given. Set `RESTORE_IDENTITY_FILE` (step 3), or decrypt by hand (below). The sidecar, if there was one, was checked first. |
+| `RESTORE_IDENTITY_FILE does not name a readable file` (or `BACKUP_ENCRYPTION_KEY_FILE …`) | The path is wrong, or the user running `restore.sh` can't read it. |
+| `both BACKUP_ENCRYPTION_KEY and BACKUP_ENCRYPTION_KEY_FILE are set: unset one, or set RESTORE_IDENTITY_FILE` | The server's two key variables are both set in this shell. |
+| `age is not installed: decrypting a backup needs age 1.3 or later and age-keygen on PATH` | Install it (step 1). Checked before the target is read. |
+| `this age (…) cannot read post-quantum keys: decrypting a backup needs age 1.3 or later` | The `age` first on `PATH` is too old, typically the distribution's package. Install an upstream release (step 1). |
+| `could not decrypt <file>: it was encrypted to another key (this one's key id is sha256:…), or its header is damaged (age: no identity matched any of the recipients)` | Most likely the wrong key. The id is the one Kiln records for the key you gave: compare it with the file's `key_ids` in `manifest.json`, or its first 16 hex digits with the short ids **Backups → Settings** shows. |
+| `could not decrypt <file>: the key in <variable> could not be read: it must hold an age post-quantum identity (AGE-SECRET-KEY-PQ-1…)` | The key itself is not one age can read: a classic `AGE-SECRET-KEY-1…` key, a public `age1pq1…` recipient, or a key with a typo. Spaces and a Windows line ending around it are ignored, as the app ignores them. The backup file was not looked at. |
+| `age stopped part way through decrypting <file> … did the file change since it was checked?` | The file decrypted cleanly when it was checked, then failed during the load: something changed it in between. The restore reports errors and ends the restored database's access as usual; restore again from a copy nothing is writing to. |
+| `could not decrypt <file>: the file is damaged or cut short (age: …)` | The file was cut short or changed after it was encrypted. Fetch it again, or use another copy. A sidecar usually catches this first, as a checksum failure. |
+| `pg_restore cannot read kiln-db-<stamp>.dump.age — nothing was restored or ended` | It decrypted, but what is inside is not a dump this `pg_restore` can read. |
+| `refusing to mix encrypted (.age) and plaintext archives in one set` | A media set holds both. Pass one kind. |
+| `decrypting or extracting <part> failed part way — <dir> may hold part of this set` | After every part passed its checks, decrypting or extracting one failed (a full disk, say). `RESTORE_MEDIA_DIR` holds what was extracted so far. Fix the cause and run it again. |
+
+**By hand.** `restore.sh` can still restore a file you decrypted yourself,
+for example on a host where you can't install `age` 1.3 next to the
+database. Check the encrypted file against its sidecar first, then decrypt
+it into another directory and restore the decrypted file:
 
 ```sh
+cd /var/lib/kiln/backups/db &&
+  sha256sum --strict -c kiln-db-20261214-031700.sha256
 mkdir -p /restore-work
 age -d -i /path/to/backup-key.txt \
   -o /restore-work/kiln-db-20261214-031700.dump \
@@ -7468,19 +7616,13 @@ age -d -i /path/to/backup-key.txt \
 scripts/restore.sh db /restore-work/kiln-db-20261214-031700.dump
 ```
 
-`age` checks that the file decrypts whole. There is no sidecar beside the
-decrypted copy, so `restore.sh` warns that it can't check its checksum
-(and refuses with `RESTORE_REQUIRE_CHECKSUM=1`). The sidecar covers the
-encrypted file, which `restore.sh` checked when it refused it. For media,
-decrypt every part of the set into the same directory first; a set of
-parts restored without its sidecar also needs
-`RESTORE_ALLOW_PARTS_WITHOUT_CHECKSUM=1`.
-
-`scripts/backup.sh verify` fails an encrypted dump or media set that has
-no sidecar: without the key, the sidecar is the only thing it can check.
-
-Backups written before encryption stay plaintext, and keep restoring as
-before. Nothing re-encrypts them.
+This writes a decrypted copy to disk: keep `/restore-work` on storage you
+would trust with the database, and delete it afterwards. `age` checks that
+the file decrypts whole. There is no sidecar beside the decrypted copy, so
+`restore.sh` warns that it can't check its checksum (and refuses with
+`RESTORE_REQUIRE_CHECKSUM=1`). For media, decrypt every part of the set
+into the same directory first; a set of parts restored without its sidecar
+also needs `RESTORE_ALLOW_PARTS_WITHOUT_CHECKSUM=1`.
 
 ### Read and download the log of a backup
 
@@ -9159,6 +9301,12 @@ backups are. Work from the copy you kept outside Kiln
    (`rclone lsf nas:kiln-backups/site/db/`, `ls /mnt/nas/kiln/db/`,
    `aws s3 ls s3://kiln-backups/kiln/site/db/`) and take
    the newest stamp that has both its dump and its `.sha256`.
+
+   **An encrypted backup** has `.age` at the end of each file name
+   (`kiln-db-<stamp>.dump.age`): fetch it the same way, with its sidecar,
+   under its own name. Restoring it needs `age` 1.3 or later on this host
+   and the key it was encrypted to, which you keep outside Kiln
+   ([Restoring an encrypted backup](#restoring-an-encrypted-backup)).
 3. **Restore the database** into a new, empty database that no Kiln server,
    worker or other app can reach yet
    ([why](#restore-into-a-new-database-or-in-place)). If the release is
@@ -9209,6 +9357,15 @@ backups are. Work from the copy you kept outside Kiln
    image ships `postgresql-client-18` (#3529), use `pg_restore` 18 or newer,
    since an older one may refuse a newer dump's format.
 
+   For an encrypted dump, add `RESTORE_IDENTITY_FILE=<your key file>` to
+   the command and give it the `.dump.age` file. After the checksum line it
+   prints `==> Decrypting kiln-db-<stamp>.dump.age to check it (key from
+   RESTORE_IDENTITY_FILE)`, and a wrong key or a damaged file stops there,
+   before the prompt. `bin/backup preflight` can't decrypt in this release
+   and blocks an encrypted component; `restore.sh` makes the same checks
+   itself. See
+   [Restoring an encrypted backup](#restoring-an-encrypted-backup).
+
    **Carry on only when the script exits 0 and its last line is exactly
    `KILN_RESTORE_ACCESS_STATUS=ended-held-and-checked`** (or, with
    `RESTORE_KEEP_ACCOUNTS=1`, `KILN_RESTORE_ACCESS_STATUS=ended-and-checked-accounts-kept`).
@@ -9228,7 +9385,10 @@ backups are. Work from the copy you kept outside Kiln
    env. The newest media set need not share the dump's stamp: a database-only
    or media-only backup
    ([above](#back-up-only-the-database-or-only-the-media)) has files of one
-   kind only, so pick the newest verified set of each kind.
+   kind only, so pick the newest verified set of each kind. An encrypted
+   set (`kiln-media-<stamp>.part01.tar.gz.age`, …) restores the same way
+   with `RESTORE_IDENTITY_FILE` set, and every part is decrypted and
+   checked before any is extracted.
 5. **Recreate the app in Coolify** from the env snapshot — **the same
    `SECRET_KEY_BASE`** (see above), `DATABASE_URL`, storage/OIDC/SMTP vars —
    and deploy. Boot runs `bin/migrate`, which also catches the dump up to a
@@ -9672,6 +9832,10 @@ To check a dump by hand, from the directory that holds both files:
 `sha256sum --strict -c kiln-db-<stamp>.sha256` (`shasum -a 256 --strict -c`
 on macOS).
 
+The messages only an encrypted dump (`.dump.age`) can give, about the key
+and `age`, are under
+[Restoring an encrypted backup](#restoring-an-encrypted-backup).
+
 ### Restore a media set that has several parts
 
 Starting point: all parts of one stamp and their sidecar are in a single
@@ -9778,6 +9942,12 @@ sanity-checks core tables (`users`, `pages`, `posts`,
 and invitations in the drill database are therefore ended on purpose, as in
 a real restore.
 
+To drill an encrypted dump, set `RESTORE_IDENTITY_FILE` to the key file and
+give the drill the `.dump.age` file
+([Restoring an encrypted backup](#restoring-an-encrypted-backup)). Drilling
+with the offline key is how you find out, before you need it, that the key
+you kept still opens your backups.
+
 A drill also holds the staff accounts, as a real restore does, so a dump
 whose account tables the hold can't handle fails in the drill rather than in
 an emergency. `RESTORE_KEEP_ADMIN` is optional here: without it every staff
@@ -9863,11 +10033,12 @@ The app reads them in production only.
 | `BACKUP_BEFORE_EMPTY_TRASH_REUSE_MINUTES` | app | a verified in-app backup this recent is held for Empty trash instead of a new one, 0 to 1440 (default 10) |
 | `BACKUP_BEFORE_DELETE_FORM` | app | as `BACKUP_BEFORE_EMPTY_TRASH`, for deleting a form that has submissions (default true) |
 | `BACKUP_BEFORE_DELETE_FORM_REUSE_MINUTES` | app | as `BACKUP_BEFORE_EMPTY_TRASH_REUSE_MINUTES`, for deleting a form (default 10) |
-| `BACKUP_ENCRYPTION_KEY`, `BACKUP_ENCRYPTION_KEY_FILE` | app | an age post-quantum identity (`AGE-SECRET-KEY-PQ-1…`), or a file holding one: key mode. **Not applied to any backup yet**; a value it can't use stops the boot (default unset) ([details](#encrypting-backups-not-applied-yet)) |
+| `BACKUP_ENCRYPTION_KEY`, `BACKUP_ENCRYPTION_KEY_FILE` | backup + restore + app | an age post-quantum identity (`AGE-SECRET-KEY-PQ-1…`), or a file holding one: key mode. **Not applied to any backup yet**; a value the app can't use stops the boot (default unset) ([details](#encrypting-backups-not-applied-yet)). `scripts/backup.sh verify` decrypts and lists the newest `.age` files with it, and `scripts/restore.sh` decrypts with it when `RESTORE_IDENTITY_FILE` is unset; both refuse when the two are set together ([details](#encrypted-backup-files-what-this-release-already-reads)) |
 | `BACKUP_ENCRYPTION_RECIPIENT`, `BACKUP_ENCRYPTION_RECIPIENT_FILE` | app | one or more age post-quantum recipients (`age1pq1…`), or a file holding them: recipient mode, alone or beside a key. **Not applied to any backup yet**; same boot refusals (default unset) ([details](#encrypting-backups-not-applied-yet)) |
 | `RCLONE_CONFIG`, `RCLONE_CONFIG_<NAME>_*`, `RCLONE_RETRIES` | rclone | read by `rclone` itself, which inherits the environment of whichever path runs it: the named remote's configuration file or settings, and rclone's retry count (default 3). Kiln does not read them. `kiln_offsite` is reserved ([above](#off-site-credentials-stay-out-of-the-rclone-command-line-2690)) |
 | `RESTORE_DATABASE_URL` | restore | target DB for `db`/`drill`/`end-access`: `postgres://`, `postgresql://` or `ecto://`; the password reaches `pg_restore`/`psql` as `PGPASSWORD` only, and a `key=value` string with a password, or a URL with `sslpassword`, is refused. A `key=value` string must name its database with one plain `dbname=`. Every connection uses `--no-password`. Put `sslmode=` in it to require TLS |
 | `RESTORE_MEDIA_DIR` | restore | target uploads root for `media` |
+| `RESTORE_IDENTITY_FILE` | restore | `db`, `drill` and `media`: a file holding the age private key (`AGE-SECRET-KEY-PQ-1…`) that decrypts `.age` backup files. Wins over `BACKUP_ENCRYPTION_KEY_FILE` and `BACKUP_ENCRYPTION_KEY`. Unset with neither of those set, an encrypted file is refused. The key is never printed or put on a command line; decrypting needs `age` 1.3 or later ([details](#restoring-an-encrypted-backup)) |
 | `RESTORE_KEEP_ADMIN` | restore | the email of the one platform admin whose account is **not** held. Required for `db` and `end-access` unless `RESTORE_KEEP_ACCOUNTS=1`; optional for `drill`. It must name exactly one account whose own role is admin (not a temporary grant), that is not erased and was not already held in the backup; otherwise `db` and `drill` hold nobody and exit 5, and `end-access` refuses before it changes anything. Printable ASCII, at most 254 bytes, one `@`, no space, quote or backslash. Never printed, and never put on a command line or into SQL text: it reaches `psql` through its environment, so it needs `psql` 15 or later ([who is held](#what-a-database-restore-ends-and-what-it-does-not)) |
 | `RESTORE_KEEP_ACCOUNTS=1` | restore | `db`, `drill` and `end-access`: hold no account, and print a warning banner before and after. Only `1` is accepted, and not together with `RESTORE_KEEP_ADMIN`. For a routine restore only, such as rolling back to an older release ([details](#restore-without-holding-accounts)) |
 | `RESTORE_CONFIRM=yes` | restore | `db`: skip the interactive confirmation. `end-access` never accepts it: it reads its phrase from stdin |

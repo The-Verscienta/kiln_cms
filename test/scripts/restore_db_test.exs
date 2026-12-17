@@ -20,6 +20,7 @@ defmodule KilnCMS.Scripts.RestoreDbTest do
   use ExUnit.Case, async: false
 
   alias KilnCMS.Backups.Checksum
+  alias KilnCMS.Test.AgeStub
   alias KilnCMS.Test.RestoreStubs
   alias KilnCMS.Test.ShellTools
 
@@ -1070,10 +1071,10 @@ defmodule KilnCMS.Scripts.RestoreDbTest do
     end
   end
 
-  # #3824: this release can't decrypt. An encrypted dump is checked against
-  # its sidecar when one is beside it, then refused with the command that
-  # decrypts it, before the target is touched. `age` is never run.
-  describe "an encrypted dump (#3824)" do
+  # #3824, with no key set: an encrypted dump is checked against its sidecar
+  # when one is beside it, then refused with how to give a key and the command
+  # that decrypts it, before the target is touched. `age` is never run.
+  describe "an encrypted dump with no key (#3824)" do
     if !(System.find_executable("sha256sum") || System.find_executable("shasum")),
       do: @describetag(skip: "needs sha256sum or shasum on PATH")
 
@@ -1095,14 +1096,16 @@ defmodule KilnCMS.Scripts.RestoreDbTest do
         assert out =~ "kiln-db-20261112-000000.dump.age: OK", command
 
         assert out =~
-                 "#{ctx.age_dump} is encrypted (age); this release can't decrypt it. " <>
-                   "Decrypt it into another directory first: age -d -i <key file> " <>
+                 "#{ctx.age_dump} is encrypted (age), and no key is set to decrypt it. " <>
+                   "Set RESTORE_IDENTITY_FILE to the file holding its private key " <>
+                   "(AGE-SECRET-KEY-PQ-1…) and run this again, or decrypt it into another " <>
+                   "directory first: age -d -i <key file> " <>
                    "-o <dir>/kiln-db-20261112-000000.dump #{ctx.age_dump}\n",
                command
 
         assert out =~
                  "Its sidecar kiln-db-20261112-000000.sha256 lists the encrypted file, " <>
-                   "which was checked just now, so run restore.sh on the decrypted file " <>
+                   "which was checked just now. If you decrypt by hand, run restore.sh on the decrypted file " <>
                    "(from <dir>, which has no sidecar; it warns that there is no checksum, " <>
                    "and RESTORE_REQUIRE_CHECKSUM=1 refuses it) — nothing was restored.",
                command
@@ -1118,8 +1121,8 @@ defmodule KilnCMS.Scripts.RestoreDbTest do
             {"db", [{"RESTORE_REQUIRE_CHECKSUM", "1"}]}
           ] do
         assert {out, 1} = restore(ctx, [command, ctx.age_dump], drill_url(), extra), command
-        assert out =~ "is encrypted (age); this release can't decrypt it", command
-        assert out =~ "It has no sidecar, so run restore.sh on the decrypted file", command
+        assert out =~ "is encrypted (age), and no key is set to decrypt it", command
+        assert out =~ "It has no sidecar. If you decrypt by hand, run restore.sh", command
         refute out =~ "WARNING", command
         refute File.exists?(ctx.log), command
       end
@@ -1178,6 +1181,343 @@ defmodule KilnCMS.Scripts.RestoreDbTest do
       assert out =~ "kiln-db-20261112-000000.dump.age: OK"
       assert out =~ "is encrypted (age)"
       refute File.exists?(ctx.log)
+    end
+  end
+
+  # #3824, with a key: the dump is checked against its sidecar, decrypted once
+  # into nothing (which authenticates all of it), then streamed into
+  # pg_restore for the listing and the load. Nothing decrypted is written to
+  # disk, and the key is in no argv and no output. `age` is the stub in
+  # `KilnCMS.Test.AgeStub` (CI has no age 1.3); the last test runs the real
+  # one where it is installed.
+  describe "an encrypted dump with a key (#3824)" do
+    if !(System.find_executable("sha256sum") || System.find_executable("shasum")),
+      do: @describetag(skip: "needs sha256sum or shasum on PATH")
+
+    setup ctx do
+      age_log = Path.join(ctx.tmp, "age.log")
+      AgeStub.install!(ctx.bin, log: age_log)
+
+      # More than a pipe buffer, so a reader that stops early would leave age
+      # to die of SIGPIPE.
+      plaintext = :crypto.strong_rand_bytes(300_000)
+      dir = Path.join(ctx.tmp, "backups/db")
+      File.mkdir_p!(dir)
+      dump = Path.join(dir, "kiln-db-20261112-000000.dump.age")
+      File.write!(dump, AgeStub.seal(plaintext))
+      sidecar = Path.join(dir, "kiln-db-20261112-000000.sha256")
+      :ok = Checksum.write_sidecar(sidecar, [{Path.basename(dump), sha256(dump)}])
+
+      key = Path.join(ctx.tmp, "restore.key")
+      File.write!(key, "# a comment\n#{AgeStub.identity()}\n")
+
+      # pg_restore reads stdin as the real one does: --list only the start of
+      # it, a load all of it, into restored.bin.
+      restored = Path.join(ctx.tmp, "restored.bin")
+
+      stub!(ctx.bin, "pg_restore", """
+      #!/bin/sh
+      { printf '%s|%s' "pg_restore" "${PGPASSWORD--}"; printf '|%s' "$@"; echo; } >> "#{ctx.log}"
+      case " $* " in
+        *" --list "*) head -c 100 >/dev/null; exit 0 ;;
+      esac
+      cat > "#{restored}"
+      """)
+
+      %{
+        age_log: age_log,
+        plaintext: plaintext,
+        enc_dir: dir,
+        enc_dump: dump,
+        key: key,
+        restored: restored
+      }
+    end
+
+    test "RESTORE_IDENTITY_FILE: checked, authenticated, listed and loaded from a pipe", ctx do
+      for command <- ["db", "drill"] do
+        File.rm(ctx.log)
+        File.rm(ctx.restored)
+
+        assert {out, 0} =
+                 restore(ctx, [command, ctx.enc_dump], drill_url(), [
+                   {"RESTORE_IDENTITY_FILE", ctx.key}
+                 ]),
+               command
+
+        assert out =~ "kiln-db-20261112-000000.dump.age: OK", command
+
+        assert out =~
+                 "==> Decrypting kiln-db-20261112-000000.dump.age to check it " <>
+                   "(key from RESTORE_IDENTITY_FILE)",
+               command
+
+        assert File.read!(ctx.restored) == ctx.plaintext, command
+
+        # Both pg_restore calls read stdin: no file argument.
+        restores =
+          ctx.log |> File.read!() |> String.split("\n") |> Enum.filter(&(&1 =~ ~r/^pg_restore\|/))
+
+        assert [list, load] = restores, command
+        assert list =~ "|--list" and not (list =~ ".dump"), command
+        assert load =~ "|--dbname=" and not (load =~ ".dump"), command
+
+        assert_no_plaintext_and_no_key!(ctx, out)
+      end
+    end
+
+    test "the backup node's own key: BACKUP_ENCRYPTION_KEY_FILE, or the value", ctx do
+      for extra <- [
+            [{"BACKUP_ENCRYPTION_KEY_FILE", ctx.key}],
+            [{"BACKUP_ENCRYPTION_KEY", AgeStub.identity()}]
+          ] do
+        File.rm(ctx.restored)
+        [{var, _}] = extra
+        assert {out, 0} = restore(ctx, ["db", ctx.enc_dump], drill_url(), extra), var
+        assert out =~ "(key from #{var})", var
+        assert File.read!(ctx.restored) == ctx.plaintext, var
+        assert_no_plaintext_and_no_key!(ctx, out)
+      end
+    end
+
+    test "RESTORE_IDENTITY_FILE wins over the node's key", ctx do
+      extra = [
+        {"RESTORE_IDENTITY_FILE", ctx.key},
+        {"BACKUP_ENCRYPTION_KEY", AgeStub.other_identity()}
+      ]
+
+      assert {out, 0} = restore(ctx, ["db", ctx.enc_dump], drill_url(), extra)
+      assert out =~ "(key from RESTORE_IDENTITY_FILE)"
+    end
+
+    test "both of the node's key variables set: refused before the target", ctx do
+      extra = [
+        {"BACKUP_ENCRYPTION_KEY_FILE", ctx.key},
+        {"BACKUP_ENCRYPTION_KEY", AgeStub.identity()}
+      ]
+
+      assert {out, 1} = restore(ctx, ["db", ctx.enc_dump], drill_url(), extra)
+      assert out =~ "both BACKUP_ENCRYPTION_KEY and BACKUP_ENCRYPTION_KEY_FILE are set"
+      refute File.exists?(ctx.log)
+    end
+
+    test "a key file that isn't there: refused before the target", ctx do
+      extra = [{"RESTORE_IDENTITY_FILE", Path.join(ctx.tmp, "missing.key")}]
+      assert {out, 1} = restore(ctx, ["db", ctx.enc_dump], drill_url(), extra)
+      assert out =~ "RESTORE_IDENTITY_FILE does not name a readable file — nothing was restored"
+      refute File.exists?(ctx.log)
+    end
+
+    test "the wrong key: says so with its key id, and nothing is read or restored", ctx do
+      File.write!(ctx.key, AgeStub.other_identity() <> "\n")
+
+      assert {out, 1} =
+               restore(ctx, ["db", ctx.enc_dump], drill_url(), [
+                 {"RESTORE_IDENTITY_FILE", ctx.key}
+               ])
+
+      assert out =~
+               "could not decrypt kiln-db-20261112-000000.dump.age: it was encrypted to " <>
+                 "another key (this one's key id is #{AgeStub.key_id(AgeStub.other_identity())}), " <>
+                 "or its header is damaged (age: no identity matched any of the recipients) " <>
+                 "— nothing was restored"
+
+      refute_restored!(ctx)
+      refute out =~ AgeStub.other_identity()
+    end
+
+    test "a file cut short: damaged, and nothing is read or restored", ctx do
+      File.write!(ctx.enc_dump, binary_part(File.read!(ctx.enc_dump), 0, 1000))
+      File.rm!(Path.join(ctx.enc_dir, "kiln-db-20261112-000000.sha256"))
+
+      assert {out, 1} =
+               restore(ctx, ["db", ctx.enc_dump], drill_url(), [
+                 {"RESTORE_IDENTITY_FILE", ctx.key}
+               ])
+
+      assert out =~
+               "could not decrypt kiln-db-20261112-000000.dump.age: the file is damaged " <>
+                 "or cut short (age: failed to decrypt and authenticate payload chunk)"
+
+      refute_restored!(ctx)
+    end
+
+    test "a key file with stray spaces and a CR is read as the app reads it", ctx do
+      File.write!(ctx.key, "  #{AgeStub.identity()} \r\n")
+
+      assert {_out, 0} =
+               restore(ctx, ["db", ctx.enc_dump], drill_url(), [
+                 {"RESTORE_IDENTITY_FILE", ctx.key}
+               ])
+
+      assert File.read!(ctx.restored) == ctx.plaintext
+    end
+
+    test "a key age can't read is blamed on the key, not the backup", ctx do
+      File.write!(ctx.key, "not a key\n")
+
+      assert {out, 1} =
+               restore(ctx, ["db", ctx.enc_dump], drill_url(), [
+                 {"RESTORE_IDENTITY_FILE", ctx.key}
+               ])
+
+      assert out =~
+               "could not decrypt kiln-db-20261112-000000.dump.age: the key in " <>
+                 "RESTORE_IDENTITY_FILE could not be read"
+
+      refute out =~ "damaged"
+      refute_restored!(ctx)
+    end
+
+    test "a blank node key counts as unset", ctx do
+      assert {out, 1} =
+               restore(ctx, ["db", ctx.enc_dump], drill_url(), [{"BACKUP_ENCRYPTION_KEY", "  "}])
+
+      assert out =~ "no key is set to decrypt it"
+    end
+
+    test "age failing on a later pass (the file changed after its check) fails the restore",
+         ctx do
+      counter = Path.join(ctx.tmp, "age.count")
+      key = [{"RESTORE_IDENTITY_FILE", ctx.key}, {"STUB_AGE_COUNTER", counter}]
+
+      # Pass 1 checks the file, pass 2 lists it, pass 3 loads it.
+      File.rm(counter)
+
+      assert {out, 1} =
+               restore(ctx, ["db", ctx.enc_dump], drill_url(), [{"STUB_AGE_FAIL_ON", "2"} | key])
+
+      assert out =~
+               "pg_restore cannot read kiln-db-20261112-000000.dump.age — nothing was restored or ended"
+
+      File.rm(counter)
+
+      assert {out, status} =
+               restore(ctx, ["db", ctx.enc_dump], drill_url(), [{"STUB_AGE_FAIL_ON", "3"} | key])
+
+      assert status != 0
+
+      assert out =~
+               "age stopped part way through decrypting kiln-db-20261112-000000.dump.age"
+
+      assert out =~ "DO NOT SERVE THIS DATABASE"
+    end
+
+    test "an age older than 1.3: refused before the target", ctx do
+      AgeStub.install!(ctx.bin, old: true)
+
+      assert {out, 1} =
+               restore(ctx, ["db", ctx.enc_dump], drill_url(), [
+                 {"RESTORE_IDENTITY_FILE", ctx.key}
+               ])
+
+      assert out =~ "cannot read post-quantum keys: decrypting a backup needs age 1.3 or later"
+      refute File.exists?(ctx.log)
+    end
+
+    test "no age at all: refused before the target", ctx do
+      File.rm!(Path.join(ctx.bin, "age"))
+      File.rm!(Path.join(ctx.bin, "age-keygen"))
+      path = Enum.join([ctx.bin, "/usr/bin", "/bin"], ":")
+
+      assert {out, 1} =
+               restore(ctx, ["db", ctx.enc_dump], drill_url(), [
+                 {"RESTORE_IDENTITY_FILE", ctx.key},
+                 {"PATH", path}
+               ])
+
+      # A host with an older age in /usr/bin gets the other refusal.
+      assert out =~ "age is not installed: decrypting a backup needs age 1.3 or later" or
+               out =~ "cannot read post-quantum keys"
+
+      refute File.exists?(ctx.log)
+    end
+
+    unless ShellTools.bash32(),
+      do: @tag(skip: "needs bash 3.2 (/bin/bash on macOS, or KILN_BASH32)")
+
+    test "under bash 3.2", ctx do
+      assert {out, 0} =
+               restore(
+                 ctx,
+                 ["db", ctx.enc_dump],
+                 drill_url(),
+                 [{"BACKUP_ENCRYPTION_KEY", AgeStub.identity()}],
+                 ShellTools.bash32()
+               )
+
+      assert File.read!(ctx.restored) == ctx.plaintext
+      assert_no_plaintext_and_no_key!(ctx, out)
+    end
+
+    unless AgeStub.real_age(),
+      do: @tag(skip: "needs age 1.3 or later (age-keygen -pq) on PATH")
+
+    test "with the real age", ctx do
+      File.rm!(Path.join(ctx.bin, "age"))
+      File.rm!(Path.join(ctx.bin, "age-keygen"))
+      key = new_real_key!()
+      File.write!(ctx.key, key)
+
+      {recipient, 0} = System.cmd("age-keygen", ["-y", ctx.key])
+      plain = Path.join(ctx.tmp, "plain.bin")
+      File.write!(plain, ctx.plaintext)
+      {_, 0} = System.cmd("age", ["-r", String.trim(recipient), "-o", ctx.enc_dump, plain])
+      File.rm!(plain)
+      File.rm!(Path.join(ctx.enc_dir, "kiln-db-20261112-000000.sha256"))
+
+      assert {out, 0} =
+               restore(ctx, ["db", ctx.enc_dump], drill_url(), [
+                 {"RESTORE_IDENTITY_FILE", ctx.key}
+               ])
+
+      assert File.read!(ctx.restored) == ctx.plaintext
+      refute out =~ "AGE-SECRET-KEY"
+
+      # A wrong real key is told apart from a damaged file.
+      other = new_real_key!()
+      File.write!(ctx.key, other)
+
+      assert {out, 1} =
+               restore(ctx, ["db", ctx.enc_dump], drill_url(), [
+                 {"RESTORE_IDENTITY_FILE", ctx.key}
+               ])
+
+      assert out =~ "it was encrypted to another key (this one's key id is sha256:"
+    end
+
+    # age-keygen prints the public key on stderr: kept out of the test output.
+    defp new_real_key! do
+      {key, 0} = System.cmd("sh", ["-c", "age-keygen -pq 2>/dev/null"])
+      key
+    end
+
+    defp assert_no_plaintext_and_no_key!(ctx, out) do
+      assert ctx.enc_dir |> File.ls!() |> Enum.sort() ==
+               ["kiln-db-20261112-000000.dump.age", "kiln-db-20261112-000000.sha256"]
+
+      refute out =~ "AGE-SECRET-KEY"
+
+      # age got the key only through a pipe, and wrote nothing but /dev/null.
+      for line <- ctx.age_log |> File.read!() |> String.split("\n", trim: true) do
+        assert_age_call_safe!(line)
+      end
+    end
+
+    defp assert_age_call_safe!(line) do
+      refute line =~ "AGE-SECRET-KEY"
+      args = line |> String.split("|") |> tl()
+      pairs = Enum.zip(args, tl(args) ++ [nil])
+
+      for {"-i", value} <- pairs, do: assert(value =~ ~r{\A/dev/fd/\d+\z}, line)
+      for {"-o", value} <- pairs, do: assert(value == "/dev/null", line)
+    end
+
+    defp refute_restored!(ctx) do
+      calls = if File.exists?(ctx.log), do: File.read!(ctx.log), else: ""
+      refute calls =~ "pg_restore|"
+      refute calls =~ "createdb|"
+      refute File.exists?(ctx.restored)
     end
   end
 
@@ -1262,6 +1602,9 @@ defmodule KilnCMS.Scripts.RestoreDbTest do
         {"PGPASSWORD", nil},
         {"PGSSLMODE", nil},
         {"PGSSLROOTCERT", nil},
+        {"RESTORE_IDENTITY_FILE", nil},
+        {"BACKUP_ENCRYPTION_KEY", nil},
+        {"BACKUP_ENCRYPTION_KEY_FILE", nil},
         {"PATH", ctx.bin <> ":" <> System.get_env("PATH")}
       ]
 

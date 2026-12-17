@@ -29,6 +29,10 @@
   - the [C2SP CCTV age test kit](https://github.com/C2SP/CCTV/tree/main/age)
     at commit `4448f2097b`, committed under
     `test/support/fixtures/age_testkit`.
+- **Amended** (2026-12-16, [#3824](https://github.com/The-Verscienta/kiln_cms/issues/3824)):
+  readers ship before producers, and `age` is a requirement of the host
+  that runs `backup.sh` and `restore.sh`, not a pin in the image. See
+  **The next slices**.
 - **Changelog** — the release that ships the first slice, under Added. It
   encrypts nothing yet.
 
@@ -189,7 +193,9 @@ straight from the recipient to `:crypto.encapsulate_key/2`.
 - **Shelling out to an `age` binary from the app.** The binary is not in the
   image yet; pinning it is a later slice, for `backup.sh` and `restore.sh`.
   The in-app producers must not depend on a binary when OTP has every
-  primitive.
+  primitive. *Amended (2026-12-16):* it stays out of the image. The image
+  runs neither script, so `age` is a requirement of the host that runs them
+  (**The next slices**, item 2).
 - **age's X25519 recipients.** They are not quantum-safe, which #3824
   exists to fix.
 - **Operators supplying the expanded 2400-byte key** to avoid key
@@ -207,6 +213,13 @@ This record covers the whole feature. The first slice ships the format
 (`KilnCMS.Backups.Crypt` and its submodules), the configuration, the
 Settings rows and this record. It encrypts nothing. Still to come:
 
+*Amended (2026-12-16):* **readers before producers.** The owner's decision
+on #3824 is that the readers (item 2) ship before any producer (item 1), so
+that every release that can write an `.age` backup can also read one back,
+and a rollback never lands on a release that can't. Item 2 therefore lands
+first, in two changes in the same release: the shell readers, then the
+in-app ones.
+
 1. **Producers and the shell scripts, together.** The owner's decision on
    #2224 is that `backup.sh` and the app encrypt every artifact at creation
    in the same change, with checksums over the ciphertext. So this slice
@@ -215,7 +228,12 @@ Settings rows and this record. It encrypts nothing. Still to come:
      (`KilnCMS.Backups.MediaArchive`) and the pre-migrate and pre-operation
      backups (`KilnCMS.Backups.Before`);
    - `scripts/backup.sh`, with `age` 1.3 or later pinned in the Dockerfile
-     the way rclone is.
+     the way rclone is. *Amended (2026-12-16):* not in the Dockerfile. The
+     image runs neither `backup.sh` nor `restore.sh` (cron and restores run
+     the host's copy), and Debian trixie's `age` package is 1.2.1, which
+     has no post-quantum keys. `age` 1.3 or later is a requirement of the
+     host that runs the scripts, which check for it with a post-quantum
+     round trip before they decrypt.
 
    The producer workers are registered for argument scrubbing
    (`KilnCMS.SentryFilter`).
@@ -241,6 +259,17 @@ Settings rows and this record. It encrypts nothing. Still to come:
    stale `.….partial` directories a killed run left. The in-app restore,
    `restore.sh` and the backup CLI decrypt. Unencrypted chains keep
    restoring.
+
+   *Amended (2026-12-16):* there is no in-app restore. The readers are
+   Verify (`bin/backup verify`), the restore preflight
+   (`bin/backup preflight`), `scripts/restore.sh` (`db`, `drill`, `media`)
+   and `scripts/backup.sh verify`. The shell readers landed first: they
+   stream through the host's `age` (the key from `RESTORE_IDENTITY_FILE`, or
+   the node's own `BACKUP_ENCRYPTION_KEY_FILE` / `BACKUP_ENCRYPTION_KEY`),
+   decrypt each file once into nothing to authenticate all of it before
+   anything reads it, and write no decrypted copy to disk. `age` is a host
+   requirement for them, not an image pin (item 1). The in-app readers
+   decrypt with `KilnCMS.Backups.Crypt` in a change of their own.
 3. **Setup.** A setup step generates a key, shows it once, asks the operator
    to confirm they saved it, and explains recipient mode with an offline key.
    Also `docs/secrets-rotation.md`: rotating means a new recipient for new
