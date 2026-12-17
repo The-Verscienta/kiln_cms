@@ -138,6 +138,7 @@ defmodule KilnCMS.Backups.Chain do
     Heartbeat,
     Importer,
     Interrupts,
+    JobStep,
     Lock,
     Manifest,
     Markers,
@@ -151,6 +152,7 @@ defmodule KilnCMS.Backups.Chain do
     WorkState
   }
 
+  alias KilnCMS.Backups.Crypt.Config, as: CryptConfig
   alias KilnCMS.Backups.Run.Changes.Normalize
   alias KilnCMS.Repo
   alias KilnCMS.Types.UnknownAtom
@@ -173,7 +175,8 @@ defmodule KilnCMS.Backups.Chain do
           stamp: String.t() | nil,
           dir_id: String.t() | nil,
           trigger: String.t() | nil,
-          resume: String.t() | nil
+          resume: String.t() | nil,
+          sealed?: boolean()
         }
 
   @doc "Seconds without a beat after which a node's step is reclaimed."
@@ -609,7 +612,7 @@ defmodule KilnCMS.Backups.Chain do
   @spec begin_step(Oban.Job.t()) :: {:ok, lease()} | {:error, term()}
   def begin_step(%Oban.Job{id: id, args: args} = job) do
     {dir_id, on_disk} =
-      if args["step"] == "start",
+      if JobStep.base(args["step"]) == "start",
         do: {DirId.current(), stamps_on_disk()},
         else: {:not_start, MapSet.new()}
 
@@ -622,7 +625,7 @@ defmodule KilnCMS.Backups.Chain do
 
   defp claim_step(row, %Oban.Job{id: job_id, attempt: attempt, args: %{"step" => step}}, found) do
     with :ok <- not_earlier(row, job_id, attempt),
-         {:ok, fields, dir_id} <- start_fields(row, step, found) do
+         {:ok, fields, dir_id} <- start_fields(row, JobStep.base(step), found) do
       fields =
         Map.merge(fields, %{
           executing_boot_id: Backups.boot_id(),
@@ -631,7 +634,9 @@ defmodule KilnCMS.Backups.Chain do
         })
 
       row = write!(&Backups.mark_backup_lock_executing!/3, row, fields)
-      {:ok, %{lease(row, job_id) | dir_id: dir_id, attempt: attempt}}
+
+      {:ok,
+       %{lease(row, job_id) | dir_id: dir_id, attempt: attempt, sealed?: JobStep.sealed?(step)}}
     end
   end
 
@@ -649,7 +654,7 @@ defmodule KilnCMS.Backups.Chain do
 
   defp current?(row, args, job_id) do
     row.chain_id != nil and row.chain_id == args["chain"] and
-      to_string(row.step) == args["step"] and row.part == args["part"] and
+      to_string(row.step) == JobStep.base(args["step"]) and row.part == args["part"] and
       row.step_job_id == job_id
   end
 
@@ -728,7 +733,8 @@ defmodule KilnCMS.Backups.Chain do
       stamp: row.stamp,
       dir_id: row.dir_id,
       trigger: row.trigger,
-      resume: row.resume_stamp
+      resume: row.resume_stamp,
+      sealed?: false
     }
   end
 
@@ -1064,10 +1070,16 @@ defmodule KilnCMS.Backups.Chain do
 
   # `"components"` nil is everything. A node from before #2219 ignores the
   # three keys, and backs up everything.
+  #
+  # A resume's start is sealed (`JobStep`, #3824) while this node has backup
+  # encryption configured: an older release would resume the stamp in
+  # plaintext, and here a resume runs only with the encryption its run
+  # started with (`Steps`), so a plaintext stamp is refused either way. A
+  # fresh start is never sealed: the run's encryption is decided in it.
   defp start_args(chain, req, folded, requested_at) do
     %{
       "chain" => chain,
-      "step" => "start",
+      "step" => JobStep.name("start", req.resume != nil and CryptConfig.configured?()),
       "part" => nil,
       "trigger" => req.trigger,
       "resume" => req.resume,
@@ -1079,10 +1091,13 @@ defmodule KilnCMS.Backups.Chain do
     }
   end
 
+  # Sealed when the run is encrypted (`JobStep`, #3824): `lease.sealed?` is
+  # what the step's `state.json` records (`Steps`), which for the start step
+  # is what it has just decided.
   defp step_args(lease, step, part) do
     %{
       "chain" => lease.chain,
-      "step" => step,
+      "step" => JobStep.name(step, lease.sealed?),
       "part" => part,
       "stamp" => lease.stamp,
       "dir" => lease.dir_id,

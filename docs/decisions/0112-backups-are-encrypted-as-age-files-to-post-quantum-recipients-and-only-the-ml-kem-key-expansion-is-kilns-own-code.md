@@ -295,11 +295,18 @@ in-app ones.
      `KilnCMS.Jobs.PrivateArgs.frames_private?/1` names
      `KilnCMS.Backups.StepWorker`, and `KilnCMS.SentryFilter` drops its
      stack frames' variables, which can hold the plaintext being sealed.
-   - **Residual.** A node on an older release ignores the setting and
-     writes plaintext, including for the steps it picks up of a backup a
-     newer node started; so does a rollback to 1.16.x with the setting kept.
-     Operators turn encryption on once every node runs a release that
-     encrypts.
+   - **Older nodes.** Every step of an encrypted backup after its start is
+     queued as `sealed:<step>` (`KilnCMS.Backups.JobStep`); the lock row
+     keeps the plain step. A release from before this one doesn't know the
+     name, so its unknown-step guard (#2225) snoozes such a job and then
+     cancels it, writing nothing, instead of running it in plaintext. A step
+     whose job name and `state.json` disagree on encryption fails the
+     backup.
+   - **Residual.** A node on an older release ignores the setting for the
+     backups it starts or resumes itself; so does a rollback to 1.16.x with
+     the setting kept. Operators turn encryption on once every node runs a
+     release that encrypts, and don't resume an encrypted backup from an
+     older node.
 2. **Readers.** `KilnCMS.Backups.Verify` decrypts and checks the dump in key
    mode, and says it can't in recipient mode. Before decrypting, it removes
    stale `.….partial` directories a killed run left. The in-app restore,

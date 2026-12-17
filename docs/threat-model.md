@@ -3572,9 +3572,13 @@ above), and so are backups taken before encryption was set.
   per parse of the operator's own key, never on attacker input; it is
   checked against the age spec's example and the CCTV vectors. (3) *Losing
   the key loses the backups*, by design: there is no escrow. (4) *A node on
-  an older release writes plaintext.* It ignores the setting, including for
-  the steps it picks up of a run a newer node started, and a rollback to
-  1.16.x with the setting kept writes plaintext without saying so.
+  an older release ignores the setting* for the backups it starts or
+  resumes itself, and a rollback to 1.16.x with the setting kept writes
+  plaintext without saying so. It can't run a step of a backup a newer node
+  started encrypted: those are queued as `sealed:<step>`
+  (`KilnCMS.Backups.JobStep`), which an older release's unknown-step guard
+  (#2225) snoozes and then cancels, writing nothing. Its own resume of an
+  encrypted backup still rebuilds it in plaintext.
 
 ### Accounts held after a database restore
 

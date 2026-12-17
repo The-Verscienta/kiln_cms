@@ -66,8 +66,8 @@ Every summary line below that was shortened links to its own entry there.
 - **`BACKUP_ENCRYPTION_RECIPIENT` and `BACKUP_ENCRYPTION_KEY` together now allow at most 16 keys (each counted once, the key's own included); a node set with more doesn't boot.**
   Remove some before upgrading; `scripts/backup.sh` refuses the same count. No migration; rolling back lifts the cap.
   ([#3930](https://github.com/The-Verscienta/kiln_cms/pull/3930), part of [#3824](https://github.com/The-Verscienta/kiln_cms/issues/3824) · [long form](docs/changelog/unreleased.md#backup-encryption-recipient-cap-upgrade))
-- **Turn backup encryption on only after every node runs this release, and finish or cancel running backups before a mixed-version deploy or a rollback: an older node writes plaintext, also for the steps it picks up of a backup this release started.**
-  Rolled back to 1.16.x with encryption set, backups are silently plaintext again. No migration.
+- **Turn backup encryption on only after every node runs this release: an older node ignores the setting for the backups it starts or resumes itself. It refuses the later steps of a backup this release started encrypted, which then end canceled, never plaintext.**
+  Rolled back to 1.16.x with encryption set, new backups are silently plaintext again; don't resume an encrypted backup from an older node. No migration.
   ([#3930](https://github.com/The-Verscienta/kiln_cms/pull/3930), part of [#3824](https://github.com/The-Verscienta/kiln_cms/issues/3824) · [long form](docs/changelog/unreleased.md#backup-encryption-mixed-versions-upgrade))
 
 - **With a human-verification provider, browser password sign-ins are now asked for the check while failed sign-ins across many accounts are past the alert's thresholds (50 unresolved addresses or 500 failures in 15 minutes); browsers that signed in to that account before are not. On by default: set `KILN_SIGN_IN_INSTANCE_CHALLENGE=false` to keep only the alert.**

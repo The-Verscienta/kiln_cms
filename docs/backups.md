@@ -7384,10 +7384,12 @@ plus the server key's own in key mode. More stops the boot (and
 #### Before you turn encryption on
 
 - **Every node runs this release.** A node on an older release ignores the
-  setting and writes plaintext. That includes the steps it runs of a backup
-  that a newer node started: in a cluster where some nodes are not yet
-  upgraded, part of an encrypted backup could be written in plaintext.
-  Upgrade every node, then set the variables.
+  setting: a backup it starts, or resumes, is written in plaintext. It can't
+  run a step of a backup a newer node started encrypted (those steps are
+  queued under names older releases refuse; it gives them back and in the
+  end cancels them, writing nothing), so an encrypted backup is never
+  finished in plaintext. Upgrade every node, then set the variables, and
+  don't resume an encrypted backup from an older node.
 - **Every host that runs `scripts/backup.sh` has `age` 1.3 or later and
   `age-keygen` on `PATH`**, installed as in step 1 of
   [Restoring an encrypted backup](#restoring-an-encrypted-backup). With a

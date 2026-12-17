@@ -13,7 +13,8 @@ defmodule KilnCMS.Backups.EncryptedBackupTest do
   use KilnCMS.DataCase, async: false
 
   alias KilnCMS.Backups
-  alias KilnCMS.Backups.{Artifact, Checksum, Crypt, Manifest, WorkState}
+  alias KilnCMS.Backups.{Artifact, Checksum, Crypt, JobStep, Lock, Manifest, Progress, WorkState}
+  alias KilnCMS.Repo
   alias KilnCMS.Test.{BackupChain, BackupKeys, FakeAge, Sealer}
 
   @moduletag :capture_log
@@ -406,6 +407,225 @@ defmodule KilnCMS.Backups.EncryptedBackupTest do
       assert {:error, :encryption_changed} = BackupChain.resume(failed.stamp)
       assert snapshot(dir) == files_before
       refute Enum.any?(Map.keys(files_before), &String.ends_with?(&1, ".age"))
+    end
+  end
+
+  # -- the steps' job names (#3824) ----------------------------------------
+
+  # The step list every release since #2949 knows, `v1.16.1`'s included: its
+  # unknown-step guard (#2225) runs exactly this test on `args["step"]`.
+  @previous_steps ~w(start dump plan archive checksum prune offsite finish resend)
+
+  defp lock, do: Backups.backup_lock!(actor: Backups.system())
+
+  defp stored_step do
+    %{rows: [[step]]} = Repo.query!("SELECT step FROM backup_locks")
+    step
+  end
+
+  defp job_steps(chain), do: chain |> chain_jobs() |> Enum.map(& &1.args["step"])
+
+  defp chain_jobs(chain), do: BackupChain.step_jobs(chain: chain)
+
+  # Request a backup and run its steps one pass at a time, collecting what
+  # the lock row held (as stored, and as the progress read shows it) while
+  # each next step waited.
+  defp run_stepwise do
+    {:ok, %{status: :started, chain: chain}} = Backups.request([], Backups.system())
+    {chain, step_through([])}
+  end
+
+  defp step_through(seen) do
+    row = lock()
+
+    seen =
+      if row.chain_id,
+        do: [{stored_step(), row.step, Progress.lock(row).step} | seen],
+        else: seen
+
+    totals = BackupChain.drain(with_recursion: false, with_scheduled: true)
+    if Enum.sum(Map.values(totals)) == 0, do: Enum.reverse(seen), else: step_through(seen)
+  end
+
+  # Stopped at its `dump` job: the start step has run.
+  defp at_dump! do
+    {:ok, %{status: :started, chain: chain}} = Backups.request([], Backups.system())
+    %{success: 1} = BackupChain.drain(with_recursion: false, with_scheduled: false)
+    %{step: :dump, stamp: stamp, step_job_id: job_id} = lock()
+    %{chain: chain, stamp: stamp, job_id: job_id}
+  end
+
+  defp rename_job!(id, step) do
+    Repo.query!(
+      "UPDATE oban_jobs SET args = jsonb_set(args, '{step}', to_jsonb($2::text)) WHERE id = $1",
+      [id, step]
+    )
+  end
+
+  describe "the steps' job names" do
+    test "an encrypted run's every step after its start is sealed; the lock keeps the base step",
+         %{dir: dir, key: key, offline: offline} do
+      encrypt!(key, offline)
+      {chain, seen} = run_stepwise()
+
+      assert [%{status: :succeeded}] = runs()
+      assert Manifest.read(dir).ok
+
+      assert ["start" | later] = job_steps(chain)
+      assert later != []
+      assert Enum.all?(later, &String.starts_with?(&1, "sealed:"))
+      assert Enum.all?(later, &JobStep.known?/1)
+
+      # None is a step a release from before #3824 knows: its guard refuses
+      # every one of them (see "an older release" below).
+      assert Enum.map(Lock.steps(), &Atom.to_string/1) == @previous_steps
+      assert Enum.all?(later, &(&1 not in @previous_steps))
+
+      # The bases are the plaintext chain's steps, in its order.
+      assert Enum.map(later, &JobStep.base/1) |> Enum.uniq() ==
+               ~w(dump plan archive checksum prune offsite finish)
+
+      # The lock row held the base step throughout, stored and read, and the
+      # progress (what the Backups page shows) names it.
+      assert length(seen) == length(job_steps(chain))
+
+      for {stored, step, progress} <- seen do
+        assert stored in @previous_steps
+        assert step in Lock.steps()
+        assert progress == step
+      end
+    end
+
+    test "a plaintext run keeps the plain names", %{dir: dir} do
+      plaintext!()
+      {chain, seen} = run_stepwise()
+
+      assert [%{status: :succeeded}] = runs()
+      assert Manifest.read(dir).ok
+      steps = job_steps(chain)
+      assert Enum.all?(steps, &(&1 in @previous_steps))
+      refute Enum.any?(steps, &JobStep.sealed?/1)
+      assert Enum.all?(seen, fn {stored, _step, _progress} -> stored in @previous_steps end)
+    end
+
+    test "while an encrypted run waits at a sealed step, the in-flight read names the base step",
+         %{key: key, offline: offline} do
+      encrypt!(key, offline)
+      %{chain: chain, job_id: id} = at_dump!()
+
+      assert %{args: %{"step" => "sealed:dump"}} = Repo.get!(Oban.Job, id)
+      assert stored_step() == "dump"
+      assert %{chain: ^chain, step: :dump} = Backups.in_flight(details: true)
+      assert %{step: :dump} = Progress.lock(lock())
+    end
+
+    test "a resume of an encrypted run is sealed from its start on", %{
+      base: base,
+      key: key,
+      offline: offline
+    } do
+      encrypt!(key, offline)
+      gate = gate_tar(base)
+      File.write!(gate, "")
+      assert {:error, _} = BackupChain.run()
+      File.rm!(gate)
+      [failed] = runs()
+
+      {:ok, %{status: :started, chain: chain}} =
+        Backups.request([resume: failed.stamp], Backups.system())
+
+      BackupChain.drain()
+      assert [%{status: :succeeded}] = runs()
+      steps = job_steps(chain)
+      assert hd(steps) == "sealed:start"
+      assert Enum.all?(steps, &JobStep.sealed?/1)
+    end
+
+    test "a resume with encryption off keeps the plain start", %{base: base} do
+      plaintext!()
+      gate = gate_tar(base)
+      File.write!(gate, "")
+      assert {:error, _} = BackupChain.run()
+      File.rm!(gate)
+      [failed] = runs()
+
+      {:ok, %{status: :started, chain: chain}} =
+        Backups.request([resume: failed.stamp], Backups.system())
+
+      BackupChain.drain()
+      assert [%{status: :succeeded}] = runs()
+      assert Enum.all?(job_steps(chain), &(&1 in @previous_steps))
+    end
+
+    test "a plain job for an encrypted run fails it, writing nothing", %{
+      dir: dir,
+      key: key,
+      offline: offline
+    } do
+      encrypt!(key, offline)
+      %{stamp: stamp, job_id: id} = at_dump!()
+      # As an older release's own resume of the stamp would enqueue it.
+      rename_job!(id, "dump")
+      before = snapshot(dir)
+
+      assert %{cancelled: 1} = BackupChain.drain(with_recursion: false, with_scheduled: false)
+
+      assert snapshot(dir) == before
+      assert files(dir, "db") == []
+      refute File.exists?(Path.join(dir, "manifest.json"))
+      assert %{state: "cancelled"} = Repo.get!(Oban.Job, id)
+      assert %{chain_id: nil} = lock()
+
+      assert [%{stamp: ^stamp, status: :failed, error: error}] = runs()
+      assert error =~ "queued as plaintext"
+      assert error =~ "records an encrypted backup"
+    end
+
+    # A release from before #3824 runs `known_step/1` with the list above,
+    # which no sealed name is in. What its guard then does is driven here
+    # with a sealed name this release doesn't know either: the same path.
+    test "an older release's guard snoozes a sealed step, then cancels it, touching nothing",
+         %{dir: dir, key: key, offline: offline} do
+      encrypt!(key, offline)
+      %{stamp: stamp, job_id: id} = at_dump!()
+      assert %{args: %{"step" => "sealed:dump"} = args} = Repo.get!(Oban.Job, id)
+      refute args["step"] in @previous_steps
+
+      rename_job!(id, "sealed:delete")
+      before = snapshot(dir)
+      row = lock()
+
+      assert %{snoozed: 1} = BackupChain.drain(with_recursion: false, with_scheduled: false)
+      assert %{state: "scheduled", attempt: 0} = Repo.get!(Oban.Job, id)
+
+      Repo.query!(
+        "UPDATE oban_jobs SET state = 'available', scheduled_at = now(), attempt = 3, " <>
+          ~s|meta = '{"snoozed": 20}' WHERE id = $1|,
+        [id]
+      )
+
+      assert %{cancelled: 1} = BackupChain.drain(with_recursion: false, with_scheduled: false)
+      assert snapshot(dir) == before
+      assert files(dir, "db") == []
+      assert %{epoch: epoch, executing_job_id: executing, step: :dump} = lock()
+      assert {epoch, executing} == {row.epoch, row.executing_job_id}
+      assert [%{stamp: ^stamp, status: :running}] = runs()
+    end
+
+    test "a sealed job for a plaintext run fails it, writing nothing", %{dir: dir} do
+      plaintext!()
+      %{stamp: stamp, job_id: id} = at_dump!()
+      rename_job!(id, "sealed:dump")
+      before = snapshot(dir)
+
+      assert %{cancelled: 1} = BackupChain.drain(with_recursion: false, with_scheduled: false)
+
+      assert snapshot(dir) == before
+      assert files(dir, "db") == []
+      assert %{chain_id: nil} = lock()
+      assert [%{stamp: ^stamp, status: :failed, error: error}] = runs()
+      assert error =~ "queued as encrypted"
+      assert error =~ "records a plaintext backup"
     end
   end
 

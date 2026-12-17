@@ -87,6 +87,12 @@ defmodule KilnCMS.Backups.Steps do
   chain's) fails the backup without writing a manifest: it has nothing to say
   about the files, and must not overwrite a good manifest with nothing.
 
+  An encrypted run's steps after its start are enqueued under their sealed
+  names (`KilnCMS.Backups.JobStep`, #3824), which releases from before #3824
+  refuse rather than run in plaintext. A step whose job name and `state.json`
+  disagree on whether the run is encrypted fails the backup the same way,
+  writing nothing.
+
   ## Failing
 
   A step that fails is retried (`StepWorker`'s four attempts, 1/5/15 minutes
@@ -200,9 +206,11 @@ defmodule KilnCMS.Backups.Steps do
 
     case WorkState.read(work_dir) do
       {:ok, state} ->
-        if WorkState.chain(state) == lease.chain,
-          do: run_step(lease, job, state),
-          else: lost_state(lease, :foreign_state)
+        cond do
+          WorkState.chain(state) != lease.chain -> lost_state(lease, :foreign_state)
+          sealed_run?(state) != lease.sealed? -> sealing_mismatch(lease, state)
+          true -> run_step(lease, job, state)
+        end
 
       {:error, :no_state} when lease.step == "finish" ->
         finish_interrupted(lease)
@@ -981,6 +989,35 @@ defmodule KilnCMS.Backups.Steps do
       "The backup's work state (.work/#{lease.stamp}/state.json) is missing or belongs to " <>
         "another backup; nothing more can be done for this one"
 
+    give_up(lease, reason, error)
+  end
+
+  # Whether the run is encrypted (#3824): its `state.json` records an
+  # encryption. A record that can't be read counts: no step treats it as
+  # plaintext.
+  defp sealed_run?(state), do: WorkState.encryption(state) != nil
+
+  # A step whose job name (`JobStep`) says the run is encrypted when its
+  # `state.json` says it isn't, or the other way round (#3824). Only a job
+  # this release didn't enqueue gets here: one an older release enqueued
+  # after its own resume of an encrypted stamp, say. Which of the two is
+  # right is not guessed: nothing is written, the run fails, as `lost_state/2`.
+  defp sealing_mismatch(lease, state) do
+    {job, run} =
+      if lease.sealed?,
+        do: {"encrypted", "a plaintext backup"},
+        else: {"plaintext", "an encrypted backup"}
+
+    error =
+      "This step was queued as #{job} but its work state (.work/#{lease.stamp}/state.json) " <>
+        "records #{run}, so one of them comes from another release or another run. Nothing " <>
+        "was written for it; start a fresh backup" <>
+        if(sealed_run?(state), do: " from a server on this release", else: "")
+
+    give_up(lease, :sealing_mismatch, error)
+  end
+
+  defp give_up(lease, reason, error) do
     Logger.error("Backup FAILED: #{error}")
 
     lease.stamp
@@ -1108,7 +1145,10 @@ defmodule KilnCMS.Backups.Steps do
         # never the backup.
         _ = record_progress(ctx, rec)
 
-        case Chain.advance(lease, step, part) do
+        # The next job is named for what the state just written records
+        # (`JobStep`, #3824): the start step's decision, and the same one for
+        # every step after it (`perform/2` refuses one that disagrees).
+        case Chain.advance(%{lease | sealed?: not ctx.resend? and sealed_run?(state)}, step, part) do
           :ok -> :ok
           {:error, :superseded} -> {:cancel, :superseded}
           {:error, reason} -> retry_or_fail(ctx, lease, job, state, rec, reason)
