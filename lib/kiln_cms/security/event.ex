@@ -115,7 +115,19 @@ defmodule KilnCMS.Security.Event do
     # away on a site, by an admin's save, a membership edit or create, or the
     # billing recompute. Never written for a write that left the set as it
     # was, nor by erasure. The target is the account.
-    :audiences_changed
+    :audiences_changed,
+    # The site's own security log retention window saved or reset, by an
+    # admin or with no actor (the server). Every write, unchanged ones
+    # included; one that shortens the window also raises notices
+    # (`KilnCMS.CMS.Changes.RecordSecurityLogRetentionChange`). The target is
+    # the settings row.
+    :security_log_retention_changed,
+    # A write made with an API key that changes the public site at once: a
+    # tag, category or tag group created or changed, or a payload link
+    # created, changed or removed. Recorded in the write's transaction, for
+    # every key and surface (`KilnCMS.CMS.Changes.RecordApiKeyLiveWrite`).
+    # The actor is the key's owner; the target is the record written.
+    :api_key_live_write
   ]
 
   # The only metadata keys each type may carry. None names a person: who is in
@@ -148,14 +160,17 @@ defmodule KilnCMS.Security.Event do
     invitation_revoked: ~w(role),
     elevation_granted: ~w(role minutes level via),
     # `via` is "rotate" for a key minted by rotating the previous one.
-    api_key_created: ~w(name scope via),
+    # `live_writes`: whether the key may make MCP writes that go live at once.
+    api_key_created: ~w(name scope via live_writes),
     api_key_revoked: ~w(name),
     sso_config_changed: ~w(provider change),
     # `created` / `updated` / `deleted` / `prune` / `data_loss` only for the
     # field-definition import screen (#2438): how many rows it wrote, and
     # whether the admin confirmed pruning or a change that drops values.
     org_setting_changed: ~w(setting created updated deleted prune data_loss),
-    ip_auto_blocked: ~w(reason count window_minutes block_minutes),
+    # `fetch_metadata`: true when the tripping request carried browser Fetch
+    # Metadata, a client claim (`KilnCMS.Security.ScannerGuard`).
+    ip_auto_blocked: ~w(reason count window_minutes block_minutes fetch_metadata),
     session_idle_expired: ~w(timeout_minutes tier surface),
     all_sessions_revoked: ~w(count except_self),
     # `count`: this site's browser sessions and app tokens signed out.
@@ -217,7 +232,24 @@ defmodule KilnCMS.Security.Event do
     # `via`: "console" (the audiences panel), "edit" (a membership edit),
     # "create" (a new membership), "billing" (the entitlement recompute) or
     # "legacy_carry" (a legacy account's first membership).
-    audiences_changed: ~w(added removed audiences previous_audiences via)
+    audiences_changed: ~w(added removed audiences previous_audiences via),
+    # `days` / `previous_days`: the window as stored after and before the
+    # write (the default, 365, with no row; after a reset, the default).
+    # `effective_days` / `previous_effective_days`: what each gave once the
+    # floor applied, `0` being forever. `change`: "lowered", "raised" or
+    # "unchanged", from the effective windows. `via`: "admin" (a person's
+    # write) or "server" (no actor).
+    security_log_retention_changed:
+      ~w(days previous_days effective_days previous_effective_days change via),
+    # `key_id` / `key_name`: the key the write came through. `surface`: "mcp"
+    # or "api". `action`: "created", "updated" or "deleted". A taxonomy write
+    # carries `from_name` / `from_slug` (an update) and `to_name` / `to_slug`;
+    # a link carries `source_state` (its source record's state) and
+    # `from_label` / `to_label`. Values are cut at the usual length: a long
+    # label, a description or link metadata is not kept here. At most eight
+    # of these are ever set on one event.
+    api_key_live_write:
+      ~w(key_id key_name surface action from_name to_name from_slug to_slug source_state from_label to_label)
   }
 
   @max_metadata_keys 8

@@ -166,7 +166,9 @@ defmodule KilnCMS.CMS.Taxonomy do
     # Every write dispatches its webhook (#1965). These three are the only write
     # actions a taxonomy resource has, so they are the whole surface. A rename
     # also drops the site's delivery payloads (#2765): an SEO pattern can put
-    # the category's name in a page's `<title>`.
+    # the category's name in a page's `<title>`. A create or update made with
+    # an API key is recorded in the security log, in the write's transaction
+    # (`RecordApiKeyLiveWrite`): the row is public the moment it commits.
     update_action =
       if atomic_update? do
         quote do
@@ -174,6 +176,7 @@ defmodule KilnCMS.CMS.Taxonomy do
             primary? true
             change {KilnCMS.CMS.Changes.NotifyTaxonomyWebhooks, event: "updated"}
             change KilnCMS.CMS.Changes.BustTaxonomyPayloads
+            change {KilnCMS.CMS.Changes.RecordApiKeyLiveWrite, event: "updated"}
           end
         end
       else
@@ -183,6 +186,7 @@ defmodule KilnCMS.CMS.Taxonomy do
             require_atomic? false
             change {KilnCMS.CMS.Changes.NotifyTaxonomyWebhooks, event: "updated"}
             change KilnCMS.CMS.Changes.BustTaxonomyPayloads
+            change {KilnCMS.CMS.Changes.RecordApiKeyLiveWrite, event: "updated"}
           end
         end
       end
@@ -261,6 +265,7 @@ defmodule KilnCMS.CMS.Taxonomy do
         create :create do
           primary? true
           change {KilnCMS.CMS.Changes.NotifyTaxonomyWebhooks, event: "created"}
+          change {KilnCMS.CMS.Changes.RecordApiKeyLiveWrite, event: "created"}
         end
 
         # Hard delete: taxonomy has no archival. Declared rather than defaulted
@@ -335,6 +340,18 @@ defmodule KilnCMS.CMS.Taxonomy do
 
         policy action_type(:destroy) do
           forbid_if AshAuthentication.Checks.UsingApiKey
+          authorize_if always()
+        end
+
+        # A rename over `/mcp` is live at once (taxonomy has no draft), so it
+        # takes a key minted with the live-writes capability, whoever owns
+        # the key — above the `OrgAdmin` rule for the same reason as above. A
+        # key without it is not offered `update_tag` / `update_category` at
+        # all (`Checks.McpKeyWithoutLiveWrites`). Creating stays a plain
+        # write, recorded but not gated: a new term changes no page that is
+        # already published.
+        policy action(:update) do
+          forbid_if KilnCMS.Accounts.Checks.McpKeyWithoutLiveWrites
           authorize_if always()
         end
 

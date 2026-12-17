@@ -186,6 +186,42 @@ slows. Any sustained non-zero rate is worth an alert: it means a flood from
 many addresses, or tasks running slowly because the database is; check both
 before anything else.
 
+## Mail withheld from anonymous requests
+
+Two mails go to an address a visitor without an account types in: the
+newsletter's confirmation link and a form's autoresponder. Each has a budget
+per address and hourly ceilings per site and for the deployment
+(`KILN_ANONYMOUS_MAIL_SITE_HOURLY`, `KILN_ANONYMOUS_MAIL_INSTANCE_HOURLY`,
+`KILN_NEWSLETTER_CONFIRM_ADDRESS_DAILY`; see
+[environment variables](environment-variables.md#mail-a-visitor-can-make-kiln-send)).
+A mail past any of them is withheld without telling the visitor or the
+editor, so these signals are the only way to see it:
+
+| Event | Measurement | Metadata |
+|-------|-------------|----------|
+| `[:kiln_cms, :anonymous_mail, :withheld]` | `count`, always `1` | `purpose`: `:newsletter` or `:form_autoresponder`; `scope`: `:address` (the address's own budget), `:site` or `:instance` (the hourly ceilings) |
+
+The event never carries the address or the site. It is emitted once per
+withheld mail and is not exported to Prometheus; attach a handler with
+`:telemetry.attach/4` to count it.
+
+A full ceiling also logs a warning that names the site and the limit, at most
+once a minute per node for each purpose and scope:
+
+```text
+Withheld a newsletter confirmation mail from site 0c4d6e2a-8b7f-4a19-b3e5-71f2c9d0a6b4: the per-site ceiling of 300 an hour is reached. Further mail of this kind is withheld until the hour turns; this is logged at most once a minute.
+```
+
+An address over its own budget is logged without the address: at `info`
+inside the ten-minute window, at `warning` once a day's budget is spent
+("Withheld a newsletter confirmation mail: …", "Withheld a form autoresponder:
+…").
+
+A `:site` or `:instance` refusal means a real reader may not be getting their
+link until the clock hour turns. If the site's own traffic explains it, raise
+the ceiling; if not, the sign-ups or submissions are worth a look at the
+request log.
+
 ## Sessions refused for held accounts
 
 After a database restore, staff accounts are held until a platform admin
@@ -215,6 +251,24 @@ A request whose task fails logs `Sign-in unlock request failed: <error
 module>` or `Sign-in unlock request exited`, at `warning`, and never the
 address. A mailed link, a redeemed one and a refused one are recorded in the
 site's [security log](security-events.md#what-is-recorded), not as telemetry.
+
+## MCP calls to tools a key was not given
+
+`/mcp` offers `update_tag`, `update_category`, `create_content_link` and
+`update_content_link` only to an API key minted with
+[Live writes](mcp.md#live-writes). A `tools/call` naming one of them from any
+other key is answered `Tool not found` before any action runs, and emits
+`[:kiln_cms, :mcp, :live_write_refused]` (`KilnCMSWeb.Mcp.LiveWrites`):
+
+| Measurement | Metadata |
+|---|---|
+| `count`, always `1` | `tool_name`, `key_id`, `key_access` (`:read`, `:read_write` or `:draft_write`), `tenant` |
+
+The tool's arguments are never included. The event is not in
+`KilnCMSWeb.Telemetry.metrics/0`; attach a `:telemetry` handler to count it.
+A key that keeps asking for tools it was not given is worth a look: its
+client may be a model steered by text it read in your content. Nothing was
+written, so the call is not in the security log.
 
 ## Delivery client classes
 
@@ -547,6 +601,44 @@ A missing site key or secret is not a boot warning: it is logged ("... has no
 site key (CHALLENGE_SITE_KEY) ...") at most once a minute per node, when a
 page first asks.
 
+## Failed sign-ins across many accounts
+
+The failed sign-in count across accounts
+([human-verification.md](human-verification.md#failed-sign-ins-across-many-accounts))
+emits one event. It is not in `KilnCMSWeb.Telemetry.metrics/0`, so it does
+not reach Prometheus: attach a `:telemetry` handler to count it. No email
+address, client address, network or account is ever in it.
+
+| Event | Measurements | Metadata |
+|-------|--------------|----------|
+| `[:kiln_cms, :sign_in, :velocity]` | `count` (always `1`) | `event`, and more by `event` (below) |
+
+- `event: :failure` -- a password sign-in failed on its credentials and was
+  counted. Also `first_seen` (`true` when it is the window's first failure
+  for that email address) and `network` (`:counted`, or `:skipped` when
+  there is no client address or it is never a network: loopback, private,
+  shared, unique-local, link-local or in `TRUSTED_PROXIES`).
+- `event: :release` -- an email address with a failure in the window signed
+  in, resolving it for the installation. Once per address per window.
+- `event: :network_pressure` -- a browser sign-in needed the check because of
+  its network alone (the per-account and per-address counts had not asked
+  for it). Only where a usable provider applies.
+- `event: :threshold` -- the installation crossed a threshold and this node
+  recorded the window's `sign_in_velocity_exceeded` event. Also `reason`:
+  `:distinct` (unresolved addresses) or `:failures` (failures in all). At
+  most once per window across the cluster.
+
+A steady rate of `:network_pressure` means people on some network are asked
+for the check on `/sign-in`; compare it with
+`kiln_cms.challenge.decision.count` for `action="sign_in"`. A high share of
+`network: :skipped` among `:failure` events usually means Kiln sees a
+proxy's private address instead of the visitors' own: check
+`TRUSTED_PROXIES`.
+
+When the event or its alert cannot be written, the application log says
+"Security alerts: the failed sign-in signal was not recorded (...)", with
+the error's module in the brackets.
+
 ## Security posture checks
 
 Each check on the [Security posture](security-posture.md) page (#2252) emits
@@ -786,6 +878,29 @@ from an earlier release, add `gate` back to the newer one.
 Why the budget kills after a grace rather than bounding each query with a
 `statement_timeout`, and when to revisit that, is
 [ADR 0104](decisions/0104-a-search-the-budget-cuts-gets-a-grace-window-then-a-kill-not-a-server-side-statement-timeout.md).
+
+## Ask answers made plain text
+
+Every generated `/api/ask` answer is normalized to plain text before it is
+sent ([rag.md](rag.md#the-answer-is-plain-text)), and each normalization
+emits `[:kiln_cms, :ask, :answer_sanitized]` from
+[`ask/answer.ex`](../lib/kiln_cms/ask/answer.ex). It fires once per generator
+reply that came back as text; a generator that errored, or a disabled or
+rate-limited generation, emits nothing. The event carries sizes and flags,
+never the question or the answer. It is not in `KilnCMSWeb.Telemetry.metrics/0`,
+so attach a handler to read it.
+
+| Event | Measurements | Metadata |
+|-------|--------------|----------|
+| `[:kiln_cms, :ask, :answer_sanitized]` | `input_bytes` (the generator's reply), `output_bytes` (the answer sent; `0` when it was dropped) | `changed` (the answer differs from the trimmed reply), `rerun` (the first pass failed its final check and the rules ran again), `outcome` (`:ok`, or `:empty` when nothing was left and the response reports `generation: "failed"`) |
+
+A high share of `changed: true` means the model is not following the prompt's
+plain-prose rule, which is worth knowing when you choose or tune a model:
+those replies lose their formatting and any link no source contains. Any
+`rerun: true` with `outcome: :empty` is an answer the rules could not make
+plain, dropped rather than sent. If the normalizer itself raises, the answer is
+dropped the same way, the event is not emitted, and
+`Ask answer normalization failed: <exception module>` is logged at `error`.
 
 ## Billing webhooks
 

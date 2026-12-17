@@ -26,6 +26,9 @@ defmodule KilnCMS.Application do
     # Kiln's own handler, not Oban's default logger: that one writes every
     # job's args, a mail job's recipient address among them (#3668).
     _ = KilnCMS.Jobs.Logger.attach()
+    # Counts `/mcp` calls to a live-write tool a key is not offered: AshAi
+    # answers those before any action runs (`KilnCMSWeb.Mcp.LiveWrites`).
+    _ = KilnCMSWeb.Mcp.LiveWrites.attach()
     warn_if_no_mailer_in_prod()
     warn_if_public_base_url_local()
     warn_if_secret_key_base_weak()
@@ -83,6 +86,9 @@ defmodule KilnCMS.Application do
       # Cooldown bucket for the aggregated "relay unreachable" mail alert — one
       # fixed key, so the table stays tiny; a periodic clean keeps it honest.
       {KilnCMS.Mail.RelayAlert, clean_period: :timer.minutes(5)},
+      # Once-a-minute log cooldown for mail the anonymous-mail ceilings
+      # withhold: one fixed key per purpose and scope.
+      {KilnCMS.Mail.AnonymousCeiling, clean_period: :timer.minutes(5)},
       # Cooldown buckets for the aggregated tenant-refusal-flood alert (#678) —
       # one fixed key per surface (`:plug`/`:live`/`:gql`/`:bridge`/`:collab`).
       {KilnCMSWeb.TenantRefusalAlert, clean_period: :timer.minutes(5)},

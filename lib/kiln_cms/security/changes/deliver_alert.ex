@@ -49,7 +49,12 @@ defmodule KilnCMS.Security.Changes.DeliverAlert do
       they are at delivery), the one who made the change included. No mute
       applies, no setting turns it off, and no webhook goes. It has no
       summary. An instance-wide sign-out's notice carries its `count` and
-      links to the instance security log, where it is recorded.
+      links to the instance security log, where it is recorded. A site's
+      shortened security log retention (`site_security_log_retention_lowered`)
+      names that site (`site_id`, `site_name`), links to its security log
+      on its own console, and carries `days` and `previous_days`; so does
+      the site's own notice (`security_log_retention_lowered`), webhooks
+      included.
 
   ## Summaries
 
@@ -235,6 +240,8 @@ defmodule KilnCMS.Security.Changes.DeliverAlert do
     })
     |> put_notice_count(channel, notice)
     |> put_notice_account(channel, notice)
+    |> put_notice_retention(notice)
+    |> put_notice_site(channel, notice)
   end
 
   defp payload(dispatch, :alert, kind, org, settings) do
@@ -313,17 +320,59 @@ defmodule KilnCMS.Security.Changes.DeliverAlert do
 
   defp put_notice_account(data, _channel, _notice), do: data
 
+  # A shortened security log retention: the windows after and before, in
+  # days (`0` is forever). On a site notice too, so its webhooks carry them:
+  # they are the site's own setting, and the keys are new ones.
+  defp put_notice_retention(data, %{"change" => change} = notice)
+       when change in ["security_log_retention_lowered", "site_security_log_retention_lowered"] do
+    Map.merge(data, %{days: notice["days"], previous_days: notice["previous_days"]})
+  end
+
+  defp put_notice_retention(data, _notice), do: data
+
+  # A platform notice about one site (a shortened security log retention)
+  # names that site, not the default org its bell rows go to, and links to
+  # its security log on its own console. A site gone since is named as the
+  # notice's org was.
+  defp put_notice_site(data, :platform_notice, %{"site_id" => site_id} = notice)
+       when is_binary(site_id) do
+    case Accounts.get_organization!(site_id,
+           actor: Accounts.system(),
+           authorize_with: :error,
+           not_found_error?: false
+         ) do
+      nil ->
+        data
+
+      site ->
+        Map.merge(data, %{
+          site_id: site.id,
+          site_name: KilnCMS.Branding.for_org(site).site_name,
+          console_url: ConsoleHost.org_url(console_path("notice", %{notice: notice}), site)
+        })
+    end
+  end
+
+  defp put_notice_site(data, _channel, _notice), do: data
+
   # A notice is about the alert settings or a webhook, not an event in the
   # log — except an instance-wide sign-out's (#3487), which is in the
-  # instance log. A changed SFTP host key is in the instance log too (#2222).
+  # instance log. A changed SFTP host key is in the instance log too (#2222),
+  # and so is the deployment-wide failed sign-in signal.
   defp console_path("notice", %{notice: %{"change" => change}})
        when change in ["all_sessions_revoked_everywhere", "second_factor_reset_from_server"],
        do: "/editor/instance-security-log"
 
+  # A shortened retention is said on the security log page, where it is set.
+  defp console_path("notice", %{notice: %{"change" => change}})
+       when change in ["security_log_retention_lowered", "site_security_log_retention_lowered"],
+       do: "/editor/security-log"
+
   defp console_path("notice", _dispatch), do: "/editor/security-alerts"
 
-  defp console_path(_phase, %{kind: "backup_host_key_changed"}),
-    do: "/editor/instance-security-log"
+  defp console_path(_phase, %{kind: kind})
+       when kind in ["backup_host_key_changed", "sign_in_velocity"],
+       do: "/editor/instance-security-log"
 
   defp console_path(_phase, _dispatch), do: "/editor/security-log"
 
@@ -462,7 +511,7 @@ defmodule KilnCMS.Security.Changes.DeliverAlert do
     # `details` reads (a rollback shows it as before); `details` lets the
     # inbox say it in the reader's language (#2642).
     headline = AlertMail.headline(plan.data)
-    details = AlertText.details(plan.data)
+    details = plan.data |> AlertText.details() |> put_site_link(plan.data)
 
     Enum.each(plan.bell, fn user ->
       Notifications.record_notification!(
@@ -486,6 +535,17 @@ defmodule KilnCMS.Security.Changes.DeliverAlert do
       &Webhooks.enqueue_security!(&1, plan.event_name, plan.data, dispatch.org_id)
     )
   end
+
+  # A platform notice about one site's security log links its bell row to
+  # that site's console, as its mail does: the row itself is in the default
+  # org's console (`KilnCMS.Notifications.Link.external_url/1`).
+  defp put_site_link(
+         details,
+         %{channel: "platform_notice", change: "site_security_log_retention_lowered"} = data
+       ),
+       do: Map.put(details, "console_url", data.console_url)
+
+  defp put_site_link(details, _data), do: details
 
   # A platform alert's rows are told apart by their anchor, so the count of
   # unread platform alerts shown outside the default console

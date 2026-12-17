@@ -70,12 +70,12 @@ the router so preflights are answered before route matching).
 | Security posture (monitoring) | `GET /api/security/posture` (#2521) | **JWT or API key of an administrator of the request's site required** (never a `:draft_write` key); behind the site's admin allowlist, checked first | `:api` |
 | Plugin health (monitoring) | `GET /api/security/plugin-health` (#2571) | **JWT or API key of a platform administrator required** (a site administrator is refused; never a `:draft_write` key); behind the host site's admin allowlist, checked first; answers from the node's cache and never makes an outbound request | `:api` |
 | Plugin health check (monitoring) | `POST /api/security/plugin-health/check` (#3136) | **JWT or `read_write` API key of a platform administrator required** (a site administrator, a `read` key and a `:draft_write` key are refused; a platform administrator too while the console shares an origin, ADR 0093); behind the host site's admin allowlist, checked first; starts a forced plugin health check on the node in the background (hex.pm and the notices feed), at most once a minute per node, a floor shared with **Check plugins now**; answers `202` at once and logs the caller's id | `:api` |
-| Public forms | `GET /api/forms/:slug`, `POST /forms/:slug`, `POST /api/forms/:slug` | none (no CSRF by design) | `:form` |
+| Public forms | `GET /api/forms/:slug`, `POST /forms/:slug`, `POST /api/forms/:slug` | none (no CSRF by design) | `:form`; the autoresponder also has a per-address budget per site (`KilnCMS.Forms.AutoresponderThrottle`) and hourly ceilings per site and per deployment, its own pool; past them only the autoresponder is withheld |
 | Form embed | `GET /forms/:slug/embed` | none | `:delivery` (framing CSP) |
 | Form page | `GET /forms/:slug` (#2138): not a route, the last fallback of `/:type/:slug` delivery; active forms of the serving org only | none | `:delivery` (site CSP) |
 | Preview | `/preview/:token`, `/preview/:token/live`, `/preview/release/:token` | signed token *is* the credential | `:preview` |
 | Headless draft mode | `GET /api/json/*`, `GET /api/content/:type/:slug` and `GET /api/visual-editing/:type/:slug` with `x-kiln-preview-token` / `?preview_token=` (#1887) | signed token, pinned to the serving site, admits its one record on the primary read only; never read on a write | `:api` + `:preview_api` |
-| Newsletter | `POST /newsletter/subscribe`, `/newsletter/confirm/:token`, `/newsletter/unsubscribe/:token` | honeypot / opaque token; the confirm and unsubscribe GETs only render a page, the POST changes the subscription (#1664) — confirm's POST is also CSRF-checked | `:form`; the confirmation mail also has a per-address, per-site cooldown (#2500) |
+| Newsletter | `POST /newsletter/subscribe`, `/newsletter/confirm/:token`, `/newsletter/unsubscribe/:token` | honeypot / opaque token; the confirm and unsubscribe GETs only render a page, the POST changes the subscription (#1664) — confirm's POST is also CSRF-checked | `:form`; the confirmation mail also has a per-address cooldown per site (#2500) and a per-address day across sites, then hourly ceilings per site and per deployment (`KilnCMS.Mail.AnonymousCeiling`), all withholding silently |
 | Billing webhook | `POST /billing/webhooks/stripe` | HMAC over raw body | `:billing_webhook` |
 | ActivityPub | `GET /.well-known/webfinger`, `/actor`, `/actor/outbox`, `/actor/followers`, `/ap/object/:id`, `/ap/object/:id/:suffix`; `POST /actor/inbox` | none (GET) / HTTP Signature over the raw body (inbox) | `:probe` (GET) / `:api` (inbox) |
 | Calendars / feeds | `/calendar.ics`, `/:plural/calendar.ics`, `/:plural/:slug/calendar.ics`, `/:plural/index.json`, `/feed.xml`, `/feed.json`, `/:plural/feed.{xml,json}` (and the category/tag variants) | none (published only) | `:probe` |
@@ -116,7 +116,14 @@ build if a resource is ever registered without that authorizer.
 - **Authorization** — per-resource `policies`, field policies hiding `role` and
   author PII, a `state == :published` filter as the public-read boundary, the
   orthogonal audience axis, granular per-type and per-field editor grants, and
-  block-level `editable_by` field policies (below). Backed by the policy test
+  block-level `editable_by` field policies (below). The per-type read scope
+  (`readable_types`) also covers what hangs off content by type: comment
+  threads and tasks are filtered by their stored `content_type`
+  (`KilnCMS.CMS.EditorialReadScope`), whatever the document's state, so a
+  scoped editor who can read a published page of another type still gets none
+  of its editorial discussion. Mention rosters, assignee pickers and comment
+  and task mail apply the same rule to recipients, and queued mail asks again
+  when it is sent. Backed by the policy test
   suite and [`policy-matrix.md`](policy-matrix.md).
 - **API-key scoping** — keys store only a SHA-256 hash, carry an immutable
   `:read` / `:read_write` / `:draft_write` access scope, require an expiry, and
@@ -523,11 +530,41 @@ build if a resource is ever registered without that authorizer.
 - **Links that skip review** — accepted, bounded (#3191). `create_content_link`
   and `update_content_link` write payload links, which are not part of their
   source's document: a link on a published record shows at once, with no
-  version and no review, so a write key can change what a published page links
-  to. The bound is the payload-link route's: the write is authorized as an
-  edit of the source, `kind: reference` is refused (it mirrors a reference
-  field), a link is read only when the key may read both ends, and there is no
-  delete tool.
+  version and no review, and one on a draft goes live with it. The bound is
+  the payload-link route's: the write is authorized as an edit of the source,
+  `kind: reference` is refused (it mirrors a reference field), a link is read
+  only when the key may read both ends, and there is no delete tool. On top
+  of that, both tools take a key minted with **Live writes** (below).
+- **Tools that change the public site at once** — bounded by a key
+  capability. `update_tag`, `update_category`, `create_content_link` and
+  `update_content_link` are offered only to a `:read_write` key minted with
+  `live_writes: true`, an admin's deliberate choice at mint that cannot be
+  added later (`KilnCMS.Accounts.Checks.McpKeyWithoutLiveWrites`, a `forbid_if`
+  above the `OrgAdmin` rule, so a key on an admin account is held to it).
+  Any other key is not offered them and gets `Tool not found`; each such call
+  emits `[:kiln_cms, :mcp, :live_write_refused]`. JSON:API and GraphQL are
+  not covered by the capability: there the role policies decide. Every
+  API-key write to a tag, category, tag group or payload link, on any
+  surface, records `api_key_live_write` in the security log in the write's
+  transaction, naming the key. `create_tag` and `create_category` stay open
+  to every write key on an editor or admin account: a new term changes no published
+  page. The posture check `core.api_keys` names every key with the
+  capability. Residual: a key minted with Live writes for a model can still
+  be steered by text the model reads; the server `instructions` and tool
+  descriptions tell the model to confirm these calls with its person, which
+  is advice, not a control.
+- **Publishing on a schedule from `/mcp`** — prevented
+  (`KilnCMS.CMS.Validations.McpDraftOnly`). No tool sets, moves or clears
+  `scheduled_at`, and `update_*` refuses a record that has one or is pending
+  in a content release that is scheduled or publishing, whatever the key's
+  role. A person schedules, and takes a record off the schedule before a
+  model edits it.
+- **Record text read as instructions** — mitigated, not prevented. `/mcp`
+  sends server `instructions` and appends a sentence to every read tool's
+  description saying that record text is data written by other people, and
+  marks tools with MCP annotations (`readOnlyHint`, `destructiveHint`) a
+  client can use to ask before a call (`KilnCMSWeb.Mcp.ToolDefinitions`).
+  The controls are the draft-only rules and the Live writes capability above.
 
 ### Headless sign-in (`POST /api/auth/sign_in`)
 - **Credential stuffing / brute force** — mitigated on two axes: the per-IP
@@ -541,7 +578,11 @@ build if a resource is ever registered without that authorizer.
   account owner is mailed once per window when attempts start being refused.
   The operator can also ask for a human-verification check here with
   `CHALLENGE_API_SIGN_IN` (off by default, so the contract is unchanged); see
-  [Human verification](#human-verification-2249).
+  [Human verification](#human-verification-2249). Its failures feed the
+  failed sign-in count across accounts like the browser's, but this door
+  never reads the per-network count, with or without `CHALLENGE_API_SIGN_IN`;
+  the security posture check says **Review** while a provider is set and
+  this door is not challenged.
 - **Skipping the second factor** — *closed (#726).* This endpoint used to return
   a full JWT for a 2FA-enabled account on the password alone, where the browser
   flow diverts to `/sign-in/verify`. That made TOTP optional in practice rather
@@ -882,16 +923,51 @@ probes bait paths. Off unless `KILN_SCANNER_BLOCKING` is on; see
   scans) and cutting its load. It is not a defence against a determined or
   distributed attacker: matching is per address, an attacker can rotate
   addresses (an IPv6 host is counted per `/64`), and blocks expire.
-- **Turning it against others.** The main hazard is a hostile page or email that
-  makes visitors' browsers request missing paths on our site so the visitors are
-  blocked. Browser-like requests (`Sec-Fetch-Mode`, `Sec-Fetch-Dest`, or a
-  `Sec-Fetch-Site` other than `none` / `same-origin`) are never counted, and a
-  signed-in visitor is never counted. Header absence is not proof of a scanner, so
-  the threshold stays the real control, and a recent sign-in from the address
-  (24 hours) prevents a block. Addresses that are private, loopback,
-  link-local, CGNAT or in `TRUSTED_PROXIES` are never counted, and a forwarded
-  request with no trusted proxy is never counted, so a shared proxy or office
-  NAT is not blocked as one scanner.
+- **Browser Fetch Metadata sizes an allowance; it exempts nothing.** A request
+  carrying `Sec-Fetch-Mode` or `Sec-Fetch-Dest`, or a `Sec-Fetch-Site` other
+  than `none` / `same-origin`, is *browser-signed*. The headers are a client
+  claim: any client can send them, with any value, and a browser sent by
+  another page sends the same ones a person's navigation does. So they never
+  decide whether a miss counts. An ordinary miss from a browser-signed request
+  whose user agent names no search engine is charged first to the client's
+  allowance (`threshold` per `window_ms`, bucket `scanner_404_claim`, shared
+  with the unverifiable crawler-claim tally below, so the two never stack),
+  then to the miss counter: a client sending only these trips on miss
+  `2 × threshold + 1` (121 by default). A bait hit charges the bait counter
+  whatever headers it carries, except one whose `Sec-Fetch-Site` is
+  `cross-site` or `same-site`, which is charged as an ordinary browser-signed
+  miss. A search-engine claim proven false gets no allowance. The
+  `ip_auto_blocked` event records `fetch_metadata: true` when the tripping
+  request was browser-signed, as a hint, never as proof.
+  [ADR 0113](decisions/0113-browser-fetch-metadata-sizes-a-404-allowance-and-never-exempts-a-request-from-the-scanner-guard.md)
+  records the choice.
+- **Turning it against others (accepted residual).** A page or email elsewhere
+  can make its visitors' browsers request missing paths on a site, and get
+  those visitors' addresses blocked for `KILN_SCANNER_BLOCKING_BLOCK_MINUTES`
+  (60 by default, up to 7 days). Before ADR 0113, browser-signed requests
+  were never counted, so this could not happen; it now takes
+  `2 × threshold + 1` missing-path requests from one address in one window
+  (121 by default). The
+  allowance only absorbs accidental volume (stale links, broken images); it
+  does not stop a page built for the purpose. What else follows:
+  - **Shared public egress.** A carrier-grade NAT or an office or campus
+    gateway on a public address is one client. Its users' browser-signed
+    misses add up, and a block refuses all of them.
+  - **The cap.** A page with enough distinct visitors can fill
+    `max_auto_rules` (300 per site); new automatic blocks are then skipped
+    until rules expire or are removed, scanners included.
+  - **Staff.** A signed-in visitor's own requests are never counted, but a
+    block refuses every request from the address, the console included, so
+    signed-in staff behind a blocked address are locked out while it lasts.
+    They are not exempted from automatic blocks. A successful sign-in from the
+    address in the last 24 hours prevents the block at the moment of the
+    trip, the block expires by itself, and an admin elsewhere or an operator
+    (`KilnCMS.Release.ip_blocks/1`) can remove it.
+
+  Addresses that are private, loopback, link-local, CGNAT or in
+  `TRUSTED_PROXIES` are never counted, and a forwarded request with no trusted
+  proxy is never counted, so a site's own proxy or a private office network is
+  not blocked as one scanner. The guard stays opt-in.
 - **Search-engine exemption, checked by DNS.** A `User-Agent` naming a search
   engine (`KilnCMS.BotClass.search_engine/1`) skips the miss threshold only,
   never the bait threshold, and only until crawler verification (#2254, below)
@@ -930,9 +1006,9 @@ probes bait paths. Off unless `KILN_SCANNER_BLOCKING` is on; see
   node). When no list can answer (over IPv6, where it has no range, #3450; over
   IPv4 while it is missing, stale, off or holds no IPv4 range, #3503), the
   client's own misses are the evidence: the first `threshold` DuckDuckBot
-  misses a window from an IPv4 address or an IPv6 `/64` go to a claim tally
-  (`scanner_404_claim`) and are exempt, and each one after that also counts
-  toward the miss threshold. [ADR 0095](decisions/0095-a-search-engine-claim-nothing-can-prove-counts-toward-the-404-guard-only-on-evidence-a-real-crawler-cannot-produce.md) records the
+  misses a window from an IPv4 address or an IPv6 `/64` go to the client's
+  allowance (`scanner_404_claim`, shared with browser-signed misses) and are
+  exempt, and each one after that also counts toward the miss threshold. [ADR 0095](decisions/0095-a-search-engine-claim-nothing-can-prove-counts-toward-the-404-guard-only-on-evidence-a-real-crawler-cannot-produce.md) records the
   rule. With `KILN_CRAWLER_VERIFICATION=false` the nine search-engine
   names in the user agent are enough, as before. Link-preview fetchers
   (`facebookexternalhit`, `Twitterbot`, `LinkedInBot`) and `Slurp` are not
@@ -1420,6 +1496,36 @@ see [bot-budgets.md](bot-budgets.md).
   claims the URL *and* the block has no title yet, so a resolved document does
   not re-fetch; and by Oban's per-document uniqueness window.
 
+### Ask your content (`GET /api/ask`)
+Public and anonymous; generation is off unless an operator or a site admin
+configures a generator. Cost and draft scoping are covered under *Other
+outbound calls* and in [rag.md](rag.md); this is about what the response
+carries.
+
+- **The answer is model output.** It is written by a model that has read
+  published content and an anonymous visitor's question, so its text is
+  whatever those two steer it to, and the prompt's rules (plain prose, no
+  links) are a request, not a control. `KilnCMS.Ask.Answer` is the one path
+  from any generator to the `answer` field and holds the result to plain text:
+  tags stripped and entities decoded until nothing changes, Markdown links and
+  images collapsed to their label, reference definitions broken, every `<`
+  that is not followed by a space given one, and link-like text (URLs, `www.`,
+  bare domains with a known top-level domain, e-mail addresses, `@host`, IPv4
+  with a path or port) cut out unless a retrieved source's title or excerpt
+  contains the same text. A final check runs those rules over the finished
+  string and drops the answer (`generation: "failed"`) when it still fails.
+  The [rules and their limits](rag.md#the-answer-is-plain-text) are in the
+  public docs. Covered by `test/kiln_cms/ask/answer_test.exs`.
+- **Residual: a link that a source contains.** A URL or domain written in
+  published content can appear in an answer, because it is grounded. Whoever
+  can publish can already put that link on the site; `javascript:`,
+  `vbscript:`, `data:` and `file:` are removed even then.
+- **Residual: the client renders it.** The answer is plain text, not escaped
+  HTML. A front end that feeds `answer` or the echoed `question` to a Markdown
+  or HTML renderer renders the visitor's own text, and characters the rules
+  leave alone, such as the fullwidth `＜`, are passed through as they are.
+  Rendering both as text is the documented contract.
+
 ### A site's own AI provider (`/editor/site-ai`, #1557)
 A site admin — a tenant, on a hosted deployment — can point the site's SEO
 suggestions, block assist and `/api/ask` answers at their own provider account.
@@ -1606,9 +1712,14 @@ for providers.
 - **What it slows.** Password guessing that stays under the per-account budget
   by spreading across accounts, and scripted self-registration. Sign-in asks
   once the submitted address has had `account_threshold` (3) attempts in the
-  account window, or the client address `ip_threshold` (5) unrefunded attempts
-  in `ip_window` (15 minutes); a correct password refunds the address's unit,
-  so in effect only failures count there. Registration asks after
+  account window, or the client range (an IPv4 address, an IPv6 `/64`,
+  `Cidr.client_range/1`) `ip_threshold` (5) unrefunded attempts in
+  `ip_window` (15 minutes); a correct password refunds the unit its own
+  attempt reserved, in the current window, and nothing once the range has
+  failed `ip_threshold` times, so in effect only failures count there. An
+  attempt on the exempt API door reserves nothing and so refunds nothing.
+  On the browser sign-in only, a client network marked by
+  `KilnCMS.Accounts.SignInVelocity` (below) also asks. Registration asks after
   `registration_threshold` (2) attempts per address per hour, or always.
 - **Where it is enforced.** On the actions (`ThrottleSignIn` on
   `:sign_in_with_password`, `RequireRegistrationChallenge` on
@@ -1628,6 +1739,30 @@ for providers.
   address axis on the caller's own IP; a known and an unknown address are
   refused alike (see the table below). The refusal is never "incorrect
   password".
+- **Failed sign-ins across accounts.** `KilnCMS.Accounts.SignInVelocity`
+  counts credential failures (wrong password, unknown address) from
+  `ThrottleSignIn`'s `after_transaction` hook on both doors, whether or not a
+  provider is configured: per submitted address (`AccountThrottle.digest/1`,
+  so case variants are one), per network (IPv4 `/24`, IPv6 `/56`) and for
+  the installation, in fixed 15-minute windows on the database clock. Counts
+  are first-seen claims and additive tallies only: a later sign-in by the
+  same address (password, completed reset, second factor, passkey) claims a
+  "resolved" key that readers subtract, once per address per window, and
+  only for an address that failed in that window (per network, from that
+  network). Nothing is decremented. Keys are the submitted string and the
+  caller's network, never a resolved account, so a known and an unknown
+  address do the same writes (tested with `EnumerationAssertions`). Loopback,
+  private, the carrier-grade NAT shared space, unique-local, link-local and
+  `TRUSTED_PROXIES` sources are never a network, only installation totals.
+  Effects: a network with `network_challenge` (10) unresolved addresses makes
+  the browser sign-in ask for the check where the gate already applies
+  (`Gate.sign_in_reserving/3`, read only when neither allowance asked); the
+  API door never reads it. The installation past `instance_distinct` (50)
+  unresolved addresses or `instance_failures` (500) failures records
+  `sign_in_velocity_exceeded` once per window cluster-wide and claims the
+  platform alert `sign_in_velocity` at most once an hour
+  (`KilnCMS.Security.SignInVelocityAlert`, best-effort, after the sign-in's
+  transaction). It refuses nothing and spends no account budget.
 - **Races.** Free attempts are spent with one atomic increment-and-compare per
   axis, so a burst at the start of a window cannot all skip the check; at most
   the threshold's worth do.
@@ -1816,10 +1951,16 @@ for providers.
      metric), which also arms the outage memory, so missing tokens are
      admitted within the bounds above. A wrong reCAPTCHA secret fails closed
      instead (see reCAPTCHA v2 above).
-  3. **Shared addresses.** Everyone behind one NAT shares the address axis:
-     more than `ip_threshold` failures there challenge everyone for the window,
-     and during an outage `ip_closed_after` failures refuse password sign-in
-     for the whole address. Passkeys and magic links still work.
+  3. **Shared addresses and networks.** Everyone behind one NAT shares the
+     address axis (an IPv6 `/64` is one client): more than `ip_threshold`
+     failures there challenge everyone for the window, and during an outage
+     `ip_closed_after` failures refuse password sign-in for the whole
+     address. On the browser sign-in everyone in one `/24` or `/56` also
+     shares the network axis: `network_challenge` different addresses failing
+     there and not signing in challenge everyone there for the window, and
+     anyone in that network can cause it. A proxy whose public address Kiln
+     does not trust (`TRUSTED_PROXIES` unset) makes every visitor one
+     network. Passkeys and magic links still work.
   4. **The outage memory is node-local.** Each node decides for itself whether
      a missing token means "down"; on a cluster, a node that has not yet seen
      the outage refuses missing tokens until its own probe arms it: up to
@@ -1830,14 +1971,20 @@ for providers.
   5. **The API failure count is shared.** Failed `POST /api/auth/sign_in`
      attempts count toward the address's failure count even with
      `CHALLENGE_API_SIGN_IN` off, so API traffic from an address can bring the
-     browser's outage closed point nearer. They do not trigger the browser
-     check itself.
+     browser's outage closed point nearer. They do not spend the browser's
+     free attempts, but they count toward their network, so they can make
+     the browser sign-in on that network ask for the check.
   6. **Solvers.** A paid CAPTCHA-solving service passes the check; it raises
      the cost of a run, it does not stop one. The per-account budget remains
      the limit.
-  7. **Thin, wide stuffing.** A run spread across many accounts and addresses,
-     each under its threshold, is never asked. A deployment-wide failure-rate
-     trigger is a follow-up.
+  7. **Thin, wide guessing.** Failures spread across many accounts and
+     networks, each network under `network_challenge`, are never asked for
+     the check. Across the installation they are counted and, past
+     `instance_distinct` or `instance_failures`, alerted on, not challenged
+     or refused. The API door never reads the network count, and with no
+     provider nothing is challenged at all; the per-account budget remains
+     the limit there. The counts are per node while the database cannot
+     answer, and a rolling deploy counts only on nodes already upgraded.
   8. **Third-party script.** When the widget is shown, the provider's script
      runs in the sign-in page's origin, which is the console's own origin
      when someone signs in on the console host. The policy admits only the
@@ -2383,12 +2530,13 @@ creates an account and grants a site tier.
   straight to the invitation (`Invitations.AddOrInvite`): no account or
   membership is read, nothing is added, no registration approved, and the
   answer is `:invited`, `:reinvited` or `:already_invited` (a row the same
-  page lists) whatever the address holds. A suppressed address, or one whose
-  per-address invitation budget is spent, is refused to them as
-  `:undeliverable`, not `:suppressed` or `:mail_budget`
-  (`Changes.SendInvitation`): the instance-wide list records other tenants'
-  bounces and complaints, and the budget is shared by every tenant's
-  invitations. Accepting their invitation as an existing account
+  page lists) whatever the address holds. A suppressed address, or one the
+  sites together have sent too many invitations (the cross-site total
+  below), is refused to them as `:undeliverable`, not `:suppressed` or
+  `:mail_budget` (`Changes.SendInvitation`): the instance-wide list records
+  other tenants' bounces and complaints, and the total counts other tenants'
+  invitations. A spent share of their own site is theirs to know and is
+  refused as `:mail_budget`. Accepting their invitation as an existing account
   is the one-click accept every invitee gets.
 - **An invitation raises, never lowers, and a later decision retires it
   (#2452).** Accepting over an active membership below the invited tier raises
@@ -2434,15 +2582,46 @@ creates an account and grants a site tier.
   retirement is logged as `invitation_revoked`, with the admin who made the
   membership change as the actor, so an invitation never vanishes untraced.
 - **Mail as a weapon.** The admin names any address. Invitation mail is budgeted
-  per address (`mail:invitation`, the shared mail budget, 5 per hour by
-  default) and, since site admins can invite (#2451), per sender
-  (`mail:invitation_sender`, 30 per hour per person, every inviter), and a
-  spent budget or a suppressed address is refused by name, so the admin is
-  not told "sent" for mail that will not arrive. The "you were
+  per sender (`mail:invitation_sender`, 30 per hour per person, every
+  inviter, since site admins can invite, #2451) and per address, split by who
+  sends (`AccountThrottle.allow_site_invitation?/2`), so no tenant's sends
+  spend another tenant's budget or the operator's:
+  - a platform admin spends the operator's share (`mail:invitation`, the
+    shared mail budget, 5 per hour by default), which no site's sends touch;
+  - anyone else spends their site's share (`mail:invitation:site`, keyed on
+    the site and the address, `invitation_site_mail_budget`, 5 per hour by
+    default) and then a total across all sites (`mail:invitation:tenants`,
+    keyed on the address, `invitation_tenant_ceiling`, 20 per hour by
+    default). The total is charged only once the share admits the send, so
+    refused attempts never fill it, and a send the total refuses is handed
+    back to the share.
+  - Both site budgets key on the mailbox (`KilnCMS.Mail.canonical_mailbox/1`:
+    case, a `+tag` and the domain's trailing dot folded), the same form the
+    newsletter confirmation budget uses.
+  - Each site's **first** invitation to an address in a window goes even
+    when the total is reached, and is counted. So one address receives at
+    most 5 + 20 invitations an hour, plus one for each site that sends after
+    the total is reached; the windows are fixed, so up to twice that across a
+    window boundary. Sites are created only by platform admins.
+  - Residual: several sites' admins together (or one person who administers
+    several sites) can keep the total reached, and every other site then
+    gets only its first invitation to that address per hour; the refusal
+    reads `:undeliverable` to them. The operator's share is not affected, and
+    the refusal is logged with the site and the bucket.
+
+  A spent budget or a suppressed address is refused, so the admin is not
+  told "sent" for mail that will not arrive. A send that passes the budgets
+  is charged even if the write then fails (a pending invitation, the
+  invitation cap). The "you were
   added" notice to a confirmed account has its own budget
   (`mail:membership_notice`) and is dropped silently when spent. The mail
   carries no free text from the inviter (that would be a phishing channel from
   this instance's address), and the site and inviter names are HTML-escaped.
+  The per-address budgets key on the mailbox (`KilnCMS.Mail.canonical_mailbox/1`),
+  as the newsletter confirmation and the form autoresponder budgets do: case,
+  `+tag`, a trailing dot and, on `gmail.com` and `googlemail.com`, dots in the
+  local part are folded, for the budget key only; the invitation stores the
+  address as it was typed.
 - **Submit flooding.** Both password accepts and the one-click accept charge the
   per-client registration budget (`ThrottleRegistration`, the `:register`
   bucket), because they arrive over `/live`, past every router plug.
@@ -3124,6 +3303,17 @@ and [ADR 0029](decisions/0029-security-alert-email-stays-english-until-accounts-
   is held to the same rule (#2811): turning it off writes a platform notice
   to every platform admin, the one who saved included, in the save's
   transaction, as well as the instance security log event.
+- **A site's security log keeps at least the operator's minimum.** A site's
+  retention window is `0` (forever) or at least
+  `KILN_SECURITY_LOG_MIN_RETENTION_DAYS` (90 days unless the operator
+  changed it). Every write below it is refused, whoever the actor, platform
+  admins included; a stored value below it reads as the minimum; and the
+  prune never deletes an event younger than it. A write that shortens the
+  window in force sends the site's admins an unmutable notice
+  (`security_log_retention_lowered`), and the platform admins a platform
+  notice when the site has member admins of its own, in the write's
+  transaction: a notice that cannot be written rolls the write back. See
+  [security-events.md](security-events.md#minimum-retention).
 - **The mail does not depend on what a site admin controls.** Alert email
   goes through the instance relay (`KilnCMS.Mailer`), never the site's own
   SMTP relay, which a site admin can change.
@@ -3714,14 +3904,27 @@ reset and magic-link mail) and is dropped silently once spent.
   someone who controls the address at the identity provider.
 - **Newsletter pending address.** An address awaiting confirmation can be mailed
   the confirmation link again, at most once per ten minutes and three times a
-  day per site (#2500, `KilnCMS.Newsletter.ConfirmationThrottle`). Within that
-  budget a stranger can still cause the mail. `+tag` and trailing-dot variants
-  share the address's budget, but provider-specific aliases (Gmail's ignored
-  dots, another domain for the same mailbox) each get their own, as does each
-  site of a multi-site deployment. So this bounds repeating one address, not
-  mail-bombing an inbox through its aliases. Spending the budget withholds
-  later mails from the owner for up to a day; the link in an earlier mail still
-  confirms unless the row was deleted since.
+  day per site (#2500, `KilnCMS.Newsletter.ConfirmationThrottle`), and at most
+  five times a day across every site of the deployment
+  (`KILN_NEWSLETTER_CONFIRM_ADDRESS_DAILY`). Within that budget a stranger can
+  still cause the mail. The budget is keyed on the mailbox
+  (`KilnCMS.Mail.canonical_mailbox/1`): case, `+tag`, a trailing dot and, on
+  `gmail.com` and `googlemail.com`, dots in the local part are folded, and
+  `googlemail.com` counts as `gmail.com`. Other aliases (another domain for the
+  same mailbox, a provider's own alias scheme) each get their own budget.
+  Spending the budget withholds later mails from the owner for up to a day,
+  and five sign-ups for one address on any sites withhold its confirmations on
+  every site for the rest of the day; the link in an earlier mail still
+  confirms unless the row was deleted since. Past the per-address budget,
+  confirmations count against hourly ceilings per site (300) and per
+  deployment (10,000) (`KilnCMS.Mail.AnonymousCeiling`). A full ceiling
+  withholds every confirmation it covers, legitimate ones included, until the
+  clock hour turns, and the deployment's pool is shared by every site. A refund
+  goes to the window current when it is made. A withheld mail changes nothing
+  the visitor sees, and every sign-up is charged the same whatever the row's
+  status, so how long a request takes can vary with the address's recent
+  sign-up count but never with whether it is pending, confirmed or
+  unsubscribed.
 - **Passkey unknown credential.** An unknown credential skips the signature
   check a known one pays for. The credential id is a random value held by the
   authenticator, not an address a stranger can guess.

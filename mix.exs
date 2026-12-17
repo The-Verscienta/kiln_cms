@@ -11,7 +11,7 @@ Code.require_file(Path.expand("config/project_deps_hook.exs", __DIR__))
 defmodule KilnCMS.MixProject do
   use Mix.Project
 
-  @version "1.16.0"
+  @version "1.16.1"
   @source_url "https://github.com/The-Verscienta/kiln_cms"
 
   def project do
@@ -189,6 +189,12 @@ defmodule KilnCMS.MixProject do
         # `mint_and_hold/4`). Historical entries describe the past, not the
         # current surface, and must not be rewritten to keep this passing.
         "KilnCMS.Accounts.PendingSignIn.mint/4",
+        # CHANGELOG history for 1.11.0 and 1.14.0, naming the mention roster
+        # functions by the arities they had then; they now take the comment's
+        # content type as well (`fetch_mention_roster/2`,
+        # `mention_roster_member?/3`).
+        "KilnCMS.Notifications.fetch_mention_roster/1",
+        "KilnCMS.Notifications.mention_roster_member?/2",
         # Private — LiveJoinBudget's moduledoc names the reason
         # SignInLive.charge_here?/1 gives for the same connected-root-only
         # shape, not something callers outside SignInLive reach.

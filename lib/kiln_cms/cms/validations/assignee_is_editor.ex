@@ -20,6 +20,10 @@ defmodule KilnCMS.CMS.Validations.AssigneeIsEditor do
   comes from their `OrgMembership`, and a global editor with no standing on
   this org resolves to `:none` here — a task routed to them would carry this
   site's content to someone who cannot open it.
+
+  The tier is half the question. `AssigneeReadsContentType` asks the other
+  half: whether the assignee's editorial read scope covers the task's content
+  type, so a task on a page is not handed to an editor scoped to posts.
   """
   use Ash.Resource.Validation
 

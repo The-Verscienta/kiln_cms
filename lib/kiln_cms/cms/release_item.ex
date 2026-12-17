@@ -267,6 +267,20 @@ defmodule KilnCMS.CMS.ReleaseItem do
       filter expr(release_id in ^arg(:release_ids))
     end
 
+    read :pending_in_going_live_release do
+      description """
+      The pending item, if any, that puts one content record live with a
+      release that is scheduled or publishing (`/mcp` edit guard).
+      """
+
+      argument :content_id, :uuid, allow_nil?: false
+
+      filter expr(
+               content_id == ^arg(:content_id) and status == :pending and
+                 release.state in ^KilnCMS.CMS.ContentRelease.going_live_states()
+             )
+    end
+
     read :pending_for_content do
       description "The open reservation on one content record, if any."
       argument :content_type, :string, allow_nil?: false

@@ -28,6 +28,7 @@ defmodule KilnCMS.Accounts.SignInChallengeTest do
   alias KilnCMS.Accounts.ThrottleStore
   alias KilnCMS.Accounts.User
   alias KilnCMS.Challenge
+  alias KilnCMS.Challenge.Gate
 
   @password "password123456"
 
@@ -71,8 +72,15 @@ defmodule KilnCMS.Accounts.SignInChallengeTest do
     end)
   end
 
+  # The address axis counts an IPv4 address as itself and an IPv6 one as its
+  # `/64` (`Gate.address_key/1`).
   defp ip_failures(ip),
-    do: ThrottleStore.peek("challenge:signin_ip", ip, Challenge.threshold(:ip_window))
+    do:
+      ThrottleStore.peek(
+        "challenge:signin_ip",
+        Gate.address_key(ip),
+        Challenge.threshold(:ip_window)
+      )
 
   defp refusal({:error, reason}), do: ChallengeRequired.find(reason)
   defp refusal(_ok), do: nil
@@ -243,6 +251,52 @@ defmodule KilnCMS.Accounts.SignInChallengeTest do
 
       sign_in(email(), "wrong", context: context(ip))
       assert {:ok, _} = sign_in(address, @password, context: context(ip))
+    end
+
+    test "a success on the exempt API door hands back nothing" do
+      ip = client_ip()
+      own = email()
+      user!(own)
+
+      # Failed sign-ins in the browser, each followed by a successful sign-in
+      # over the exempt API, which reserves no unit and so hands none back.
+      for _ <- 1..Challenge.threshold(:ip) do
+        refute refusal(sign_in(email(), "wrong", context: context(ip)))
+        assert {:ok, _} = sign_in(own, @password, context: context(ip, :api))
+      end
+
+      assert %ChallengeRequired{reason: :required} =
+               refusal(sign_in(email(), "wrong", context: context(ip)))
+    end
+
+    test "a success hands back nothing once the address has failed ip_threshold times" do
+      ip = client_ip()
+      own = email()
+      user!(own)
+
+      # Failed sign-ins alternating with successful ones, all from one
+      # address: at ip_threshold failures the challenge is asked for.
+      results =
+        for _ <- 1..(Challenge.threshold(:ip) * 2) do
+          failed = refusal(sign_in(email(), "wrong", context: context(ip)))
+          sign_in(own, @password, context: context(ip))
+          failed
+        end
+
+      assert %ChallengeRequired{reason: :required} = List.last(results)
+      assert ip_failures(ip) <= Challenge.threshold(:ip)
+    end
+
+    test "the address axis counts one client per IPv6 /64" do
+      for n <- 1..Challenge.threshold(:ip),
+          do: sign_in(email(), "wrong", context: context("2001:db8:5:6::#{n}"))
+
+      assert ip_failures("2001:db8:5:6::1") == Challenge.threshold(:ip)
+
+      assert %ChallengeRequired{reason: :required} =
+               refusal(sign_in(email(), "wrong", context: context("2001:db8:5:6:abcd::9")))
+
+      refute refusal(sign_in(email(), "wrong", context: context("2001:db8:5:7::1")))
     end
 
     test "past its threshold asks every address's sign-in from there" do

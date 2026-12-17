@@ -67,6 +67,7 @@ defmodule KilnCMS.Demo do
           | {:restore_failed, String.t()}
           | {:dump_failed, String.t()}
           | {:migrate_failed, String.t()}
+          | {:golden_media_missing, [String.t()]}
 
   @type summary :: %{
           golden: Path.t(),
@@ -74,6 +75,7 @@ defmodule KilnCMS.Demo do
           migrations_applied: non_neg_integer(),
           blobs_deleted: non_neg_integer(),
           blob_failures: non_neg_integer(),
+          golden_files_missing: non_neg_integer(),
           users_evicted: non_neg_integer(),
           documents_closed: non_neg_integer(),
           jobs_still_running: non_neg_integer(),
@@ -226,6 +228,7 @@ defmodule KilnCMS.Demo do
           golden snapshot:     #{summary.golden} (from #{summary.source_database})
           migrations applied:  #{summary.migrations_applied}
           media files removed: #{summary.blobs_deleted} (#{summary.blob_failures} failed)
+          media files missing: #{summary.golden_files_missing}
           users signed out:    #{summary.users_evicted}\
         """)
 
@@ -245,6 +248,16 @@ defmodule KilnCMS.Demo do
   Guarded like a reset — it only ever snapshots a demo database — and written
   `.partial`-then-rename, so a failed capture leaves the previous snapshot in
   place. Returns the path.
+
+  Refuses when a media item references a file the store doesn't have (#2155):
+  that snapshot would restore broken images on every reset. Re-upload or
+  delete those items first. Files that couldn't be checked (a timeout, a
+  `5xx`) are printed but don't refuse.
+
+  ## Options
+
+    * `:shell` — where output goes (default `IO.puts/1`).
+    * `:allow_missing_media` — capture anyway, broken images and all.
   """
   @spec capture_golden!(keyword()) :: Path.t()
   def capture_golden!(opts \\ []) do
@@ -254,6 +267,7 @@ defmodule KilnCMS.Demo do
 
     with :ok <- Guard.check(target),
          :ok <- tools(),
+         :ok <- check_media(shell, Keyword.get(opts, :allow_missing_media, false)),
          :ok <- Restore.dump(target.url, path) do
       shell.("Golden snapshot of #{target_label()} written to #{path}")
       path
@@ -317,6 +331,12 @@ defmodule KilnCMS.Demo do
 
   def explain({:dump_failed, detail}), do: "Capturing the golden snapshot failed: #{detail}"
 
+  def explain({:golden_media_missing, keys}),
+    do:
+      "Refusing to capture: #{length(keys)} media file(s) the database references are not in " <>
+        "storage, so every reset would restore broken images: #{sample(keys)}. Re-upload or " <>
+        "delete those media items, or pass `allow_missing_media: true` to capture anyway."
+
   def explain({:migrate_failed, detail}),
     do:
       "The golden snapshot was restored, but migrating it failed — the schema is the " <>
@@ -334,6 +354,7 @@ defmodule KilnCMS.Demo do
         users_evicted = after_restore(live?, quiesced)
         migrated = migrate()
         blobs = reap(dirty_keys)
+        golden_files_missing = report_missing_media()
         if live?, do: KilnCMS.Cache.flush_delivery()
 
         with {:ok, versions} <- migrated do
@@ -343,6 +364,7 @@ defmodule KilnCMS.Demo do
              migrations_applied: length(versions),
              blobs_deleted: blobs.deleted,
              blob_failures: blobs.failed,
+             golden_files_missing: golden_files_missing,
              users_evicted: users_evicted,
              documents_closed: if(quiesced, do: quiesced.documents_closed, else: 0),
              jobs_still_running: if(quiesced, do: quiesced.jobs_still_running, else: 0)
@@ -390,6 +412,76 @@ defmodule KilnCMS.Demo do
 
         %{deleted: 0, failed: 0}
     end
+  end
+
+  defp check_media(shell, allow_missing?) do
+    case Blobs.check_files() do
+      {:ok, %{missing: missing, unchecked: unchecked}} ->
+        warn_unchecked(shell, unchecked)
+        missing_media(shell, missing, allow_missing?)
+
+      {:error, error} ->
+        shell.("Warning: couldn't list media files to check them: #{inspect(error)}")
+        :ok
+    end
+  end
+
+  defp warn_unchecked(_shell, []), do: :ok
+
+  defp warn_unchecked(shell, unchecked) do
+    shell.(
+      "Warning: couldn't check #{length(unchecked)} media file(s): " <>
+        sample(Enum.map(unchecked, fn {key, reason} -> "#{key} (#{inspect(reason)})" end))
+    )
+  end
+
+  defp missing_media(_shell, [], _allow_missing?), do: :ok
+
+  defp missing_media(shell, missing, true) do
+    shell.("Warning: capturing with missing media files: #{sample(missing)}")
+    :ok
+  end
+
+  defp missing_media(_shell, missing, _allow_missing?),
+    do: {:error, {:golden_media_missing, missing}}
+
+  # After the restore the database is the golden one, so a missing file here
+  # is a broken image on the demo until someone fixes the snapshot (#2155).
+  # Logged, not fatal: the restore has committed and the rest of the demo works.
+  defp report_missing_media do
+    case Blobs.check_files() do
+      {:ok, %{missing: [], unchecked: unchecked}} ->
+        log_unchecked(unchecked)
+        0
+
+      {:ok, %{missing: missing, unchecked: unchecked}} ->
+        log_unchecked(unchecked)
+
+        Logger.error(
+          "Demo reset: the golden snapshot references #{length(missing)} media file(s) that " <>
+            "are not in storage, so they show as broken images: #{sample(missing)}. " <>
+            "Re-upload or delete them and recapture the snapshot."
+        )
+
+        length(missing)
+
+      {:error, error} ->
+        Logger.warning("Demo reset couldn't check the golden media files: #{inspect(error)}")
+        0
+    end
+  end
+
+  defp log_unchecked([]), do: :ok
+
+  defp log_unchecked(unchecked),
+    do: Logger.warning("Demo reset couldn't check #{length(unchecked)} golden media file(s)")
+
+  @sample 10
+
+  defp sample(items) do
+    {shown, rest} = Enum.split(items, @sample)
+    more = if rest == [], do: "", else: " … and #{length(rest)} more"
+    Enum.join(shown, ", ") <> more
   end
 
   defp keys_or_empty({:ok, keys}), do: keys

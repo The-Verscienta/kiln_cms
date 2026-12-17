@@ -255,6 +255,53 @@ defmodule KilnCMS.Security.AdministrationEventsTest do
       assert_request(demoted)
     end
 
+    # The billing recompute's `create_viewer` and the legacy carry insert
+    # this way: an upsert that updates nothing on conflict.
+    defp upsert_viewer(subject) do
+      Accounts.create_org_membership(
+        %{organization_id: default_org(), user_id: subject.id, role: :viewer},
+        authorize?: false,
+        upsert?: true,
+        upsert_identity: :unique_membership,
+        upsert_fields: [],
+        context: ctx()
+      )
+    end
+
+    test "an upsert create that meets the row already there grants nothing" do
+      subject = user(:viewer)
+      existing = member!(subject, default_org(), :admin)
+
+      assert {:ok, membership} = upsert_viewer(subject)
+      assert membership.id == existing.id
+      assert membership.role == :admin
+
+      assert events(nil, :role_granted) == []
+    end
+
+    test "an upsert create that inserts a row is still a grant" do
+      subject = user(:viewer)
+
+      assert {:ok, _membership} = upsert_viewer(subject)
+
+      assert [event] = events(nil, :role_granted)
+      assert event.target_id == subject.id
+      assert event.metadata == %{"role" => "viewer", "level" => "site"}
+    end
+
+    test "carrying a legacy account twice grants once" do
+      subject = user(:editor)
+
+      assert {:ok, _} =
+               Accounts.LegacyAffiliation.ensure_default_membership(subject, authorize?: false)
+
+      assert {:ok, _} =
+               Accounts.LegacyAffiliation.ensure_default_membership(subject, authorize?: false)
+
+      assert [event] = events(nil, :role_granted)
+      assert event.metadata == %{"role" => "editor", "level" => "site", "via" => "legacy_carry"}
+    end
+
     test "an editor refused the write records nothing" do
       subject = user(:viewer)
 
@@ -479,7 +526,13 @@ defmodule KilnCMS.Security.AdministrationEventsTest do
       assert event.actor_id == admin.id
       assert event.target_type == "api_key"
       assert event.target_id == key.id
-      assert event.metadata == %{"name" => "ci robot", "scope" => "read_write"}
+
+      assert event.metadata == %{
+               "name" => "ci robot",
+               "scope" => "read_write",
+               "live_writes" => false
+             }
+
       assert_request(event)
 
       plaintext = Ash.Resource.get_metadata(key, :plaintext_api_key)
@@ -684,8 +737,22 @@ defmodule KilnCMS.Security.AdministrationEventsTest do
                  context: ctx()
                )
 
-      assert [event] = events(nil, :org_setting_changed)
-      assert event.metadata == %{"setting" => "site_security_log"}
+      # Its own event, saying from what to what, in place of the generic one.
+      assert events(nil, :org_setting_changed) == []
+      assert [event] = events(nil, :security_log_retention_changed)
+
+      assert event.metadata == %{
+               "days" => 90,
+               "previous_days" => 365,
+               "effective_days" => 90,
+               "previous_effective_days" => 365,
+               "change" => "lowered",
+               "via" => "admin"
+             }
+
+      assert event.actor_id == admin.id
+      assert event.target_type == "site_security_log"
+      assert_request(event)
     end
 
     test "an IP block rule is audited on create and removal" do

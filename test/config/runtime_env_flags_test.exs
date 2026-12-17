@@ -76,6 +76,8 @@ defmodule KilnCMS.Config.RuntimeEnvFlagsTest do
             SEARCH_KEYWORD_ANY_IDF_COVERAGE SEARCH_TERM_GATE SEARCH_TERM_GATE_MIN_SHARE
             KILN_DEMO_RESET KILN_DEMO_RESET_CRON KILN_DEMO_GOLDEN_PATH
             KILN_FEDERATION_ENABLED
+            KILN_ANONYMOUS_MAIL_SITE_HOURLY KILN_ANONYMOUS_MAIL_INSTANCE_HOURLY
+            KILN_NEWSLETTER_CONFIRM_ADDRESS_DAILY
             BREACHED_PASSWORD_CHECK BREACHED_PASSWORD_POLICY
             KILN_BOT_BUDGET_SEARCH_ENGINE_PERCENT KILN_BOT_BUDGET_AI_CRAWLER_PERCENT
             KILN_BOT_BUDGET_DECLARED_BOT_PERCENT KILN_BOT_BUDGET_EMPTY_UA_PERCENT
@@ -616,6 +618,74 @@ defmodule KilnCMS.Config.RuntimeEnvFlagsTest do
       assert stale_months(nil) == nil
       assert stale_months("0") == nil
       assert stale_months("soon") == nil
+    end
+  end
+
+  describe "KILN_ANONYMOUS_MAIL_* / KILN_NEWSLETTER_CONFIRM_ADDRESS_DAILY" do
+    @ceiling KilnCMS.Mail.AnonymousCeiling
+    @confirmation KilnCMS.Newsletter.ConfirmationThrottle
+
+    defp anonymous_mail(vars, env \\ :prod) do
+      {config, stderr} = eval_io(vars, env)
+
+      written = %{
+        site: get_in(config, [:kiln_cms, @ceiling, :site_hourly]),
+        instance: get_in(config, [:kiln_cms, @ceiling, :instance_hourly]),
+        address: get_in(config, [:kiln_cms, @confirmation, :instance_daily])
+      }
+
+      {written, stderr}
+    end
+
+    test "unset writes nothing, so the built-in defaults stand" do
+      assert {%{site: nil, instance: nil, address: nil}, _stderr} = anonymous_mail(%{})
+    end
+
+    test "an in-range integer is written, trimmed" do
+      assert {%{site: 50, instance: 9000, address: 2}, _stderr} =
+               anonymous_mail(%{
+                 "KILN_ANONYMOUS_MAIL_SITE_HOURLY" => " 50 ",
+                 "KILN_ANONYMOUS_MAIL_INSTANCE_HOURLY" => "9000",
+                 "KILN_NEWSLETTER_CONFIRM_ADDRESS_DAILY" => "2"
+               })
+    end
+
+    test "the bounds of each range are accepted" do
+      assert {%{site: 1, instance: 1, address: 1}, _} =
+               anonymous_mail(%{
+                 "KILN_ANONYMOUS_MAIL_SITE_HOURLY" => "1",
+                 "KILN_ANONYMOUS_MAIL_INSTANCE_HOURLY" => "1",
+                 "KILN_NEWSLETTER_CONFIRM_ADDRESS_DAILY" => "1"
+               })
+
+      assert {%{site: 1_000_000, instance: 10_000_000, address: 1_000}, _} =
+               anonymous_mail(%{
+                 "KILN_ANONYMOUS_MAIL_SITE_HOURLY" => "1000000",
+                 "KILN_ANONYMOUS_MAIL_INSTANCE_HOURLY" => "10000000",
+                 "KILN_NEWSLETTER_CONFIRM_ADDRESS_DAILY" => "1000"
+               })
+    end
+
+    test "zero, out of range or not an integer keeps the default and warns" do
+      cases = [
+        {"KILN_ANONYMOUS_MAIL_SITE_HOURLY", :site, ["0", "1000001", "-5", "lots", "2.5"]},
+        {"KILN_ANONYMOUS_MAIL_INSTANCE_HOURLY", :instance, ["0", "10000001", "many"]},
+        {"KILN_NEWSLETTER_CONFIRM_ADDRESS_DAILY", :address, ["0", "1001", "five"]}
+      ]
+
+      for {var, key, values} <- cases, value <- values do
+        {written, stderr} = anonymous_mail(%{var => value})
+
+        assert Map.fetch!(written, key) == nil,
+               "#{var}=#{inspect(value)} must not be interpreted"
+
+        assert stderr =~ "#{var} is set to", "#{var}=#{inspect(value)} should warn"
+      end
+    end
+
+    test "the suite's own environment never reads them" do
+      assert {%{site: nil, instance: nil, address: nil}, _stderr} =
+               anonymous_mail(%{"KILN_ANONYMOUS_MAIL_SITE_HOURLY" => "7"}, :test)
     end
   end
 

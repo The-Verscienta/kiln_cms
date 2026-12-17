@@ -21,6 +21,12 @@ defmodule KilnCMSWeb.SecurityLogLive do
 
   Retention `0` keeps the log forever, which keeps raw IP addresses and user
   agents forever too; the page says so whenever it is the setting.
+
+  Any other window must be at least the server's minimum
+  (`KilnCMS.CMS.SiteSecurityLog.min_days/0`), which only the operator can
+  lower. The page shows the window events are actually kept for, and says so
+  when the site's saved value is below the minimum. A save that shortens the
+  window notifies the site's administrators, and the flash says so.
   """
   use KilnCMSWeb, :live_view
 
@@ -83,29 +89,37 @@ defmodule KilnCMSWeb.SecurityLogLive do
       when is_binary(days) do
     with true <- admin?(socket),
          {:ok, days} <- parse_days(days),
-         {:ok, _row} <-
+         {:ok, row} <-
            Security.set_retention_days(days,
              actor: socket.assigns.current_user,
              tenant: socket.assigns.current_org,
              context: socket.assigns.security_context
            ) do
-      {:noreply, socket |> put_flash(:info, gettext("Retention saved.")) |> assign_retention()}
+      message =
+        if row.__metadata__[:retention_notice?],
+          do: gettext("Retention saved. The site's administrators were notified."),
+          else: gettext("Retention saved.")
+
+      {:noreply, socket |> put_flash(:info, message) |> assign_retention()}
     else
       false ->
         {:noreply, put_flash(socket, :error, forbidden_message())}
 
       :error ->
-        {:noreply,
-         put_flash(
-           socket,
-           :error,
-           gettext("Enter a whole number of days from 0 to %{max}.",
-             max: SiteSecurityLog.max_days()
-           )
-         )}
+        {:noreply, put_flash(socket, :error, days_message())}
 
       {:error, %Ash.Error.Forbidden{}} ->
         {:noreply, put_flash(socket, :error, forbidden_message())}
+
+      # Out of range for the resource: above the maximum, or below a floor
+      # the operator raised since the page parsed it.
+      {:error, %Ash.Error.Invalid{} = error} ->
+        message =
+          if invalid_days?(error),
+            do: days_message(),
+            else: gettext("The retention window could not be saved.")
+
+        {:noreply, put_flash(socket, :error, message)}
 
       {:error, _error} ->
         {:noreply, put_flash(socket, :error, gettext("The retention window could not be saved."))}
@@ -116,12 +130,30 @@ defmodule KilnCMSWeb.SecurityLogLive do
 
   defp admin?(socket), do: KilnCMSWeb.LiveUserAuth.effective_tier(socket) == :admin
 
+  # `0`, or a whole number from the floor to the maximum. The resource
+  # refuses anything else as well; this only says so before asking.
   defp parse_days(value) when is_binary(value) do
     case Integer.parse(String.trim(value)) do
-      {days, ""} when days >= 0 -> {:ok, days}
-      _other -> :error
+      {0, ""} ->
+        {:ok, 0}
+
+      {days, ""} when days >= 0 ->
+        if days >= SiteSecurityLog.min_days(), do: {:ok, days}, else: :error
+
+      _other ->
+        :error
     end
   end
+
+  defp days_message do
+    gettext("Enter 0, or a whole number of days from %{min} to %{max}.",
+      min: SiteSecurityLog.min_days(),
+      max: SiteSecurityLog.max_days()
+    )
+  end
+
+  defp invalid_days?(%Ash.Error.Invalid{errors: errors}),
+    do: Enum.any?(errors, &match?(%{field: :security_log_retention_days}, &1))
 
   defp load_first_page(socket) do
     %{current_user: user, current_org: org, filters: filters} = socket.assigns
@@ -147,11 +179,20 @@ defmodule KilnCMSWeb.SecurityLogLive do
 
   defp empty(socket), do: socket |> assign(:page, nil) |> assign(:events, [])
 
+  # The window events are kept for, and the saved value when the floor
+  # raised it (`nil` otherwise, and with no row: the default is not the
+  # site's setting). An unreadable row reads as `0` (keep), as the prune
+  # reads it.
   defp assign_retention(socket) do
-    days = Security.retention_days(socket.assigns.current_org)
+    org = socket.assigns.current_org
+    days = Security.retention_days(org)
+    stored = Security.stored_retention_days(org)
+    below_floor = if is_integer(stored) and stored != days and days != 0, do: stored
 
     socket
     |> assign(:retention_days, days)
+    |> assign(:retention_below_floor, below_floor)
+    |> assign(:retention_min_days, SiteSecurityLog.min_days())
     |> assign(:retention_form, to_form(%{"days" => to_string(days)}, as: :retention))
   end
 
@@ -350,8 +391,25 @@ defmodule KilnCMSWeb.SecurityLogLive do
           <%= if @retention_days == 0 do %>
             {gettext("Events are kept forever.")}
           <% else %>
-            {gettext("Events are deleted %{days} days after they happen.", days: @retention_days)}
+            {ngettext(
+              "Events are deleted %{count} day after they happen.",
+              "Events are deleted %{count} days after they happen.",
+              @retention_days
+            )}
           <% end %>
+        </p>
+
+        <p
+          :if={@retention_below_floor}
+          id="security-log-retention-below-floor"
+          class="mt-2 text-sm text-base-content/70"
+        >
+          {ngettext(
+            "This site's setting of %{count} day is below the server's minimum of %{min} days; events are kept %{min} days.",
+            "This site's setting of %{count} days is below the server's minimum of %{min} days; events are kept %{min} days.",
+            @retention_below_floor,
+            min: @retention_min_days
+          )}
         </p>
 
         <div
@@ -380,7 +438,13 @@ defmodule KilnCMSWeb.SecurityLogLive do
             min="0"
             max={SiteSecurityLog.max_days()}
             label={gettext("Keep events for (days)")}
-            hint={gettext("0 keeps them forever.")}
+            hint={
+              ngettext(
+                "0 keeps them forever; otherwise at least %{count} day.",
+                "0 keeps them forever; otherwise at least %{count} days.",
+                @retention_min_days
+              )
+            }
             required
           />
           <.button phx-disable-with={gettext("Saving…")}>{gettext("Save")}</.button>

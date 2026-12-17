@@ -26,9 +26,34 @@ defmodule KilnCMS.Security.Posture.Checks.HumanVerificationTest do
     KilnCMS.Challenge.reset_cache()
   end
 
-  test "a usable provider passes" do
+  test "a usable provider that challenges every door passes" do
+    ChallengeFixtures.enable!(api_sign_in: true)
+
+    assert %{status: :pass, facts: %{provider: "fake", sign_in: "adaptive", api_sign_in: true}} =
+             run()
+  end
+
+  test "a usable provider that leaves the sign-in API exempt warns, with the signal's thresholds" do
     ChallengeFixtures.enable!()
-    assert %{status: :pass, facts: %{provider: "fake", sign_in: "adaptive"}} = run()
+
+    result = run()
+    assert result.status == :warn
+    assert result.summary =~ "sign-ins through the API aren't. CHALLENGE_API_SIGN_IN asks"
+    assert result.summary =~ "the check per network stays on the browser sign-in"
+
+    assert %{
+             provider: "fake",
+             api_sign_in: false,
+             failed_sign_in_network_threshold: 10,
+             failed_sign_in_instance_threshold: 50,
+             failed_sign_in_instance_failures: 500,
+             failed_sign_in_window_minutes: 15
+           } = result.facts
+  end
+
+  test "registration challenges alone pass: no sign-in door is challenged to leave exempt" do
+    ChallengeFixtures.enable!(sign_in: :off)
+    assert %{status: :pass, facts: %{sign_in: "off"}} = run()
   end
 
   test "the kill switch warns" do
@@ -56,7 +81,10 @@ defmodule KilnCMS.Security.Posture.Checks.HumanVerificationTest do
     assert result.facts == %{provider: "fake", sign_in: "off", registration: "off"}
   end
 
-  test "no provider warns" do
-    assert %{status: :warn, facts: %{provider: nil, kill_switch: false}} = run()
+  test "no provider warns, and says failed sign-ins are only detected and alerted on" do
+    result = run()
+    assert %{status: :warn, facts: %{provider: nil, kill_switch: false}} = result
+    assert result.summary =~ "detected and alerted on, but not challenged"
+    assert result.facts.failed_sign_in_instance_threshold == 50
   end
 end

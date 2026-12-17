@@ -60,6 +60,7 @@ defmodule KilnCMSWeb.RegistrationsLive do
   use KilnCMSWeb, :live_view
 
   alias KilnCMS.Accounts
+  alias KilnCMS.Accounts.Changes.SendInvitation
   alias KilnCMS.Accounts.ConsoleOrigin
   alias KilnCMS.Accounts.Errors.ErasureRefused
   alias KilnCMS.Accounts.Errors.InvitationRefused
@@ -188,7 +189,7 @@ defmodule KilnCMSWeb.RegistrationsLive do
         )
       else
         {:error, :not_found} -> socket
-        {:error, error} -> put_flash(socket, :error, invite_error_message(error))
+        {:error, error} -> put_flash(socket, :error, invite_error_message(error, socket))
       end
 
     {:noreply, socket}
@@ -249,7 +250,7 @@ defmodule KilnCMSWeb.RegistrationsLive do
   end
 
   defp invited(socket, _email, {:error, error}),
-    do: put_flash(socket, :error, invite_error_message(error))
+    do: put_flash(socket, :error, invite_error_message(error, socket))
 
   defp added_message(%{outcome: :approved}),
     do: gettext("Their registration on this site is approved, and they are now a member.")
@@ -279,7 +280,13 @@ defmodule KilnCMSWeb.RegistrationsLive do
   # What the inviter is told when an address could not be invited. A site
   # admin never sees `:suppressed` or `:already_member`: the action answers
   # them `:undeliverable` and never looks the address up.
-  defp invite_error_message(error) do
+  #
+  # `:mail_budget` is the per-address budget the inviter's own sends spend:
+  # the operator's share for a platform admin, this site's share for anyone
+  # else (`KilnCMS.Accounts.AccountThrottle.allow_site_invitation?/2`). A
+  # refusal by the ceiling across sites is reported as the generic delivery
+  # failure, `:undeliverable`.
+  defp invite_error_message(error, socket) do
     case InvitationRefused.reason(error) do
       :already_member ->
         gettext("That person is already on this site.")
@@ -296,9 +303,12 @@ defmodule KilnCMSWeb.RegistrationsLive do
         gettext("Couldn't send an invitation to that address.")
 
       :mail_budget ->
-        gettext(
-          "That address has been sent too many invitations in the last hour. Try again later."
-        )
+        if SendInvitation.platform_send?(socket.assigns.current_user),
+          do:
+            gettext(
+              "That address has been sent too many invitations in the last hour. Try again later."
+            ),
+          else: gettext("This site has sent that address too many invitations in the last hour.")
 
       :sender_budget ->
         gettext("You've sent too many invitations in the last hour. Try again later.")

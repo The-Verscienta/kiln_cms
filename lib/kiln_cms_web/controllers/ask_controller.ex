@@ -3,7 +3,8 @@ defmodule KilnCMSWeb.AskController do
   `GET /api/ask?q=…` — retrieval-augmented "ask your content" over **published**
   content (RAG, issue #339). Returns the relevant published passages as cited
   `sources`, and — when a generator is configured (`KilnCMS.Ask.Generator`) — a
-  synthesized `answer` grounded in them.
+  synthesized `answer` grounded in them. The `answer` is plain text with `[n]`
+  citation markers, never HTML or Markdown — see `KilnCMS.Ask.Answer`.
 
   **Every** request sees published, world-readable content only — a bearer
   token does not widen it, unlike the other headless read surfaces. It used to,

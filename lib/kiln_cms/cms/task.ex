@@ -115,6 +115,7 @@ defmodule KilnCMS.CMS.Task do
       ]
 
       validate KilnCMS.CMS.Validations.AssigneeIsEditor
+      validate KilnCMS.CMS.Validations.AssigneeReadsContentType
 
       # `created_by_rule_id` exists for automation's actor-less calls (see
       # that attribute's docs); a real actor is a human editor, who never
@@ -147,6 +148,12 @@ defmodule KilnCMS.CMS.Task do
       require_atomic? false
 
       validate KilnCMS.CMS.Validations.AssigneeIsEditor
+
+      # Only on a reassignment: a scope narrowed since must not block a due
+      # date change or the task's completion by someone else.
+      validate KilnCMS.CMS.Validations.AssigneeReadsContentType do
+        where changing(:assignee_id)
+      end
 
       # Reassigning resets the overdue-webhook gate: a task handed to someone
       # new shouldn't stay silently gated by the previous assignee's overdue
@@ -315,6 +322,12 @@ defmodule KilnCMS.CMS.Task do
     # Editor-facing only — no audience/public-read carve-out, same as Comment:
     # a task is never part of a delivered document.
     #
+    # The editor grant follows the editorial read scope (`readable_types`) by
+    # the task's own `content_type` (`Checks.EditorialAnchorReadable`), as on
+    # Comment: an editor scoped to posts neither sees, assigns, edits,
+    # completes nor reopens a task on a page — not even one assigned to them.
+    # `AssigneeReadsContentType` keeps such tasks from being handed to them.
+    #
     # The system actor is admitted for the same two action types (#1402):
     # `KilnCMS.Automation.RuleWorker` assigns an intelligence reaction's
     # findings as a task (#946) and probes for an open lifecycle review before
@@ -327,7 +340,7 @@ defmodule KilnCMS.CMS.Task do
     # (#1747).
     policy action_type([:create, :read]) do
       authorize_if {KilnCMS.Checks.SystemActor, subsystem: :automation}
-      authorize_if KilnCMS.CMS.Checks.OrgEditor
+      authorize_if KilnCMS.CMS.Checks.EditorialAnchorReadable
       forbid_unless action_type(:read)
       authorize_if {KilnCMS.Checks.SystemActor, subsystem: [:cms_bookkeeping, :notifications]}
     end
@@ -342,7 +355,7 @@ defmodule KilnCMS.CMS.Task do
     # is admitted to its own caller only (#1747): the automation worker, which
     # opens tasks, may not complete one.
     policy action_type(:update) do
-      authorize_if KilnCMS.CMS.Checks.OrgEditor
+      authorize_if KilnCMS.CMS.Checks.EditorialAnchorReadable
       forbid_unless action([:complete, :mark_overdue_notified])
 
       authorize_if {KilnCMS.Checks.SystemActor, subsystem: :cms_bookkeeping, action: :complete}

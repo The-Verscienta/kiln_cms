@@ -82,11 +82,13 @@ defmodule KilnCMS.Notifications do
 
   It re-checks each event's own rule too (#3037, `entitled/3`), through the
   same functions the enqueue used (`KilnCMS.Accounts.Scoping.has_tier?/3`,
-  `comment_audience_ids/2`, `mention_roster_member?/2`), so the two sides
+  `comment_audience_ids/2`, `mention_roster_member?/3`), so the two sides
   cannot drift: a review request goes only to someone still an admin of the
   site, a published or returned-to-draft notice only to the content's author
   now, a comment notice only to someone still on the thread or the author,
-  and a mention only to someone still on the mention roster.
+  and a mention only to someone still on the mention roster. Every comment
+  event also needs the recipient to be able to open the comment's content
+  type (`KilnCMS.CMS.EditorialReadScope.reader?/3`).
 
   Best-effort, like the other two: a notification that cannot be written is
   logged and dropped, never raised into the editorial action that caused it.
@@ -110,6 +112,7 @@ defmodule KilnCMS.Notifications do
   alias KilnCMS.Accounts.Scoping
   alias KilnCMS.Accounts.User
   alias KilnCMS.CMS.ContentTypes
+  alias KilnCMS.CMS.EditorialReadScope
   alias KilnCMS.Notifications.Notification
   alias KilnCMS.Notifications.WorkflowMailWorker
   alias KilnCMS.Push
@@ -547,7 +550,11 @@ defmodule KilnCMS.Notifications do
     * everyone else already on that block's thread;
     * the content's author, who owns the thing being discussed.
 
-  The person who wrote the comment is never notified about their own.
+  The person who wrote the comment is never notified about their own, and
+  nobody is notified who cannot open the thread: every recipient must read
+  the comment's content type editorially (`KilnCMS.CMS.EditorialReadScope`),
+  so a participant or author whose scope has since narrowed away from it, or
+  a viewer, hears nothing.
   """
   @spec dispatch_comment(:comment_added | :comment_resolved, struct(), struct(), map() | nil) ::
           :ok
@@ -591,7 +598,10 @@ defmodule KilnCMS.Notifications do
   defp mentioned_users(%{body: body, author_id: author_id} = comment, record)
        when not is_nil(author_id) do
     if new_comment?(comment) do
-      KilnCMS.CMS.Mentions.resolve(body, org_users(record))
+      KilnCMS.CMS.Mentions.resolve(
+        body,
+        mention_roster(record_org(comment, record), comment.content_type)
+      )
     else
       []
     end
@@ -602,10 +612,12 @@ defmodule KilnCMS.Notifications do
   defp new_comment?(%{resolved_at: nil}), do: true
   defp new_comment?(_comment), do: false
 
-  # Everyone with a comment on this block, plus the content's author. Read as
-  # the system: a participant's own read policy is about what they may open in
-  # the editor, not about whether they are part of a conversation they already
-  # joined.
+  # Everyone with a comment on this block, plus the content's author, less
+  # anyone who cannot open the thread: the thread is read as the system, so
+  # the editorial read scope is applied here, to the people, by the comment's
+  # own `content_type` (`EditorialReadScope.readers/3`, one roster read rather
+  # than one per participant). Being on a thread is no grant to read it once
+  # the person's scope has narrowed.
   #
   # `comment.block_id` can be nil (#946): an editorial-intelligence reaction's
   # document-level finding has no single block to be "on", so its thread's
@@ -618,7 +630,12 @@ defmodule KilnCMS.Notifications do
     |> Enum.map(&user_by_id/1)
     |> Enum.reject(&is_nil/1)
     |> Enum.filter(&wants?(&1, :comment))
+    |> EditorialReadScope.readers(record_org(comment, record), comment.content_type)
   end
+
+  # The comment's own org; the record's for a comment struct without one.
+  defp record_org(%{org_id: org_id}, _record) when is_binary(org_id), do: org_id
+  defp record_org(_comment, record), do: Map.get(record, :org_id)
 
   @doc """
   The ids of the accounts a comment event on `comment`'s thread is for:
@@ -667,14 +684,17 @@ defmodule KilnCMS.Notifications do
     end
   end
 
-  defp org_users(record), do: record |> Map.get(:org_id) |> mention_roster()
-
   @doc """
-  The candidates an `@name` in a comment on `org`'s content resolves against:
+  The candidates an `@name` in a comment on `org`'s content of type
+  `content_type` (the comment's stored `content_type`) resolves against:
   this org's active members; on the default org only, every account with no
   membership row anywhere, as `KilnCMS.Accounts.Scoping.effective_tier/2`
   reads them; and on every org, every platform admin with no membership row.
-  Less anyone who has muted comment notifications or been erased.
+  Less anyone who has muted comment notifications or been erased, and less
+  anyone who cannot open a thread on `content_type`
+  (`KilnCMS.CMS.EditorialReadScope`): viewers, and editors whose
+  `readable_types` scope leaves the type out. A mention mails an excerpt of
+  the thread, so it reaches only the people the thread is readable by.
 
   Public because it is the one roster for mentions: `dispatch_comment/4`
   resolves against it after the write, and the content editor's `@`
@@ -698,36 +718,46 @@ defmodule KilnCMS.Notifications do
 
   A system read (`User`'s read policy is self-only). `org` takes the shapes
   `KilnCMS.Accounts.org_id/1` does — nil is the default org. A failed read is
-  `[]`, with a warning logged (`fetch_mention_roster/1`): a mention that cannot
+  `[]`, with a warning logged (`fetch_mention_roster/2`): a mention that cannot
   resolve its candidates simply does not fire.
   """
-  @spec mention_roster(struct() | String.t() | nil) :: [struct()]
-  def mention_roster(org) do
-    case fetch_mention_roster(org) do
+  @spec mention_roster(struct() | String.t() | nil, String.t()) :: [struct()]
+  def mention_roster(org, content_type) do
+    case fetch_mention_roster(org, content_type) do
       {:ok, users} -> users
       :error -> []
     end
   end
 
   @doc """
-  `mention_roster/1`, saying whether the read worked: `{:ok, users}`, or
+  `mention_roster/2`, saying whether the read worked: `{:ok, users}`, or
   `:error` when the roster could not be read (#3052).
 
   For a caller that shows the roster to someone, as the content editor's `@`
   autocomplete does: an empty list and a failed read look the same in
-  `mention_roster/1`, and only one of them means "nobody to mention". A
+  `mention_roster/2`, and only one of them means "nobody to mention". A
   failure logs a warning naming the exception's module only, never its
   message, which may carry account ids or addresses.
   """
-  @spec fetch_mention_roster(struct() | String.t() | nil) :: {:ok, [struct()]} | :error
-  def fetch_mention_roster(org) do
+  @spec fetch_mention_roster(struct() | String.t() | nil, String.t()) ::
+          {:ok, [struct()]} | :error
+  def fetch_mention_roster(org, content_type) do
     org_id = KilnCMS.Accounts.org_id(org)
 
     # authorize?: false — on this membership read and the user read below: both
     # policies are self-only, and a system grant on either would be a standing
     # read of the deployment's whole account graph — wider than this roster.
-    members = KilnCMS.Accounts.list_memberships_for_org!(org_id, authorize?: false)
+    # `custom_role` is loaded for the read scope: a role's `readable_types`
+    # is part of who reads the type (`EditorialReadScope.readers/5` raises
+    # without it).
+    members =
+      KilnCMS.Accounts.list_memberships_for_org!(org_id,
+        authorize?: false,
+        load: [:custom_role]
+      )
+
     member_ids = MapSet.new(members, & &1.user_id)
+    memberships_by_user = Map.new(members, &{&1.user_id, &1})
     assigned_ids = assigned_user_ids()
 
     # authorize?: false — the user read for the roster: `User` reads are
@@ -743,6 +773,7 @@ defmodule KilnCMS.Notifications do
           MapSet.member?(assigned_ids, user.id)
         )
       end)
+      |> EditorialReadScope.readers(org_id, content_type, memberships_by_user, assigned_ids)
 
     {:ok, users}
   rescue
@@ -759,36 +790,47 @@ defmodule KilnCMS.Notifications do
   end
 
   @doc """
-  Whether `user` is on `mention_roster(org)` now, decided from that one
-  account's membership rows rather than by loading the roster (#3037): the
-  mention mail asks it when the job runs, so a person who has since left the
-  roster (their membership on the site deactivated or removed, a membership on
-  another site added, comment mail muted) is not mailed.
+  Whether `user` is on `mention_roster(org, content_type)` now, decided from
+  that one account's membership rows rather than by loading the roster
+  (#3037): the mention mail asks it when the job runs, so a person who has
+  since left the roster (their membership on the site deactivated or removed,
+  a membership on another site added, comment mail muted, their read scope
+  narrowed away from the type) is not mailed.
 
-  The same rule as `mention_roster/1`, through the same predicate, so an
+  The same rule as `mention_roster/2`, through the same predicates, so an
   account with no membership rows counts on the default org only (a platform
   admin with none, on every org). `org` nil is the default org, which is what
   a job queued before mention jobs carried an org id resolves to.
 
-  Unlike `mention_roster/1`, a read that fails raises: a caller deciding
+  Unlike `mention_roster/2`, a read that fails raises: a caller deciding
   whether to send must not read a failure as either answer.
   """
-  @spec mention_roster_member?(struct() | String.t() | nil, User.t()) :: boolean()
-  def mention_roster_member?(org, %User{id: user_id} = user) do
+  @spec mention_roster_member?(struct() | String.t() | nil, User.t(), String.t()) :: boolean()
+  def mention_roster_member?(org, %User{id: user_id} = user, content_type) do
     org_id = KilnCMS.Accounts.org_id(org)
 
     # authorize?: false — this account's membership rows, every status: the
     # policy is self-only, and the roster's own reads above skip it for the
     # same reason. Every row, as `assigned_ids/0` reads them, because any row
-    # at all scopes the account.
-    rows = KilnCMS.Accounts.list_memberships_for_user!(user_id, authorize?: false)
-    member? = Enum.any?(rows, &(&1.organization_id == org_id and &1.status == :active))
+    # at all scopes the account. `custom_role` for the read scope, as in
+    # `fetch_mention_roster/2`.
+    rows =
+      KilnCMS.Accounts.list_memberships_for_user!(user_id,
+        authorize?: false,
+        load: [:custom_role]
+      )
 
-    on_mention_roster?(user, org_id, member?, rows != [])
+    membership = Enum.find(rows, &(&1.organization_id == org_id and &1.status == :active))
+    memberships_by_user = if membership, do: %{user_id => membership}, else: %{}
+    scoped_ids = if rows == [], do: MapSet.new(), else: MapSet.new([user_id])
+
+    on_mention_roster?(user, org_id, not is_nil(membership), rows != []) and
+      EditorialReadScope.readers([user], org_id, content_type, memberships_by_user, scoped_ids) !=
+        []
   end
 
-  # The mention roster's rule, for `mention_roster/1` and
-  # `mention_roster_member?/2` alike: an active member of the org, or an
+  # The mention roster's rule, for `mention_roster/2` and
+  # `mention_roster_member?/3` alike, before the read scope: an active member of the org, or an
   # account with no membership row anywhere, that has not muted comment mail.
   # The membership-less branch is Scoping's legacy rule
   # (`Scoping.effective_tier/2`, `users_with_tier/2`): such an account counts
@@ -805,7 +847,7 @@ defmodule KilnCMS.Notifications do
   # Every user who is scoped to at least one org: a membership row on any
   # org, of any status.
   #
-  # Raises when the read fails, and `mention_roster/1` turns that into an
+  # Raises when the read fails, and `mention_roster/2` turns that into an
   # empty roster. It used to answer an empty set itself, which read as
   # "nobody is scoped to any org" and put every account on every roster
   # (#3037).
@@ -818,7 +860,7 @@ defmodule KilnCMS.Notifications do
   end
 
   # The comment channels, from the one already-filtered audience — the
-  # `wants?(&1, :comment)` pass happens in `mention_roster/1` and
+  # `wants?(&1, :comment)` pass happens in `mention_roster/2` and
   # `thread_audience/2` above, so muting comment mail mutes the inbox too.
   #
   # The in-app row is written for the recipient regardless of whether they
@@ -1295,11 +1337,18 @@ defmodule KilnCMS.Notifications do
     * `"comment_added"`, `"comment_resolved"`: still on the comment's thread,
       or the content's author (`comment_audience_ids/2`);
     * `"comment_mention"`: still on the site's mention roster
-      (`mention_roster_member?/2`), or still on the comment's thread or the
+      (`mention_roster_member?/3`), or still on the comment's thread or the
       author (the thread notice a mention replaces).
 
+  Every comment event first asks whether the recipient can still open the
+  thread (`KilnCMS.CMS.EditorialReadScope.reader?/3` on the comment's
+  `content_type`): a scope narrowed since the job was queued, or a viewer,
+  is `{:skip, :cannot_read_thread}` whatever the rule above says.
+
   `context` carries what the rule needs: `:org_id` (the site), `:author_id`
-  (the content's author now) and `:comment` (the comment, as it is now).
+  (the content's author now) and `:comment` (the comment, as it is now). A
+  job without a comment (queued before mail jobs named one) passes the type
+  as `:content_type` instead; with neither, a comment event is skipped.
   Event names are the job's strings, matched explicitly and never turned into
   atoms. A read that fails raises: it is never read as either answer.
   """
@@ -1313,9 +1362,35 @@ defmodule KilnCMS.Notifications do
     if author_id == user_id, do: :ok, else: {:skip, :not_the_author}
   end
 
-  def entitled(event, %User{id: user_id}, %{comment: comment, author_id: author_id})
-      when event in ["comment_added", "comment_resolved"] do
-    if user_id in comment_audience_ids(comment, author_id),
+  def entitled(event, %User{} = user, context)
+      when event in ["comment_added", "comment_resolved", "comment_mention"] do
+    case thread_type(context) do
+      {:ok, org_id, content_type} ->
+        if EditorialReadScope.reader?(user, org_id, content_type),
+          do: comment_entitled(event, user, context, {org_id, content_type}),
+          else: {:skip, :cannot_read_thread}
+
+      :error ->
+        {:skip, :cannot_read_thread}
+    end
+  end
+
+  def entitled(_event, _user, _context), do: {:skip, :unknown_event}
+
+  # The thread's org and stored type: the comment's own, or what a job without
+  # a comment named.
+  defp thread_type(%{comment: %{content_type: content_type, org_id: org_id}})
+       when is_binary(content_type),
+       do: {:ok, org_id, content_type}
+
+  defp thread_type(%{content_type: content_type} = context) when is_binary(content_type),
+    do: {:ok, Map.get(context, :org_id), content_type}
+
+  defp thread_type(_context), do: :error
+
+  defp comment_entitled(event, %User{id: user_id}, %{comment: %{} = comment} = context, _thread)
+       when event in ["comment_added", "comment_resolved"] do
+    if user_id in comment_audience_ids(comment, Map.get(context, :author_id)),
       do: :ok,
       else: {:skip, :not_on_the_thread}
   end
@@ -1325,15 +1400,15 @@ defmodule KilnCMS.Notifications do
   # has only this job. Off the roster but still on the thread or the author,
   # they are still sent it, as the thread notice they would otherwise have
   # had. A legacy job's context has no comment, so only the roster counts.
-  def entitled("comment_mention", %User{} = user, %{org_id: org_id} = context) do
+  defp comment_entitled("comment_mention", %User{} = user, context, {org_id, content_type}) do
     cond do
-      mention_roster_member?(org_id, user) -> :ok
+      mention_roster_member?(org_id, user, content_type) -> :ok
       on_the_thread?(user, context) -> :ok
       true -> {:skip, :not_on_the_roster}
     end
   end
 
-  def entitled(_event, _user, _context), do: {:skip, :unknown_event}
+  defp comment_entitled(_event, _user, _context, _thread), do: {:skip, :not_on_the_thread}
 
   defp on_the_thread?(%User{id: user_id}, %{comment: %{} = comment} = context),
     do: user_id in comment_audience_ids(comment, Map.get(context, :author_id))

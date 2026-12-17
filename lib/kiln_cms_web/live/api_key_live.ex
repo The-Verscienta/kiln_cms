@@ -11,6 +11,12 @@ defmodule KilnCMSWeb.ApiKeyLive do
   plaintext key is shown **once**, right after minting — it's only stored
   hashed, so it can't be retrieved again.
 
+  A read + write key may be given the **Live writes** capability at mint
+  (off by default, never changed after): without it the key is not offered
+  the MCP tools that change the public site at once (renaming tags and
+  categories, writing links). The checkbox shows only while Read + write is
+  the chosen scope, and the key list marks a key that has it.
+
   A drafts-only key may be given a **rotation window** at mint: until that date
   the service can exchange the key for a fresh one itself (`POST
   /api/keys/rotate`). The list shows each key's window and where it came from,
@@ -45,6 +51,7 @@ defmodule KilnCMSWeb.ApiKeyLive do
        |> assign(:rotation_windows, rotation_windows())
        |> assign_users(actor)
        |> assign(:new_key, nil)
+       |> assign(:mint_access, :read)
        # Minting is refused while the console shares an origin (ADR 0093);
        # revoking is not (`KilnCMS.Accounts.ConsoleOrigin.power_reducing/0`).
        |> ConsoleOriginComponents.gate_events(~w(mint))
@@ -70,7 +77,11 @@ defmodule KilnCMSWeb.ApiKeyLive do
     access = access_scope(params["access"])
     expires_at = DateTime.add(DateTime.utc_now(), duration_days(days, access), :day)
 
-    attrs = %{access: access, rotatable_until: rotatable_until(params["rotate_days"], access)}
+    attrs = %{
+      access: access,
+      rotatable_until: rotatable_until(params["rotate_days"], access),
+      live_writes: live_writes(params["live_writes"], access)
+    }
 
     case Accounts.mint_api_key(user_id, String.trim(name), expires_at, attrs,
            actor: actor,
@@ -80,6 +91,7 @@ defmodule KilnCMSWeb.ApiKeyLive do
         {:noreply,
          socket
          |> assign(:new_key, Ash.Resource.get_metadata(key, :plaintext_api_key))
+         |> assign(:mint_access, :read)
          |> load_keys()
          |> put_flash(:info, gettext("API key created — copy it now, it won't be shown again."))}
 
@@ -98,6 +110,12 @@ defmodule KilnCMSWeb.ApiKeyLive do
          put_flash(socket, :error, gettext("Couldn't create that key. Give it a name."))}
     end
   end
+
+  # Which scope the form has chosen, so the Live writes option shows only
+  # for Read + write. Changes nothing but what the form shows; the mint
+  # re-checks the scope itself.
+  def handle_event("mint_form_changed", params, socket),
+    do: {:noreply, assign(socket, :mint_access, access_scope(params["access"]))}
 
   def handle_event("mint", _params, socket),
     do:
@@ -192,6 +210,12 @@ defmodule KilnCMSWeb.ApiKeyLive do
 
   defp rotatable_until(_days, _access), do: nil
 
+  # Only a read + write key can carry the capability; a box left ticked when
+  # the scope was changed afterwards grants nothing rather than refusing the
+  # mint, since the browser may still send it.
+  defp live_writes("true", :read_write), do: true
+  defp live_writes(_value, _access), do: false
+
   # Anything but an explicit opt-in falls back to read-only.
   defp access_scope("read_write"), do: :read_write
   defp access_scope("draft_write"), do: :draft_write
@@ -280,6 +304,7 @@ defmodule KilnCMSWeb.ApiKeyLive do
           <h2 class="text-lg font-medium">{gettext("Create a key")}</h2>
           <form
             id="new-api-key-form"
+            phx-change="mint_form_changed"
             phx-submit="mint"
             class="grid gap-4 rounded-lg border border-base-content/15 p-4 sm:grid-cols-2"
           >
@@ -334,11 +359,44 @@ defmodule KilnCMSWeb.ApiKeyLive do
                 name="access"
                 class="w-full rounded border border-base-content/30 px-2 py-1.5 text-sm"
               >
-                <option value="read">{gettext("Read-only (delivery)")}</option>
-                <option value="read_write">{gettext("Read + write (MCP authoring)")}</option>
-                <option value="draft_write">{gettext("Drafts only (headless service)")}</option>
+                <%!-- Bound to `@mint_access`, so after a mint the select and the
+                      Live writes option below show the same scope. --%>
+                <option value="read" selected={@mint_access == :read}>
+                  {gettext("Read-only (delivery)")}
+                </option>
+                <option value="read_write" selected={@mint_access == :read_write}>
+                  {gettext("Read + write (MCP authoring)")}
+                </option>
+                <option value="draft_write" selected={@mint_access == :draft_write}>
+                  {gettext("Drafts only (headless service)")}
+                </option>
               </select>
             </label>
+            <div :if={@mint_access == :read_write} class="text-sm sm:col-span-2">
+              <label class="flex items-start gap-2">
+                <input
+                  type="checkbox"
+                  id="new-api-key-live-writes"
+                  name="live_writes"
+                  value="true"
+                  aria-describedby="new-api-key-live-writes-hint"
+                  class="mt-0.5 size-4 rounded border border-base-content/30 accent-primary"
+                />
+                <span class="font-medium">
+                  {gettext(
+                    "Live writes over MCP (rename tags and categories, link from published pages)"
+                  )}
+                </span>
+              </label>
+              <span
+                id="new-api-key-live-writes-hint"
+                class="mt-1 block text-xs text-warning-ink"
+              >
+                {gettext(
+                  "These changes reach readers at once, with no draft and no review, and a model can be steered by text it reads in your content. Leave this off unless the key's client needs it. It can't be turned on later: mint a new key instead."
+                )}
+              </span>
+            </div>
             <label class="text-sm">
               <span class="mb-1 block font-medium">{gettext("Self-rotation")}</span>
               <select
@@ -410,6 +468,17 @@ defmodule KilnCMSWeb.ApiKeyLive do
                       key.access != :read_write && "bg-base-200 text-base-content/70"
                     ]}>
                       {access_label(key.access)}
+                    </span>
+                    <span
+                      :if={key.live_writes}
+                      title={
+                        gettext(
+                          "May rename tags and categories and write links over MCP, live at once."
+                        )
+                      }
+                      class="ml-1 rounded bg-warning/15 px-1.5 py-0.5 text-xs font-medium text-warning-ink"
+                    >
+                      {gettext("Live writes")}
                     </span>
                   </td>
                   <td class="py-2 pr-3">

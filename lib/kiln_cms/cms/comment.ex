@@ -244,6 +244,12 @@ defmodule KilnCMS.CMS.Comment do
     # Editor-facing only — no audience/public-read carve-out, unlike content
     # links: a comment thread is never part of a delivered document.
     #
+    # The editor grant follows the editorial read scope (`readable_types`) by
+    # the comment's own `content_type` (`Checks.EditorialAnchorReadable`): an
+    # editor scoped to posts neither reads nor adds to nor resolves a thread
+    # on a page, published or not. Admins are let through above; viewers never
+    # match.
+    #
     # The system actor is admitted for the same two action types (#1402):
     # `KilnCMS.Automation.RuleWorker` posts an editorial-intelligence
     # reaction's findings as a document-level comment (#946), which is a create
@@ -257,13 +263,13 @@ defmodule KilnCMS.CMS.Comment do
     # read (#1747).
     policy action_type([:create, :read]) do
       authorize_if {KilnCMS.Checks.SystemActor, subsystem: :automation}
-      authorize_if KilnCMS.CMS.Checks.OrgEditor
+      authorize_if KilnCMS.CMS.Checks.EditorialAnchorReadable
       forbid_unless action_type(:read)
       authorize_if {KilnCMS.Checks.SystemActor, subsystem: :notifications}
     end
 
     policy action_type(:update) do
-      authorize_if KilnCMS.CMS.Checks.OrgEditor
+      authorize_if KilnCMS.CMS.Checks.EditorialAnchorReadable
     end
   end
 

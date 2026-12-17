@@ -47,8 +47,10 @@ every block's fields still save while you work through the list.
 opens straight onto one block's thread (the same deep link the preview's pins
 and the task emails use).
 
-Editor/admin only, like the rest of the content editor. Comments are never
-delivered to the public or headless API — they're editorial-only.
+Editor/admin only, like the rest of the content editor, and for an editor only
+on the content types their read scope covers (see *Who can see a discussion*
+below). Comments are never delivered to the public or headless API — they're
+editorial-only.
 
 ## Who else is here
 
@@ -67,8 +69,11 @@ already is instead of staying blind until somebody next moves.
 
 ## Mentions
 
-Typing `@` in the composer opens a dropdown of org members. **The handle it
-offers is always one that will actually resolve.** Two people called Alice both
+Typing `@` in the composer opens a dropdown of the org members who can open
+this document's discussions: admins, and editors whose read scope covers its
+content type. Viewers and out-of-scope editors are not offered, and a mention
+written by hand doesn't reach them either. **The handle it offers is always
+one that will actually resolve.** Two people called Alice both
 match `@ali`, so neither is offered as `@alice` — they are offered as
 `@alicesmith` and `@alicejones`, the shortest form of each that is unique here.
 If two members' names normalise identically, the dropdown says *(won't notify)*
@@ -93,8 +98,8 @@ leaving the block. The form arrives seeded:
 The assignee seed goes through the same resolver that decided who was
 *emailed* about the comment, so the person told about it is the person offered
 the work. An ambiguous mention seeds nobody, for the same reason it notifies
-nobody; a mentioned viewer seeds nobody either, since a viewer cannot hold a
-task.
+nobody. Only people who can open the document's type are on the mention
+roster, so the seeded assignee can always hold the task.
 
 **Link existing** re-anchors a task already filed against the whole document
 onto this block. Tasks already anchored to a *different* block are not offered
@@ -108,6 +113,73 @@ and each sends its own email.
 and can be filtered by **Anchored to**: everything, block-anchored only, or
 whole-document only. The overview counts blocks with unresolved discussions and
 open block-anchored tasks.
+
+## Who can see a discussion
+
+A discussion and its tasks follow the **content type** of the document they
+are on, through the editorial read scope (`readable_types`, see
+*Read-axis scoping* in [granular-rbac.md](granular-rbac.md)):
+
+| Who | Threads, pins and tasks on a type |
+|---|---|
+| Admin on the site | every type |
+| Editor with no `readable_types` restriction | every type |
+| Editor with a `readable_types` scope | the types in it, plus any type an explicit `editable_types` entry names |
+| Viewer | none |
+
+Built-in types are scoped one by one; every custom content type,
+archived ones included, is covered by the one **Custom content types (all of
+them)** choice. The rule is by type, not by whether the document is
+published.
+
+For an editor outside a type's scope, that type's discussions and tasks are
+left out everywhere: the pins, threads and task list in the content editor
+and the shared preview, **My tasks** and **Team workload** on
+`/editor/tasks`, task due dates on the calendar, the overview's counts and
+the sidebar's task count. Such an editor can still open a *published*
+document of the type. Its discussion panel then says "Your role doesn't
+include discussions on this content type." where the composer would be, and
+offers no task form. A task on the type stays out of their queue even when
+it is assigned to them; admins and in-scope editors still see it.
+
+The same rule decides who hears about a discussion. The `@` roster, the
+thread and resolve emails and the task emails (assignment and daily digest)
+go only to people who can open the type, and each email checks again when it
+is sent, so someone whose scope narrowed after it was queued is not sent it.
+
+### Give an editor the discussions on a content type
+
+Start on `/editor/team` as a platform admin. The editor in this example is
+scoped to posts and should also take part in discussions on pages.
+
+1. Find the editor's row under **Members** and click **Edit**.
+2. Under **Content types they may read in the editor**, choose **Only these
+   types** and tick every type they should read, **Page** included (a
+   member's own list replaces the role's, it doesn't add to it). If the
+   scope comes from their custom role and should change for everyone with
+   that role, edit the role instead (**Edit** on its row under **Custom
+   roles**).
+3. Click **Save**. The page says "Saved."
+4. The editor opens a page in the content editor: the block pins show the
+   page's threads, the composer is offered, and the page's tasks appear on
+   `/editor/tasks`.
+
+Choosing **Inherit (custom role, then account)** with no restriction on the
+role or the account gives them every type's discussions.
+
+### When a discussion or task is refused
+
+- **"Your role doesn't include discussions on this content type."** The
+  composer's place on a published document of a type outside your read
+  scope. Ask a site admin to add the type to your read scope.
+- **"can't open tasks on this content type"** on the assignee. The person
+  picked can't open this document's type, so the task would be in nobody's
+  queue. The content editor's assignee picker leaves such people out; the
+  error comes from a write that names them directly (an automation rule's
+  configured assignee, or code calling `KilnCMS.CMS.assign_task/2`).
+- **A mention that reaches nobody.** The person isn't on this document's
+  roster: a viewer, an editor outside the type's scope, or a handle two
+  people share.
 
 ## When a block is deleted
 
@@ -143,9 +215,17 @@ close it.
   property of the thread: `:resolve`/`:unresolve` only accept the root
   (enforced by `KilnCMS.CMS.Validations.CommentIsThreadRoot`), and a reply
   carries no resolved state of its own.
-- **Policy.** Editor/admin only for every action — no audience/public-read
-  carve-out, unlike content links: a comment is never part of a delivered
-  document.
+- **Policy.** Admins (`Checks.OrgAdmin`) and editors whose
+  editorial read scope covers the comment's or task's own `content_type`
+  (`KilnCMS.CMS.Checks.EditorialAnchorReadable`), for every action; viewers
+  never. No audience/public-read carve-out, unlike content links: a comment
+  is never part of a delivered document. The rule lives in
+  `KilnCMS.CMS.EditorialReadScope`: `allowed/2` for policy filters,
+  `reader?/3` for one account, and `readers/3` for a roster without one
+  membership read per account. A task's assignee is vetted by
+  `Validations.AssigneeIsEditor` (tier) and
+  `Validations.AssigneeReadsContentType` (scope; on `:assign`, and on
+  `:update` only when `assignee_id` changes).
 - **Editor UI.** `KilnCMSWeb.BlockDiscussionComponents.block_discussion/1` —
   the same toggle-button-into-inline-panel shape as the block-level AI assist
   panel (#60), but rendered *outside* every per-type block branch (assist is
@@ -219,8 +299,13 @@ close it.
   (`KilnCMS.Accounts.Scoping.effective_tier/2`), so someone removed from the
   only site they belonged to is not mentionable on another site (#3047), and a
   mention cannot carry another tenant's content title into an outsider's inbox.
+  Of those candidates, only the people who can open a thread on the comment's
+  content type count: admins, and editors whose read scope covers it
+  (*Who can see a discussion* above). A viewer is never a candidate, so a
+  handle a viewer shares with an editor reaches the editor.
   The same roster feeds the editor's `@` suggestions and the notifier
-  (`KilnCMS.Notifications.mention_roster/1`). If it can't be read, a mention
+  (`KilnCMS.Notifications.mention_roster/2`, which takes the org and the
+  comment's stored content type). If it can't be read, a mention
   notifies no one, a warning is logged, and the comment box says "Mention
   suggestions couldn't be loaded. Reload to try again; an @mention sent now
   may notify no one." (#3052).

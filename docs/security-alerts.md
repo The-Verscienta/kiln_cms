@@ -3,7 +3,8 @@
 The [security log](security-events.md) records what happened. Security alerts
 tell someone while it still matters: a new admin, a lockout, two-factor turned
 off, a changed single sign-on provider, a stolen API key used again, a blocked
-address knocking, an API key over a rate limit (#2245).
+address knocking, an API key over a rate limit (#2245), failed sign-ins
+across many accounts.
 Each alert arrives as a bell notification and an email, and a site can also
 send its alerts to a webhook.
 
@@ -19,9 +20,11 @@ down always sends a notice are argued in
 There are two channels. A **site** alert is about one site and goes to that
 site's own admins, who can turn each kind off. A **platform** alert is about
 the whole installation and goes to every platform admin. Nobody can mute a
-platform alert, and only one platform kind, `api_key_rate_limited`, can be
-turned off, by a platform admin, which sends every platform admin a notice
-([Turn off rate-limit alerts for API keys](#turn-off-rate-limit-alerts-for-api-keys)).
+platform alert, and only two platform kinds, `api_key_rate_limited` and
+`sign_in_velocity`, can be turned off, by a platform admin, which sends
+every platform admin a notice
+([Turn off rate-limit alerts for API keys](#turn-off-rate-limit-alerts-for-api-keys),
+[Turn off alerts for failed sign-ins across many accounts](#turn-off-alerts-for-failed-sign-ins-across-many-accounts)).
 
 Site alerts (each one can be turned off on the site's
 [Security alerts](#choose-which-alerts-your-site-sends) page):
@@ -46,6 +49,7 @@ Platform alerts:
 | `api_key_abuse` | A rotated-away API key is presented to `POST /api/keys/rotate` again more than 120 seconds after its rotation: two parties held the key, and Kiln revoked the whole chain ([self-rotation](headless-consumer-guide.md#keeping-the-key-alive-self-rotation)) | No |
 | `api_key_rate_limited` | A verified API key goes over a rate limit (see [API keys over a rate limit](#api-keys-over-a-rate-limit)) | Yes, by a platform admin. On by default |
 | `backup_host_key_changed` | An SFTP backup destination's server presented a host key other than the one a platform admin trusted, so the destination failed (#2222). Names the destination and links to the instance security log. At most once an hour per destination. Each destination has an alert window of its own (#3201), so a second server whose key changes in the same 15-minute window raises its own alert, naming it. Its event is in the instance security log (`backup_destination_host_key_mismatch`); see [backups.md](backups.md#when-the-servers-host-key-changes) | No |
+| `sign_in_velocity` | Failed password sign-ins across the whole installation pass a threshold in one 15-minute window: 50 different email addresses with a failure none of them has resolved by signing in, or 500 failures in all (see [Failed sign-ins across many accounts](#failed-sign-ins-across-many-accounts)). Links to the instance security log, where its event is (`sign_in_velocity_exceeded`). At most once an hour | Yes, by a platform admin. On by default |
 
 ### What does not raise an alert
 
@@ -187,7 +191,7 @@ or for failed sign-ins more than the count the alert carried (see below).
 
 Windows are per site for site alerts, and one for the whole installation for
 platform alerts, except `backup_host_key_changed`, which has one per backup
-destination (#3201). Each kind has its own window, so an API key going over a rate
+destination (#3201), and `sign_in_velocity`, whose window is an hour. Each kind has its own window, so an API key going over a rate
 limit never uses up the window a stolen key's `api_key_abuse` alert is sent
 in. Silencing notices are never grouped: each one is sent.
 
@@ -356,6 +360,39 @@ too, and alerts. If that is routine for your installation (clients that batch
 heavily, shared egress), a platform admin can
 [turn this alert off](#turn-off-rate-limit-alerts-for-api-keys).
 
+### Failed sign-ins across many accounts
+
+`sign_in_velocity` is a platform alert about the whole installation. Kiln
+counts failed password sign-ins (a wrong password, or an email address with
+no account) across every site and both sign-in doors, `/sign-in` and
+`POST /api/auth/sign_in`. A failure is resolved when the same email address
+then signs in. The alert is raised when, in one 15-minute window, the
+installation has 50 different email addresses with an unresolved failure,
+or 500 failures in all. How the count works, and what it does on the
+sign-in page, is in
+[human-verification.md](human-verification.md#failed-sign-ins-across-many-accounts).
+
+- **What it says.** The bell row and the email read "Failed sign-ins on many
+  accounts across the installation"; the email's subject is "Security alert
+  on (site name): Failed sign-ins on many accounts across the installation",
+  naming the default site. The link opens the instance security log. The
+  alert carries one figure, the count that crossed its threshold
+  (unresolved addresses, or failures). It names no address, network or
+  account.
+- **How often.** At most one alert an hour for the whole installation,
+  whichever node counts the crossing. It has no summary.
+- **The event.** Each crossing is recorded in the
+  [instance security log](security-events.md#the-instance-log) as
+  **Failed sign-ins across many accounts** (`sign_in_velocity_exceeded`), at
+  most once per 15-minute window, whether or not the alert is on.
+- **Who gets it.** Every platform admin, like the other platform alerts. No
+  webhook carries it.
+
+An installation that serves many people can cross these thresholds in
+normal use; that is why a platform admin can turn it off. The thresholds
+are in Elixir config
+([Change the failed sign-in thresholds](human-verification.md#change-the-failed-sign-in-thresholds)).
+
 ## Choose which alerts your site sends
 
 You need the admin role on the site (a platform admin has it on every site).
@@ -400,7 +437,9 @@ Saving the page is itself recorded in the security log, as
 
 ## Turn off rate-limit alerts for API keys
 
-`api_key_rate_limited` is the one platform alert that can be turned off. It
+`api_key_rate_limited` is one of the two platform alerts that can be turned
+off (the other is
+[`sign_in_velocity`](#turn-off-alerts-for-failed-sign-ins-across-many-accounts)). It
 starts on. Only a platform admin can change it, and the change applies to
 the whole installation, not one site.
 
@@ -476,6 +515,32 @@ What can go wrong:
   kind as on and logs "Security alerts: the platform alert settings could
   not be read (…); every platform kind is treated as on."
 
+## Turn off alerts for failed sign-ins across many accounts
+
+`sign_in_velocity` starts on. Only a platform admin can turn it off, for the
+whole installation, on the same form as
+[rate-limit alerts](#turn-off-rate-limit-alerts-for-api-keys).
+
+1. Open **Security alerts** (`/editor/security-alerts`) on any site. Below
+   the site's form you see **Platform alerts**.
+2. Untick **Failed sign-ins across many accounts**. The line under it reads
+   "Password sign-ins fail on many different accounts across the
+   installation. One alert every 60 minutes, to every platform admin."
+3. Select **Save platform alerts**. You see "Platform alert settings saved.
+   Every platform admin will be sent a notice."
+4. Every platform admin gets the platform notice, as for rate-limit alerts;
+   its email says "Turned off: Failed sign-ins across many accounts."
+5. In the **Instance log**, the save is **Platform security alerts changed**
+   (`platform_alerts_changed`), with `disabled_kinds` `sign_in_velocity`
+   (with `api_key_rate_limited` too, comma-joined, when both are off).
+
+From then on no alert is raised for the kind: unlike a rate-limit alert, its
+window is not claimed at all. The instance log keeps recording
+`sign_in_velocity_exceeded`, and `/sign-in` keeps asking for the check on a
+network past its threshold. Tick the box and save to turn it back on.
+
+What can go wrong is the same as for rate-limit alerts, above.
+
 ## Mute the alert emails for yourself
 
 Each member admin can stop the emails for site alerts without turning
@@ -514,10 +579,12 @@ mute silences it.
 | An admin demoted | `admin_demoted` | Someone lowers another person's admin role on the site |
 | A temporary admin role ended | `admin_grant_revoked` | Someone ends another person's temporary admin grant on the site early, or replaces it with a lower one |
 | The site's mail relay changed | `mail_relay_changed` | A person saves or removes the site's own mail relay. Security alert email does not use it, but every other mail of the site does |
+| The security log keeps events for less time | `security_log_retention_lowered` | A save of **Keep events for (days)** on **Security log** that shortens the window in force (365 to 90, forever to 400), or a reset of the window to a shorter default, by a person or with no actor. The notice carries `days` and `previous_days`, the windows in force after and before (`0` is forever). The page says "Retention saved. The site's administrators were notified." The email's subject is "The security log on *site* now keeps events for less time"; it gives both windows and links to the site's **Security log**, as the bell row does. See [Set how long events are kept](security-events.md#set-how-long-events-are-kept) |
 
 The admin changes notify only when one person changes another: demoting
 yourself, or a change made by the system with nobody behind it, sends no
-notice. Turning a kind back on, switching admin notifications back on,
+notice. A shorter security log window notifies whoever made it, the admin who
+saved included, and a write with no actor too. Turning a kind back on, switching admin notifications back on,
 showing full addresses, subscribing an endpoint to more events and switching
 one back on raise nothing.
 
@@ -531,18 +598,23 @@ turned down without a word
 Some acts are the whole installation's, not one site's, and only a platform
 admin can take them. A site notice goes to one site's admins, so these send a
 **platform notice** instead: an `alerts_silenced` dispatch on the
-`platform_notice` channel, to every platform admin by bell and email.
+`platform_notice` channel, to every platform admin by bell and email. One
+site act sends a platform notice as well as its site notice: a shorter
+security log window on a site with member admins of its own (a site without
+them already sends its site notice to the platform admins).
 
 | Change | `change` in the notice | What triggers it | What it says |
 |---|---|---|---|
-| A platform alert turned off | `platform_kind_disabled` | A save of **Platform alerts** on **Security alerts** that turns off **API keys over a rate limit** (#2811). See [Turn off rate-limit alerts for API keys](#turn-off-rate-limit-alerts-for-api-keys) | Bell "Security alerts were turned down", inbox line "Some platform security alerts were turned off"; email "Platform security alerts were changed", "Turned off: API keys over a rate limit.", linking to **Security alerts** |
+| A platform alert turned off | `platform_kind_disabled` | A save of **Platform alerts** on **Security alerts** that turns off **API keys over a rate limit** (#2811) or **Failed sign-ins across many accounts**. See [Turn off rate-limit alerts for API keys](#turn-off-rate-limit-alerts-for-api-keys) and [Turn off alerts for failed sign-ins across many accounts](#turn-off-alerts-for-failed-sign-ins-across-many-accounts) | Bell "Security alerts were turned down", inbox line "Some platform security alerts were turned off"; email "Platform security alerts were changed", "Turned off: API keys over a rate limit." (or the kinds turned off, as their checkboxes name them), linking to **Security alerts** |
 | Everyone signed out on every site | `all_sessions_revoked_everywhere` | A platform admin used [Sign everyone out on every site](account-administration.md#sign-everyone-out-on-every-site) on **Sessions** (#3487). Sent even when nobody else was signed in | Bell "Everyone was signed out on every site", inbox line "Everyone on every site was signed out"; email "Everyone was signed out on every site", "Signed out 240 sessions on every site.", linking to the instance security log |
+| A site's security log keeps events for less time | `site_security_log_retention_lowered` | The site notice `security_log_retention_lowered` above, on a site that has member admins of its own. Written in the same transaction as the save and the site notice, with the `site_id`, `days` and `previous_days`; one that can't be written rolls the save back | Bell "Security log retention was shortened", inbox line "A site's security log now keeps events for less time"; email "The security log on *site* now keeps events for less time", naming the site and both windows. The email and the bell row link to that site's **Security log** on the site's own console, so the bell row opens with a full page load |
 | A two-step sign-in reset on the server | `second_factor_reset_from_server` | Whoever runs the server ran [`KilnCMS.Release.reset_second_factor/2`](account-administration.md#reset-a-platform-admins-two-step-sign-in-on-the-server) (#3844), the only way to reset a platform admin's two-step sign-in. Written in the reset's transaction, with the account's `user_id`; one that can't be written rolls the reset back | Bell "A two-step sign-in was reset on the server", inbox line "An account's two-step sign-in was reset on the server"; email "A two-step sign-in was reset on the server", naming the account by address, linking to the instance security log |
 
 The second is not a change to the alerts, but it uses the same kind,
 `alerts_silenced`, because it needs the same guarantees: an intruder holding
 a platform admin's session could sign every real admin out while keeping
-their own session, and nobody would hear of it. Both follow the same rules:
+their own session, and nobody would hear of it. Every platform notice follows
+the same rules:
 
 - **Who gets it.** Every platform admin as they are when it is delivered, a
   live temporary platform grant included and erased accounts excluded. The
@@ -554,17 +626,19 @@ their own session, and nobody would hear of it. Both follow the same rules:
   including the **Security alerts** mute under **Your settings**. Each act
   sends its own; none is grouped or summarized, and no webhook carries it.
 - **Written with the act, or the act does not happen.** The notice is
-  written in the same transaction as the instance security log event. If it
+  written in the act's own transaction, beside its security log event. If it
   cannot be written, the save fails ("The platform alert settings could not
-  be saved."), or nobody is signed out ("Nobody was signed out: the platform
-  admins could not be sent a notice. Try again.").
+  be saved.", or for a site's security log window "The retention window
+  could not be saved."), or nobody is signed out ("Nobody was signed out:
+  the platform admins could not be sent a notice. Try again.").
 - **Where it lives.** Its bell row is in the default site's console, like a
   platform alert's, and other sites' consoles count it in their "unread
   platform alerts" entry.
 
 Why a platform notice also covers a platform act every platform admin must
 hear of: [ADR 0027](decisions/0027-security-alerts-derive-from-the-audit-log-and-turning-a-sites-alerts-down-is-never-silent.md),
-"Amendment (2026-11-28, #3487)".
+"Amendment (2026-11-28, #3487)"; why a site's shorter security log window
+sends one: the same ADR, "Amendment (2026-12-16)".
 
 ## IP addresses in alerts
 
@@ -713,7 +787,11 @@ A **summary** adds `window` and `count` (the window's total) and has no
 A **notice** (`security.alerts_silenced`) adds `change` (one of the values in
 [Silencing notices](#silencing-notices)), `kinds` (the kinds turned off, for
 `kind_disabled`; otherwise `[]`), `endpoint_id` (for the webhook changes) and
-`actor_id` (the person who made the change, or `null`):
+`actor_id` (the person who made the change, or `null`). A
+`security_log_retention_lowered` notice also carries `days` and
+`previous_days`, the site's security log windows in force after and before
+the save (`0` is forever), and its `console_url` is the site's
+`/editor/security-log`. Both keys are new; no other notice carries them.
 
 ```json
 {
@@ -782,7 +860,9 @@ A summary's second line says "From (start) to (end)" of the window, and a
 notice links to the security alerts settings instead of the log and, when
 alert kinds were turned off, lists them after "Turned off:", each named as
 its checkbox on Security alerts is ("Turned off: Account locked out, New
-admin"). The message is
+admin"). A notice that the security log keeps events for less time says
+"Events are now kept for 90 days; before, for 365 days" and links to the
+security log. The message is
 in English, like the email. It carries the address only as the site's
 [IP setting](#ip-addresses-in-alerts) allows, and no user id. The full
 rules for the body are in
@@ -1236,7 +1316,11 @@ ways.
   whether this save wrote one. Its dispatch row has channel
   `:platform_notice`, scope `platform_notice:<id>` and the default org; its
   changes are `KilnCMS.Security.Alerts.platform_notice_changes/0`
-  (`platform_kind_disabled`, and `all_sessions_revoked_everywhere`, written
+  (`platform_kind_disabled`, `site_security_log_retention_lowered`, written
+  with the `site_id`, `days` and `previous_days` by
+  `KilnCMS.CMS.Changes.RecordSecurityLogRetentionChange` in the save's
+  transaction when `KilnCMS.Security.Alerts.member_admins?/1` is true, and
+  `all_sessions_revoked_everywhere`, written
   with a `count` by `KilnCMS.Accounts.SignOutEveryone` in the sign-out's
   transaction, #3487, and `second_factor_reset_from_server`, written with a
   `user_id` by `KilnCMS.Accounts.Changes.AnnounceServerReset` in the reset's
