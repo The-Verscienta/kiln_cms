@@ -219,8 +219,8 @@ For each file of each component, in this order, it checks:
 
 ### An encrypted backup
 
-An encrypted file (`.age`; nothing writes one yet, see
-[Encrypted backup files](backups.md#encrypted-backup-files-what-this-release-already-reads))
+An encrypted file (`.age`, written when backup encryption is on; see
+[Encrypted backup files](backups.md#encrypted-backup-files))
 has its digest, size and sidecar checked the same way, since they are of the
 encrypted bytes. What else is checked depends on whether there is a key.
 
@@ -592,7 +592,7 @@ For media, the In-app restore section reports this site's media storage
   a node without ML-KEM-768 blocks (`no_ml_kem`); it is never skipped here.
   Without a key the component blocks (`encrypted`), and its detail names
   `--identity-file` and the `age -d` command to decrypt each file first
-  ([Encrypted backup files](backups.md#encrypted-backup-files-what-this-release-already-reads));
+  ([Encrypted backup files](backups.md#encrypted-backup-files));
   a configured key that can't be read blocks as `key_unreadable`. A key file
   that was given and can't be used ends the command (`identity_file_unreadable`,
   `identity_file_invalid`).

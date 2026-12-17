@@ -619,3 +619,9 @@ config :kiln_cms, KilnCMS.IndexNow,
 # here; the ceilings' own tests, all `async: false`, turn them back on
 # (`KilnCMS.AnonymousCeilingFixtures.enable!/1`).
 config :kiln_cms, KilnCMS.Mail.AnonymousCeiling, enabled: false
+
+# The cipher backup producers seal with (#3824): a test-only stand-in that is
+# the real `KilnCMS.Backups.Crypt` unless a test switches it
+# (`KilnCMS.Test.Sealer.use/1`), so CI without ML-KEM-768 (#3851) can test the
+# producers. Read with `Application.compile_env`: a release can't swap it.
+config :kiln_cms, KilnCMS.Backups.Seal, sealer: KilnCMS.Test.Sealer

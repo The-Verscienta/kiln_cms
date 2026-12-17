@@ -4754,6 +4754,11 @@ msgstr "Contraseña de aplicación o token de acceso"
 msgid "Applied"
 msgstr "Aplicado"
 
+#: lib/kiln_cms_web/live/backup_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Applied to new backups"
+msgstr "Se aplica a las nuevas copias de seguridad"
+
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
 msgid "Applied when a new record leaves this field empty — never on later edits."
@@ -18169,11 +18174,6 @@ msgstr "No aceptada"
 #, elixir-autogen, elixir-format
 msgid "Not applicable"
 msgstr "No aplica"
-
-#: lib/kiln_cms_web/live/backup_settings_live.ex
-#, elixir-autogen, elixir-format
-msgid "Not applied to backups yet"
-msgstr "Aún no se aplica a las copias de seguridad"
 
 #: lib/kiln_cms_web/live/billing_live.ex
 #, elixir-autogen, elixir-format

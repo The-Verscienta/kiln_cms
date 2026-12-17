@@ -1016,4 +1016,98 @@ defmodule KilnCMS.Backups.MediaArchiveTest do
       assert growth < 64 * 1_048_576, "memory grew by #{div(growth, 1_048_576)} MiB"
     end
   end
+
+  # #3824: with the run's encryption, a part is sealed after `tar -tzf` and
+  # only its age file lands.
+  describe "encrypted parts" do
+    setup do
+      on_exit(fn -> KilnCMS.Test.Sealer.use(:real) end)
+      KilnCMS.Test.Sealer.use(:fake)
+      key = KilnCMS.Test.BackupKeys.new_key()
+      {:ok, identity} = KilnCMS.Backups.Crypt.parse_identity(key)
+      recipient = KilnCMS.Backups.Crypt.to_recipient(identity)
+
+      %{
+        identity: identity,
+        encryption: %{
+          recipients: [recipient],
+          key_ids: [KilnCMS.Backups.Crypt.key_id(recipient)]
+        }
+      }
+    end
+
+    # Logs the mode of the archive tar is told to write, as tar finds it.
+    defp mode_logging_tar(ctx) do
+      log = Path.join(ctx.tmp, "tar.log")
+
+      tar =
+        stub_tar(ctx.tmp, "tar-mode", """
+        if [ "$1" = "-czf" ]; then
+          echo "$(stat -f %Lp "$2" 2>/dev/null || stat -c %a "$2") $2" >> "#{log}"
+        fi
+        exec "#{real_tar()}" "$@"
+        """)
+
+      {tar, log}
+    end
+
+    test "names/2 appends .age to every part", ctx do
+      put(ctx.media, "a.bin", "aaaa")
+      plan = plan!(ctx)
+      assert MediaArchive.names(plan, true) == ["kiln-media-#{@stamp}.tar.gz.age"]
+      assert MediaArchive.names(plan) == ["kiln-media-#{@stamp}.tar.gz"]
+    end
+
+    test "the plaintext is 0600 before tar writes it, and only the sealed part lands", ctx do
+      put(ctx.media, "a.bin", "aaaa")
+      put(ctx.media, "b/c.bin", "cccc")
+      plan = plan!(ctx)
+      {tar, log} = mode_logging_tar(ctx)
+
+      assert {:ok, part} =
+               MediaArchive.archive_part(plan, 1, ctx.out,
+                 tar: tar,
+                 tag: "5-1",
+                 encryption: ctx.encryption
+               )
+
+      assert [line] = File.read!(log) |> String.split("\n", trim: true)
+      assert line == "600 " <> Path.join(ctx.out, "kiln-media-#{@stamp}.tar.gz.5-1.partial")
+
+      assert part.name == "kiln-media-#{@stamp}.tar.gz.age"
+      assert part.path == Path.join(ctx.out, part.name)
+      assert part.verified
+      assert File.ls!(ctx.out) == [part.name]
+      assert partials(ctx.tmp) == []
+      assert {:ok, sha256, bytes} = Checksum.file(part.path)
+      assert {part.sha256, part.bytes} == {sha256, bytes}
+
+      archive = Path.join(ctx.tmp, "opened.tar.gz")
+
+      File.write!(
+        archive,
+        part.path
+        |> File.stream!(65_536)
+        |> KilnCMS.Test.FakeAge.decryptor().(ctx.identity)
+        |> Enum.join()
+      )
+
+      {listing, 0} = System.cmd(real_tar(), ["-tzf", archive])
+      assert listing =~ "a.bin" and listing =~ "c.bin"
+    end
+
+    test "a seal that fails is not retried with another tar run, and leaves nothing", ctx do
+      put(ctx.media, "a.bin", "aaaa")
+      plan = plan!(ctx)
+      {tar, log} = mode_logging_tar(ctx)
+      KilnCMS.Test.Sealer.use(:fail)
+
+      assert {:error, {:seal, "kiln-media-#{@stamp}.tar.gz", :invalid_recipient}} =
+               MediaArchive.archive_part(plan, 1, ctx.out, tar: tar, encryption: ctx.encryption)
+
+      assert [_once] = File.read!(log) |> String.split("\n", trim: true)
+      assert File.ls!(ctx.out) == []
+      assert partials(ctx.tmp) == []
+    end
+  end
 end

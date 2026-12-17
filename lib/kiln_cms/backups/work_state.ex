@@ -57,6 +57,16 @@ defmodule KilnCMS.Backups.WorkState do
   A state without `destinations` is a chain an older release started: its
   `offsite` step settles them then.
 
+  ## Encryption (#3824)
+
+  One more additive key: `encryption`, what the start step decided the run is
+  encrypted to (`KilnCMS.Backups.Seal.to_state/1`: the recipients' public
+  `age1pq1…` strings and their key ids, never a secret), absent for a
+  plaintext run. Every later step, on any node, seals to the recipients
+  recorded here. A state without it (a plaintext run, or one an older
+  release started) is plaintext; a resume whose configuration differs is
+  refused.
+
   `path/2` is the one place a path is built from a stamp, and it refuses anything
   that is not a real `YYYYMMDD-HHMMSS` instant, so a forged stamp cannot walk out
   of `.work`.
@@ -187,6 +197,18 @@ defmodule KilnCMS.Backups.WorkState do
   @doc "Whether `step` is recorded as complete."
   @spec completed?(t(), String.t()) :: boolean()
   def completed?(state, step), do: step in Map.get(state, "steps", [])
+
+  @doc """
+  The run's recorded encryption (`KilnCMS.Backups.Seal.from_state/1` reads
+  it), or `nil` for a plaintext run.
+  """
+  @spec encryption(t()) :: map() | nil
+  def encryption(state), do: Map.get(state, "encryption")
+
+  @doc "Record the run's encryption (`KilnCMS.Backups.Seal.to_state/1`); `nil` records none."
+  @spec put_encryption(t(), map() | nil) :: t()
+  def put_encryption(state, nil), do: Map.delete(state, "encryption")
+  def put_encryption(state, %{} = encryption), do: Map.put(state, "encryption", encryption)
 
   @doc "Record the database dump's `{name, bytes, sha256}`."
   @spec put_dump(t(), %{name: String.t(), bytes: non_neg_integer(), sha256: String.t()}) :: t()

@@ -33,6 +33,25 @@ defmodule KilnCMS.Jobs.PrivateArgsTest do
       end
     end
 
+    # #3824: no private args, so not registered, but its frames are private.
+    test "a backup step is frames-only: not registered, its frames private" do
+      refute PrivateArgs.registered?(KilnCMS.Backups.StepWorker)
+      assert PrivateArgs.keys(KilnCMS.Backups.StepWorker) == []
+      assert PrivateArgs.frames_private?(KilnCMS.Backups.StepWorker)
+      assert PrivateArgs.frames_private?("KilnCMS.Backups.StepWorker")
+
+      for name <- PrivateArgs.frames_only() do
+        assert {:ok, module} = Oban.Worker.from_string(name)
+        assert Oban.Worker.to_string(module) == name
+      end
+
+      # A registered worker's frames are private too; any other's are not, and
+      # the pre-operation worker is deliberately not covered.
+      assert PrivateArgs.frames_private?("KilnCMS.Automation.RuleWorker")
+      refute PrivateArgs.frames_private?(KilnCMS.Backups.Before.OperationWorker)
+      refute PrivateArgs.frames_private?(nil)
+    end
+
     test "keys/1 answers for a module or the stored name, and [] for any other worker" do
       assert PrivateArgs.keys(KilnCMS.Forms.AutoresponderWorker) == ~w(data to)
       assert PrivateArgs.keys("KilnCMS.Automation.RuleWorker") == ~w(payload sealed)

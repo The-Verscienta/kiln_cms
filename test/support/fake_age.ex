@@ -3,7 +3,7 @@ defmodule KilnCMS.Test.FakeAge do
   A reversible stand-in for age encryption (#3824), for the decrypt
   plumbing's tests on a node without ML-KEM-768 (CI, #3851).
 
-  `encrypt/3` writes age's layout: a header that names one key id, a 16-byte
+  `encrypt/2` writes age's layout: a header that names each key id, a 16-byte
   nonce, then chunks of 64 KiB, each followed by a 16-byte "tag" whose last
   byte is the last-chunk flag. Nothing is secret: the plaintext is stored as
   it is. So `KilnCMS.Backups.Crypt.plaintext_size/2` and
@@ -23,14 +23,18 @@ defmodule KilnCMS.Test.FakeAge do
   @chunk 65_536
   @sealed @chunk + 16
 
-  @doc "`plaintext` in the fake layout, for the key id of `identity` (or a key id string)."
-  def encrypt(plaintext, identity_or_key_id) do
-    key_id =
-      if is_binary(identity_or_key_id),
-        do: identity_or_key_id,
-        else: Crypt.key_id(identity_or_key_id)
+  @doc """
+  `plaintext` in the fake layout, for the key id of `identity` (or a key id
+  string), or for each of a list of them: one stanza per recipient, as age
+  writes.
+  """
+  def encrypt(plaintext, identities_or_key_ids) do
+    stanzas =
+      identities_or_key_ids
+      |> List.wrap()
+      |> Enum.map_join(fn id -> "-> kiln-fake #{key_id(id)}\n\n" end)
 
-    header = "age-encryption.org/v1\n-> kiln-fake #{key_id}\n\n--- #{String.duplicate("A", 43)}\n"
+    header = "age-encryption.org/v1\n#{stanzas}--- #{String.duplicate("A", 43)}\n"
     pieces = pieces(plaintext, [])
     last = length(pieces) - 1
 
@@ -110,9 +114,22 @@ defmodule KilnCMS.Test.FakeAge do
 
   defp check_header(header, key_id) do
     case String.split(header, "\n") do
-      ["age-encryption.org/v1", "-> kiln-fake " <> ^key_id | _] -> :ok
-      ["age-encryption.org/v1", "-> kiln-fake " <> _other | _] -> raise Error, reason: :no_match
-      _malformed -> raise Error, reason: :header
+      ["age-encryption.org/v1", "-> kiln-fake " <> _ | _] = lines ->
+        if key_id in stanza_ids(lines), do: :ok, else: raise(Error, reason: :no_match)
+
+      _malformed ->
+        raise Error, reason: :header
     end
   end
+
+  @doc "The key ids a fake age file's header names, in the order written."
+  def key_ids(ciphertext) when is_binary(ciphertext) do
+    [header | _] = :binary.split(ciphertext, "\n--- ")
+    header |> String.split("\n") |> stanza_ids()
+  end
+
+  defp stanza_ids(lines), do: for("-> kiln-fake " <> id <- lines, do: id)
+
+  defp key_id(id) when is_binary(id), do: id
+  defp key_id(identity_or_recipient), do: Crypt.key_id(identity_or_recipient)
 end

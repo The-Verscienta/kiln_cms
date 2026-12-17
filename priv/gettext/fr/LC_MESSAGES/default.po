@@ -4754,6 +4754,11 @@ msgstr "Mot de passe d'application ou jeton d'accès"
 msgid "Applied"
 msgstr "Appliqué"
 
+#: lib/kiln_cms_web/live/backup_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Applied to new backups"
+msgstr "Appliqué aux nouvelles sauvegardes"
+
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
 msgid "Applied when a new record leaves this field empty — never on later edits."
@@ -18169,11 +18174,6 @@ msgstr "Non acceptée"
 #, elixir-autogen, elixir-format
 msgid "Not applicable"
 msgstr "Sans objet"
-
-#: lib/kiln_cms_web/live/backup_settings_live.ex
-#, elixir-autogen, elixir-format
-msgid "Not applied to backups yet"
-msgstr "Pas encore appliqué aux sauvegardes"
 
 #: lib/kiln_cms_web/live/billing_live.ex
 #, elixir-autogen, elixir-format

@@ -13,8 +13,14 @@ defmodule KilnCMS.Backups.Crypt.Config do
       Recipients set beside it get every backup too, so a key kept offline
       can still restore them if the node and its key are lost.
 
-  None set is **off**. Not applied to any backup yet: this release reads,
-  checks and shows the setting only.
+  None set is **off**. Every backup started while it is on is encrypted
+  (#3824): the run's start step reads `decision/0` once and records it, and
+  every later step seals to the recipients recorded there
+  (`KilnCMS.Backups.Seal`).
+
+  At most 16 recipients in all, counted after duplicates are dropped and
+  with the key's own recipient (key mode): an artifact records at most that
+  many key ids.
 
   ## Refuse to boot, not warn
 
@@ -46,6 +52,7 @@ defmodule KilnCMS.Backups.Crypt.Config do
   @key "BACKUP_ENCRYPTION_KEY"
   @key_file "BACKUP_ENCRYPTION_KEY_FILE"
   @vars [@recipient, @recipient_file, @key, @key_file]
+  @max_recipients 16
 
   @type mode :: :off | :recipient | :key
 
@@ -67,7 +74,7 @@ defmodule KilnCMS.Backups.Crypt.Config do
   `:off`), `:recipients` (every `age1pq1…` string backups go to, the key's
   own first; public), `:key_id` (the key's own, key mode only),
   `:recipient_key_ids` (those of the recipients given), `:key_source` (key
-  mode only) and `:sources`, the Settings tab's map
+  mode only), `:set` (the variables set, by their own names) and `:sources`, the Settings tab's map
   (`KilnCMS.Backups.Settings`): `"BACKUP_ENCRYPTION_RECIPIENT"` and
   `"BACKUP_ENCRYPTION_KEY"`, each `:env` when it or its `_FILE` twin is set.
   """
@@ -80,9 +87,39 @@ defmodule KilnCMS.Backups.Crypt.Config do
          :ok <- one_of_pair(set, @key, @key_file),
          :ok <- check_capabilities(set, capabilities),
          {:ok, recipients} <- read_recipients(set, getenv),
-         {:ok, key} <- read_key(set, getenv) do
-      {:ok, opts(key, recipients)}
+         {:ok, key} <- read_key(set, getenv),
+         opts = opts(key, recipients),
+         :ok <- check_count(set, opts) do
+      named = for var <- [@key, @key_file, @recipient, @recipient_file], var in set, do: var
+      {:ok, opts ++ [set: named]}
     end
+  end
+
+  @doc "The most recipients backups can be encrypted to, the key's own included."
+  @spec max_recipients() :: pos_integer()
+  def max_recipients, do: @max_recipients
+
+  # The combined list (the key's own recipient first, then the given ones,
+  # duplicates dropped), as `opts/2` built it.
+  defp check_count(set, opts) do
+    count = length(Keyword.get(opts, :recipients, []))
+
+    if count > @max_recipients do
+      vars = Enum.filter(set, &(&1 in [@recipient, @recipient_file]))
+
+      {:error,
+       "#{Enum.join(vars, " and ")} gives #{count} recipients#{own_counted(set)}; at most " <>
+         "#{@max_recipients} are allowed. Backups are not written in plaintext instead; " <>
+         "remove some."}
+    else
+      :ok
+    end
+  end
+
+  defp own_counted(set) do
+    if Enum.any?(set, &(&1 in [@key, @key_file])),
+      do: " (with the key's own, from #{Enum.find(set, &(&1 in [@key, @key_file]))})",
+      else: ""
   end
 
   defp present?(nil), do: false
@@ -263,6 +300,80 @@ defmodule KilnCMS.Backups.Crypt.Config do
       {:ok, recipients}
     else
       _ -> {:error, :not_configured}
+    end
+  end
+
+  @typedoc """
+  What a backup run is encrypted to (#3824): the recipients and their key ids,
+  sorted. Public keys only, never an identity.
+  """
+  @type decision :: %{recipients: [Recipient.t(), ...], key_ids: [String.t(), ...]}
+
+  @doc """
+  Whether a backup started now is encrypted, and to whom: `:off`, or
+  `{:ok, decision}` with every configured recipient (`recipients/0`).
+
+  `{:error, {:encryption, message}}` when it is configured but can't be
+  applied: this node's `:crypto` has no ML-KEM-768
+  (`KilnCMS.Backups.Seal.available?/0`), the recipients no longer parse, or
+  there are more than #{@max_recipients}. The message names the variables,
+  never a value. Read once per run, by its start step (and by the
+  pre-migrate backup); nothing falls back to plaintext.
+  """
+  @spec decision() :: :off | {:ok, decision()} | {:error, {:encryption, String.t()}}
+  def decision do
+    cond do
+      not configured?() ->
+        :off
+
+      not KilnCMS.Backups.Seal.available?() ->
+        {:error,
+         {:encryption,
+          "#{set_vars()} #{if set_count() > 1, do: "are", else: "is"} set, but this node's crypto library has no ML-KEM-768, which " <>
+            "backup encryption needs. Run a release built against OpenSSL 3.5 or later. " <>
+            "Backups are not written in plaintext instead."}}
+
+      true ->
+        case recipients() do
+          {:ok, recipients} when length(recipients) <= @max_recipients ->
+            ids = recipients |> Enum.map(&Crypt.key_id/1) |> Enum.sort()
+            {:ok, %{recipients: recipients, key_ids: ids}}
+
+          {:ok, recipients} ->
+            {:error,
+             {:encryption,
+              "#{set_vars()} gives #{length(recipients)} recipients; at most " <>
+                "#{@max_recipients} are allowed. Backups are not written in plaintext instead."}}
+
+          {:error, :not_configured} ->
+            {:error,
+             {:encryption,
+              "#{set_vars()} #{if set_count() > 1, do: "are", else: "is"} set, but its recipients can't be read back. Restart the " <>
+                "server. Backups are not written in plaintext instead."}}
+        end
+    end
+  end
+
+  # The settings in use, as the Settings tab names them.
+  defp set_vars do
+    case set_list() do
+      [] -> "Backup encryption"
+      vars -> Enum.join(vars, " and ")
+    end
+  end
+
+  defp set_count, do: length(set_list())
+
+  # The variables actually set, `_FILE` twins named as such (`read/2`'s
+  # `:set`); config written without it falls back to the Settings tab's names.
+  defp set_list do
+    case Keyword.fetch(env(), :set) do
+      {:ok, set} ->
+        set
+
+      :error ->
+        sources = Keyword.get(env(), :sources, %{})
+        for var <- [@key, @recipient], Map.get(sources, var) == :env, do: var
     end
   end
 

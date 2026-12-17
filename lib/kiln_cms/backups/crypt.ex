@@ -8,10 +8,14 @@ defmodule KilnCMS.Backups.Crypt do
   (age 1.3 or later) decrypts it without Kiln, and this module decrypts what
   `age -r age1pq1…` wrote.
 
-  **No producer is wired yet.** No backup artifact is encrypted until a
-  later release hooks the producers in. The readers come first (#3824):
-  `bin/backup verify` and `bin/backup preflight` decrypt an encrypted backup
-  as a stream, into a command's standard input and never to disk
+  **Producers** encrypt each backup file through `KilnCMS.Backups.Seal`,
+  which streams the checked plaintext through `encrypt/2` into the file's
+  `.age` partial (#3824): the in-app dump and media parts
+  (`KilnCMS.Backups.Steps`, `KilnCMS.Backups.MediaArchive`) and the
+  pre-migrate dump (`KilnCMS.Backups.Before.Migrate`). `encrypt_file/3` is
+  not used by them. **Readers:** `bin/backup verify` and
+  `bin/backup preflight` decrypt an encrypted backup as a stream, into a
+  command's standard input and never to disk
   (`KilnCMS.Backups.Restore.Decrypt`). `decrypt_file/3` is not used by them.
 
   ## Keys

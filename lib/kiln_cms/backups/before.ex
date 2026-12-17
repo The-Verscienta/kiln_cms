@@ -434,6 +434,16 @@ defmodule KilnCMS.Backups.Before do
   def describe({:file, what, posix}),
     do: "Could not write #{what} (#{format_posix(posix)})."
 
+  # Backup encryption (#3824): configured but not usable here, or a dump that
+  # could not be sealed. Neither falls back to a plaintext backup.
+  def describe({:encryption, message}) when is_binary(message), do: message
+  def describe({:seal, _name, _why} = reason), do: Backups.Seal.describe(reason)
+
+  def describe(:seal_timeout) do
+    "Encrypting the dump did not finish within BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES " <>
+      "(#{minutes(migrate_timeout_ms())}) and was stopped. It was not kept in plaintext instead."
+  end
+
   # Its kind only (`Holds.kind/1`): a reason can be a whole error, and this
   # sentence reaches a site admin's page.
   def describe(other), do: unknown(other)

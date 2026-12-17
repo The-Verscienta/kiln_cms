@@ -3442,11 +3442,13 @@ Residual risks:
 
 ### Backup encryption keys (part of #2224)
 
-`KilnCMS.Backups.Crypt` and `KilnCMS.Backups.Crypt.Config`, decided in
+`KilnCMS.Backups.Crypt`, `KilnCMS.Backups.Crypt.Config` and
+`KilnCMS.Backups.Seal`, decided in
 [ADR 0112](decisions/0112-backups-are-encrypted-as-age-files-to-post-quantum-recipients-and-only-the-ml-kem-key-expansion-is-kilns-own-code.md).
-Backups will be encrypted as age files to post-quantum recipients. This
-release reads and checks the keys but encrypts nothing yet, so backups are
-still plaintext at rest (see Backup download above).
+With a key or recipient set, every new backup (in-app, pre-migrate and
+`scripts/backup.sh`) is written as age files to post-quantum recipients
+(#3824). With none set, backups are plaintext at rest (see Backup download
+above), and so are backups taken before encryption was set.
 
 - **The key never sits in application config, a log or the page.** In key
   mode the app keeps only where the key is and its public key id, and reads
@@ -3459,6 +3461,19 @@ still plaintext at rest (see Backup download above).
   arguments.
 - **Fail closed.** A node without ML-KEM-768 refuses to boot with a key set,
   and refuses every encrypt and decrypt. There is no classical fallback.
+  A backup asked to be encrypted that can't be (no ML-KEM-768, a recipient
+  that doesn't parse, more than 16 keys, no `age` 1.3 for `backup.sh`, a
+  failed seal) fails; it is never written in plaintext instead. Each run
+  records the recipients it started with, and a resume under another
+  setting is refused, so one backup never mixes plaintext and ciphertext.
+- **Plaintext on the way.** The dump and each media part are written in
+  plaintext first, to a file created owner-only before the tool writes it,
+  then sealed, and the plaintext removed. A crash between the two can leave
+  that file until the next run's sweep of abandoned partials. A backup
+  step's error reports to Sentry drop their stack frames' variables
+  (`KilnCMS.Jobs.PrivateArgs.frames_private?/1`), since a frame can hold the
+  plaintext being sealed. `backup.sh` hands recipients to `age` through a
+  pipe and the key only to `age-keygen`'s standard input, never in argv.
 - **Residuals.** (1) *Key mode puts the key on the node.* A compromised
   node can read every backup encrypted to it. Recipient mode, or key mode
   with an offline recipient whose key never touches the node, keeps old
@@ -3467,7 +3482,10 @@ still plaintext at rest (see Backup download above).
   ADR 0109"). Its timing depends on the secret seed. It runs locally, once
   per parse of the operator's own key, never on attacker input; it is
   checked against the age spec's example and the CCTV vectors. (3) *Losing
-  the key loses the backups*, by design: there is no escrow.
+  the key loses the backups*, by design: there is no escrow. (4) *A node on
+  an older release writes plaintext.* It ignores the setting, including for
+  the steps it picks up of a run a newer node started, and a rollback to
+  1.16.x with the setting kept writes plaintext without saying so.
 
 ### Accounts held after a database restore
 

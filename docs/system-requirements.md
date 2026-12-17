@@ -35,7 +35,7 @@ what a from-source deployment has to provide itself:
 | `postgresql-client-18` (`pg_dump`) | In-app backups, and the pre-migrate backup at boot | Backups unavailable, and a boot with a migration pending is stopped. **Must be at least the server's major version**; see [backups.md](backups.md) |
 | `rclone` (a pinned upstream release, checksum-verified at build time) | The off-site copy of in-app backups to `BACKUP_RCLONE_REMOTE` and to **Rclone remote** destinations | With `BACKUP_RCLONE_REMOTE` set, every in-app backup's copy there fails, and the Backups page says so beforehand; an Rclone remote destination can't be saved. **Directory on this server** and **S3-compatible storage** destinations don't use it. See [backups.md](backups.md#it-needs-the-client-tools-in-the-image) |
 | `ffmpeg` | A/V duration, poster frames, A/V metadata stripping | Optional and not in the image. Without it audio and video upload without enrichment, and `REQUIRE_AV_METADATA_STRIP` turns a missing strip into a refusal |
-| `openssl`, `ca-certificates`, `locales` (`en_US.UTF-8`) | TLS, outbound HTTPS, the BEAM's string handling | Boot failures. OpenSSL 3.5 or later (trixie's), at build and at run time, for post-quantum key exchange ([security-posture.md](security-posture.md#post-quantum-key-exchange)); older, connections fall back to classical key exchange, and a set `BACKUP_ENCRYPTION_KEY` or `BACKUP_ENCRYPTION_RECIPIENT` stops the boot ([backups.md](backups.md#encrypting-backups-not-applied-yet)) |
+| `openssl`, `ca-certificates`, `locales` (`en_US.UTF-8`) | TLS, outbound HTTPS, the BEAM's string handling | Boot failures. OpenSSL 3.5 or later (trixie's), at build and at run time, for post-quantum key exchange ([security-posture.md](security-posture.md#post-quantum-key-exchange)); older, connections fall back to classical key exchange, and a set `BACKUP_ENCRYPTION_KEY` or `BACKUP_ENCRYPTION_RECIPIENT` stops the boot ([backups.md](backups.md#encrypting-backups)) |
 
 **Optional services.** None are required, and the dev and prod compose files
 keep each behind a profile:
@@ -139,12 +139,14 @@ image. That machine needs:
 | `ps` that takes `-o … -p`, or `/proc` | `db`, `media`, `all` | Lets the background loop of a run killed with `kill -9` stop the `pg_dump`, `tar` or `rclone` it left running, and check that the PID is still that program first. Without either it goes by the PID alone ([backups.md](backups.md#when-a-cron-run-is-killed-outright-2478)) |
 | `rclone` | Off-site copy | Only with `BACKUP_RCLONE_REMOTE` set |
 | `curl` | `BACKUP_PING_URL` | Only with that set |
-| `age` 1.3 or later, with `age-keygen` | Decrypting encrypted (`.age`) backups: `restore.sh db`, `drill` and `media`, and `backup.sh verify` with `BACKUP_ENCRYPTION_KEY_FILE` or `BACKUP_ENCRYPTION_KEY` set | Only to restore or verify encrypted backups; nothing writes one yet. Not in the image, which runs neither script. Debian 13's `age` package is 1.2.1 and Ubuntu 24.04's is older, and neither reads post-quantum keys: install an upstream release ([backups.md](backups.md#restoring-an-encrypted-backup)). Both scripts check for it before they decrypt, and refuse an older one. `bin/backup verify` and `bin/backup preflight` don't use it: they decrypt in the release's own VM |
+| `age` 1.3 or later, with `age-keygen` | Encrypting backups: `backup.sh db`, `media` and `all` with any of `BACKUP_ENCRYPTION_KEY_FILE`, `BACKUP_ENCRYPTION_KEY`, `BACKUP_ENCRYPTION_RECIPIENT` or `BACKUP_ENCRYPTION_RECIPIENT_FILE` set. Decrypting encrypted (`.age`) backups: `restore.sh db`, `drill` and `media`, and `backup.sh verify` with `BACKUP_ENCRYPTION_KEY_FILE` or `BACKUP_ENCRYPTION_KEY` set | Only with backup encryption set, or to restore or verify encrypted backups. With a variable set and no such `age`, `backup.sh` stops before it dumps anything, rather than write a plaintext backup ([backups.md](backups.md#encrypting-backups)). Not in the image, which runs neither script. Debian 13's `age` package is 1.2.1 and Ubuntu 24.04's is older, and neither reads post-quantum keys: install an upstream release ([backups.md](backups.md#restoring-an-encrypted-backup)). Both scripts check for it, with a post-quantum round trip, before they encrypt or decrypt, and refuse an older one. The app's own in-app backups don't use it: they encrypt in the release's VM. `bin/backup verify` and `bin/backup preflight` don't use it: they decrypt in the release's own VM |
 
 Disk: room in `BACKUP_DIR` for the retained backups, plus the file lists the
 media phase builds in `TMPDIR` (default `/tmp`). Both the script and the app
 refuse a backup up front when `BACKUP_DIR` lacks room for the estimated dump
-or media, plus 10% and a 256 MB margin.
+or media, plus 10% and a 256 MB margin. With backup encryption on, a dump
+needs about twice its estimate (its plaintext and its encrypted copy are on
+disk together for a while), and a media set its size plus its largest part.
 
 The database URL the scripts read needs its TLS mode in it
 (`?sslmode=require` or `verify-full`), since the scripts can't see the app's

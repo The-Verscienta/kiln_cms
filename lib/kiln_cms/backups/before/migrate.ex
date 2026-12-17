@@ -68,6 +68,20 @@ defmodule KilnCMS.Backups.Before.Migrate do
   A failure blocks: one line naming the reason and the override, then
   `exit({:shutdown, 1})`, before any migration has run.
 
+  ## Encrypted (#3824)
+
+  With backup encryption configured (`KilnCMS.Backups.Crypt.Config`), the
+  dump is sealed to every configured recipient after `pg_restore --list`
+  and kept only as `kiln-db-<stamp>.dump.age` (`KilnCMS.Backups.Seal`): its
+  plaintext partial is created 0600 before `pg_dump` starts and removed once
+  sealed, the sidecar and manifest name the `.age` file and hash its
+  ciphertext, and sealing counts against the same timeout as the dump.
+  Configured but not usable here (no ML-KEM-768) is a failure, never a
+  plaintext dump. Reuse (b) takes a recent set only when it matches: a
+  plaintext dump once encryption is on is not reused, nor an encrypted one
+  once it is off or to other keys. Reuse (a) takes the dump an earlier boot
+  of this deploy made, whichever it is: it is the recovery point.
+
   ## A reused set is never replaced
 
   Once (a) or (b) picks a set, the boot uses that set, or fails as it would
@@ -119,8 +133,9 @@ defmodule KilnCMS.Backups.Before.Migrate do
   """
 
   alias KilnCMS.Backups
-  alias KilnCMS.Backups.{Artifact, Before, Checksum, Command, Manifest, Preflight}
+  alias KilnCMS.Backups.{Artifact, Before, Checksum, Command, Manifest, Preflight, Seal}
   alias KilnCMS.Backups.Before.Keep
+  alias KilnCMS.Backups.Crypt.Config, as: CryptConfig
 
   @lock_key 7_739_836_656_150_734_706
   @status ".kiln-pre-migrate.json"
@@ -211,7 +226,8 @@ defmodule KilnCMS.Backups.Before.Migrate do
           override?: override != nil,
           url: override || Keyword.get_lazy(opts, :database_url, &Backups.repo_database_url/0),
           conn: lock.conn,
-          identity: nil
+          identity: nil,
+          encryption: nil
         }
 
         :migrate
@@ -306,7 +322,7 @@ defmodule KilnCMS.Backups.Before.Migrate do
 
       ctx.shell.(
         "Migrations FAILED. The database as it was before them is backup #{taken.stamp}: " <>
-          "BACKUP_DIR/db/kiln-db-#{taken.stamp}.dump, " <>
+          "BACKUP_DIR/db/#{taken.name}, " <>
           pinned_note(taken) <>
           "delete the .keep to release it once neither a restore nor a backup hold needs " <>
           "it (the Backups page shows the holds)."
@@ -405,7 +421,9 @@ defmodule KilnCMS.Backups.Before.Migrate do
   ## Taking (or reusing) the backup
 
   defp take(ctx) do
-    with :ok <- ensure_dirs(ctx.dir),
+    with {:ok, encryption} <- encryption(),
+         ctx = %{ctx | encryption: encryption},
+         :ok <- ensure_dirs(ctx.dir),
          :ok <- warn_ephemeral(ctx),
          :ok <- sweep_stale_claims(ctx.dir),
          {:ok, identity} <- repo_identity(ctx.conn),
@@ -415,6 +433,16 @@ defmodule KilnCMS.Backups.Before.Migrate do
       pinned
       |> Map.merge(%{outcome: "running", identity_db: identity})
       |> record_running(ctx)
+    end
+  end
+
+  # Read once, before anything is written: configured but not usable here
+  # fails the backup (and so the boot), it never falls back to plaintext.
+  defp encryption do
+    case CryptConfig.decision() do
+      :off -> {:ok, nil}
+      {:ok, decision} -> {:ok, decision}
+      {:error, _reason} = error -> error
     end
   end
 
@@ -556,10 +584,11 @@ defmodule KilnCMS.Backups.Before.Migrate do
          true <- same_database?(status["database"], ctx.identity),
          true <- MapSet.subset?(MapSet.new(ctx.pending), MapSet.new(recorded)),
          true <- expected_applied?(status["applied"], recorded, ctx.applied),
-         true <- regular?(dump_path(ctx.dir, stamp)),
+         {:ok, name} <- restart_dump(ctx.dir, stamp),
          true <- regular?(sidecar_path(ctx.dir, stamp)) do
       %{
         stamp: stamp,
+        name: name,
         pending: recorded,
         applied: status["applied"],
         reused: :restart,
@@ -567,6 +596,15 @@ defmodule KilnCMS.Backups.Before.Migrate do
       }
     else
       _other -> nil
+    end
+  end
+
+  # The dump an earlier boot of this deploy made under `stamp`: plaintext or
+  # encrypted (#3824), whichever it wrote, and only one of them.
+  defp restart_dump(dir, stamp) do
+    case Enum.filter([nil, :age], &regular?(dump_path(dir, stamp, &1))) do
+      [variant] -> {:ok, Path.basename(dump_path(dir, stamp, variant))}
+      _none_or_both -> :none
     end
   end
 
@@ -612,25 +650,33 @@ defmodule KilnCMS.Backups.Before.Migrate do
 
     with true <- minutes > 0,
          %Manifest{ok: true} = manifest <- Manifest.read(ctx.dir),
-         [%{path: "db/" <> name, bytes: bytes, verified: true}] <-
+         [%{path: "db/" <> name, bytes: bytes, verified: true} = entry] <-
            Enum.filter(manifest.artifacts, &(&1.kind == "db")),
-         # Plaintext only (#3824): this boot names and checks the dump by its
-         # plaintext path, and tells the operator that path to restore from.
-         {:ok, %{kind: :db, stamp: stamp, partial?: false, encrypted?: false}} <-
+         {:ok, %{kind: :db, stamp: stamp, partial?: false, encrypted?: encrypted?}} <-
            Artifact.parse_file(name),
+         # Encrypted as this boot would encrypt it, to the same keys (#3824),
+         # or plaintext with encryption off.
+         true <- same_encryption?(encrypted?, entry, ctx.encryption),
          {:ok, %File.Stat{type: :regular, size: ^bytes, mtime: mtime}} <-
-           File.lstat(dump_path(ctx.dir, stamp), time: :posix),
+           File.lstat(Path.join([ctx.dir, "db", name]), time: :posix),
          true <- regular?(sidecar_path(ctx.dir, stamp)),
          finished = manifest.finished_at || DateTime.from_unix!(mtime),
          age = DateTime.diff(ctx.now, finished, :second),
          true <- age >= 0 and age <= minutes * 60,
          true <- manifest_database?(manifest, ctx),
          true <- same_pending?(manifest, stamp, ctx) do
-      %{stamp: stamp, pending: ctx.pending, applied: ctx.applied, reused: :recent}
+      %{stamp: stamp, name: name, pending: ctx.pending, applied: ctx.applied, reused: :recent}
     else
       _other -> nil
     end
   end
+
+  defp same_encryption?(false, _entry, nil), do: true
+
+  defp same_encryption?(true, entry, %{key_ids: ids}),
+    do: Enum.sort(Map.get(entry, :key_ids) || []) == Enum.sort(ids)
+
+  defp same_encryption?(_encrypted?, _entry, _encryption), do: false
 
   # A manifest that records its database must name this one. One that
   # doesn't (an in-app `bin/backup run --wait`, a cron run) dumped
@@ -795,15 +841,16 @@ defmodule KilnCMS.Backups.Before.Migrate do
 
   # sobelow_skip ["Traversal.FileModule"]
   defp dump_claimed(ctx, stamp, claim, url, env) do
-    name = "kiln-db-#{stamp}.dump"
-    target = dump_path(ctx.dir, stamp)
+    target = dump_path(ctx.dir, stamp, nil)
     tmp = Artifact.partial_name(target, nil)
+    sealed_tmp = Artifact.partial_name(dump_path(ctx.dir, stamp, :age), nil)
     deadline = System.monotonic_time(:millisecond) + Before.migrate_timeout_ms()
     started = DateTime.utc_now()
-    toucher = start_toucher([tmp, Path.join(claim, @marker)])
+    toucher = start_toucher([tmp, sealed_tmp, Path.join(claim, @marker)])
 
     try do
       with :ok <- preflight(ctx, stamp),
+           :ok <- file(Seal.create_private(tmp), "the dump in BACKUP_DIR"),
            :ok <-
              tool(
                Command.cmd(
@@ -824,18 +871,53 @@ defmodule KilnCMS.Backups.Before.Migrate do
            :ok <-
              tool(Command.cmd("pg_restore", ["--list", tmp], [], timeout: remaining(deadline))),
            :ok <- file(File.chmod(tmp, 0o600), "the dump in BACKUP_DIR"),
-           {:ok, sha256, bytes} <- file(Checksum.file(tmp), "the dump in BACKUP_DIR"),
-           :ok <- file(File.rename(tmp, target), "the dump in BACKUP_DIR"),
-           :ok <- sidecar(ctx.dir, stamp, name, sha256, target) do
-        write_manifest(ctx, stamp, name, sha256, bytes, started)
-        {:ok, %{stamp: stamp, pending: ctx.pending, applied: ctx.applied, reused: nil}}
+           {:ok, written} <- written(tmp, target, ctx.encryption, deadline),
+           :ok <- file(File.rename(written.partial, written.final), "the dump in BACKUP_DIR"),
+           name = Path.basename(written.final),
+           :ok <- sidecar(ctx.dir, stamp, name, written.sha256, written.final) do
+        write_manifest(ctx, stamp, name, written.sha256, written.bytes, started)
+
+        {:ok,
+         %{stamp: stamp, name: name, pending: ctx.pending, applied: ctx.applied, reused: nil}}
       else
         error ->
           File.rm(tmp)
+          File.rm(sealed_tmp)
           error
       end
     after
       stop_toucher(toucher)
+    end
+  end
+
+  # The file to rename into place: the listed dump, hashed, or (#3824) its
+  # age file (`Seal.seal/4`, which removes the plaintext). Sealing runs within
+  # what is left of the timeout; one that runs past it is stopped, and the
+  # caller removes both partials.
+  defp written(tmp, target, nil, _deadline) do
+    with {:ok, sha256, bytes} <- file(Checksum.file(tmp), "the dump in BACKUP_DIR"),
+         do: {:ok, %{partial: tmp, final: target, sha256: sha256, bytes: bytes}}
+  end
+
+  defp written(tmp, target, encryption, deadline) do
+    # The task is linked: a raise in it would kill this process before the
+    # caller's cleanup runs and leave the plaintext partial. So it always
+    # returns a result instead.
+    task =
+      Task.async(fn ->
+        try do
+          Seal.seal(tmp, target, nil, encryption)
+        rescue
+          _error -> {:error, {:seal, Path.basename(target), :write_failed}}
+        catch
+          _kind, _reason -> {:error, {:seal, Path.basename(target), :write_failed}}
+        end
+      end)
+
+    case Task.yield(task, remaining(deadline)) || Task.shutdown(task, :brutal_kill) do
+      {:ok, result} -> result
+      {:exit, _reason} -> {:error, {:seal, Path.basename(target), :write_failed}}
+      nil -> {:error, :seal_timeout}
     end
   end
 
@@ -875,6 +957,10 @@ defmodule KilnCMS.Backups.Before.Migrate do
         bytes -> bytes
       end
 
+    # Encrypting, the plaintext dump and its age file are both on disk until
+    # the plaintext is removed (#3824).
+    estimate = if ctx.encryption, do: 2 * estimate, else: estimate
+
     case Preflight.check(:db, db, estimate) do
       {:error, shortfall} -> {:error, shortfall}
       _ok_or_unknown -> :ok
@@ -902,7 +988,10 @@ defmodule KilnCMS.Backups.Before.Migrate do
       ok: true,
       components: ["db"],
       artifacts: [
-        %{kind: "db", path: "db/" <> name, bytes: bytes, verified: true, sha256: sha256}
+        encrypted(
+          %{kind: "db", path: "db/" <> name, bytes: bytes, verified: true, sha256: sha256},
+          ctx.encryption
+        )
       ],
       keep_days: Backups.keep_days(),
       database: ctx.identity
@@ -912,6 +1001,9 @@ defmodule KilnCMS.Backups.Before.Migrate do
       ctx.shell.("WARNING: could not write manifest.json in BACKUP_DIR (#{format(posix)}).")
     end
   end
+
+  defp encrypted(entry, nil), do: entry
+  defp encrypted(entry, %{key_ids: ids}), do: Map.merge(entry, %{encrypted: true, key_ids: ids})
 
   # Keeps the `.partial` (and the claim's marker) fresh while `pg_dump`
   # writes, so the Importer's interrupted-run rule and the stale-claim sweep
@@ -1020,7 +1112,8 @@ defmodule KilnCMS.Backups.Before.Migrate do
           marker = Path.join(claim, @marker),
           {:ok, %File.Stat{type: :regular, mtime: mtime}} <- [File.lstat(marker, time: :posix)],
           now - mtime > stale_after do
-        File.rm(Artifact.partial_name(dump_path(dir, stamp), nil))
+        File.rm(Artifact.partial_name(dump_path(dir, stamp, nil), nil))
+        File.rm(Artifact.partial_name(dump_path(dir, stamp, :age), nil))
         release_claim(claim)
       end
     end
@@ -1233,7 +1326,9 @@ defmodule KilnCMS.Backups.Before.Migrate do
 
   ## Paths
 
-  defp dump_path(dir, stamp), do: Path.join([dir, "db", "kiln-db-#{stamp}.dump"])
+  # The dump of `stamp`: plaintext (`nil`) or its age file (`:age`, #3824).
+  defp dump_path(dir, stamp, nil), do: Path.join([dir, "db", "kiln-db-#{stamp}.dump"])
+  defp dump_path(dir, stamp, :age), do: Seal.encrypted_path(dump_path(dir, stamp, nil))
   defp sidecar_path(dir, stamp), do: Path.join([dir, "db", Artifact.sidecar_name(:db, stamp)])
 
   defp valid_stamp?(stamp),

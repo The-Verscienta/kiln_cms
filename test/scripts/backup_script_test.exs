@@ -3960,6 +3960,8 @@ defmodule KilnCMS.Scripts.BackupScriptTest do
       {"DATABASE_SSL_CACERTFILE", nil},
       {"BACKUP_ENCRYPTION_KEY", nil},
       {"BACKUP_ENCRYPTION_KEY_FILE", nil},
+      {"BACKUP_ENCRYPTION_RECIPIENT", nil},
+      {"BACKUP_ENCRYPTION_RECIPIENT_FILE", nil},
       {"TMPDIR", ctx.scratch},
       {"COPYFILE_DISABLE", "1"},
       {"PATH", ctx.bin <> ":" <> System.get_env("PATH")}
