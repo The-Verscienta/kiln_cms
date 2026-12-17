@@ -192,6 +192,10 @@ defmodule KilnCMSWeb.SecurityLog do
   def type_label(:api_key_revoked), do: gettext("API key revoked")
   def type_label(:sso_config_changed), do: gettext("Single sign-on changed")
   def type_label(:org_setting_changed), do: gettext("Site setting changed")
+
+  def type_label(:security_log_retention_changed),
+    do: gettext("Security log retention changed")
+
   def type_label(:ip_auto_blocked), do: gettext("Address blocked automatically")
   def type_label(:session_idle_expired), do: gettext("Signed out after inactivity")
   def type_label(:socket_session_ended), do: gettext("Signed-out socket closed")
@@ -235,6 +239,9 @@ defmodule KilnCMSWeb.SecurityLog do
 
   def type_label(:platform_alerts_changed), do: gettext("Platform security alerts changed")
 
+  def type_label(:sign_in_velocity_exceeded),
+    do: gettext("Failed sign-ins across many accounts")
+
   def type_label(:all_sessions_revoked_everywhere),
     do: gettext("Everyone signed out on every site")
 
@@ -251,6 +258,7 @@ defmodule KilnCMSWeb.SecurityLog do
   def type_label(:webhook_secret_rotated), do: gettext("Webhook signing secret rotated")
   def type_label(:content_exported), do: gettext("Content exported")
   def type_label(:form_entries_deleted), do: gettext("Form entries deleted")
+  def type_label(:api_key_live_write), do: gettext("Live change made with an API key")
 
   def type_label(%UnknownAtom{value: value}),
     do: gettext("Unrecognized event (%{type})", type: value)

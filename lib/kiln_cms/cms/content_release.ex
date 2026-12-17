@@ -95,6 +95,21 @@ defmodule KilnCMS.CMS.ContentRelease do
   @spec pending_states() :: [atom()]
   def pending_states, do: @pending_states
 
+  # States in which a release is set to put its items live: scheduled, or
+  # going live now. A record pending in one of these counts as live for an
+  # `/mcp` edit
+  # (`KilnCMS.CMS.Checks.LiveOrScheduled.live_scheduled_or_released?/2`).
+  # Not `:failed`: a failed release goes live again only after a person
+  # reopens it.
+  @going_live_states [:scheduled, :publishing]
+
+  @doc """
+  States in which a release is set to put its pending items live without
+  anyone opening it again: `:scheduled` and `:publishing`.
+  """
+  @spec going_live_states() :: [atom()]
+  def going_live_states, do: @going_live_states
+
   @doc "States in which a release's item list can still be edited."
   @spec editable_states() :: [atom()]
   def editable_states, do: @editable_states

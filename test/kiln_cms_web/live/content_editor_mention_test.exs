@@ -190,10 +190,12 @@ defmodule KilnCMSWeb.ContentEditorMentionTest do
     end
   end
 
-  # The roster is the notifier's (`Notifications.mention_roster/1`): the
+  # The roster is the notifier's (`Notifications.mention_roster/2`): the
   # content org's members, any global role, plus membership-less accounts on
   # the default org only, as `Scoping.effective_tier/2` reads them (#3047) —
-  # not everyone whose GLOBAL role is editor or admin.
+  # not everyone whose GLOBAL role is editor or admin — and of those, only the
+  # people who can open a thread on the document's type: an admin or an
+  # editor whose read scope covers it, never a viewer.
   describe "on a second org" do
     setup do
       site = KilnCMS.OrgFixtures.org("mention")
@@ -216,8 +218,10 @@ defmodule KilnCMSWeb.ContentEditorMentionTest do
         # Never a member of any org: a global editor from before sites.
         unaffiliated: authed_user(:editor, "Alison #{family}"),
         editor: member(authed_user(:viewer, "Opener #{surname()}"), site, :editor),
-        # Global :viewer — reachable here through the membership alone.
-        site_viewer: member(authed_user(:viewer, "Alice #{family}"), site, :viewer),
+        # Global :viewer — reachable here through the editor membership alone.
+        site_editor: member(authed_user(:viewer, "Alice #{family}"), site, :editor),
+        # A member whose tier here is viewer: cannot open the thread.
+        site_viewer: member(authed_user(:editor, "Alicja #{family}"), site, :viewer),
         # Global :editor, but a member of the OTHER org only.
         outsider: member(authed_user(:editor, "Alicia #{family}"), other, :editor)
       }
@@ -255,7 +259,7 @@ defmodule KilnCMSWeb.ContentEditorMentionTest do
       lv
     end
 
-    test "suggests a member of this org whose global role is viewer", ctx do
+    test "suggests an editor member of this org whose global role is viewer", ctx do
       html = ctx |> open_org_composer() |> write("@alice")
 
       assert html =~ "Alice #{ctx.family}"
@@ -264,10 +268,23 @@ defmodule KilnCMSWeb.ContentEditorMentionTest do
       assert [%{id: id}] =
                Mentions.resolve(
                  "@#{handle_for(ctx.family)}",
-                 KilnCMS.Notifications.mention_roster(ctx.site)
+                 KilnCMS.Notifications.mention_roster(ctx.site, "page")
                )
 
-      assert id == ctx.site_viewer.id
+      assert id == ctx.site_editor.id
+    end
+
+    # A viewer cannot open the thread a mention would mail them an excerpt of.
+    test "does not suggest a member whose tier on this org is viewer", ctx do
+      html = ctx |> open_org_composer() |> write("@ali")
+
+      assert html =~ "Alice #{ctx.family}"
+      refute html =~ "Alicja #{ctx.family}"
+
+      refute ctx.site_viewer.id in Enum.map(
+               KilnCMS.Notifications.mention_roster(ctx.site, "page"),
+               & &1.id
+             )
     end
 
     test "does not suggest a global editor whose only membership is another org", ctx do
@@ -275,7 +292,11 @@ defmodule KilnCMSWeb.ContentEditorMentionTest do
 
       assert html =~ "Alice #{ctx.family}"
       refute html =~ "Alicia #{ctx.family}"
-      refute ctx.outsider.id in Enum.map(KilnCMS.Notifications.mention_roster(ctx.site), & &1.id)
+
+      refute ctx.outsider.id in Enum.map(
+               KilnCMS.Notifications.mention_roster(ctx.site, "page"),
+               & &1.id
+             )
     end
 
     test "does not suggest someone removed from this org, their only one", ctx do
@@ -286,7 +307,10 @@ defmodule KilnCMSWeb.ContentEditorMentionTest do
       refute html =~ "Alina #{ctx.family}"
 
       for org <- [ctx.site, ctx.other] do
-        refute ctx.removed.id in Enum.map(KilnCMS.Notifications.mention_roster(org), & &1.id)
+        refute ctx.removed.id in Enum.map(
+                 KilnCMS.Notifications.mention_roster(org, "page"),
+                 & &1.id
+               )
       end
     end
 
@@ -297,19 +321,21 @@ defmodule KilnCMSWeb.ContentEditorMentionTest do
       refute html =~ "Alison #{ctx.family}"
 
       refute ctx.unaffiliated.id in Enum.map(
-               KilnCMS.Notifications.mention_roster(ctx.site),
+               KilnCMS.Notifications.mention_roster(ctx.site, "page"),
                & &1.id
              )
     end
 
     # Scoping's legacy rule: a membership-less account keeps its global role
-    # on the default org, so it is mentionable there.
+    # on the default org, so it is mentionable there while that role is
+    # editorial. Removal from a site demotes the account's global role to
+    # viewer, so the removed member is not: a viewer cannot open the thread.
     test "on the default org, does suggest an account with no membership anywhere", ctx do
       {lv, _page} = open_composer(ctx.conn, authed_user(:editor, "Opener #{surname()}"))
       html = write(lv, "@ali")
 
       assert html =~ "Alison #{ctx.family}"
-      assert html =~ "Alina #{ctx.family}"
+      refute html =~ "Alina #{ctx.family}"
       refute html =~ "Alicia #{ctx.family}"
     end
   end

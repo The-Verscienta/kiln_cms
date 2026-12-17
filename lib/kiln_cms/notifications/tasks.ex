@@ -42,6 +42,11 @@ defmodule KilnCMS.Notifications.Tasks do
     # deployment to learn one address the assignment already decided (#1659).
     task = Ash.load!(task, [:assignee], authorize?: false)
 
+    # No editorial read scope check here: an assignment only exists once
+    # `Validations.AssigneeReadsContentType` accepted this assignee for the
+    # task's type, in the same write. A scope narrowed later is caught when
+    # the mail is sent (`TaskMailWorker`).
+
     # An erased assignee is told nothing (#2774): no inbox row, no mail to the
     # tombstone address. The `task.assigned` event below still fires — it is
     # the task's, not the person's.

@@ -137,6 +137,9 @@ defmodule KilnCMS.Security.AlertText do
   def kind_label("backup_host_key_changed"),
     do: gettext("A backup server's host key changed")
 
+  def kind_label("sign_in_velocity"),
+    do: gettext("Failed sign-ins on many accounts across the installation")
+
   def kind_label(_unknown), do: gettext("Security alert")
 
   @doc """
@@ -161,6 +164,7 @@ defmodule KilnCMS.Security.AlertText do
   # Not "Blocked addresses": that is the block list's own page (#2810).
   def setting_label("blocked_ip"), do: gettext("Requests from blocked addresses")
   def setting_label("api_key_rate_limited"), do: gettext("API keys over a rate limit")
+  def setting_label("sign_in_velocity"), do: gettext("Failed sign-ins across many accounts")
   def setting_label(kind), do: kind_label(kind)
 
   @doc "The label of an `alerts_silenced` notice's change, in the current locale."
@@ -191,6 +195,9 @@ defmodule KilnCMS.Security.AlertText do
 
   def change_label("mail_relay_changed"), do: gettext("The site's mail relay was changed")
 
+  def change_label("security_log_retention_lowered"),
+    do: gettext("The security log now keeps events for less time")
+
   def change_label("platform_kind_disabled"),
     do: gettext("Some platform security alerts were turned off")
 
@@ -199,6 +206,9 @@ defmodule KilnCMS.Security.AlertText do
 
   def change_label("second_factor_reset_from_server"),
     do: gettext("An account's two-step sign-in was reset on the server")
+
+  def change_label("site_security_log_retention_lowered"),
+    do: gettext("A site's security log now keeps events for less time")
 
   def change_label(_unknown), do: gettext("Security alerts were made quieter")
 end

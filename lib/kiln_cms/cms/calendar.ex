@@ -255,9 +255,10 @@ defmodule KilnCMS.CMS.Calendar do
 
   # --- tasks -----------------------------------------------------------------
 
-  # Task due dates (#501). Every editor already has read access to every org
-  # task (same policy as comments), so this isn't per-actor filtered beyond
-  # that. Content titles are resolved live (see `TaskLive`'s moduledoc for why)
+  # Task due dates (#501). Read as the viewing actor, so `CMS.Task`'s policy
+  # decides which tasks show: every task for an admin, the tasks on types the
+  # editor's editorial read scope (`readable_types`) covers for an editor.
+  # Content titles are resolved live (see `TaskLive`'s moduledoc for why)
   # rather than denormalized onto the task.
   defp task_events(actor, org, from, to) do
     # `due_on` is a date and `open_due_between` takes an inclusive pair, while

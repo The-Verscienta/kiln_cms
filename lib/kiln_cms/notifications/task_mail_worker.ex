@@ -26,6 +26,11 @@ defmodule KilnCMS.Notifications.TaskMailWorker do
   shows its task's due date now. A line whose
   content is gone keeps its place, titled by the content type, as before.
 
+  Both also need the assignee to be able to open the task now
+  (`KilnCMS.CMS.EditorialReadScope.reader?/3` on its content type): an
+  assignment whose assignee's read scope has since narrowed away from the
+  type is skipped (`:cannot_read_task`), and a digest drops those lines.
+
   An address on the instance-wide suppression list, or on the site's own
   (`KilnCMS.Mail.suppressed?/2`, #3036), is sent nothing. A list that cannot
   be read fails the job, which retries.
@@ -57,6 +62,7 @@ defmodule KilnCMS.Notifications.TaskMailWorker do
 
   alias KilnCMS.CMS
   alias KilnCMS.CMS.ContentTypes
+  alias KilnCMS.CMS.EditorialReadScope
   alias KilnCMS.Jobs.PrivateArgs
   alias KilnCMS.Mail
   alias KilnCMS.Notifications
@@ -73,7 +79,7 @@ defmodule KilnCMS.Notifications.TaskMailWorker do
     tenant = args["org_id"]
 
     with {:ok, user} <- Notifications.mail_recipient(user_id, nil),
-         {:ok, task} <- open_task(task_id, user_id, tenant),
+         {:ok, task} <- open_task(task_id, user, tenant),
          :ok <- not_suppressed(to_string(user.email), tenant) do
       %{
         "to" => to_string(user.email),
@@ -98,7 +104,7 @@ defmodule KilnCMS.Notifications.TaskMailWorker do
     tenant = args["org_id"]
 
     with {:ok, user} <- Notifications.mail_recipient(user_id, nil),
-         {:ok, items} <- open_items(args["items"], user_id, tenant),
+         {:ok, items} <- open_items(args["items"], user, tenant),
          :ok <- not_suppressed(to_string(user.email), tenant) do
       args
       |> Map.merge(%{"to" => to_string(user.email), "items" => items})
@@ -119,7 +125,7 @@ defmodule KilnCMS.Notifications.TaskMailWorker do
 
     PrivateArgs.finishing(job, PrivateArgs.keys(__MODULE__), fn ->
       with {:ok, user} <- Notifications.mail_recipient_by_address(to, job.inserted_at, nil),
-           {:ok, args} <- legacy_entitled(kind, args, user.id, tenant),
+           {:ok, args} <- legacy_entitled(kind, args, user, tenant),
            :ok <- not_suppressed(to, tenant) do
         deliver(kind, args, job)
       else
@@ -160,34 +166,47 @@ defmodule KilnCMS.Notifications.TaskMailWorker do
   # The task as it is now, read as the notifier's system actor, which
   # `CMS.Task` admits for reads (#1659), with `authorize_with: :error` so a
   # refused read fails the job rather than reading as "task deleted". Sent only
-  # while the task is still open and still this assignee's.
-  defp open_task(task_id, user_id, tenant) do
+  # while the task is still open, still this assignee's, and on a content type
+  # they can still open (the system read sees every task, so the assignee's
+  # editorial read scope is asked here).
+  defp open_task(task_id, %{id: user_id} = user, tenant) do
     case CMS.get_task(task_id,
            actor: Notifications.system(),
            authorize_with: :error,
            not_found_error?: false,
            tenant: tenant
          ) do
-      {:ok, nil} -> {:skip, :task_gone}
-      {:ok, %{status: :done}} -> {:skip, :task_done}
-      {:ok, %{assignee_id: ^user_id} = task} -> {:ok, task}
-      {:ok, _reassigned} -> {:skip, :task_reassigned}
-      {:error, error} -> {:error, error}
+      {:ok, nil} ->
+        {:skip, :task_gone}
+
+      {:ok, %{status: :done}} ->
+        {:skip, :task_done}
+
+      {:ok, %{assignee_id: ^user_id} = task} ->
+        if EditorialReadScope.reader?(user, task.org_id, task.content_type),
+          do: {:ok, task},
+          else: {:skip, :cannot_read_task}
+
+      {:ok, _reassigned} ->
+        {:skip, :task_reassigned}
+
+      {:error, error} ->
+        {:error, error}
     end
   end
 
   # The legacy job's own rule (#3037): an assignment goes only while its task
   # is still open and still this account's, and a digest lists only what is
   # still open and assigned to it, as for a job of the current shape.
-  defp legacy_entitled("assigned", %{"task_id" => task_id} = args, user_id, tenant)
+  defp legacy_entitled("assigned", %{"task_id" => task_id} = args, user, tenant)
        when is_binary(task_id) do
-    with {:ok, _task} <- open_task(task_id, user_id, tenant), do: {:ok, args}
+    with {:ok, _task} <- open_task(task_id, user, tenant), do: {:ok, args}
   end
 
-  defp legacy_entitled("assigned", _args, _user_id, _tenant), do: {:skip, :task_gone}
+  defp legacy_entitled("assigned", _args, _user, _tenant), do: {:skip, :task_gone}
 
-  defp legacy_entitled("digest", args, user_id, tenant) do
-    with {:ok, items} <- open_items(args["items"], user_id, tenant),
+  defp legacy_entitled("digest", args, user, tenant) do
+    with {:ok, items} <- open_items(args["items"], user, tenant),
          do: {:ok, Map.put(args, "items", items)}
   end
 
@@ -197,15 +216,17 @@ defmodule KilnCMS.Notifications.TaskMailWorker do
   # reading as "no tasks"). A line names its task (`task_id`); a line queued
   # before it did names only the content, and is kept while an open task of
   # theirs is on that content. Each line kept shows its task's due date now,
-  # not the one it was queued with. Nothing left is a skip. Filtered before
+  # not the one it was queued with. A task on a content type the assignee
+  # cannot open is no line either. Nothing left is a skip. Filtered before
   # the email is built, so its count is of the lines it lists.
-  defp open_items(items, user_id, tenant) do
+  defp open_items(items, %{id: user_id} = user, tenant) do
     case CMS.list_tasks_for_assignee(user_id,
            actor: Notifications.system(),
            authorize_with: :error,
            tenant: tenant
          ) do
       {:ok, tasks} ->
+        tasks = readable_tasks(tasks, user)
         by_id = Map.new(tasks, &{&1.id, &1})
         # The tasks come sorted by due date, so a legacy line on content with
         # two open tasks takes the earlier one's.
@@ -223,6 +244,18 @@ defmodule KilnCMS.Notifications.TaskMailWorker do
       {:error, error} ->
         {:error, error}
     end
+  end
+
+  # The tasks on a content type `user` reads, asked once per distinct type.
+  defp readable_tasks(tasks, user) do
+    readable =
+      tasks
+      |> Enum.map(&{&1.org_id, &1.content_type})
+      |> Enum.uniq()
+      |> Enum.filter(fn {org_id, type} -> EditorialReadScope.reader?(user, org_id, type) end)
+      |> MapSet.new()
+
+    Enum.filter(tasks, &MapSet.member?(readable, {&1.org_id, &1.content_type}))
   end
 
   # A line kept, with its task's due date now; no open task, no line.

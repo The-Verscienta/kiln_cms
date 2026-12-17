@@ -96,7 +96,7 @@ The JSON:API is one of several headless surfaces. Pick the one that fits:
 | **Path resolution** | `GET /api/resolve?path=` | "What lives at this URL?" — content, a redirect to follow, or nothing — for a front end's catch-all route. | [json-api.md](json-api.md) (URLs, pathauto & redirects) |
 | **Menus** | `GET /api/menus`, `GET /api/menus/:key` | Resolved navigation trees with live URLs. | [navigation-menus.md](navigation-menus.md) |
 | **Related content** | `GET /api/content/:type/:slug/related` | Published documents semantically closest to this one (empty when semantic search is off). | [rag.md](rag.md) |
-| **Ask your content** | `GET /api/ask?q=` | Cited published passages, plus a generated answer when a generator is configured. | [rag.md](rag.md) |
+| **Ask your content** | `GET /api/ask?q=` | Cited published passages, plus a generated plain-text answer with `[n]` citations when a generator is configured. | [rag.md](rag.md) |
 | **Provenance** | `GET /api/provenance/verify/:type/:slug`, `GET /api/provenance/:type/:slug`, `…/verify`, `GET /api/provenance/public-key` | Whether an artifact is `verified`, `tampered` or `unsigned`, and the signed manifests behind the answer. On by default since 1.7; 404 when an operator switches provenance off. | [provenance.md](provenance.md) |
 | **Locales** | `GET /api/locales` | Configured content locales, the default, and each locale's fallback chain. | [§ Locale discovery](#locale-discovery), [§ Locale fallback](#locale-fallback) |
 | **Site defaults** | `GET /api/site` | The site's name, X (Twitter) handle and default share image, for the link-preview tags a front end renders when a document has none of its own. No credential needed; shared-cacheable. | [§ Site defaults](#site-defaults) |
@@ -700,6 +700,15 @@ curl -s 'http://localhost:4000/api/json/posts' \
     authoring is draft-only). See [json-api.md](json-api.md) → "Writing",
     [headless-graphql-api.md](headless-graphql-api.md) → "Mutations", and
     [mcp.md](mcp.md).
+    - **Live writes** is an option of a read + write key, chosen when it is
+      minted (the **Live writes over MCP** checkbox, shown only for Read +
+      write) and never changed after; to get it, mint a new key. It decides
+      one thing: whether `/mcp` offers the key `update_tag`,
+      `update_category`, `create_content_link` and `update_content_link`,
+      the tools that change the public site at once. A key without it is
+      not offered them, whoever owns it, admins included
+      ([mcp.md](mcp.md#live-writes)). JSON:API and GraphQL ignore it and
+      keep their own rules. The key list marks such a key **Live writes**.
   - **Draft write** (`draft_write`, #2273): for a headless service that submits
     content for a person to review. It may create drafts and edit **its own**
     drafts while they are drafts, and nothing else (no transitions, deletes,
@@ -707,6 +716,11 @@ curl -s 'http://localhost:4000/api/json/posts' \
     viewer-tier service account with a short lifetime. A create may carry
     `X-Kiln-On-Behalf-Of`, stored as provenance, never authorization. See
     [headless-consumer-guide.md](headless-consumer-guide.md#submitting-drafts-from-your-app-the-draft_write-key).
+- **A key's writes to tags, categories, tag groups and payload links are in
+  the security log.** Each create or change of a tag, category or tag group,
+  and each create, change or delete of a content link, made with any API key
+  on any surface records `api_key_live_write` in the same transaction, naming
+  the key ([security-events.md](security-events.md#api-key-live-writes)).
 - **`tag_ids` replaces, it doesn't merge** (#521): sending it on a content write
   overwrites the *entire* tag set, so a partial list detaches every tag not
   named. To attach/detach a subset instead, use `add_tag_ids`/`remove_tag_ids`

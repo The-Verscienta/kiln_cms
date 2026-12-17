@@ -6,7 +6,11 @@ defmodule KilnCMS.Security.Changes.RecordRoleChange do
   so the event commits or rolls back with the role.
 
     * a membership created, or a role raised: `:role_granted` (`role`, and
-      `previous_role` when there was one);
+      `previous_role` when there was one). A create that an upsert turned
+      into a read of the row already there (the billing recompute and the
+      legacy carry insert with `upsert_fields: []`) granted nothing, so it
+      writes nothing: the returned row's id is not the one the insert
+      generated (as in `KilnCMS.Security.Changes.RecordAudienceChange`);
     * a role lowered, or a membership removed: `:role_revoked` (`role` is the
       role that was taken away);
     * an edit that leaves the role as it was (audiences, type scopes): nothing.
@@ -55,7 +59,10 @@ defmodule KilnCMS.Security.Changes.RecordRoleChange do
     )
   end
 
-  defp type(record, %{action: %{type: :create}}), do: with_role(record, :role_granted)
+  defp type(record, %{action: %{type: :create}} = changeset) do
+    if inserted?(record, changeset), do: with_role(record, :role_granted)
+  end
+
   defp type(record, %{action: %{type: :destroy}}), do: with_role(record, :role_revoked)
 
   defp type(record, changeset) do
@@ -67,6 +74,11 @@ defmodule KilnCMS.Security.Changes.RecordRoleChange do
       true -> :role_revoked
     end
   end
+
+  # An upsert that met the row already there returns that row: nothing was
+  # inserted, so nothing was granted.
+  defp inserted?(record, changeset),
+    do: Ash.Changeset.get_attribute(changeset, :id) == record.id
 
   defp with_role(%{role: role}, type) when not is_nil(role), do: type
   defp with_role(_record, _type), do: nil

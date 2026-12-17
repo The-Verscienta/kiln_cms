@@ -159,6 +159,20 @@ defmodule KilnCMS.DemoTest do
     end
   end
 
+  describe "explain/1 for missing golden media" do
+    test "names the files, a sample when there are many, and the way out" do
+      message = Demo.explain({:golden_media_missing, ~w(a.png b.webp)})
+      assert message =~ "2 media file(s)"
+      assert message =~ "a.png, b.webp"
+      assert message =~ "allow_missing_media: true"
+
+      many = for n <- 1..12, do: "file-#{n}.png"
+      message = Demo.explain({:golden_media_missing, many})
+      assert message =~ "file-10.png … and 2 more"
+      refute message =~ "file-11.png"
+    end
+  end
+
   describe "the environment label" do
     test "a demo is labelled `demo` without KILN_ENV_LABEL" do
       demo(enabled: true)

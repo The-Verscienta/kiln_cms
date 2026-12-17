@@ -1,9 +1,12 @@
 defmodule KilnCMSWeb.TaskLive do
   @moduledoc """
   The editorial workload view (`/editor/tasks`, #501): "my tasks" by default,
-  plus a team-wide view of who owns what — every editor can already read
-  every org task (`KilnCMS.CMS.Task`'s read policy is editor-wide, same as
-  comments), so no separate admin gate is needed here.
+  plus a team-wide view of who owns what. No separate admin gate is needed:
+  `KilnCMS.CMS.Task`'s read policy decides which tasks either view lists —
+  every task for an admin, and for an editor the tasks on the content types
+  their editorial read scope (`readable_types`) covers. A task on a type the
+  editor's scope leaves out is not in their queue even when it is assigned to
+  them; an admin still sees it.
 
   Content titles are resolved live per task (`ContentTypes.get_record/3`),
   not denormalized onto the task — same reasoning as `Comment`/`Consent`'s
@@ -110,7 +113,10 @@ defmodule KilnCMSWeb.TaskLive do
         {:noreply, socket}
 
       task ->
-        case CMS.complete_task(task, %{}, actor: socket.assigns.current_user) do
+        case CMS.complete_task(task, %{},
+               actor: socket.assigns.current_user,
+               tenant: socket.assigns.current_org
+             ) do
           {:ok, _task} ->
             # The sidebar's Tasks count is on this page too, and completing a
             # task sends its assignee no notification to re-count on.

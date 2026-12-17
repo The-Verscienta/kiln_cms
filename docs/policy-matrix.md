@@ -254,8 +254,8 @@ everyone, the anonymous visitor included (published `:public` content, a
 | `CMS.WebhookDelivery` | `read`, `create`, `record_attempt`, `mark_recovered` **only** | `read`, `create`, `record_attempt`, `mark_recovered`: `:webhooks` | The delivery ledger: dispatch writes the row, the worker re-reads it (failing closed: a refused read is retried, not taken for "pruned"), records each attempt, and stamps a lost retraction recovered once a later one reaches the endpoint (#1926). `destroy` is not admitted; the prune trigger runs under its own `AshObanInteraction` bypass. |
 | `Mail.Settings` | `read`, `init` **only** | `read`, `init`: `:mail` | The DKIM signer and DNS checks read the singleton with no actor of their own, and `ensure_settings!/0` inserts the empty row (`Mail.system/0`, #1659). The read fails closed: `nil` would read as "no DKIM key" and send unsigned. Changing the key or the server IP stays platform-admin. |
 | `Mail.SuppressedRecipient`, `Mail.SiteSuppressedRecipient` | `read`, `suppress` **only** | `read`, `suppress`: `:mail` | The pipeline looks every recipient up before queuing and records a hard bounce on the list of the relay that reported it (`Mail.system/0`, #1659). The lookup passes `authorize_with: :error`: a refused read would otherwise be "not suppressed" and resume mail to dead addresses, so `enqueue!/2` drops the recipient and logs, and the workers that build their own mail and ask when they run let the raise retry the job: the newsletter worker through `Mail.suppressed?/2`, and through `Mail.check_suppression/2` `Notifications.WorkflowMailWorker` and `Notifications.TaskMailWorker` (#3036), `Forms.NotificationWorker`, `Forms.AutoresponderWorker` and `Automation.RuleWorker`'s email reactions (#3051). Clearing a suppression (`destroy`) stays an admin act. Erasure's `forget_erased` (#3036) is not admitted: it is actor-less only, and the system actor is refused it like everyone else (see the two suppression sections below). |
-| `CMS.Comment` | `add`, every read | `read`, `for_content`, `unresolved_for_content`, `for_document`, `unresolved`, `for_block`: `:automation`, `:notifications` · `add`: `:automation` | An editorial-intelligence reaction posts its findings as a document-level comment (#946) on a thread it must be able to read. No `author_id` is stamped — the actor has no `:id` — so `created_by_rule_id` carries the provenance. `update` is **not** admitted: automation posts, it does not edit what anyone said. The workflow mail worker (`Notifications.WorkflowMailWorker`, as `Notifications.system/0`, #3019) reads the one comment its job names, by id, to quote it when the mail is sent, with `authorize_with: :error`, so a refused read fails the job (which retries) instead of reading as "comment deleted" and sending nothing. For a comment notice it then reads that comment's thread, the same way, to check the recipient is still on it (`Notifications.comment_audience_ids/2`, #3037). |
-| `CMS.Task` | `assign`, every read, and of the updates `complete` and `mark_overdue_notified` **only** | `read`, `open_for_content_kind`, `for_content`, `for_block`, `open_for_content`, `for_assignee`, `open_due_between`, `due_within`, `newly_overdue`: `:automation`, `:cms_bookkeeping`, `:notifications` · `assign`: `:automation` · `complete`: `:cms_bookkeeping` · `mark_overdue_notified`: `:notifications` | The same reaction assigns findings as a task, and the lifecycle sweep probes for an open review before opening another. `AssigneeIsEditor` still vets the assignee (validations run whatever the actor is) and `creator_id` stays unstamped. A publish completes the record's open tasks (`Changes.AutoCompleteTasks`, as `CMS.Bookkeeping.system/0`, #1659) — a scheduled publish has no person to do it as — reading them with `authorize_with: :error`, so a refused read fails the publish instead of leaving them open. The task digest (`Notifications.TaskDigestWorker`, as `Notifications.system/0`, #1659) reads due and newly overdue tasks with `authorize_with: :error`, since a refused read would read as "nothing due" and the digest would stop without a word, and it writes the "`task.overdue` already fired" stamp in the same transaction as the event's dispatch, as an atomic claim that refuses a row another run already stamped. Both updates are named inside the `action_type(:update)` policy with `forbid_unless`: assigning, editing or reopening a task stays an editor's. The notifier also reads a comment thread's participants from `CMS.Comment`'s existing `read` grant, with `authorize_with: :error`. The task mail worker (`Notifications.TaskMailWorker`, as `Notifications.system/0`, #3019) reads the one task its job names, by id, when the assignment mail is sent, for its note and due date and to skip a task completed, deleted or reassigned since, with `authorize_with: :error`, so a refused read fails the job instead of reading as "task deleted". For a digest it reads the assignee's open tasks once (`for_assignee`, #3037), with `authorize_with: :error`, and keeps only the lines whose task is among them, so a refused read fails the job rather than reading as "nothing left to send". Each update goes to its own caller only (#1747): automation, which opens tasks, cannot complete one — the refusal #1659 had to relax while the check matched any system actor. |
+| `CMS.Comment` | `add`, every read | `read`, `for_content`, `unresolved_for_content`, `for_document`, `unresolved`, `for_block`: `:automation`, `:notifications` · `add`: `:automation` | An editorial-intelligence reaction posts its findings as a document-level comment (#946) on a thread it must be able to read. No `author_id` is stamped — the actor has no `:id` — so `created_by_rule_id` carries the provenance. `update` is **not** admitted: automation posts, it does not edit what anyone said. The workflow mail worker (`Notifications.WorkflowMailWorker`, as `Notifications.system/0`, #3019) reads the one comment its job names, by id, to quote it when the mail is sent, with `authorize_with: :error`, so a refused read fails the job (which retries) instead of reading as "comment deleted" and sending nothing. For a comment notice it then reads that comment's thread, the same way, to check the recipient is still on it (`Notifications.comment_audience_ids/2`, #3037). The system actor reads every content type's threads, so the people are filtered instead: the mention roster, a thread's recipients and every comment mail at send time keep only those who can open the comment's type (`CMS.EditorialReadScope`), and a send-time miss skips the mail as `:cannot_read_thread`. |
+| `CMS.Task` | `assign`, every read, and of the updates `complete` and `mark_overdue_notified` **only** | `read`, `open_for_content_kind`, `for_content`, `for_block`, `open_for_content`, `for_assignee`, `open_due_between`, `due_within`, `newly_overdue`: `:automation`, `:cms_bookkeeping`, `:notifications` · `assign`: `:automation` · `complete`: `:cms_bookkeeping` · `mark_overdue_notified`: `:notifications` | The same reaction assigns findings as a task, and the lifecycle sweep probes for an open review before opening another. `AssigneeIsEditor` and `AssigneeReadsContentType` still vet the assignee (validations run whatever the actor is), and `RuleWorker` asks the same two questions before it picks a lifecycle task's assignee, passing over an author who can't open the type for the rule's own assignee; and `creator_id` stays unstamped. A publish completes the record's open tasks (`Changes.AutoCompleteTasks`, as `CMS.Bookkeeping.system/0`, #1659) — a scheduled publish has no person to do it as — reading them with `authorize_with: :error`, so a refused read fails the publish instead of leaving them open. The task digest (`Notifications.TaskDigestWorker`, as `Notifications.system/0`, #1659) reads due and newly overdue tasks with `authorize_with: :error`, since a refused read would read as "nothing due" and the digest would stop without a word, and it writes the "`task.overdue` already fired" stamp in the same transaction as the event's dispatch, as an atomic claim that refuses a row another run already stamped. Both updates are named inside the `action_type(:update)` policy with `forbid_unless`: assigning, editing or reopening a task stays an editor's. The notifier also reads a comment thread's participants from `CMS.Comment`'s existing `read` grant, with `authorize_with: :error`. The task mail worker (`Notifications.TaskMailWorker`, as `Notifications.system/0`, #3019) reads the one task its job names, by id, when the assignment mail is sent, for its note and due date and to skip a task completed, deleted or reassigned since, with `authorize_with: :error`, so a refused read fails the job instead of reading as "task deleted". For a digest it reads the assignee's open tasks once (`for_assignee`, #3037), with `authorize_with: :error`, and keeps only the lines whose task is among them, so a refused read fails the job rather than reading as "nothing left to send". Because these reads see every content type, both mails also ask whether the assignee can open the task's type now (`CMS.EditorialReadScope.reader?/3`): an assignment mail is skipped as `:cannot_read_task`, and a digest drops the line (the digest worker filters the same way when it queues). Each update goes to its own caller only (#1747): automation, which opens tasks, cannot complete one — the refusal #1659 had to relax while the check matched any system actor. |
 | `Accounts.PushSubscription` | `read`, `for_users`, `for_user`, `touch_delivered`, `destroy`, `forget_on_takeover` **only** | `destroy`, `read`, `for_users`, `touch_delivered`: `:push` · `for_user`, `forget_on_takeover`: `:account_takeover` | Web Push delivery (#628, #1659) as `Push.system/0`: the sender's lookup (`for_users`), the worker's reload by id (`read`), the "last delivered" stamp, and pruning a device its push service reported gone. The two reads fail closed with `authorize_with: :error`, because a refused read would filter to "no devices" and drop every push without a word; the sender logs the refusal and the worker returns an error for Oban to retry. `for_user` (the settings list) and `bound_to_key` (the site-key rotation sweep) are not admitted for `:push`. Accepting an invitation over an unconfirmed account (#2453, `Changes.ForgetPriorCredentials`) lists that account's devices with `for_user` and removes each with `forget_on_takeover`, as `:account_takeover`, and so does a password reset finished on one (#2594); `forget_on_takeover` is declared above the platform-admin bypass too, so no person may call it. `subscribe` is authorized against the device's own user (`relating_to_actor(:user)`) rather than bypassed, so no actor other than a platform admin (the resource's top-of-stack bypass) can register a device for somebody else. The key-rotation sweep (`CMS.Changes.DropVapidSubscriptions`) deletes the rotated key's rows through the same `destroy` grant. |
 | `CMS.ContentLink` | every read (`read`, `backlinks`, `references_from`, `references_to`), `create`, `destroy`, `set_position` | `read`, `backlinks`, `references_from`, `references_to`: `:cms_bookkeeping` · `create`, `destroy`, `set_position`: `:cms_bookkeeping` | Reference edges (#1594). Every content write whose live `custom_fields` moved reconciles the record's `kind: :reference` edges with what its `:reference` fields store (`Changes.SyncReferenceLinks` → `ContentLinks.reconcile/1`, as `CMS.Bookkeeping.system/0`): it reads the record's own edges through `references_from` with `authorize_with: :error` (a refused read would look like "no edges" and duplicate them) and creates and deletes the difference. The write may be a scheduled publish of a working copy or an unpublish folding one, with no person behind it. The same write reads the edges pointing at each target it adds through `references_to`, to hold a field's `max_sources` (R1b), and a purge reads the edges pointing at the purged record to apply each field's `on_target_delete` (R5) — both with `authorize_with: :error`, since a refused read would pass the cap or skip the rule. The nightly purge's `:purgeable` read (`Preparations.SkipRestrictedTargets`) reads the `:restrict` fields' edges the same way, through `read`, to leave out the records it would only be refused. Curated links stay an editor's to write. Their order is the one exception (#2025): after a content write that set the related list as a whole, `Changes.OrderRelatedLinks` → `ContentLinks.order_related/2` reads the record's `kind: :related` links through `read` and writes each moved one's `position` through `set_position`, which accepts nothing else — the write may again be a scheduled publish of a working copy. The general `update` is not admitted. |
 | `CMS.RelatedLink` | `read`, `create`, `destroy` | `read`, `create`, `destroy`: `:localization` | Curated related content (#2025) stays an editor's to write, with one exception: field-level localization's copy of a **shared** related list (#1859, `I18n.Changes.ApplySharedFields`, inside `:sync_shared_fields`). The copy lists the translation's own `kind: :related` rows with `authorize_with: :error` (a refused read would look like "no links" and duplicate every one), destroys the ones the shared list no longer names and creates the missing ones, each target already resolved to its variant in the translation's locale. It writes the rows directly rather than through `manage_relationship`, which would look the targets up as the actor, and the system actor reads content only as an anonymous visitor would. Their order is then written as `:cms_bookkeeping` (`ContentLinks.order_related/2`, the `CMS.ContentLink` row above). |
@@ -317,7 +317,7 @@ everyone, the anonymous visitor included (published `:public` content, a
 | `Accounts.User` | `anonymize`, `reset_second_factor_from_server` **only** | `anonymize`: `:registrations` · `reset_second_factor_from_server`: `:release_second_factor_reset` | Erasing an unconfirmed, rejected registration (#2514). When a site's `SiteRegistration.rejected_accounts` is `:erase_unconfirmed` and a standing admin of that site rejects with `erase: true`, `Changes.EraseRejectedAccount` erases the applicant inside the rejection's transaction; the deciding admin may be a site admin, who may not erase accounts, so it runs as `SystemActor.new(:registrations)`. The policy admits the subsystem; `Changes.GuardRegistrationErasure` on the action holds it to the one erasure: the context must name a membership of that account that this transaction has just rejected (`:rejected`, its `decided_at`, `created_account`), the account's row is re-locked `FOR UPDATE`, and `Registrations.Erasure.check/1` must pass (never confirmed, nothing but that application). Anything else is refused and the account is untouched. Every other erasure stays a platform admin's. `reset_second_factor_from_server` (#3844) is `KilnCMS.Release.reset_second_factor/2`, the operator at a shell on the host resetting an account's two-step sign-in, the only way to reset a platform admin's: its policy is the first in the block, above every bypass, and admits that subsystem and no one else, so no person (a platform admin included) can run it, and the subsystem appears in no other policy. The passkeys it removes go through `Passkey`'s grants for `:second_factor_reset`, as the console's reset does. |
 | `CMS.SiteSessionPolicy` | `read` **only** | `read`: `:accounts` | The idle timeout (`Accounts.IdleTimeout`, #2246) reads the site's timeouts and its "sign out everyone" watermark on signed-in requests and LiveView mounts, none of which has an admin actor. A refused read is `authorize_with: :error`, so it fails open (no timeout, no watermark), is logged and is not cached, rather than reading as "no row". Saving the row and `sign_out_all` stay admin acts. Granted through `OrgSettings`' `system_actions:`. |
 | `CMS.SiteBotBudgets` | `read` **only** | `read`: `:bot_budgets` | The delivery rate limiter (`BotBudgets`, #2243) reads a site's per-class ceilings while answering an anonymous public request, which has no admin actor. A refused read is `authorize_with: :error`, so it is logged and answered with the operator's values (never wider than the operator allowed), reused for 20 seconds, rather than cached for five minutes as "no row". Browser requests never read it. Saving the row stays an admin act. Granted through `OrgSettings`' `system_actions:`. |
-| `CMS.SiteSecurityLog` | `read` **only** | `read`: `:security` | `Security.PruneWorker` reads each site's security-log retention window (#2241) through `Security.retention_days/1`, with no admin actor. A refused or failed read answers `0` (keep everything) and is logged, so a lost grant never deletes on a window nobody confirmed. Saving the row stays an admin act. Granted through `OrgSettings`' `system_actions:`. |
+| `CMS.SiteSecurityLog` | `read` **only** | `read`: `:security` | `Security.PruneWorker` reads each site's security-log retention window (#2241) through `Security.retention_days/1`, with no admin actor. A refused or failed read answers `0` (keep everything) and is logged, so a lost grant never deletes on a window nobody confirmed. `CMS.Changes.RecordSecurityLogRetentionChange` reads the row as it stands, locked, as the same actor inside a save, to compare the old window with the new one; a refused or failed read fails the save. Saving the row stays an admin act, and no actor, an admin included, can save a window below the operator's minimum (`Validations.SecurityLogRetentionFloor`). Granted through `OrgSettings`' `system_actions:`. |
 | `CMS.SiteSecurityAlerts` | `read` **only** | `read`: `:security_alerts` | A site's security alert settings (#2245): which site kinds are off, the bell and email, full addresses. `Security.Alerts.settings_for/1` reads them when an alert is delivered, and the failed-sign-in tally reads them (cached) to decide whether to count. Both read with `authorize_with: :error`; a refused or failed read is logged and answered with every kind on (failed sign-ins included), bell and email on and addresses masked (`Alerts.unreadable_settings/0`), and the tally counts. `Validations.SecurityAlertKinds` reads the stored row as the same actor on `:save`, so only kinds a write adds are checked. Saving stays an admin act. Granted through `OrgSettings`' `system_actions:`. |
 | `CMS.SearchSynonym` | `read` **only** | `read`: `:search` | `Search.Synonyms` reads a site's synonym rules for every search, usually an anonymous visitor's (A7). Fails closed (`authorize_with: :error`): a refused read raises rather than caching "no synonyms" for the TTL. Writing a rule stays an editor's; deleting one an admin's. |
 | `Analytics.SearchQuery` | `record` **only** | `record`: `:search` | `Search.record_query/3` counts a search, usually an anonymous visitor's (#1659). No person may record one (an admin still can, through the admin bypass above the policy), and the system may not read or purge the counters; the nightly purge is the AshOban trigger's own. |
@@ -406,7 +406,13 @@ same way and also reads its `slug`: `KilnCMS.CMS.Slugs` derives a document's
 validation on `update`, not a policy row: `KilnCMS.CMS.Validations.McpDraftOnly`
 refuses the write when the request came through `/mcp` (the
 `kiln_surface: :mcp` context `KilnCMSWeb.Plugs.McpSurface` sets) and the row
-read is `:published`, whoever the actor is, admins included. The MCP tools
+read is `:published`, whoever the actor is, admins included. The same
+validation, on `create` and `update`, refuses an `/mcp` write that sets,
+moves or clears `scheduled_at`, and refuses an `/mcp` `update` of a row that
+has a `scheduled_at` or is pending in a content release that is `:scheduled`
+or `:publishing` (`KilnCMS.CMS.Checks.LiveOrScheduled.live_scheduled_or_released?/2`;
+a `:failed` release does not count). Being a validation, the `OrgAdmin` rule
+does not skip it. The MCP tools
 `save_page_working_copy`, `save_post_working_copy` and
 `save_entry_working_copy` run `save_working_copy` instead, which holds the
 edit in the record's working copy until a person publishes it; it is an update,
@@ -433,13 +439,59 @@ share the `action_type(:read)` policy and `MaskVersionFields`. Below editor
 private custom fields and unreadable reference snapshots from `changes`, and
 blanks `user_id` unless it is the key owner's own.
 
+## Editorial discussions and tasks
+
+`Comment` and `Task` (`KilnCMS.CMS.Comment`, `KilnCMS.CMS.Task`). Neither is
+exposed through JSON:API, GraphQL or MCP; the content editor,
+`/editor/tasks`, the calendar, the overview and the notifiers are their
+callers.
+
+| Action | admin | editor | viewer | anonymous |
+|--------|:-----:|:------:|:------:|:---------:|
+| `Comment` read (every read action) | ✅ | 🔎 types in read scope | ❌ | ❌ |
+| `Comment` `add`, `resolve`, `unresolve` | ✅ | 🔎 types in read scope | ❌ | ❌ |
+| `Task` read (every read action) | ✅ | 🔎 types in read scope | ❌ | ❌ |
+| `Task` `assign`, `update`, `complete`, `reopen`, `mark_overdue_notified` | ✅ | 🔎 types in read scope | ❌ | ❌ |
+
+🔎 **Types in read scope** is the editorial read scope applied to the row's
+own `content_type` (`Checks.EditorialAnchorReadable`, deciding through
+`KilnCMS.CMS.EditorialReadScope`): every type when the editor's effective
+`readable_types` is empty, otherwise the types in it plus every type an
+explicit `editable_types` entry names. A built-in type is its own group; an
+admin-defined type, archived or not, is in the `entry` group; a name the site
+doesn't know passes only an unrestricted scope. It is decided by type, not by
+document state, so a published page's discussion is refused to an editor
+scoped to posts even though the page itself is readable. On reads and updates
+it is a row filter (`content_type in ^names`); on a create it is decided from
+the changeset's `content_type`, so `CMS.can_add_comment?/3` and
+`CMS.can_assign_task?/3` answer the same as the write.
+
+The assignee is vetted too, whoever writes: `Validations.AssigneeIsEditor`
+(an editor or admin on the site) and `Validations.AssigneeReadsContentType`
+(their read scope covers the task's type; on `assign`, and on `update` only
+when `assignee_id` changes, so a narrowed scope doesn't block a due-date
+change). The refusal is a field error on `assignee_id`, "can't open tasks on
+this content type".
+
 ## Taxonomy — `Category`, `Tag`, `TagGroup`
 
 | Action | admin | editor | viewer | anonymous |
 |--------|:-----:|:------:|:------:|:---------:|
 | read (`read`, `by_slug`) | ✅ | ✅ | ✅ | ✅ |
-| `create`, `update` | ✅ | ✅ | ❌ | ❌ |
+| `create` | ✅ | ✅ | ❌ | ❌ |
+| `update` | ✅† | ✅† | ❌ | ❌ |
 | `destroy` | ✅ | ❌ | ❌ | ❌ |
+
+† Over `/mcp`, only with a read + write API key minted with
+[Live writes](mcp.md#live-writes): `forbid_if
+KilnCMS.Accounts.Checks.McpKeyWithoutLiveWrites`, placed above the `OrgAdmin`
+rule, so it holds for a key on an admin account too. It also keeps
+`update_tag` and `update_category` out of `tools/list` for any other key.
+JSON:API, GraphQL, the console and signed-in sessions are not affected.
+
+A create or update made with any API key records `api_key_live_write` in the
+security log, in the write's transaction
+([security-events.md](security-events.md#api-key-live-writes)).
 
 Taxonomy is world-readable because published content references it on the public
 / headless frontends.
@@ -454,7 +506,17 @@ nilified, so they fall back to "Ungrouped" in the editor's picker.
 | `Tagging` read | ✅ | ✅ | ✅ | ✅ |
 | `ContentLink` read (`read`, `backlinks`, `references_from`) | ✅ | ✅ | both ends readable | both ends readable |
 | `RelatedLink` read | ✅ | ✅ | both ends readable | both ends readable |
-| `create`, `update`, `destroy` | ✅ | ✅ | ❌ | ❌ |
+| `ContentLink` `create_link`, `update_link` | ✅† | ✅† | ❌ | ❌ |
+| other `create`, `update`, `destroy` | ✅ | ✅ | ❌ | ❌ |
+
+† Over `/mcp`, only with a read + write API key minted with
+[Live writes](mcp.md#live-writes): `forbid_if
+KilnCMS.Accounts.Checks.McpKeyWithoutLiveWrites` on `create_link` and
+`update_link`, above the `OrgAdmin` rule, so a key on an admin account is
+held to it too, and `create_content_link` / `update_content_link` are not
+listed for any other key. Elsewhere the payload-link route's own rules
+decide. `create_link`, `update_link` and `destroy_link` made with any API key
+record `api_key_live_write` in the write's transaction.
 
 `Tagging` read is open so published content can load its tags; linking and
 unlinking is an editing action. `Tagging` has no domain code interface (it is
@@ -1175,6 +1237,11 @@ Scoping resolution itself reads roles as the **system** (`authorize?: false`).
 `for_user` and `revoke` also admit the invitations system actor, for an
 invitation taking over an unconfirmed account (#2453).
 
+`create` accepts `live_writes` (default `false`), and refuses it as `true` on
+any `access` but `:read_write` (`Validations.LiveWritesKey`: "only a read +
+write key can make live writes"). No update action accepts it, so it is fixed
+at mint like `access`.
+
 Minting returns the plaintext key exactly once; only the SHA-256 hash is stored.
 Sign-in looks the key up through the AshAuthentication interaction bypass.
 
@@ -1257,10 +1324,13 @@ one whose sender is still a standing platform admin does
 (`Invitations.grant_membership/4`). The check is not gated by the shared
 console origin (ADR 0093), which withholds platform power only: a platform
 admin who is also a standing admin of the request's site passes it there. A
-suppressed address, or one whose per-address invitation budget is spent, is
-refused to anyone the platform bypass does not admit as `:undeliverable`,
-without the reason (`Changes.SendInvitation`), and every
-person's sends draw on a per-sender budget
+suppressed address is refused to anyone who is not acting as a platform admin as
+`:undeliverable`, without the reason (`Changes.SendInvitation`). Their
+per-address mail budget is their site's own share of the address, refused as
+`:mail_budget`, then a total across all sites, refused as `:undeliverable`
+(`AccountThrottle.allow_site_invitation?/2`); a platform admin's is the
+operator's share (`allow_mail?(:invitation, address)`). Every person's sends
+also draw on a per-sender budget
 (`AccountThrottle.allow_invitation_from?/1`).
 
 The four system-only actions are `forbid_if always()` declared **above** the
@@ -2099,6 +2169,7 @@ API key carries an immutable **access scope** (`:read`, `:read_write` or
 | `KilnCMS.Accounts.Checks.ApiKeyWithoutWriteAccess` | an API-key actor whose key is *not* `:read_write` — i.e. a `:read` key, or any key whose record cannot be inspected (**fails closed to read-only**) |
 | `AshAuthentication.Checks.UsingApiKey` | *any* API-key actor, regardless of scope |
 | `KilnCMS.Accounts.Checks.DraftWriteKey` | an actor whose key is `:draft_write`, in three modes: `:any` (also the `forbid_if` on `Security.PostureReport` and `Security.PluginHealthReport`), `:outside_allowlist` (the `forbid_if` on `Content`), `:within_allowlist` (the grant inside `EditableContentType`'s policy) |
+| `KilnCMS.Accounts.Checks.McpKeyWithoutLiveWrites` | an `/mcp` call (`kiln_surface: :mcp`, or AshAi's tool-listing probe) by an API-key actor whose key is not a `:read_write` key minted with `live_writes: true`. A key record that cannot be inspected matches (fails closed). Never matches off `/mcp` |
 
 Applied as `forbid_if` clauses placed **before** the `OrgAdmin` bypass, so a key
 minted on an admin account cannot skip them:
@@ -2108,6 +2179,7 @@ minted on an admin account cannot skip them:
 | `Page`, `Post`, `Entry` | forbid `ApiKeyWithoutWriteAccess` | forbid `ApiKeyWithoutWriteAccess` | forbid **any** API key |
 | `MediaItem`, `Tag`, `TagGroup`, `Category` | forbid `ApiKeyWithoutWriteAccess` | forbid **any** API key | — |
 | `Tagging`, `ContentLink`, `RelatedLink` | forbid `ApiKeyWithoutWriteAccess` (all write types) | — | — |
+| `Tag`, `TagGroup`, `Category` `update`; `ContentLink` `create_link`, `update_link` | also forbid `McpKeyWithoutLiveWrites` | — | — |
 
 `ApiKeyWithoutWriteAccess` is untouched and still matches a `:draft_write` key,
 so **every resource above refuses it** — media, taxonomy, menus, links — except
@@ -2126,7 +2198,8 @@ so **every resource above refuses it** — media, taxonomy, menus, links — exc
 | Provenance fields | `created_via_key_id`, `created_via_key_name`, `on_behalf_of` on `Content` are public attributes behind **field policies**: visible to `ReadableContentType` (editor/admin tier) and to a `:draft_write` key for drafts it created (`DraftWriteOwnProvenance`); everyone else (anonymous, preview-link, viewer tier, another key) gets them omitted (JSON:API) or null (GraphQL). `field_policy :*` is `authorize_if always()`, so no other field changes |
 
 The net rule: a `:read` key may read whatever its owner may read and write
-nothing; a `:read_write` key may author as its owner; a `:draft_write` key may only create and edit its own drafts; **no** key may hard-delete
+nothing; a `:read_write` key may author as its owner, and over `/mcp` may
+update taxonomy or write payload links only when minted with `live_writes`; a `:draft_write` key may only create and edit its own drafts; **no** key may hard-delete
 anything, whoever owns it.
 
 ## Block field policies — `editable_by`

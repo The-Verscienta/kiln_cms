@@ -38,6 +38,7 @@ defmodule KilnCMSWeb.TeamLive do
   require Ash.Expr
 
   alias KilnCMS.Accounts
+  alias KilnCMS.Accounts.Changes.SendInvitation
   alias KilnCMS.Accounts.Errors.InvitationRefused
   alias KilnCMS.Accounts.Invitations
   alias KilnCMS.Accounts.Registrations
@@ -141,7 +142,7 @@ defmodule KilnCMSWeb.TeamLive do
          |> put_flash(:info, gettext("Invitation sent to %{email}.", email: String.trim(email)))}
 
       {:error, error} ->
-        {:noreply, put_flash(socket, :error, add_error_message(error))}
+        {:noreply, put_flash(socket, :error, add_error_message(error, socket.assigns.actor))}
     end
   end
 
@@ -168,8 +169,11 @@ defmodule KilnCMSWeb.TeamLive do
           gettext("Invitation sent again to %{email}.", email: invitation.email)
         )
       else
-        {:error, :not_found} -> socket
-        {:error, error} -> put_flash(socket, :error, add_error_message(error))
+        {:error, :not_found} ->
+          socket
+
+        {:error, error} ->
+          put_flash(socket, :error, add_error_message(error, socket.assigns.actor))
       end
 
     {:noreply, socket}
@@ -672,7 +676,11 @@ defmodule KilnCMSWeb.TeamLive do
   end
 
   # What the admin is told when an address could not be added or invited.
-  defp add_error_message(error) do
+  # `:mail_budget` is worded for the budget the sender's own sends spend:
+  # the operator's share for a platform admin, the site's own share for anyone
+  # else (`KilnCMS.Accounts.Changes.SendInvitation.platform_send?/1`), as
+  # `KilnCMSWeb.RegistrationsLive` words it.
+  defp add_error_message(error, actor) do
     case InvitationRefused.reason(error) do
       :already_member ->
         gettext("That person is already on this site.")
@@ -686,9 +694,12 @@ defmodule KilnCMSWeb.TeamLive do
         )
 
       :mail_budget ->
-        gettext(
-          "That address has been sent too many invitations in the last hour. Try again later."
-        )
+        if SendInvitation.platform_send?(actor),
+          do:
+            gettext(
+              "That address has been sent too many invitations in the last hour. Try again later."
+            ),
+          else: gettext("This site has sent that address too many invitations in the last hour.")
 
       # The per-sender budget (#2451) applies to platform admins too.
       :sender_budget ->

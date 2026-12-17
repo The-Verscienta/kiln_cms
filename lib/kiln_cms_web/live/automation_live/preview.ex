@@ -304,7 +304,7 @@ defmodule KilnCMSWeb.AutomationLive.Preview do
   defp skip_reason(:no_assignee),
     do:
       gettext(
-        "Neither the author nor the fallback assignee is an editor, so nobody could hold the task."
+        "Neither the author nor the fallback assignee can open this content type's tasks, so nobody could hold the task."
       )
 
   defp skip_reason(_reason), do: nil

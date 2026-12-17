@@ -121,6 +121,20 @@ defmodule KilnCMSWeb.ContentEditor.Shared do
   end
 
   @doc """
+  `assignable_users/1` narrowed to the people who can open a task on
+  `content_type` (`KilnCMS.CMS.EditorialReadScope.readers/3`): what
+  `AssigneeReadsContentType` checks at the write, so the content editor's
+  picker never offers an editor scoped away from the document's type.
+  """
+  def assignable_users(org, content_type) do
+    org
+    |> KilnCMS.Accounts.Scoping.users_with_tier([:editor, :admin])
+    |> KilnCMS.CMS.EditorialReadScope.readers(org, to_string(content_type))
+    |> Enum.sort_by(&user_label/1)
+    |> Enum.map(&{user_label(&1), &1.id})
+  end
+
+  @doc """
   The people a `:user` custom field may name (#2044): everyone with a role on
   the site, admins, editors and viewers alike — the roster
   `Changes.ApplyCustomFields` validates a value against. `[]`, with no read,

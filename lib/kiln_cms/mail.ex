@@ -785,6 +785,55 @@ defmodule KilnCMS.Mail do
     do: address |> String.split("@") |> List.last() |> String.downcase()
 
   @doc """
+  The mailbox an address delivers to, for keying a per-address mail budget:
+  trimmed, lower-cased, with any `+tag` dropped from the local part and any
+  trailing dot from the domain. `Ada+1@Example.com.` -> `ada@example.com`.
+
+  Gmail ignores dots in the local part and answers to `googlemail.com` as
+  well, so for those two domains the dots are dropped and the domain becomes
+  `gmail.com`: `A.da@googlemail.com` -> `ada@gmail.com`. Every other
+  domain keeps its dots, since elsewhere `a.b@` and `ab@` can be two people.
+
+  A local part that is all tag (`+x@`), or all dots on a Gmail domain, is
+  kept whole, and anything without exactly one `@` is only trimmed and
+  lower-cased.
+
+  For budget keys only: a subscriber row, an invitation or an account stores
+  the address as it was given, never this form.
+
+  One copy, so the budgets that fold the tag (the newsletter confirmation
+  mail, a site's invitations, a form's autoresponder) agree on what one
+  mailbox is.
+  """
+  @spec canonical_mailbox(String.t() | Ash.CiString.t()) :: String.t()
+  def canonical_mailbox(address) do
+    normalized = address |> to_string() |> String.trim() |> String.downcase()
+
+    case String.split(normalized, "@") do
+      [local, domain] ->
+        [mailbox | _tag] = String.split(local, "+", parts: 2)
+        mailbox = if mailbox == "", do: local, else: mailbox
+        fold_provider(mailbox, String.trim_trailing(domain, "."))
+
+      _other ->
+        normalized
+    end
+  end
+
+  # The domains whose mailboxes ignore dots in the local part (see
+  # `canonical_mailbox/1`), and the one they all deliver to.
+  @dotless_domains ~w(gmail.com googlemail.com)
+
+  defp fold_provider(mailbox, domain) when domain in @dotless_domains do
+    case String.replace(mailbox, ".", "") do
+      "" -> mailbox <> "@gmail.com"
+      dotless -> dotless <> "@gmail.com"
+    end
+  end
+
+  defp fold_provider(mailbox, domain), do: mailbox <> "@" <> domain
+
+  @doc """
   Deliver synchronously, bypassing the queue — the admin "send test email"
   path, where the operator wants the SMTP outcome (receipt or error) now
   instead of a retrying background job.

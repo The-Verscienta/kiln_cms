@@ -251,7 +251,11 @@ defmodule KilnCMSWeb.InboxLive do
         aria-hidden="true"
       ></span>
 
-      <.link navigate={Link.editor_path(@notification)} class="min-w-0 flex-1 space-y-0.5">
+      <.link
+        navigate={!Link.external_url(@notification) && Link.editor_path(@notification)}
+        href={Link.external_url(@notification)}
+        class="min-w-0 flex-1 space-y-0.5"
+      >
         <p class="flex flex-wrap items-baseline gap-x-2">
           <span class="text-sm font-medium">{NotificationText.headline(@notification)}</span>
           <%!-- `CoreComponents.ago/1` — the shared coarse "how long ago" the

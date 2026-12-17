@@ -1,8 +1,9 @@
 defmodule KilnCMSWeb.McpTaxonomyToolsTest do
   @moduledoc """
-  `update_tag` and `update_category` over `/mcp` (#3344): the same write rule
-  as `create_tag`/`create_category` — a `:read_write` key on an editor or admin
-  account — and nothing written for any other key.
+  `update_tag` and `update_category` over `/mcp` (#3344): a `:read_write` key
+  on an editor or admin account, minted with the live-writes capability, and
+  nothing written for any other key. A rename is live at once, so a write key
+  without the capability is not offered the tools either, whoever owns it.
   """
   use KilnCMSWeb.ConnCase, async: true
 
@@ -20,8 +21,8 @@ defmodule KilnCMSWeb.McpTaxonomyToolsTest do
     %{admin: admin, tag: tag, category: category}
   end
 
-  test "an editor's :read_write key renames a tag and a category", ctx do
-    key = mint(user(:editor), :read_write)
+  test "an editor's :read_write key with live writes renames a tag and a category", ctx do
+    key = mint(user(:editor), :read_write, live_writes: true)
     new_slug = slug()
 
     resp = call(key, "update_tag", %{id: ctx.tag.id, input: %{name: "After", slug: new_slug}})
@@ -55,7 +56,7 @@ defmodule KilnCMSWeb.McpTaxonomyToolsTest do
     )
 
     new_slug = slug()
-    key = mint(user(:editor), :read_write)
+    key = mint(user(:editor), :read_write, live_writes: true)
 
     resp =
       call(key, "update_category", %{id: ctx.category.id, input: %{name: "Moved", slug: new_slug}})
@@ -71,22 +72,35 @@ defmodule KilnCMSWeb.McpTaxonomyToolsTest do
     assert delivery.payload["previous_slug"] == ctx.category.slug
   end
 
-  test "the tools are listed for an editor's write key and say the change is live" do
+  test "the tools are listed for a live-writes key and say the change is live" do
+    key = mint(user(:editor), :read_write, live_writes: true)
+
     %{"result" => %{"tools" => tools}} =
-      build_conn() |> rpc(mint(user(:editor), :read_write), "tools/list") |> json_response(200)
+      build_conn() |> rpc(key, "tools/list") |> json_response(200)
 
     for name <- ~w(update_tag update_category) do
       tool = Enum.find(tools, &(&1["name"] == name))
       assert tool, "expected #{name} to be listed"
       assert tool["description"] =~ "LIVE AT ONCE"
       assert tool["description"] =~ "no redirect"
+      assert tool["description"] =~ "Live writes capability"
+
+      assert tool["annotations"] == %{
+               "readOnlyHint" => false,
+               "destructiveHint" => true,
+               "idempotentHint" => false
+             }
     end
   end
 
-  # Every key that may not write taxonomy: a read key whatever the owner's
-  # role, a write key on a viewer, and a draft-write key (whose owner is a
-  # viewer at mint; the promoted case is below).
+  # Every key that may not rename taxonomy: a read key whatever the owner's
+  # role, a write key on a viewer, a draft-write key (whose owner is a viewer
+  # at mint; the promoted case is below), and a write key without the
+  # live-writes capability on an editor or an admin account (the forbid sits
+  # above the `OrgAdmin` rule).
   for {label, role, access} <- [
+        {"an editor's :read_write key without live writes", :editor, :read_write},
+        {"an admin's :read_write key without live writes", :admin, :read_write},
         {"an editor's :read key", :editor, :read},
         {"an admin's :read key", :admin, :read},
         {"a viewer's :read_write key", :viewer, :read_write},
@@ -113,7 +127,7 @@ defmodule KilnCMSWeb.McpTaxonomyToolsTest do
     # Minted before the second site exists: with more than one, a platform
     # admin's console writes (minting is one) are refused on a shared origin.
     owner = user(:viewer)
-    key = mint(owner, :read_write)
+    key = mint(owner, :read_write, live_writes: true)
 
     site = org("mcp-tax")
 

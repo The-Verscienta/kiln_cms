@@ -46,6 +46,7 @@ defmodule KilnCMS.Accounts.SecondFactor do
   alias KilnCMS.Accounts
   alias KilnCMS.Accounts.AccountThrottle
   alias KilnCMS.Accounts.SignInAlert
+  alias KilnCMS.Accounts.SignInVelocity
   alias KilnCMS.Accounts.Totp
   alias KilnCMS.Accounts.TotpSecrets
   alias KilnCMS.Accounts.WebAuthn
@@ -120,7 +121,7 @@ defmodule KilnCMS.Accounts.SecondFactor do
   defp charged(user, context, factor, verify) do
     case AccountThrottle.consume_second_factor(user.id) do
       :allow ->
-        verify.() |> audit_failure(user, context, factor) |> forgive_on_success()
+        verify.() |> audit_failure(user, context, factor) |> forgive_on_success(context)
 
       {:deny, retry_after_ms} ->
         SignInAlert.second_factor_locked(user)
@@ -156,13 +157,18 @@ defmodule KilnCMS.Accounts.SecondFactor do
   # cleared. Keyed on the address rather than the id, matching what
   # `ThrottleSignIn` charged; `AccountThrottle.digest/1` normalizes both, so a
   # differently-cased submission still resolves to the same bucket.
-  defp forgive_on_success({:ok, verified}) do
+  #
+  # It resolves the address's failed sign-ins on the deployment-wide signal
+  # too (`SignInVelocity.release/2`), for a sign-in whose password step did
+  # not already.
+  defp forgive_on_success({:ok, verified}, context) do
     AccountThrottle.forgive_second_factor(verified.id)
     AccountThrottle.forgive(to_string(verified.email))
+    SignInVelocity.release(to_string(verified.email), SignInVelocity.client_ip(context))
     {:ok, verified}
   end
 
-  defp forgive_on_success(:invalid), do: :invalid
+  defp forgive_on_success(:invalid, _context), do: :invalid
 
   # Verifies `code` against `user`'s TOTP secret, falling back to their recovery
   # codes. `{:ok, user}` — the *updated* record when a recovery code was burned,
