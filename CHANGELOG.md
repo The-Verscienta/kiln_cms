@@ -61,6 +61,11 @@ Long form: [docs/changelog/unreleased.md](docs/changelog/unreleased.md) —
 the Unreleased entries as they were written when each change merged.
 Every summary line below that was shortened links to its own entry there.
 
+### Changed
+
+- **Account administration, policy matrix and threat model: how invitation mail is budgeted per site under a per-address ceiling across sites (shipped in 1.16.1), and the `invitation_site_mail_budget` and `invitation_tenant_ceiling` settings. Docs only.**
+  ([docs](docs/account-administration.md#invitation-mail-budgets))
+
 ### Fixed
 
 - **The security log no longer records a false `role_granted` when the billing recompute or the legacy carry meets a membership that already exists; the event named that row's role, which could be `admin`. Nothing was granted.**

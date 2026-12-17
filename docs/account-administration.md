@@ -756,8 +756,12 @@ above the one picked for the default site, kept rather than lowered, with
 `{:error, %Ash.Error.Invalid{}}` carrying a
 `KilnCMS.Accounts.Errors.InvitationRefused`;
 `InvitationRefused.reason/1` returns `:already_member`, `:already_invited`,
-`:suppressed`, `:undeliverable` (a suppressed address or a spent per-address
-budget, said to a site admin), `:mail_budget` or `:sender_budget`. Every read and write runs as `actor`, so an
+`:suppressed`, `:undeliverable` (said to a site admin for a suppressed
+address, and for an address the sites together have sent too many
+invitations), `:mail_budget` (the address's budget on the inviter's own side
+is spent: the operator's share for a platform admin, the site's share for
+anyone else; see [Invitation mail budgets](#invitation-mail-budgets)) or
+`:sender_budget`. Every read and write runs as `actor`, so an
 editor, a viewer or no actor gets `Ash.Error.Forbidden` before the address is
 looked up.
 
@@ -796,8 +800,14 @@ On the Team page:
   it from the suppression list on **Mail** (`/editor/mail`, instance-wide) or
   the site's outgoing mail page (`/editor/site-mail`), then invite again.
 - **"That address has been sent too many invitations in the last hour. Try
-  again later."** Each address has a mail budget (5 invitations per hour by
-  default), so the form cannot be used to flood someone's inbox.
+  again later."** The platform admins' share of the address is spent: 5
+  invitations an hour by default, counted across every platform admin's
+  sends and resends. Sites' invitations don't count toward it. See
+  [Invitation mail budgets](#invitation-mail-budgets).
+- **"This site has sent that address too many invitations in the last hour."**
+  Shown instead of the message above when you are acting as this site's
+  admin rather than as a platform admin (on a console host that withholds
+  platform power): your sends spend this site's share of the address.
 - **"You've sent too many invitations in the last hour. Try again later."**
   Each person can send 30 invitations an hour (sends and resends together),
   whatever the addresses, platform admins included, so a single account can't
@@ -818,11 +828,17 @@ already invited and an invalid address, and also:
   budget applies to platform admins. An operator can change it with
   `config :kiln_cms, KilnCMS.Accounts.AccountThrottle, invitation_sender_budget: 30`;
   there is no environment variable for it.
+- **"This site has sent that address too many invitations in the last hour."**
+  This site's share of the address is spent: 5 invitations an hour by
+  default, sends and resends together, counted for this site only. Other
+  sites' invitations, and platform admins', don't spend it. Wait for the hour
+  to pass. See [Invitation mail budgets](#invitation-mail-budgets).
 - **"Couldn't send an invitation to that address."** No mail would go out to
-  it: it is on a suppression list, or it has been sent too many invitations
-  in the last hour (5 by default, counted across every site). The page
-  doesn't say which, because both record what other sites have mailed. Try
-  again later, or ask a platform admin, who sees the reason.
+  it: it is on a suppression list, or the sites together have sent it too
+  many invitations in the last hour (20 by default). The page doesn't say
+  which, because both record what other sites have done. Try again later,
+  or ask a platform admin, who sees the reason. This site's first invitation
+  to an address in an hour is never refused for the sites' total.
 - **"You don't have permission to invite people to this site."** Your
   standing admin tier on this site ended, or was replaced by a temporary one,
   after you opened the page. Reload: without a standing admin tier the form
@@ -865,6 +881,64 @@ them at once). The account is created with the invited tier and the invitation
 is used up, as with the link, and the site's log records `invitation_accepted`
 with `via` `sso`. Someone who already has an account accepts with the link. See
 [Single sign-on](sso.md).
+
+### Invitation mail budgets
+
+Every invitation and resend is counted against two budgets before it is sent:
+the sender's own (30 an hour per person, above) and one for the address.
+Which address budget depends on who sends:
+
+- **A platform admin** spends the operator's share of the address:
+  `mail_budget` an hour (5 by default), shared by every platform admin.
+  Sites' invitations never spend it, and it is not counted toward the
+  sites' total below.
+- **A site admin**, or a platform admin acting as a site's admin on a
+  console host that withholds platform power, spends **this site's share**
+  of the address: `invitation_site_mail_budget` an hour (5 by default). Each
+  site has its own share, so one site's invitations never use up another's.
+  A send the share admits is then counted against **the sites' total** for
+  the address, `invitation_tenant_ceiling` an hour (20 by default), which
+  bounds what all sites together send one address.
+
+Two rules keep the total from shutting a site out:
+
+- **A site's first invitation to an address in an hour always goes**, even
+  when the sites' total is reached. It still counts toward the total.
+- **An invitation the sites' total refuses is handed back** to the site's
+  share, so a site's share counts only the invitations it sent.
+
+A send refused for permissions (a site admin inviting to another site, an
+editor) charges nothing. One that passes these budgets is charged even if
+the write then fails, for example because the address already has a pending
+invitation.
+
+Both site budgets count an address as the mailbox it delivers to: case,
+surrounding spaces, a `+tag` in the local part and a trailing dot on the
+domain are ignored, so `Ada+news@Example.com.` and `ada@example.com` spend
+the same share and the same total.
+
+To change the numbers, set them in your config (there are no environment
+variables for them), for example in `config/runtime.exs`:
+
+```elixir
+config :kiln_cms, KilnCMS.Accounts.AccountThrottle,
+  # each site's share of one address, per mail window
+  invitation_site_mail_budget: 5,
+  # all sites together, per address, per mail window
+  invitation_tenant_ceiling: 20
+```
+
+Left unset, `invitation_site_mail_budget` follows `mail_budget` (which also
+sets the password-reset and magic-link mail budgets), and
+`invitation_tenant_ceiling` is four times the site share. The window is
+`mail_window`, one hour by default. Windows are fixed hours, not rolling, so
+up to twice a budget can arrive around the turn of a window.
+
+A refusal by either site budget is logged as a warning naming the site and
+the budget (`mail:invitation:site` or `mail:invitation:tenants`), never the
+address. A ceiling refusal that repeats can mean several sites are inviting
+one address together. A site's first send let past a reached total is logged
+at info level.
 
 ## What happens when someone registers
 

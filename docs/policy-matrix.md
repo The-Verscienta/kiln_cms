@@ -1324,10 +1324,13 @@ one whose sender is still a standing platform admin does
 (`Invitations.grant_membership/4`). The check is not gated by the shared
 console origin (ADR 0093), which withholds platform power only: a platform
 admin who is also a standing admin of the request's site passes it there. A
-suppressed address, or one whose per-address invitation budget is spent, is
-refused to anyone the platform bypass does not admit as `:undeliverable`,
-without the reason (`Changes.SendInvitation`), and every
-person's sends draw on a per-sender budget
+suppressed address is refused to anyone who is not acting as a platform admin as
+`:undeliverable`, without the reason (`Changes.SendInvitation`). Their
+per-address mail budget is their site's own share of the address, refused as
+`:mail_budget`, then a total across all sites, refused as `:undeliverable`
+(`AccountThrottle.allow_site_invitation?/2`); a platform admin's is the
+operator's share (`allow_mail?(:invitation, address)`). Every person's sends
+also draw on a per-sender budget
 (`AccountThrottle.allow_invitation_from?/1`).
 
 The four system-only actions are `forbid_if always()` declared **above** the
