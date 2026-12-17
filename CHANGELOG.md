@@ -92,7 +92,7 @@ Every summary line below that was shortened links to its own entry there.
 - **`mix kiln.refire_all` takes `--org`/`--site` and purges each site once at the end of a `--notify` sweep, change-feed `updated` events carry `reason: "refire"`, and admins can redeliver an endpoint's failed webhooks in one go (ADR 0114).**
   ([#2584](https://github.com/The-Verscienta/kiln_cms/issues/2584) · [long form](docs/changelog/unreleased.md#refire-follow-ups))
 - **API keys record when they were last used, shown in a new Last used column on Operations → API keys; the security posture's API keys check now flags a key not used for 90 days, instead of any key created more than 180 days ago.**
-  A use is recorded at most once an hour per key, and recording it never fails or slows a request.
+  A use is recorded at most once an hour per key, and recording it never fails a request.
   ([#2523](https://github.com/The-Verscienta/kiln_cms/issues/2523) · [long form](docs/changelog/unreleased.md#api-key-last-used))
 - **The Security notices for Kiln posture check (`core.security_notices`) and System's Updates card now match notices that name the plugin SDK (`kiln_plugin`) against the SDK version Kiln bundles; a covering notice is Fix now at any severity (ADR 0116).**
   ([#2626](https://github.com/The-Verscienta/kiln_cms/issues/2626) · [long form](docs/changelog/unreleased.md#sdk-security-notices))

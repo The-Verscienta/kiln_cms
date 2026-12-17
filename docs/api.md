@@ -756,8 +756,10 @@ curl -s 'http://localhost:4000/api/json/posts' \
   for a key not used since the column was added in #2523, and for a rotated
   key's fresh successor). The security posture page's API keys check flags a
   key not used for 90 days ([security-posture.md](security-posture.md)).
-  Recording it never fails or slows a request: if the write fails it is tried
-  again a minute later.
+  Recording it never fails a request. The first request per key each hour
+  makes one short inline write; if the database is slow that request waits
+  for it, at most about a second. A failed write is tried again a minute
+  later.
 - A **drafts-only** (`draft_write`) key minted with a self-rotation window can
   renew itself: `POST /api/keys/rotate` with the key as the bearer returns a
   fresh key of the same account, scope and name and revokes the old one. See

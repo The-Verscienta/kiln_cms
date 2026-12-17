@@ -87,7 +87,7 @@ carries the reasoning.
   - **Operations → API keys** shows it in a new **Last used** column ("Never" for a key that hasn't been used).
   - The security posture page's **API keys** check (`core.api_keys`) now flags a key **not used for 90 days**, counting from its creation if it has never been used, instead of any key created more than 180 days ago. A key used every day no longer turns the check to Review just for being old. The 365-day expiry finding is unchanged.
   - The check's JSON facts gain `unused_for_90_days`; `older_than_180_days` is still reported but no longer changes the result.
-  - Recording a use never fails or slows a request: if the write fails, it is tried again a minute later. A rotated key's successor starts with no recorded use.
+  - Recording a use never fails a request; the first request per key each hour makes one short inline write, and a failed write is tried again a minute later. A rotated key's successor starts with no recorded use.
   - See *API keys* in [security-posture.md](../security-posture.md), *API keys (third-party access)* in [api.md](../api.md) and the [upgrade note](#api-key-last-used-upgrade).
 
 <a id="sdk-security-notices"></a>
