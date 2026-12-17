@@ -90,10 +90,13 @@ You don't need to do anything with them. The cursor you store carries them,
 and a later request with it delivers each one as an ordinary upsert once it
 has fired ([api.md → Sync](api.md#sync-delta-api)).
 
-A periodic full resync (say weekly, on Wi-Fi and power) is still worth having.
-A few changes write no version to the document itself, such as editing a
-fragment it embeds or its type's custom-field definitions, so sync does not
-report them ([api.md → Sync](api.md#sync-delta-api), "Not seen").
+A re-render reaches the app like an edit: editing a fragment a document
+embeds, its type's custom fields, or an upgrade sweep re-fires the document,
+and the next delta sends it with the new body and an unchanged `updated_at`
+(#2584). After an upgrade the next deltas can carry most of the site, so let
+a large delta wait for Wi-Fi if you defer work that way. A periodic full
+resync is still a cheap safety net, not a requirement
+([api.md → Sync](api.md#sync-delta-api), "Not seen").
 
 ### Backoff
 

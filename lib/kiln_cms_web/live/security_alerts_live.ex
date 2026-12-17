@@ -320,6 +320,12 @@ defmodule KilnCMSWeb.SecurityAlertsLive do
   defp kind_description(:sso_config_changed),
     do: gettext("This site's single sign-on provider is changed.")
 
+  defp kind_description(:registration_pending),
+    do:
+      gettext(
+        "Someone waiting for approval on this site confirmed their address. Sent to webhooks only: admins already get the registration notice and its email. On by default."
+      )
+
   defp kind_description(:blocked_ip) do
     gettext(
       "A request from an address on this site's block list is refused. Temporary rules the scanner guard adds don't raise it. One alert every %{minutes} minutes, then a summary. On by default. Your block list is under %{place}.",
@@ -327,6 +333,12 @@ defmodule KilnCMSWeb.SecurityAlertsLive do
       place: gettext("Sign-in & access") <> " → " <> gettext("Blocked addresses")
     )
   end
+
+  defp kind_description(:form_held_wrong_host),
+    do:
+      gettext(
+        "A form's first entry is held in Spam because its human-verification check was completed on a site this deployment doesn't serve. Once per form. On by default."
+      )
 
   @impl true
   def render(assigns) do

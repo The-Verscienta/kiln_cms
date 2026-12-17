@@ -1,4 +1,4 @@
-# 0114. A browser that signed in to an account before is known to that account only, and installation-wide pressure asks every other browser sign-in for the check
+# 0116. A browser that signed in to an account before is known to that account only, and installation-wide pressure asks every other browser sign-in for the check
 
 - **Status** — accepted (2026-12-17). Extends
   [ADR 0020](0020-human-verification-is-deployment-wide-and-fails-open-only-within-the-sign-in-budget.md),

@@ -973,6 +973,8 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
       assert [%{metadata: %{"via" => "invitation"}}] = approvals(ctx.site.id, applicant)
       drain_oban()
       assert pending_notices(ctx.site_admin, ctx.site.id) == []
+      # Approved in the confirming transaction, so not waiting (#2515).
+      assert events(ctx.site.id, :registration_confirmed) == []
     end
 
     @tag :console_host_declared
@@ -1162,7 +1164,7 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
       assert {:error, %Ash.Error.Invalid{} = error} =
                Accounts.approve_registration_by_invitation(
                  row,
-                 %{role: :viewer, role_id: role.id, invited_at: DateTime.utc_now()},
+                 %{role: :viewer, role_id: role.id},
                  actor: SystemActor.new(:invitations)
                )
 
@@ -1177,11 +1179,12 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
 
       {_applicant, row} = applicant(ctx.site.id)
 
+      # A platform admin's direct add: the system actor names an invitation.
       assert {:ok, %{status: :active, role_id: role_id}} =
                Accounts.approve_registration_by_invitation(
                  row,
-                 %{role: :viewer, role_id: role.id, invited_at: DateTime.utc_now()},
-                 actor: SystemActor.new(:invitations)
+                 %{role: :viewer, role_id: role.id},
+                 actor: ctx.admin
                )
 
       assert role_id == role.id
@@ -1206,7 +1209,7 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
       member!(editor, ctx.site.id, :editor)
       viewer = user(:viewer)
       member!(viewer, ctx.site.id, :viewer)
-      args = %{role: :admin, invited_at: DateTime.utc_now()}
+      args = %{role: :admin}
 
       for actor <- [
             ctx.site_admin,
@@ -1235,6 +1238,162 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
 
       assert {:ok, %{status: :active, role: :admin}} =
                Accounts.approve_registration_by_invitation(row, args, actor: ctx.admin)
+    end
+  end
+
+  # #2515 (C3 point 3): `via` and the time the invitation was sent are the
+  # invitation's own, read by id, never what the caller passes in.
+  describe "approving by invitation reads the invitation" do
+    setup do
+      site = org("invite-derive")
+      site_admin = user(:viewer)
+      member!(site_admin, site.id, :admin)
+      %{site: site, site_admin: site_admin, admin: user(:admin)}
+    end
+
+    defp invitation!(site, email, admin) do
+      invitation =
+        Accounts.invite_to_org!(
+          %{organization_id: site.id, email: to_string(email), role: :editor},
+          actor: admin
+        )
+
+      drain_oban()
+      invitation
+    end
+
+    defp approved_via(site_id, user) do
+      events(site_id, :registration_approved)
+      |> Enum.filter(&(&1.target_id == user.id))
+      |> Enum.map(& &1.metadata["via"])
+    end
+
+    @tag :console_host_declared
+    test "with an invitation of the row's site: via invitation", ctx do
+      {applicant, row} = applicant(ctx.site.id)
+      invitation = invitation!(ctx.site, applicant.email, ctx.admin)
+
+      assert {:ok, %{status: :active, role: :editor}} =
+               Accounts.approve_registration_by_invitation(
+                 row,
+                 %{role: :editor, invitation_id: invitation.id},
+                 actor: SystemActor.new(:invitations)
+               )
+
+      assert approved_via(ctx.site.id, applicant) == ["invitation"]
+    end
+
+    @tag :console_host_declared
+    test "without an invitation: a direct add, via added", ctx do
+      {applicant, row} = applicant(ctx.site.id)
+
+      assert {:ok, %{status: :active}} =
+               Accounts.approve_registration_by_invitation(row, %{role: :viewer},
+                 actor: ctx.admin
+               )
+
+      assert approved_via(ctx.site.id, applicant) == ["added"]
+    end
+
+    @tag :console_host_declared
+    test "the caller can no longer say via or when it was sent", ctx do
+      {_applicant, row} = applicant(ctx.site.id)
+
+      for extra <- [%{via: :invitation}, %{invited_at: DateTime.utc_now()}] do
+        assert {:error, %Ash.Error.Invalid{}} =
+                 Accounts.approve_registration_by_invitation(
+                   row,
+                   Map.merge(%{role: :viewer}, extra),
+                   actor: ctx.admin
+                 )
+      end
+
+      assert reload(row).status == :pending
+    end
+
+    @tag :console_host_declared
+    test "refused: an invitation to another site, and one that does not exist", ctx do
+      other = org("invite-derive-other")
+      {applicant, row} = applicant(ctx.site.id)
+      foreign = invitation!(other, applicant.email, ctx.admin)
+
+      for invitation_id <- [foreign.id, Ash.UUID.generate()] do
+        assert {:error, error} =
+                 Accounts.approve_registration_by_invitation(
+                   row,
+                   %{role: :viewer, invitation_id: invitation_id},
+                   actor: SystemActor.new(:invitations)
+                 )
+
+        assert RegistrationRefused.reason(error) == :invitation_mismatch
+      end
+
+      assert reload(row).status == :pending
+      assert approved_via(ctx.site.id, applicant) == []
+    end
+
+    @tag :console_host_declared
+    test "refused: an invitation to someone else, or at another tier than the approval names",
+         ctx do
+      {applicant, row} = applicant(ctx.site.id)
+      own = invitation!(ctx.site, String.upcase(to_string(applicant.email)), ctx.admin)
+      someone_else = invitation!(ctx.site, address("someone-else"), ctx.admin)
+
+      for {invitation, role} <- [{someone_else, :editor}, {own, :viewer}, {own, :admin}] do
+        assert {:error, error} =
+                 Accounts.approve_registration_by_invitation(
+                   row,
+                   %{role: role, invitation_id: invitation.id},
+                   actor: SystemActor.new(:invitations)
+                 )
+
+        assert RegistrationRefused.reason(error) == :invitation_mismatch
+      end
+
+      # The address is matched whatever its case.
+      assert {:ok, %{status: :active}} =
+               Accounts.approve_registration_by_invitation(
+                 row,
+                 %{role: :editor, invitation_id: own.id},
+                 actor: SystemActor.new(:invitations)
+               )
+
+      assert approved_via(ctx.site.id, applicant) == ["invitation"]
+    end
+
+    # Omitting the invitation would be a direct add, which skips the
+    # rejection comparison: only a person (a standing platform admin) makes one.
+    @tag :console_host_declared
+    test "refused: the invitations system actor naming no invitation", ctx do
+      {_applicant, row} = applicant(ctx.site.id)
+      {:ok, _rejected} = Accounts.reject_registration(row, %{}, actor: ctx.site_admin)
+
+      assert {:error, error} =
+               Accounts.approve_registration_by_invitation(row, %{role: :viewer},
+                 actor: SystemActor.new(:invitations)
+               )
+
+      assert RegistrationRefused.reason(error) == :invitation_mismatch
+      assert reload(row).status == :rejected
+    end
+
+    # A platform admin can no longer pass a later `invited_at` to slip an
+    # invitation sent before the rejection past it.
+    @tag :console_host_declared
+    test "refused: an invitation sent before the rejection, whatever the caller says", ctx do
+      {applicant, row} = applicant(ctx.site.id)
+      invitation = invitation!(ctx.site, applicant.email, ctx.admin)
+      {:ok, _rejected} = Accounts.reject_registration(row, %{}, actor: ctx.site_admin)
+
+      assert {:error, error} =
+               Accounts.approve_registration_by_invitation(
+                 row,
+                 %{role: :editor, invitation_id: invitation.id},
+                 actor: ctx.admin
+               )
+
+      assert RegistrationRefused.reason(error) == :rejected_after_invitation
+      assert reload(row).status == :rejected
     end
   end
 

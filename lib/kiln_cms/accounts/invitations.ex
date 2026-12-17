@@ -332,8 +332,7 @@ defmodule KilnCMS.Accounts.Invitations do
            %{
              role: invitation.role,
              role_id: invitation.role_id,
-             invited_at: invitation.last_sent_at || invitation.inserted_at,
-             via: :invitation
+             invitation_id: invitation.id
            },
            system_write_opts(context)
          ) do

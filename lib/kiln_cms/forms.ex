@@ -536,6 +536,11 @@ defmodule KilnCMS.Forms do
       KilnCMS.Webhooks.dispatch("form.submitted", %{form: form.slug, data: data}, form.org_id)
     end
 
+    # #2503: held because its check was completed on a host this deployment
+    # does not serve. The form's first such hold raises a security alert; the
+    # rest record nothing (`KilnCMS.Forms.WrongHostHold`).
+    if submission.challenge == :wrong_host, do: KilnCMS.Forms.WrongHostHold.record(form)
+
     submission
   end
 

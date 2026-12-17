@@ -282,7 +282,7 @@ the API and the console for a difference the verify event already shows).
 ## Amendment (1.17.0, 2026-12-17): the API sign-in's default is deprecated, and its account count is per client range
 
 Recorded with
-[ADR 0114](0114-a-browser-that-signed-in-to-an-account-before-is-known-to-that-account-only-and-installation-wide-pressure-asks-every-other-browser-sign-in-for-the-check.md),
+[ADR 0116](0116-a-browser-that-signed-in-to-an-account-before-is-known-to-that-account-only-and-installation-wide-pressure-asks-every-other-browser-sign-in-for-the-check.md),
 which adds the known-device cookie and installation-wide pressure on the
 browser sign-in.
 
@@ -331,7 +331,7 @@ IPv6 client, and never for an IPv4 client. A `/24` is often shared (a cloud
 provider's range, a carrier-grade NAT), so a neighbour's failures would make
 every app in it draw a widget; an IPv6 `/56` is usually one customer, and
 rotating addresses inside it is cheap. Installation-wide pressure is never
-read on the API door (ADR 0114).
+read on the API door (ADR 0116).
 
 **A check this node could not run for an attempt asked only by crowd
 pressure is decided as an outage.** The amendment of 2026-11-30 refuses an

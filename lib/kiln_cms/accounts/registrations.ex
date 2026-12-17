@@ -35,8 +35,11 @@ defmodule KilnCMS.Accounts.Registrations do
   """
 
   require Ash.Expr
+  require Logger
 
   alias KilnCMS.Accounts
+  alias KilnCMS.Accounts.Errors.ErasureRefused
+  alias KilnCMS.Accounts.Errors.RegistrationRefused
   alias KilnCMS.Accounts.Scoping
 
   @typedoc "One row of the queue: the membership, and what an admin needs to decide it."
@@ -51,6 +54,8 @@ defmodule KilnCMS.Accounts.Registrations do
 
   @page_size 50
   @count_cap 100
+  @bulk_cap 100
+  @bulk_max_days 365
 
   @doc "How many rows one page of the queue holds."
   @spec page_size() :: pos_integer()
@@ -134,6 +139,263 @@ defmodule KilnCMS.Accounts.Registrations do
          ) do
       {:ok, rows} -> length(rows)
       {:error, _refused} -> 0
+    end
+  end
+
+  @typedoc """
+  What a bulk rejection did (`bulk_reject/3`): rows `rejected`, of which
+  `erased` had their account erased and `kept` kept it (every rejected row
+  is one or the other); rows `skipped` (decided meanwhile, not in the queue, confirmed
+  since an unconfirmed-only run read them, or refused by the erasure guard,
+  `erasure_refused`); and whether the run stopped at `bulk_cap/0` with more
+  rows waiting (`more?`).
+  """
+  @type bulk_result :: %{
+          rejected: non_neg_integer(),
+          erased: non_neg_integer(),
+          kept: non_neg_integer(),
+          skipped: non_neg_integer(),
+          erasure_refused: non_neg_integer(),
+          more?: boolean()
+        }
+
+  @doc "The most rows one `bulk_reject/3` run rejects."
+  @spec bulk_cap() :: pos_integer()
+  def bulk_cap, do: @bulk_cap
+
+  @doc "The largest N of \"unconfirmed, older than N days\"."
+  @spec bulk_max_days() :: pos_integer()
+  def bulk_max_days, do: @bulk_max_days
+
+  @doc """
+  Reject many of `org`'s waiting registrations at once (#2515), one row at a
+  time through `OrgMembership.:reject_registration`, so each keeps its own
+  transaction, lock order, erasure guard, decision mail and
+  `registration_rejected` event (with `bulk: true`). `mode` is
+
+    * `{:ids, ids}` — the rows a site admin selected, confirmed or not; ids
+      not in this site's waiting queue are skipped;
+    * `{:unconfirmed_older_than, days}` — every applicant who has not
+      confirmed their address and registered more than `days` days ago
+      (1..`bulk_max_days/0`). A confirmed applicant is never rejected this
+      way: each row is re-checked under the account's lock
+      (`Changes.RequireUnconfirmedApplicant`) and skipped when the applicant
+      confirmed since.
+
+  At most `bulk_cap/0` rows, oldest first; `more?` says whether more were
+  left for another run.
+
+  Options: `:actor` (required), `:context` (the request's Ash context, for
+  the events), `:erase?` — whether the confirmation the admin saw said that
+  unconfirmed accounts may be erased (`erase: true` on each unconfirmed row;
+  `Changes.EraseRejectedAccount` still decides).
+
+  Only a standing admin of `org` (`standing_admin?/2`) whom the rejection's
+  policy admits may run it: anyone else gets `{:error, %Ash.Error.Forbidden{}}`
+  and nothing is touched. Each row's action authorizes again; a policy
+  refusal part-way stops the run.
+  """
+  @spec bulk_reject(
+          Accounts.Organization.t() | Ash.UUID.t() | nil,
+          {:ids, [Ash.UUID.t()]} | {:unconfirmed_older_than, pos_integer()},
+          keyword()
+        ) :: {:ok, bulk_result()} | {:error, term()}
+  def bulk_reject(org, mode, opts) do
+    actor = Keyword.fetch!(opts, :actor)
+    org_id = Accounts.org_id(org)
+
+    with :ok <- check_mode(mode),
+         :ok <- may_bulk_reject(actor, org_id),
+         {:ok, rows, requested, more?} <- bulk_rows(org_id, mode, actor) do
+      applicants = applicants(Enum.map(rows, & &1.user_id))
+      unconfirmed_only? = match?({:unconfirmed_older_than, _days}, mode)
+
+      context =
+        opts
+        |> Keyword.get(:context, %{})
+        |> Map.merge(%{registration_bulk: true})
+        |> Map.merge(if unconfirmed_only?, do: %{require_unconfirmed: true}, else: %{})
+
+      erase? = Keyword.get(opts, :erase?, false) == true
+
+      initial = %{
+        rejected: 0,
+        erased: 0,
+        kept: 0,
+        skipped: requested - length(rows),
+        erasure_refused: 0,
+        more?: more?,
+        # Rows whose action has run, for a run a policy refusal stops.
+        reached: 0
+      }
+
+      rows
+      |> Enum.reduce_while({:ok, initial}, fn row, {:ok, acc} ->
+        confirmed? = match?(%{confirmed_at: %DateTime{}}, Map.get(applicants, row.user_id))
+        erase_row? = erase? and not confirmed?
+
+        row
+        |> Accounts.reject_registration(%{erase: erase_row?}, actor: actor, context: context)
+        |> tally(%{acc | reached: acc.reached + 1})
+      end)
+      |> finish(length(rows))
+    end
+  end
+
+  defp check_mode({:ids, ids}) when is_list(ids), do: :ok
+
+  defp check_mode({:unconfirmed_older_than, days})
+       when is_integer(days) and days >= 1 and days <= @bulk_max_days,
+       do: :ok
+
+  defp check_mode(mode), do: raise(ArgumentError, "unknown bulk mode: #{inspect(mode)}")
+
+  # The rejection's own policy, asked of a placeholder row of this org (it
+  # reads only the org), and the standing rule the action's validation adds.
+  defp may_bulk_reject(actor, org_id) do
+    placeholder = %Accounts.OrgMembership{organization_id: org_id, status: :pending}
+
+    if standing_admin?(actor, org_id) and
+         Accounts.can_reject_registration?(actor, placeholder, %{}) do
+      :ok
+    else
+      {:error, Ash.Error.Forbidden.exception([])}
+    end
+  end
+
+  # Through the actor's own queue read, waiting rows only, oldest first.
+  defp bulk_rows(org_id, {:ids, ids}, actor) do
+    ids = ids |> Enum.filter(&match?({:ok, _uuid}, Ecto.UUID.cast(&1))) |> Enum.uniq()
+    {wanted, beyond} = Enum.split(ids, @bulk_cap)
+
+    with {:ok, rows} <-
+           read_bulk(org_id, actor, Ash.Expr.expr(id in ^wanted), length(wanted)) do
+      {:ok, rows, length(wanted), beyond != []}
+    end
+  end
+
+  defp bulk_rows(org_id, {:unconfirmed_older_than, days}, actor) do
+    cutoff = DateTime.add(DateTime.utc_now(), -days * 86_400, :second)
+    filter = Ash.Expr.expr(inserted_at < ^cutoff and ^confirmed_filter(false))
+
+    with {:ok, rows} <- read_bulk(org_id, actor, filter, @bulk_cap + 1) do
+      {rows, rest} = Enum.split(rows, @bulk_cap)
+      {:ok, rows, length(rows), rest != []}
+    end
+  end
+
+  defp read_bulk(_org_id, _actor, _filter, 0), do: {:ok, []}
+
+  defp read_bulk(org_id, actor, filter, limit) do
+    Accounts.list_registration_queue(org_id, :pending,
+      actor: actor,
+      authorize_with: :error,
+      query: [filter: filter, limit: limit]
+    )
+  end
+
+  defp tally({:ok, membership}, acc) do
+    acc = %{acc | rejected: acc.rejected + 1}
+
+    acc =
+      if membership.__metadata__[:registration_outcome] == :erased,
+        do: %{acc | erased: acc.erased + 1},
+        else: %{acc | kept: acc.kept + 1}
+
+    {:cont, {:ok, acc}}
+  end
+
+  defp tally({:error, error}, acc) do
+    cond do
+      erasure_refused?(error) ->
+        {:cont,
+         {:ok, %{acc | skipped: acc.skipped + 1, erasure_refused: acc.erasure_refused + 1}}}
+
+      RegistrationRefused.reason(error) != nil ->
+        {:cont, {:ok, %{acc | skipped: acc.skipped + 1}}}
+
+      # A policy refusal (a grant ended, a demotion) is everyone's after it.
+      match?(%Ash.Error.Forbidden{}, error) ->
+        {:halt, {:forbidden, error, %{acc | skipped: acc.skipped + 1}}}
+
+      true ->
+        Logger.warning(
+          "bulk registration rejection: a row was not rejected: " <> Exception.message(error)
+        )
+
+        {:cont, {:ok, %{acc | skipped: acc.skipped + 1}}}
+    end
+  end
+
+  defp finish({:ok, acc}, _rows), do: {:ok, Map.delete(acc, :reached)}
+
+  # Refused before rejecting anything: the refusal. After some: what was done,
+  # with the refused row and those not reached counted as skipped.
+  defp finish({:forbidden, error, %{rejected: 0}}, _rows), do: {:error, error}
+
+  defp finish({:forbidden, _error, acc}, rows),
+    do: {:ok, acc |> Map.update!(:skipped, &(&1 + rows - acc.reached)) |> Map.delete(:reached)}
+
+  @doc """
+  Whether `error` is the erasure guard's refusal (#2514,
+  `GuardRegistrationErasure`, `KilnCMS.Accounts.Errors.ErasureRefused`):
+  forbidden-class, but not a policy refusal of the actor, so neither the
+  console nor a bulk run reports it as one.
+  """
+  @spec erasure_refused?(term()) :: boolean()
+  def erasure_refused?(%ErasureRefused{}), do: true
+  def erasure_refused?(%{errors: errors}) when is_list(errors), do: erasure_refused?(errors)
+  def erasure_refused?(errors) when is_list(errors), do: Enum.any?(errors, &erasure_refused?/1)
+  def erasure_refused?(_error), do: false
+
+  @doc """
+  Which of `emails` have a **rejected** registration on `org` (#2515), as
+  downcased addresses: for the "this address was rejected here" hint on
+  inviting and resending. Asked through `opts[:actor]`'s own queue read, so
+  it tells an inviter only what the Rejected list already shows them; a
+  refused read, or an empty list, answers `MapSet.new()`. One query for any
+  number of addresses.
+  """
+  @spec rejected_among(Accounts.Organization.t() | Ash.UUID.t() | nil, [String.t()], keyword()) ::
+          MapSet.t(String.t())
+  def rejected_among(org, emails, opts) do
+    emails =
+      emails
+      |> Enum.map(&(&1 |> to_string() |> String.trim() |> String.downcase()))
+      |> Enum.reject(&(&1 == ""))
+      |> Enum.uniq()
+
+    filter =
+      Ash.Expr.expr(
+        fragment(
+          "EXISTS (SELECT 1 FROM users u WHERE u.id = ? AND lower(u.email::text) = ANY(?))",
+          user_id,
+          ^emails
+        )
+      )
+
+    with [_ | _] <- emails,
+         org_id when is_binary(org_id) <- Accounts.org_id(org),
+         {:ok, rows} <-
+           Accounts.list_registration_queue(
+             org_id,
+             :rejected,
+             Keyword.merge(Keyword.take(opts, [:actor]),
+               authorize_with: :error,
+               query: [filter: filter, limit: length(emails)]
+             )
+           ) do
+      rows
+      |> Enum.map(& &1.user_id)
+      |> applicants()
+      |> Map.values()
+      |> Enum.flat_map(fn
+        %{email: nil} -> []
+        %{email: email} -> [email |> to_string() |> String.downcase()]
+      end)
+      |> MapSet.new()
+    else
+      _none_or_refused -> MapSet.new()
     end
   end
 

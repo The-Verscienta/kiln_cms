@@ -117,6 +117,9 @@ Each of these is real, and each is a reason not to bump for a key that rule
 - **An `/api/sync` mirror never hears of it.** A re-fire is not an edit, so the
   delta feed does not send the document again. The mirror needs a fresh
   `?initial=true` sync after the corpus has been re-fired.
+  *(2026-12-17, #2584: no longer so. The delta also reads the artifacts'
+  `fired_at`, so a re-fired document is sent again. See
+  [ADR 0114](0114-the-artifact-validator-is-a-digest-of-the-body-served-and-a-notifying-sweep-announces-only-to-delivery.md).)*
 - **Convergence is eventual, and partial.** The stale body is served on the
   read that triggers the job and cached for up to an hour. A document nobody
   reads is never re-fired. Under a cold cache, each stale read pays one job

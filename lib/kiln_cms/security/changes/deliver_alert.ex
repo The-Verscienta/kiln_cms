@@ -27,7 +27,9 @@ defmodule KilnCMS.Security.Changes.DeliverAlert do
   ## Who hears
 
     * **site** alert — nothing at all when the site turned the kind off (the
-      row is only stamped). Otherwise the site's webhooks subscribed to
+      row is only stamped). `registration_pending` (#2515) goes by webhook
+      only, whatever the site's bell and email setting: the registration
+      notice already reached its admins. Otherwise the site's webhooks subscribed to
       `security.<kind>`, and, unless the site turned `notify_admins` off, a
       bell row for each of its member admins, or for each platform admin when
       it has none (`KilnCMS.Security.Alerts.site_recipients/1`), and an email
@@ -174,6 +176,13 @@ defmodule KilnCMS.Security.Changes.DeliverAlert do
         :notice ->
           admins = Alerts.site_recipients(org)
           {admins, admins}
+
+        # Webhooks only (#2515): every standing admin of the site already
+        # got the registration notice's bell row and, unless muted, its
+        # email (`KilnCMS.Notifications.Registrations`), so a second of each
+        # would only repeat it. On both phases, so no summary mails either.
+        :site when kind == :registration_pending ->
+          {[], []}
 
         :site ->
           if settings.notify_admins do

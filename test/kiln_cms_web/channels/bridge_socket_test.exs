@@ -655,6 +655,70 @@ defmodule KilnCMSWeb.BridgeSocketTest do
     end
   end
 
+  # #2494, ADR 0115: on Fly.io the peer is Fly's proxy, and the endpoint copies
+  # `fly-client-ip` into `x-kiln-client-ip`, the only kind of header a socket
+  # handshake sees. The connect's per-address checks key on that client.
+  describe "the client address on a platform proxy (#2494)" do
+    setup do
+      KilnCMS.RateLimitHelpers.restore_limits_on_exit()
+
+      KilnCMS.RateLimitHelpers.put_limit(
+        :bridge_join,
+        1,
+        KilnCMS.Test.BudgetWindow.fresh_window_ms()
+      )
+
+      previous = Application.get_env(:kiln_cms, :client_ip_header)
+
+      on_exit(fn ->
+        if is_nil(previous),
+          do: Application.delete_env(:kiln_cms, :client_ip_header),
+          else: Application.put_env(:kiln_cms, :client_ip_header, previous)
+      end)
+
+      admin = user(:admin)
+      %{params: %{"type" => "post", "id" => draft(admin).id, "api_key" => key(admin)}}
+    end
+
+    defp behind_proxy(proxy, client),
+      do: %{
+        peer_data: %{address: proxy, port: 111, ssl_cert: nil},
+        x_headers: [{"x-kiln-client-ip", client}]
+      }
+
+    test "two clients behind one Fly proxy are budgeted apart", %{params: params} do
+      Application.put_env(:kiln_cms, :client_ip_header, {:header, "fly-client-ip"})
+      proxy = KilnCMS.RateLimitHelpers.client_address()
+
+      [a, b] =
+        for _ <- 1..2,
+            do: KilnCMS.RateLimitHelpers.client_address() |> :inet.ntoa() |> to_string()
+
+      assert {:ok, _} =
+               BridgeSocket.connect(%{params: params, connect_info: behind_proxy(proxy, a)})
+
+      assert {:ok, _} =
+               BridgeSocket.connect(%{params: params, connect_info: behind_proxy(proxy, b)})
+
+      assert :error =
+               BridgeSocket.connect(%{params: params, connect_info: behind_proxy(proxy, a)})
+    end
+
+    test "where nothing is trusted, a spoofed copy does not pick the bucket", %{params: params} do
+      Application.delete_env(:kiln_cms, :client_ip_header)
+      peer = KilnCMS.RateLimitHelpers.client_address()
+
+      [a, b] =
+        for _ <- 1..2,
+            do: KilnCMS.RateLimitHelpers.client_address() |> :inet.ntoa() |> to_string()
+
+      assert {:ok, _} =
+               BridgeSocket.connect(%{params: params, connect_info: behind_proxy(peer, a)})
+
+      assert :error = BridgeSocket.connect(%{params: params, connect_info: behind_proxy(peer, b)})
+    end
+  end
+
   # An `api_key` that does not authenticate refuses the connect (#2870) — the
   # answer HTTP gives the same key — instead of falling back to an anonymous
   # read. Every case watches a PUBLISHED document, so an anonymous fallback

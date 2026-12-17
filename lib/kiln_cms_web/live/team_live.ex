@@ -62,6 +62,7 @@ defmodule KilnCMSWeb.TeamLive do
        |> assign(:actor, actor)
        |> assign(:page_title, gettext("Team"))
        |> assign(:member_edit, nil)
+       |> assign(:member_rejected?, false)
        |> assign(:role_edit, nil)
        |> assign(:role_form, role_form(actor))
        |> assign(:role_scope, blank_scope())
@@ -97,6 +98,9 @@ defmodule KilnCMSWeb.TeamLive do
   def handle_event("add_member", %{"member" => %{"email" => email} = params}, socket)
       when is_binary(email) do
     %{actor: actor, current_org: org} = socket.assigns
+    # Asked before the add: an approval takes the row off the Rejected list.
+    rejected? = rejected_here?(socket, email)
+    socket = assign(socket, :member_rejected?, false)
 
     result =
       Accounts.add_or_invite_member(
@@ -136,10 +140,18 @@ defmodule KilnCMSWeb.TeamLive do
          )}
 
       {:ok, %{outcome: outcome}} when outcome in [:invited, :reinvited] ->
-        {:noreply,
-         socket
-         |> load_data()
-         |> put_flash(:info, gettext("Invitation sent to %{email}.", email: String.trim(email)))}
+        email = String.trim(email)
+
+        message =
+          if rejected?,
+            do:
+              gettext(
+                "Invitation sent to %{email}. Their registration here was rejected; if they accept, they join anyway.",
+                email: email
+              ),
+            else: gettext("Invitation sent to %{email}.", email: email)
+
+        {:noreply, socket |> load_data() |> put_flash(:info, message)}
 
       {:error, error} ->
         {:noreply, put_flash(socket, :error, add_error_message(error, socket.assigns.actor))}
@@ -149,6 +161,13 @@ defmodule KilnCMSWeb.TeamLive do
   # A pushed payload is client-chosen; give the guarded head above somewhere to
   # fall (#764).
   def handle_event("add_member", _params, socket), do: {:noreply, socket}
+
+  # "This address was rejected here" (#2515), as the address is typed.
+  def handle_event("check_member_email", %{"member" => %{"email" => email}}, socket)
+      when is_binary(email),
+      do: {:noreply, assign(socket, :member_rejected?, rejected_here?(socket, email))}
+
+  def handle_event("check_member_email", _params, socket), do: {:noreply, socket}
 
   # Pending invitations (#2135). Looked up in the loaded `@invitations` — this
   # org's rows only — so a crafted id from another site matches nothing.
@@ -570,7 +589,42 @@ defmodule KilnCMSWeb.TeamLive do
     |> assign(:access, access(members, site_admins, org))
     |> assign(:roles, roles)
     |> assign(:invitations, invitations)
+    # The addresses whose registration here was rejected (#2515), one read.
+    |> assign(
+      :rejected_invites,
+      Registrations.rejected_among(org, Enum.map(invitations, & &1.email), actor: actor)
+    )
     |> assign(:pending_registrations, Registrations.pending_count(org, actor: actor))
+  end
+
+  # Through the actor's own queue read: what the Rejected list shows them.
+  defp rejected_here?(socket, email) do
+    email = String.trim(email)
+
+    String.contains?(email, "@") and
+      MapSet.member?(
+        Registrations.rejected_among(socket.assigns.current_org, [email],
+          actor: socket.assigns.actor
+        ),
+        String.downcase(email)
+      )
+  end
+
+  defp rejected_invite?(rejected, invitation),
+    do: MapSet.member?(rejected, String.downcase(to_string(invitation.email)))
+
+  # Resending asks first (#2515), more firmly for an address rejected here.
+  defp resend_confirm(rejected, invitation) do
+    if rejected_invite?(rejected, invitation),
+      do:
+        gettext(
+          "Send the invitation to %{email} again? Their registration here was rejected; if they accept, they join anyway. The old link stops working.",
+          email: invitation.email
+        ),
+      else:
+        gettext("Send the invitation to %{email} again? The old link stops working.",
+          email: invitation.email
+        )
   end
 
   # Platform admins — `User.role == :admin`, or a live admin grant — reach every
@@ -942,7 +996,12 @@ defmodule KilnCMSWeb.TeamLive do
             </.link>
           </p>
 
-          <form phx-submit="add_member" class="card card-pad space-y-4" id="add-member-form">
+          <form
+            phx-submit="add_member"
+            phx-change="check_member_email"
+            class="card card-pad space-y-4"
+            id="add-member-form"
+          >
             <div class="grid gap-4 sm:grid-cols-3">
               <.input
                 name="member[email]"
@@ -951,6 +1010,7 @@ defmodule KilnCMSWeb.TeamLive do
                 required
                 label={gettext("Email")}
                 placeholder="colleague@example.com"
+                phx-debounce="400"
               />
               <.input
                 name="member[role]"
@@ -967,6 +1027,17 @@ defmodule KilnCMSWeb.TeamLive do
                 options={custom_role_options(@roles)}
               />
             </div>
+            <p
+              :if={@member_rejected?}
+              id="add-member-rejected"
+              role="status"
+              class="flex items-start gap-2 text-sm text-warning"
+            >
+              <.icon name="hero-exclamation-triangle" class="mt-0.5 size-4 shrink-0" />
+              {gettext(
+                "This address's registration here was rejected. Adding them, or their accepting an invitation, lets them in anyway."
+              )}
+            </p>
             <p class="text-xs text-base-content/70">
               {gettext(
                 "No account yet, or not confirmed? They'll get an email invitation. A confirmed account is added straight away."
@@ -1025,6 +1096,12 @@ defmodule KilnCMSWeb.TeamLive do
                   <span class="font-medium">{invitation.email}</span>
                   <p class="flex flex-wrap items-center gap-1 text-xs text-base-content/70">
                     <.badge variant="outline">{role_label(invitation.role)}</.badge>
+                    <span
+                      :if={rejected_invite?(@rejected_invites, invitation)}
+                      id={"invitation-rejected-#{invitation.id}"}
+                    >
+                      <.badge variant="warning">{gettext("Rejected here")}</.badge>
+                    </span>
                     <span :if={invitation.custom_role}>{gettext("Custom role:")}</span>
                     <.badge :if={invitation.custom_role} variant="outline">
                       {invitation.custom_role.name}
@@ -1044,6 +1121,7 @@ defmodule KilnCMSWeb.TeamLive do
                     type="button"
                     phx-click="resend_invitation"
                     phx-value-id={invitation.id}
+                    data-confirm={resend_confirm(@rejected_invites, invitation)}
                     aria-label={gettext("Resend the invitation to %{email}", email: invitation.email)}
                     class="btn btn-sm btn-default"
                   >

@@ -17,7 +17,8 @@ defmodule KilnCMS.Security.AlertText do
   made of: `phase`, `kind`, `channel`, `change`, `kinds`, `count`, the
   display `ip`, the display block `rule` (a `blocked_ip` alert's, which
   carries no address), the `event_type`, and the `destination` name of an
-  SFTP `backup_host_key_changed` alert (#2222). That map is stored on the bell row as
+  SFTP `backup_host_key_changed` alert (#2222), and the `form` slug of a
+  `form_held_wrong_host` alert (#2503). That map is stored on the bell row as
   `Notification.details`, with string keys, so the inbox can say the line
   again in another language. It holds nothing the English excerpt did not
   already say: the address and rule are the ones the site's settings allow
@@ -55,7 +56,8 @@ defmodule KilnCMS.Security.AlertText do
       "rule" => field(field(event, :metadata), :rule),
       "event_type" => field(event, :type),
       "destination" => field(data, :destination),
-      "via" => reset_via(event)
+      "via" => reset_via(event),
+      "form" => held_form(event)
     }
     |> Map.reject(fn {_key, value} -> is_nil(value) end)
   end
@@ -74,6 +76,13 @@ defmodule KilnCMS.Security.AlertText do
   defp reset_via(event) do
     if field(event, :type) in [:second_factor_reset, "second_factor_reset"],
       do: field(field(event, :metadata), :via)
+  end
+
+  # The form a wrong-host hold was on (#2503), by slug. Only for that event,
+  # so no other event's details change shape.
+  defp held_form(event) do
+    if field(event, :type) in [:form_entry_held_wrong_host, "form_entry_held_wrong_host"],
+      do: field(field(event, :metadata), :form_slug)
   end
 
   @doc """
@@ -100,6 +109,11 @@ defmodule KilnCMS.Security.AlertText do
       when is_binary(name),
       do:
         gettext("%{label}: %{destination}", label: kind_label(details["kind"]), destination: name)
+
+  # A form's first wrong-host hold (#2503) names the form.
+  def headline(%{"kind" => kind, "form" => form} = details)
+      when kind in [:form_held_wrong_host, "form_held_wrong_host"] and is_binary(form),
+      do: gettext("%{label}: form %{form}", label: kind_label(details["kind"]), form: form)
 
   # A reset (#2536) raises the same kind as a factor removed; it says which,
   # and whether it was done on the server rather than by an administrator
@@ -133,6 +147,10 @@ defmodule KilnCMS.Security.AlertText do
   def kind_label("api_key_abuse"), do: gettext("A rotated API key was used again")
   def kind_label("api_key_rate_limited"), do: gettext("An API key hit a rate limit")
   def kind_label("blocked_ip"), do: gettext("A blocked address was refused")
+  def kind_label("registration_pending"), do: gettext("Someone is waiting for approval")
+
+  def kind_label("form_held_wrong_host"),
+    do: gettext("A form entry was held because it was verified on another site")
 
   def kind_label("backup_host_key_changed"),
     do: gettext("A backup server's host key changed")
@@ -163,6 +181,8 @@ defmodule KilnCMS.Security.AlertText do
   def setting_label("sso_config_changed"), do: gettext("Single sign-on changed")
   # Not "Blocked addresses": that is the block list's own page (#2810).
   def setting_label("blocked_ip"), do: gettext("Requests from blocked addresses")
+  def setting_label("form_held_wrong_host"), do: gettext("Form entries held for another host")
+  def setting_label("registration_pending"), do: gettext("Registration waiting")
   def setting_label("api_key_rate_limited"), do: gettext("API keys over a rate limit")
   def setting_label("sign_in_velocity"), do: gettext("Failed sign-ins across many accounts")
   def setting_label(kind), do: kind_label(kind)
