@@ -39,14 +39,15 @@ defmodule KilnCMSWeb.AdminAllowlist do
 
     * the address the HTTP gate admitted, **stamped** into the page's signed
       LiveView session when the gated page was rendered (`stamp_conn/2`), with
-      the site it was rendered for. A socket on Fly.io or DigitalOcean App
-      Platform never sees the client's address (`Fly-Client-IP` and
-      `do-connecting-ip` are not `x-` headers), and neither does one behind a
-      proxy that sets only `Forwarded:`; the stamp is the HTTP gate's own
-      answer. A session rendered for another site, or with no stamp, admits
-      nothing while a list is on;
+      the site it was rendered for. A session rendered for another site, or
+      with no stamp, admits nothing while a list is on;
     * the socket's own address, whenever the socket can see the client
-      (`KilnCMSWeb.Plugs.ClientIp.socket_client/2`).
+      (`KilnCMSWeb.Plugs.ClientIp.socket_client/2`). On Fly.io and
+      DigitalOcean App Platform that is the endpoint's `x-kiln-client-ip`
+      copy of the platform's header (#2494, ADR 0115): `Fly-Client-IP` and
+      `do-connecting-ip` are not `x-` headers, so a socket can't see them
+      itself. A socket behind a proxy that sets only `Forwarded:`, or one
+      whose request carried no platform header, can't see the client.
 
   Where the socket cannot see the client, the stamp is all there is, so it
   vouches only while it is fresh (`stamp_max_age_seconds/0`, five minutes).
@@ -75,9 +76,10 @@ defmodule KilnCMSWeb.AdminAllowlist do
   ## `/ws/collab`
 
   `check_connect/2` from the socket's `connect`. A raw socket has no LiveView
-  session and so no stamp: it is judged on the socket's own address, and where
-  the socket cannot see the client (Fly.io, App Platform) a connect is refused
-  while a list is on. `KilnCMSWeb.CollabChannel` judges the same address again
+  session and so no stamp: it is judged on the socket's own address (on
+  Fly.io and App Platform, the endpoint's copy of the platform header; see
+  "Which address"), and where the socket cannot see the client a connect is
+  refused while a list is on. `KilnCMSWeb.CollabChannel` judges the same address again
   at every re-authorization, so a list change closes an open room within
   `KilnCMSWeb.SocketReauth`'s window.
   """

@@ -214,18 +214,27 @@ requests.
 
 ### On Fly.io and DigitalOcean App Platform
 
-A page's live connection (the LiveView socket) cannot see the platform's
-client-address header there (`Fly-Client-IP`, `do-connecting-ip`), and neither
-can one behind a proxy that sets only the `Forwarded:` header. For those
-connections Kiln relies on the address the page's own HTTP request was
-admitted from, and accepts it for **5 minutes** after the page loaded. After
-that, a reconnect or a move to another console page reloads the page in full,
-and the reload is checked again. If you are still on a listed network you see
-an occasional full page load and nothing else.
+With `CLIENT_IP_HEADER` set (the provided `fly.toml` and `.do/app.yaml` set
+it), Kiln copies the platform's client-address header (`Fly-Client-IP`,
+`do-connecting-ip`) into a header of its own that live connections can read.
+So a page's live connection and the collaborative-editing socket are judged on
+your own address, as everywhere else. Kiln removes that header from any
+request that arrives with it, so a visitor can't choose it. See
+[ADR 0115](decisions/0115-the-endpoint-copies-a-trusted-platform-client-address-header-into-an-app-owned-x-header-that-sockets-read-and-clients-can-never-set.md).
 
-The collaborative-editing socket has no page load to rely on, so on those two
-platforms it is refused while a list is on. Collaborative editing is off by
-default.
+A page and its live connection must both come from a listed address. If your
+network gives you both IPv4 and IPv6, the page and the live connection may use
+different ones. List both.
+
+When a live connection can't see your address (behind a proxy of your own
+that sets only the `Forwarded:` header, or on a request that reached Kiln
+without the platform's header), Kiln relies on the address the page's own
+HTTP request was admitted from. It accepts that address for **5 minutes**
+after the page loaded. After that, a reconnect or a move to another console
+page reloads the page in full, and the reload is checked again. If you are
+still on a listed network you see an occasional full page load and nothing
+else. The collaborative-editing socket has no page load to rely on, so in
+that case it is refused while a list is on.
 
 ## What a refused visitor sees
 
@@ -401,8 +410,9 @@ production build; in development set the same thing from IEx.
 | "Not available from this network" on a network you expected to work | The address on that page is not on the list. Compare it with the entries. A dual-stack network may be using the other address family: add its IPv6 range or IPv4 address too. |
 | Everyone is refused, including admins in the office | Kiln is probably seeing a proxy's address and the list holds the office address, or the reverse. Check `TRUSTED_PROXIES` / `CLIENT_IP_HEADER`, then recover (see above). |
 | "Temporarily unavailable" (`503`) on the console and sign-in | The list could not be read. Check the database and the log line above. The public site is unaffected. |
-| A console page reloads by itself every few minutes, on Fly.io or App Platform | Expected: the live connection is re-checked by a page load after 5 minutes (see "On Fly.io and DigitalOcean App Platform"). |
-| Collaborative editing will not connect while the list is on, on Fly.io or App Platform | Expected: that socket cannot see your address there. |
+| A console page reloads by itself every few minutes | The live connection can't see your address, so it is re-checked by a page load after 5 minutes (see "On Fly.io and DigitalOcean App Platform"). On Fly.io or App Platform, check that `CLIENT_IP_HEADER` is set and honoured (the log says so once if it is refused). |
+| Collaborative editing will not connect while the list is on | The socket can't see your address, or your address is not listed. On Fly.io or App Platform, check `CLIENT_IP_HEADER` as above. |
+| On Fly.io or App Platform, the console worked before an upgrade and now says "Not available from this network" when a page connects | Since #2494 the live connection is judged on your own address too, not only the page load's. A dual-stack network may load the page over IPv4 and connect over IPv6: list both. |
 | A member says they cannot sign in any more | Member sign-in is restricted too. Add their network, or clear **Also restrict sign-in** (see "Let members sign in from anywhere"). |
 | A mobile app or a site front end gets `403` `network_not_allowed` from `/api/auth/sign_in` | Headless sign-in is restricted too. Clear **Also restrict sign-in**, or add the app's network. |
 | An admin signs in from home and the console says "Not available from this network" | Expected with **Also restrict sign-in** off: sign-in is open, the console is not. |

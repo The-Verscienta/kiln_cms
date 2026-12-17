@@ -145,6 +145,18 @@ defmodule KilnCMSWeb.AdminAllowlistLiveTest do
       assert has_element?(lv, "#admin-allowlist-members", "mobile app")
     end
 
+    # #2494 item 4: the lock-out hint links the guide's section rather than
+    # naming a repository path.
+    test "the lock-out hint links the recovery section of the guide", %{conn: conn, site: site} do
+      {:ok, lv, _html} = open(conn, site)
+
+      assert has_element?(
+               lv,
+               ~s|#admin-allowlist-recovery-hint a#admin-allowlist-recovery-link[href="#{KilnCMSWeb.CoreComponents.docs_url("admin-allowlist.md#recovering-from-a-lock-out")}"][target="_blank"]|,
+               "Recovering from a lock-out"
+             )
+    end
+
     test "a list including the admin's address saves, normalised, for this site only", %{
       conn: conn,
       site: site
