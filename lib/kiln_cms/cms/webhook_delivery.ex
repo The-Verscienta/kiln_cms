@@ -210,7 +210,6 @@ defmodule KilnCMS.CMS.WebhookDelivery do
       accept [:status, :attempts, :last_status, :last_error, :delivered_at, :failed_at]
     end
 
-    # Recent history for the admin panel, newest first.
     # Stamped on a failed row once it has been sent again (#2584), by the
     # row's own button or by `:redeliver_failed`, so a bulk redelivery never
     # sends the same row twice. History stays immutable otherwise: the
@@ -238,6 +237,7 @@ defmodule KilnCMS.CMS.WebhookDelivery do
       end
     end
 
+    # Recent history for the admin panel, newest first.
     read :recent do
       prepare build(sort: [inserted_at: :desc], limit: 25)
     end
