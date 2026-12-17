@@ -698,8 +698,10 @@ surface, a new key in `json_ld`) reaches a published document only when it is
 next published, edited or re-fired; reading it does not re-fire it. The
 release's upgrade notes say when a re-fire is worth running
 ([ADR 0060](decisions/0060-an-artifact-change-bumps-format-version-only-when-every-existing-document-needs-it.md)
-says when a release bumps `format_version` instead). To re-fire every
-published document on every site at once:
+says when a release bumps `format_version` instead;
+[ADR 0114](decisions/0114-the-artifact-validator-is-a-digest-of-the-body-served-and-a-notifying-sweep-announces-only-to-delivery.md)
+says why a re-render is announced the way it is). To re-fire every
+published document on every site at once, or on one site:
 
 1. **Wait until every node runs the new release.** A firing job picked up by
    a node still on the old release writes the old markup again.
@@ -709,11 +711,14 @@ published document on every site at once:
    anything is announced. A consumer that keeps its copy until a webhook says
    otherwise (a static build, an ISR page, a mirror fed by webhooks) does not
    hear about a plain re-fire. If you have one, add `notify: true` below.
+   `/api/sync` mirrors need nothing: a delta reports every re-fired
+   document, announced or not.
 3. **With `notify: true`, check that the receivers can take the volume.** It
    sends one `<type>.updated` per published document to every endpoint
    subscribed to that event, with `"reason": "refire"` in `data`, and puts
    the same `updated` on the public change feed. Nothing else hears it:
-   automation rules, federation and the CDN purge do not run. The deliveries
+   automation rules and federation do not run, and the CDN is purged once
+   per site at the end rather than once per document (step 6). The deliveries
    share the `webhooks` queue (3 at a time per node) with your editors'
    publishes, which wait behind them. A receiver that answers `429` or `5xx`
    until a delivery runs out of retries counts toward auto-disable, and 10
@@ -728,10 +733,19 @@ published document on every site at once:
 
    It prints how many documents it queued, per type (`%{entry: …, page: …,
    post: …}`), and the node logs `Re-fire sweep enqueued <n> documents`. For
-   a silent sweep, call `KilnCMS.Firing.Sweep.run()` instead. In a checkout
-   the same sweep is `mix kiln.refire_all --notify` (or without the flag);
-   don't run the `mix` task against production, because it boots a second
-   node.
+   a silent sweep, call `KilnCMS.Firing.Sweep.run()` instead.
+
+   To re-render **one site** (a site whose overlay changed, or a re-run for
+   one receiver), pass its org id:
+
+   ```bash
+   /app/bin/kiln_cms rpc 'IO.inspect(KilnCMS.Firing.Sweep.run_org("<org uuid>", notify: true))'
+   ```
+
+   In a checkout the same sweeps are `mix kiln.refire_all --notify` (or
+   without the flag), with `--org <uuid>` or `--site <slug or custom domain>`
+   for one site; don't run the `mix` task against production, because it
+   boots a second node.
 5. **Watch it drain** until this prints `0`:
 
    ```bash
@@ -739,18 +753,27 @@ published document on every site at once:
    ```
 
    It counts every pending `:firing` job, your editors' publishes included.
-6. **Purge the CDN once**, if you run one in front of Kiln and don't want to
-   wait for cached copies to expire (300 seconds for a fired artifact). With
-   `KILN_CDN_PURGE_URL` set, queue a purge of every site:
+6. **The CDN is purged for you**, with `notify: true` and
+   `KILN_CDN_PURGE_URL` set: once a site's sweep fires have all finished,
+   that site gets one purge (`KilnCMS.Firing.SweepPurgeWorker`, checking
+   every 30 seconds). It waits at most 6 hours; past that it purges anyway,
+   logs `Re-fire sweep of org … still has fires queued`, and stops, so fires
+   that finish later are served fresh only once their cached copies expire
+   (300 seconds for a fired artifact) or the site's next publish purges.
+   Both times are config (`config :kiln_cms, KilnCMS.Firing.Sweep,
+   purge_poll_seconds: 30, purge_wait_seconds: 21_600`).
+
+   A silent sweep purges nothing. To purge after one, or without
+   `KILN_CDN_PURGE_URL`, purge the `kiln` surrogate key (every Kiln API
+   response carries it) in your CDN's own console, or queue a purge of every
+   site:
 
    ```bash
    /app/bin/kiln_cms rpc "Enum.each(KilnCMS.Accounts.list_org_ids(), &KilnCMS.CDN.purge_site/1)"
    ```
 
-   Without it, purge the `kiln` surrogate key (every Kiln API response
-   carries it) in your CDN's own console. The sweep does not purge per
-   document, which would empty the cache every few seconds for as long as it
-   ran.
+   The sweep never purges per document, which would empty the cache every few
+   seconds for as long as it ran.
 
 What can go wrong:
 
@@ -759,19 +782,27 @@ What can go wrong:
 - **An endpoint shows as auto-disabled** after the sweep: its receiver
   refused 10 deliveries in a row, and gets nothing more until you tick
   **Active** on it again ([Auto-disable](webhooks.md#auto-disable)).
-  `/editor/webhooks` lists only the 25 newest deliveries, too few to
-  redeliver a sweep's worth by hand. Fix the receiver, turn the endpoint back
-  on, and either have the receiver refetch everything once or run the sweep
-  again with `notify: true` (re-firing is idempotent, but every endpoint
-  hears the whole round again).
+  Fix the receiver and turn the endpoint back on. Then, on the endpoint's
+  row, **Redeliver failed** sends its failed deliveries since the time shown
+  (an hour before the disable, by default) again: the newest per document,
+  100 at a time, two seconds apart ([Recover after an
+  auto-disable](webhooks.md#recover-after-an-auto-disable)). What was
+  dispatched while the endpoint was off has no delivery row and cannot be
+  redelivered: for that, run the sweep again for that site with
+  `run_org(<org uuid>, notify: true)` (every endpoint of the site hears the
+  round again), or have the receiver read `/api/sync`.
 - **A receiver gets an `updated` with `"reason": "refire"` right after a
   `published`** for the same document. An editor published it while the
   sweep's job for it was still pending, and the publish's fire was merged
   into that job, so it was announced as a re-fire too. It is the same
   document; refetching it twice is harmless.
-- **`/api/sync` clients do not see the re-render**: sync reports a document
-  when its `updated_at` moves, and a re-fire does not move it. They pick up
-  the new body on their next full resync (`initial=true`).
+- **An `/api/sync` client receives a document whose `updated_at` did not
+  move**: that is the re-render. Since #2584 a delta reports a document whose
+  artifact was re-fired as an upsert with the new body; the edit time stays
+  the edit time.
+- **A change-feed client that reconnects mid-sweep** does not get the
+  re-render events it missed: the resume replays edits only. Read
+  `/api/sync` from the same id to catch up.
 
 ## Migrations: expand, migrate, contract
 

@@ -71,7 +71,7 @@ defmodule KilnCMS.Delivery.FeedTest do
       # The struct is the whole message: no title, excerpt, blocks or SEO.
       # `anonymous` and `sse` are the anonymous view (#2275).
       assert event |> Map.from_struct() |> Map.keys() |> Enum.sort() ==
-               ~w(affected anonymous at id kind locale public published_at slug sse type)a
+               ~w(affected anonymous at id kind locale public published_at reason slug sse type)a
 
       encoded = Jason.encode!(event)
       refute encoded =~ "Dose"
@@ -88,6 +88,38 @@ defmodule KilnCMS.Delivery.FeedTest do
       draft = draft!(admin)
       CMS.update_page!(draft, %{title: "Still private"}, actor: admin)
       assert events_for(draft.id) == []
+    end
+
+    test "a re-render is `updated` with reason `refire`; an edit carries no reason (#2584)" do
+      admin = admin()
+      page = published!(admin)
+      _ = events_for(page.id)
+
+      CMS.update_page!(page, %{title: "Dose, revised"}, actor: admin)
+      assert [%Event{kind: :updated, reason: nil} = edit] = events_for(page.id)
+      # An edit's frame is what it was before `reason` existed.
+      assert edit.sse.data |> Jason.decode!() |> Map.keys() |> Enum.sort() ==
+               ~w(affected id locale published_at slug type)
+
+      page = CMS.get_page!(page.id, actor: admin)
+
+      KilnCMS.CMS.Changes.NotifyWebhooks.notify(page, "updated",
+        reason: "refire",
+        announce: :delivery
+      )
+
+      assert [%Event{kind: :updated, reason: "refire"} = refire] = events_for(page.id)
+      assert %{"reason" => "refire", "id" => id} = Jason.decode!(refire.sse.data)
+      assert id == page.id
+    end
+
+    test "a reason the feed does not carry is dropped" do
+      admin = admin()
+      page = published!(admin)
+      _ = events_for(page.id)
+
+      KilnCMS.CMS.Changes.NotifyWebhooks.notify(page, "updated", reason: "anything else")
+      assert [%Event{kind: :updated, reason: nil}] = events_for(page.id)
     end
 
     test "unpublishing emits `withdrawn`" do

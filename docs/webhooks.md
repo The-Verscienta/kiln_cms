@@ -881,6 +881,64 @@ given up on about a day after it was sent.
   deleted can't be redelivered and shows no button
   ([Delete an endpoint](#delete-an-endpoint)).
 
+### Recover after an auto-disable
+
+The delivery list shows the 25 newest rows, so sending back what an endpoint
+missed one **Redeliver** at a time is impractical after a long outage, or
+after `mix kiln.refire_all --notify` tripped auto-disable on a receiver that
+answered `429` ([Re-render published content after an
+upgrade](releasing.md#re-render-published-content-after-an-upgrade)). Each
+endpoint's row has **Redeliver failed** for that. You need the admin role.
+
+1. Fix the receiver, then tick **Active** on the endpoint again. Deliveries
+   to a disabled endpoint aren't sent, so Kiln refuses to queue them until
+   it is on.
+2. In **Failed since (UTC)**, keep the time shown or pick an earlier one.
+   While the endpoint is auto-disabled, the time shown is an hour before it
+   was disabled. Enabling the endpoint keeps it there until you reload the
+   page. Otherwise it is 24 hours ago.
+3. Press **Redeliver failed**. The flash says how many it queued.
+
+Which deliveries it sends again:
+
+- **Failed deliveries created at or after that time.** It skips delivered
+  ones, ones still retrying, and test pings.
+- **The newest delivery of each document to this endpoint, and nothing a
+  later one replaces.** Suppose a `page.updated` failed and the
+  `page.unpublished` that followed got through. Resending the update would
+  put the withdrawn page back at the receiver, so it is skipped. Of several
+  failed deliveries of one document, only the last is sent.
+- **Only documents that are still published**, for an event that carries
+  a body (`published`, `updated`, `restored`). An endpoint you switched off
+  by hand is sent no retractions, so if a page was unpublished, deleted or
+  purged while it was off, its failed `page.updated` is skipped rather than
+  sent. Retractions, release and other domain events, and taxonomy events
+  are sent as they are.
+- **Each one once.** A row sent again, by this button or by its own
+  **Redeliver**, is marked as such (`redelivered_at`), and pressing the
+  button again does not resend it. Two admins pressing at once can't both
+  send it either.
+- **100 at a time, two seconds apart**, so a receiver that was rate-limiting
+  isn't handed the whole backlog at once and tripped again. If the flash
+  says more remain, press it again.
+
+Each resend goes through the same path as **Redeliver**: a new delivery row
+with the same event and payload, signed with the endpoint's current secret.
+
+**What it can't recover:** events dispatched while the endpoint was off. A
+disabled endpoint gets no delivery row for them (only retractions are still
+sent to it, see [Retractions are exempt](#retractions-are-exempt)), so there
+is nothing to resend. To catch a receiver up on a whole site, re-announce the
+site with `mix kiln.refire_all --notify --site <slug>` (on a release,
+`KilnCMS.Firing.Sweep.run_org("<org uuid>", notify: true)`). Every endpoint
+of the site receives that round. Or have the receiver read
+[`GET /api/sync`](api.md#sync-delta-api) from its last cursor.
+
+From code: `KilnCMS.CMS.redeliver_failed_webhook_deliveries(endpoint_id,
+since, actor: admin, tenant: org_id)` returns `{:ok, %{queued: n, more:
+boolean}}`. It is admin-only and refuses a call without a tenant
+(`KilnCMS.Webhooks.Redelivery`).
+
 ## Delivery history
 
 `/editor/webhooks` shows the 25 most recent deliveries across all of an

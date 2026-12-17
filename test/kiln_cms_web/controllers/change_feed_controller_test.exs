@@ -489,6 +489,29 @@ defmodule KilnCMSWeb.ChangeFeedControllerTest do
       assert [%{"data" => %{"resumed" => true}}] = control(frames, "ready")
     end
 
+    # A replay reads edits only (#2584): the live stream never carried a
+    # silent re-fire, and an upgrade sweep replayed would put every site past
+    # `replay_limit` after every deploy. `/api/sync` does report it.
+    test "a document that was only re-fired is not replayed", %{conn: conn} = ctx do
+      post = published_post!(ctx)
+      KilnCMS.DataCase.drain_oban()
+      cursor = SyncCursor.sign(ctx.org.id, nil, :json, {:delta, DateTime.utc_now(), nil, nil})
+
+      %{"org_id" => ctx.org.id, "type" => "post", "id" => post.id}
+      |> KilnCMS.Firing.FireWorker.new()
+      |> Oban.insert!()
+
+      KilnCMS.DataCase.drain_oban()
+
+      frames = conn |> open(ctx, headers: [{"last-event-id", cursor}]) |> close()
+      assert content(frames) == []
+      assert [%{"data" => %{"resumed" => true}}] = control(frames, "ready")
+
+      %{"items" => items} = sync!(build_conn(), ctx, %{"cursor" => cursor})
+      assert [%{"op" => "upsert", "id" => id}] = items
+      assert id == post.id
+    end
+
     test "a replay longer than the cap is a reset, and nothing is replayed",
          %{conn: conn} = ctx do
       stream_config(replay_limit: 2)

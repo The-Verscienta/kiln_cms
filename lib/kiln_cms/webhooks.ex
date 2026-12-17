@@ -363,17 +363,25 @@ defmodule KilnCMS.Webhooks do
   A retraction stays one (and a draft's tombstone stays not one). A delivery
   whose endpoint has since been deleted has nowhere to go:
   `{:error, :endpoint_deleted}`.
-  """
-  @spec redeliver(struct()) :: struct() | {:error, :endpoint_deleted}
-  def redeliver(%{endpoint_id: nil}), do: {:error, :endpoint_deleted}
 
-  def redeliver(delivery) do
+  Options: `:schedule_in` (seconds) holds the job back, so a batch of
+  redeliveries (`KilnCMS.Webhooks.Redelivery`) reaches the receiver spaced
+  out rather than at once.
+  """
+  @spec redeliver(struct(), keyword()) :: struct() | {:error, :endpoint_deleted}
+  def redeliver(delivery, opts \\ [])
+
+  def redeliver(%{endpoint_id: nil}, _opts), do: {:error, :endpoint_deleted}
+
+  def redeliver(delivery, opts) do
     enqueue(
       %{id: delivery.endpoint_id, url: delivery.endpoint_url},
       delivery.event,
       delivery.payload,
       delivery.org_id,
-      retraction_withdraws(delivery)
+      retraction_withdraws(delivery),
+      nil,
+      Keyword.take(opts, [:schedule_in])
     )
   end
 
@@ -478,7 +486,7 @@ defmodule KilnCMS.Webhooks do
       )
   end
 
-  defp enqueue(endpoint, event, payload, org, withdraws?, propagation_id \\ nil) do
+  defp enqueue(endpoint, event, payload, org, withdraws?, propagation_id \\ nil, job_opts \\ []) do
     # The delivery lands in the endpoint's site, and its org rides into the job
     # args so the worker settles it under the same tenant (epic #336). Written
     # as `system/0` (#1659): `WebhookDelivery` admits it for `create`. A refused
@@ -500,7 +508,7 @@ defmodule KilnCMS.Webhooks do
 
     delivery
     |> job_args()
-    |> DeliveryWorker.new(job_opts(delivery))
+    |> DeliveryWorker.new(Keyword.merge(job_opts(delivery), job_opts))
     |> Oban.insert!()
 
     delivery

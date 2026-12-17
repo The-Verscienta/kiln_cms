@@ -336,9 +336,11 @@ What you see depends on how you cache:
   unchanged `updated_at`, so refetch it rather than drop it as a duplicate
   ([Webhooks](webhooks.md)). A silent sweep sends
   nothing; ask the operator which they ran.
-- **You mirror with `/api/sync`**: a re-fire does not move a document's
-  `updated_at`, so a delta does not report it. Run a full resync
-  (`initial=true`) after an upgrade that re-renders.
+- **You mirror with `/api/sync`**: nothing to do. A delta reports every
+  re-fired document as an upsert with the new body, announced or not
+  (#2584). Its `updated_at` is unchanged, so replace your copy rather than
+  compare edit times. Expect the deltas after an upgrade sweep to carry most
+  of the site.
 
 If you can't wait for the re-fire, add the attributes on your side as you
 would for the `json` surface, skipping any `<pre>` that already has

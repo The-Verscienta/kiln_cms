@@ -47,6 +47,11 @@ defmodule KilnCMSWeb.FeedStream do
   it. Every event is idempotent for the client, and both the lag and the
   replay/live overlap can repeat one.
 
+  The replay reads edits only (`refires: false`): a document that was only
+  re-fired in the window, whether by a silent sweep or a notifying one
+  (`mix kiln.refire_all --notify`), is not replayed. `GET /api/sync` does
+  report it (#2584).
+
   The replay inherits the sync API's commit-lag assumption ("Consistency" in
   `KilnCMS.Firing.Sync`): a transaction held open longer than the lag — a long
   release go-live, say — can write versions whose time a reconnecting client's
@@ -361,6 +366,10 @@ defmodule KilnCMSWeb.FeedStream do
     case Sync.page(scope.org_id, scope.type, position,
            limit: config(:replay_page),
            bodies: false,
+           # Edits only: the live stream never sent a silent re-fire, and
+           # replaying an upgrade sweep would put every site of more than
+           # `replay_limit` documents past it after every deploy (#2584).
+           refires: false,
            commit_lag: 0,
            now: now
          ) do

@@ -19,6 +19,11 @@ defmodule KilnCMS.Delivery.Feed do
   | `<type>.unpublished` | `withdrawn` |
   | `<type>.deleted` of a document that was published | `withdrawn` |
 
+  An `updated` event whose webhook payload says `"reason": "refire"` (a
+  requested re-fire, or `mix kiln.refire_all --notify`) carries
+  `reason: "refire"`, in the struct and in its SSE `data:` (#2584). An edit's
+  event has no `reason` key in its `data:`, as before.
+
   Everything else emits nothing: drafts' events (`created`, `in_review`, …),
   `archived` (archiving a live document fires `unpublished` too, and that is
   the one carried, as in `KilnCMS.Propagation`), a draft's tombstone, taxonomy
@@ -166,9 +171,10 @@ defmodule KilnCMS.Delivery.Feed do
     `:published`, `:updated` or `:withdrawn`; `type` the public type name
     (`"page"`, or a dynamic type's name); `public` whether an anonymous
     reader may see it (see "Gated documents" in `KilnCMS.Delivery.Feed`);
-    `at` when the event was published; `anonymous` and `sse` what an
-    anonymous subscriber is shown (see "The anonymous view"). `sse` is left
-    out of the event's JSON encoding.
+    `at` when the event was published; `reason` is `"refire"` when an
+    `updated` event is a re-render rather than an edit (#2584), else `nil`;
+    `anonymous` and `sse` what an anonymous subscriber is shown (see "The
+    anonymous view"). `sse` is left out of the event's JSON encoding.
     """
     @derive {Jason.Encoder, except: [:sse]}
     @enforce_keys [:kind, :type, :id]
@@ -181,6 +187,7 @@ defmodule KilnCMS.Delivery.Feed do
       :published_at,
       :public,
       :at,
+      :reason,
       affected: [],
       anonymous: :hide,
       sse: nil
@@ -195,6 +202,7 @@ defmodule KilnCMS.Delivery.Feed do
             published_at: DateTime.t() | nil,
             public: boolean() | nil,
             at: DateTime.t(),
+            reason: String.t() | nil,
             affected: [
               %{
                 type: String.t(),
@@ -291,6 +299,7 @@ defmodule KilnCMS.Delivery.Feed do
         published_at: field(payload, :published_at),
         public: public(payload),
         at: DateTime.utc_now(),
+        reason: reason(payload),
         affected: affected(payload)
       }
 
@@ -463,17 +472,25 @@ defmodule KilnCMS.Delivery.Feed do
 
   defp frame(event, :show) do
     {Atom.to_string(event.kind),
-     %{
-       type: event.type,
-       id: event.id,
-       slug: event.slug,
-       locale: event.locale,
-       published_at: event.published_at,
-       affected: []
-     }}
+     put_reason(
+       %{
+         type: event.type,
+         id: event.id,
+         slug: event.slug,
+         locale: event.locale,
+         published_at: event.published_at,
+         affected: []
+       },
+       event.reason
+     )}
   end
 
   defp frame(event, :withdraw), do: {"withdrawn", %{type: event.type, id: event.id}}
+
+  # Only when there is one (#2584): an edit's frame is byte-identical to
+  # what it was before the key existed.
+  defp put_reason(data, nil), do: data
+  defp put_reason(data, reason), do: Map.put(data, :reason, reason)
 
   # The resulting state, on the full payload `updated` and a live `restored`
   # carry; a tombstone carries it too.
@@ -487,6 +504,15 @@ defmodule KilnCMS.Delivery.Feed do
       {_public, false} -> true
       {_public, true} -> false
       {_public, _unknown} -> nil
+    end
+  end
+
+  # The webhook payload's `"reason"` (#2463), when it is one the feed
+  # carries. Only `"refire"`: a re-render, not an edit (#2584).
+  defp reason(payload) do
+    case field(payload, :reason) do
+      "refire" -> "refire"
+      _none -> nil
     end
   end
 

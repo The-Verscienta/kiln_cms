@@ -507,6 +507,176 @@ defmodule KilnCMSWeb.SyncControllerTest do
     end
   end
 
+  describe "re-renders (#2584)" do
+    # A re-fire rewrites the artifact and writes no version: an upgrade sweep,
+    # a fragment or custom-field change. Before #2584 a mirror kept the old
+    # body until the document was next edited.
+    test "a re-fire with no edit re-sends the document with its new body",
+         %{conn: conn} = ctx do
+      post = published_post!(ctx)
+      KilnCMS.DataCase.drain_oban()
+      stale!(ctx, post.id)
+
+      {items, cursor} = drain(conn, ctx, %{"initial" => "true"})
+      assert [%{"artifact" => %{"title" => "Rendered by an older build"}}] = items
+
+      refire!(ctx, "post", post.id)
+
+      {items, next} = drain(conn, ctx, %{"cursor" => cursor})
+      assert [%{"op" => "upsert", "id" => id, "artifact" => artifact} = item] = items
+      assert id == post.id
+      assert artifact["title"] == post.title
+      # The edit time does not move: only the body did.
+      assert item["updated_at"] == DateTime.to_iso8601(post.updated_at)
+
+      assert {[], _} = drain(conn, ctx, %{"cursor" => next})
+    end
+
+    test "a re-fired document that was never public never appears", %{conn: conn} = ctx do
+      {_items, cursor} = drain(conn, ctx, %{"initial" => "true"})
+
+      gated = published_post!(ctx, %{audience: @gated})
+      locked = published_post!(ctx, %{access_password: "shared secret"})
+      KilnCMS.DataCase.drain_oban()
+      {[], cursor} = drain(conn, ctx, %{"cursor" => cursor})
+
+      refire!(ctx, "post", gated.id)
+      refire!(ctx, "post", locked.id)
+
+      assert {[], _} = drain(conn, ctx, %{"cursor" => cursor})
+    end
+
+    test "a re-fired document that stopped being public is a tombstone, once",
+         %{conn: conn} = ctx do
+      post = published_post!(ctx)
+      {_items, cursor} = drain(conn, ctx, %{"initial" => "true"})
+
+      post = gate(post, ctx)
+      {[%{"op" => "delete"}], cursor} = drain(conn, ctx, %{"cursor" => cursor})
+
+      # Still published to members, so it fires; still not anonymous.
+      refire!(ctx, "post", post.id)
+
+      assert {[%{"op" => "delete", "type" => "post", "id" => id}], _} =
+               drain(conn, ctx, %{"cursor" => cursor})
+
+      assert id == post.id
+    end
+
+    test "another site's re-fire is not reported", %{conn: conn} = ctx do
+      {_items, cursor} = drain(conn, ctx, %{"initial" => "true"})
+
+      other = %{ctx | org: seed_org()}
+      theirs = published_post!(other)
+      KilnCMS.DataCase.drain_oban()
+      refire!(other, "post", theirs.id)
+
+      assert {[], _} = drain(conn, ctx, %{"cursor" => cursor})
+    end
+
+    test "a re-fired corpus pages without losing or repeating a document",
+         %{conn: conn} = ctx do
+      posts = for _ <- 1..5, do: published_post!(ctx)
+      page = page!(ctx)
+      {_items, cursor} = drain(conn, ctx, %{"initial" => "true"})
+
+      for post <- posts, do: refire!(ctx, "post", post.id)
+      refire!(ctx, "page", page.id)
+
+      {items, _} = drain(conn, ctx, %{"cursor" => cursor, "limit" => "2"})
+      expected = Enum.map(posts, & &1.id) ++ [page.id]
+      assert Enum.sort(ids(items, "upsert")) == Enum.sort(expected)
+    end
+
+    test "a type-scoped cursor sees only its own type's re-fires", %{conn: conn} = ctx do
+      post = published_post!(ctx)
+      page = page!(ctx)
+      {_items, cursor} = drain(conn, ctx, %{"initial" => "true", "type" => "post"})
+
+      refire!(ctx, "page", page.id)
+      refire!(ctx, "post", post.id)
+
+      {items, _} = drain(conn, ctx, %{"cursor" => cursor})
+      assert ids(items, "upsert") == [post.id]
+    end
+
+    test "a dynamic type's cursor sees only its own definition's re-fires",
+         %{conn: conn} = ctx do
+      [mine, theirs] =
+        for label <- ["Recipe", "Review"] do
+          definition =
+            CMS.create_type_definition!(
+              %{name: "rr#{System.unique_integer([:positive])}", label: label},
+              actor: ctx.admin,
+              tenant: ctx.org
+            )
+
+          Map.put(ctx, :definition, definition)
+        end
+
+      entry = entry!(mine)
+      other = entry!(theirs)
+      {_items, cursor} = drain(conn, ctx, %{"initial" => "true", "type" => mine.definition.name})
+
+      refire!(ctx, "entry", other.id)
+      refire!(ctx, "entry", entry.id)
+
+      {items, _} = drain(conn, ctx, %{"cursor" => cursor})
+      assert [%{"op" => "upsert", "type" => type, "id" => id}] = items
+      assert {type, id} == {mine.definition.name, entry.id}
+    end
+
+    test "`refires: false` reports edits only", ctx do
+      post = published_post!(ctx)
+      KilnCMS.DataCase.drain_oban()
+
+      {:ok, _items, cursor, false, []} =
+        KilnCMS.Firing.Sync.page(ctx.org.id, nil, KilnCMS.Firing.Sync.start(), commit_lag: 0)
+
+      refire!(ctx, "post", post.id)
+      later = DateTime.add(DateTime.utc_now(), 1, :second)
+
+      assert {:ok, [], _, false, []} =
+               KilnCMS.Firing.Sync.page(ctx.org.id, nil, cursor,
+                 commit_lag: 0,
+                 now: later,
+                 refires: false
+               )
+
+      assert {:ok, [%{op: "upsert", id: id}], _, false, []} =
+               KilnCMS.Firing.Sync.page(ctx.org.id, nil, cursor, commit_lag: 0, now: later)
+
+      assert id == post.id
+    end
+  end
+
+  # Fire a published document again, as a sweep or a fragment change does:
+  # no edit, no version.
+  defp refire!(ctx, type, id) do
+    %{"org_id" => ctx.org.id, "type" => type, "id" => id}
+    |> KilnCMS.Firing.FireWorker.new()
+    |> Oban.insert!()
+
+    KilnCMS.DataCase.drain_oban()
+  end
+
+  # The stored `:json` body as an older build rendered it, fired long ago.
+  defp stale!(ctx, id) do
+    long_ago = DateTime.add(DateTime.utc_now(), -86_400, :second)
+
+    {1, _} =
+      KilnCMS.Repo.update_all(
+        from(a in "published_artifacts",
+          where:
+            a.org_id == type(^ctx.org.id, :binary_id) and
+              a.document_id == type(^id, :binary_id) and a.surface == "json"
+        ),
+        set: [body: %{"title" => "Rendered by an older build"}, fired_at: long_ago]
+      )
+
+    KilnCMS.Firing.Cache.evict(ctx.org.id, :post, id)
+  end
+
   describe "dynamic types" do
     setup ctx do
       definition =
@@ -707,8 +877,14 @@ defmodule KilnCMSWeb.SyncControllerTest do
 
         if unquote(max_pending) == 25, do: assert(rounds_503 == 0)
         all = Enum.map(fired ++ unfired, & &1.id)
-        # None skipped, none repeated.
-        assert Enum.sort(ids(items, "upsert")) == Enum.sort(all)
+        upserts = ids(items, "upsert")
+        # None skipped. A pending document can come once more: the fire that
+        # settled it lands in the next delta's window, which reports re-fires
+        # (#2584). An upsert is idempotent; anything else is not repeated.
+        assert Enum.sort(Enum.uniq(upserts)) == Enum.sort(all)
+        counts = Enum.frequencies(upserts)
+        assert Enum.all?(fired, &(counts[&1.id] == 1))
+        assert Enum.all?(unfired, &(counts[&1.id] in [1, 2]))
       end
     end
   end
