@@ -2512,3 +2512,59 @@ autoresponder is on and uses its token
 so every writer of `FormField` gets them, not only the builder. See
 [Autoresponder tokens follow a rename](#autoresponder-tokens-follow-a-rename)
 and [Delete a field the autoresponder uses](#delete-a-field-the-autoresponder-uses).
+
+### How often an autoresponder is sent
+
+Anyone can type any address into a public form, so the confirmation has
+limits of its own. Each address gets, per site and shared by every form on
+the site:
+
+- at most **one autoresponder per ten minutes**, and
+- at most **five a day**.
+
+These two are fixed. Past them, autoresponders count against two hourly
+ceilings (`KilnCMS.Mail.AnonymousCeiling`, purpose `:form_autoresponder`):
+
+| Ceiling | Default | Set with |
+|---------|---------|----------|
+| Per site, an hour | 300 | `KILN_ANONYMOUS_MAIL_SITE_HOURLY` |
+| Across every site, an hour | 10,000 | `KILN_ANONYMOUS_MAIL_INSTANCE_HOURLY` |
+
+The same variables size the newsletter's confirmation ceilings, but the two
+are counted separately: a busy contact form never uses up newsletter
+confirmations, or the other way round
+([Hourly ceilings on confirmation mail](newsletter.md#hourly-ceilings-on-confirmation-mail)).
+
+An address is the mailbox, not its spelling: case, a `+tag`, a trailing dot
+on the domain and, for `gmail.com` and `googlemail.com`, dots before the `@`
+are ignored, so `Jo.Doe+form@googlemail.com` and `jodoe@gmail.com` share one
+budget. The submission stores the address as it was typed.
+
+**What a limit withholds.** Only the autoresponder. The submission is stored,
+the notification to `notify_email`, the `form.submitted` webhook and an
+experiment's conversion go ahead as usual, and the visitor sees the same
+answer. A submission scored or held as spam is never autoresponded, so it
+counts against nothing. When a ceiling withholds the mail, the address's own
+ten-minute and day units are handed back.
+
+The windows are fixed: the ten minutes and the day line up with the
+database's clock, and the hourly ceilings turn on the clock hour. A full
+ceiling withholds every autoresponder it covers, a real visitor's included,
+until the hour turns, and the deployment-wide pool is shared by every site.
+When the database cannot be reached the counts are kept on each node.
+
+**What an operator sees.** Nothing in the form builder. Each withheld
+autoresponder emits `[:kiln_cms, :anonymous_mail, :withheld]`
+([Mail withheld from anonymous requests](observability.md#mail-withheld-from-anonymous-requests)).
+An address over its own budget is logged without the address, at `info` for
+the ten minutes and `warning` for the day ("Withheld a form autoresponder:
+…"). A full ceiling logs a warning with the site's id, at most once a minute
+per node:
+
+```text
+Withheld a form autoresponder mail from site 0c4d6e2a-8b7f-4a19-b3e5-71f2c9d0a6b4: the per-site ceiling of 300 an hour is reached. Further mail of this kind is withheld until the hour turns; this is logged at most once a minute.
+```
+
+If a site's own traffic sends more autoresponders an hour than that, raise
+`KILN_ANONYMOUS_MAIL_SITE_HOURLY`
+([environment variables](environment-variables.md#mail-a-visitor-can-make-kiln-send)).

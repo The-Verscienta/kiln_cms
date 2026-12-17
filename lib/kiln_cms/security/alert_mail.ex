@@ -14,6 +14,10 @@ defmodule KilnCMS.Security.AlertMail do
   alert about that site must not depend on it — a changed relay is itself an
   alert (`mail_relay_changed`).
 
+  A shortened security log retention (`security_log_retention_lowered`, and
+  the platform admins' `site_security_log_retention_lowered`) names the site
+  and both windows, and links to that site's security log.
+
   ## English, decided
 
   The email is English, like the other account mail
@@ -65,6 +69,12 @@ defmodule KilnCMS.Security.AlertMail do
       }),
       do: "A two-step sign-in was reset on the server"
 
+  # A site's security log retention shortened: the same subject for the
+  # site's admins and, naming the site, for the platform admins.
+  def subject(%{phase: "notice", change: change, site_name: site})
+      when change in ["security_log_retention_lowered", "site_security_log_retention_lowered"],
+      do: "The security log on #{site} now keeps events for less time"
+
   def subject(%{phase: "notice", channel: "platform_notice"}),
     do: "Platform security alerts were changed"
 
@@ -94,7 +104,13 @@ defmodule KilnCMS.Security.AlertMail do
        when change in ["all_sessions_revoked_everywhere", "second_factor_reset_from_server"],
        do: "Open the instance security log"
 
+  defp link_text(%{phase: "notice", change: change})
+       when change in ["security_log_retention_lowered", "site_security_log_retention_lowered"],
+       do: "Open the security log"
+
   defp link_text(%{phase: "notice"}), do: "Open the security alerts settings"
+  # Raised from the instance log, and linked to it (`DeliverAlert`).
+  defp link_text(%{kind: "sign_in_velocity"}), do: "Open the instance security log"
   defp link_text(_data), do: "Open the security log"
 
   defp body(data, mutable?) do
@@ -127,6 +143,14 @@ defmodule KilnCMS.Security.AlertMail do
       "command KilnCMS.Release.reset_second_factor: its authenticator app, recovery codes " <>
       "and passkeys were removed and every session was signed out. If no one you know " <>
       "did this, someone has a shell on the server.</p>"
+  end
+
+  defp details(%{phase: "notice", change: change} = data)
+       when change in ["security_log_retention_lowered", "site_security_log_retention_lowered"] do
+    "<p>Security events on #{escape(data.site_name)} are now kept " <>
+      "#{retention(data[:days])}; before, #{retention(data[:previous_days])}. Events older " <>
+      "than that are deleted when the log is next pruned. If no one you know did this, read " <>
+      "the security log now, while it still holds what happened.</p>"
   end
 
   defp details(%{phase: "notice"} = data) do
@@ -163,6 +187,11 @@ defmodule KilnCMS.Security.AlertMail do
 
   defp footer(%{site_name: site}, _mutable?),
     do: "You get this because you administer #{escape(site)}."
+
+  defp retention(0), do: "forever"
+  defp retention(1), do: "for 1 day"
+  defp retention(days) when is_integer(days), do: "for #{days} days"
+  defp retention(_unknown), do: "for an unknown time"
 
   defp escape(text),
     do: text |> to_string() |> Phoenix.HTML.html_escape() |> Phoenix.HTML.safe_to_string()

@@ -61,7 +61,7 @@ defmodule KilnCMSWeb.ChallengeAuthTest do
     for _ <- 1..Challenge.threshold(:ip) do
       KilnCMS.Accounts.ThrottleStore.hit(
         "challenge:free_signin_ip",
-        ip,
+        Gate.address_key(ip),
         Challenge.threshold(:ip_window),
         1_000_000
       )
@@ -563,7 +563,7 @@ defmodule KilnCMSWeb.ChallengeAuthTest do
 
       assert KilnCMS.Accounts.ThrottleStore.peek(
                "challenge:signin_ip",
-               ip,
+               Gate.address_key(ip),
                Challenge.threshold(:ip_window)
              ) == 0
     end

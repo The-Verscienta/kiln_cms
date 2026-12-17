@@ -61,8 +61,41 @@ Long form: [docs/changelog/unreleased.md](docs/changelog/unreleased.md) —
 the Unreleased entries as they were written when each change merged.
 Every summary line below that was shortened links to its own entry there.
 
+### Upgrade notes
+
+- **Sites with `KILN_SCANNER_BLOCKING` on: requests that carry browser Fetch Metadata (`Sec-Fetch-*`) now count toward the 404 guard, so a browser visitor can be blocked; `/wp-includes` is no longer a default bait path.**
+  Overlays that set `bait_paths` keep their list; drop `/wp-includes` from it on a site migrated from WordPress. No migration; rolling back restores the old behaviour.
+  ([long form](docs/changelog/unreleased.md#scanner-guard-browser-misses-upgrade))
+
+- **Newsletter confirmations and form autoresponders past new hourly ceilings and a per-address daily budget are withheld without telling anyone; check the defaults against your traffic: `KILN_ANONYMOUS_MAIL_SITE_HOURLY` 300, `KILN_ANONYMOUS_MAIL_INSTANCE_HOURLY` 10000, `KILN_NEWSLETTER_CONFIRM_ADDRESS_DAILY` 5.**
+  Watch the warning log line or the `[:kiln_cms, :anonymous_mail, :withheld]` event. No migration; rolling back is safe.
+  ([long form](docs/changelog/unreleased.md#anonymous-mail-ceilings-upgrade))
+
+- **A site whose security log retention is below 90 days now keeps events for 90 days and can't save a lower value; set `KILN_SECURITY_LOG_MIN_RETENTION_DAYS` to lower the minimum.**
+  The stored value is left as it is and the Security log page says it is below the minimum. No migration; rolling the pin back is safe.
+  ([long form](docs/changelog/unreleased.md#security-log-minimum-retention-upgrade))
+
+- **Editors whose `readable_types` scope leaves a content type out don't see, join or get mail about its comments and tasks, published content included; viewers are not mentionable and get no comment mail.**
+  Tasks already assigned to such an editor leave their queue and digest; admins still see them. Widen the role's or member's read scope on `/editor/team` where that is wanted. No migration; rolling back is safe.
+  ([long form](docs/changelog/unreleased.md#editorial-read-scope-upgrade))
+
+- **MCP: `update_tag`, `update_category`, `create_content_link` and `update_content_link` now need a read + write key minted with Live writes; existing keys lose them at deploy.**
+  To keep them, mint a new key with Live writes at `/editor/api-keys`. Ships a migration in a patch release (adds `api_keys.live_writes`, boolean, default false); rolling back is safe.
+  ([long form](docs/changelog/unreleased.md#mcp-live-writes-upgrade))
+
+- **`GET /api/ask` returns `answer` as plain text: a front end that rendered it as Markdown or HTML now gets text with links, images, emphasis and code fences removed and list nesting flattened.**
+  Render it as text and build citation links from `sources[].url`. No server-side step.
+  ([long form](docs/changelog/unreleased.md#ask-answer-plain-text-upgrade))
+
+- **Human verification: with a provider and `CHALLENGE_API_SIGN_IN` off, the posture check now says Review; every address's sign-in check count starts again on upgrade.**
+  During a rolling deploy old and new nodes count separately until it finishes. No migration; rolling back is safe.
+  ([long form](docs/changelog/unreleased.md#failed-sign-in-count-upgrade))
+
 ### Added
 
+- **Failed password sign-ins are counted across accounts, per network and for the installation: `/sign-in` asks a network with many unresolved addresses for the human-verification check, and the installation past its thresholds records `sign_in_velocity_exceeded` and raises the platform alert `sign_in_velocity`.**
+  A signal, not a refusal. The API sign-in never reads the network count. A platform admin can turn the alert off.
+  ([long form](docs/changelog/unreleased.md#failed-sign-ins-across-accounts))
 - **`KILN_CRYPTO_PROFILE=pq_required` refuses classical key exchange on Postgres, the mail relays, backup destinations and webhooks (TLS 1.3 with `x25519mlkem768` only; SSH `mlkem768x25519-sha256`), and refuses to boot without the hybrid.**
   The default, `pq_preferred`, changes nothing. Webhooks and backups also refuse plain `http://`, and a refused handshake's error names the profile as the likely cause. Run `mix kiln.crypto.check` first.
   ([#3822](https://github.com/The-Verscienta/kiln_cms/issues/3822) · [docs](docs/security-posture.md#require-post-quantum-key-exchange))
@@ -72,10 +105,31 @@ Every summary line below that was shortened links to its own entry there.
 
 ### Changed
 
+- **A site's security log keeps events for at least the operator's minimum (`KILN_SECURITY_LOG_MIN_RETENTION_DAYS`, 90 days), and shortening its retention notifies the site's admins.**
+  Every change is recorded as `security_log_retention_changed`; a shorter window also sends an unmutable notice and, for a site with member admins, a platform notice.
+  ([long form](docs/changelog/unreleased.md#security-log-minimum-retention))
+- **Comments and tasks follow the editorial read scope (`readable_types`): an editor sees, adds to, assigns and works on the discussions and tasks of the content types their scope covers, and mentions, task pickers and comment and task mail follow the same rule.**
+  ([long form](docs/changelog/unreleased.md#editorial-read-scope))
+- **API keys gain a Live writes capability, chosen at mint; MCP writes never set a publish date or edit a scheduled record; API-key writes to taxonomy and links record `api_key_live_write`.**
+  `/mcp` also sends server instructions and tool annotations. JSON:API and GraphQL rules are unchanged.
+  ([long form](docs/changelog/unreleased.md#mcp-live-writes-capability))
+- **`GET /api/ask` answers are plain text with `[n]` citation markers: markup is removed, Markdown links collapse to their label, and link-like text stays only when one of the returned sources contains it. JSON keys and types are unchanged.**
+  ([long form](docs/changelog/unreleased.md#ask-answer-plain-text) · [docs](docs/rag.md#the-answer-is-plain-text))
+- **The sign-in check counts per client range (an IPv4 address, an IPv6 `/64`), and a right password hands back only the free attempt its own attempt used, in the current window.**
+  ([long form](docs/changelog/unreleased.md#challenge-counts-per-client-range))
+- **The Human verification posture check says Review when browser sign-ins are checked and `POST /api/auth/sign_in` is not (`CHALLENGE_API_SIGN_IN` off).**
+  ([long form](docs/changelog/unreleased.md#posture-api-sign-in-unchallenged))
 - **New guide, [Post-quantum key exchange](docs/post-quantum.md): which edges negotiate `X25519MLKEM768` and how to check from outside, the Postgres 18 `ssl_groups` setting it needs (its default leaves the hybrid out), and a checklist for sites that hold health data. Docs only.**
   ([#3823](https://github.com/The-Verscienta/kiln_cms/issues/3823))
 - **Human verification guide: how a server relaying form submissions passes the visitor's IP (`TRUSTED_PROXIES` and `X-Forwarded-For`), and the one honeypot answer a bot can tell apart. Docs only.**
   (part of [#2503](https://github.com/The-Verscienta/kiln_cms/issues/2503) · [long form](docs/changelog/unreleased.md#relay-visitor-ip-and-honeypot-docs))
+- **Newsletter confirmation mail and form autoresponders count against hourly ceilings per site and per deployment, and one address gets at most five confirmation mails a day from all sites together.**
+  Past a limit only that mail is withheld; the page the visitor sees is unchanged. Per-address budgets now treat Gmail's dots and `googlemail.com` as one mailbox.
+  ([long form](docs/changelog/unreleased.md#anonymous-mail-ceilings))
+
+- **404 guard: browser Fetch Metadata headers give a client an allowance of `threshold` misses per window instead of exempting it; a browser-only client is blocked on miss `2 × threshold + 1` (121 by default), and bait paths count whatever headers a request carries.**
+  The `ip_auto_blocked` event gains `fetch_metadata: true` when the tripping request carried them. See [ADR 0113](docs/decisions/0113-browser-fetch-metadata-sizes-a-404-allowance-and-never-exempts-a-request-from-the-scanner-guard.md).
+  ([long form](docs/changelog/unreleased.md#scanner-guard-browser-misses))
 
 ### Fixed
 

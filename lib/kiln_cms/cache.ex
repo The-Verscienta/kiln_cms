@@ -507,6 +507,14 @@ defmodule KilnCMS.Cache do
   """
   def type_registry_key(org_id), do: "content_types:dynamic:#{org_id}"
 
+  @doc """
+  Cache key for the names of a site's archived dynamic content types
+  (`KilnCMS.CMS.ContentTypes.scope_group_for_stored_name/2`) — busted with the
+  type registry.
+  """
+  @spec archived_type_names_key(Ash.UUID.t()) :: String.t()
+  def archived_type_names_key(org_id), do: "content_types:archived_names:#{org_id}"
+
   @doc "Cache key for a site's private fields (`KilnCMS.CMS.PrivateFields`) — busted with the type registry."
   @spec private_fields_key(Ash.UUID.t()) :: String.t()
   def private_fields_key(org_id), do: "content_types:private_fields:#{org_id}"
@@ -556,7 +564,7 @@ defmodule KilnCMS.Cache do
   Every key is dropped on **every node**, not only the one that took the
   write: the site's cached custom-field definitions (`field_definitions_key/2`)
   through `KilnCMS.Cache.ClusterBust.broadcast_prefix/1`, and the rest (the type
-  registry, name, private and calendar fields, the exported delivery schema
+  registry and its archived names, name, private and calendar fields, the exported delivery schema
   and the syndicated types) through `KilnCMS.Cache.ClusterBust.broadcast/1`. A
   type or field change therefore shows on every node at once instead of after
   the TTL. Its callers run after the commit, so a broadcast cannot be undone by
@@ -575,6 +583,7 @@ defmodule KilnCMS.Cache do
       ClusterBust.broadcast(
         [
           type_registry_key(org_id),
+          archived_type_names_key(org_id),
           name_fields_key(org_id),
           private_fields_key(org_id),
           calendar_types_key(org_id),

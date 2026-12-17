@@ -172,6 +172,22 @@ defmodule KilnCMS.Ask.GeneratorTest do
       assert %{answer: nil, generated: false} = ask(" ")
     end
 
+    test "the answer is plain text: markup and Markdown links do not reach the caller" do
+      put_ask(generator: EchoGenerator)
+
+      assert %{answer: answer, generated: true, generation: nil} =
+               ask("<b>Paris</b> [1] is <i>the</i> [capital](https://elsewhere.example/x)")
+
+      assert answer == "Paris [1] is the capital"
+    end
+
+    test "an answer that was only markup counts as a failed generation" do
+      put_ask(generator: EchoGenerator)
+
+      assert %{answer: nil, generated: false, generation: :failed} =
+               ask("<img src=x><span></span>")
+    end
+
     test "an over-long answer is capped rather than echoed whole" do
       # The answer is returned to an anonymous HTTP caller; a model ignoring the
       # length rule must not get to choose the response size.

@@ -109,7 +109,7 @@ defmodule KilnCMS.Security.EventTest do
 
     test "every type has an allowlist entry" do
       for type <- Event.types(), do: assert(is_list(Event.metadata_keys(type)))
-      assert length(Event.types()) == 43
+      assert length(Event.types()) == 45
     end
 
     test "every type has a label on the security log page" do
@@ -318,6 +318,17 @@ defmodule KilnCMS.Security.EventTest do
       seed_at(%{}, 4000)
       assert {:ok, 0} = Security.prune(org_id: org_id(), retention_days: 0)
       assert length(stored()) == 1
+    end
+
+    test "never deletes inside the retention floor, by window or by cutoff" do
+      fresh = seed_at(%{}, 10)
+      old = seed_at(%{}, 100)
+
+      assert {:ok, 1} = Security.prune(org_id: org_id(), retention_days: 1)
+      assert {:ok, 0} = Security.prune(org_id: org_id(), older_than: DateTime.utc_now())
+      assert [%{id: id}] = stored()
+      assert id == fresh.id
+      refute id == old.id
     end
 
     test "chunks through a backlog larger than one chunk" do

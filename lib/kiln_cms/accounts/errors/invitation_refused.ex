@@ -10,13 +10,17 @@ defmodule KilnCMS.Accounts.Errors.InvitationRefused do
     * `:suppressed` — the address hard-bounced and is on a suppression list, so
       no mail would go out;
     * `:mail_budget` — the address has been sent too many invitations within
-      the per-address mail window;
+      the per-address mail window, by the inviter's own side: the operator's
+      share for a platform admin, the site's own share for anyone else
+      (`KilnCMS.Accounts.AccountThrottle.allow_site_invitation?/2`);
     * `:sender_budget` — the inviting person has sent too many invitations
       within the per-sender mail window (#2451);
     * `:undeliverable` — no mail would go out, said without the reason. What a
       site admin is told in place of `:suppressed` (#2451): the instance-wide
       suppression list records another site's bounces and complaints, which
-      are not theirs to learn;
+      are not theirs to learn. Also what anyone but a platform admin is told
+      when the sites together have sent the address too many invitations (the
+      ceiling across sites), which is other sites' sending;
     * `:invalid` — the token is made up, expired, revoked or used, or the
       invitation no longer stands. One reason for all of them, so the accept
       page cannot tell them apart;

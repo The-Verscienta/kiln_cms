@@ -26,8 +26,8 @@ defmodule KilnCMSWeb.SecurityAlertsLive do
       member admin of the site an `alerts_silenced` notice that no setting or
       mute stops. The page says so before the save, not after.
     * Platform alerts go to platform admins and are not site settings. The
-      one platform kind that can be turned off, `api_key_rate_limited`, has
-      its own form (`KilnCMS.Security.PlatformAlertSettings`), shown to
+      platform kinds that can be turned off, `api_key_rate_limited` and
+      `sign_in_velocity`, have their own form (`KilnCMS.Security.PlatformAlertSettings`), shown to
       platform admins only and re-checked on save; the resource policy
       refuses anyone else. Turning it off is recorded in the instance
       security log and sends every platform admin a notice (#2811), which
@@ -265,6 +265,13 @@ defmodule KilnCMSWeb.SecurityAlertsLive do
     )
   end
 
+  defp platform_kind_description(:sign_in_velocity) do
+    gettext(
+      "Password sign-ins fail on many different accounts across the installation. One alert every %{minutes} minutes, to every platform admin.",
+      minutes: div(KilnCMS.Security.SignInVelocityAlert.alert_window(), :timer.minutes(1))
+    )
+  end
+
   # A `?` beside a platform kind whose behavior needs more than its one-line
   # description. Only `api_key_rate_limited` has one: its alert depends on the
   # refusing server having recently verified the key, which a cluster spreads
@@ -491,7 +498,7 @@ defmodule KilnCMSWeb.SecurityAlertsLive do
         <h2 class="text-sm font-semibold">{gettext("Not set here")}</h2>
         <p id="security-alerts-platform-note" class="text-base-content/70">
           {gettext(
-            "Platform alerts (new platform admins, platform role changes, new API keys, reuse of a stolen API key and API keys over a rate limit) go to the platform's admins and aren't site settings. Only a platform admin can turn one off, and only API keys over a rate limit."
+            "Platform alerts (new platform admins, platform role changes, new API keys, reuse of a stolen API key, API keys over a rate limit and failed sign-ins across many accounts) go to the platform's admins and aren't site settings. Only a platform admin can turn one off, and only API keys over a rate limit or failed sign-ins across many accounts."
           )}
         </p>
         <p class="text-base-content/70">

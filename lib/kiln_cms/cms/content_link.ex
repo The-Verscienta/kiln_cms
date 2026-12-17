@@ -113,10 +113,16 @@ defmodule KilnCMS.CMS.ContentLink do
     # Payload links over the API (R8, `KilnCMS.CMS.PayloadLinks`). `field` is
     # never accepted, so these only ever write links that no custom field
     # owns; `source_type` / `target_type` are set from the records.
+    #
+    # A write made with an API key is recorded in the security log, in the
+    # write's transaction (`Changes.RecordApiKeyLiveWrite`): a link from a
+    # published record is public the moment it commits, and one from a draft
+    # goes live with it.
     create :create_link do
       accept [:source_id, :target_id, :kind, :position, :label, :metadata]
       change KilnCMS.CMS.Changes.PayloadLinkEnds
       validate KilnCMS.CMS.Validations.PayloadLink
+      change {KilnCMS.CMS.Changes.RecordApiKeyLiveWrite, event: "created"}
     end
 
     # The ends are fixed: a link to somewhere else is a different link.
@@ -124,11 +130,13 @@ defmodule KilnCMS.CMS.ContentLink do
       require_atomic? false
       accept [:position, :label, :metadata]
       validate KilnCMS.CMS.Validations.PayloadLink
+      change {KilnCMS.CMS.Changes.RecordApiKeyLiveWrite, event: "updated"}
     end
 
     destroy :destroy_link do
       require_atomic? false
       validate KilnCMS.CMS.Validations.PayloadLink
+      change {KilnCMS.CMS.Changes.RecordApiKeyLiveWrite, event: "deleted"}
     end
 
     # A curated related link's place in its source's list (#2025): the
@@ -180,6 +188,15 @@ defmodule KilnCMS.CMS.ContentLink do
     # not. Before the admin bypass so a key on an admin account can't skip it.
     policy action_type([:create, :update, :destroy]) do
       forbid_if KilnCMS.Accounts.Checks.ApiKeyWithoutWriteAccess
+      authorize_if always()
+    end
+
+    # Payload-link writes over `/mcp` take a key minted with the live-writes
+    # capability, whoever owns it. Above the `OrgAdmin` rule, like the forbid
+    # above. A key without it is not offered `create_content_link` /
+    # `update_content_link` at all (`Checks.McpKeyWithoutLiveWrites`).
+    policy action([:create_link, :update_link]) do
+      forbid_if KilnCMS.Accounts.Checks.McpKeyWithoutLiveWrites
       authorize_if always()
     end
 

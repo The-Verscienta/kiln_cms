@@ -21,17 +21,36 @@ defmodule KilnCMS.Accounts.Changes.ForgiveSignInThrottle do
   has fixed the problem and been punished for it.
 
   Applied `after_action`, so a reset that fails validation forgives nothing.
+
+  A completed reset also resolves the address's failed sign-ins on the
+  deployment-wide signal (`KilnCMS.Accounts.SignInVelocity.release/2`), after
+  the transaction: that counter cannot be written inside one, and a reset
+  that rolls back resolves nothing.
   """
   use Ash.Resource.Change
 
   alias KilnCMS.Accounts.AccountThrottle
+  alias KilnCMS.Accounts.SignInVelocity
 
   @impl true
   def change(changeset, _opts, _context) do
-    Ash.Changeset.after_action(changeset, fn _changeset, record ->
+    changeset
+    |> Ash.Changeset.after_action(fn _changeset, record ->
       AccountThrottle.forgive(to_string(record.email))
       AccountThrottle.forgive_second_factor(record.id)
       {:ok, record}
+    end)
+    |> Ash.Changeset.after_transaction(fn
+      changeset, {:ok, record} = result ->
+        SignInVelocity.release(
+          to_string(record.email),
+          SignInVelocity.client_ip(changeset.context)
+        )
+
+        result
+
+      _changeset, result ->
+        result
     end)
   end
 end

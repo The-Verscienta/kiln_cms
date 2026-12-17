@@ -457,6 +457,223 @@ defmodule KilnCMS.Accounts.AccountThrottleTest do
     end
   end
 
+  describe "a site's invitations to an address" do
+    # A share of 2 per site and a ceiling of 4 across sites: two sites fill it.
+    setup do
+      config = Application.get_env(:kiln_cms, AccountThrottle, [])
+
+      Application.put_env(
+        :kiln_cms,
+        AccountThrottle,
+        Keyword.merge(config, invitation_site_mail_budget: 2, invitation_tenant_ceiling: 4)
+      )
+
+      # A test fills a window and expects the next charge refused.
+      KilnCMS.ChallengeFixtures.pin_windows!([:mail])
+    end
+
+    defp site_id, do: Ecto.UUID.generate()
+
+    defp forget_sites(sites, address),
+      do:
+        on_exit(fn -> Enum.each(sites, &AccountThrottle.forget_site_invitation(&1, address)) end)
+
+    test "ship with a share of the mail budget and a ceiling of four shares" do
+      defaults = AccountThrottle.defaults()
+      assert defaults[:invitation_site_mail_budget] == 5
+      assert defaults[:invitation_tenant_ceiling] == 20
+      assert defaults[:invitation_tenant_ceiling] == 4 * defaults[:mail_budget]
+    end
+
+    test "each site spends its own share, so one site's sends never refuse another's" do
+      [a, b] = sites = [site_id(), site_id()]
+      address = email()
+      forget_sites(sites, address)
+
+      assert AccountThrottle.allow_site_invitation?(a, address) == :allow
+      assert AccountThrottle.allow_site_invitation?(a, address) == :allow
+      assert AccountThrottle.allow_site_invitation?(a, address) == {:refused, :site_share}
+
+      assert AccountThrottle.allow_site_invitation?(b, address) == :allow
+      assert AccountThrottle.allow_site_invitation?(b, address) == :allow
+    end
+
+    test "case, whitespace and a +tag spend the plain address's share and ceiling" do
+      [a, b, c] = sites = [site_id(), site_id(), site_id()]
+      address = email()
+      [local, domain] = String.split(address, "@")
+      forget_sites(sites, address)
+
+      assert AccountThrottle.allow_site_invitation?(a, address) == :allow
+
+      assert AccountThrottle.allow_site_invitation?(a, " #{String.upcase(local)}+1@#{domain}. ") ==
+               :allow
+
+      assert AccountThrottle.allow_site_invitation?(a, "#{local}+2@#{domain}") ==
+               {:refused, :site_share}
+
+      # Sites b's two variants fill the ceiling the plain address shares.
+      assert AccountThrottle.allow_site_invitation?(b, "#{local}+x@#{domain}") == :allow
+      assert AccountThrottle.allow_site_invitation?(b, "#{local}+y@#{domain}") == :allow
+      assert AccountThrottle.allow_site_invitation?(c, address) == :allow
+      assert AccountThrottle.allow_site_invitation?(c, address) == {:refused, :ceiling}
+    end
+
+    test "Gmail's dots and googlemail.com spend the plain mailbox's share and ceiling" do
+      [a, b, c] = sites = [site_id(), site_id(), site_id()]
+      n = System.unique_integer([:positive])
+      address = "throttle#{n}@gmail.com"
+      forget_sites(sites, address)
+
+      assert AccountThrottle.allow_site_invitation?(a, "thr.ottle#{n}@gmail.com") == :allow
+      assert AccountThrottle.allow_site_invitation?(a, "T.hrottle#{n}@GoogleMail.com") == :allow
+
+      assert AccountThrottle.allow_site_invitation?(a, address) == {:refused, :site_share}
+
+      # Another domain's dots are another mailbox.
+      assert AccountThrottle.allow_site_invitation?(a, "thr.ottle#{n}@example.com") == :allow
+
+      assert AccountThrottle.allow_site_invitation?(b, "throt.tle#{n}@googlemail.com") == :allow
+      assert AccountThrottle.allow_site_invitation?(b, address) == :allow
+      assert AccountThrottle.allow_site_invitation?(c, address) == :allow
+
+      assert AccountThrottle.allow_site_invitation?(c, "t.h.r.o.t.t.l.e#{n}@gmail.com") ==
+               {:refused, :ceiling}
+    end
+
+    test "the ceiling refuses a site's second send once the sites together reach it" do
+      [a, b, c] = sites = [site_id(), site_id(), site_id()]
+      address = email()
+      forget_sites(sites, address)
+
+      for site <- [a, b],
+          _ <- 1..2,
+          do: assert(AccountThrottle.allow_site_invitation?(site, address) == :allow)
+
+      # c's first in the window always goes, though the ceiling is full…
+      assert AccountThrottle.allow_site_invitation?(c, address) == :allow
+
+      # …and its second does not.
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert AccountThrottle.allow_site_invitation?(c, address) == {:refused, :ceiling}
+        end)
+
+      assert log =~ "cross-site per-address ceiling"
+      assert log =~ c
+      refute log =~ address
+    end
+
+    test "a send the ceiling refuses is handed back to the site's share" do
+      [a, b, c] = sites = [site_id(), site_id(), site_id()]
+      address = email()
+      forget_sites(sites, address)
+
+      for site <- [a, b],
+          _ <- 1..2,
+          do: assert(AccountThrottle.allow_site_invitation?(site, address) == :allow)
+
+      assert AccountThrottle.allow_site_invitation?(c, address) == :allow
+
+      # Every later attempt meets the ceiling, never c's own share: c has sent
+      # one invitation, not its two.
+      for _ <- 1..4,
+          do: assert(AccountThrottle.allow_site_invitation?(c, address) == {:refused, :ceiling})
+
+      # With the ceiling cleared, c's share still holds the one it sent.
+      AccountThrottle.reset(address)
+      assert AccountThrottle.allow_site_invitation?(c, address) == :allow
+      assert AccountThrottle.allow_site_invitation?(c, address) == {:refused, :site_share}
+    end
+
+    test "every site's first send in a window goes, however full the ceiling" do
+      sites = for _ <- 1..6, do: site_id()
+      address = email()
+      forget_sites(sites, address)
+
+      for site <- sites,
+          do: assert(AccountThrottle.allow_site_invitation?(site, address) == :allow)
+    end
+
+    test "a send the site's share refuses does not charge the ceiling" do
+      [a, b] = sites = [site_id(), site_id()]
+      address = email()
+      forget_sites(sites, address)
+
+      for _ <- 1..2, do: assert(AccountThrottle.allow_site_invitation?(a, address) == :allow)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          for _ <- 1..5,
+              do:
+                assert(
+                  AccountThrottle.allow_site_invitation?(a, address) == {:refused, :site_share}
+                )
+        end)
+
+      assert log =~ "the site's per-address budget"
+      refute log =~ address
+
+      # Had those five been charged, b's second would be over the ceiling.
+      assert AccountThrottle.allow_site_invitation?(b, address) == :allow
+      assert AccountThrottle.allow_site_invitation?(b, address) == :allow
+    end
+
+    test "the platform admins' share and the sites' buckets never spend each other" do
+      [a, b] = sites = [site_id(), site_id()]
+      address = email()
+      forget_sites(sites, address)
+      on_exit(fn -> AccountThrottle.reset(address) end)
+
+      for _ <- 1..@mail_budget, do: assert(AccountThrottle.allow_mail?(:invitation, address))
+      refute AccountThrottle.allow_mail?(:invitation, address)
+      assert AccountThrottle.allow_site_invitation?(a, address) == :allow
+
+      # The other way: the sites spend their shares and the ceiling, and the
+      # platform admins' share is untouched.
+      AccountThrottle.reset(address)
+      AccountThrottle.forget_site_invitation(a, address)
+
+      for site <- [a, b],
+          _ <- 1..2,
+          do: assert(AccountThrottle.allow_site_invitation?(site, address) == :allow)
+
+      assert AccountThrottle.allow_site_invitation?(a, address) == {:refused, :site_share}
+      assert AccountThrottle.allow_mail?(:invitation, address)
+    end
+
+    test "forget_site_invitation/2, reset/1 and forget_all/0 clear what they cover" do
+      [a, b, c, d] = sites = [site_id(), site_id(), site_id(), site_id()]
+      address = email()
+      forget_sites(sites, address)
+
+      fill = fn ->
+        for site <- [a, b], _ <- 1..2, do: AccountThrottle.allow_site_invitation?(site, address)
+        assert AccountThrottle.allow_site_invitation?(c, address) == :allow
+        assert AccountThrottle.allow_site_invitation?(c, address) == {:refused, :ceiling}
+      end
+
+      # This site's share and the ceiling.
+      fill.()
+      AccountThrottle.forget_site_invitation(c, address)
+      assert AccountThrottle.allow_site_invitation?(c, address) == :allow
+      assert AccountThrottle.allow_site_invitation?(c, address) == :allow
+      assert AccountThrottle.allow_site_invitation?(a, address) == {:refused, :site_share}
+
+      # reset/1: the ceiling only, as a share is keyed on the site as well.
+      Enum.each(sites, &AccountThrottle.forget_site_invitation(&1, address))
+      fill.()
+      AccountThrottle.reset(address)
+      assert AccountThrottle.allow_site_invitation?(d, address) == :allow
+      assert AccountThrottle.allow_site_invitation?(d, address) == :allow
+      assert AccountThrottle.allow_site_invitation?(a, address) == {:refused, :site_share}
+
+      assert AccountThrottle.forget_all() == :ok
+      assert AccountThrottle.allow_site_invitation?(a, address) == :allow
+      assert AccountThrottle.allow_site_invitation?(a, address) == :allow
+    end
+  end
+
   describe "the second-factor budget (#714)" do
     test "is separate from the sign-in budget, so neither spends the other" do
       user_id = Ecto.UUID.generate()

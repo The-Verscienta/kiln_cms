@@ -367,7 +367,7 @@ defmodule KilnCMS.Automation.RuleWorker do
     with type when is_binary(type) <- event_type(event),
          id when is_binary(id) <- payload["id"],
          [] <- open_lifecycle_tasks(type, id, org_id),
-         {:ok, assignee_id} <- task_assignee(config, payload, org_id) do
+         {:ok, assignee_id} <- task_assignee(config, payload, org_id, type) do
       create_lifecycle_task(config, type, id, assignee_id, event, payload, org_id)
     else
       # An open task is already carrying this — the reminder has landed.
@@ -392,40 +392,42 @@ defmodule KilnCMS.Automation.RuleWorker do
       [:unknown]
   end
 
-  # The content's author, when they are still an editor — "the person who wrote
-  # it should re-read it" is the right default, and `AssigneeIsEditor` is what
-  # decides whether that is still true. Otherwise the rule's configured
-  # assignee, which is what makes the rule usable on imported content with no
-  # author, or content whose author has since left.
-  defp task_assignee(config, payload, org_id) do
+  # The content's author, when they are still an editor who can open this type
+  # — "the person who wrote it should re-read it" is the right default, and
+  # `AssigneeIsEditor` / `AssigneeReadsContentType` are what decide whether
+  # that is still true. Otherwise the rule's configured assignee, which is what
+  # makes the rule usable on imported content with no author, or content whose
+  # author has since left or been scoped away from the type.
+  defp task_assignee(config, payload, org_id, type) do
     candidates =
       [payload["author_id"], config["assignee_id"]]
       |> Enum.filter(&is_binary/1)
 
-    case Enum.find(candidates, &editor?(&1, org_id)) do
+    case Enum.find(candidates, &editor?(&1, org_id, type)) do
       nil -> :error
       id -> {:ok, id}
     end
   end
 
   #
-  # The candidate's effective tier on the rule's org — the same resolution
-  # `AssigneeIsEditor` makes at the write, so an author who passes here is not
-  # then refused there (and an org-granted editor who is a global viewer is not
-  # skipped over).
+  # The candidate's effective tier and editorial read scope on the rule's org —
+  # the same resolutions `AssigneeIsEditor` and `AssigneeReadsContentType` make
+  # at the write, so an author who passes here is not then refused there (and
+  # an org-granted editor who is a global viewer is not skipped over).
   #
   # An account held after a database restore (`KilnCMS.Accounts.RestoreHold`)
   # keeps its tier, so `AssigneeIsEditor` would accept it, but it can't sign in
   # to work the task: it is passed over here, and the rule's next candidate
   # gets the task.
-  defp editor?(id, org_id) do
+  defp editor?(id, org_id, type) do
     # authorize?: false — a tenant-less by-id lookup of one global `User` row,
     # of which only a boolean leaves; `User` reads are self-only, and a system
     # grant there would cover every account on the deployment.
     case Ash.get(KilnCMS.Accounts.User, id, authorize?: false) do
       {:ok, user} ->
         not KilnCMS.Accounts.RestoreHold.held?(user) and
-          KilnCMS.Accounts.Scoping.effective_tier(user, org_id) in [:editor, :admin]
+          KilnCMS.Accounts.Scoping.effective_tier(user, org_id) in [:editor, :admin] and
+          KilnCMS.CMS.EditorialReadScope.reader?(user, org_id, type)
 
       _ ->
         false
@@ -1248,7 +1250,7 @@ defmodule KilnCMS.Automation.RuleWorker do
     # The same two guards `run/3` applies, in its order: an open review task
     # already carries this content, or nobody can hold one.
     with [] <- open_lifecycle_tasks(event_type(event), payload["id"], org_id),
-         {:ok, assignee_id} <- task_assignee(config, payload, org_id) do
+         {:ok, assignee_id} <- task_assignee(config, payload, org_id, event_type(event)) do
       [
         {:task,
          %{

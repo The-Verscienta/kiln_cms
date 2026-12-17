@@ -8,7 +8,9 @@
   (2026-11-28)"); amended 2026-11-28 by
   [#3487](https://github.com/The-Verscienta/kiln_cms/issues/3487) (a platform
   notice also covers a platform act every platform admin must hear of, see
-  "Amendment (2026-11-28, #3487)").
+  "Amendment (2026-11-28, #3487)"); amended 2026-12-16 (a shorter site
+  security log window sends a site notice and, when the site has member
+  admins, a platform notice, see "Amendment (2026-12-16)").
 - **References** — [#2245](https://github.com/The-Verscienta/kiln_cms/issues/2245)
   (owner decisions D1–D7 of 2026-11-08, the 2026-11-09 answers, OC-1 to OC-3
   of 2026-11-10 and the two 2026-11-12 decisions, all in its comments; PRs
@@ -318,3 +320,38 @@ delivery, the actor included; no setting, mute, summary or webhook. A
 future platform act joins the list only if it needs all of these; what the
 sign-out also writes to each site's log, and why, is
 [ADR 0097](0097-an-instance-wide-sign-out-tells-every-platform-admin-or-does-not-happen-and-tells-each-site-afterwards-naming-no-one.md).
+
+## Amendment (2026-12-16): a shorter security log window
+
+A site's security log retention window (`KilnCMS.CMS.SiteSecurityLog`) now
+has the operator's minimum under it (`KILN_SECURITY_LOG_MIN_RETENTION_DAYS`,
+[ADR 0018](0018-a-site-may-only-lower-a-deployment-ceiling-refused-on-write-clamped-on-read.md),
+"Amendment (2026-12-16)"). A write that shortens the window in force joins
+the notices:
+
+- **A site notice, `security_log_retention_lowered`,** with `days` and
+  `previous_days` (the windows in force after and before, `0` being
+  forever). It goes where every site notice goes: the site's recipients and
+  its webhooks subscribed to `security.alerts_silenced`, whose payload gains
+  the two keys. Unlike the admin changes, it is sent for an admin's own
+  write and for a write with no actor.
+- **A platform notice, `site_security_log_retention_lowered`,** with the
+  `site_id` as well, when the site has member admins of its own
+  (`KilnCMS.Security.Alerts.member_admins?/1`); without them the site notice
+  already reaches the platform admins. This is the first platform notice
+  about a site act. It names the site, and its mail and bell row link to that
+  site's `/editor/security-log` on the site's own console, not the default
+  console's.
+
+**Not derived from the event.** Both are written by
+`KilnCMS.CMS.Changes.RecordSecurityLogRetentionChange` in the write's
+transaction, not by `Alerts.classify/2`. The event,
+`security_log_retention_changed`, is skipped when the actor is being erased
+or there is no tenant, and the notices must not depend on it. This is a
+deliberate exception to "derived from the audit log, never emitted beside
+it": the event is still written in the same transaction whenever it can be,
+and a notice that cannot be written rolls the write back, event included.
+
+The direction compares the windows in force, so a stored value below the
+minimum counts as the minimum, and a reset to the default from a longer
+window is a shortening. Lengthening, or saving unchanged, notifies nobody.

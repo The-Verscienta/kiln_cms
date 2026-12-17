@@ -489,6 +489,13 @@ msgstr "%{count} sur %{max} éléments"
 msgid "%{count} of %{max} rows"
 msgstr "%{count} sur %{max} lignes"
 
+#: lib/kiln_cms/security/posture/checks/api_keys.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} of them can make live writes over MCP (rename tags and categories, write links): check it still needs to."
+msgid_plural "%{count} of them can make live writes over MCP (rename tags and categories, write links): check they still need to."
+msgstr[0] "%{count} d'entre elles peut faire des écritures en direct via MCP (renommer étiquettes et catégories, écrire des liens) : vérifiez qu'elle en a toujours besoin."
+msgstr[1] "%{count} d'entre elles peuvent faire des écritures en direct via MCP (renommer étiquettes et catégories, écrire des liens) : vérifiez qu'elles en ont toujours besoin."
+
 #: lib/kiln_cms_web/live/two_factor_policy_live.ex
 #, elixir-autogen, elixir-format
 msgid "%{count} of them right away."
@@ -1827,8 +1834,10 @@ msgstr[1] "+%{count} de plus"
 
 #: lib/kiln_cms_web/live/security_log_live.ex
 #, elixir-autogen, elixir-format
-msgid "0 keeps them forever."
-msgstr "0 les conserve indéfiniment."
+msgid "0 keeps them forever; otherwise at least %{count} day."
+msgid_plural "0 keeps them forever; otherwise at least %{count} days."
+msgstr[0] "0 les conserve indéfiniment ; sinon, au moins %{count} jour."
+msgstr[1] "0 les conserve indéfiniment ; sinon, au moins %{count} jours."
 
 #: lib/kiln_cms_web/live/accounts_live.ex
 #, elixir-autogen, elixir-format
@@ -2773,6 +2782,11 @@ msgstr "Un site qui n’existe plus"
 #, elixir-autogen, elixir-format
 msgid "A site you use requires two-step sign-in, so you can't remove your last second factor. Add another one first."
 msgstr "Un site que vous utilisez exige la connexion en deux étapes : vous ne pouvez donc pas retirer votre dernier second facteur. Ajoutez-en d'abord un autre."
+
+#: lib/kiln_cms/security/alert_text.ex
+#, elixir-autogen, elixir-format
+msgid "A site's security log now keeps events for less time"
+msgstr "Le journal de sécurité d'un site conserve désormais les événements moins longtemps"
 
 #: lib/kiln_cms/cms/field_types/range.ex
 #, elixir-autogen, elixir-format
@@ -11185,6 +11199,11 @@ msgstr "Points de terminaison"
 msgid "Endpoints that describe the API to anyone are on."
 msgstr "Des points d'accès qui décrivent l'API à n'importe qui sont activés."
 
+#: lib/kiln_cms_web/live/security_log_live.ex
+#, elixir-autogen, elixir-format
+msgid "Enter 0, or a whole number of days from %{min} to %{max}."
+msgstr "Saisissez 0, ou un nombre entier de jours de %{min} à %{max}."
+
 #: lib/kiln_cms_web/live/settings_live.ex
 #, elixir-autogen, elixir-format
 msgid "Enter a current code to generate new recovery codes"
@@ -11259,11 +11278,6 @@ msgstr "Saisissez une adresse web commençant par http:// ou https://."
 #, elixir-autogen, elixir-format
 msgid "Enter a whole number from %{min} to %{max}, or leave it blank."
 msgstr "Saisissez un nombre entier de %{min} à %{max}, ou laissez le champ vide."
-
-#: lib/kiln_cms_web/live/security_log_live.ex
-#, elixir-autogen, elixir-format
-msgid "Enter a whole number of days from 0 to %{max}."
-msgstr "Saisissez un nombre entier de jours de 0 à %{max}."
 
 #: lib/kiln_cms_web/components/block_components.ex
 #, elixir-autogen, elixir-format
@@ -11483,8 +11497,14 @@ msgstr "Événement"
 msgid "Events"
 msgstr "Événements"
 
-#: lib/kiln_cms_web/live/instance_security_log_live.ex
 #: lib/kiln_cms_web/live/security_log_live.ex
+#, elixir-autogen, elixir-format
+msgid "Events are deleted %{count} day after they happen."
+msgid_plural "Events are deleted %{count} days after they happen."
+msgstr[0] "Les événements sont supprimés %{count} jour après s'être produits."
+msgstr[1] "Les événements sont supprimés %{count} jours après s'être produits."
+
+#: lib/kiln_cms_web/live/instance_security_log_live.ex
 #, elixir-autogen, elixir-format
 msgid "Events are deleted %{days} days after they happen."
 msgstr "Les événements sont supprimés %{days} jours après leur survenue."
@@ -12038,6 +12058,17 @@ msgstr "Connexion échouée"
 #, elixir-autogen, elixir-format
 msgid "Failed sign-ins"
 msgstr "Échecs de connexion"
+
+#: lib/kiln_cms/security/alert_text.ex
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Failed sign-ins across many accounts"
+msgstr "Échecs de connexion sur de nombreux comptes"
+
+#: lib/kiln_cms/security/alert_text.ex
+#, elixir-autogen, elixir-format
+msgid "Failed sign-ins on many accounts across the installation"
+msgstr "Échecs de connexion sur de nombreux comptes dans toute l'installation"
 
 #: lib/kiln_cms/security/alert_text.ex
 #, elixir-autogen, elixir-format
@@ -15609,6 +15640,11 @@ msgstr "Vérifié avec pg_restore après écriture — c'est donc une vraie sauv
 msgid "Lists already filled in keep their items as they are, not converted to the new type. An item the new type cannot hold is reported when that content is next saved; copy them into a new list field with mix kiln.fields.convert."
 msgstr "Les listes déjà remplies gardent leurs éléments tels quels, sans conversion vers le nouveau type. Un élément que le nouveau type ne peut pas contenir est signalé au prochain enregistrement de ce contenu ; copiez-les dans un nouveau champ liste avec mix kiln.fields.convert."
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Live change made with an API key"
+msgstr "Modification en direct faite avec une clé d'API"
+
 #: lib/kiln_cms_web/live/governance_live.ex
 #, elixir-autogen, elixir-format
 msgid "Live claims"
@@ -15638,6 +15674,16 @@ msgstr "La page en ligne a changé depuis le brouillon — à vérifier avant le
 #, elixir-autogen, elixir-format
 msgid "Live published"
 msgstr "En ligne"
+
+#: lib/kiln_cms_web/live/api_key_live.ex
+#, elixir-autogen, elixir-format
+msgid "Live writes"
+msgstr "Écritures en direct"
+
+#: lib/kiln_cms_web/live/api_key_live.ex
+#, elixir-autogen, elixir-format
+msgid "Live writes over MCP (rename tags and categories, link from published pages)"
+msgstr "Écritures en direct via MCP (renommer étiquettes et catégories, créer des liens depuis des pages publiées)"
 
 #: lib/kiln_cms_web/components/content_editor/chrome_components.ex
 #, elixir-autogen, elixir-format
@@ -16028,6 +16074,11 @@ msgstr "Valeur maximale"
 #, elixir-autogen, elixir-format
 msgid "May"
 msgstr "mai"
+
+#: lib/kiln_cms_web/live/api_key_live.ex
+#, elixir-autogen, elixir-format
+msgid "May rename tags and categories and write links over MCP, live at once."
+msgstr "Peut renommer étiquettes et catégories et écrire des liens via MCP, en direct immédiatement."
 
 #: lib/kiln_cms_web/live/editor_live.ex
 #, elixir-autogen, elixir-format
@@ -16728,8 +16779,8 @@ msgstr "À améliorer"
 
 #: lib/kiln_cms_web/live/automation_live/preview.ex
 #, elixir-autogen, elixir-format
-msgid "Neither the author nor the fallback assignee is an editor, so nobody could hold the task."
-msgstr "Ni l’auteur ni le responsable de secours n’est éditeur : personne ne pourrait prendre la tâche."
+msgid "Neither the author nor the fallback assignee can open this content type's tasks, so nobody could hold the task."
+msgstr "Ni l’auteur ni le responsable de secours ne peut ouvrir les tâches de ce type de contenu : personne ne pourrait prendre la tâche."
 
 #: lib/kiln_cms_web/live/social_live.ex
 #, elixir-autogen, elixir-format
@@ -17429,8 +17480,8 @@ msgstr "Aucun titre — il n'y a pas de plan pour naviguer, la page ne peut donc
 
 #: lib/kiln_cms/security/posture/checks/human_verification.ex
 #, elixir-autogen, elixir-format
-msgid "No human-verification provider is set up (CHALLENGE_PROVIDER)."
-msgstr "Aucun fournisseur de vérification humaine n'est configuré (CHALLENGE_PROVIDER)."
+msgid "No human-verification provider is set up (CHALLENGE_PROVIDER). Failed sign-ins across many accounts are detected and alerted on, but not challenged."
+msgstr "Aucun fournisseur de vérification humaine n'est configuré (CHALLENGE_PROVIDER). Les échecs de connexion sur de nombreux comptes sont détectés et signalés par une alerte, mais aucune vérification n'est demandée."
 
 #: lib/kiln_cms_web/live/session_policy_live.ex
 #, elixir-autogen, elixir-format
@@ -19932,6 +19983,11 @@ msgstr "Politique de mots de passe rétablie par défaut."
 msgid "Password policy saved."
 msgstr "Politique de mots de passe enregistrée."
 
+#: lib/kiln_cms_web/live/security_alerts_live.ex
+#, elixir-autogen, elixir-format
+msgid "Password sign-ins fail on many different accounts across the installation. One alert every %{minutes} minutes, to every platform admin."
+msgstr "Des connexions par mot de passe échouent sur de nombreux comptes différents dans toute l'installation. Une alerte toutes les %{minutes} minutes, à chaque administrateur de la plateforme."
+
 #: lib/kiln_cms_web/live/auth_password_input.ex
 #, elixir-autogen, elixir-format
 msgid "Passwords found in known public data breaches may be flagged or refused, so choose one you don't use anywhere else."
@@ -20306,8 +20362,8 @@ msgstr "Alertes de la plateforme"
 
 #: lib/kiln_cms_web/live/security_alerts_live.ex
 #, elixir-autogen, elixir-format
-msgid "Platform alerts (new platform admins, platform role changes, new API keys, reuse of a stolen API key and API keys over a rate limit) go to the platform's admins and aren't site settings. Only a platform admin can turn one off, and only API keys over a rate limit."
-msgstr "Les alertes de plateforme (nouveaux administrateurs de la plateforme, changements de rôle sur la plateforme, nouvelles clés d'API, réutilisation d'une clé d'API volée et clés d'API dépassant une limite de débit) vont aux administrateurs de la plateforme et ne sont pas des réglages du site. Seul un administrateur de la plateforme peut en désactiver une, et uniquement celle des clés d'API dépassant une limite de débit."
+msgid "Platform alerts (new platform admins, platform role changes, new API keys, reuse of a stolen API key, API keys over a rate limit and failed sign-ins across many accounts) go to the platform's admins and aren't site settings. Only a platform admin can turn one off, and only API keys over a rate limit or failed sign-ins across many accounts."
+msgstr "Les alertes de la plateforme (nouveaux administrateurs de la plateforme, changements de rôle sur la plateforme, nouvelles clés d'API, réutilisation d'une clé d'API volée, clés d'API dépassant une limite de débit et échecs de connexion sur de nombreux comptes) sont envoyées aux administrateurs de la plateforme et ne sont pas des réglages du site. Seul un administrateur de la plateforme peut en désactiver une, et uniquement celle des clés d'API dépassant une limite de débit ou celle des échecs de connexion sur de nombreux comptes."
 
 #: lib/kiln_cms_web/components/console_origin_components.ex
 #, elixir-autogen, elixir-format
@@ -22531,6 +22587,11 @@ msgstr "La rétention sur %{name} a été ignorée lors de la sauvegarde du %{da
 msgid "Retention saved."
 msgstr "Durée de conservation enregistrée."
 
+#: lib/kiln_cms_web/live/security_log_live.ex
+#, elixir-autogen, elixir-format
+msgid "Retention saved. The site's administrators were notified."
+msgstr "Durée de conservation enregistrée. Les administrateurs du site ont été prévenus."
+
 #: lib/kiln_cms_web/components/backup_components.ex
 #, elixir-autogen, elixir-format
 msgid "Retention stopped part-way on the backup of %{date}: %{reason}. What it hadn't reached stays until this is fixed."
@@ -23979,6 +24040,16 @@ msgstr "Les correctifs de sécurité n'arrivent sur une installation que lorsqu'
 #, elixir-autogen, elixir-format
 msgid "Security log"
 msgstr "Journal de sécurité"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Security log retention changed"
+msgstr "Durée de conservation du journal de sécurité modifiée"
+
+#: lib/kiln_cms_web/notification_text.ex
+#, elixir-autogen, elixir-format
+msgid "Security log retention was shortened"
+msgstr "La durée de conservation du journal de sécurité a été raccourcie"
 
 #: lib/kiln_cms_web/live/system_live.ex
 #, elixir-autogen, elixir-format
@@ -26198,6 +26269,11 @@ msgstr "Adresses bloquées"
 msgid "Suspicious sign-ins and registrations are asked to prove they're human."
 msgstr "Les connexions et inscriptions suspectes doivent prouver qu'elles sont humaines."
 
+#: lib/kiln_cms/security/posture/checks/human_verification.ex
+#, elixir-autogen, elixir-format
+msgid "Suspicious sign-ins in the browser are asked to prove they're human, but sign-ins through the API aren't. CHALLENGE_API_SIGN_IN asks them too, per account and address; the check per network stays on the browser sign-in."
+msgstr "Les connexions suspectes dans le navigateur doivent prouver qu'elles sont humaines, mais pas les connexions via l'API. CHALLENGE_API_SIGN_IN le leur demande aussi, par compte et par adresse ; la vérification par réseau reste réservée à la connexion dans le navigateur."
+
 #: lib/kiln_cms_web/live/release_live.ex
 #, elixir-autogen, elixir-format
 msgid "Switch to %{action}"
@@ -28315,6 +28391,11 @@ msgstr "La section sous laquelle les éditeurs le voient"
 msgid "The security alert settings could not be saved."
 msgstr "Les réglages des alertes de sécurité n'ont pas pu être enregistrés."
 
+#: lib/kiln_cms/security/alert_text.ex
+#, elixir-autogen, elixir-format
+msgid "The security log now keeps events for less time"
+msgstr "Le journal de sécurité conserve désormais les événements moins longtemps"
+
 #: lib/kiln_cms/security/posture/checks/core_security_notices.ex
 #: lib/kiln_cms_web/live/system_live.ex
 #, elixir-autogen, elixir-format
@@ -28743,6 +28824,11 @@ msgstr "Ces adresses ont renvoyé un rejet définitif et sont ignorées lors des
 #, elixir-autogen, elixir-format
 msgid "These can't be approved until they confirm their address, since anyone can sign up with an address they don't own. You can reject them now."
 msgstr "Elles ne peuvent pas être approuvées avant d'avoir confirmé leur adresse, car n'importe qui peut s'inscrire avec une adresse qui ne lui appartient pas. Vous pouvez les refuser dès maintenant."
+
+#: lib/kiln_cms_web/live/api_key_live.ex
+#, elixir-autogen, elixir-format
+msgid "These changes reach readers at once, with no draft and no review, and a model can be steered by text it reads in your content. Leave this off unless the key's client needs it. It can't be turned on later: mint a new key instead."
+msgstr "Ces modifications atteignent les lecteurs immédiatement, sans brouillon ni relecture, et un modèle peut être orienté par le texte qu'il lit dans votre contenu. Laissez cette option désactivée sauf si le client de la clé en a besoin. Elle ne peut pas être activée plus tard : créez plutôt une nouvelle clé."
 
 #: lib/kiln_cms_web/components/version_diff_components.ex
 #, elixir-autogen, elixir-format
@@ -29880,6 +29966,12 @@ msgstr "Ce site n'a pas d'administrateurs à lui."
 msgid "This site has no tags yet."
 msgstr "Ce site n'a pas encore d'étiquettes."
 
+#: lib/kiln_cms_web/live/registrations_live.ex
+#: lib/kiln_cms_web/live/team_live.ex
+#, elixir-autogen, elixir-format
+msgid "This site has sent that address too many invitations in the last hour."
+msgstr "Ce site a envoyé trop d’invitations à cette adresse au cours de la dernière heure."
+
 #: lib/kiln_cms_web/live/compliance_live.ex
 #: lib/kiln_cms_web/live/feed_settings_live.ex
 #: lib/kiln_cms_web/live/locale_settings_live.ex
@@ -30034,6 +30126,13 @@ msgstr "Le relais de ce site a indiqué que ces adresses n'existent pas, donc le
 #, elixir-autogen, elixir-format
 msgid "This site's robots.txt rules could not be read. Reload the page and try again."
 msgstr "Les règles robots.txt de ce site n’ont pas pu être lues. Rechargez la page et réessayez."
+
+#: lib/kiln_cms_web/live/security_log_live.ex
+#, elixir-autogen, elixir-format
+msgid "This site's setting of %{count} day is below the server's minimum of %{min} days; events are kept %{min} days."
+msgid_plural "This site's setting of %{count} days is below the server's minimum of %{min} days; events are kept %{min} days."
+msgstr[0] "Le réglage de ce site, %{count} jour, est inférieur au minimum du serveur, %{min} jours ; les événements sont conservés %{min} jours."
+msgstr[1] "Le réglage de ce site, %{count} jours, est inférieur au minimum du serveur, %{min} jours ; les événements sont conservés %{min} jours."
 
 #: lib/kiln_cms_web/live/site_sso_live.ex
 #, elixir-autogen, elixir-format
@@ -33446,6 +33545,11 @@ msgstr "Votre rôle peut voir ce champ, mais pas le modifier."
 #, elixir-autogen, elixir-format
 msgid "Your role cannot copy this content's blocks, so it cannot be translated."
 msgstr "Votre rôle ne peut pas copier les blocs de ce contenu, il ne peut donc pas être traduit."
+
+#: lib/kiln_cms_web/components/block_discussion_components.ex
+#, elixir-autogen, elixir-format
+msgid "Your role doesn't include discussions on this content type."
+msgstr "Votre rôle n’inclut pas les discussions sur ce type de contenu."
 
 #: lib/kiln_cms_web/live/robots_txt_live.ex
 #, elixir-autogen, elixir-format

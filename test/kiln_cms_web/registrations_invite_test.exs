@@ -198,3 +198,166 @@ defmodule KilnCMSWeb.RegistrationsInviteTest do
     assert invitations(ctx.site) == []
   end
 end
+
+defmodule KilnCMSWeb.RegistrationsInviteBudgetTest do
+  @moduledoc """
+  What "Invite someone" says when an address's invitation budget is spent:
+  a site admin's sends spend their own site's share, so one site's sending
+  never refuses another's, and a full ceiling across sites reads as the
+  generic refusal. The domain rules are `KilnCMS.Accounts.InvitationBudgetTest`.
+
+  `async: false`: it narrows `KilnCMS.Accounts.AccountThrottle`'s mail budgets
+  with `Application.put_env`, which every concurrent test would see.
+  """
+  use KilnCMSWeb.ConnCase, async: false
+
+  import KilnCMS.OrgFixtures, only: [org: 1]
+  import Phoenix.LiveViewTest
+
+  alias KilnCMS.Accounts
+  alias KilnCMS.Accounts.AccountThrottle
+  alias KilnCMS.Accounts.OrgMembership
+  alias KilnCMS.Accounts.User
+
+  @moduletag :capture_log
+
+  @password "registrations-invite-123"
+
+  # Each site's share of an address is 2, the ceiling across sites 4, and the
+  # platform admins' share 2.
+  setup do
+    original = Application.get_env(:kiln_cms, AccountThrottle, [])
+
+    Application.put_env(
+      :kiln_cms,
+      AccountThrottle,
+      Keyword.merge(original,
+        mail_budget: 2,
+        invitation_site_mail_budget: 2,
+        invitation_tenant_ceiling: 4
+      )
+    )
+
+    on_exit(fn -> Application.put_env(:kiln_cms, AccountThrottle, original) end)
+    KilnCMS.ChallengeFixtures.pin_windows!([:mail])
+  end
+
+  defp uniq, do: System.unique_integer([:positive])
+
+  defp seed_user(role \\ :viewer) do
+    Ash.Seed.seed!(User, %{
+      email: "reginv-budget-#{uniq()}@example.com",
+      hashed_password: Bcrypt.hash_pwd_salt(@password),
+      confirmed_at: DateTime.utc_now(),
+      role: role
+    })
+  end
+
+  defp site_admin(site) do
+    user = seed_user()
+    Ash.Seed.seed!(OrgMembership, %{organization_id: site.id, user_id: user.id, role: :admin})
+    user
+  end
+
+  defp address(site_ids) do
+    email = "reginv-budget-to-#{uniq()}@example.com"
+
+    on_exit(fn ->
+      AccountThrottle.reset(email)
+      Enum.each(site_ids, &AccountThrottle.forget_site_invitation(&1, email))
+    end)
+
+    email
+  end
+
+  defp open(conn, site, user) do
+    {:ok, user} =
+      AshAuthentication.Strategy.action(
+        AshAuthentication.Info.strategy!(User, :password),
+        :sign_in,
+        %{"email" => to_string(user.email), "password" => @password},
+        []
+      )
+
+    {:ok, lv, _html} =
+      conn
+      |> org_conn(site)
+      |> Phoenix.ConnTest.init_test_session(%{})
+      |> AshAuthentication.Plug.Helpers.store_in_session(user)
+      |> live(~p"/editor/registrations")
+
+    lv
+  end
+
+  defp submit_invite(lv, email) do
+    lv
+    |> form("#registrations-invite-form", invite: %{email: email, role: "viewer"})
+    |> render_submit()
+  end
+
+  # Two sends to `email` from `site`: its whole share.
+  defp spend_share!(site, email) do
+    admin = site_admin(site)
+
+    invitation =
+      Accounts.invite_to_org!(%{organization_id: site.id, email: email, role: :viewer},
+        actor: admin,
+        tenant: site
+      )
+
+    Accounts.resend_invitation!(invitation, %{}, actor: admin, tenant: site)
+  end
+
+  test "another site's spent share doesn't stop this site, and this site's own is named",
+       %{conn: conn} do
+    [a, b] = [org("reginv-ba"), org("reginv-bb")]
+    email = address([a.id, b.id])
+    resent = spend_share!(a, email)
+
+    lv_b = open(conn, b, site_admin(b))
+    assert submit_invite(lv_b, email) =~ "Invitation sent to #{email}"
+
+    lv_a = open(conn, a, site_admin(a))
+    html = lv_a |> element("#registrations-resend-#{resent.id}") |> render_click()
+    assert html =~ "This site has sent that address too many invitations in the last hour."
+    refute html =~ "That address has been sent too many invitations"
+  end
+
+  test "over the ceiling across sites, a resend gets the generic refusal", %{conn: conn} do
+    [a, b, c] = [org("reginv-ca"), org("reginv-cb"), org("reginv-cc")]
+    email = address([a.id, b.id, c.id])
+    spend_share!(a, email)
+    spend_share!(b, email)
+
+    lv = open(conn, c, site_admin(c))
+    # This site's first send of the window goes, whatever the ceiling.
+    assert submit_invite(lv, email) =~ "Invitation sent to #{email}"
+
+    [row] =
+      Accounts.list_invitations!(
+        authorize?: false,
+        query: [filter: [organization_id: c.id]]
+      )
+
+    # Every resend meets the ceiling: this site has sent one, not its share.
+    for _ <- 1..3 do
+      html = lv |> element("#registrations-resend-#{row.id}") |> render_click()
+      assert html =~ "Couldn&#39;t send an invitation to that address."
+      refute html =~ "too many invitations"
+    end
+  end
+
+  @tag :console_host_declared
+  test "a platform admin over the platform admins' share is told so by name", %{conn: conn} do
+    default = Accounts.default_org()
+    email = address([default.id])
+
+    assert AccountThrottle.allow_mail?(:invitation, email)
+    assert AccountThrottle.allow_mail?(:invitation, email)
+
+    lv = open(conn, default, seed_user(:admin))
+
+    assert submit_invite(lv, email) =~
+             "That address has been sent too many invitations in the last hour. Try again later."
+  end
+end

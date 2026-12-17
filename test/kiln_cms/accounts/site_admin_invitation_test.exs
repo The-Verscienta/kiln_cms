@@ -588,11 +588,14 @@ end
 defmodule KilnCMS.Accounts.SiteAdminInvitationBudgetTest do
   @moduledoc """
   The per-sender invitation budget (#2451): one person may send only so many
-  invitations in the mail window, whatever the addresses.
+  invitations in the mail window, whatever the addresses. And the per-address
+  budgets a site admin's sends spend: a refused caller charges none of them,
+  and a platform admin whose power the shared console origin withholds spends
+  the site's share like the site admin they act as.
 
   `async: false`: it narrows `KilnCMS.Accounts.AccountThrottle`'s
-  `invitation_sender_budget` with `Application.put_env`, which every
-  concurrent test would see.
+  `invitation_sender_budget` (and the per-address budgets) with
+  `Application.put_env`, which every concurrent test would see.
   """
   use KilnCMS.DataCase, async: false
 
@@ -601,6 +604,8 @@ defmodule KilnCMS.Accounts.SiteAdminInvitationBudgetTest do
   alias KilnCMS.Accounts
   alias KilnCMS.Accounts.AccountThrottle
   alias KilnCMS.Accounts.Errors.InvitationRefused
+  alias KilnCMS.Accounts.Invitation
+  alias KilnCMS.Accounts.Invitations
   alias KilnCMS.Accounts.OrgMembership
   alias KilnCMS.Accounts.User
 
@@ -648,5 +653,164 @@ defmodule KilnCMS.Accounts.SiteAdminInvitationBudgetTest do
     assert {:ok, %{outcome: :invited}} = invite.()
     assert {:error, error} = invite.()
     assert InvitationRefused.in?(error, :sender_budget)
+  end
+
+  describe "the per-address budgets" do
+    # Each site's share of an address is 2, the ceiling across sites 4. Three
+    # sends per person, so a third send to one address meets the address's
+    # budget rather than the sender's.
+    setup do
+      config = Application.get_env(:kiln_cms, AccountThrottle, [])
+
+      Application.put_env(
+        :kiln_cms,
+        AccountThrottle,
+        Keyword.merge(config,
+          mail_budget: 2,
+          invitation_site_mail_budget: 2,
+          invitation_tenant_ceiling: 4,
+          invitation_sender_budget: 3
+        )
+      )
+
+      # A test fills a window and expects the next send refused.
+      KilnCMS.ChallengeFixtures.pin_windows!([:mail])
+    end
+
+    defp uniq, do: System.unique_integer([:positive])
+
+    defp budget_user(role, attrs \\ %{}) do
+      Ash.Seed.seed!(
+        User,
+        Map.merge(
+          %{
+            email: "sai-addr-#{uniq()}@example.com",
+            hashed_password: Bcrypt.hash_pwd_salt("password123456"),
+            confirmed_at: DateTime.utc_now(),
+            role: role
+          },
+          attrs
+        )
+      )
+    end
+
+    defp budget_member(user, site, role, attrs \\ %{}) do
+      Ash.Seed.seed!(
+        OrgMembership,
+        Map.merge(%{organization_id: site.id, user_id: user.id, role: role}, attrs)
+      )
+
+      on_exit(fn -> AccountThrottle.forget_invitation_sender(user.id) end)
+      user
+    end
+
+    defp budget_address(site_ids) do
+      email = "sai-addr-to-#{uniq()}@example.com"
+
+      on_exit(fn ->
+        AccountThrottle.reset(email)
+        Enum.each(site_ids, &AccountThrottle.forget_site_invitation(&1, email))
+      end)
+
+      email
+    end
+
+    defp invite_as(actor, site, email, tenant \\ nil),
+      do:
+        Accounts.invite_to_org(%{organization_id: site.id, email: email, role: :viewer},
+          actor: actor,
+          tenant: tenant || site
+        )
+
+    test "another site's admin is refused, and charges neither budget" do
+      [a, b] = [org("sai-addr-a"), org("sai-addr-b")]
+      admin_a = budget_member(budget_user(:viewer), a, :admin)
+      admin_b = budget_member(budget_user(:viewer), b, :admin)
+      email = budget_address([a.id, b.id])
+
+      for tenant <- [a, b], _ <- 1..3 do
+        assert {:error, %Ash.Error.Forbidden{}} = invite_as(admin_a, b, email, tenant)
+      end
+
+      # b's whole share of the address is still there…
+      assert {:ok, invitation} = invite_as(admin_b, b, email)
+
+      assert {:ok, resent} =
+               Accounts.resend_invitation(invitation, %{}, actor: admin_b, tenant: b)
+
+      assert {:error, error} = Accounts.resend_invitation(resent, %{}, actor: admin_b, tenant: b)
+      assert InvitationRefused.in?(error, :mail_budget)
+
+      # …and so is a's whole sender budget.
+      for _ <- 1..3, do: assert({:ok, _invited} = invite_as(admin_a, a, budget_address([a.id])))
+    end
+
+    test "a site editor, viewer, temporary admin or anonymous caller charges nothing" do
+      site = org("sai-addr-refused")
+      admin = budget_member(budget_user(:viewer), site, :admin)
+      email = budget_address([site.id])
+
+      row =
+        Ash.Seed.seed!(Invitation, %{
+          organization_id: site.id,
+          email: email,
+          role: :viewer,
+          token_hash: Invitations.hash(Invitations.generate_token()),
+          expires_at: Invitations.expiry(),
+          last_sent_at: DateTime.utc_now(),
+          sent_count: 1
+        })
+
+      temporary =
+        budget_member(budget_user(:viewer), site, :editor, %{
+          granted_role: :admin,
+          granted_role_expires_at: DateTime.add(DateTime.utc_now(), 3600, :second)
+        })
+
+      refused = [
+        budget_member(budget_user(:viewer), site, :editor),
+        budget_member(budget_user(:viewer), site, :viewer),
+        temporary,
+        nil
+      ]
+
+      for actor <- refused do
+        assert {:error, %Ash.Error.Forbidden{}} = invite_as(actor, site, email)
+
+        assert {:error, %Ash.Error.Forbidden{}} =
+                 Accounts.resend_invitation(row, %{}, actor: actor, tenant: site)
+      end
+
+      assert {:ok, resent} = Accounts.resend_invitation(row, %{}, actor: admin, tenant: site)
+      assert {:ok, resent} = Accounts.resend_invitation(resent, %{}, actor: admin, tenant: site)
+
+      assert {:error, error} = Accounts.resend_invitation(resent, %{}, actor: admin, tenant: site)
+      assert InvitationRefused.in?(error, :mail_budget)
+    end
+
+    test "a platform admin the console origin withholds spends the site's share, not theirs" do
+      site = org("sai-addr-withheld")
+      platform = budget_member(budget_user(:admin), site, :admin)
+      others = [Ecto.UUID.generate(), Ecto.UUID.generate()]
+      email = budget_address([site.id | others])
+
+      # The platform admins' share is spent, and so is the ceiling across sites.
+      assert AccountThrottle.allow_mail?(:invitation, email)
+      assert AccountThrottle.allow_mail?(:invitation, email)
+
+      for other <- others,
+          _ <- 1..2,
+          do: assert(AccountThrottle.allow_site_invitation?(other, email) == :allow)
+
+      # The site's first send of the window goes, whatever the ceiling.
+      assert {:ok, invitation} = invite_as(platform, site, email)
+
+      # The second is over the ceiling, and told only that it couldn't be sent.
+      assert {:error, error} =
+               Accounts.resend_invitation(invitation, %{}, actor: platform, tenant: site)
+
+      assert InvitationRefused.in?(error, :undeliverable)
+      refute InvitationRefused.in?(error, :mail_budget)
+    end
   end
 end

@@ -116,7 +116,11 @@ defmodule KilnCMSWeb.NotificationBell do
         # Best-effort: a row that fails to mark read is still a link worth
         # following, and the editor would rather arrive than be stopped here.
         _marked = Notifications.mark_notification_read(notification, actor: actor, tenant: tenant)
-        {:noreply, push_navigate(socket, to: Link.editor_path(notification))}
+
+        case Link.external_url(notification) do
+          nil -> {:noreply, push_navigate(socket, to: Link.editor_path(notification))}
+          url -> {:noreply, redirect(socket, external: url)}
+        end
 
       # Somebody else's id, or a row that has since gone. The policy already
       # refused it; there is nothing to open.

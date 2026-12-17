@@ -116,13 +116,15 @@ operator task. The admin console has no switch for it.
    (`KILN_SCANNER_BLOCKING_THRESHOLD`, `KILN_SCANNER_BLOCKING_WINDOW_MINUTES`),
    5 hits on bait paths in the same window (`KILN_SCANNER_BLOCKING_BAIT_THRESHOLD`)
    and a block of 60 minutes (`KILN_SCANNER_BLOCKING_BLOCK_MINUTES`).
-3. Check it works from a machine that is not on a private network and is not
-   your proxy: request `/wp-login.php` six times with a plain client such as
-   `curl` (a script sends no browser headers, which the guard requires), then
-   open `/editor/ip-blocks`. Under **Current blocks** you see your address (an
-   IPv6 address as its `/64`) with an **Automatic** badge, the note
-   **Automatic: scanner 404s** and an expiry an hour away. Further requests
-   from it get the empty `403`.
+3. Check it works from a machine that is not on a private network, is not
+   your proxy, and has not signed in to the site in the last 24 hours (a
+   recent sign-in from the address prevents the block): request
+   `/wp-login.php` six times with a plain client such as `curl`. Then, from
+   the machine you use for the console, open `/editor/ip-blocks`. Under
+   **Current blocks** you see the test machine's address (an IPv6 address as
+   its `/64`) with an **Automatic** badge, the note **Automatic: scanner
+   404s** and an expiry an hour away. Further requests from it, the console
+   included, get the empty `403`.
    Admins can also see **Address blocked automatically** in the
    [security log](security-events.md).
 4. Remove your test block: select **Remove** beside it.
@@ -152,10 +154,23 @@ config :kiln_cms, :scanner_blocking,
 A path matches case-insensitively, exactly or as a directory prefix
 (`/.git` matches `/.git/config`). Include only paths your sites never serve.
 
+**After a WordPress migration.** `/wp-includes` is not a bait path by default.
+Imported WordPress content often still points at scripts, styles and images
+under `/wp-includes/`, and a visitor's browser asks for them on every page
+view. Those 404s are ordinary misses (see
+[Requests that carry browser headers](#requests-that-carry-browser-headers)),
+and the **404s** tab under **Redirects** does not list them, because it leaves
+out `/wp-includes` paths as probe noise. Fix them in the content. If your
+overlay sets `bait_paths` and that list includes `/wp-includes`, remove it
+from the list on a migrated site: a list you set replaces the built-in one,
+so it is kept as you wrote it.
+
 ### What counts, and what never does
 
-Every miss on public content delivery counts toward the miss threshold; a miss
-on a bait path also counts toward the stricter bait threshold. A threshold is
+Every miss on public content delivery counts toward the miss threshold, once
+the client has used up its allowance if it has one (see
+[Requests that carry browser headers](#requests-that-carry-browser-headers));
+a miss on a bait path also counts toward the stricter bait threshold. A threshold is
 crossed when the count for the address goes past it inside the window: with
 the defaults, the 61st miss or the 6th bait-path hit within the same window. The window
 is **fixed**, aligned to the clock, not sliding: a burst that straddles a
@@ -166,10 +181,6 @@ Never counted, so a person or a service is not blocked by mistake:
 - Anything other than a `GET` or `HEAD` request, a signed-in visitor, and any
   404 that is not a public page: API, media and static files are not counted,
   and neither is a path a redirect handles.
-- A request that looks like it came from a browser, that is, one carrying
-  `Sec-Fetch-Mode` or `Sec-Fetch-Dest`, or a `Sec-Fetch-Site` other than `none`
-  or `same-origin`. A scanner script does not send them; a person following a
-  stale link does. (A scanner may send them to evade the guard.)
 - Loopback, private (RFC 1918), unique-local, link-local and CGNAT
   (`100.64.0.0/10`) addresses, and any range in `TRUSTED_PROXIES`.
 - A request with a forwarding header (`X-Forwarded-For` and similar) when no
@@ -273,7 +284,71 @@ Never counted, so a person or a service is not blocked by mistake:
   With `KILN_CRAWLER_VERIFICATION=false` the names Googlebot,
   Storebot-Google, Bingbot, DuckDuckBot, Applebot, YandexBot, Baiduspider,
   SeznamBot and MojeekBot in the user agent are enough. **Bait paths count for everyone**: no crawler has a reason to ask
-  for one.
+  for one. The one exception is a bait-path request whose `Sec-Fetch-Site`
+  says another site's page made it (below).
+
+### Requests that carry browser headers
+
+A request *carries browser headers* when it has `Sec-Fetch-Mode` or
+`Sec-Fetch-Dest`, or a `Sec-Fetch-Site` other than `none` or `same-origin`.
+Browsers send these Fetch Metadata headers; any other client can send them
+too, with any value, so Kiln never lets them decide whether a miss counts.
+They only give the client a little room:
+
+- **An ordinary miss** from such a request, whose `User-Agent` names no search
+  engine, is free while the client's allowance lasts: `threshold` misses per
+  window (60 per 10 minutes by default). Past it, each one counts toward the
+  miss threshold like any other miss. A client sending only these is blocked
+  on miss `2 × threshold + 1` of a window (121 with the defaults); one that
+  also sends misses that count is blocked sooner. The allowance is there to
+  absorb a page's stale links and broken images.
+- **The allowance is per client** (an IPv4 address, or an IPv6 `/64`), and it
+  is the same allowance the DuckDuckBot claims above draw on when no list can
+  answer. A client that sends both kinds of request gets one allowance, not
+  two.
+- **A bait-path request counts toward the bait threshold** whether or not it
+  carries these headers, except when its `Sec-Fetch-Site` is `cross-site` or
+  `same-site`: another site's page asked for it, so it is treated as an
+  ordinary miss from a browser (the allowance first, then the miss
+  threshold).
+- **A search-engine claim keeps its own rules.** A claim verification has
+  proven false gets no allowance for its headers and counts from its first
+  miss; a verified claim stays exempt from the miss threshold (not from bait
+  paths); with `KILN_CRAWLER_VERIFICATION=false`, the engine's name is
+  enough, as above.
+
+When the request that tripped a block carried browser headers, the
+`ip_auto_blocked` event in the [security log](security-events.md) carries
+`fetch_metadata: true`. It is what the client sent, not proof of a browser.
+[ADR 0113](decisions/0113-browser-fetch-metadata-sizes-a-404-allowance-and-never-exempts-a-request-from-the-scanner-guard.md)
+records why the headers buy an allowance and not an exemption.
+
+### How a visitor can end up blocked
+
+The guard counts addresses, not people, so a person can be blocked for
+requests they did not choose to make:
+
+- **A page elsewhere** that links to or embeds many missing paths on your site
+  makes each visitor's browser request them. A visitor whose address sends
+  more than `2 × threshold` such misses in one window is blocked like a
+  scanner.
+- **A shared public address** (a mobile carrier's NAT, an office or campus
+  gateway) is one client: everyone behind it adds to the same count, and a
+  block on it refuses all of them.
+- **Signed-in staff are not exempt from a block.** A signed-in visitor's own
+  requests never count, but once the address is blocked, every request from
+  it gets the empty `403`, the console included. A successful sign-in from
+  the address in the last 24 hours prevents the block at the moment of the
+  trip.
+
+To let them back in, an admin on another network opens `/editor/ip-blocks`,
+finds the rule with the note **Automatic: scanner 404s**, and selects
+**Remove**. If no admin can reach the console, an operator uses the commands in
+[Recovering from a lock-out](#recovering-from-a-lock-out). Otherwise the block
+ends by itself after `KILN_SCANNER_BLOCKING_BLOCK_MINUTES`. If it keeps
+happening to the same visitors, look for `fetch_metadata: true` on the
+`ip_auto_blocked` events, find the page sending them, and redirect or serve
+the paths it asks for.
 
 Link-preview fetchers (`facebookexternalhit`, `Twitterbot`, `LinkedInBot`) and
 Yahoo's `Slurp` are **not** exempt, since #2254: anyone can claim to be one,
@@ -348,7 +423,7 @@ expire (see
 | You see | Meaning |
 |---|---|
 | Nothing is ever blocked | The variable is not set, or is set to a value Kiln did not recognize (a warning on stderr names it). Or the site is behind a proxy with no `TRUSTED_PROXIES`, or your test client is on a private network. |
-| A visitor reports an empty `403` | They tripped the limit (a crawler gone wrong, a link checker, a browser extension). Find the rule on `/editor/ip-blocks` by its note and **Remove** it, or wait for the expiry. Consider raising `KILN_SCANNER_BLOCKING_THRESHOLD`. |
+| A visitor reports an empty `403` | Their address tripped the limit (a crawler gone wrong, a link checker, a browser extension, a shared address, or a page elsewhere that makes browsers request missing paths; see [How a visitor can end up blocked](#how-a-visitor-can-end-up-blocked)). Find the rule on `/editor/ip-blocks` by its note and **Remove** it, or wait for the expiry. Consider raising `KILN_SCANNER_BLOCKING_THRESHOLD`. |
 | A search engine's address is blocked (most often Baiduspider or YandexBot) | Its claim was proven false, or its reverse zone was slow to answer while this node's resolver answered others, so its misses counted (#2588). Check the address against [Verified search engines](bot-budgets.md#verified-search-engines); if it is the engine's, **Remove** the rule or wait for the expiry. |
 | A YandexBot, Baiduspider or SeznamBot address is blocked during that engine's DNS outage | Its PTR name is not one of the engine's documented crawl hosts, and the name's forward query got no answer while this node's resolver answered others, so its misses counted (#3451). Over IPv6 the first such lookup also marks the `/64`, so unproven claims from its other addresses count too. Once the engine's zone answers again, check the address as in [Verified search engines](bot-budgets.md#verified-search-engines); if it is the engine's, **Remove** the rule or wait for the expiry. Kiln retries a lookup that got no answer after 5 minutes; the one that verifies the address exempts it and clears the mark, unless an address in the `/64` was proven false. If the engine has renamed its crawl hosts, report it: the list is in Kiln's code, not a setting. |
 | A DuckDuckBot IPv4 address is blocked | One of three things: it was still outside DuckDuckGo's published list in a fetch made at least a day after its first miss here (#2852); this node had no list that could answer (never fetched, stale, turned off with `KILN_CRAWLER_RANGES=false`, or holding no IPv4 range) and the address sent more than twice the threshold of DuckDuckBot misses in one window, fewer if it also sent other misses (#3503); or it asked for bait paths. Check the address against [duckduckbot.json](https://duckduckgo.com/duckduckbot.json), and what the node holds with `Ranges.status()` ([step 5](bot-budgets.md#check-that-a-node-can-verify-crawlers)). If DuckDuckGo's list names the address, it is verified once a node has fetched that list; **Remove** the rule or wait for the expiry. If it does not, the claim is most likely spoofed. |

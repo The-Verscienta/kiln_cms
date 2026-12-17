@@ -471,11 +471,42 @@ defmodule KilnCMSWeb.SecurityLogLiveTest do
       refute has_element?(lv, "#security-log-retention-warning")
 
       html =
-        lv |> form("#security-log-retention-form", retention: %{days: "30"}) |> render_submit()
+        lv |> form("#security-log-retention-form", retention: %{days: "120"}) |> render_submit()
 
+      # Shorter than before: the site's administrators were told.
+      assert html =~ "Retention saved. The site&#39;s administrators were notified."
+      assert html =~ "120 days after they happen"
+      assert Security.retention_days(org) == 120
+
+      html =
+        lv |> form("#security-log-retention-form", retention: %{days: "400"}) |> render_submit()
+
+      # Longer: nobody needs telling.
       assert html =~ "Retention saved."
-      assert html =~ "30 days after they happen"
-      assert Security.retention_days(org) == 30
+      refute html =~ "administrators were notified"
+      assert Security.retention_days(org) == 400
+    end
+
+    test "says when the saved value is below the server's minimum", %{conn: conn, org: org} do
+      Ash.Seed.seed!(KilnCMS.CMS.SiteSecurityLog, %{
+        org_id: org.id,
+        security_log_retention_days: 7
+      })
+
+      {:ok, lv, html} = admin_conn(conn, org) |> live(~p"/editor/security-log")
+
+      assert html =~ "90 days after they happen"
+
+      assert has_element?(
+               lv,
+               "#security-log-retention-below-floor",
+               "This site's setting of 7 days is below the server's minimum of 90 days; events are kept 90 days."
+             )
+
+      assert has_element?(
+               lv,
+               ~s(#security-log-retention-form input[name="retention[days]"][value="90"])
+             )
     end
 
     test "0 keeps forever and shows the warning", %{conn: conn, org: org} do
@@ -493,11 +524,11 @@ defmodule KilnCMSWeb.SecurityLogLiveTest do
     test "a bad value is refused and nothing changes", %{conn: conn, org: org} do
       {:ok, lv, _html} = admin_conn(conn, org) |> live(~p"/editor/security-log")
 
-      for bad <- ["-1", "abc", "36501", "1.5"] do
+      for bad <- ["-1", "1", "89", "abc", "36501", "1.5"] do
         html =
           lv |> form("#security-log-retention-form", retention: %{days: bad}) |> render_submit()
 
-        assert html =~ "Enter a whole number of days" or html =~ "could not be saved"
+        assert html =~ "Enter 0, or a whole number of days from 90 to 36500."
       end
 
       assert Security.retention_days(org) == 365
@@ -512,7 +543,7 @@ defmodule KilnCMSWeb.SecurityLogLiveTest do
       Ash.Seed.update!(membership, %{role: :editor})
 
       html =
-        lv |> form("#security-log-retention-form", retention: %{days: "7"}) |> render_submit()
+        lv |> form("#security-log-retention-form", retention: %{days: "120"}) |> render_submit()
 
       assert html =~ "don&#39;t have permission"
       assert Security.retention_days(org) == 365

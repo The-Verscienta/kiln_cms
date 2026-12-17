@@ -323,6 +323,66 @@ defmodule KilnCMS.Accounts.ApiKeyTest do
     end
   end
 
+  describe "the live-writes capability" do
+    alias KilnCMS.Accounts.Checks.McpKeyWithoutLiveWrites
+
+    defp mint_live(owner, actor, access, live_writes) do
+      Accounts.mint_api_key(
+        owner.id,
+        "live",
+        DateTime.add(DateTime.utc_now(), 30, :day),
+        %{access: access, live_writes: live_writes},
+        actor: actor
+      )
+    end
+
+    defp mcp_context, do: %{subject: %{context: %{kiln_surface: :mcp}}}
+
+    test "is off by default" do
+      key = mint(user(:editor), user(:admin), access: :read_write)
+      refute key.live_writes
+    end
+
+    test "is granted on a :read_write key" do
+      assert {:ok, key} = mint_live(user(:editor), user(:admin), :read_write, true)
+      assert key.live_writes
+    end
+
+    test "is refused on a :read or :draft_write key" do
+      admin = user(:admin)
+
+      for access <- [:read, :draft_write] do
+        assert {:error, %Ash.Error.Invalid{errors: [%{field: :live_writes}]}} =
+                 mint_live(user(:viewer), admin, access, true),
+               "minted #{access} with live writes"
+      end
+    end
+
+    test "no update action accepts it: a key keeps the capability it was minted with" do
+      for action <- Ash.Resource.Info.actions(ApiKey), action.type == :update do
+        refute :live_writes in (action.accept || []), "#{action.name} accepts live_writes"
+      end
+    end
+
+    test "only an MCP call by a key without it matches the check" do
+      admin = user(:admin)
+      {:ok, plain} = mint_live(user(:editor), admin, :read_write, false)
+      {:ok, live} = mint_live(user(:editor), admin, :read_write, true)
+
+      assert McpKeyWithoutLiveWrites.match?(key_actor(admin, plain), mcp_context(), [])
+      refute McpKeyWithoutLiveWrites.match?(key_actor(admin, live), mcp_context(), [])
+      # Not on another surface, and never for a person signed in without a key.
+      refute McpKeyWithoutLiveWrites.match?(key_actor(admin, plain), %{subject: %{}}, [])
+      refute McpKeyWithoutLiveWrites.match?(admin, mcp_context(), [])
+      # A key record that cannot be inspected fails closed.
+      assert McpKeyWithoutLiveWrites.match?(
+               Ash.Resource.set_metadata(admin, %{using_api_key?: true}),
+               mcp_context(),
+               []
+             )
+    end
+  end
+
   defp plaintext(key), do: Ash.Resource.get_metadata(key, :plaintext_api_key)
 
   defp by_id(keys, id), do: Enum.find(keys, &(&1.id == id))

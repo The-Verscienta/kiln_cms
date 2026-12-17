@@ -42,7 +42,9 @@ defmodule KilnCMS.Notifications.WorkflowMailWorker do
       comment notice, and on the site's mention roster for a mention. Each
       event re-checks its own rule and no other: being removed from the site
       stops a review request, but not a comment notice to someone still on
-      the thread;
+      the thread. Every comment event also needs the recipient to be able to
+      open the thread (`KilnCMS.CMS.EditorialReadScope`): a scope narrowed
+      away from the comment's content type since it was queued sends nothing;
     * an address on the instance-wide suppression list, or on the site's own
       (`KilnCMS.Mail.suppressed?/2`, #3036), is sent nothing. A list that
       cannot be read fails the job, which retries.
@@ -59,10 +61,12 @@ defmodule KilnCMS.Notifications.WorkflowMailWorker do
   (`KilnCMS.Jobs.PrivateArgs`). The suppression lists apply to it, and so do
   the rules above that its args can still be checked against: the review
   request's and the mention's, by the site it names, and the author's, by
-  the content it names. A comment notice on a thread is sent unchecked: the
-  job names the content by the mail's type name (a dynamic entry's
-  "recipe"), which is not always the thread's own `content_type`, and
-  carries no comment id, so the thread cannot be found from it reliably.
+  the content it names. Every legacy comment event is checked against the
+  editorial read scope by the type its args name (`kind`, a dynamic entry's
+  "recipe", which falls in the same scope group as the thread's own
+  `content_type`). Beyond that, a comment notice on a thread is sent
+  unchecked: the job carries no comment id, so the thread cannot be found
+  from it reliably.
   """
   use Oban.Worker, queue: :mail, max_attempts: 8
   use KilnCMSWeb, :verified_routes
@@ -74,6 +78,7 @@ defmodule KilnCMS.Notifications.WorkflowMailWorker do
   alias Kiln.Tokens
   alias KilnCMS.CMS
   alias KilnCMS.CMS.ContentTypes
+  alias KilnCMS.CMS.EditorialReadScope
   alias KilnCMS.Jobs.PrivateArgs
   alias KilnCMS.Mail
   alias KilnCMS.Notifications
@@ -225,14 +230,27 @@ defmodule KilnCMS.Notifications.WorkflowMailWorker do
 
   # The legacy job's own rule (#3037), from what its args still name: the
   # review request's site and the mention's site, and for an author's notice
-  # the content, read for its author now. A legacy comment event on a thread
-  # is sent unchecked: its args name the record by the mail's `kind` (a
-  # dynamic entry's type name, "recipe"), not the thread's own
-  # `content_type`, and carry no comment id, so the thread cannot be found
-  # from them reliably. It is sent as the release before would have sent it.
+  # the content, read for its author now. Every legacy comment event needs the
+  # recipient to read the type `kind` names (a dynamic entry's "recipe" is in
+  # the same scope group as the thread's own `content_type`). Beyond that, a
+  # legacy comment event on a thread is sent unchecked: its args carry no
+  # comment id, so the thread cannot be found from them reliably.
+  defp legacy_entitled(%{"event" => "submitted_for_review"} = args, user),
+    do: Notifications.entitled("submitted_for_review", user, %{org_id: args["org_id"]})
+
+  defp legacy_entitled(%{"event" => "comment_mention"} = args, user) do
+    Notifications.entitled("comment_mention", user, %{
+      org_id: args["org_id"],
+      content_type: args["kind"]
+    })
+  end
+
   defp legacy_entitled(%{"event" => event} = args, user)
-       when event in ["submitted_for_review", "comment_mention"],
-       do: Notifications.entitled(event, user, %{org_id: args["org_id"]})
+       when event in ["comment_added", "comment_resolved"] do
+    if EditorialReadScope.reader?(user, args["org_id"], args["kind"]),
+      do: :ok,
+      else: {:skip, :cannot_read_thread}
+  end
 
   defp legacy_entitled(%{"event" => event} = args, user)
        when event in ["published", "returned_to_draft"] do

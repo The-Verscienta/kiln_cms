@@ -191,3 +191,16 @@ end
 with {:ok, days} <- Env.integer_in("KILN_BILLING_WEBHOOK_EVENT_RETENTION_DAYS", 7, 36_500) do
   config :kiln_cms, :billing_webhook_event_retention_days, days
 end
+
+# ## Security log retention floor
+#
+# The fewest days a site's security log keeps an event: a site may choose `0`
+# (forever) or any window at least this long, and the prune never deletes an
+# event younger than it, whatever a site's stored setting says. Only the
+# operator can lower it; no site setting and no console page can. 90 when
+# unset; a value outside 1..36500 warns and keeps the default. It does not
+# bind `KILN_INSTANCE_SECURITY_LOG_RETENTION_DAYS`, which is the operator's
+# own.
+with {:ok, days} <- Env.integer_in("KILN_SECURITY_LOG_MIN_RETENTION_DAYS", 1, 36_500) do
+  config :kiln_cms, :security_log_min_retention_days, days
+end

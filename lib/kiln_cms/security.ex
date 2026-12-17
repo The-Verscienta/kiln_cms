@@ -220,8 +220,10 @@ defmodule KilnCMS.Security do
 
   @doc """
   The retention window, in days, for an org's security log (#2241): its
-  `KilnCMS.CMS.SiteSecurityLog` row, else #{KilnCMS.CMS.SiteSecurityLog.default_days()}.
-  `0` means keep forever.
+  `KilnCMS.CMS.SiteSecurityLog` row, else #{KilnCMS.CMS.SiteSecurityLog.default_days()},
+  never below the floor (`KilnCMS.CMS.SiteSecurityLog.effective_days/1`). `0`
+  means keep forever. A row stored below the floor reads as the floor; see
+  `stored_retention_days/1` for the value as saved.
 
   `org` is an org id, an `Organization` or `nil` (the default org). Read as
   `KilnCMS.OrgSettings.system(:security)` with `authorize_with: :error`, and
@@ -232,31 +234,51 @@ defmodule KilnCMS.Security do
   @spec retention_days(KilnCMS.Accounts.Organization.t() | Ash.UUID.t() | nil) ::
           non_neg_integer()
   def retention_days(org) do
-    actor = KilnCMS.OrgSettings.system(:security)
+    case stored_retention_days(org) do
+      nil ->
+        0
 
-    resolved =
-      KilnCMS.OrgSettings.resolve_uncached(KilnCMS.Accounts.org_id(org),
-        read:
-          &KilnCMS.CMS.list_site_security_log(
-            tenant: &1,
-            actor: actor,
-            authorize_with: :error
-          ),
-        # `nil` is reserved for "could not read", so "no row" is its own value.
-        build: fn
-          nil -> KilnCMS.CMS.SiteSecurityLog.default_days()
-          row -> row.security_log_retention_days
-        end,
-        label: "security log retention"
-      )
+      :default ->
+        KilnCMS.CMS.SiteSecurityLog.effective_days(KilnCMS.CMS.SiteSecurityLog.default_days())
 
-    resolved || 0
+      days ->
+        KilnCMS.CMS.SiteSecurityLog.effective_days(days)
+    end
   end
 
   @doc """
-  Set an org's retention window (admin only). `days` is a whole number from
-  `0` (keep forever) to #{KilnCMS.CMS.SiteSecurityLog.max_days()}; anything
-  else is an `{:error, %Ash.Error.Invalid{}}`. Pass `actor:` (an org admin;
+  The retention window as the org's row stores it, with no floor applied:
+  what the console shows a site whose saved value is below the floor.
+  `:default` when the org has no row (it gets
+  #{KilnCMS.CMS.SiteSecurityLog.default_days()}), `nil` when the row could not
+  be read. Read as `retention_days/1` reads it.
+  """
+  @spec stored_retention_days(KilnCMS.Accounts.Organization.t() | Ash.UUID.t() | nil) ::
+          non_neg_integer() | :default | nil
+  def stored_retention_days(org) do
+    actor = KilnCMS.OrgSettings.system(:security)
+
+    KilnCMS.OrgSettings.resolve_uncached(KilnCMS.Accounts.org_id(org),
+      read:
+        &KilnCMS.CMS.list_site_security_log(
+          tenant: &1,
+          actor: actor,
+          authorize_with: :error
+        ),
+      # `nil` is reserved for "could not read", so "no row" is its own value.
+      build: fn
+        nil -> :default
+        row -> row.security_log_retention_days
+      end,
+      label: "security log retention"
+    )
+  end
+
+  @doc """
+  Set an org's retention window (admin only). `days` is `0` (keep forever)
+  or a whole number from `KilnCMS.CMS.SiteSecurityLog.min_days/0` to
+  #{KilnCMS.CMS.SiteSecurityLog.max_days()}; anything else is an
+  `{:error, %Ash.Error.Invalid{}}`, whoever the actor. Pass `actor:` (an org admin;
   editors, viewers and anonymous callers are refused) and `tenant:` as for any
   Ash call.
   """
@@ -279,6 +301,11 @@ defmodule KilnCMS.Security do
     * `:older_than` - an explicit `DateTime` cutoff instead of `:retention_days`.
     * `:chunk_size` - rows per delete (default #{@default_chunk}).
 
+  Either way, no event younger than the floor
+  (`KilnCMS.CMS.SiteSecurityLog.min_days/0`) is deleted: a cutoff inside it is
+  moved back to it, with a warning. `prune_instance/1` has no floor; the
+  instance log's window is the operator's own.
+
   Deletes in keyset-ordered chunks (by `id`, resuming after the last chunk's
   last id) so a large backlog is never one transaction and a chunk that cannot
   be deleted cannot spin the loop. Returns `{:ok, deleted_count}`. **Fails
@@ -291,6 +318,7 @@ defmodule KilnCMS.Security do
         {:ok, 0}
 
       cutoff ->
+        cutoff = site_cutoff(cutoff)
         org_ids = if org_id = opts[:org_id], do: [org_id], else: KilnCMS.Accounts.list_org_ids()
         chunk = Keyword.get(opts, :chunk_size, @default_chunk)
         {:ok, Enum.reduce(org_ids, 0, &(&2 + prune_org(&1, cutoff, chunk, nil, 0)))}
@@ -307,6 +335,29 @@ defmodule KilnCMS.Security do
 
       true ->
         nil
+    end
+  end
+
+  # The floor, as a backstop under whatever window or cutoff the caller passed.
+  defp site_cutoff(cutoff) do
+    floor =
+      DateTime.add(
+        DateTime.utc_now(),
+        -KilnCMS.CMS.SiteSecurityLog.min_days() * 86_400,
+        :second
+      )
+
+    if DateTime.after?(cutoff, floor) do
+      require Logger
+
+      Logger.warning(
+        "security log prune: a cutoff inside the minimum retention " <>
+          "(#{KilnCMS.CMS.SiteSecurityLog.min_days()} days) was moved back to it"
+      )
+
+      floor
+    else
+      cutoff
     end
   end
 

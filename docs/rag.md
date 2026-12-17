@@ -67,6 +67,80 @@ cited here, and on a question about two ingredients it grounded the generator on
 "Star Anise Flavour Profile Illicium Verum"; a well-behaved generator then
 truthfully answers that its sources say nothing.
 
+### The answer is plain text
+
+`answer`, when present, is **plain UTF-8 text**: paragraphs separated by a
+blank line (`"\n\n"`), no HTML, and no Markdown link, image, heading, quote or
+code-fence syntax. Citations are `[n]` markers only, where `n` is a 1-based
+position in the `sources` array of the same response (`[1]` is `sources[0]`).
+The JSON keys and their types are the same as before; only the content of the
+string is held to this shape.
+
+Render it **as text**, never as Markdown or HTML. To make the citations
+clickable, split on the `[n]` markers and build each link yourself from
+`sources[n - 1].url`, after the same URL check you apply to any other link
+your front end builds. `question` is the caller's own text echoed back
+(trimmed), so render it as text too.
+
+```json
+{
+  "question": "what goes into pad thai",
+  "answer": "Tamarind paste gives Pad Thai its sour note [1].\n\nThe sources do not say how hot it is served.",
+  "generated": true,
+  "generation": null,
+  "retry_after": null,
+  "sources": [
+    { "type": "post", "title": "Pad Thai", "url": "/recipes/pad-thai",
+      "excerpt": "Tamarind paste gives the sauce its sour note …",
+      "score": 0.0328, "legs": ["keyword"] }
+  ]
+}
+```
+
+The prompt asks the model for plain prose already, but a model does not always
+follow it, so `KilnCMS.Ask.Answer` normalizes whatever the generator returns,
+for every generator (the shipped `req_llm` adapter and your own):
+
+- **Markup goes, its text stays.** HTML tags are removed and entities decoded,
+  repeatedly, until the text no longer changes (`AT&amp;T` becomes `AT&T`).
+  Heading and quote markers, code-fence lines and paired emphasis or inline
+  code marks (`**bold**`, `_it_`, `` `code` ``) are removed; the words
+  between them stay. List markers (`1.`, `-`) stay.
+- **Markdown links collapse to their label.** `[label](url)` becomes
+  `label`, `[2](url)` becomes `[2]`, and `![alt](url)` becomes `alt`.
+  Reference definitions (`[1]: url`) lose their colon.
+- **Link-like text survives only when a source has it.** A URL (any
+  `scheme://…`, and listed schemes such as `mailto:` and `tel:`), `//host`,
+  `www.…`, an e-mail address or `@host`, an IPv4 address followed by `/` or a
+  port, and a bare domain with a known top-level domain (`example.com`, a
+  country code such as `.de`) are cut out of the answer, unless the same text
+  appears in the title or excerpt of one of the response's `sources`. Only
+  the link itself is cut; the text around it stays. `javascript:`,
+  `vbscript:`, `data:` and `file:` are removed even when a source contains
+  them. A relative path such as `/blog/x` is not a link and stays.
+- **`<` cannot start a tag.** A `<` followed by anything but a space gets a
+  space after it.
+- **Whitespace and length.** Runs of spaces collapse, leading indentation is
+  removed, at most one blank line is kept in a row, and the result is cut to
+  `KilnCMS.Ask.max_output_chars/0` (4,000 characters by default).
+
+An answer with nothing left after this (a reply that was only markup, say) is
+not sent: the response has `answer: null`, `generated: false` and
+`generation: "failed"`, with the sources as usual.
+
+Known limits of these rules:
+
+- `x <= y` comes out as `x < = y`.
+- Text between a `<` and a later `>` reads as a tag and is removed:
+  `a<b and c>d` comes out as `ad`.
+- A file name whose extension is a country code (`README.md`, `setup.py`)
+  looks like a domain, and so does a listed scheme followed by text
+  (`News:today`); both are removed unless a source contains them.
+- Emphasis is removed in pairs, so `__init__` comes out as `init`. A single
+  `*`, `_` or backtick with no partner stays as it is.
+- Code loses its indentation and its fences, and nested lists lose their
+  nesting: the answer is prose.
+
 ### Why there is no generated answer
 
 The endpoint **always answers 200**: when generation does not run you still get
@@ -441,8 +515,11 @@ question plus the retrieved sources; the optional
 `c:KilnCMS.Ask.Generator.generate/3` is preferred when exported and
 additionally carries `:locale` — the *content* locale the answer should be
 written in. Whatever it
-returns is trimmed and length-capped by `KilnCMS.Ask` before it reaches a
-caller.
+returns goes through `KilnCMS.Ask.Answer` before it reaches a caller, as
+described in [The answer is plain text](#the-answer-is-plain-text): return
+prose with `[n]` citations, because any formatting and any link that no source
+contains is removed. A return value other than `{:ok, text}` or
+`{:error, reason}` is reported as `generation: "failed"`.
 
 ## Content intelligence (#339 phase 2, shipped)
 

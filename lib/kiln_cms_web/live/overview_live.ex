@@ -259,7 +259,8 @@ defmodule KilnCMSWeb.OverviewLive do
     # Editorial discussion, org-wide: blocks somebody is still waiting on an
     # answer about, and block-anchored work nobody has closed out. One row per
     # unresolved *thread root*, so this counts blocks needing attention rather
-    # than comments written.
+    # than comments written. Read as the actor: an editor's counts cover only
+    # the types their editorial read scope (`readable_types`) does.
     |> assign(
       :unresolved_threads,
       length(CMS.list_unresolved_threads!(actor: actor, tenant: org))
