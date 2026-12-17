@@ -86,7 +86,7 @@ Deploy on Railway button for it can go in the README.
    `pg_dump` 18 can back it up ([Backups](#backups)). The plain Railway Postgres template has
    no pgvector and will fail the first migration.
 2. **App service.** Add a service from the Docker image
-   `ghcr.io/the-verscienta/kiln_cms:1.16.1` with these variables:
+   `ghcr.io/the-verscienta/kiln_cms:1.17.0` with these variables:
 
    | Variable | Value |
    |----------|-------|
@@ -260,7 +260,17 @@ How the header is used:
   So on Fly, Railway and DigitalOcean the sign-in form (which submits over
   the live connection), the admin allowlist, the IP block list and the
   `/ws/collab` and `/ws/bridge` sockets all see the visitor's address. The
-  private-network caveat above applies to them too.
+  private-network caveat above applies to them too. A live connection whose
+  request carried no platform header (or with `CLIENT_IP_HEADER` unset or
+  refused) keys its limits on the platform proxy's address, as before.
+- **With the admin allowlist on, list both address families.** Since #2494 a
+  console page's live connection is judged on your own address as well as
+  the page load's. On a dual-stack network the page may load over IPv4 and
+  connect over IPv6, so list both your IPv4 and your IPv6 ranges, or a
+  console page loads and then turns into an "Access denied" (Error 403) page
+  as its live connection is refused.
+  See "On Fly.io and DigitalOcean App Platform" in
+  [Restricting sign-in to your networks](admin-allowlist.md).
 
 **Render** documents neither a proxy range nor a header of its own, so a
 Render deployment keeps one shared bucket per deployment, and Kiln logs a

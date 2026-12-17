@@ -19,7 +19,7 @@ deployment shares the operator's provider and keys; per-site keys are
 
 With the defaults, a check is shown on:
 
-- **Password sign-in**, once either of these is true:
+- **Password sign-in**, once any of these is true:
   - the same email address has been tried **3** times in the last 15 minutes
     (a successful sign-in resets this), or
   - the visitor's IP address has had **5** failed password sign-ins in the
@@ -110,9 +110,10 @@ Every submit uses up the token, so after any refused attempt the widget is
 drawn fresh.
 
 The widget is also shown from the moment the page loads when Kiln already
-knows it will be needed: the visitor's address or network is past its
-threshold, the installation is past its thresholds and the browser has not
-signed in on this site before ([Browsers that signed in before](#browsers-that-signed-in-before)),
+knows it will be needed: the visitor's address is past its threshold, the
+visitor's network or the whole installation is past its thresholds and the
+browser has not signed in on this site before
+([Browsers that signed in before](#browsers-that-signed-in-before)),
 registration is set to **always**, or a form submitted without JavaScript was
 refused (the page then opens at `/sign-in?challenge=1` or
 `/register?challenge=1` with the reason as a message at the top).
@@ -407,7 +408,7 @@ its own until it can.
 
 | When, in one 15-minute window | What happens |
 |---|---|
-| A network has failed sign-ins on **10** different email addresses that none of them has resolved | On `/sign-in`, every password sign-in from that network needs the check, and the widget is shown from the moment the page loads. On `POST /api/auth/sign_in`, while `CHALLENGE_API_SIGN_IN` is on, a sign-in from an IPv6 client in that `/56` needs it too; an IPv4 client is never asked for its network there ([For API clients](#for-api-clients)). |
+| A network has failed sign-ins on **10** different email addresses that none of them has resolved | On `/sign-in`, every password sign-in from that network needs the check, and the widget is shown from the moment the page loads to a browser with no known-device cookie for this site. On `POST /api/auth/sign_in`, while `CHALLENGE_API_SIGN_IN` is on, a sign-in from an IPv6 client in that `/56` needs it too; an IPv4 client is never asked for its network there ([For API clients](#for-api-clients)). |
 | The installation has **50** different email addresses with an unresolved failure, or **500** failures in all | The instance security log records **Failed sign-ins across many accounts** (`sign_in_velocity_exceeded`), at most once per window across every node, and every platform admin gets the platform alert `sign_in_velocity`, at most once an hour. The installation is now under pressure: every password sign-in on `/sign-in` needs the check (see below). `POST /api/auth/sign_in` is never asked because of it. |
 
 Both apply only where the check applies at all: a usable provider, with
@@ -511,8 +512,9 @@ You need to be a platform admin.
    opens the instance security log. When the crossing also turned on the
    installation-wide check, the email says so: "Until failed sign-ins stay
    below the thresholds for a whole counting window, sign-ins in the browser
-   are asked to prove they're human. Set KILN_SIGN_IN_INSTANCE_CHALLENGE=false
-   to keep the alert without the check."
+   are asked to prove they're human, except from a browser that signed in to
+   that account before. Set KILN_SIGN_IN_INSTANCE_CHALLENGE=false to keep the
+   alert without the check."
 2. Open **Security log**, then **Instance log**
    (`/editor/instance-security-log`). Set **Event** to **Failed sign-ins
    across many accounts**. Each row has these details:

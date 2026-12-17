@@ -712,7 +712,8 @@ published document on every site at once, or on one site:
    otherwise (a static build, an ISR page, a mirror fed by webhooks) does not
    hear about a plain re-fire. If you have one, add `notify: true` below.
    `/api/sync` mirrors need nothing: a delta reports every re-fired
-   document, announced or not.
+   public document, announced or not, so the first deltas after a sweep
+   carry most of the site. Tell a mirror's owner to expect that volume.
 3. **With `notify: true`, check that the receivers can take the volume.** It
    sends one `<type>.updated` per published document to every endpoint
    subscribed to that event, with `"reason": "refire"` in `data`, and puts
@@ -740,6 +741,12 @@ published document on every site at once, or on one site:
 
    ```bash
    /app/bin/kiln_cms rpc 'IO.inspect(KilnCMS.Firing.Sweep.run_org("<org uuid>", notify: true))'
+   ```
+
+   To look up a site's org id by its slug:
+
+   ```bash
+   /app/bin/kiln_cms rpc '{:ok, org} = KilnCMS.Accounts.get_organization_by_slug("<slug>", authorize?: false); IO.puts(org.id)'
    ```
 
    In a checkout the same sweeps are `mix kiln.refire_all --notify` (or
@@ -781,6 +788,11 @@ What can go wrong:
 
 - **`--notfy : Unknown option. Did you mean --notify?`** from
   `mix kiln.refire_all`: the flag is misspelled. Nothing was queued.
+- **`Pass --org or --site, not both`**, **`No site with id "…"`** or
+  **`No site with slug or custom domain "…"`** from `mix kiln.refire_all`:
+  `--org` takes the site's org id (a UUID, not its slug; other `kiln.*`
+  tasks take a slug there), `--site` its slug or custom domain. Nothing was
+  queued.
 - **An endpoint shows as auto-disabled** after the sweep: its receiver
   refused 10 deliveries in a row, and gets nothing more until you tick
   **Active** on it again ([Auto-disable](webhooks.md#auto-disable)).

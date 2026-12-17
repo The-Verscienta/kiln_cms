@@ -341,6 +341,13 @@ What you see depends on how you cache:
   (#2584). Its `updated_at` is unchanged, so replace your copy rather than
   compare edit times. Expect the deltas after an upgrade sweep to carry most
   of the site.
+- **You follow the change feed** (`GET /api/feed`): a sweep run with
+  `--notify` sends an `updated` event per document with `"reason": "refire"`
+  in `data`; refetch it as for an edit. A silent sweep sends nothing, and a
+  resume after a dropped connection replays edits only, so a document that
+  was only re-rendered while you were away is not replayed
+  ([Change feed (SSE)](api.md#change-feed-sse)). Pair the feed with
+  `/api/sync` if you must not miss one.
 
 If you can't wait for the re-fire, add the attributes on your side as you
 would for the `json` surface, skipping any `<pre>` that already has

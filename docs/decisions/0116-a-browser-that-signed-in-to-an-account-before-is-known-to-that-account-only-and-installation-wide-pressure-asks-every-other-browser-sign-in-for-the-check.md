@@ -10,7 +10,7 @@
   (`KilnCMS.Accounts.SignInVelocity`) it builds on.
 - **Changelog** — the Unreleased section of [CHANGELOG.md](../../CHANGELOG.md),
   under Upgrade notes, Added, Changed and Deprecated
-  ([long form](../changelog/unreleased.md#installation-wide-sign-in-check)).
+  ([long form](../changelog/v1.17.0.md#installation-wide-sign-in-check)).
 
 ## The problem
 

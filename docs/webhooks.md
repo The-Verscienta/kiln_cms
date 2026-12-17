@@ -364,8 +364,10 @@ Those payloads carry `"reason": "refire"` in `data`; an edit's carries no
 Treat a re-fire like an edit: refetch the document. Don't drop it as a
 duplicate because its `updated_at` matches what you hold. A sweep's
 `updated` reaches webhook endpoints and the public change feed only, not
-automation, federation or the CDN purge, and the change feed's event does not
-say it was a re-fire.
+automation or federation, and the CDN is purged once per site when the
+sweep's fires have finished rather than once per document. The change
+feed's `updated` event carries the same `"reason": "refire"` in its SSE
+`data` (#2584); an edit's has no `reason` key.
 
 `unpublished` fires for both an explicit unpublish **and** archiving a
 published document (#914) — both remove it from delivery, and a receiver
@@ -745,7 +747,9 @@ is updated on every attempt, not just the outcome. The row's id is the
   exponential backoff up to **5 attempts**. Retractions get a longer schedule
   (see [Retractions are exempt](#retractions-are-exempt)).
 - Once retries are exhausted, the delivery is marked `:failed` — permanently;
-  nothing retries it further unless an admin redelivers it.
+  nothing retries it further unless an admin redelivers it, one row at a
+  time or with **Redeliver failed**
+  ([Recover after an auto-disable](#recover-after-an-auto-disable)).
 - A delivery whose endpoint secret can no longer be decrypted (see
   [Registering an endpoint](#registering-an-endpoint)) fails with
   `delivery failed: signing secret unreadable` and is never sent.
@@ -885,7 +889,9 @@ given up on about a day after it was sent.
   off).
 - **Redeliver** replays a recorded delivery — same endpoint, event, and
   payload — as a **new** ledger row. History is immutable; a redelivery never
-  overwrites the original failed attempt. A delivery whose endpoint was
+  overwrites the original failed attempt. The original row is stamped
+  `redelivered_at`, so **Redeliver failed** does not send it a second time.
+  A delivery whose endpoint was
   deleted can't be redelivered and shows no button
   ([Delete an endpoint](#delete-an-endpoint)).
 
@@ -925,13 +931,39 @@ Which deliveries it sends again:
 - **Each one once.** A row sent again, by this button or by its own
   **Redeliver**, is marked as such (`redelivered_at`), and pressing the
   button again does not resend it. Two admins pressing at once can't both
-  send it either.
+  send it either. A retraction resent from the
+  [governance trail](governance-dashboard.md) is not marked, but its resend
+  is a later delivery of the same document, so the rule above leaves the
+  failed row out.
 - **100 at a time, two seconds apart**, so a receiver that was rate-limiting
   isn't handed the whole backlog at once and tripped again. If the flash
   says more remain, press it again.
 
 Each resend goes through the same path as **Redeliver**: a new delivery row
 with the same event and payload, signed with the endpoint's current secret.
+
+The form is shown on each endpoint's row to admins only, and not while that
+endpoint's edit form is open. The time is read as UTC.
+
+What can go wrong (the flash text):
+
+- **"Enable this endpoint first: deliveries to a disabled endpoint aren't
+  sent."** The endpoint is still off (auto-disabled or unticked). Tick
+  **Active**, save, and press again.
+- **"Enter the date and time to redeliver from."** The **Failed since (UTC)**
+  field was empty or not a date and time.
+- **"No failed deliveries to send again since then. Events from while the
+  endpoint was disabled were never recorded: re-announce the site, or have
+  the receiver read /api/sync."** Nothing matched: every failed row since
+  that time was already sent again, superseded by a later delivery of its
+  document, or for a document no longer published. Pick an earlier time, or
+  catch the receiver up as described below.
+- **"Queued N failed deliveries to send again. More remain: redeliver again
+  for the next batch."** More rows matched than one press sends (100 by
+  default). Press it again once the receiver has taken these.
+- **"Couldn't redeliver that webhook."** The endpoint was deleted after the
+  page loaded, or you no longer hold the admin role on this site. Reload the
+  page.
 
 **What it can't recover:** events dispatched while the endpoint was off. A
 disabled endpoint gets no delivery row for them (only retractions are still
@@ -973,6 +1005,10 @@ config :kiln_cms, KilnCMS.Webhooks, auto_disable_after: 10
 
 # Delivery ledger retention, in days (default 30)
 config :kiln_cms, :webhooks, delivery_retention_days: 30
+
+# Redeliver failed: rows sent per press (default 100) and seconds between
+# two of them (default 2)
+config :kiln_cms, KilnCMS.Webhooks.Redelivery, cap: 100, spacing: 2
 
 # SSRF guard (see config/prod.exs for the production defaults)
 config :kiln_cms, KilnCMS.Webhooks.SafeUrl,

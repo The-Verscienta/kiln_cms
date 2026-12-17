@@ -77,7 +77,12 @@ history (#338) together per content item. Admin-only.
     endpoint has since been deleted keeps the masked URL,
     marked "(deleted endpoint)", and has no Redeliver button. See
     [webhooks.md](webhooks.md#retractions-are-exempt). A trashed document's
-    trail is still reachable for this reason.
+    trail is still reachable for this reason. After an outage that left many
+    documents' retractions undelivered to one endpoint, **Redeliver failed**
+    on that endpoint's row at `/editor/webhooks` resends them in one go
+    ([Recover after an auto-disable](webhooks.md#recover-after-an-auto-disable)).
+    A resend from here counts as a later delivery of the document, so
+    **Redeliver failed** does not send that row again.
   - **Export trail (JSON / CSV)** — downloadable compliance records of the
     timeline + consents: JSON carries the full structure (diffs, chain
     verdict); CSV is the flat spreadsheet-friendly twin
