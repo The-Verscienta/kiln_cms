@@ -139,6 +139,9 @@ defmodule KilnCMS.Application do
       # rate-limit refusal can tell a real key from a forged one without a
       # database read (#2245). Before the Endpoint: the plugs write to it.
       KilnCMS.Security.ApiKeyTrip,
+      # Each API key's last-use write, at most once an hour per key on this
+      # node (#2523). Before the Endpoint: the plugs call it.
+      KilnCMS.Accounts.ApiKeyUse,
       # Search-engine claims checked against DNS (#2254): the per-address
       # result cache, the single-flight table and a capped lookup supervisor.
       # Before the Endpoint, so the first request can already start a lookup;

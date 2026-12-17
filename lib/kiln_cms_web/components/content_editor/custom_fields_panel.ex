@@ -777,6 +777,11 @@ defmodule KilnCMSWeb.ContentEditor.CustomFieldsPanel do
        when type in @list_input_types,
        do: GroupRows.posted(form, name)
 
+  # A list of people (#2681) reads what was posted, as a scalar list does, so
+  # a person just picked shows before the next save.
+  defp input_value(form, %{field_type: :user, multiple: true, name: name}),
+    do: GroupRows.posted(form, name)
+
   # A map or list in a field drawn as one scalar control (stored outside a
   # save, #3687) draws as empty rather than crashing the input.
   defp input_value(form, definition),

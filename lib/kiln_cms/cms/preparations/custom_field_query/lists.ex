@@ -3,7 +3,11 @@ defmodule KilnCMS.CMS.Preparations.CustomFieldQuery.Lists do
   The `custom_filter` operators of a `multiple` scalar custom field (#2289): a
   list of phrases or terms, numbers, dates, times, links, email addresses,
   phone numbers, colors or slugs, or of a plugin field type that takes lists
-  (#2680) (`KilnCMS.CMS.ScalarLists.types/0`). A held list
+  (#2680) (`KilnCMS.CMS.ScalarLists.types/0`), and a `:user` field holding
+  several people (#2681, `KilnCMS.CMS.PeopleLists`), whose items are account
+  ids matched as text. A private field such as that one is only reachable for
+  a reader who may see it: `CustomFieldQuery` refuses it as an unknown field
+  for everyone else. A held list
   (`KilnCMS.CMS.FieldDefinition.held_list?/1`) never reaches here:
   `CustomFieldQuery` refuses it first.
 

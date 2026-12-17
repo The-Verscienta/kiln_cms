@@ -61,6 +61,32 @@ Long form: [docs/changelog/unreleased.md](docs/changelog/unreleased.md) —
 the Unreleased entries as they were written when each change merged.
 Every summary line below that was shortened links to its own entry there.
 
+### Upgrade notes
+
+- **One migration adds a nullable `api_keys.last_used_at` column. Existing keys start with no recorded use, so right after the upgrade the security posture's API keys check shows every key created more than 90 days ago as unused (Review) until that key's next request.**
+  No new setting, nothing breaking.
+  ([#2523](https://github.com/The-Verscienta/kiln_cms/issues/2523) · [long form](docs/changelog/unreleased.md#api-key-last-used-upgrade))
+
+### Added
+
+- **API keys record when they were last used, shown in a new Last used column on Operations → API keys; the security posture's API keys check now flags a key not used for 90 days, instead of any key created more than 180 days ago.**
+  A use is recorded at most once an hour per key, and recording it never fails a request.
+  ([#2523](https://github.com/The-Verscienta/kiln_cms/issues/2523) · [long form](docs/changelog/unreleased.md#api-key-last-used))
+- **The Security notices for Kiln posture check (`core.security_notices`) and System's Updates card now match notices that name the plugin SDK (`kiln_plugin`) against the SDK version Kiln bundles; a covering notice is Fix now at any severity (ADR 0117).**
+  ([#2626](https://github.com/The-Verscienta/kiln_cms/issues/2626) · [long form](docs/changelog/unreleased.md#sdk-security-notices))
+- **A person (`:user`) custom field can hold several people, in order, each person once, with `min_items`/`max_items`; someone who leaves the site stays listed as Unavailable until an editor removes them.**
+  No migration; the list is stored in the existing custom fields.
+  ([#2681](https://github.com/The-Verscienta/kiln_cms/issues/2681) · [long form](docs/changelog/unreleased.md#people-list-field))
+- **List fields (lists of values, multiple selects, lists of people) can be content list columns, with Has, Doesn't have and Number of items filters; CSV export joins the items with "; " and guards each one, and JSON export gives an array.**
+  ([#2679](https://github.com/The-Verscienta/kiln_cms/issues/2679) · [long form](docs/changelog/unreleased.md#list-field-columns))
+- **Formulas, title templates and slug patterns read list fields: `sum`, `avg` (new), `min`, `max` and `count` (new) use every item, and text joins the items with ", ".**
+  ([#2682](https://github.com/The-Verscienta/kiln_cms/issues/2682) · [long form](docs/changelog/unreleased.md#formulas-read-lists))
+
+### Changed
+
+- **A formula, title template or slug pattern that reads a list field used to skip it as empty; it now reads the items. Stored values are not backfilled: each record picks up the new value on its next save.**
+  ([#2682](https://github.com/The-Verscienta/kiln_cms/issues/2682) · [long form](docs/changelog/unreleased.md#formulas-read-lists-change))
+
 ## [1.17.0] - 2026-12-17
 
 Long form: [docs/changelog/v1.17.0.md](docs/changelog/v1.17.0.md) —

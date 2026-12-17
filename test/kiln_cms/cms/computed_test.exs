@@ -498,4 +498,81 @@ defmodule KilnCMS.CMS.ComputedTest do
       end
     end
   end
+
+  describe "lists (#2682)" do
+    defp lists do
+      %{
+        fields: %{
+          "scores" => [3, 4.5, "2"],
+          "tags" => ["mint", "", "sage"],
+          "dates" => ["2026-03-08", "2026-01-15", "2026-12-01"],
+          "times" => ["2026-03-08T10:00:00", "2026-03-08", "2026-03-08T09:30:00"],
+          "stale" => 7,
+          "mixed" => [5, %{"stale" => "object"}, nil, "x"],
+          "gallery" => [%{"id" => "a", "url" => "/a.jpg"}],
+          "bonus" => 10
+        }
+      }
+    end
+
+    test "sum, avg, min and max spread a list's items" do
+      assert eval("{{ sum(scores) }}", lists()) == 9.5
+      assert eval("{{ sum(scores, bonus) }}", lists()) == 19.5
+      assert eval("{{ avg(scores) }}", lists()) == 9.5 / 3
+      assert eval("{{ min(scores) }}", lists()) == 2
+      assert eval("{{ max(scores, bonus) }}", lists()) == 10
+      assert eval("{{ avg(tags) }}", lists()) == nil
+    end
+
+    test "min and max apply a date-time's offset" do
+      ctx = %{fields: %{"at" => ["2026-03-08T23:00:00-05:00", "2026-03-09T01:00:00Z"]}}
+      assert eval("{{ max(at) }}", ctx) == "2026-03-08T23:00:00-05:00"
+      assert eval("{{ min(at) }}", ctx) == "2026-03-09T01:00:00Z"
+    end
+
+    test "count counts the non-blank items" do
+      assert eval("{{ count(tags) }}", lists()) == 2
+      assert eval("{{ count(scores, bonus, missing) }}", lists()) == 4
+      assert eval("{{ count(gallery) }}", lists()) == 1
+      assert eval("{{ count(missing) }}", lists()) == 0
+    end
+
+    test "min and max use dates when there are no numbers" do
+      assert eval("{{ min(dates) }}", lists()) == "2026-01-15"
+      assert eval("{{ max(dates) }}", lists()) == "2026-12-01"
+      # A date is its day's start; a date-time keeps its time.
+      assert eval("{{ min(times) }}", lists()) == "2026-03-08"
+      assert eval("{{ max(times) }}", lists()) == "2026-03-08T10:00:00"
+      # Numbers win when there are any.
+      assert eval("{{ max(dates, bonus) }}", lists()) == 10
+      assert eval("{{ format_date(max(dates), \"%Y\") }}", lists()) == "2026"
+    end
+
+    test "interpolation and the text functions join a list with \", \"" do
+      assert eval("{{ tags }} tea", lists()) == "mint, sage tea"
+      assert eval("{{ upcase(tags) }}", lists()) == "MINT, SAGE"
+      assert eval("{{ contains(tags, \"sage\") }}", lists()) == true
+      assert eval("{{ join(\" / \", tags, bonus) }}", lists()) == "mint / sage / 10"
+      assert eval("{{ concat(tags, \"!\") }}", lists()) == "mint, sage!"
+      assert eval("{{ scores }} pts", lists()) == "3, 4.5, 2 pts"
+      # A list of objects has no text, as before.
+      assert eval("{{ gallery }} x", lists()) == "x"
+      # A list holding nothing is absent: the label alone is no value.
+      assert eval("{{ none }} tea", %{fields: %{"none" => [""]}}) == nil
+    end
+
+    test "a stale bare value reads as a one-item list, a stale object as nothing" do
+      assert eval("{{ sum(stale) }}", lists()) == 7
+      assert eval("{{ count(stale) }}", lists()) == 1
+      assert eval("{{ sum(mixed) }}", lists()) == 5
+      assert eval("{{ count(mixed) }}", lists()) == 3
+      assert eval("{{ mixed }}", lists()) == [5, %{"stale" => "object"}, nil, "x"]
+      assert eval("{{ mixed }} !", lists()) == "5, x !"
+    end
+
+    test "a whole-template list is still the list itself" do
+      assert eval("{{ tags }}", lists()) == ["mint", "", "sage"]
+      assert Computed.to_text(["mint", "", "sage"]) == "mint, sage"
+    end
+  end
 end

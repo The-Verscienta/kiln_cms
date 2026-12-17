@@ -53,6 +53,8 @@ defmodule KilnCMSWeb.ApiKeyRotationController do
   defp authenticate_and_rotate(conn, plaintext) do
     case Accounts.actor_from_api_key(plaintext) do
       {:ok, actor} ->
+        # The presenting key was used (#2523), even if it is retired below.
+        KilnCMS.Accounts.ApiKeyUse.note(actor)
         rotate_as(conn, actor)
 
       :error ->

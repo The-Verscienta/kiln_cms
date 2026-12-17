@@ -65,8 +65,8 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
   # The types `multiple_field/1` asks "one or a list" of (a reference asks it
   # in `relationship_counts/1`), the list-capable types by the name a form
   # posts — looked up, never `String.to_atom/1` — and the typed scalar lists
-  # (#2289: numbers, dates, links, …).
-  @holds_types [:media, :group] ++ KilnCMS.CMS.ScalarLists.types()
+  # (#2289: numbers, dates, links, …), and a `:user` field's people (#2681).
+  @holds_types [:media, :group, :user] ++ KilnCMS.CMS.ScalarLists.types()
   @list_type_names Map.new(KilnCMS.CMS.Changes.ClearMultiple.list_types(), &{to_string(&1), &1})
   @typed_list_types KilnCMS.CMS.ScalarLists.typed()
 
@@ -2669,8 +2669,9 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
   attr :stored, :any, default: nil
   # `{label, name}` pairs, to name a reference's target type in the choices.
   attr :target_types, :list, default: []
-  # The labels of the computed fields whose formula reads this one: a formula
-  # skips a list, so making the field a list is worth a warning (#2289).
+  # The labels of the computed fields whose formula reads this one: making the
+  # field a list changes what they compute (each item counts, #2682), so the
+  # form says so (#2289).
   attr :formula_readers, :list, default: []
 
   # Single image or a gallery, for a `:media` field — or one row or repeating
@@ -2858,11 +2859,11 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
         :if={@formula_warning?}
         id={"#{@id}-formulas"}
         role="status"
-        class="mt-2 flex items-start gap-1.5 text-xs text-warning-ink"
+        class="mt-2 flex items-start gap-1.5 text-xs text-base-content/70"
       >
-        <.icon name="hero-exclamation-triangle" class="mt-px size-3.5 shrink-0" />
+        <.icon name="hero-information-circle" class="mt-px size-3.5 shrink-0" />
         {gettext(
-          "Read by a formula in %{fields}. A formula skips a list: sum, min, max and text leave this field out once it holds one.",
+          "Read by a formula in %{fields}. Once this field holds a list, sum, min and max use every item and text joins them with commas. Stored values are recomputed on each record's next save.",
           fields: Enum.join(@formula_readers, ", ")
         )}
       </p>
@@ -3833,6 +3834,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
   defp bounds_legend(:group, _target), do: gettext("How many rows")
   defp bounds_legend(:select, _target), do: gettext("How many terms")
   defp bounds_legend(:string, _target), do: gettext("How many items")
+  defp bounds_legend(:user, _target), do: gettext("How many people")
   defp bounds_legend(_type, _target), do: gettext("How many items")
 
   defp multiple_choices(:media, _target) do
@@ -3874,6 +3876,16 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
       {"true", gettext("Several terms"),
        gettext("As many as the editor picks, as tags, in the order they arrange them."),
        "hero-tag"}
+    ]
+  end
+
+  defp multiple_choices(:user, _target) do
+    [
+      {"false", gettext("One person"),
+       gettext("A single person on the site — an owner, a reviewer."), "hero-user"},
+      {"true", gettext("Several people"),
+       gettext("As many people as the editor picks, in the order they arrange them."),
+       "hero-user-group"}
     ]
   end
 
@@ -3931,6 +3943,12 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
     do:
       gettext(
         "Saving keeps only the first item of each list already filled in. The other items are removed from the content."
+      )
+
+  defp narrowing_warning(:user),
+    do:
+      gettext(
+        "Saving keeps only the first person of each list already filled in. The others are removed from the content; their accounts are not touched."
       )
 
   defp narrowing_warning(:select),

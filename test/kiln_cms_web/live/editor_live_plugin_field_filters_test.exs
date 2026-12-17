@@ -124,7 +124,8 @@ defmodule KilnCMSWeb.EditorLivePluginFieldFiltersTest do
       for name <- ~w(elpff_score elpff_weight elpff_toggle elpff_deadline elpff_tag),
           do: assert(has_element?(lv, "#field-filter-field option[value=#{name}]"))
 
-      refute has_element?(lv, "#field-filter-field option[value=elpff_tags]")
+      # A list of a plugin type is offered with the list's ops (#2679).
+      assert has_element?(lv, "#field-filter-field option[value=elpff_tags]")
       refute has_element?(lv, "#field-filter-field option[value=elpff_rating]")
 
       pick(lv, "elpff_score", "gte")

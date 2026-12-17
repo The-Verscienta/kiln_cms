@@ -286,8 +286,13 @@ defmodule KilnCMSWeb.BridgeSocket do
   # The key itself is never logged, and never leaves this function.
   defp authenticate(%{"api_key" => "kiln_" <> _ = key}) do
     case Accounts.actor_from_api_key(key) do
-      {:ok, actor} -> {:ok, actor}
-      :error -> :refused
+      # The key's last use, at most once an hour (#2523); best-effort.
+      {:ok, actor} ->
+        KilnCMS.Accounts.ApiKeyUse.note(actor)
+        {:ok, actor}
+
+      :error ->
+        :refused
     end
   end
 
@@ -412,6 +417,10 @@ defmodule KilnCMSWeb.BridgeSocket do
          :ok <- verify_api_key(actor),
          ct when not is_nil(ct) <- ContentTypes.get(state.type, state.org),
          :ok <- authorize_read(ct, state.id, actor, state.org) do
+      # A key still streaming is still in use (#2523): a long-lived socket is
+      # noted on each re-check, not only at connect. Once an hour at most.
+      KilnCMS.Accounts.ApiKeyUse.note(actor)
+
       {:ok,
        %{state | actor: actor, drafts?: drafts?(%{actor: actor, preview_token: nil}, state.org)}}
     else

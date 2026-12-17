@@ -34,6 +34,16 @@ defmodule KilnCMS.Slug.PatternTest do
       context = %{title: "X", date: ~U[2026-12-31 23:00:00Z]}
       assert Pattern.expand("archive-[yyyy]-[title]", context) == "archive-2026-x"
     end
+
+    test "a list field's items are joined, as a formula reads them (#2682)" do
+      fields = %{"herbs" => ["Mint", "", "Sage"], "sizes" => [38, 39], "geo" => [%{"a" => 1}]}
+      context = %{title: "Tea", custom_fields: fields}
+
+      assert Pattern.expand("[title]-[field:herbs]", context) == "tea-mint-sage"
+      assert Pattern.expand("[title]-[field:sizes]", context) == "tea-38-39"
+      # A list of maps has no text, as before.
+      assert Pattern.expand("[title]-[field:geo]", context) == "tea"
+    end
   end
 
   # #804. `[field:<name>]` gives every custom field a slugified scalar for free
@@ -165,9 +175,12 @@ defmodule KilnCMS.Slug.PatternTest do
                "/shop/guides/guide-2"
     end
 
-    test "non-scalar field values expand empty" do
-      assert Pattern.expand_path("/x/[field:tags]", %{custom_fields: %{"tags" => ["a", "b"]}}) ==
+    test "a map field value expands empty; a list is its items, one segment (#2682)" do
+      assert Pattern.expand_path("/x/[field:geo]", %{custom_fields: %{"geo" => %{"lat" => 1}}}) ==
                "/x"
+
+      assert Pattern.expand_path("/x/[field:tags]", %{custom_fields: %{"tags" => ["a", "b"]}}) ==
+               "/x/a-b"
     end
   end
 

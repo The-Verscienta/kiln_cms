@@ -780,6 +780,19 @@ defmodule KilnCMSWeb.McpTest do
     end
   end
 
+  # #2523: `/mcp` authenticates with its own plugs; the key's use is noted too.
+  test "a request records the key's last use", %{conn: conn} do
+    plaintext = mint(user(:viewer), :read)
+    {:ok, actor} = KilnCMS.Accounts.actor_from_api_key(plaintext)
+    key_id = actor.__metadata__.api_key.id
+    on_exit(fn -> KilnCMS.Accounts.ApiKeyUse.forget(key_id) end)
+
+    assert %{"result" => _} = conn |> rpc(plaintext, "tools/list") |> json_response(200)
+
+    assert %DateTime{} =
+             KilnCMS.Accounts.get_api_key!(key_id, authorize?: false).last_used_at
+  end
+
   describe "content link tools" do
     defp draft_post(editor, title) do
       KilnCMS.CMS.create_post!(

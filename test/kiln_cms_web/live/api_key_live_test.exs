@@ -284,6 +284,8 @@ defmodule KilnCMSWeb.ApiKeyLiveTest do
         KilnCMS.Accounts.actor_from_api_key(Ash.Resource.get_metadata(key, :plaintext_api_key))
 
       {:ok, successor} = KilnCMS.Accounts.rotate_api_key(actor: actor)
+      # A successor starts unused (#2523).
+      assert successor.last_used_at == nil
 
       {:ok, lv, _html} = conn |> log_in(admin) |> live(~p"/editor/api-keys")
 
@@ -292,6 +294,35 @@ defmodule KilnCMSWeb.ApiKeyLiveTest do
 
       assert lv |> element("#api-key-#{successor.id}") |> render() =~
                "Rotated from #{String.slice(key.id, 0, 8)}"
+    end
+
+    # #2523: "Never" until the key is used, then the date it last was.
+    test "the list shows each key's last use", %{conn: conn} do
+      admin = authed_user(:admin)
+
+      key =
+        KilnCMS.Accounts.mint_api_key!(
+          admin.id,
+          "used",
+          DateTime.add(DateTime.utc_now(), 30, :day),
+          actor: admin
+        )
+
+      {:ok, lv, html} = conn |> log_in(admin) |> live(~p"/editor/api-keys")
+      assert html =~ "Last used"
+      assert lv |> element("#api-key-#{key.id}") |> render() =~ "Never"
+
+      {:ok, actor} =
+        KilnCMS.Accounts.actor_from_api_key(Ash.Resource.get_metadata(key, :plaintext_api_key))
+
+      on_exit(fn -> KilnCMS.Accounts.ApiKeyUse.forget(key.id) end)
+      :ok = KilnCMS.Accounts.ApiKeyUse.note(actor)
+
+      {:ok, lv, _html} = conn |> log_in(admin) |> live(~p"/editor/api-keys")
+      row = lv |> element("#api-key-#{key.id}") |> render()
+      refute row =~ "Never"
+      assert row =~ Calendar.strftime(DateTime.utc_now(), "%Y-%m-%d")
+      assert row =~ "Recorded at most once an hour."
     end
 
     test "admin revokes a key", %{conn: conn} do

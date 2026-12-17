@@ -18,6 +18,11 @@ defmodule KilnCMSWeb.EditorLive.FieldCells do
       the roster is "Unavailable".
     * **select** shows the option's label, **media** its alt text or file name,
       **boolean** yes/no; the rest print as stored.
+    * a **list** (#2679: a scalar list, a multiple select, several people) is
+      each item resolved as the single field's would be. The list shows them
+      joined by ", " and shortened to the column; the CSV joins them with
+      "; ", each text item under the formula guard; the JSON is an array.
+      A value stored before the field was a list is a one-item list.
 
   `labels/5` builds the lookup; `value/3` resolves a cell to a typed value from
   it, `cell/3` formats that for the screen (shortened, "—" for blank, localised
@@ -117,6 +122,7 @@ defmodule KilnCMSWeb.EditorLive.FieldCells do
           | :unavailable
           | %{id: String.t(), label: String.t()}
           | %{file: String.t() | nil, alt: String.t() | nil}
+          | {:list, [typed()]}
 
   @doc "The text of `definition`'s cell on a record whose custom fields are `fields`."
   @spec cell(labels(), struct(), map()) :: String.t()
@@ -135,10 +141,28 @@ defmodule KilnCMSWeb.EditorLive.FieldCells do
   @spec value(labels(), struct(), map()) :: typed()
   def value(labels, definition, fields) do
     case Map.get(fields, definition.name) do
-      value when value in [nil, ""] -> nil
-      value -> resolve(labels, definition, value)
+      value when value in [nil, "", []] -> nil
+      value -> typed(labels, definition, value)
     end
   end
+
+  # A list (#2679) resolves item by item, blanks left out; nothing left is
+  # blank. A value stored before the field was a list is its one item.
+  defp typed(labels, %{multiple: true} = definition, value) do
+    item = Map.put(definition, :multiple, false)
+
+    value
+    |> List.wrap()
+    |> Enum.reject(&(&1 in [nil, ""]))
+    |> Enum.map(&resolve(labels, item, &1))
+    |> Enum.reject(&is_nil/1)
+    |> case do
+      [] -> nil
+      items -> {:list, items}
+    end
+  end
+
+  defp typed(labels, definition, value), do: resolve(labels, definition, value)
 
   defp resolve(labels, %{field_type: :reference}, value) do
     # `refs` is keyed by `ReferenceSnapshots.ids/1`, in lower case, and so is
@@ -172,6 +196,11 @@ defmodule KilnCMSWeb.EditorLive.FieldCells do
   defp resolve(_labels, _definition, _value), do: nil
 
   # The screen's text for a typed value.
+  defp display({:list, items}, definition) do
+    item = Map.put(definition, :multiple, false)
+    Enum.map_join(items, ", ", &display(&1, item))
+  end
+
   defp display(:unavailable, _definition), do: unavailable()
   defp display(true, _definition), do: gettext("Yes")
   defp display(false, _definition), do: gettext("No")
@@ -188,9 +217,15 @@ defmodule KilnCMSWeb.EditorLive.FieldCells do
   The typed value as one CSV cell: plain numbers stay numbers (so a negative
   one is not turned into text by the formula guard), booleans are `true` /
   `false`, a reference is its readable label, media its file name, and
-  anything that cannot be shown is "Unavailable".
+  anything that cannot be shown is "Unavailable". A list (#2679) is one
+  cell: its items joined with "; ", each text item under the CSV formula
+  guard (`KilnCMSWeb.CSV.guard/1`), so no item can start a formula wherever
+  it sits in the cell.
   """
   @spec csv_value(typed()) :: nil | number() | boolean() | String.t()
+  def csv_value({:list, items}),
+    do: Enum.map_join(items, "; ", &(&1 |> csv_value() |> KilnCMSWeb.CSV.guard()))
+
   def csv_value(%{id: _id, label: label}), do: label
   def csv_value(%{file: file}), do: file || unavailable()
   def csv_value(:unavailable), do: unavailable()
@@ -199,9 +234,15 @@ defmodule KilnCMSWeb.EditorLive.FieldCells do
   @doc """
   The typed value for JSON: a reference is `%{id, label}` and one that cannot
   be shown is `%{id: nil, label: "Unavailable"}` (never the stored snapshot's
-  id), media is its file name, the rest as `csv_value/1`.
+  id), media is its file name, a list (#2679) an array of its items so typed,
+  the rest as `csv_value/1`.
   """
   @spec json_value(typed(), struct()) :: term()
+  def json_value({:list, items}, definition) do
+    item = Map.put(definition, :multiple, false)
+    Enum.map(items, &json_value(&1, item))
+  end
+
   def json_value(:unavailable, %{field_type: :reference}),
     do: %{id: nil, label: unavailable()}
 

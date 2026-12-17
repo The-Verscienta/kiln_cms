@@ -11,6 +11,9 @@ defmodule KilnCMSWeb.Plugs.RememberApiKey do
   under a `Bearer` scheme in any case, across every `authorization` value.
   Anything else is not what it verified, and is ignored. Runs after it, so a
   refused key never gets here.
+
+  It also notes the key's last use (`KilnCMS.Accounts.ApiKeyUse`, #2523), at
+  most once an hour, as `KilnCMSWeb.Plugs.ApiKeyAuth` does on `/api`.
   """
   @behaviour Plug
 
@@ -20,7 +23,9 @@ defmodule KilnCMSWeb.Plugs.RememberApiKey do
   @impl true
   def call(conn, _opts) do
     with {:ok, key} <- KilnCMSWeb.Plugs.ApiKeyAuth.presented_key(conn) do
-      KilnCMS.Security.ApiKeyTrip.remember(key, Ash.PlugHelpers.get_actor(conn))
+      actor = Ash.PlugHelpers.get_actor(conn)
+      KilnCMS.Security.ApiKeyTrip.remember(key, actor)
+      KilnCMS.Accounts.ApiKeyUse.note(actor)
     end
 
     conn
