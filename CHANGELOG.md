@@ -61,6 +61,11 @@ Long form: [docs/changelog/unreleased.md](docs/changelog/unreleased.md) —
 the Unreleased entries as they were written when each change merged.
 Every summary line below that was shortened links to its own entry there.
 
+### Fixed
+
+- **The security log no longer records a false `role_granted` when the billing recompute or the legacy carry meets a membership that already exists; the event named that row's role, which could be `admin`. Nothing was granted.**
+  ([#3921](https://github.com/The-Verscienta/kiln_cms/pull/3921) · [long form](docs/changelog/unreleased.md#upsert-role-granted))
+
 ## [1.16.1] - 2026-12-16
 
 Long form: [docs/changelog/v1.16.1.md](docs/changelog/v1.16.1.md) —
