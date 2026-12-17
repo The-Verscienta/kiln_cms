@@ -11,9 +11,9 @@
   [#3503](https://github.com/The-Verscienta/kiln_cms/issues/3503) (the claim
   tally this reuses); [ADR 0095](0095-a-search-engine-claim-nothing-can-prove-counts-toward-the-404-guard-only-on-evidence-a-real-crawler-cannot-produce.md).
 - **Changelog** — the Unreleased section of [CHANGELOG.md](../../CHANGELOG.md),
-  under Changed ([long form](../changelog/unreleased.md#scanner-guard-browser-misses))
+  under Changed ([long form](../changelog/v1.16.1.md#scanner-guard-browser-misses))
   and Upgrade notes
-  ([long form](../changelog/unreleased.md#scanner-guard-browser-misses-upgrade)).
+  ([long form](../changelog/v1.16.1.md#scanner-guard-browser-misses-upgrade)).
 
 ## The problem
 
