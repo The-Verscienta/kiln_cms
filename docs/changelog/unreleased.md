@@ -11,7 +11,7 @@ carries the reasoning.
 
 - **Fly.io and DigitalOcean App Platform with an admin allowlist: a page's live connection is now judged on your own address as well as the page load's (#2494).** On a dual-stack network, list both your IPv4 and your IPv6 ranges, or the live connection may arrive over the family you didn't list and be refused.
   - `x-kiln-client-ip` is now reserved: Kiln strips it from every request, on every deployment. If your own proxy set a header by that name, it is now ignored.
-  - No migration, no new setting. Deployments without `CLIENT_IP_HEADER` are unchanged. See [On Fly.io and DigitalOcean App Platform](../admin-allowlist.md#on-fly-io-and-digitalocean-app-platform).
+  - No migration, no new setting. Deployments without `CLIENT_IP_HEADER` are unchanged. See *On Fly.io and DigitalOcean App Platform* in [admin-allowlist.md](../admin-allowlist.md).
 
 <a id="new-alert-kinds-webhook-only-upgrade"></a>
 
