@@ -592,6 +592,27 @@ defmodule KilnCMSWeb.ChallengeAuthTest do
              ]
     end
 
+    test "past the account-wide ceiling, a fresh range is asked, known and unknown alike" do
+      enable!(api_sign_in: true)
+      known = email()
+      unknown = email()
+      user!(known)
+
+      for address <- [known, unknown],
+          _ <- 1..Challenge.threshold(:api_account_ceiling),
+          do: api_sign_in(elem(client_conn(build_conn()), 0), address, "wrong")
+
+      seen =
+        assert_indistinguishable(
+          fn -> api_sign_in(elem(client_conn(build_conn()), 0), known, @password) end,
+          fn -> api_sign_in(elem(client_conn(build_conn()), 0), unknown, @password) end,
+          [known, unknown]
+        )
+
+      assert [%{"code" => "challenge_required"}] = Jason.decode!(seen.body)["errors"]
+      refute AccountThrottle.sign_in_paused?(known)
+    end
+
     test "known and unknown addresses spent from one range get the same answer from another" do
       enable!(api_sign_in: true)
       known = email()

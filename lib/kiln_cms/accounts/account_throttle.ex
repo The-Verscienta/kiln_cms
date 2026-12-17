@@ -403,6 +403,14 @@ defmodule KilnCMS.Accounts.AccountThrottle do
   end
 
   @doc """
+  The per-account sign-in budget `consume/1` enforces in a window, as
+  configured: what `KilnCMS.Challenge.threshold(:api_account_ceiling)` must
+  stay below.
+  """
+  @spec sign_in_budget() :: pos_integer()
+  def sign_in_budget, do: budget()
+
+  @doc """
   Spends one of this identifier's sign-in attempts that need no
   human-verification challenge (#2249): `:free` while fewer than `free` have
   been spent in the account window, `:spent` from then on.

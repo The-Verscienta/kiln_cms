@@ -350,22 +350,39 @@ defmodule KilnCMS.Challenge.CrowdPressureTest do
       refute_received {:challenge_verify, _, _}
     end
 
-    test "is asked for its network's pressure only while api_sign_in is on" do
-      pressure!(:network)
+    test "from IPv6, is asked for its /56's pressure only while api_sign_in is on" do
+      for n <- 1..SignInVelocity.threshold(:network_challenge),
+          do: fail!(email(), "2001:db8:42:#{n}::1")
+
+      # Inside the same /56: the fourth group's first byte stays 00.
+      v6 = fn ->
+        "2001:db8:42:#{Integer.to_string(0x20 + rem(System.unique_integer([:positive]), 0xD0), 16)}::9"
+      end
 
       enable!(api_sign_in: false)
-      assert Gate.sign_in(context(ip(), surface: :api), email(), nil) == :ok
+      assert Gate.sign_in(context(v6.(), surface: :api), email(), nil) == :ok
 
       enable!(api_sign_in: true)
-      assert Gate.sign_in(context(ip(), surface: :api), email(), nil) == {:refuse, :required}
+      assert Gate.sign_in(context(v6.(), surface: :api), email(), nil) == {:refuse, :required}
 
       user = user!()
 
       assert %ChallengeRequired{reason: :required} =
-               refusal(sign_in(to_string(user.email), @password, ip(), surface: :api))
+               refusal(sign_in(to_string(user.email), @password, v6.(), surface: :api))
 
       # A network under no pressure is not asked.
-      assert Gate.sign_in(context("198.51.100.77", surface: :api), email(), nil) == :ok
+      assert Gate.sign_in(context("2001:db8:43::9", surface: :api), email(), nil) == :ok
+    end
+
+    test "from IPv4, is never asked for its /24's pressure: a /24 is often shared" do
+      pressure!(:network)
+      enable!(api_sign_in: true)
+
+      assert Gate.sign_in(context(ip(), surface: :api), email(), nil) == :ok
+      assert {:ok, _} = sign_in(to_string(user!().email), @password, ip(), surface: :api)
+
+      # The browser from the same /24 still is.
+      assert Gate.sign_in(context(ip()), email(), nil) == {:refuse, :required}
     end
   end
 

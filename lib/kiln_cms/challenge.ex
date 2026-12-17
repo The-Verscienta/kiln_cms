@@ -189,6 +189,12 @@ defmodule KilnCMS.Challenge do
 
     * `account_threshold: 3` — sign-in attempts on one submitted address in
       the account budget's window (`KilnCMS.Accounts.AccountThrottle`, 15 min);
+    * `api_account_ceiling: 10` — sign-in attempts on one submitted address,
+      from every door and client range together, past which the API sign-in
+      asks for a challenge however few came from its own range. Always held
+      below the account's budget (`KilnCMS.Accounts.AccountThrottle`, 20), so
+      rotating client ranges cannot spend that budget, and pause the
+      account, without meeting a challenge;
     * `ip_threshold: 5` — failed sign-ins from one client address in
       `ip_window` (15 min);
     * `ip_closed_after` — failed sign-ins from one address past which a provider
@@ -627,6 +633,12 @@ defmodule KilnCMS.Challenge do
   @doc "A threshold or window from the operator's configuration (see the moduledoc)."
   @spec threshold(atom()) :: pos_integer()
   def threshold(:account), do: positive(:account_threshold, 3)
+
+  def threshold(:api_account_ceiling) do
+    below_budget = max(KilnCMS.Accounts.AccountThrottle.sign_in_budget() - 1, 1)
+    min(positive(:api_account_ceiling, 10), below_budget)
+  end
+
   def threshold(:ip), do: positive(:ip_threshold, 5)
   def threshold(:ip_window), do: positive(:ip_window, :timer.minutes(15))
   def threshold(:ip_closed_after), do: positive(:ip_closed_after, threshold(:ip) * 4)

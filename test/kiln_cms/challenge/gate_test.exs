@@ -446,6 +446,57 @@ defmodule KilnCMS.Challenge.GateTest do
       assert Gate.sign_in(context("2001:db8:5:7::1", :api), address, nil) == :ok
     end
 
+    test "rotating ranges meets a challenge once the address passes the account-wide ceiling" do
+      address = email()
+      ceiling = Challenge.threshold(:api_account_ceiling)
+      assert ceiling == 10
+      assert ceiling < AccountThrottle.sign_in_budget()
+
+      # Three ranges spend their three each, a fourth its first: ten in all.
+      for range <- 1..3,
+          _ <- 1..Challenge.threshold(:account),
+          do: assert(Gate.sign_in(context("198.51.#{range}.10", :api), address, nil) == :ok)
+
+      assert Gate.sign_in(context("198.51.4.10", :api), address, nil) == :ok
+
+      # The eleventh, from a range that has tried nothing.
+      assert Gate.sign_in(context("198.51.5.10", :api), address, nil) == {:refuse, :required}
+    end
+
+    test "known and unknown addresses meet the ceiling alike" do
+      known = email()
+
+      Ash.Seed.seed!(KilnCMS.Accounts.User, %{
+        email: known,
+        hashed_password: Bcrypt.hash_pwd_salt("password123456"),
+        confirmed_at: DateTime.utc_now(),
+        role: :editor
+      })
+
+      unknown = email()
+
+      verdicts =
+        for address <- [known, unknown] do
+          for n <- 1..Challenge.threshold(:api_account_ceiling),
+              do: Gate.sign_in(context("198.51.#{n}.20", :api), address, nil)
+
+          Gate.sign_in(context("198.51.100.20", :api), address, nil)
+        end
+
+      assert verdicts == [{:refuse, :required}, {:refuse, :required}]
+    end
+
+    test "the ceiling stays below the account's sign-in budget, however it is configured" do
+      original = Application.get_env(:kiln_cms, AccountThrottle, [])
+      Application.put_env(:kiln_cms, AccountThrottle, Keyword.put(original, :budget, 6))
+      on_exit(fn -> Application.put_env(:kiln_cms, AccountThrottle, original) end)
+
+      assert Challenge.threshold(:api_account_ceiling) == 5
+
+      enable!(api_sign_in: true, api_account_ceiling: 50)
+      assert Challenge.threshold(:api_account_ceiling) == 5
+    end
+
     test "every API attempt still counts towards the browser's account-wide allowance" do
       address = email()
 

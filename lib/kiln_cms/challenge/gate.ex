@@ -38,9 +38,11 @@ defmodule KilnCMS.Challenge.Gate do
       range do not make an app signing people in from another range draw a
       widget it may have no way to show; a sign-in completed from a range
       clears that range's count (`forgive_sign_in/2`). Every attempt still
-      counts towards the browser's account-wide allowance, and the account's
-      own budget (`AccountThrottle`, 20 a window across every door) is the
-      same either way.
+      counts towards the browser's account-wide allowance, and the API
+      sign-in asks too once that account-wide count passes
+      `api_account_ceiling` (10), so rotating ranges cannot spend the
+      account's own budget (`AccountThrottle`, 20 a window across every
+      door) unchallenged.
     * **client address** — `ip_threshold` attempts from the caller's address,
       read from the request context every door attaches
       (`KilnCMS.Security.AuthEvents`), and counted per
@@ -59,7 +61,12 @@ defmodule KilnCMS.Challenge.Gate do
       * *client network*: `network_pressure/1`, the caller's network has
         failed sign-ins on `network_challenge` (10) different addresses in its
         window that none of them has since resolved. Read on the browser
-        sign-in, and on the API sign-in while `api_sign_in` is on;
+        sign-in, and on the API sign-in from an IPv6 client while
+        `api_sign_in` is on. Not from an IPv4 client: a `/24` is often shared
+        (a cloud host's range, carrier-grade NAT), so a neighbour's failures
+        could make every app signing people in from it ask for a widget it
+        cannot show. An IPv6 `/56` is usually one customer, and rotating
+        addresses inside it is cheap;
       * *installation*: `instance_pressure/0`, failed sign-ins across the
         whole installation are past the platform alert's thresholds. Read on
         the browser sign-in only: a headless client usually cannot draw the
@@ -71,8 +78,8 @@ defmodule KilnCMS.Challenge.Gate do
       pressure: it has completed a sign-in to that account before. The
       cookie lifts nothing else — the account and address allowances and the
       account's budget hold it like any other browser — and it is opened only
-      under pressure, whatever the address, so a cookie for one account with
-      another account's address costs exactly what no cookie costs.
+      under pressure, whatever the address: the work depends on whether a
+      cookie is present, never on the address typed.
 
   All of it applies only where this gate does at all (a usable provider):
   with none, crowd pressure is counted and alerted on, and asks nothing.
@@ -308,13 +315,23 @@ defmodule KilnCMS.Challenge.Gate do
   # range's API sign-ins to the same address ask for a challenge. The
   # account-wide count is charged by both doors either way, so what the browser
   # sees is what it saw before.
+  #
+  # Per range alone, rotating ranges would get three free attempts from each
+  # and could spend the account's whole budget (`AccountThrottle`, 20) without
+  # meeting a challenge, which pauses the account. So the API sign-in also
+  # asks once the account-wide count passes `api_account_ceiling` (10).
   defp spend_free_account(context, identifier, range) do
     free = Challenge.threshold(:account)
-    account_wide = AccountThrottle.spend_free_attempt(identifier, free)
 
-    if is_binary(range) and surface(context) == :api,
-      do: AccountThrottle.spend_free_api_attempt(identifier, range, free),
-      else: account_wide
+    if is_binary(range) and surface(context) == :api do
+      account_wide =
+        AccountThrottle.spend_free_attempt(identifier, Challenge.threshold(:api_account_ceiling))
+
+      per_range = AccountThrottle.spend_free_api_attempt(identifier, range, free)
+      if :spent in [account_wide, per_range], do: :spent, else: :free
+    else
+      AccountThrottle.spend_free_attempt(identifier, free)
+    end
   end
 
   # Whether the client network or the whole installation is under pressure,
@@ -345,10 +362,26 @@ defmodule KilnCMS.Challenge.Gate do
   defp pressure_event(:instance), do: :instance_pressure
 
   # The network axis is read on the browser sign-in, and on the API sign-in
-  # while `api_sign_in` is on. A door that names neither never reads it.
+  # from an IPv6 client while `api_sign_in` is on. A door that names neither
+  # never reads it.
   defp network_pressure_read?(config, context) do
-    (browser?(context) or api_door?(config, context)) and
+    (browser?(context) or (api_door?(config, context) and ipv6_client?(context))) and
       SignInVelocity.network_pressure(context) == :challenge
+  end
+
+  # An IPv4-mapped address is the IPv4 client it wraps.
+  defp ipv6_client?(context) do
+    case client_ip(context) do
+      ip when is_binary(ip) ->
+        case :inet.parse_address(String.to_charlist(ip)) do
+          {:ok, {0, 0, 0, 0, 0, 0xFFFF, _high, _low}} -> false
+          {:ok, address} -> tuple_size(address) == 8
+          {:error, _invalid} -> false
+        end
+
+      nil ->
+        false
+    end
   end
 
   # Installation-wide pressure is the browser sign-in's alone: a headless
