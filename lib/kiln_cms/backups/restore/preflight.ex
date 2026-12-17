@@ -22,7 +22,14 @@ defmodule KilnCMS.Backups.Restore.Preflight do
        (`KilnCMS.Backups.Restore.Set`, `KilnCMS.Backups.Verify`).
     4. A dump whose checks passed: its contents list and migration versions
        (`KilnCMS.Backups.Restore.Archive`).
-    5. The migration files this release ships, the database facts
+    5. An encrypted component (#3824, ADR 0112), only with a key
+       (`--identity-file`, else the configured key in key mode;
+       `KilnCMS.Backups.Restore.Key`): each file is decrypted in full into
+       nothing first, then a dump's plaintext is streamed into `pg_restore`'s
+       standard input for the steps above
+       (`KilnCMS.Backups.Restore.Decrypt`). Without a key it blocks, as
+       before. A key on a node without ML-KEM-768 blocks too.
+    6. The migration files this release ships, the database facts
        (`KilnCMS.Backups.Restore.DatabaseFacts`), and the host
        (`KilnCMS.Backups.Restore.LocalFacts`).
 
@@ -34,6 +41,10 @@ defmodule KilnCMS.Backups.Restore.Preflight do
     * Every database read, the run and lock included, is in a read-only
       transaction that is always rolled back.
     * Files are listed, `lstat`ed and read. Nothing is opened for writing.
+      An encrypted file's plaintext exists only in this VM's memory and on
+      the way into `pg_restore`'s standard input. The key file is read in
+      the bounded process, after the crash file is off, and only its parsed
+      identity is kept.
     * `pg_restore` and `df` get no connection settings or secrets, and the
       kernel refuses what they write to a regular file
       (`KilnCMS.Backups.Restore.Reader`). These are limits, not a sandbox.
@@ -70,13 +81,15 @@ defmodule KilnCMS.Backups.Restore.Preflight do
   """
 
   alias KilnCMS.Backups
-  alias KilnCMS.Backups.{Chain, DirId, Run, Verify}
+  alias KilnCMS.Backups.{Chain, Crypt, DirId, Run, Verify}
 
   alias KilnCMS.Backups.Restore.{
     Archive,
     Bounded,
     CrashFiles,
     DatabaseFacts,
+    Decrypt,
+    Key,
     LocalFacts,
     Migrations,
     Reader,
@@ -91,11 +104,19 @@ defmodule KilnCMS.Backups.Restore.Preflight do
   @list_limits [max_bytes: 32 * 1024 * 1024, max_lines: 500_000, timeout: 120_000]
   # About 40 bytes a row: far more migrations than any site has.
   @versions_limits [max_bytes: 4 * 1024 * 1024, max_lines: 100_000, timeout: 120_000]
+  # From standard input `pg_restore` can't seek: to find one table's data it
+  # reads, and the reader decrypts, the dump up to it, often nearly all of
+  # it. So a read of a decrypted dump gets a second for each
+  # `@stdin_bytes_per_s` of plaintext on top of its timeout (a slow host's
+  # decryption is still far faster). The command's deadline bounds the sum.
+  @stdin_bytes_per_s 4 * 1024 * 1024
 
   @type target :: {:stamp, String.t()} | {:id, String.t()}
 
   @type error ::
-          :not_found
+          :identity_file_unreadable
+          | :identity_file_invalid
+          | :not_found
           | :not_found_here
           | :id_needs_database
           | :read_refused
@@ -106,12 +127,15 @@ defmodule KilnCMS.Backups.Restore.Preflight do
   @doc """
   Check `target`, a checked stamp or run id.
 
-  Options: `:components` (default: what the backup has) and `:database`
-  (`:unavailable` when the repo couldn't be started: nothing then reads it).
+  Options: `:components` (default: what the backup has), `:database`
+  (`:unavailable` when the repo couldn't be started: nothing then reads it)
+  and `:identity_file` (the path of a key file to decrypt with; see
+  `KilnCMS.Backups.Restore.Key`).
 
   Test seams, each defaulting to the real one: `:dir`, `:pg_restore`,
   `:deadline`, `:crash_files` (`&CrashFiles.turn_off/0`), `:read_runs`
-  (`&Backups.list_runs/1`) and `:held_stamp` (`&Chain.fetch_held_stamp/0`).
+  (`&Backups.list_runs/1`), `:held_stamp` (`&Chain.fetch_held_stamp/0`) and
+  `:decryptor` (`&KilnCMS.Backups.Crypt.decrypt/2`).
   """
   @spec run(target(), keyword()) :: {:ok, Report.t()} | {:error, error()}
   def run(target, opts \\ []) do
@@ -133,6 +157,25 @@ defmodule KilnCMS.Backups.Restore.Preflight do
   end
 
   defp check(target, actor, opts) do
+    with {:ok, identity} <- identity(opts[:identity_file]) do
+      check(target, actor, identity, opts)
+    end
+  end
+
+  # Read here, in the bounded process, after the crash file is off. A key
+  # file that was given and can't be used ends the command; a configured key
+  # that can't be read only blocks an encrypted component.
+  defp identity(path) do
+    case Key.resolve(path) do
+      {:error, code} when code in [:identity_file_unreadable, :identity_file_invalid] ->
+        {:error, code}
+
+      identity_none_or_unreadable_key ->
+        {:ok, identity_none_or_unreadable_key}
+    end
+  end
+
+  defp check(target, actor, identity, opts) do
     ctx = %{
       # `pg_restore` starts in another directory, so a relative one won't do.
       dir: opts |> Keyword.get_lazy(:dir, &Backups.dir/0) |> Path.expand(),
@@ -141,7 +184,9 @@ defmodule KilnCMS.Backups.Restore.Preflight do
       pg_restore: Keyword.get(opts, :pg_restore, "pg_restore"),
       available?: opts[:database] != :unavailable,
       read_runs: Keyword.get(opts, :read_runs, &Backups.list_runs/1),
-      held_stamp: Keyword.get(opts, :held_stamp, &Chain.fetch_held_stamp/0)
+      held_stamp: Keyword.get(opts, :held_stamp, &Chain.fetch_held_stamp/0),
+      identity: identity,
+      decryptor: Keyword.get(opts, :decryptor, &Crypt.decrypt/2)
     }
 
     lookup = lookup(target, ctx)
@@ -274,12 +319,12 @@ defmodule KilnCMS.Backups.Restore.Preflight do
 
   defp files({:ok, set}, _held, _stamp, ctx) do
     {kinds, missing} = Rules.components(ctx.components, Set.kinds(set))
-    {refused, encrypted, usable} = components(set, kinds)
+    {refused, encrypted, usable} = components(set, kinds, ctx.identity)
     tool = if :db in kinds, do: Archive.tool(ctx.pg_restore), else: {:error, :not_needed}
 
     before = LocalFacts.files(set, usable)
     checked = checked(set, usable, tool, ctx)
-    {contents, versions} = archive(set, :db in usable and all_ok?(checked, :db), tool)
+    {contents, versions} = archive(set, :db in usable and all_ok?(checked, :db), tool, ctx)
     change = LocalFacts.compare(before, LocalFacts.files(set, usable))
 
     # What was checked may not be what is there now, so a change, or not
@@ -297,13 +342,14 @@ defmodule KilnCMS.Backups.Restore.Preflight do
       contents: contents,
       versions: versions,
       verified: verified,
-      checks: missing ++ refused ++ Rules.encrypted(encrypted) ++ found ++ checked ++ unchanged
+      checks: missing ++ refused ++ encrypted ++ found ++ checked ++ unchanged
     }
   end
 
-  # A block for each refused component, which components are encrypted, and
-  # the ones left to check.
-  defp components(set, kinds) do
+  # A block for each refused component, a block for each encrypted one there
+  # is no key for, and the ones left to check: with a key, an encrypted
+  # component is checked too.
+  defp components(set, kinds, identity) do
     refused =
       for kind <- kinds, {:refused, code} <- [set.components[kind]], do: Rules.refused(kind, code)
 
@@ -312,7 +358,19 @@ defmodule KilnCMS.Backups.Restore.Preflight do
         {kind, component.encrypted}
       end
 
-    {refused, encrypted, for({kind, false} <- Enum.sort(encrypted), do: kind)}
+    {blocked, usable} =
+      case identity do
+        {:ok, _identity} ->
+          {[], Map.keys(encrypted)}
+
+        :none ->
+          {Rules.encrypted(encrypted), for({kind, false} <- encrypted, do: kind)}
+
+        {:error, code} ->
+          {Rules.encrypted(encrypted, code), for({kind, false} <- encrypted, do: kind)}
+      end
+
+    {refused, blocked, Enum.sort(usable)}
   end
 
   defp unread(set, kinds, checks) do
@@ -340,7 +398,10 @@ defmodule KilnCMS.Backups.Restore.Preflight do
       dir: ctx.dir,
       held_stamp: fn -> {:ok, nil} end,
       command: &list(tool, &1, &2, &3, &4),
-      pg_restore_timeout: @list_limits[:timeout]
+      list_stdin: &list_stdin(tool, &1, &2, &3, &4),
+      pg_restore_timeout: @list_limits[:timeout],
+      identity: key(ctx),
+      decryptor: ctx.decryptor
     ]
 
     case Verify.run(Set.to_run(set, usable), opts) do
@@ -366,16 +427,49 @@ defmodule KilnCMS.Backups.Restore.Preflight do
   defp list({:error, _code}, _name, _args, _env, _opts),
     do: {:error, {:exit_status, "pg_restore", :timeout, ""}}
 
+  # What `Verify` runs to list a decrypted dump from its standard input: the
+  # `pg_restore` found above, never another.
+  defp list_stdin({:ok, tool}, _name, args, input, opts),
+    do: Verify.list_stdin(tool.exe, args, input, opts)
+
+  defp list_stdin({:error, :pg_restore_missing}, _name, _args, _input, _opts),
+    do: {:error, :pg_restore_missing}
+
+  defp list_stdin({:error, _code}, _name, _args, _input, _opts), do: {:error, :stopped}
+
+  defp key(%{identity: {:ok, identity}}), do: identity
+  defp key(_ctx), do: nil
+
   # Only a dump that passed every file check: reading a changed one proves
   # nothing.
-  defp archive(set, true, {:ok, tool}) do
-    {:ok, %{files: [%{name: name}]}} = set.components[:db]
+  # An encrypted one passed its full decryption among those checks, so its
+  # plaintext is read from standard input, once for each read.
+  defp archive(set, true, {:ok, tool}, ctx) do
+    {:ok, %{files: [%{name: name}], encrypted: encrypted?}} = set.components[:db]
     path = Path.join([set.dir, "db", name])
 
-    {Archive.contents(tool, path, @list_limits), Archive.versions(tool, path, @versions_limits)}
+    if encrypted? do
+      case Decrypt.plaintext(path, key(ctx), ctx.decryptor) do
+        {:ok, {length, _stream} = input} ->
+          {Archive.contents(tool, {:stdin, input}, stdin_limits(@list_limits, length)),
+           Archive.versions(tool, {:stdin, input}, stdin_limits(@versions_limits, length))}
+
+        {:error, _reason} ->
+          {{:error, :not_decrypted}, {:error, :not_decrypted}}
+      end
+    else
+      {Archive.contents(tool, path, @list_limits), Archive.versions(tool, path, @versions_limits)}
+    end
   end
 
-  defp archive(_set, _verified?, _tool), do: {{:error, :not_checked}, {:error, :not_checked}}
+  defp archive(_set, _verified?, _tool, _ctx),
+    do: {{:error, :not_checked}, {:error, :not_checked}}
+
+  @doc false
+  # Public for its test: the limits of a read of `length` bytes of plaintext.
+  @spec stdin_limits(keyword(), non_neg_integer()) :: keyword()
+  def stdin_limits(limits, length),
+    do: Keyword.update!(limits, :timeout, &(&1 + div(length, @stdin_bytes_per_s) * 1000))
 
   ## Everything else
 

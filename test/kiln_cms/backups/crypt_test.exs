@@ -258,6 +258,62 @@ defmodule KilnCMS.Backups.CryptTest do
     end
   end
 
+  describe "plaintext_size/2 (#3824)" do
+    alias KilnCMS.Backups.Crypt.Format
+
+    # A header of 100 bytes, a nonce, then sealed chunks.
+    defp size_for(plaintext) do
+      chunks = max(div(plaintext + 65_535, 65_536), 1)
+      100 + 16 + plaintext + 16 * chunks
+    end
+
+    test "is exact at every chunk boundary, from the layout alone" do
+      for plaintext <- [0, 1, 65_535, 65_536, 65_537, 131_071, 131_072, 131_073, 10_000_000] do
+        assert Crypt.plaintext_size(size_for(plaintext), 100) == {:ok, plaintext},
+               "#{plaintext} bytes"
+      end
+    end
+
+    test "refuses sizes no valid file has" do
+      # No nonce, or no tag after it.
+      for size <- [0, 99, 100, 115, 116, 131],
+          do: assert(Crypt.plaintext_size(size, 100) == :error)
+
+      # A final chunk shorter than its tag.
+      assert Crypt.plaintext_size(100 + 16 + 65_552 + 1, 100) == :error
+      assert Crypt.plaintext_size(100 + 16 + 65_552 + 15, 100) == :error
+      # An empty final chunk after a full one.
+      assert Crypt.plaintext_size(100 + 16 + 65_552 + 16, 100) == :error
+      # A header bigger than the file, or none.
+      assert Crypt.plaintext_size(50, 100) == :error
+      assert Crypt.plaintext_size(500, 0) == :error
+    end
+
+    test "header_size/1 finds the header through its MAC line, and only a whole one" do
+      header = "age-encryption.org/v1\n-> x y\nAAAA\n--- #{String.duplicate("A", 43)}\n"
+      assert Format.header_size(header <> "payload") == {:ok, byte_size(header)}
+      assert Format.header_size(header) == {:ok, byte_size(header)}
+      assert Format.header_size(binary_part(header, 0, byte_size(header) - 1)) == :error
+      assert Format.header_size("no header at all") == :error
+
+      big = "age-encryption.org/v1\n" <> String.duplicate("A", 1_048_576) <> "\n--- x\n"
+      assert Format.header_size(big) == :error
+    end
+
+    @tag skip: @without_ml_kem
+    test "matches what a real file decrypts to" do
+      identity = new_identity()
+
+      for plaintext <- [0, 1, 65_536, 65_537, 200_000] do
+        data = :crypto.strong_rand_bytes(plaintext)
+        file = encrypt(data, Crypt.to_recipient(identity))
+        {:ok, header} = Format.header_size(file)
+        assert Crypt.plaintext_size(byte_size(file), header) == {:ok, plaintext}
+        assert byte_size(decrypt(file, identity)) == plaintext
+      end
+    end
+  end
+
   describe "without ML-KEM" do
     @describetag skip: @ml_kem? && "this node has ML-KEM-768"
 

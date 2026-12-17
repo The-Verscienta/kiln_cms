@@ -139,6 +139,7 @@ image. That machine needs:
 | `ps` that takes `-o … -p`, or `/proc` | `db`, `media`, `all` | Lets the background loop of a run killed with `kill -9` stop the `pg_dump`, `tar` or `rclone` it left running, and check that the PID is still that program first. Without either it goes by the PID alone ([backups.md](backups.md#when-a-cron-run-is-killed-outright-2478)) |
 | `rclone` | Off-site copy | Only with `BACKUP_RCLONE_REMOTE` set |
 | `curl` | `BACKUP_PING_URL` | Only with that set |
+| `age` 1.3 or later, with `age-keygen` | Decrypting encrypted (`.age`) backups: `restore.sh db`, `drill` and `media`, and `backup.sh verify` with `BACKUP_ENCRYPTION_KEY_FILE` or `BACKUP_ENCRYPTION_KEY` set | Only to restore or verify encrypted backups; nothing writes one yet. Not in the image, which runs neither script. Debian 13's `age` package is 1.2.1 and Ubuntu 24.04's is older, and neither reads post-quantum keys: install an upstream release ([backups.md](backups.md#restoring-an-encrypted-backup)). Both scripts check for it before they decrypt, and refuse an older one. `bin/backup verify` and `bin/backup preflight` don't use it: they decrypt in the release's own VM |
 
 Disk: room in `BACKUP_DIR` for the retained backups, plus the file lists the
 media phase builds in `TMPDIR` (default `/tmp`). Both the script and the app

@@ -552,6 +552,17 @@ defmodule KilnCMS.Backups.Restore.PreflightTest do
       refute Enum.any?(report.checks, &(&1.id == :pg_restore))
     end
 
+    test "an encrypted component with no key names --identity-file", ctx do
+      imported!([Map.put(dump!(ctx.dir), :encrypted?, true)])
+      report = report!(ctx, decryptor: fn _, _ -> flunk("decrypted without a key") end)
+
+      assert [%{detail: detail}] =
+               Enum.filter(report.checks, &(&1.code == :encrypted and &1.result == :block))
+
+      assert detail =~ "--identity-file"
+      assert IO.iodata_to_binary(Report.text(report)) =~ "--identity-file"
+    end
+
     test "a stamp nothing has, and an id with no run", ctx do
       assert preflight(ctx) == {:error, :not_found}
       assert preflight(ctx, target: {:id, Ash.UUID.generate()}) == {:error, :not_found}
@@ -565,6 +576,192 @@ defmodule KilnCMS.Backups.Restore.PreflightTest do
       report = report!(ctx)
       assert Report.ok?(report)
       assert code!(report, :backup, :directory) == :other_directory
+    end
+  end
+
+  describe "an encrypted backup with a key (#3824)" do
+    alias KilnCMS.Backups.Crypt
+    alias KilnCMS.Backups.Crypt.Bech32
+    alias KilnCMS.Test.FakeAge
+
+    setup ctx do
+      crypt = Application.get_env(:kiln_cms, Crypt)
+
+      on_exit(fn ->
+        if crypt,
+          do: Application.put_env(:kiln_cms, Crypt, crypt),
+          else: Application.delete_env(:kiln_cms, Crypt)
+      end)
+
+      key =
+        "age-secret-key-pq-" |> Bech32.encode(:crypto.strong_rand_bytes(32)) |> String.upcase()
+
+      {:ok, identity} = Crypt.parse_identity(key)
+      key_dir = backup_dir!()
+      key_file = Path.join(key_dir, "key.txt")
+      File.write!(key_file, "# a key file\n#{key}\n")
+
+      {:ok, release} = Migrations.release()
+      plaintext = "PGDMP " <> :crypto.strong_rand_bytes(150_000)
+      File.write!(Path.join(key_dir, "plaintext"), plaintext)
+
+      %{
+        key: key,
+        identity: identity,
+        key_file: key_file,
+        key_dir: key_dir,
+        plaintext: plaintext,
+        release: release,
+        stdin_pg_restore: stdin_pg_restore!(ctx.stubs, key_dir, release)
+      }
+    end
+
+    # A pg_restore that answers only for the plaintext on its standard input,
+    # never for a path.
+    defp stdin_pg_restore!(stubs, key_dir, release) do
+      base = Path.join(stubs, "stdin_#{System.unique_integer([:positive])}")
+      File.mkdir_p!(base)
+      File.write!(Path.join(base, "list"), listing())
+      File.write!(Path.join(base, "copy"), copy_output(Enum.sort(release)))
+      path = Path.join(base, "pg_restore")
+
+      File.write!(path, """
+      #!/bin/sh
+      [ "$1" = --version ] && { echo 'pg_restore (PostgreSQL) 17.12'; exit 0; }
+      for arg; do case "$arg" in /*) exit 7 ;; esac; done
+      cmp -s - '#{key_dir}/plaintext' || exit 8
+      case "$1" in
+        --list) cat '#{base}/list' ;;
+        *) cat '#{base}/copy' ;;
+      esac
+      """)
+
+      File.chmod!(path, 0o755)
+      path
+    end
+
+    defp encrypted!(ctx, data, key_ids \\ []) do
+      {name, hex, bytes} =
+        file = write!(ctx.dir, "db", "kiln-db-#{stamp()}.dump.age", data)
+
+      sidecar!(ctx.dir, :db, [file])
+
+      imported!([
+        %{
+          kind: :db,
+          name: name,
+          bytes: bytes,
+          sha256: hex,
+          verified: true,
+          encrypted?: true,
+          key_ids: key_ids
+        }
+      ])
+    end
+
+    defp keyed(ctx, opts \\ []) do
+      Preflight.run(
+        {:stamp, stamp()},
+        Keyword.merge(
+          [
+            dir: ctx.dir,
+            pg_restore: ctx.stdin_pg_restore,
+            identity_file: ctx.key_file,
+            decryptor: FakeAge.decryptor()
+          ],
+          opts
+        )
+      )
+    end
+
+    defp written_files(dir) do
+      for path <- Path.wildcard(Path.join(dir, "**/*"), match_dot: true),
+          File.regular?(path),
+          into: MapSet.new(),
+          do: {path, File.stat!(path).size}
+    end
+
+    test "decrypts, lists and reads the migrations from standard input", ctx do
+      encrypted!(ctx, FakeAge.encrypt(ctx.plaintext, ctx.identity), [Crypt.key_id(ctx.identity)])
+      before = written_files(ctx.dir)
+
+      assert {:ok, report} = keyed(ctx)
+      assert Report.ok?(report), IO.iodata_to_binary(Report.text(report))
+      refute :encrypted in codes(report, :backup, :block)
+      assert code!(report, :backup, :decrypt) == :decrypted
+      assert written_files(ctx.dir) == before
+      refute IO.iodata_to_binary(Report.text(report)) =~ ctx.key
+      refute inspect(report) =~ ctx.key
+    end
+
+    test "with the key BACKUP_ENCRYPTION_KEY configures, and no file", ctx do
+      encrypted!(ctx, FakeAge.encrypt(ctx.plaintext, ctx.identity))
+
+      Application.put_env(:kiln_cms, Crypt,
+        mode: :key,
+        key_id: Crypt.key_id(ctx.identity),
+        key_source: {:file, %{"path" => ctx.key_file}}
+      )
+
+      assert {:ok, report} = keyed(ctx, identity_file: nil)
+      assert Report.ok?(report), IO.iodata_to_binary(Report.text(report))
+
+      # The key can't be read now: blocked, saying so.
+      File.rm!(ctx.key_file)
+      assert {:ok, report} = keyed(ctx, identity_file: nil)
+      assert :key_unreadable in codes(report, :backup, :block)
+    end
+
+    test "the wrong key blocks and names the keys the backup needs", ctx do
+      needed = "sha256:" <> String.duplicate("ab", 32)
+      encrypted!(ctx, FakeAge.encrypt(ctx.plaintext, needed), [needed])
+
+      assert {:ok, report} = keyed(ctx)
+      assert [%{values: values}] = Enum.filter(report.checks, &(&1.code == :wrong_key))
+      assert needed in values
+      refute Report.ok?(report)
+    end
+
+    test "a damaged file blocks, and nothing is listed", ctx do
+      file = FakeAge.encrypt(ctx.plaintext, ctx.identity)
+      encrypted!(ctx, binary_part(file, 0, byte_size(file) - 30))
+
+      assert {:ok, report} = keyed(ctx)
+      assert :encrypted_damaged in codes(report, :backup, :block)
+      refute Enum.any?(report.checks, &(&1.id == :pg_restore and &1.result == :ok))
+    end
+
+    test "a node without ML-KEM-768 blocks", ctx do
+      encrypted!(ctx, FakeAge.encrypt(ctx.plaintext, ctx.identity))
+      assert {:ok, report} = keyed(ctx, decryptor: FakeAge.decryptor(unavailable: true))
+      assert :no_ml_kem in codes(report, :backup, :block)
+    end
+
+    test "a read from standard input gets more time the bigger the dump" do
+      limits = [max_bytes: 1, max_lines: 1, timeout: 120_000]
+      assert Preflight.stdin_limits(limits, 0) == limits
+      assert Preflight.stdin_limits(limits, 4 * 1024 * 1024 - 1)[:timeout] == 120_000
+      # 4 GiB of plaintext: at 4 MiB/s, 1024 more seconds.
+      assert Preflight.stdin_limits(limits, 4 * 1024 * 1024 * 1024)[:timeout] == 1_144_000
+
+      assert Keyword.delete(Preflight.stdin_limits(limits, 10 ** 12), :timeout) ==
+               Keyword.delete(limits, :timeout)
+    end
+
+    test "a key file that can't be read, or isn't a key, ends the command", ctx do
+      encrypted!(ctx, FakeAge.encrypt(ctx.plaintext, ctx.identity))
+      marker = "KEYMARKER#{System.unique_integer([:positive])}"
+      File.write!(ctx.key_file, marker <> "\n")
+
+      log =
+        capture_log(fn ->
+          assert keyed(ctx) == {:error, :identity_file_invalid}
+
+          assert keyed(ctx, identity_file: Path.join(ctx.key_dir, "absent")) ==
+                   {:error, :identity_file_unreadable}
+        end)
+
+      refute log =~ marker
     end
   end
 

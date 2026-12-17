@@ -28,11 +28,43 @@ defmodule KilnCMS.Backups.Verify do
        (`Checksum.check_sidecar/2`).
     5. A dump whose digest matched: `pg_restore --list`, so its table of
        contents still reads. A missing `pg_restore` is a failure
-       (`:pg_restore_missing`), not a pass. An encrypted dump (`.age`,
-       `Artifact.encrypted?/1`, #3824) is not listed: its `:pg_restore`
-       check is `:skipped` with the code `:encrypted` ("listing needs the
-       key"), which fails nothing. Its digest, size and sidecar are checked as
-       for any file, since they are the ciphertext's. Nothing here decrypts.
+       (`:pg_restore_missing`), not a pass.
+
+  ## Encrypted files
+
+  An encrypted file (`.age`, `Artifact.encrypted?/1`, #3824, ADR 0112) has
+  its digest, size and sidecar checked as any file, since they are the
+  ciphertext's. What else is checked depends on the `:identity` option
+  (`KilnCMS.Backups.Restore.Key` resolves it for the command line):
+
+    * **No key.** A dump is not listed: its `:pg_restore` check is
+      `:skipped` with the code `:encrypted`, which fails nothing. A media
+      part gets no further check.
+    * **A key.** Each file whose digest matched is decrypted into nothing
+      first, every chunk authenticated (`:decrypt`,
+      `KilnCMS.Backups.Restore.Decrypt`): a listing of a prefix proves
+      nothing about the rest. A failure says whether it is the wrong key
+      (with the key ids the run records), a damaged header, either, or a
+      damaged or truncated file. On a node without ML-KEM-768 it fails as
+      `:no_ml_kem`: a key was asked for, so a file it couldn't decrypt is not
+      verified. A dump that decrypted is then listed with its plaintext
+      streamed into `pg_restore --list`'s standard input
+      (`KilnCMS.Backups.Restore.Reader.read_stdin/4`, with its limits). The
+      plaintext is never written to disk, and none of what `pg_restore`
+      prints is kept.
+    * **A key in key mode that can't be read now.** `:decrypt` fails as
+      `:key_unreadable`.
+
+  The listing decrypts the file a second time, after the full pass. A file
+  changed in between (check, then use) fails the listing as
+  `:decrypt_changed` when the change breaks authentication; a whole other
+  file encrypted to the same key in between would be listed as itself. Its
+  digest was checked first, so that needs a writer in the backup directory
+  during the run.
+
+  Run it with the protections `bin/backup verify` gives it when it decrypts:
+  crash file and core files off, and nothing logged
+  (`KilnCMS.Backups.CLI`).
 
   `verified` is true only when at least one file was hashed and nothing
   failed: a run whose files are all skipped (pruned, off-site only) is not
@@ -40,14 +72,20 @@ defmodule KilnCMS.Backups.Verify do
   """
 
   alias KilnCMS.Backups
-  alias KilnCMS.Backups.{Artifact, Chain, Checksum, Command, DirId, DiskView, Run, WorkState}
+  alias KilnCMS.Backups.{Artifact, Chain, Checksum, Command, Crypt, DirId, DiskView, Run}
+  alias KilnCMS.Backups.Restore.{Decrypt, Reader}
+  alias KilnCMS.Backups.WorkState
+
+  # What a decrypted dump's listing may print: as the restore preflight's.
+  @stdin_limits [max_bytes: 32 * 1024 * 1024, max_lines: 500_000]
 
   @type result :: :ok | :failed | :skipped
 
   @type check :: %{
+          optional(:key_ids) => [String.t()],
           kind: :db | :media,
           file: String.t(),
-          check: :name | :present | :sha256 | :set_sha256 | :sidecar | :pg_restore,
+          check: :name | :present | :sha256 | :set_sha256 | :sidecar | :pg_restore | :decrypt,
           result: result(),
           code: atom() | nil,
           detail: String.t()
@@ -82,6 +120,11 @@ defmodule KilnCMS.Backups.Verify do
   `nil`) and `:held_stamp` (a 0-arity function answering the stamp the backup
   lock holds, default `KilnCMS.Backups.Chain.fetch_held_stamp/0`).
 
+  For encrypted files (see "Encrypted files"): `:identity` (a
+  `KilnCMS.Backups.Crypt.Identity`, `{:error, :key_unreadable}`, or `nil`,
+  the default), `:decryptor` (default `KilnCMS.Backups.Crypt.decrypt/2`) and
+  `:list_stdin` (what lists a decrypted dump, default `list_stdin/4`).
+
   `{:ok, report}`, or `{:error, reason}`: `:in_progress` (the run is still
   running, or the lock holds its stamp), `{:lock_unreadable, reason}` (the
   lock couldn't be read, so whether it is still running can't be told: a
@@ -107,7 +150,10 @@ defmodule KilnCMS.Backups.Verify do
         pg_restore: Keyword.get(opts, :pg_restore, "pg_restore"),
         pg_restore_timeout: Keyword.get(opts, :pg_restore_timeout, :infinity),
         command: Keyword.get(opts, :command, &Command.cmd/4),
-        dir_id: dir_id
+        dir_id: dir_id,
+        identity: Keyword.get(opts, :identity),
+        decryptor: Keyword.get(opts, :decryptor, &Crypt.decrypt/2),
+        list_stdin: Keyword.get(opts, :list_stdin, &list_stdin/4)
       }
 
       judged =
@@ -219,8 +265,14 @@ defmodule KilnCMS.Backups.Verify do
         hashed ++
         set_check(artifact, files, here, hashing) ++
         sidecar_check(artifact, files, expected, sub) ++
-        pg_restore_check(artifact, here, hashed, sub, ctx)
+        content_checks(artifact, here, hashed, sub, ctx)
     end
+  end
+
+  defp content_checks(artifact, here, hashed, sub, ctx) do
+    if Artifact.encrypted?(artifact),
+      do: encrypted_checks(artifact, here, hashed, sub, ctx),
+      else: pg_restore_check(artifact, here, hashed, sub, ctx)
   end
 
   # The files that are here (regular, by `lstat`), and a check for each one
@@ -457,18 +509,169 @@ defmodule KilnCMS.Backups.Verify do
   end
 
   @encrypted_detail "encrypted: listing needs the key, so the dump's table of contents " <>
-                      "was not listed"
+                      "was not listed; pass --identity-file <key file> to decrypt it"
 
   # Only a dump whose digest matched: listing a changed one proves nothing.
-  # An encrypted one (#3824) is ciphertext to pg_restore: its digest is all
-  # this release can check without the key, said as a result of its own.
-  defp pg_restore_check(%Artifact{kind: :db} = artifact, [file], [%{result: :ok}], sub, ctx) do
-    if Artifact.encrypted?(artifact),
-      do: [check(artifact, file.name, :pg_restore, :skipped, :encrypted, @encrypted_detail)],
-      else: pg_restore_list(artifact, file, sub, ctx)
-  end
+  defp pg_restore_check(%Artifact{kind: :db} = artifact, [file], [%{result: :ok}], sub, ctx),
+    do: pg_restore_list(artifact, file, sub, ctx)
 
   defp pg_restore_check(_artifact, _here, _hashed, _sub, _ctx), do: []
+
+  ## Encrypted files (#3824)
+
+  # Without a key, a dump's digest is all that can be checked, said as a
+  # result of its own; a media part says nothing more.
+  defp encrypted_checks(%Artifact{kind: :db} = artifact, [file], [%{result: :ok}], _sub, %{
+         identity: nil
+       }),
+       do: [check(artifact, file.name, :pg_restore, :skipped, :encrypted, @encrypted_detail)]
+
+  defp encrypted_checks(_artifact, _here, _hashed, _sub, %{identity: nil}), do: []
+
+  # With one, each file whose digest matched is decrypted in full before
+  # anything reads its plaintext; then a dump is listed from it.
+  defp encrypted_checks(artifact, here, hashed, sub, ctx) do
+    decrypted =
+      for {file, %{result: :ok}} <- Enum.zip(here, hashed),
+          do: {file, decrypt_check(artifact, file, sub, ctx)}
+
+    checks = Enum.map(decrypted, &elem(&1, 1))
+
+    case {artifact.kind, here, decrypted} do
+      {:db, [file], [{file, %{result: :ok}}]} -> checks ++ stdin_list(artifact, file, sub, ctx)
+      _media_or_not_decrypted -> checks
+    end
+  end
+
+  defp decrypt_check(artifact, file, _sub, %{identity: {:error, :key_unreadable}}) do
+    detail =
+      "not decrypted: the configured key (BACKUP_ENCRYPTION_KEY) couldn't be read now; " <>
+        "pass --identity-file <key file>"
+
+    decrypt(artifact, file.name, :failed, :key_unreadable, detail)
+  end
+
+  defp decrypt_check(artifact, file, sub, ctx) do
+    case Decrypt.authenticate(Path.join(sub, file.name), ctx.identity, ctx.decryptor) do
+      :ok ->
+        detail = "decrypts with the key (#{short(ctx.identity)}): every chunk authenticated"
+        decrypt(artifact, file.name, :ok, nil, detail)
+
+      {:error, reason} ->
+        # A key was asked for, so a file it couldn't decrypt, for whatever
+        # reason, is not verified: `:no_ml_kem` fails too.
+        code = Decrypt.classify(reason, ctx.identity, key_ids(artifact))
+        decrypt(artifact, file.name, :failed, code, decrypt_detail(code, artifact, ctx.identity))
+    end
+  end
+
+  defp decrypt(artifact, file, result, code, detail),
+    do:
+      Map.put(check(artifact, file, :decrypt, result, code, detail), :key_ids, key_ids(artifact))
+
+  defp key_ids(%Artifact{key_ids: ids}) when is_list(ids), do: ids
+  defp key_ids(_artifact), do: []
+
+  defp short(identity), do: identity |> Crypt.key_id() |> Crypt.short_key_id()
+
+  defp shorts(ids), do: Enum.map_join(ids, ", ", &Crypt.short_key_id/1)
+
+  defp decrypt_detail(:wrong_key, artifact, identity),
+    do:
+      "not encrypted to this key (#{short(identity)}); it needs one of: " <>
+        shorts(key_ids(artifact))
+
+  defp decrypt_detail(:header_damaged, _artifact, identity),
+    do:
+      "encrypted to this key (#{short(identity)}), but its header doesn't open with it: " <>
+        "the header is damaged"
+
+  defp decrypt_detail(:wrong_key_or_damaged, _artifact, identity),
+    do:
+      "doesn't open with this key (#{short(identity)}): the wrong key, or a damaged header " <>
+        "(the run records no key ids to tell which)"
+
+  defp decrypt_detail(:damaged, _artifact, _identity),
+    do: "doesn't decrypt: the file is damaged or truncated"
+
+  defp decrypt_detail(:unreadable, _artifact, _identity), do: "couldn't be read to decrypt it"
+
+  defp decrypt_detail(:no_ml_kem, _artifact, _identity),
+    do:
+      "not decrypted: this node's crypto library has no ML-KEM-768 (it needs OTP built " <>
+        "against OpenSSL 3.5 or later)"
+
+  # The dump's plaintext into `pg_restore --list`'s standard input. What it
+  # prints is the backup's, so none of it is kept, even on a failure.
+  defp stdin_list(artifact, file, sub, ctx) do
+    path = Path.join(sub, file.name)
+
+    result =
+      with {:ok, input} <- Decrypt.plaintext(path, ctx.identity, ctx.decryptor) do
+        ctx.list_stdin.(ctx.pg_restore, ["--list"], input, timeout: ctx.pg_restore_timeout)
+      end
+
+    [stdin_list_check(artifact, file, result)]
+  end
+
+  defp stdin_list_check(artifact, file, :ok),
+    do:
+      check(
+        artifact,
+        file.name,
+        :pg_restore,
+        :ok,
+        nil,
+        "pg_restore --list reads the decrypted dump"
+      )
+
+  defp stdin_list_check(artifact, file, {:error, :pg_restore_missing}) do
+    detail =
+      "the dump decrypted, but pg_restore is not installed here, so its table of contents " <>
+        "was not listed"
+
+    check(artifact, file.name, :pg_restore, :failed, :pg_restore_missing, detail)
+  end
+
+  defp stdin_list_check(artifact, file, {:error, :stopped}) do
+    detail = "pg_restore --list was stopped before it finished, at a time or output limit"
+    check(artifact, file.name, :pg_restore, :failed, :pg_restore_stopped, detail)
+  end
+
+  defp stdin_list_check(artifact, file, {:error, :failed}) do
+    detail = "pg_restore --list can't read the decrypted dump (its output is not shown)"
+    check(artifact, file.name, :pg_restore, :failed, :pg_restore_list, detail)
+  end
+
+  # It decrypted in full a moment before, so it changed in between.
+  defp stdin_list_check(artifact, file, {:error, _input_or_decrypt}) do
+    detail =
+      "the dump stopped decrypting while pg_restore read it: it changed after it was checked"
+
+    check(artifact, file.name, :pg_restore, :failed, :decrypt_changed, detail)
+  end
+
+  @doc false
+  # The default `:list_stdin`: `exe` (a name or a path) run on `input` by the
+  # bounded reader, with none of its output. `opts`: `:timeout`.
+  @spec list_stdin(String.t(), [String.t()], Reader.input(), keyword()) ::
+          :ok | {:error, :pg_restore_missing | :stopped | :failed | :input_failed}
+  def list_stdin(exe, args, input, opts) do
+    case System.find_executable(exe) do
+      nil ->
+        {:error, :pg_restore_missing}
+
+      found ->
+        limits = Keyword.put(@stdin_limits, :timeout, Keyword.get(opts, :timeout, :infinity))
+
+        case Reader.read_stdin(Path.expand(found), args, input, limits) do
+          {:ok, _listing} -> :ok
+          {:error, :command_failed} -> {:error, :failed}
+          {:error, :input_failed} -> {:error, :input_failed}
+          {:error, _limit} -> {:error, :stopped}
+        end
+    end
+  end
 
   defp pg_restore_list(artifact, file, sub, ctx) do
     args = ["--list", Path.join(sub, file.name)]

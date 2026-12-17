@@ -5,8 +5,8 @@ defmodule KilnCMS.Backups.CLI do
 
       bin/backup list [--limit N] [--json]
       bin/backup run [--components db,media] [--wait [--timeout SECONDS]] [--json]
-      bin/backup verify <stamp|id> [--json]
-      bin/backup preflight <stamp|id> [--components db,media] [--json]
+      bin/backup verify <stamp|id> [--identity-file PATH] [--json]
+      bin/backup preflight <stamp|id> [--components db,media] [--identity-file PATH] [--json]
       bin/backup prune [--dry-run] [--json]
       bin/backup rescan [--json]
       bin/backup help
@@ -25,6 +25,13 @@ defmodule KilnCMS.Backups.CLI do
       backoff first. Local only (`"scope": "local"`).
     * `verify` re-checks files and never records anything
       (`KilnCMS.Backups.Verify`).
+    * `verify` and `preflight` decrypt an encrypted backup (#3824) with
+      `--identity-file PATH` (an absolute path to an age post-quantum key
+      file), or else with the configured key in key mode
+      (`KilnCMS.Backups.Restore.Key`). The plaintext goes only into
+      `pg_restore`'s standard input, never to disk. When `verify` decrypts,
+      it first turns off this VM's crash file, runs in a process that logs
+      nothing, and `bin/backup` turns off core files, as for `preflight`.
     * `preflight` checks one backup in this backup directory, and facts about
       the app's database (part of #2226). It restores nothing and is designed
       not to change anything (`KilnCMS.Backups.Restore.Preflight`, which also
@@ -58,9 +65,10 @@ defmodule KilnCMS.Backups.CLI do
   """
 
   alias KilnCMS.Backups
-  alias KilnCMS.Backups.{Destination, DestinationConfig, DiskView, Importer}
+  alias KilnCMS.Backups.{Artifact, Destination, DestinationConfig, DiskView, Importer}
+  alias KilnCMS.Backups.Crypt.Config, as: CryptConfig
   alias KilnCMS.Backups.{Lock, Presence, Retention, Run, Verify, WorkState}
-  alias KilnCMS.Backups.Restore.{Preflight, Report}
+  alias KilnCMS.Backups.Restore.{Bounded, CrashFiles, Key, Preflight, Report}
 
   require Ash.Query
 
@@ -79,8 +87,8 @@ defmodule KilnCMS.Backups.CLI do
   @switches %{
     list: [json: :boolean, limit: :integer, help: :boolean],
     run: [json: :boolean, components: :string, wait: :boolean, timeout: :integer, help: :boolean],
-    verify: [json: :boolean, help: :boolean],
-    preflight: [json: :boolean, components: :string, help: :boolean],
+    verify: [json: :boolean, identity_file: :string, help: :boolean],
+    preflight: [json: :boolean, components: :string, identity_file: :string, help: :boolean],
     prune: [json: :boolean, dry_run: :boolean, help: :boolean],
     rescan: [json: :boolean, help: :boolean],
     help: [json: :boolean]
@@ -106,6 +114,8 @@ defmodule KilnCMS.Backups.CLI do
   @max_timeout_s 24 * 3600
   @chunk_ms 10_000
   @poll_ms 2_000
+  # `verify` when it decrypts: it hashes and decrypts whole backups.
+  @verify_deadline_ms 24 * 60 * 60 * 1000
 
   @type exit_code :: 0 | 1 | 2
   @type command :: :list | :run | :verify | :preflight | :prune | :rescan | :help
@@ -121,12 +131,12 @@ defmodule KilnCMS.Backups.CLI do
   def parse([flag | _rest]) when flag in ["--help", "-h"], do: {:ok, :help, %{json: false}}
 
   def parse(["-" <> _ = flag | _rest]),
-    do: {:usage, "#{inspect(flag)} comes before the command; put flags after it"}
+    do: {:usage, "#{shown(flag)} comes before the command; put flags after it"}
 
   def parse([name | rest]) do
     case Map.fetch(@commands, name) do
       {:ok, command} -> parse_command(command, rest)
-      :error -> {:usage, "unknown command #{inspect(name)}"}
+      :error -> {:usage, "unknown command #{shown(name)}"}
     end
   end
 
@@ -138,7 +148,7 @@ defmodule KilnCMS.Backups.CLI do
           else: args(command, Map.new(opts), positional)
 
       {_opts, _positional, [{flag, _value} | _]} ->
-        {:usage, "#{command}: #{inspect(flag)} is not an option here"}
+        {:usage, "#{command}: #{shown(flag)} is not an option here"}
     end
   end
 
@@ -163,15 +173,24 @@ defmodule KilnCMS.Backups.CLI do
 
   defp args(:verify, opts, [target]) do
     with {:ok, target} <- target(:verify, target),
-         do: {:ok, :verify, Map.put(json(opts), :target, target)}
+         {:ok, identity_file} <- identity_file(:verify, opts[:identity_file]) do
+      {:ok, :verify, Map.merge(json(opts), %{target: target, identity_file: identity_file})}
+    end
   end
 
   defp args(:preflight, opts, [target]) do
     with {:ok, target} <- target(:preflight, target),
-         {:ok, names} <- components(:preflight, opts[:components]) do
+         {:ok, names} <- components(:preflight, opts[:components]),
+         {:ok, identity_file} <- identity_file(:preflight, opts[:identity_file]) do
       # Each name passed `components/2`, so it is one of these.
       components = names && Enum.filter(Lock.components(), &(Atom.to_string(&1) in names))
-      {:ok, :preflight, Map.merge(json(opts), %{target: target, components: components})}
+
+      {:ok, :preflight,
+       Map.merge(json(opts), %{
+         target: target,
+         components: components,
+         identity_file: identity_file
+       })}
     end
   end
 
@@ -182,9 +201,18 @@ defmodule KilnCMS.Backups.CLI do
   defp args(:rescan, opts, []), do: {:ok, :rescan, json(opts)}
 
   defp args(command, _opts, [extra | _]),
-    do: {:usage, "#{command}: unexpected argument #{inspect(extra)}"}
+    do: {:usage, "#{command}: unexpected argument #{shown(extra)}"}
 
   defp json(opts), do: %{json: Map.get(opts, :json) == true}
+
+  # An argument, quoted, for a usage error; never an age secret key pasted
+  # in by mistake (`AGE-SECRET-KEY-…`, any case), which would reach the
+  # terminal, its scrollback and whatever collects the output.
+  defp shown(arg) do
+    if arg |> String.downcase() |> String.starts_with?("age-secret-key"),
+      do: "an argument that looks like an age secret key (not printed)",
+      else: inspect(arg)
+  end
 
   defp target(command, target) do
     cond do
@@ -197,7 +225,7 @@ defmodule KilnCMS.Backups.CLI do
 
       true ->
         {:usage,
-         "#{command}: #{inspect(target)} is neither a backup stamp (YYYYMMDD-HHMMSS) nor a run id"}
+         "#{command}: #{shown(target)} is neither a backup stamp (YYYYMMDD-HHMMSS) nor a run id"}
     end
   end
 
@@ -221,6 +249,17 @@ defmodule KilnCMS.Backups.CLI do
       true ->
         {:ok, names}
     end
+  end
+
+  # `--identity-file`: an absolute path, since `bin/backup` runs in the
+  # release's own directory. The value is never repeated: a key pasted in by
+  # mistake must not reach the output.
+  defp identity_file(_command, nil), do: {:ok, nil}
+
+  defp identity_file(command, path) do
+    if Path.type(path) == :absolute,
+      do: {:ok, path},
+      else: {:usage, "#{command}: --identity-file takes an absolute path to a key file"}
   end
 
   defp timeout(nil, _wait?), do: {:ok, @default_timeout_s}
@@ -250,8 +289,10 @@ defmodule KilnCMS.Backups.CLI do
   (`&Retention.run/2`), `:importer` (`&Importer.retry_failed/0`), `:await`
   (`&Backups.await/2`), `:read_runs` (`&Backups.list_runs/1`), `:caller_ref`
   (a monitor on the caller, for `run --wait`), `:now`, `:dir`, `:preflight`
-  (`&Preflight.run/2`), and the `:pg_restore` and `:held_stamp` of
-  `KilnCMS.Backups.Verify.run/2` and `KilnCMS.Backups.Restore.Preflight.run/2`.
+  (`&Preflight.run/2`), `:crash_files` (`verify`'s, when it decrypts;
+  `&KilnCMS.Backups.Restore.CrashFiles.turn_off/0`), and the `:pg_restore`,
+  `:held_stamp` and `:decryptor` of `KilnCMS.Backups.Verify.run/2` and
+  `KilnCMS.Backups.Restore.Preflight.run/2`.
 
   `database: :unavailable` says the repo couldn't be started. Only
   `preflight` reads it.
@@ -358,15 +399,18 @@ defmodule KilnCMS.Backups.CLI do
           Ask for a backup now, as the Backups page does. --wait follows it until
           it ends (default 3 hours, at most 24); stopping the wait doesn't stop
           the backup.
-      #{p}verify <stamp|id> [--json]
+      #{p}verify <stamp|id> [--identity-file PATH] [--json]
           Re-check a backup's files here: digests, sidecar, and the dump's table
-          of contents. Records nothing.
-      #{p}preflight <stamp|id> [--components db,media] [--json]
+          of contents. Records nothing. An encrypted backup is decrypted, in
+          memory only, with --identity-file (an absolute path to an age key
+          file) or the configured key; without one, only its digests are checked.
+      #{p}preflight <stamp|id> [--components db,media] [--identity-file PATH] [--json]
           Check a backup in this backup directory, and facts about the app's
           database, before a restore. It restores nothing (for that, use
           scripts/restore.sh) and is designed not to change anything. It works
           for a backup with no recorded run, and checks the files even when
-          there is no database.
+          there is no database. An encrypted backup needs --identity-file or
+          the configured key, as for verify.
           #{wrapped(Report.exit_meaning())}
           #{wrapped(Report.risks())}
       #{p}prune [--dry-run] [--json]
@@ -815,14 +859,12 @@ defmodule KilnCMS.Backups.CLI do
       {:ok, %Run{} = run} ->
         verify_opts =
           [cron_prunes: cron_prunes([run], opts)] ++
-            Keyword.take(opts, [:dir, :now, :pg_restore, :held_stamp])
+            Keyword.take(opts, [:dir, :now, :pg_restore, :held_stamp, :decryptor])
 
-        case Verify.run(run, verify_opts) do
-          {:ok, report} -> verify_result(run, report)
-          {:error, :in_progress} -> in_progress(run)
-          {:error, {:lock_unreadable, reason}} -> lock_unreadable(run, reason)
-          {:error, reason} -> {1, %{}, {reason_code(reason), text(reason)}, []}
-        end
+        args
+        |> decrypts?(run)
+        |> verify_run(run, args.identity_file, verify_opts, opts)
+        |> verify_outcome(run)
 
       {:ok, nil} ->
         {1, %{}, {"not_found", "no backup #{target_text(args.target)} is recorded"}, []}
@@ -831,6 +873,89 @@ defmodule KilnCMS.Backups.CLI do
         read_failure(error, "couldn't read the backup")
     end
   end
+
+  defp verify_run(true, run, identity_file, verify_opts, opts),
+    do: protected_verify(run, identity_file, verify_opts, opts)
+
+  defp verify_run(false, run, _identity_file, verify_opts, _opts),
+    do: Verify.run(run, verify_opts)
+
+  defp verify_outcome({:ok, report}, run), do: verify_result(run, report)
+  defp verify_outcome({:error, :in_progress}, run), do: in_progress(run)
+
+  defp verify_outcome({:error, {:lock_unreadable, reason}}, run),
+    do: lock_unreadable(run, reason)
+
+  defp verify_outcome({:error, code}, run) when is_atom(code), do: verify_failure(run, code)
+
+  defp verify_outcome({:error, reason}, _run),
+    do: {1, %{}, {reason_code(reason), text(reason)}, []}
+
+  # A key file was given, or the configured key is needed: a key and a
+  # backup's plaintext will be in this VM's memory.
+  defp decrypts?(%{identity_file: path}, _run) when is_binary(path), do: true
+
+  defp decrypts?(_args, run),
+    do: CryptConfig.mode() == :key and Enum.any?(run.artifacts, &Artifact.encrypted?/1)
+
+  # The preflight's protections: the crash file off before the key is read,
+  # and the key, the hashing and the decryption in a process that logs
+  # nothing and dies with its caller (`Bounded`).
+  defp protected_verify(run, identity_file, verify_opts, opts) do
+    crash_files = Keyword.get(opts, :crash_files, &CrashFiles.turn_off/0)
+
+    with :ok <- crash_files.() do
+      work = fn -> verify_with_key(run, identity_file, verify_opts) end
+
+      case Bounded.run(work, @verify_deadline_ms) do
+        {:ok, result} -> result
+        {:error, :timeout} -> {:error, :deadline}
+        {:error, :crashed} -> {:error, :internal}
+      end
+    end
+  end
+
+  defp verify_with_key(run, identity_file, verify_opts) do
+    with {:ok, identity} <- verify_identity(identity_file),
+         do: Verify.run(run, [identity: identity] ++ verify_opts)
+  end
+
+  # A key file that can't be used ends the command; a configured key that
+  # can't be read is said for each encrypted file.
+  defp verify_identity(identity_file) do
+    case Key.resolve(identity_file) do
+      {:ok, identity} -> {:ok, identity}
+      :none -> {:ok, nil}
+      {:error, :key_unreadable} -> {:ok, {:error, :key_unreadable}}
+      {:error, code} -> {:error, code}
+    end
+  end
+
+  defp verify_failure(run, code)
+       when code in [:identity_file_unreadable, :identity_file_invalid] do
+    {1, %{run: run_ref(run)}, {Atom.to_string(code), identity_file_message(code)}, []}
+  end
+
+  defp verify_failure(run, code) when code in [:crash_files_on, :deadline, :internal] do
+    message = if code == :internal, do: internal_message(), else: verify_message(code)
+    {1, %{run: run_ref(run)}, {Atom.to_string(code), message}, []}
+  end
+
+  defp verify_failure(_run, code), do: {1, %{}, {reason_code(code), text(code)}, []}
+
+  defp verify_message(:crash_files_on),
+    do: "Erlang crash files couldn't be turned off, so nothing was decrypted or checked"
+
+  defp verify_message(:deadline),
+    do: "the checks were stopped at their time limit, so there is no result"
+
+  defp identity_file_message(:identity_file_unreadable),
+    do: "the --identity-file couldn't be read; nothing was checked"
+
+  defp identity_file_message(:identity_file_invalid),
+    do:
+      "the --identity-file doesn't hold exactly one age post-quantum key " <>
+        "(AGE-SECRET-KEY-PQ-1…, from age-keygen -pq); nothing was checked"
 
   defp find_run({:stamp, stamp}, opts) do
     query = Run |> Ash.Query.filter(stamp == ^stamp) |> Ash.Query.limit(1)
@@ -908,8 +1033,8 @@ defmodule KilnCMS.Backups.CLI do
     preflight = Keyword.get(opts, :preflight, &Preflight.run/2)
 
     preflight_opts =
-      [components: args.components] ++
-        Keyword.take(opts, [:database, :dir, :pg_restore, :held_stamp, :read_runs])
+      [components: args.components, identity_file: args.identity_file] ++
+        Keyword.take(opts, [:database, :dir, :pg_restore, :held_stamp, :read_runs, :decryptor])
 
     case preflight.(args.target, preflight_opts) do
       {:ok, report} ->
@@ -947,6 +1072,10 @@ defmodule KilnCMS.Backups.CLI do
     do: "the checks were stopped at their time limit, so there is no result"
 
   defp preflight_message(:internal, _target), do: internal_message()
+
+  defp preflight_message(code, _target)
+       when code in [:identity_file_unreadable, :identity_file_invalid],
+       do: identity_file_message(code)
 
   defp internal_message,
     do: "the checks stopped on an unexpected error, so there is no result"

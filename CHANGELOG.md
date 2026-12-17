@@ -77,6 +77,13 @@ Every summary line below that was shortened links to its own entry there.
   Browser only, provider only. The event gains `installation_challenge`, the alert email says so, and `[:kiln_cms, :sign_in, :velocity]` gains `:instance_pressure`, `:instance_pressure_state` and `:known_device`.
   ([long form](docs/changelog/unreleased.md#installation-wide-sign-in-check))
 
+- **`scripts/restore.sh` restores encrypted (`.age`) backups with the key in `RESTORE_IDENTITY_FILE` (or the server's own), and `scripts/backup.sh verify` decrypts and lists them in key mode; no decrypted copy touches the disk. Needs `age` 1.3 or later on the host.**
+  Nothing writes encrypted backups yet.
+  ([#3923](https://github.com/The-Verscienta/kiln_cms/pull/3923), part of [#3824](https://github.com/The-Verscienta/kiln_cms/issues/3824) · [long form](docs/changelog/unreleased.md#restore-sh-decrypts-age-backups))
+- **`bin/backup verify` and `bin/backup preflight` decrypt encrypted (`.age`) backups in memory with `--identity-file ABS_PATH`, or the node's key in key mode, adding a `decrypt` check; no plaintext touches the disk, and `age` isn't needed. A key that can't decrypt fails verify and blocks the preflight.**
+  Nothing writes encrypted backups yet. `bin/backup verify` now also refuses to run when it can't turn off core files, as `preflight` did.
+  ([#3924](https://github.com/The-Verscienta/kiln_cms/pull/3924), part of [#3824](https://github.com/The-Verscienta/kiln_cms/issues/3824) · [long form](docs/changelog/unreleased.md#bin-backup-decrypts-age-backups))
+
 ### Changed
 
 - **`POST /api/auth/sign_in` with `CHALLENGE_API_SIGN_IN` on counts its 3 free attempts per address and client (IPv4 address or IPv6 `/64`), with a ceiling of 10 per address across all clients and doors, and reads the network count for IPv6 clients only.**
@@ -99,6 +106,10 @@ Every summary line below that was shortened links to its own entry there.
 - **The default of `CHALLENGE_API_SIGN_IN` (off): 2.0.0, no earlier than 2027-06-17, challenges `POST /api/auth/sign_in` by default wherever a human-verification provider is configured.**
   Set it to `true` or `false` now; `false` keeps today's behaviour after the change.
   ([long form](docs/changelog/unreleased.md#challenge-api-sign-in-default-deprecated))
+
+### Security
+
+- **A GraphQL request could make `absinthe` process its variable values over and over, tying up the server; upgraded `absinthe` 1.14.1 → 1.14.2 to clear it (GHSA-qxc5-q82w-4wjr / EEF-CVE-2026-149194, high).** Kiln's `/gql` endpoint runs on absinthe and takes anonymous requests, so treat it as reachable on any deployment that serves GraphQL. Lock-only; no setting, no migration. ([advisory](https://github.com/advisories/GHSA-qxc5-q82w-4wjr))
 
 ## [1.16.1] - 2026-12-16
 

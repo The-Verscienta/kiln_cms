@@ -125,6 +125,61 @@ defmodule KilnCMS.Backups.Restore.RulesTest do
       end
     end
 
+    test "decryption (#3824): authenticated is ok; every failure blocks with its own code" do
+      for {name, result, code, expected, expected_code} <- [
+            {:decrypt, :ok, nil, :ok, :decrypted},
+            {:decrypt, :failed, :wrong_key, :block, :wrong_key},
+            {:decrypt, :failed, :header_damaged, :block, :header_damaged},
+            {:decrypt, :failed, :wrong_key_or_damaged, :block, :wrong_key_or_damaged},
+            {:decrypt, :failed, :damaged, :block, :encrypted_damaged},
+            {:decrypt, :failed, :unreadable, :block, :file_unreadable},
+            {:decrypt, :failed, :no_ml_kem, :block, :no_ml_kem},
+            {:decrypt, :failed, :key_unreadable, :block, :key_unreadable},
+            {:pg_restore, :failed, :decrypt_changed, :block, :files_changed}
+          ] do
+        assert [%{id: id, result: ^expected, code: ^expected_code} = c] =
+                 verified(name, result, code)
+
+        assert id == name
+        refute inspect(c) =~ "DETAILMARK"
+        assert c.detail == Rules.describe(expected_code)
+      end
+    end
+
+    test "only the wrong key carries key ids: the ones the backup needs" do
+      needed = "sha256:" <> String.duplicate("ab", 32)
+
+      check = fn code ->
+        Rules.verify([
+          %{
+            kind: :db,
+            file: "kiln-db-20261118-031700.dump.age",
+            check: :decrypt,
+            result: :failed,
+            code: code,
+            key_ids: [needed],
+            detail: "DETAILMARK"
+          }
+        ])
+      end
+
+      assert [%{values: [^needed]}] = check.(:wrong_key)
+      assert [%{values: []}] = check.(:damaged)
+    end
+
+    test "encrypted/2 blocks each encrypted component, with or without a key to read" do
+      assert [%{component: :db, code: :encrypted, result: :block}] =
+               Rules.encrypted(%{db: true, media: false})
+
+      assert [
+               %{component: :db, code: :key_unreadable},
+               %{component: :media, code: :key_unreadable}
+             ] = Rules.encrypted(%{media: true, db: true}, :key_unreadable)
+
+      assert Rules.describe(:encrypted) =~ "--identity-file"
+      assert Rules.describe(:encrypted) =~ "age -d"
+    end
+
     test "a file that isn't here blocks, wherever else it may be" do
       for code <- [:pruned, :off_site_only, :expired, :probably_expired] do
         assert [%{result: :block, code: :file_not_here}] = verified(:present, :skipped, code)

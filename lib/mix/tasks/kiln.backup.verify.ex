@@ -6,7 +6,13 @@ defmodule Mix.Tasks.Kiln.Backup.Verify do
   sidecar, and the dump's table of contents (`pg_restore --list`). Records
   nothing (`KilnCMS.Backups.Verify`).
 
-      mix kiln.backup.verify <stamp|id> [--json]
+      mix kiln.backup.verify <stamp|id> [--identity-file PATH] [--json]
+
+  An encrypted backup (`.age`) is decrypted in memory, never to disk, with
+  `--identity-file` (an absolute path to an age post-quantum key file) or the
+  configured key in key mode. Without a key only its digests are checked.
+  When it decrypts, the task turns off Erlang's crash file first; unlike
+  `bin/backup verify`, it doesn't turn off core files.
 
   The app this task starts runs no job queue and no backup heartbeat, so a
   checkout pointed at a deployment's database never drains that
@@ -20,7 +26,7 @@ defmodule Mix.Tasks.Kiln.Backup.Verify do
 
   # `KilnCMS.Backups.CLI.switches(:verify)`, written out so the switch contract
   # test can read it; compiling fails when the two differ.
-  @switches [json: :boolean, help: :boolean]
+  @switches [json: :boolean, identity_file: :string, help: :boolean]
   if @switches != KilnCMS.Backups.CLI.switches(:verify),
     do: raise(CompileError, description: "@switches differ from CLI.switches(:verify)")
 

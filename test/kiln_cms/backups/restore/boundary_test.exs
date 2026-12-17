@@ -72,6 +72,8 @@ defmodule KilnCMS.Backups.Restore.BoundaryTest do
     Restore.Bounded,
     Restore.CrashFiles,
     Restore.DatabaseFacts,
+    Restore.Decrypt,
+    Restore.Key,
     Restore.LocalFacts,
     Restore.Migrations,
     Restore.Preflight,
@@ -115,6 +117,8 @@ defmodule KilnCMS.Backups.Restore.BoundaryTest do
     Plug.Crypto,
     Range,
     Regex,
+    # Builds lazy streams; what they run is followed where it's written.
+    Stream,
     String,
     String.Chars,
     :binary,
@@ -144,6 +148,7 @@ defmodule KilnCMS.Backups.Restore.BoundaryTest do
     {Kernel, :=~, 2},
     {Kernel, :inspect, 1},
     {Kernel, :put_in, 3},
+    {Kernel, :struct!, 2},
     {Kernel.Utils, :raise, 1},
     {System, :find_executable, 1},
     {System, :get_env, 0},
@@ -151,15 +156,20 @@ defmodule KilnCMS.Backups.Restore.BoundaryTest do
     {System, :monotonic_time, 1},
     {:file, :close, 1},
     {:file, :read, 2},
+    # What this VM's crypto offers (`KilnCMS.Crypto.Capabilities`), read
+    # before decrypting a backup (#3824).
+    {:ssh, :default_algorithms, 0},
+    {:ssl, :groups, 1},
     {:timer, :hours, 1},
     {:timer, :minutes, 1}
   ]
 
   # Built-ins that compute, compare or look at a value or this process.
-  @erlang ~w(++ -- atom_to_binary binary_part binary_to_integer byte_size demonitor element
-             error hd integer_to_binary iolist_to_binary is_atom is_binary is_boolean
-             is_function is_integer is_list is_map is_map_key is_reference length make_ref
-             map_get max min monitor raise self tuple_size)a
+  @erlang ~w(++ -- atom_to_binary binary_part binary_to_integer bit_size byte_size ceil demonitor
+             element error hd integer_to_binary iolist_size iolist_to_binary is_atom is_binary
+             is_bitstring is_boolean is_function is_integer is_list is_map is_map_key
+             is_reference length list_to_bitstring make_ref map_get max min monitor raise self
+             throw tuple_size unlink)a
 
   # What could matter, and the only functions that may call it.
   @allowed_from %{
@@ -198,10 +208,25 @@ defmodule KilnCMS.Backups.Restore.BoundaryTest do
     ],
     # The deadline's processes, which run only the work they're given.
     {:erlang, :spawn_monitor, 1} => [{Restore.Bounded, :run, 2}],
-    {:erlang, :spawn, 1} => [{Restore.Bounded, :watch, 2}],
-    {:erlang, :send, 2} => [{Restore.Bounded, :run, 2}, {Release, :preflight, 3}],
-    {Logger, :put_process_level, 2} => [{Restore.Bounded, :run, 2}],
-    {:erlang, :exit, 2} => [{Restore.Bounded, :stop, 2}, {Restore.Bounded, :watch, 2}],
+    {:erlang, :spawn, 1} => [{Restore.Bounded, :watch, 2}, {Restore.Reader, :guard, 3}],
+    {:erlang, :send, 2} => [
+      {Restore.Bounded, :run, 2},
+      {Release, :preflight, 3},
+      {Restore.Reader, :feed, 4}
+    ],
+    {Logger, :put_process_level, 2} => [{Restore.Bounded, :run, 2}, {Restore.Reader, :feed, 4}],
+    {:erlang, :exit, 2} => [
+      {Restore.Bounded, :stop, 2},
+      {Restore.Bounded, :watch, 2},
+      {Restore.Reader, :read_stdin, 4}
+    ],
+    # A decrypted dump's feeder (#3824): linked to the reader, killed when it
+    # returns, and writing only to the reader's port.
+    {:erlang, :spawn_link, 1} => [{Restore.Reader, :feed, 4}],
+    {:erlang, :port_command, 2} => [{Restore.Reader, :send_chunk, 3}],
+    # Its command's process group id, killed with `kill_group/1` (a `sh -c
+    # 'kill …'` port, the next allowance) at a limit or the caller's death.
+    {Port, :info, 2} => [{Restore.Reader, :os_pid, 1}],
     {Process, :get, 2} => [{Backups, :system, 0}, {Restore.Bounded, :run, 2}],
     {Process, :put, 2} => [{Restore.Bounded, :run, 2}],
     # `rpc` watches for a caller that left; preflight is refused there.
@@ -211,6 +236,8 @@ defmodule KilnCMS.Backups.Restore.BoundaryTest do
     # checks that.
     {:erlang, :open_port, 2} => [
       {Restore.Reader, :read, 3},
+      {Restore.Reader, :read_stdin, 4},
+      {Restore.Reader, :kill_group, 1},
       {KilnCMS.ExternalCommand, :run, 4}
     ],
     {:erlang, :port_close, 1} => [
@@ -240,6 +267,15 @@ defmodule KilnCMS.Backups.Restore.BoundaryTest do
     {Restore.Preflight, :run, 2},
     {Backups.Verify, :not_in_progress, 2},
     {Backups.Verify, :pg_restore_list, 4},
+    # The decryptor and the decrypted dump's lister (#3824). Their defaults,
+    # `Crypt.decrypt/2` and `Verify.list_stdin/4`, are followed.
+    {Restore.Decrypt, :authenticate, 3},
+    {Restore.Decrypt, :plaintext, 3},
+    {Backups.Verify, :stdin_list, 4},
+    # The age header's unwrap function, `Crypt`'s own, and a comprehension in
+    # ML-KEM's sampling that compiles to a function value.
+    {Backups.Crypt.Format, :open_header, 2},
+    {Backups.Crypt.MLKEM768, :sample_cbd, 1},
     # One of `Artifact`'s name parsers, from the same module.
     {Backups.Markers, :stamps, 2},
     # Work passed in by this code's own functions, whose bodies are followed.

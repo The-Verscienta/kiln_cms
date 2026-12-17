@@ -8,9 +8,11 @@ defmodule KilnCMS.Backups.Crypt do
   (age 1.3 or later) decrypts it without Kiln, and this module decrypts what
   `age -r age1pq1…` wrote.
 
-  **Not wired to backups yet.** This is the first slice: the format, the keys
-  and the configuration (`KilnCMS.Backups.Crypt.Config`). No backup artifact
-  is encrypted until a later release hooks the producers in.
+  **No producer is wired yet.** No backup artifact is encrypted until a
+  later release hooks the producers in. The readers come first (#3824):
+  `bin/backup verify` and `bin/backup preflight` decrypt an encrypted backup
+  as a stream, into a command's standard input and never to disk
+  (`KilnCMS.Backups.Restore.Decrypt`). `decrypt_file/3` is not used by them.
 
   ## Keys
 
@@ -266,6 +268,25 @@ defmodule KilnCMS.Backups.Crypt do
     ensure_available!()
     Format.decrypt(ciphertext, &unwrap(&1, key))
   end
+
+  @doc """
+  The plaintext size of an age file of `file_size` bytes whose header is
+  `header_size` bytes (`KilnCMS.Backups.Crypt.Format.header_size/1`), from
+  the payload's layout alone: a 16-byte nonce, then chunks of 64 KiB, each
+  sealed with a 16-byte tag, the last one shorter. `:error` when no valid
+  file has those sizes.
+
+  Exact for an authentic file, so a reader can stop a command's input at it
+  without waiting for the end of the stream. It proves nothing about the
+  file: `decrypt/2` does.
+  """
+  @spec plaintext_size(non_neg_integer(), pos_integer()) :: {:ok, non_neg_integer()} | :error
+  def plaintext_size(file_size, header_size)
+      when is_integer(file_size) and is_integer(header_size) and header_size > 0 and
+             file_size >= header_size,
+      do: Format.plaintext_size(file_size - header_size)
+
+  def plaintext_size(_file_size, _header_size), do: :error
 
   @doc false
   # The identity's unwrap function for `KilnCMS.Backups.Crypt.Format`, for the
