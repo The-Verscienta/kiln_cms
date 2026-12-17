@@ -77,6 +77,15 @@ defmodule KilnCMSWeb.SignInLive do
   The endpoint's `connect_info` makes that unreachable, so it would mean the
   transport was reconfigured — and the safe reading of "we do not know who this
   is" is not "so there is no limit".
+
+  ## A browser that signed in before
+
+  The known-device cookie (`KilnCMSWeb.KnownDeviceCookie`) is `HttpOnly`, so
+  the socket never sees it. `KilnCMSWeb.Plugs.SecurityContext` reads it at the
+  dead render and puts it in the human-verification context, which reaches
+  this view through its session; `challenge_context/3` carries it into the
+  map it rebuilds. The value is encrypted, which is what makes its place in
+  the page's LiveView session safe.
   """
   use KilnCMSWeb, :live_view
 
@@ -313,14 +322,28 @@ defmodule KilnCMSWeb.SignInLive do
   #
   # The action reads only `surface` from it — never a host: the join URL is the
   # client's to choose, so no host from this socket may vouch for a token.
+  #
+  # The map replaces the one `KilnCMSWeb.Plugs.SecurityContext` wrote at the
+  # dead render, which reaches this view through its session. So the
+  # known-device cookie that plug found (`:known_device_cookie`) is carried
+  # over here by hand, or the sign-in submitted from this page would never
+  # see it.
   defp challenge_context(socket, params, context) do
     asked? = params_challenge?(params)
 
-    KilnCMS.Challenge.context(:browser, %{
-      preshow_sign_in: asked? or KilnCMS.Challenge.Gate.sign_in_preshow?(context),
-      preshow_register: asked? or KilnCMS.Challenge.Gate.registration_preshow?(context),
-      fallback: fallback_options(socket)
-    })
+    carried =
+      context
+      |> Map.get(KilnCMS.Challenge.context_key(), %{})
+      |> Map.take([:known_device_cookie])
+
+    KilnCMS.Challenge.context(
+      :browser,
+      Map.merge(carried, %{
+        preshow_sign_in: asked? or KilnCMS.Challenge.Gate.sign_in_preshow?(context),
+        preshow_register: asked? or KilnCMS.Challenge.Gate.registration_preshow?(context),
+        fallback: fallback_options(socket)
+      })
+    )
   end
 
   defp params_challenge?(%{"challenge" => "1"}), do: true

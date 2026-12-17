@@ -9,7 +9,9 @@
   2026-11-30 by
   [#3545](https://github.com/The-Verscienta/kiln_cms/pull/3545)
   (a check this node could not run is not an outage, see "Amendment
-  (2026-11-30)").
+  (2026-11-30)"), and 2026-12-17 for 1.17.0 (the `api_sign_in` default is
+  deprecated, and the API sign-in counts per client range; see "Amendment
+  (1.17.0)").
 - **References** — [#2249](https://github.com/The-Verscienta/kiln_cms/issues/2249)
   (the first of three parts), following
   [ADR 0018](0018-a-site-may-only-lower-a-deployment-ceiling-refused-on-write-clamped-on-read.md)
@@ -276,3 +278,72 @@ open (above); counting a lookup that fails quickly as an outage (how long a
 lookup took doesn't show why it failed); matching the error's text (it misses
 a check that is stopped, and other callers rely on that text); a separate stored outcome for a held form (it would change
 the API and the console for a difference the verify event already shows).
+
+## Amendment (1.17.0, 2026-12-17): the API sign-in's default is deprecated, and its account count is per client range
+
+Recorded with
+[ADR 0116](0116-a-browser-that-signed-in-to-an-account-before-is-known-to-that-account-only-and-installation-wide-pressure-asks-every-other-browser-sign-in-for-the-check.md),
+which adds the known-device cookie and installation-wide pressure on the
+browser sign-in.
+
+**The `api_sign_in` default is deprecated, not flipped.** The decision above
+kept `POST /api/auth/sign_in` opted out by default because turning it on
+changes a published contract. That reason still holds for one more stretch,
+so the default stays `false` in 1.17.0 and is announced to change under the
+API's own deprecation process ([API guide](../api.md#human-verification)):
+at least two minor releases and at least six months, whichever is longer.
+The earliest release that may challenge the endpoint by default, wherever a
+usable provider is configured, is the next major, **2.0.0**, since an unset
+value changes meaning ([overlay contract](../overlay-contract.md)), and not
+before **2027-06-17**. Until then:
+
+- `KilnCMS.Challenge.api_sign_in_setting/0` tells an unset value (`:unset`)
+  and one `KilnCMS.Config.Env` could not read (`:unrecognized`) from an
+  explicit `true` or `false`. `config/0` still reads anything but `true` as
+  off, so an unreadable value never turns the check on silently.
+- With a usable provider and sign-in challenges on, an unset or unreadable
+  value logs one warning at boot
+  (`KilnCMS.Challenge.api_sign_in_boot_warning/0`) and makes the
+  **Human verification** posture check say **Review**, naming which. An
+  explicit `false` is honoured, still as **Review**; an explicit `true`
+  behaves as before.
+
+**On the API door the 3-attempt account count is per address and client
+range.** With `api_sign_in` on, the account axis there is spent per address
+**and** client range (`AccountThrottle.spend_free_api_attempt/3`, the IPv4
+address or IPv6 `/64`). Counted per address alone, failures from anywhere
+make an app that signs its users in from its own servers draw a widget it
+may not be able to show, and anyone can cause that for any address. A
+sign-in that completes from a range clears that range's count
+(`KilnCMS.Challenge.Gate.forgive_sign_in/2`). The browser keeps the
+account-wide count.
+
+**With an account-wide ceiling.** Per range alone, rotating ranges would get
+three free attempts from each and could spend the account's whole budget
+(20 a window, all doors), pausing the account, without meeting a check. So
+the API door also asks once the account-wide count passes
+`api_account_ceiling` (10), which `KilnCMS.Challenge.threshold/1` holds at
+least one below the account's budget whatever the operator configures.
+
+**The network axis on the API door is IPv6 only.** With `api_sign_in` on,
+the API door reads the client network's failed sign-ins (the `/56`) for an
+IPv6 client, and never for an IPv4 client. A `/24` is often shared (a cloud
+provider's range, a carrier-grade NAT), so a neighbour's failures would make
+every app in it draw a widget; an IPv6 `/56` is usually one customer, and
+rotating addresses inside it is cheap. Installation-wide pressure is never
+read on the API door (ADR 0116).
+
+**A check this node could not run for an attempt asked only by crowd
+pressure is decided as an outage.** The amendment of 2026-11-30 refuses an
+`:overloaded` check. An attempt that neither the account's nor the address's
+allowance asked for, and that only the client network or the installation
+asked for, is now let through within `ip_closed_after` and the account's
+budget instead, with the decision `:fail_open` or `:fail_closed`. Crowd
+pressure can be kept up by anyone; refusing those attempts would let node
+load refuse every sign-in while it lasts. An attempt either allowance asked
+for is still refused.
+
+**Rejected.** Flipping the default in 1.17.0 with a Breaking note (it breaks
+third-party apps that sign people in with a password on every deployment
+with a provider, with one release's notice); a per-range count without a
+ceiling (above); reading an IPv4 `/24` on the API door (above).

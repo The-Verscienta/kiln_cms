@@ -187,7 +187,29 @@ defmodule KilnCMSWeb.RegistrationNotificationsTest do
       {:ok, _lv, html} = conn |> org_conn(site) |> log_in(admin) |> live(~p"/editor/inbox")
 
       assert html =~ "Registrations waiting for approval"
-      assert html =~ ~s(href="/editor/registrations")
+      # On the site's own console host, as the email links (#2515).
+      url = KilnCMSWeb.Plugs.ConsoleHost.org_url("/editor/registrations", site)
+      assert String.starts_with?(url, "http")
+      assert html =~ ~s(href="#{url}")
+    end
+
+    test "the row links to its site's console host, wherever it is read", %{conn: _conn} do
+      site = org("regnote-host")
+      admin = site_admin(site)
+      notice!(site)
+
+      [notification] = notices(admin, site)
+      url = KilnCMSWeb.Plugs.ConsoleHost.org_url("/editor/registrations", site)
+      assert notification.details == %{"console_url" => url}
+      assert KilnCMS.Notifications.Link.external_url(notification) == url
+
+      # A row written before #2515 keeps the relative link.
+      assert KilnCMS.Notifications.Link.external_url(%{notification | details: nil}) == nil
+
+      assert KilnCMS.Notifications.Link.external_url(%{
+               notification
+               | details: %{"console_url" => "javascript:alert(1)"}
+             }) == nil
     end
   end
 

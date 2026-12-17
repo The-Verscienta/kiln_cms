@@ -27,7 +27,9 @@ defmodule KilnCMS.Security.Changes.DeliverAlert do
   ## Who hears
 
     * **site** alert — nothing at all when the site turned the kind off (the
-      row is only stamped). Otherwise the site's webhooks subscribed to
+      row is only stamped). `registration_pending` (#2515) goes by webhook
+      only, whatever the site's bell and email setting: the registration
+      notice already reached its admins. Otherwise the site's webhooks subscribed to
       `security.<kind>`, and, unless the site turned `notify_admins` off, a
       bell row for each of its member admins, or for each platform admin when
       it has none (`KilnCMS.Security.Alerts.site_recipients/1`), and an email
@@ -175,6 +177,13 @@ defmodule KilnCMS.Security.Changes.DeliverAlert do
           admins = Alerts.site_recipients(org)
           {admins, admins}
 
+        # Webhooks only (#2515): every standing admin of the site already
+        # got the registration notice's bell row and, unless muted, its
+        # email (`KilnCMS.Notifications.Registrations`), so a second of each
+        # would only repeat it. On both phases, so no summary mails either.
+        :site when kind == :registration_pending ->
+          {[], []}
+
         :site ->
           if settings.notify_admins do
             admins = Alerts.site_recipients(org)
@@ -255,6 +264,7 @@ defmodule KilnCMS.Security.Changes.DeliverAlert do
       count: dispatch.threshold_count || 1
     })
     |> put_destination(dispatch)
+    |> put_installation_challenge(dispatch)
     |> then(fn data ->
       if event,
         do: Map.put(data, :event, event_data(event, dispatch.channel, settings)),
@@ -383,6 +393,18 @@ defmodule KilnCMS.Security.Changes.DeliverAlert do
        do: Map.put(data, :destination, name)
 
   defp put_destination(data, _dispatch), do: data
+
+  # Whether a `sign_in_velocity` alert's crossing also challenges browser
+  # sign-ins installation-wide, which the claim kept on the row
+  # (`SignInVelocityAlert`). Absent on a row claimed before it was kept.
+  defp put_installation_challenge(data, %{
+         kind: "sign_in_velocity",
+         notice: %{"installation_challenge" => on?}
+       })
+       when is_boolean(on?),
+       do: Map.put(data, :installation_challenge, on?)
+
+  defp put_installation_challenge(data, _dispatch), do: data
 
   defp window(dispatch),
     do: %{started_at: iso(dispatch.window_started_at), ends_at: iso(dispatch.window_ends_at)}

@@ -225,6 +225,25 @@ defmodule KilnCMS.Security.AlertsTest do
       assert Alerts.event_types(:api_key_rate_limited) == [:api_key_rate_limited]
     end
 
+    # #2515: an applicant confirming is when an admin has something to
+    # decide; the queueing alone is not, except through the site's own
+    # single sign-on, which queues an already-verified address.
+    test "a registration waiting and confirmed is a site registration_pending" do
+      assert Alerts.classify(event(:registration_confirmed, %{})) ==
+               [{:registration_pending, :site}]
+
+      assert Alerts.classify(event(:registration_queued, %{"method" => "site_sso"})) ==
+               [{:registration_pending, :site}]
+
+      assert Alerts.classify(event(:registration_queued, %{"method" => "password"})) == []
+      assert Alerts.classify(event(:registration_rejected, %{"outcome" => "kept"})) == []
+
+      assert Alerts.event_types(:registration_pending) == [
+               :registration_confirmed,
+               :registration_queued
+             ]
+    end
+
     test "a refused blocked address is a site blocked_ip" do
       assert Alerts.classify(
                event(:ip_block_refused, %{"rule" => "203.0.113.7/32", "surface" => "http"})
@@ -422,6 +441,14 @@ defmodule KilnCMS.Security.AlertsTest do
       refute "security.platform_role_changed" in events
       refute "security.api_key_rate_limited" in events
       assert length(events) == length(Alerts.site_kinds()) + 1
+    end
+
+    test "registration_pending is a site kind, on by default, and a webhook event (#2515)" do
+      assert :registration_pending in Alerts.site_kinds()
+      refute :registration_pending in Alerts.platform_kinds()
+      refute "registration_pending" in Alerts.default_disabled_kinds()
+      assert "security.registration_pending" in Alerts.webhook_events()
+      assert Alerts.kind("registration_pending") == :registration_pending
     end
 
     test "blocked_ip is a site kind, on by default, and a webhook event" do

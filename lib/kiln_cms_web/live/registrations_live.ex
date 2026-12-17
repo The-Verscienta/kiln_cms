@@ -62,13 +62,13 @@ defmodule KilnCMSWeb.RegistrationsLive do
   alias KilnCMS.Accounts
   alias KilnCMS.Accounts.Changes.SendInvitation
   alias KilnCMS.Accounts.ConsoleOrigin
-  alias KilnCMS.Accounts.Errors.ErasureRefused
   alias KilnCMS.Accounts.Errors.InvitationRefused
   alias KilnCMS.Accounts.Errors.RegistrationRefused
   alias KilnCMS.Accounts.Invitations
   alias KilnCMS.Accounts.OrgMembership
   alias KilnCMS.Accounts.Registrations
   alias KilnCMS.Accounts.Registrations.Erasure
+  alias KilnCMS.Accounts.SiteSso
   alias KilnCMS.CMS
   alias KilnCMS.Notifications
   alias KilnCMSWeb.PromotionWarning
@@ -96,6 +96,10 @@ defmodule KilnCMSWeb.RegistrationsLive do
      |> assign(:lists, %{})
      |> assign(:counts, %{})
      |> assign(:invite_form, invite_form())
+     |> assign(:invite_rejected?, false)
+     |> assign(:selected, MapSet.new())
+     |> assign(:bulk_running?, false)
+     |> assign(:bulk_form, bulk_form())
      |> assign_can_decide()
      |> load_settings()
      |> load_invitations()}
@@ -125,11 +129,58 @@ defmodule KilnCMSWeb.RegistrationsLive do
     end
   end
 
+  # Bulk rejection (#2515): a row picked or unpicked. Only rows of the
+  # Waiting lists this page loaded; the run re-reads them through the queue.
+  def handle_event("toggle_select", %{"id" => id}, socket) when is_binary(id) do
+    if socket.assigns.can_decide? and
+         match?({key, _entry} when key != :rejected, find_entry(socket, id)) do
+      selected = socket.assigns.selected
+
+      selected =
+        if MapSet.member?(selected, id),
+          do: MapSet.delete(selected, id),
+          else: MapSet.put(selected, id)
+
+      {:noreply, assign(socket, :selected, selected)}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("bulk_reject_selected", _params, socket) do
+    case MapSet.to_list(socket.assigns.selected) do
+      [] -> {:noreply, socket}
+      ids -> {:noreply, start_bulk(socket, {:ids, ids})}
+    end
+  end
+
+  def handle_event("bulk_reject_older", %{"bulk" => %{"days" => days}}, socket)
+      when is_binary(days) do
+    case Integer.parse(String.trim(days)) do
+      {days, ""} when days >= 1 ->
+        if days <= Registrations.bulk_max_days(),
+          do: {:noreply, start_bulk(socket, {:unconfirmed_older_than, days})},
+          else: {:noreply, bulk_days_refused(socket)}
+
+      _not_a_count ->
+        {:noreply, bulk_days_refused(socket)}
+    end
+  end
+
+  # "This address was rejected here" (#2515), as the address is typed.
+  def handle_event("validate_invite", %{"invite" => %{"email" => email} = params}, socket)
+      when is_binary(email) do
+    {:noreply,
+     socket
+     |> assign(:invite_form, to_form(Map.take(params, ["email", "role"]), as: :invite))
+     |> assign(:invite_rejected?, rejected_here?(socket, email))}
+  end
+
   def handle_event("save_settings", %{"registration" => params}, socket) when is_map(params) do
     case CMS.save_site_registration(
            %{
              approval_required: params["approval_required"] == "true",
-             approval_for_site_sso: params["approval_for_site_sso"] == "true",
+             approval_for_site_sso: site_sso_approval(socket, params),
              rejected_accounts: rejected_accounts(params["rejected_accounts"])
            },
            actor: socket.assigns.current_user,
@@ -162,6 +213,9 @@ defmodule KilnCMSWeb.RegistrationsLive do
       when is_binary(email) do
     %{current_user: actor, current_org: org} = socket.assigns
     email = String.trim(email)
+    # Asked before the send: an invitation that approves the registration
+    # would no longer be listed as rejected.
+    rejected? = rejected_here?(socket, email)
 
     result =
       Accounts.add_or_invite_member(
@@ -171,7 +225,7 @@ defmodule KilnCMSWeb.RegistrationsLive do
         context: socket.assigns.security_context
       )
 
-    {:noreply, invited(socket, email, result)}
+    {:noreply, socket |> invited(email, result, rejected?) |> assign(:invite_rejected?, false)}
   end
 
   # Looked up in the loaded `@invitations` (this org's rows only), so a
@@ -211,8 +265,125 @@ defmodule KilnCMSWeb.RegistrationsLive do
   # A pushed payload is client-chosen; give the guarded heads above somewhere
   # to fall (#764).
   def handle_event(event, _params, socket)
-      when event in ~w(approve reject save_settings load_more invite resend_invitation revoke_invitation),
+      when event in ~w(approve reject save_settings load_more invite resend_invitation revoke_invitation
+                       toggle_select bulk_reject_older validate_invite),
       do: {:noreply, socket}
+
+  @impl true
+  def handle_async(:bulk_reject, {:ok, {:ok, result}}, socket) do
+    {:noreply,
+     socket
+     |> assign(:bulk_running?, false)
+     |> assign(:selected, MapSet.new())
+     |> put_flash(:info, bulk_message(result))
+     |> load_queue()}
+  end
+
+  def handle_async(:bulk_reject, {:ok, {:error, error}}, socket) do
+    {:noreply,
+     socket
+     |> assign(:bulk_running?, false)
+     |> put_flash(:error, error_message(error))
+     |> load_queue()}
+  end
+
+  def handle_async(:bulk_reject, {:exit, _reason}, socket) do
+    {:noreply,
+     socket
+     |> assign(:bulk_running?, false)
+     |> put_flash(
+       :error,
+       gettext(
+         "The bulk rejection stopped before it finished. Rows already rejected stay rejected; the lists below are up to date."
+       )
+     )
+     |> load_queue()}
+  end
+
+  # One run at a time, and only for an actor who may decide here; the run
+  # checks both again (`Registrations.bulk_reject/3`), and so does each row.
+  # In a task, so a run of up to `Registrations.bulk_cap/0` transactions does
+  # not hold the page.
+  defp start_bulk(%{assigns: %{bulk_running?: true}} = socket, _mode), do: socket
+  defp start_bulk(%{assigns: %{can_decide?: false}} = socket, _mode), do: socket
+
+  defp start_bulk(socket, mode) do
+    %{current_user: actor, current_org: org, security_context: context} = socket.assigns
+    erase? = socket.assigns.erase_unconfirmed?
+
+    socket
+    |> assign(:bulk_running?, true)
+    |> start_async(:bulk_reject, fn ->
+      Registrations.bulk_reject(org, mode, actor: actor, context: context, erase?: erase?)
+    end)
+  end
+
+  defp bulk_days_refused(socket),
+    do:
+      put_flash(
+        socket,
+        :error,
+        gettext("Enter a number of days from 1 to %{max}.", max: Registrations.bulk_max_days())
+      )
+
+  defp bulk_message(result) do
+    counts =
+      if result.erased > 0,
+        do:
+          gettext(
+            "%{rejected} rejected (%{erased} accounts erased, %{kept} kept), %{skipped} skipped.",
+            rejected: result.rejected,
+            erased: result.erased,
+            kept: result.kept,
+            skipped: result.skipped
+          ),
+        else:
+          gettext("%{rejected} rejected, %{kept} kept, %{skipped} skipped.",
+            rejected: result.rejected,
+            kept: result.kept,
+            skipped: result.skipped
+          )
+
+    [
+      counts,
+      result.erasure_refused > 0 &&
+        ngettext(
+          "%{count} couldn't be erased, so it's still waiting.",
+          "%{count} couldn't be erased, so they're still waiting.",
+          result.erasure_refused
+        ),
+      result.more? &&
+        gettext("More are waiting: at most %{cap} are rejected at a time.",
+          cap: Registrations.bulk_cap()
+        )
+    ]
+    |> Enum.filter(&is_binary/1)
+    |> Enum.join(" ")
+  end
+
+  # Whether this site rejected the address's registration (#2515), through
+  # the actor's own queue read: nothing the Rejected list doesn't show them.
+  defp rejected_here?(socket, email) do
+    email = String.trim(email)
+
+    String.contains?(email, "@") and
+      MapSet.member?(
+        Registrations.rejected_among(socket.assigns.current_org, [email],
+          actor: socket.assigns.current_user
+        ),
+        String.downcase(email)
+      )
+  end
+
+  # The site-SSO switch is offered only when the site has its own single
+  # sign-on (#2515). Otherwise it is disabled, which posts only its hidden
+  # "false": the stored value is kept rather than turned off by a save of the
+  # other settings. Asked again here, not taken from the page.
+  defp site_sso_approval(socket, params) do
+    if SiteSso.configured?(socket.assigns.current_org),
+      do: params["approval_for_site_sso"] == "true",
+      else: (current_row(socket) || %{approval_for_site_sso: false}).approval_for_site_sso
+  end
 
   defp invite_tier("editor"), do: :editor
   defp invite_tier(_viewer_or_anything_else), do: :viewer
@@ -233,15 +404,24 @@ defmodule KilnCMSWeb.RegistrationsLive do
 
   # A platform admin's add may have approved a registration listed above, so
   # the queue is read again whenever someone became a member.
-  defp invited(socket, email, {:ok, %{outcome: outcome}})
+  defp invited(socket, email, {:ok, %{outcome: outcome}}, rejected?)
        when outcome in [:invited, :reinvited] do
+    message =
+      if rejected?,
+        do:
+          gettext(
+            "Invitation sent to %{email}. Their registration here was rejected; if they accept, they join anyway.",
+            email: email
+          ),
+        else: gettext("Invitation sent to %{email}.", email: email)
+
     socket
     |> assign(:invite_form, invite_form())
     |> load_invitations()
-    |> put_flash(:info, gettext("Invitation sent to %{email}.", email: email))
+    |> put_flash(:info, message)
   end
 
-  defp invited(socket, _email, {:ok, added}) do
+  defp invited(socket, _email, {:ok, added}, _rejected?) do
     socket
     |> assign(:invite_form, invite_form())
     |> load_invitations()
@@ -249,7 +429,7 @@ defmodule KilnCMSWeb.RegistrationsLive do
     |> put_flash(:info, added_message(added))
   end
 
-  defp invited(socket, _email, {:error, error}),
+  defp invited(socket, _email, {:error, error}, _rejected?),
     do: put_flash(socket, :error, invite_error_message(error, socket))
 
   defp added_message(%{outcome: :approved}),
@@ -410,7 +590,9 @@ defmodule KilnCMSWeb.RegistrationsLive do
     entries = Enum.reject(list.entries, &(&1.membership.id == id))
 
     socket =
-      assign(socket, :lists, Map.put(socket.assigns.lists, key, %{list | entries: entries}))
+      socket
+      |> assign(:lists, Map.put(socket.assigns.lists, key, %{list | entries: entries}))
+      |> update(:selected, &MapSet.delete(&1, id))
 
     # Emptied a page that has more behind it: fetch the next, rather than
     # showing "nobody" over rows that are there.
@@ -455,18 +637,15 @@ defmodule KilnCMSWeb.RegistrationsLive do
   # guard repeats.
   @spec error_message(term()) :: String.t()
   def error_message(error) do
-    if erasure_refused?(error), do: erasure_refused_message(), else: refusal_message(error)
+    if Registrations.erasure_refused?(error),
+      do: erasure_refused_message(),
+      else: refusal_message(error)
   end
 
   # The erasure guard refused (#2514, `GuardRegistrationErasure`). It re-runs
   # the check the rejection just passed, under the same lock, so this should
   # not happen; if it does, the whole rejection rolled back, and saying "you
   # don't have permission" would send the admin looking for the wrong cause.
-  defp erasure_refused?(%ErasureRefused{}), do: true
-  defp erasure_refused?(%{errors: errors}) when is_list(errors), do: erasure_refused?(errors)
-  defp erasure_refused?(errors) when is_list(errors), do: Enum.any?(errors, &erasure_refused?/1)
-  defp erasure_refused?(_error), do: false
-
   defp erasure_refused_message,
     do:
       gettext(
@@ -508,6 +687,20 @@ defmodule KilnCMSWeb.RegistrationsLive do
     keys
     |> Enum.reduce(socket, &load_page(&2, &1))
     |> load_counts()
+    |> prune_selected()
+  end
+
+  # Keep only picks still shown under Waiting, so the bar's count and the
+  # bulk confirmation never count a row decided or gone since it was ticked.
+  defp prune_selected(socket) do
+    shown =
+      for {key, %{entries: entries}} <- socket.assigns.lists,
+          key != :rejected,
+          entry <- entries,
+          into: MapSet.new(),
+          do: entry.membership.id
+
+    update(socket, :selected, &MapSet.intersection(&1, shown))
   end
 
   # One more page of list `key`, appended (a keyset from its last entry).
@@ -580,6 +773,7 @@ defmodule KilnCMSWeb.RegistrationsLive do
 
     socket
     |> assign(:approval_required?, required?)
+    |> assign(:site_sso?, SiteSso.configured?(org))
     # Whether a rejection here erases an unconfirmed account: the site's
     # setting, and a standing admin to do it (a temporary one only rejects).
     |> assign(
@@ -614,6 +808,59 @@ defmodule KilnCMSWeb.RegistrationsLive do
 
   defp invite_form, do: to_form(%{"email" => "", "role" => "viewer"}, as: :invite)
 
+  defp bulk_form, do: to_form(%{"days" => "7"}, as: :bulk)
+
+  # Resending asks first (#2515): it mails a new link and restarts the clock,
+  # and for an address whose registration here was rejected, accepting it
+  # lets them in after all.
+  defp resend_confirm(%{rejected_here?: true, invitation: invitation}),
+    do:
+      gettext(
+        "Send the invitation to %{email} again? Their registration here was rejected; if they accept, they join anyway. The old link stops working.",
+        email: invitation.email
+      )
+
+  defp resend_confirm(%{invitation: invitation}),
+    do:
+      gettext("Send the invitation to %{email} again? The old link stops working.",
+        email: invitation.email
+      )
+
+  defp bulk_selected_confirm(count, erase?) do
+    base =
+      ngettext(
+        "Reject the selected registration? If the applicant confirmed their address, they're emailed that it wasn't approved.",
+        "Reject %{count} selected registrations? Those who confirmed their address are emailed that they weren't approved.",
+        count
+      )
+
+    if erase?,
+      do:
+        base <>
+          " " <>
+          gettext(
+            "An account whose address was never confirmed is erased if nothing else uses it; erasing can't be undone."
+          ),
+      else: base
+  end
+
+  defp bulk_older_confirm(erase?) do
+    base =
+      gettext(
+        "Reject every registration older than the days you entered whose address was never confirmed? At most %{cap} are rejected at a time. Nobody who confirmed is rejected.",
+        cap: Registrations.bulk_cap()
+      )
+
+    if erase?,
+      do:
+        base <>
+          " " <>
+          gettext(
+            "An account whose address was never confirmed is erased if nothing else uses it; erasing can't be undone."
+          ),
+      else: base
+  end
+
   # This site's invitations, when the actor may invite here. Whether they may
   # is the action's own decision, asked of a placeholder address (the
   # policies read the org, the tier and the custom role, never the address).
@@ -637,9 +884,15 @@ defmodule KilnCMSWeb.RegistrationsLive do
                tenant: org,
                load: [:invited_by]
              ) do
+        # One read for every row (#2515): the addresses rejected here.
+        rejected =
+          Registrations.rejected_among(org, Enum.map(invitations, & &1.email), actor: actor)
+
         Enum.map(invitations, fn invitation ->
           %{
             invitation: invitation,
+            rejected_here?:
+              MapSet.member?(rejected, String.downcase(to_string(invitation.email))),
             resend?: Accounts.can_resend_invitation?(actor, invitation, %{}, can_opts),
             revoke?: Accounts.can_revoke_invitation?(actor, invitation, can_opts)
           }
@@ -688,6 +941,7 @@ defmodule KilnCMSWeb.RegistrationsLive do
   attr :approvable?, :boolean, default: true
   attr :can_decide?, :boolean, required: true, doc: "whether the actor may approve or reject"
   attr :erase?, :boolean, default: false, doc: "whether the site erases unconfirmed rejections"
+  attr :selected, :any, default: nil, doc: "the ids picked for a bulk rejection; nil offers none"
 
   defp applicant(assigns) do
     ~H"""
@@ -695,30 +949,42 @@ defmodule KilnCMSWeb.RegistrationsLive do
       id={"registration-#{@entry.membership.id}"}
       class="flex flex-wrap items-center justify-between gap-4 py-3"
     >
-      <div class="min-w-0">
-        <p class="truncate font-medium">{@entry.email}</p>
-        <p :if={@entry.name} class="truncate text-sm text-base-content/70">{@entry.name}</p>
-        <p
-          :if={
-            @can_decide? and @approvable? and not @entry.erased? and
-              granted_audiences(@entry.membership) != []
-          }
-          id={"registration-audiences-#{@entry.membership.id}"}
-          class="mt-1 text-sm text-base-content/70"
-        >
-          {gettext("Approving also grants: %{audiences}",
-            audiences: Enum.join(granted_audiences(@entry.membership), ", ")
-          )}
-        </p>
-        <p :if={@entry.erased?} id={"registration-erased-#{@entry.membership.id}"} class="mt-1">
-          <.badge variant="warning">{gettext("Account erased")}</.badge>
-        </p>
-        <p class="mt-0.5 text-xs text-base-content/70">
-          {gettext("Registered %{at}", at: format_time(@entry.registered_at))}
-          <span :if={@entry.membership.decided_at}>
-            · {gettext("Rejected %{at}", at: format_time(@entry.membership.decided_at))}
-          </span>
-        </p>
+      <div class="flex min-w-0 items-start gap-3">
+        <input
+          :if={@can_decide? and @selected != nil}
+          id={"select-#{@entry.membership.id}"}
+          type="checkbox"
+          class="mt-1 size-4 shrink-0 cursor-pointer rounded border-base-300 accent-primary"
+          checked={MapSet.member?(@selected, @entry.membership.id)}
+          phx-click="toggle_select"
+          phx-value-id={@entry.membership.id}
+          aria-label={gettext("Select %{email}", email: @entry.email)}
+        />
+        <div class="min-w-0">
+          <p class="truncate font-medium">{@entry.email}</p>
+          <p :if={@entry.name} class="truncate text-sm text-base-content/70">{@entry.name}</p>
+          <p
+            :if={
+              @can_decide? and @approvable? and not @entry.erased? and
+                granted_audiences(@entry.membership) != []
+            }
+            id={"registration-audiences-#{@entry.membership.id}"}
+            class="mt-1 text-sm text-base-content/70"
+          >
+            {gettext("Approving also grants: %{audiences}",
+              audiences: Enum.join(granted_audiences(@entry.membership), ", ")
+            )}
+          </p>
+          <p :if={@entry.erased?} id={"registration-erased-#{@entry.membership.id}"} class="mt-1">
+            <.badge variant="warning">{gettext("Account erased")}</.badge>
+          </p>
+          <p class="mt-0.5 text-xs text-base-content/70">
+            {gettext("Registered %{at}", at: format_time(@entry.registered_at))}
+            <span :if={@entry.membership.decided_at}>
+              · {gettext("Rejected %{at}", at: format_time(@entry.membership.decided_at))}
+            </span>
+          </p>
+        </div>
       </div>
       <div class="flex items-center gap-2">
         <.button
@@ -765,10 +1031,12 @@ defmodule KilnCMSWeb.RegistrationsLive do
 
   # A confirmed applicant is mailed the rejection (#2251); an unconfirmed one is
   # not, since the address was never proven theirs, and nor is an erased one.
+  # No promise of an erasure (#2515): whether it happens is decided under the
+  # lock, and the message afterwards (`decided_message/3`) says which.
   defp reject_confirm(%{email: email}, true),
     do:
       gettext(
-        "Reject %{email} and erase the account? This address was never confirmed, so the account is erased, unless it's used for anything besides this registration. Erasing can't be undone, and the address can register again.",
+        "Reject %{email}? This address was never confirmed, so the account is erased if it's used for nothing besides this registration, and kept otherwise; you'll see which. Erasing can't be undone, and an erased address can register again.",
         email: email
       )
 
@@ -853,6 +1121,35 @@ defmodule KilnCMSWeb.RegistrationsLive do
       </nav>
 
       <section :if={@status == :pending} class="mt-6 space-y-8">
+        <div
+          :if={@can_decide? and (MapSet.size(@selected) > 0 or @bulk_running?)}
+          id="registrations-bulk-bar"
+          role="status"
+          class="sticky top-2 z-10 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-base-300 bg-base-100/95 p-3 shadow-sm backdrop-blur transition"
+        >
+          <p class="text-sm">
+            <span :if={!@bulk_running?}>
+              {gettext("%{count} selected", count: MapSet.size(@selected))}
+            </span>
+            <span :if={@bulk_running?} id="registrations-bulk-running" class="flex items-center gap-2">
+              <.icon name="hero-arrow-path" class="size-4 motion-safe:animate-spin" />
+              {gettext("Rejecting…")}
+            </span>
+          </p>
+          <.button
+            id="registrations-bulk-reject"
+            type="button"
+            variant="ghost"
+            size="sm"
+            phx-click="bulk_reject_selected"
+            disabled={@bulk_running?}
+            data-confirm={bulk_selected_confirm(MapSet.size(@selected), @erase_unconfirmed?)}
+          >
+            <.icon name="hero-x-mark" class="size-4" />
+            {gettext("Reject selected")}
+          </.button>
+        </div>
+
         <div>
           <h2 class="text-sm font-semibold">
             {gettext("Waiting for approval")} ({count_label(@counts[:confirmed] || 0)})
@@ -874,6 +1171,7 @@ defmodule KilnCMSWeb.RegistrationsLive do
               entry={entry}
               status={@status}
               can_decide?={@can_decide?}
+              selected={@selected}
             />
           </ul>
           <.load_more :if={more?(@lists, :confirmed)} list={:confirmed} />
@@ -896,9 +1194,44 @@ defmodule KilnCMSWeb.RegistrationsLive do
               can_decide?={@can_decide?}
               approvable?={false}
               erase?={@erase_unconfirmed?}
+              selected={@selected}
             />
           </ul>
           <.load_more :if={more?(@lists, :unconfirmed)} list={:unconfirmed} />
+
+          <.form
+            :if={@can_decide?}
+            for={@bulk_form}
+            id="registrations-bulk-older-form"
+            phx-submit="bulk_reject_older"
+            class="mt-4 flex flex-wrap items-end gap-3 rounded-lg border border-dashed border-base-300 p-3"
+          >
+            <div class="w-28">
+              <.input
+                field={@bulk_form[:days]}
+                type="number"
+                min="1"
+                max={Registrations.bulk_max_days()}
+                label={gettext("Older than (days)")}
+              />
+            </div>
+            <.button
+              id="registrations-bulk-older"
+              type="submit"
+              data-confirm={bulk_older_confirm(@erase_unconfirmed?)}
+              variant="ghost"
+              size="sm"
+              disabled={@bulk_running?}
+            >
+              {gettext("Reject unconfirmed")}
+            </.button>
+            <p class="basis-full text-xs text-base-content/70">
+              {gettext(
+                "Rejects every applicant above who hasn't confirmed their address and registered more than that many days ago, up to %{cap} at a time. Nobody who confirmed is rejected this way.",
+                cap: Registrations.bulk_cap()
+              )}
+            </p>
+          </.form>
         </div>
       </section>
 
@@ -946,6 +1279,7 @@ defmodule KilnCMSWeb.RegistrationsLive do
         <.form
           for={@invite_form}
           id="registrations-invite-form"
+          phx-change="validate_invite"
           phx-submit="invite"
           class="mt-4 flex max-w-2xl flex-wrap items-end gap-3"
         >
@@ -956,8 +1290,20 @@ defmodule KilnCMSWeb.RegistrationsLive do
               required
               label={gettext("Email")}
               placeholder="colleague@example.com"
+              phx-debounce="400"
             />
           </div>
+          <p
+            :if={@invite_rejected?}
+            id="registrations-invite-rejected"
+            role="status"
+            class="basis-full flex items-start gap-2 text-sm text-warning"
+          >
+            <.icon name="hero-exclamation-triangle" class="mt-0.5 size-4 shrink-0" />
+            {gettext(
+              "This address's registration here was rejected. If they accept the invitation, they join anyway."
+            )}
+          </p>
           <div>
             <.input
               field={@invite_form[:role]}
@@ -995,6 +1341,12 @@ defmodule KilnCMSWeb.RegistrationsLive do
               <p class="truncate font-medium">{invitation.email}</p>
               <p class="mt-0.5 flex flex-wrap items-center gap-1 text-xs text-base-content/70">
                 <.badge variant="outline">{role_label(invitation.role)}</.badge>
+                <span
+                  :if={row.rejected_here?}
+                  id={"registrations-invitation-rejected-#{invitation.id}"}
+                >
+                  <.badge variant="warning">{gettext("Rejected here")}</.badge>
+                </span>
                 <span :if={inviter(invitation)}>
                   {gettext("Invited by %{name}.", name: inviter(invitation))}
                 </span>
@@ -1011,6 +1363,7 @@ defmodule KilnCMSWeb.RegistrationsLive do
                 size="sm"
                 phx-click="resend_invitation"
                 phx-value-id={invitation.id}
+                data-confirm={resend_confirm(row)}
                 aria-label={gettext("Resend the invitation to %{email}", email: invitation.email)}
               >
                 {gettext("Resend")}
@@ -1069,12 +1422,26 @@ defmodule KilnCMSWeb.RegistrationsLive do
           <.input
             field={@settings_form[:approval_for_site_sso]}
             type="checkbox"
+            disabled={!@site_sso?}
             label={gettext("New accounts from this site's single sign-on wait for approval too")}
           />
           <p class="text-xs text-base-content/70">
             {gettext(
               "Applies only if this site has its own single sign-on. Someone signing in that way for the first time gets an account that waits here; people who already have an account are not affected."
             )}
+          </p>
+          <p
+            :if={!@site_sso?}
+            id="registration-site-sso-off"
+            class="flex items-start gap-2 text-xs text-base-content/70"
+          >
+            <.icon name="hero-information-circle" class="mt-0.5 size-4 shrink-0" />
+            <span>
+              {gettext("This site has no single sign-on of its own, so this switch does nothing.")}
+              <.link navigate={~p"/editor/site-sso"} class="link">
+                {gettext("Set up single sign-on")}
+              </.link>
+            </span>
           </p>
           <.input
             field={@settings_form[:rejected_accounts]}

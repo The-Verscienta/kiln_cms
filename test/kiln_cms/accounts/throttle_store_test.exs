@@ -217,6 +217,63 @@ defmodule KilnCMS.Accounts.ThrottleStoreTest do
     end
   end
 
+  describe "recent_window_sums/3" do
+    # A window length that puts the database's now at the start of window
+    # number `n`: `n` and `n + 1` are then the previous and the current window
+    # of the longer number's length, with no boundary inside the test.
+    defp numbered_window(n, now), do: div(now, n)
+
+    defp db_now_ms do
+      %{rows: [[now]]} =
+        Repo.query!("SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint")
+
+      now
+    end
+
+    test "sums each bucket over the keys in the current window and the one before" do
+      [a, b, untouched] = [bucket(), bucket(), bucket()]
+      now = db_now_ms()
+      [older, previous, current] = Enum.map([999, 1_000, 1_001], &numbered_window(&1, now))
+      keys = ThrottleStore.sharded_keys("k", 4)
+
+      for _ <- 1..2, do: ThrottleStore.count_sharded(a, "k", previous, 4)
+      ThrottleStore.count_sharded(b, "k", previous, 4)
+      for _ <- 1..3, do: ThrottleStore.count_sharded(a, "k", current, 4)
+
+      # Neither another key nor a window before the previous one is read.
+      ThrottleStore.count_sharded(a, "other", current, 4)
+      ThrottleStore.count_sharded(a, "k", older, 4)
+
+      assert ThrottleStore.recent_window_sums([a, b, untouched], keys, current) ==
+               {:ok,
+                %{window_index: 1_001, sums: %{{a, 1_001} => 3, {a, 1_000} => 2, {b, 1_000} => 1}}}
+    end
+
+    test "with nothing counted, still says which window is current" do
+      assert {:ok, %{window_index: index, sums: sums}} =
+               ThrottleStore.recent_window_sums([bucket()], ["k"], @window)
+
+      assert sums == %{}
+      assert index == div(db_now_ms(), @window)
+    end
+
+    test "is allowed inside a transaction" do
+      b = bucket()
+      ThrottleStore.count_sharded(b, "k", @window, 2)
+
+      assert {:ok, {:ok, %{sums: sums}}} =
+               Repo.transaction(fn ->
+                 ThrottleStore.recent_window_sums(
+                   [b],
+                   ThrottleStore.sharded_keys("k", 2),
+                   @window
+                 )
+               end)
+
+      assert Map.values(sums) == [1]
+    end
+  end
+
   describe "never inside a transaction" do
     test "a charge inside a transaction raises rather than being refundable" do
       b = bucket()
@@ -322,6 +379,28 @@ defmodule KilnCMS.Accounts.ThrottleStoreFallbackTest do
 
     assert {:allow, 1} =
              without_database(fn -> ThrottleStore.hit(b, "k", @window, 3) end)
+  end
+
+  test "a read of recent windows is unavailable, and installation-wide pressure reads as none" do
+    assert ThrottleStore.recent_window_sums(["velocity:failures"], ["instance"], @window) ==
+             :unavailable
+
+    original = Application.get_env(:kiln_cms, KilnCMS.Accounts.SignInVelocity, [])
+
+    Application.put_env(
+      :kiln_cms,
+      KilnCMS.Accounts.SignInVelocity,
+      Keyword.merge(original, enabled: true, cache_ms: 0)
+    )
+
+    KilnCMS.Accounts.SignInVelocity.reset_cache()
+
+    on_exit(fn ->
+      Application.put_env(:kiln_cms, KilnCMS.Accounts.SignInVelocity, original)
+      KilnCMS.Accounts.SignInVelocity.reset_cache()
+    end)
+
+    assert KilnCMS.Accounts.SignInVelocity.instance_pressure() == :none
   end
 
   test "the fallback log is throttled to once a minute per node" do

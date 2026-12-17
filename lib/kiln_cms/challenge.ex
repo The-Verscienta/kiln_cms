@@ -30,7 +30,12 @@ defmodule KilnCMS.Challenge do
                                           # or CHALLENGE_SECRET_KEY_FILE
         sign_in: :adaptive,               # :off | :adaptive
         registration: :adaptive,          # :off | :adaptive | :always
-        api_sign_in: false,               # challenge POST /api/auth/sign_in too
+        api_sign_in: false,               # CHALLENGE_API_SIGN_IN: challenge
+                                          # POST /api/auth/sign_in too. Left
+                                          # unset, it is false today and will
+                                          # change to true with a provider in
+                                          # a later release (see
+                                          # `api_sign_in_setting/0`)
         forms: true,                      # CHALLENGE_FORMS: let a form ask for
                                           # one (`KilnCMS.CMS.Form.challenge`)
         hostnames: [],                    # CHALLENGE_HOSTNAMES: extra hosts a
@@ -184,6 +189,12 @@ defmodule KilnCMS.Challenge do
 
     * `account_threshold: 3` — sign-in attempts on one submitted address in
       the account budget's window (`KilnCMS.Accounts.AccountThrottle`, 15 min);
+    * `api_account_ceiling: 10` — sign-in attempts on one submitted address,
+      from every door and client range together, past which the API sign-in
+      asks for a challenge however few came from its own range. Always held
+      below the account's budget (`KilnCMS.Accounts.AccountThrottle`, 20), so
+      rotating client ranges cannot spend that budget, and pause the
+      account, without meeting a challenge;
     * `ip_threshold: 5` — failed sign-ins from one client address in
       `ip_window` (15 min);
     * `ip_closed_after` — failed sign-ins from one address past which a provider
@@ -539,7 +550,12 @@ defmodule KilnCMS.Challenge do
 
   `surface` decides whether the `api_sign_in` switch applies. `extra` carries
   the sign-in page's own presentation hints (`:preshow_sign_in`,
-  `:preshow_register`, `:fallback`), which the action ignores. Deliberately no
+  `:preshow_register`, `:fallback`), which the action ignores, and on the
+  browser doors `:known_device_cookie`: the raw, still-encrypted value of the
+  cookie a browser that signed in to an account before carries
+  (`KilnCMSWeb.KnownDeviceCookie`, checked by `KilnCMS.Accounts.KnownDevice`),
+  absent when there is none. The site it may vouch for is the context's org
+  (`KilnCMS.Security.Recorder.tenant_key/0`), never a host. Deliberately no
   request host: the host a request names is the caller's to choose, so it must
   not decide which hostname a token may have been solved on (see
   `hostname_allowed?/1`).
@@ -617,6 +633,12 @@ defmodule KilnCMS.Challenge do
   @doc "A threshold or window from the operator's configuration (see the moduledoc)."
   @spec threshold(atom()) :: pos_integer()
   def threshold(:account), do: positive(:account_threshold, 3)
+
+  def threshold(:api_account_ceiling) do
+    below_budget = max(KilnCMS.Accounts.AccountThrottle.sign_in_budget() - 1, 1)
+    min(positive(:api_account_ceiling, 10), below_budget)
+  end
+
   def threshold(:ip), do: positive(:ip_threshold, 5)
   def threshold(:ip_window), do: positive(:ip_window, :timer.minutes(15))
   def threshold(:ip_closed_after), do: positive(:ip_closed_after, threshold(:ip) * 4)
@@ -891,6 +913,66 @@ defmodule KilnCMS.Challenge do
     end
 
     :ok
+  end
+
+  @doc """
+  How the operator set `api_sign_in`: `true` or `false` when it is set to a
+  boolean, `:unset` when nothing set it, and `:unrecognized` when
+  `CHALLENGE_API_SIGN_IN` held a value `KilnCMS.Config.Env` could not read
+  (recorded in `:config_warnings`) or the setting is not a boolean.
+
+  `config/0` reads anything but `true` as off, as it always has. The
+  difference matters to what the operator is told: the default is due to
+  change to `true` with a usable provider in a later release, and only a
+  deployment that has not chosen is affected by that
+  (`api_sign_in_boot_warning/0`,
+  `KilnCMS.Security.Posture.Checks.HumanVerification`).
+  """
+  @spec api_sign_in_setting() :: boolean() | :unset | :unrecognized
+  def api_sign_in_setting do
+    case Keyword.get(settings(), :api_sign_in) do
+      value when is_boolean(value) ->
+        value
+
+      nil ->
+        if api_sign_in_unrecognized?(), do: :unrecognized, else: :unset
+
+      _other ->
+        :unrecognized
+    end
+  end
+
+  defp api_sign_in_unrecognized? do
+    :kiln_cms
+    |> Application.get_env(:config_warnings, [])
+    |> Enum.any?(
+      &(is_tuple(&1) and tuple_size(&1) >= 2 and elem(&1, 0) == "CHALLENGE_API_SIGN_IN")
+    )
+  end
+
+  @doc """
+  The boot warning for a deployment with a usable provider and sign-in
+  challenges on that has not set `CHALLENGE_API_SIGN_IN`, or set it to
+  something unreadable, or `nil`. Its default is due to change, so the
+  operator is asked to choose now.
+  """
+  @spec api_sign_in_boot_warning() :: String.t() | nil
+  def api_sign_in_boot_warning do
+    config = config()
+    setting = api_sign_in_setting()
+
+    if config.provider != nil and config.sign_in != :off and
+         setting in [:unset, :unrecognized] do
+      what =
+        if setting == :unset,
+          do: "is not set",
+          else: "has a value that could not be read"
+
+      "CHALLENGE_API_SIGN_IN #{what}, so POST /api/auth/sign_in is not asked for a " <>
+        "human-verification check. A later release will ask it by default whenever a " <>
+        "provider is configured. Set CHALLENGE_API_SIGN_IN=true to ask it now, or " <>
+        "CHALLENGE_API_SIGN_IN=false to keep today's behaviour."
+    end
   end
 
   @doc """

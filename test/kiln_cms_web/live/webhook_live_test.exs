@@ -822,6 +822,22 @@ defmodule KilnCMSWeb.WebhookLiveTest do
   end
 
   describe "deliveries panel" do
+    # A document that is still on the delivery path: "Redeliver failed"
+    # sends a body again only for one (#2584).
+    defp live_document do
+      id = Ecto.UUID.generate()
+
+      Ash.Seed.seed!(KilnCMS.Firing.PublishedArtifact, %{
+        document_type: :page,
+        document_id: id,
+        surface: :json,
+        body: %{},
+        fired_at: DateTime.utc_now()
+      })
+
+      id
+    end
+
     defp seed_delivery(endpoint, attrs) do
       Ash.Seed.seed!(
         KilnCMS.CMS.WebhookDelivery,
@@ -854,6 +870,106 @@ defmodule KilnCMSWeb.WebhookLiveTest do
       rows = CMS.recent_webhook_deliveries!(authorize?: false)
       assert length(rows) == 2
       assert Enum.any?(rows, &(&1.status == :pending))
+    end
+
+    # #2584: recovery after an auto-disable, beyond the 25 rows listed.
+    test "an admin sends an endpoint's failed deliveries again in one go", %{conn: conn} do
+      endpoint = seed_endpoint()
+
+      for _ <- 1..2 do
+        seed_delivery(endpoint, %{
+          status: :failed,
+          attempts: 5,
+          payload: %{"id" => live_document()}
+        })
+      end
+
+      {:ok, lv, _html} = conn |> log_in(authed_user(:admin)) |> live(~p"/editor/webhooks")
+      form = "#redeliver-failed-#{endpoint.id}"
+      assert has_element?(lv, form)
+
+      since =
+        DateTime.utc_now() |> DateTime.add(-3600, :second) |> Calendar.strftime("%Y-%m-%dT%H:%M")
+
+      html =
+        lv
+        |> form(form, %{"since" => since})
+        |> render_submit(%{"endpoint_id" => endpoint.id})
+
+      assert html =~ "Queued 2 failed deliveries to send again."
+      assert length(CMS.list_webhook_deliveries!(authorize?: false)) == 4
+
+      # Sent once: a second press finds nothing, and says what it cannot reach.
+      html =
+        lv |> form(form, %{"since" => since}) |> render_submit(%{"endpoint_id" => endpoint.id})
+
+      assert html =~ "No failed deliveries to send again since then."
+      assert length(CMS.list_webhook_deliveries!(authorize?: false)) == 4
+    end
+
+    test "a row sent again by its own button is not sent again in bulk", %{conn: conn} do
+      endpoint = seed_endpoint()
+
+      failed =
+        seed_delivery(endpoint, %{
+          status: :failed,
+          attempts: 5,
+          payload: %{"id" => live_document()}
+        })
+
+      {:ok, lv, _html} = conn |> log_in(authed_user(:admin)) |> live(~p"/editor/webhooks")
+
+      lv
+      |> element(~s(button[phx-click="redeliver"][phx-value-id="#{failed.id}"]))
+      |> render_click()
+
+      assert CMS.get_webhook_delivery!(failed.id, authorize?: false).redelivered_at
+
+      html =
+        lv
+        |> form("#redeliver-failed-#{endpoint.id}")
+        |> render_submit(%{"endpoint_id" => endpoint.id})
+
+      assert html =~ "No failed deliveries to send again since then."
+    end
+
+    test "a disabled endpoint keeps its disable time, and asks to be enabled first",
+         %{conn: conn} do
+      disabled_at = ~U[2026-12-01 10:30:00Z]
+
+      endpoint =
+        seed_endpoint()
+        |> Ash.Seed.update!(%{
+          active: false,
+          auto_disabled_at: disabled_at,
+          consecutive_failures: 10
+        })
+
+      seed_delivery(endpoint, %{
+        status: :failed,
+        attempts: 5,
+        payload: %{"id" => live_document()}
+      })
+
+      {:ok, lv, _html} = conn |> log_in(authed_user(:admin)) |> live(~p"/editor/webhooks")
+      input = "#redeliver-failed-#{endpoint.id}-since"
+      # An hour before the disable: the failures that tripped it came first.
+      assert has_element?(lv, ~s(#{input}[value="2026-12-01T09:30"]))
+
+      html =
+        lv
+        |> form("#redeliver-failed-#{endpoint.id}")
+        |> render_submit(%{"endpoint_id" => endpoint.id})
+
+      assert html =~ "Enable this endpoint first"
+      assert length(CMS.list_webhook_deliveries!(authorize?: false)) == 1
+
+      # Enabling clears the disable time; the form keeps the time it showed.
+      lv
+      |> element(~s(button[phx-click="toggle_active"][phx-value-id="#{endpoint.id}"]))
+      |> render_click()
+
+      assert has_element?(lv, ~s(#{input}[value="2026-12-01T09:30"]))
     end
 
     # #2330: deleting an endpoint nilifies its deliveries' endpoint_id; the

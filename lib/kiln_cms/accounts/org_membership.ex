@@ -357,9 +357,11 @@ defmodule KilnCMS.Accounts.OrgMembership do
     # `DecideRegistration` refuses as for `:approve_registration` (a row no
     # longer waiting, an unconfirmed or an erased applicant) and one more
     # case: a `:rejected` row is approved only when the invitation was sent
-    # after the rejection (`invited_at` later than `decided_at`). An older
+    # after the rejection (sent later than `decided_at`). An older
     # invitation was sent before a site admin turned the applicant away, so it
-    # does not overrule that decision.
+    # does not overrule that decision. The invitation is named by id and read
+    # here (#2515), so when it was sent, and whether it was an invitation at
+    # all, is the database's answer, not the caller's.
     #
     # No decision mail: the invitee accepted, or is told they were added.
     update :approve_registration_by_invitation do
@@ -375,15 +377,10 @@ defmodule KilnCMS.Accounts.OrgMembership do
 
       argument :role_id, :uuid
 
-      # When the invitation was last sent (or, for a direct add, now).
-      argument :invited_at, :utc_datetime_usec, allow_nil?: false
-
-      # How the invitation arrived, for the audit event.
-      argument :via, :atom do
-        constraints one_of: [:invitation, :added]
-        default :invitation
-        allow_nil? false
-      end
+      # The invitation being honoured (#2515); nil for a platform admin's
+      # direct add. `via` and the time it was sent are read from it
+      # (`Changes.ResolveRegistrationInvitation`), never taken from the caller.
+      argument :invitation_id, :uuid
 
       # The role_id the row will take is the argument, not the row's own
       # (validations run before the hook that writes it).
@@ -392,6 +389,7 @@ defmodule KilnCMS.Accounts.OrgMembership do
       # The account's row before the membership's, as `:approve_registration`.
       change {KilnCMS.Accounts.Changes.LockAccount, refuse_erased?: false}
       change get_and_lock_for_update()
+      change KilnCMS.Accounts.Changes.ResolveRegistrationInvitation
       change {KilnCMS.Accounts.Changes.DecideRegistration, outcome: :approve_by_invitation}
 
       # After the commit, so the reconnect it causes is re-authorized against
@@ -468,6 +466,10 @@ defmodule KilnCMS.Accounts.OrgMembership do
       end
 
       change KilnCMS.Accounts.Changes.EraseRejectedAccount
+      # The bulk "unconfirmed, older than N days" run only (#2515): refuses an
+      # applicant who confirmed since the run read the row, under the
+      # account's lock. Before the membership's lock, as every account lock.
+      change KilnCMS.Accounts.Changes.RequireUnconfirmedApplicant
       change get_and_lock_for_update()
       change {KilnCMS.Accounts.Changes.DecideRegistration, outcome: :reject}
 

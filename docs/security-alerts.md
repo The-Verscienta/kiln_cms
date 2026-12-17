@@ -38,6 +38,8 @@ Site alerts (each one can be turned off on the site's
 | `two_factor_disabled` | Second factor removed | A second factor is removed from an account: the authenticator app turned off, or a passkey removed, by the owner or a platform admin; or a platform admin [resets someone's two-step sign-in](account-administration.md#reset-two-step-sign-in-for-someone-else) (#2536), whose alert reads "An administrator reset someone's two-step sign-in", or whoever runs the server resets it with `KilnCMS.Release.reset_second_factor/2` (#3844), whose alert reads "Someone's two-step sign-in was reset on the server" | Yes |
 | `sso_config_changed` | Single sign-on changed | The site's identity provider or a single sign-on domain is saved, verified or removed | Yes |
 | `blocked_ip` | Requests from blocked addresses | A request or socket connect from an address on the site's [block list](ip-blocking.md) is refused by a rule an admin added (see [Blocked addresses](#blocked-addresses-raise-one-alert-per-window)). A temporary rule the scanner guard added raises nothing | Yes |
+| `form_held_wrong_host` | Form entries held for another host | A form's first entry is held in Spam because its human-verification check was completed on a host this deployment does not serve (#2503): almost always a headless site missing from `CHALLENGE_HOSTNAMES`. Once per form, not per entry; the alert names the form, and its email names the fix (see [Review held submissions](human-verification.md#review-held-submissions)). Another form's first hold in the same 15-minute window is only counted in that window's summary: the security log's `form_entry_held_wrong_host` events name every form. A form held while the kind was off does not alert when it is turned back on | Yes |
+| `registration_pending` | Registration waiting | Someone whose registration waits for [approval](account-administration.md#approving-registrations) on the site confirms their address, or the site's own single sign-on queues a new account (whose address the provider verified). Not a sign-up alone: anyone can sign up with an address they don't own. **Sent by webhook only**: the site's standing admins already get the registration notice in the bell and by email, so this alert adds no bell row and no email (#2515) | Yes |
 
 Platform alerts:
 
@@ -49,7 +51,7 @@ Platform alerts:
 | `api_key_abuse` | A rotated-away API key is presented to `POST /api/keys/rotate` again more than 120 seconds after its rotation: two parties held the key, and Kiln revoked the whole chain ([self-rotation](headless-consumer-guide.md#keeping-the-key-alive-self-rotation)) | No |
 | `api_key_rate_limited` | A verified API key goes over a rate limit (see [API keys over a rate limit](#api-keys-over-a-rate-limit)) | Yes, by a platform admin. On by default |
 | `backup_host_key_changed` | An SFTP backup destination's server presented a host key other than the one a platform admin trusted, so the destination failed (#2222). Names the destination and links to the instance security log. At most once an hour per destination. Each destination has an alert window of its own (#3201), so a second server whose key changes in the same 15-minute window raises its own alert, naming it. Its event is in the instance security log (`backup_destination_host_key_mismatch`); see [backups.md](backups.md#when-the-servers-host-key-changes) | No |
-| `sign_in_velocity` | Failed password sign-ins across the whole installation pass a threshold in one 15-minute window: 50 different email addresses with a failure none of them has resolved by signing in, or 500 failures in all (see [Failed sign-ins across many accounts](#failed-sign-ins-across-many-accounts)). Links to the instance security log, where its event is (`sign_in_velocity_exceeded`). At most once an hour | Yes, by a platform admin. On by default |
+| `sign_in_velocity` | Failed password sign-ins across the whole installation pass a threshold in one 15-minute window: 50 different email addresses with a failure none of them has resolved by signing in, or 500 failures in all (see [Failed sign-ins across many accounts](#failed-sign-ins-across-many-accounts)). Links to the instance security log, where its event is (`sign_in_velocity_exceeded`). Its email says so when the crossing also asks browser sign-ins for the human-verification check installation-wide. At most once an hour | Yes, by a platform admin. On by default |
 
 ### What does not raise an alert
 
@@ -378,7 +380,20 @@ sign-in page, is in
   naming the default site. The link opens the instance security log. The
   alert carries one figure, the count that crossed its threshold
   (unresolved addresses, or failures). It names no address, network or
-  account.
+  account. When the crossing also puts browser sign-ins behind the
+  human-verification check (the event's `installation_challenge` is `true`),
+  the email adds: "Until failed sign-ins stay below the thresholds for a
+  whole counting window, sign-ins in the browser are asked to prove they're
+  human. Set KILN_SIGN_IN_INSTANCE_CHALLENGE=false to keep the alert without
+  the check."
+- **What else happens.** With a usable provider, the same crossing turns on
+  the [installation-wide check](human-verification.md#installation-wide-pressure):
+  every password sign-in on `/sign-in` needs the check, except from a
+  browser that has signed in to that account before, until the installation
+  has been below both thresholds for a whole window. The alert and the
+  check are separate switches: turning the alert off below leaves the check
+  on, and `KILN_SIGN_IN_INSTANCE_CHALLENGE=false` turns the check off and
+  leaves the alert.
 - **How often.** At most one alert an hour for the whole installation,
   whichever node counts the crossing. It has no summary.
 - **The event.** Each crossing is recorded in the
@@ -537,7 +552,9 @@ whole installation, on the same form as
 From then on no alert is raised for the kind: unlike a rate-limit alert, its
 window is not claimed at all. The instance log keeps recording
 `sign_in_velocity_exceeded`, and `/sign-in` keeps asking for the check on a
-network past its threshold. Tick the box and save to turn it back on.
+network past its threshold, and everywhere while the installation is past
+its thresholds (turn that off with `KILN_SIGN_IN_INSTANCE_CHALLENGE=false`).
+Tick the box and save to turn it back on.
 
 What can go wrong is the same as for rate-limit alerts, above.
 
@@ -673,10 +690,14 @@ webhook in this release.
    want: `security.new_admin`, `security.role_elevation`,
    `security.failed_sign_ins`, `security.lockout`,
    `security.two_factor_disabled`, `security.sso_config_changed`,
-   `security.blocked_ip` and `security.alerts_silenced`. **Select all** in
+   `security.blocked_ip`, `security.form_held_wrong_host`,
+   `security.registration_pending` and
+   `security.alerts_silenced`. **Select all** in
    the group ticks them all. None of them is in the defaults, so an existing
    endpoint receives nothing until you tick them, and an endpoint made before
-   `security.blocked_ip` existed does not receive it until you tick it. The **Select all** above the whole list leaves them
+   `security.blocked_ip`, `security.form_held_wrong_host` or
+   `security.registration_pending` existed does not
+   receive it until you tick it. The **Select all** above the whole list leaves them
    out, so an endpoint never picks them up by accident.
 4. Save. The next alert of a ticked kind is delivered to the endpoint within
    about a minute, and is listed in its delivery history.
@@ -939,7 +960,6 @@ What can go wrong:
     or **Requests from blocked addresses** (then labeled **Blocked
     addresses**) is turned off;
   - platform admins get `api_key_rate_limited`.
-
   During a rolling deploy, a `blocked_ip` or `api_key_rate_limited` alert
   that a node still on the previous release picks up is logged as "Security
   alert … names an unknown kind; not sent." and stamped, so it is lost.
@@ -953,6 +973,26 @@ What can go wrong:
   and that counts as unticking a security event, which sends the site's
   admins a `webhook_changed` silencing notice. Tick it again after rolling
   forward.
+- **Upgrade to the registration-waiting and wrong-host form alerts** (#2515,
+  #2503). No migration. From the deploy on, every site raises
+  `registration_pending` when someone waiting for approval confirms their
+  address (sent by webhook only: the site's admins still get the
+  registration notice and its email), and `form_held_wrong_host` the first
+  time a form holds an entry whose human-verification check was completed
+  on a host this deployment does not serve. Both are on by default.
+  Existing endpoints don't receive `security.registration_pending` or
+  `security.form_held_wrong_host` until an admin ticks them. On a site whose
+  alerts go only by webhook, the **Security alerts reach someone** posture
+  line reads **Review** ("Some security alerts on this site reach
+  nobody…") until an endpoint ticks them or **Registration waiting** and
+  **Form entries held for another host** are turned off.
+
+  During a rolling deploy, an alert of either kind that a node still on the
+  previous release picks up is logged as "Security alert … names an unknown
+  kind; not sent." and stamped, so it is lost. For `form_held_wrong_host`
+  that form does not alert again until retention prunes its
+  `form_entry_held_wrong_host` event: check the security log for those
+  events after the deploy.
 - **Upgrade to platform notices and the four new rate-limit buckets
   (#2809, #2811).** No migration and no setting. From the deploy on, turning
   off `api_key_rate_limited` sends every platform admin a platform notice,
@@ -1374,7 +1414,7 @@ ways.
 | A blocked-address summary counts far fewer than the refusals | The summary counts client networks (at most 20 per server per window), not requests. `kiln_cms.ip_block.refused.count` counts every refusal. |
 | An API key went over a rate limit and no alert came | That server no longer remembered the key (it forgets one between 2.5 and 5 minutes after the key's last successful request there; see [API keys over a rate limit](#api-keys-over-a-rate-limit)), the route was `/ws/gql`, the limit is not one of the [nine covered](#api-keys-over-a-rate-limit), the key was revoked in the meantime, or a platform admin turned the kind off. |
 | An API key alert for a client that did nothing wrong | Limits are per address: someone else behind the same NAT or proxy used up the limit. |
-| "Security alerts reach someone" says some alerts reach nobody after an upgrade | Alerts go only by webhook on this site, and no endpoint has `security.blocked_ip` ticked. Tick it, or untick **Requests from blocked addresses**. |
+| "Security alerts reach someone" says some alerts reach nobody after an upgrade | Alerts go only by webhook on this site, and no endpoint has `security.blocked_ip` (or, from #2515 and #2503, `security.registration_pending` or `security.form_held_wrong_host`) ticked. Tick it, or untick **Requests from blocked addresses** (**Registration waiting**, **Form entries held for another host**). |
 | "You don't have permission to change this site's security alerts." | Your role on the site was lowered while the page was open. Reload. |
 | "The security alert settings could not be saved." | The save failed, for example because its notice could not be written; nothing changed. Try again, and check the application log. |
 | "can only be changed by the account holder" | Someone other than the account holder tried to change its security alert email setting. |

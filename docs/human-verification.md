@@ -26,11 +26,20 @@ With the defaults, a check is shown on:
     last 15 minutes (successful sign-ins do not count). An IPv6 visitor is
     counted by the `/64` their address is in, because a device's IPv6 address
     changes within its `/64` under privacy extensions, or
-  - on `/sign-in` only, the visitor's network (the IPv4 `/24`, or the IPv6
-    `/56`) has had failed password sign-ins on **10** different email
-    addresses in the last 15 minutes, and none of those addresses has signed
-    in since. See
-    [Failed sign-ins across many accounts](#failed-sign-ins-across-many-accounts).
+  - the visitor's network (the IPv4 `/24`, or the IPv6 `/56`) has had failed
+    password sign-ins on **10** different email addresses in the last 15
+    minutes, and none of those addresses has signed in since, or
+  - the whole installation is past the failed sign-in alert's thresholds
+    (**50** email addresses with a failure none of them has resolved, or
+    **500** failures, in this 15-minute window or the one before).
+
+  The last two are about the crowd, not the visitor: they apply on
+  `/sign-in`, and the network one also on `POST /api/auth/sign_in` from an
+  IPv6 client when that endpoint is challenged. A browser that has signed in
+  to the address being typed before, on the same site, is not asked for
+  either. See
+  [Failed sign-ins across many accounts](#failed-sign-ins-across-many-accounts)
+  and [Browsers that signed in before](#browsers-that-signed-in-before).
 
   The next attempt then needs the check. The email address counts what was
   typed, whether or not an account exists for it, so the check never tells
@@ -51,6 +60,9 @@ accessible alternative for anyone who cannot complete one:
 
 The headless `POST /api/auth/sign_in` is **not** challenged unless the operator
 turns it on with `CHALLENGE_API_SIGN_IN` (see [For API clients](#for-api-clients)).
+That default is due to change: a later release will challenge it whenever a
+provider is configured, so set `CHALLENGE_API_SIGN_IN` to `true` or `false`
+now.
 
 The setting is the operator's and applies to the whole deployment. A site
 admin cannot turn it off or change the thresholds for one site, because an
@@ -99,7 +111,9 @@ drawn fresh.
 
 The widget is also shown from the moment the page loads when Kiln already
 knows it will be needed: the visitor's address or network is past its
-threshold, registration is set to **always**, or a form submitted without JavaScript was
+threshold, the installation is past its thresholds and the browser has not
+signed in on this site before ([Browsers that signed in before](#browsers-that-signed-in-before)),
+registration is set to **always**, or a form submitted without JavaScript was
 refused (the page then opens at `/sign-in?challenge=1` or
 `/register?challenge=1` with the reason as a message at the top).
 
@@ -315,6 +329,7 @@ if the defaults do not suit you:
 ```elixir
 config :kiln_cms, KilnCMS.Challenge,
   account_threshold: 3,                  # attempts on one email address
+  api_account_ceiling: 10,               # see "For API clients"; always below the account's budget of 20
   ip_threshold: 5,                       # failed sign-ins from one IP address (an IPv6 /64)
   ip_window: :timer.minutes(15),
   ip_closed_after: 20,                   # see "When the provider is down"; ip_threshold * 4 when unset
@@ -330,8 +345,10 @@ config :kiln_cms, KilnCMS.Challenge,
   verify_hostname: true
 ```
 
-The window for `account_threshold` is the account sign-in budget's window (15
-minutes), not `ip_window`. `outage_probe_interval` is never shorter than twice
+The window for `account_threshold` and `api_account_ceiling` is the account
+sign-in budget's window (15 minutes), not `ip_window`. `api_account_ceiling`
+is held at least one below the account's sign-in budget (20 attempts by
+default), so with that budget a larger value is lowered to 19. `outage_probe_interval` is never shorter than twice
 `deadline` (6 seconds with the default), so one probe has always finished
 before the next may start; a smaller value is raised to that. `deadline` also
 limits how long a check waits for a free outbound request slot: at most a third
@@ -347,9 +364,9 @@ A release ignores it and warns at boot.
 
 Besides the per-account and per-address counts above, Kiln counts failed
 password sign-ins across accounts: per network and for the whole
-installation. It is a monitoring signal with one browser-side effect. It
+installation. It is a monitoring signal that can also ask for the check. It
 never refuses a sign-in by itself, and it is counted whether or not a
-provider is configured.
+provider is configured; without one it only records and alerts.
 
 ### What is counted
 
@@ -390,11 +407,98 @@ its own until it can.
 
 | When, in one 15-minute window | What happens |
 |---|---|
-| A network has failed sign-ins on **10** different email addresses that none of them has resolved | On `/sign-in`, every password sign-in from that network needs the check, and the widget is shown from the moment the page loads. Only where the check applies at all: a usable provider, with `CHALLENGE_SIGN_IN` not `off`. `POST /api/auth/sign_in` never reads this count, even with `CHALLENGE_API_SIGN_IN` on. With no provider, nothing is asked. |
-| The installation has **50** different email addresses with an unresolved failure, or **500** failures in all | The instance security log records **Failed sign-ins across many accounts** (`sign_in_velocity_exceeded`), at most once per window across every node, and every platform admin gets the platform alert `sign_in_velocity`, at most once an hour. Nothing is refused. |
+| A network has failed sign-ins on **10** different email addresses that none of them has resolved | On `/sign-in`, every password sign-in from that network needs the check, and the widget is shown from the moment the page loads. On `POST /api/auth/sign_in`, while `CHALLENGE_API_SIGN_IN` is on, a sign-in from an IPv6 client in that `/56` needs it too; an IPv4 client is never asked for its network there ([For API clients](#for-api-clients)). |
+| The installation has **50** different email addresses with an unresolved failure, or **500** failures in all | The instance security log records **Failed sign-ins across many accounts** (`sign_in_velocity_exceeded`), at most once per window across every node, and every platform admin gets the platform alert `sign_in_velocity`, at most once an hour. The installation is now under pressure: every password sign-in on `/sign-in` needs the check (see below). `POST /api/auth/sign_in` is never asked because of it. |
 
-Failures on the API count toward a network like the browser's, so they can
-make `/sign-in` ask for the check on that network.
+Both apply only where the check applies at all: a usable provider, with
+`CHALLENGE_SIGN_IN` not `off`. With no provider, failures are counted and
+alerted on and nothing is asked. Neither applies to a browser that has
+signed in to the address being typed before
+([Browsers that signed in before](#browsers-that-signed-in-before)), and
+neither refuses anything: a sign-in that solves the check goes on to the
+password as usual.
+
+Failures on the API count toward a network and toward the installation
+like the browser's, so they can make `/sign-in` ask for the check.
+
+### Installation-wide pressure
+
+While the installation is past either threshold, in the current 15-minute
+window **or the one before it**, every password sign-in on `/sign-in` and
+through the no-JavaScript form needs the check, unless the browser carries a
+known-device cookie for the address typed. The widget is shown from the
+moment the page loads to a browser with no known-device cookie for this
+site.
+
+- **When it starts.** On the node that counted the crossing, at once. Each
+  other node reads the totals again at most every 5 seconds, so it follows
+  within that time.
+- **When it ends.** Counting the window before is what keeps the check from
+  stopping at every window boundary, when the new window's counts start at
+  zero. So it ends at the start of the second window after the last one past
+  a threshold: only after a whole 15-minute window below both. A `window`
+  set longer than an hour reads only the current window, because older rows
+  may already be gone; the check then ends with the window it was over in.
+- **Turn it off.** Set `KILN_SIGN_IN_INSTANCE_CHALLENGE=false` and restart.
+  The event and the alert carry on as before; only the check stops. It is on
+  by default. An unrecognized value is ignored with a boot warning, and the
+  default kept.
+- **When this server cannot run the check.** A sign-in asked for the check by
+  the installation or its network alone, with the address's and the client
+  address's own counts both under their thresholds, is not refused when this
+  node cannot run the check (see
+  [When this server cannot run the check](#when-this-server-cannot-run-the-check)).
+  It gets the treatment of a provider outage instead: it goes through until
+  its client address reaches `ip_closed_after` (20) failed sign-ins, and
+  within the account's budget.
+
+**What it costs.** Anyone can keep the installation past its thresholds
+with about 50 failed sign-ins on made-up addresses every 15 minutes, and so
+keep the check on for everyone without a known-device cookie. Someone whose
+browser cannot show the widget (JavaScript off, a content blocker that stops
+the provider, or a site whose domain is not registered with the provider's
+key) then cannot sign in with a password. Their ways in are a browser that
+signed in before, a passkey, a sign-in link by email or single sign-on
+where the site offers them, or, for the operator,
+`KILN_SIGN_IN_INSTANCE_CHALLENGE=false`. Before relying on
+it, check that every site's domain is on the provider's key.
+
+### Browsers that signed in before
+
+A browser that completes a sign-in gets a **known-device cookie**. While the
+network or the installation is under pressure, that browser is not asked for
+the check when it signs in to the same account on the same site again.
+
+- **Who gets it.** A browser that completed every step of a sign-in: a
+  password (and the second factor, when the account has one), a passkey, a
+  sign-in link by email, single sign-on, a completed password reset. Not a
+  password still waiting for its second factor, not `POST /api/auth/sign_in`,
+  and not a session restored from the remember-me cookie.
+- **What it vouches for.** Only the email address of the account it was
+  issued for (`Bob@example.com` and `bob@example.com` are one address), and
+  only on the site it was issued on. Typing any other address in that
+  browser gets the same treatment as a browser with no cookie. It holds up to
+  three accounts, most recent first, for a shared computer or a person with
+  two accounts.
+- **What it lifts.** Only the two crowd-level checks above: the network's and
+  the installation's. The check for an email address with 3 attempts, the
+  check for a client address with 5 failed sign-ins, and the account's
+  sign-in budget of 20 attempts all still apply to it.
+- **How long.** Each account in it is recognised for 90 days from that
+  browser's last completed sign-in to that account; each completed sign-in
+  renews it. Signing out keeps it.
+- **What makes it worthless.** A password change or reset, an authenticator
+  app (TOTP) reset or new enrolment, the account being erased or deleted,
+  and a change of the account's email address. Rotating `SECRET_KEY_BASE`
+  makes every one worthless at once.
+- **What doesn't.** Adding or removing a passkey, **Sign out everywhere** on
+  the account, and a site's **Sign out everyone** (or the operator's sign-out
+  on every site). They end sessions, and this cookie signs nobody in. To stop
+  a browser being recognised for an account, change the account's password.
+
+A browser that is no longer recognised is simply asked for the check, like
+any other. Nothing is stored on the server; what the cookie holds is in
+[Privacy](#privacy).
 
 ### Respond to a failed sign-in alert
 
@@ -404,7 +508,11 @@ You need to be a platform admin.
    "Failed sign-ins on many accounts across the installation", and an email
    whose subject is "Security alert on (site name): Failed sign-ins on many
    accounts across the installation", naming the default site. Its link
-   opens the instance security log.
+   opens the instance security log. When the crossing also turned on the
+   installation-wide check, the email says so: "Until failed sign-ins stay
+   below the thresholds for a whole counting window, sign-ins in the browser
+   are asked to prove they're human. Set KILN_SIGN_IN_INSTANCE_CHALLENGE=false
+   to keep the alert without the check."
 2. Open **Security log**, then **Instance log**
    (`/editor/instance-security-log`). Set **Event** to **Failed sign-ins
    across many accounts**. Each row has these details:
@@ -413,29 +521,47 @@ You need to be a platform admin.
    - `distinct`: email addresses with an unresolved failure, present only
      when that count is the one that crossed its threshold;
    - `window_minutes`: the length of the window (15);
-   - `challenge`: the challenge configuration in effect. `enforced` means
-     a usable provider: `/sign-in` is checked for its network, account and
-     address, and `POST /api/auth/sign_in` per account and address (never
-     per network); `api_exempt` means the browser is challenged and the API
-     is not (`CHALLENGE_API_SIGN_IN` off);
-     `no_provider` means nothing can be challenged (no usable provider, or
-     `CHALLENGE_SIGN_IN=off`).
+   - `challenge`: the challenge configuration in effect for each door.
+     `enforced` means a usable provider with `POST /api/auth/sign_in`
+     challenged too: `/sign-in` is checked for its account, address and
+     network, and the API per account and client range, address, and (for
+     IPv6 clients) network; `api_exempt` means the browser is challenged and
+     the API is not (`CHALLENGE_API_SIGN_IN` not on); `no_provider` means
+     nothing can be challenged (no usable provider, or
+     `CHALLENGE_SIGN_IN=off`);
+   - `installation_challenge`: `true` when this crossing puts browser
+     sign-ins behind the check
+     ([Installation-wide pressure](#installation-wide-pressure)), `false`
+     when it cannot: no usable provider, `CHALLENGE_SIGN_IN=off`, or
+     `KILN_SIGN_IN_INSTANCE_CHALLENGE=false`. Absent on events recorded
+     before this release.
 
    The event names no address, network or account.
-3. If `challenge` is `no_provider`, nothing slows the failures down beyond
+3. If `installation_challenge` is `true`, people signing in on `/sign-in`
+   from a browser that has not signed in to their account before now see the
+   widget until the installation has been below both thresholds for a whole
+   window. That is usually all you need to do. If people report that they
+   cannot complete the check (for example a site whose domain is not on the
+   provider's key), either fix that, or set
+   `KILN_SIGN_IN_INSTANCE_CHALLENGE=false` and restart to keep only the
+   alert.
+4. If `challenge` is `no_provider`, nothing slows the failures down beyond
    each account's own sign-in budget. Set up a provider:
    [Turn on human verification](#turn-on-human-verification).
-4. If `challenge` is `api_exempt` and every client that signs in through the
-   API can draw the widget, turn on `CHALLENGE_API_SIGN_IN` (see
+5. If `challenge` is `api_exempt` and every client that signs in through the
+   API can draw the widget, set `CHALLENGE_API_SIGN_IN=true` (see
    [For API clients](#for-api-clients)). The API sign-in then gets the
-   per-account and per-address checks; it still never gets the network one.
-5. Open each site's **Security log** to see the failed sign-ins themselves
+   per-account, per-address and IPv6 network checks; it never gets the
+   installation-wide one.
+6. Open each site's **Security log** to see the failed sign-ins themselves
    (**Failed sign-in**, `sign_in_failed`), which carry the client address.
 
 An installation that serves many people can cross these thresholds in
 normal use. A platform admin can turn the alert off on **Security alerts**
 (see [security-alerts.md](security-alerts.md#turn-off-alerts-for-failed-sign-ins-across-many-accounts));
-the instance log keeps recording the event.
+the instance log keeps recording the event. Turning the alert off does not
+turn the installation-wide check off: that is
+`KILN_SIGN_IN_INSTANCE_CHALLENGE`.
 
 ### Change the failed sign-in thresholds
 
@@ -447,11 +573,16 @@ config :kiln_cms, KilnCMS.Accounts.SignInVelocity,
   window: :timer.minutes(15),       # the counting window
   network_challenge: 10,            # unresolved addresses from one network before /sign-in asks
   instance_distinct: 50,            # unresolved addresses across the installation before the alert
-  instance_failures: 500            # failed sign-ins across the installation before the alert
+  instance_failures: 500,           # failed sign-ins across the installation before the alert
+  instance_challenge: true,         # ask /sign-in for the check while past either; KILN_SIGN_IN_INSTANCE_CHALLENGE sets it
+  cache_ms: :timer.seconds(5)       # how long each node keeps its reading of the installation's totals
 ```
 
-A value that is not a positive whole number is ignored and the default
-used. The alert is never sent more than once an hour, or once per `window`
+A threshold that is not a positive whole number is ignored and the default
+used; `cache_ms` takes `0` (read the totals on every sign-in) and ignores
+anything else that is not a whole number. `instance_challenge` is off only
+when it is `false`. The two alert thresholds are also the installation-wide
+check's: one setting moves both. The alert is never sent more than once an hour, or once per `window`
 when that is longer. While a check is on, or no provider is set, the
 thresholds in effect are in the facts of the **Human verification** check
 in the [posture JSON](security-posture.md#monitor-the-posture-from-a-script):
@@ -463,9 +594,12 @@ in the [posture JSON](security-posture.md#monitor-the-posture-from-a-script):
 | You see | Meaning |
 |---|---|
 | Everyone on one office or school network gets the check on `/sign-in`, though each person only signs in | Ten or more different email addresses failed from that network in the window and haven't signed in since: from people there, or from a script using the same `/24`. The check stops once enough of them sign in, or when the window ends. Passkeys and sign-in links never ask. |
-| Everyone everywhere gets the check on `/sign-in` | Kiln sees every visitor at one public address: a proxy or load balancer in front of it that Kiln does not trust, so it reads the proxy's address. List the proxy in `TRUSTED_PROXIES` (or set `CLIENT_IP_HEADER` on a platform that has one); see [environment-variables.md](environment-variables.md). |
+| Everyone everywhere gets the check on `/sign-in`, except in browsers that signed in to their account before | The installation is past its thresholds ([Installation-wide pressure](#installation-wide-pressure)). The instance log has a **Failed sign-ins across many accounts** event with `installation_challenge` `true`. It ends after a whole 15-minute window below both thresholds; `KILN_SIGN_IN_INSTANCE_CHALLENGE=false` stops it sooner. |
+| Someone cannot sign in with a password while the installation is under pressure, and the page says "The human-verification check could not load." | Their browser cannot show the widget: JavaScript off, a content blocker, or a site domain the provider's key does not list. They can use a passkey, or a sign-in link or single sign-on where the site offers them. Add the domain to the provider's key if that is the cause. |
+| Everyone everywhere gets the check on `/sign-in`, in every browser | Kiln sees every visitor at one public address: a proxy or load balancer in front of it that Kiln does not trust, so it reads the proxy's address. List the proxy in `TRUSTED_PROXIES` (or set `CLIENT_IP_HEADER` on a platform that has one); see [environment-variables.md](environment-variables.md). |
 | The network check never applies, though the installation alert fires | Kiln sees visitors at a private address or one in `TRUSTED_PROXIES`, which are never a network. The same fix as the row above gives Kiln the visitors' own addresses. |
 | The alert never arrives | It was turned off on **Security alerts**, or security alerts are off for the deployment. The instance log still records the event. If the log has no event either, look for "Security alerts: the failed sign-in signal was not recorded (...)" in the application log. |
+| A browser that signed in last week is asked for the check again | Its known-device cookie no longer vouches: the password was changed or reset, the authenticator app was reset or enrolled again, the email address changed, `SECRET_KEY_BASE` was rotated, the browser cleared its cookies, or the address typed differs from the account's. Or the address or the account has had too many attempts, which the cookie does not lift. Signing in once with the check issues a new cookie. |
 
 ## When the provider is down
 
@@ -582,6 +716,14 @@ What happens to the attempt:
 - **If that node's `outage_window` was already open** when the check began, the
   attempt gets the same treatment as one with no token, within the same limits
   (see [When the provider is down](#when-the-provider-is-down)).
+- **If the check was asked for only by crowd pressure** (the client's network,
+  or the [installation](#installation-wide-pressure)), with the email
+  address's and the client address's own counts still under their
+  thresholds, the sign-in is let through as during an outage, up to
+  `ip_closed_after` failed sign-ins from that client address and within the
+  account's budget. Refusing it would let anyone who keeps the installation
+  under pressure turn a busy node into a refusal of every sign-in. The
+  decision is then `fail_open` or `fail_closed`, not `overloaded`.
 - **An attempt with no token**, when it's the
   [probe](#when-nothing-has-seen-the-provider-fail-yet) that this server could
   not run, is refused with "Complete the human-verification check below, then
@@ -714,6 +856,23 @@ that needs consent where you operate is a question for your own advice.
 On a form that asks for a check, every visitor who scrolls to the form loads
 the provider's script, not only the ones that look suspicious.
 
+The [known-device cookie](#browsers-that-signed-in-before) is set only in
+a browser that completed a sign-in, never for a visitor. Its name is
+`__Host-kiln_known_device` where the deployment's cookies are `Secure`
+(`kiln_known_device` in development over plain HTTP). It is `HttpOnly`,
+`SameSite=Lax`, `Path=/`, has no `Domain`, so it goes back only to the host
+that set it, and lasts 90 days. It holds up to three entries, each an
+account's id, a SHA-256 digest of its email address, the site's id, a stamp
+derived from the account's credentials and the time it was issued. The
+whole value is encrypted (AES-GCM, under a key derived from
+`SECRET_KEY_BASE`), so neither its holder nor anyone else can read it, and
+nothing about it is stored on the server. Kiln reads it only on the sign-in
+pages, to decide whether to ask for the check. Because the sign-in page
+passes it to its LiveView in the page itself, still encrypted, the sign-in
+pages are sent with `Cache-Control: private, no-store`. It is not deleted at
+sign-out. If your cookie notice lists cookies by name, add it: it is
+security state for a sign-in the person made.
+
 Tokens are never logged: `challenge_token`, `cf-turnstile-response`,
 `g-recaptcha-response` and a form's `_kiln_challenge` are filtered from
 request logs and scrubbed from error reports.
@@ -747,13 +906,49 @@ list, or move the list to `config :kiln_cms, :filter_parameters`.
 
 `POST /api/auth/sign_in` is **unchanged** unless the operator sets
 `CHALLENGE_API_SIGN_IN=true`. With it off, the endpoint is never challenged,
-whatever its counters say. With it on, the endpoint gets the per-account and
-per-address checks, never the per-network one
-([Failed sign-ins across many accounts](#failed-sign-ins-across-many-accounts)).
-While a provider is configured and this is off, the **Human verification**
-check on **Security posture** says **Review**. Turn it on only when every client that signs in
-through the API can draw the provider's widget and send its token. A server-side
-integration should use an API key instead.
+whatever its counters say. Turn it on only when every client that signs in
+through the API can draw the provider's widget and send its token. A
+server-side integration should use an API key instead.
+
+**The default will change.** A later release will challenge this endpoint by
+default whenever a usable provider is configured. An unset value
+changing meaning waits for a major release ([overlay
+contract](overlay-contract.md), [API guide](api.md#human-verification)):
+that is 2.0.0, and not before 2027-06-17. Until then, a deployment with a usable
+provider that has not set `CHALLENGE_API_SIGN_IN` logs one warning at boot,
+and the **Human verification** check on **Security posture** says
+**Review**: "Sign-ins through the API aren't asked to prove they're human,
+because CHALLENGE_API_SIGN_IN isn't set. A later release will ask them by
+default: set it to true to ask them now, or to false to keep today's
+behaviour." Choose now: `true` to be challenged from today, `false` to keep
+today's behaviour after the default changes. A value Kiln cannot read as on
+or off is ignored with a boot warning, and the posture check names it.
+
+With it on, the endpoint is asked for the check when:
+
+- **the email address has had 3 attempts from this client** (the IPv4
+  address, or the IPv6 `/64`) in the account's 15-minute window. Attempts
+  from other clients don't count here, so failures elsewhere don't make an
+  app that signs its users in from its own servers draw a widget. A
+  sign-in that completes from a client clears that client's count;
+- **or the email address has had 10 attempts in all**, from every client and
+  both doors together (`api_account_ceiling`). This keeps a run of guesses
+  spread over many clients from using up the account's sign-in budget of 20
+  without ever meeting a check, which would pause the account;
+- **or this client has had 5 failed sign-ins** in 15 minutes, as on
+  `/sign-in`;
+- **or, for an IPv6 client only, its `/56` has failed sign-ins on 10
+  different email addresses** that none of them has resolved
+  ([Failed sign-ins across many accounts](#failed-sign-ins-across-many-accounts)).
+  An IPv4 client is never asked for its network, because a `/24` is often
+  shared (a cloud provider's range, a carrier-grade NAT) and a neighbour's
+  failures would otherwise make every app in it draw a widget.
+
+Installation-wide pressure never applies to this endpoint: a headless client
+usually cannot draw the widget, and anyone who keeps the installation's
+failures up could otherwise make every app that signs people in through the
+API ask. The known-device cookie doesn't apply either; the API never sets or
+reads it.
 
 With it on, a sign-in that needs a check answers `401`:
 
@@ -801,7 +996,9 @@ Turnstile widget's hostnames, or the reCAPTCHA key's domains) and to
 The other answers are `401` `challenge_failed` (the token was refused; same
 `meta`) and `503` `challenge_unavailable` with `retry-after: 30` (the provider
 is down and the IP address is past `ip_closed_after`, or the server could not
-run the check). See
+run the check). A sign-in asked for the check only because of its IPv6
+network, when the server could not run it, is let through as during an
+outage instead, up to `ip_closed_after`. See
 [the API guide](api.md#human-verification).
 
 ## Public forms
@@ -936,8 +1133,24 @@ review them before then." Past 1,000 such entries it says "More than 1,000
 entries" instead of the count. This is how a headless front end missing from
 `CHALLENGE_HOSTNAMES` shows up: every submission it sends is held for that
 reason (see [Headless sites](#headless-sites)). The notice goes once those
-entries are reviewed or deleted. Kiln sends no email or security event for
-it.
+entries are reviewed or deleted.
+
+The first time a form holds an entry for this reason, Kiln also records a
+`form_entry_held_wrong_host` [security event](security-events.md) and raises
+the site's `form_held_wrong_host` [security alert](security-alerts.md): the
+bell and an email to the site's admins, and any webhook subscribed to
+`security.form_held_wrong_host`. The email names the form and the fix: add
+the front end's hostname to `CHALLENGE_HOSTNAMES`, or, if no site of yours
+sends the form, someone may be posting to it from a site of their own. It
+happens once per form, not per entry; the Entries notice keeps the count.
+Like every alert it is sent at most once per site every 15 minutes: another
+form's first hold in that time is only counted in the window's summary, so
+read the security log (type **Form entry held: verified on another host**)
+for every form it happened on. A form held while the alert was off does not
+alert when you turn it back on.
+The event records the form only, never the visitor's address, the entry or
+the host the provider reported. Turn the alert off under **Security alerts**
+(**Form entries held for another host**).
 
 **Export CSV** on the same tab carries each entry's outcome in its last
 column, `challenge`: `passed`, `missing`, `wrong_host` or `unavailable`, the
@@ -1201,9 +1414,10 @@ deployment.
 - **API failures count toward the outage limit.** Failed sign-ins on
   `POST /api/auth/sign_in` count toward the 20-failure limit for their IP
   address even when `CHALLENGE_API_SIGN_IN` is off. They do not count toward
-  the address's 5 free attempts. They do count toward their network's
-  failed sign-ins, so they can make `/sign-in` ask for a check on that
-  network ([Failed sign-ins across many accounts](#failed-sign-ins-across-many-accounts)).
+  the address's 5 free attempts. They do count toward their network's and
+  the installation's failed sign-ins, so they can make `/sign-in` ask for a
+  check on that network, or everywhere
+  ([Failed sign-ins across many accounts](#failed-sign-ins-across-many-accounts)).
 - **A refused attempt costs nothing.** An attempt refused for want of a check
   does not use up the account's sign-in budget, so an attacker who never
   solves one cannot lock the owner out with it.
@@ -1235,12 +1449,22 @@ deployment.
   the release that added it, the per-address count is kept per `/64` for
   IPv6 under a new key, so every address's count starts again at zero in the
   window the upgrade lands in, and again after a rollback.
+  The installation-wide check and the known-device cookie (1.17) need no
+  migration either. The installation-wide check is on by default from the
+  upgrade, wherever a provider is usable: set
+  `KILN_SIGN_IN_INSTANCE_CHALLENGE=false` before upgrading to keep only the
+  alert. The API sign-in's per-client count of attempts on an address is
+  kept under a new key, so it starts at zero. Rolling back stops the
+  installation-wide check and the API's per-client count; browsers keep
+  their known-device cookies, which an older release never reads.
 - **Rolling deploys.** Each node decides by its own release and has its own
   `outage_window`, so while a deploy runs, two nodes can treat the same problem
   differently. An older release can count a check it could not run, or a
   failed lookup, as the provider being down. Until every node runs the
   release with the failed sign-in count across accounts, old and new nodes
   keep separate per-address counts, and only new nodes count failed sign-ins
-  per network and for the installation.
+  per network and for the installation. Likewise, until every node runs 1.17, only
+  upgraded nodes issue known-device cookies, ask for the check under
+  installation-wide pressure, and honour a cookie.
 
 See also the [threat model](threat-model.md#human-verification-2249).

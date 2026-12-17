@@ -39,6 +39,17 @@ defmodule KilnCMS.Challenge.GateTest do
         AccountThrottle.spend_free_attempt(address, Challenge.threshold(:account))
       end)
 
+  # The same on the API sign-in's own count, per address and client range.
+  defp spend_api_account(address, ip),
+    do:
+      Enum.each(1..Challenge.threshold(:account)//1, fn _ ->
+        AccountThrottle.spend_free_api_attempt(
+          address,
+          Gate.address_key(ip),
+          Challenge.threshold(:account)
+        )
+      end)
+
   # The address axis counts an IPv4 address as itself and an IPv6 one as its
   # `/64` (`Gate.address_key/1`).
   defp spend_ip(ip, n \\ Challenge.threshold(:ip)),
@@ -390,13 +401,131 @@ defmodule KilnCMS.Challenge.GateTest do
       refute_received {:challenge_verify, _, _}
     end
 
-    test "is challenged like the browser once api_sign_in is on" do
+    test "is challenged once api_sign_in is on, counting the address per client range" do
       enable!(api_sign_in: true)
       address = email()
-      spend_account(address)
+      ip = client_ip()
+      spend_api_account(address, ip)
 
-      assert Gate.sign_in(context(client_ip(), :api), address, nil) == {:refuse, :required}
-      assert Gate.sign_in(context(client_ip(), :api), address, "pass") == :ok
+      assert Gate.sign_in(context(ip, :api), address, nil) == {:refuse, :required}
+      assert Gate.sign_in(context(ip, :api), address, "pass") == :ok
+    end
+  end
+
+  describe "the API sign-in's account axis, per client range" do
+    setup do
+      enable!(api_sign_in: true)
+      :ok
+    end
+
+    test "failures from one range do not ask another range; its own do" do
+      address = email()
+      [range_a, range_b] = ["198.51.100.10", "192.0.2.10"]
+
+      for _ <- 1..Challenge.threshold(:account),
+          do: assert(Gate.sign_in(context(range_a, :api), address, nil) == :ok)
+
+      assert Gate.sign_in(context(range_a, :api), address, nil) == {:refuse, :required}
+      assert Gate.sign_in(context(range_b, :api), address, nil) == :ok
+
+      for _ <- 2..Challenge.threshold(:account)//1,
+          do: assert(Gate.sign_in(context(range_b, :api), address, nil) == :ok)
+
+      assert Gate.sign_in(context(range_b, :api), address, nil) == {:refuse, :required}
+    end
+
+    test "one IPv6 /64 is one range" do
+      address = email()
+
+      for n <- 1..Challenge.threshold(:account),
+          do: Gate.sign_in(context("2001:db8:5:6::#{n}", :api), address, nil)
+
+      assert Gate.sign_in(context("2001:db8:5:6::ff", :api), address, nil) ==
+               {:refuse, :required}
+
+      assert Gate.sign_in(context("2001:db8:5:7::1", :api), address, nil) == :ok
+    end
+
+    test "rotating ranges meets a challenge once the address passes the account-wide ceiling" do
+      address = email()
+      ceiling = Challenge.threshold(:api_account_ceiling)
+      assert ceiling == 10
+      assert ceiling < AccountThrottle.sign_in_budget()
+
+      # Three ranges spend their three each, a fourth its first: ten in all.
+      for range <- 1..3,
+          _ <- 1..Challenge.threshold(:account),
+          do: assert(Gate.sign_in(context("198.51.#{range}.10", :api), address, nil) == :ok)
+
+      assert Gate.sign_in(context("198.51.4.10", :api), address, nil) == :ok
+
+      # The eleventh, from a range that has tried nothing.
+      assert Gate.sign_in(context("198.51.5.10", :api), address, nil) == {:refuse, :required}
+    end
+
+    test "known and unknown addresses meet the ceiling alike" do
+      known = email()
+
+      Ash.Seed.seed!(KilnCMS.Accounts.User, %{
+        email: known,
+        hashed_password: Bcrypt.hash_pwd_salt("password123456"),
+        confirmed_at: DateTime.utc_now(),
+        role: :editor
+      })
+
+      unknown = email()
+
+      verdicts =
+        for address <- [known, unknown] do
+          for n <- 1..Challenge.threshold(:api_account_ceiling),
+              do: Gate.sign_in(context("198.51.#{n}.20", :api), address, nil)
+
+          Gate.sign_in(context("198.51.100.20", :api), address, nil)
+        end
+
+      assert verdicts == [{:refuse, :required}, {:refuse, :required}]
+    end
+
+    test "the ceiling stays below the account's sign-in budget, however it is configured" do
+      original = Application.get_env(:kiln_cms, AccountThrottle, [])
+      Application.put_env(:kiln_cms, AccountThrottle, Keyword.put(original, :budget, 6))
+      on_exit(fn -> Application.put_env(:kiln_cms, AccountThrottle, original) end)
+
+      assert Challenge.threshold(:api_account_ceiling) == 5
+
+      enable!(api_sign_in: true, api_account_ceiling: 50)
+      assert Challenge.threshold(:api_account_ceiling) == 5
+    end
+
+    test "every API attempt still counts towards the browser's account-wide allowance" do
+      address = email()
+
+      for n <- 1..Challenge.threshold(:account),
+          do: Gate.sign_in(context("198.51.100.#{n}", :api), address, nil)
+
+      assert Gate.sign_in(context(client_ip()), address, nil) == {:refuse, :required}
+    end
+
+    test "the browser counts the address from anywhere, as before" do
+      address = email()
+
+      for n <- 1..Challenge.threshold(:account),
+          do: Gate.sign_in(context("198.51.100.#{n}"), address, nil)
+
+      assert Gate.sign_in(context("192.0.2.200"), address, nil) == {:refuse, :required}
+    end
+
+    test "a completed sign-in from a range clears that range's count, and only that one's" do
+      address = email()
+
+      for ip <- ["198.51.100.20", "192.0.2.20"],
+          _ <- 1..Challenge.threshold(:account),
+          do: Gate.sign_in(context(ip, :api), address, nil)
+
+      Gate.forgive_sign_in(context("198.51.100.20", :api), address)
+
+      assert Gate.sign_in(context("198.51.100.20", :api), address, nil) == :ok
+      assert Gate.sign_in(context("192.0.2.20", :api), address, nil) == {:refuse, :required}
     end
   end
 

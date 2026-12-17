@@ -32,7 +32,9 @@ defmodule KilnCMS.Security.Alerts do
   | `api_key_abuse` | platform | a rotated API key presented again |
   | `api_key_rate_limited` | platform | a verified API key over a rate limit |
   | `blocked_ip` | site | a request from an address on the site's block list refused, unless a temporary rule the scanner guard added matched (#2810) |
+  | `registration_pending` | site | an applicant waiting on the site confirmed their address, or the site's own single sign-on queued an account (#2515). Webhooks only: the site's standing admins already get the registration notice by bell and email (`KilnCMS.Notifications.Registrations`), so the alert adds no bell row or email of its own (`KilnCMS.Security.Changes.DeliverAlert`) |
   | `backup_host_key_changed` | platform | an SFTP backup server offered a host key other than the one trusted (#2222); raised from the instance log, not by `classify/2`, with one alert window per destination (#3201) |
+  | `form_held_wrong_host` | site | a form's first entry held because its human-verification check was completed on a host this deployment does not serve (#2503): once per form, not per entry |
   | `sign_in_velocity` | platform | failed password sign-ins on many different addresses across the installation in one window (`KilnCMS.Accounts.SignInVelocity`); raised from the instance log by `KilnCMS.Security.SignInVelocityAlert`, at most hourly, not by `classify/2` |
 
   `api_key_rate_limited` is its own kind, not part of `api_key_abuse`: an
@@ -81,7 +83,9 @@ defmodule KilnCMS.Security.Alerts do
     :lockout,
     :two_factor_disabled,
     :sso_config_changed,
-    :blocked_ip
+    :blocked_ip,
+    :form_held_wrong_host,
+    :registration_pending
   ]
 
   @platform_kinds [
@@ -137,6 +141,8 @@ defmodule KilnCMS.Security.Alerts do
           | :two_factor_disabled
           | :sso_config_changed
           | :blocked_ip
+          | :form_held_wrong_host
+          | :registration_pending
           | :platform_role_changed
           | :new_api_key
           | :api_key_abuse
@@ -229,7 +235,9 @@ defmodule KilnCMS.Security.Alerts do
     new_api_key: [:api_key_created],
     api_key_abuse: [:api_key_reuse_detected],
     api_key_rate_limited: [:api_key_rate_limited],
-    blocked_ip: [:ip_block_refused]
+    blocked_ip: [:ip_block_refused],
+    form_held_wrong_host: [:form_entry_held_wrong_host],
+    registration_pending: [:registration_confirmed, :registration_queued]
   }
 
   @doc """
@@ -330,6 +338,18 @@ defmodule KilnCMS.Security.Alerts do
     if meta(metadata, "role") == "admin", do: [{:new_admin, :site}], else: []
   end
 
+  # Someone waiting on this site confirmed their address (#2515): now an
+  # admin has something to decide. Not the queueing itself, which anyone can
+  # cause by signing up with an address they don't own — except through the
+  # site's own single sign-on, whose provider verified the address, so that
+  # registration waits already confirmed and records no confirmation.
+  defp do_classify(:registration_confirmed, _metadata, _event, _context),
+    do: [{:registration_pending, :site}]
+
+  defp do_classify(:registration_queued, metadata, _event, _context) do
+    if meta(metadata, "method") == "site_sso", do: [{:registration_pending, :site}], else: []
+  end
+
   defp do_classify(:role_revoked, metadata, event, _context) do
     cond do
       meta(metadata, "role") != "admin" -> []
@@ -380,6 +400,11 @@ defmodule KilnCMS.Security.Alerts do
   defp do_classify(:ip_block_refused, metadata, _event, _context) do
     if meta(metadata, "source") == "scanner_guard", do: [], else: [{:blocked_ip, :site}]
   end
+
+  # Recorded once per form (`KilnCMS.Forms.WrongHostHold`), so every event
+  # is a form's first wrong-host hold.
+  defp do_classify(:form_entry_held_wrong_host, _metadata, _event, _context),
+    do: [{:form_held_wrong_host, :site}]
 
   defp do_classify(:org_setting_changed, metadata, _event, _context) do
     if meta(metadata, "setting") == "site_mail_relay",

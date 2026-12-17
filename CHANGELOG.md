@@ -70,27 +70,74 @@ Every summary line below that was shortened links to its own entry there.
   Rolled back to 1.16.x with encryption set, backups are silently plaintext again. No migration.
   ([#3930](https://github.com/The-Verscienta/kiln_cms/pull/3930), part of [#3824](https://github.com/The-Verscienta/kiln_cms/issues/3824) · [long form](docs/changelog/unreleased.md#backup-encryption-mixed-versions-upgrade))
 
+- **With a human-verification provider, browser password sign-ins are now asked for the check while failed sign-ins across many accounts are past the alert's thresholds (50 unresolved addresses or 500 failures in 15 minutes); browsers that signed in to that account before are not. On by default: set `KILN_SIGN_IN_INSTANCE_CHALLENGE=false` to keep only the alert.**
+  Also set `CHALLENGE_API_SIGN_IN` to `true` or `false`: its default is deprecated, and an unset value now logs a boot warning and a posture Review. No migration; rolling back is safe.
+  ([long form](docs/changelog/unreleased.md#installation-wide-sign-in-check-upgrade))
+
+- **Fly.io and DigitalOcean App Platform with an admin allowlist: a page's live connection is now judged on your own address as well as the page load's; on a dual-stack network, list both your IPv4 and your IPv6 ranges.**
+  `x-kiln-client-ip` is now reserved and stripped from every request. No migration, no new setting.
+  ([#2494](https://github.com/The-Verscienta/kiln_cms/issues/2494) · [long form](docs/changelog/unreleased.md#platform-client-ip-sockets-upgrade))
+- **Two new security alert kinds are on by default, `form_held_wrong_host` and `registration_pending`; existing webhook endpoints receive neither until an admin ticks it, and a site whose alerts go only by webhook reads Review on the security posture page until it ticks them or turns them off.**
+  No migration, no setting.
+  ([#2503](https://github.com/The-Verscienta/kiln_cms/issues/2503), [#2515](https://github.com/The-Verscienta/kiln_cms/issues/2515) · [long form](docs/changelog/unreleased.md#new-alert-kinds-webhook-only-upgrade))
+- **Code calling `Accounts.approve_registration_by_invitation/3` must pass `invitation_id` instead of `invited_at`/`via`; a mismatched invitation is refused with `RegistrationRefused` reason `:invitation_mismatch`.**
+  ([#2515](https://github.com/The-Verscienta/kiln_cms/issues/2515) · [long form](docs/changelog/unreleased.md#approve-registration-by-invitation-upgrade))
+- **Two indexes (on `published_artifacts` and `webhook_deliveries`) are built CONCURRENTLY on boot, so a large site's first boot migrates for longer without blocking writes; `/api/sync` clients receive every document again after the next re-fire sweep.**
+  ([#2584](https://github.com/The-Verscienta/kiln_cms/issues/2584) · [long form](docs/changelog/unreleased.md#refire-follow-ups-upgrade))
+
 ### Added
 
 - **Backups are encrypted when written: with `BACKUP_ENCRYPTION_KEY(_FILE)` or `BACKUP_ENCRYPTION_RECIPIENT(_FILE)` set, the in-app dump and media parts, the pre-migrate dump and `scripts/backup.sh db`, `media` and `all` write `<name>.age` files to every key, never plaintext instead.**
   Checksums are of the ciphertext; `backup.sh` then needs `age` 1.3 or later on the host. Unset, nothing changes.
   ([#3930](https://github.com/The-Verscienta/kiln_cms/pull/3930), part of [#3824](https://github.com/The-Verscienta/kiln_cms/issues/3824) · [long form](docs/changelog/unreleased.md#backups-encrypted-at-creation))
+- **Browsers that completed a sign-in get an encrypted, host-only known-device cookie (`__Host-kiln_known_device`, 90 days) that spares them the network and installation-wide human-verification checks for that same account on that same site.**
+  Every per-account and per-address check still applies; a password change, an authenticator-app reset or an email change voids it. Nothing is stored on the server; the sign-in pages are now `no-store`.
+  ([long form](docs/changelog/unreleased.md#known-device-cookie))
+
+- **Installation-wide human-verification check on `/sign-in` while failed sign-ins across many accounts are past the `sign_in_velocity` thresholds, in this window or the one before; `KILN_SIGN_IN_INSTANCE_CHALLENGE` turns it off.**
+  Browser only, provider only. The event gains `installation_challenge`, the alert email says so, and `[:kiln_cms, :sign_in, :velocity]` gains `:instance_pressure`, `:instance_pressure_state` and `:known_device`.
+  ([long form](docs/changelog/unreleased.md#installation-wide-sign-in-check))
+
 - **`scripts/restore.sh` restores encrypted (`.age`) backups with the key in `RESTORE_IDENTITY_FILE` (or the server's own), and `scripts/backup.sh verify` decrypts and lists them in key mode; no decrypted copy touches the disk. Needs `age` 1.3 or later on the host.**
   Backups are encrypted when written in the same release (above).
   ([#3923](https://github.com/The-Verscienta/kiln_cms/pull/3923), part of [#3824](https://github.com/The-Verscienta/kiln_cms/issues/3824) · [long form](docs/changelog/unreleased.md#restore-sh-decrypts-age-backups))
 - **`bin/backup verify` and `bin/backup preflight` decrypt encrypted (`.age`) backups in memory with `--identity-file ABS_PATH`, or the node's key in key mode, adding a `decrypt` check; no plaintext touches the disk, and `age` isn't needed. A key that can't decrypt fails verify and blocks the preflight.**
   `bin/backup verify` now also refuses to run when it can't turn off core files, as `preflight` did.
   ([#3924](https://github.com/The-Verscienta/kiln_cms/pull/3924), part of [#3824](https://github.com/The-Verscienta/kiln_cms/issues/3824) · [long form](docs/changelog/unreleased.md#bin-backup-decrypts-age-backups))
+- **A form's first entry held because its human-verification check was completed on another host now raises a security alert, `form_held_wrong_host`, on by default.** See [Review held submissions](docs/human-verification.md#review-held-submissions).
+  ([#2503](https://github.com/The-Verscienta/kiln_cms/issues/2503) · [long form](docs/changelog/unreleased.md#form-held-wrong-host-alert))
+- **Registrations: bulk reject (selected rows, or every unconfirmed row older than N days), a "rejected here" warning when inviting, and a webhook-only `registration_pending` security alert.**
+  ([#2515](https://github.com/The-Verscienta/kiln_cms/issues/2515) · [long form](docs/changelog/unreleased.md#registration-bulk-reject))
+- **`mix kiln.refire_all` takes `--org`/`--site` and purges each site once at the end of a `--notify` sweep, change-feed `updated` events carry `reason: "refire"`, and admins can redeliver an endpoint's failed webhooks in one go (ADR 0114).**
+  ([#2584](https://github.com/The-Verscienta/kiln_cms/issues/2584) · [long form](docs/changelog/unreleased.md#refire-follow-ups))
 
 ### Changed
 
+- **`POST /api/auth/sign_in` with `CHALLENGE_API_SIGN_IN` on counts its 3 free attempts per address and client (IPv4 address or IPv6 `/64`), with a ceiling of 10 per address across all clients and doors, and reads the network count for IPv6 clients only.**
+  Failures from one client no longer make another client's sign-ins to the same address draw a widget. Installation-wide pressure is never read on the API.
+  ([long form](docs/changelog/unreleased.md#api-sign-in-per-client-count))
+
+- **The Human verification posture check says why `POST /api/auth/sign_in` is unchallenged: `CHALLENGE_API_SIGN_IN` unset, unreadable or `false`, each with its own text, and gains the fact `api_sign_in_setting`.**
+  ([long form](docs/changelog/unreleased.md#human-verification-posture-api-sign-in))
+
 - **Account administration, policy matrix and threat model: how invitation mail is budgeted per site under a per-address ceiling across sites (shipped in 1.16.1), and the `invitation_site_mail_budget` and `invitation_tenant_ceiling` settings. Docs only.**
   ([docs](docs/account-administration.md#invitation-mail-budgets))
+- **`/api/sync` deltas include documents whose artifact was re-fired without an edit (upgrade sweep, fragment, custom-field or SEO changes), with an unchanged `updated_at`; after an upgrade sweep, expect the next deltas to carry most of the site.**
+  ([#2584](https://github.com/The-Verscienta/kiln_cms/issues/2584) · [long form](docs/changelog/unreleased.md#api-sync-reports-refires))
 
 ### Fixed
 
 - **The security log no longer records a false `role_granted` when the billing recompute or the legacy carry meets a membership that already exists; the event named that row's role, which could be `admin`. Nothing was granted.**
   ([#3921](https://github.com/The-Verscienta/kiln_cms/pull/3921) · [long form](docs/changelog/unreleased.md#upsert-role-granted))
+- **On Fly.io and DigitalOcean App Platform, live connections, collaborative editing and the visual-editing socket now see the visitor's address, so the admin allowlist, IP block list and sign-in limits judge the visitor rather than the platform proxy (ADR 0115).**
+  The admin allowlist and IP block screens link their lock-out recovery guides.
+  ([#2494](https://github.com/The-Verscienta/kiln_cms/issues/2494) · [long form](docs/changelog/unreleased.md#platform-client-ip-sockets))
+
+### Deprecated
+
+- **The default of `CHALLENGE_API_SIGN_IN` (off): 2.0.0, no earlier than 2027-06-17, challenges `POST /api/auth/sign_in` by default wherever a human-verification provider is configured.**
+  Set it to `true` or `false` now; `false` keeps today's behaviour after the change.
+  ([long form](docs/changelog/unreleased.md#challenge-api-sign-in-default-deprecated))
 
 ### Security
 

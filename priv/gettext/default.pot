@@ -175,6 +175,13 @@ msgid_plural "%{count} could not run"
 msgstr[0] ""
 msgstr[1] ""
 
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} couldn't be erased, so it's still waiting."
+msgid_plural "%{count} couldn't be erased, so they're still waiting."
+msgstr[0] ""
+msgstr[1] ""
+
 #: lib/kiln_cms_web/components/backup_components.ex
 #: lib/kiln_cms_web/components/core_components.ex
 #: lib/kiln_cms_web/form_retention_options.ex
@@ -731,6 +738,7 @@ msgstr[1] ""
 #: lib/kiln_cms_web/live/editor_live.ex
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #: lib/kiln_cms_web/live/media_live.ex
+#: lib/kiln_cms_web/live/registrations_live.ex
 #, elixir-autogen, elixir-format
 msgid "%{count} selected"
 msgid_plural "%{count} selected"
@@ -1147,6 +1155,11 @@ msgstr ""
 msgid "%{label}: %{message}"
 msgstr ""
 
+#: lib/kiln_cms/security/alert_text.ex
+#, elixir-autogen, elixir-format
+msgid "%{label}: form %{form}"
+msgstr ""
+
 #: lib/kiln_cms_web/components/backup_components.ex
 #, elixir-autogen, elixir-format
 msgid "%{line} (backup directory %{id})"
@@ -1464,6 +1477,16 @@ msgstr ""
 msgid "%{publishing} going live, %{removing} coming down."
 msgstr ""
 
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "%{rejected} rejected (%{erased} accounts erased, %{kept} kept), %{skipped} skipped."
+msgstr ""
+
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "%{rejected} rejected, %{kept} kept, %{skipped} skipped."
+msgstr ""
+
 #: lib/kiln_cms_web/components/role_display.ex
 #, elixir-autogen, elixir-format
 msgid "%{role} is temporary: until %{when} (%{left}), then %{after}."
@@ -1771,6 +1794,7 @@ msgstr ""
 #: lib/kiln_cms_web/components/console_origin_components.ex
 #: lib/kiln_cms_web/components/core_components.ex
 #: lib/kiln_cms_web/components/layouts.ex
+#: lib/kiln_cms_web/live/admin_allowlist_live.ex
 #: lib/kiln_cms_web/live/backup_live.ex
 #: lib/kiln_cms_web/live/backup_log_live.ex
 #: lib/kiln_cms_web/live/backup_settings_live.ex
@@ -1784,6 +1808,7 @@ msgstr ""
 #: lib/kiln_cms_web/live/governance_live.ex
 #: lib/kiln_cms_web/live/in_context_edit_live.ex
 #: lib/kiln_cms_web/live/instance_security_log_live.ex
+#: lib/kiln_cms_web/live/ip_block_live.ex
 #: lib/kiln_cms_web/live/overview_live.ex
 #: lib/kiln_cms_web/live/password_policy_live.ex
 #: lib/kiln_cms_web/live/security_alerts_live.ex
@@ -2327,9 +2352,19 @@ msgstr ""
 msgid "A form can't redirect to its own address. Choose another page."
 msgstr ""
 
+#: lib/kiln_cms/security/alert_text.ex
+#, elixir-autogen, elixir-format
+msgid "A form entry was held because it was verified on another site"
+msgstr ""
+
 #: lib/kiln_cms_web/live/experiments_live.ex
 #, elixir-autogen, elixir-format
 msgid "A form is submitted"
+msgstr ""
+
+#: lib/kiln_cms_web/live/security_alerts_live.ex
+#, elixir-autogen, elixir-format
+msgid "A form's first entry is held in Spam because its human-verification check was completed on a site this deployment doesn't serve. Once per form. On by default."
 msgstr ""
 
 #: lib/kiln_cms_web/form_redirect_messages.ex
@@ -4367,6 +4402,11 @@ msgstr ""
 msgid "An account was locked out"
 msgstr ""
 
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "An account whose address was never confirmed is erased if nothing else uses it; erasing can't be undone."
+msgstr ""
+
 #: lib/kiln_cms_web/live/invite_live.ex
 #, elixir-autogen, elixir-format
 msgid "An account with this address already exists — accept the invitation with it."
@@ -6097,6 +6137,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/governance_live.ex
 #, elixir-autogen, elixir-format
 msgid "CDN purge"
+msgstr ""
+
+#: lib/kiln_cms/security/posture/checks/human_verification.ex
+#, elixir-autogen, elixir-format
+msgid "CHALLENGE_API_SIGN_IN is set to a value that can't be read, so it was ignored and sign-ins through the API aren't asked to prove they're human. Set it to true or false."
 msgstr ""
 
 #: lib/kiln_cms_web/live/governance_live.ex
@@ -11126,6 +11171,11 @@ msgstr ""
 msgid "Enable federation"
 msgstr ""
 
+#: lib/kiln_cms_web/live/webhook_live.ex
+#, elixir-autogen, elixir-format
+msgid "Enable this endpoint first: deliveries to a disabled endpoint aren't sent."
+msgstr ""
+
 #: lib/kiln_cms_web/live/settings_live.ex
 #, elixir-autogen, elixir-format
 msgid "Enable two-factor authentication"
@@ -11244,6 +11294,11 @@ msgstr ""
 msgid "Enter a number of at most %{max}."
 msgstr ""
 
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "Enter a number of days from 1 to %{max}."
+msgstr ""
+
 #: lib/kiln_cms_web/components/block_components.ex
 #, elixir-autogen, elixir-format
 msgid "Enter a number."
@@ -11313,6 +11368,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
 msgid "Enter the closing time as a date and a time, like 2026-12-01 17:00."
+msgstr ""
+
+#: lib/kiln_cms_web/live/webhook_live.ex
+#, elixir-autogen, elixir-format
+msgid "Enter the date and time to redeliver from."
 msgstr ""
 
 #: lib/kiln_cms_web/controllers/sign_in_unlock_controller.ex
@@ -12080,6 +12140,11 @@ msgstr ""
 msgid "Failed sign-ins reached the alert threshold"
 msgstr ""
 
+#: lib/kiln_cms_web/live/webhook_live.ex
+#, elixir-autogen, elixir-format
+msgid "Failed since (UTC)"
+msgstr ""
+
 #: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Failed: %{error}"
@@ -12699,6 +12764,16 @@ msgstr ""
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Form entries deleted"
+msgstr ""
+
+#: lib/kiln_cms/security/alert_text.ex
+#, elixir-autogen, elixir-format
+msgid "Form entries held for another host"
+msgstr ""
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Form entry held: verified on another host"
 msgstr ""
 
 #: lib/kiln_cms_web/controllers/form_html.ex
@@ -13996,6 +14071,11 @@ msgstr ""
 msgid "If the link doesn't open, copy this address into your browser:"
 msgstr ""
 
+#: lib/kiln_cms_web/controllers/page_html/developers.html.heex
+#, elixir-autogen, elixir-format
+msgid "If the operator asks this endpoint for a human-verification check, sign-in can answer 401 challenge_required with the widget's details in meta: draw it and send the request again with challenge_token."
+msgstr ""
+
 #: lib/kiln_cms_web/controllers/auth_controller.ex
 #, elixir-autogen, elixir-format
 msgid "If this user exists in our database, you will be contacted with a sign-in link shortly."
@@ -14579,6 +14659,12 @@ msgstr ""
 #: lib/kiln_cms_web/live/team_live.ex
 #, elixir-autogen, elixir-format
 msgid "Invitation sent to %{email}."
+msgstr ""
+
+#: lib/kiln_cms_web/live/registrations_live.ex
+#: lib/kiln_cms_web/live/team_live.ex
+#, elixir-autogen, elixir-format
+msgid "Invitation sent to %{email}. Their registration here was rejected; if they accept, they join anyway."
 msgstr ""
 
 #: lib/kiln_cms_web/live/registrations_live.ex
@@ -15791,12 +15877,12 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/admin_allowlist_live.ex
 #, elixir-autogen, elixir-format
-msgid "Locked out? An operator can widen or clear the list from the server: see docs/admin-allowlist.md, \"Recovering from a lock-out\"."
+msgid "Locked out? An operator can widen or clear the list from the server."
 msgstr ""
 
 #: lib/kiln_cms_web/live/ip_block_live.ex
 #, elixir-autogen, elixir-format
-msgid "Locked yourself out? An operator can lift blocks from the server: see docs/ip-blocking.md, \"Recovering from a lock-out\"."
+msgid "Locked yourself out? An operator can lift blocks from the server."
 msgstr ""
 
 #: lib/kiln_cms_web/components/backup_components.ex
@@ -16337,6 +16423,11 @@ msgstr ""
 msgid "More actions for %{title}"
 msgstr ""
 
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "More are waiting: at most %{cap} are rejected at a time."
+msgstr ""
+
 #: lib/kiln_cms_web/controllers/content_html/search.html.heex
 #, elixir-autogen, elixir-format
 msgid "More content"
@@ -16345,6 +16436,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/editor_live.ex
 #, elixir-autogen, elixir-format
 msgid "More filters"
+msgstr ""
+
+#: lib/kiln_cms_web/live/webhook_live.ex
+#, elixir-autogen, elixir-format
+msgid "More remain: redeliver again for the next batch."
 msgstr ""
 
 #: lib/kiln_cms_web/controllers/page_html/developers.html.heex
@@ -17425,6 +17521,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/governance_live.ex
 #, elixir-autogen, elixir-format
 msgid "No external witness is configured. Checkpoints are minted and stored in this database only, so they attest history against edits — but not against someone who can write to the database itself."
+msgstr ""
+
+#: lib/kiln_cms_web/live/webhook_live.ex
+#, elixir-autogen, elixir-format
+msgid "No failed deliveries to send again since then. Events from while the endpoint was disabled were never recorded: re-announce the site, or have the receiver read /api/sync."
 msgstr ""
 
 #: lib/kiln_cms_web/live/automation_live/config_fields.ex
@@ -18799,6 +18900,11 @@ msgstr ""
 #: lib/kiln_cms_web/controllers/content_html/blog_index.html.heex
 #, elixir-autogen, elixir-format
 msgid "Older posts →"
+msgstr ""
+
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "Older than (days)"
 msgstr ""
 
 #: lib/kiln_cms_web/live/backup_settings_live.ex
@@ -21080,6 +21186,18 @@ msgstr ""
 msgid "Question"
 msgstr ""
 
+#: lib/kiln_cms_web/live/webhook_live.ex
+#, elixir-autogen, elixir-format
+msgid "Queued %{count} failed delivery to send again."
+msgid_plural "Queued %{count} failed deliveries to send again."
+msgstr[0] ""
+msgstr[1] ""
+
+#: lib/kiln_cms_web/live/webhook_live.ex
+#, elixir-autogen, elixir-format
+msgid "Queuing…"
+msgstr ""
+
 #: lib/kiln_cms_web/live/content_editor/block_params.ex
 #: lib/kiln_cms_web/live/in_context_edit_live.ex
 #, elixir-autogen, elixir-format
@@ -21361,6 +21479,12 @@ msgstr ""
 msgid "Records keep pointing at it and show it as missing until someone edits them."
 msgstr ""
 
+#: lib/kiln_cms_web/live/admin_allowlist_live.ex
+#: lib/kiln_cms_web/live/ip_block_live.ex
+#, elixir-autogen, elixir-format
+msgid "Recovering from a lock-out"
+msgstr ""
+
 #: lib/kiln_cms_web/controllers/two_factor_html/new.html.heex
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
@@ -21381,6 +21505,16 @@ msgstr ""
 #: lib/kiln_cms_web/live/webhook_live.ex
 #, elixir-autogen, elixir-format
 msgid "Redeliver"
+msgstr ""
+
+#: lib/kiln_cms_web/live/webhook_live.ex
+#, elixir-autogen, elixir-format
+msgid "Redeliver failed"
+msgstr ""
+
+#: lib/kiln_cms_web/live/webhook_live.ex
+#, elixir-autogen, elixir-format
+msgid "Redeliver failed deliveries to %{url}"
 msgstr ""
 
 #: lib/kiln_cms_web/live/governance_live.ex
@@ -21555,6 +21689,16 @@ msgstr ""
 msgid "Registration settings saved."
 msgstr ""
 
+#: lib/kiln_cms/security/alert_text.ex
+#, elixir-autogen, elixir-format
+msgid "Registration waiting"
+msgstr ""
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Registration waiting: address confirmed"
+msgstr ""
+
 #: lib/kiln_cms_web/console_nav.ex
 #: lib/kiln_cms_web/live/registrations_live.ex
 #, elixir-autogen, elixir-format
@@ -21583,17 +21727,39 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/registrations_live.ex
 #, elixir-autogen, elixir-format
-msgid "Reject %{email} and erase the account? This address was never confirmed, so the account is erased, unless it's used for anything besides this registration. Erasing can't be undone, and the address can register again."
-msgstr ""
-
-#: lib/kiln_cms_web/live/registrations_live.ex
-#, elixir-autogen, elixir-format
 msgid "Reject %{email}? The account is kept but gets no access to this site, and they can't register here again with this address."
 msgstr ""
 
 #: lib/kiln_cms_web/live/registrations_live.ex
 #, elixir-autogen, elixir-format
 msgid "Reject %{email}? The account is kept but gets no access to this site, and they can't register here again with this address. They'll be emailed that it wasn't approved."
+msgstr ""
+
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "Reject %{email}? This address was never confirmed, so the account is erased if it's used for nothing besides this registration, and kept otherwise; you'll see which. Erasing can't be undone, and an erased address can register again."
+msgstr ""
+
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "Reject every registration older than the days you entered whose address was never confirmed? At most %{cap} are rejected at a time. Nobody who confirmed is rejected."
+msgstr ""
+
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "Reject selected"
+msgstr ""
+
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "Reject the selected registration? If the applicant confirmed their address, they're emailed that it wasn't approved."
+msgid_plural "Reject %{count} selected registrations? Those who confirmed their address are emailed that they weren't approved."
+msgstr[0] ""
+msgstr[1] ""
+
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "Reject unconfirmed"
 msgstr ""
 
 #: lib/kiln_cms_web/live/registrations_live.ex
@@ -21625,6 +21791,22 @@ msgstr ""
 #: lib/kiln_cms_web/live/registrations_live.ex
 #, elixir-autogen, elixir-format
 msgid "Rejected %{email}. The account was kept, because it's more than this registration or it can't be erased right now."
+msgstr ""
+
+#: lib/kiln_cms_web/live/registrations_live.ex
+#: lib/kiln_cms_web/live/team_live.ex
+#, elixir-autogen, elixir-format
+msgid "Rejected here"
+msgstr ""
+
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "Rejecting…"
+msgstr ""
+
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "Rejects every applicant above who hasn't confirmed their address and registered more than that many days ago, up to %{cap} at a time. Nobody who confirmed is rejected this way."
 msgstr ""
 
 #: lib/kiln_cms/cms/field_types/link.ex
@@ -24144,6 +24326,11 @@ msgstr ""
 msgid "Select"
 msgstr ""
 
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "Select %{email}"
+msgstr ""
+
 #: lib/kiln_cms_web/live/media_live.ex
 #, elixir-autogen, elixir-format
 msgid "Select %{name}"
@@ -24336,6 +24523,18 @@ msgstr ""
 msgid "Send test"
 msgstr ""
 
+#: lib/kiln_cms_web/live/registrations_live.ex
+#: lib/kiln_cms_web/live/team_live.ex
+#, elixir-autogen, elixir-format
+msgid "Send the invitation to %{email} again? The old link stops working."
+msgstr ""
+
+#: lib/kiln_cms_web/live/registrations_live.ex
+#: lib/kiln_cms_web/live/team_live.ex
+#, elixir-autogen, elixir-format
+msgid "Send the invitation to %{email} again? Their registration here was rejected; if they accept, they join anyway. The old link stops working."
+msgstr ""
+
 #: lib/kiln_cms_web/live/automation_live/wording.ex
 #, elixir-autogen, elixir-format
 msgid "Send the newsletter"
@@ -24362,6 +24561,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/site_mail_live.ex
 #, elixir-autogen, elixir-format
 msgid "Sending…"
+msgstr ""
+
+#: lib/kiln_cms_web/live/webhook_live.ex
+#, elixir-autogen, elixir-format
+msgid "Sends the newest failed delivery of each document again, up to %{count} at a time. Events from while the endpoint was disabled weren't recorded."
 msgstr ""
 
 #: lib/kiln_cms_web/live/backup_live.ex
@@ -24545,6 +24749,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/invite_live.ex
 #, elixir-autogen, elixir-format
 msgid "Set up my account"
+msgstr ""
+
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "Set up single sign-on"
 msgstr ""
 
 #: lib/kiln_cms_web/live/account_live.ex
@@ -25110,6 +25319,11 @@ msgstr ""
 msgid "Sign-in unlock link sent"
 msgstr ""
 
+#: lib/kiln_cms/security/posture/checks/human_verification.ex
+#, elixir-autogen, elixir-format
+msgid "Sign-ins through the API aren't asked to prove they're human, because CHALLENGE_API_SIGN_IN isn't set. A later release will ask them by default: set it to true to ask them now, or to false to keep today's behaviour."
+msgstr ""
+
 #: lib/kiln_cms_web/console_nav.ex
 #, elixir-autogen, elixir-format
 msgid "Sign-ins, lockouts, roles and keys: who did what, from where."
@@ -25634,9 +25848,19 @@ msgstr ""
 msgid "Someone is made an admin of this site: by their role, a temporary grant, or an approved registration."
 msgstr ""
 
+#: lib/kiln_cms/security/alert_text.ex
+#, elixir-autogen, elixir-format
+msgid "Someone is waiting for approval"
+msgstr ""
+
 #: lib/kiln_cms_web/live/security_alerts_live.ex
 #, elixir-autogen, elixir-format
 msgid "Someone removes a second factor from their account."
+msgstr ""
+
+#: lib/kiln_cms_web/live/security_alerts_live.ex
+#, elixir-autogen, elixir-format
+msgid "Someone waiting for approval on this site confirmed their address. Sent to webhooks only: admins already get the registration notice and its email. On by default."
 msgstr ""
 
 #: lib/kiln_cms_web/live/password_policy_live.ex
@@ -26271,7 +26495,7 @@ msgstr ""
 
 #: lib/kiln_cms/security/posture/checks/human_verification.ex
 #, elixir-autogen, elixir-format
-msgid "Suspicious sign-ins in the browser are asked to prove they're human, but sign-ins through the API aren't. CHALLENGE_API_SIGN_IN asks them too, per account and address; the check per network stays on the browser sign-in."
+msgid "Suspicious sign-ins in the browser are asked to prove they're human, but sign-ins through the API aren't (CHALLENGE_API_SIGN_IN=false). Setting it to true asks them too, per account, address and network; the installation-wide check stays on the browser sign-in."
 msgstr ""
 
 #: lib/kiln_cms_web/live/release_live.ex
@@ -27510,6 +27734,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/site_storage_live.ex
 #, elixir-autogen, elixir-format
 msgid "The bucket works: a test file was written, read back and deleted."
+msgstr ""
+
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "The bulk rejection stopped before it finished. Rows already rejected stay rejected; the lists below are up to date."
 msgstr ""
 
 #: lib/kiln_cms_web/live/newsletter_live.ex
@@ -29036,6 +29265,16 @@ msgstr ""
 msgid "This address already has an account. Accept to add this site to it, or to take the invited role there if yours is lower; nothing else about the account changes."
 msgstr ""
 
+#: lib/kiln_cms_web/live/team_live.ex
+#, elixir-autogen, elixir-format
+msgid "This address's registration here was rejected. Adding them, or their accepting an invitation, lets them in anyway."
+msgstr ""
+
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "This address's registration here was rejected. If they accept the invitation, they join anyway."
+msgstr ""
+
 #: lib/kiln_cms_web/live/admin_allowlist_live.ex
 #, elixir-autogen, elixir-format
 msgid "This also applies to members and readers who sign in to this site, and to sign-in through the API: a website's own sign-in form or a mobile app that signs people in only works from listed networks too. Turn off \"Also restrict sign-in\" to let them sign in from anywhere."
@@ -29959,6 +30198,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/security_alerts_live.ex
 #, elixir-autogen, elixir-format
 msgid "This site has no admins of its own."
+msgstr ""
+
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "This site has no single sign-on of its own, so this switch does nothing."
 msgstr ""
 
 #: lib/kiln_cms_web/components/field_selection_components.ex

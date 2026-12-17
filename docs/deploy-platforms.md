@@ -252,13 +252,15 @@ How the header is used:
   itself, so another app on the same private network (on Fly, any app in your
   organization) could pick its own rate-limit bucket. The public internet
   can't, because it only reaches Kiln through the proxy.
-- **Live connections see only `x-` headers.** That is a Phoenix limit: a
-  WebSocket handshake hands the app `X-…` headers and nothing else. Railway's
-  `X-Real-IP` gets through, so on Railway the sign-in form's brute-force limit
-  is per visitor too. `Fly-Client-IP` and `do-connecting-ip` don't, so on Fly
-  and DigitalOcean the sign-in form (which submits over the live connection)
-  still shares one bucket per deployment. Every HTTP request is per visitor,
-  including `/api/auth/sign_in` and the other forms.
+- **Live connections see the client too.** A WebSocket handshake hands the
+  app only `X-…` headers (a Phoenix limit), so Kiln copies the honoured
+  header into its own `x-kiln-client-ip` before anything else runs, and
+  removes any `x-kiln-client-ip` a request arrives with (#2494,
+  [ADR 0115](decisions/0115-the-endpoint-copies-a-trusted-platform-client-address-header-into-an-app-owned-x-header-that-sockets-read-and-clients-can-never-set.md)).
+  So on Fly, Railway and DigitalOcean the sign-in form (which submits over
+  the live connection), the admin allowlist, the IP block list and the
+  `/ws/collab` and `/ws/bridge` sockets all see the visitor's address. The
+  private-network caveat above applies to them too.
 
 **Render** documents neither a proxy range nor a header of its own, so a
 Render deployment keeps one shared bucket per deployment, and Kiln logs a

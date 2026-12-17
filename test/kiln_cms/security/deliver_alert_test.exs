@@ -468,6 +468,55 @@ defmodule KilnCMS.Security.DeliverAlertTest do
     end
   end
 
+  # #2515: the site's standing admins already got the registration notice by
+  # bell and email (`Notifications.Registrations`), so the alert adds neither.
+  describe "a registration_pending alert" do
+    defp confirmed(org_id) do
+      {:ok, event} =
+        Recorder.record(:registration_confirmed,
+          tenant: org_id,
+          target_type: "user",
+          target_id: Ecto.UUID.generate(),
+          request: %{ip: @ip, user_agent: "Secret-Agent/1.0"}
+        )
+
+      event
+    end
+
+    test "goes by webhook only: no bell row and no email, on the alert or its summary", ctx do
+      subscribed = endpoint!(ctx.org.id, ["security.registration_pending"], ctx.admin)
+      endpoint!(ctx.org.id, ["security.lockout"], ctx.admin)
+
+      event = confirmed(ctx.org.id)
+      confirmed(ctx.org.id)
+      SecurityAlerts.deliver()
+
+      assert bell_users(:security_alert) == MapSet.new()
+      assert mails() == []
+      assert [delivery] = deliveries()
+      assert delivery.endpoint_id == subscribed.id
+      assert delivery.event == "security.registration_pending"
+      assert delivery.payload["kind"] == "registration_pending"
+      assert delivery.payload["event"]["id"] == event.id
+      refute Jason.encode!(delivery.payload) =~ "@example.com"
+    end
+
+    test "a site that turned it off sends nothing", ctx do
+      endpoint!(ctx.org.id, ["security.registration_pending"], ctx.admin)
+
+      CMS.save_site_security_alerts!(%{disabled_kinds: ["registration_pending"]},
+        actor: ctx.admin,
+        tenant: ctx.org.id
+      )
+
+      confirmed(ctx.org.id)
+      SecurityAlerts.deliver()
+
+      assert deliveries() == []
+      assert bell_users(:security_alert) == MapSet.new()
+    end
+  end
+
   describe "webhooks" do
     test "go to the site's subscribed, active endpoints only, in the Kiln envelope", ctx do
       subscribed = endpoint!(ctx.org.id, ["security.lockout"], ctx.admin)

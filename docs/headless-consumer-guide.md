@@ -336,9 +336,11 @@ What you see depends on how you cache:
   unchanged `updated_at`, so refetch it rather than drop it as a duplicate
   ([Webhooks](webhooks.md)). A silent sweep sends
   nothing; ask the operator which they ran.
-- **You mirror with `/api/sync`**: a re-fire does not move a document's
-  `updated_at`, so a delta does not report it. Run a full resync
-  (`initial=true`) after an upgrade that re-renders.
+- **You mirror with `/api/sync`**: nothing to do. A delta reports every
+  re-fired document as an upsert with the new body, announced or not
+  (#2584). Its `updated_at` is unchanged, so replace your copy rather than
+  compare edit times. Expect the deltas after an upgrade sweep to carry most
+  of the site.
 
 If you can't wait for the re-fire, add the attributes on your side as you
 would for the `json` surface, skipping any `<pre>` that already has
@@ -734,7 +736,15 @@ and then removed, once the stale-token count it watches is zero
 
 ### Help someone back in from your own sign-in screen
 
-A front end that signs members in with `POST /api/auth/sign_in` can also
+A front end that signs members in with `POST /api/auth/sign_in` should be
+ready for a `401` `challenge_required`: the operator can ask that endpoint
+for a human-verification check with `CHALLENGE_API_SIGN_IN`, and a later
+release asks it by default wherever a provider is configured (2.0.0, not
+before 2027-06-17). Draw the widget from the error's `meta` and send the request
+again with `challenge_token`
+([Human verification](api.md#human-verification)).
+
+It can also
 offer "Forgot your password?", "Email me a sign-in link" and "Paused after
 too many attempts?" without sending people to Kiln's own pages (#2511). Post
 the address and a `kind` to `POST /api/auth/recovery` on the site's own host:

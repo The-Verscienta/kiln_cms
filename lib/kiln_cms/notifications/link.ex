@@ -47,7 +47,12 @@ defmodule KilnCMS.Notifications.Link do
   `:registration_pending` (#2251) is about a site's registration queue, not a
   document: its `content_id` is the site's id. It links to
   `/editor/registrations`, and its URL opens on that site's own console host
-  when the subject carries the site (`:org`), as the email's does.
+  when the subject carries the site (`:org`), as the email's does. The bell
+  and inbox row does too (#2515): `Notifications.Registrations` writes the
+  site's console URL into its `details` (`"console_url"`), and
+  `external_url/1` returns it, so an admin who reads the bell on another
+  site's host lands on the right queue. A row written before that has no
+  such detail and keeps the relative link.
 
   ## A security alert links to the security log
 
@@ -105,6 +110,14 @@ defmodule KilnCMS.Notifications.Link do
         }
 
   @doc """
+  The registration queue's console path: where a `:registration_pending`
+  notice opens, and the path its `details["console_url"]` is built from
+  (#2515).
+  """
+  @spec registrations_path() :: String.t()
+  def registrations_path, do: ~p"/editor/registrations"
+
+  @doc """
   The console path for a notification's subject.
 
       iex> KilnCMS.Notifications.Link.editor_path(%{content_type: "post", content_id: "abc"})
@@ -115,7 +128,7 @@ defmodule KilnCMS.Notifications.Link do
   """
   @spec editor_path(subject()) :: String.t()
   def editor_path(%{event: %UnknownAtom{}}), do: ~p"/editor/inbox"
-  def editor_path(%{event: :registration_pending}), do: ~p"/editor/registrations"
+  def editor_path(%{event: :registration_pending}), do: registrations_path()
 
   def editor_path(%{event: event}) when event in [:webhook_failing, :webhook_disabled],
     do: ~p"/editor/webhooks"
@@ -202,12 +215,13 @@ defmodule KilnCMS.Notifications.Link do
 
   @doc """
   The absolute URL a row links to on **another** console, or `nil` when it
-  links within this one (`editor_path/1`). Only a platform notice that a
-  site's security log retention was shortened has one: its row is in the
-  default org's console, and it links to that site's security log on the
-  site's own console host, the URL its mail carries
-  (`details["console_url"]`, written at delivery). Followed with a full page
-  load, not a live navigation.
+  links within this one (`editor_path/1`). Two kinds of row have one, both
+  written at delivery as `details["console_url"]`, the URL their mail
+  carries: a platform notice that a site's security log retention was
+  shortened (its row is in the default org's console, and it links to that
+  site's security log on the site's own console host), and a registration
+  notice (#2515), which links to the site's queue on its own console host.
+  Followed with a full page load, not a live navigation.
   """
   @spec external_url(map()) :: String.t() | nil
   def external_url(%{
@@ -216,6 +230,13 @@ defmodule KilnCMS.Notifications.Link do
           "change" => "site_security_log_retention_lowered",
           "console_url" => "http" <> _ = url
         }
+      }) do
+    if String.starts_with?(url, ["https://", "http://"]), do: url
+  end
+
+  def external_url(%{
+        event: :registration_pending,
+        details: %{"console_url" => "http" <> _ = url}
       }) do
     if String.starts_with?(url, ["https://", "http://"]), do: url
   end

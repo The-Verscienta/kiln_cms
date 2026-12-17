@@ -27,10 +27,22 @@ defmodule KilnCMSWeb.Plugs.ClientIp do
   precedence over `TRUSTED_PROXIES`; a request without the header (or with
   something other than one address in it) falls through to the proxy path.
 
-  Sockets see only `x-` headers (see `resolve/2`), so Railway's `X-Real-IP`
-  reaches a `/live` handshake but `Fly-Client-IP` and `do-connecting-ip` do
-  not: there, socket buckets — including the `/sign-in` form's — stay keyed on
-  the proxy's address, the coarse but safe direction.
+  ## Sockets: the endpoint's copy (#2494, ADR 0115)
+
+  A socket's `connect_info` carries only `x-` headers, so `Fly-Client-IP` and
+  `do-connecting-ip` never reach a `/live`, `/ws/collab` or `/ws/bridge`
+  handshake, and `plug :socket_dispatch` runs before any plug of the app's.
+  So `KilnCMSWeb.Endpoint.call/2`, ahead of the whole pipeline, calls
+  `forward_platform_header/1`: it removes every client-supplied
+  `x-kiln-client-ip` header on every request, then, only while
+  `CLIENT_IP_HEADER` is honoured (`header_setting/1`, no second trust rule),
+  copies the platform header's value into it. The socket readers (`resolve/2`,
+  `socket_client/2`) fall back to that copy; `call/2` never reads it, so the
+  plug on its own can't be handed an address by a client.
+
+  A handshake that arrives without the copy (the platform header was missing)
+  keys rate-limit buckets on the peer, as before, and `socket_client/2`
+  answers `nil`: the socket can't vouch for the client.
 
   The plug wraps `RemoteIp` rather than using it directly because the endpoint
   builds plug `init/1` at compile time, while the proxy list is only known at
@@ -84,6 +96,11 @@ defmodule KilnCMSWeb.Plugs.ClientIp do
 
   @refused_header_key {__MODULE__, :warned_refused_header?}
 
+  # The app-owned copy of the platform's client-address header, the one name a
+  # socket handshake can see (#2494). Never trusted from a client: the endpoint
+  # removes every copy a request arrives with before anything reads it.
+  @socket_header "x-kiln-client-ip"
+
   # The one-click platforms whose proxy puts the client address in a header of
   # its own (#1548), and the environment variables that platform's runtime sets
   # in every container. `CLIENT_IP_HEADER` is honoured only when ALL of that
@@ -113,7 +130,7 @@ defmodule KilnCMSWeb.Plugs.ClientIp do
 
   @impl true
   def call(conn, _opts) do
-    case from_platform_header(conn.req_headers) do
+    case from_platform_header(conn.req_headers, :http) do
       nil -> call_proxies(conn)
       client -> %{conn | remote_ip: client}
     end
@@ -159,7 +176,7 @@ defmodule KilnCMSWeb.Plugs.ClientIp do
   @spec resolve([{String.t(), String.t()}], :inet.ip_address() | nil) ::
           :inet.ip_address() | nil
   def resolve(x_headers, peer_address) do
-    case from_platform_header(x_headers) do
+    case from_platform_header(x_headers, :socket) do
       nil -> resolve_proxies(x_headers, peer_address)
       client -> client
     end
@@ -176,7 +193,8 @@ defmodule KilnCMSWeb.Plugs.ClientIp do
 
     * `CLIENT_IP_HEADER` names a header a socket never receives
       (`Fly-Client-IP`, `do-connecting-ip`: `:x_headers` carries only `x-`
-      headers);
+      headers) and the endpoint's copy of it (`forward_platform_header/1`) is
+      missing, because the request carried no usable platform header;
     * `TRUSTED_PROXIES` is set, no `x-` forwarding header named a client, and
       the peer is itself one of the trusted proxies (one that sets only the
       RFC 7239 `Forwarded:` header).
@@ -186,7 +204,7 @@ defmodule KilnCMSWeb.Plugs.ClientIp do
   @spec socket_client([{String.t(), String.t()}], :inet.ip_address() | nil) ::
           :inet.ip_address() | nil
   def socket_client(x_headers, peer_address) do
-    case from_platform_header(x_headers) do
+    case from_platform_header(x_headers, :socket) do
       nil -> socket_client_fallback(x_headers, peer_address)
       client -> client
     end
@@ -402,15 +420,48 @@ defmodule KilnCMSWeb.Plugs.ClientIp do
 
   defp marker_present?(var, env), do: String.trim(Map.get(env, var, "")) != ""
 
+  @doc """
+  Runs from `KilnCMSWeb.Endpoint.call/2`, ahead of every plug and of socket
+  dispatch (#2494, ADR 0115). Removes every `#{@socket_header}` header the
+  request arrived with, whatever the configuration, so a client can never
+  supply it. Then, only while `CLIENT_IP_HEADER` is honoured
+  (`{:header, name}` from `header_setting/1`) and the request carries `name`,
+  adds `#{@socket_header}` holding that header's value: the one copy of the
+  platform's client address a socket handshake's `:x_headers` can see. The
+  value is checked where it is read, by the same rule as over HTTP.
+  """
+  @spec forward_platform_header(Plug.Conn.t()) :: Plug.Conn.t()
+  def forward_platform_header(%Plug.Conn{req_headers: headers} = conn) do
+    # Every copy, not `Plug.Conn.delete_req_header/2`: that drops only the first.
+    headers = Enum.reject(headers, fn {name, _value} -> name == @socket_header end)
+
+    headers =
+      with {:header, name} <- Application.get_env(:kiln_cms, :client_ip_header),
+           {_, value} <- List.keyfind(headers, name, 0) do
+        headers ++ [{@socket_header, value}]
+      else
+        _ -> headers
+      end
+
+    %{conn | req_headers: headers}
+  end
+
+  @doc "The app-owned header a socket reads the platform's client address from."
+  @spec socket_header() :: String.t()
+  def socket_header, do: @socket_header
+
   # The client address from the platform's own header, or nil to fall through
   # to the `TRUSTED_PROXIES` path. A request without the header — a health
   # probe, or one over the platform's private network that bypassed its proxy
   # — falls through too, as does a value that is not exactly one address: the
   # proxy writes a single address, so anything else did not come from it.
-  defp from_platform_header(headers) do
+  #
+  # HTTP reads the platform header only. A socket reads it (Railway's
+  # `X-Real-IP` reaches a handshake itself), else the endpoint's copy.
+  defp from_platform_header(headers, transport) do
     case Application.get_env(:kiln_cms, :client_ip_header) do
       {:header, name} ->
-        with {_, value} <- List.keyfind(headers, name, 0),
+        with {_, value} <- platform_value(headers, name, transport),
              {:ok, address} <- :inet.parse_strict_address(String.to_charlist(String.trim(value))) do
           address
         else
@@ -425,6 +476,11 @@ defmodule KilnCMSWeb.Plugs.ClientIp do
         nil
     end
   end
+
+  defp platform_value(headers, name, :http), do: List.keyfind(headers, name, 0)
+
+  defp platform_value(headers, name, :socket),
+    do: List.keyfind(headers, name, 0) || List.keyfind(headers, @socket_header, 0)
 
   defp log_refused_header_once(reason) do
     if :persistent_term.get(@refused_header_key, false) do

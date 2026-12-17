@@ -166,6 +166,35 @@ defmodule KilnCMS.Security.AlertMail do
       "to #{escape(data.window.ends_at)} (UTC). The first was alerted on its own.</p>"
   end
 
+  # The failed sign-in signal's crossing, when it also put browser sign-ins
+  # behind the check installation-wide (`SignInVelocityAlert`).
+  defp details(%{kind: "sign_in_velocity", installation_challenge: true} = data) do
+    "<p>At #{escape(data.occurred_at)} (UTC).</p>" <>
+      "<p>Until failed sign-ins stay below the thresholds for a whole counting window, " <>
+      "sign-ins in the browser are asked to prove they're human, except from a " <>
+      "browser that signed in to that account before. Set " <>
+      "KILN_SIGN_IN_INSTANCE_CHALLENGE=false to keep the alert without the check.</p>"
+  end
+
+  # A form's first wrong-host hold (#2503) names the fix, in the words of the
+  # form's Entries tab.
+  defp details(%{kind: "form_held_wrong_host"} = data) do
+    form =
+      case get_in(data, [:event, :metadata, "form_slug"]) do
+        slug when is_binary(slug) -> "the form #{escape(slug)}"
+        _gone -> "a form"
+      end
+
+    "<p>At #{escape(data.occurred_at)} (UTC), an entry to #{form} was held in Spam because " <>
+      "its human-verification check was completed on a site this deployment doesn't serve. " <>
+      "If a headless site sends this form, ask whoever runs the server to add its hostname " <>
+      "to CHALLENGE_HOSTNAMES; if it doesn't, someone may be posting to the form from a site " <>
+      "of their own. Held entries are deleted with the rest of Spam, so review them on the " <>
+      "form's Entries tab before then. This alert is sent once per form; another form's " <>
+      "first hold in the same 15 minutes is only counted in the summary, and the security " <>
+      "log lists every form (Form entry held: verified on another host).</p>"
+  end
+
   defp details(data) do
     "<p>At #{escape(data.occurred_at)} (UTC).</p>"
   end

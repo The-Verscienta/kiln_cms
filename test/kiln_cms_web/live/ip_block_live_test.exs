@@ -51,6 +51,21 @@ defmodule KilnCMSWeb.IpBlockLiveTest do
       assert html =~ "Static files and uploaded media"
     end
 
+    # #2494: the lock-out hint links the guide's section rather than naming a
+    # repository path.
+    test "the lock-out hint links the recovery section of the guide", %{conn: conn, org: org} do
+      user = authed_user(:editor)
+      grant_tier(user, org, :admin)
+
+      {:ok, lv, _html} = conn |> org_conn(org) |> log_in(user) |> live(~p"/editor/ip-blocks")
+
+      assert has_element?(
+               lv,
+               ~s|#ip-block-recovery-hint a#ip-block-recovery-link[href="#{KilnCMSWeb.CoreComponents.docs_url("ip-blocking.md#recovering-from-a-lock-out")}"][target="_blank"]|,
+               "Recovering from a lock-out"
+             )
+    end
+
     test "an admin of another site is turned away", %{conn: conn, org: org} do
       user = authed_user(:editor)
       grant_tier(user, seed_org(), :admin)

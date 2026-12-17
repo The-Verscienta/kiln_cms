@@ -196,6 +196,10 @@ defmodule KilnCMS.Accounts.AccountThrottle do
   # Sign-in attempts that need no human-verification challenge (#2249).
   @free_bucket "challenge:free_signin"
 
+  # The same, on the API sign-in, per account and client range: what the gate
+  # decides by there (`KilnCMS.Challenge.Gate`), beside the account-wide count.
+  @free_api_bucket "challenge:free_signin_api"
+
   # A tally, never a gate (#3437): the sign-ins refused in this window because
   # the password is breached, so the pause mail can say why the counter filled.
   @block_bucket "signin:breached_block"
@@ -212,7 +216,7 @@ defmodule KilnCMS.Accounts.AccountThrottle do
   @passkey_registration_window :timer.hours(1)
 
   # Every bucket this module charges, for `forget_all/0`.
-  @buckets ~w(signin challenge:free_signin signin:breached_block 2fa signin:alert signin:breach-alert 2fa:alert 2fa:settings-alert mail:password_reset mail:magic_link mail:registration_notice
+  @buckets ~w(signin challenge:free_signin challenge:free_signin_api signin:breached_block 2fa signin:alert signin:breach-alert 2fa:alert 2fa:settings-alert mail:password_reset mail:magic_link mail:registration_notice
                mail:invitation mail:membership_notice mail:sign_in_unlock mail:enrolment_proof
                mail:confirmation_resend
                passkey:register mail:invitation_sender mail:invitation:site
@@ -399,6 +403,14 @@ defmodule KilnCMS.Accounts.AccountThrottle do
   end
 
   @doc """
+  The per-account sign-in budget `consume/1` enforces in a window, as
+  configured: what `KilnCMS.Challenge.threshold(:api_account_ceiling)` must
+  stay below.
+  """
+  @spec sign_in_budget() :: pos_integer()
+  def sign_in_budget, do: budget()
+
+  @doc """
   Spends one of this identifier's sign-in attempts that need no
   human-verification challenge (#2249): `:free` while fewer than `free` have
   been spent in the account window, `:spent` from then on.
@@ -417,6 +429,35 @@ defmodule KilnCMS.Accounts.AccountThrottle do
       {:deny, _retry_after} -> :spent
     end
   end
+
+  @doc """
+  `spend_free_attempt/2` for the API sign-in: the same allowance of `free`
+  attempts on the same window, counted per identifier **and** client range
+  (`KilnCMS.Security.Cidr.client_range/1`), so failures from one range do not
+  make another range ask for a challenge on this address. Keyed on the
+  submitted identifier, never a resolved account. Cleared by
+  `forgive_api_attempts/2`.
+  """
+  @spec spend_free_api_attempt(String.t(), String.t(), pos_integer()) :: :free | :spent
+  def spend_free_api_attempt(identifier, range, free)
+      when is_binary(range) and is_integer(free) and free > 0 do
+    case ThrottleStore.hit(@free_api_bucket, api_key(identifier, range), window(), free) do
+      {:allow, _count} -> :free
+      {:deny, _retry_after} -> :spent
+    end
+  end
+
+  @doc """
+  Clears `spend_free_api_attempt/3`'s count for this identifier from `range`:
+  a sign-in completed from there.
+  """
+  @spec forgive_api_attempts(String.t(), String.t()) :: :ok
+  def forgive_api_attempts(identifier, range) when is_binary(range),
+    do: ThrottleStore.forget(@free_api_bucket, api_key(identifier, range))
+
+  # The address digest first, so two identifiers never share a key whatever
+  # the range text.
+  defp api_key(identifier, range), do: digest(identifier) <> ":" <> range
 
   @doc """
   Charges one second-factor attempt against this account (#714).
