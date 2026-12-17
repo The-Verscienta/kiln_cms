@@ -66,6 +66,11 @@ Every summary line below that was shortened links to its own entry there.
 - **Account administration, policy matrix and threat model: how invitation mail is budgeted per site under a per-address ceiling across sites (shipped in 1.16.1), and the `invitation_site_mail_budget` and `invitation_tenant_ceiling` settings. Docs only.**
   ([docs](docs/account-administration.md#invitation-mail-budgets))
 
+### Fixed
+
+- **The security log no longer records a false `role_granted` when the billing recompute or the legacy carry meets a membership that already exists; the event named that row's role, which could be `admin`. Nothing was granted.**
+  ([#3921](https://github.com/The-Verscienta/kiln_cms/pull/3921) · [long form](docs/changelog/unreleased.md#upsert-role-granted))
+
 ## [1.16.1] - 2026-12-16
 
 Long form: [docs/changelog/v1.16.1.md](docs/changelog/v1.16.1.md) —
@@ -204,6 +209,9 @@ A fixes and hardening release: it closes three of the 1.16.0 known issues and pa
 
 ### Fixed
 
+- **Demo mode: `KilnCMS.Demo.capture_golden!()` refuses a snapshot whose media items reference files the store doesn't have, and each reset logs any golden media files that are missing and counts them in its summary.**
+  Such a snapshot restored broken images on every reset with nothing reporting it. Re-upload or delete those items, or pass `allow_missing_media: true`. Files in an image backend or a site's own store aren't checked.
+  ([#2155](https://github.com/The-Verscienta/kiln_cms/issues/2155) · [docs](docs/demo-mode.md#3-media))
 - **After a rollback, a section layout written by a newer release no longer breaks its type: it shows as an accordion, and `KilnCMS.Release.prune_section_layouts(delete_unloadable: true)` deletes the ones no field is in.**
   The editor, fields admin, field Save and delete, schema export, field sync and boot sweep stop failing on it; the Sections panel shows "From a newer release".
   ([#3293](https://github.com/The-Verscienta/kiln_cms/issues/3293) · [long form](docs/changelog/v1.16.1.md#section-layouts-newer-release))
