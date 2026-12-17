@@ -212,6 +212,10 @@ defmodule KilnCMS.Accounts.User do
     ] do
       authorize_if KilnCMS.Accounts.Checks.PlatformAdmin
       authorize_if expr(id == ^actor(:id))
+      # The address is part of the known-device stamp
+      # (`KilnCMS.Accounts.KnownDevice`), read by that system actor only.
+      authorize_if {KilnCMS.Checks.SystemActor,
+                    subsystem: :known_device, action: :known_device_stamp}
     end
 
     # Everything else (id, name, timestamps) follows the resource read policy.
@@ -973,6 +977,20 @@ defmodule KilnCMS.Accounts.User do
     read :get_by_email do
       description "Looks up a user by their email"
       get_by :email
+    end
+
+    # What a known-device cookie is checked against
+    # (`KilnCMS.Accounts.KnownDevice`): the columns its stamp is computed
+    # from, and nothing else. Run only as the `:known_device` system actor, on
+    # the sign-in page, before anyone has signed in; the policies below admit
+    # nobody else.
+    read :known_device_stamp do
+      description "The columns a known-device stamp is computed from (system-only)."
+      argument :id, :uuid, allow_nil?: false
+      get? true
+      filter expr(id == ^arg(:id))
+
+      prepare build(select: [:id, :email, :hashed_password, :totp_confirmed_at, :anonymized_at])
     end
 
     # The address lookup behind the two anonymous credential-mail requests
@@ -1804,8 +1822,20 @@ defmodule KilnCMS.Accounts.User do
     end
 
     # A signed-in user may read their own record and change their own password.
+    # And the known-device check reads the stamp columns of the one account a
+    # cookie names, before anyone has signed in (`KilnCMS.Accounts.KnownDevice`).
     policy action_type(:read) do
       authorize_if expr(id == ^actor(:id))
+
+      authorize_if {KilnCMS.Checks.SystemActor,
+                    subsystem: :known_device, action: :known_device_stamp}
+    end
+
+    # That read is the known-device check's alone: a person's own row is
+    # already theirs through `:read`.
+    policy action(:known_device_stamp) do
+      authorize_if {KilnCMS.Checks.SystemActor,
+                    subsystem: :known_device, action: :known_device_stamp}
     end
 
     policy action(:change_password) do
