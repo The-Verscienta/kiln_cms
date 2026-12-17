@@ -957,7 +957,8 @@ defmodule KilnCMSWeb.SystemLiveTest do
       html = render_async(lv, 2000)
 
       assert notices_line(html) =~ "GHSA-aaaa-bbbb-cccc"
-      refute has_element?(lv, "#core-security-notices a")
+      # The guide link stays; no advisory link is drawn.
+      refute has_element?(lv, "#core-security-notices a", "Advisory")
     end
 
     test "no notice for this version reads as such", %{conn: conn} do
@@ -967,7 +968,39 @@ defmodule KilnCMSWeb.SystemLiveTest do
       {:ok, lv, _html} = live(conn, ~p"/editor/system")
 
       assert notices_line(render_async(lv, 2000)) =~
-               "No published security notice covers Kiln #{Kiln.Version.version()}."
+               "No published security notice covers Kiln #{Kiln.Version.version()} or the plugin SDK it bundles."
+
+      assert has_element?(
+               lv,
+               ~s(#core-security-notices-guide[href$="security-posture.md#security-notices-for-kiln"]),
+               "How notices are matched"
+             )
+    end
+
+    test "a notice covering the bundled plugin SDK names it and links it (#2626)", %{conn: conn} do
+      enable_notices()
+      sdk_version = Kiln.Plugins.Health.sdk_version()
+
+      stub_notices([
+        notice(%{
+          "package" => "kiln_plugin",
+          "affected_versions" => "<= #{sdk_version}",
+          "patched_versions" => "99.0.0",
+          "severity" => "high",
+          "advisory_id" => "GHSA-sdk1-sdk1-sdk1",
+          "advisory_url" =>
+            "https://github.com/The-Verscienta/kiln_cms/security/advisories/GHSA-sdk1-sdk1-sdk1"
+        })
+      ])
+
+      {:ok, lv, _html} = live(conn, ~p"/editor/system")
+      line = notices_line(render_async(lv, 2000))
+
+      assert line =~
+               "A security notice covers the plugin SDK this Kiln bundles (kiln_plugin #{sdk_version})."
+
+      assert line =~ "GHSA-sdk1-sdk1-sdk1 (high, plugin SDK): fixed in 99.0.0."
+      assert has_element?(lv, "#core-security-notices a", "Advisory GHSA-sdk1-sdk1-sdk1")
     end
 
     test "an unreachable feed is unknown, not clean", %{conn: conn} do

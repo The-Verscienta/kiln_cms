@@ -43,6 +43,7 @@ defmodule Kiln.SecurityNotices do
   alias Kiln.Plugins.Health.Notice
   alias Kiln.Plugins.Health.Notices
   alias Kiln.SecurityNotices.Core
+  alias Kiln.SecurityNotices.Sdk
 
   @cache_key {__MODULE__, :result}
   @force_key {__MODULE__, :last_forced_at}
@@ -192,13 +193,23 @@ defmodule Kiln.SecurityNotices do
   # from a notice's prose or links reaches the log. Gated on the update check,
   # as the posture check that owns the core's verdict is.
   defp warn_if_core_affected({:ok, notices}) do
-    with true <- Kiln.Updates.enabled?(),
-         {:ok, %{affected: [_ | _] = affected, version: version}} <-
-           Core.status(notices, Kiln.Version.version()) do
-      Logger.warning(
-        "Kiln #{version} is covered by security notice(s) " <>
-          "#{Enum.map_join(affected, ", ", & &1.id)}; update it (System, Updates)."
-      )
+    if Kiln.Updates.enabled?() do
+      with {:ok, %{affected: [_ | _] = affected, version: version}} <-
+             Core.status(notices, Kiln.Version.version()) do
+        Logger.warning(
+          "Kiln #{version} is covered by security notice(s) " <>
+            "#{Enum.map_join(affected, ", ", & &1.id)}; update it (System, Updates)."
+        )
+      end
+
+      # The plugin SDK this Kiln bundles (#2626): updating Kiln updates it.
+      with {:ok, %{affected: [_ | _] = affected, version: version}} <-
+             Sdk.status(notices, Kiln.Plugins.Health.sdk_version()) do
+        Logger.warning(
+          "The plugin SDK this Kiln bundles (kiln_plugin #{version}) is covered by security " <>
+            "notice(s) #{Enum.map_join(affected, ", ", & &1.id)}; update Kiln (System, Updates)."
+        )
+      end
     end
 
     :ok
