@@ -1029,6 +1029,13 @@ You need the admin tier on the site: a site admin, or a platform admin.
    wait for approval too**.
 3. Click **Save**. You see "Registration settings saved."
 
+The switch can only be ticked once the site has its own provider switched
+on (#2515). Without one it shows greyed out, with "This site has no single
+sign-on of its own, so this switch does nothing." and a **Set up single
+sign-on** link to `/editor/site-sso`. A switch stored as on stays on, and
+shows ticked, while the provider is off: saving the other settings doesn't
+clear it.
+
 The next person who signs in through the site's provider for the first time
 gets an account and a session, but no access on any site, and appears under
 **Waiting for approval** on **Registrations**. The provider has already
@@ -1192,10 +1199,11 @@ You need the admin tier on the site: a site admin, or a platform admin.
    account**.)
 3. Click **Save**. You see "Registration settings saved."
 4. Under **Email not confirmed yet**, click **Reject** on a row. The
-   confirmation now reads "Reject (address) and erase the account? This
-   address was never confirmed, so the account is erased, unless it's used for
-   anything besides this registration. Erasing can't be undone, and the
-   address can register again."
+   confirmation now reads "Reject (address)? This address was never
+   confirmed, so the account is erased if it's used for nothing besides this
+   registration, and kept otherwise; you'll see which. Erasing can't be
+   undone, and an erased address can register again." It promises no
+   erasure: whether one happens is decided when you confirm (#2515).
 5. Confirm. You see one of:
    - "Rejected (address) and erased the account." The row moves to the
      **Rejected** tab with an **Account erased** badge.
@@ -1254,6 +1262,52 @@ Operators: turn this on only once every node runs the release that has it.
 An older node doesn't take the account lock that keeps those writes from
 racing an erasure.
 
+### Reject many registrations at once
+
+A wave of bot sign-ups is cleared in one go rather than one click per row
+(#2515). You need the **standing** admin tier on the site, or to be a
+standing platform admin, as for a single rejection; a temporary admin sees no
+checkboxes and no bulk controls.
+
+**The rows you pick.**
+
+1. Open **Registrations** (`/editor/registrations`), **Waiting** tab.
+2. Tick the box at the start of each row to reject, under **Waiting for
+   approval** or **Email not confirmed yet**. A bar shows "(n) selected".
+3. Click **Reject selected** and confirm "Reject (n) selected registrations?
+   Those who confirmed their address are emailed that they weren't approved."
+   If the site [erases unconfirmed applicants](#erase-unconfirmed-applicants-you-reject),
+   the dialog adds that an unconfirmed account is erased if nothing else uses
+   it.
+
+**Every unconfirmed row older than N days.**
+
+1. Under **Email not confirmed yet**, enter the number of days in
+   **Older than (days)** (1 to 365; 7 to start with).
+2. Click **Reject unconfirmed** and confirm. Only applicants who never
+   confirmed their address and registered more than that many days ago are
+   rejected. A confirmed applicant is never rejected this way, even one who
+   confirms while the run is going: each row is checked again as it is
+   rejected.
+
+While it runs the bar says "Rejecting…". When it is done you see
+"(n) rejected, (k) kept, (s) skipped." — rejected rows, of which `kept` kept
+their account; when some were erased, "(n) rejected ((e) accounts erased, (k)
+kept), (s) skipped." A row is skipped when someone decided it first, it
+isn't waiting on this site, or (the older-than run) its applicant confirmed
+meanwhile. A row whose erasure was refused is skipped and stays waiting
+("(r) couldn't be erased, so they're still waiting."). One run rejects at
+most 100 rows, oldest first; with more left you also see "More are waiting:
+at most 100 are rejected at a time." Run it again.
+
+Each row is rejected as if you had clicked **Reject** on it: its own
+transaction, its decision email when the address was confirmed, its erasure
+when the site erases and the account qualifies, and its own *Registration
+rejected* entry in the security log, with `bulk` `true`.
+
+Waiting rows don't expire on their own yet; a scheduled clean-up needs a
+per-site setting of its own and is planned separately.
+
 ### Get told when someone is waiting
 
 You hear about a registration once the applicant has confirmed their address,
@@ -1292,6 +1346,17 @@ decide registrations, and nor is an erased account. The page says this under
 its heading: "Standing admins of this site get a notice and an email when
 someone who confirmed their address is waiting. Opening this page marks yours
 read."
+
+**The bell opens the right site.** The notice's link goes to the queue on
+the site's own console host, like the email's, so an admin who reads the bell
+on another site's console lands on the right **Registrations** page (#2515).
+Notices written before this release keep their old link, to the current
+host.
+
+**A security alert too, for webhooks.** Each confirmation also raises the
+site's `registration_pending` [security alert](security-alerts.md), which is
+sent only to webhook endpoints that tick `security.registration_pending`: you
+already have the notice and the email, so the alert adds neither.
 
 **Turn the email off.** Open **Your settings** (`/editor/settings`), and under
 **Email notifications** untick **New registrations — email me when someone is
@@ -1394,6 +1459,17 @@ has on the same site:
   overridden. An address whose account is unconfirmed is invited instead,
   and accepting decides the registration as above. An erased account's
   address no longer matches it, so it is simply invited.
+
+**Inviting an address rejected here warns you** (#2515). In **Invite
+someone** on Registrations and in **Add or invite** on Team, typing an
+address whose registration on this site was rejected shows "This address's
+registration here was rejected. If they accept the invitation, they join
+anyway." (on Team: "Adding them, or their accepting an invitation, lets them
+in anyway."). Sending it says so again in the confirmation. Its row under
+**Pending invitations** carries a **Rejected here** badge, and **Resend**
+asks first, with the same warning. Resending any other invitation asks too:
+"Send the invitation to (address) again? The old link stops working." You
+see the warning only if you may see the site's **Rejected** list.
 
 Each of these records *Registration approved* in the security log, with
 `via` `invitation` (an accepted invitation; no person, since the system
@@ -1564,11 +1640,27 @@ Accounts.approve_registration(entry.membership, %{}, actor: admin)
 - `Accounts.approve_registration_by_invitation/3` is how an invitation
   decides a registration ([Invitations and registrations](#invitations-and-registrations)).
   It takes `role` (default `:viewer`), `role_id` (a custom role of the row's
-  own site), `invited_at` (required) and `via` (`:invitation`, the default,
-  or `:added`). It refuses as `approve_registration` does, and refuses a
-  rejected row whose `decided_at` is not earlier than `invited_at`. It admits
-  the `:invitations` system actor (an accepted invitation) and a standing
+  own site) and `invitation_id`, the invitation being honoured. When the
+  invitation was sent, and whether it was one at all, come from that
+  invitation, never from the caller (#2515; the `invited_at` and `via`
+  arguments are gone): it must invite the row's own applicant (address
+  compared case-insensitively) to the row's site at the `role` and `role_id`
+  given, or the call is refused with `RegistrationRefused` reason
+  `:invitation_mismatch`. Without an `invitation_id` it is a platform admin's
+  direct add (`via` `added`), which only a person may make; the
+  `:invitations` system actor must name the invitation. It refuses as
+  `approve_registration` does, and refuses a rejected row whose `decided_at`
+  is not earlier than when the invitation was last sent. It admits the
+  `:invitations` system actor (an accepted invitation) and a standing
   platform admin (Add or invite), nobody else. It sends no decision email.
+- `Registrations.bulk_reject(site, mode, actor: admin)` rejects many rows
+  ([Reject many registrations at once](#reject-many-registrations-at-once)):
+  `mode` is `{:ids, membership_ids}` or `{:unconfirmed_older_than, days}`
+  (1 to 365). Options: `:context`, and `erase?: true` to ask for the erasure
+  of unconfirmed accounts. It returns `{:ok, %{rejected: n, erased: e, kept:
+  k, skipped: s, erasure_refused: r, more?: boolean}}`, or `{:error,
+  %Ash.Error.Forbidden{}}` with nothing rejected for anyone but a standing
+  admin of the site. `Registrations.bulk_cap/0` (100) rows at most per call.
 - A decision from code mails the applicant exactly as the page does
   ([What the applicant is told](#what-the-applicant-is-told)), after the
   commit.

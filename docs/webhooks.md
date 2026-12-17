@@ -401,7 +401,8 @@ More event names exist outside the `<type>.<verb>` pattern:
 - **`security.new_admin`**, **`security.role_elevation`**,
   **`security.failed_sign_ins`**, **`security.lockout`**,
   **`security.two_factor_disabled`**, **`security.sso_config_changed`**,
-  **`security.blocked_ip`**, **`security.form_held_wrong_host`** and
+  **`security.blocked_ip`**, **`security.form_held_wrong_host`**,
+  **`security.registration_pending`** and
   **`security.alerts_silenced`** — the site's
   [security alerts](security-alerts.md) and the notice that someone turned
   them down ([#2245](https://github.com/The-Verscienta/kiln_cms/issues/2245));
@@ -542,6 +543,9 @@ site's mail relay changed).
   So does `security.form_held_wrong_host` (#2503: a form's first entry held
   because its check was completed on a host this deployment does not serve;
   its event names the form by `form_id` and `form_slug`, never the visitor).
+  So does `security.registration_pending` (#2515: someone waiting for
+  approval confirmed their address), which is sent by webhook only: the
+  site's admins already get the registration notice by bell and email.
 - **To a chat channel.** A [Slack-format endpoint](#slack-format-endpoints)
   receives these events as a chat message instead of this JSON envelope.
 - **When.** Within about a minute of the event. Alerts are grouped per kind

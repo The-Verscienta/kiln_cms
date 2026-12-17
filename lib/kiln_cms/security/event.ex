@@ -132,7 +132,13 @@ defmodule KilnCMS.Security.Event do
     # a host this deployment does not serve (#2503): once per form, on the
     # first such hold (`KilnCMS.Forms.WrongHostHold`). No person, no address:
     # the target is the form.
-    :form_entry_held_wrong_host
+    :form_entry_held_wrong_host,
+    # An applicant whose registration waits on this site confirmed their
+    # address (#2515): the moment an admin has something to decide. Written
+    # after the confirmation commits, one per site where they wait. The
+    # person and the target are the applicant. Raises the site's
+    # `registration_pending` alert.
+    :registration_confirmed
   ]
 
   # The only metadata keys each type may carry. None names a person: who is in
@@ -191,7 +197,9 @@ defmodule KilnCMS.Security.Event do
     sign_in_pause_lifted: ~w(was_locked),
     registration_queued: ~w(method),
     registration_approved: ~w(role via),
-    registration_rejected: ~w(outcome),
+    # `bulk`: true on each row of a bulk rejection (#2515); absent otherwise.
+    registration_rejected: ~w(outcome bulk),
+    registration_confirmed: [],
     # `revoked`: how many keys of the lineage the detection revoked.
     api_key_reuse_detected: ~w(name revoked),
     # `rule`: the block rule that matched, as stored (full; an alert masks it,

@@ -12,7 +12,9 @@ defmodule KilnCMS.Notifications.Registrations do
   ## What an admin gets
 
   An in-app `:registration_pending` notification (the bell, `/editor/inbox`),
-  linking to `/editor/registrations`, and an email to the same effect
+  linking to `/editor/registrations` on the site's own console host (#2515,
+  `details["console_url"]`, `KilnCMS.Notifications.Link.external_url/1`),
+  and an email to the same effect
   (`KilnCMS.Accounts.User.Senders.SendRegistrationPending`). Both are about
   the **site's queue**, not the applicant: the title is the site's name, and
   neither carries the applicant's address or name. The queue shows those to
@@ -55,6 +57,7 @@ defmodule KilnCMS.Notifications.Registrations do
   alias KilnCMS.Accounts.Scoping
   alias KilnCMS.Accounts.User.Senders.SendRegistrationPending
   alias KilnCMS.Notifications
+  alias KilnCMS.Notifications.Link
 
   @event :registration_pending
 
@@ -175,7 +178,13 @@ defmodule KilnCMS.Notifications.Registrations do
         title: site,
         excerpt: nil,
         actor_id: nil,
-        actor_name: nil
+        actor_name: nil,
+        # The queue on the site's own console host (#2515), as the email
+        # links: the bell may be read on another site's host
+        # (`KilnCMS.Notifications.Link.external_url/1`).
+        details: %{
+          "console_url" => KilnCMSWeb.Plugs.ConsoleHost.org_url(Link.registrations_path(), org)
+        }
       })
 
     if outcome == :recorded and admin.notify_on_registration and admin.email do

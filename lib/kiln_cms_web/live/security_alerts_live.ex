@@ -320,6 +320,12 @@ defmodule KilnCMSWeb.SecurityAlertsLive do
   defp kind_description(:sso_config_changed),
     do: gettext("This site's single sign-on provider is changed.")
 
+  defp kind_description(:registration_pending),
+    do:
+      gettext(
+        "Someone waiting for approval on this site confirmed their address. Sent to webhooks only: admins already get the registration notice and its email. On by default."
+      )
+
   defp kind_description(:blocked_ip) do
     gettext(
       "A request from an address on this site's block list is refused. Temporary rules the scanner guard adds don't raise it. One alert every %{minutes} minutes, then a summary. On by default. Your block list is under %{place}.",
