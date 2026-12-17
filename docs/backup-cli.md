@@ -23,8 +23,8 @@ host's backup directory only (see
 |---|---|---|
 | `bin/backup list [--limit N] [--json]` | The newest backups in History (default 20, at most 100), whether each one's files are on this host's disk, and what is running now. | beside the node |
 | `bin/backup run [--components db,media] [--wait [--timeout SECONDS]] [--json]` | Asks for a backup now, as the Backups page's button does, with the trigger `console`. `--wait` follows it to its end. | inside the node |
-| `bin/backup verify <stamp or id> [--json]` | Re-checks one backup's files on this host. Records nothing. | beside the node |
-| `bin/backup preflight <stamp\|id> [--components db,media] [--json]` | Checks one backup in this backup directory, and facts about the app's database, before a restore with `scripts/restore.sh`. Restores nothing, and is designed not to change anything. | beside the node |
+| `bin/backup verify <stamp or id> [--identity-file PATH] [--json]` | Re-checks one backup's files on this host, and decrypts an encrypted one in memory with a key. Records nothing. | beside the node |
+| `bin/backup preflight <stamp\|id> [--components db,media] [--identity-file PATH] [--json]` | Checks one backup in this backup directory, and facts about the app's database, before a restore with `scripts/restore.sh`. Restores nothing, and is designed not to change anything. | beside the node |
 | `bin/backup prune [--dry-run] [--json]` | Reports what retention would delete here and on each destination whose pruning is on, and each destination's pruning state. Deletes nothing. `--dry-run` is accepted and changes nothing, since every `prune` is a dry run. | inside the node |
 | `bin/backup rescan [--json]` | Imports the backups cron made in this host's backup directory into History. | inside the node |
 | `bin/backup help` | Prints the usage. So do `--help` and `-h`, on their own or after a command. | beside the node |
@@ -217,19 +217,89 @@ For each file of each component, in this order, it checks:
    (`pg_restore_missing`), never a pass. Media archives are checked by
    digest; they aren't listed.
 
+### An encrypted backup
+
 An encrypted file (`.age`; nothing writes one yet, see
 [Encrypted backup files](backups.md#encrypted-backup-files-what-this-release-already-reads))
-is checked the same way, since the recorded digest and the sidecar are of
-the encrypted bytes, except that an encrypted dump isn't listed: listing
-needs the key. Its `pg_restore` line reads
+has its digest, size and sidecar checked the same way, since they are of the
+encrypted bytes. What else is checked depends on whether there is a key.
+
+**Without a key,** an encrypted dump isn't listed. Its `pg_restore` line
+reads
 
 ```text
-  skipped pg_restore kiln-db-20261126-031700.dump.age: encrypted: listing needs the key, so the dump's table of contents was not listed
+  skipped pg_restore kiln-db-20261126-031700.dump.age: encrypted: listing needs the key, so the dump's table of contents was not listed; pass --identity-file <key file> to decrypt it
 ```
 
 A skipped check fails nothing: the backup still verifies when its digest
 and sidecar match. In `--json` it is `"result": "skipped"`, `"code":
 "encrypted"`.
+
+**With a key,** each encrypted file whose digest matched is decrypted, and a
+dump is then listed. The key is, in this order:
+
+1. `--identity-file PATH`: the absolute path of an age post-quantum key file
+   (`AGE-SECRET-KEY-PQ-1…`, as `age-keygen -pq` writes it). A relative path
+   is a usage error. A file that can't be read exits `1` with the code
+   `identity_file_unreadable`, and one that doesn't hold exactly one such key
+   with `identity_file_invalid`; nothing is checked, and the file's content
+   is never printed.
+2. Else, when this node runs in key mode (`BACKUP_ENCRYPTION_KEY` or
+   `BACKUP_ENCRYPTION_KEY_FILE` is set), that key. If it can't be read now,
+   each encrypted file's `decrypt` check fails with the code
+   `key_unreadable`, and the backup is not verified.
+
+For example:
+
+```bash
+bin/backup verify 20261126-031700 --identity-file /root/kiln-backup-key.txt
+```
+
+```text
+  ok      sha256     kiln-db-20261126-031700.dump.age: matches the digest the backup recorded
+  ok      sidecar    kiln-db-20261126-031700.sha256: lists the recorded digests
+  ok      decrypt    kiln-db-20261126-031700.dump.age: decrypts with the key (3f1c0a9e5b7d2c44): every chunk authenticated
+  ok      pg_restore kiln-db-20261126-031700.dump.age: pg_restore --list reads the decrypted dump
+```
+
+1. **`decrypt`**: the whole file is decrypted into nothing first, so every
+   chunk is authenticated, the last one included. Listing reads only the
+   start of a dump, which proves nothing about the rest. When it fails, the
+   code says why:
+
+   | Code | Meaning |
+   |---|---|
+   | `wrong_key` | The file isn't encrypted to this key. The detail names the keys it needs, by the first 16 hex characters of their key ids; `--json` has the full ids in `key_ids`. |
+   | `header_damaged` | The backup recorded this key, but the file's header doesn't open with it: the header is damaged. |
+   | `wrong_key_or_damaged` | The file doesn't open with this key, and the backup recorded no key ids to tell a wrong key from a damaged header. |
+   | `damaged` | The header opened, but the content is damaged or truncated. |
+   | `unreadable` | The file couldn't be read. |
+   | `no_ml_kem` | This node's crypto library has no ML-KEM-768 (it needs OTP built against OpenSSL 3.5 or later), so nothing was decrypted. Run it where it has. |
+   | `key_unreadable` | The configured key couldn't be read now. Pass `--identity-file`. |
+
+   A key was asked for, so a `decrypt` check that couldn't run fails like
+   any other: the backup is not verified, and the command exits `1`.
+
+2. **`pg_restore`**, for a dump that decrypted: its plaintext is streamed
+   into `pg_restore --list`'s standard input, with the same output and time
+   limits as `preflight`'s listing. When the listing fails, `pg_restore`'s
+   output isn't shown, since it would be the backup's. A dump that stops
+   decrypting part way through the listing changed after it was checked
+   (`decrypt_changed`): the listing decrypts the file a second time, after
+   the full pass.
+
+Media parts get the `decrypt` check only: they aren't listed.
+
+**The plaintext never touches the disk.** It exists only in the command's
+memory and on its way into `pg_restore`, whose file size limit is 0. When
+`verify` decrypts (a key file was given, or key mode is needed for an
+encrypted backup), it gets `preflight`'s protections: Erlang's crash file is
+turned off before the key is read (`crash_files_on` when that fails, and
+nothing is read), the work runs in a process that logs nothing and stops
+after 24 hours (`deadline`) or on an unexpected error (`internal`, whose
+text is dropped), and `bin/backup` turns off core files for every `verify`
+(see [Remaining risks](#remaining-risks)). `mix kiln.backup.verify` doesn't
+turn off core files.
 
 A backup is verified only when at least one file was hashed and nothing
 failed. When every file was skipped (all pruned, or off-site only), the
@@ -507,10 +577,25 @@ For media, the In-app restore section reports this site's media storage
   and prints only its `schema_migrations` table, so the dump's migration
   versions can be compared with this release's. It is never given
   `--dbname`, connection settings or secrets. Only `pg_restore` 12 or later
-  is asked to read. An encrypted component (its files end `.age`, or its
-  run says so) blocks (`encrypted`): this release can't decrypt it, and its
-  detail names the `age -d` command to decrypt each file first
-  ([Encrypted backup files](backups.md#encrypted-backup-files-what-this-release-already-reads)).
+  is asked to read.
+- **An encrypted component** (its files end `.age`, or its run says so) is
+  checked only with a key: `--identity-file PATH`, else the configured key
+  in key mode, as for [`verify`](#an-encrypted-backup). Each file is
+  decrypted in full into nothing first (`decrypt`), then a dump's plaintext
+  is streamed into `pg_restore`'s standard input for the listing and the
+  migration versions, never written to disk. From a pipe `pg_restore` can't
+  seek, so reading the versions decrypts most of the dump again: those reads
+  get one more second per 4 MiB of plaintext on top of their 2 minutes,
+  within the command's 3 hours. A file that doesn't decrypt
+  blocks with `wrong_key` (its `values` are the key ids it needs),
+  `header_damaged`, `wrong_key_or_damaged` or `encrypted_damaged`. A key on
+  a node without ML-KEM-768 blocks (`no_ml_kem`); it is never skipped here.
+  Without a key the component blocks (`encrypted`), and its detail names
+  `--identity-file` and the `age -d` command to decrypt each file first
+  ([Encrypted backup files](backups.md#encrypted-backup-files-what-this-release-already-reads));
+  a configured key that can't be read blocks as `key_unreadable`. A key file
+  that was given and can't be used ends the command (`identity_file_unreadable`,
+  `identity_file_invalid`).
   Plaintext and `.age` data files of one component under one stamp are two
   backups, and block: as `run_and_files_disagree` when the backup's run
   records only one of them, as `ambiguous` when there is no run.
@@ -531,10 +616,11 @@ In detail:
 - **Erlang's crash file** (`erl_crash.dump`) is turned off in the command's
   VM before any backup is read. If that fails, nothing is read
   (`crash_files_on`).
-- **Core files.** `bin/backup preflight` sets both the soft and hard core
-  file limits to 0 before it starts the VM. If that fails, it prints
-  `bin/backup: couldn't turn off core files, so preflight read nothing` on
-  stderr and exits `1`. With `--json` it prints the JSON object of
+- **Core files.** `bin/backup preflight` and `bin/backup verify` set both
+  the soft and hard core file limits to 0 before they start the VM. If that
+  fails, they print
+  `bin/backup: couldn't turn off core files, so preflight read nothing` (or
+  `verify`) on stderr and exit `1`. With `--json` it prints the JSON object of
   [Every command](#every-command) on stdout instead, with the code
   `core_limit`, and nothing on stderr. `mix
   kiln.backup.preflight` doesn't do this, and neither does calling the
@@ -814,7 +900,7 @@ through `jq`:
 | `dir_id_mismatch` | `true` when the backup was recorded against another node's backup directory. |
 | `dir_id_error` | `null`, or why this host's backup directory id couldn't be read. |
 | `artifacts` | One per component: `kind`, `name`, `recorded_verified` (what the backup recorded) and `result` (`"ok"`, `"failed"` or `"skipped"`). |
-| `checks` | Every check made: `kind`, `file`, `check` (`"name"`, `"present"`, `"sha256"`, `"set_sha256"`, `"sidecar"` or `"pg_restore"`), `result` (`"ok"`, `"failed"` or `"skipped"`), `code` (why it failed or was skipped, else `null`) and `detail` (a sentence). |
+| `checks` | Every check made: `kind`, `file`, `check` (`"name"`, `"present"`, `"sha256"`, `"set_sha256"`, `"sidecar"`, `"pg_restore"` or `"decrypt"`), `result` (`"ok"`, `"failed"` or `"skipped"`), `code` (why it failed or was skipped, else `null`) and `detail` (a sentence). A `"decrypt"` check also has `key_ids`: the full key ids (`sha256:…`) the backup recorded for the file, `[]` when none. See [An encrypted backup](#an-encrypted-backup). |
 
 ### preflight
 
@@ -831,7 +917,7 @@ means only what `exit_meaning` says.
 | `unknown_count` | How many checks are `unknown`, across all three sections. |
 | `set` | `stamp`; `source` (`"run"`, `"files"`, or `null` when the set was refused); `evidence`, what each checked component's files were checked against (`"run"` or `"sidecar"`); and `run`, `null` or the run's `id`, `status`, `origin` and `recorded_verified` (history only, [never read by a check](#where-the-expected-checksums-come-from)). |
 | `components` | The components checked. |
-| `checks` | Every check: `section`, `id`, `component` (`"db"`, `"media"` or `null`), `file` (a backup file name, or `null`), `result`, `known` (`false` when `result` is `"unknown"`), `code`, `detail` (fixed text for the code), `values` (migration versions or extension names, at most 20) and `count` (how many there were in all, or `null`). |
+| `checks` | Every check: `section`, `id`, `component` (`"db"`, `"media"` or `null`), `file` (a backup file name, or `null`), `result`, `known` (`false` when `result` is `"unknown"`), `code`, `detail` (fixed text for the code), `values` (migration versions, extension names, or for `wrong_key` the key ids the file needs, at most 20) and `count` (how many there were in all, or `null`). |
 | `facts` | What was read, each as `known`, `value` and `code` (why it isn't known, else `null`): `pg_restore_major`; `archive` (`source_major`, `format`, `extensions`); `database` (`server`, `encoding`, `extensions_installed`, `extensions_available`, `size_bytes`, `role`, `replica`, and `migrations`, a count); `backup_directory_free_bytes`; and `media` (`storage` and `layout`, plain values). |
 | `exit_meaning` | The sentence under [What exit 0 means](#what-exit-0-means). |
 
@@ -1017,10 +1103,12 @@ backup directory, the command exits `1`:
 | `not_found_here` | 1 | `preflight` | "this backup directory holds no files of backup …, and its run couldn't be read". The stamp has no files here, and with no run to read, there is nothing to check. |
 | `id_needs_database` | 1 | `preflight` | "a run id can't be looked up without the database; use the backup's stamp instead". |
 | `read_refused` | 1 | `preflight` | "the backup system actor was refused the run; nothing was checked". The run's policy refused the read. A refusal is never taken to mean that there is no run, so no file is checked. |
-| `crash_files_on` | 1 | `preflight` | "Erlang crash files couldn't be turned off, so nothing was read". |
-| `deadline` | 1 | `preflight` | "the checks were stopped at their time limit, so there is no result". The whole command has 3 hours. Any command it started is stopped with it. |
-| `internal` | 1 | `preflight` | "the checks stopped on an unexpected error, so there is no result". The error's text is dropped. Run it again; if it keeps happening, report it. |
-| `core_limit` | 1 | `preflight` | "couldn't turn off core files, so preflight read nothing": `bin/backup` couldn't set the core file limit to 0, so it didn't start the command. Without `--json` it prints `bin/backup: ` and the message on stderr. See [Remaining risks](#remaining-risks). |
+| `crash_files_on` | 1 | `preflight`, `verify` | "Erlang crash files couldn't be turned off, so nothing was read" (for `verify`, which turns them off only when it decrypts: "…so nothing was decrypted or checked"). |
+| `deadline` | 1 | `preflight`, `verify` | "the checks were stopped at their time limit, so there is no result". `preflight` has 3 hours; `verify`, only when it decrypts, 24. Any command it started is stopped with it. |
+| `internal` | 1 | `preflight`, `verify` | "the checks stopped on an unexpected error, so there is no result". The error's text is dropped. Run it again; if it keeps happening, report it. For `verify`, only when it decrypts. |
+| `identity_file_unreadable` | 1 | `verify`, `preflight` | "the --identity-file couldn't be read; nothing was checked". Check the path and its permissions. |
+| `identity_file_invalid` | 1 | `verify`, `preflight` | The `--identity-file` doesn't hold exactly one age post-quantum key (`AGE-SECRET-KEY-PQ-1…`, from `age-keygen -pq`); nothing was checked. Its content is never printed. |
+| `core_limit` | 1 | `preflight`, `verify` | "couldn't turn off core files, so preflight read nothing" (or `verify`): `bin/backup` couldn't set the core file limit to 0, so it didn't start the command. Without `--json` it prints `bin/backup: ` and the message on stderr. See [Remaining risks](#remaining-risks). |
 | `destinations_unreadable` | 1 | `prune` | The stored destinations couldn't be read. The local report is still printed. |
 | `destination_plan_failed` | 1 | `prune` | The dry run on one or more destinations failed; the message names them, and each one's `error` says why. Everything else is still reported. |
 | `import`, `read_runs`, `policy`, `ls`, `lstat`, `crashed` | 1 | `prune` | Retention couldn't plan: the import of cron's backups, the History read, the retention policy, or the directory listing failed. Not counted as a skipped retention pass: the server log gets an info line and `kiln_cms_backups_retention_skipped_count` doesn't move, so alert on the exit code instead (see [above](#see-what-retention-would-delete)). |

@@ -270,6 +270,21 @@ in-app ones.
    anything reads it, and write no decrypted copy to disk. `age` is a host
    requirement for them, not an image pin (item 1). The in-app readers
    decrypt with `KilnCMS.Backups.Crypt` in a change of their own.
+
+   The in-app readers followed in the same release: Verify and the
+   preflight take `--identity-file PATH`, or else the node's key in key
+   mode, and need no `age` on the host. They follow the shell readers'
+   order: each file is decrypted in full into nothing first, which
+   authenticates every chunk, and only then read. A dump's plaintext is
+   then streamed into `pg_restore`'s standard input
+   (`KilnCMS.Backups.Restore.Reader.read_stdin/4`), never into a scratch
+   file, so the preflight keeps its promise that it opens nothing for
+   writing, and `pg_restore` keeps its file size limit of 0. The cost is a
+   second decryption pass per read: from a pipe `pg_restore` can't seek, so
+   reading the migration versions decrypts most of the dump again. Media
+   parts are authenticated only, not listed. A key that was asked for but
+   can't decrypt (no ML-KEM-768, a configured key that can't be read now)
+   fails Verify and blocks the preflight rather than being skipped.
 3. **Setup.** A setup step generates a key, shows it once, asks the operator
    to confirm they saved it, and explains recipient mode with an offline key.
    Also `docs/secrets-rotation.md`: rotating means a new recipient for new

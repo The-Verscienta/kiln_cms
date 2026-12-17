@@ -332,6 +332,281 @@ defmodule KilnCMS.Backups.VerifyTest do
     end
   end
 
+  describe "an encrypted backup with a key (#3824)" do
+    alias KilnCMS.Backups.Crypt
+    alias KilnCMS.Backups.Crypt.Bech32
+    alias KilnCMS.Test.FakeAge
+
+    @without_ml_kem if(Crypt.available?(),
+                      do: false,
+                      else: "needs ML-KEM-768 in :crypto (OTP built against OpenSSL 3.5 or later)"
+                    )
+
+    setup %{dir: dir} do
+      {:ok, identity} =
+        "age-secret-key-pq-"
+        |> Bech32.encode(:crypto.strong_rand_bytes(32))
+        |> Crypt.parse_identity()
+
+      # Three chunks and a bit, so a listing that stops early leaves most
+      # of it unread.
+      plaintext = "PGDMP" <> :crypto.strong_rand_bytes(200_000)
+      expected = Path.join(dir, "expected-plaintext")
+      File.write!(expected, plaintext)
+
+      # A pg_restore that lists only from standard input, and only the
+      # plaintext. It can't write anywhere: its file size limit is 0.
+      pg_restore = Path.join(dir, "pg_restore_stdin")
+
+      File.write!(pg_restore, """
+      #!/bin/sh
+      [ "$#" = 1 ] && [ "$1" = --list ] || exit 9
+      cmp -s - '#{expected}' || exit 8
+      echo 'listing ROWMARKER'
+      """)
+
+      File.chmod!(pg_restore, 0o755)
+      %{identity: identity, plaintext: plaintext, pg_restore: pg_restore}
+    end
+
+    defp encrypted_dump!(dir, data, key_ids \\ [], stamp \\ @stamp) do
+      name = "kiln-db-#{stamp}.dump.age"
+      {^name, hex, bytes} = write_file!(dir, "db", name, data)
+
+      :ok =
+        Checksum.write_sidecar(Path.join([dir, "db", Artifact.sidecar_name(:db, stamp)]), [
+          {name, hex}
+        ])
+
+      import!(stamp, [
+        %{kind: :db, name: name, bytes: bytes, sha256: hex, encrypted?: true, key_ids: key_ids}
+      ])
+    end
+
+    defp with_key(ctx, opts \\ []) do
+      Keyword.merge(
+        [identity: ctx.identity, decryptor: FakeAge.decryptor(), pg_restore: ctx.pg_restore],
+        opts
+      )
+    end
+
+    defp check(report, name), do: Enum.find(report.checks, &(&1.check == name))
+
+    test "decrypts in full, then lists the plaintext from standard input", ctx do
+      run = encrypted_dump!(ctx.dir, FakeAge.encrypt(ctx.plaintext, ctx.identity))
+
+      assert {:ok, %{verified: true, failed: 0} = report} = verify(run, with_key(ctx))
+      assert Enum.map(report.checks, & &1.check) == [:sha256, :sidecar, :decrypt, :pg_restore]
+      assert %{result: :ok, detail: "decrypts with the key" <> _} = check(report, :decrypt)
+
+      assert %{result: :ok, detail: "pg_restore --list reads the decrypted dump"} =
+               check(report, :pg_restore)
+
+      refute inspect(report) =~ "ROWMARKER"
+    end
+
+    test "the full pass comes first: a damaged end fails before anything is listed", ctx do
+      file = FakeAge.encrypt(ctx.plaintext, ctx.identity)
+      run = encrypted_dump!(ctx.dir, binary_part(file, 0, byte_size(file) - 1) <> <<0>>)
+      test = self()
+
+      list_stdin = fn _exe, _args, _input, _opts ->
+        send(test, :listed)
+        :ok
+      end
+
+      assert {:ok, %{verified: false} = report} =
+               verify(run, with_key(ctx, list_stdin: list_stdin))
+
+      refute_received :listed
+      assert [%{check: :decrypt, code: :damaged, detail: detail}] = failed(report)
+      assert detail =~ "damaged or truncated"
+      refute check(report, :pg_restore)
+    end
+
+    test "a listing that stops after the start of the dump is a pass", ctx do
+      pg_restore = Path.join(ctx.dir, "pg_restore_toc")
+      File.write!(pg_restore, "#!/bin/sh\nhead -c 100 >/dev/null\necho toc\n")
+      File.chmod!(pg_restore, 0o755)
+      run = encrypted_dump!(ctx.dir, FakeAge.encrypt(ctx.plaintext, ctx.identity))
+
+      assert {:ok, %{verified: true}} = verify(run, with_key(ctx, pg_restore: pg_restore))
+    end
+
+    test "a listing that fails keeps none of pg_restore's output", ctx do
+      run = encrypted_dump!(ctx.dir, FakeAge.encrypt(ctx.plaintext, ctx.identity))
+      pg_restore = stub_pg_restore!(ctx.dir, 1)
+
+      assert {:ok, %{verified: false} = report} =
+               verify(run, with_key(ctx, pg_restore: pg_restore))
+
+      assert [%{check: :pg_restore, code: :pg_restore_list, detail: detail}] = failed(report)
+      refute detail =~ "hunter2"
+
+      missing = with_key(ctx, pg_restore: Path.join(ctx.dir, "no_pg_restore"))
+      assert {:ok, report} = verify(run, missing)
+      assert [%{check: :pg_restore, code: :pg_restore_missing}] = failed(report)
+    end
+
+    test "a dump that changes after the full pass fails the listing", ctx do
+      run = encrypted_dump!(ctx.dir, FakeAge.encrypt(ctx.plaintext, ctx.identity))
+      calls = :counters.new(1, [])
+
+      # Authentic the first time, damaged the second: as if the file changed.
+      decryptor = fn ciphertext, identity ->
+        :counters.add(calls, 1, 1)
+        stream = FakeAge.decryptor().(ciphertext, identity)
+
+        if :counters.get(calls, 1) == 1,
+          do: stream,
+          else: Stream.map(stream, fn _ -> raise Crypt.Error, reason: :payload end)
+      end
+
+      assert {:ok, report} = verify(run, with_key(ctx, decryptor: decryptor))
+      assert %{result: :ok} = check(report, :decrypt)
+      assert [%{check: :pg_restore, code: :decrypt_changed}] = failed(report)
+    end
+
+    test "the wrong key names the keys it needs", ctx do
+      needed = "sha256:" <> String.duplicate("ab", 32)
+      run = encrypted_dump!(ctx.dir, FakeAge.encrypt(ctx.plaintext, needed), [needed])
+
+      assert {:ok, %{verified: false} = report} = verify(run, with_key(ctx))
+
+      assert [%{check: :decrypt, code: :wrong_key, key_ids: [^needed], detail: detail}] =
+               failed(report)
+
+      assert detail =~ Crypt.short_key_id(needed)
+      assert detail =~ ctx.identity |> Crypt.key_id() |> Crypt.short_key_id()
+    end
+
+    test "no match with this key recorded is a damaged header; with none, either", ctx do
+      ours = Crypt.key_id(ctx.identity)
+      elsewhere = "sha256:" <> String.duplicate("cd", 32)
+
+      run = encrypted_dump!(ctx.dir, FakeAge.encrypt(ctx.plaintext, elsewhere), [ours])
+      assert {:ok, report} = verify(run, with_key(ctx))
+      assert [%{check: :decrypt, code: :header_damaged}] = failed(report)
+
+      file = FakeAge.encrypt(ctx.plaintext, elsewhere)
+      run = encrypted_dump!(ctx.dir, file, [], "20261119-031700")
+      assert {:ok, report} = verify(run, with_key(ctx))
+      assert [%{check: :decrypt, code: :wrong_key_or_damaged, key_ids: []}] = failed(report)
+    end
+
+    test "a node without ML-KEM-768 fails, saying why: a key was asked for; nothing is listed",
+         ctx do
+      run = encrypted_dump!(ctx.dir, FakeAge.encrypt(ctx.plaintext, ctx.identity))
+
+      assert {:ok, %{verified: false, failed: 1} = report} =
+               verify(run, with_key(ctx, decryptor: FakeAge.decryptor(unavailable: true)))
+
+      assert %{result: :failed, code: :no_ml_kem, detail: detail} = check(report, :decrypt)
+      assert detail =~ "ML-KEM-768"
+      refute check(report, :pg_restore)
+    end
+
+    test "a configured key that can't be read fails each file: nothing is verified", ctx do
+      run = encrypted_dump!(ctx.dir, FakeAge.encrypt(ctx.plaintext, ctx.identity))
+
+      assert {:ok, %{verified: false} = report} =
+               verify(run, with_key(ctx, identity: {:error, :key_unreadable}))
+
+      assert %{result: :failed, code: :key_unreadable, detail: detail} = check(report, :decrypt)
+      assert detail =~ "--identity-file"
+      refute check(report, :pg_restore)
+    end
+
+    test "without a key nothing changes, and the hint names --identity-file", ctx do
+      run = encrypted_dump!(ctx.dir, FakeAge.encrypt(ctx.plaintext, ctx.identity))
+
+      assert {:ok, %{verified: true} = report} =
+               verify(run, decryptor: fn _, _ -> flunk("decrypted without a key") end)
+
+      assert Enum.map(report.checks, & &1.check) == [:sha256, :sidecar, :pg_restore]
+      assert %{result: :skipped, code: :encrypted, detail: detail} = check(report, :pg_restore)
+      assert detail =~ "--identity-file"
+    end
+
+    test "a changed ciphertext fails its digest and is never decrypted", ctx do
+      run = encrypted_dump!(ctx.dir, FakeAge.encrypt(ctx.plaintext, ctx.identity))
+      flip_byte!(Path.join([ctx.dir, "db", "kiln-db-#{@stamp}.dump.age"]), 300)
+
+      decryptor = fn _, _ -> flunk("decrypted a file whose digest failed") end
+      assert {:ok, report} = verify(run, with_key(ctx, decryptor: decryptor))
+      assert [%{check: :sha256, code: :changed}] = failed(report)
+    end
+
+    defp encrypted_media!(dir, stamp, datas) do
+      names = Artifact.set_names(stamp, length(datas), true)
+      files = for {n, d} <- Enum.zip(names, datas), do: write_file!(dir, "media", n, d)
+
+      :ok =
+        Checksum.write_sidecar(
+          Path.join([dir, "media", Artifact.sidecar_name(:media, stamp)]),
+          Enum.map(files, fn {n, hex, _} -> {n, hex} end)
+        )
+
+      run =
+        import!(stamp, [
+          %{
+            kind: :media,
+            name: "kiln-media-#{stamp}",
+            bytes: files |> Enum.map(&elem(&1, 2)) |> Enum.sum(),
+            sha256: sha(Enum.join(datas)),
+            encrypted?: true,
+            parts: for({n, hex, b} <- files, do: %{"name" => n, "sha256" => hex, "bytes" => b})
+          }
+        ])
+
+      {run, names}
+    end
+
+    test "each media part is decrypted in full, and none is listed", ctx do
+      datas = [FakeAge.encrypt("one", ctx.identity), FakeAge.encrypt("two", ctx.identity)]
+      {run, names} = encrypted_media!(ctx.dir, @stamp, datas)
+
+      assert {:ok, %{verified: true} = report} = verify(run, with_key(ctx))
+      decrypts = Enum.filter(report.checks, &(&1.check == :decrypt))
+      assert Enum.map(decrypts, &{&1.file, &1.result}) == Enum.map(names, &{&1, :ok})
+      refute check(report, :pg_restore)
+    end
+
+    test "a media part encrypted to another key fails on its own", ctx do
+      other = "sha256:" <> String.duplicate("ef", 32)
+      datas = [FakeAge.encrypt("one", ctx.identity), FakeAge.encrypt("two", other)]
+      {run, [first, second]} = encrypted_media!(ctx.dir, @stamp, datas)
+
+      assert {:ok, %{verified: false} = report} = verify(run, with_key(ctx))
+      assert [%{check: :decrypt, file: ^second, code: :wrong_key_or_damaged}] = failed(report)
+
+      assert %{result: :ok} =
+               Enum.find(report.checks, &(&1.file == first and &1.check == :decrypt))
+    end
+
+    @tag skip: @without_ml_kem
+    test "a real age file round trips into pg_restore's standard input", ctx do
+      file = [ctx.plaintext] |> Crypt.encrypt(Crypt.to_recipient(ctx.identity)) |> Enum.join()
+      run = encrypted_dump!(ctx.dir, file, [Crypt.key_id(ctx.identity)])
+
+      assert {:ok, %{verified: true, failed: 0} = report} =
+               verify(run, identity: ctx.identity, pg_restore: ctx.pg_restore)
+
+      assert Enum.map(report.checks, &{&1.check, &1.result}) == [
+               sha256: :ok,
+               sidecar: :ok,
+               decrypt: :ok,
+               pg_restore: :ok
+             ]
+
+      # The plaintext is nowhere on disk but the test's own copy.
+      for path <- Path.wildcard(Path.join(ctx.dir, "**/*"), match_dot: true),
+          File.regular?(path),
+          path != Path.join(ctx.dir, "expected-plaintext"),
+          do: refute(File.read!(path) =~ binary_part(ctx.plaintext, 1000, 64))
+    end
+  end
+
   test "an encrypted media set is hashed part by part like any other", %{dir: dir} do
     names = Artifact.set_names(@stamp, 2, true)
     datas = ["one ciphertext", "two ciphertext"]

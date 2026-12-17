@@ -26,9 +26,22 @@ defmodule KilnCMS.Backups.Restore.Rules do
   ## What a check can say
 
   `detail` is fixed text for its `code`. `values` holds only migration
-  versions and checked extension names, and `file` only a name
+  versions, checked extension names and, for an encrypted file, the key ids
+  its run records (`sha256:<hex>`, never a key). `file` holds only a name
   `KilnCMS.Backups.Artifact` parses. Nothing read from a backup or an error
   is copied.
+
+  ## Encrypted backups (#3824)
+
+  An encrypted component is checked only with a key (`--identity-file`, or
+  the configured key in key mode; `KilnCMS.Backups.Restore.Key`). Without
+  one it blocks as `:encrypted`, as before, and so does a configured key
+  that can't be read (`:key_unreadable`). With one, a file that doesn't
+  decrypt in full blocks, and says why: the wrong key (`:wrong_key`, with the
+  key ids it needs), a damaged header (`:header_damaged`), either
+  (`:wrong_key_or_damaged`, when no key ids were recorded), or a damaged or
+  truncated file (`:encrypted_damaged`). So does a key on a node that can't
+  decrypt (`:no_ml_kem`): it is never skipped here.
   """
 
   alias KilnCMS.Backups.Artifact
@@ -37,7 +50,7 @@ defmodule KilnCMS.Backups.Restore.Rules do
   @max_values 20
   # The oldest PostgreSQL Kiln supports (`KilnCMS.Repo.min_pg_version/0`).
   @min_server 16
-  @verify_checks [:name, :present, :sha256, :set_sha256, :sidecar, :pg_restore]
+  @verify_checks [:name, :present, :sha256, :set_sha256, :sidecar, :pg_restore, :decrypt]
 
   @type section :: :backup | :runbook | :in_app
   @type result :: :ok | :warn | :block | :unknown
@@ -73,9 +86,13 @@ defmodule KilnCMS.Backups.Restore.Rules do
     unexpected_file: "a file of this stamp has a name this release doesn't know",
     component_missing: "this component was asked for, and the backup doesn't have it",
     encrypted:
-      "this component is encrypted (age), and this release can't decrypt it: decrypt each " <>
-        "file first with age -d -i <key file> -o <its name without .age> <file>, then restore " <>
-        "the decrypted files with scripts/restore.sh",
+      "this component is encrypted (age), and no key was given, so it wasn't decrypted: pass " <>
+        "--identity-file <key file> (or run with BACKUP_ENCRYPTION_KEY set) to check it. To " <>
+        "restore, decrypt each file first with age -d -i <key file> -o <its name without " <>
+        ".age> <file>, then restore the decrypted files with scripts/restore.sh",
+    key_unreadable:
+      "this component is encrypted (age), and the configured key (BACKUP_ENCRYPTION_KEY) " <>
+        "couldn't be read now, so it wasn't decrypted; pass --identity-file <key file>",
     # The run
     recorded: "the backup's run was read",
     not_recorded:
@@ -122,6 +139,18 @@ defmodule KilnCMS.Backups.Restore.Rules do
     archive_not_listed:
       "the archive couldn't be listed within the limits, or with this pg_restore",
     archive_encrypted: "the dump is encrypted, so pg_restore can't list it without the key",
+    # Decryption
+    decrypted: "decrypts with the key given: every chunk authenticated",
+    wrong_key: "isn't encrypted to the key given; it needs one of these keys",
+    header_damaged:
+      "is encrypted to the key given, but its header doesn't open with it: the header is damaged",
+    wrong_key_or_damaged:
+      "doesn't open with the key given: the wrong key, or a damaged header (no key ids were " <>
+        "recorded to tell which)",
+    encrypted_damaged: "doesn't decrypt: the file is damaged or truncated",
+    no_ml_kem:
+      "a key was given, but this node's crypto library has no ML-KEM-768, so it can't decrypt " <>
+        "(it needs OTP built against OpenSSL 3.5 or later)",
     archive_custom: "the archive is in custom format",
     archive_format: "the archive isn't known to be in custom format",
     archive_not_read: "the archive's contents list couldn't be read",
@@ -295,11 +324,16 @@ defmodule KilnCMS.Backups.Restore.Rules do
   def in_progress({:error, _code}, _stamp),
     do: check(:backup, :in_progress, :unknown, :lock_not_read)
 
-  @doc "A block for each encrypted component."
-  @spec encrypted(%{optional(component()) => boolean()}) :: [check()]
-  def encrypted(components) do
+  @doc """
+  A block for each encrypted component that isn't decrypted: `code` is
+  `:encrypted` when no key was given, `:key_unreadable` when the configured
+  key couldn't be read.
+  """
+  @spec encrypted(%{optional(component()) => boolean()}, :encrypted | :key_unreadable) ::
+          [check()]
+  def encrypted(components, code \\ :encrypted) when code in [:encrypted, :key_unreadable] do
     for {component, true} <- Enum.sort(components),
-        do: check(:backup, :encryption, :block, :encrypted, component: component)
+        do: check(:backup, :encryption, :block, code, component: component)
   end
 
   ## Files
@@ -314,12 +348,15 @@ defmodule KilnCMS.Backups.Restore.Rules do
   defp verified(%{check: name, result: result, code: code} = found) do
     {result, code} = verdict(name, result, code)
     id = if name in @verify_checks, do: name, else: :file
-    check(:backup, id, result, code, component: found.kind, file: found.file)
+    values = if code == :wrong_key, do: Map.get(found, :key_ids, []), else: []
+    check(:backup, id, result, code, component: found.kind, file: found.file, values: values)
   end
 
   defp verdict(name, :ok, _code) when name in [:sha256, :set_sha256], do: {:ok, :checksum_matches}
   defp verdict(:sidecar, :ok, _code), do: {:ok, :sidecar_matches}
   defp verdict(:pg_restore, :ok, _code), do: {:ok, :archive_lists}
+  defp verdict(:decrypt, :ok, _code), do: {:ok, :decrypted}
+  defp verdict(:pg_restore, :failed, :decrypt_changed), do: {:block, :files_changed}
   defp verdict(:present, :skipped, _code), do: {:block, :file_not_here}
   defp verdict(_name, :failed, :unsafe_name), do: {:block, :unsafe_name}
   defp verdict(_name, :failed, :missing), do: {:block, :file_missing}
@@ -331,6 +368,14 @@ defmodule KilnCMS.Backups.Restore.Rules do
   defp verdict(_name, :failed, :sidecar_changed), do: {:block, :sidecar_mismatch}
   defp verdict(_name, :failed, :sidecar_malformed), do: {:block, :sidecar_malformed}
   defp verdict(:pg_restore, :failed, :pg_restore_list), do: {:block, :archive_unreadable}
+
+  # An encrypted file, with a key (#3824). A key this node can't use blocks.
+  defp verdict(:decrypt, :failed, :wrong_key), do: {:block, :wrong_key}
+  defp verdict(:decrypt, :failed, :header_damaged), do: {:block, :header_damaged}
+  defp verdict(:decrypt, :failed, :wrong_key_or_damaged), do: {:block, :wrong_key_or_damaged}
+  defp verdict(:decrypt, :failed, :damaged), do: {:block, :encrypted_damaged}
+  defp verdict(:decrypt, :failed, :no_ml_kem), do: {:block, :no_ml_kem}
+  defp verdict(:decrypt, :failed, :key_unreadable), do: {:block, :key_unreadable}
 
   # No pg_restore, or one stopped at a limit: that says nothing about the dump.
   defp verdict(:pg_restore, :failed, code)

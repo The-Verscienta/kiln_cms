@@ -6,7 +6,8 @@
 # backslash, `#{` or `$`, so nothing typed here is evaluated. list, verify,
 # preflight and help run beside the node (eval, repo only; preflight is designed
 # not to change anything, and checks files even without a database); run, rescan and prune
-# run inside it (rpc). Exit codes pass through: 0, 1 (failed), 2 (usage).
+# run inside it (rpc). verify and preflight run with core files off. Exit codes
+# pass through: 0, 1 (failed), 2 (usage).
 set -eu
 
 cd -P -- "$(dirname -- "$0")"
@@ -35,16 +36,18 @@ expr="KilnCMS.Release.backup(\"$encoded\")"
 
 case "${1:-}" in
   run | rescan | prune) exec ./kiln_cms rpc "$expr" ;;
-  preflight)
-    # It has part of a backup in memory, which a core file would write to
-    # disk. Both limits, so nothing it starts can turn core files on again.
+  preflight | verify)
+    # It has part of a backup in memory (and, decrypting one, its key and
+    # plaintext: #3824), which a core file would write to disk. Both limits,
+    # so nothing it starts can turn core files on again.
+    command=$1
     if ! ulimit -c 0 || [ "$(ulimit -Sc)" != 0 ] || [ "$(ulimit -Hc)" != 0 ]; then
-      message="couldn't turn off core files, so preflight read nothing"
+      message="couldn't turn off core files, so $command read nothing"
       for arg in "$@"; do
         if [ "$arg" = --json ]; then
           # The JSON object KilnCMS.Backups.CLI prints for a failure, keys and
           # values (#3561); stdout only, as the command line never uses stderr.
-          printf '{"command":"preflight","error":{"code":"core_limit","message":"%s"},"exit_code":1,"ok":false,"schema":1}\n' "$message"
+          printf '{"command":"%s","error":{"code":"core_limit","message":"%s"},"exit_code":1,"ok":false,"schema":1}\n' "$command" "$message"
           exit 1
         fi
       done

@@ -4,8 +4,9 @@ defmodule KilnCMS.Backups.Restore.ArchiveTest do
   of #2226): what is read from a dump without a database, and that nothing
   but versions, checked names and fixed codes ever comes back.
 
-  `pg_restore` is a stand-in script. The `:pg_tools` test makes a real archive
-  with `pg_dump` from this suite's own database.
+  `pg_restore` is a stand-in script. The `:pg_tools` tests make a real
+  archive with `pg_dump` from this suite's own database, and read it from its
+  path and, decrypted, from standard input (#3824).
 
   `async: false`: it captures the log, which is VM-wide.
   """
@@ -297,5 +298,75 @@ defmodule KilnCMS.Backups.Restore.ArchiveTest do
     assert {:ok, %{source_major: major, format: :custom}} = Archive.contents(tool, path, @limits)
     assert is_integer(major)
     assert dir |> File.ls!() |> Enum.sort() == listing_before
+  end
+
+  # #3824: the dump decrypted into pg_restore's standard input, which it
+  # can't seek. The whole database, so `schema_migrations` isn't at the
+  # start; both reads must give what the path gives.
+  @tag :pg_tools
+  test "reads a real archive from standard input, decrypted, as from its path", %{dir: dir} do
+    alias KilnCMS.Backups.Crypt
+    alias KilnCMS.Backups.Restore.{Decrypt, Preflight}
+    alias KilnCMS.Test.FakeAge
+
+    config = KilnCMS.Repo.config()
+    path = Path.join(dir, "real.dump")
+
+    {_out, 0} =
+      System.cmd(
+        "pg_dump",
+        [
+          "--format=custom",
+          "--no-owner",
+          "--no-privileges",
+          # Another test's DDL must not hold it up for long.
+          "--lock-wait-timeout=60000",
+          "--file=#{path}",
+          "--host=#{config[:hostname]}",
+          "--username=#{config[:username]}",
+          config[:database]
+        ],
+        env: [{"PGPASSWORD", config[:password]}],
+        stderr_to_stdout: true
+      )
+
+    {:ok, tool} = Archive.tool("pg_restore")
+    {:ok, from_path} = Archive.versions(tool, path, @limits)
+    {:ok, contents} = Archive.contents(tool, path, @limits)
+    assert MapSet.size(from_path) > 100
+
+    # The stand-in decryptor everywhere; the real one where this node has
+    # ML-KEM-768.
+    identity = new_identity()
+    plaintext = File.read!(path)
+
+    decryptors =
+      [{FakeAge.encrypt(plaintext, identity), FakeAge.decryptor()}] ++
+        if Crypt.available?(),
+          do: [
+            {[plaintext] |> Crypt.encrypt(Crypt.to_recipient(identity)) |> Enum.join(),
+             Decrypt.default_decryptor()}
+          ],
+          else: []
+
+    for {ciphertext, decryptor} <- decryptors do
+      age = Path.join(dir, "real.dump.age")
+      File.write!(age, ciphertext)
+      assert {:ok, {length, _stream} = input} = Decrypt.plaintext(age, identity, decryptor)
+      assert length == byte_size(plaintext)
+
+      limits = Preflight.stdin_limits(@limits, length)
+      assert Archive.versions(tool, {:stdin, input}, limits) == {:ok, from_path}
+      assert Archive.contents(tool, {:stdin, input}, limits) == {:ok, contents}
+    end
+  end
+
+  defp new_identity do
+    {:ok, identity} =
+      "age-secret-key-pq-"
+      |> KilnCMS.Backups.Crypt.Bech32.encode(:crypto.strong_rand_bytes(32))
+      |> KilnCMS.Backups.Crypt.parse_identity()
+
+    identity
   end
 end
