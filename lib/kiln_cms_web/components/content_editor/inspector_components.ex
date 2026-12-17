@@ -888,6 +888,113 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
     end
   end
 
+  # Several console accounts (#2681, `KilnCMS.CMS.PeopleLists`): one row per
+  # person, in order, each posting its id as `name[]` behind the blank
+  # sentinel, with the shared drag handle and × (`list_item_reorder`,
+  # `list_item_remove`). Picking someone in the "Add a person" select posts
+  # their id as one more `name[]`, so the form's own change adds them; its id
+  # carries the count, so the re-rendered select is a new element and starts
+  # blank again. Someone no longer on the site is kept, shown as
+  # "Unavailable", until the writer removes them.
+  def custom_field_input(%{definition: %{field_type: :user, multiple: true}} = assigns) do
+    ids = KilnCMS.CMS.PeopleLists.ids(assigns.value)
+
+    assigns =
+      assigns
+      |> assign(:people, Enum.map(ids, &{&1, KilnCMS.CMS.PeopleLists.label(&1, assigns.options)}))
+      |> assign(:addable, Enum.reject(assigns.options, fn {_label, id} -> id in ids end))
+      |> assign(:full?, full?(assigns.definition, length(ids)))
+
+    ~H"""
+    <div
+      id={cf_id(@definition)}
+      role="group"
+      aria-labelledby={"#{cf_id(@definition)}-label"}
+      aria-describedby={@errors != [] && cf_errors_id(@definition)}
+    >
+      <div class="mb-1 flex items-baseline justify-between gap-2">
+        <span id={"#{cf_id(@definition)}-label"} class="flex items-center gap-1.5 text-sm font-medium">
+          {@definition.label}
+          <span
+            title={gettext("Only editors and admins see this")}
+            class="inline-flex items-center gap-1 text-xs font-normal text-base-content/70"
+          >
+            <.icon name="hero-lock-closed" class="size-3" />{gettext("private")}
+          </span>
+        </span>
+        <span :if={@people != []} class="text-xs tabular-nums text-base-content/70">
+          {ngettext("%{count} person", "%{count} people", length(@people))}
+        </span>
+      </div>
+      <input type="hidden" name={"#{@name}[]"} value="" />
+      <ol
+        :if={@people != []}
+        id={"#{cf_id(@definition)}-items"}
+        phx-hook="Sortable"
+        data-sort-event="list_item_reorder"
+        data-sort-field={@definition.name}
+        class="mb-1.5 space-y-1"
+      >
+        <li
+          :for={{{id, label}, index} <- Enum.with_index(@people)}
+          id={"cf-item-#{@definition.name}-#{index}"}
+          data-sort-id={index}
+          class="group flex items-center gap-1 rounded-md px-1 py-0.5 transition-colors hover:bg-base-200/60"
+        >
+          <span data-drag-handle title={gettext("Drag to reorder")} class={people_handle_class()}>
+            <.icon name="hero-bars-2" class="size-3.5" />
+          </span>
+          <input type="hidden" name={"#{@name}[]"} value={id} />
+          <%!-- contrast-ok: a decorative person glyph beside the name --%>
+          <.icon name="hero-user-circle" class="size-4 shrink-0 text-base-content/50" />
+          <span
+            class={[
+              "min-w-0 flex-1 truncate text-sm",
+              label == KilnCMS.CMS.PeopleLists.unavailable() && "italic text-base-content/70"
+            ]}
+            title={
+              label == KilnCMS.CMS.PeopleLists.unavailable() &&
+                gettext("No longer on this site. Remove them, or leave them here.")
+            }
+          >
+            {label}
+          </span>
+          <button
+            type="button"
+            phx-click="list_item_remove"
+            phx-value-field={@definition.name}
+            phx-value-index={index}
+            aria-label={gettext("Remove %{person}", person: label)}
+            class={people_remove_class()}
+          >
+            <.icon name="hero-x-mark" class="size-4" />
+          </button>
+        </li>
+      </ol>
+      <div :if={!@full? and @addable != []} class="flex items-center gap-1">
+        <%!-- contrast-ok: a decorative plus glyph before the select --%>
+        <span class="p-1 text-base-content/30"><.icon name="hero-plus" class="size-3.5" /></span>
+        <select
+          id={"#{cf_id(@definition)}-add-#{length(@people)}"}
+          name={"#{@name}[]"}
+          aria-label={gettext("Add a person to %{field}", field: @definition.label)}
+          class="field-select min-w-0 flex-1 border-dashed py-1 text-sm"
+        >
+          <option value="">{gettext("Add a person…")}</option>
+          <option :for={{label, id} <- @addable} value={id}>{label}</option>
+        </select>
+      </div>
+      <p class="mt-1 text-xs text-base-content/70">
+        <span :if={@definition.help_text}>{@definition.help_text}</span>
+        <span :if={@full?}>
+          {gettext("At the limit of %{max} items.", max: @definition.max_items)}
+        </span>
+      </p>
+      <.custom_field_errors_list definition={@definition} errors={@errors} />
+    </div>
+    """
+  end
+
   # A console account (#2044): one of the site's people, by id. The field is
   # always private, which the label says, so a writer knows the choice stays
   # in the console. An id that is no longer on the roster (someone who left
@@ -1123,6 +1230,18 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
   # A type declaring `input_hook/1` (#1918) gets its widget wrapped in the
   # hook's element, so the hook sees every part of a composite field.
   def custom_field_input(assigns), do: default_custom_field_input(assigns)
+
+  # The people list's glyph controls (#2681): icons, not text — each row's
+  # name is the text, and the × carries an aria-label.
+  defp people_handle_class do
+    # contrast-ok: a drag-handle glyph, not text
+    "cursor-grab rounded p-1 text-base-content/30 transition-colors group-hover:text-base-content/60 active:cursor-grabbing"
+  end
+
+  defp people_remove_class do
+    # contrast-ok: an × glyph button, labelled by its aria-label
+    "rounded p-1 text-base-content/40 opacity-60 transition hover:bg-error/10 hover:text-error group-hover:opacity-100 focus-visible:opacity-100"
+  end
 
   defp default_custom_field_input(assigns) do
     case field_type_hook(assigns.definition) do

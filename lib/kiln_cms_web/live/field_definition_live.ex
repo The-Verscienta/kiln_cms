@@ -65,8 +65,8 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
   # The types `multiple_field/1` asks "one or a list" of (a reference asks it
   # in `relationship_counts/1`), the list-capable types by the name a form
   # posts — looked up, never `String.to_atom/1` — and the typed scalar lists
-  # (#2289: numbers, dates, links, …).
-  @holds_types [:media, :group] ++ KilnCMS.CMS.ScalarLists.types()
+  # (#2289: numbers, dates, links, …), and a `:user` field's people (#2681).
+  @holds_types [:media, :group, :user] ++ KilnCMS.CMS.ScalarLists.types()
   @list_type_names Map.new(KilnCMS.CMS.Changes.ClearMultiple.list_types(), &{to_string(&1), &1})
   @typed_list_types KilnCMS.CMS.ScalarLists.typed()
 
@@ -3833,6 +3833,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
   defp bounds_legend(:group, _target), do: gettext("How many rows")
   defp bounds_legend(:select, _target), do: gettext("How many terms")
   defp bounds_legend(:string, _target), do: gettext("How many items")
+  defp bounds_legend(:user, _target), do: gettext("How many people")
   defp bounds_legend(_type, _target), do: gettext("How many items")
 
   defp multiple_choices(:media, _target) do
@@ -3874,6 +3875,16 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
       {"true", gettext("Several terms"),
        gettext("As many as the editor picks, as tags, in the order they arrange them."),
        "hero-tag"}
+    ]
+  end
+
+  defp multiple_choices(:user, _target) do
+    [
+      {"false", gettext("One person"),
+       gettext("A single person on the site — an owner, a reviewer."), "hero-user"},
+      {"true", gettext("Several people"),
+       gettext("As many people as the editor picks, in the order they arrange them."),
+       "hero-user-group"}
     ]
   end
 
@@ -3931,6 +3942,12 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
     do:
       gettext(
         "Saving keeps only the first item of each list already filled in. The other items are removed from the content."
+      )
+
+  defp narrowing_warning(:user),
+    do:
+      gettext(
+        "Saving keeps only the first person of each list already filled in. The others are removed from the content; their accounts are not touched."
       )
 
   defp narrowing_warning(:select),

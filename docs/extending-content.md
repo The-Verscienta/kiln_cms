@@ -61,6 +61,8 @@ UI" workflow, scoped to fields.
   member with any role — stored as the user's id and picked in the editor
   from the site's people. It is always private, as Kiln never delivers a
   console account. A value must name someone on the site when it is written.
+  With **Several people** it holds a list of them
+  ([Let a person field hold several people](#let-a-person-field-hold-several-people)).
 - **Single image or gallery**: a `:media` field holds one image by default
   (stored as an `%{"id", "url", "alt"}` snapshot). With `multiple: true` it
   is a **gallery**: an ordered list of those snapshots, filled in the editor
@@ -942,6 +944,69 @@ What can go wrong when saving (the field's label and name come first, as
 | `needs at least 2 items (has 1)` / `can have at most 10 items (has 11)` | Outside **Minimum** / **Maximum**. |
 | `item 2 must be at most 10` | A value rule (here `max`) failed for the second item, counted the same way. |
 | `can't compare … with greater/less than: it holds a list` | In the fields admin: a **Show when** / **Required when** rule orders on a list field, or the field is being made a list while one does. |
+
+### Let a person field hold several people
+
+A **User** field (a person on the site) can name several people instead of one: the
+reviewers of a page, the owners of a product. You need the admin role to set
+it up; any editor who may edit the record and see the field fills it in.
+
+1. Open `/editor/fields`. Under **Add a field**, choose **User** as the
+   **Field type**, tick the content types, and fill in
+   **Label** (`Reviewers`) and **Machine name** (`reviewers`). The form says
+   the field is always private.
+2. Under **Holds**, choose **Several people**. A **How many people** box
+   appears with **Minimum** and **Maximum**; fill in either, both or neither.
+3. Click **Add field**.
+4. Open a record of that type. The field lists one row per person, marked
+   *private*, with an **Add a person…** select under the rows. Pick someone
+   to add them; the select offers only the site's people who are not
+   already listed. Remove a person with ×, or drag a row by its handle to
+   reorder.
+5. Save. The record stores the people's account ids in screen order.
+
+The same field through the code interface:
+
+```elixir
+CMS.create_field_definition!(%{
+  content_type: :page, name: "reviewers", label: "Reviewers",
+  field_type: :user, multiple: true, max_items: 3
+}, actor: admin)
+
+CMS.update_page!(page, %{custom_fields: %{
+  "reviewers" => [ana.id, ben.id, ana.id]
+}}, actor: editor).custom_fields["reviewers"]
+#=> [ana.id, ben.id]
+```
+
+How it behaves:
+
+- **Each person the write adds must be on the site**: an admin, or a member
+  with any role, as for a single person field. The first one who is not is
+  named by position: `item 2 must be a person on this site`.
+- **Someone who has left stays.** A person the field already held is kept
+  when they leave the site or their account is erased: saving the record
+  without touching the field does not fail. The editor and the content list
+  show them as *Unavailable*, never their old name. Remove them with × to
+  drop them; adding them back is refused, as for anyone not on the site.
+- **Repeats are dropped.** A person named twice is kept once, where they
+  first appear.
+- **Bounds and Required** work as on any list: **Required** asks for at
+  least one person, **Minimum** and **Maximum** count them.
+- **Turning it on or off.** Choosing **Several people** for a field that
+  already holds one person makes each value a one-person list. Going back
+  to **One person** keeps the first person of each list; the form warns
+  before you save.
+- **Always private.** The list is left out of every delivery and every read
+  below editor, as a single person field is. Under a read restriction
+  (`field_read_grants`) an editor neither sees nor filters it.
+
+Filtering by it, as an editor or admin:
+`custom_filter[reviewers][has]=<id>` finds records listing that person;
+`has_all`, `has_none` and `count` work as on any list
+([Make a field hold a list of values](#make-a-field-hold-a-list-of-values)).
+Anyone who may not see the field gets the error for an unknown field, so a
+value cannot be probed. The list is not sortable.
 
 ### Filter and sort the content list by custom fields
 

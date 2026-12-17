@@ -223,6 +223,16 @@ defmodule KilnCMSWeb.FieldDefinitionLiveTest do
 
     assert html =~ "A person field is always private"
     refute has_element?(lv, "input#new-field-private")
+
+    # …and holds one person or several (#2681), with the list's bounds.
+    assert html =~ "One person"
+    assert html =~ "Several people"
+
+    lv
+    |> form("#new-field-form", field_definition: %{multiple: "true"})
+    |> render_change()
+
+    assert has_element?(lv, "#new-field-multiple-bounds", "How many people")
   end
 
   test "an admin shares a field across locales (#1327); the default is per locale", %{conn: conn} do
