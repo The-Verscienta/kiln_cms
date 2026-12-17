@@ -1237,6 +1237,11 @@ Scoping resolution itself reads roles as the **system** (`authorize?: false`).
 `for_user` and `revoke` also admit the invitations system actor, for an
 invitation taking over an unconfirmed account (#2453).
 
+`touch_last_used` (#2523) is bookkeeping and `forbid_if always()`, admins
+included: `KilnCMS.Accounts.ApiKeyUse` calls it with `authorize?: false` once a
+key has authenticated a request, and it sets `last_used_at`, at most once an
+hour per key and never on a revoked key.
+
 `create` accepts `live_writes` (default `false`), and refuses it as `true` on
 any `access` but `:read_write` (`Validations.LiveWritesKey`: "only a read +
 write key can make live writes"). No update action accepts it, so it is fixed

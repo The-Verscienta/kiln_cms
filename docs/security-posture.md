@@ -303,7 +303,7 @@ Each check has an id, used in logs, telemetry and by plugins. A check with no
 | HTTPS and secure cookies (`core.transport`) | This installation | What the running release was built with: `force_ssl`, HSTS, the public URL's scheme, the session cookie's `Secure` flag | Any of the four is off | | N/A: not a production build | Environment |
 | Post-quantum key exchange (`core.post_quantum`) | This installation | What this node's crypto offers: ML-KEM, the TLS groups `:ssl` offers by default, the SSH key exchanges `:ssh` offers by default | | No ML-KEM, or the hybrid TLS group or SSH key exchange is not offered | | Environment (the build) |
 | Exposed endpoints (`core.exposed_endpoints`) | This installation | The metrics listener's settings, `API_DOCS_ENABLED`, `GRAPHQL_INTROSPECTION_ENABLED` | Metrics on every interface with no token | The API explorer or GraphQL introspection is on | | Environment |
-| API keys (`core.api_keys`) | This installation | Every unrevoked, unexpired API key on the installation and its owner | A read-write key owned by an administrator | A key over 180 days old, expiring more than a year from now, or with a scope this release doesn't know | N/A: no valid keys, and none with an unknown scope | **Operations → API keys** (`/editor/api-keys`) |
+| API keys (`core.api_keys`) | This installation | Every unrevoked, unexpired API key on the installation and its owner | A read-write key owned by an administrator | A key not used for 90 days, expiring more than a year from now, or with a scope this release doesn't know | N/A: no valid keys, and none with an unknown scope | **Operations → API keys** (`/editor/api-keys`) |
 | Human verification (`core.human_verification`) | This installation | The human-verification settings, and the thresholds of the failed sign-in count across accounts | | No usable provider, both checks off, `KILN_CHALLENGE_DISABLED`, or sign-in checked in the browser but not on `POST /api/auth/sign_in` (`CHALLENGE_API_SIGN_IN` off) | | Environment |
 | Kiln version (`core.release`) | This installation | The cached answer of the update check | | A newer release exists | Unknown: no answer yet, or the update check failed. N/A: `KILN_UPDATE_CHECK=false` | **Operations → System** (`/editor/system`) |
 | Security notices for Kiln (`core.security_notices`) | This installation | The cached security notices feed, against the running Kiln's version | A notice of any severity covers this version | | Unknown: no answer yet, the feed didn't answer or its URL is invalid, a notice names Kiln but can't be matched, or this build's version can't be read. N/A: `KILN_UPDATE_CHECK=false`, or the notices feed is off | **Operations → System** (`/editor/system`) |
@@ -695,9 +695,11 @@ owner's account has not been erased:
   administrator, including by a temporary grant, or an active administrator
   of any site) is **Fix now**. Such a key can write anything its owner can,
   with no password or second factor.
-- A key created more than 180 days ago, or expiring more than 365 days from
-  now, is **Review**. Keys don't record when they were last used yet, so age
-  stands in for "unused".
+- A key **not used for 90 days**, or expiring more than 365 days from now, is
+  **Review**. A key records when it last authenticated a request, to the hour
+  (the **Last used** column on **Operations → API keys**); a key never used
+  since then counts from when it was created. Before #2523 the rule was a key
+  created more than 180 days ago, whatever its use.
 - A key whose **scope this release doesn't know** (minted by a newer release,
   met after a rollback or during a rolling deploy, #2604) is **Review**,
   never **Fix now**. It doesn't sign in on this release, but a release that
@@ -715,7 +717,10 @@ owner's account has not been erased:
 Its facts: `valid_keys` counts the keys that sign in on this release, and
 `admin_read_write`, `admin_live_writes` (administrators' read-write keys with
 Live writes), `live_writes_keys` (every key with Live writes),
-`older_than_180_days` and `expiring_after_365_days` count among those. `unrecognized_scope_keys` counts the unknown-scope keys, which
+`unused_for_90_days` and `expiring_after_365_days` count among those.
+`older_than_180_days` (keys created more than 180 days ago, the rule before
+#2523) is still reported for scripts that read it, but no longer changes the
+result. `unrecognized_scope_keys` counts the unknown-scope keys, which
 are in none of the others. An installation whose only live keys have an
 unknown scope is **Review**, not N/A.
 
@@ -1108,7 +1113,6 @@ the same requests ([what is sent](data-flows.md)).
 
 - Security notices for `kiln_plugin`, the plugin SDK built into Kiln:
   neither notices line reads its version.
-- When an API key was last used.
 - Whether a connection actually negotiated post-quantum key exchange, and
   what the proxy in front of Kiln offers browsers. Both need a network call,
   which a posture check never makes. Run

@@ -32,6 +32,35 @@ defmodule KilnCMSWeb.Plugs.ApiKeyAuthTest do
     assert conn.assigns.current_user.id == owner.id
   end
 
+  # #2523: the key's last use, at most once an hour.
+  test "an authenticated request records the key's last use, once an hour", %{conn: conn} do
+    plaintext = mint(admin())
+    {:ok, actor} = Accounts.actor_from_api_key(plaintext)
+    key_id = actor.__metadata__.api_key.id
+    on_exit(fn -> KilnCMS.Accounts.ApiKeyUse.forget(key_id) end)
+    last_used = fn -> Accounts.get_api_key!(key_id, authorize?: false).last_used_at end
+
+    assert last_used.() == nil
+
+    assert conn |> with_key(plaintext) |> get(~p"/api/locales") |> json_response(200)
+    first = last_used.()
+    assert %DateTime{} = first
+
+    assert build_conn() |> with_key(plaintext) |> get(~p"/api/locales") |> json_response(200)
+    assert last_used.() == first
+  end
+
+  test "a refused key is not recorded", %{conn: conn} do
+    owner = admin()
+    admin = admin()
+    key = Accounts.mint_api_key!(owner.id, "reader", future(), actor: admin)
+    plaintext = Ash.Resource.get_metadata(key, :plaintext_api_key)
+    Accounts.revoke_api_key!(key, actor: admin)
+
+    assert conn |> with_key(plaintext) |> get(~p"/api/locales") |> Map.get(:status) == 401
+    assert Accounts.get_api_key!(key.id, authorize?: false).last_used_at == nil
+  end
+
   test "a bogus API key is rejected with 401", %{conn: conn} do
     conn = conn |> with_key("kiln_deadbeef_00") |> get(~p"/api/locales")
     assert conn.status == 401

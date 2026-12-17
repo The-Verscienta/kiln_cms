@@ -749,6 +749,15 @@ curl -s 'http://localhost:4000/api/json/posts' \
   owner's key with such a scope reads *Expired*, like any other erased
   owner's key. To keep a service working after a rollback, mint it a new key
   with a scope this release offers.
+- Each key records when it was **last used**: the last request it
+  authenticated, on any surface (JSON:API, GraphQL, `/mcp`, the change feed,
+  the bridge socket, `POST /api/keys/rotate`), written **at most once an hour**
+  per key. `/editor/api-keys` shows it in the **Last used** column (*Never*
+  for a key not used since the column was added in #2523, and for a rotated
+  key's fresh successor). The security posture page's API keys check flags a
+  key not used for 90 days ([security-posture.md](security-posture.md)).
+  Recording it never fails or slows a request: if the write fails it is tried
+  again a minute later.
 - A **drafts-only** (`draft_write`) key minted with a self-rotation window can
   renew itself: `POST /api/keys/rotate` with the key as the bearer returns a
   fresh key of the same account, scope and name and revokes the old one. See
