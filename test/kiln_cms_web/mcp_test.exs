@@ -6,7 +6,7 @@ defmodule KilnCMSWeb.McpTest do
   use KilnCMSWeb.ConnCase, async: true
 
   # `call/4` here is this file's own (conn first); the shared one is not imported.
-  import KilnCMSWeb.McpHelpers, only: [user: 1, mint: 2, rpc: 3, rpc: 4, tool_names: 1]
+  import KilnCMSWeb.McpHelpers, only: [user: 1, mint: 2, mint: 3, rpc: 3, rpc: 4, tool_names: 1]
 
   test "rejects requests without an API key", %{conn: conn} do
     conn = rpc(conn, nil, "tools/list")
@@ -794,9 +794,9 @@ defmodule KilnCMSWeb.McpTest do
       |> json_response(200)
     end
 
-    test "are listed for a write key, never with a destroy, and not for a read key",
+    test "are listed for a live-writes key, never with a destroy, and not for a read key",
          %{conn: conn} do
-      write = mint(user(:editor), :read_write)
+      write = mint(user(:editor), :read_write, live_writes: true)
       %{"result" => %{"tools" => tools}} = conn |> rpc(write, "tools/list") |> json_response(200)
       names = MapSet.new(tools, & &1["name"])
 
@@ -817,10 +817,10 @@ defmodule KilnCMSWeb.McpTest do
       refute "update_content_link" in names
     end
 
-    test "an editor key links two records, reads the link back and relabels it",
+    test "an editor key with live writes links two records, reads the link back and relabels it",
          %{conn: conn} do
       editor = user(:editor)
-      key = mint(editor, :read_write)
+      key = mint(editor, :read_write, live_writes: true)
       source = draft_post(editor, "Source")
       target = draft_post(editor, "Target")
 
@@ -865,7 +865,7 @@ defmodule KilnCMSWeb.McpTest do
     test "a reference link is refused, so a reference field and its edge never disagree",
          %{conn: conn} do
       editor = user(:editor)
-      key = mint(editor, :read_write)
+      key = mint(editor, :read_write, live_writes: true)
       source = draft_post(editor, "Source")
       target = draft_post(editor, "Target")
 

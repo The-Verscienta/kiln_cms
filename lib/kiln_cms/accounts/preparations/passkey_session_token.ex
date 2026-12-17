@@ -34,8 +34,33 @@ defmodule KilnCMS.Accounts.Preparations.PasskeySessionToken do
       Ash.Query.filter(query, false)
     else
       forgive? = Keyword.get(opts, :forgive_throttle?, true)
-      Ash.Query.after_action(query, fn _query, users -> mint_all(users, forgive?) end)
+
+      query
+      |> Ash.Query.after_action(fn _query, users -> mint_all(users, forgive?) end)
+      |> resolve_failures(forgive?)
     end
+  end
+
+  # A passkey sign-in resolves the address's failed sign-ins on the
+  # deployment-wide signal, as it releases the account's budget. After the
+  # transaction: that counter cannot be written inside one.
+  defp resolve_failures(query, false), do: query
+
+  defp resolve_failures(query, true) do
+    Ash.Query.after_transaction(query, fn
+      query, {:ok, users} = result ->
+        ip = KilnCMS.Accounts.SignInVelocity.client_ip(query.context)
+
+        Enum.each(
+          List.wrap(users),
+          &KilnCMS.Accounts.SignInVelocity.release(to_string(&1.email), ip)
+        )
+
+        result
+
+      _query, result ->
+        result
+    end)
   end
 
   defp mint_all(users, forgive?) do

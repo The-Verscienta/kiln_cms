@@ -29,15 +29,23 @@ defmodule KilnCMSWeb.McpHelpers do
 
   @doc """
   Mint an API key for `owner` with `access` (`:read`, `:read_write`,
-  `:draft_write`) and return its plaintext.
+  `:draft_write`) and return its plaintext. `opts`: `name:` (default
+  `"mcp"`) and `live_writes: true` for a `:read_write` key that may make
+  the MCP writes that go live at once. A bare string is the name.
   """
-  @spec mint(KilnCMS.Accounts.User.t(), atom(), String.t()) :: String.t()
-  def mint(owner, access, name \\ "mcp") do
+  @spec mint(KilnCMS.Accounts.User.t(), atom(), String.t() | keyword()) :: String.t()
+  def mint(owner, access, opts \\ [])
+
+  def mint(owner, access, name) when is_binary(name), do: mint(owner, access, name: name)
+
+  def mint(owner, access, opts) do
+    attrs = %{access: access, live_writes: Keyword.get(opts, :live_writes, false)}
+
     owner.id
     |> Accounts.mint_api_key!(
-      name,
+      Keyword.get(opts, :name, "mcp"),
       DateTime.add(DateTime.utc_now(), 30, :day),
-      %{access: access},
+      attrs,
       actor: user(:admin)
     )
     |> Ash.Resource.get_metadata(:plaintext_api_key)

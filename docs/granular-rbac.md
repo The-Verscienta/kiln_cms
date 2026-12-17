@@ -14,7 +14,7 @@ for the current model.
 |---|---|---|
 | **Tier** (`:admin`/`:editor`/`:viewer`) | the capability level, **per org** — a membership's `role` | Per-org capability tiers |
 | **`editable_types`** | which content types an editor may create and update | Phase 1 |
-| **`readable_types`** | which types' drafts / in-review / archived content an editor sees | Phase 2, slice 2 |
+| **`readable_types`** | which types' drafts / in-review / archived content an editor sees, and which types' comments and tasks they see and work on | Phase 2, slice 2 |
 | **`field_grants`** | which attributes an editor may change, per type | Phase 2, slice 3 |
 | **Custom `Role`** | a named, org-owned bundle of the three scope axes | Phase 2, slice 4 |
 | **`audiences`** | which *published*, audience-gated content a consumer can read — a separate axis from editorial scope | [memberships.md](memberships.md) |
@@ -113,6 +113,17 @@ editorial visibility for that type (restricting reads never revokes granted
 authoring), but an *empty* (unrestricted) editable scope does not widen reads
 — it would dissolve every read restriction. When scoping `readable_types`,
 scope `editable_types` alongside it.
+
+**Comments and tasks follow the read scope.** A comment or task stores its
+content's type name, and an editor reads and works on it only when that type
+is in their editorial read scope: their `readable_types` plus any explicit
+`editable_types` entry, or every type when `readable_types` is empty. This is
+decided by type, so it holds on published documents too: an editor scoped to
+posts can read a published page but not its discussion or tasks. Admins see
+every type; viewers see none. The same rule picks who can be `@`-mentioned,
+who can be assigned a task, and who is mailed about either
+(`KilnCMS.CMS.EditorialReadScope`; see
+[Who can see a discussion](comments.md#who-can-see-a-discussion)).
 
 ## Phase 2, slice 3 (shipped) — per-field write grants
 
@@ -377,8 +388,8 @@ Start on `/editor/team` as a platform admin, in the **Custom roles** section.
    site's content types appear as checkboxes; tick **Post**.
 3. Under **Content types they may read in the editor**, leave
    **No restriction from this role**, or choose **Only these types** and tick
-   the types whose drafts members should see. Types they may edit are always
-   readable.
+   the types whose drafts, comments and tasks members should see. Types they
+   may edit are always readable.
 4. Under **Field grants**, open the row for **Post** (under **Built-in**). In
    **Fields of Post**, choose **Only these fields** and tick **Title** and
    **Blocks**. To stop members changing a type's existing documents at all,

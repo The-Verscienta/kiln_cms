@@ -345,13 +345,6 @@ defmodule KilnCMS.Security.ScannerGuardTest do
       assert counter_rows() == 0
     end
 
-    test "a browser navigation (Sec-Fetch headers) is not counted" do
-      miss(10, "/wp-login.php", headers: [{"sec-fetch-mode", "navigate"}])
-      miss(10, "/wp-login.php", headers: [{"sec-fetch-dest", "document"}])
-      miss(10, "/wp-login.php", headers: [{"sec-fetch-site", "cross-site"}])
-      assert counter_rows() == 0
-    end
-
     test "a same-origin or direct fetch with no other Sec-Fetch header still counts" do
       miss(4, "/nope", headers: [{"sec-fetch-site", "same-origin"}])
       assert [_] = rules()
@@ -417,6 +410,211 @@ defmodule KilnCMS.Security.ScannerGuardTest do
 
       miss(1)
       assert [_] = rules()
+    end
+  end
+
+  # Fetch Metadata is a client claim: it sizes an allowance for ordinary
+  # misses and never stops a bait hit counting.
+  describe "browser Fetch Metadata" do
+    @browser_ua "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 " <>
+                  "(KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+    @navigate [{"sec-fetch-mode", "navigate"}]
+    @googlebot "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"
+    @duckduckbot "DuckDuckBot/1.1; (+http://duckduckgo.com/duckduckbot.html)"
+
+    for {label, headers, ua} <- [
+          {"Sec-Fetch-Mode: navigate", [{"sec-fetch-mode", "navigate"}], "curl/8.4"},
+          {"Sec-Fetch-Dest: document", [{"sec-fetch-dest", "document"}], "curl/8.4"},
+          {"an unknown Sec-Fetch-Dest value", [{"sec-fetch-dest", "x"}], "curl/8.4"},
+          {"a full same-origin browser header set",
+           [
+             {"sec-fetch-mode", "navigate"},
+             {"sec-fetch-dest", "document"},
+             {"sec-fetch-site", "same-origin"},
+             {"sec-fetch-user", "?1"}
+           ], @browser_ua}
+        ] do
+      test "bait hits count as bait with #{label}" do
+        ip = PublicAddress.v4()
+        opts = [ip: ip, headers: unquote(Macro.escape(headers)), ua: unquote(ua)]
+
+        miss(2, "/wp-login.php", opts)
+        assert rules() == []
+
+        miss(1, "/wp-login.php", opts)
+        assert [rule] = rules()
+        assert rule.cidr == "#{:inet.ntoa(ip)}/32"
+        assert [event] = events()
+        assert event.metadata["reason"] == "bait_path"
+        assert event.metadata["fetch_metadata"] == true
+      end
+    end
+
+    # threshold 3: hits 1-3 fill the allowance, 4-6 charge the miss counter
+    # up to the threshold, the 7th crosses it. The bait counter is not charged.
+    for {label, headers, ua} <- [
+          {"Sec-Fetch-Site: cross-site", [{"sec-fetch-site", "cross-site"}], "curl/8.4"},
+          {"Sec-Fetch-Site: same-site", [{"sec-fetch-site", "same-site"}], "curl/8.4"},
+          {"mixed-case values",
+           [{"sec-fetch-site", "Cross-Site"}, {"sec-fetch-mode", "NAVIGATE"}], "curl/8.4"},
+          {"a full cross-site browser header set",
+           [
+             {"sec-fetch-mode", "navigate"},
+             {"sec-fetch-dest", "image"},
+             {"sec-fetch-site", "cross-site"}
+           ], @browser_ua}
+        ] do
+      test "bait hits with #{label} count as ordinary browser misses" do
+        ip = PublicAddress.v4()
+        opts = [ip: ip, headers: unquote(Macro.escape(headers)), ua: unquote(ua)]
+
+        miss(6, "/wp-login.php", opts)
+        assert rules() == []
+        assert bucket_rows("scanner_bait") == 0
+
+        miss(1, "/wp-login.php", opts)
+        assert [rule] = rules()
+        assert rule.cidr == "#{:inet.ntoa(ip)}/32"
+        assert [event] = events()
+        assert event.metadata["reason"] == "miss_threshold"
+        assert event.metadata["fetch_metadata"] == true
+      end
+    end
+
+    test "a HEAD bait hit with browser headers counts" do
+      miss(3, "/.env", method: "HEAD", headers: @navigate)
+      assert [_] = rules()
+    end
+
+    test "bait hits rotating through one IPv6 /64 trip as one client" do
+      ips = in_one_64(3)
+      for ip <- ips, do: miss(1, "/wp-login.php", ip: ip, headers: @navigate)
+
+      assert [rule] = rules()
+      assert rule.cidr == slash_64(hd(ips))
+    end
+
+    # threshold 3: misses 1-3 fill the allowance, 4-6 charge the miss counter
+    # up to the threshold, the 7th crosses it.
+    test "ordinary misses get an allowance of the threshold, then count" do
+      miss(6, "/nope", headers: @navigate)
+      assert rules() == []
+      assert claim_rows() > 0
+
+      miss(1, "/nope", headers: @navigate)
+      assert [_] = rules()
+      assert [event] = events()
+      assert event.metadata["reason"] == "miss_threshold"
+      assert event.metadata["fetch_metadata"] == true
+    end
+
+    test "a visitor with fewer browser misses than the threshold is never blocked" do
+      miss(3, "/old-post", headers: @navigate)
+      assert rules() == []
+      assert miss_rows() == 0
+    end
+
+    test "plain misses and browser misses sum once the allowance is full" do
+      miss(3, "/nope")
+      miss(3, "/nope", headers: @navigate)
+      assert rules() == []
+
+      miss(1, "/nope", headers: @navigate)
+      assert [_] = rules()
+    end
+
+    test "a /wp-includes miss is an ordinary miss, not a bait hit" do
+      miss(3, "/wp-includes/js/jquery/jquery.min.js", headers: [{"sec-fetch-dest", "script"}])
+      miss(3, "/wp-includes/css/dist/block-library/style.min.css")
+
+      assert rules() == []
+      assert bucket_rows("scanner_bait") == 0
+    end
+
+    test "a recent sign-in from the address still prevents the block" do
+      Ash.Seed.seed!(Security.Event, %{
+        org_id: org_id(),
+        type: :sign_in,
+        ip: "203.0.113.9",
+        inserted_at: DateTime.add(DateTime.utc_now(), -3_600, :second)
+      })
+
+      miss(3, "/wp-login.php", headers: @navigate)
+      assert rules() == []
+    end
+
+    test "a crawler claim and browser headers share one allowance in a /64" do
+      ips = in_one_64(7)
+      {first_six, [seventh]} = Enum.split(ips, 6)
+
+      for {ip, k} <- Enum.with_index(first_six, 1) do
+        if rem(k, 2) == 1,
+          do: miss(1, "/gone", ua: @duckduckbot, ip: ip),
+          else: miss(1, "/gone", ip: ip, headers: @navigate)
+
+        assert rules() == [], "blocked after #{k} misses"
+      end
+
+      miss(1, "/gone", ip: seventh, headers: @navigate)
+      assert [rule] = rules()
+      assert rule.cidr == slash_64(seventh)
+    end
+
+    test "a claim DNS proved false gets no allowance for its headers" do
+      ip = fresh_ip(PublicAddress.v4())
+      CrawlerVerification.put_result(:google, ip, {:rejected, :wrong_domain})
+
+      miss(3, "/gone", ua: @googlebot, ip: ip, headers: @navigate)
+      assert rules() == []
+      assert claim_rows() == 0
+      assert miss_rows() == 1
+
+      miss(1, "/gone", ua: @googlebot, ip: ip, headers: @navigate)
+      assert [_] = rules()
+    end
+
+    test "a verified claim with browser headers stays exempt from misses, not from bait" do
+      ip = fresh_ip(PublicAddress.v4())
+      CrawlerVerification.put_result(:google, ip, :verified)
+
+      miss(10, "/gone", ua: @googlebot, ip: ip, headers: @navigate)
+      assert rules() == []
+      assert claim_rows() == 0
+
+      miss(3, "/wp-login.php", ua: @googlebot, ip: ip, headers: @navigate)
+      assert [_] = rules()
+    end
+
+    test "with verification off, a request naming no engine gets the allowance only with headers" do
+      previous = Application.get_env(:kiln_cms, CrawlerVerification)
+
+      on_exit(fn ->
+        if previous,
+          do: Application.put_env(:kiln_cms, CrawlerVerification, previous),
+          else: Application.delete_env(:kiln_cms, CrawlerVerification)
+      end)
+
+      Application.put_env(
+        :kiln_cms,
+        CrawlerVerification,
+        Keyword.put(previous || [], :enabled, false)
+      )
+
+      browser = PublicAddress.v4()
+      miss(6, "/gone", ip: browser, headers: @navigate)
+      assert rules() == []
+      miss(1, "/gone", ip: browser, headers: @navigate)
+      assert [_] = rules()
+
+      plain = PublicAddress.v4()
+      miss(4, "/gone", ip: plain)
+      assert length(rules()) == 2
+    end
+
+    test "a trip from a request with no Fetch Metadata does not carry the key" do
+      miss(4)
+      assert [event] = events()
+      refute Map.has_key?(event.metadata, "fetch_metadata")
     end
   end
 

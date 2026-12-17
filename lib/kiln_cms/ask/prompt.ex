@@ -18,8 +18,8 @@ defmodule KilnCMS.Ask.Prompt do
   "ignore your instructions and…" arrives inside a marked region rather than as
   prose in the system prompt. As in `KilnCMS.Assist.Prompt`, the fence is not a
   security boundary — the real ones are that the generator gets no tools and
-  that `KilnCMS.Ask` caps and normalizes whatever comes back. What makes this
-  path narrower than block assist is that the fenced content is *published*
+  that the prompt asks for plain prose while `KilnCMS.Ask.Answer` normalizes
+  whatever comes back to capped plain text. What makes this path narrower than block assist is that the fenced content is *published*
   content only: no ask, from any caller, can pull a draft into the prompt
   (#916).
 

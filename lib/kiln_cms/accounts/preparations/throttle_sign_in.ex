@@ -95,7 +95,21 @@ defmodule KilnCMS.Accounts.Preparations.ThrottleSignIn do
   challenge and whether its `challenge_token` passes. Its refusal
   (`KilnCMS.Accounts.Errors.ChallengeRequired`) spends nothing of the account's
   budget, and every credential failure is counted against the client address
-  after the read, for the gate's address axis.
+  after the read, for the gate's address axis. The gate sets in the query's
+  context whether this attempt reserved one of the address's free attempts,
+  and a sign-in whose password is right hands back only a reserved one.
+
+  ## The deployment-wide failed sign-in signal
+
+  The same `after_transaction` hook feeds `KilnCMS.Accounts.SignInVelocity`
+  with every credential failure, whether or not a provider is configured. The
+  keys are the submitted address and the caller's network, never an account,
+  so an address with no account is counted exactly as one with an account. A
+  password that verifies resolves that address's failures. On the browser
+  sign-in, a network with many unresolved addresses is asked for the
+  challenge where the gate applies; the installation crossing its thresholds
+  raises the platform alert `sign_in_velocity`
+  (`KilnCMS.Security.SignInVelocityAlert`). The signal refuses nothing.
   """
   use Ash.Resource.Preparation
 
@@ -105,9 +119,11 @@ defmodule KilnCMS.Accounts.Preparations.ThrottleSignIn do
   alias KilnCMS.Accounts.AccountThrottle
   alias KilnCMS.Accounts.Errors.ChallengeRequired
   alias KilnCMS.Accounts.SignInAlert
+  alias KilnCMS.Accounts.SignInVelocity
   alias KilnCMS.Accounts.TwoFactorRequirement
   alias KilnCMS.Challenge.Gate
   alias KilnCMS.Security.Recorder
+  alias KilnCMS.Security.SignInVelocityAlert
 
   # Named here rather than at the caller so the two ends cannot drift into
   # writing and reading different keys — which would fail silently, as "no IP in
@@ -168,27 +184,43 @@ defmodule KilnCMS.Accounts.Preparations.ThrottleSignIn do
   defp challenge(query, opts, context) do
     token = Query.get_argument(query, :challenge_token)
 
-    case Gate.sign_in(query.context, identifier(query), token) do
+    {verdict, reservation} = Gate.sign_in_reserving(query.context, identifier(query), token)
+    query = Query.set_context(query, reservation)
+
+    case verdict do
       :ok -> throttle_account(query, opts, context)
       {:refuse, reason} -> Query.add_error(query, ChallengeRequired.exception(reason: reason))
     end
   end
 
   # Counts a credential failure against the client address for the challenge's
-  # address axis, and hands a success's free attempt back (#2249). After the transaction — `ThrottleStore.hit/5` must
-  # never run inside one — and only for a wrong password or an unknown address:
-  # a challenge refusal or a throttle is not a guess that reached the password.
+  # address axis, and hands a success's free attempt back (#2249). After the
+  # transaction — `ThrottleStore.hit/5` must never run inside one — and only
+  # for a wrong password or an unknown address: a challenge refusal or a
+  # throttle is not a guess that reached the password. The same failure feeds
+  # the deployment-wide signal, the same for an address with an account and
+  # one without.
   defp count_failure(query, {:error, error} = result) do
-    if credential_failure?(error), do: Gate.record_sign_in_failure(query.context)
+    if credential_failure?(error) do
+      Gate.record_sign_in_failure(query.context)
+
+      query.context
+      |> SignInVelocity.record_failure(identifier(query))
+      |> SignInVelocityAlert.check()
+    end
+
     result
   end
 
   # The password was right — a completed sign-in, or a first factor before the
   # second — so the address's free attempt is handed back: the address axis
-  # counts failures, not people signing in.
+  # counts failures, not people signing in. It resolves the address's failure
+  # on the deployment-wide signal too.
   defp count_failure(query, {:ok, records} = result) do
-    if Enum.any?(List.wrap(records), &signed_in?/1),
-      do: Gate.record_sign_in_success(query.context)
+    if Enum.any?(List.wrap(records), &signed_in?/1) do
+      Gate.record_sign_in_success(query.context)
+      SignInVelocity.release(identifier(query), SignInVelocity.client_ip(query.context))
+    end
 
     result
   end

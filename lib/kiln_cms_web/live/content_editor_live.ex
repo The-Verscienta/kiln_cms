@@ -529,12 +529,17 @@ defmodule KilnCMSWeb.ContentEditorLive do
     # Mention autocomplete: the candidates for the `@…` currently being
     # typed in the open composer. Filtered in memory from `mention_roster`
     # (loaded once — an org's roster doesn't change mid-session), so a
-    # keystroke costs no query. `Notifications.mention_roster/1` is the
-    # list `NotifyComment` resolves against after the write, so what the
+    # keystroke costs no query. `Notifications.mention_roster/2` is the
+    # list `NotifyComment` resolves against after the write, for this
+    # document's type (only people who can open its threads), so what the
     # dropdown offers is exactly who a mention reaches. A roster that could
     # not be read is `[]` plus `mentions_unavailable?` (#3052), so the
     # composer says so instead of looking like a site with nobody on it.
-    |> assign(org |> Notifications.fetch_mention_roster() |> mention_roster_assigns())
+    |> assign(
+      org
+      |> Notifications.fetch_mention_roster(to_string(kind))
+      |> mention_roster_assigns()
+    )
     |> assign(:mention_suggestions, [])
     # Who is typing into which block's composer, as `block_id => %{name =>
     # timer_ref}`. Transient and never persisted; each entry cancels
@@ -760,9 +765,17 @@ defmodule KilnCMSWeb.ContentEditorLive do
     # Editorial tasks (#501): open tasks on this record (usually zero or
     # one), plus the org members eligible to be assigned one. Reloaded
     # after assign/complete; the assignee list is loaded once (an org's
-    # editor roster doesn't change mid-session).
+    # editor roster doesn't change mid-session), and offers only the people
+    # who can open a task on this type (`AssigneeReadsContentType`).
     |> assign(:tasks, load_tasks(kind, record.id, actor, org))
-    |> assign(:assignable_users, assignable_users(org))
+    |> assign(:assignable_users, assignable_users(org, kind))
+    # Whether the actor may add to this document's discussion and tasks
+    # (`Checks.EditorialAnchorReadable`): an editor whose read scope leaves
+    # the type out can open a published document of it, but not its
+    # discussion, so the composer and the task forms are not offered. The
+    # writes are refused by policy either way.
+    |> assign(:can_comment?, can_discuss?(:comment, kind, record, actor, org))
+    |> assign(:can_task?, can_discuss?(:task, kind, record, actor, org))
     |> assign(:task_assign_open?, assign_deep_link?)
     |> assign(:task_draft, %{})
     # What the site does with an open task on publish (#818) — the assign
@@ -1873,7 +1886,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
   end
 
   @doc false
-  # The mount's mention assigns from `Notifications.fetch_mention_roster/1`'s
+  # The mount's mention assigns from `Notifications.fetch_mention_roster/2`'s
   # answer (#3052): a failed read suggests no one and says so in the composer.
   def mention_roster_assigns({:ok, roster}),
     do: [mention_roster: roster, mentions_unavailable?: false]
@@ -5471,7 +5484,11 @@ defmodule KilnCMSWeb.ContentEditorLive do
         {:noreply, socket}
 
       comment ->
-        case apply(CMS, action, [comment, %{}, [actor: socket.assigns.actor]]) do
+        case apply(CMS, action, [
+               comment,
+               %{},
+               [actor: socket.assigns.actor, tenant: socket.assigns.current_org]
+             ]) do
           {:ok, _} ->
             {:noreply, reload_comments(socket)}
 
@@ -5578,7 +5595,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
 
   # The first person the root comment unambiguously mentions. `resolve/2` is
   # the same call `NotifyComment` makes, against the same roster
-  # (`Notifications.mention_roster/1`), so whoever was emailed about the
+  # (`Notifications.mention_roster/2`), so whoever was emailed about the
   # comment is whoever the task is offered to — and an ambiguous `@alice`
   # seeds nobody here for the same reason it notifies nobody there.
   #
@@ -5663,6 +5680,21 @@ defmodule KilnCMSWeb.ContentEditorLive do
   end
 
   # ── Editorial tasks (#501): handle_event helpers ────────────────────────────
+
+  # Pre-flight policy checks for the composer and the task forms, asked of the
+  # same create actions the handlers call (`Ash.can?/3` through the code
+  # interface), so what is offered is what the write accepts.
+  defp can_discuss?(:comment, kind, record, actor, org) do
+    CMS.can_add_comment?(actor, %{content_type: to_string(kind), content_id: record.id},
+      tenant: org
+    )
+  end
+
+  defp can_discuss?(:task, kind, record, actor, org) do
+    CMS.can_assign_task?(actor, %{content_type: to_string(kind), content_id: record.id},
+      tenant: org
+    )
+  end
 
   # Open tasks only, filtered in SQL rather than in memory — the same one query
   # feeds the settings panel's task list and every block's discussion pin, so
@@ -9445,6 +9477,8 @@ defmodule KilnCMSWeb.ContentEditorLive do
                         linkable_tasks={linkable_tasks(@tasks)}
                         auto_complete_default={@auto_complete_default}
                         mentions_unavailable?={@mentions_unavailable?}
+                        can_comment?={@can_comment?}
+                        can_task?={@can_task?}
                       />
                       <%!-- Inline "+" to insert a block right after this one (B2). --%>
                       <.block_inserter
@@ -9511,6 +9545,8 @@ defmodule KilnCMSWeb.ContentEditorLive do
                     linkable_tasks={linkable_tasks(@tasks)}
                     auto_complete_default={@auto_complete_default}
                     mentions_unavailable?={@mentions_unavailable?}
+                    can_comment?={@can_comment?}
+                    can_task?={@can_task?}
                   />
                 </div>
 
@@ -9591,6 +9627,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
               may_schedule?={@tier == :admin or (@tier == :editor and @editors_can_publish)}
               tasks={@tasks}
               task_assign_open?={@task_assign_open?}
+              can_task?={@can_task?}
               task_draft={@task_draft}
               assignable_users={@assignable_users}
               auto_complete_default={@auto_complete_default}

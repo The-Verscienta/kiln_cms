@@ -1,6 +1,8 @@
 # 0018. A site may only lower a deployment ceiling: refused on write, clamped on read
 
-- **Status** — accepted (2026-11-08).
+- **Status** — accepted (2026-11-08); amended 2026-12-16 (the security log
+  retention window takes an operator floor, the same rule turned over, see
+  "Amendment (2026-12-16)").
 - **References** — [#2243](https://github.com/The-Verscienta/kiln_cms/issues/2243),
   following [#1133](https://github.com/The-Verscienta/kiln_cms/issues/1133)
   (`KilnCMS.Forms.EmbedCeiling`).
@@ -70,3 +72,32 @@ Ask who bears the cost of a looser value.
 - **Re-validate every column on every save.** A site whose stored value went
   above a lowered operator value could not save any other class until it fixed
   that one.
+
+## Amendment (2026-12-16): an operator floor under the security log window
+
+A site's security log retention window (`KilnCMS.CMS.SiteSecurityLog`) was
+"the site wins". It now sits on the operator's minimum,
+`KILN_SECURITY_LOG_MIN_RETENTION_DAYS` (90 when unset, `1`..`36500`): the
+ceiling rule above, turned over. A site may choose `0` (keep forever) or any
+window at least the minimum; it may not go below it.
+
+- **Refused on write, whoever the actor.**
+  `KilnCMS.CMS.Validations.SecurityLogRetentionFloor` runs on every create and
+  update. There is no in-app override, platform admins included; only the
+  operator lowers the minimum. Unlike the bot budgets' ceiling, the value is
+  checked whether or not the write changes it: the row has that one column,
+  so a row stored below the minimum blocks no other setting.
+- **Clamped on read.** `KilnCMS.CMS.SiteSecurityLog.effective_days/1`, used by
+  `KilnCMS.Security.retention_days/1`, reads a stored value below the minimum
+  as the minimum, and a site with no row as `max(365, minimum)`. The console
+  shows the window in force and, when the stored value is below it, says so
+  (`KilnCMS.Security.stored_retention_days/1`).
+- **Clamped at the delete too.** `KilnCMS.Security.prune/1` moves any cutoff
+  inside the minimum back to it, with a warning, for `:retention_days` and
+  `:older_than` alike.
+- **An unreadable row still reads as `0` (keep everything).** The fail
+  direction is unchanged: nothing is deleted on a window nobody could
+  confirm.
+
+The instance log's window, `KILN_INSTANCE_SECURITY_LOG_RETENTION_DAYS`, is
+the operator's own and has no floor.

@@ -211,6 +211,25 @@ defmodule KilnCMS.Webhooks.SlackFormatTest do
       refute Jason.encode!(body) =~ "0000endpoint"
       refute Jason.encode!(body) =~ "000000actor"
     end
+
+    test "a shortened security log retention says both windows and links to the log" do
+      body =
+        SlackFormat.render("security.alerts_silenced", %{
+          "phase" => "notice",
+          "site_name" => "Example",
+          "console_url" => @console,
+          "change" => "security_log_retention_lowered",
+          "kinds" => [],
+          "days" => 90,
+          "previous_days" => 0
+        })
+
+      assert section(body) ==
+               "*The security log now keeps events for less time* on `Example`\n" <>
+                 "Events are now kept for 90 days; before, forever"
+
+      assert context(body) =~ "<#{@console}|Open the security log>"
+    end
   end
 
   describe "anything else" do

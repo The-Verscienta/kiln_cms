@@ -23,11 +23,18 @@ With the defaults, a check is shown on:
   - the same email address has been tried **3** times in the last 15 minutes
     (a successful sign-in resets this), or
   - the visitor's IP address has had **5** failed password sign-ins in the
-    last 15 minutes (successful sign-ins do not count).
+    last 15 minutes (successful sign-ins do not count). An IPv6 visitor is
+    counted by the `/64` their address is in, because a device's IPv6 address
+    changes within its `/64` under privacy extensions, or
+  - on `/sign-in` only, the visitor's network (the IPv4 `/24`, or the IPv6
+    `/56`) has had failed password sign-ins on **10** different email
+    addresses in the last 15 minutes, and none of those addresses has signed
+    in since. See
+    [Failed sign-ins across many accounts](#failed-sign-ins-across-many-accounts).
 
-  The next attempt then needs the check. The address counts what was typed,
-  whether or not an account exists for it, so the check never tells anyone
-  which addresses have accounts.
+  The next attempt then needs the check. The email address counts what was
+  typed, whether or not an account exists for it, so the check never tells
+  anyone which addresses have accounts.
 - **Registration**, once the visitor's IP address has made **2** registration
   attempts in the last hour. The operator can also make registration ask
   **always**, or never.
@@ -91,8 +98,8 @@ Every submit uses up the token, so after any refused attempt the widget is
 drawn fresh.
 
 The widget is also shown from the moment the page loads when Kiln already
-knows it will be needed: the visitor's address is past its threshold,
-registration is set to **always**, or a form submitted without JavaScript was
+knows it will be needed: the visitor's address or network is past its
+threshold, registration is set to **always**, or a form submitted without JavaScript was
 refused (the page then opens at `/sign-in?challenge=1` or
 `/register?challenge=1` with the reason as a message at the top).
 
@@ -308,7 +315,7 @@ if the defaults do not suit you:
 ```elixir
 config :kiln_cms, KilnCMS.Challenge,
   account_threshold: 3,                  # attempts on one email address
-  ip_threshold: 5,                       # failed sign-ins from one IP address
+  ip_threshold: 5,                       # failed sign-ins from one IP address (an IPv6 /64)
   ip_window: :timer.minutes(15),
   ip_closed_after: 20,                   # see "When the provider is down"; ip_threshold * 4 when unset
   registration_threshold: 2,             # registrations from one IP address
@@ -335,6 +342,130 @@ One more key belongs in `config/dev.exs` only, where Kiln already sets it:
 `test_keys: true` lets Cloudflare's test keys pass on a development machine
 (see [Trying it on a development machine](#trying-it-on-a-development-machine)).
 A release ignores it and warns at boot.
+
+## Failed sign-ins across many accounts
+
+Besides the per-account and per-address counts above, Kiln counts failed
+password sign-ins across accounts: per network and for the whole
+installation. It is a monitoring signal with one browser-side effect. It
+never refuses a sign-in by itself, and it is counted whether or not a
+provider is configured.
+
+### What is counted
+
+- **Which failures.** A password sign-in that failed on the credentials: a
+  wrong password, or an email address with no account. Both are counted the
+  same way, so the count says nothing about which addresses have accounts.
+  An attempt refused for want of a check, or refused because the account's
+  sign-in budget is spent, is not counted. Failures on `/sign-in` and on
+  `POST /api/auth/sign_in` both count.
+- **Counted three ways.** Per email address as typed (`Bob@example.com` and
+  `bob@example.com` are one address), per network, and across the
+  installation. A network is the visitor's IPv4 `/24` or IPv6 `/56`; an
+  IPv4-mapped IPv6 address counts as its IPv4 address. Many failures on one
+  address count once toward the address counts below; each one still counts
+  toward the installation's total of failures.
+- **Resolved, not forgotten.** A failure is resolved when the same email
+  address then signs in: the password is right (the first step of a two-step
+  sign-in counts), a password reset is completed, the second factor is
+  accepted, or a passkey signs in. Resolving it from another network resolves
+  it for the installation but not for the network it failed from. Signing in
+  to an account that never failed resolves nothing. So forty people behind
+  one office network who each mistype once and then sign in leave that
+  network at zero.
+- **Not a network.** Loopback, private (`10.0.0.0/8`, `172.16.0.0/12`,
+  `192.168.0.0/16`), the shared address space inside a carrier-grade NAT
+  (`100.64.0.0/10`), unique-local (`fc00::/7`) and link-local addresses, and
+  every range in `TRUSTED_PROXIES`, are never counted as a network: such an
+  address is usually a proxy's, and one network would then be everyone.
+  Failures from them still count for the installation. The public address a
+  carrier-grade NAT presents is an ordinary address, and its `/24` is a
+  network like any other.
+
+The counts live in fixed 15-minute windows on the database clock, like the
+other sign-in counts. When the database cannot answer, each node counts on
+its own until it can.
+
+### What it does
+
+| When, in one 15-minute window | What happens |
+|---|---|
+| A network has failed sign-ins on **10** different email addresses that none of them has resolved | On `/sign-in`, every password sign-in from that network needs the check, and the widget is shown from the moment the page loads. Only where the check applies at all: a usable provider, with `CHALLENGE_SIGN_IN` not `off`. `POST /api/auth/sign_in` never reads this count, even with `CHALLENGE_API_SIGN_IN` on. With no provider, nothing is asked. |
+| The installation has **50** different email addresses with an unresolved failure, or **500** failures in all | The instance security log records **Failed sign-ins across many accounts** (`sign_in_velocity_exceeded`), at most once per window across every node, and every platform admin gets the platform alert `sign_in_velocity`, at most once an hour. Nothing is refused. |
+
+Failures on the API count toward a network like the browser's, so they can
+make `/sign-in` ask for the check on that network.
+
+### Respond to a failed sign-in alert
+
+You need to be a platform admin.
+
+1. The alert arrives as a bell notification in the default site's console,
+   "Failed sign-ins on many accounts across the installation", and an email
+   whose subject is "Security alert on (site name): Failed sign-ins on many
+   accounts across the installation", naming the default site. Its link
+   opens the instance security log.
+2. Open **Security log**, then **Instance log**
+   (`/editor/instance-security-log`). Set **Event** to **Failed sign-ins
+   across many accounts**. Each row has these details:
+   - `failures`: failed sign-ins across the installation in the window so
+     far;
+   - `distinct`: email addresses with an unresolved failure, present only
+     when that count is the one that crossed its threshold;
+   - `window_minutes`: the length of the window (15);
+   - `challenge`: the challenge configuration in effect. `enforced` means
+     a usable provider: `/sign-in` is checked for its network, account and
+     address, and `POST /api/auth/sign_in` per account and address (never
+     per network); `api_exempt` means the browser is challenged and the API
+     is not (`CHALLENGE_API_SIGN_IN` off);
+     `no_provider` means nothing can be challenged (no usable provider, or
+     `CHALLENGE_SIGN_IN=off`).
+
+   The event names no address, network or account.
+3. If `challenge` is `no_provider`, nothing slows the failures down beyond
+   each account's own sign-in budget. Set up a provider:
+   [Turn on human verification](#turn-on-human-verification).
+4. If `challenge` is `api_exempt` and every client that signs in through the
+   API can draw the widget, turn on `CHALLENGE_API_SIGN_IN` (see
+   [For API clients](#for-api-clients)). The API sign-in then gets the
+   per-account and per-address checks; it still never gets the network one.
+5. Open each site's **Security log** to see the failed sign-ins themselves
+   (**Failed sign-in**, `sign_in_failed`), which carry the client address.
+
+An installation that serves many people can cross these thresholds in
+normal use. A platform admin can turn the alert off on **Security alerts**
+(see [security-alerts.md](security-alerts.md#turn-off-alerts-for-failed-sign-ins-across-many-accounts));
+the instance log keeps recording the event.
+
+### Change the failed sign-in thresholds
+
+These are not environment variables either. Set them in your project's
+Elixir config:
+
+```elixir
+config :kiln_cms, KilnCMS.Accounts.SignInVelocity,
+  window: :timer.minutes(15),       # the counting window
+  network_challenge: 10,            # unresolved addresses from one network before /sign-in asks
+  instance_distinct: 50,            # unresolved addresses across the installation before the alert
+  instance_failures: 500            # failed sign-ins across the installation before the alert
+```
+
+A value that is not a positive whole number is ignored and the default
+used. The alert is never sent more than once an hour, or once per `window`
+when that is longer. While a check is on, or no provider is set, the
+thresholds in effect are in the facts of the **Human verification** check
+in the [posture JSON](security-posture.md#monitor-the-posture-from-a-script):
+`failed_sign_in_network_threshold`, `failed_sign_in_instance_threshold`,
+`failed_sign_in_instance_failures` and `failed_sign_in_window_minutes`.
+
+### What can go wrong with the failed sign-in count
+
+| You see | Meaning |
+|---|---|
+| Everyone on one office or school network gets the check on `/sign-in`, though each person only signs in | Ten or more different email addresses failed from that network in the window and haven't signed in since: from people there, or from a script using the same `/24`. The check stops once enough of them sign in, or when the window ends. Passkeys and sign-in links never ask. |
+| Everyone everywhere gets the check on `/sign-in` | Kiln sees every visitor at one public address: a proxy or load balancer in front of it that Kiln does not trust, so it reads the proxy's address. List the proxy in `TRUSTED_PROXIES` (or set `CLIENT_IP_HEADER` on a platform that has one); see [environment-variables.md](environment-variables.md). |
+| The network check never applies, though the installation alert fires | Kiln sees visitors at a private address or one in `TRUSTED_PROXIES`, which are never a network. The same fix as the row above gives Kiln the visitors' own addresses. |
+| The alert never arrives | It was turned off on **Security alerts**, or security alerts are off for the deployment. The instance log still records the event. If the log has no event either, look for "Security alerts: the failed sign-in signal was not recorded (...)" in the application log. |
 
 ## When the provider is down
 
@@ -616,7 +747,11 @@ list, or move the list to `config :kiln_cms, :filter_parameters`.
 
 `POST /api/auth/sign_in` is **unchanged** unless the operator sets
 `CHALLENGE_API_SIGN_IN=true`. With it off, the endpoint is never challenged,
-whatever its counters say. Turn it on only when every client that signs in
+whatever its counters say. With it on, the endpoint gets the per-account and
+per-address checks, never the per-network one
+([Failed sign-ins across many accounts](#failed-sign-ins-across-many-accounts)).
+While a provider is configured and this is off, the **Human verification**
+check on **Security posture** says **Review**. Turn it on only when every client that signs in
 through the API can draw the provider's widget and send its token. A server-side
 integration should use an API key instead.
 
@@ -972,7 +1107,7 @@ is not fully configured, has the same effect on forms.
 | "The human-verification check is unavailable right now." on sign-in or registration, and the log says "Human verification could not run on this node (...)" | This server could not run the check. The log names the reason. Look it up in [When this server cannot run the check](#when-this-server-cannot-run-the-check). Don't assume another way to sign in will work until it is fixed. |
 | The boot log says "Human verification is configured, but this server's CA certificates could not be loaded at boot", or that they "were still loading after the time boot waits for them" | Check that the server has a CA bundle, and its open-file limit. See [Certificates are loaded at boot](#certificates-are-loaded-at-boot). |
 | "The human-verification check is unavailable right now." on sign-in, and the log says "Human verification is unavailable (...)" | The provider is down and this IP address has 20 or more failed sign-ins in 15 minutes. A passkey or a sign-in link still works. The log says "Human verification is unavailable (...); refusing password sign-ins from client addresses past the failure threshold until the provider answers." at most once a minute per node. |
-| An office or school gets the check on every sign-in | Everyone behind one shared IP address (NAT) shares the address count: more than 5 failed sign-ins among them in 15 minutes and everyone there gets the check. See [Things to know](#things-to-know). |
+| An office or school gets the check on every sign-in | Everyone behind one shared IP address (NAT) shares the address count: more than 5 failed sign-ins among them in 15 minutes and everyone there gets the check. On `/sign-in`, everyone on one network also shares the network count. See [Things to know](#things-to-know) and [What can go wrong with the failed sign-in count](#what-can-go-wrong-with-the-failed-sign-in-count). |
 
 ### Trying it on a development machine
 
@@ -1052,15 +1187,23 @@ deployment.
 
 ## Things to know
 
-- **Shared addresses.** The IP count is per address, so an office, school or
-  mobile network behind one address shares it. More than 5 failed sign-ins
-  from there in 15 minutes and everyone there sees the check for the rest of
-  the window. During a provider outage, 20 failures from there refuse
-  password sign-in for that address; passkeys and sign-in links keep working.
+- **Shared addresses.** The IP count is per address (per `/64` for IPv6),
+  so an office, school or mobile network behind one address shares it. More
+  than 5 failed sign-ins from there in 15 minutes and everyone there sees the
+  check for the rest of the window. During a provider outage, 20 failures
+  from there refuse password sign-in for that address; passkeys and sign-in
+  links keep working.
+- **A right password hands back only its own free attempt.** A successful
+  password sign-in gives the address back the free attempt that same attempt
+  used, in the current window. An attempt that used none (the API sign-in with
+  `CHALLENGE_API_SIGN_IN` off, say) gives nothing back, and nothing is given
+  back once the address has failed 5 times in the window.
 - **API failures count toward the outage limit.** Failed sign-ins on
   `POST /api/auth/sign_in` count toward the 20-failure limit for their IP
-  address even when `CHALLENGE_API_SIGN_IN` is off. They do not make the
-  browser form ask for a check.
+  address even when `CHALLENGE_API_SIGN_IN` is off. They do not count toward
+  the address's 5 free attempts. They do count toward their network's
+  failed sign-ins, so they can make `/sign-in` ask for a check on that
+  network ([Failed sign-ins across many accounts](#failed-sign-ins-across-many-accounts)).
 - **A refused attempt costs nothing.** An attempt refused for want of a check
   does not use up the account's sign-in budget, so an attacker who never
   solves one cannot lock the owner out with it.
@@ -1079,16 +1222,25 @@ deployment.
   [The security log](security-events.md).
 - **Metrics.** `kiln_cms.challenge.decision.count`,
   `kiln_cms.challenge.verify.stop.*` and `kiln_cms.challenge.probe.stop.*`; see
-  [Observability](observability.md#human-verification).
+  [Observability](observability.md#human-verification). The failed sign-in
+  count emits `[:kiln_cms, :sign_in, :velocity]`; see
+  [Observability](observability.md#failed-sign-ins-across-many-accounts).
 - **Upgrading and rolling back.** Sign-in and registration need no
   migration. The form setting adds a `challenge` column to `forms` and to
   `form_submissions` (`mix ash.migrate`). Nothing changes until a provider is
   configured, and rolling the pin back simply stops asking, on forms too:
   a form that asked for a check acts on every submission again. The outage
   probe needs nothing either; an older release simply does not send it.
+  The failed sign-in count across accounts needs no migration either. From
+  the release that added it, the per-address count is kept per `/64` for
+  IPv6 under a new key, so every address's count starts again at zero in the
+  window the upgrade lands in, and again after a rollback.
 - **Rolling deploys.** Each node decides by its own release and has its own
   `outage_window`, so while a deploy runs, two nodes can treat the same problem
   differently. An older release can count a check it could not run, or a
-  failed lookup, as the provider being down.
+  failed lookup, as the provider being down. Until every node runs the
+  release with the failed sign-in count across accounts, old and new nodes
+  keep separate per-address counts, and only new nodes count failed sign-ins
+  per network and for the installation.
 
 See also the [threat model](threat-model.md#human-verification-2249).

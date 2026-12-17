@@ -180,10 +180,15 @@ defmodule KilnCMS.Accounts.WebAuthn do
   and `"client_data_json"`, base64url-encoded. Fails closed on unknown
   credentials, verification errors, and signature-counter regressions
   (a cloned-authenticator signal).
+
+  `context` is the request context the sign-in action runs with
+  (`KilnCMS.Security.AuthEvents.context/1`): the client address in it lets
+  the sign-in resolve the address's failed password sign-ins per network
+  (`KilnCMS.Accounts.SignInVelocity.release/2`).
   """
-  @spec authenticate(Wax.Challenge.t(), map()) ::
+  @spec authenticate(Wax.Challenge.t(), map(), map()) ::
           {:ok, KilnCMS.Accounts.User.t()} | {:error, term()}
-  def authenticate(challenge, payload) do
+  def authenticate(challenge, payload, context \\ %{}) do
     with {:ok, credential_raw} <- decode(payload["credential_id"]),
          {:ok, auth_data_bin} <- decode(payload["authenticator_data"]),
          {:ok, signature} <- decode(payload["signature"]),
@@ -201,7 +206,7 @@ defmodule KilnCMS.Accounts.WebAuthn do
          :ok <- user_verified(auth_data),
          :ok <- check_sign_count(passkey, auth_data.sign_count) do
       bump_usage(passkey, auth_data.sign_count)
-      sign_in(passkey.user_id)
+      sign_in(passkey.user_id, context)
     else
       :error -> {:error, :invalid_encoding}
       {:error, _reason} = error -> error
@@ -370,16 +375,20 @@ defmodule KilnCMS.Accounts.WebAuthn do
 
   defp bump_usage(passkey, sign_count) do
     # authorize?: false — ceremony-only bookkeeping on the credential that just
-    # verified; there is no signed-in actor until `sign_in/1` below.
+    # verified; there is no signed-in actor until `sign_in/2` below.
     Accounts.bump_passkey_usage(passkey, %{sign_count: sign_count}, authorize?: false)
   end
 
   # The dedicated sign-in read mints the session token (metadata) exactly like
   # the built-in strategies — see User.sign_in_with_passkey.
-  defp sign_in(user_id) do
+  defp sign_in(user_id, context) do
     # authorize?: false — the sign-in itself: the verified assertion is the
     # grant, and the action is system-only (see the domain).
-    case Accounts.complete_passkey_sign_in(user_id, authorize?: false, not_found_error?: false) do
+    case Accounts.complete_passkey_sign_in(user_id,
+           authorize?: false,
+           not_found_error?: false,
+           context: context
+         ) do
       {:ok, %KilnCMS.Accounts.User{} = user} -> {:ok, user}
       _ -> {:error, :account_unavailable}
     end

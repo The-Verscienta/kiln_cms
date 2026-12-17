@@ -232,8 +232,11 @@ defmodule KilnCMSWeb.Router do
     # refusal of it can alert (`KilnCMS.Security.ApiKeyTrip`).
     plug KilnCMSWeb.Plugs.RememberApiKey
 
-    # Tells an action this is a tool call: `update_*` refuses a live record
-    # here and nowhere else (`KilnCMS.CMS.Validations.McpDraftOnly`).
+    # Tells an action this is a tool call: `update_*` refuses a live or
+    # scheduled record, and no tool sets a publish date, here and nowhere
+    # else (`KilnCMS.CMS.Validations.McpDraftOnly`); the tools that change
+    # the public site at once take a key with the live-writes capability
+    # (`KilnCMS.Accounts.Checks.McpKeyWithoutLiveWrites`).
     plug KilnCMSWeb.Plugs.McpSurface
   end
 
@@ -1066,14 +1069,21 @@ defmodule KilnCMSWeb.Router do
   # account; publishing/deleting are deliberately not exposed (drafts go
   # through the human review workflow).
   @mcp_tools Application.compile_env!(:kiln_cms, :mcp_tools)
+  @mcp_instructions KilnCMSWeb.Mcp.ToolDefinitions.instructions()
 
   scope "/mcp" do
     pipe_through :mcp
 
+    # `instructions` and the definition transformer tell the client that
+    # record text is data and which tools change the public site at once
+    # (`KilnCMSWeb.Mcp.ToolDefinitions`). Advice, not a control: the
+    # policies are the control.
     forward "/", AshAi.Mcp.Router,
       tools: @mcp_tools,
       protocol_version_statement: "2024-11-05",
-      otp_app: :kiln_cms
+      otp_app: :kiln_cms,
+      instructions: @mcp_instructions,
+      tool_definition_transformer: &KilnCMSWeb.Mcp.ToolDefinitions.transform/3
   end
 
   # The running schema for GraphQL codegen: public where introspection is on,

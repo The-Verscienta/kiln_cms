@@ -15,7 +15,8 @@ defmodule KilnCMS.Webhooks.SlackFormat do
     * a security alert, summary or notice: its headline
       (`KilnCMS.Security.AlertText.headline/1`, in English, like the email),
       the site, when, and a link to the security log (or, for a notice, the
-      alert settings);
+      alert settings; for a shortened security log retention, both windows
+      and the security log);
     * a `"ping"`: "KilnCMS webhook test for `Site`", or "KilnCMS webhook
       test" when the payload names no site (`KilnCMS.Webhooks.DeliveryWorker`
       fills it in from the endpoint's site first). Never the endpoint's URL,
@@ -73,7 +74,7 @@ defmodule KilnCMS.Webhooks.SlackFormat do
     english(fn ->
       headline = data |> AlertText.details() |> code_ip() |> AlertText.headline()
       site = code(get(data, "site_name"))
-      link = link(get(data, "console_url"), link_text(phase))
+      link = link(get(data, "console_url"), link_text(phase, data))
 
       lines =
         [
@@ -87,7 +88,7 @@ defmodule KilnCMS.Webhooks.SlackFormat do
 
       text =
         escape("Security alert on #{site}: #{headline}") <>
-          fallback_link(get(data, "console_url"), link_text(phase))
+          fallback_link(get(data, "console_url"), link_text(phase, data))
 
       %{
         text: text,
@@ -132,16 +133,45 @@ defmodule KilnCMS.Webhooks.SlackFormat do
     end
   end
 
-  # The kinds turned off, named as their checkboxes are (#3495).
   defp detail("notice", data) do
+    if retention_notice?(data), do: retention_detail(data), else: kinds_detail(data)
+  end
+
+  # A shortened security log retention: both windows, `0` being forever.
+  defp retention_detail(data) do
+    escape(
+      "Events are now kept #{retention(get(data, "days"))}; " <>
+        "before, #{retention(get(data, "previous_days"))}"
+    )
+  end
+
+  # The kinds turned off, named as their checkboxes are (#3495).
+  defp kinds_detail(data) do
     case data |> get("kinds") |> List.wrap() |> Enum.map_join(", ", &AlertText.setting_label/1) do
       "" -> nil
       kinds -> escape("Turned off: #{kinds}")
     end
   end
 
-  defp link_text("notice"), do: "Open the security alerts settings"
-  defp link_text(_phase), do: "Open the security log"
+  defp link_text("notice", data) do
+    if retention_notice?(data),
+      do: "Open the security log",
+      else: "Open the security alerts settings"
+  end
+
+  defp link_text(_phase, _data), do: "Open the security log"
+
+  defp retention_notice?(data),
+    do:
+      get(data, "change") in [
+        "security_log_retention_lowered",
+        "site_security_log_retention_lowered"
+      ]
+
+  defp retention(0), do: "forever"
+  defp retention(1), do: "for 1 day"
+  defp retention(days) when is_integer(days), do: "for #{days} days"
+  defp retention(_unknown), do: "for an unknown time"
 
   defp link(url, text) when is_binary(url) and url != "",
     do: "<#{link_url(url)}|#{escape(text)}>"

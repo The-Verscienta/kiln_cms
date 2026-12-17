@@ -51,6 +51,19 @@ defmodule KilnCMS.Accounts.ApiKey do
   knows its scope signs it in again. Writes stay strict: no scope outside
   `Scope.known/0` can be minted.
 
+  ## Live writes (`:read_write` only)
+
+  A few MCP tools change the public site the moment they run, with no draft
+  and no review: `update_tag`, `update_category`, `create_content_link` and
+  `update_content_link`. A `:read_write` key may call them only when it was
+  minted with `live_writes: true` (off by default, set at mint, never changed
+  after). Without it those tools are not offered to the key
+  (`KilnCMS.Accounts.Checks.McpKeyWithoutLiveWrites`). The capability only
+  matters on `/mcp`: JSON:API and GraphQL keep their own rules. Every
+  taxonomy and payload-link write made with any key is recorded in the
+  security log as `:api_key_live_write`
+  (`KilnCMS.CMS.Changes.RecordApiKeyLiveWrite`).
+
   For a pure public-content integrator, mint a `:read` key on a dedicated
   `:viewer` account. For an LLM author, mint a `:read_write` key on an
   `:editor` account — its drafts still go through admin review to publish.
@@ -110,9 +123,10 @@ defmodule KilnCMS.Accounts.ApiKey do
     create :create do
       primary? true
       description "Mint an API key. The plaintext is returned once in metadata."
-      accept [:user_id, :name, :expires_at, :access, :rotatable_until]
+      accept [:user_id, :name, :expires_at, :access, :rotatable_until, :live_writes]
 
       validate KilnCMS.Accounts.Validations.DraftWriteKey
+      validate KilnCMS.Accounts.Validations.LiveWritesKey
 
       # The owner's row first, refusing an erased account (#2514). The foreign
       # key alone would wait for an erasure of a rejected registration and then
@@ -122,13 +136,17 @@ defmodule KilnCMS.Accounts.ApiKey do
       change {AshAuthentication.Strategy.ApiKey.GenerateApiKey,
               prefix: @prefix, hash: :api_key_hash}
 
-      # Audit log (#2241), in the transaction. The name and scope only, never the
-      # key or its hash.
+      # Audit log (#2241), in the transaction. The name, scope and capability
+      # only, never the key or its hash.
       change {KilnCMS.Security.Changes.Record,
               type: :api_key_created,
               target: fn record, _changeset -> {"api_key", record.id} end,
               metadata: fn record, _changeset ->
-                %{"name" => record.name, "scope" => record.access}
+                %{
+                  "name" => record.name,
+                  "scope" => record.access,
+                  "live_writes" => record.live_writes
+                }
               end}
     end
 
@@ -291,6 +309,13 @@ defmodule KilnCMS.Accounts.ApiKey do
       default :read
       constraints one_of: KilnCMS.Accounts.ApiKey.Scope.known()
     end
+
+    # `:read_write` only: may this key make MCP writes that change the public
+    # site at once — rename a tag or category, write a payload link
+    # (`KilnCMS.Accounts.Checks.McpKeyWithoutLiveWrites`). Off by default.
+    # Set at mint and immutable after, like `access`: no update action accepts
+    # it, so widening a credential means minting a new one.
+    attribute :live_writes, :boolean, allow_nil?: false, default: false, public?: true
 
     # Keys are always expiring — no immortal credentials.
     attribute :expires_at, :utc_datetime_usec, allow_nil?: false, public?: true

@@ -112,6 +112,28 @@ defmodule KilnCMS.Accounts.AccountThrottle do
   every refusal is logged so an operator can see recovery being suppressed
   rather than guess at it.
 
+  ## A site's invitations spend that site's share
+
+  Invitations are the one mail budget a site admin can charge, so each site's
+  invitations spend that site's own budget for the address, and a platform
+  admin's spend the operator's. The budget is split by who sends:
+
+    * a platform admin spends `allow_mail?(:invitation, address)`, the
+      operator's share, which no site's sends touch;
+    * anyone else spends `allow_site_invitation?/2`: the site's own share of
+      the address, `invitation_site_mail_budget` per mail window (default:
+      `mail_budget`), and then a ceiling across all sites,
+      `invitation_tenant_ceiling` (default: four shares), which bounds the
+      invitations one address receives from all sites together.
+
+  Each site's **first** invitation to an address in a window goes whatever
+  the ceiling, and is counted against it. A send the ceiling refuses is
+  handed back to the site's share, so the share counts only invitations that
+  were sent.
+
+  Both site buckets key on the mailbox (`KilnCMS.Mail.canonical_mailbox/1`),
+  so `victim+1@` and `victim@` spend one share and one ceiling.
+
   ## Scope: the cluster, not the node (#1619)
 
   Every budget here lives in `KilnCMS.Accounts.ThrottleStore` — a counter table
@@ -193,7 +215,8 @@ defmodule KilnCMS.Accounts.AccountThrottle do
   @buckets ~w(signin challenge:free_signin signin:breached_block 2fa signin:alert signin:breach-alert 2fa:alert 2fa:settings-alert mail:password_reset mail:magic_link mail:registration_notice
                mail:invitation mail:membership_notice mail:sign_in_unlock mail:enrolment_proof
                mail:confirmation_resend
-               passkey:register mail:invitation_sender)
+               passkey:register mail:invitation_sender mail:invitation:site
+               mail:invitation:tenants)
 
   @mail_budget 5
   @mail_window :timer.hours(1)
@@ -222,6 +245,13 @@ defmodule KilnCMS.Accounts.AccountThrottle do
   # receives; this bounds what one sender, a site admin included, can make the
   # instance mail out. Thirty an hour is a team onboarded by hand.
   @invitation_sender_budget 30
+
+  # A site's invitations to one address are charged to that site's share
+  # first, then to a ceiling across every site (see the moduledoc). The share
+  # defaults to `mail_budget`; the ceiling to this many shares.
+  @invitation_tenant_ceiling_shares 4
+  @site_invitation_bucket "mail:invitation:site"
+  @tenant_invitation_bucket "mail:invitation:tenants"
 
   @mail_purposes [
     :password_reset,
@@ -435,10 +465,11 @@ defmodule KilnCMS.Accounts.AccountThrottle do
   Whether the person `sender_id` may send another invitation (#2451),
   consuming that budget if so: `invitation_sender_budget` sends per mail
   window, keyed on the sender's account rather than the address. Charged by
-  `KilnCMS.Accounts.Changes.SendInvitation` beside the per-address
-  `allow_mail?(:invitation, address)`, so a site admin cannot spend the
-  instance's mail reputation by inviting address after address. A refusal is
-  logged, as for the per-address budget.
+  `KilnCMS.Accounts.Changes.SendInvitation` before the per-address budget
+  (`allow_mail?(:invitation, address)` for a platform admin,
+  `allow_site_invitation?/2` for anyone else), so a site admin cannot spend
+  the instance's mail reputation by inviting address after address. A refusal
+  is logged, as for the per-address budget.
   """
   @spec allow_invitation_from?(String.t()) :: boolean()
   def allow_invitation_from?(sender_id) when is_binary(sender_id) do
@@ -460,6 +491,117 @@ defmodule KilnCMS.Accounts.AccountThrottle do
         false
     end
   end
+
+  @doc """
+  Whether a site may send another invitation to `address` (#2451), charging
+  that site's share of the address and, if the share admits it, the ceiling
+  across all sites. For every invitation not sent by a platform admin; a
+  platform admin's spend `allow_mail?(:invitation, address)` instead, and
+  never charge or meet the ceiling. See the moduledoc's "A site's invitations
+  spend that site's share".
+
+  `org_id` is the invitation's site. `:allow`, or `{:refused, which}`:
+
+    * `:site_share` — this site has sent the address
+      `invitation_site_mail_budget` invitations in the mail window. The
+      ceiling is not charged: nothing goes out;
+    * `:ceiling` — the sites together have sent the address
+      `invitation_tenant_ceiling` invitations in the window. Never for this
+      site's first invitation to the address in the window, which the ceiling
+      always lets through (and counts). The site's share is handed back, so
+      it counts only invitations that were sent.
+
+  Both keyed on the mailbox (`KilnCMS.Mail.canonical_mailbox/1`), so a
+  `+tag` spends the plain address's share. Every call charges the site's
+  share, a refused one included, except one the ceiling refuses. A refusal is logged with the site and the bucket, never the
+  address.
+  """
+  @spec allow_site_invitation?(String.t(), String.t() | Ash.CiString.t()) ::
+          :allow | {:refused, :site_share | :ceiling}
+  def allow_site_invitation?(org_id, address) when is_binary(org_id) do
+    mailbox = KilnCMS.Mail.canonical_mailbox(address)
+
+    case ThrottleStore.hit(
+           @site_invitation_bucket,
+           digest(site_subject(org_id, mailbox)),
+           mail_window(),
+           invitation_site_mail_budget()
+         ) do
+      {:allow, count} ->
+        charge_tenant_ceiling(org_id, mailbox, count == 1)
+        |> refund_site_share_on_ceiling(org_id, mailbox)
+
+      {:deny, retry_after_ms} ->
+        Logger.warning(
+          "Refused an invitation from site #{org_id}: the site's per-address " <>
+            "budget (#{@site_invitation_bucket}) is spent, " <>
+            "#{div(retry_after_ms, 1000)}s remaining."
+        )
+
+        {:refused, :site_share}
+    end
+  end
+
+  # The site's share counts only invitations that were sent: a send the
+  # ceiling refuses hands its unit back.
+  defp refund_site_share_on_ceiling({:refused, :ceiling} = refused, org_id, mailbox) do
+    ThrottleStore.refund(
+      @site_invitation_bucket,
+      digest(site_subject(org_id, mailbox)),
+      mail_window()
+    )
+
+    refused
+  end
+
+  defp refund_site_share_on_ceiling(verdict, _org_id, _mailbox), do: verdict
+
+  # Charged only once the site's share admits the send, so a refused attempt
+  # never charges the ceiling. A site's first send in the window passes even
+  # over the ceiling.
+  defp charge_tenant_ceiling(org_id, mailbox, first_in_window?) do
+    case ThrottleStore.hit(
+           @tenant_invitation_bucket,
+           digest(mailbox),
+           mail_window(),
+           invitation_tenant_ceiling()
+         ) do
+      {:allow, _count} ->
+        :allow
+
+      {:deny, _retry_after_ms} when first_in_window? ->
+        Logger.info(
+          "Let an invitation from site #{org_id} past the cross-site per-address " <>
+            "ceiling (#{@tenant_invitation_bucket}): it is the site's first to the " <>
+            "address this window."
+        )
+
+        :allow
+
+      {:deny, retry_after_ms} ->
+        Logger.warning(
+          "Refused an invitation from site #{org_id}: the cross-site per-address " <>
+            "ceiling (#{@tenant_invitation_bucket}) is spent, " <>
+            "#{div(retry_after_ms, 1000)}s remaining. If this repeats, sites may " <>
+            "be mailing one inbox together."
+        )
+
+        {:refused, :ceiling}
+    end
+  end
+
+  @doc """
+  Clears this site's invitation share for `address`, and the ceiling across
+  sites for it (a test seam).
+  """
+  @spec forget_site_invitation(String.t(), String.t() | Ash.CiString.t()) :: :ok
+  def forget_site_invitation(org_id, address) when is_binary(org_id) do
+    mailbox = KilnCMS.Mail.canonical_mailbox(address)
+    drop(@site_invitation_bucket, site_subject(org_id, mailbox))
+    drop(@tenant_invitation_bucket, mailbox)
+  end
+
+  defp site_subject(org_id, mailbox), do: "#{org_id}:#{mailbox}"
 
   @doc "Clears this sender's invitation budget (a test seam)."
   @spec forget_invitation_sender(String.t()) :: :ok
@@ -582,6 +724,10 @@ defmodule KilnCMS.Accounts.AccountThrottle do
   that can withhold something a legitimate user asked for, so it must not be
   silent to the operator (it stays silent to the *requester*, who may be an
   attacker probing for accounts).
+
+  `:invitation` is the platform admins' share of an address only. Every other
+  invitation is charged to its site's share (`allow_site_invitation?/2`), so
+  no site's sends spend this one.
   """
   @spec allow_mail?(purpose(), String.t()) :: boolean()
   def allow_mail?(purpose, identifier) when purpose in @mail_purposes do
@@ -657,6 +803,8 @@ defmodule KilnCMS.Accounts.AccountThrottle do
       enrolment_proof_mail_budget: @enrolment_proof_mail_budget,
       confirmation_resend_mail_budget: @confirmation_resend_mail_budget,
       invitation_sender_budget: @invitation_sender_budget,
+      invitation_site_mail_budget: @mail_budget,
+      invitation_tenant_ceiling: @invitation_tenant_ceiling_shares * @mail_budget,
       passkey_registration_budget: @passkey_registration_budget,
       passkey_registration_window: @passkey_registration_window,
       alert_window: @alert_window
@@ -667,7 +815,9 @@ defmodule KilnCMS.Accounts.AccountThrottle do
   # Test seam: forget everything about an identifier, so a suite can assert on a
   # deterministic budget without waiting out a real window.
   #
-  # Covers only the buckets keyed on a submitted email address. The two keyed on
+  # Covers only the buckets keyed on a submitted email address, and of the
+  # site invitation buckets only the ceiling: a site's share is keyed on the
+  # site as well, so `forget_site_invitation/2` clears it. The two keyed on
   # a user id are a different subject entirely, so they are cleared through
   # `forgive_second_factor/1` and `forget_second_factor_alert/1` rather than
   # folded in here — the alternative deletes a `2fa:<hash of an email>` row that
@@ -679,6 +829,7 @@ defmodule KilnCMS.Accounts.AccountThrottle do
     drop("signin:breach-alert", identifier)
 
     Enum.each(@mail_purposes, &drop("mail:#{&1}", identifier))
+    drop(@tenant_invitation_bucket, KilnCMS.Mail.canonical_mailbox(identifier))
   end
 
   @doc """
@@ -719,6 +870,17 @@ defmodule KilnCMS.Accounts.AccountThrottle do
 
   defp mail_budget(_purpose), do: config(:mail_budget, @mail_budget)
   defp mail_window, do: config(:mail_window, @mail_window)
+
+  defp invitation_site_mail_budget,
+    do: config(:invitation_site_mail_budget, config(:mail_budget, @mail_budget))
+
+  defp invitation_tenant_ceiling,
+    do:
+      config(
+        :invitation_tenant_ceiling,
+        @invitation_tenant_ceiling_shares * invitation_site_mail_budget()
+      )
+
   defp alert_window, do: config(:alert_window, @alert_window)
   defp second_factor_budget, do: config(:second_factor_budget, @second_factor_budget)
   defp second_factor_window, do: config(:second_factor_window, @second_factor_window)

@@ -168,15 +168,60 @@ Responses other than the file:
 
 ## Set how long events are kept
 
-On the same page, under **Retention**:
+You need to be an admin on the site. On the same page, under **Retention**:
 
-1. Type a whole number in **Keep events for (days)**. `0` keeps events forever.
-   The maximum is 36500.
+1. Type a whole number in **Keep events for (days)**: `0` keeps events
+   forever; any other value must be at least the server's minimum (90 days
+   unless the operator changed it) and at most 36500. The hint under the field
+   gives the minimum in force: "0 keeps them forever; otherwise at least 90
+   days."
 2. Select **Save**. You see "Retention saved." and the sentence above the form
-   reads "Events are deleted N days after they happen."
+   reads "Events are deleted N days after they happen." If the new window is
+   shorter than the old one, the message is "Retention saved. The site's
+   administrators were notified." instead (see
+   [Shortening the window notifies the admins](#shortening-the-window-notifies-the-admins)).
 
-The default is **365 days**, and a site that never saved a value gets it.
-An invalid value shows "Enter a whole number of days from 0 to 36500."
+The default is **365 days**, and a site that never saved a value gets it. A
+value below the minimum, above 36500 or not a whole number shows "Enter 0, or
+a whole number of days from 90 to 36500." with the minimum in force.
+
+### Minimum retention
+
+The minimum is the operator's, `KILN_SECURITY_LOG_MIN_RETENTION_DAYS`
+([environment-variables.md](environment-variables.md), 90 when unset). No
+account can save a window below it from the console or any other path,
+platform admins included, and no page lowers it. The prune job never deletes
+an event younger than it, whatever a site's setting says.
+
+A site that saved a window below the minimum before it applied keeps events
+for the minimum. The page shows the window in force ("Events are deleted 90
+days after they happen.") and, under it, "This site's setting of 30 days is
+below the server's minimum of 90 days; events are kept 90 days." The field
+shows the window in force, so **Save** with it unchanged stores the minimum;
+the stored value below it cannot be saved again. If the operator raises the minimum above 365, a site that never saved
+a value keeps events for the minimum.
+
+### Shortening the window notifies the admins
+
+Every save, and every reset of the window to the default
+(`CMS.reset_site_security_log`, which no page offers), records
+`security_log_retention_changed` in the log (see
+[What is recorded](#what-is-recorded)). A save that shortens the window in
+force, such as 365 to 90 or forever (`0`) to 400, also sends a notice that no
+setting or mute turns off:
+
+- the site's member admins (the platform admins when it has none) get it by
+  bell and email, and the site's webhooks subscribed to
+  `security.alerts_silenced` get it too;
+- when the site has member admins of its own, every platform admin also gets
+  a platform notice naming the site.
+
+The email's subject is "The security log on *site* now keeps events for less
+time", and it gives both windows and links to the site's **Security log**.
+The notices are written with the save: if they cannot be written, the save is
+refused with "The retention window could not be saved." and nothing changes.
+Lengthening the window, or saving it unchanged, notifies nobody. See
+[Silencing notices](security-alerts.md#silencing-notices).
 
 **Retention 0 keeps raw IP addresses and browser details of everyone who signs
 in indefinitely.** The page says so in a warning while the value is 0. Keep 0
@@ -212,9 +257,10 @@ admin downloading one of a backup's files (`backup_downloaded`; part of
 (`platform_alerts_changed`), a platform admin signing everyone out on
 every site (`all_sessions_revoked_everywhere`; #2491), and a platform admin
 approving an account held after a database restore
-(`restore_hold_approved`), and a platform admin resetting a person's two-step
+(`restore_hold_approved`), a platform admin resetting a person's two-step
 sign-in (`second_factor_reset`; #2536, which is also written to the site's
-log). A site's log is readable by that
+log), and failed password sign-ins across many accounts of the installation
+(`sign_in_velocity_exceeded`, with no person behind it). A site's log is readable by that
 site's admins, who need not be platform admins, so these go to a separate
 **instance security log** instead (#2541).
 
@@ -271,9 +317,10 @@ platform admin was viewing), and `api_key_reuse_detected` and
 `api_key_rate_limited` for a key whose owner has no single site (the default
 site's). See "Which site's log" below.
 
-Only one instance event raises a [security alert](security-alerts.md):
+Two instance events raise a [security alert](security-alerts.md):
 `backup_destination_host_key_mismatch`, as the platform alert
-`backup_host_key_changed`. A platform notice is not an alert: the platform
+`backup_host_key_changed`, and `sign_in_velocity_exceeded`, as the platform
+alert [`sign_in_velocity`](security-alerts.md#failed-sign-ins-across-many-accounts). A platform notice is not an alert: the platform
 notices sent for `platform_alerts_changed` (when it turns a kind off) and
 `all_sessions_revoked_everywhere` are written by the act itself, beside its
 event ([Platform notices](security-alerts.md#platform-notices)).
@@ -283,7 +330,8 @@ event ([Platform notices](security-alerts.md#platform-notices)).
 Every type below goes to a site's log except `backup_canceled`, the three
 `backup_schedule_*` types, the `backup_destination_*` types,
 `backup_downloaded`, `backup_hold_released`, `platform_alerts_changed`,
-`all_sessions_revoked_everywhere` and `restore_hold_approved`, which go to the
+`all_sessions_revoked_everywhere`, `restore_hold_approved` and
+`sign_in_velocity_exceeded`, which go to the
 [instance log](#the-instance-log). `second_factor_reset` goes to both: the
 log of the site whose console it was done on, and the instance log.
 
@@ -312,11 +360,13 @@ a type may carry only the keys below; anything else is dropped.
 | `invitation_revoked` | Invitation revoked | An admin revoked a pending invitation, or changed the tier or custom role of the person it names, or removed them, or added the address directly, which retires it | `role` |
 | `invitation_accepted` | Invitation accepted | Someone accepted an invitation to the site, whatever it changed: recorded beside the `role_granted` or `registration_approved` of the membership, and on its own when they already held the invited tier or a higher one. The person is the invitee | `outcome`, `role`, `via` |
 | `elevation_granted` | Temporary elevation granted | A time-boxed role was granted | `role`, `minutes`, `level`, `via` |
-| `api_key_created` | API key created | A key was minted, or a draft-write key was rotated into a new one | `name`, `scope`, `via` |
+| `api_key_created` | API key created | A key was minted, or a draft-write key was rotated into a new one | `name`, `scope`, `via`, `live_writes` |
 | `api_key_revoked` | API key revoked | A key was revoked by an admin, or when an invitation took over its unconfirmed account (a repeat revoke records nothing) | `name` |
+| `api_key_live_write` | Live change made with an API key | An API key created or changed a tag, category or tag group, or created, changed or deleted a payload link (`ContentLink`), on any surface: these are public the moment they commit. Every key, with or without [Live writes](mcp.md#live-writes); a person's own write in the console is not recorded. The person is the key's owner; the target is the record (target type `tag`, `category`, `tag_group` or `content_link`). Raises no security alert. See [API key live writes](#api-key-live-writes) | `key_id`, `key_name`, `surface`, `action`, `from_name`, `to_name`, `from_slug`, `to_slug`, `source_state`, `from_label`, `to_label` |
 | `sso_config_changed` | Single sign-on changed | The site's identity provider or a verified SSO domain was saved, verified or removed | `provider`, `change` |
 | `org_setting_changed` | Site setting changed | Any other site-level setting, or a blocked-address rule, was saved or removed. Also an admin's **Rename the key in these N entries too** in the form builder (#2344), with `setting` `form_entries` and the form as target, written only when an entry was renamed; never a field name | `setting` (the field-definition import adds `created`, `updated`, `deleted`, `prune`, `data_loss`; the form entries key rename adds `updated`, the number of entries renamed) |
-| `ip_auto_blocked` | Address blocked automatically | The [scanner guard](ip-blocking.md#block-scanners-automatically) temporarily blocked an address for racking up 404s or probing bait paths. The address is the event's IP; there is no acting person | `reason`, `count`, `window_minutes`, `block_minutes` |
+| `security_log_retention_changed` | Security log retention changed | The site's security log retention window was saved or reset to the default, by an admin or with no actor (the server). Every write, an unchanged one included. One that shortens the window in force also sends a notice ([Shortening the window notifies the admins](#shortening-the-window-notifies-the-admins)). The target is the site's retention setting (`site_security_log`) | `days`, `previous_days`, `effective_days`, `previous_effective_days`, `change`, `via` |
+| `ip_auto_blocked` | Address blocked automatically | The [scanner guard](ip-blocking.md#block-scanners-automatically) temporarily blocked an address for racking up 404s or probing bait paths. The address is the event's IP; there is no acting person | `reason`, `count`, `window_minutes`, `block_minutes`, `fetch_metadata` (see below) |
 | `session_idle_expired` | Signed out after inactivity | A browser session (with its remember-me cookie) was signed out by the site's [idle timeout](account-administration.md#sign-people-out-when-idle). The person is the account signed out | `timeout_minutes`, `tier`, `surface` |
 | `socket_session_ended` | Signed-out socket closed | A `/ws/gql` subscription socket was closed by the periodic re-check because the bearer JWT it opened with is no longer a live sign-in — revoked, deleted or expired, with no idle timeout involved. The person is the account the ended sign-in belonged to; the target is the session (target type `session`, no target id). Sampled: see below | `surface` |
 | `all_sessions_revoked` | Everyone signed out | An admin used [Sign out everyone](account-administration.md#sign-everyone-out); the target is the site (target type `organization`) | `count`, `except_self` |
@@ -348,6 +398,7 @@ a type may carry only the keys below; anything else is dropped.
 | `backup_downloaded` | Backup downloaded | A platform admin [downloaded one of a backup's local files](backups.md#download-the-files-of-a-backup) (part of #2225). Recorded once every check passed and before any byte is sent, once per download request, so a link used twice in its minute records two. A file that changed or went just before the send is not sent, and its event stays. In the instance log. The person is the admin; the target is the backup run (target type `backup_run`) | `stamp`, `file` (the file's name), `kind` (`db` or `media`), `bytes`, `node` (the node that served it) |
 | `backup_hold_released` | Backup hold released | A platform admin [released a failed operation's hold on a backup](backups.md#release-a-hold) (#2228), so the backup ages like any other. A hold that ends when its operation succeeds, or when nothing claims it, records no event. In the instance log. The person is the admin; the target is the hold (target type `backup_operation_hold`). Nothing starts a hold in this release, so there are none to release yet | `stamp`, `operation` (`empty_trash` or `delete_form`) |
 | `platform_alerts_changed` | Platform security alerts changed | A platform admin saved the platform's [security alert settings](security-alerts.md#turn-off-rate-limit-alerts-for-api-keys). In the [instance log](#the-instance-log), never a site's. The person is the admin; the target is the settings row (target type `platform_security_alerts`) | `disabled_kinds` |
+| `sign_in_velocity_exceeded` | Failed sign-ins across many accounts | Failed password sign-ins (a wrong password, or an email address with no account) across the whole installation passed a threshold in one 15-minute window: 50 different email addresses with a failure none of them has since resolved by signing in, or 500 failures in all ([Failed sign-ins across many accounts](human-verification.md#failed-sign-ins-across-many-accounts)). No person, no address and no target; it names no account or network. At most one per window across every node, recorded whether or not the alert is on. Raises the platform alert [`sign_in_velocity`](security-alerts.md#failed-sign-ins-across-many-accounts), at most once an hour. In the instance log | `failures` (failed sign-ins in the window so far), `distinct` (addresses with an unresolved failure; present only when that threshold is the one crossed), `window_minutes`, `challenge` (`enforced`, `api_exempt` or `no_provider`: the challenge configuration in effect; `enforced` checks `/sign-in` for its network, account and address, and `POST /api/auth/sign_in` per account and address, never per network) |
 | `all_sessions_revoked_everywhere` | Everyone signed out on every site | A platform admin used [Sign everyone out on every site](account-administration.md#sign-everyone-out-on-every-site) (#2491). In the [instance log](#the-instance-log), never a site's; each site it reached gets `all_sessions_revoked_by_platform`, naming no one (#3487). Raises no security alert; every platform admin is sent a [platform notice](security-alerts.md#platform-notices). The person is the admin; the target type is `instance`, with no target id | `count`, `except_self` |
 | `restore_hold_approved` | Account approved after a restore | A platform admin [approved an account held after a database restore](account-administration.md#approve-accounts-held-after-a-restore), letting it sign in again and emailing it a link to set a new password. In the [instance log](#the-instance-log), never a site's. Written with the approval whether or not the email went out. Raises no security alert. The person is the admin; the target is the account (target type `user`) | `held_since` (when the restore held the account, ISO 8601 UTC; absent when the hold's timestamp does not parse) |
 | `second_factor_policy_changed` | Two-step sign-in requirement changed | A site's two-step sign-in requirement (who must hold a second factor, and the grace period) was saved, including turned off, or was turned off from the server with `KilnCMS.Release.second_factor_requirement_off/1` ([Turn the requirement off from the server](two-factor-auth.md#turn-the-requirement-off-from-the-server)). An admin's save names the admin; the server's names no person and has no IP address. The target is the setting (target type `site_second_factor_policy`). Saved at `/editor/two-factor` (#2247) | `required_for`, `grace_days`, `previous_required_for`, `change`, `via` |
@@ -460,7 +511,9 @@ or nothing if it already held the seat's tier. Before #2641 a new seat was
 written straight to the database and recorded nothing.
 
 For `api_key_created`, `via` is `rotate` when the key was minted by rotating
-its predecessor (absent for a key an admin minted). For
+its predecessor (absent for a key an admin minted), and `live_writes` is
+`true` when the key was minted with [Live writes](mcp.md#live-writes)
+(`false` otherwise; absent on a rotation, which only draft-write keys do). For
 `api_key_reuse_detected`, `name` is the presented key's name and `revoked` the
 number of live keys of its lineage the detection revoked; a lineage that is
 already dead records nothing.
@@ -533,6 +586,19 @@ save and `console` for `KilnCMS.Release.second_factor_requirement_off/1`. This
 event replaces `org_setting_changed` for this setting, so a write is still
 exactly one event.
 
+For `security_log_retention_changed`, `days` and `previous_days` are the
+window as stored after and before the write (365, the default, when the site
+had no saved window, and after a reset). `effective_days` and
+`previous_effective_days` are the windows in force once the server's minimum
+applied ([Minimum retention](#minimum-retention)); `0` is forever in all
+four. `change` compares the windows in force: `lowered` when events are now
+kept for less time (365 to 90, `0` to 400, a reset from 400 to the default),
+`raised` when for longer, else `unchanged`. A stored value below the minimum
+counts as the minimum, so saving 120 over a stored 30 with a minimum of 90 is
+`raised`. `via` is `admin` for a person's save and `server` for a write with
+no actor. This event replaces `org_setting_changed` for this setting, so a
+write is still exactly one event.
+
 For `second_factor_required` (#2247), `tier` is the account's role on the
 site, `surface` the sign-in door (`browser` or `api`), and `reason` is
 `not_enrolled` (no second factor: sent to set one up, or at
@@ -602,7 +668,14 @@ account) is `org_setting_changed` with `setting` `site_registration`.
 
 For `ip_auto_blocked`, `reason` is `miss_threshold` or `bait_path`, `count` is
 the threshold that was crossed, and `window_minutes` and `block_minutes` are the
-settings in force. The requested path is attacker-controlled and is never
+settings in force. `fetch_metadata` is `true` when the request that tripped the
+block carried browser Fetch Metadata (`Sec-Fetch-Mode` or `Sec-Fetch-Dest`, or
+a `Sec-Fetch-Site` other than `none` or `same-origin`), and absent otherwise.
+It is what the client sent, not proof of a browser: a run of such blocks for
+different addresses suggests a page elsewhere is sending visitors' browsers to
+missing paths (see
+[How a visitor can end up blocked](ip-blocking.md#how-a-visitor-can-end-up-blocked)).
+The requested path is attacker-controlled and is never
 recorded. The rule the guard stores is created by a system actor, and
 `org_setting_changed` is only written for a person's change, so an automatic
 block produces `ip_auto_blocked` alone.
@@ -650,6 +723,43 @@ to one, take it over the same way (#2594) and record the same events, with
 `via` `password_reset` or `magic_link`, in the log of the site the request
 came from (the default site when it names none). A reset or a magic link on a
 confirmed account removes nothing and records none of these.
+
+### API key live writes
+
+Tags, categories, tag groups and payload links have no draft and no version
+history: a write to one is public the moment it commits. So every such write
+made with an API key records `api_key_live_write`, in the same transaction as
+the write. If the event cannot be written, the write is rolled back.
+
+- **Which writes.** A tag, category or tag group created or changed
+  (`:create`, `:update`), and a content link created, changed or deleted
+  (`:create_link`, `:update_link`, `:destroy_link`). With any key, on any
+  surface, whether or not the key has [Live writes](mcp.md#live-writes).
+  A person's own write (the console, a signed-in session) records nothing.
+- **Who and what.** The person is the key's owner. The target is the record:
+  target type `tag`, `category`, `tag_group` or `content_link`, and its id.
+  The event goes to the log of the site the write was made on. It carries
+  the request's IP address and user agent when the write came over `/mcp`,
+  and none when it came over JSON:API or GraphQL.
+- **`metadata`.** At most eight keys on one event:
+  - `key_id` and `key_name`: the key the write came through.
+  - `surface`: `mcp` for an `/mcp` tool call, `api` for anything else
+    (JSON:API or GraphQL).
+  - `action`: `created`, `updated` or `deleted`.
+  - A tag, category or tag group: `to_name` and `to_slug`, the values
+    written. On an update, `from_name` and `from_slug` are the values before,
+    and are present only when that value changed.
+  - A content link: `source_state`, the state of the link's source record
+    (`draft`, `in_review`, `published`, `archived`), or `scheduled` for an
+    unpublished source with a publish date; and `to_label` (the label
+    written) and `from_label` (the label before, on an update that changed
+    it, or the label removed, on a delete).
+
+Values are cut at the usual 200 characters. A category's description, a
+link's `metadata` and the rest of a long label are not kept, so the event says
+who changed what through which key; it is not a copy to restore from. Like
+every event, it is pruned with the log's
+[retention](#set-how-long-events-are-kept).
 
 ### Failed sign-ins, refusals and rate-limited keys are sampled, lockouts are not
 
@@ -763,10 +873,12 @@ All sites write through `KilnCMS.Security.Recorder` (`record/2` in txn,
 | `invitation_revoked` | `Accounts.Invitation` `:revoke`, and `:retire` (#2452, from `Changes.RetirePendingInvitation` on `OrgMembership` `:update` and `:destroy`, and from `Invitations.AddOrInvite` when a direct add supersedes the invitation, both as `SystemActor.new(:invitations)`) | in txn (for a direct add, just after the membership commits); `role` is the invitation's tier; for `:retire`, the person is the admin who made the membership change or the add, or none when system code made it |
 | `invitation_accepted` | `KilnCMS.Accounts.Invitations.honour/4` (#2575), from `Invitation` `:accept_existing` (`Invitations.AcceptExisting`) and `User` `:register_with_invitation` and `:accept_invitation_with_password` (`Changes.AcceptInvitation`), and from single sign-on for an address with no account (#2450): a site's own provider (`KilnCMS.Accounts.SiteSso.Admission`) and the operator's (`User` `:register_with_sso`, `Changes.RegisterWithSso`) | in txn, after the membership and the consume; `outcome` is `joined`, `raised` or `already_member`; `role` is the tier the invitee now holds; `via` is `link` (the mailed token) or `sso` (a single sign-on); target is the invitation; a refused or rolled-back accept records nothing |
 | `elevation_granted`, and `role_revoked` when cleared early or when a live admin grant is replaced by a lower one | `lib/kiln_cms/security/changes/record_elevation.ex`, on `User` and `OrgMembership` `:grant_temporary_role` | in txn; `minutes` until it lapses; `level`; `change: "grant_revoked"` on the `role_revoked` |
-| `api_key_created` | `Accounts.ApiKey` `:create` and `:rotate` (`lib/kiln_cms/accounts/api_key.ex`) | in txn; `name`, `scope` (the key's `access`), and `via: "rotate"` from `:rotate`; never the key or its hash |
+| `api_key_created` | `Accounts.ApiKey` `:create` and `:rotate` (`lib/kiln_cms/accounts/api_key.ex`) | in txn; `name`, `scope` (the key's `access`), `live_writes` from `:create`, and `via: "rotate"` from `:rotate`; never the key or its hash |
 | `api_key_revoked` | `Accounts.ApiKey` `:revoke` and `:retire_rotated`; `:revoke` is also called by `Changes.ForgetPriorCredentials` (#2453) for each live key of an account an invitation takes over, with no person | in txn; only when the key was not already revoked; target is the key |
+| `api_key_live_write` | `lib/kiln_cms/cms/changes/record_api_key_live_write.ex` (`KilnCMS.CMS.Changes.RecordApiKeyLiveWrite`), on the taxonomy resources' `:create` and `:update` (`use KilnCMS.CMS.Taxonomy`, `lib/kiln_cms/cms/taxonomy.ex`: `Tag`, `Category`, `TagGroup`) and on `CMS.ContentLink` `:create_link`, `:update_link` and `:destroy_link` (`lib/kiln_cms/cms/content_link.ex`) | in txn, through `KilnCMS.Security.Changes.Record`; only when the actor is an API-key user. Has an atomic form for `Category`'s atomic `:update`, and declines it when the row was not loaded (a bulk update, as the `/mcp` `update_*` tools run), since `from_*` is read off the row |
 | `sso_config_changed` | `CMS.SiteSsoProvider` (every write, via the `audit: :sso_config` option of `use KilnCMS.CMS.OrgSettings`, `lib/kiln_cms/cms/site_sso_provider.ex`), and `CMS.SiteSsoDomain` `:add`, `:verify`, `:remove` (`lib/kiln_cms/cms/site_sso_domain.ex`) | in txn; never the issuer, client id, secret or domain |
-| `org_setting_changed` | `lib/kiln_cms/cms/org_settings.ex`: the `use KilnCMS.CMS.OrgSettings` macro adds `Changes.RecordOrgSetting` to every write of every settings resource, and `CMS.IpBlockRule` `:create`, `:destroy` (`lib/kiln_cms/cms/ip_block_rule.ex`) | in txn; names the setting, never a value. The retention setting itself is one of them. Also `CMS.FormSubmission` `:rename_key` (`lib/kiln_cms/cms/form_submission/rename_key.ex`, #2344), in txn with the rewrite, as `setting` `form_entries` |
+| `org_setting_changed` | `lib/kiln_cms/cms/org_settings.ex`: the `use KilnCMS.CMS.OrgSettings` macro adds `Changes.RecordOrgSetting` to every write of every settings resource, and `CMS.IpBlockRule` `:create`, `:destroy` (`lib/kiln_cms/cms/ip_block_rule.ex`) | in txn; names the setting, never a value. The security log's own retention setting is not one of them: it records `security_log_retention_changed`. Also `CMS.FormSubmission` `:rename_key` (`lib/kiln_cms/cms/form_submission/rename_key.ex`, #2344), in txn with the rewrite, as `setting` `form_entries` |
+| `security_log_retention_changed` | `lib/kiln_cms/cms/changes/record_security_log_retention_change.ex`, on `CMS.SiteSecurityLog` `:save`, `:update` and `:destroy` (the `audit: {:change, ...}` option of `use KilnCMS.CMS.OrgSettings`), reached through `KilnCMS.Security.set_retention_days/2` from the security log page | in txn, for every write, a person's or one with no actor. The row as it stood is read and locked in the same transaction; if it cannot be read the write fails. A write that shortens the window in force also writes the site notice and, when the site has member admins, the platform notice, in the same transaction; if either cannot be written the write and its event roll back. The notices do not depend on the event: they are written when the event is skipped (an actor being erased) |
 | `ip_auto_blocked` | `lib/kiln_cms/security/scanner_guard.ex`, after the guard's `CMS.IpBlockRule` `:create` succeeds, via `Recorder.record_after_commit/2` | outside the transaction, off the request path; skipped when the guard is off, the cap is reached or a recent sign-in from the address exists |
 | `session_idle_expired` | `lib/kiln_cms/accounts/idle_timeout.ex`: `check/3`, once the expiring UPDATE matched the row (a racing tab that kept the session awake records nothing). Reached from `KilnCMSWeb.Plugs.IdleTimeout` (requests, remember-me), `KilnCMSWeb.IdleSession` (open pages) and, through `check_row/3`, `KilnCMSWeb.CollabSocket.session_refused?/3` (the collab connect and `KilnCMSWeb.CollabChannel`'s re-check) | after commit; tenant is the site the request was on; target type `session`, no target id |
 | `all_sessions_revoked` | `lib/kiln_cms/accounts/sign_out_all.ex`: `run/3`, the `:sign_out_all` action of `CMS.SiteSessionPolicy` | in txn, with the revocation and the watermark: if the event cannot be written nothing is signed out |
@@ -784,6 +896,7 @@ All sites write through `KilnCMS.Security.Recorder` (`record/2` in txn,
 | `backup_destination_created`, `backup_destination_changed`, `backup_destination_deleted`, `backup_destination_tested`, `backup_destination_adoptions_changed` | `KilnCMS.Security.Changes.Record` on `Backups.DestinationConfig` `:create`, `:update`, `:reorder` (as `backup_destination_changed`), `:destroy`, `:record_test_result` and `:adopt_directories` (`lib/kiln_cms/backups/destination_config.ex`; metadata from `KilnCMS.Backups.DestinationConfig.Audit`), called from the Backups page's Destinations tab and a release console | in txn, with the write: if the event cannot be written the destination does not change; `scope: :instance`; `backup_destination_changed` only when something changed. `backup_destination_tested` is written with the test's result once the adapter call has returned; the write runs as the `:backups` system actor, and the admin who pressed **Test** is the event's person |
 | `backup_destination_host_key_trusted` | `KilnCMS.Security.Changes.Record` on `Backups.DestinationConfig` `:trust_host_key` (`lib/kiln_cms/backups/destination_config.ex`; metadata from `DestinationConfig.Audit`'s `host_key_trusted`), called from the Destinations tab's **Trust this key** and a release console | in txn, with the write: if the event cannot be written the key is not trusted; `scope: :instance` |
 | `backup_destination_host_key_mismatch` | `lib/kiln_cms/backups/destination/sftp/host_key_alert.ex`: `mismatch/4`, called by `KilnCMS.Backups.Destination.Sftp` when a connection's host key check fails | best-effort, outside the adapter's call result: claimed first with `ThrottleStore.hit/5` (one per destination per hour, cluster-wide), then `Recorder.record/2` and the `backup_host_key_changed` alert claim in one transaction; a failure is logged and the destination fails all the same; `scope: :instance` |
+| `sign_in_velocity_exceeded` | `lib/kiln_cms/security/sign_in_velocity_alert.ex`: `check/1`, called from `KilnCMS.Accounts.Preparations.ThrottleSignIn`'s `after_transaction` hook with the totals `KilnCMS.Accounts.SignInVelocity.record_failure/2` returned for a credential failure | best-effort, after the sign-in's transaction: one crossing per node and window passes `KilnCMS.Security.AlertTrips`, then a first-seen claim (`ThrottleStore.hit/5`, limit one) picks one across nodes; then `Recorder.record/2` and the `sign_in_velocity` alert claim (`AlertGate`, an hour's window) in one transaction; a failure is logged ("Security alerts: the failed sign-in signal was not recorded (...)") and the sign-in is unaffected; `scope: :instance` |
 | `backup_downloaded` | `KilnCMS.Backups.Run.Actions.Download` on `Backups.Run` `:download` (`lib/kiln_cms/backups/run/actions/download.ex`, through `KilnCMS.Backups.download/4`), called only by `KilnCMSWeb.BackupDownloadController` immediately before it sends the file; the page's click runs `:check_download`, which records nothing | `Recorder.record/2` outside any transaction, as the last check: the controller gets the file's path only once the event is written, and anything else (an error, or `:skipped` while the admin's erasure runs) is `503` `audit_failed` with nothing sent. Written before the send, so a file that fails the re-check just before `send_file` leaves an event for bytes not sent, with a warning in the server log; `scope: :instance` |
 | `backup_hold_released` | `lib/kiln_cms/backups/operation_hold/changes/record_release.ex`, on `Backups.OperationHold` `:release` (`lib/kiln_cms/backups/operation_hold.ex`), called from the Backups page with the request context | in txn, with the release, through `Recorder.record/2`: if the event cannot be written, or it returns `:skipped`, the hold is not released; if the job that removes the hold's `.keep` can't be queued, the event rolls back with the release; `scope: :instance` |
 | `api_key_reuse_detected` | `lib/kiln_cms/accounts/api_key_reuse.ex`: `check/2`, called by `KilnCMSWeb.ApiKeyRotationController` with the request context, after the lineage's live keys are revoked | `Recorder.record/2` outside any transaction, with `alert_required: true`: if its `api_key_abuse` alert cannot be claimed the event is not written either, and when the event is not written the platform admins get the plain reuse email instead |
@@ -804,12 +917,13 @@ KilnCMS.CMS.OrgSettings`, so a new settings resource cannot forget it:
 `CMS.FeedSettings`, `FormSpamSettings`, `SiteAiProvider`, `SiteBotBudgets`, `SiteBranding`,
 `SiteCodeInjection`, `SiteCompliance`, `SiteEditorialSettings`,
 `SiteEmbedSettings`, `SiteFormRedirects`, `SiteLinkCheck`, `SiteLocaleSettings`, `SiteMailRelay`,
-`SiteMeilisearch`, `SitePasswordPolicy`, `SiteRegistration`, `SiteRobots`, `SiteSafetyFields`, `SiteSecurityAlerts`, `SiteSecurityLog`,
+`SiteMeilisearch`, `SitePasswordPolicy`, `SiteRegistration`, `SiteRobots`, `SiteSafetyFields`, `SiteSecurityAlerts`,
 `SiteSecurityTxt`, `SiteSessionPolicy`, `SiteStorage`, `SiteVapidKey` and
 `Federation.SiteFederation`. (`SiteSsoProvider` is the exception that records
 `sso_config_changed` instead, `SiteAdminAllowlist` the one that records
-`admin_allowlist_changed`, and `SiteSecondFactorPolicy` the one that records
-`second_factor_policy_changed`.)
+`admin_allowlist_changed`, `SiteSecondFactorPolicy` the one that records
+`second_factor_policy_changed`, and `SiteSecurityLog` the one that records
+`security_log_retention_changed`.)
 
 For `SiteFormRedirects` (#2264), the event records only that the
 `site_form_redirects` setting changed, not its list or the old value.
@@ -850,14 +964,18 @@ recorded as long as it names a user actor and a tenant.
 | A save of the two-step sign-in requirement refused for a missing or wrong second factor, or `second_factor_requirement_off/1` on a site that requires nothing | Not recorded | Nothing changed. A refusal because the account's second-factor budget ran out records `sign_in_locked` with `scope: "settings"`, as turning two-step sign-in off does. |
 | The admin allowlist kill switch (`KILN_ADMIN_ALLOWLIST_DISABLED`) | Not recorded | It is an environment variable read at boot, with no site and no person. The boot log warns while it is set, and your platform's own record of environment changes is the trail. See [admin-allowlist.md](admin-allowlist.md#recovering-from-a-lock-out). |
 | Anything that is not a person's write to a settings resource | Not recorded | See above. |
+| A person's own write to a tag, category, tag group or content link (the console, a signed-in session) | Not recorded | `api_key_live_write` is there to say which key made a live change; a person's write in the console is their own act, made with a session that has its own sign-in events. |
+| An `/mcp` call to a tool the key is not offered (`update_tag` and the other [Live writes](mcp.md#live-writes) tools, from a key without it) | Not in the log | Nothing was written, and a client can repeat the call as often as it likes. It emits the telemetry event `[:kiln_cms, :mcp, :live_write_refused]` instead ([mcp.md](mcp.md#operational-notes)). |
 
 ## Privacy: IP addresses, erasure and staging
 
 The log stores the raw IP address and the user agent of each event, and an
 email snapshot for known accounts. It does not truncate or hash the address.
 They stay until the retention prune or an erasure removes them, so set a window
-you can defend (default 365 days), and list the table in your records of
-processing. [data-flows.md](data-flows.md) has the full inventory.
+you can defend (default 365 days, never fewer days than the server's minimum,
+90 unless the operator changed it; see
+[Minimum retention](#minimum-retention)), and list the table in your
+records of processing. [data-flows.md](data-flows.md) has the full inventory.
 
 **Erasure.** When an admin erases a user
 (see *Erasure (GDPR Art. 17)* in [data-flows.md](data-flows.md)), the same
@@ -955,4 +1073,6 @@ person sees the usual error, so a credential change is never unrecorded.
 | An expected event is missing | Check the "Not recorded" table; then the sampling cap for failed sign-ins; then `[:kiln_cms, :security, :event_failed]` and the log. |
 | "Unrecognized event (some_name)" in a gray badge | A newer release recorded this event, and the release now running does not know the type: usually during a rolling deploy, or after rolling back. The row is kept and shown, the CSV carries the raw name in `type`, the erasure sweep scrubs it and the prune deletes it on schedule. The **Event** filter lists only the types this release knows, so filtering by one hides these rows. They read normally again once every node runs the newer release. |
 | `413` on the CSV | More rows match than the export cap. Narrow the date range. |
-| Old events are still there | The prune runs once a day, and `KILN_SECURITY_LOG_PRUNE_CRON=false` turns it off; or retention is 0. |
+| Old events are still there | The prune runs once a day, and `KILN_SECURITY_LOG_PRUNE_CRON=false` turns it off; or retention is 0; or the site's saved window is below the server's minimum, which the prune keeps instead (the page says so under **Retention**). |
+| "Enter 0, or a whole number of days from 90 to 36500." | The value is below the server's minimum (`KILN_SECURITY_LOG_MIN_RETENTION_DAYS`), above 36500 or not a whole number. Only the operator can lower the minimum. |
+| "The retention window could not be saved." | The save failed, or the notice that a shorter window sends could not be written, so nothing changed. Try again, and check the application log. |

@@ -23,13 +23,15 @@ defmodule KilnCMS.ChallengeFixtures do
   # unlock tests pin too (#2937), as they do `:second_factor`, the window of
   # the second-factor code budget (#3322). `:alert` is the six-hour window the
   # four alert budgets share (`AccountThrottle.alert_allowed?/1` and its
-  # siblings, #3611).
+  # siblings, #3611). `:velocity` is the deployment-wide failed sign-in
+  # signal's window (`KilnCMS.Accounts.SignInVelocity`).
   @windows %{
     account: {KilnCMS.Accounts.AccountThrottle, :window},
     mail: {KilnCMS.Accounts.AccountThrottle, :mail_window},
     second_factor: {KilnCMS.Accounts.AccountThrottle, :second_factor_window},
     alert: {KilnCMS.Accounts.AccountThrottle, :alert_window},
     ip: {KilnCMS.Challenge, :ip_window},
+    velocity: {KilnCMS.Accounts.SignInVelocity, :window},
     registration: {KilnCMS.Challenge, :registration_window}
   }
 
@@ -93,7 +95,7 @@ defmodule KilnCMS.ChallengeFixtures do
 
   @doc """
   Pin the `ThrottleStore` window behind each of `axes` (`:account`, `:mail`,
-  `:second_factor`, `:alert`, `:ip`, `:registration`, and
+  `:second_factor`, `:alert`, `:ip`, `:velocity`, `:registration`, and
   `{:rate_limit, bucket}` for the shared `KilnCMSWeb.RateLimit` buckets
   `:auth`, `:register` and `:unlock`) so that no window boundary falls inside
   this test, and restore the configuration on exit.
@@ -143,6 +145,7 @@ defmodule KilnCMS.ChallengeFixtures do
           | :second_factor
           | :alert
           | :ip
+          | :velocity
           | :registration
           | {:rate_limit, :auth | :register | :unlock}
 

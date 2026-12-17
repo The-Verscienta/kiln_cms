@@ -323,6 +323,20 @@ defmodule KilnCMS.Security.AlertsTest do
       assert Alerts.classify(event(:org_setting_changed, %{"setting" => "site_mail_relay"})) ==
                [{:alerts_silenced, :notice, "mail_relay_changed"}]
     end
+
+    # Its notices are written by the save itself
+    # (`KilnCMS.CMS.Changes.RecordSecurityLogRetentionChange`), so they do not
+    # depend on the event being recorded; the event raises nothing of its own.
+    test "a security log retention change, any direction, raises nothing" do
+      for change <- ~w(lowered raised unchanged) do
+        assert Alerts.classify(event(:security_log_retention_changed, %{"change" => change})) ==
+                 []
+      end
+
+      assert "security_log_retention_lowered" in Alerts.notice_changes()
+      assert "site_security_log_retention_lowered" in Alerts.platform_notice_changes()
+      refute "site_security_log_retention_lowered" in Alerts.notice_changes()
+    end
   end
 
   describe "classify/2 on recorded events" do

@@ -25,6 +25,19 @@ defmodule KilnCMS.AskTest do
     end
   end
 
+  # A stub that echoes the first source's excerpt and appends a Markdown link
+  # and a bare URL that no source contains.
+  defmodule ExcerptEchoGenerator do
+    @behaviour KilnCMS.Ask.Generator
+    @impl true
+    def generate(_question, [first | _]) do
+      {:ok,
+       first.excerpt <>
+         " See [the full guide](https://elsewhere.example/x) [1]." <>
+         " More at https://elsewhere.example/x too."}
+    end
+  end
+
   defmodule BoomGenerator do
     @behaviour KilnCMS.Ask.Generator
     @impl true
@@ -83,6 +96,47 @@ defmodule KilnCMS.AskTest do
     assert result.generated == true
     assert result.answer =~ "Answer to"
     assert result.sources != []
+  end
+
+  test "the answer is plain text; a link token survives only when its source has it" do
+    actor = admin()
+    term = "zorptastic#{System.unique_integer([:positive])}"
+
+    body =
+      "The noodle guide lives at https://docs.example/noodles for every cook. " <>
+        "Soak the noodles overnight and stir-fry them in a hot wok " <>
+        "with tamarind and palm sugar."
+
+    post =
+      CMS.create_post!(
+        %{
+          title: "The #{term} noodle guide",
+          slug: slug(),
+          blocks: typed_blocks([%{type: :rich_text, content: "<p>#{body}</p>", order: 0}])
+        },
+        actor: actor
+      )
+
+    CMS.publish_post!(post, %{}, actor: actor)
+
+    retrieval_only = Ask.answer(term)
+    result = Ask.answer(term, generator: ExcerptEchoGenerator)
+
+    assert result.generated == true
+    [first | _] = result.sources
+    assert first.excerpt =~ "https://docs.example/noodles"
+
+    # The source's own URL is grounded and kept; the appended link collapses
+    # to its label, and the bare URL, which no source has, goes.
+    assert result.answer =~ "https://docs.example/noodles"
+    assert result.answer =~ "See the full guide [1]."
+    assert result.answer =~ "More at too."
+    refute result.answer =~ "elsewhere.example"
+    refute String.contains?(result.answer, "](")
+
+    # Normalizing the answer never touches the sources.
+    assert Enum.map(result.sources, &Map.take(&1, [:type, :title, :url, :excerpt])) ==
+             Enum.map(retrieval_only.sources, &Map.take(&1, [:type, :title, :url, :excerpt]))
   end
 
   test "a generator that raises degrades to retrieval-only (never crashes the ask)" do

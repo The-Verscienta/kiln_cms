@@ -37,5 +37,5 @@ one. A model can still be talked out of the "this is data" instruction by
 prose inside the region itself, and in all three builders the untrusted
 text is the last thing before the model's turn — the position an attacker
 most wants. The real defences are unchanged: the generators get no tools,
-and every response is constrained by its own normalizer (`KilnCMS.Ask`,
+and every response is constrained by its own normalizer (`KilnCMS.Ask.Answer`,
 `KilnCMS.Assist.Suggestion`, `KilnCMS.Seo.Draft`).

@@ -6,7 +6,13 @@ defmodule KilnCMS.Security.Posture.Checks.ApiKeys do
   Fails for a `:read_write` key owned by an administrator: such a key can
   author content anywhere its owner can, and an owner is an administrator if
   they hold an admin tier anywhere now (a platform admin, standing or by a
-  live grant, or an active admin membership of any site). Warns for a key
+  live grant, or an active admin membership of any site). That covers an
+  administrator's key with the live-writes capability too
+  (`KilnCMS.Accounts.ApiKey`, "Live writes"), the riskiest kind, and
+  `admin_live_writes` counts those. Any other key with the capability does
+  not change the result: a passing or warning report names them and says
+  how many there are (`live_writes_keys`), so an operator can see which
+  keys may change the public site over MCP at once. Warns for a key
   created more than #{180} days ago (age stands in for "unused" until keys
   record their last use) or expiring more than #{365} days from now. No valid
   key is `:n_a`.
@@ -73,6 +79,10 @@ defmodule KilnCMS.Security.Posture.Checks.ApiKeys do
     {keys, unrecognized} = Enum.split_with(live, &Scope.known?(&1.access))
 
     admin_write = Enum.filter(keys, &(&1.access == :read_write and admin_owner?(&1.user)))
+
+    live_writes =
+      Enum.filter(keys, &KilnCMS.Accounts.Checks.McpKeyWithoutLiveWrites.live_writes?/1)
+
     old = Enum.filter(keys, &older_than?(&1.created_at, now, @old_days))
     long_lived = Enum.filter(keys, &later_than?(&1.expires_at, now, @long_lived_days))
     review = Enum.uniq_by(old ++ long_lived ++ unrecognized, & &1.id)
@@ -83,6 +93,8 @@ defmodule KilnCMS.Security.Posture.Checks.ApiKeys do
       facts: %{
         valid_keys: length(keys),
         admin_read_write: length(admin_write),
+        admin_live_writes: Enum.count(admin_write, & &1.live_writes),
+        live_writes_keys: length(live_writes),
         older_than_180_days: length(old),
         expiring_after_365_days: length(long_lived),
         unrecognized_scope_keys: length(unrecognized)
@@ -107,8 +119,8 @@ defmodule KilnCMS.Security.Posture.Checks.ApiKeys do
 
       review != [] ->
         warn(
-          warning(old ++ long_lived, unrecognized),
-          Keyword.put(opts, :details, labels(review))
+          warning(old ++ long_lived, unrecognized) <> live_writes_note(live_writes),
+          Keyword.put(opts, :details, labels(Enum.uniq_by(review ++ live_writes, & &1.id)))
         )
 
       true ->
@@ -117,8 +129,8 @@ defmodule KilnCMS.Security.Posture.Checks.ApiKeys do
             "%{count} valid key, none of them an administrator's write key, old or long-lived.",
             "%{count} valid keys, none of them an administrator's write key, old or long-lived.",
             length(keys)
-          ),
-          opts
+          ) <> live_writes_note(live_writes),
+          live_writes_details(opts, live_writes)
         )
     end
   end
@@ -146,6 +158,22 @@ defmodule KilnCMS.Security.Posture.Checks.ApiKeys do
       length(unrecognized)
     )
   end
+
+  # Keys that may change the public site over MCP at once: named on a
+  # passing or warning report, not a finding of their own.
+  defp live_writes_note([]), do: ""
+
+  defp live_writes_note(keys),
+    do:
+      " " <>
+        ngettext(
+          "%{count} of them can make live writes over MCP (rename tags and categories, write links): check it still needs to.",
+          "%{count} of them can make live writes over MCP (rename tags and categories, write links): check they still need to.",
+          length(keys)
+        )
+
+  defp live_writes_details(opts, []), do: opts
+  defp live_writes_details(opts, keys), do: Keyword.put(opts, :details, labels(keys))
 
   # An administrator anywhere, now: the platform role (with a live grant), or
   # an active admin membership of any site.
