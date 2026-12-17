@@ -94,8 +94,8 @@ end
 #   CHALLENGE_HOSTNAMES          extra hostnames a token may have been solved on
 #                                (space- or comma-separated), beyond the hosts
 #                                the deployment serves itself
-#   CHALLENGE_API_SIGN_IN        challenge POST /api/auth/sign_in too
-#                                (default false: that contract is unchanged)
+#   CHALLENGE_API_SIGN_IN        challenge POST /api/auth/sign_in too (default
+#                                false, deprecated: set true or false now)
 #   KILN_CHALLENGE_DISABLED      kill switch: nothing is required anywhere, no
 #                                widget is drawn and the CSP is not widened
 #

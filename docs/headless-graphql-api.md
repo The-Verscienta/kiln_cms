@@ -713,7 +713,10 @@ or not the sign-out's close reached it. phoenix.js then reconnects with the
 same token, and that connect is refused (`403`) because the token no longer
 verifies. A token from `POST /api/auth/sign_in` lasts 30 days: sign in again
 before it expires and reconnect with the new token, rather than wait for the
-close. A socket opened without a token is never closed this way.
+close. That sign-in can answer `401` `challenge_required` where the operator
+asks it for a human-verification check, which a later release does by
+default wherever a provider is configured; see
+[Human verification](api.md#human-verification). A socket opened without a token is never closed this way.
 
 ## Mutations (writing)
 

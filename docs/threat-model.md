@@ -577,12 +577,15 @@ build if a resource is ever registered without that authorizer.
   throttles identically and the refusal is not an enumeration oracle. The
   account owner is mailed once per window when attempts start being refused.
   The operator can also ask for a human-verification check here with
-  `CHALLENGE_API_SIGN_IN` (off by default, so the contract is unchanged); see
-  [Human verification](#human-verification-2249). Its failures feed the
-  failed sign-in count across accounts like the browser's, but this door
-  never reads the per-network count, with or without `CHALLENGE_API_SIGN_IN`;
-  the security posture check says **Review** while a provider is set and
-  this door is not challenged.
+  `CHALLENGE_API_SIGN_IN` (off by default, so the contract is unchanged; the
+  default is deprecated and due to turn on with a provider in a later
+  release); see [Human verification](#human-verification-2249). Its failures
+  feed the failed sign-in count across accounts like the browser's. With the
+  check on, this door counts the account axis per address and client range
+  (with an account-wide ceiling of `api_account_ceiling`, 10), reads the
+  per-network count for IPv6 clients only, and never reads
+  installation-wide pressure. The security posture check says **Review**
+  while a provider is set and this door is not challenged.
 - **Skipping the second factor** — *closed (#726).* This endpoint used to return
   a full JWT for a 2FA-enabled account on the password alone, where the browser
   flow diverts to `/sign-in/verify`. That made TOTP optional in practice rather
@@ -1718,8 +1721,18 @@ for providers.
   attempt reserved, in the current window, and nothing once the range has
   failed `ip_threshold` times, so in effect only failures count there. An
   attempt on the exempt API door reserves nothing and so refunds nothing.
-  On the browser sign-in only, a client network marked by
-  `KilnCMS.Accounts.SignInVelocity` (below) also asks. Registration asks after
+  On the API door (`api_sign_in` on) the account axis is counted per
+  address **and** client range (`AccountThrottle.spend_free_api_attempt/3`,
+  key `challenge:free_signin_api`), so failures from one range don't make an
+  app signing people in from another draw a widget; the account-wide count
+  still applies there with a ceiling of `api_account_ceiling` (10, clamped
+  below the account budget), so rotating ranges cannot spend the budget, and
+  pause the account, without meeting a check. Crowd pressure from
+  `KilnCMS.Accounts.SignInVelocity` (below) also asks: a client network on
+  the browser sign-in, and on the API door for IPv6 clients only; the
+  installation on the browser sign-in only. A known-device cookie
+  (`KilnCMS.Accounts.KnownDevice`, below) lifts crowd pressure, and only
+  that, for the address it was issued for. Registration asks after
   `registration_threshold` (2) attempts per address per hour, or always.
 - **Where it is enforced.** On the actions (`ThrottleSignIn` on
   `:sign_in_with_password`, `RequireRegistrationChallenge` on
@@ -1756,13 +1769,45 @@ for providers.
   `TRUSTED_PROXIES` sources are never a network, only installation totals.
   Effects: a network with `network_challenge` (10) unresolved addresses makes
   the browser sign-in ask for the check where the gate already applies
-  (`Gate.sign_in_reserving/3`, read only when neither allowance asked); the
-  API door never reads it. The installation past `instance_distinct` (50)
+  (`Gate.sign_in_reserving/3`), and the API door too for an IPv6 client
+  while `api_sign_in` is on; never for an IPv4 client there, where a `/24`
+  is often shared. The installation past `instance_distinct` (50)
   unresolved addresses or `instance_failures` (500) failures records
   `sign_in_velocity_exceeded` once per window cluster-wide and claims the
   platform alert `sign_in_velocity` at most once an hour
   (`KilnCMS.Security.SignInVelocityAlert`, best-effort, after the sign-in's
-  transaction). It refuses nothing and spends no account budget.
+  transaction). It also puts the installation under pressure
+  (`SignInVelocity.instance_pressure/0`, the same condition,
+  `instance_over?/3`), read on the browser sign-in only, while the current
+  or the previous window is over; each node caches the reading for
+  `cache_ms` (5 s, `SignInVelocity.Cache`, one reader per refresh) and a
+  node that counts a crossing arms its cache at once. A read that fails is
+  no pressure. `instance_challenge` (`KILN_SIGN_IN_INSTANCE_CHALLENGE`)
+  turns the challenge off and keeps the alert. Crowd pressure is read on
+  every attempt the gate applies to, whatever the account and address axes
+  say, so the work never depends on the address typed. It refuses nothing
+  and spends no account budget. A check this node cannot run
+  (`:overloaded`) for an attempt asked only by crowd pressure is decided as
+  during an outage (bounded by `ip_closed_after` and the account budget),
+  not refused.
+- **Known-device cookie (1.17).** `KilnCMS.Accounts.KnownDevice`,
+  `KilnCMSWeb.KnownDeviceCookie`; decision:
+  [ADR 0114](decisions/0114-a-browser-that-signed-in-to-an-account-before-is-known-to-that-account-only-and-installation-wide-pressure-asks-every-other-browser-sign-in-for-the-check.md).
+  Issued by a browser sign-in that completed every factor; up to three
+  entries `{user_id, email_digest, org_id, stamp, issued_at}`, encrypted
+  with `Plug.Crypto.encrypt/4` under `secret_key_base` and its own salt.
+  It vouches only when the entry's digest matches the address typed
+  (`secure_compare`), its org is the request's, it is under 90 days old and
+  its stamp (HMAC over id, password hash, TOTP enrolment time, erasure time
+  and email) still matches the account's row. It lifts only the network and
+  installation axes. `vouches?/4` always runs one decrypt, and reads an
+  account's row only for an entry that already names the address typed, so
+  a cookie for one account costs the same as no cookie when another address
+  is typed (tested with `EnumerationAssertions`). The sign-in page's
+  preshow reads only whether the browser holds any entry for the site. The
+  value reaches `SignInLive` in its LiveView session, in the page HTML,
+  which is why it is encrypted and why the `:browser_auth` scope is
+  `private, no-store`.
 - **Races.** Free attempts are spent with one atomic increment-and-compare per
   axis, so a burst at the start of a window cannot all skip the check; at most
   the threshold's worth do.
@@ -1956,9 +2001,10 @@ for providers.
      failures there challenge everyone for the window, and during an outage
      `ip_closed_after` failures refuse password sign-in for the whole
      address. On the browser sign-in everyone in one `/24` or `/56` also
-     shares the network axis: `network_challenge` different addresses failing
-     there and not signing in challenge everyone there for the window, and
-     anyone in that network can cause it. A proxy whose public address Kiln
+     shares the network axis (on the API door, IPv6 clients in one `/56`):
+     `network_challenge` different addresses failing there and not signing
+     in challenge everyone there without a known-device cookie for the
+     window, and anyone in that network can cause it. A proxy whose public address Kiln
      does not trust (`TRUSTED_PROXIES` unset) makes every visitor one
      network. Passkeys and magic links still work.
   4. **The outage memory is node-local.** Each node decides for itself whether
@@ -1972,19 +2018,28 @@ for providers.
      attempts count toward the address's failure count even with
      `CHALLENGE_API_SIGN_IN` off, so API traffic from an address can bring the
      browser's outage closed point nearer. They do not spend the browser's
-     free attempts, but they count toward their network, so they can make
-     the browser sign-in on that network ask for the check.
+     free attempts, but they count toward their network and the
+     installation, so they can make the browser sign-in on that network, or
+     everywhere, ask for the check. With the check on, API attempts also
+     count toward the account-wide count the browser's 3 free attempts are
+     read from.
   6. **Solvers.** A paid CAPTCHA-solving service passes the check; it raises
      the cost of a run, it does not stop one. The per-account budget remains
      the limit.
   7. **Thin, wide guessing.** Failures spread across many accounts and
-     networks, each network under `network_challenge`, are never asked for
-     the check. Across the installation they are counted and, past
-     `instance_distinct` or `instance_failures`, alerted on, not challenged
-     or refused. The API door never reads the network count, and with no
-     provider nothing is challenged at all; the per-account budget remains
-     the limit there. The counts are per node while the database cannot
-     answer, and a rolling deploy counts only on nodes already upgraded.
+     networks, each network under `network_challenge`, are asked for the
+     check on the browser sign-in once the installation is past
+     `instance_distinct` or `instance_failures` (with a usable provider and
+     `instance_challenge` on). Below those thresholds they are not, and
+     what remains past them: the API door is asked per account, per client
+     range and per IPv6 network only, never for installation-wide pressure;
+     with no provider, or `KILN_SIGN_IN_INSTANCE_CHALLENGE=false`, the
+     installation is alerted on and nothing is challenged; and a browser
+     holding a known-device cookie for an account is not asked for crowd
+     pressure on that account. The per-account budget remains the limit
+     there. The counts are per node while the database cannot answer, the
+     installation reading is up to 5 s late per node, and a rolling deploy
+     counts only on nodes already upgraded.
   8. **Third-party script.** When the widget is shown, the provider's script
      runs in the sign-in page's origin, which is the console's own origin
      when someone signs in on the console host. The policy admits only the
@@ -2037,6 +2092,39 @@ for providers.
      for browsers only) gets no help from the probe: the server reaches the
      provider, the probe is `:healthy`, and the attempt is refused. The
      fallback line offers the other ways in.
+  13. **Installation-wide pressure can be kept on by anyone.** About
+     `instance_distinct` (50) failed sign-ins on made-up addresses every
+     window keep it on, and with it a check on every browser password
+     sign-in that carries no known-device cookie for its address. Someone
+     whose browser cannot show the widget (no JavaScript, a content
+     blocker, a site domain not on the provider's key) then cannot use a
+     password. The ways in that remain are a known-device cookie, a
+     passkey, a sign-in link, single sign-on, and the operator's
+     `KILN_SIGN_IN_INSTANCE_CHALLENGE=false`. Accepted: the check refuses
+     nothing on its own, and the cost falls on browsers that have not
+     signed in to that account before.
+  14. **A known-device cookie outlives sign-outs.** Its stamp covers the
+     password, the authenticator-app enrolment, erasure and the email, not
+     passkeys or sessions, so the account's **Sign out everywhere**, a
+     site's **Sign out everyone** and the operator's sign-out on every site
+     leave it vouching. It signs nobody in and restores, for its own
+     account only, what that account had before crowd pressure began; a
+     password change, the remedy for a compromised account, voids it.
+  15. **A cookie holder can tell that a credential changed.** A browser
+     holding a cookie for an account can see whether it is still asked for
+     the check under pressure, and so learn that the account's password,
+     authenticator app, email or erasure state changed since it signed in.
+     It already knew the account existed, having signed in to it.
+  16. **Crowd-only overload fails open.** A node too busy to run the check
+     admits an attempt asked for only by crowd pressure, within
+     `ip_closed_after` per client address and the account budget, so
+     loading a node can lift the crowd checks there. That gives up nothing
+     the account and address axes held before crowd pressure was read; an
+     attempt either of them asked for is still refused.
+  17. **A `window` longer than an hour weakens the hysteresis.** Tally rows
+     outlive their window by `ThrottleStore.count_grace/0` (1 h), so with a
+     longer `window` only the current window is read, and installation-wide
+     pressure ends when the window it was over in ends.
 
 #### Human verification on public forms
 

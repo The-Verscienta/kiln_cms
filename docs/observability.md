@@ -484,7 +484,10 @@ any of them.
   `:overloaded` (this node could not run the check, and the attempt was
   refused). A check this node could not run while its outage window was
   already open is decided like an attempt with no token during an outage, so
-  it is `:fail_open` or `:fail_closed`, not `:overloaded`.
+  it is `:fail_open` or `:fail_closed`, not `:overloaded`. So is one for a
+  sign-in asked for the check only by crowd pressure (its network, or the
+  installation), with its address's and client address's own counts under
+  their thresholds.
   Registration is never `:fail_closed`. A `POST /api/auth/sign_in` with
   `CHALLENGE_API_SIGN_IN` off, or anything with the feature off, emits nothing.
 - For `action: :form` the decision is what happened to the submission:
@@ -620,9 +623,23 @@ address, client address, network or account is ever in it.
   shared, unique-local, link-local or in `TRUSTED_PROXIES`).
 - `event: :release` -- an email address with a failure in the window signed
   in, resolving it for the installation. Once per address per window.
-- `event: :network_pressure` -- a browser sign-in needed the check because of
-  its network alone (the per-account and per-address counts had not asked
-  for it). Only where a usable provider applies.
+- `event: :network_pressure` -- a sign-in needed the check because of its
+  network alone (the per-account and per-address counts had not asked for
+  it): on `/sign-in`, or on `POST /api/auth/sign_in` from an IPv6 client
+  while `CHALLENGE_API_SIGN_IN` is on. Only where a usable provider applies.
+- `event: :instance_pressure` -- a browser sign-in needed the check because
+  the installation is under pressure alone (the per-account and per-address
+  counts had not asked, and its network is not under pressure). Only where a
+  usable provider applies and `KILN_SIGN_IN_INSTANCE_CHALLENGE` is on.
+- `event: :known_device` -- a sign-in would have needed the check for crowd
+  pressure, and the browser's known-device cookie vouched for the address
+  typed, so it was not asked. Also `axis`: `:network` or `:instance`, the
+  pressure it lifted.
+- `event: :instance_pressure_state` -- this node's reading of
+  installation-wide pressure changed. Also `state`: `:on` or `:off`. Each
+  node emits its own, on the first read after a change (reads are cached
+  for 5 seconds), or at once with `:on` when this node counted the
+  crossing.
 - `event: :threshold` -- the installation crossed a threshold and this node
   recorded the window's `sign_in_velocity_exceeded` event. Also `reason`:
   `:distinct` (unresolved addresses) or `:failures` (failures in all). At
@@ -630,7 +647,11 @@ address, client address, network or account is ever in it.
 
 A steady rate of `:network_pressure` means people on some network are asked
 for the check on `/sign-in`; compare it with
-`kiln_cms.challenge.decision.count` for `action="sign_in"`. A high share of
+`kiln_cms.challenge.decision.count` for `action="sign_in"`. An
+`:instance_pressure_state` `:on` with no `:off` for a long time means the
+installation has stayed past its thresholds; `:instance_pressure` then
+counts the sign-ins asked for the check because of it, and `:known_device`
+those spared it. A high share of
 `network: :skipped` among `:failure` events usually means Kiln sees a
 proxy's private address instead of the visitors' own: check
 `TRUSTED_PROXIES`.

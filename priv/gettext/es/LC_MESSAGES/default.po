@@ -13996,6 +13996,11 @@ msgstr "Si la comprobación no carga, puedes enviar este formulario igualmente: 
 msgid "If the link doesn't open, copy this address into your browser:"
 msgstr "Si el enlace no se abre, copia esta dirección en tu navegador:"
 
+#: lib/kiln_cms_web/controllers/page_html/developers.html.heex
+#, elixir-autogen, elixir-format
+msgid "If the operator asks this endpoint for a human-verification check, sign-in can answer 401 challenge_required with the widget's details in meta: draw it and send the request again with challenge_token."
+msgstr "Si el operador exige una verificación humana en este endpoint, el inicio de sesión puede responder 401 challenge_required con los datos del widget en meta: muéstralo y repite la solicitud con challenge_token."
+
 #: lib/kiln_cms_web/controllers/auth_controller.ex
 #, elixir-autogen, elixir-format
 msgid "If this user exists in our database, you will be contacted with a sign-in link shortly."
