@@ -86,6 +86,108 @@ defmodule KilnCMS.Demo.Blobs do
     error -> {:error, error}
   end
 
+  # The keys of files in the operator's store — what `reap/2` deletes from and
+  # what a golden snapshot's media lives in. A backend item's file is in its
+  # image backend (#1955), and a site's own store never holds golden files
+  # (`KilnCMS.Storage.delete/2`), so neither is checked here.
+  @operator_keys_sql """
+  SELECT storage_key FROM media_items
+  WHERE storage_key IS NOT NULL AND image_backend IS NULL AND storage_profile_id IS NULL
+  UNION
+  SELECT v.value ->> 'key'
+  FROM media_items m
+  CROSS JOIN LATERAL jsonb_each(
+    CASE WHEN jsonb_typeof(m.variants) = 'object' THEN m.variants ELSE '{}'::jsonb END
+  ) AS v
+  WHERE v.value ->> 'key' IS NOT NULL AND m.image_backend IS NULL AND m.storage_profile_id IS NULL
+  """
+
+  @check_concurrency 8
+  @check_timeout :timer.seconds(30)
+
+  @typedoc """
+  What `check_files/0` found: keys whose file is definitely absent, and keys
+  that couldn't be checked (a timeout, a `5xx`, a `403`) with the reason.
+  """
+  @type file_check :: %{missing: [String.t()], unchecked: [{String.t(), term()}]}
+
+  @doc """
+  Checks that every file in the operator's store that the connected database
+  references is actually there (#2155).
+
+  A golden snapshot whose rows point at files the store doesn't have restores
+  broken images on every reset, and nothing else notices: the restore succeeds
+  and the media library just shows blanks. `KilnCMS.Demo.capture_golden!/1`
+  refuses to capture such a snapshot and each reset logs what is missing.
+
+  Reads one byte of each file, public side then private (a key doesn't record
+  which side it was written to). Only a definite "not found"
+  (`KilnCMS.Storage.not_found?/1`) counts as missing; any other failure is
+  `unchecked`, never missing, so an unreachable store can't be mistaken for an
+  empty one. Keys are sorted.
+  """
+  @spec check_files() :: {:ok, file_check()} | {:error, term()}
+  def check_files do
+    with {:ok, keys} <- operator_keys() do
+      adapter = Storage.adapter()
+
+      results =
+        keys
+        |> Task.async_stream(&{&1, probe_both(adapter, &1)},
+          max_concurrency: @check_concurrency,
+          timeout: @check_timeout,
+          on_timeout: :kill_task,
+          ordered: true
+        )
+        |> Enum.zip(keys)
+        |> Enum.map(fn
+          {{:ok, result}, _key} -> result
+          {{:exit, :timeout}, key} -> {key, {:unchecked, :timeout}}
+          {{:exit, reason}, key} -> {key, {:unchecked, reason}}
+        end)
+
+      {:ok,
+       %{
+         missing: for({key, :missing} <- results, do: key),
+         unchecked: for({key, {:unchecked, reason}} <- results, do: {key, reason})
+       }}
+    end
+  end
+
+  defp operator_keys do
+    case Repo.query(@operator_keys_sql, []) do
+      {:ok, %{rows: rows}} -> {:ok, rows |> Enum.map(fn [key] -> key end) |> Enum.sort()}
+      {:error, error} -> {:error, error}
+    end
+  rescue
+    error -> {:error, error}
+  end
+
+  defp probe_both(adapter, key) do
+    case probe(&adapter.fetch_range/3, key) do
+      :missing ->
+        if adapter.private_available?(),
+          do: probe(&adapter.fetch_private_range/3, key),
+          else: :missing
+
+      other ->
+        other
+    end
+  end
+
+  # One byte is enough to know the file is there. An empty file answers "range
+  # not satisfiable" — it exists, so it isn't missing.
+  defp probe(fetch_range, key) do
+    case fetch_range.(key, 0, 0) do
+      {:ok, _range} -> :found
+      {:error, {:range_not_satisfiable, _total}} -> :found
+      {:error, :range_not_satisfiable} -> :found
+      {:error, reason} -> if Storage.not_found?(reason), do: :missing, else: {:unchecked, reason}
+    end
+  rescue
+    error -> {:unchecked, Exception.message(error)}
+  end
+
   @doc """
   Records `key` for deletion at the next reset instead of deleting it. Always
   `:ok` — see the moduledoc for why nothing is deleted now.
