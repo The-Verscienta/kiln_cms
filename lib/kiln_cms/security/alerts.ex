@@ -33,6 +33,7 @@ defmodule KilnCMS.Security.Alerts do
   | `api_key_rate_limited` | platform | a verified API key over a rate limit |
   | `blocked_ip` | site | a request from an address on the site's block list refused, unless a temporary rule the scanner guard added matched (#2810) |
   | `backup_host_key_changed` | platform | an SFTP backup server offered a host key other than the one trusted (#2222); raised from the instance log, not by `classify/2`, with one alert window per destination (#3201) |
+  | `form_held_wrong_host` | site | a form's first entry held because its human-verification check was completed on a host this deployment does not serve (#2503): once per form, not per entry |
   | `sign_in_velocity` | platform | failed password sign-ins on many different addresses across the installation in one window (`KilnCMS.Accounts.SignInVelocity`); raised from the instance log by `KilnCMS.Security.SignInVelocityAlert`, at most hourly, not by `classify/2` |
 
   `api_key_rate_limited` is its own kind, not part of `api_key_abuse`: an
@@ -81,7 +82,8 @@ defmodule KilnCMS.Security.Alerts do
     :lockout,
     :two_factor_disabled,
     :sso_config_changed,
-    :blocked_ip
+    :blocked_ip,
+    :form_held_wrong_host
   ]
 
   @platform_kinds [
@@ -137,6 +139,7 @@ defmodule KilnCMS.Security.Alerts do
           | :two_factor_disabled
           | :sso_config_changed
           | :blocked_ip
+          | :form_held_wrong_host
           | :platform_role_changed
           | :new_api_key
           | :api_key_abuse
@@ -229,7 +232,8 @@ defmodule KilnCMS.Security.Alerts do
     new_api_key: [:api_key_created],
     api_key_abuse: [:api_key_reuse_detected],
     api_key_rate_limited: [:api_key_rate_limited],
-    blocked_ip: [:ip_block_refused]
+    blocked_ip: [:ip_block_refused],
+    form_held_wrong_host: [:form_entry_held_wrong_host]
   }
 
   @doc """
@@ -380,6 +384,11 @@ defmodule KilnCMS.Security.Alerts do
   defp do_classify(:ip_block_refused, metadata, _event, _context) do
     if meta(metadata, "source") == "scanner_guard", do: [], else: [{:blocked_ip, :site}]
   end
+
+  # Recorded once per form (`KilnCMS.Forms.WrongHostHold`), so every event
+  # is a form's first wrong-host hold.
+  defp do_classify(:form_entry_held_wrong_host, _metadata, _event, _context),
+    do: [{:form_held_wrong_host, :site}]
 
   defp do_classify(:org_setting_changed, metadata, _event, _context) do
     if meta(metadata, "setting") == "site_mail_relay",

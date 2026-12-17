@@ -936,8 +936,24 @@ review them before then." Past 1,000 such entries it says "More than 1,000
 entries" instead of the count. This is how a headless front end missing from
 `CHALLENGE_HOSTNAMES` shows up: every submission it sends is held for that
 reason (see [Headless sites](#headless-sites)). The notice goes once those
-entries are reviewed or deleted. Kiln sends no email or security event for
-it.
+entries are reviewed or deleted.
+
+The first time a form holds an entry for this reason, Kiln also records a
+`form_entry_held_wrong_host` [security event](security-events.md) and raises
+the site's `form_held_wrong_host` [security alert](security-alerts.md): the
+bell and an email to the site's admins, and any webhook subscribed to
+`security.form_held_wrong_host`. The email names the form and the fix: add
+the front end's hostname to `CHALLENGE_HOSTNAMES`, or, if no site of yours
+sends the form, someone may be posting to it from a site of their own. It
+happens once per form, not per entry; the Entries notice keeps the count.
+Like every alert it is sent at most once per site every 15 minutes: another
+form's first hold in that time is only counted in the window's summary, so
+read the security log (type **Form entry held: verified on another host**)
+for every form it happened on. A form held while the alert was off does not
+alert when you turn it back on.
+The event records the form only, never the visitor's address, the entry or
+the host the provider reported. Turn the alert off under **Security alerts**
+(**Form entries held for another host**).
 
 **Export CSV** on the same tab carries each entry's outcome in its last
 column, `challenge`: `passed`, `missing`, `wrong_host` or `unavailable`, the

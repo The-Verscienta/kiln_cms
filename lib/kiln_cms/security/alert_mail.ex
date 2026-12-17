@@ -166,6 +166,25 @@ defmodule KilnCMS.Security.AlertMail do
       "to #{escape(data.window.ends_at)} (UTC). The first was alerted on its own.</p>"
   end
 
+  # A form's first wrong-host hold (#2503) names the fix, in the words of the
+  # form's Entries tab.
+  defp details(%{kind: "form_held_wrong_host"} = data) do
+    form =
+      case get_in(data, [:event, :metadata, "form_slug"]) do
+        slug when is_binary(slug) -> "the form #{escape(slug)}"
+        _gone -> "a form"
+      end
+
+    "<p>At #{escape(data.occurred_at)} (UTC), an entry to #{form} was held in Spam because " <>
+      "its human-verification check was completed on a site this deployment doesn't serve. " <>
+      "If a headless site sends this form, ask whoever runs the server to add its hostname " <>
+      "to CHALLENGE_HOSTNAMES; if it doesn't, someone may be posting to the form from a site " <>
+      "of their own. Held entries are deleted with the rest of Spam, so review them on the " <>
+      "form's Entries tab before then. This alert is sent once per form; another form's " <>
+      "first hold in the same 15 minutes is only counted in the summary, and the security " <>
+      "log lists every form (Form entry held: verified on another host).</p>"
+  end
+
   defp details(data) do
     "<p>At #{escape(data.occurred_at)} (UTC).</p>"
   end

@@ -260,6 +260,9 @@ defmodule KilnCMSWeb.SecurityLog do
   def type_label(:form_entries_deleted), do: gettext("Form entries deleted")
   def type_label(:api_key_live_write), do: gettext("Live change made with an API key")
 
+  def type_label(:form_entry_held_wrong_host),
+    do: gettext("Form entry held: verified on another host")
+
   def type_label(%UnknownAtom{value: value}),
     do: gettext("Unrecognized event (%{type})", type: value)
 
