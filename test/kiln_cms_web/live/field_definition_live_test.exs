@@ -3214,8 +3214,12 @@ defmodule KilnCMSWeb.FieldDefinitionLiveTest do
       |> form("#edit-field-#{doses.id}", field_definition: %{multiple: "true"})
       |> render_change()
 
-      assert lv |> element("#edit-field-multiple-#{doses.id}-formulas") |> render() =~
-               "Total dose"
+      note = lv |> element("#edit-field-multiple-#{doses.id}-formulas") |> render()
+      assert note =~ "Total dose"
+      # Formulas read lists now (#2682): the note says what changes, not that
+      # the field drops out.
+      assert note =~ "use every item"
+      refute note =~ "skips a list"
 
       lv |> element("#edit-field-#{doses.id} button", "Cancel") |> render_click()
       lv |> element("#field-#{plain.id} button[phx-click=edit]") |> render_click()

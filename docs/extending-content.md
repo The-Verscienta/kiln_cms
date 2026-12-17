@@ -891,10 +891,10 @@ How a list behaves:
   items, add a **new** list field of the type you want and copy them into it
   with [`mix kiln.fields.convert`](field-conversion.md#into-a-list-of-values),
   which refuses to convert a field into itself.
-- **Formulas skip a list.** A computed field reads a list as no number and no
-  text: `sum`, `min` and `max` leave it out, and interpolation renders it
-  blank. The fields admin warns when you make a field a list that a formula
-  reads.
+- **Formulas read every item.** `sum`, `avg`, `min`, `max` and `count`
+  take each item of a list; interpolation and the text functions join the
+  items with `, `. See [Read a list in a formula](#read-a-list-in-a-formula).
+  The fields admin notes when you make a field a list that a formula reads.
 - **Conditions.** A **Show when** / **Required when** rule may read a list
   of numbers, dates, date-times or links (the types a rule can read at all).
   **is** then holds when the list contains the value, and **is one of** when
@@ -1654,15 +1654,16 @@ CMS.create_field_definition!(%{
   field, for names that collide with a document scalar.
 - **Functions**: text (`word_count`, `reading_time`, `char_count`,
   `slugify`, `upcase`, `downcase`, `capitalize`, `trim`, `truncate`,
-  `replace`, `concat`, `join`), numbers (`sum`, `subtract`, `product`,
-  `divide`, `round`, `min`, `max`), conditions (`if`, `equals`,
+  `replace`, `concat`, `join`), numbers (`sum`, `avg`, `count`, `subtract`,
+  `product`, `divide`, `round`, `min`, `max`), conditions (`if`, `equals`,
   `greater_than`, `less_than`, `contains`, `is_empty`, `and`, `or`, `not`,
   `default`) and dates (`days_between`, `years_between`, `today`, `year`,
   `format_date`). A condition
   holds unless it is blank, `false`, `0`, the text `"false"`, or an empty list
   or map; a list or map value (a gallery, a reference) is empty only when it
-  holds nothing. `sum`, `min` and `max` skip non-numbers (a list of numbers
-  included: formulas do not read a list's items), but `product` is
+  holds nothing. `sum`, `avg`, `min` and `max` skip non-numbers and read a
+  list's items one by one ([Read a list in a formula](#read-a-list-in-a-formula));
+  with no number, `min` and `max` compare dates instead. `product` is
   blank unless every factor is a number, and a blank is neither more nor less
   than anything. There is no `eval`: the allowlist *is* the sandbox, and an
   unknown function or wrong arity fails when the **field is defined**, not
@@ -1683,6 +1684,41 @@ CMS.create_field_definition!(%{
   is defined or edited, naming the loop (`the formula makes a loop: total →
   subtotal → total`). That includes defining the field that would close a
   loop with existing ones.
+
+### Read a list in a formula
+
+A list field (a list of numbers, dates, phrases, terms or people; see
+[Make a field hold a list of values](#make-a-field-hold-a-list-of-values))
+is read item by item:
+
+| Formula | Over `scores = [3, 4, 3]`, `tags = ["mint", "sage"]`, `harvests = ["2026-05-01", "2026-09-14"]` |
+| --- | --- |
+| `{{ sum(scores) }}` | `10` |
+| `{{ avg(scores) }}` | `3.3333333333333335` (a float; wrap it in `round(…, 1)` for `3.3`) |
+| `{{ count(scores) }}` | `3`: the non-blank items (`count(a, b)` counts the values that are set) |
+| `{{ max(harvests) }}` | `2026-09-14`: with no number among the items, `min` and `max` compare dates and date-times and answer the item as stored |
+| `{{ tags }} tea` | `mint, sage tea`: interpolation joins the items with `, ` |
+| `{{ upcase(tags) }}`, `{{ contains(tags, "sage") }}` | `MINT, SAGE`, `true`: every text function reads the joined text |
+| `{{ join(" / ", tags) }}` | `mint / sage`: `join` puts its separator between the items |
+
+- `sum`, `avg`, `min` and `max` mix lists and single values:
+  `{{ sum(scores, bonus) }}` adds a single `bonus` to the list's total.
+  Numbers win over dates: `min` and `max` look at dates only when no
+  argument holds a number.
+- A date counts as the start of its day, so it comes before a date-time on
+  the same day.
+- Only plain items count. An object inside a list (an image of a gallery, a
+  value left by an old shape) is no number, no date and no text, though
+  `count` still counts it. A value stored before the field became a list
+  reads as a one-item list.
+- A template that is only `{{ tags }}` still yields the list itself, as any
+  single expression keeps its native value. A title template renders it as
+  its items joined (`{{ field.herbs }}` → `Mint, Sage`), and a slug or alias
+  pattern's `[field:herbs]` as their slug (`mint-sage`).
+- **Stored values are recomputed on the next save.** A computed value
+  stored before formulas read lists keeps its old answer until that record
+  is saved again (or re-fired: the fired artifact always derives afresh).
+  Nothing is backfilled.
 
 **Date-relative values: `today()` and the daily refresh.** Ages, countdowns
 and "expired?" flags need the current date:

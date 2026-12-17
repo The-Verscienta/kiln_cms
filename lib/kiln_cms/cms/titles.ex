@@ -71,6 +71,8 @@ defmodule KilnCMS.CMS.Titles do
 
   defp text(value) when is_binary(value), do: String.trim(value)
   defp text(value) when is_number(value) or is_boolean(value), do: to_string(value)
+  # A list field read whole (`{{ tags }}`, #2682): its items joined with ", ".
+  defp text(value) when is_list(value), do: value |> Computed.to_text() |> String.trim()
   # nil, and a structured value that has no single-line rendering.
   defp text(_other), do: ""
 

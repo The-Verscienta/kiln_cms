@@ -74,8 +74,10 @@ defmodule KilnCMS.CMS.Computed do
   | `upcase/downcase/capitalize/trim(text)` | the transformed string |
   | `truncate(text, n)` | `text` cut to `n` characters, ellipsized |
   | `concat(a, b, …)` | the arguments stringified and joined |
-  | `join(sep, a, b, …)` | the non-blank arguments joined by `sep` |
-  | `sum/min/max(a, b, …)` | over the numeric arguments (non-numbers ignored) |
+  | `join(sep, a, b, …)` | the non-blank arguments joined by `sep`, a list's items each on its own |
+  | `sum(a, b, …)` / `avg(a, b, …)` | the total / the mean of the numeric arguments (non-numbers ignored) |
+  | `min/max(a, b, …)` | the smallest / largest number among the arguments; with no number, the earliest / latest date or date-time |
+  | `count(a, b, …)` | how many non-blank values the arguments hold |
   | `product(a, b, …)` | the arguments multiplied — `nil` unless every one is numeric |
   | `subtract(a, b)` / `divide(a, b)` | `nil` if either side isn't numeric (or on divide by zero) |
   | `round(n)` / `round(n, precision)` | `n` rounded |
@@ -96,6 +98,25 @@ defmodule KilnCMS.CMS.Computed do
   empty list or map, so an unticked boolean field and an empty one both read as
   "no". A list or map value (a gallery, a reference) is empty only when it
   holds nothing.
+
+  ## Lists
+
+  A list field (#2289: phrases, terms, numbers, dates, …; several people,
+  #2681) is read item by item (#2682). `sum`, `avg`, `min`, `max` and `count`
+  spread a list argument into its items, so `sum(scores)` totals the list and
+  `max(event_dates)` is the latest date; `join(" / ", tags)` puts the
+  separator between the items. Everywhere a list is read as text —
+  interpolation, `upcase`, `contains`, `concat`, a title template — its items
+  are joined with `", "`: `{{ tags }} herbs` is `mint, sage herbs`. `count`
+  counts every item that is not blank (`nil`, empty or spaces-only text, an
+  empty object). Everywhere else only scalar items count: an object in a list (a gallery's image, a stale value)
+  is no number, no date and no text, and a bare value stored before the
+  field became a list reads as a one-item list. A whole template that is one
+  `{{ list }}` still yields the list itself, natively.
+
+  A stored computed value is recomputed on the record's next save (or fire),
+  not backfilled, so a value a formula derived before it read lists keeps its
+  old answer until then.
 
   An interpolated template whose expressions **all** come out blank is blank
   itself: `{{ size }} EU` on a record without a size has no value, rather than
@@ -160,6 +181,8 @@ defmodule KilnCMS.CMS.Computed do
     "concat" => :variadic,
     "join" => :variadic,
     "sum" => :variadic,
+    "avg" => :variadic,
+    "count" => :variadic,
     "subtract" => [2],
     "product" => :variadic,
     "divide" => [2],
@@ -270,13 +293,29 @@ defmodule KilnCMS.CMS.Computed do
         "join",
         :text,
         "join(separator, a, b, …)",
-        gettext("The values that aren't empty, joined by the separator.")
+        gettext(
+          "The values that aren't empty, a list's items each on its own, joined by the separator."
+        )
       ),
       entry(
         "sum",
         :numbers,
         "sum(a, b, …)",
-        gettext("The values added up. Values that aren't numbers are skipped.")
+        gettext(
+          "The values added up, a list's items each on its own. Values that aren't numbers are skipped."
+        )
+      ),
+      entry(
+        "avg",
+        :numbers,
+        "avg(a, b, …)",
+        gettext("The average of the numbers, a list's items each on its own.")
+      ),
+      entry(
+        "count",
+        :numbers,
+        "count(a, b, …)",
+        gettext("How many values aren't empty, a list's items each on its own.")
       ),
       entry("subtract", :numbers, "subtract(a, b)", gettext("a minus b.")),
       entry("product", :numbers, "product(a, b, …)", gettext("The values multiplied together.")),
@@ -287,8 +326,18 @@ defmodule KilnCMS.CMS.Computed do
         "round(number, decimals?)",
         gettext("The number rounded, to a whole number or to some decimal places.")
       ),
-      entry("min", :numbers, "min(a, b, …)", gettext("The smallest of the numbers.")),
-      entry("max", :numbers, "max(a, b, …)", gettext("The largest of the numbers.")),
+      entry(
+        "min",
+        :numbers,
+        "min(a, b, …)",
+        gettext("The smallest of the numbers, or with no number the earliest date.")
+      ),
+      entry(
+        "max",
+        :numbers,
+        "max(a, b, …)",
+        gettext("The largest of the numbers, or with no number the latest date.")
+      ),
       entry(
         "if",
         :logic,
@@ -646,7 +695,9 @@ defmodule KilnCMS.CMS.Computed do
   # template interpolating an unticked boolean still says so.
   defp absent?(nil), do: true
   defp absent?(value) when is_binary(value), do: String.trim(value) == ""
-  defp absent?(value) when is_list(value), do: value == []
+  # A list is absent when none of its items is there (#2682): `[""]` reads as
+  # nothing, as its text is nothing.
+  defp absent?(value) when is_list(value), do: Enum.all?(value, &absent?/1)
   defp absent?(value) when is_map(value), do: map_size(value) == 0
   defp absent?(_value), do: false
 
@@ -918,12 +969,26 @@ defmodule KilnCMS.CMS.Computed do
 
   defp call("join", [separator | args]) do
     args
+    |> Enum.flat_map(&text_items/1)
     |> Enum.map(&stringify/1)
     |> Enum.reject(&(String.trim(&1) == ""))
     |> bounded_join(stringify(separator))
   end
 
   defp call("sum", args), do: reduce_numbers(args, &(&1 + &2))
+
+  defp call("avg", args) do
+    with [_ | _] = numbers <- args |> spread() |> Enum.flat_map(&numeric/1),
+         {:ok, total} <- numbers |> Enum.sum() |> to_float() do
+      total / length(numbers)
+    else
+      _ -> nil
+    end
+  end
+
+  # Non-blank values, a list's items each counted: `count(tags)` is how many
+  # tags; `count(a, b)` how many of the two are set. Always a number.
+  defp call("count", args), do: args |> spread() |> Enum.count(&(not blank?(&1)))
   # Unlike the sum, a product with a missing factor has no answer: price ×
   # (no quantity) is not the price, and `product(divide(part, 0), 100)` is not
   # 100. Every argument must be numeric.
@@ -935,8 +1000,8 @@ defmodule KilnCMS.CMS.Computed do
       else: nil
   end
 
-  defp call("min", args), do: reduce_numbers(args, &Kernel.min/2)
-  defp call("max", args), do: reduce_numbers(args, &Kernel.max/2)
+  defp call("min", args), do: extreme(args, :min)
+  defp call("max", args), do: extreme(args, :max)
 
   defp call("subtract", [a, b]) do
     with {:ok, left} <- number(a), {:ok, right} <- number(b), do: left - right, else: (_ -> nil)
@@ -1097,12 +1162,69 @@ defmodule KilnCMS.CMS.Computed do
 
   # `sum`/`min`/`max` ignore arguments that aren't numeric — an unset optional
   # price should not blank out the total. (`product` doesn't: see its clause.)
+  # A list argument is its items (#2682).
   defp reduce_numbers(args, fun) do
-    case Enum.flat_map(args, &numeric/1) do
+    case args |> spread() |> Enum.flat_map(&numeric/1) do
       [] -> nil
       numbers -> Enum.reduce(numbers, fun)
     end
   end
+
+  # `min`/`max` (#2682): over the numbers when there are any; otherwise over
+  # the dates and date-times, answering the winning item as it was stored
+  # (`2026-03-08`, `2026-03-08T10:00:00`). A date is its day's start, so it
+  # orders before a date-time on the same day.
+  defp extreme(args, which) do
+    items = spread(args)
+
+    case Enum.flat_map(items, &numeric/1) do
+      [] -> extreme_instant(items, which)
+      numbers -> apply(Enum, which, [numbers])
+    end
+  end
+
+  defp extreme_instant(items, which) do
+    case for(item <- items, {:ok, at} <- [instant(item)], do: {at, String.trim(item)}) do
+      [] ->
+        nil
+
+      instants ->
+        pick = if which == :min, do: &Enum.min_by/3, else: &Enum.max_by/3
+        instants |> pick.(&elem(&1, 0), NaiveDateTime) |> elem(1)
+    end
+  end
+
+  defp instant(value) when is_binary(value) do
+    text = String.trim(value)
+
+    # The offset is applied first: the naive parse would drop it, and
+    # `23:00-05:00` must sort after `01:00Z` the next day.
+    case DateTime.from_iso8601(text) do
+      {:ok, datetime, _offset} ->
+        {:ok, DateTime.to_naive(datetime)}
+
+      _no_offset ->
+        with {:error, _} <- date_instant(text),
+             {:error, _} <- NaiveDateTime.from_iso8601(text),
+             do: :error
+    end
+  end
+
+  defp instant(_value), do: :error
+
+  defp date_instant(text) do
+    with {:ok, date} <- Date.from_iso8601(text), do: NaiveDateTime.new(date, ~T[00:00:00])
+  end
+
+  # A list argument as its items, any other argument as itself — so
+  # `sum(scores, bonus)` adds a list and a single field alike.
+  defp spread(args), do: Enum.flat_map(args, &List.wrap/1)
+
+  # What `join` puts a separator between: a list's scalar items, or the value.
+  defp text_items(value) when is_list(value), do: Enum.filter(value, &scalar?/1)
+  defp text_items(value), do: [value]
+
+  defp scalar?(value), do: is_binary(value) or is_number(value) or is_boolean(value)
 
   defp numeric(value) do
     case number(value) do
@@ -1183,11 +1305,31 @@ defmodule KilnCMS.CMS.Computed do
     end
   end
 
-  # Stringification for interpolation: JSON-native values only, so a map/list
-  # (a geolocation, a multi-select) renders as nothing rather than leaking an
-  # Elixir inspect into delivered content.
+  @doc """
+  `value` as a formula reads it as text: a string as itself, a number or
+  boolean as its text, a list (#2682) as its non-blank scalar items joined
+  with `", "`, anything else (a map, `nil`) as `""`. A title template that is
+  one `{{ list }}` renders through this.
+  """
+  @spec to_text(term()) :: String.t()
+  def to_text(value), do: stringify(value)
+
+  # Stringification for interpolation: JSON-native values only, so a map (a
+  # geolocation, a gallery's image) renders as nothing rather than leaking an
+  # Elixir inspect into delivered content. A list is its scalar items joined
+  # with ", " (#2682); a list of maps (a gallery) is still nothing.
   defp stringify(nil), do: ""
   defp stringify(value) when is_binary(value), do: value
   defp stringify(value) when is_number(value) or is_boolean(value), do: to_string(value)
+
+  defp stringify(value) when is_list(value) do
+    value
+    |> text_items()
+    |> Enum.map(&stringify/1)
+    |> Enum.reject(&(String.trim(&1) == ""))
+    |> bounded_join(", ")
+    |> Kernel.||("")
+  end
+
   defp stringify(_value), do: ""
 end

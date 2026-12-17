@@ -76,6 +76,18 @@ defmodule KilnCMS.CMS.TitlesTest do
     test "a native number renders as text" do
       assert {:ok, "5"} = Titles.derive("{{ field.n }}", ctx(%{"n" => 5}))
     end
+
+    test "a list field renders its items joined (#2682)" do
+      tags = %{"tags" => ["mint", "", "sage"], "who" => "Jane"}
+
+      assert {:ok, "mint, sage"} = Titles.derive("{{ field.tags }}", ctx(tags))
+
+      assert {:ok, "Jane: mint, sage"} =
+               Titles.derive("{{ field.who }}: {{ field.tags }}", ctx(tags))
+
+      assert {:ok, "MINT, SAGE"} = Titles.derive("{{ upcase(field.tags) }}", ctx(tags))
+      assert :blank = Titles.derive("{{ field.tags }}", ctx(%{"tags" => [""]}))
+    end
   end
 
   describe "validate/2" do

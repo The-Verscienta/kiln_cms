@@ -24,7 +24,8 @@ defmodule KilnCMS.Slug.Pattern do
     * `[yyyy]` / `[mm]` / `[dd]` — the published date when set, else the
       scheduled date, else the record's creation date (a stable anchor — never
       re-read from the wall clock once the record exists)
-    * `[field:<name>]` — a custom field's value, slugified (`42`)
+    * `[field:<name>]` — a custom field's value, slugified (`42`); a list's items
+      joined (`mint-sage`, #2682)
     * `[slug]` — the record's (derived) slug; **alias patterns only** — it
       would be circular in a slug pattern
 
@@ -283,11 +284,14 @@ defmodule KilnCMS.Slug.Pattern do
     end
   end
 
-  # Scalar custom-field values only; lists/maps (multi-selects) expand empty.
+  # A scalar custom-field value, slugified. A list (#2682: a multiple select,
+  # a list of phrases or numbers) is its scalar items read as a formula reads
+  # them, `mint, sage` → `mint-sage`; a map (and a list of maps) expands empty.
   defp field_value("field:" <> name, ctx) do
     case Map.get(ctx[:custom_fields] || %{}, name) do
       value when is_binary(value) -> Slug.slugify(value)
       value when is_number(value) -> value |> to_string() |> Slug.slugify()
+      value when is_list(value) -> value |> KilnCMS.CMS.Computed.to_text() |> Slug.slugify()
       _other -> ""
     end
   end

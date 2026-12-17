@@ -2669,8 +2669,9 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
   attr :stored, :any, default: nil
   # `{label, name}` pairs, to name a reference's target type in the choices.
   attr :target_types, :list, default: []
-  # The labels of the computed fields whose formula reads this one: a formula
-  # skips a list, so making the field a list is worth a warning (#2289).
+  # The labels of the computed fields whose formula reads this one: making the
+  # field a list changes what they compute (each item counts, #2682), so the
+  # form says so (#2289).
   attr :formula_readers, :list, default: []
 
   # Single image or a gallery, for a `:media` field — or one row or repeating
@@ -2858,11 +2859,11 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
         :if={@formula_warning?}
         id={"#{@id}-formulas"}
         role="status"
-        class="mt-2 flex items-start gap-1.5 text-xs text-warning-ink"
+        class="mt-2 flex items-start gap-1.5 text-xs text-base-content/70"
       >
-        <.icon name="hero-exclamation-triangle" class="mt-px size-3.5 shrink-0" />
+        <.icon name="hero-information-circle" class="mt-px size-3.5 shrink-0" />
         {gettext(
-          "Read by a formula in %{fields}. A formula skips a list: sum, min, max and text leave this field out once it holds one.",
+          "Read by a formula in %{fields}. Once this field holds a list, sum, min and max use every item and text joins them with commas. Stored values are recomputed on each record's next save.",
           fields: Enum.join(@formula_readers, ", ")
         )}
       </p>
