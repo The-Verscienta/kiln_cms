@@ -1400,11 +1400,19 @@ delta at all, not even as an id.
   public and private again between your polls). Ignore it.
 * **Edits re-send.** Any editorial write to a public document re-sends it,
   even one that did not change the rendered body.
-* **Not seen:** a change that writes no version to the document itself —
-  editing a *fragment* it embeds, or its type's custom-field definitions, or
-  an operator re-firing every document after a Kiln upgrade. Its artifact
-  re-fires, but the document is not reported. A periodic full resync
-  (`initial=true`) covers that.
+* **Re-renders re-send too** (#2584). A document whose artifact was fired
+  again without an edit is reported as an upsert with the new body: an
+  operator re-firing every document after a Kiln upgrade
+  (`mix kiln.refire_all`, with or without `--notify`), an edit to a
+  *fragment* it embeds, a change to its type's custom fields or SEO pattern.
+  Its `updated_at` is unchanged, because only the body moved; replace your
+  copy anyway. A re-fire that produced the same body is reported too. After
+  an upgrade sweep, expect the next deltas to carry most of the site.
+* **A document that was pending can arrive twice:** once when the cursor
+  serves it, and again in the next delta, which sees the fire that served it.
+* **Not seen:** a change that is not in the artifact, such as a CDN or cache
+  setting. A periodic full resync (`initial=true`) is no longer needed to
+  pick up re-renders.
 
 **A document that is still compiling does not hold back the page.** An upsert
 carries the document's stored artifact, even when a newer fire is still queued
@@ -1496,7 +1504,7 @@ data: {"id":"6f1c…","type":"post"}
 | Event | `data` | `id:` |
 |---|---|---|
 | `published` | `type`, `id`, `slug`, `locale`, `published_at`, `affected` (always `[]`) | yes |
-| `updated` | the same as `published` | yes |
+| `updated` | the same as `published`, plus `"reason": "refire"` when the document was re-rendered rather than edited (below) | yes |
 | `withdrawn` | `type`, `id` only: the document was unpublished, archived, deleted, locked or moved to a members-only audience | yes |
 | `ready` | `{"resumed": true \| false}`: the stream is live. After a resume, everything replayed came before it | yes |
 | `reset` | `{"reason": "invalid_cursor" \| "too_far_behind"}`: the resume could not be honored. The stream stays live; re-sync with `/api/sync?initial=true` | yes |
@@ -1528,13 +1536,27 @@ say), the event is left out of every stream, and the server logs
 `Feed event <id> hidden from streams: <reason>`. The console's own live views
 on that node still get it (#2938).
 
+**`reason` on `updated`.** An `updated` sent because the document's
+artifact was re-rendered without an edit carries `"reason": "refire"` in
+`data`: a requested re-fire (`KilnCMS.Firing.refire/3`) or
+`mix kiln.refire_all --notify` after an upgrade (#2584), the same events whose
+webhook payload carries it (*Event names & payload* in [webhooks.md](webhooks.md)).
+Refetch the document as for an edit. An edit's `data` has no `reason` key at
+all, byte for byte what it was before the key existed; `reason` takes no other
+value today, and a client should treat an unknown one as an edit. In-BEAM
+subscribers get it as `KilnCMS.Delivery.Feed.Event`'s `reason` (`nil` for an
+edit). A silent sweep sends no event at all.
+
 **Ids and resume.** Every `id:` is a signed `/api/sync` delta cursor, scoped
 to the site, the stream's `type` and the `json` surface, starting 10 seconds
 (the sync API's commit lag) before the event. So the id a client holds
 resumes either transport. On a reconnect with an id, the stream subscribes
 first, then replays what changed since the id from the version history:
 `published` for a document first published inside the window, `updated` for
-any other change, `withdrawn` for one that left. Replayed events carry no
+any other change, `withdrawn` for one that left. The replay reads edits only:
+a document that was only re-rendered in the window is not replayed, whether or
+not its live event was sent (`/api/sync` from the same id does report it).
+Replayed events carry no
 `id:`, so the client keeps the one it sent; `ready` carries the new one, and
 live events that arrived during the replay follow it. A client must treat
 every event as idempotent: the 10-second overlap and the replay/live overlap

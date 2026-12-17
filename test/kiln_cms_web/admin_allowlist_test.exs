@@ -648,7 +648,7 @@ defmodule KilnCMSWeb.AdminAllowlistTest do
     end
   end
 
-  describe "/live where the socket cannot see the client (Fly.io)" do
+  describe "/live on Fly.io (the platform header, copied for the socket: #2494)" do
     setup %{site: site} do
       restore_env(:client_ip_header)
       Application.put_env(:kiln_cms, :client_ip_header, {:header, "fly-client-ip"})
@@ -656,13 +656,67 @@ defmodule KilnCMSWeb.AdminAllowlistTest do
       :ok
     end
 
-    # The socket's own peer is Fly's proxy, outside the list; only the address
-    # the HTTP gate admitted, stamped into the page, can admit the join.
+    # The socket's own peer is Fly's proxy, outside the list. `live/2` dispatches
+    # through `KilnCMSWeb.Endpoint`, whose `call/2` copies `fly-client-ip` into
+    # `x-kiln-client-ip`, and the connected mount's `:x_headers` come from that
+    # same conn: the socket judges the client, alongside the page's stamp.
     defp via_fly(conn, site, client),
       do: conn |> from(site, {172, 16, 0, 9}) |> put_req_header("fly-client-ip", client)
 
-    test "a client on the list joins on the stamped address", %{conn: conn, site: site} do
-      assert {:ok, _lv, _html} = conn |> via_fly(site, "203.0.113.50") |> live("/sign-in")
+    defp copies(conn), do: for({"x-kiln-client-ip", value} <- conn.req_headers, do: value)
+
+    test "a client on the list joins, judged on its own address", %{conn: conn, site: site} do
+      assert {:ok, lv, _html} = conn |> via_fly(site, "203.0.113.50") |> live("/sign-in")
+
+      # The stamp and the socket's own address (the copy), not the proxy's.
+      assert %{ips: [{203, 0, 113, 50}, {203, 0, 113, 50}]} =
+               :sys.get_state(lv.pid).socket.private[:kiln_admin_allowlist]
+    end
+
+    test "the endpoint replaces a client's own x-kiln-client-ip with the platform's", %{
+      conn: conn,
+      site: site
+    } do
+      conn =
+        conn
+        |> via_fly(site, "203.0.113.50")
+        |> Map.update!(:req_headers, &(&1 ++ [{"x-kiln-client-ip", "198.51.100.1"}]))
+        |> Map.update!(:req_headers, &(&1 ++ [{"x-kiln-client-ip", "198.51.100.2"}]))
+        |> get("/sign-in")
+
+      assert html_response(conn, 200)
+      assert copies(conn) == ["203.0.113.50"]
+    end
+
+    # A machine on the platform's private network bypasses the proxy, so its
+    # request carries no `fly-client-ip`; a copy it sends itself must not
+    # survive to the socket either.
+    test "a request without the platform header reaches no socket with a copy", %{
+      conn: conn,
+      site: site
+    } do
+      conn =
+        conn
+        |> from(site, {203, 0, 113, 60})
+        |> Map.update!(:req_headers, &(&1 ++ [{"x-kiln-client-ip", "203.0.113.50"}]))
+        |> get("/sign-in")
+
+      assert html_response(conn, 200)
+      assert copies(conn) == []
+    end
+
+    test "a client off the list cannot borrow a listed address through the copy", %{
+      conn: conn,
+      site: site
+    } do
+      conn =
+        conn
+        |> via_fly(site, "198.51.100.50")
+        |> Map.update!(:req_headers, &(&1 ++ [{"x-kiln-client-ip", "203.0.113.50"}]))
+        |> get("/sign-in")
+
+      assert conn.status == 403
+      assert copies(conn) == ["198.51.100.50"]
     end
 
     test "a page stamped outside the list before it was turned on cannot join", %{
@@ -688,6 +742,35 @@ defmodule KilnCMSWeb.AdminAllowlistTest do
     end
   end
 
+  describe "an untrusted deployment (no CLIENT_IP_HEADER honoured)" do
+    setup %{site: site} do
+      restore_env(:client_ip_header)
+      allow!(site, ["203.0.113.0/24"], {203, 0, 113, 7})
+      :ok
+    end
+
+    test "a spoofed x-kiln-client-ip is stripped and the peer is judged", %{
+      conn: conn,
+      site: site
+    } do
+      for setting <- [nil, {:refused, "fly-client-ip", "not on Fly"}] do
+        Application.put_env(:kiln_cms, :client_ip_header, setting)
+
+        conn =
+          build_conn()
+          |> from(site, {198, 51, 100, 9})
+          |> put_req_header("fly-client-ip", "203.0.113.50")
+          |> Map.update!(:req_headers, &(&1 ++ [{"x-kiln-client-ip", "203.0.113.50"}]))
+          |> get("/sign-in")
+
+        assert conn.status == 403, "admitted under #{inspect(setting)}"
+        assert for({"x-kiln-client-ip", _} <- conn.req_headers, do: :copy) == []
+      end
+
+      _ = conn
+    end
+  end
+
   describe "how long a stamp vouches" do
     setup %{site: site} do
       restore_env(:client_ip_header)
@@ -697,7 +780,7 @@ defmodule KilnCMSWeb.AdminAllowlistTest do
 
     # A connected root join of /sign-in on `site`, its socket from `peer`,
     # carrying a page stamped `age` seconds ago (`:none` for a stamp with no time).
-    defp join(site, peer, age) do
+    defp join(site, peer, age, x_headers \\ []) do
       stamp = %{org_id: site.id, ip: {203, 0, 113, 50}}
 
       stamp =
@@ -711,7 +794,7 @@ defmodule KilnCMSWeb.AdminAllowlistTest do
         private: %{
           connect_info: %{
             uri: URI.parse("wss://#{on_site(build_conn(), site).host}/live"),
-            x_headers: [],
+            x_headers: x_headers,
             peer_data: %{address: peer, port: 1, ssl_cert: nil}
           },
           live_session_name: :auth_sign_in,
@@ -732,6 +815,21 @@ defmodule KilnCMSWeb.AdminAllowlistTest do
       assert {:cont, _} = join(site, proxy, limit - 5)
       assert_raise Gate.RefusedError, fn -> join(site, proxy, limit + 5) end
       assert_raise Gate.RefusedError, fn -> join(site, proxy, :none) end
+    end
+
+    test "on Fly with the endpoint's copy, the socket judges the client and the stamp's age does not matter",
+         %{site: site} do
+      Application.put_env(:kiln_cms, :client_ip_header, {:header, "fly-client-ip"})
+      proxy = {172, 16, 0, 9}
+      old = Gate.stamp_max_age_seconds() * 100
+
+      assert {:cont, _} = join(site, proxy, old, [{"x-kiln-client-ip", "203.0.113.50"}])
+
+      # A fresh, listed stamp does not carry a socket whose own client is off
+      # the list: both must be listed.
+      assert_raise Gate.RefusedError, fn ->
+        join(site, proxy, 5, [{"x-kiln-client-ip", "198.51.100.50"}])
+      end
     end
 
     test "where the socket sees a listed client, the stamp's age does not matter", %{site: site} do
@@ -849,7 +947,58 @@ defmodule KilnCMSWeb.AdminAllowlistTest do
       Application.put_env(:kiln_cms, :client_ip_header, {:header, "fly-client-ip"})
       allow!(site, ["203.0.113.0/24"], {203, 0, 113, 7})
 
+      # No copy: the request carried no platform header.
       assert Gate.check_connect(:collab, collab_info(site, {203, 0, 113, 50})) == :error
+    end
+
+    # #2494: on Fly the peer is the proxy; the endpoint's copy of
+    # `fly-client-ip` is the client.
+    defp via_fly_copy(site, client),
+      do: %{collab_info(site, {172, 16, 0, 9}) | x_headers: [{"x-kiln-client-ip", client}]}
+
+    test "on Fly.io a connect is judged on the platform's client address", %{site: site} do
+      restore_env(:client_ip_header)
+      Application.put_env(:kiln_cms, :client_ip_header, {:header, "fly-client-ip"})
+      allow!(site, ["203.0.113.0/24"], {203, 0, 113, 7})
+      {token, _jti} = KilnCMS.CollabTokenFixtures.collab_token_and_jti(admin_of(site))
+
+      assert {:ok, socket} =
+               CollabSocket.connect(
+                 %{"token" => token},
+                 %Phoenix.Socket{},
+                 via_fly_copy(site, "203.0.113.50")
+               )
+
+      assert socket.assigns.client_ip == {203, 0, 113, 50}
+
+      assert :error =
+               CollabSocket.connect(
+                 %{"token" => token},
+                 %Phoenix.Socket{},
+                 via_fly_copy(site, "198.51.100.50")
+               )
+
+      assert_received {:refused, _, %{surface: :collab, reason: :not_listed}}
+    end
+
+    test "where nothing is trusted, a copy in the handshake is ignored for the peer", %{
+      site: site
+    } do
+      restore_env(:client_ip_header)
+      Application.delete_env(:kiln_cms, :client_ip_header)
+      allow!(site, ["203.0.113.0/24"], {203, 0, 113, 7})
+
+      outside = an_outside_address()
+
+      info = %{
+        collab_info(site, outside)
+        | x_headers: [{"x-kiln-client-ip", "203.0.113.50"}]
+      }
+
+      assert Gate.check_connect(:collab, info) == :error
+
+      assert {:ok, {203, 0, 113, 50}} =
+               Gate.check_connect(:collab, collab_info(site, {203, 0, 113, 50}))
     end
   end
 

@@ -70,7 +70,7 @@ defmodule KilnCMSWeb.SentryScrubber do
   # the CDN and platform ones it knows.
   @client_address_headers ~w(
     forwarded x-forwarded-for x-client-ip x-real-ip x-cluster-client-ip
-    cf-connecting-ip true-client-ip fly-client-ip do-connecting-ip
+    cf-connecting-ip true-client-ip fly-client-ip do-connecting-ip x-kiln-client-ip
   )
 
   @mask "*********"

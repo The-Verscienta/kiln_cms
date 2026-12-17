@@ -458,4 +458,95 @@ defmodule KilnCMSWeb.Plugs.ClientIpTest do
       assert answer == {10, 0, 0, 1}
     end
   end
+
+  # #2494, ADR 0115: the endpoint copies the trusted platform header into an
+  # app-owned `x-` header, the only kind a socket handshake can see, and strips
+  # every copy a client sends, whatever the configuration.
+  describe "forward_platform_header/1 and the socket's copy (#2494)" do
+    @fly_env %{"FLY_APP_NAME" => "kiln", "FLY_MACHINE_ID" => "148e123a"}
+
+    defp copies(conn),
+      do: for({"x-kiln-client-ip", value} <- conn.req_headers, do: value)
+
+    defp spoofed(headers) do
+      Enum.reduce(headers, conn(:get, "/") |> Map.put(:remote_ip, {172, 16, 0, 9}), fn
+        {name, value}, conn -> %{conn | req_headers: conn.req_headers ++ [{name, value}]}
+      end)
+    end
+
+    test "every client-sent copy is stripped when nothing is trusted" do
+      for setting <- [
+            nil,
+            ClientIp.header_setting(%{"CLIENT_IP_HEADER" => "fly-client-ip"})
+          ] do
+        Application.put_env(:kiln_cms, :client_ip_header, setting)
+
+        conn =
+          spoofed([
+            {"x-kiln-client-ip", "203.0.113.9"},
+            {"fly-client-ip", "203.0.113.9"},
+            {"x-kiln-client-ip", "203.0.113.10"}
+          ])
+          |> ClientIp.forward_platform_header()
+
+        assert copies(conn) == [], "a copy survived under #{inspect(setting)}"
+      end
+    end
+
+    test "when the platform header is trusted, the copy holds its value and nothing a client sent" do
+      Application.put_env(
+        :kiln_cms,
+        :client_ip_header,
+        ClientIp.header_setting(Map.put(@fly_env, "CLIENT_IP_HEADER", "fly-client-ip"))
+      )
+
+      conn =
+        spoofed([
+          {"x-kiln-client-ip", "198.51.100.1"},
+          {"fly-client-ip", "203.0.113.9"},
+          {"x-kiln-client-ip", "198.51.100.2"}
+        ])
+        |> ClientIp.forward_platform_header()
+
+      assert copies(conn) == ["203.0.113.9"]
+
+      # A request without the platform header gets no copy at all.
+      assert spoofed([{"x-kiln-client-ip", "198.51.100.1"}])
+             |> ClientIp.forward_platform_header()
+             |> copies() == []
+    end
+
+    test "the HTTP plug never reads the copy, so on its own it cannot be handed an address" do
+      Application.put_env(:kiln_cms, :client_ip_header, {:header, "fly-client-ip"})
+      Application.put_env(:kiln_cms, :trusted_proxies, [])
+
+      conn = ClientIp.call(spoofed([{"x-kiln-client-ip", "203.0.113.9"}]), [])
+      assert conn.remote_ip == {172, 16, 0, 9}
+    end
+
+    test "a socket reads the copy only while the platform header is trusted" do
+      Application.put_env(:kiln_cms, :trusted_proxies, [])
+      proxy = {172, 16, 0, 9}
+      x_headers = [{"x-kiln-client-ip", "203.0.113.9"}]
+
+      Application.put_env(:kiln_cms, :client_ip_header, {:header, "fly-client-ip"})
+      assert ClientIp.resolve(x_headers, proxy) == {203, 0, 113, 9}
+      assert ClientIp.socket_client(x_headers, proxy) == {203, 0, 113, 9}
+      assert ClientIp.socket_client([{"x-kiln-client-ip", "not an address"}], proxy) == nil
+
+      # No copy (the request carried no platform header): the socket still
+      # can't vouch for the client, and buckets key on the peer.
+      assert ClientIp.socket_client([], proxy) == nil
+      assert ClientIp.resolve([], proxy) == proxy
+
+      for setting <- [nil, {:refused, "fly-client-ip", "not on Fly"}] do
+        Application.put_env(:kiln_cms, :client_ip_header, setting)
+
+        capture_log(fn ->
+          assert ClientIp.resolve(x_headers, proxy) == proxy
+          assert ClientIp.socket_client(x_headers, proxy) == proxy
+        end)
+      end
+    end
+  end
 end

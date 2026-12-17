@@ -282,9 +282,18 @@ defmodule KilnCMSWeb.IpBlockLive do
       </.header>
 
       <p id="ip-block-recovery-hint" class="text-sm text-base-content/70">
-        {gettext(
-          "Locked yourself out? An operator can lift blocks from the server: see docs/ip-blocking.md, \"Recovering from a lock-out\"."
-        )}
+        {gettext("Locked yourself out? An operator can lift blocks from the server.")}
+        <a
+          id="ip-block-recovery-link"
+          href={docs_url("ip-blocking.md#recovering-from-a-lock-out")}
+          target="_blank"
+          rel="noopener"
+          class="link inline-flex items-center gap-1 font-medium text-primary-ink"
+        >
+          {gettext("Recovering from a lock-out")}
+          <.icon name="hero-arrow-top-right-on-square" class="size-3.5" />
+          <span class="sr-only">{gettext("(opens in a new tab)")}</span>
+        </a>
       </p>
 
       <div

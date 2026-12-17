@@ -347,6 +347,13 @@ defmodule KilnCMSWeb.RegistrationApprovalTest do
     end
 
     test "the settings form saves the single sign-on switch on its own", %{conn: conn} = ctx do
+      # The switch is offered only to a site with its own provider (#2515).
+      Ash.Seed.seed!(KilnCMS.CMS.SiteSsoProvider, %{
+        org_id: ctx.site.id,
+        issuer: "https://idp.example.com",
+        client_id: "kiln"
+      })
+
       {:ok, lv, html} =
         conn
         |> org_conn(ctx.site)
@@ -501,8 +508,11 @@ defmodule KilnCMSWeb.RegistrationApprovalTest do
 
       button = lv |> element("#reject-#{ctx.row.id}") |> render()
       assert button =~ ~s(phx-value-erase="true")
-      assert button =~ "erase the account?"
-      assert button =~ "Erasing can&#39;t be undone, and the address can register again."
+      # No promise (#2515): erased only if nothing else uses it.
+      assert button =~
+               "the account is erased if it&#39;s used for nothing besides this registration"
+
+      assert button =~ "Erasing can&#39;t be undone, and an erased address can register again."
 
       # A confirmed applicant is never erased, so its dialog does not say so.
       confirmed_row =
@@ -510,7 +520,7 @@ defmodule KilnCMSWeb.RegistrationApprovalTest do
 
       confirmed_button = lv |> element("#reject-#{confirmed_row.id}") |> render()
       assert confirmed_button =~ ~s(phx-value-erase="false")
-      refute confirmed_button =~ "erase the account"
+      refute confirmed_button =~ "erased"
 
       html = lv |> element("#reject-#{ctx.row.id}") |> render_click()
 
@@ -529,7 +539,7 @@ defmodule KilnCMSWeb.RegistrationApprovalTest do
 
       button = lv |> element("#reject-#{ctx.row.id}") |> render()
       assert button =~ ~s(phx-value-erase="false")
-      refute button =~ "erase the account"
+      refute button =~ "erased"
 
       # A pushed `erase` is only a request: the site's setting keeps.
       html = render_click(lv, "reject", %{"id" => ctx.row.id, "erase" => "true"})
@@ -566,6 +576,320 @@ defmodule KilnCMSWeb.RegistrationApprovalTest do
       assert html =~ "You don&#39;t have permission to decide registrations on this site."
       assert status_of(ctx.unconfirmed, ctx.site) == :pending
       assert Accounts.get_user!(ctx.unconfirmed.id, authorize?: false).anonymized_at == nil
+    end
+  end
+
+  # #2515: what is still open after #3848, as the console shows it.
+  describe "bulk rejection" do
+    setup do
+      site = org("regbulk")
+      admin = site_admin(site)
+      old = DateTime.add(DateTime.utc_now(), -10 * 86_400)
+
+      waiting = fn confirmed_at, inserted_at ->
+        user = seed_user(:viewer, %{confirmed_at: confirmed_at})
+
+        membership =
+          Ash.Seed.seed!(OrgMembership, %{
+            user_id: user.id,
+            organization_id: site.id,
+            role: :viewer,
+            status: :pending,
+            inserted_at: inserted_at
+          })
+
+        {user, membership}
+      end
+
+      {confirmed, confirmed_row} = waiting.(DateTime.utc_now(), old)
+      {old_unconfirmed, old_row} = waiting.(nil, old)
+      {new_unconfirmed, new_row} = waiting.(nil, DateTime.utc_now())
+
+      %{
+        site: site,
+        admin: admin,
+        confirmed: {confirmed, confirmed_row},
+        old_unconfirmed: {old_unconfirmed, old_row},
+        new_unconfirmed: {new_unconfirmed, new_row}
+      }
+    end
+
+    test "a row decided on its own leaves the selection", %{conn: conn} = ctx do
+      {_confirmed, confirmed_row} = ctx.confirmed
+      {_new, new_row} = ctx.new_unconfirmed
+
+      {:ok, lv, _html} =
+        conn |> org_conn(ctx.site) |> log_in(ctx.admin) |> live(~p"/editor/registrations")
+
+      lv |> element("#select-#{confirmed_row.id}") |> render_click()
+      lv |> element("#select-#{new_row.id}") |> render_click()
+      assert has_element?(lv, "#registrations-bulk-bar", "2 selected")
+
+      lv |> element("#approve-#{confirmed_row.id}") |> render_click()
+
+      assert has_element?(lv, "#registrations-bulk-bar", "1 selected")
+      button = lv |> element("#registrations-bulk-reject") |> render()
+      assert button =~ "Reject the selected registration?"
+    end
+
+    test "selected rows, confirmed included, are rejected and counted", %{conn: conn} = ctx do
+      {confirmed, confirmed_row} = ctx.confirmed
+      {_new, new_row} = ctx.new_unconfirmed
+
+      {:ok, lv, _html} =
+        conn |> org_conn(ctx.site) |> log_in(ctx.admin) |> live(~p"/editor/registrations")
+
+      refute has_element?(lv, "#registrations-bulk-bar")
+      lv |> element("#select-#{confirmed_row.id}") |> render_click()
+      lv |> element("#select-#{new_row.id}") |> render_click()
+
+      assert has_element?(lv, "#registrations-bulk-bar", "2 selected")
+      button = lv |> element("#registrations-bulk-reject") |> render()
+      assert button =~ "Reject 2 selected registrations?"
+
+      lv |> element("#registrations-bulk-reject") |> render_click()
+      html = render_async(lv, 2_000)
+
+      assert html =~ "2 rejected, 2 kept, 0 skipped."
+      assert status_of(confirmed, ctx.site) == :rejected
+      refute has_element?(lv, "#registration-#{confirmed_row.id}")
+      refute has_element?(lv, "#registrations-bulk-bar")
+      {old_unconfirmed, _row} = ctx.old_unconfirmed
+      assert status_of(old_unconfirmed, ctx.site) == :pending
+    end
+
+    test "unconfirmed rows older than N days, never a confirmed or newer one",
+         %{conn: conn} = ctx do
+      {:ok, lv, _html} =
+        conn |> org_conn(ctx.site) |> log_in(ctx.admin) |> live(~p"/editor/registrations")
+
+      assert lv |> element("#registrations-bulk-older") |> render() =~
+               "Nobody who confirmed is rejected."
+
+      lv |> form("#registrations-bulk-older-form", bulk: %{"days" => "7"}) |> render_submit()
+      html = render_async(lv, 2_000)
+
+      assert html =~ "1 rejected, 1 kept, 0 skipped."
+      {old_unconfirmed, _} = ctx.old_unconfirmed
+      {new_unconfirmed, _} = ctx.new_unconfirmed
+      {confirmed, _} = ctx.confirmed
+      assert status_of(old_unconfirmed, ctx.site) == :rejected
+      assert status_of(new_unconfirmed, ctx.site) == :pending
+      assert status_of(confirmed, ctx.site) == :pending
+    end
+
+    test "a day count out of range rejects nothing", %{conn: conn} = ctx do
+      {:ok, lv, _html} =
+        conn |> org_conn(ctx.site) |> log_in(ctx.admin) |> live(~p"/editor/registrations")
+
+      for days <- ["0", "366", "ten"] do
+        html =
+          lv
+          |> form("#registrations-bulk-older-form", bulk: %{"days" => days})
+          |> render_submit()
+
+        assert html =~ "Enter a number of days from 1 to 365."
+      end
+
+      {old_unconfirmed, _} = ctx.old_unconfirmed
+      assert status_of(old_unconfirmed, ctx.site) == :pending
+    end
+
+    test "with erasure on, the confirmation says accounts may be erased", %{conn: conn} = ctx do
+      CMS.save_site_registration!(
+        %{approval_required: true, rejected_accounts: :erase_unconfirmed},
+        actor: seed_user(:admin),
+        tenant: ctx.site.id
+      )
+
+      {:ok, lv, _html} =
+        conn |> org_conn(ctx.site) |> log_in(ctx.admin) |> live(~p"/editor/registrations")
+
+      assert lv |> element("#registrations-bulk-older") |> render() =~
+               "erased if nothing else uses it"
+    end
+
+    test "a temporary site admin is offered no selection, and pushed events reject nothing",
+         %{conn: conn} = ctx do
+      temporary = seed_user()
+
+      Ash.Seed.seed!(OrgMembership, %{
+        user_id: temporary.id,
+        organization_id: ctx.site.id,
+        role: :editor,
+        granted_role: :admin,
+        granted_role_expires_at: DateTime.add(DateTime.utc_now(), 3600)
+      })
+
+      {_confirmed, confirmed_row} = ctx.confirmed
+
+      {:ok, lv, _html} =
+        conn |> org_conn(ctx.site) |> log_in(temporary) |> live(~p"/editor/registrations")
+
+      refute has_element?(lv, "#select-#{confirmed_row.id}")
+      refute has_element?(lv, "#registrations-bulk-older-form")
+
+      render_click(lv, "toggle_select", %{"id" => confirmed_row.id})
+      render_click(lv, "bulk_reject_selected", %{})
+      render_submit(lv, "bulk_reject_older", %{"bulk" => %{"days" => "7"}})
+
+      {confirmed, _} = ctx.confirmed
+      {old_unconfirmed, _} = ctx.old_unconfirmed
+      assert status_of(confirmed, ctx.site) == :pending
+      assert status_of(old_unconfirmed, ctx.site) == :pending
+    end
+  end
+
+  describe "the reject confirmation promises no erasure (#2515)" do
+    test "it says the account may be kept, and the flash says which", %{conn: conn} do
+      site = org("regconfirm")
+      unconfirmed = seed_user(:viewer, %{confirmed_at: nil})
+
+      membership =
+        Ash.Seed.seed!(OrgMembership, %{
+          user_id: unconfirmed.id,
+          organization_id: site.id,
+          role: :viewer,
+          status: :pending,
+          created_account: true
+        })
+
+      CMS.save_site_registration!(
+        %{approval_required: true, rejected_accounts: :erase_unconfirmed},
+        actor: seed_user(:admin),
+        tenant: site.id
+      )
+
+      {:ok, lv, _html} =
+        conn |> org_conn(site) |> log_in(site_admin(site)) |> live(~p"/editor/registrations")
+
+      button = lv |> element("#reject-#{membership.id}") |> render()
+      refute button =~ "erase the account?"
+      assert button =~ "and kept otherwise; you&#39;ll see which."
+    end
+  end
+
+  describe "the site single sign-on switch (#2515)" do
+    test "without a provider it is disabled, links to set one up, and a stored on stays",
+         %{conn: conn} do
+      site = org("regsso-none")
+
+      CMS.save_site_registration!(%{approval_for_site_sso: true},
+        actor: seed_user(:admin),
+        tenant: site.id
+      )
+
+      {:ok, lv, _html} =
+        conn |> org_conn(site) |> log_in(site_admin(site)) |> live(~p"/editor/registrations")
+
+      assert has_element?(
+               lv,
+               "#registration-settings-form input[type=checkbox][name='registration[approval_for_site_sso]'][disabled][checked]"
+             )
+
+      assert has_element?(lv, "#registration-site-sso-off a[href='/editor/site-sso']")
+
+      # A save of the other settings posts the disabled box's hidden "false".
+      lv
+      |> element("#registration-settings-form")
+      |> render_submit(%{
+        "registration" => %{"approval_required" => "true", "approval_for_site_sso" => "false"}
+      })
+
+      assert {:ok, [%{approval_required: true, approval_for_site_sso: true}]} =
+               CMS.list_site_registration(tenant: site.id, authorize?: false)
+    end
+
+    test "with a provider it is offered", %{conn: conn} do
+      site = org("regsso-some")
+
+      Ash.Seed.seed!(KilnCMS.CMS.SiteSsoProvider, %{
+        org_id: site.id,
+        issuer: "https://idp.example.com",
+        client_id: "kiln"
+      })
+
+      {:ok, lv, _html} =
+        conn |> org_conn(site) |> log_in(site_admin(site)) |> live(~p"/editor/registrations")
+
+      refute has_element?(lv, "#registration-site-sso-off")
+
+      refute has_element?(
+               lv,
+               "#registration-settings-form input[name='registration[approval_for_site_sso]'][disabled]"
+             )
+    end
+  end
+
+  describe "an address rejected here (#2515)" do
+    setup do
+      site = org("regrejected")
+      admin = site_admin(site)
+      rejected = seed_user()
+      row(rejected, site.id, :viewer, :rejected)
+      %{site: site, admin: admin, rejected: rejected}
+    end
+
+    test "inviting it warns as it is typed and after it is sent", %{conn: conn} = ctx do
+      {:ok, lv, _html} =
+        conn |> org_conn(ctx.site) |> log_in(ctx.admin) |> live(~p"/editor/registrations")
+
+      refute has_element?(lv, "#registrations-invite-rejected")
+
+      lv
+      |> form("#registrations-invite-form", invite: %{"email" => to_string(ctx.rejected.email)})
+      |> render_change()
+
+      assert has_element?(lv, "#registrations-invite-rejected", "was rejected")
+
+      lv
+      |> form("#registrations-invite-form", invite: %{"email" => "fresh-#{uniq()}@example.com"})
+      |> render_change()
+
+      refute has_element?(lv, "#registrations-invite-rejected")
+
+      html =
+        lv
+        |> form("#registrations-invite-form",
+          invite: %{"email" => to_string(ctx.rejected.email), "role" => "viewer"}
+        )
+        |> render_submit()
+
+      assert html =~ "Their registration here was rejected; if they accept, they join anyway."
+      [%{invitation: invitation}] = :sys.get_state(lv.pid).socket.assigns.invitations
+      assert has_element?(lv, "#registrations-invitation-rejected-#{invitation.id}")
+
+      assert lv |> element("#registrations-resend-#{invitation.id}") |> render() =~
+               "Their registration here was rejected"
+    end
+
+    test "resending any invitation asks first", %{conn: conn} = ctx do
+      {:ok, lv, _html} =
+        conn |> org_conn(ctx.site) |> log_in(ctx.admin) |> live(~p"/editor/registrations")
+
+      lv
+      |> form("#registrations-invite-form",
+        invite: %{"email" => "fresh-#{uniq()}@example.com", "role" => "viewer"}
+      )
+      |> render_submit()
+
+      [%{invitation: invitation}] = :sys.get_state(lv.pid).socket.assigns.invitations
+      refute has_element?(lv, "#registrations-invitation-rejected-#{invitation.id}")
+      button = lv |> element("#registrations-resend-#{invitation.id}") |> render()
+      assert button =~ "again? The old link stops working."
+      refute button =~ "was rejected"
+    end
+
+    @tag :console_host_declared
+    test "the Team page warns too", %{conn: conn} = ctx do
+      {:ok, lv, _html} =
+        conn |> org_conn(ctx.site) |> log_in(seed_user(:admin)) |> live(~p"/editor/team")
+
+      lv
+      |> form("#add-member-form", member: %{"email" => to_string(ctx.rejected.email)})
+      |> render_change()
+
+      assert has_element?(lv, "#add-member-rejected", "was rejected")
     end
   end
 

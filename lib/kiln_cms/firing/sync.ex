@@ -36,6 +36,15 @@ defmodule KilnCMS.Firing.Sync do
   Hard purges are covered because version rows outlive the source row
   (`reference_source?(false)`), and a purge is itself a version.
 
+  And the fired artifacts (#2584): a document whose `:json` artifact was
+  fired in the window is reported too, though no version was written. A
+  re-fire changes the body a mirror holds without an edit: the upgrade sweep
+  (`mix kiln.refire_all`), a fragment it embeds or its type's custom fields
+  or SEO pattern changing, a lazy format migration. It is classified by
+  current state like any changed document, so this source can add an upsert
+  of a public document, or a tombstone of one disclosed before, and nothing
+  else. See ADR 0114.
+
   ## What a tombstone may name
 
   Only an id the sync API has already handed out, recorded in
@@ -56,7 +65,9 @@ defmodule KilnCMS.Firing.Sync do
   `config :kiln_cms, KilnCMS.Firing.Sync, commit_lag_seconds: n`). A version's
   timestamp is taken when it is inserted, not when its transaction commits, so
   a window that ended at "now" could close over a write still in flight and
-  never see it. The same lag is taken off the initial snapshot's start, so a
+  never see it. An artifact's `fired_at` is taken the same way, just before
+  its upsert commits (or before an enclosing transaction does), and the same
+  lag covers it. The same lag is taken off the initial snapshot's start, so a
   write in flight while the snapshot was read is reported by the first delta.
   Both can report a document twice — every item is idempotent (an upsert
   replaces, a tombstone of something absent is a no-op), and a client applies
@@ -88,9 +99,13 @@ defmodule KilnCMS.Firing.Sync do
 
   ## What it does not see
 
-  A change that writes no version: re-firing a document whose *fragment*
-  changed, or whose content type's custom fields or SEO pattern did. The
-  document's own artifact changes, but nothing about the document does.
+  A change that neither writes a version nor fires the document. Since
+  #2584 re-fires are seen (above); what is left is delivery that is not in
+  the artifact at all, such as a CDN purge or a cache setting.
+
+  A re-fire reports the document with the `updated_at` it had: the edit time
+  does not move, only the body. A re-fire that produced the same body is
+  reported too; an upsert is idempotent.
   """
 
   require Ash.Query
@@ -182,7 +197,9 @@ defmodule KilnCMS.Firing.Sync do
   Options: `:limit` (items per page), `:surface` (the artifact surface to
   embed, default `:json`), `:bodies` (default `true`), `:pending` (the keys
   the previous page returned in `pending`, default `[]`), `:max_pending`,
-  `:now` and `:commit_lag` (seconds).
+  `:now`, `:commit_lag` (seconds) and `:refires` (default `true`; `false`
+  leaves out documents that were only re-fired, see "Where changes come
+  from").
 
   `bodies: false` answers upserts without `artifact`, `latest_edit_severity`
   and `latest_edit_at`: no artifact is read and none is queued, so the page is
@@ -201,6 +218,7 @@ defmodule KilnCMS.Firing.Sync do
         live_definitions: live_definitions(org_id),
         now: Keyword.get(opts, :now) || DateTime.utc_now(),
         lag: Keyword.get(opts, :commit_lag) || commit_lag_seconds(),
+        refires?: Keyword.get(opts, :refires, true),
         room: 0
       }
 
@@ -213,6 +231,11 @@ defmodule KilnCMS.Firing.Sync do
              settle(scopes, carried, %{ctx | room: max(cap, length(carried))}),
            {:ok, items, next, more?, fresh} <-
              run(scopes, position, %{ctx | room: cap - length(still)}) do
+        # A carried document whose fire has now landed is in the window too
+        # (#2584): served once, as the settled item.
+        settled_ids = MapSet.new(settled, & &1.id)
+        items = Enum.reject(items, &MapSet.member?(settled_ids, &1.id))
+
         {:ok, settled ++ items, next, more?, Enum.uniq_by(still ++ fresh, &elem(&1, 0))}
       end
     end
@@ -306,7 +329,7 @@ defmodule KilnCMS.Firing.Sync do
     {ids_by_scope, next_after, more?} =
       collect(scopes, after_key, ctx.limit, fn scope, after_id, n ->
         scope
-        |> changed_ids(ctx.org_id, since, until, after_id, n)
+        |> changed_ids(ctx, since, until, after_id, n)
         |> Enum.map(&{scope, &1})
       end)
 
@@ -451,12 +474,29 @@ defmodule KilnCMS.Firing.Sync do
 
   # ── Changed documents ────────────────────────────────────────────────────
 
-  # Every document with a version in `(since, until]`, keyset by id.
+  # Every document with a version — or, unless `refires: false`, a fire — in
+  # `(since, until]`, keyset by id.
   #
   # Raw SQL for the shape Ash can't express: DISTINCT over version rows, read
   # through the `(org_id, version_inserted_at)` index. Version rows are never
   # returned — only the source ids — and each id is re-read through the
   # visibility rule above before anything about it reaches a response.
+  #
+  # The second source is the document's `:json` artifact (#2584): a re-fire
+  # (an upgrade sweep, a fragment or custom-field change, an SEO pattern, a
+  # lazy format migration) rewrites the body and writes no version. Every fire
+  # writes all surfaces with one `fired_at` (`Engine.persist/4`), so the
+  # `:json` row stands for the fire whatever surface the sync embeds. It only
+  # ever ADDS ids: each is classified by current state like a versioned one,
+  # so a re-fired draft or members-only document is dropped unless the sync
+  # API disclosed it before. A purge deletes the artifacts, so this source
+  # never names a purged document; the version of the purge does. Read
+  # through `published_artifacts_org_json_fired_at_index`, which covers the
+  # filter and returns the id from the index.
+  #
+  # Each branch takes its own `limit` in id order before the union, so a
+  # window holding a whole re-fired corpus is cut down in each branch rather
+  # than merged whole.
   #
   # A dynamic-type scope narrows by the source row's definition, or — for a
   # purged row, which has none — by the one the sync API recorded when it
@@ -465,22 +505,23 @@ defmodule KilnCMS.Firing.Sync do
   # Module.concat on a module Kiln already defines (a registered resource or its AshPaperTrail
   # Version twin): no new atom from input.
   # sobelow_skip ["SQL.Query", "DOS.ModuleConcat"]
-  defp changed_ids(scope, org_id, since, until, after_id, limit) do
+  defp changed_ids(scope, ctx, since, until, after_id, limit) do
     version_table = AshPostgres.DataLayer.Info.table(Module.concat(scope.resource, Version))
     source_table = AshPostgres.DataLayer.Info.table(scope.resource)
 
     params = [
-      dump_uuid(org_id),
+      dump_uuid(ctx.org_id),
       DateTime.to_naive(since),
       DateTime.to_naive(until),
       dump_uuid(after_id),
       limit
     ]
 
-    {type_scope, params} =
+    # $6: the dynamic type's definition, when the scope is one.
+    {version_scope, artifact_scope, params} =
       case scope.definition_id do
         nil ->
-          {"", params}
+          {"", "", params}
 
         id ->
           {"""
@@ -491,23 +532,50 @@ defmodule KilnCMS.Firing.Sync do
                         WHERE e.org_id = $1 AND e.document_id = v.version_source_id
                           AND e.type_definition_id = $6)
            )
+           """,
+           """
+           AND EXISTS (SELECT 1 FROM #{source_table} s
+                       WHERE s.id = a.document_id AND s.type_definition_id = $6)
            """, params ++ [dump_uuid(id)]}
       end
 
-    %{rows: rows} =
-      KilnCMS.Repo.query!(
+    versions = """
+    (SELECT DISTINCT v.version_source_id AS id FROM #{version_table} v
+     WHERE v.org_id = $1
+       AND v.version_inserted_at > $2
+       AND v.version_inserted_at <= $3
+       AND ($4::uuid IS NULL OR v.version_source_id > $4)
+       #{version_scope}
+     ORDER BY 1
+     LIMIT $5)
+    """
+
+    {sql, params} =
+      if ctx.refires? do
+        # The scope's storage type (one per resource), as the next parameter.
+        type_param = "$#{length(params) + 1}"
+        type = to_string(Engine.document_type(%{__struct__: scope.resource}))
+
+        refires = """
+        (SELECT a.document_id AS id FROM published_artifacts a
+         WHERE a.org_id = $1
+           AND a.surface = 'json'
+           AND a.document_type = #{type_param}
+           AND a.fired_at > $2
+           AND a.fired_at <= $3
+           AND ($4::uuid IS NULL OR a.document_id > $4)
+           #{artifact_scope}
+         ORDER BY 1
+         LIMIT $5)
         """
-        SELECT DISTINCT v.version_source_id FROM #{version_table} v
-        WHERE v.org_id = $1
-          AND v.version_inserted_at > $2
-          AND v.version_inserted_at <= $3
-          AND ($4::uuid IS NULL OR v.version_source_id > $4)
-          #{type_scope}
-        ORDER BY v.version_source_id
-        LIMIT $5
-        """,
-        params
-      )
+
+        {"SELECT id FROM (#{versions} UNION #{refires}) changed ORDER BY id LIMIT $5",
+         params ++ [type]}
+      else
+        {"SELECT id FROM #{versions} changed ORDER BY id LIMIT $5", params}
+      end
+
+    %{rows: rows} = KilnCMS.Repo.query!(sql, params)
 
     Enum.map(rows, fn [id] -> Ecto.UUID.load!(id) end)
   end

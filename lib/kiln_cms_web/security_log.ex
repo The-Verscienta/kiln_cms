@@ -217,6 +217,7 @@ defmodule KilnCMSWeb.SecurityLog do
   def type_label(:registration_queued), do: gettext("Registration awaiting approval")
   def type_label(:registration_approved), do: gettext("Registration approved")
   def type_label(:registration_rejected), do: gettext("Registration rejected")
+  def type_label(:registration_confirmed), do: gettext("Registration waiting: address confirmed")
   def type_label(:backup_canceled), do: gettext("Backup canceled")
   def type_label(:backup_downloaded), do: gettext("Backup downloaded")
   def type_label(:backup_hold_released), do: gettext("Backup hold released")
@@ -259,6 +260,9 @@ defmodule KilnCMSWeb.SecurityLog do
   def type_label(:content_exported), do: gettext("Content exported")
   def type_label(:form_entries_deleted), do: gettext("Form entries deleted")
   def type_label(:api_key_live_write), do: gettext("Live change made with an API key")
+
+  def type_label(:form_entry_held_wrong_host),
+    do: gettext("Form entry held: verified on another host")
 
   def type_label(%UnknownAtom{value: value}),
     do: gettext("Unrecognized event (%{type})", type: value)

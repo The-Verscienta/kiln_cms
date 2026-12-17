@@ -88,6 +88,22 @@ defmodule KilnCMS.Accounts.SiteSso do
   end
 
   @doc """
+  Whether the site has its own provider switched on, without decrypting
+  anything: for a console that only needs to know whether a setting about
+  the site's single sign-on can matter (#2515). A row that cannot be read
+  answers `true`, so the setting stays offered rather than disappear behind
+  an outage.
+  """
+  @spec configured?(Accounts.Organization.t() | Ash.UUID.t() | nil) :: boolean()
+  def configured?(org) do
+    case read_provider(Accounts.org_id(org)) do
+      {:ok, %{enabled: true}} -> true
+      {:ok, _none_or_off} -> false
+      :error -> true
+    end
+  end
+
+  @doc """
   What the sign-in page on this site offers:
 
     * `nil` — nothing: no provider, a provider switched off, or no verified

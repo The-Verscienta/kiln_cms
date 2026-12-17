@@ -5,6 +5,29 @@ The long-form entries behind the Unreleased section of
 merged. `CHANGELOG.md` carries the one-line summary of each; this file
 carries the reasoning.
 
+## Upgrade notes
+
+<a id="platform-client-ip-sockets-upgrade"></a>
+
+- **Fly.io and DigitalOcean App Platform with an admin allowlist: a page's live connection is now judged on your own address as well as the page load's (#2494).** On a dual-stack network, list both your IPv4 and your IPv6 ranges, or the live connection may arrive over the family you didn't list and be refused.
+  - `x-kiln-client-ip` is now reserved: Kiln strips it from every request, on every deployment. If your own proxy set a header by that name, it is now ignored.
+  - No migration, no new setting. Deployments without `CLIENT_IP_HEADER` are unchanged. See *On Fly.io and DigitalOcean App Platform* in [admin-allowlist.md](../admin-allowlist.md).
+
+<a id="new-alert-kinds-webhook-only-upgrade"></a>
+
+- **Two new site alert kinds are on by default: `form_held_wrong_host` (#2503) and `registration_pending` (#2515).** Existing webhook endpoints don't receive `security.form_held_wrong_host` or `security.registration_pending` until an admin ticks them. On a site whose alerts go **only by webhook**, the **Security alerts reach someone** line of the security posture page reads **Review** (a kind is on with no endpoint for it) until an endpoint ticks the new kinds or they are turned off under **Security alerts** (**Form entries held for another host**, **Registration waiting**).
+  - No migration, no setting. During a rolling deploy, an older node reads the new event types as unknown, as with earlier additions.
+
+<a id="approve-registration-by-invitation-upgrade"></a>
+
+- **Code calling `Accounts.approve_registration_by_invitation/3` must pass `invitation_id` instead of `invited_at`/`via` (#2515).** When the invitation was sent, and whether it was an invitation at all, now come from the invitation itself. A mismatched invitation is refused with `RegistrationRefused` reason `:invitation_mismatch`.
+
+<a id="refire-follow-ups-upgrade"></a>
+
+- **Two indexes are built CONCURRENTLY on boot, on `published_artifacts` and `webhook_deliveries` (#2584).** On a large site the first boot's migration takes longer, without blocking writes.
+  - `/api/sync` clients will receive every document again after the next re-fire sweep (see [`/api/sync` reports re-rendered documents](#api-sync-reports-refires)).
+  - New optional config, all with defaults: `config :kiln_cms, KilnCMS.Firing.Sweep, purge_poll_seconds: 30, purge_wait_seconds: 21600` and `config :kiln_cms, KilnCMS.Webhooks.Redelivery, cap: 100, spacing: 2`.
+
 ## Added
 
 <a id="restore-sh-decrypts-age-backups"></a>
@@ -27,6 +50,38 @@ carries the reasoning.
   - **Changed for every `bin/backup verify`:** like `preflight`, it now turns off core files before it starts the VM, and refuses to run when it can't (`core_limit`, "couldn't turn off core files, so verify read nothing"). The usage errors of every `bin/backup` command no longer echo an argument that looks like an age secret key. The skipped listing of an encrypted dump without a key now ends "pass --identity-file <key file> to decrypt it".
   - No migration, no new setting; nothing changes for plaintext backups. See [Check an encrypted backup before you restore it](../backups.md#check-an-encrypted-backup-before-you-restore-it), [An encrypted backup](../backup-cli.md#an-encrypted-backup) and the amended [ADR 0112](../decisions/0112-backups-are-encrypted-as-age-files-to-post-quantum-recipients-and-only-the-ml-kem-key-expansion-is-kilns-own-code.md).
 
+<a id="form-held-wrong-host-alert"></a>
+
+- **Security alert for entries held on the wrong host (#2503).** The first time a form holds an entry because its human-verification check was completed on a host this deployment doesn't serve (almost always a headless site missing from `CHALLENGE_HOSTNAMES`), Kiln records a `form_entry_held_wrong_host` security event and raises the new site alert `form_held_wrong_host`: the bell, an email to the site's admins naming the form and the fix, and the webhook event `security.form_held_wrong_host`.
+  - Once per form, not per entry; the Entries tab notice keeps the count. The event names the form only (`form_id`, `form_slug`), never the visitor's address, the entry or the reported host.
+  - Like every kind it is debounced to one alert per site every 15 minutes, so another form's first hold in that window is only counted in the summary; the security log lists every form.
+  - On by default; turn it off under **Security alerts** → **Form entries held for another host**. See [Review held submissions](../human-verification.md#review-held-submissions) and the [upgrade note](#new-alert-kinds-webhook-only-upgrade).
+
+<a id="registration-bulk-reject"></a>
+
+- **Registrations: bulk reject, rejected-address warnings, and a registration-waiting alert (#2515).**
+  - **Reject many at once.** On **Registrations** a standing admin can tick rows and click **Reject selected**, or reject every applicant who never confirmed their address and registered more than N days ago (1–365). Each row is rejected exactly as a single click would be: its own transaction, its decision email, its erasure if the site erases unconfirmed applicants, and its own *Registration rejected* entry in the security log, now carrying `bulk: true`. A run handles at most 100 rows and reports "N rejected, K kept, S skipped". A confirmed applicant is never rejected by the age-based run, even one who confirms while it runs. Temporary admins, editors and other sites' admins are refused.
+  - **Rejected addresses are flagged.** Inviting an address whose registration here was rejected warns you on Registrations and on Team, before and after sending. The pending invitation shows a **Rejected here** badge, and **Resend** now asks for confirmation.
+  - **Clearer settings.** The reject dialog no longer promises an erasure that may not happen. The "single sign-on accounts wait for approval" switch is greyed out, with a link to set up single sign-on, while the site has no provider of its own.
+  - **Bell links go to the right site.** The registration notice in the bell now opens the queue on the site's own console host, as the email does. Older notices keep their old link.
+  - **New security alert `registration_pending`.** When someone waiting for approval confirms their address, the security log records *Registration waiting: address confirmed* (`registration_confirmed`). The site raises a `registration_pending` alert, which is on by default and **sent only to webhooks** subscribed to the new event `security.registration_pending`. Admins already get the registration notice and its email.
+  - No migration. See [Reject many registrations at once](../account-administration.md#reject-many-registrations-at-once) and the upgrade notes ([new alert kinds](#new-alert-kinds-webhook-only-upgrade), [`approve_registration_by_invitation`](#approve-registration-by-invitation-upgrade)).
+
+<a id="refire-follow-ups"></a>
+
+- **Re-render follow-ups: scoped sweeps, one purge per site, a feed reason and bulk webhook redelivery (#2584).**
+  - **`mix kiln.refire_all`** gains `--org <uuid>` and `--site <slug|domain>` (`Sweep.run_org/2`). A `--notify` sweep now queues `KilnCMS.Firing.SweepPurgeWorker` per site, which purges the CDN once that site's sweep fires finish; it waits at most 6 hours.
+  - **Change feed.** `updated` events from a re-render carry `reason: "refire"` in their SSE data; an edit's frame is unchanged.
+  - **Redeliver failed.** `/editor/webhooks` gains **Redeliver failed** per endpoint: an admin-only bulk resend of failed deliveries since a time. It sends the newest per document, never twice, only documents still published, 100 at a time and 2 seconds apart. Events dispatched while an endpoint was disabled have no row; re-announce the site or use `/api/sync`.
+  - [ADR 0114](../decisions/0114-the-artifact-validator-is-a-digest-of-the-body-served-and-a-notifying-sweep-announces-only-to-delivery.md) records why the artifact validator is a body digest and why a notifying sweep announces to delivery only. See [Re-render published content after an upgrade](../releasing.md#re-render-published-content-after-an-upgrade), [Recover after an auto-disable](../webhooks.md#recover-after-an-auto-disable) and the [upgrade note](#refire-follow-ups-upgrade).
+
+## Changed
+
+<a id="api-sync-reports-refires"></a>
+
+- **`/api/sync` reports re-rendered documents (#2584).** Deltas used to be read from version rows only, so a re-render (`mix kiln.refire_all`, a fragment or custom-field change) never reached a mirror. Deltas now also read the artifacts' `fired_at`, through a covering partial index, and classify each document by its current state as before: only public documents become upserts, and only previously disclosed ones become tombstones. A re-fired document keeps its `updated_at`; after an upgrade sweep, expect the next deltas to carry most of the site.
+  - The change feed's resume replay still reads edits only. See [Sync (delta) API](../api.md#sync-delta-api).
+
 ## Fixed
 
 <a id="upsert-role-granted"></a>
@@ -35,3 +90,11 @@ carries the reasoning.
   - The change now records nothing for a create whose returned row is not the row the insert generated: same id check as `audiences_changed` (#3395). A membership the upsert does insert still records `role_granted` as before.
   - The false entries could not grant access: the upsert wrote nothing. Entries already in the log stay there. A `role_granted` with `via: legacy_carry` or no actor, for an account whose membership predates the event, may be one of these.
   - No migration, no setting.
+
+<a id="platform-client-ip-sockets"></a>
+
+- **Live connections see the visitor's address on Fly.io and DigitalOcean App Platform (#2494).** Live connections, collaborative editing and the visual-editing socket now see the visitor's address, so the admin allowlist, IP block list and sign-in limits judge the visitor rather than the platform proxy.
+  - Kiln writes the honoured `CLIENT_IP_HEADER` value into its own `x-kiln-client-ip` header before anything else runs, because WebSocket handshakes only carry `x-` headers. It removes any `x-kiln-client-ip` a request arrives with, on every deployment, so a visitor can't choose it.
+  - Collaborative editing no longer refuses to connect on Fly and App Platform while an admin allowlist is on.
+  - Deployments without `CLIENT_IP_HEADER` are unchanged; Railway already worked. Behind your own proxy that sets only `Forwarded:`, the 5-minute page stamp still applies.
+  - The admin allowlist and IP block screens link their lock-out recovery guides. See [ADR 0115](../decisions/0115-the-endpoint-copies-a-trusted-platform-client-address-header-into-an-app-owned-x-header-that-sockets-read-and-clients-can-never-set.md) and the [upgrade note](#platform-client-ip-sockets-upgrade).
