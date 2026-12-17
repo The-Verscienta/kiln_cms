@@ -11,6 +11,7 @@ defmodule KilnCMSWeb.AuthController do
   alias KilnCMS.Accounts.SessionEviction
   alias KilnCMS.Security.AuthEvents
   alias KilnCMSWeb.ChallengeComponents
+  alias KilnCMSWeb.KnownDeviceCookie
   alias KilnCMSWeb.SafeRedirect
   alias KilnCMSWeb.SecondFactorStepUp
   alias KilnCMSWeb.SignInMarker
@@ -270,6 +271,10 @@ defmodule KilnCMSWeb.AuthController do
       |> store_in_session(user)
       # After the store: the marker is keyed to the token just stored.
       |> SignInMarker.put(method, second_factor?: Keyword.get(opts, :second_factor?, false))
+      # Every factor is passed here, so this browser has now signed in to
+      # this account; a first factor still waiting for its second never
+      # reaches this function.
+      |> KnownDeviceCookie.put(user)
       |> put_live_socket_id(user)
       # If your resource has a different name, update the assign name here (i.e :current_admin)
       |> assign(:current_user, user)

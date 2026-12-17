@@ -539,7 +539,12 @@ defmodule KilnCMS.Challenge do
 
   `surface` decides whether the `api_sign_in` switch applies. `extra` carries
   the sign-in page's own presentation hints (`:preshow_sign_in`,
-  `:preshow_register`, `:fallback`), which the action ignores. Deliberately no
+  `:preshow_register`, `:fallback`), which the action ignores, and on the
+  browser doors `:known_device_cookie`: the raw, still-encrypted value of the
+  cookie a browser that signed in to an account before carries
+  (`KilnCMSWeb.KnownDeviceCookie`, checked by `KilnCMS.Accounts.KnownDevice`),
+  absent when there is none. The site it may vouch for is the context's org
+  (`KilnCMS.Security.Recorder.tenant_key/0`), never a host. Deliberately no
   request host: the host a request names is the caller's to choose, so it must
   not decide which hostname a token may have been solved on (see
   `hostname_allowed?/1`).
