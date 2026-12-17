@@ -61,6 +61,8 @@ UI" workflow, scoped to fields.
   member with any role — stored as the user's id and picked in the editor
   from the site's people. It is always private, as Kiln never delivers a
   console account. A value must name someone on the site when it is written.
+  With **Several people** it holds a list of them
+  ([Let a person field hold several people](#let-a-person-field-hold-several-people)).
 - **Single image or gallery**: a `:media` field holds one image by default
   (stored as an `%{"id", "url", "alt"}` snapshot). With `multiple: true` it
   is a **gallery**: an ordered list of those snapshots, filled in the editor
@@ -573,12 +575,14 @@ type), not the order you ticked them in. Ticks beyond four are kept but not
 shown.
 
 Fields offered: string, text, integer, float, boolean, date, datetime, url,
-select, reference, user, media, email, telephone, color, slug and time, if
-they hold one value, and a plugin field type whose `graphql_kind/1` is
-`:int`, `:float`, `:boolean`, `:date`, `:string` or `:datetime` (since #3412).
-Groups, flexible content, geolocation, JSON, ranges,
-key/value pairs, links, addresses, date ranges, recurrence, computed fields
-and multi-valued fields are not offered. Private fields are
+select, reference, user, media, email, telephone, color, slug and time, and a
+plugin field type whose `graphql_kind/1` is `:int`, `:float`, `:boolean`,
+`:date`, `:string` or `:datetime` (since #3412). A **list** of one of those is
+offered too (#2679): a list of phrases, numbers, dates, links and the other
+scalar lists, a select holding several terms, and a user field holding
+several people. Groups, flexible content, geolocation, JSON, ranges,
+key/value pairs, links, addresses, date ranges, recurrence, computed fields,
+galleries and lists of references are not offered. Private fields are
 offered, as editors already see them in the content editor, except one a read
 grant hides from you.
 
@@ -591,9 +595,10 @@ What a cell shows:
 | select | the option's label |
 | boolean | Yes / No |
 | media | alt text, else the file name |
-| empty | a dash |
+| a list | its items, each shown as above, joined by `, ` (`mint, sage`; `Ana, Unavailable`) |
+| empty | a dash (also for an empty list) |
 
-Long values are cut at 80 characters.
+Long values are cut at 80 characters, so a long list ends in `…`.
 
 **What can go wrong.** *Your choice could not be saved.* means the write was
 refused (for example the field was deleted or made unavailable since the panel
@@ -886,10 +891,10 @@ How a list behaves:
   items, add a **new** list field of the type you want and copy them into it
   with [`mix kiln.fields.convert`](field-conversion.md#into-a-list-of-values),
   which refuses to convert a field into itself.
-- **Formulas skip a list.** A computed field reads a list as no number and no
-  text: `sum`, `min` and `max` leave it out, and interpolation renders it
-  blank. The fields admin warns when you make a field a list that a formula
-  reads.
+- **Formulas read every item.** `sum`, `avg`, `min`, `max` and `count`
+  take each item of a list; interpolation and the text functions join the
+  items with `, `. See [Read a list in a formula](#read-a-list-in-a-formula).
+  The fields admin notes when you make a field a list that a formula reads.
 - **Conditions.** A **Show when** / **Required when** rule may read a list
   of numbers, dates, date-times or links (the types a rule can read at all).
   **is** then holds when the list contains the value, and **is one of** when
@@ -899,9 +904,11 @@ How a list behaves:
 - **Where it can be.** On a content type or dynamic type only, not on a
   link field or a group sub-field. For a list of composite values (a
   date range with a label), use a repeating `:group`.
-- **The content list.** A list field is not offered under **Columns**, so
-  it is not among the **Field conditions**, the field sorts or the export's
-  columns either.
+- **The content list.** A list field can be a column, its cell joining the
+  items; the **Field conditions** offer **Has**, **Doesn't have** and
+  **Number of items** for it, and the export writes it as one cell (CSV) or
+  an array (JSON). It is never a sort. See
+  [Show custom fields on the content list](#show-custom-fields-on-the-content-list).
 
 Reading and filtering it:
 
@@ -942,6 +949,69 @@ What can go wrong when saving (the field's label and name come first, as
 | `needs at least 2 items (has 1)` / `can have at most 10 items (has 11)` | Outside **Minimum** / **Maximum**. |
 | `item 2 must be at most 10` | A value rule (here `max`) failed for the second item, counted the same way. |
 | `can't compare … with greater/less than: it holds a list` | In the fields admin: a **Show when** / **Required when** rule orders on a list field, or the field is being made a list while one does. |
+
+### Let a person field hold several people
+
+A **User** field (a person on the site) can name several people instead of one: the
+reviewers of a page, the owners of a product. You need the admin role to set
+it up; any editor who may edit the record and see the field fills it in.
+
+1. Open `/editor/fields`. Under **Add a field**, choose **User** as the
+   **Field type**, tick the content types, and fill in
+   **Label** (`Reviewers`) and **Machine name** (`reviewers`). The form says
+   the field is always private.
+2. Under **Holds**, choose **Several people**. A **How many people** box
+   appears with **Minimum** and **Maximum**; fill in either, both or neither.
+3. Click **Add field**.
+4. Open a record of that type. The field lists one row per person, marked
+   *private*, with an **Add a person…** select under the rows. Pick someone
+   to add them; the select offers only the site's people who are not
+   already listed. Remove a person with ×, or drag a row by its handle to
+   reorder.
+5. Save. The record stores the people's account ids in screen order.
+
+The same field through the code interface:
+
+```elixir
+CMS.create_field_definition!(%{
+  content_type: :page, name: "reviewers", label: "Reviewers",
+  field_type: :user, multiple: true, max_items: 3
+}, actor: admin)
+
+CMS.update_page!(page, %{custom_fields: %{
+  "reviewers" => [ana.id, ben.id, ana.id]
+}}, actor: editor).custom_fields["reviewers"]
+#=> [ana.id, ben.id]
+```
+
+How it behaves:
+
+- **Each person the write adds must be on the site**: an admin, or a member
+  with any role, as for a single person field. The first one who is not is
+  named by position: `item 2 must be a person on this site`.
+- **Someone who has left stays.** A person the field already held is kept
+  when they leave the site or their account is erased: saving the record
+  without touching the field does not fail. The editor and the content list
+  show them as *Unavailable*, never their old name. Remove them with × to
+  drop them; adding them back is refused, as for anyone not on the site.
+- **Repeats are dropped.** A person named twice is kept once, where they
+  first appear.
+- **Bounds and Required** work as on any list: **Required** asks for at
+  least one person, **Minimum** and **Maximum** count them.
+- **Turning it on or off.** Choosing **Several people** for a field that
+  already holds one person makes each value a one-person list. Going back
+  to **One person** keeps the first person of each list; the form warns
+  before you save.
+- **Always private.** The list is left out of every delivery and every read
+  below editor, as a single person field is. Under a read restriction
+  (`field_read_grants`) an editor neither sees nor filters it.
+
+Filtering by it, as an editor or admin:
+`custom_filter[reviewers][has]=<id>` finds records listing that person;
+`has_all`, `has_none` and `count` work as on any list
+([Make a field hold a list of values](#make-a-field-hold-a-list-of-values)).
+Anyone who may not see the field gets the error for an unknown field, so a
+value cannot be probed. The list is not sortable.
 
 ### Filter and sort the content list by custom fields
 
@@ -989,6 +1059,8 @@ What each field type offers (the **Condition** menu):
 | email, telephone, slug | Is, Contains, Empty or not |
 | color | Is, Empty or not |
 | time | Is, From, Until, Empty or not |
+| a list (#2679) | Has, Doesn't have, Number of items, Empty or not |
+| a list of date-times | Number of items, Empty or not |
 | plugin type, by its `graphql_kind/1` | `:int` as integer, `:float` as float, `:boolean` as boolean, `:date` as date, `:string` and `:datetime` as string |
 
 A plugin field (#3412) is offered as the core type its `graphql_kind/1`
@@ -998,6 +1070,15 @@ plugin's own, so "Contains" `2026-03` finds a value in March 2026. The value
 you type is checked as that core type (an `:int` field refuses `ten`); the
 comparison itself is the API's `custom_filter`, so `9` is below `10`. A plugin
 type with no `graphql_kind/1`, or one that answers `:json`, is not offered.
+
+On a list, **Has** keeps the rows whose list holds the value, **Doesn't
+have** the rows whose list does not hold it (a row with no list included),
+and **Number of items** the rows holding exactly that many items (a whole
+number; a row with no list holds 0). The value is checked as one item of the
+list: a list of terms offers its options, a number list takes a number, a
+list of people takes a person's id (a UUID). A list of date-times has no
+**Has**, since the list asks by whole days and each item is one instant. A
+chip reads `Herbs has sage` or `Herbs item count = 2`.
 
 "Contains" is a case-insensitive substring match; `%` and `_` in the value
 mean themselves. "Empty or not" asks *Empty* or *Has a value*. A value is at most
@@ -1196,11 +1277,16 @@ values differ from the on-screen text:
 | media | the file name (not the alt text) | the file name |
 | reference | the target's title as you can read it | `{"id": "…", "label": "…"}` |
 | user | the person's name, never the email | the name |
+| a list (#2679) | one cell: each item as above, joined with `; ` (`mint; sage`, `3; -5`) | an array of the items as above (`["mint", "sage"]`, `[3, -5]`) |
 | unreadable or deleted target | `Unavailable` | `{"id": null, "label": "Unavailable"}` for a reference; `Unavailable` otherwise |
 | empty | an empty cell | `null` |
 
 The title saved inside a reference field is never written, so a download
-cannot show a title the list would hide. Long values are not cut at 80
+cannot show a title the list would hide. In a list's CSV cell every text item
+gets the formula guard where it sits, not just the cell's first character:
+`mint; =cmd()` is written `mint; '=cmd()`. Numbers in a list are not guarded,
+but a cell that starts with a negative number is text, so it is guarded as a
+whole (`'-5; 3`). Long values are not cut at 80
 characters.
 
 **Limits.**
@@ -1568,15 +1654,16 @@ CMS.create_field_definition!(%{
   field, for names that collide with a document scalar.
 - **Functions**: text (`word_count`, `reading_time`, `char_count`,
   `slugify`, `upcase`, `downcase`, `capitalize`, `trim`, `truncate`,
-  `replace`, `concat`, `join`), numbers (`sum`, `subtract`, `product`,
-  `divide`, `round`, `min`, `max`), conditions (`if`, `equals`,
+  `replace`, `concat`, `join`), numbers (`sum`, `avg`, `count`, `subtract`,
+  `product`, `divide`, `round`, `min`, `max`), conditions (`if`, `equals`,
   `greater_than`, `less_than`, `contains`, `is_empty`, `and`, `or`, `not`,
   `default`) and dates (`days_between`, `years_between`, `today`, `year`,
   `format_date`). A condition
   holds unless it is blank, `false`, `0`, the text `"false"`, or an empty list
   or map; a list or map value (a gallery, a reference) is empty only when it
-  holds nothing. `sum`, `min` and `max` skip non-numbers (a list of numbers
-  included: formulas do not read a list's items), but `product` is
+  holds nothing. `sum`, `avg`, `min` and `max` skip non-numbers and read a
+  list's items one by one ([Read a list in a formula](#read-a-list-in-a-formula));
+  with no number, `min` and `max` compare dates instead. `product` is
   blank unless every factor is a number, and a blank is neither more nor less
   than anything. There is no `eval`: the allowlist *is* the sandbox, and an
   unknown function or wrong arity fails when the **field is defined**, not
@@ -1597,6 +1684,41 @@ CMS.create_field_definition!(%{
   is defined or edited, naming the loop (`the formula makes a loop: total →
   subtotal → total`). That includes defining the field that would close a
   loop with existing ones.
+
+### Read a list in a formula
+
+A list field (a list of numbers, dates, phrases, terms or people; see
+[Make a field hold a list of values](#make-a-field-hold-a-list-of-values))
+is read item by item:
+
+| Formula | Over `scores = [3, 4, 3]`, `tags = ["mint", "sage"]`, `harvests = ["2026-05-01", "2026-09-14"]` |
+| --- | --- |
+| `{{ sum(scores) }}` | `10` |
+| `{{ avg(scores) }}` | `3.3333333333333335` (a float; wrap it in `round(…, 1)` for `3.3`) |
+| `{{ count(scores) }}` | `3`: the non-blank items (`count(a, b)` counts the values that are set) |
+| `{{ max(harvests) }}` | `2026-09-14`: with no number among the items, `min` and `max` compare dates and date-times and answer the item as stored |
+| `{{ tags }} tea` | `mint, sage tea`: interpolation joins the items with `, ` |
+| `{{ upcase(tags) }}`, `{{ contains(tags, "sage") }}` | `MINT, SAGE`, `true`: every text function reads the joined text |
+| `{{ join(" / ", tags) }}` | `mint / sage`: `join` puts its separator between the items |
+
+- `sum`, `avg`, `min` and `max` mix lists and single values:
+  `{{ sum(scores, bonus) }}` adds a single `bonus` to the list's total.
+  Numbers win over dates: `min` and `max` look at dates only when no
+  argument holds a number.
+- A date counts as the start of its day, so it comes before a date-time on
+  the same day.
+- Only plain items count. An object inside a list (an image of a gallery, a
+  value left by an old shape) is no number, no date and no text, though
+  `count` still counts it. A value stored before the field became a list
+  reads as a one-item list.
+- A template that is only `{{ tags }}` still yields the list itself, as any
+  single expression keeps its native value. A title template renders it as
+  its items joined (`{{ field.herbs }}` → `Mint, Sage`), and a slug or alias
+  pattern's `[field:herbs]` as their slug (`mint-sage`).
+- **Stored values are recomputed on the next save.** A computed value
+  stored before formulas read lists keeps its old answer until that record
+  is saved again (or re-fired: the fired artifact always derives afresh).
+  Nothing is backfilled.
 
 **Date-relative values: `today()` and the daily refresh.** Ages, countdowns
 and "expired?" flags need the current date:

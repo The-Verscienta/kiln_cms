@@ -106,6 +106,9 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # The list fields whose items `list_item_add/remove/reorder` edit: a
   # multiple select's terms and every scalar list (#2289).
   @scalar_list_types ScalarLists.types()
+  # The lists whose items the editor adds, removes and reorders in place: the
+  # scalar lists, and a `:user` field's people (#2681).
+  @list_item_types @scalar_list_types ++ [:user]
 
   # Bound the tag picker the same way (#1149). The filter is a server round-trip
   # (the client-side TagFilter only stops form propagation and pushes the
@@ -5042,7 +5045,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
       custom_field_editable?(
         socket,
         name,
-        &match?(%{field_type: type, multiple: true} when type in @scalar_list_types, &1)
+        &match?(%{field_type: type, multiple: true} when type in @list_item_types, &1)
       )
 
     if editable? do
@@ -5061,6 +5064,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
           _not_scalar -> []
         end)
         |> drop_sentinel()
+        |> drop_unpicked(definition)
 
       put_custom_field_param(socket, name, ["" | fun.(terms, definition)])
     else
@@ -5070,6 +5074,11 @@ defmodule KilnCMSWeb.ContentEditorLive do
 
   defp drop_sentinel(["" | items]), do: items
   defp drop_sentinel(items), do: items
+
+  # A list of people (#2681) posts its "Add a person" select after the rows,
+  # blank until someone is picked; it is no row, so it has no index.
+  defp drop_unpicked(items, %{field_type: :user}), do: Enum.reject(items, &(&1 == ""))
+  defp drop_unpicked(items, _definition), do: items
 
   # A blank item, a repeat, or one past `max_items` adds nothing; a term
   # outside a fixed vocabulary is added, and the field's validation names it.

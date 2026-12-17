@@ -5,7 +5,8 @@ defmodule KilnCMS.CMS.Changes.ClearMultiple do
   references), a `:group` (repeating rows) or a scalar list type
   (`KilnCMS.CMS.ScalarLists.types/0`: a `:select`'s terms, a `:string`'s
   phrases, and lists of numbers, dates, times, links, email addresses, phone
-  numbers, colors, slugs and every plugin type that opts in) can —
+  numbers, colors, slugs and every plugin type that opts in) or a `:user`
+  field (several people, `KilnCMS.CMS.PeopleLists`, #2681) can —
   and clears the `min_items` / `max_items` bounds whenever the field is not
   `multiple`.
 
@@ -34,14 +35,14 @@ defmodule KilnCMS.CMS.Changes.ClearMultiple do
 
   alias KilnCMS.CMS.ScalarLists
 
-  @list_types [:media, :reference, :group, :flexible] ++ ScalarLists.types()
+  @list_types [:media, :reference, :group, :flexible, :user] ++ ScalarLists.types()
 
   # The list types a link field or group sub-field may also be, as scalars.
   @scalar_list_types ScalarLists.types()
 
   # Types whose list form is a record-level field only: a sub-field of an item
   # (#2282) holds one value, so no gallery or list of references (ADR 0065).
-  @top_level_list_types @scalar_list_types ++ [:media, :reference]
+  @top_level_list_types @scalar_list_types ++ [:media, :reference, :user]
 
   @doc "The field types that may set `multiple`."
   @spec list_types() :: [atom()]

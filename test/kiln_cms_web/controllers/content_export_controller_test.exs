@@ -320,6 +320,59 @@ defmodule KilnCMSWeb.ContentExportControllerTest do
              }
     end
 
+    test "a list field is one cell: items joined with \"; \", each guarded; JSON an array (#2679)",
+         %{conn: conn, admin: admin, prefix: prefix} do
+      define!(admin, "tags", %{field_type: :string, multiple: true})
+      define!(admin, "scores", %{field_type: :integer, multiple: true})
+      define!(admin, "owners", %{field_type: :user, multiple: true})
+
+      ada =
+        Ash.Seed.seed!(User, %{
+          email: "ada-#{uniq()}@example.com",
+          name: "Ada",
+          hashed_password: Bcrypt.hash_pwd_salt(@password),
+          confirmed_at: DateTime.utc_now(),
+          role: :editor
+        })
+
+      gone = Ecto.UUID.generate()
+
+      mint =
+        a_page(prefix, %{
+          "tags" => ["mint", "=cmd()"],
+          "scores" => [3, -5],
+          "owners" => [ada.id, gone]
+        })
+
+      _sage = a_page(prefix, %{"tags" => ["sage"]})
+      save_columns(admin, ["tags", "scores", "owners"])
+
+      params = %{"type" => "page", "q" => prefix, "private" => "1", "cf" => "tags:has:mint"}
+      conn_csv = csv(conn, params)
+      assert [row] = table(conn_csv)
+      assert row["id"] == mint.id
+      assert row["tags"] == "mint; '=cmd()"
+      assert row["scores"] == "3; -5"
+      assert row["owners"] == "Ada; Unavailable"
+
+      # Every text item is guarded where it sits, not just the cell's start.
+      assert response(conn_csv, 200) =~ "mint; '=cmd()"
+
+      assert [%{"fields" => fields}] = conn |> json_export(params) |> rows_json()
+
+      assert fields == %{
+               "tags" => ["mint", "=cmd()"],
+               "scores" => [3, -5],
+               "owners" => ["Ada", "Unavailable"]
+             }
+
+      # A count condition, and the people column needs the private opt-in.
+      counted = %{"type" => "page", "q" => prefix, "cf" => "tags:count:1"}
+      assert [only] = conn |> csv(counted) |> table()
+      refute Map.has_key?(only, "owners")
+      assert only["tags"] == "sage"
+    end
+
     test "a person without a name shows as such, never as their email", %{
       conn: conn,
       admin: admin,

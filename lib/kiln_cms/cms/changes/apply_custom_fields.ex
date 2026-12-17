@@ -1063,7 +1063,8 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
          refs \\ :resolve
        ) do
     ctx = {read_opts, mode, check?}
-    env = %{read_opts: read_opts, refs: refs}
+    # `stored`: what a list of people (#2681) already holds, kept as it is.
+    env = %{read_opts: read_opts, refs: refs, stored: Map.get(existing, def.name)}
 
     cond do
       Map.has_key?(supplied, def.name) ->
@@ -1385,6 +1386,18 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
 
   defp resolve_field(%{field_type: :flexible} = def, raw, env, {mode, held}),
     do: resolve_flexible(def, raw, def.name, mode, held, env)
+
+  # A list of people (#2681): the ids it already held are kept whether or not
+  # the person is still on the site; only the ones it adds are checked.
+  defp resolve_field(%{field_type: :user, multiple: true} = def, raw, env, _mode) do
+    raw = if blank_for?(def, raw), do: def.default, else: raw
+
+    cond do
+      blank_for?(def, raw) and def.required -> {:error, dgettext("errors", "is required")}
+      blank_for?(def, raw) -> :skip
+      true -> coerce_people(raw, def, env.read_opts, Map.get(env, :stored))
+    end
+  end
 
   defp resolve_field(def, raw, env, _mode), do: resolve(def, raw, env.read_opts)
 
@@ -1902,6 +1915,12 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
        when type in [:media, :reference] and is_list(value),
        do: Enum.all?(value, &blank?/1)
 
+  # So does a list of people (#2681) — but only a field that holds several:
+  # a single person field sent `[]` is refused, as it always was, rather
+  # than quietly cleared.
+  defp blank_for?(%{field_type: :user, multiple: true}, value) when is_list(value),
+    do: Enum.all?(value, &blank?/1)
+
   # An empty list sent to a single scalar field is not "no value" but a list
   # where one value goes (#2743): refused as a group sub-field refuses it.
   defp blank_for?(%{field_type: type} = def, [])
@@ -1967,6 +1986,11 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   defp coerce(value, %{field_type: :reference} = def, read_opts),
     do: coerce_reference(value, def, read_opts)
 
+  # A single `:user` field handed a list (stored while it held several
+  # people, #2681) keeps its first person, as a single media field does.
+  defp coerce(value, %{field_type: :user}, read_opts) when is_list(value),
+    do: value |> Enum.reject(&blank?/1) |> List.first() |> coerce_user(read_opts)
+
   defp coerce(value, %{field_type: :user}, read_opts), do: coerce_user(value, read_opts)
 
   defp coerce(value, %{field_type: :select, multiple: true} = def, _read_opts) do
@@ -2020,6 +2044,66 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
     else
       _ -> {:error, dgettext("errors", "must be a person on this site")}
     end
+  end
+
+  # A list of people (#2681, `KilnCMS.CMS.PeopleLists`): ids in the writer's
+  # order, a repeat kept once where it first appears. An id the field already
+  # `stored` is kept even if that person has left the site since (the editor
+  # shows them as "Unavailable"); every id the write adds must be one of the
+  # site's people, read once for the whole list. The first one that is not is
+  # named by its position.
+  defp coerce_people(value, def, read_opts, stored) do
+    items = value |> List.wrap() |> Enum.reject(&blank?/1)
+    # Only an id can be held over: a stored value that is no id (text left
+    # by a retype from a text field) is checked like any new one.
+    kept =
+      stored
+      |> KilnCMS.CMS.PeopleLists.ids()
+      |> Enum.filter(&match?({:ok, _}, Ecto.UUID.cast(&1)))
+
+    with {:ok, ids} <- people_ids(items) do
+      ids = Enum.uniq(ids)
+      added = Enum.reject(ids, &(&1 in kept))
+
+      case first_stranger(ids, added, read_opts[:tenant]) do
+        nil -> within_bounds(ids, def)
+        index -> {:error, not_a_person(index + 1)}
+      end
+    end
+  end
+
+  defp people_ids(items) do
+    items
+    |> Enum.with_index(1)
+    |> Enum.reduce_while({:ok, []}, fn {item, position}, {:ok, acc} ->
+      case extract_id(item) do
+        {:ok, id} -> {:cont, {:ok, [String.trim(id) | acc]}}
+        :error -> {:halt, {:error, not_a_person(position)}}
+      end
+    end)
+    |> case do
+      {:ok, ids} -> {:ok, Enum.reverse(ids)}
+      error -> error
+    end
+  end
+
+  defp not_a_person(position),
+    do:
+      dgettext("errors", "%{item} must be a person on this site", item: list_item(position, nil))
+
+  # The index of the first id the write adds that is not one of the site's
+  # people; the roster is read only when the write adds someone.
+  defp first_stranger(_ids, [], _tenant), do: nil
+
+  defp first_stranger(ids, added, tenant) do
+    roster = roster_ids(tenant)
+    Enum.find_index(ids, &(&1 in added and not MapSet.member?(roster, &1)))
+  end
+
+  defp roster_ids(tenant) do
+    tenant
+    |> KilnCMS.Accounts.Scoping.users_with_tier([:admin, :editor, :viewer])
+    |> MapSet.new(& &1.id)
   end
 
   @doc false

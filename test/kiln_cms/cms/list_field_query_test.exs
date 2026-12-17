@@ -524,4 +524,82 @@ defmodule KilnCMS.CMS.ListFieldQueryTest do
       end
     end
   end
+
+  describe "lists (#2679)" do
+    test "a list takes has, has_none, count and null; a date-time list no has" do
+      for type <- [:string, :select, :integer, :date, :url, :email, :user] do
+        assert ListFieldQuery.ops(%{field_type: type, multiple: true}) ==
+                 ~w(has has_none count null)
+      end
+
+      assert ListFieldQuery.ops(%{field_type: :datetime, multiple: true}) == ~w(count null)
+
+      for type <- [:media, :reference, :group] do
+        assert ListFieldQuery.ops(%{field_type: type, multiple: true}) == []
+      end
+    end
+
+    test "lists stay unsortable" do
+      for type <- [:string, :integer, :user],
+          do: refute(ListFieldQuery.sortable?(%{field_type: type, multiple: true}))
+    end
+
+    test "has is cast as one item, count as a whole number" do
+      tags = %{field_type: :select, multiple: true, options: ["a", "b"]}
+      assert {:ok, "a"} = ListFieldQuery.cast(tags, "has", "a")
+      assert :error = ListFieldQuery.cast(tags, "has", "zzz")
+      assert :error = ListFieldQuery.cast(tags, "eq", "a")
+      assert :error = ListFieldQuery.cast(tags, "contains", "a")
+
+      scores = %{field_type: :integer, multiple: true}
+      assert {:ok, "7"} = ListFieldQuery.cast(scores, "has_none", " 7 ")
+      assert :error = ListFieldQuery.cast(scores, "has", "seven")
+      assert {:ok, "2"} = ListFieldQuery.cast(scores, "count", "2")
+      assert :error = ListFieldQuery.cast(scores, "count", "-1")
+
+      mails = %{field_type: :email, multiple: true}
+      assert {:ok, "a@example.com"} = ListFieldQuery.cast(mails, "has", "a@EXAMPLE.com")
+
+      people = %{field_type: :user, multiple: true}
+      id = Ecto.UUID.generate()
+      assert {:ok, ^id} = ListFieldQuery.cast(people, "has", id)
+      assert :error = ListFieldQuery.cast(people, "has", "someone")
+    end
+
+    test "the list filters a list field by has, has_none and count" do
+      admin = user(:admin)
+      name = "tags#{uniq()}"
+
+      CMS.create_field_definition!(
+        %{content_type: :page, label: "Tags", name: name, field_type: :string, multiple: true},
+        actor: admin
+      )
+
+      page = fn tags ->
+        CMS.create_page!(
+          %{title: "P", slug: "lfq-#{uniq()}", custom_fields: %{name => tags}},
+          actor: admin
+        )
+      end
+
+      both = page.(["mint", "sage"])
+      mint = page.(["mint"])
+      none = page.([])
+      definitions = [%{name: name, field_type: :string, multiple: true}]
+
+      read = fn op, value ->
+        [%{field: name, op: op, value: value}]
+        |> ListFieldQuery.arguments(nil, definitions)
+        |> CMS.list_pages!(actor: admin)
+        |> Enum.map(& &1.id)
+        |> Enum.filter(&(&1 in [both.id, mint.id, none.id]))
+        |> Enum.sort()
+      end
+
+      assert read.("has", "sage") == [both.id]
+      assert read.("has_none", "sage") == Enum.sort([mint.id, none.id])
+      assert read.("count", "1") == [mint.id]
+      assert read.("null", "true") == [none.id]
+    end
+  end
 end
