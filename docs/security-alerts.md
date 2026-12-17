@@ -945,17 +945,6 @@ What can go wrong:
     or **Requests from blocked addresses** (then labeled **Blocked
     addresses**) is turned off;
   - platform admins get `api_key_rate_limited`.
-- **Upgrade to the registration-waiting alert** (#2515). No migration. From
-  the deploy on, every site raises `registration_pending` when someone
-  waiting for approval confirms their address, on by default and sent by
-  webhook only. Existing endpoints don't receive
-  `security.registration_pending` until an admin ticks it. On a site whose
-  alerts go only by webhook, the **Security alerts reach someone** posture
-  line reads **Review** ("Some security alerts on this site reach
-  nobody…") until an endpoint ticks it or **Registration waiting** is turned
-  off. The site's admins still get the registration notice and its email
-  either way.
-
   During a rolling deploy, a `blocked_ip` or `api_key_rate_limited` alert
   that a node still on the previous release picks up is logged as "Security
   alert … names an unknown kind; not sent." and stamped, so it is lost.
@@ -969,6 +958,26 @@ What can go wrong:
   and that counts as unticking a security event, which sends the site's
   admins a `webhook_changed` silencing notice. Tick it again after rolling
   forward.
+- **Upgrade to the registration-waiting and wrong-host form alerts** (#2515,
+  #2503). No migration. From the deploy on, every site raises
+  `registration_pending` when someone waiting for approval confirms their
+  address (sent by webhook only: the site's admins still get the
+  registration notice and its email), and `form_held_wrong_host` the first
+  time a form holds an entry whose human-verification check was completed
+  on a host this deployment does not serve. Both are on by default.
+  Existing endpoints don't receive `security.registration_pending` or
+  `security.form_held_wrong_host` until an admin ticks them. On a site whose
+  alerts go only by webhook, the **Security alerts reach someone** posture
+  line reads **Review** ("Some security alerts on this site reach
+  nobody…") until an endpoint ticks them or **Registration waiting** and
+  **Form entries held for another host** are turned off.
+
+  During a rolling deploy, an alert of either kind that a node still on the
+  previous release picks up is logged as "Security alert … names an unknown
+  kind; not sent." and stamped, so it is lost. For `form_held_wrong_host`
+  that form does not alert again until retention prunes its
+  `form_entry_held_wrong_host` event: check the security log for those
+  events after the deploy.
 - **Upgrade to platform notices and the four new rate-limit buckets
   (#2809, #2811).** No migration and no setting. From the deploy on, turning
   off `api_key_rate_limited` sends every platform admin a platform notice,
@@ -1390,7 +1399,7 @@ ways.
 | A blocked-address summary counts far fewer than the refusals | The summary counts client networks (at most 20 per server per window), not requests. `kiln_cms.ip_block.refused.count` counts every refusal. |
 | An API key went over a rate limit and no alert came | That server no longer remembered the key (it forgets one between 2.5 and 5 minutes after the key's last successful request there; see [API keys over a rate limit](#api-keys-over-a-rate-limit)), the route was `/ws/gql`, the limit is not one of the [nine covered](#api-keys-over-a-rate-limit), the key was revoked in the meantime, or a platform admin turned the kind off. |
 | An API key alert for a client that did nothing wrong | Limits are per address: someone else behind the same NAT or proxy used up the limit. |
-| "Security alerts reach someone" says some alerts reach nobody after an upgrade | Alerts go only by webhook on this site, and no endpoint has `security.blocked_ip` (or, from #2515, `security.registration_pending`) ticked. Tick it, or untick **Requests from blocked addresses** (**Registration waiting**). |
+| "Security alerts reach someone" says some alerts reach nobody after an upgrade | Alerts go only by webhook on this site, and no endpoint has `security.blocked_ip` (or, from #2515 and #2503, `security.registration_pending` or `security.form_held_wrong_host`) ticked. Tick it, or untick **Requests from blocked addresses** (**Registration waiting**, **Form entries held for another host**). |
 | "You don't have permission to change this site's security alerts." | Your role on the site was lowered while the page was open. Reload. |
 | "The security alert settings could not be saved." | The save failed, for example because its notice could not be written; nothing changed. Try again, and check the application log. |
 | "can only be changed by the account holder" | Someone other than the account holder tried to change its security alert email setting. |

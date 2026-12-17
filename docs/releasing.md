@@ -754,8 +754,10 @@ published document on every site at once, or on one site:
 
    It counts every pending `:firing` job, your editors' publishes included.
 6. **The CDN is purged for you**, with `notify: true` and
-   `KILN_CDN_PURGE_URL` set: once a site's sweep fires have all finished,
-   that site gets one purge (`KilnCMS.Firing.SweepPurgeWorker`, checking
+   `KILN_CDN_PURGE_URL` set: once a site's sweep fires have all finished
+   (the fires the sweep queued itself: a fire that was already pending for
+   a document may land after the purge, and that copy refreshes within its
+   cache lifetime), that site gets one purge (`KilnCMS.Firing.SweepPurgeWorker`, checking
    every 30 seconds). It waits at most 6 hours; past that it purges anyway,
    logs `Re-fire sweep of org … still has fires queued`, and stops, so fires
    that finish later are served fresh only once their cached copies expire
