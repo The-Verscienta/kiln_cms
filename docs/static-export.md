@@ -91,9 +91,15 @@ again:
 
 1. Re-fire every published document
    ([Re-render published content after an upgrade](releasing.md#re-render-published-content-after-an-upgrade)).
+   To refresh one site's export only, re-fire that site:
+   `KilnCMS.Firing.Sweep.run_org("<org uuid>")` on a release, or
+   `mix kiln.refire_all --org <uuid>` (or `--site <slug>`) in a checkout.
 2. Wait until the sweep has finished: `KilnCMS.Firing.Sweep.pending/0`
-   returns `0`.
-3. Run the export again (`mix kiln.export.static <out_dir>`, or enqueue
+   returns `0`. It counts every pending firing job on every site, editors'
+   publishes included, so it can stay above `0` a little after the sweep's
+   own jobs are done.
+3. Run the export again (`mix kiln.export.static <out_dir>`, with
+   `--org-id <uuid>` for that one site, or enqueue
    `KilnCMS.Firing.StaticExportWorker`). Files are overwritten in place.
 
 An export taken while the sweep is still running mixes old and new markup.

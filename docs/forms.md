@@ -2300,6 +2300,13 @@ couldn't carry a token). Instead:
   entries solved on a host the deployment doesn't serve, the **Entries** tab
   says how many and names `CHALLENGE_HOSTNAMES`; see
   [Review held submissions](human-verification.md#review-held-submissions).
+  The first such entry on a form also raises the site's
+  `form_held_wrong_host` [security alert](security-alerts.md#what-raises-an-alert)
+  (on by default; **Form entries held for another host** on
+  `/editor/security-alerts`) and records *Form entry held: verified on
+  another host* in the security log, once per form rather than per entry,
+  so the site's admins hear of it before Spam retention deletes the
+  entries.
 
 A browser submission that fails validation gets a `422` carrying the same form
 again (#1683), on-site inside the public layout and embedded inside the iframe

@@ -10,8 +10,8 @@ then it refuses to run against anything that doesn't look like a demo (see
 points at, so it has to be *unable* to run anywhere else, not merely configured
 not to.
 
-The code is `KilnCMS.Demo` (`lib/kiln_cms/demo.ex`) and its four helpers under
-`lib/kiln_cms/demo/`.
+The code is `KilnCMS.Demo` (`lib/kiln_cms/demo.ex`) and its five helpers under
+`lib/kiln_cms/demo/` (`Blobs`, `Guard`, `LiveState`, `ResetWorker`, `Restore`).
 
 ## Set up a demo instance
 
@@ -56,6 +56,10 @@ with these differences.
    /app/bin/kiln_cms rpc 'KilnCMS.Demo.capture_golden!()'
    ```
 
+   It prints `Golden snapshot of kiln_demo@<host> written to <path>`. If it
+   refuses because media files are missing, see
+   [When the capture refuses](#when-the-capture-refuses).
+
 8. **Run one reset by hand** to prove the round trip before the schedule does:
 
    ```bash
@@ -78,7 +82,8 @@ quiesce   gate mounts + collab, close documents, pause + drain Oban, evict socke
 restore   wipe + golden snapshot, ONE transaction — a failure changes nothing
   │
   ▼
-reconnect the pool ─ evict again ─ flush caches ─ migrate ─ reap media ─ flush
+reconnect the pool ─ evict again ─ flush caches ─ migrate ─ reap media
+  ─ check golden media ─ flush
   │
   ▼
 resume    always, even after a failure
@@ -292,6 +297,52 @@ waited longer than BACKUP_LOCK_WAIT_SECONDS (600 s) for a table lock"
 
 Upgrading Kiln does **not** require a new snapshot, because every reset migrates
 it forward. Recapture when you want the demo content itself to change.
+
+### When the capture refuses
+
+Before it dumps anything, `capture_golden!` checks that every media file the
+database references is in the operator's store. If any is missing, it raises
+and leaves the previous snapshot in place:
+
+```text
+Refusing to capture: 2 media file(s) the database references are not in storage, so every reset would restore broken images: <key>, <key>. Re-upload or delete those media items, or pass `allow_missing_media: true` to capture anyway.
+```
+
+The message lists up to ten storage keys, then `… and N more`. To fix it:
+
+1. Sign in to the demo as the admin and open the media library
+   (`/editor/media`). The items whose files are missing show blank. Check the
+   **Trash** tab too: the check counts trashed items, because a reset restores
+   them along with everything else.
+2. For each one that the demo content needs, upload the file again as a new
+   item and point the content at it. A media item's file can't be replaced in
+   place.
+3. Delete each broken item, then open **Trash** and choose **Delete
+   permanently** on it. An item only moved to the trash still fails the check.
+4. Capture again with the same `rpc` command.
+
+To capture anyway, knowing those images will be broken after every reset:
+
+```bash
+/app/bin/kiln_cms rpc 'KilnCMS.Demo.capture_golden!(allow_missing_media: true)'
+```
+
+It prints `Warning: capturing with missing media files: …` and captures.
+
+Two warnings print without stopping the capture:
+
+- `Warning: couldn't check N media file(s): …` names files the store didn't
+  answer for (a timeout, a `5xx`, a `403`). They aren't counted as missing, so
+  a store that is down can't be mistaken for an empty one. Check the store,
+  then capture again if you want the check to cover them.
+- `Warning: couldn't list media files to check them: …` means the query for
+  the media keys failed, so nothing was checked.
+
+After a reset, a non-zero `media files missing:` line in `reset!`'s summary,
+or the logged error `Demo reset: the golden snapshot references N media
+file(s) that are not in storage`, means the snapshot itself points at missing
+files. The reset still completed. Fix the media items as above, then capture
+again.
 
 ## Known limits
 
