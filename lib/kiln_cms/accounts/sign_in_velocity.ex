@@ -14,9 +14,11 @@ defmodule KilnCMS.Accounts.SignInVelocity do
   sign-in, where the gate applies (a usable provider); the API sign-in never
   reads it. The installation past `instance_distinct` or `instance_failures`
   records `sign_in_velocity_exceeded` and raises the platform alert
-  `sign_in_velocity` (`KilnCMS.Security.SignInVelocityAlert`). With no
-  provider, and on the API sign-in, failures are counted and alerted on but
-  not challenged.
+  `sign_in_velocity` (`KilnCMS.Security.SignInVelocityAlert`), and puts the
+  installation under pressure (`instance_pressure/0`, "Installation-wide
+  pressure" below), which the gate reads for the browser sign-in as it reads
+  a network's. With no provider, and on the API sign-in, failures are
+  counted and alerted on but not challenged.
 
   ## What is counted
 
@@ -71,7 +73,12 @@ defmodule KilnCMS.Accounts.SignInVelocity do
     * `instance_failures` — 500 credential failures across the installation;
     * `alert_window` — an hour: at most one `sign_in_velocity` alert in it
       (`KilnCMS.Security.SignInVelocityAlert.alert_window/0`, never shorter
-      than `window`).
+      than `window`);
+    * `instance_challenge` — `true`: whether installation-wide pressure is
+      read at all. `false` keeps the event and the alert and challenges no
+      sign-in for it. `KILN_SIGN_IN_INSTANCE_CHALLENGE` sets it at runtime;
+    * `cache_ms` — 5 seconds: how long a node keeps its reading of
+      installation-wide pressure (`0` reads it every time, as the tests do).
 
   `enabled: false` turns the counting off; it is the test suite's default
   (`config/test.exs`) and only a test seam, for the reason
@@ -83,20 +90,45 @@ defmodule KilnCMS.Accounts.SignInVelocity do
   When the database cannot answer, `ThrottleStore` counts on this node, as it
   does for every budget; a read that cannot answer reads as no pressure.
 
+  ## Installation-wide pressure
+
+  `instance_pressure/0` is `:challenge` while the current window **or the
+  one before it** is over the alert's own condition (`instance_over?/3`,
+  which `SignInVelocityAlert` uses too, so the two cannot drift). Reading the
+  previous window is the hysteresis, with no state stored anywhere: the
+  current window's counts start from zero at every boundary, and without it
+  pressure would drop at each one. Once on, it ends at the start of the
+  second window after the last one over the threshold, so only after a whole
+  window below it.
+
+  The previous window's rows outlive it by `ThrottleStore.count_grace/0` (an
+  hour). With a `window` longer than that they may be gone partway through
+  the next window, so only the current window is read: a long window resets
+  rarely, and pressure then ends with the window it was over in.
+
+  Each node keeps its reading for `cache_ms` (`KilnCMS.Accounts.SignInVelocity.Cache`):
+  one read (`ThrottleStore.recent_window_sums/3`) per node per `cache_ms`,
+  made by one caller while every other uses the previous answer. A crossing
+  the alert sees on this node switches it on at once (`arm_instance_pressure/0`).
+  A read that cannot answer is no pressure, the direction that cannot lock
+  anyone out.
+
   ## Telemetry
 
   `[:kiln_cms, :sign_in, :velocity]`, measurement `count: 1`, with metadata
   `event`: `:failure` (plus `first_seen`, whether it claimed a new address,
   and `network`, `:counted` or `:skipped`), `:release`, `:network_pressure`
   (a sign-in attempt the gate asked for a challenge because of its network,
-  from `KilnCMS.Challenge.Gate.sign_in_reserving/3`) and `:threshold`
+  from `KilnCMS.Challenge.Gate.sign_in_reserving/3`), `:threshold`
   (plus `reason`, `:distinct` or `:failures`, on the call that tripped the
-  alert on this node).
+  alert on this node) and `:instance_pressure_state` (plus `state`, `:on` or
+  `:off`, when this node's reading of installation-wide pressure changes).
   """
 
   import Bitwise
 
   alias KilnCMS.Accounts.AccountThrottle
+  alias KilnCMS.Accounts.SignInVelocity.Cache
   alias KilnCMS.Accounts.ThrottleStore
   alias KilnCMS.Repo
   alias KilnCMS.Security.Cidr
@@ -140,7 +172,9 @@ defmodule KilnCMS.Accounts.SignInVelocity do
     network_challenge: 10,
     instance_distinct: 50,
     instance_failures: 500,
-    alert_window: :timer.hours(1)
+    alert_window: :timer.hours(1),
+    instance_challenge: true,
+    cache_ms: :timer.seconds(5)
   ]
 
   @typedoc "What the installation's totals were after a counted failure."
@@ -181,6 +215,25 @@ defmodule KilnCMS.Accounts.SignInVelocity do
     case Keyword.get(settings(), name) do
       value when is_integer(value) and value > 0 -> value
       _unset -> Keyword.fetch!(@defaults, name)
+    end
+  end
+
+  @doc """
+  Whether installation-wide pressure is read at all (`instance_challenge`,
+  default `true`). Only an explicit `false` turns it off.
+  """
+  @spec instance_challenge?() :: boolean()
+  def instance_challenge?, do: Keyword.get(settings(), :instance_challenge, true) != false
+
+  @doc """
+  How long this node keeps its reading of installation-wide pressure, in ms
+  (`cache_ms`, default 5 seconds; `0` reads every time).
+  """
+  @spec cache_ms() :: non_neg_integer()
+  def cache_ms do
+    case Keyword.get(settings(), :cache_ms) do
+      value when is_integer(value) and value >= 0 -> value
+      _unset -> Keyword.fetch!(@defaults, :cache_ms)
     end
   end
 
@@ -309,6 +362,109 @@ defmodule KilnCMS.Accounts.SignInVelocity do
       ) || 0
 
     max(distinct - released, 0)
+  end
+
+  @doc """
+  The alert's condition on one window's installation totals: `distinct`
+  addresses that failed less the `released` ones that have since signed in
+  at `instance_distinct` or more, or `failures` at `instance_failures` or
+  more. `instance_crossed/3` says which.
+  """
+  @spec instance_over?(non_neg_integer(), non_neg_integer(), non_neg_integer()) :: boolean()
+  def instance_over?(failures, distinct, released),
+    do: instance_crossed(failures, distinct, released) != nil
+
+  @doc """
+  Which threshold `instance_over?/3` is over: `:distinct` (checked first),
+  `:failures`, or `nil`.
+  """
+  @spec instance_crossed(non_neg_integer(), non_neg_integer(), non_neg_integer()) ::
+          :distinct | :failures | nil
+  def instance_crossed(failures, distinct, released)
+      when is_integer(failures) and is_integer(distinct) and is_integer(released) do
+    cond do
+      distinct - released >= threshold(:instance_distinct) -> :distinct
+      failures >= threshold(:instance_failures) -> :failures
+      true -> nil
+    end
+  end
+
+  @doc """
+  Whether the installation is under pressure: `:challenge` while the current
+  or the previous window is over `instance_over?/3` (see "Installation-wide
+  pressure"). `:none` when off, when `instance_challenge` is false, or when
+  nothing can be read. Charges nothing; cached per node for `cache_ms`.
+
+  The human-verification gate asks for a challenge on the browser sign-in
+  while this is `:challenge`, where it applies at all.
+  """
+  @spec instance_pressure() :: :none | :challenge
+  def instance_pressure do
+    if enabled?() and instance_challenge?() and cached_instance_pressure(),
+      do: :challenge,
+      else: :none
+  end
+
+  @doc """
+  Switches this node's reading of installation-wide pressure on now, fresh
+  for `cache_ms`: `KilnCMS.Security.SignInVelocityAlert` calls it on a
+  crossing it saw, so this node challenges from the next sign-in rather than
+  from its next read.
+  """
+  @spec arm_instance_pressure() :: :ok
+  def arm_instance_pressure do
+    unless Cache.arm(cache_ms()), do: emit(%{event: :instance_pressure_state, state: :on})
+    :ok
+  end
+
+  @doc false
+  # Test seam: forget this node's reading, as at boot.
+  @spec reset_cache() :: :ok
+  def reset_cache, do: Cache.reset()
+
+  defp cached_instance_pressure do
+    case Cache.claim(cache_ms()) do
+      :cached -> Cache.on?()
+      :refresh -> store_instance_pressure(read_instance_pressure())
+      :uncached -> read_instance_pressure()
+    end
+  end
+
+  defp store_instance_pressure(on?) do
+    previous = Cache.store(on?)
+
+    if previous != on?,
+      do: emit(%{event: :instance_pressure_state, state: if(on?, do: :on, else: :off)})
+
+    on?
+  end
+
+  defp read_instance_pressure do
+    window = threshold(:window)
+
+    case ThrottleStore.recent_window_sums(
+           [@failures, @distinct, @released_distinct],
+           ThrottleStore.sharded_keys(@instance, @shards),
+           window
+         ) do
+      {:ok, %{window_index: current, sums: sums}} ->
+        # The previous window only while its rows are sure to be there.
+        windows =
+          if window <= ThrottleStore.count_grace(), do: [current, current - 1], else: [current]
+
+        Enum.any?(windows, &window_over?(sums, &1))
+
+      :unavailable ->
+        false
+    end
+  end
+
+  defp window_over?(sums, index) do
+    instance_over?(
+      Map.get(sums, {@failures, index}, 0),
+      Map.get(sums, {@distinct, index}, 0),
+      Map.get(sums, {@released_distinct, index}, 0)
+    )
   end
 
   @doc false

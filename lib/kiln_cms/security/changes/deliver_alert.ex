@@ -255,6 +255,7 @@ defmodule KilnCMS.Security.Changes.DeliverAlert do
       count: dispatch.threshold_count || 1
     })
     |> put_destination(dispatch)
+    |> put_installation_challenge(dispatch)
     |> then(fn data ->
       if event,
         do: Map.put(data, :event, event_data(event, dispatch.channel, settings)),
@@ -383,6 +384,18 @@ defmodule KilnCMS.Security.Changes.DeliverAlert do
        do: Map.put(data, :destination, name)
 
   defp put_destination(data, _dispatch), do: data
+
+  # Whether a `sign_in_velocity` alert's crossing also challenges browser
+  # sign-ins installation-wide, which the claim kept on the row
+  # (`SignInVelocityAlert`). Absent on a row claimed before it was kept.
+  defp put_installation_challenge(data, %{
+         kind: "sign_in_velocity",
+         notice: %{"installation_challenge" => on?}
+       })
+       when is_boolean(on?),
+       do: Map.put(data, :installation_challenge, on?)
+
+  defp put_installation_challenge(data, _dispatch), do: data
 
   defp window(dispatch),
     do: %{started_at: iso(dispatch.window_started_at), ends_at: iso(dispatch.window_ends_at)}

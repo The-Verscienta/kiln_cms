@@ -67,6 +67,10 @@ defmodule KilnCMS.Application do
     # cannot each make one and both probe.
     :ok = KilnCMS.Challenge.OutageProbe.setup()
 
+    # This node's cached reading of installation-wide sign-in pressure, before
+    # any sign-in can ask for it: created once here, for the same reason.
+    :ok = KilnCMS.Accounts.SignInVelocity.Cache.setup()
+
     # The CA certificates a human-verification check needs, before any request
     # can need them, and while there are descriptors to read them with. Logs
     # its own failure, and never fails boot or holds it up for long.

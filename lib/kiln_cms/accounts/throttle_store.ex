@@ -50,6 +50,11 @@ defmodule KilnCMS.Accounts.ThrottleStore do
   rows per key (#2639), so concurrent charges to one site do not queue on one
   row lock; the failed-sign-in tally uses them.
 
+  `recent_window_sums/3` reads several such tallies at once, for the current
+  window and the one before it (still in the table for `count_grace/0` past
+  its end): the installation-wide pressure reading
+  (`KilnCMS.Accounts.SignInVelocity.instance_pressure/0`) uses it.
+
   ## Never inside a transaction
 
   A charge made inside a transaction is **refunded by its rollback** — and a
@@ -179,6 +184,14 @@ defmodule KilnCMS.Accounts.ThrottleStore do
   # the prune runs every five minutes: without the grace a window could be
   # deleted between closing and being summarized.
   @count_grace :timer.hours(1)
+
+  @doc """
+  How long a tally's row (`count/3`, `count_sharded/5`) outlives its window:
+  an hour. A reader of the previous window can rely on it only while the
+  window is no longer than this.
+  """
+  @spec count_grace() :: pos_integer()
+  def count_grace, do: @count_grace
 
   @doc """
   Adds one to `key`'s **current** window in `bucket` (a fixed window of
@@ -366,6 +379,57 @@ defmodule KilnCMS.Accounts.ThrottleStore do
          end) do
       {:ok, %{rows: [[total]]}} -> {:ok, total}
       {:unavailable, _reason} = unavailable -> unavailable
+    end
+  end
+
+  # The current window by the database clock (as `@peek_sql`), and the sums of
+  # every bucket over `keys` in it and the window before. The outer join keeps
+  # one row, with a null bucket, when neither window has any, so the current
+  # index is always returned.
+  @recent_window_sums_sql """
+  SELECT c.bucket, c.window_index, sum(c.count)::bigint, w.idx
+  FROM (SELECT floor(extract(epoch FROM clock_timestamp()) * 1000 / $3::bigint)::bigint AS idx) AS w
+  LEFT JOIN throttle_counters AS c
+    ON c.bucket = ANY($1::text[]) AND c.key_hash = ANY($2::bytea[])
+   AND c.window_index IN (w.idx, w.idx - 1)
+  GROUP BY c.bucket, c.window_index, w.idx
+  """
+
+  @doc """
+  The totals of `buckets` over `keys` (pass `sharded_keys/2`) in the
+  **current** window of `scale` ms and the one before it, in one read-only
+  statement: `{:ok, %{window_index: current, sums: %{{bucket, window_index} => total}}}`.
+  A bucket and window with no row is absent from `sums`; the caller reads it
+  as zero.
+
+  The window is computed from the database clock with the same arithmetic as
+  `hit/5` and `peek/3`. The previous window's rows are there only while
+  `scale` is no longer than `count_grace/0`: past that they may have been
+  pruned. `:unavailable` when the database cannot answer; there is no
+  node-local fallback for a read of several keys. Allowed inside a
+  transaction: a read refunds nothing.
+  """
+  @spec recent_window_sums([String.t()], [String.t()], pos_integer()) ::
+          {:ok, %{window_index: integer(), sums: %{{String.t(), integer()} => non_neg_integer()}}}
+          | :unavailable
+  def recent_window_sums(buckets, keys, scale)
+      when is_list(buckets) and is_list(keys) and is_integer(scale) and scale > 0 do
+    hashes = Enum.map(keys, &key_hash/1)
+
+    case shared(fn ->
+           Repo.query!(@recent_window_sums_sql, [buckets, hashes, scale], timeout: @timeout)
+         end) do
+      {:ok, %{rows: [[_bucket, _index, _sum, current] | _rest] = rows}} ->
+        sums =
+          for [bucket, index, sum, _current] <- rows,
+              is_binary(bucket),
+              into: %{},
+              do: {{bucket, index}, sum}
+
+        {:ok, %{window_index: current, sums: sums}}
+
+      {:unavailable, _reason} ->
+        :unavailable
     end
   end
 

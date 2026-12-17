@@ -143,8 +143,11 @@ defmodule KilnCMS.Security.InstanceEvent do
     # `failures`: credential failures in the window so far; `distinct`:
     # submitted addresses with an unresolved failure (absent when the
     # failure count alone crossed); `window_minutes`; `challenge`:
-    # "enforced", "api_exempt" or "no_provider" (`SignInVelocityAlert`).
-    sign_in_velocity_exceeded: ~w(failures distinct window_minutes challenge)
+    # "enforced", "api_exempt" or "no_provider" (`SignInVelocityAlert`);
+    # `installation_challenge`: whether browser sign-ins are now challenged
+    # installation-wide.
+    sign_in_velocity_exceeded:
+      ~w(failures distinct window_minutes challenge installation_challenge)
   }
 
   # Alerts: `backup_destination_host_key_mismatch` and

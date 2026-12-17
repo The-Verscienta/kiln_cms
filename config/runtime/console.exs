@@ -195,3 +195,23 @@ if config_env() != :test do
     config :kiln_cms, KilnCMS.Newsletter.ConfirmationThrottle, instance_daily: daily
   end
 end
+
+# ## Failed sign-ins across many accounts
+#
+#   KILN_SIGN_IN_INSTANCE_CHALLENGE  while failed sign-ins across the whole
+#                                    installation are past the alert's
+#                                    thresholds, ask browser sign-ins for the
+#                                    human-verification check (default true;
+#                                    needs a usable provider). false keeps the
+#                                    event and the alert, and challenges no
+#                                    sign-in for it
+#                                    (`KilnCMS.Accounts.SignInVelocity`)
+#
+# Only a recognized boolean writes config; anything else warns and keeps the
+# default. Skipped in :test so an exported value cannot change what the suite
+# asserts.
+if config_env() != :test do
+  with {:ok, instance_challenge?} <- KilnCMS.Config.Env.fetch("KILN_SIGN_IN_INSTANCE_CHALLENGE") do
+    config :kiln_cms, KilnCMS.Accounts.SignInVelocity, instance_challenge: instance_challenge?
+  end
+end

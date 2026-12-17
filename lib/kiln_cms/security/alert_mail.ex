@@ -166,6 +166,15 @@ defmodule KilnCMS.Security.AlertMail do
       "to #{escape(data.window.ends_at)} (UTC). The first was alerted on its own.</p>"
   end
 
+  # The failed sign-in signal's crossing, when it also put browser sign-ins
+  # behind the check installation-wide (`SignInVelocityAlert`).
+  defp details(%{kind: "sign_in_velocity", installation_challenge: true} = data) do
+    "<p>At #{escape(data.occurred_at)} (UTC).</p>" <>
+      "<p>Until failed sign-ins stay below the thresholds for a whole counting window, " <>
+      "sign-ins in the browser are asked to prove they're human. Set " <>
+      "KILN_SIGN_IN_INSTANCE_CHALLENGE=false to keep the alert without the check.</p>"
+  end
+
   defp details(data) do
     "<p>At #{escape(data.occurred_at)} (UTC).</p>"
   end
