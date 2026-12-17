@@ -89,7 +89,12 @@ defmodule KilnCMS.Accounts.KnownDevice do
   `:error` when the account's row cannot be read, which leaves the browser's
   cookie as it was.
   """
-  @spec mint(binary() | nil, %{id: String.t()}, String.t(), String.t()) ::
+  @spec mint(
+          binary() | nil,
+          %{required(:id) => String.t(), optional(atom()) => term()},
+          String.t(),
+          String.t()
+        ) ::
           {:ok, binary()} | :error
   def mint(existing, %{id: user_id}, org_id, secret_key_base)
       when is_binary(user_id) and is_binary(org_id) and is_binary(secret_key_base) do

@@ -45,7 +45,8 @@ defmodule KilnCMSWeb.KnownDeviceCookie do
   back. Leaves the conn as it was when the request has no site or the
   account cannot be read.
   """
-  @spec put(Plug.Conn.t(), %{id: String.t()}) :: Plug.Conn.t()
+  @spec put(Plug.Conn.t(), %{required(:id) => String.t(), optional(atom()) => term()}) ::
+          Plug.Conn.t()
   def put(conn, user) do
     with %{id: org_id} when is_binary(org_id) <- conn.assigns[:current_org],
          {:ok, value} <- KnownDevice.mint(read(conn), user, org_id, secret_key_base()) do
