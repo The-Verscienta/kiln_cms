@@ -575,12 +575,14 @@ type), not the order you ticked them in. Ticks beyond four are kept but not
 shown.
 
 Fields offered: string, text, integer, float, boolean, date, datetime, url,
-select, reference, user, media, email, telephone, color, slug and time, if
-they hold one value, and a plugin field type whose `graphql_kind/1` is
-`:int`, `:float`, `:boolean`, `:date`, `:string` or `:datetime` (since #3412).
-Groups, flexible content, geolocation, JSON, ranges,
-key/value pairs, links, addresses, date ranges, recurrence, computed fields
-and multi-valued fields are not offered. Private fields are
+select, reference, user, media, email, telephone, color, slug and time, and a
+plugin field type whose `graphql_kind/1` is `:int`, `:float`, `:boolean`,
+`:date`, `:string` or `:datetime` (since #3412). A **list** of one of those is
+offered too (#2679): a list of phrases, numbers, dates, links and the other
+scalar lists, a select holding several terms, and a user field holding
+several people. Groups, flexible content, geolocation, JSON, ranges,
+key/value pairs, links, addresses, date ranges, recurrence, computed fields,
+galleries and lists of references are not offered. Private fields are
 offered, as editors already see them in the content editor, except one a read
 grant hides from you.
 
@@ -593,9 +595,10 @@ What a cell shows:
 | select | the option's label |
 | boolean | Yes / No |
 | media | alt text, else the file name |
-| empty | a dash |
+| a list | its items, each shown as above, joined by `, ` (`mint, sage`; `Ana, Unavailable`) |
+| empty | a dash (also for an empty list) |
 
-Long values are cut at 80 characters.
+Long values are cut at 80 characters, so a long list ends in `…`.
 
 **What can go wrong.** *Your choice could not be saved.* means the write was
 refused (for example the field was deleted or made unavailable since the panel
@@ -901,9 +904,11 @@ How a list behaves:
 - **Where it can be.** On a content type or dynamic type only, not on a
   link field or a group sub-field. For a list of composite values (a
   date range with a label), use a repeating `:group`.
-- **The content list.** A list field is not offered under **Columns**, so
-  it is not among the **Field conditions**, the field sorts or the export's
-  columns either.
+- **The content list.** A list field can be a column, its cell joining the
+  items; the **Field conditions** offer **Has**, **Doesn't have** and
+  **Number of items** for it, and the export writes it as one cell (CSV) or
+  an array (JSON). It is never a sort. See
+  [Show custom fields on the content list](#show-custom-fields-on-the-content-list).
 
 Reading and filtering it:
 
@@ -1054,6 +1059,8 @@ What each field type offers (the **Condition** menu):
 | email, telephone, slug | Is, Contains, Empty or not |
 | color | Is, Empty or not |
 | time | Is, From, Until, Empty or not |
+| a list (#2679) | Has, Doesn't have, Number of items, Empty or not |
+| a list of date-times | Number of items, Empty or not |
 | plugin type, by its `graphql_kind/1` | `:int` as integer, `:float` as float, `:boolean` as boolean, `:date` as date, `:string` and `:datetime` as string |
 
 A plugin field (#3412) is offered as the core type its `graphql_kind/1`
@@ -1063,6 +1070,15 @@ plugin's own, so "Contains" `2026-03` finds a value in March 2026. The value
 you type is checked as that core type (an `:int` field refuses `ten`); the
 comparison itself is the API's `custom_filter`, so `9` is below `10`. A plugin
 type with no `graphql_kind/1`, or one that answers `:json`, is not offered.
+
+On a list, **Has** keeps the rows whose list holds the value, **Doesn't
+have** the rows whose list does not hold it (a row with no list included),
+and **Number of items** the rows holding exactly that many items (a whole
+number; a row with no list holds 0). The value is checked as one item of the
+list: a list of terms offers its options, a number list takes a number, a
+list of people takes a person's id (a UUID). A list of date-times has no
+**Has**, since the list asks by whole days and each item is one instant. A
+chip reads `Herbs has sage` or `Herbs item count = 2`.
 
 "Contains" is a case-insensitive substring match; `%` and `_` in the value
 mean themselves. "Empty or not" asks *Empty* or *Has a value*. A value is at most
@@ -1261,11 +1277,16 @@ values differ from the on-screen text:
 | media | the file name (not the alt text) | the file name |
 | reference | the target's title as you can read it | `{"id": "…", "label": "…"}` |
 | user | the person's name, never the email | the name |
+| a list (#2679) | one cell: each item as above, joined with `; ` (`mint; sage`, `3; -5`) | an array of the items as above (`["mint", "sage"]`, `[3, -5]`) |
 | unreadable or deleted target | `Unavailable` | `{"id": null, "label": "Unavailable"}` for a reference; `Unavailable` otherwise |
 | empty | an empty cell | `null` |
 
 The title saved inside a reference field is never written, so a download
-cannot show a title the list would hide. Long values are not cut at 80
+cannot show a title the list would hide. In a list's CSV cell every text item
+gets the formula guard where it sits, not just the cell's first character:
+`mint; =cmd()` is written `mint; '=cmd()`. Numbers in a list are not guarded,
+but a cell that starts with a negative number is text, so it is guarded as a
+whole (`'-5; 3`). Long values are not cut at 80
 characters.
 
 **Limits.**

@@ -48,8 +48,7 @@ defmodule KilnCMSWeb.CSV do
   def field(%Decimal{} = value), do: Decimal.to_string(value)
 
   def field(value) do
-    value = to_string(value)
-    value = if String.match?(value, ~r/\A[=+\-@\t\r]/), do: "'" <> value, else: value
+    value = guard(value)
 
     if String.contains?(value, [",", "\"", "\n", "\r"]) do
       "\"" <> String.replace(value, "\"", "\"\"") <> "\""
@@ -59,6 +58,23 @@ defmodule KilnCMSWeb.CSV do
   end
 
   @guarded ~r/\A[=+\-@\t\r]/
+
+  @doc """
+  `value` as text under the formula-prefix guard alone, without quoting: a
+  number is itself, text starting with `=`, `+`, `-`, `@`, a tab or a carriage
+  return gets a leading `'`. For a value joined with others into one field
+  (a list's items, #2679), where each item must be guarded, not just the
+  first; `field/1` quotes the joined text.
+  """
+  @spec guard(term()) :: String.t()
+  def guard(nil), do: ""
+  def guard(value) when is_number(value), do: to_string(value)
+  def guard(%Decimal{} = value), do: Decimal.to_string(value)
+
+  def guard(value) do
+    value = to_string(value)
+    if String.match?(value, @guarded), do: "'" <> value, else: value
+  end
 
   @doc """
   Parse RFC 4180 CSV text into a list of rows, each a list of fields.

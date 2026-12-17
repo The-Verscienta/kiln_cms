@@ -26,10 +26,10 @@ defmodule KilnCMS.CMS.ListFieldsTest do
   test "an admin keeps private fields only when asked", %{defs: defs} do
     admin = actor(:admin)
 
-    assert ["price", "cost", "owner"] ==
+    assert ["price", "cost", "tags", "owner"] ==
              admin |> ListFields.readable_fields(@org, defs, true) |> Enum.map(& &1.name)
 
-    assert ["price"] ==
+    assert ["price", "tags"] ==
              admin |> ListFields.readable_fields(@org, defs, false) |> Enum.map(& &1.name)
   end
 
@@ -37,16 +37,16 @@ defmodule KilnCMS.CMS.ListFieldsTest do
     editor = actor(:editor)
     org = KilnCMS.Accounts.default_org_id()
 
-    assert ["price", "cost", "owner"] ==
+    assert ["price", "cost", "tags", "owner"] ==
              editor |> ListFields.readable_fields(org, defs, true) |> Enum.map(& &1.name)
 
-    assert ["price"] ==
+    assert ["price", "tags"] ==
              editor |> ListFields.readable_fields(org, defs, false) |> Enum.map(& &1.name)
   end
 
   test "a viewer and no actor never get private fields, even when asked", %{defs: defs} do
     for who <- [actor(:viewer), nil] do
-      assert ["price"] ==
+      assert ["price", "tags"] ==
                who |> ListFields.readable_fields(@org, defs, true) |> Enum.map(& &1.name)
     end
   end
@@ -65,15 +65,25 @@ defmodule KilnCMS.CMS.ListFieldsTest do
     for type <- [:score, :weight, :toggle, :deadline, :tag],
         do: assert(ListFields.pickable?(def_("x", type)))
 
-    refute ListFields.pickable?(def_("x", :tag, %{multiple: true}))
+    # A plugin type that takes lists (#2680) is a list column too (#2679).
+    assert ListFields.pickable?(def_("x", :tag, %{multiple: true}))
     refute ListFields.pickable?(def_("x", :rating))
   end
 
-  test "types the picker does not offer, and multiple-valued fields, are dropped", %{defs: defs} do
+  test "types the picker does not offer are dropped; lists of scalars are kept (#2679)",
+       %{defs: defs} do
     names = actor(:admin) |> ListFields.readable_fields(@org, defs, true) |> Enum.map(& &1.name)
     refute "shape" in names
     refute "where" in names
-    refute "tags" in names
+    assert "tags" in names
+  end
+
+  test "a list is pickable when its items are: scalars, terms, people (#2679)" do
+    for type <- [:string, :select, :integer, :float, :date, :datetime, :url, :email, :user],
+        do: assert(ListFields.pickable?(def_("x", type, %{multiple: true})))
+
+    for type <- [:media, :reference, :group, :flexible],
+        do: refute(ListFields.pickable?(def_("x", type, %{multiple: true})))
   end
 
   test "picker_types covers the v1 set and the format types" do

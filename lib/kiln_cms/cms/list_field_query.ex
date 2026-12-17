@@ -24,6 +24,17 @@ defmodule KilnCMS.CMS.ListFieldQuery do
   | `email`, `telephone`, `slug` | `eq`, `contains`, `null` |
   | `color` | `eq`, `null` |
   | `time` | `eq`, `gte`, `lte`, `null` |
+  | a list (`list_field?/1`) | `has`, `has_none`, `count`, `null` |
+  | a list of date-times | `count`, `null` |
+
+  A **list** (#2679) is a `multiple` scalar field (`KilnCMS.CMS.ScalarLists`:
+  phrases, terms, numbers, dates, links, …) or a `:user` field holding several
+  people (`KilnCMS.CMS.PeopleLists`). `has` keeps the rows whose list holds
+  the value, `has_none` those whose list does not (a row with no value
+  included), and `count` those holding exactly that many items; the value of
+  `has`/`has_none` is checked as one item of the list's type, and `count`'s is
+  a whole number. A list of date-times offers no `has`: the list asks by
+  whole days and an item is one instant. Lists are never sortable.
 
   `contains` is a case-insensitive substring match: the value is wrapped in
   `%…%` here with `\\`, `%` and `_` escaped, so `50%` finds "50%" and not
@@ -69,6 +80,11 @@ defmodule KilnCMS.CMS.ListFieldQuery do
 
   @max_value_length 100
   @format_types [:email, :telephone, :color, :slug, :time]
+
+  # The list types the content list filters (#2679), and their ops.
+  @list_types KilnCMS.CMS.ScalarLists.types() ++ [:user]
+  @list_ops ~w(has has_none count null)
+  @instant_list_ops ~w(count null)
 
   @ops %{
     string: ~w(eq contains null),
@@ -162,8 +178,29 @@ defmodule KilnCMS.CMS.ListFieldQuery do
   `list_type/1`) or a type the list knows.
   """
   @spec ops(map() | atom() | nil) :: [String.t()]
+  def ops(%{multiple: true} = definition) do
+    cond do
+      not list_field?(definition) -> []
+      list_type(definition) == :datetime -> @instant_list_ops
+      true -> @list_ops
+    end
+  end
+
   def ops(%{} = definition), do: definition |> list_type() |> ops()
   def ops(field_type), do: Map.get(@ops, field_type, [])
+
+  @doc """
+  Whether `definition` is a list the content list can show and filter
+  (#2679): a `multiple` scalar field (`KilnCMS.CMS.ScalarLists.types/0`) or
+  a `:user` field holding several people, whose items have a type the list
+  knows (`list_type/1`). A held list (`KilnCMS.CMS.FieldDefinition.held_list?/1`)
+  is not.
+  """
+  @spec list_field?(map()) :: boolean()
+  def list_field?(%{field_type: type, multiple: true} = definition) when type in @list_types,
+    do: list_type(definition) != nil
+
+  def list_field?(_definition), do: false
 
   @doc "Whether the list can sort by the field `definition` describes."
   @spec sortable?(map()) :: boolean()
@@ -186,6 +223,18 @@ defmodule KilnCMS.CMS.ListFieldQuery do
   `:error` when it is not a value that field can hold.
   """
   @spec cast(map(), String.t(), term()) :: {:ok, String.t()} | :error
+  def cast(%{field_type: _type, multiple: true} = definition, op, raw) when is_binary(raw) do
+    raw = String.trim(raw)
+
+    cond do
+      op not in ops(definition) -> :error
+      raw == "" or String.length(raw) > @max_value_length -> :error
+      op == "null" -> if raw in ~w(true false), do: {:ok, raw}, else: :error
+      op == "count" -> cast_count(raw)
+      true -> cast_value(list_type(definition), Map.put(definition, :multiple, false), raw)
+    end
+  end
+
   def cast(%{field_type: _type} = definition, op, raw) when is_binary(raw) do
     raw = String.trim(raw)
     type = list_type(definition)
@@ -200,6 +249,13 @@ defmodule KilnCMS.CMS.ListFieldQuery do
   end
 
   def cast(_definition, _op, _raw), do: :error
+
+  defp cast_count(raw) do
+    case Integer.parse(raw) do
+      {count, ""} when count >= 0 -> {:ok, Integer.to_string(count)}
+      _ -> :error
+    end
+  end
 
   defp cast_value(type, _definition, raw) when type in [:string, :text, :url],
     do: {:ok, raw}
