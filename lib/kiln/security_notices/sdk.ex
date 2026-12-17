@@ -9,7 +9,7 @@ defmodule Kiln.SecurityNotices.Sdk do
 
   A notice concerns the SDK when one of its packages is `kiln_plugin`. Each
   such notice is placed against the version (`classify/2`), with the same rule
-  as the core's (ADR 0116):
+  as the core's (ADR 0117):
   the affected range alone decides, and `patched_versions` is never consulted.
 
     * `affected_ranges` present (#2566): the SDK's own ranges decide, the way

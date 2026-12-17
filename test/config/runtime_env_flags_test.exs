@@ -77,7 +77,8 @@ defmodule KilnCMS.Config.RuntimeEnvFlagsTest do
             KILN_DEMO_RESET KILN_DEMO_RESET_CRON KILN_DEMO_GOLDEN_PATH
             KILN_FEDERATION_ENABLED
             KILN_ANONYMOUS_MAIL_SITE_HOURLY KILN_ANONYMOUS_MAIL_INSTANCE_HOURLY
-            KILN_NEWSLETTER_CONFIRM_ADDRESS_DAILY
+            KILN_NEWSLETTER_CONFIRM_ADDRESS_DAILY KILN_SIGN_IN_INSTANCE_CHALLENGE
+            CHALLENGE_API_SIGN_IN
             BREACHED_PASSWORD_CHECK BREACHED_PASSWORD_POLICY
             KILN_BOT_BUDGET_SEARCH_ENGINE_PERCENT KILN_BOT_BUDGET_AI_CRAWLER_PERCENT
             KILN_BOT_BUDGET_DECLARED_BOT_PERCENT KILN_BOT_BUDGET_EMPTY_UA_PERCENT
@@ -686,6 +687,68 @@ defmodule KilnCMS.Config.RuntimeEnvFlagsTest do
     test "the suite's own environment never reads them" do
       assert {%{site: nil, instance: nil, address: nil}, _stderr} =
                anonymous_mail(%{"KILN_ANONYMOUS_MAIL_SITE_HOURLY" => "7"}, :test)
+    end
+  end
+
+  describe "KILN_SIGN_IN_INSTANCE_CHALLENGE" do
+    defp instance_challenge(vars, env \\ :prod) do
+      {config, stderr} = eval_io(vars, env)
+      {get_in(config, [:kiln_cms, KilnCMS.Accounts.SignInVelocity, :instance_challenge]), stderr}
+    end
+
+    test "unset writes nothing, so the built-in default (on) stands" do
+      assert {nil, _stderr} = instance_challenge(%{})
+      assert {nil, _stderr} = instance_challenge(%{"KILN_SIGN_IN_INSTANCE_CHALLENGE" => ""})
+    end
+
+    test "off-spellings turn it off in any case" do
+      for value <- ["false", "0", "no", " OFF "] do
+        assert {false, _stderr} =
+                 instance_challenge(%{"KILN_SIGN_IN_INSTANCE_CHALLENGE" => value})
+      end
+    end
+
+    test "on-spellings write on" do
+      for value <- ["true", "1", "Yes"] do
+        assert {true, _stderr} = instance_challenge(%{"KILN_SIGN_IN_INSTANCE_CHALLENGE" => value})
+      end
+    end
+
+    test "an unrecognized value writes nothing and warns, rather than reading as off" do
+      assert {nil, stderr} =
+               instance_challenge(%{"KILN_SIGN_IN_INSTANCE_CHALLENGE" => "disabled"})
+
+      assert stderr =~ "KILN_SIGN_IN_INSTANCE_CHALLENGE is set to"
+    end
+
+    test "the suite's own environment never reads it" do
+      assert {nil, _stderr} =
+               instance_challenge(%{"KILN_SIGN_IN_INSTANCE_CHALLENGE" => "false"}, :test)
+    end
+  end
+
+  describe "CHALLENGE_API_SIGN_IN" do
+    defp api_sign_in(vars) do
+      config = eval(vars)
+
+      {get_in(config, [:kiln_cms, KilnCMS.Challenge])
+       |> List.wrap()
+       |> Keyword.fetch(:api_sign_in), get_in(config, [:kiln_cms, :config_warnings])}
+    end
+
+    test "unset writes nothing, so a deployment that never chose can be told apart" do
+      assert {:error, []} = api_sign_in(%{})
+      assert {:error, []} = api_sign_in(%{"CHALLENGE_API_SIGN_IN" => ""})
+    end
+
+    test "true and false are written as set" do
+      assert {{:ok, true}, []} = api_sign_in(%{"CHALLENGE_API_SIGN_IN" => "true"})
+      assert {{:ok, false}, []} = api_sign_in(%{"CHALLENGE_API_SIGN_IN" => " False "})
+    end
+
+    test "an unrecognized value writes nothing and is recorded for the posture check" do
+      assert {:error, [{"CHALLENGE_API_SIGN_IN", "sometimes", :boolean}]} =
+               api_sign_in(%{"CHALLENGE_API_SIGN_IN" => "sometimes"})
     end
   end
 

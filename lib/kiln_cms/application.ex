@@ -42,6 +42,7 @@ defmodule KilnCMS.Application do
     warn_if_trace_redaction_missing()
     warn_if_challenge_provider_unusable()
     warn_if_challenge_test_keys_ignored()
+    warn_if_challenge_api_sign_in_unset()
     log_crypto_capabilities()
 
     # Ensure custom AshPhoenix form error impls (e.g. for StaleRecord) are
@@ -66,6 +67,10 @@ defmodule KilnCMS.Application do
     # can need it: created once here, never lazily, so two first requests
     # cannot each make one and both probe.
     :ok = KilnCMS.Challenge.OutageProbe.setup()
+
+    # This node's cached reading of installation-wide sign-in pressure, before
+    # any sign-in can ask for it: created once here, for the same reason.
+    :ok = KilnCMS.Accounts.SignInVelocity.Cache.setup()
 
     # The CA certificates a human-verification check needs, before any request
     # can need them, and while there are descriptors to read them with. Logs
@@ -1238,6 +1243,16 @@ defmodule KilnCMS.Application do
   defp warn_if_challenge_provider_unusable do
     if message = KilnCMS.Challenge.provider_problem() do
       KilnCMS.Config.Report.warn("CHALLENGE_PROVIDER", message)
+    end
+
+    :ok
+  end
+
+  # CHALLENGE_API_SIGN_IN left unset with a usable provider: its default is
+  # due to change in a later release, so the operator is asked to choose now.
+  defp warn_if_challenge_api_sign_in_unset do
+    if message = KilnCMS.Challenge.api_sign_in_boot_warning() do
+      KilnCMS.Config.Report.warn("CHALLENGE_API_SIGN_IN", message)
     end
 
     :ok

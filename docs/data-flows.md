@@ -18,7 +18,10 @@ your deployment.
   locked page gets an unlock cookie carrying no identifier (see
   *Transport & at-rest notes* below), and
   [sticky A/B assignment](#sticky-assignment-cookie-984) is an opt-in that is off
-  unless you turn it on.
+  unless you turn it on. Cookies set for people who sign in (the session,
+  remember-me and known-device cookies) are not visitor cookies: each is set
+  only after a completed sign-in, and is listed under
+  *Transport & at-rest notes*.
 - Most of the personal data we store is **account data** (email, optional
   display name, RBAC role, notification preferences) and **auth tokens**. Some
   is about people who have no account: newsletter subscribers, form
@@ -1054,6 +1057,30 @@ the origin. For a funnel goal the goal page is the funnel's *final step*.
   device and nothing about the factor itself. It lives in the cookie only, is
   never written to the database, and is cleared with the rest of the session
   at sign-out.
+- **Known-device cookie** (`__Host-kiln_known_device` in production,
+  `kiln_known_device` in dev, test and e2e over plain HTTP) is set only by a
+  browser sign-in that completed every step, and lets that browser sign in
+  to the same account on the same site again without a human-verification
+  check while failed sign-ins across many accounts are under pressure
+  ([Browsers that signed in before](human-verification.md#browsers-that-signed-in-before)).
+  `HttpOnly`, `SameSite=Lax`, `Path=/`, no `Domain`, and `Secure` with the
+  `__Host-` prefix wherever the session cookie has it; 90 days, renewed by
+  each completed sign-in. It holds up to three entries, each an account's
+  id, the SHA-256 of its normalised email address, the site's id, a 16-byte
+  HMAC stamp over the account's id, password hash, authenticator-app
+  enrolment time, erasure time and email address, and the time it was
+  issued. The whole value is **encrypted** (AES-GCM, `Plug.Crypto.encrypt/4`,
+  a key derived from `secret_key_base` with a salt of its own), so it is
+  opaque to the browser holding it; rotating `secret_key_base` voids every
+  one. **Nothing is stored on the server**: no table, no log line, no
+  analytics key. It is read only on the sign-in pages, and travels, still
+  encrypted, in the sign-in page's LiveView session inside the page, which
+  is why those pages are sent `Cache-Control: private, no-store`. It is
+  **not** cleared at sign-out. A password change or reset, an
+  authenticator-app reset or new enrolment, an email change, erasure or
+  deletion of the account makes its entry worthless; it then lingers in the
+  browser until it expires. Never set by `POST /api/auth/sign_in`, by a
+  remember-me restore, or for a visitor.
 - **Content-unlock cookie** (`_kiln_unlock`, #496) — the only cookie a *visitor*
   can end up with, and only ever by typing a passphrase into a page an editor
   locked. It is signed and http-only, expires in 12 hours, and holds short-lived

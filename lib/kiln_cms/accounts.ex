@@ -263,6 +263,14 @@ defmodule KilnCMS.Accounts do
       define :get_user, action: :read, get_by: [:id]
       define :get_user_by_email, action: :get_by_email, args: [:email]
       define :get_unheld_user_by_email, action: :get_unheld_by_email, args: [:email]
+      # The columns a known-device stamp is computed from
+      # (`KilnCMS.Accounts.KnownDevice`); `nil` for an account that is gone.
+      # As `KilnCMS.SystemActor.new(:known_device)` only.
+      define :known_device_stamp,
+        action: :known_device_stamp,
+        args: [:id],
+        not_found_error?: false
+
       # Accounts left on the `User.audiences` fallback 1.0 removed (#1543) — the
       # post-deploy safety net and the `mix kiln.deprecations` report;
       # system-only, pass `authorize?: false`.

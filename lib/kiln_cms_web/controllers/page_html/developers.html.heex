@@ -156,6 +156,11 @@ curl -s "<%= @site_url %>/api/json/posts" -H "Authorization: Bearer &lt;token&gt
     </p>
     <p class="mt-4 rounded-lg border border-base-content/15 bg-base-200/60 px-4 py-3 text-sm text-base-content/70">
       {gettext(
+        "If the operator asks this endpoint for a human-verification check, sign-in can answer 401 challenge_required with the widget's details in meta: draw it and send the request again with challenge_token."
+      )}
+    </p>
+    <p class="mt-4 rounded-lg border border-base-content/15 bg-base-200/60 px-4 py-3 text-sm text-base-content/70">
+      {gettext(
         "A bearer token widens reads and search to include drafts. Delivery sites attaching a service key should use the published-only routes (the /published twins) so drafts can never leak."
       )}
     </p>

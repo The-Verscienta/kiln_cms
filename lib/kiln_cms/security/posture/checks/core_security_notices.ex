@@ -20,7 +20,7 @@ defmodule KilnCMS.Security.Posture.Checks.CoreSecurityNotices do
     * otherwise `:pass`.
 
   The affected range alone decides; `patched_versions` is only displayed
-  (ADR 0116).
+  (ADR 0117).
 
   The update check turned off (`KILN_UPDATE_CHECK=false`) is `:n_a` with no
   request, even if the plugin health check filled the cache; so is a notices

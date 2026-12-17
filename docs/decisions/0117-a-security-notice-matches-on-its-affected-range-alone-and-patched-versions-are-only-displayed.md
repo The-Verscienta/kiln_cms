@@ -1,4 +1,4 @@
-# 0116. A security notice matches on its affected range alone, and patched versions are only displayed
+# 0117. A security notice matches on its affected range alone, and patched versions are only displayed
 
 - **Status**: accepted (2026-12-17). Records the rule #2522 introduced for
   the core and #1873 for plugins, now also applied to the plugin SDK (#2626).

@@ -7,7 +7,12 @@ defmodule KilnCMS.Security.SignInVelocityAlert do
 
   Raised when, in one window, the installation has `instance_distinct` (50)
   submitted addresses with a failed password sign-in not since resolved, or
-  `instance_failures` (500) credential failures in all. Modelled on
+  `instance_failures` (500) credential failures in all
+  (`KilnCMS.Accounts.SignInVelocity.instance_over?/3`, the same condition
+  installation-wide pressure reads). A crossing seen here also switches this
+  node's reading of that pressure on at once
+  (`SignInVelocity.arm_instance_pressure/0`), on every crossing rather than
+  only the one that records the event. Modelled on
   `KilnCMS.Backups.Destination.Sftp.HostKeyAlert`. The event is recorded at
   most once per counting window across the cluster:
   `KilnCMS.Security.AlertTrips` lets one crossing per node and window through
@@ -23,11 +28,15 @@ defmodule KilnCMS.Security.SignInVelocityAlert do
   `challenge`, the challenge configuration in effect: `"enforced"` (a
   usable provider; the browser sign-in is challenged for its network, its
   account and its address, and `POST /api/auth/sign_in` per account and
-  address, never per network), `"api_exempt"` (the browser sign-in is
+  client range, address and network), `"api_exempt"` (the browser sign-in is
   challenged, `POST /api/auth/sign_in` is not: `CHALLENGE_API_SIGN_IN` is
   off), or `"no_provider"` (nothing can challenge a sign-in: no usable
-  provider, or sign-in challenges switched off). No address, network or
-  account is named.
+  provider, or sign-in challenges switched off); and
+  `installation_challenge`, a boolean: true when a usable provider, sign-in
+  challenges on and `instance_challenge` on all hold, so browser sign-ins are
+  asked for a challenge while the installation is under pressure
+  (`installation_challenge/0`). The alert says so too. No address, network
+  or account is named.
 
   The alert is a platform kind a platform admin can turn off
   (`KilnCMS.Security.Alerts.platform_optional_kinds/0`); the event is
@@ -77,6 +86,7 @@ defmodule KilnCMS.Security.SignInVelocityAlert do
     window = SignInVelocity.threshold(:window)
 
     with {reason, distinct} when reason != nil <- crossed(tally),
+         :ok <- SignInVelocity.arm_instance_pressure(),
          true <- AlertTrips.first?({kind(), source, window, window_index}, window),
          {:allow, 1} <- ThrottleStore.hit(@claim_bucket, "instance", window, 1) do
       SignInVelocity.emit(%{event: :threshold, reason: reason})
@@ -91,20 +101,20 @@ defmodule KilnCMS.Security.SignInVelocityAlert do
     :exit, reason -> failed(reason)
   end
 
+  # `distinct` is only on the call that claimed a new address; the resolved
+  # count is read only when it could matter.
   defp crossed(%{failures: failures, distinct: distinct, window_index: window_index}) do
-    unresolved =
-      if is_integer(distinct) and distinct >= SignInVelocity.threshold(:instance_distinct),
-        do: SignInVelocity.unresolved(distinct, window_index)
+    distinct = distinct || 0
 
-    cond do
-      is_integer(unresolved) and unresolved >= SignInVelocity.threshold(:instance_distinct) ->
-        {:distinct, unresolved}
+    released =
+      if distinct >= SignInVelocity.threshold(:instance_distinct),
+        do: distinct - SignInVelocity.unresolved(distinct, window_index),
+        else: 0
 
-      failures >= SignInVelocity.threshold(:instance_failures) ->
-        {:failures, nil}
-
-      true ->
-        {nil, nil}
+    case SignInVelocity.instance_crossed(failures, distinct, released) do
+      :distinct -> {:distinct, distinct - released}
+      :failures -> {:failures, nil}
+      nil -> {nil, nil}
     end
   end
 
@@ -113,7 +123,8 @@ defmodule KilnCMS.Security.SignInVelocityAlert do
       "failures" => failures,
       "distinct" => distinct,
       "window_minutes" => div(window, :timer.minutes(1)),
-      "challenge" => challenge()
+      "challenge" => challenge(),
+      "installation_challenge" => installation_challenge()
     }
 
     result =
@@ -124,7 +135,7 @@ defmodule KilnCMS.Security.SignInVelocityAlert do
                metadata: Map.reject(metadata, fn {_key, value} -> is_nil(value) end)
              ) do
           {:ok, event} ->
-            alert(count)
+            alert(count, metadata["installation_challenge"])
             event
 
           {:error, error} ->
@@ -145,12 +156,15 @@ defmodule KilnCMS.Security.SignInVelocityAlert do
   # rolled-back event leaves no alert. The event is in the instance log,
   # which an alert's delivery doesn't read, so none is named; the alert
   # links to the instance log. `count` is the figure of the threshold
-  # crossed: unresolved addresses, or credential failures.
-  defp alert(count) do
+  # crossed: unresolved addresses, or credential failures. Whether browser
+  # sign-ins are now challenged is kept on the row (`details`) for the
+  # alert to say.
+  defp alert(count, installation_challenge?) do
     if Alerts.enabled?() and Alerts.platform_enabled?(kind()) do
       AlertGate.claim("platform", kind(), :platform, Accounts.default_org_id(), nil,
         window_ms: alert_window(),
-        threshold_count: count
+        threshold_count: count,
+        details: %{"installation_challenge" => installation_challenge?}
       )
     end
 
@@ -169,6 +183,20 @@ defmodule KilnCMS.Security.SignInVelocityAlert do
       %Challenge.Config{sign_in: :off} -> "no_provider"
       %Challenge.Config{api_sign_in: false} -> "api_exempt"
       %Challenge.Config{} -> "enforced"
+    end
+  end
+
+  @doc """
+  Whether browser sign-ins are asked for a challenge while the installation
+  is under pressure: a usable provider, sign-in challenges not off, and
+  `instance_challenge` on (`KilnCMS.Accounts.SignInVelocity.instance_challenge?/0`).
+  """
+  @spec installation_challenge() :: boolean()
+  def installation_challenge do
+    case Challenge.config() do
+      %Challenge.Config{provider: nil} -> false
+      %Challenge.Config{sign_in: :off} -> false
+      %Challenge.Config{} -> SignInVelocity.instance_challenge?()
     end
   end
 

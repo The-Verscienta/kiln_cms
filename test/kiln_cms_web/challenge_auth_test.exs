@@ -53,6 +53,24 @@ defmodule KilnCMSWeb.ChallengeAuthTest do
     end)
   end
 
+  # Earlier API sign-in attempts on `address` from the client at `ip`: the API
+  # sign-in counts the address per client range.
+  defp api_attempts(address, ip, n) do
+    Enum.each(1..n//1, fn _ ->
+      AccountThrottle.consume(address)
+      AccountThrottle.spend_free_attempt(address, Challenge.threshold(:account))
+
+      AccountThrottle.spend_free_api_attempt(
+        address,
+        Gate.address_key(ip),
+        Challenge.threshold(:account)
+      )
+    end)
+  end
+
+  # Another request from the client `conn` came from.
+  defp same_client(conn), do: Map.put(build_conn(), :remote_ip, conn.remote_ip)
+
   # Past the client-address threshold, the way the action counts it: the free
   # attempts spent and the failures recorded.
   defp failing_address!(ip) do
@@ -408,27 +426,27 @@ defmodule KilnCMSWeb.ChallengeAuthTest do
       )
     end
 
-    test "is untouched while api_sign_in is off, past every threshold" do
-      address = email()
-      user!(address)
-      attempts(address, Challenge.threshold(:account))
-      {conn, ip} = client_conn(build_conn())
-      failing_address!(ip)
+    test "is untouched while api_sign_in is off or unset, past every threshold" do
+      for setting <- [false, :unset] do
+        enable!(api_sign_in: setting)
+        address = email()
+        user!(address)
+        {conn, ip} = client_conn(build_conn())
+        api_attempts(address, ip, Challenge.threshold(:account))
+        failing_address!(ip)
 
-      conn = api_sign_in(conn, address, "wrong")
+        refused = api_sign_in(conn, address, "wrong")
 
-      assert json_response(conn, 401)["errors"] == [
-               %{
-                 "status" => "401",
-                 "code" => "invalid_credentials",
-                 "detail" => "Invalid email or password"
-               }
-             ]
+        assert json_response(refused, 401)["errors"] == [
+                 %{
+                   "status" => "401",
+                   "code" => "invalid_credentials",
+                   "detail" => "Invalid email or password"
+                 }
+               ]
 
-      assert json_response(
-               api_sign_in(elem(client_conn(build_conn()), 0), address, @password),
-               201
-             )
+        assert json_response(api_sign_in(same_client(conn), address, @password), 201)
+      end
 
       refute_received {:challenge_verify, _, _}
     end
@@ -437,8 +455,8 @@ defmodule KilnCMSWeb.ChallengeAuthTest do
       enable!(api_sign_in: true)
       address = email()
       user!(address)
-      attempts(address, Challenge.threshold(:account))
-      {conn, _ip} = client_conn(build_conn())
+      {conn, ip} = client_conn(build_conn())
+      api_attempts(address, ip, Challenge.threshold(:account))
 
       assert [error] = json_response(api_sign_in(conn, address, @password), 401)["errors"]
       assert error["code"] == "challenge_required"
@@ -456,19 +474,15 @@ defmodule KilnCMSWeb.ChallengeAuthTest do
                "api" => "explicit_render"
              }
 
-      conn =
-        api_sign_in(elem(client_conn(build_conn()), 0), address, @password, %{
-          "challenge_token" => "fail"
-        })
+      refused =
+        api_sign_in(same_client(conn), address, @password, %{"challenge_token" => "fail"})
 
-      assert [%{"code" => "challenge_failed"}] = json_response(conn, 401)["errors"]
+      assert [%{"code" => "challenge_failed"}] = json_response(refused, 401)["errors"]
 
-      conn =
-        api_sign_in(elem(client_conn(build_conn()), 0), address, @password, %{
-          "challenge_token" => "pass"
-        })
+      admitted =
+        api_sign_in(same_client(conn), address, @password, %{"challenge_token" => "pass"})
 
-      assert json_response(conn, 201)["token"]
+      assert json_response(admitted, 201)["token"]
     end
 
     test "a known and an unknown address get the same challenge_required" do
@@ -476,8 +490,27 @@ defmodule KilnCMSWeb.ChallengeAuthTest do
       known = email()
       unknown = email()
       user!(known)
-      attempts(known, Challenge.threshold(:account))
-      attempts(unknown, Challenge.threshold(:account))
+      {known_conn, known_ip} = client_conn(build_conn())
+      {unknown_conn, unknown_ip} = client_conn(build_conn())
+      api_attempts(known, known_ip, Challenge.threshold(:account))
+      api_attempts(unknown, unknown_ip, Challenge.threshold(:account))
+
+      seen =
+        assert_indistinguishable(
+          fn -> api_sign_in(known_conn, known, "wrong") end,
+          fn -> api_sign_in(unknown_conn, unknown, "wrong") end,
+          [known, unknown]
+        )
+
+      assert seen.status == 401
+      assert [%{"code" => "challenge_required"}] = Jason.decode!(seen.body)["errors"]
+    end
+
+    test "below every threshold, a known and an unknown address get the same 401" do
+      enable!(api_sign_in: true)
+      known = email()
+      unknown = email()
+      user!(known)
 
       seen =
         assert_indistinguishable(
@@ -487,13 +520,125 @@ defmodule KilnCMSWeb.ChallengeAuthTest do
         )
 
       assert seen.status == 401
+      assert [%{"code" => "invalid_credentials"}] = Jason.decode!(seen.body)["errors"]
+    end
+
+    test "failures from one client range do not make another range draw the widget" do
+      enable!(api_sign_in: true)
+      address = email()
+      user!(address)
+      {range_a, _ip} = client_conn(build_conn())
+      {range_b, _ip} = client_conn(build_conn())
+
+      for _ <- 1..Challenge.threshold(:account) do
+        assert [%{"code" => "invalid_credentials"}] =
+                 json_response(api_sign_in(same_client(range_a), address, "wrong"), 401)[
+                   "errors"
+                 ]
+      end
+
+      assert [%{"code" => "challenge_required"}] =
+               json_response(api_sign_in(same_client(range_a), address, @password), 401)[
+                 "errors"
+               ]
+
+      assert json_response(api_sign_in(same_client(range_b), address, @password), 201)["token"]
+    end
+
+    test "a sign-in completed from a range clears that range's count" do
+      enable!(api_sign_in: true)
+      address = email()
+      user!(address)
+      {conn, _ip} = client_conn(build_conn())
+
+      for _ <- 1..Challenge.threshold(:account),
+          do: api_sign_in(same_client(conn), address, "wrong")
+
+      admitted =
+        api_sign_in(same_client(conn), address, @password, %{"challenge_token" => "pass"})
+
+      assert json_response(admitted, 201)["token"]
+      assert json_response(api_sign_in(same_client(conn), address, @password), 201)["token"]
+    end
+
+    test "a second factor completed from a range clears that range's count" do
+      enable!(api_sign_in: true)
+      {user, secret} = KilnCMS.TwoFactorFixtures.enabled_user(role: :editor)
+      address = to_string(user.email)
+      password = KilnCMS.TwoFactorFixtures.password()
+      {conn, _ip} = client_conn(build_conn())
+
+      for _ <- 1..Challenge.threshold(:account),
+          do: api_sign_in(same_client(conn), address, "wrong")
+
+      pending =
+        same_client(conn)
+        |> api_sign_in(address, password, %{"challenge_token" => "pass"})
+        |> json_response(200)
+        |> Map.fetch!("pending_token")
+
+      verified =
+        same_client(conn)
+        |> put_req_header("content-type", "application/json")
+        |> post(~p"/api/auth/sign_in/verify", %{
+          "pending_token" => pending,
+          "code" => KilnCMS.TwoFactorFixtures.current_code(secret)
+        })
+
+      assert json_response(verified, 201)["token"]
+
+      assert json_response(api_sign_in(same_client(conn), address, password), 200)[
+               "two_factor_required"
+             ]
+    end
+
+    test "past the account-wide ceiling, a fresh range is asked, known and unknown alike" do
+      enable!(api_sign_in: true)
+      known = email()
+      unknown = email()
+      user!(known)
+
+      for address <- [known, unknown],
+          _ <- 1..Challenge.threshold(:api_account_ceiling),
+          do: api_sign_in(elem(client_conn(build_conn()), 0), address, "wrong")
+
+      seen =
+        assert_indistinguishable(
+          fn -> api_sign_in(elem(client_conn(build_conn()), 0), known, @password) end,
+          fn -> api_sign_in(elem(client_conn(build_conn()), 0), unknown, @password) end,
+          [known, unknown]
+        )
+
+      assert [%{"code" => "challenge_required"}] = Jason.decode!(seen.body)["errors"]
+      refute AccountThrottle.sign_in_paused?(known)
+    end
+
+    test "known and unknown addresses spent from one range get the same answer from another" do
+      enable!(api_sign_in: true)
+      known = email()
+      unknown = email()
+      user!(known)
+      {spent, _ip} = client_conn(build_conn())
+
+      for address <- [known, unknown],
+          _ <- 1..Challenge.threshold(:account),
+          do: api_sign_in(same_client(spent), address, "wrong")
+
+      seen =
+        assert_indistinguishable(
+          fn -> api_sign_in(elem(client_conn(build_conn()), 0), known, "wrong") end,
+          fn -> api_sign_in(elem(client_conn(build_conn()), 0), unknown, "wrong") end,
+          [known, unknown]
+        )
+
+      assert [%{"code" => "invalid_credentials"}] = Jason.decode!(seen.body)["errors"]
     end
 
     test "a TOTP account that passes the challenge gets the pending-token hand-off" do
       enable!(api_sign_in: true)
       {user, _secret} = KilnCMS.TwoFactorFixtures.enabled_user(role: :editor)
-      attempts(to_string(user.email), Challenge.threshold(:account))
-      {conn, _ip} = client_conn(build_conn())
+      {conn, ip} = client_conn(build_conn())
+      api_attempts(to_string(user.email), ip, Challenge.threshold(:account))
 
       conn =
         api_sign_in(conn, to_string(user.email), KilnCMS.TwoFactorFixtures.password(), %{
@@ -550,8 +695,8 @@ defmodule KilnCMSWeb.ChallengeAuthTest do
     test "POST /api/auth/sign_in answers 503, and charges nothing" do
       address = email()
       user!(address)
-      attempts(address, Challenge.threshold(:account))
       {conn, ip} = client_conn(build_conn())
+      api_attempts(address, ip, Challenge.threshold(:account))
 
       conn = api_sign_in(conn, address, @password, %{"challenge_token" => "pass"})
 
@@ -600,8 +745,8 @@ defmodule KilnCMSWeb.ChallengeAuthTest do
 
       address = email()
       user!(address)
-      attempts(address, Challenge.threshold(:account))
-      {conn, _ip} = client_conn(build_conn())
+      {conn, ip} = client_conn(build_conn())
+      api_attempts(address, ip, Challenge.threshold(:account))
 
       conn = api_sign_in(conn, address, @password, %{"challenge_token" => "junk"})
 
@@ -616,11 +761,10 @@ defmodule KilnCMSWeb.ChallengeAuthTest do
       known = email()
       unknown = email()
       user!(known)
-      attempts(known, Challenge.threshold(:account))
-      attempts(unknown, Challenge.threshold(:account))
 
       submit = fn address ->
-        {conn, _ip} = client_conn(build_conn())
+        {conn, ip} = client_conn(build_conn())
+        api_attempts(address, ip, Challenge.threshold(:account))
         api_sign_in(conn, address, "not-the-password", %{"challenge_token" => "pass"})
       end
 

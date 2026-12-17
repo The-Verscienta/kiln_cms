@@ -7,6 +7,16 @@ carries the reasoning.
 
 ## Upgrade notes
 
+<a id="installation-wide-sign-in-check-upgrade"></a>
+
+- **With a human-verification provider, browser password sign-ins are now asked for the check while failed sign-ins across many accounts are past the alert's thresholds, unless the browser signed in to that account before.** This is on by default from the upgrade, on every deployment with a usable provider and `CHALLENGE_SIGN_IN` not `off`. Without a provider nothing changes: the count still only records `sign_in_velocity_exceeded` and raises the `sign_in_velocity` alert.
+  - The thresholds are the alert's: 50 email addresses with a failure none of them has resolved, or 500 failures, in one 15-minute window. The check stays on while the current window or the one before is past either, so it ends only after a whole window below both.
+  - While it is on, a browser that cannot show the widget (JavaScript off, a content blocker, a site domain not on the provider's key) cannot sign in with a password unless it carries a known-device cookie for that account. Passkeys, sign-in links and single sign-on are never asked. Check that every site's domain is on the provider's key before you upgrade.
+  - To keep the alert and drop the check, set `KILN_SIGN_IN_INSTANCE_CHALLENGE=false` and restart. An unrecognized value is ignored with a boot warning.
+  - Known-device cookies are issued from the first sign-in after the upgrade, so right after it no browser has one yet.
+  - `CHALLENGE_API_SIGN_IN`'s default is deprecated (see [Deprecated](#challenge-api-sign-in-default-deprecated)). A deployment with a usable provider that has not set it now logs one warning at boot and the **Human verification** posture check says **Review**. Set it to `true` or `false`.
+  - No migration. Rolling the pin back stops the installation-wide check and the API's per-client count; browsers keep their known-device cookies, which an older release never reads.
+
 <a id="platform-client-ip-sockets-upgrade"></a>
 
 - **Fly.io and DigitalOcean App Platform with an admin allowlist: a page's live connection is now judged on your own address as well as the page load's (#2494).** On a dual-stack network, list both your IPv4 and your IPv6 ranges, or the live connection may arrive over the family you didn't list and be refused.
@@ -35,6 +45,26 @@ carries the reasoning.
   - No new setting, nothing breaking. See the [API key entry](#api-key-last-used).
 
 ## Added
+
+<a id="known-device-cookie"></a>
+
+- **A browser that completed a sign-in is recognised for that account on that site.** Kiln now sets a known-device cookie on every browser sign-in that completed every step: a password (with the second factor, when the account has one), a passkey, a sign-in link, single sign-on, a completed password reset. It is not set for a password still waiting for its second factor, by `POST /api/auth/sign_in`, or when the remember-me cookie restores a session.
+  - **What it does.** While the client's network or the installation is under pressure from failed sign-ins across many accounts, the browser is not asked for the human-verification check when it signs in again to the same email address on the same site. It lifts nothing else: the check after 3 attempts on an address, the check after 5 failed sign-ins from a client address, and the account's budget of 20 attempts all still apply. Any other address typed in that browser is treated as from a browser with no cookie.
+  - **The cookie.** `__Host-kiln_known_device` (`kiln_known_device` over plain HTTP in development), `HttpOnly`, `SameSite=Lax`, `Path=/`, no `Domain`, 90 days, renewed by each completed sign-in and kept at sign-out. Up to three entries, each an account id, a digest of the address, the site's id, a stamp over the account's credentials and the time it was issued, all encrypted (AES-GCM) under `secret_key_base`. Nothing is stored on the server.
+  - **What voids an entry.** A password change or reset, an authenticator-app (TOTP) reset or new enrolment, an email change, erasure or deletion of the account, and rotating `secret_key_base`. Not passkey changes, **Sign out everywhere**, or a site's **Sign out everyone**: the cookie signs nobody in.
+  - **No-store sign-in pages.** The sign-in page passes the cookie's encrypted value to its LiveView inside the page, so the sign-in, registration, second-factor, unlock and other `/auth` pages are now sent `Cache-Control: private, no-store`.
+  - **Privacy.** It is set only for people who signed in, never for visitors, and read only on the sign-in pages. If your cookie notice lists cookies by name, add it. See [Privacy](../human-verification.md#privacy) and [data flows](../data-flows.md).
+  - Guide: [Browsers that signed in before](../human-verification.md#browsers-that-signed-in-before). Decision: [ADR 0116](../decisions/0116-a-browser-that-signed-in-to-an-account-before-is-known-to-that-account-only-and-installation-wide-pressure-asks-every-other-browser-sign-in-for-the-check.md).
+
+<a id="installation-wide-sign-in-check"></a>
+
+- **Installation-wide pressure asks browser sign-ins for the human-verification check.** Failed sign-ins spread thinly over many accounts and networks stayed under every per-account, per-address and per-network check; past the installation's thresholds they only raised an alert. Now, while the installation is past either `sign_in_velocity` threshold (`instance_distinct` 50, `instance_failures` 500) in the current window or the one before, every password sign-in on `/sign-in` and the no-JavaScript form needs the check, unless the browser's known-device cookie vouches for the address typed. The widget is drawn from page load for a browser with no known-device cookie for the site.
+  - **Where.** Only with a usable provider and `CHALLENGE_SIGN_IN` not `off`. Never on `POST /api/auth/sign_in`, whose clients usually cannot draw the widget. Nothing is refused for it: a sign-in that solves the check goes on to the password as usual.
+  - **Switch.** `KILN_SIGN_IN_INSTANCE_CHALLENGE` (default `true`); `false` keeps the event and the alert and asks no sign-in for it. In Elixir config it is `instance_challenge` on `KilnCMS.Accounts.SignInVelocity`, beside `cache_ms` (5 seconds, how long each node keeps its reading). A node that counts a crossing switches on at once; the others follow within `cache_ms`.
+  - **A busy node.** A sign-in asked for the check only by crowd pressure (its network, or the installation) is let through as during a provider outage when the node cannot run the check, up to `ip_closed_after` failed sign-ins from its client address and within the account's budget, rather than refused. One that its address's or its client address's own count asked for is still refused.
+  - **What it costs.** About 50 failed sign-ins on made-up addresses per window keep it on. While on, a browser that cannot show the widget and has no known-device cookie for the account cannot use a password; passkeys, sign-in links, single sign-on and the switch remain.
+  - **Where it shows.** The `sign_in_velocity_exceeded` event gains `installation_challenge` (boolean); the `sign_in_velocity` alert email adds a paragraph saying browser sign-ins are now asked for the check and how to turn it off. `[:kiln_cms, :sign_in, :velocity]` gains `event: :instance_pressure` (a sign-in asked because of it), `event: :instance_pressure_state` with `state: :on | :off` (a node's reading changed) and `event: :known_device` with `axis: :network | :instance` (a cookie lifted the check); `:network_pressure` is now also emitted on the API sign-in from IPv6 clients.
+  - Guide: [Installation-wide pressure](../human-verification.md#installation-wide-pressure). Decision: [ADR 0116](../decisions/0116-a-browser-that-signed-in-to-an-account-before-is-known-to-that-account-only-and-installation-wide-pressure-asks-every-other-browser-sign-in-for-the-check.md).
 
 <a id="restore-sh-decrypts-age-backups"></a>
 
@@ -97,7 +127,7 @@ carries the reasoning.
   - A covering notice is **Fix now** at any severity: "A security notice covers the plugin SDK this Kiln bundles (kiln_plugin 1.7.0)." Updating Kiln updates the SDK.
   - A notice that can't be placed, or an SDK version that can't be read while a notice names it, is **Unknown**.
   - The JSON report gains the facts `sdk_version`, `sdk_affected`, `sdk_unplaceable` and `sdk_notices`. System's **Updates** card shows the same answer and now links to the guide.
-  - [ADR 0116](../decisions/0116-a-security-notice-matches-on-its-affected-range-alone-and-patched-versions-are-only-displayed.md) records the rule for every notice: the affected range alone decides, and patched versions are only displayed. No migration, no setting. See *Security notices for Kiln* in [security-posture.md](../security-posture.md).
+  - [ADR 0117](../decisions/0117-a-security-notice-matches-on-its-affected-range-alone-and-patched-versions-are-only-displayed.md) records the rule for every notice: the affected range alone decides, and patched versions are only displayed. No migration, no setting. See *Security notices for Kiln* in [security-posture.md](../security-posture.md).
 
 <a id="people-list-field"></a>
 
@@ -126,6 +156,18 @@ carries the reasoning.
 
 ## Changed
 
+<a id="api-sign-in-per-client-count"></a>
+
+- **`POST /api/auth/sign_in`, with `CHALLENGE_API_SIGN_IN` on, counts attempts on an address per client, with a ceiling across clients, and reads the network count for IPv6 clients only.** Before, 3 attempts on an address from anywhere made every API sign-in to it ask for a check, so failures from one place could make an app signing its users in from its own servers draw a widget it may not be able to show.
+  - The 3 free attempts are now counted per address **and** client (the IPv4 address or the IPv6 `/64`). A sign-in that completes from a client clears that client's count. The browser keeps one count per address.
+  - So that spreading attempts over many clients cannot spend the account's budget of 20, and pause the account, without meeting a check, the API also asks once the address has had 10 attempts in all, from every client and both doors (`api_account_ceiling`, held at least one below the account's budget).
+  - The API sign-in now asks an IPv6 client whose `/56` has failed sign-ins on 10 different addresses that none has resolved, as `/sign-in` does. Never an IPv4 client: a `/24` is often shared (a cloud provider's range, a carrier-grade NAT). Installation-wide pressure is never read here.
+  - With `CHALLENGE_API_SIGN_IN` off (the default) nothing changes. The per-client count uses a new key, so it starts at zero after the upgrade. No migration.
+
+<a id="human-verification-posture-api-sign-in"></a>
+
+- **The Human verification posture check says why `POST /api/auth/sign_in` is not challenged.** With a usable provider and sign-in checks on, it says **Review** in three ways: `CHALLENGE_API_SIGN_IN` not set ("A later release will ask them by default: set it to true to ask them now, or to false to keep today's behaviour."), set to a value Kiln cannot read ("...so it was ignored... Set it to true or false."), or set to `false`. Its facts gain `api_sign_in_setting` (`"true"`, `"false"`, `"unset"` or `"unrecognized"`). See [Security posture](../security-posture.md#human-verification).
+
 <a id="api-sync-reports-refires"></a>
 
 - **`/api/sync` reports re-rendered documents (#2584).** Deltas used to be read from version rows only, so a re-render (`mix kiln.refire_all`, a fragment or custom-field change) never reached a mirror. Deltas now also read the artifacts' `fired_at`, through a covering partial index, and classify each document by its current state as before: only public documents become upserts, and only previously disclosed ones become tombstones. A re-fired document keeps its `updated_at`; after an upgrade sweep, expect the next deltas to carry most of the site.
@@ -144,7 +186,6 @@ carries the reasoning.
   - The change now records nothing for a create whose returned row is not the row the insert generated: same id check as `audiences_changed` (#3395). A membership the upsert does insert still records `role_granted` as before.
   - The false entries could not grant access: the upsert wrote nothing. Entries already in the log stay there. A `role_granted` with `via: legacy_carry` or no actor, for an account whose membership predates the event, may be one of these.
   - No migration, no setting.
-
 <a id="platform-client-ip-sockets"></a>
 
 - **Live connections see the visitor's address on Fly.io and DigitalOcean App Platform (#2494).** Live connections, collaborative editing and the visual-editing socket now see the visitor's address, so the admin allowlist, IP block list and sign-in limits judge the visitor rather than the platform proxy.
@@ -152,3 +193,14 @@ carries the reasoning.
   - Collaborative editing no longer refuses to connect on Fly and App Platform while an admin allowlist is on.
   - Deployments without `CLIENT_IP_HEADER` are unchanged; Railway already worked. Behind your own proxy that sets only `Forwarded:`, the 5-minute page stamp still applies.
   - The admin allowlist and IP block screens link their lock-out recovery guides. See [ADR 0115](../decisions/0115-the-endpoint-copies-a-trusted-platform-client-address-header-into-an-app-owned-x-header-that-sockets-read-and-clients-can-never-set.md) and the [upgrade note](#platform-client-ip-sockets-upgrade).
+
+## Deprecated
+
+<a id="challenge-api-sign-in-default-deprecated"></a>
+
+- **The default of `CHALLENGE_API_SIGN_IN` (off) is deprecated.** A later release will challenge `POST /api/auth/sign_in` by default wherever a usable human-verification provider is configured. An unset value changing meaning waits for a major release (overlay contract), so that release is **2.0.0**, and no earlier than **2027-06-17**.
+  - Nothing changes in this release: unset still means off, `true` and `false` work as before.
+  - A deployment with a usable provider that has not set it logs one warning at boot, and the **Human verification** posture check says **Review** until it is set. An unreadable value is ignored (it stays off), warns at boot, and is named by the posture check.
+  - What to do: set `CHALLENGE_API_SIGN_IN=true` if every client that signs in with a password can draw the widget, or `CHALLENGE_API_SIGN_IN=false` to keep today's behaviour after the default changes. Apps that sign people in with a password should handle `401` `challenge_required` and `challenge_failed` and `503` `challenge_unavailable` before then, or move to API keys. See [For API clients](../human-verification.md#for-api-clients) and [the API guide](../api.md#human-verification).
+  - Recorded in [ADR 0020](../decisions/0020-human-verification-is-deployment-wide-and-fails-open-only-within-the-sign-in-budget.md), "Amendment (1.17.0, 2026-12-17)".
+

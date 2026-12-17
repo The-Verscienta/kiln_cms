@@ -304,7 +304,7 @@ Each check has an id, used in logs, telemetry and by plugins. A check with no
 | Post-quantum key exchange (`core.post_quantum`) | This installation | What this node's crypto offers: ML-KEM, the TLS groups `:ssl` offers by default, the SSH key exchanges `:ssh` offers by default | | No ML-KEM, or the hybrid TLS group or SSH key exchange is not offered | | Environment (the build) |
 | Exposed endpoints (`core.exposed_endpoints`) | This installation | The metrics listener's settings, `API_DOCS_ENABLED`, `GRAPHQL_INTROSPECTION_ENABLED` | Metrics on every interface with no token | The API explorer or GraphQL introspection is on | | Environment |
 | API keys (`core.api_keys`) | This installation | Every unrevoked, unexpired API key on the installation and its owner | A read-write key owned by an administrator | A key not used for 90 days, expiring more than a year from now, or with a scope this release doesn't know | N/A: no valid keys, and none with an unknown scope | **Operations → API keys** (`/editor/api-keys`) |
-| Human verification (`core.human_verification`) | This installation | The human-verification settings, and the thresholds of the failed sign-in count across accounts | | No usable provider, both checks off, `KILN_CHALLENGE_DISABLED`, or sign-in checked in the browser but not on `POST /api/auth/sign_in` (`CHALLENGE_API_SIGN_IN` off) | | Environment |
+| Human verification (`core.human_verification`) | This installation | The human-verification settings, and the thresholds of the failed sign-in count across accounts | | No usable provider, both checks off, `KILN_CHALLENGE_DISABLED`, or sign-in checked in the browser but not on `POST /api/auth/sign_in` (`CHALLENGE_API_SIGN_IN` unset, unreadable or `false`) | | Environment |
 | Kiln version (`core.release`) | This installation | The cached answer of the update check | | A newer release exists | Unknown: no answer yet, or the update check failed. N/A: `KILN_UPDATE_CHECK=false` | **Operations → System** (`/editor/system`) |
 | Security notices for Kiln (`core.security_notices`) | This installation | The cached security notices feed, against the running Kiln's version and the plugin SDK (`kiln_plugin`) it bundles | A notice of any severity covers this version or the SDK's | | Unknown: no answer yet, the feed didn't answer or its URL is invalid, a notice names Kiln or the SDK but can't be matched, or the version it names can't be read. N/A: `KILN_UPDATE_CHECK=false`, or the notices feed is off | **Operations → System** (`/editor/system`) |
 | Backups before risky operations (`core.pre_operation_backups`) | This installation | `BACKUP_ENABLED`, `BACKUP_BEFORE_MIGRATE`, `BACKUP_BEFORE_EMPTY_TRASH`, `BACKUP_BEFORE_DELETE_FORM` and `BACKUP_BEFORE_ALLOW_FAILURE` | | `BACKUP_BEFORE_ALLOW_FAILURE` names an operation whose backup is on | N/A: `BACKUP_ENABLED=false`, or all three `BACKUP_BEFORE_*` operation settings are false | Environment |
@@ -747,21 +747,36 @@ sign-in or registration is **OK**, unless sign-in is checked and
 - a provider named but not usable (an unknown id or a missing key);
 - both checks switched off;
 - the kill switch `KILN_CHALLENGE_DISABLED`;
-- a usable provider with sign-in on and `CHALLENGE_API_SIGN_IN` off (the
-  default): "Suspicious sign-ins in the browser are asked to prove they're
-  human, but sign-ins through the API aren't. CHALLENGE_API_SIGN_IN asks
-  them too, per account and address; the check per network stays on the
-  browser sign-in." Turn
-  it on when every client that signs in through the API can draw the widget
-  ([For API clients](human-verification.md#for-api-clients)). Turned on, the
-  API sign-in gets the per-account and per-address checks; a network marked
-  by the [failed sign-in count across accounts](human-verification.md#failed-sign-ins-across-many-accounts)
-  is still asked for the check only on `/sign-in`.
+- a usable provider with sign-in on and `POST /api/auth/sign_in` not
+  challenged. What it says depends on `CHALLENGE_API_SIGN_IN`:
+  - unset: "Sign-ins through the API aren't asked to prove they're human,
+    because CHALLENGE_API_SIGN_IN isn't set. A later release will ask them
+    by default: set it to true to ask them now, or to false to keep today's
+    behaviour." Its default is due to change
+    ([For API clients](human-verification.md#for-api-clients)), so the
+    check asks you to choose. The same condition logs one warning at boot;
+  - set to a value Kiln cannot read as on or off: "CHALLENGE_API_SIGN_IN is
+    set to a value that can't be read, so it was ignored and sign-ins
+    through the API aren't asked to prove they're human. Set it to true or
+    false.";
+  - `false`: "Suspicious sign-ins in the browser are asked to prove they're
+    human, but sign-ins through the API aren't (CHALLENGE_API_SIGN_IN=false).
+    Setting it to true asks them too, per account, address and network; the
+    installation-wide check stays on the browser sign-in."
+
+  Set it to `true` when every client that signs in through the API can draw
+  the widget. The API sign-in then gets the per-account (per client), the
+  per-address and, for IPv6 clients, the per-network checks; the
+  [installation-wide check](human-verification.md#installation-wide-pressure)
+  stays on `/sign-in` either way. `false` keeps saying **Review**: it is a
+  choice, but the endpoint is still unchallenged.
 
 This check never shows **Fix now**: human verification is optional.
 
-Its facts, while a check is on: `provider`, `sign_in`, `registration` and
-`api_sign_in`; with no provider set: `provider` (`null`) and `kill_switch`
+Its facts, while a check is on: `provider`, `sign_in`, `registration`,
+`api_sign_in` (whether the endpoint is challenged) and `api_sign_in_setting`
+(how `CHALLENGE_API_SIGN_IN` is set: `"true"`, `"false"`, `"unset"` or
+`"unrecognized"`); with no provider set: `provider` (`null`) and `kill_switch`
 (`false`). In both cases they also carry the thresholds of the failed
 sign-in count across accounts: `failed_sign_in_network_threshold`,
 `failed_sign_in_instance_threshold`, `failed_sign_in_instance_failures` and
@@ -821,7 +836,7 @@ vulnerability that names no package, including one listed beside a named
 plugin. A notice concerns the SDK when one of its packages is `kiln_plugin`;
 it is placed against the `kiln_plugin` version this build loaded, which is
 the one Kiln was compiled against. A notice naming both is checked against
-both. Then ([ADR 0116](decisions/0116-a-security-notice-matches-on-its-affected-range-alone-and-patched-versions-are-only-displayed.md)):
+both. Then ([ADR 0117](decisions/0117-a-security-notice-matches-on-its-affected-range-alone-and-patched-versions-are-only-displayed.md)):
 
 - **Only the affected range decides.** A notice covers this version when the
   version falls inside its affected range (`affected_versions`, or for the

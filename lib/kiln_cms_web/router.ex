@@ -1481,8 +1481,12 @@ defmodule KilnCMSWeb.Router do
   # no password form, magic link, passkey, single sign-on, second factor, reset
   # or invitation — unless the site turned "Also restrict sign-in" off (#2493).
   # Each live session here declares `:gated_sign_in`, the same choice for joins.
+  #
+  # `:no_store` because these pages are per-browser: the sign-in page's
+  # LiveView session in the HTML carries the browser's known-device cookie
+  # (`KilnCMSWeb.KnownDeviceCookie`), encrypted, and no cache may keep a copy.
   scope "/", KilnCMSWeb do
-    pipe_through [:sign_in_allowlist, :browser_auth]
+    pipe_through [:sign_in_allowlist, :browser_auth, :no_store]
 
     # Passkey (WebAuthn) sign-in ceremony (#331) — JSON two-step driven by
     # progressive-enhancement JS on /sign-in; same :auth rate limit + CSRF.

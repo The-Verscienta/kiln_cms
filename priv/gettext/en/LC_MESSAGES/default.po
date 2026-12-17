@@ -6198,6 +6198,11 @@ msgstr ""
 msgid "CDN purge"
 msgstr ""
 
+#: lib/kiln_cms/security/posture/checks/human_verification.ex
+#, elixir-autogen, elixir-format
+msgid "CHALLENGE_API_SIGN_IN is set to a value that can't be read, so it was ignored and sign-ins through the API aren't asked to prove they're human. Set it to true or false."
+msgstr ""
+
 #: lib/kiln_cms_web/live/governance_live.ex
 #, elixir-autogen, elixir-format
 msgid "CHECKPOINT TAMPERED: %{reason}"
@@ -14147,6 +14152,11 @@ msgstr ""
 #: lib/kiln_cms_web/controllers/form_controller.ex
 #, elixir-autogen, elixir-format
 msgid "If the link doesn't open, copy this address into your browser:"
+msgstr ""
+
+#: lib/kiln_cms_web/controllers/page_html/developers.html.heex
+#, elixir-autogen, elixir-format
+msgid "If the operator asks this endpoint for a human-verification check, sign-in can answer 401 challenge_required with the widget's details in meta: draw it and send the request again with challenge_token."
 msgstr ""
 
 #: lib/kiln_cms_web/controllers/auth_controller.ex
@@ -25443,6 +25453,11 @@ msgstr ""
 msgid "Sign-in unlock link sent"
 msgstr ""
 
+#: lib/kiln_cms/security/posture/checks/human_verification.ex
+#, elixir-autogen, elixir-format
+msgid "Sign-ins through the API aren't asked to prove they're human, because CHALLENGE_API_SIGN_IN isn't set. A later release will ask them by default: set it to true to ask them now, or to false to keep today's behaviour."
+msgstr ""
+
 #: lib/kiln_cms_web/console_nav.ex
 #, elixir-autogen, elixir-format
 msgid "Sign-ins, lockouts, roles and keys: who did what, from where."
@@ -26614,7 +26629,7 @@ msgstr ""
 
 #: lib/kiln_cms/security/posture/checks/human_verification.ex
 #, elixir-autogen, elixir-format
-msgid "Suspicious sign-ins in the browser are asked to prove they're human, but sign-ins through the API aren't. CHALLENGE_API_SIGN_IN asks them too, per account and address; the check per network stays on the browser sign-in."
+msgid "Suspicious sign-ins in the browser are asked to prove they're human, but sign-ins through the API aren't (CHALLENGE_API_SIGN_IN=false). Setting it to true asks them too, per account, address and network; the installation-wide check stays on the browser sign-in."
 msgstr ""
 
 #: lib/kiln_cms_web/live/release_live.ex

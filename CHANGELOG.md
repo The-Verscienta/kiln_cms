@@ -63,6 +63,10 @@ Every summary line below that was shortened links to its own entry there.
 
 ### Upgrade notes
 
+- **With a human-verification provider, browser password sign-ins are now asked for the check while failed sign-ins across many accounts are past the alert's thresholds (50 unresolved addresses or 500 failures in 15 minutes); browsers that signed in to that account before are not. On by default: set `KILN_SIGN_IN_INSTANCE_CHALLENGE=false` to keep only the alert.**
+  Also set `CHALLENGE_API_SIGN_IN` to `true` or `false`: its default is deprecated, and an unset value now logs a boot warning and a posture Review. No migration; rolling back is safe.
+  ([long form](docs/changelog/unreleased.md#installation-wide-sign-in-check-upgrade))
+
 - **Fly.io and DigitalOcean App Platform with an admin allowlist: a page's live connection is now judged on your own address as well as the page load's; on a dual-stack network, list both your IPv4 and your IPv6 ranges.**
   `x-kiln-client-ip` is now reserved and stripped from every request. No migration, no new setting.
   ([#2494](https://github.com/The-Verscienta/kiln_cms/issues/2494) · [long form](docs/changelog/unreleased.md#platform-client-ip-sockets-upgrade))
@@ -79,6 +83,14 @@ Every summary line below that was shortened links to its own entry there.
 
 ### Added
 
+- **Browsers that completed a sign-in get an encrypted, host-only known-device cookie (`__Host-kiln_known_device`, 90 days) that spares them the network and installation-wide human-verification checks for that same account on that same site.**
+  Every per-account and per-address check still applies; a password change, an authenticator-app reset or an email change voids it. Nothing is stored on the server; the sign-in pages are now `no-store`.
+  ([long form](docs/changelog/unreleased.md#known-device-cookie))
+
+- **Installation-wide human-verification check on `/sign-in` while failed sign-ins across many accounts are past the `sign_in_velocity` thresholds, in this window or the one before; `KILN_SIGN_IN_INSTANCE_CHALLENGE` turns it off.**
+  Browser only, provider only. The event gains `installation_challenge`, the alert email says so, and `[:kiln_cms, :sign_in, :velocity]` gains `:instance_pressure`, `:instance_pressure_state` and `:known_device`.
+  ([long form](docs/changelog/unreleased.md#installation-wide-sign-in-check))
+
 - **`scripts/restore.sh` restores encrypted (`.age`) backups with the key in `RESTORE_IDENTITY_FILE` (or the server's own), and `scripts/backup.sh verify` decrypts and lists them in key mode; no decrypted copy touches the disk. Needs `age` 1.3 or later on the host.**
   Nothing writes encrypted backups yet.
   ([#3923](https://github.com/The-Verscienta/kiln_cms/pull/3923), part of [#3824](https://github.com/The-Verscienta/kiln_cms/issues/3824) · [long form](docs/changelog/unreleased.md#restore-sh-decrypts-age-backups))
@@ -94,7 +106,7 @@ Every summary line below that was shortened links to its own entry there.
 - **API keys record when they were last used, shown in a new Last used column on Operations → API keys; the security posture's API keys check now flags a key not used for 90 days, instead of any key created more than 180 days ago.**
   A use is recorded at most once an hour per key, and recording it never fails a request.
   ([#2523](https://github.com/The-Verscienta/kiln_cms/issues/2523) · [long form](docs/changelog/unreleased.md#api-key-last-used))
-- **The Security notices for Kiln posture check (`core.security_notices`) and System's Updates card now match notices that name the plugin SDK (`kiln_plugin`) against the SDK version Kiln bundles; a covering notice is Fix now at any severity (ADR 0116).**
+- **The Security notices for Kiln posture check (`core.security_notices`) and System's Updates card now match notices that name the plugin SDK (`kiln_plugin`) against the SDK version Kiln bundles; a covering notice is Fix now at any severity (ADR 0117).**
   ([#2626](https://github.com/The-Verscienta/kiln_cms/issues/2626) · [long form](docs/changelog/unreleased.md#sdk-security-notices))
 - **A person (`:user`) custom field can hold several people, in order, each person once, with `min_items`/`max_items`; someone who leaves the site stays listed as Unavailable until an editor removes them.**
   No migration; the list is stored in the existing custom fields.
@@ -105,6 +117,13 @@ Every summary line below that was shortened links to its own entry there.
   ([#2682](https://github.com/The-Verscienta/kiln_cms/issues/2682) · [long form](docs/changelog/unreleased.md#formulas-read-lists))
 
 ### Changed
+
+- **`POST /api/auth/sign_in` with `CHALLENGE_API_SIGN_IN` on counts its 3 free attempts per address and client (IPv4 address or IPv6 `/64`), with a ceiling of 10 per address across all clients and doors, and reads the network count for IPv6 clients only.**
+  Failures from one client no longer make another client's sign-ins to the same address draw a widget. Installation-wide pressure is never read on the API.
+  ([long form](docs/changelog/unreleased.md#api-sign-in-per-client-count))
+
+- **The Human verification posture check says why `POST /api/auth/sign_in` is unchallenged: `CHALLENGE_API_SIGN_IN` unset, unreadable or `false`, each with its own text, and gains the fact `api_sign_in_setting`.**
+  ([long form](docs/changelog/unreleased.md#human-verification-posture-api-sign-in))
 
 - **Account administration, policy matrix and threat model: how invitation mail is budgeted per site under a per-address ceiling across sites (shipped in 1.16.1), and the `invitation_site_mail_budget` and `invitation_tenant_ceiling` settings. Docs only.**
   ([docs](docs/account-administration.md#invitation-mail-budgets))
@@ -120,6 +139,12 @@ Every summary line below that was shortened links to its own entry there.
 - **On Fly.io and DigitalOcean App Platform, live connections, collaborative editing and the visual-editing socket now see the visitor's address, so the admin allowlist, IP block list and sign-in limits judge the visitor rather than the platform proxy (ADR 0115).**
   The admin allowlist and IP block screens link their lock-out recovery guides.
   ([#2494](https://github.com/The-Verscienta/kiln_cms/issues/2494) · [long form](docs/changelog/unreleased.md#platform-client-ip-sockets))
+
+### Deprecated
+
+- **The default of `CHALLENGE_API_SIGN_IN` (off): 2.0.0, no earlier than 2027-06-17, challenges `POST /api/auth/sign_in` by default wherever a human-verification provider is configured.**
+  Set it to `true` or `false` now; `false` keeps today's behaviour after the change.
+  ([long form](docs/changelog/unreleased.md#challenge-api-sign-in-default-deprecated))
 
 ### Security
 

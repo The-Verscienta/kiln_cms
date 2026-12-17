@@ -290,6 +290,7 @@ cross-organization union there. 2.0 may drop the column.
 | Deprecated | How you are told | Instead |
 |---|---|---|
 | The legacy block bridge — **removed at 1.0**: `TypedBlocks.to_legacy/1`, `from_legacy/1`, `KilnCMS.CMS.Block` and the legacy `type`/`content`/`data` write shape, which a write now refuses with a cast error. Stored rows in that shape are still read. `RichText.legacy_html` is **kept**, deprecated, as the fallback for HTML Portable Text cannot hold faithfully | a compile error for the functions and the module; a cast error for the write shape; `deprecated` in the block JSON Schema | `to_typed/1` in place of `from_legacy/1`; render from typed blocks; write the typed shape (`%{"_type" => "heading", "text" => …}`) |
+| The default of `CHALLENGE_API_SIGN_IN` (off) on a deployment with a usable human-verification provider (1.17.0). The next major release, 2.0.0, and no earlier than 2027-06-17, challenges `POST /api/auth/sign_in` by default there: an unset value changes meaning, so it waits for a major; the variable and the endpoint keep their names and `true` and `false` keep their meaning | a boot warning while it is unset; the **Human verification** posture check says **Review** | set `CHALLENGE_API_SIGN_IN=true` or `false` explicitly ([For API clients](human-verification.md#for-api-clients)) |
 
 `mix kiln.deprecations` (in a release,
 `bin/kiln_cms eval 'KilnCMS.Release.deprecations()'`) exits non-zero while
