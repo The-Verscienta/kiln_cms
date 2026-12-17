@@ -251,6 +251,19 @@ defmodule KilnCMSWeb.Endpoint do
 
   plug KilnCMSWeb.Router
 
+  # Ahead of the whole pipeline, and so of `plug :socket_dispatch`, which
+  # `use Phoenix.Endpoint` makes the first plug: a socket handshake never
+  # reaches an app plug. Strips every client-sent `x-kiln-client-ip`, then,
+  # only where `CLIENT_IP_HEADER` is honoured, copies the platform's
+  # client-address header into it, so `/live`, `/ws/collab` and `/ws/bridge`
+  # can see the client on Fly.io and App Platform (#2494, ADR 0115). See
+  # `KilnCMSWeb.Plugs.ClientIp.forward_platform_header/1`.
+  def call(conn, opts) do
+    conn
+    |> KilnCMSWeb.Plugs.ClientIp.forward_platform_header()
+    |> super(opts)
+  end
+
   # Force user-uploaded media to download rather than render inline, and disable
   # content-type sniffing — defense-in-depth against a stored file being
   # interpreted as active content in the app origin. (Content-Disposition is

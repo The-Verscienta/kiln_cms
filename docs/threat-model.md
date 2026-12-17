@@ -868,9 +868,10 @@ sign-in route to listed networks at `/editor/admin-allowlist`; see
   cause it. The counter `kiln_cms.admin_allowlist.refused.count` carries
   surface and reason, never the address.
 - **Residual risks.**
-  1. **Stamp-vouched socket joins on Fly.io and App Platform.** Where the
-     socket cannot see the client (`Fly-Client-IP`, `do-connecting-ip`, or a
-     proxy that sets only `Forwarded:`), a join is admitted on the address the
+  1. **Stamp-vouched socket joins.** Where the socket cannot see the client
+     (a proxy that sets only `Forwarded:`, or a request on Fly.io or App
+     Platform that arrived without the platform's header; since #2494 the
+     endpoint otherwise copies that header for sockets, ADR 0115), a join is admitted on the address the
      HTTP gate stamped into the page's signed LiveView session. A session
      token carried to another network, or scraped from a page, can join for up
      to **5 minutes** after the HTTP load that stamped it; after that the join
@@ -5065,6 +5066,22 @@ actual spend ceiling. Exhausting either degrades the answer to retrieval-only
 instead of failing (`lib/kiln_cms/ask.ex:60-69`). An operator who enables
 generation chooses the ceiling. This paragraph is deliberately not a numbered
 item, so no reference elsewhere shifts.
+
+**Sockets on a platform proxy see the client through a header Kiln writes
+(#2494, [ADR 0115](decisions/0115-the-endpoint-copies-a-trusted-platform-client-address-header-into-an-app-owned-x-header-that-sockets-read-and-clients-can-never-set.md)).**
+A WebSocket handshake hands the app only `x-` headers, so on Fly.io and
+DigitalOcean App Platform `/live`, `/ws/collab` and `/ws/bridge` used to judge
+the platform proxy, not the visitor. Since #2494, `KilnCMSWeb.Endpoint.call/2`,
+ahead of socket dispatch, removes every `x-kiln-client-ip` a request arrives
+with, then, only while `CLIENT_IP_HEADER` is honoured, copies the platform
+header into it. The sockets' budgets, IP block list and admin allowlist read
+that copy; the HTTP plug never does. What remains is the existing
+`CLIENT_IP_HEADER` residual
+([deploy-platforms.md](deploy-platforms.md#client-addresses-and-rate-limiting)),
+now on sockets as well: an app on the platform's private network that bypasses
+the proxy can send the platform header itself. The HTTP admin allowlist gate
+already trusted that header, so no surface is wider than it was over HTTP.
+Not a numbered item, for the same reason as the paragraph above.
 
 ## Operating the dependency audit
 
