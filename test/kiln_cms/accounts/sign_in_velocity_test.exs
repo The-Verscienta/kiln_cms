@@ -349,7 +349,27 @@ defmodule KilnCMS.Accounts.SignInVelocityTest do
       assert SignInVelocity.network_pressure(context("203.0.113.250")) == :challenge
     end
 
-    test "with api_sign_in on, the API sign-in is challenged for its network too" do
+    test "with api_sign_in on, the API sign-in from IPv6 is challenged for its network too" do
+      enable!(api_sign_in: true)
+      threshold = SignInVelocity.threshold(:network_challenge)
+
+      for n <- 1..threshold, do: sign_in(email(), "wrong", "2001:db8:7:#{n}::1", :api)
+      assert SignInVelocity.network_pressure(context("2001:db8:7:ff::1")) == :challenge
+
+      known = email()
+      user!(known)
+
+      assert %ChallengeRequired{reason: :required} =
+               refusal(sign_in(known, @password, "2001:db8:7:fe::1", :api))
+
+      assert %ChallengeRequired{reason: :required} =
+               refusal(sign_in(email(), "wrong", "2001:db8:7:fd::1", :api))
+
+      # Another network is not.
+      assert {:ok, _} = sign_in(known, @password, "2001:db8:8::1", :api)
+    end
+
+    test "the API sign-in from IPv4 is never challenged for its network" do
       enable!(api_sign_in: true)
       threshold = SignInVelocity.threshold(:network_challenge)
 
@@ -359,14 +379,12 @@ defmodule KilnCMS.Accounts.SignInVelocityTest do
       known = email()
       user!(known)
 
-      assert %ChallengeRequired{reason: :required} =
-               refusal(sign_in(known, @password, "203.0.113.251", :api))
+      assert {:ok, _} = sign_in(known, @password, "203.0.113.251", :api)
+      assert {:ok, _} = sign_in(known, @password, "::ffff:203.0.113.252", :api)
 
+      # The browser sign-in from the same network is asked.
       assert %ChallengeRequired{reason: :required} =
-               refusal(sign_in(email(), "wrong", "203.0.113.252", :api))
-
-      # Another network is not.
-      assert {:ok, _} = sign_in(known, @password, "198.51.100.251", :api)
+               refusal(sign_in(email(), "wrong", "203.0.113.253"))
     end
 
     test "with no provider nothing is refused: the failures are only counted" do
@@ -621,7 +639,7 @@ defmodule KilnCMS.Accounts.SignInVelocityTest do
       for task <- tasks, do: send(task.pid, :go)
 
       claims = Task.await_many(tasks, 10_000)
-      assert Enum.count(claims, &(&1 == :refresh)) == 1
+      assert Enum.count(claims, &match?({:refresh, _claim}, &1)) == 1
       assert Enum.count(claims, &(&1 == :cached)) == 49
     end
 
@@ -642,6 +660,42 @@ defmodule KilnCMS.Accounts.SignInVelocityTest do
                  &SignInVelocity.instance_pressure/0,
                  [{ThrottleStore, :recent_window_sums, 3}]
                )
+    end
+
+    test "a crossing switches nothing on while instance_challenge is false or the signal is off" do
+      listen_for_state!()
+
+      for off <- [[instance_challenge: false], [enabled: false]] do
+        velocity!([cache_ms: :timer.minutes(10), instance_distinct: 3] ++ off)
+        SignInVelocity.reset_cache()
+
+        for n <- 1..3,
+            do: email() |> fail!("203.0.113.#{n}") |> SignInVelocityAlert.check()
+
+        SignInVelocity.arm_instance_pressure()
+
+        refute_received {:state, :on}
+        refute Cache.on?()
+      end
+    end
+
+    test "a read that was under way when a crossing armed it does not overwrite the armed answer" do
+      Cache.reset()
+
+      assert {:refresh, claimed} = Cache.claim(:timer.minutes(10))
+      refute Cache.arm(:timer.minutes(10))
+
+      assert Cache.store(false, claimed) == :superseded
+      assert Cache.on?()
+      assert Cache.claim(:timer.minutes(10)) == :cached
+    end
+
+    test "a read with nothing in between is stored, and says what it replaced" do
+      Cache.reset()
+
+      assert {:refresh, claimed} = Cache.claim(:timer.minutes(10))
+      assert Cache.store(true, claimed) == {:stored, false}
+      assert Cache.on?()
     end
 
     test "says when this node's reading changes, once each way" do

@@ -120,7 +120,10 @@ defmodule KilnCMS.Accounts.SignInVelocity do
   `event`: `:failure` (plus `first_seen`, whether it claimed a new address,
   and `network`, `:counted` or `:skipped`), `:release`, `:network_pressure`
   (a sign-in attempt the gate asked for a challenge because of its network,
-  from `KilnCMS.Challenge.Gate.sign_in_reserving/3`), `:threshold`
+  from `KilnCMS.Challenge.Gate.sign_in_reserving/3`), `:instance_pressure`
+  (the same, because of installation-wide pressure), `:known_device` (plus
+  `axis`, `:network` or `:instance`: a known-device cookie lifted that
+  pressure for the address typed), `:threshold`
   (plus `reason`, `:distinct` or `:failures`, on the call that tripped the
   alert on this node) and `:instance_pressure_state` (plus `state`, `:on` or
   `:off`, when this node's reading of installation-wide pressure changes).
@@ -410,11 +413,15 @@ defmodule KilnCMS.Accounts.SignInVelocity do
   Switches this node's reading of installation-wide pressure on now, fresh
   for `cache_ms`: `KilnCMS.Security.SignInVelocityAlert` calls it on a
   crossing it saw, so this node challenges from the next sign-in rather than
-  from its next read.
+  from its next read. Nothing while the signal is off or `instance_challenge`
+  is false, so this node never says it switched on with nothing to switch it
+  off again.
   """
   @spec arm_instance_pressure() :: :ok
   def arm_instance_pressure do
-    unless Cache.arm(cache_ms()), do: emit(%{event: :instance_pressure_state, state: :on})
+    if enabled?() and instance_challenge?() and not Cache.arm(cache_ms()),
+      do: emit(%{event: :instance_pressure_state, state: :on})
+
     :ok
   end
 
@@ -426,18 +433,25 @@ defmodule KilnCMS.Accounts.SignInVelocity do
   defp cached_instance_pressure do
     case Cache.claim(cache_ms()) do
       :cached -> Cache.on?()
-      :refresh -> store_instance_pressure(read_instance_pressure())
+      {:refresh, claimed} -> store_instance_pressure(read_instance_pressure(), claimed)
       :uncached -> read_instance_pressure()
     end
   end
 
-  defp store_instance_pressure(on?) do
-    previous = Cache.store(on?)
+  # An `arm_instance_pressure/0` while this read ran is fresher than it: the
+  # read is then not stored, and the armed answer stands.
+  defp store_instance_pressure(on?, claimed) do
+    case Cache.store(on?, claimed) do
+      {:stored, previous} when previous != on? ->
+        emit(%{event: :instance_pressure_state, state: if(on?, do: :on, else: :off)})
+        on?
 
-    if previous != on?,
-      do: emit(%{event: :instance_pressure_state, state: if(on?, do: :on, else: :off)})
+      {:stored, _unchanged} ->
+        on?
 
-    on?
+      :superseded ->
+        Cache.on?()
+    end
   end
 
   defp read_instance_pressure do

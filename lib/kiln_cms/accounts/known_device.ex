@@ -38,9 +38,11 @@ defmodule KilnCMS.Accounts.KnownDevice do
   `vouches?/4` is true only for an entry whose address digest matches the
   address being signed in to, whose org is the request's, which is not older
   than `max_age/0`, and whose stamp still matches the account's stored
-  columns. So a password change or reset, a second-factor reset or new
-  enrolment, an erasure, an email change and a deleted account each make the
-  entry worthless, with no column of its own to keep.
+  columns. So a password change or reset, an authenticator-app (TOTP) reset
+  or new enrolment, an erasure, an email change and a deleted account each
+  make the entry worthless, with no column of its own to keep. Only the
+  authenticator app is stamped: adding or removing a passkey does not void
+  an entry.
 
   "Sign out everywhere" and a site's "sign out everyone" do not: they end
   sessions, and this is not one. What it restores is only what the account
@@ -52,8 +54,9 @@ defmodule KilnCMS.Accounts.KnownDevice do
   without a cookie, and compares digests in memory. It reads the account's
   row only when an entry already matches the address typed, which only the
   holder of a cookie for that account can arrange, and they already know the
-  account exists because they signed in to it. A cookie for one account and
-  an address for another cost what no cookie costs.
+  account exists because they signed in to it. For any address no entry
+  names, the work depends on whether a cookie is present, never on the
+  address typed.
   """
 
   alias KilnCMS.Accounts
