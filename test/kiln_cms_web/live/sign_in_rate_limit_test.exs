@@ -48,6 +48,7 @@ defmodule KilnCMSWeb.SignInRateLimitTest do
   alias KilnCMS.Accounts.Preparations.ThrottleSignIn
   alias KilnCMS.Accounts.User
   alias KilnCMS.Challenge
+  alias KilnCMS.Challenge.Gate
   alias KilnCMS.ChallengeFixtures
   alias KilnCMSWeb.RateLimit
 
@@ -491,7 +492,7 @@ defmodule KilnCMSWeb.SignInRateLimitTest do
 
         token =
           if challenge == :on do
-            spend_free_attempts(address)
+            spend_free_attempts(address, ip)
             %{"challenge_token" => "pass"}
           else
             %{}
@@ -514,12 +515,19 @@ defmodule KilnCMSWeb.SignInRateLimitTest do
 
     # Earlier admitted sign-ins on `address`, so the next one is asked for a
     # token. The account axis only: nothing here touches the `:auth` bucket.
-    defp spend_free_attempts(address) do
+    # The API sign-in counts the address per client range too, from `ip`.
+    defp spend_free_attempts(address, ip) do
       threshold = Challenge.threshold(:account)
 
       Enum.each(1..threshold//1, fn _ ->
         AccountThrottle.consume(address)
         AccountThrottle.spend_free_attempt(address, threshold)
+
+        AccountThrottle.spend_free_api_attempt(
+          address,
+          Gate.address_key(ip),
+          threshold
+        )
       end)
     end
 

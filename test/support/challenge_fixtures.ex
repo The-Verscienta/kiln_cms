@@ -45,6 +45,8 @@ defmodule KilnCMS.ChallengeFixtures do
   Turn challenges on for this test. `opts` are merged into
   `KilnCMS.Challenge`'s config over these defaults: provider `"fake"`, a site
   key, `sign_in: :adaptive`, `registration: :adaptive`, `api_sign_in: false`.
+  `api_sign_in: :unset` leaves the key out, as a deployment that never set
+  `CHALLENGE_API_SIGN_IN` does.
   Verification calls are reported to the calling process (`KilnCMS.ChallengeFake`).
   """
   @spec enable!(keyword()) :: :ok
@@ -74,6 +76,7 @@ defmodule KilnCMS.ChallengeFixtures do
         api_sign_in: false
       )
       |> Keyword.merge(opts)
+      |> unset_api_sign_in()
     )
 
     Application.put_env(:kiln_cms, KilnCMS.ChallengeFake, notify: self())
@@ -91,6 +94,10 @@ defmodule KilnCMS.ChallengeFixtures do
     end)
 
     :ok
+  end
+
+  defp unset_api_sign_in(opts) do
+    if opts[:api_sign_in] == :unset, do: Keyword.delete(opts, :api_sign_in), else: opts
   end
 
   @doc """

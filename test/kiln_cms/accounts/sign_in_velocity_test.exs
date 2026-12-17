@@ -38,6 +38,11 @@ defmodule KilnCMS.Accounts.SignInVelocityTest do
   setup do
     velocity!()
     pin_windows!([:velocity, :account, :ip])
+
+    # This node's reading of installation-wide pressure is VM-global: start
+    # each test without one, and leave none behind.
+    SignInVelocity.reset_cache()
+    on_exit(&SignInVelocity.reset_cache/0)
     :ok
   end
 
@@ -344,7 +349,27 @@ defmodule KilnCMS.Accounts.SignInVelocityTest do
       assert SignInVelocity.network_pressure(context("203.0.113.250")) == :challenge
     end
 
-    test "the API sign-in is not challenged for its network, even with api_sign_in on" do
+    test "with api_sign_in on, the API sign-in from IPv6 is challenged for its network too" do
+      enable!(api_sign_in: true)
+      threshold = SignInVelocity.threshold(:network_challenge)
+
+      for n <- 1..threshold, do: sign_in(email(), "wrong", "2001:db8:7:#{n}::1", :api)
+      assert SignInVelocity.network_pressure(context("2001:db8:7:ff::1")) == :challenge
+
+      known = email()
+      user!(known)
+
+      assert %ChallengeRequired{reason: :required} =
+               refusal(sign_in(known, @password, "2001:db8:7:fe::1", :api))
+
+      assert %ChallengeRequired{reason: :required} =
+               refusal(sign_in(email(), "wrong", "2001:db8:7:fd::1", :api))
+
+      # Another network is not.
+      assert {:ok, _} = sign_in(known, @password, "2001:db8:8::1", :api)
+    end
+
+    test "the API sign-in from IPv4 is never challenged for its network" do
       enable!(api_sign_in: true)
       threshold = SignInVelocity.threshold(:network_challenge)
 
@@ -355,7 +380,7 @@ defmodule KilnCMS.Accounts.SignInVelocityTest do
       user!(known)
 
       assert {:ok, _} = sign_in(known, @password, "203.0.113.251", :api)
-      refute refusal(sign_in(email(), "wrong", "203.0.113.252", :api))
+      assert {:ok, _} = sign_in(known, @password, "::ffff:203.0.113.252", :api)
 
       # The browser sign-in from the same network is asked.
       assert %ChallengeRequired{reason: :required} =
@@ -420,6 +445,279 @@ defmodule KilnCMS.Accounts.SignInVelocityTest do
     end
   end
 
+  describe "installation-wide pressure" do
+    alias KilnCMS.Accounts.SignInVelocity.Cache
+
+    setup do
+      velocity!(cache_ms: 0)
+      :ok
+    end
+
+    # The database's now, by the clock `ThrottleStore` numbers windows with.
+    defp db_now_ms do
+      %{rows: [[now]]} =
+        Repo.query!("SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint")
+
+      now
+    end
+
+    # A window length that puts `now` at the start of window number `n`. The
+    # store keys a row on the window's number, not its length, so counting
+    # under `n` and then reading under `n + 1` is a window and the one after
+    # it, with no boundary inside the test. Numbers near 600_000 give windows
+    # of about fifty minutes, inside the hour a closed window's rows are kept;
+    # numbers near 1_000 give about twenty days, past it.
+    defp numbered_window(n, now), do: div(now, n)
+
+    defp in_window!(window), do: velocity!(window: window)
+
+    defp listen_for_state! do
+      handler = "velocity-state-#{System.unique_integer([:positive])}"
+      test = self()
+
+      :telemetry.attach(
+        handler,
+        [:kiln_cms, :sign_in, :velocity],
+        fn _event, _measurements, metadata, _config ->
+          if metadata.event == :instance_pressure_state, do: send(test, {:state, metadata.state})
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+    end
+
+    test "the condition is the alert's: unresolved addresses or failures at their thresholds" do
+      velocity!(instance_distinct: 3, instance_failures: 10)
+
+      assert SignInVelocity.instance_over?(0, 3, 0)
+      assert SignInVelocity.instance_crossed(0, 3, 0) == :distinct
+      refute SignInVelocity.instance_over?(9, 4, 2)
+      assert SignInVelocity.instance_over?(10, 0, 0)
+      assert SignInVelocity.instance_crossed(10, 1, 1) == :failures
+      assert SignInVelocity.instance_crossed(10, 3, 0) == :distinct
+      assert SignInVelocity.instance_crossed(9, 2, 0) == nil
+    end
+
+    test "turns on at instance_distinct addresses from many networks, each below its own threshold" do
+      velocity!(instance_distinct: 5)
+
+      for n <- 1..4, do: fail!(email(), "203.0.#{n}.9")
+      assert SignInVelocity.instance_pressure() == :none
+
+      fail!(email(), "198.51.100.9")
+      assert SignInVelocity.instance_pressure() == :challenge
+
+      for ip <- ["203.0.1.9", "198.51.100.9"],
+          do: assert(SignInVelocity.network_pressure(context(ip)) == :none)
+    end
+
+    test "turns on at instance_failures alone; resolved addresses do not count" do
+      velocity!(instance_distinct: 3, instance_failures: 6)
+
+      resolved = email()
+      fail!(resolved, "203.0.113.1")
+      SignInVelocity.release(resolved, "203.0.113.1")
+
+      [first, second] = [email(), email()]
+      fail!(first, "203.0.113.2")
+      fail!(second, "203.0.113.3")
+
+      # Three addresses failed, one resolved: two unresolved, three failures.
+      assert SignInVelocity.instance_pressure() == :none
+
+      for _ <- 1..3, do: fail!(first, "203.0.113.2")
+      assert SignInVelocity.instance_pressure() == :challenge
+    end
+
+    test "is never on while off, or with instance_challenge false" do
+      velocity!(instance_distinct: 2)
+      for _ <- 1..2, do: fail!(email(), "203.0.113.1")
+      assert SignInVelocity.instance_pressure() == :challenge
+
+      velocity!(instance_challenge: false)
+      refute SignInVelocity.instance_challenge?()
+      assert SignInVelocity.instance_pressure() == :none
+
+      velocity!(instance_challenge: true, enabled: false)
+      assert SignInVelocity.instance_pressure() == :none
+    end
+
+    test "stays on through the next window and ends after a whole window below the threshold" do
+      velocity!(instance_distinct: 2)
+      now = db_now_ms()
+      [crossed, next, after_next] = Enum.map(600_000..600_002, &numbered_window(&1, now))
+      assert after_next <= ThrottleStore.count_grace()
+
+      in_window!(crossed)
+      for _ <- 1..2, do: fail!(email(), "203.0.113.1")
+      assert SignInVelocity.instance_pressure() == :challenge
+
+      # The boundary: the new window has counted nothing yet, and pressure
+      # holds on the one before it.
+      in_window!(next)
+      assert SignInVelocity.instance_pressure() == :challenge
+
+      fail!(email(), "203.0.113.2")
+      assert SignInVelocity.instance_pressure() == :challenge
+
+      # The window after a window below the threshold.
+      in_window!(after_next)
+      assert SignInVelocity.instance_pressure() == :none
+    end
+
+    test "a window over again keeps it on into the window after" do
+      velocity!(instance_distinct: 2)
+      now = db_now_ms()
+      [first, second, third, fourth] = Enum.map(600_000..600_003, &numbered_window(&1, now))
+
+      in_window!(first)
+      for _ <- 1..2, do: fail!(email(), "203.0.113.1")
+      in_window!(second)
+      for _ <- 1..2, do: fail!(email(), "203.0.113.2")
+
+      in_window!(third)
+      assert SignInVelocity.instance_pressure() == :challenge
+      in_window!(fourth)
+      assert SignInVelocity.instance_pressure() == :none
+    end
+
+    test "with a window longer than a closed window's rows are kept, only the current one is read" do
+      # The pinned window (`pin_windows!/1`) is about twenty days: past the
+      # hour, so the window before is never read and pressure cannot stay on
+      # from rows that may be pruned partway through.
+      assert SignInVelocity.threshold(:window) > ThrottleStore.count_grace()
+
+      velocity!(instance_distinct: 2)
+      now = db_now_ms()
+      [crossed, next] = Enum.map([1_000, 1_001], &numbered_window(&1, now))
+
+      in_window!(crossed)
+      for _ <- 1..2, do: fail!(email(), "203.0.113.1")
+      assert SignInVelocity.instance_pressure() == :challenge
+
+      in_window!(next)
+      assert SignInVelocity.instance_pressure() == :none
+    end
+
+    test "is read once per cache_ms however many sign-ins ask" do
+      velocity!(cache_ms: :timer.minutes(10), instance_distinct: 2)
+
+      {results, calls} =
+        count_calls(
+          fn -> for _ <- 1..10, do: SignInVelocity.instance_pressure() end,
+          [{ThrottleStore, :recent_window_sums, 3}]
+        )
+
+      assert Enum.uniq(results) == [:none]
+      assert calls == %{{ThrottleStore, :recent_window_sums, 3} => 1}
+
+      # The cached answer stands until it expires, even past the threshold.
+      for _ <- 1..2, do: fail!(email(), "203.0.113.1")
+      assert SignInVelocity.instance_pressure() == :none
+
+      SignInVelocity.reset_cache()
+      assert SignInVelocity.instance_pressure() == :challenge
+    end
+
+    test "only one of many callers refreshes a stale answer; the rest use it as it was" do
+      Cache.reset()
+      test = self()
+
+      tasks =
+        for _ <- 1..50 do
+          Task.async(fn ->
+            send(test, {:ready, self()})
+
+            receive do
+              :go -> Cache.claim(:timer.minutes(10))
+            end
+          end)
+        end
+
+      for %{pid: pid} <- tasks, do: assert_receive({:ready, ^pid})
+      for task <- tasks, do: send(task.pid, :go)
+
+      claims = Task.await_many(tasks, 10_000)
+      assert Enum.count(claims, &match?({:refresh, _claim}, &1)) == 1
+      assert Enum.count(claims, &(&1 == :cached)) == 49
+    end
+
+    test "a crossing the alert sees on this node switches it on with no read" do
+      velocity!(cache_ms: :timer.minutes(10), instance_distinct: 3)
+      listen_for_state!()
+
+      # A fresh reading of no pressure, cached for ten minutes.
+      assert SignInVelocity.instance_pressure() == :none
+
+      for n <- 1..3,
+          do: email() |> fail!("203.0.113.#{n}") |> SignInVelocityAlert.check()
+
+      assert_received {:state, :on}
+
+      assert {:challenge, %{{ThrottleStore, :recent_window_sums, 3} => 0}} =
+               count_calls(
+                 &SignInVelocity.instance_pressure/0,
+                 [{ThrottleStore, :recent_window_sums, 3}]
+               )
+    end
+
+    test "a crossing switches nothing on while instance_challenge is false or the signal is off" do
+      listen_for_state!()
+
+      for off <- [[instance_challenge: false], [enabled: false]] do
+        velocity!([cache_ms: :timer.minutes(10), instance_distinct: 3] ++ off)
+        SignInVelocity.reset_cache()
+
+        for n <- 1..3,
+            do: email() |> fail!("203.0.113.#{n}") |> SignInVelocityAlert.check()
+
+        SignInVelocity.arm_instance_pressure()
+
+        refute_received {:state, :on}
+        refute Cache.on?()
+      end
+    end
+
+    test "a read that was under way when a crossing armed it does not overwrite the armed answer" do
+      Cache.reset()
+
+      assert {:refresh, claimed} = Cache.claim(:timer.minutes(10))
+      refute Cache.arm(:timer.minutes(10))
+
+      assert Cache.store(false, claimed) == :superseded
+      assert Cache.on?()
+      assert Cache.claim(:timer.minutes(10)) == :cached
+    end
+
+    test "a read with nothing in between is stored, and says what it replaced" do
+      Cache.reset()
+
+      assert {:refresh, claimed} = Cache.claim(:timer.minutes(10))
+      assert Cache.store(true, claimed) == {:stored, false}
+      assert Cache.on?()
+    end
+
+    test "says when this node's reading changes, once each way" do
+      velocity!(instance_distinct: 2)
+      listen_for_state!()
+      now = db_now_ms()
+      [crossed, later] = Enum.map([1_000, 1_001], &numbered_window(&1, now))
+
+      in_window!(crossed)
+      for _ <- 1..2, do: fail!(email(), "203.0.113.1")
+      assert SignInVelocity.instance_pressure() == :challenge
+      assert SignInVelocity.instance_pressure() == :challenge
+      assert_received {:state, :on}
+      refute_received {:state, _}
+
+      in_window!(later)
+      assert SignInVelocity.instance_pressure() == :none
+      assert_received {:state, :off}
+      refute_received {:state, _}
+    end
+  end
+
   defp error_kinds(%{errors: errors}), do: Enum.flat_map(errors, &error_kinds/1)
   defp error_kinds(%{__struct__: struct}), do: [struct]
 
@@ -470,6 +768,7 @@ defmodule KilnCMS.Accounts.SignInVelocityTest do
       assert [event] = events(ctx.platform)
       assert event.actor_id == nil and event.ip == nil
       assert event.metadata["challenge"] == "no_provider"
+      assert event.metadata["installation_challenge"] == false
       assert event.metadata["window_minutes"] == div(SignInVelocity.threshold(:window), 60_000)
       assert event.metadata["distinct"] >= 5
       assert is_integer(event.metadata["failures"])
@@ -490,6 +789,56 @@ defmodule KilnCMS.Accounts.SignInVelocityTest do
 
       enable!(sign_in: :off, api_sign_in: true)
       assert SignInVelocityAlert.challenge() == "no_provider"
+    end
+
+    test "says whether browser sign-ins are challenged installation-wide, false for each reason not" do
+      refute SignInVelocityAlert.installation_challenge()
+
+      enable!()
+      assert SignInVelocityAlert.installation_challenge()
+
+      enable!(sign_in: :off)
+      refute SignInVelocityAlert.installation_challenge()
+
+      enable!()
+      velocity!(instance_challenge: false)
+      refute SignInVelocityAlert.installation_challenge()
+    end
+
+    test "the event and the alert say browser sign-ins are now challenged", ctx do
+      enable!()
+      velocity!(instance_distinct: 3)
+
+      for n <- 1..3, do: fail_and_check!(email(), "203.0.113.#{n}")
+
+      assert [%{metadata: %{"installation_challenge" => true}}] = events(ctx.platform)
+      assert [raw] = alert_rows()
+
+      %{data: data} = DeliverAlert.build_plan(dispatch(raw), :alert)
+      assert data.installation_challenge == true
+
+      KilnCMS.Security.AlertMail.deliver!(ctx.platform, data, false)
+      Oban.drain_queue(queue: :mail, with_recursion: true)
+      assert_received {:email, %{html_body: html}}
+      assert html =~ "sign-ins in the browser are asked to prove they're human"
+    end
+
+    test "with instance_challenge off, the event says so and the alert does not claim it", ctx do
+      enable!()
+      velocity!(instance_distinct: 3, instance_challenge: false)
+
+      for n <- 1..3, do: fail_and_check!(email(), "203.0.113.#{n}")
+
+      assert [%{metadata: %{"installation_challenge" => false}}] = events(ctx.platform)
+      assert [raw] = alert_rows()
+
+      %{data: data} = DeliverAlert.build_plan(dispatch(raw), :alert)
+      assert data.installation_challenge == false
+
+      KilnCMS.Security.AlertMail.deliver!(ctx.platform, data, false)
+      Oban.drain_queue(queue: :mail, with_recursion: true)
+      assert_received {:email, %{html_body: html}}
+      refute html =~ "prove they"
     end
 
     test "the event names the challenge configuration in effect", ctx do

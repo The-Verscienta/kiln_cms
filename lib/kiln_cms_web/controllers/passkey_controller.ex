@@ -59,6 +59,9 @@ defmodule KilnCMSWeb.PasskeyController do
       # marked as having passed the second (#2247). After the store: the marker
       # is keyed to the token just stored.
       |> KilnCMSWeb.SignInMarker.put("passkey", second_factor?: true)
+      # Not through `establish_session/5`, so the known-device cookie is
+      # written here too.
+      |> KilnCMSWeb.KnownDeviceCookie.put(user)
       # This ceremony establishes its session without going through
       # `complete_sign_in/3`, so it has to key the socket itself (#675).
       |> KilnCMSWeb.AuthController.put_live_socket_id(user)

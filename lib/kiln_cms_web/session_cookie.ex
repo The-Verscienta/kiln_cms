@@ -144,6 +144,40 @@ defmodule KilnCMSWeb.SessionCookie do
 
   def remember_me_options(other), do: raise_non_boolean(other)
 
+  @doc """
+  The known-device cookie name for a given `Secure` setting
+  (`KilnCMSWeb.KnownDeviceCookie`).
+
+  It signs nobody in, but it does lift a check for the account it names, so a
+  sibling origin must not be able to plant one: the same `__Host-` rule as
+  the session and remember-me cookies.
+
+      iex> KilnCMSWeb.SessionCookie.known_device_key(true)
+      "__Host-kiln_known_device"
+
+      iex> KilnCMSWeb.SessionCookie.known_device_key(false)
+      "kiln_known_device"
+  """
+  @spec known_device_key(boolean()) :: String.t()
+  def known_device_key(true), do: @host_prefix <> "kiln_known_device"
+  def known_device_key(false), do: "kiln_known_device"
+  def known_device_key(other), do: raise_non_boolean(other)
+
+  @doc """
+  The `Plug.Conn.put_resp_cookie/4` options for the known-device cookie,
+  without its `max_age` (`KilnCMS.Accounts.KnownDevice.max_age/0`). The
+  attributes the `__Host-` prefix needs, as for `remember_me_options/1`.
+
+      iex> KilnCMSWeb.SessionCookie.known_device_options(true)[:secure]
+      true
+
+      iex> KilnCMSWeb.SessionCookie.known_device_options(true)[:path]
+      "/"
+  """
+  @spec known_device_options(boolean()) :: keyword()
+  def known_device_options(secure?) when is_boolean(secure?), do: remember_me_options(secure?)
+  def known_device_options(other), do: raise_non_boolean(other)
+
   defp raise_non_boolean(value) do
     raise ArgumentError, """
     config :kiln_cms, :secure_session_cookie must be a boolean, got: #{inspect(value)}

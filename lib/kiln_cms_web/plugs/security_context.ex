@@ -13,11 +13,19 @@ defmodule KilnCMSWeb.Plugs.SecurityContext do
   doors, so `KilnCMS.Challenge.Gate` applies the operator's sign-in and
   registration modes to them. (Not the request's host: a `Host` header is the
   caller's to choose, so it never vouches for where a token was solved.)
+
+  And it carries the known-device cookie, still encrypted, as
+  `:known_device_cookie` among the door's facts (`KilnCMSWeb.KnownDeviceCookie`,
+  `KilnCMS.Accounts.KnownDevice`), so a browser that signed in to an account
+  before can be recognised for that account. Left out when there is none. The
+  sign-in page's LiveView receives it through its session and carries it on
+  (`KilnCMSWeb.SignInLive`).
   """
   @behaviour Plug
 
   alias KilnCMS.Challenge
   alias KilnCMS.Security.AuthEvents
+  alias KilnCMSWeb.KnownDeviceCookie
 
   @impl true
   def init(opts), do: opts
@@ -29,8 +37,15 @@ defmodule KilnCMSWeb.Plugs.SecurityContext do
     context =
       existing
       |> Map.merge(AuthEvents.context(conn))
-      |> Map.merge(Challenge.context(:browser))
+      |> Map.merge(Challenge.context(:browser, known_device(conn)))
 
     Ash.PlugHelpers.set_context(conn, context)
+  end
+
+  defp known_device(conn) do
+    case KnownDeviceCookie.read(conn) do
+      nil -> %{}
+      raw -> %{known_device_cookie: raw}
+    end
   end
 end

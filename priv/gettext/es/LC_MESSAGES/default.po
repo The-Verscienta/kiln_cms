@@ -6134,6 +6134,11 @@ msgstr "Por título"
 msgid "CDN purge"
 msgstr "Purga de CDN"
 
+#: lib/kiln_cms/security/posture/checks/human_verification.ex
+#, elixir-autogen, elixir-format
+msgid "CHALLENGE_API_SIGN_IN is set to a value that can't be read, so it was ignored and sign-ins through the API aren't asked to prove they're human. Set it to true or false."
+msgstr "CHALLENGE_API_SIGN_IN tiene un valor que no se puede leer, así que se ha ignorado y a los inicios de sesión a través de la API no se les pide demostrar que son humanos. Ponlo en true o en false."
+
 #: lib/kiln_cms_web/live/governance_live.ex
 #, elixir-autogen, elixir-format
 msgid "CHECKPOINT TAMPERED: %{reason}"
@@ -14060,6 +14065,11 @@ msgstr "Si la comprobación no carga, puedes enviar este formulario igualmente: 
 #, elixir-autogen, elixir-format
 msgid "If the link doesn't open, copy this address into your browser:"
 msgstr "Si el enlace no se abre, copia esta dirección en tu navegador:"
+
+#: lib/kiln_cms_web/controllers/page_html/developers.html.heex
+#, elixir-autogen, elixir-format
+msgid "If the operator asks this endpoint for a human-verification check, sign-in can answer 401 challenge_required with the widget's details in meta: draw it and send the request again with challenge_token."
+msgstr "Si el operador exige una verificación humana en este endpoint, el inicio de sesión puede responder 401 challenge_required con los datos del widget en meta: muéstralo y repite la solicitud con challenge_token."
 
 #: lib/kiln_cms_web/controllers/auth_controller.ex
 #, elixir-autogen, elixir-format
@@ -25309,6 +25319,11 @@ msgstr "Enlace de desbloqueo rechazado"
 msgid "Sign-in unlock link sent"
 msgstr "Enlace de desbloqueo enviado"
 
+#: lib/kiln_cms/security/posture/checks/human_verification.ex
+#, elixir-autogen, elixir-format
+msgid "Sign-ins through the API aren't asked to prove they're human, because CHALLENGE_API_SIGN_IN isn't set. A later release will ask them by default: set it to true to ask them now, or to false to keep today's behaviour."
+msgstr "A los inicios de sesión a través de la API no se les pide demostrar que son humanos, porque CHALLENGE_API_SIGN_IN no está definido. Una versión posterior se lo pedirá de forma predeterminada: ponlo en true para pedírselo ya, o en false para mantener el comportamiento actual."
+
 #: lib/kiln_cms_web/console_nav.ex
 #, elixir-autogen, elixir-format
 msgid "Sign-ins, lockouts, roles and keys: who did what, from where."
@@ -26480,8 +26495,8 @@ msgstr "A los inicios de sesión y registros sospechosos se les pide demostrar q
 
 #: lib/kiln_cms/security/posture/checks/human_verification.ex
 #, elixir-autogen, elixir-format
-msgid "Suspicious sign-ins in the browser are asked to prove they're human, but sign-ins through the API aren't. CHALLENGE_API_SIGN_IN asks them too, per account and address; the check per network stays on the browser sign-in."
-msgstr "A los inicios de sesión sospechosos en el navegador se les pide demostrar que son humanos, pero no a los inicios de sesión a través de la API. CHALLENGE_API_SIGN_IN también se lo pide a estos, por cuenta y por dirección; la comprobación por red se queda en el inicio de sesión del navegador."
+msgid "Suspicious sign-ins in the browser are asked to prove they're human, but sign-ins through the API aren't (CHALLENGE_API_SIGN_IN=false). Setting it to true asks them too, per account, address and network; the installation-wide check stays on the browser sign-in."
+msgstr "A los inicios de sesión sospechosos en el navegador se les pide demostrar que son humanos, pero no a los inicios de sesión a través de la API (CHALLENGE_API_SIGN_IN=false). Ponerlo en true también se lo pide a estos, por cuenta, dirección y red; la comprobación de toda la instalación se queda en el inicio de sesión del navegador."
 
 #: lib/kiln_cms_web/live/release_live.ex
 #, elixir-autogen, elixir-format

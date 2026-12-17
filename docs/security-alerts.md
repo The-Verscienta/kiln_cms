@@ -51,7 +51,7 @@ Platform alerts:
 | `api_key_abuse` | A rotated-away API key is presented to `POST /api/keys/rotate` again more than 120 seconds after its rotation: two parties held the key, and Kiln revoked the whole chain ([self-rotation](headless-consumer-guide.md#keeping-the-key-alive-self-rotation)) | No |
 | `api_key_rate_limited` | A verified API key goes over a rate limit (see [API keys over a rate limit](#api-keys-over-a-rate-limit)) | Yes, by a platform admin. On by default |
 | `backup_host_key_changed` | An SFTP backup destination's server presented a host key other than the one a platform admin trusted, so the destination failed (#2222). Names the destination and links to the instance security log. At most once an hour per destination. Each destination has an alert window of its own (#3201), so a second server whose key changes in the same 15-minute window raises its own alert, naming it. Its event is in the instance security log (`backup_destination_host_key_mismatch`); see [backups.md](backups.md#when-the-servers-host-key-changes) | No |
-| `sign_in_velocity` | Failed password sign-ins across the whole installation pass a threshold in one 15-minute window: 50 different email addresses with a failure none of them has resolved by signing in, or 500 failures in all (see [Failed sign-ins across many accounts](#failed-sign-ins-across-many-accounts)). Links to the instance security log, where its event is (`sign_in_velocity_exceeded`). At most once an hour | Yes, by a platform admin. On by default |
+| `sign_in_velocity` | Failed password sign-ins across the whole installation pass a threshold in one 15-minute window: 50 different email addresses with a failure none of them has resolved by signing in, or 500 failures in all (see [Failed sign-ins across many accounts](#failed-sign-ins-across-many-accounts)). Links to the instance security log, where its event is (`sign_in_velocity_exceeded`). Its email says so when the crossing also asks browser sign-ins for the human-verification check installation-wide. At most once an hour | Yes, by a platform admin. On by default |
 
 ### What does not raise an alert
 
@@ -380,7 +380,20 @@ sign-in page, is in
   naming the default site. The link opens the instance security log. The
   alert carries one figure, the count that crossed its threshold
   (unresolved addresses, or failures). It names no address, network or
-  account.
+  account. When the crossing also puts browser sign-ins behind the
+  human-verification check (the event's `installation_challenge` is `true`),
+  the email adds: "Until failed sign-ins stay below the thresholds for a
+  whole counting window, sign-ins in the browser are asked to prove they're
+  human. Set KILN_SIGN_IN_INSTANCE_CHALLENGE=false to keep the alert without
+  the check."
+- **What else happens.** With a usable provider, the same crossing turns on
+  the [installation-wide check](human-verification.md#installation-wide-pressure):
+  every password sign-in on `/sign-in` needs the check, except from a
+  browser that has signed in to that account before, until the installation
+  has been below both thresholds for a whole window. The alert and the
+  check are separate switches: turning the alert off below leaves the check
+  on, and `KILN_SIGN_IN_INSTANCE_CHALLENGE=false` turns the check off and
+  leaves the alert.
 - **How often.** At most one alert an hour for the whole installation,
   whichever node counts the crossing. It has no summary.
 - **The event.** Each crossing is recorded in the
@@ -539,7 +552,9 @@ whole installation, on the same form as
 From then on no alert is raised for the kind: unlike a rate-limit alert, its
 window is not claimed at all. The instance log keeps recording
 `sign_in_velocity_exceeded`, and `/sign-in` keeps asking for the check on a
-network past its threshold. Tick the box and save to turn it back on.
+network past its threshold, and everywhere while the installation is past
+its thresholds (turn that off with `KILN_SIGN_IN_INSTANCE_CHALLENGE=false`).
+Tick the box and save to turn it back on.
 
 What can go wrong is the same as for rate-limit alerts, above.
 

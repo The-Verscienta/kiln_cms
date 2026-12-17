@@ -94,8 +94,8 @@ end
 #   CHALLENGE_HOSTNAMES          extra hostnames a token may have been solved on
 #                                (space- or comma-separated), beyond the hosts
 #                                the deployment serves itself
-#   CHALLENGE_API_SIGN_IN        challenge POST /api/auth/sign_in too
-#                                (default false: that contract is unchanged)
+#   CHALLENGE_API_SIGN_IN        challenge POST /api/auth/sign_in too (default
+#                                false, deprecated: set true or false now)
 #   KILN_CHALLENGE_DISABLED      kill switch: nothing is required anywhere, no
 #                                widget is drawn and the CSP is not widened
 #
@@ -193,5 +193,25 @@ if config_env() != :test do
   with {:ok, daily} <-
          KilnCMS.Config.Env.integer_in("KILN_NEWSLETTER_CONFIRM_ADDRESS_DAILY", 1, 1_000) do
     config :kiln_cms, KilnCMS.Newsletter.ConfirmationThrottle, instance_daily: daily
+  end
+end
+
+# ## Failed sign-ins across many accounts
+#
+#   KILN_SIGN_IN_INSTANCE_CHALLENGE  while failed sign-ins across the whole
+#                                    installation are past the alert's
+#                                    thresholds, ask browser sign-ins for the
+#                                    human-verification check (default true;
+#                                    needs a usable provider). false keeps the
+#                                    event and the alert, and challenges no
+#                                    sign-in for it
+#                                    (`KilnCMS.Accounts.SignInVelocity`)
+#
+# Only a recognized boolean writes config; anything else warns and keeps the
+# default. Skipped in :test so an exported value cannot change what the suite
+# asserts.
+if config_env() != :test do
+  with {:ok, instance_challenge?} <- KilnCMS.Config.Env.fetch("KILN_SIGN_IN_INSTANCE_CHALLENGE") do
+    config :kiln_cms, KilnCMS.Accounts.SignInVelocity, instance_challenge: instance_challenge?
   end
 end

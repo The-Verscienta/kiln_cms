@@ -736,7 +736,15 @@ and then removed, once the stale-token count it watches is zero
 
 ### Help someone back in from your own sign-in screen
 
-A front end that signs members in with `POST /api/auth/sign_in` can also
+A front end that signs members in with `POST /api/auth/sign_in` should be
+ready for a `401` `challenge_required`: the operator can ask that endpoint
+for a human-verification check with `CHALLENGE_API_SIGN_IN`, and a later
+release asks it by default wherever a provider is configured (2.0.0, not
+before 2027-06-17). Draw the widget from the error's `meta` and send the request
+again with `challenge_token`
+([Human verification](api.md#human-verification)).
+
+It can also
 offer "Forgot your password?", "Email me a sign-in link" and "Paused after
 too many attempts?" without sending people to Kiln's own pages (#2511). Post
 the address and a `kind` to `POST /api/auth/recovery` on the site's own host:
