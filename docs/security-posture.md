@@ -306,7 +306,7 @@ Each check has an id, used in logs, telemetry and by plugins. A check with no
 | API keys (`core.api_keys`) | This installation | Every unrevoked, unexpired API key on the installation and its owner | A read-write key owned by an administrator | A key over 180 days old, expiring more than a year from now, or with a scope this release doesn't know | N/A: no valid keys, and none with an unknown scope | **Operations → API keys** (`/editor/api-keys`) |
 | Human verification (`core.human_verification`) | This installation | The human-verification settings, and the thresholds of the failed sign-in count across accounts | | No usable provider, both checks off, `KILN_CHALLENGE_DISABLED`, or sign-in checked in the browser but not on `POST /api/auth/sign_in` (`CHALLENGE_API_SIGN_IN` off) | | Environment |
 | Kiln version (`core.release`) | This installation | The cached answer of the update check | | A newer release exists | Unknown: no answer yet, or the update check failed. N/A: `KILN_UPDATE_CHECK=false` | **Operations → System** (`/editor/system`) |
-| Security notices for Kiln (`core.security_notices`) | This installation | The cached security notices feed, against the running Kiln's version | A notice of any severity covers this version | | Unknown: no answer yet, the feed didn't answer or its URL is invalid, a notice names Kiln but can't be matched, or this build's version can't be read. N/A: `KILN_UPDATE_CHECK=false`, or the notices feed is off | **Operations → System** (`/editor/system`) |
+| Security notices for Kiln (`core.security_notices`) | This installation | The cached security notices feed, against the running Kiln's version and the plugin SDK (`kiln_plugin`) it bundles | A notice of any severity covers this version or the SDK's | | Unknown: no answer yet, the feed didn't answer or its URL is invalid, a notice names Kiln or the SDK but can't be matched, or the version it names can't be read. N/A: `KILN_UPDATE_CHECK=false`, or the notices feed is off | **Operations → System** (`/editor/system`) |
 | Backups before risky operations (`core.pre_operation_backups`) | This installation | `BACKUP_ENABLED`, `BACKUP_BEFORE_MIGRATE`, `BACKUP_BEFORE_EMPTY_TRASH`, `BACKUP_BEFORE_DELETE_FORM` and `BACKUP_BEFORE_ALLOW_FAILURE` | | `BACKUP_BEFORE_ALLOW_FAILURE` names an operation whose backup is on | N/A: `BACKUP_ENABLED=false`, or all three `BACKUP_BEFORE_*` operation settings are false | Environment |
 | Installed plugins (`core.plugin_health`) | This installation | The cached answer of the plugin health check: each plugin against hex.pm and the security notices feed | A plugin's package changed on Hex since this build, a high, critical or unrated security notice covers it, or Hex retired it for security | A low or medium notice, not on Hex, retired for another reason, no release on Hex for 24 months, or a `kiln_plugin` requirement this Kiln doesn't meet | Unknown: no answer yet, or Hex or the notices feed didn't answer. N/A: no plugin from Hex, git or a path, or plugin checks are off | **Operations → System** (`/editor/system`) |
 
@@ -788,44 +788,63 @@ at most one runs at a time on each server.
 ### Security notices for Kiln
 
 Whether a security notice kilncms.dev publishes covers the Kiln version this
-server runs (#2522). **Kiln version** above only says a newer release exists,
+server runs (#2522), or the version of the plugin SDK (`kiln_plugin`) it
+bundles (#2626). **Kiln version** above only says a newer release exists,
 which is **Review**; this line is **Fix now** when the release you run has a
-known hole.
+known hole. The SDK ships inside Kiln, so updating Kiln updates it.
 
 | Line | When |
 | --- | --- |
-| **Fix now** | A notice covers this version, at any severity: "A security notice covers Kiln 1.8.0." **Details** lists each one: "GHSA-xxxx-xxxx-xxxx (high): fixed in 1.8.1.", or "... no fixed release is listed yet." |
-| **Unknown** | A notice names Kiln but can't be placed against this version (see below), the feed didn't answer ("Could not reach the security notices feed. Open System to check."), `KILN_SECURITY_NOTICES_URL` isn't a usable URL, or nothing is cached yet ("Checking security notices; reopen this page in a minute."). |
-| **OK** | "No published security notice covers Kiln 1.8.0." |
+| **Fix now** | A notice covers this version, or the bundled SDK's, at any severity: "A security notice covers Kiln 1.8.0.", "A security notice covers the plugin SDK this Kiln bundles (kiln_plugin 1.7.0).", or both. **Details** lists each one: "GHSA-xxxx-xxxx-xxxx (high): fixed in 1.8.1.", "GHSA-xxxx-xxxx-xxxx (high, plugin SDK): fixed in 1.7.1.", or "... no fixed release is listed yet." |
+| **Unknown** | A notice names Kiln or the SDK but can't be placed against its version (see below), the feed didn't answer ("Could not reach the security notices feed. Open System to check."), `KILN_SECURITY_NOTICES_URL` isn't a usable URL, or nothing is cached yet ("Checking security notices; reopen this page in a minute."). |
+| **OK** | "No published security notice covers Kiln 1.8.0 or the plugin SDK it bundles." |
 | **Not applicable** | `KILN_UPDATE_CHECK=false` ("Security notice checks are turned off (KILN_UPDATE_CHECK=false)."), even if the plugin check has the feed cached; or the feed is off: `KILN_SECURITY_NOTICES_URL=false`, or a fork or mirror of the update feed that names no notices feed. |
 
 Plugin notices work differently: a low or medium notice on a plugin is
-**Review**. A notice on the running core is a known way into the whole
-installation, whatever its rating, so here every severity is **Fix now**.
+**Review**. A notice on the running core, or on the SDK every plugin runs on,
+is a known way into the whole installation, whatever its rating, so here
+every severity is **Fix now**.
+
+The report's JSON carries the counts for both: `version`, `affected`,
+`unplaceable` and `notices` for Kiln, and `sdk_version`, `sdk_affected`,
+`sdk_unplaceable` and `sdk_notices` for the SDK. While a notice names a
+package whose version can't be read, that version is `null`.
 
 **How a notice is matched.** A notice concerns Kiln when one of its packages
 is `kiln_cms`. The publishing script writes that name for every advisory
 vulnerability that names no package, including one listed beside a named
-plugin. Then:
+plugin. A notice concerns the SDK when one of its packages is `kiln_plugin`;
+it is placed against the `kiln_plugin` version this build loaded, which is
+the one Kiln was compiled against. A notice naming both is checked against
+both. Then ([ADR 0116](decisions/0116-a-security-notice-matches-on-its-affected-range-alone-and-patched-versions-are-only-displayed.md)):
 
 - **Only the affected range decides.** A notice covers this version when the
-  version falls inside its `affected_versions`, release candidates included.
+  version falls inside its affected range (`affected_versions`, or for the
+  SDK its own per-package range, below), release candidates included.
   `patched_versions` is shown ("fixed in 1.8.1") and never consulted: the
   publisher leaves out a line that has no fix yet, so reading it as a verdict
   would clear an unfixed newer line, or a version inside a range that
   reopened after a fix. Plugin notices follow the same rule.
 - **An unreadable range is Unknown**: empty, malformed, or the word
   `unknown`. Details: "*id*: its affected versions can't be read."
-- **A notice naming several packages is Unknown when this version is inside
-  its ranges.** This line reads the ranges of all its packages joined, with
-  no record of whose is whose, so the one that matched may be a plugin's.
-  (The per-package `affected` field that [Installed
-  plugins](#installed-plugins) reads is not used here.)
+- **For Kiln, a notice naming several packages is Unknown when this version
+  is inside its ranges.** Kiln's version is checked against the ranges of
+  all its packages joined, with no record of whose is whose, so the one that
+  matched may be a plugin's. (The per-package `affected` field that
+  [Installed plugins](#installed-plugins) reads is not used for Kiln.)
   Details: "*id* names several packages; whether it covers Kiln can't be
   told." Outside every range, the notice doesn't concern this version.
+- **For the SDK, its own range decides when the notice lists one per
+  package** (the `affected` field). A notice that lists ranges per package
+  but none for `kiln_plugin`, or one that can't be read, is Unknown:
+  "*id*: its affected versions of the plugin SDK can't be read." An older
+  notice without that field is read like Kiln's: "*id* names several
+  packages; whether it covers the plugin SDK can't be told."
 - **A version that can't be read is Unknown** ("Could not read this Kiln's
-  version."), but only while some notice names Kiln. A build without a
-  version reports `0.0.0`, which counts as unreadable.
+  version.", or "A security notice names the plugin SDK (kiln_plugin), but
+  the version this Kiln bundles can't be read."), but only while some notice
+  names that package. A build without a version reports `0.0.0`, which
+  counts as unreadable. A match on the other package still fails the line.
 
 **What it can't tell you.**
 
@@ -834,9 +853,6 @@ plugin. Then:
   release is cut, so a build from `main` that already has the fix still
   reports the affected version. Run a tagged release, or check the advisory
   against your commit.
-- **Notices that name `kiln_plugin` match nothing.** The plugin SDK is built
-  into Kiln, but neither this line nor **Installed plugins** reads its
-  version.
 - **A loose range errs on the strict side.** A notice whose affected range
   was never narrowed to exclude the fixed releases flags them as covered.
 
@@ -853,8 +869,10 @@ now** ([data flows](data-flows.md)).
 
 When a fresh answer shows the running Kiln covered, the server log says, once
 per request: "Kiln 1.8.0 is covered by security notice(s) GHSA-xxxx-xxxx-xxxx;
-update it (System, Updates)." It names only the notice ids, and it is
-written only while `KILN_UPDATE_CHECK` is on.
+update it (System, Updates)." When the bundled SDK is covered it says: "The
+plugin SDK this Kiln bundles (kiln_plugin 1.7.0) is covered by security
+notice(s) GHSA-xxxx-xxxx-xxxx; update Kiln (System, Updates)." It names only
+the notice ids, and it is written only while `KILN_UPDATE_CHECK` is on.
 
 #### Check whether a notice covers your Kiln
 
@@ -867,15 +885,18 @@ You need to be a platform administrator.
    `KILN_UPDATE_CHECK=false`.
 2. Read it. A covered version has a red **Security notice** badge, one line
    per notice with the release that fixes it, and an **Advisory *id*** link
-   to each notice. A notice that can't be matched has an **Unknown** badge.
-   A clean version has no badge.
+   to each notice. A notice on the bundled plugin SDK says "plugin SDK" in
+   its line. A notice that can't be matched has an **Unknown** badge. A clean
+   version has no badge. **How notices are matched** opens this section of
+   the guide.
 3. To ask past the cache, select **Check now**. It checks for updates and
    asks the notices feed again; a second press within a minute shows the
    answer already cached.
 4. If a notice covers you, read the advisory and update Kiln to the fixed
    release ([Updating a project to a release](releasing.md#updating-a-project-to-a-release)).
+   A notice on the SDK is fixed the same way: the SDK ships inside Kiln.
    After the deploy, the line reads "No published security notice covers
-   Kiln *version*."
+   Kiln *version* or the plugin SDK it bundles."
 
 | What you see | What it means |
 | --- | --- |
@@ -1106,8 +1127,6 @@ the same requests ([what is sent](data-flows.md)).
 
 ## What it does not check yet
 
-- Security notices for `kiln_plugin`, the plugin SDK built into Kiln:
-  neither notices line reads its version.
 - When an API key was last used.
 - Whether a connection actually negotiated post-quantum key exchange, and
   what the proxy in front of Kiln offers browsers. Both need a network call,

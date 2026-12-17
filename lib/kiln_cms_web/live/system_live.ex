@@ -48,7 +48,8 @@ defmodule KilnCMSWeb.SystemLive do
   ## Security notices for the core
 
   The Updates card also says whether a security notice kilncms.dev publishes
-  covers the running Kiln (#2522, `Kiln.SecurityNotices.Core`), in the words
+  covers the running Kiln (#2522, `Kiln.SecurityNotices.Core`) or the plugin
+  SDK it bundles (#2626, `Kiln.SecurityNotices.Sdk`), in the words
   of the `core.security_notices` posture check. It is read through
   `Kiln.SecurityNotices`, the fetch and cache the plugin health check shares,
   so the two make one request between them, and only while update checks are
@@ -65,6 +66,7 @@ defmodule KilnCMSWeb.SystemLive do
   alias Kiln.Plugins.Health.Report
   alias Kiln.SecurityNotices
   alias Kiln.SecurityNotices.Core
+  alias Kiln.SecurityNotices.Sdk
   alias Kiln.Updates
   alias Kiln.Version, as: Build
   alias KilnCMS.HTMLSanitizer
@@ -89,6 +91,7 @@ defmodule KilnCMSWeb.SystemLive do
        |> assign(:plugins, Plugins.manifests())
        |> assign(:image_backends?, Kiln.ImageBackend.Registry.installed() != [])
        |> assign(:plugin_badges_docs_url, Posture.docs_url("check-your-installed-plugins"))
+       |> assign(:core_notices_docs_url, Posture.docs_url("security-notices-for-kiln"))
        |> assign(:plugin_health_api_docs_url, @plugin_health_api_docs_url)
        |> assign(:update, :loading)
        |> assign(:flushed, nil)
@@ -174,7 +177,10 @@ defmodule KilnCMSWeb.SystemLive do
     |> start_async(:core_notices, fn -> place(SecurityNotices.fetch(opts)) end)
   end
 
-  defp place({:ok, notices}), do: Core.status(notices, Build.version())
+  defp place({:ok, notices}),
+    do:
+      {:placed, Core.status(notices, Build.version()), Sdk.status(notices, Health.sdk_version())}
+
   defp place(other), do: other
 
   # The cached answer when there is one (a disabled check and a deployment
@@ -583,6 +589,17 @@ defmodule KilnCMSWeb.SystemLive do
           >
             <h3 class="text-sm font-medium">{gettext("Security notices")}</h3>
             <.core_notices_status answer={@core_notices} />
+            <p class="mt-1 text-xs text-base-content/70">
+              <a
+                id="core-security-notices-guide"
+                href={@core_notices_docs_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                class="font-medium text-primary-ink hover:underline"
+              >
+                {gettext("How notices are matched")}
+              </a>
+            </p>
           </div>
         </section>
 
@@ -1125,15 +1142,16 @@ defmodule KilnCMSWeb.SystemLive do
   end
 
   # Placed: in the posture check's words, with each notice that covers this
-  # version linked through the one href policy this project keeps.
-  defp core_notices_status(%{answer: {:ok, status}} = assigns) do
-    result = CoreSecurityNotices.result({:ok, status})
+  # version, or the bundled SDK's, linked through the one href policy this
+  # project keeps.
+  defp core_notices_status(%{answer: {:placed, core, sdk}} = assigns) do
+    result = CoreSecurityNotices.result(core, sdk)
 
     assigns =
       assigns
       |> assign(:result, result)
       |> assign(:badge, core_notices_badge(result.status))
-      |> assign(:links, notice_links(status.affected ++ status.unplaceable))
+      |> assign(:links, notice_links(listed(core) ++ listed(sdk)))
 
     ~H"""
     <p class="mt-1 text-sm">
@@ -1162,12 +1180,6 @@ defmodule KilnCMSWeb.SystemLive do
     """
   end
 
-  defp core_notices_status(%{answer: {:error, :unknown_version}} = assigns) do
-    ~H"""
-    <p class="mt-1 text-sm text-base-content/70">{gettext("Could not read this Kiln's version.")}</p>
-    """
-  end
-
   defp core_notices_status(assigns) do
     ~H"""
     <p class="mt-1 text-sm text-base-content/70">
@@ -1182,9 +1194,15 @@ defmodule KilnCMSWeb.SystemLive do
   defp core_notices_badge(:unknown), do: {"outline", gettext("Unknown")}
   defp core_notices_badge(_pass), do: nil
 
-  # Advisory links, each through the one href policy this project keeps.
+  defp listed({:ok, status}), do: status.affected ++ status.unplaceable
+  defp listed(_unknown_version), do: []
+
+  # Advisory links, each through the one href policy this project keeps. A
+  # notice naming both the core and the SDK is linked once.
   defp notice_links(notices) do
-    Enum.flat_map(notices, fn notice ->
+    notices
+    |> Enum.uniq_by(& &1.id)
+    |> Enum.flat_map(fn notice ->
       case HTMLSanitizer.safe_href(notice.url) do
         nil -> []
         href -> [{notice.id, href}]
