@@ -61,6 +61,10 @@ Long form: [docs/changelog/unreleased.md](docs/changelog/unreleased.md) —
 the Unreleased entries as they were written when each change merged.
 Every summary line below that was shortened links to its own entry there.
 
+### Security
+
+- **A GraphQL request could make `absinthe` process its variable values over and over, tying up the server; upgraded `absinthe` 1.14.1 → 1.14.2 to clear it (GHSA-qxc5-q82w-4wjr / EEF-CVE-2026-149194, high).** Kiln's `/gql` endpoint runs on absinthe and takes anonymous requests, so treat it as reachable on any deployment that serves GraphQL. Lock-only; no setting, no migration. ([advisory](https://github.com/advisories/GHSA-qxc5-q82w-4wjr))
+
 ### Changed
 
 - **Account administration, policy matrix and threat model: how invitation mail is budgeted per site under a per-address ceiling across sites (shipped in 1.16.1), and the `invitation_site_mail_budget` and `invitation_tenant_ceiling` settings. Docs only.**
