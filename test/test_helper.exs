@@ -10,6 +10,16 @@
 # that could silently disagree.
 Code.require_file(Path.expand("../config/strict_test_flag.exs", __DIR__))
 
+# The ML-KEM tests (#2224, #3824) skip on an OTP whose crypto NIF was built
+# against OpenSSL older than 3.5, as CI's own is. The `ml_kem` CI job runs them
+# on the release image's builder, and sets KILN_REQUIRE_ML_KEM=1 so a builder
+# that lost ML-KEM fails the run instead of skipping its way to green (#3851).
+if System.get_env("KILN_REQUIRE_ML_KEM") in ~w(1 true yes on) and
+     not KilnCMS.Backups.Crypt.available?() do
+  raise "KILN_REQUIRE_ML_KEM is set, but this OTP's :crypto has no ML-KEM-768 " <>
+          "(#{inspect(:crypto.info_lib())}): the ML-KEM tests would skip"
+end
+
 # In-app backups (#484) really shell out to pg_dump/pg_restore — a mocked
 # backup proves nothing, since the whole premise is that the file it writes is
 # one `scripts/restore.sh` can restore. Where the client tools are missing (or
