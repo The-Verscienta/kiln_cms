@@ -145,6 +145,10 @@ defmodule KilnCMS.CMS.Preparations.CustomFieldQuery do
   @scalar_list_types ScalarLists.types()
   @typed_list_types ScalarLists.typed()
 
+  # Every `multiple` field `Lists` filters: the scalar lists and a list of
+  # people (`KilnCMS.CMS.PeopleLists`, #2681), whose items are account ids.
+  @item_list_types @scalar_list_types ++ [:user]
+
   # `custom_filter` groups (#2355).
   @max_group_depth 4
   @max_group_members 50
@@ -639,7 +643,7 @@ defmodule KilnCMS.CMS.Preparations.CustomFieldQuery do
   # A list of scalars (#2289) takes the membership operators, `has*` and
   # `count` included; `null` is the same question as on any field.
   defp relation_or_condition(%{field_type: type, multiple: true} = definition, op, raw, _ctx)
-       when type in @scalar_list_types do
+       when type in @item_list_types do
     case normalize_op(op) do
       "null" -> condition(definition, "null", raw)
       op -> Lists.condition(definition, op, raw)
@@ -1391,7 +1395,7 @@ defmodule KilnCMS.CMS.Preparations.CustomFieldQuery do
       actual == given ->
         :ok
 
-      actual == :list and definition.field_type in @scalar_list_types ->
+      actual == :list and definition.field_type in @item_list_types ->
         list_kind(definition, kind, given, ops, spelling)
 
       actual in [:string, :int, :float, :boolean, :date, :datetime] ->
@@ -1536,7 +1540,7 @@ defmodule KilnCMS.CMS.Preparations.CustomFieldQuery do
       when type in [:geolocation, :group, :flexible, :json, :range, :key_value, :link, :address] ->
         invalid(query, :custom_sort, "custom field #{inspect(name)} (#{type}) is not sortable")
 
-      {:ok, %{field_type: type, multiple: true}} when type in @scalar_list_types ->
+      {:ok, %{field_type: type, multiple: true}} when type in @item_list_types ->
         invalid(query, :custom_sort, "custom field #{inspect(name)} (a list) is not sortable")
 
       {:ok, definition} ->

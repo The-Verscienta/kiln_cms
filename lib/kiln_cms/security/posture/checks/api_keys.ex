@@ -13,9 +13,14 @@ defmodule KilnCMS.Security.Posture.Checks.ApiKeys do
   not change the result: a passing or warning report names them and says
   how many there are (`live_writes_keys`), so an operator can see which
   keys may change the public site over MCP at once. Warns for a key
-  created more than #{180} days ago (age stands in for "unused" until keys
-  record their last use) or expiring more than #{365} days from now. No valid
-  key is `:n_a`.
+  unused for #{90} days or more (#2523: its `last_used_at`, or its
+  `created_at` when it has never been used since last use was recorded) or
+  expiring more than #{365} days from now. No valid key is `:n_a`.
+
+  Facts are additive: `unused_for_90_days` counts the unused keys, and
+  `older_than_180_days` (keys created over 180 days ago, the finding before
+  #2523) is still reported for readers that use it, though it no longer
+  changes the result.
 
   A key whose scope this release does not know (#2604: minted by a newer
   release, met after a rollback or during a rolling deploy) does not sign in
@@ -37,6 +42,7 @@ defmodule KilnCMS.Security.Posture.Checks.ApiKeys do
   alias KilnCMS.Security.Posture
 
   @old_days 180
+  @unused_days 90
   @long_lived_days 365
 
   @impl Kiln.Security.Check
@@ -84,8 +90,9 @@ defmodule KilnCMS.Security.Posture.Checks.ApiKeys do
       Enum.filter(keys, &KilnCMS.Accounts.Checks.McpKeyWithoutLiveWrites.live_writes?/1)
 
     old = Enum.filter(keys, &older_than?(&1.created_at, now, @old_days))
+    unused = Enum.filter(keys, &unused?(&1, now))
     long_lived = Enum.filter(keys, &later_than?(&1.expires_at, now, @long_lived_days))
-    review = Enum.uniq_by(old ++ long_lived ++ unrecognized, & &1.id)
+    review = Enum.uniq_by(unused ++ long_lived ++ unrecognized, & &1.id)
 
     opts = [
       fix_path: "/editor/api-keys",
@@ -96,6 +103,7 @@ defmodule KilnCMS.Security.Posture.Checks.ApiKeys do
         admin_live_writes: Enum.count(admin_write, & &1.live_writes),
         live_writes_keys: length(live_writes),
         older_than_180_days: length(old),
+        unused_for_90_days: length(unused),
         expiring_after_365_days: length(long_lived),
         unrecognized_scope_keys: length(unrecognized)
       }
@@ -119,15 +127,15 @@ defmodule KilnCMS.Security.Posture.Checks.ApiKeys do
 
       review != [] ->
         warn(
-          warning(old ++ long_lived, unrecognized) <> live_writes_note(live_writes),
+          warning(unused ++ long_lived, unrecognized) <> live_writes_note(live_writes),
           Keyword.put(opts, :details, labels(Enum.uniq_by(review ++ live_writes, & &1.id)))
         )
 
       true ->
         pass(
           ngettext(
-            "%{count} valid key, none of them an administrator's write key, old or long-lived.",
-            "%{count} valid keys, none of them an administrator's write key, old or long-lived.",
+            "%{count} valid key, none of them an administrator's write key, unused or long-lived.",
+            "%{count} valid keys, none of them an administrator's write key, unused or long-lived.",
             length(keys)
           ) <> live_writes_note(live_writes),
           live_writes_details(opts, live_writes)
@@ -136,10 +144,7 @@ defmodule KilnCMS.Security.Posture.Checks.ApiKeys do
   end
 
   defp warning(_aged, []),
-    do:
-      gettext(
-        "Some keys are over 180 days old (their age stands in for last use, which keys don't record yet) or expire more than a year from now."
-      )
+    do: gettext("Some keys have not been used for 90 days or expire more than a year from now.")
 
   defp warning([], unrecognized),
     do: unrecognized_warning(unrecognized)
@@ -147,7 +152,7 @@ defmodule KilnCMS.Security.Posture.Checks.ApiKeys do
   defp warning(_aged, unrecognized),
     do:
       gettext(
-        "%{unrecognized} Some keys are also over 180 days old (their age stands in for last use, which keys don't record yet) or expire more than a year from now.",
+        "%{unrecognized} Some keys have also not been used for 90 days or expire more than a year from now.",
         unrecognized: unrecognized_warning(unrecognized)
       )
 
@@ -185,6 +190,10 @@ defmodule KilnCMS.Security.Posture.Checks.ApiKeys do
   end
 
   defp admin_owner?(_no_user), do: false
+
+  # Unused (#2523): not used for the window, or never used and created
+  # before it, `coalesce(last_used_at, created_at)`.
+  defp unused?(key, now), do: older_than?(key.last_used_at || key.created_at, now, @unused_days)
 
   defp older_than?(%DateTime{} = at, now, days),
     do: DateTime.compare(at, DateTime.add(now, -days, :day)) == :lt

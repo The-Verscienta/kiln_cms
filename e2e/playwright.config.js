@@ -54,12 +54,12 @@ module.exports = defineConfig({
   },
   // Use Playwright's bundled Chromium (no system Chrome required).
   //
-  // WebKit runs three specs, not the suite: `focus_trap.spec.js` is about where
+  // WebKit runs four specs, not the suite: `focus_trap.spec.js` is about where
   // `document.activeElement` lands, and Safari not focusing a `<button>` on
   // click is the case that motivated #1046 — a Chromium-only run would leave
   // the reported symptom untested; `csp.spec.js` is about how the engine
-  // matches a CSP source (see its project below), and
-  // `form_redirects.spec.js` (see its). The rest of the journeys are
+  // matches a CSP source (see its project below), and `form_redirects.spec.js`
+  // and `field_layout.spec.js` (see theirs). The rest of the journeys are
   // engine-agnostic and doubling their runtime buys nothing.
   projects: [
     {
@@ -85,6 +85,15 @@ module.exports = defineConfig({
     {
       name: "webkit-form-redirects",
       testMatch: /form_redirects\.spec\.js/,
+      use: { browserName: "webkit", viewport: { width: 1280, height: 900 } },
+    },
+    // `field_layout.spec.js` (#2654): the field grid's breakpoint, the tab
+    // keys and the reveal of a required field hidden in a closed tab or
+    // accordion lean on the engine's layout, focus and `invalid` event, so
+    // they are checked in Safari's engine too.
+    {
+      name: "webkit-field-layout",
+      testMatch: /field_layout\.spec\.js/,
       use: { browserName: "webkit", viewport: { width: 1280, height: 900 } },
     },
     // Firefox only when it's asked for, so a machine or CI job that hasn't

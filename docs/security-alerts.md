@@ -108,7 +108,11 @@ role there is admin, standing or by a live temporary grant, that is not a
 platform admin, has not been erased, and is not
 [held after a database restore](account-administration.md#approve-accounts-held-after-a-restore).
 Editors, viewers, admins of other sites and anonymous visitors never get an
-alert. A held platform admin gets no platform alerts or notices either, until
+alert. One site kind skips the bell and email columns: `registration_pending`
+goes only to the site's subscribed endpoints, whatever the delivery setting,
+because the site's standing admins already get the
+[registration notice](account-administration.md#get-told-when-someone-is-waiting)
+by bell and email. A held platform admin gets no platform alerts or notices either, until
 it is approved: a held account can't sign in to act on one, and the restore
 may have brought back an admin whose access was removed after the backup. So
 a site whose own admins are all held sends its alerts to the platform admins.
@@ -788,6 +792,31 @@ and no summary. The payload of the ones that are delivered is unchanged; the
 `source` key the security log gives an automatic rule's refusal never reaches
 a webhook.
 
+A `security.form_held_wrong_host` alert's `event` is the form's
+`form_entry_held_wrong_host` event: no person and no address, the form as its
+target, and the form's id and slug, never the entry's values or the host the
+check was solved on:
+
+```jsonc
+// data.event of a security.form_held_wrong_host alert
+{
+  "id": "1b7d…",
+  "type": "form_entry_held_wrong_host",
+  "actor_id": null,
+  "target_type": "form",
+  "target_id": "5e02…",
+  "ip": null,
+  "metadata": { "form_id": "5e02…", "form_slug": "contact" }
+}
+```
+
+A `security.registration_pending` alert's `event` is either
+`registration_confirmed` (an applicant waiting on the site confirmed their
+address; the applicant is the target, and the metadata is empty) or
+`registration_queued` with `metadata.method` `"site_sso"` (the site's own
+single sign-on queued a new account). Neither names the applicant's address:
+look them up on **Registrations**.
+
 A **summary** adds `window` and `count` (the window's total) and has no
 `event`:
 
@@ -960,6 +989,7 @@ What can go wrong:
     or **Requests from blocked addresses** (then labeled **Blocked
     addresses**) is turned off;
   - platform admins get `api_key_rate_limited`.
+
   During a rolling deploy, a `blocked_ip` or `api_key_rate_limited` alert
   that a node still on the previous release picks up is logged as "Security
   alert … names an unknown kind; not sent." and stamped, so it is lost.

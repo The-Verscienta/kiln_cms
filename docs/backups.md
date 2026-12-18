@@ -7574,12 +7574,17 @@ file> to decrypt it", and that is not a failure.
   does for a plaintext backup. It prints
   `dump: ok (decrypted with the key from BACKUP_ENCRYPTION_KEY_FILE)`, and
   the same line for `media`. Nothing decrypted is written to disk. It needs
-  `age` 1.3 or later on the host, and fails with the messages listed under
-  [Restoring an encrypted backup](#restoring-an-encrypted-backup) for a
-  wrong key, a damaged file, or a missing or old `age`. Setting both
-  variables, or a `BACKUP_ENCRYPTION_KEY_FILE` that names no readable file,
-  fails `verify` once it finds an encrypted file; a directory of plaintext
-  backups is verified as before.
+  `age` 1.3 or later on the host. A wrong key or a damaged file fails with
+  the same `could not decrypt <file>: …` messages `restore.sh` gives
+  ([Restoring an encrypted backup](#restoring-an-encrypted-backup)), without
+  the "nothing was restored" ending. A missing `age` fails with
+  `BACKUP_ENCRYPTION_KEY_FILE is set, so verify decrypts, but age is not installed: …`
+  (or `BACKUP_ENCRYPTION_KEY is set, …`), and an old one with
+  `this age (…) cannot read post-quantum keys: verify needs age 1.3 or later`.
+  Setting both variables, or a `BACKUP_ENCRYPTION_KEY_FILE` that names no
+  readable file, fails `verify` as soon as the backup directory holds any
+  encrypted dump or media file, even an older one than the backup it
+  checks; a directory of plaintext backups only is verified as before.
 - **Without a key** (recipient mode, or a host that holds none), it checks
   the sidecar only, and prints
   `dump: encrypted (age), and this host has no key (BACKUP_ENCRYPTION_KEY_FILE): checksum only`.

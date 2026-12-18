@@ -112,6 +112,11 @@ msgstr "%{item} ne fait pas partie des enregistrements acceptés par ce champ."
 
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex
 #, elixir-autogen, elixir-format
+msgid "%{item} must be a person on this site"
+msgstr "%{item} doit être une personne de ce site"
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
 msgid "%{item} no longer exists or can't be linked — remove it from the list"
 msgstr "%{item} n'existe plus ou ne peut pas être lié — retirez-le de la liste"
 

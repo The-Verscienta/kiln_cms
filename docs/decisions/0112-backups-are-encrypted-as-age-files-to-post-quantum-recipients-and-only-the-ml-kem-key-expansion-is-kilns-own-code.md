@@ -303,7 +303,7 @@ in-app ones.
      whose job name and `state.json` disagree on encryption fails the
      backup.
    - **Residual.** A node on an older release ignores the setting for the
-     backups it starts or resumes itself; so does a rollback to 1.16.x with
+     backups it starts or resumes itself; so does a rollback to 1.17.x with
      the setting kept. Operators turn encryption on once every node runs a
      release that encrypts, and don't resume an encrypted backup from an
      older node.

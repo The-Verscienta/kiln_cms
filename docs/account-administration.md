@@ -1283,7 +1283,8 @@ checkboxes and no bulk controls.
 **Every unconfirmed row older than N days.**
 
 1. Under **Email not confirmed yet**, enter the number of days in
-   **Older than (days)** (1 to 365; 7 to start with).
+   **Older than (days)** (1 to 365; 7 to start with). The field is shown
+   only while that list has rows.
 2. Click **Reject unconfirmed** and confirm. Only applicants who never
    confirmed their address and registered more than that many days ago are
    rejected. A confirmed applicant is never rejected this way, even one who
@@ -1307,6 +1308,21 @@ rejected* entry in the security log, with `bulk` `true`.
 
 Waiting rows don't expire on their own yet; a scheduled clean-up needs a
 per-site setting of its own and is planned separately.
+
+What can go wrong:
+
+- **"Enter a number of days from 1 to 365."** The days field was empty, not
+  a whole number, or outside that range. Nothing was rejected.
+- **"You don't have permission to decide registrations on this site."**
+  Your tier on the site was lowered, or became a temporary one, after the
+  page loaded. Nothing was rejected if it happened before the run started;
+  if it happened part-way, the rows already rejected stay rejected and the
+  rest are counted as skipped.
+- **"The bulk rejection stopped before it finished. Rows already rejected
+  stay rejected; the lists below are up to date."** The run crashed
+  part-way. Each row is its own
+  transaction, so nothing is half-rejected. Check the lists and run it
+  again for what is left.
 
 ### Get told when someone is waiting
 
@@ -1353,7 +1369,8 @@ on another site's console lands on the right **Registrations** page (#2515).
 Notices written before this release keep their old link, to the current
 host.
 
-**A security alert too, for webhooks.** Each confirmation also raises the
+**A security alert too, for webhooks.** Each confirmation, and each new
+account the site's own single sign-on queues, also raises the
 site's `registration_pending` [security alert](security-alerts.md), which is
 sent only to webhook endpoints that tick `security.registration_pending`: you
 already have the notice and the email, so the alert adds neither.
@@ -1465,7 +1482,8 @@ someone** on Registrations and in **Add or invite** on Team, typing an
 address whose registration on this site was rejected shows "This address's
 registration here was rejected. If they accept the invitation, they join
 anyway." (on Team: "Adding them, or their accepting an invitation, lets them
-in anyway."). Sending it says so again in the confirmation. Its row under
+in anyway."). After you send it, the message that confirms it was sent
+repeats the warning. Its row under
 **Pending invitations** carries a **Rejected here** badge, and **Resend**
 asks first, with the same warning. Resending any other invitation asks too:
 "Send the invitation to (address) again? The old link stops working." You
@@ -1612,8 +1630,11 @@ Accounts.approve_registration(entry.membership, %{}, actor: admin)
 - A refused decision is `{:error, %Ash.Error.Invalid{}}` carrying a
   `KilnCMS.Accounts.Errors.RegistrationRefused`. `RegistrationRefused.reason/1`
   returns `:not_pending` (already decided), `:unconfirmed` or `:erased`
-  (approving an erased account), and `:rejected_after_invitation` from
-  `approve_registration_by_invitation` (below). The same error
+  (approving an erased account), `:rejected_after_invitation` and
+  `:invitation_mismatch` from `approve_registration_by_invitation` (below),
+  and `:confirmed` from a bulk run's unconfirmed-only rejection when the
+  applicant confirmed after the run picked the row (counted as skipped, not
+  returned). The same error
   carries `:settings_unavailable` on a refused sign-up and `:not_approved` on
   a refused paid-membership start.
 - `save_site_registration/2` also takes `approval_for_site_sso`, the
@@ -1656,11 +1677,20 @@ Accounts.approve_registration(entry.membership, %{}, actor: admin)
 - `Registrations.bulk_reject(site, mode, actor: admin)` rejects many rows
   ([Reject many registrations at once](#reject-many-registrations-at-once)):
   `mode` is `{:ids, membership_ids}` or `{:unconfirmed_older_than, days}`
-  (1 to 365). Options: `:context`, and `erase?: true` to ask for the erasure
-  of unconfirmed accounts. It returns `{:ok, %{rejected: n, erased: e, kept:
+  (1 to 365; any other mode raises `ArgumentError`). Options: `:context`,
+  and `erase?: true` to ask for the erasure of unconfirmed accounts. It
+  returns `{:ok, %{rejected: n, erased: e, kept:
   k, skipped: s, erasure_refused: r, more?: boolean}}`, or `{:error,
   %Ash.Error.Forbidden{}}` with nothing rejected for anyone but a standing
   admin of the site. `Registrations.bulk_cap/0` (100) rows at most per call.
+  Each row's rejection is authorized again; a policy refusal part-way stops
+  the run and returns `{:ok, result}` with the rows not reached counted in
+  `skipped` (an error only when nothing was rejected yet):
+
+  ```elixir
+  Registrations.bulk_reject(site, {:unconfirmed_older_than, 30}, actor: admin)
+  #=> {:ok, %{rejected: 12, erased: 0, kept: 12, skipped: 1, erasure_refused: 0, more?: false}}
+  ```
 - A decision from code mails the applicant exactly as the page does
   ([What the applicant is told](#what-the-applicant-is-told)), after the
   commit.

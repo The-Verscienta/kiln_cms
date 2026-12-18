@@ -73,8 +73,9 @@ too if your network has IPv6.
 
 1. Open **Admin allowlist** under **Configure → Sign-in & access** in the
    console sidebar, or go to `/editor/admin-allowlist`. The page reads "Off:
-   people can sign in from any network." and shows **Your address** with the
-   address Kiln sees you at.
+   people can sign in from any network." and shows the address Kiln sees you
+   at, for example "Your address: 203.0.113.7 (included)", with a note on
+   whether you are connected over IPv4 or IPv6.
 2. If the page shows **Kiln can't see your real address.**, stop here and fix
    your proxy settings first (see "Behind a proxy" below). **Save** is
    disabled until then.
@@ -171,8 +172,7 @@ The messages are shown in the console language (English, Spanish, French).
 | `<entry>` is not an IP address or range. | Not an address. Leading zeros in an octet (`010.0.0.1`) are refused. |
 | `<entry>` is too broad: use at least /8 for IPv4 or /16 for IPv6. | A range that wide admits a large part of the internet. `0.0.0.0/0` and `::/0` land here. |
 | `<entry>` includes loopback (127.0.0.0/8 or ::1), which can't be listed. | Behind a proxy on the same machine that is not declared, every request arrives from `127.0.0.1`, so listing loopback would admit everyone. |
-
-A list holds at most **100** entries; use ranges if you need more.
+| The list can hold at most 100 entries. | A list holds at most **100** entries; use ranges if you need more. |
 
 ### The lock-out check
 
@@ -292,7 +292,9 @@ for this request: ...`, at most once a minute per node.
 
 If a list shuts out every admin (the office changed providers, the VPN's exit
 address moved), an operator with access to the server can get them back in.
-Pick the first route that is available to you.
+Pick the first route that is available to you. The allowlist page links here
+("Locked out? An operator can widen or clear the list from the server.",
+then **Recovering from a lock-out**, which opens this section in a new tab).
 
 ### With a shell on the running release
 
@@ -412,7 +414,7 @@ production build; in development set the same thing from IEx.
 | "Temporarily unavailable" (`503`) on the console and sign-in | The list could not be read. Check the database and the log line above. The public site is unaffected. |
 | A console page reloads by itself every few minutes | The live connection can't see your address, so it is re-checked by a page load after 5 minutes (see "On Fly.io and DigitalOcean App Platform"). On Fly.io or App Platform, check that `CLIENT_IP_HEADER` is set and honoured (the log says so once if it is refused). |
 | Collaborative editing will not connect while the list is on | The socket can't see your address, or your address is not listed. On Fly.io or App Platform, check `CLIENT_IP_HEADER` as above. |
-| On Fly.io or App Platform, the console worked before an upgrade and now says "Not available from this network" when a page connects | Since #2494 the live connection is judged on your own address too, not only the page load's. A dual-stack network may load the page over IPv4 and connect over IPv6: list both. |
+| On Fly.io or App Platform, the console worked before an upgrade and now a page loads, then turns into "Access denied" (Error 403) or "Not available from this network" | Since #2494 the live connection is judged on your own address too, not only the page load's. A dual-stack network may load the page over IPv4 and connect over IPv6; while only the page's address is listed you get the generic "Access denied" page. List both. |
 | A member says they cannot sign in any more | Member sign-in is restricted too. Add their network, or clear **Also restrict sign-in** (see "Let members sign in from anywhere"). |
 | A mobile app or a site front end gets `403` `network_not_allowed` from `/api/auth/sign_in` | Headless sign-in is restricted too. Clear **Also restrict sign-in**, or add the app's network. |
 | An admin signs in from home and the console says "Not available from this network" | Expected with **Also restrict sign-in** off: sign-in is open, the console is not. |

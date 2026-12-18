@@ -950,6 +950,7 @@ by name; see [The system actor](#the-system-actor).
 | `reset_second_factor` | ✅ standing admin only, with their own second factor; refuses their own account, an erased one, a platform admin's (standing or temporary, #3844), one that is not a member of the site in the action context, and one with nothing to reset | ❌ | ❌ | ❌ |
 | `reset_second_factor_from_server` | ❌ | ❌ | ❌ | ❌ (⚙️ system actor, `:release_second_factor_reset`; `KilnCMS.Release.reset_second_factor/2`) |
 | `restore_held_accounts` (read) | ✅ (admin bypass only) | ❌ | ❌ | ❌ |
+| `known_device_stamp` (read) | ✅ (admin bypass only) | ❌ | ❌ | ❌ (⚙️ system actor, `:known_device`; `KilnCMS.Accounts.KnownDevice`, on the sign-in page) |
 | `anonymize` | ✅ | ❌ | ❌ | ❌ (⚙️ system actor, `:registrations`, guarded) |
 | `expire_role_grant` | ✅ | ❌ | ❌ | ❌ (⚙️ AshOban sweep) |
 | auth flows (sign-in, register, reset) | ✅ | ✅ | ✅ | ✅ (AshAuthentication bypass) |
@@ -1236,6 +1237,11 @@ Scoping resolution itself reads roles as the **system** (`authorize?: false`).
 
 `for_user` and `revoke` also admit the invitations system actor, for an
 invitation taking over an unconfirmed account (#2453).
+
+`touch_last_used` (#2523) is bookkeeping and `forbid_if always()`, admins
+included: `KilnCMS.Accounts.ApiKeyUse` calls it with `authorize?: false` once a
+key has authenticated a request, and it sets `last_used_at`, at most once an
+hour per key and never on a revoked key.
 
 `create` accepts `live_writes` (default `false`), and refuses it as `true` on
 any `access` but `:read_write` (`Validations.LiveWritesKey`: "only a read +

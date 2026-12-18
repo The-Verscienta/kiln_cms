@@ -1,8 +1,8 @@
 defmodule KilnCMS.Security.Posture.Checks.ApiKeysTest do
   @moduledoc """
   `core.api_keys` (#2252) against real keys: a narrow, short-lived key passes,
-  and each change below turns it. The age rule is exercised by moving the
-  report's `now`, not the key's timestamps.
+  and each change below turns it. The unused rule is exercised by moving the
+  report's `now`, and by setting `last_used_at` directly.
   """
   use KilnCMS.DataCase, async: true
 
@@ -129,16 +129,45 @@ defmodule KilnCMS.Security.Posture.Checks.ApiKeysTest do
     assert %{status: :n_a} = run()
   end
 
-  test "a key over 180 days old warns", %{operator: operator} do
-    mint!(user(:editor), operator, %{expires_at: DateTime.add(DateTime.utc_now(), 300, :day)})
+  # #2523: unused means `coalesce(last_used_at, created_at)` over 90 days ago.
+  test "a key never used for 90 days warns", %{operator: operator} do
+    key =
+      mint!(user(:editor), operator, %{expires_at: DateTime.add(DateTime.utc_now(), 300, :day)})
 
-    assert %{status: :pass} = run()
+    assert %{status: :pass, facts: %{unused_for_90_days: 0}} = run()
 
-    later = DateTime.add(DateTime.utc_now(), 200, :day)
-    result = run(now: later)
+    result = run(now: DateTime.add(DateTime.utc_now(), 100, :day))
     assert result.status == :warn
+    assert result.facts.unused_for_90_days == 1
+    # Additive: the age count is still reported, and the key is under 180 days.
+    assert result.facts.older_than_180_days == 0
+    assert result.summary =~ "not been used for 90 days"
+    assert [detail] = result.details
+    assert detail =~ key.name
+  end
+
+  test "a recent use keeps an old key passing; its age alone no longer warns",
+       %{operator: operator} do
+    key =
+      mint!(user(:editor), operator, %{expires_at: DateTime.add(DateTime.utc_now(), 300, :day)})
+
+    now = DateTime.add(DateTime.utc_now(), 200, :day)
+    used_at(key, DateTime.add(now, -30, :day))
+
+    result = run(now: now)
+    assert result.status == :pass
     assert result.facts.older_than_180_days == 1
-    assert result.summary =~ "last use"
+    assert result.facts.unused_for_90_days == 0
+
+    used_at(key, DateTime.add(now, -91, :day))
+    assert %{status: :warn, facts: %{unused_for_90_days: 1}} = run(now: now)
+  end
+
+  defp used_at(key, at) do
+    KilnCMS.Repo.query!("UPDATE api_keys SET last_used_at = $1 WHERE id = $2", [
+      at,
+      Ecto.UUID.dump!(key.id)
+    ])
   end
 
   test "a key expiring more than a year out warns", %{operator: operator} do

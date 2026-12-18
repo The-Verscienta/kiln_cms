@@ -239,8 +239,8 @@ Notes:
 
 An operator can ask for a human-verification check (Cloudflare Turnstile,
 Google reCAPTCHA v2 or a plugin's provider) on password sign-in once
-an email address or an IP address has had too many attempts
-([Human verification](human-verification.md)). **`POST /api/auth/sign_in` is
+an email address, an IP address or (for an IPv6 client) its network has had
+too many attempts ([Human verification](human-verification.md)). **`POST /api/auth/sign_in` is
 only challenged when the operator also sets `CHALLENGE_API_SIGN_IN=true`.**
 With that off, which is the default, the endpoint never asks for a check and
 none of the responses below occur.
@@ -776,6 +776,17 @@ curl -s 'http://localhost:4000/api/json/posts' \
   owner's key with such a scope reads *Expired*, like any other erased
   owner's key. To keep a service working after a rollback, mint it a new key
   with a scope this release offers.
+- Each key records when it was **last used**: the last request it
+  authenticated, on any surface (JSON:API, GraphQL, `/mcp`, the change feed,
+  the bridge socket, `POST /api/keys/rotate`), written **at most once an hour**
+  per key. `/editor/api-keys` shows it in the **Last used** column (*Never*
+  for a key not used since the column was added in #2523, and for a rotated
+  key's fresh successor). The security posture page's API keys check flags a
+  key not used for 90 days ([security-posture.md](security-posture.md)).
+  Recording it never fails a request. The first request per key each hour
+  makes one short inline write; if the database is slow that request waits
+  for it, at most about a second. A failed write is tried again a minute
+  later.
 - A **drafts-only** (`draft_write`) key minted with a self-rotation window can
   renew itself: `POST /api/keys/rotate` with the key as the bearer returns a
   fresh key of the same account, scope and name and revokes the old one. See

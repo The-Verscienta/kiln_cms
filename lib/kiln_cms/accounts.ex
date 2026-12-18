@@ -234,6 +234,8 @@ defmodule KilnCMS.Accounts do
       define :rotate_api_key, action: :rotate
       define :retire_rotated_api_key, action: :retire_rotated
       define :list_live_api_keys_in_lineage, action: :live_in_lineage, args: [:lineage_id]
+      # Bookkeeping (#2523), `authorize?: false` from `KilnCMS.Accounts.ApiKeyUse` only.
+      define :touch_api_key_last_used, action: :touch_last_used
     end
 
     # The `Idempotency-Key` ledger (`KilnCMSWeb.Plugs.Idempotency`). Every

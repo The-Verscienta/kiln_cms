@@ -3344,6 +3344,9 @@ defmodule KilnCMSWeb.EditorLive do
 
   # The chip's short operator: symbols for ranges, words where a symbol reads
   # oddly (a day range is "from"/"until", a substring is "contains").
+  defp op_symbol(_type, "has"), do: gettext("has")
+  defp op_symbol(_type, "has_none"), do: gettext("doesn't have")
+  defp op_symbol(_type, "count"), do: gettext("item count =")
   defp op_symbol(_type, "gt"), do: ">"
   defp op_symbol(type, "gte") when type in [:date, :datetime], do: gettext("from")
   defp op_symbol(_type, "gte"), do: "≥"
@@ -3364,6 +3367,9 @@ defmodule KilnCMSWeb.EditorLive do
   defp op_option_label(_type, "lte"), do: gettext("At most")
   defp op_option_label(_type, "contains"), do: gettext("Contains")
   defp op_option_label(_type, "null"), do: gettext("Empty or not")
+  defp op_option_label(_type, "has"), do: gettext("Has")
+  defp op_option_label(_type, "has_none"), do: gettext("Doesn't have")
+  defp op_option_label(_type, "count"), do: gettext("Number of items")
 
   defp sortable_options(options),
     do: Enum.filter(options, &KilnCMS.CMS.ListFieldQuery.sortable?/1)
@@ -3393,6 +3399,10 @@ defmodule KilnCMSWeb.EditorLive do
   # `{input type, extra attrs, select options or nil}`.
   defp value_control(_definition, "null"),
     do: {"select", [], [{gettext("Empty"), "true"}, {gettext("Has a value"), "false"}]}
+
+  # A list's item count (#2679) is a whole number whatever its items are.
+  defp value_control(_definition, "count"),
+    do: {"number", [min: "0", step: "1"], nil}
 
   defp value_control(definition, _op), do: value_control_for(list_type(definition), definition)
 

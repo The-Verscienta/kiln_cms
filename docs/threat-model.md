@@ -874,8 +874,9 @@ sign-in route to listed networks at `/editor/admin-allowlist`; see
   1. **Stamp-vouched socket joins.** Where the socket cannot see the client
      (a proxy that sets only `Forwarded:`, or a request on Fly.io or App
      Platform that arrived without the platform's header; since #2494 the
-     endpoint otherwise copies that header for sockets, ADR 0115), a join is admitted on the address the
-     HTTP gate stamped into the page's signed LiveView session. A session
+     endpoint otherwise copies that header for sockets, ADR 0115), a join is
+     admitted on the address the HTTP gate stamped into the page's signed
+     LiveView session. A session
      token carried to another network, or scraped from a page, can join for up
      to **5 minutes** after the HTTP load that stamped it; after that the join
      is refused and the page must reload over HTTP.
@@ -884,6 +885,9 @@ sign-in route to listed networks at `/editor/admin-allowlist`; see
      platform's private network (another app in the same Fly.io organization,
      a Railway project's private network) can reach the app directly, set the
      header to a listed address and bypass the list.
+     Since #2494 that holds for socket joins and `/ws/collab` as well as
+     HTTP: the endpoint's `x-kiln-client-ip` copy carries whatever the
+     platform header said.
   3. **Long-poll keeps its first connect info.** The LiveView long-poll
      transport evaluates `connect_info` on the first poll; later polls from a
      different address are not re-checked until the session reconnects.
@@ -1807,8 +1811,9 @@ for providers.
   is typed (tested with `EnumerationAssertions`). The sign-in page's
   preshow reads only whether the browser holds any entry for the site. The
   value reaches `SignInLive` in its LiveView session, in the page HTML,
-  which is why it is encrypted and why the `:browser_auth` scope is
-  `private, no-store`.
+  which is why it is encrypted and why the sign-in routes' scope (the one
+  behind `:sign_in_allowlist`) pipes through `:no_store`
+  (`cache-control: private, no-store`).
 - **Races.** Free attempts are spent with one atomic increment-and-compare per
   axis, so a burst at the start of a window cannot all skip the check; at most
   the threshold's worth do.
@@ -2106,8 +2111,9 @@ for providers.
      signed in to that account before.
   14. **A known-device cookie outlives sign-outs.** Its stamp covers the
      password, the authenticator-app enrolment, erasure and the email, not
-     passkeys or sessions, so the account's **Sign out everywhere**, a
-     site's **Sign out everyone** and the operator's sign-out on every site
+     passkeys or sessions, so a person's own **Sign out of all other
+     sessions**, a platform admin's **Sign out everywhere** for the account,
+     a site's **Sign out everyone** and **Sign out everyone on every site**
      leave it vouching. It signs nobody in and restores, for its own
      account only, what that account had before crowd pressure began; a
      password change, the remedy for a compromised account, voids it.
@@ -2645,7 +2651,9 @@ creates an account and grants a site tier.
   membership** and a legacy `User.role` of `:editor` or `:admin` accepting a
   lower-tier invitation to the default site (#2574): the legacy tier is carried
   into a default-site membership first (`Invitations.carry_legacy_tier/5`,
-  audited as `:role_granted` with `via: "legacy_carry"`), judged on the user row
+  audited as `:role_granted` with `via: "legacy_carry"` when the carry inserts
+  the row; an upsert that meets a membership already there records nothing,
+  #3921), judged on the user row
   re-read under `AccountLock.share/1`, and the accept reports `:already_member`
   rather than joining at the lower tier. Only the standing role is protected, so
   a live temporary grant never makes an invitation a carry. An admin's explicit
@@ -3573,7 +3581,7 @@ above), and so are backups taken before encryption was set.
   checked against the age spec's example and the CCTV vectors. (3) *Losing
   the key loses the backups*, by design: there is no escrow. (4) *A node on
   an older release ignores the setting* for the backups it starts or
-  resumes itself, and a rollback to 1.16.x with the setting kept writes
+  resumes itself, and a rollback to 1.17.x with the setting kept writes
   plaintext without saying so. It can't run a step of a backup a newer node
   started encrypted: those are queued as `sealed:<step>`
   (`KilnCMS.Backups.JobStep`), which an older release's unknown-step guard
