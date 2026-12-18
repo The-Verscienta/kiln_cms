@@ -64,6 +64,25 @@ defmodule KilnCMS.Accounts.ApiKey do
   security log as `:api_key_live_write`
   (`KilnCMS.CMS.Changes.RecordApiKeyLiveWrite`).
 
+  ## Its own networks (#2494)
+
+  A key may be minted with `allowed_cidrs`: the IPv4 and IPv6 addresses and
+  ranges it may be used from, such as the one server that calls the API. Off
+  (empty) by default, for any scope, `:read` included. The entries follow the
+  admin allowlist's rules (`KilnCMS.Security.Cidr.allowable/1`: no loopback,
+  nothing wider than `/8` or `/16`), at most 100 of them. Set at mint and
+  never changed after, like `access`; `:rotate` copies them to the successor.
+
+  It is checked wherever a key authenticates
+  (`KilnCMS.Security.ApiKeyNetwork`): `KilnCMSWeb.Plugs.ApiKeyAuth.verify_key/3`
+  for every HTTP surface (`/api`, `/gql`, the feed, the API docs, `/mcp`),
+  `POST /api/keys/rotate`, and the `/ws/bridge` connect. From anywhere else the
+  key gets exactly the answer an invalid key gets, and the site's security log
+  records `api_key_network_refused` (throttled per key). `api_key_created`
+  records how many entries the key has, never the entries. A release that does
+  not know the column ignores it: rolling back lets a bound key in from
+  anywhere.
+
   For a pure public-content integrator, mint a `:read` key on a dedicated
   `:viewer` account. For an LLM author, mint a `:read_write` key on an
   `:editor` account — its drafts still go through admin review to publish.
@@ -83,6 +102,12 @@ defmodule KilnCMS.Accounts.ApiKey do
   # with the auth plug (KilnCMSWeb.Plugs.ApiKeyAuth) that routes on it.
   @prefix "kiln"
   def prefix, do: @prefix
+
+  @max_allowed_cidrs 100
+
+  @doc "The most networks a key may be bound to (#2494)."
+  @spec max_allowed_cidrs() :: pos_integer()
+  def max_allowed_cidrs, do: @max_allowed_cidrs
 
   postgres do
     table "api_keys"
@@ -123,7 +148,20 @@ defmodule KilnCMS.Accounts.ApiKey do
     create :create do
       primary? true
       description "Mint an API key. The plaintext is returned once in metadata."
-      accept [:user_id, :name, :expires_at, :access, :rotatable_until, :live_writes]
+
+      accept [
+        :user_id,
+        :name,
+        :expires_at,
+        :access,
+        :rotatable_until,
+        :live_writes,
+        :allowed_cidrs
+      ]
+
+      # The key's own networks (#2494), one spelling per entry, at most 100.
+      change {KilnCMS.Security.Changes.NormalizeCidrs,
+              attribute: :allowed_cidrs, max: @max_allowed_cidrs}
 
       validate KilnCMS.Accounts.Validations.DraftWriteKey
       validate KilnCMS.Accounts.Validations.LiveWritesKey
@@ -145,7 +183,8 @@ defmodule KilnCMS.Accounts.ApiKey do
                 %{
                   "name" => record.name,
                   "scope" => record.access,
-                  "live_writes" => record.live_writes
+                  "live_writes" => record.live_writes,
+                  "cidrs" => length(record.allowed_cidrs || [])
                 }
               end}
     end
@@ -181,7 +220,12 @@ defmodule KilnCMS.Accounts.ApiKey do
               type: :api_key_created,
               target: fn record, _changeset -> {"api_key", record.id} end,
               metadata: fn record, _changeset ->
-                %{"name" => record.name, "scope" => record.access, "via" => "rotate"}
+                %{
+                  "name" => record.name,
+                  "scope" => record.access,
+                  "via" => "rotate",
+                  "cidrs" => length(record.allowed_cidrs || [])
+                }
               end}
     end
 
@@ -349,6 +393,19 @@ defmodule KilnCMS.Accounts.ApiKey do
     # Set at mint and immutable after, like `access`: no update action accepts
     # it, so widening a credential means minting a new one.
     attribute :live_writes, :boolean, allow_nil?: false, default: false, public?: true
+
+    # The networks this key may be used from (#2494); empty = anywhere. Set at
+    # mint (normalised by `NormalizeCidrs`), copied on rotation, never
+    # updated: no update action accepts it. Checked by
+    # `KilnCMS.Security.ApiKeyNetwork` wherever the key authenticates.
+    attribute :allowed_cidrs, {:array, :string} do
+      allow_nil? false
+      default []
+      public? true
+      # The cap users see is `NormalizeCidrs`' (after de-duplication, with its
+      # own message); this backstop sits well above it.
+      constraints max_length: 1000, items: [max_length: 64]
+    end
 
     # Keys are always expiring — no immortal credentials.
     attribute :expires_at, :utc_datetime_usec, allow_nil?: false, public?: true

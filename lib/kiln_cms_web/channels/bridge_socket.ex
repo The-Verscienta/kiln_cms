@@ -46,6 +46,11 @@ defmodule KilnCMSWeb.BridgeSocket do
       emits `[:kiln_cms, :api, :invalid_bearer]` with `surface: :bridge` and is
       refused unless `KILN_API_REJECT_INVALID_BEARER=false`, under which it
       connects as anonymous. The key is never logged or kept.
+      A key bound to its own networks (#2494) is refused, as an invalid key
+      is, from an address outside them, judged at connect on
+      `KilnCMSWeb.Plugs.ClientIp.socket_client/2`
+      (`KilnCMS.Security.ApiKeyNetwork`); a socket that cannot see the client
+      refuses it too.
     * **none** — anonymous: published documents only.
 
   ## The connect check runs again, periodically (#775)
@@ -133,7 +138,8 @@ defmodule KilnCMSWeb.BridgeSocket do
          # only be looked up once the site is known.
          {:ok, org} <- fetch_org(info),
          {:ok, ct, id} <- fetch_target(params, org),
-         {:ok, credential} <- authorize_connect(ct, id, org, params) do
+         {:ok, credential} <-
+           authorize_connect(ct, id, org, params, info[:connect_info] || %{}) do
       # The actor rides along so `init/1` can subscribe to that user's eviction
       # topic. A raw transport has no `id/1` callback, so this socket cannot be
       # dropped the way a `Phoenix.Socket` is — it has to listen for itself
@@ -237,7 +243,8 @@ defmodule KilnCMSWeb.BridgeSocket do
 
   # A presented `preview_token` is the only credential looked at — a bad one is
   # a refusal, never a quiet downgrade to the key or to an anonymous read.
-  defp authorize_connect(ct, id, org, %{"preview_token" => token}) when is_binary(token) do
+  defp authorize_connect(ct, id, org, %{"preview_token" => token}, _connect_info)
+       when is_binary(token) do
     with :ok <- authorize_token(ct, id, token, org) do
       {:ok, %{actor: nil, preview_token: fn -> token end}}
     end
@@ -246,10 +253,11 @@ defmodule KilnCMSWeb.BridgeSocket do
   # Nor is a `preview_token` that is not a string (`preview_token[]=x` decodes
   # to a list): it was presented, so it is refused rather than skipped in
   # favor of the key or an anonymous read.
-  defp authorize_connect(_ct, _id, _org, %{"preview_token" => _not_a_token}), do: :error
+  defp authorize_connect(_ct, _id, _org, %{"preview_token" => _not_a_token}, _connect_info),
+    do: :error
 
-  defp authorize_connect(ct, id, org, params) do
-    case authenticate(params) do
+  defp authorize_connect(ct, id, org, params, connect_info) do
+    case authenticate(params, connect_info) do
       {:ok, actor} -> read_as(ct, id, actor, org)
       :anonymous -> read_as(ct, id, nil, org)
       :refused -> :error
@@ -284,25 +292,49 @@ defmodule KilnCMSWeb.BridgeSocket do
   #     and refused unless the flag is off, as `/ws/gql` does (#2634).
   #
   # The key itself is never logged, and never leaves this function.
-  defp authenticate(%{"api_key" => "kiln_" <> _ = key}) do
-    case Accounts.actor_from_api_key(key) do
-      # The key's last use, at most once an hour (#2523); best-effort.
-      {:ok, actor} ->
-        KilnCMS.Accounts.ApiKeyUse.note(actor)
-        {:ok, actor}
-
-      :error ->
-        :refused
+  defp authenticate(%{"api_key" => "kiln_" <> _ = key}, connect_info) do
+    with {:ok, actor} <- Accounts.actor_from_api_key(key),
+         :ok <- check_network(actor, connect_info) do
+      # Noted only once the key's networks admitted it (#2494).
+      KilnCMS.Accounts.ApiKeyUse.note(actor)
+      {:ok, actor}
+    else
+      _invalid_or_refused -> :refused
     end
   end
 
-  defp authenticate(%{"api_key" => value}) do
+  defp authenticate(%{"api_key" => value}, _connect_info) do
     if ApiKeyAuth.note_invalid_bearer(bearer_value(value), :bridge, true),
       do: :refused,
       else: :anonymous
   end
 
-  defp authenticate(_no_key), do: :anonymous
+  defp authenticate(_no_key, _connect_info), do: :anonymous
+
+  # A key bound to its own networks (#2494, `KilnCMS.Security.ApiKeyNetwork`),
+  # judged at connect on the address the socket can vouch for
+  # (`ClientIp.socket_client/2`, ADR 0115). `nil` when it cannot see the
+  # client, which refuses a bound key: on Fly.io or App Platform that needs
+  # `CLIENT_IP_HEADER`, as the admin allowlist does.
+  defp check_network(actor, connect_info) do
+    peer =
+      case Map.get(connect_info, :peer_data) do
+        %{address: address} -> address
+        _none -> nil
+      end
+
+    ip = KilnCMSWeb.Plugs.ClientIp.socket_client(Map.get(connect_info, :x_headers) || [], peer)
+
+    with :refused <- KilnCMS.Security.ApiKeyNetwork.check(actor, ip) do
+      KilnCMS.Security.ApiKeyNetwork.refuse(
+        actor,
+        :bridge,
+        KilnCMS.Security.Recorder.request_context(connect_info)
+      )
+
+      :refused
+    end
+  end
 
   # `api_key[]=x` decodes to a list: classified as a malformed bearer.
   defp bearer_value(value) when is_binary(value), do: value

@@ -5,7 +5,8 @@ defmodule KilnCMS.Accounts.Changes.RotateDraftWriteKey do
   same transaction.
 
   Everything the successor carries is copied from the presenting key — owner,
-  name, scope (`:draft_write`, never anything else) and `rotatable_until` —
+  name, scope (`:draft_write`, never anything else), `rotatable_until` and
+  `allowed_cidrs` (#2494) —
   and the action accepts no input, so there is nothing a caller can widen. The
   lifetime is the shorter of the configured `:draft_write_key_max_ttl_days`
   and what is left of `rotatable_until`: the chain ends on the date the admin
@@ -45,6 +46,9 @@ defmodule KilnCMS.Accounts.Changes.RotateDraftWriteKey do
         name: key.name,
         access: :draft_write,
         rotatable_until: key.rotatable_until,
+        # The key's own networks (#2494): a successor is bound as its
+        # predecessor was, so rotating never widens where the key works.
+        allowed_cidrs: key.allowed_cidrs || [],
         lineage_id: key.lineage_id || key.id,
         rotated_from_id: key.id,
         expires_at: successor_expiry(key.rotatable_until, now)

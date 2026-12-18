@@ -28,7 +28,8 @@ defmodule KilnCMS.Security.Recorder do
       `[:kiln_cms, :security, :event_failed]` telemetry event.
     * `record_sampled/2` - best-effort, for `:sign_in_failed`,
       `:admin_access_refused` (#2248), `:sign_in_unlock_refused` (#2250),
-      `:ip_block_refused` and `:api_key_rate_limited` (#2245) and
+      `:ip_block_refused` and `:api_key_rate_limited` (#2245),
+      `:api_key_network_refused` (#2494) and
       `:socket_session_ended` (#3519), which anyone
       can trigger: a per-tenant,
       per-IP cap (`KilnCMS.Accounts.ThrottleStore`) keeps a flood from filling
@@ -104,6 +105,9 @@ defmodule KilnCMS.Security.Recorder do
     sign_in_unlock_refused: "security_sign_in_unlock_refused",
     ip_block_refused: "security_ip_block_refused",
     api_key_rate_limited: "security_api_key_rate_limited",
+    # A bound key used from outside its networks (#2494): anyone holding a
+    # stolen key can cause it, so it is sampled like a rate-limit trip.
+    api_key_network_refused: "security_api_key_network_refused",
     socket_session_ended: "security_socket_session_ended"
   }
 

@@ -267,6 +267,49 @@ defmodule KilnCMSWeb.ApiKeyLiveTest do
       refute has_element?(lv, "#api-key-#{key.id}", "Live writes")
     end
 
+    test "a key can be bound to its own networks at mint, and the list says so (#2494)", %{
+      conn: conn
+    } do
+      admin = authed_user(:admin)
+      {:ok, lv, _html} = conn |> log_in(admin) |> live(~p"/editor/api-keys")
+
+      lv
+      |> form("#new-api-key-form", %{
+        name: "bound",
+        user_id: admin.id,
+        days: "30",
+        allowed_cidrs: "198.51.100.9/24\n2001:db8::/32"
+      })
+      |> render_submit()
+
+      [key] =
+        Enum.filter(KilnCMS.Accounts.list_all_api_keys!(actor: admin), &(&1.name == "bound"))
+
+      assert key.allowed_cidrs == ["198.51.100.0/24", "2001:db8::/32"]
+      assert has_element?(lv, "#api-key-#{key.id}", "2 networks")
+    end
+
+    test "a network the mint refuses is named, and no key is minted (#2494)", %{conn: conn} do
+      admin = authed_user(:admin)
+      {:ok, lv, _html} = conn |> log_in(admin) |> live(~p"/editor/api-keys")
+
+      html =
+        render_submit(lv, "mint", %{
+          "name" => "too-wide",
+          "user_id" => admin.id,
+          "days" => "30",
+          "allowed_cidrs" => "0.0.0.0/0"
+        })
+
+      assert html =~ "0.0.0.0/0 is too broad"
+
+      assert [] =
+               Enum.filter(
+                 KilnCMS.Accounts.list_all_api_keys!(actor: admin),
+                 &(&1.name == "too-wide")
+               )
+    end
+
     test "a key retired by rotation reads Rotated and its successor names it", %{conn: conn} do
       admin = authed_user(:admin)
       service = authed_user(:viewer)
@@ -451,7 +494,13 @@ defmodule KilnCMSWeb.ApiKeyLiveTest do
       assert [event] = Enum.filter(page(list.()), &(&1.type == :api_key_created))
       assert event.actor_id == admin.id
       assert event.org_id == org
-      assert event.metadata == %{"name" => "audited", "scope" => "read", "live_writes" => false}
+
+      assert event.metadata == %{
+               "name" => "audited",
+               "scope" => "read",
+               "live_writes" => false,
+               "cidrs" => 0
+             }
 
       key = hd(KilnCMS.Accounts.list_api_keys!(admin.id, actor: admin))
       render_click(lv, "revoke", %{"id" => key.id})

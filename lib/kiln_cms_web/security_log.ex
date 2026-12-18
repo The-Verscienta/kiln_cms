@@ -252,6 +252,7 @@ defmodule KilnCMSWeb.SecurityLog do
   def type_label(:api_key_reuse_detected), do: gettext("Rotated API key used again")
   def type_label(:ip_block_refused), do: gettext("Blocked address refused")
   def type_label(:api_key_rate_limited), do: gettext("API key hit a rate limit")
+  def type_label(:api_key_network_refused), do: gettext("API key refused outside its networks")
 
   def type_label(:second_factor_policy_changed),
     do: gettext("Two-step sign-in requirement changed")

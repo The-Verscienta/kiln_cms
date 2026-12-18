@@ -530,7 +530,8 @@ defmodule KilnCMS.Security.AdministrationEventsTest do
       assert event.metadata == %{
                "name" => "ci robot",
                "scope" => "read_write",
-               "live_writes" => false
+               "live_writes" => false,
+               "cidrs" => 0
              }
 
       assert_request(event)
@@ -597,7 +598,14 @@ defmodule KilnCMS.Security.AdministrationEventsTest do
 
       assert [_minted, rotated] = events(nil, :api_key_created)
       assert rotated.target_id == new.id
-      assert rotated.metadata == %{"name" => "svc", "scope" => "draft_write", "via" => "rotate"}
+
+      assert rotated.metadata == %{
+               "name" => "svc",
+               "scope" => "draft_write",
+               "via" => "rotate",
+               "cidrs" => 0
+             }
+
       assert rotated.actor_id == owner.id
       assert_request(rotated)
 

@@ -4,7 +4,8 @@
   [#2493](https://github.com/The-Verscienta/kiln_cms/issues/2493) (a per-site
   "Also restrict sign-in" setting, see "Amendment"); amended 2026-12-18 by
   [#2494](https://github.com/The-Verscienta/kiln_cms/issues/2494) (a narrowing
-  save waits for a confirmation, see "Amendment (2026-12-18, #2494)").
+  save waits for a confirmation, and an API key can be bound to its own
+  networks, see "Amendment (2026-12-18, #2494)").
 - **References** — [#2248](https://github.com/The-Verscienta/kiln_cms/issues/2248),
   following [#2242](https://github.com/The-Verscienta/kiln_cms/issues/2242)
   (the block list) and
@@ -162,6 +163,29 @@ router-firewall pattern:
   columns and enforces the active list, which is what this one enforces too:
   it fails safe.
 
+### A key's own networks (#2494, part 2)
+
+The follow-up below ("a per-API-key address allowlist") is done in the same
+issue. It is not part of the admin allowlist: a key's networks describe the
+server that uses the key, not where its admins sit, and they gate the key, not
+the console.
+
+- **`allowed_cidrs` on `api_keys`**, an array of canonical entries, empty by
+  default (the key works from anywhere). Fixed when the key is minted, like its
+  scope; `:rotate` copies it. Entries follow `Cidr.allowable/1`, at most 100.
+- **Checked where a key is verified**, before it is remembered or counted as
+  used: `KilnCMSWeb.Plugs.ApiKeyAuth.verify_key/3` (every HTTP surface),
+  `POST /api/keys/rotate`, and the `/ws/bridge` handshake. A refusal is the
+  `401` an unknown key gets, so the answer says nothing about the key, plus a
+  throttled `api_key_network_refused` (no alert kind of its own).
+- **The bridge socket checks once, at connect**, with
+  `ClientIp.socket_client/2`. Where the socket cannot see the client (Fly.io or
+  App Platform without `CLIENT_IP_HEADER` honoured) a bound key is refused: it
+  fails closed.
+- **Rolling back fails open.** An older release does not know the column, so a
+  bound key works from anywhere again. The upgrade notes say so; an operator
+  who relies on the binding should revoke such keys before rolling back.
+
 ## Considered and rejected
 
 - **Fail open, like the block list.** The control would vanish under load, the
@@ -182,7 +206,7 @@ router-firewall pattern:
 
 ## Follow-ups
 
-- A per-API-key address allowlist, for keys that should only be used from a
-  known server.
+- ~~A per-API-key address allowlist~~: done in #2494 (see "A key's own
+  networks").
 - ~~Two-step activation~~: done in #2494 (see its amendment).
 - Record a pending list that lapsed, from a sweep.
