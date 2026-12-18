@@ -328,7 +328,8 @@ defmodule KilnCMSWeb.SecurityLogLive do
                        :sign_in_unlock_refused,
                        :api_key_reuse_detected,
                        :ip_block_refused,
-                       :api_key_rate_limited
+                       :api_key_rate_limited,
+                       :api_key_network_refused
                      ],
                      do: "warning",
                      else: "neutral"
