@@ -149,6 +149,13 @@ defmodule KilnCMSWeb.AdminAllowlistLiveTest do
     end
   end
 
+  test "a message the page does not know is ignored", %{conn: conn, site: site} do
+    {:ok, lv, _html} = open(conn, site)
+    send(lv.pid, {:not_for_this_page, :hello})
+    assert has_element?(lv, "#admin-allowlist-status")
+    assert Process.alive?(lv.pid)
+  end
+
   describe "saving" do
     test "the admin sees the list is off and their address", %{conn: conn, site: site} do
       {:ok, lv, _html} = open(conn, site)
