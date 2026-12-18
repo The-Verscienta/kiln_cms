@@ -46,6 +46,15 @@ defmodule KilnCMS.Jobs.PrivateArgs do
   them. `KilnCMS.SentryFilter` drops them from a Sentry event's `extra.args`,
   and drops the stack frames' variables, for a job of a registered worker.
 
+  ## Frames only
+
+  `KilnCMS.Backups.StepWorker` carries no private args (a chain, a step, a
+  stamp), so it is not in `registry/0` and `registered?/1` is false for it.
+  But a step that encrypts a backup (#3824) holds the plaintext it is
+  sealing in its frames, a database dump's or a media archive's bytes, so
+  `frames_private?/1` names it, and `KilnCMS.SentryFilter` drops its stack
+  frames' variables as it does a registered worker's. Its args stay.
+
   `KilnCMS.Mail` keeps its own mail-message keys (`KilnCMS.Mail.forget_body/1`,
   `KilnCMS.Mail.Scrub`) for the account mail it queues; this module covers
   every other worker's.
@@ -69,6 +78,10 @@ defmodule KilnCMS.Jobs.PrivateArgs do
     "KilnCMS.Notifications.TaskMailWorker" => ~w(to note actor_name)
   }
 
+  # Workers whose args are not private but whose frames can be: see "Frames
+  # only" in the moduledoc. Stored names, as in `@registry`.
+  @frames_private ["KilnCMS.Backups.StepWorker"]
+
   @doc "Every registered worker name and the arg keys `forget/2` drops from its jobs."
   @spec registry() :: %{String.t() => [String.t()]}
   def registry, do: @registry
@@ -84,6 +97,21 @@ defmodule KilnCMS.Jobs.PrivateArgs do
   @doc "Whether `worker` (a module or the name Oban stores) has private args."
   @spec registered?(module() | String.t() | nil) :: boolean()
   def registered?(worker), do: keys(worker) != []
+
+  @doc """
+  Whether a Sentry event of `worker` (a module or the name Oban stores) must
+  lose its stack frames' variables: a registered worker (`registered?/1`) or
+  one whose frames alone can hold private data ("Frames only" above).
+  """
+  @spec frames_private?(module() | String.t() | nil) :: boolean()
+  def frames_private?(nil), do: false
+
+  def frames_private?(worker),
+    do: registered?(worker) or Oban.Worker.to_string(worker) in @frames_private
+
+  @doc "The workers whose frames alone are private (\"Frames only\" in the moduledoc)."
+  @spec frames_only() :: [String.t()]
+  def frames_only, do: @frames_private
 
   @doc """
   Encrypt `value` (anything `Jason` encodes) for a job's args, with

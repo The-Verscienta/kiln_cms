@@ -87,6 +87,12 @@ defmodule KilnCMS.Backups.Steps do
   chain's) fails the backup without writing a manifest: it has nothing to say
   about the files, and must not overwrite a good manifest with nothing.
 
+  An encrypted run's steps after its start are enqueued under their sealed
+  names (`KilnCMS.Backups.JobStep`, #3824), which releases from before #3824
+  refuse rather than run in plaintext. A step whose job name and `state.json`
+  disagree on whether the run is encrypted fails the backup the same way,
+  writing nothing.
+
   ## Failing
 
   A step that fails is retried (`StepWorker`'s four attempts, 1/5/15 minutes
@@ -170,10 +176,13 @@ defmodule KilnCMS.Backups.Steps do
     Resend,
     Retention,
     RunDestination,
+    Seal,
     StepWorker,
     Uploads,
     WorkState
   }
+
+  alias KilnCMS.Backups.Crypt.Config, as: CryptConfig
 
   require Logger
 
@@ -197,9 +206,11 @@ defmodule KilnCMS.Backups.Steps do
 
     case WorkState.read(work_dir) do
       {:ok, state} ->
-        if WorkState.chain(state) == lease.chain,
-          do: run_step(lease, job, state),
-          else: lost_state(lease, :foreign_state)
+        cond do
+          WorkState.chain(state) != lease.chain -> lost_state(lease, :foreign_state)
+          sealed_run?(state) != lease.sealed? -> sealing_mismatch(lease, state)
+          true -> run_step(lease, job, state)
+        end
 
       {:error, :no_state} when lease.step == "finish" ->
         finish_interrupted(lease)
@@ -463,6 +474,10 @@ defmodule KilnCMS.Backups.Steps do
       |> Map.put(:dir_id, lease.dir_id)
       |> Map.put(:destinations, run_destinations)
 
+    # Whether this run is encrypted, and to whom, is decided here, once
+    # (#3824): every later step seals to what `state.json` records.
+    decided = CryptConfig.decision()
+
     rec =
       lease.stamp
       |> Recorder.open(trigger, started_at, components, job.id, lease.chain, extra)
@@ -470,6 +485,7 @@ defmodule KilnCMS.Backups.Steps do
       |> log_components(components)
       |> log_queue(job.args)
       |> log_destinations(destinations, run_destinations)
+      |> log_encryption(decided)
 
     state =
       WorkState.new(lease.stamp, %{
@@ -487,19 +503,65 @@ defmodule KilnCMS.Backups.Steps do
         "destinations" => destinations,
         "sent" => %{}
       })
+      |> WorkState.put_encryption(decided_state(decided))
 
     ctx = context(lease, state)
 
     result =
-      with :ok <- mkdir_private(Path.dirname(work_dir)),
+      with {:ok, _decided} <- decided_ok(decided),
+           :ok <- mkdir_private(Path.dirname(work_dir)),
            :ok <- mkdir_private(work_dir) do
         {:next, "dump", nil, state, rec}
       else
+        # Configured but not usable here (no ML-KEM-768, too many recipients):
+        # no retry fixes that, and nothing is written in plaintext instead.
+        {:error, {:encryption, _message} = reason} ->
+          {:fatal, reason, nil, Recorder.log(rec, :error, "start", describe(reason))}
+
         {:error, reason} ->
           {:retry, reason, nil, Recorder.log(rec, :error, "start", describe(reason))}
       end
 
     conclude(ctx, lease, job, result)
+  end
+
+  defp decided_state({:ok, decision}), do: Seal.to_state(decision)
+  defp decided_state(_off_or_error), do: nil
+
+  defp decided_ok(:off), do: {:ok, nil}
+  defp decided_ok(decided), do: decided
+
+  # Said once, at the start: which keys the run's files are encrypted to.
+  defp log_encryption(rec, {:ok, %{key_ids: ids}}) do
+    Recorder.log(
+      rec,
+      :info,
+      "start",
+      "Encrypting this backup's files to #{length(ids)} key(s): " <>
+        Enum.map_join(ids, ", ", &KilnCMS.Backups.Crypt.short_key_id/1)
+    )
+  end
+
+  defp log_encryption(rec, _off_or_error), do: rec
+
+  # A resume runs only with the encryption its run started with (#3824): a
+  # set must not mix plaintext and ciphertext, or keys. A configuration
+  # changed since (on, off, other recipients) refuses it, before anything
+  # under its stamp is touched; a fresh backup follows the new one.
+  defp same_encryption(state) do
+    with {:ok, recorded} <- recorded_encryption(state),
+         {:ok, current} <- decided_ok(CryptConfig.decision()) do
+      if Seal.same?(recorded, current), do: :ok, else: {:error, :encryption_changed}
+    end
+  end
+
+  # What the run's `state.json` says it is encrypted to (`nil`: plaintext),
+  # or a record that can't be read, which no step treats as plaintext.
+  defp recorded_encryption(state) do
+    case Seal.from_state(WorkState.encryption(state)) do
+      {:ok, decision} -> {:ok, decision}
+      {:error, :unreadable} -> {:error, :encryption_unreadable}
+    end
   end
 
   # Said only when the backup leaves something out.
@@ -530,6 +592,7 @@ defmodule KilnCMS.Backups.Steps do
         # this start with the run as it was.
         with :ok <- resumable_here(lease.stamp),
              {:ok, state} <- WorkState.read(work_dir),
+             :ok <- same_encryption(state),
              {:ok, destinations, run_destinations} <- settle_destinations(job),
              {:ok, %{run: run} = rec} <- reopen(lease) do
           dir = Backups.dir()
@@ -666,6 +729,19 @@ defmodule KilnCMS.Backups.Steps do
 
   defp describe_resume_refusal({:crashed, message}, _stamp),
     do: "its start step crashed: #{message}"
+
+  defp describe_resume_refusal(:encryption_changed, _stamp) do
+    "backup encryption (BACKUP_ENCRYPTION_RECIPIENT, BACKUP_ENCRYPTION_KEY) is set " <>
+      "differently from when it started, and one backup can't mix encrypted and plaintext " <>
+      "files or keys. Start a fresh backup instead"
+  end
+
+  defp describe_resume_refusal(:encryption_unreadable, _stamp) do
+    "its work state's record of what it is encrypted to can't be read. " <>
+      "Start a fresh backup instead"
+  end
+
+  defp describe_resume_refusal({:encryption, message}, _stamp), do: message
 
   defp describe_resume_refusal(reason, _stamp), do: inspect(reason)
 
@@ -913,6 +989,35 @@ defmodule KilnCMS.Backups.Steps do
       "The backup's work state (.work/#{lease.stamp}/state.json) is missing or belongs to " <>
         "another backup; nothing more can be done for this one"
 
+    give_up(lease, reason, error)
+  end
+
+  # Whether the run is encrypted (#3824): its `state.json` records an
+  # encryption. A record that can't be read counts: no step treats it as
+  # plaintext.
+  defp sealed_run?(state), do: WorkState.encryption(state) != nil
+
+  # A step whose job name (`JobStep`) says the run is encrypted when its
+  # `state.json` says it isn't, or the other way round (#3824). Only a job
+  # this release didn't enqueue gets here: one an older release enqueued
+  # after its own resume of an encrypted stamp, say. Which of the two is
+  # right is not guessed: nothing is written, the run fails, as `lost_state/2`.
+  defp sealing_mismatch(lease, state) do
+    {job, run} =
+      if lease.sealed?,
+        do: {"encrypted", "a plaintext backup"},
+        else: {"plaintext", "an encrypted backup"}
+
+    error =
+      "This step was queued as #{job} but its work state (.work/#{lease.stamp}/state.json) " <>
+        "records #{run}, so one of them comes from another release or another run. Nothing " <>
+        "was written for it; start a fresh backup" <>
+        if(sealed_run?(state), do: " from a server on this release", else: "")
+
+    give_up(lease, :sealing_mismatch, error)
+  end
+
+  defp give_up(lease, reason, error) do
     Logger.error("Backup FAILED: #{error}")
 
     lease.stamp
@@ -1040,7 +1145,10 @@ defmodule KilnCMS.Backups.Steps do
         # never the backup.
         _ = record_progress(ctx, rec)
 
-        case Chain.advance(lease, step, part) do
+        # The next job is named for what the state just written records
+        # (`JobStep`, #3824): the start step's decision, and the same one for
+        # every step after it (`perform/2` refuses one that disagrees).
+        case Chain.advance(%{lease | sealed?: not ctx.resend? and sealed_run?(state)}, step, part) do
           :ok -> :ok
           {:error, :superseded} -> {:cancel, :superseded}
           {:error, reason} -> retry_or_fail(ctx, lease, job, state, rec, reason)
@@ -1434,7 +1542,17 @@ defmodule KilnCMS.Backups.Steps do
   end
 
   defp dump_db(ctx, state, rec, next) do
-    case reuse_dump(ctx, state) do
+    case recorded_encryption(state) do
+      {:ok, encryption} ->
+        dump_db(ctx, state, rec, next, encryption)
+
+      {:error, reason} ->
+        {:fatal, reason, state, Recorder.log(rec, :error, "dump", describe(reason))}
+    end
+  end
+
+  defp dump_db(ctx, state, rec, next, encryption) do
+    case reuse_dump(ctx, state, encryption) do
       {:ok, db, at, sidecar_kept} ->
         rec =
           rec
@@ -1458,15 +1576,20 @@ defmodule KilnCMS.Backups.Steps do
         {state, rec} = log_rebuilt_kept({state, rec}, "dump", build)
         db_dir = Path.join(ctx.dir, "db")
 
-        case preflight(rec, :db, db_dir, Preflight.dump_estimate(db_dir, ctx.stamp)) do
-          {:ok, rec} -> build_dump(ctx, state, rec, next)
+        case preflight(rec, :db, db_dir, dump_estimate(db_dir, ctx.stamp, encryption)) do
+          {:ok, rec} -> build_dump(ctx, state, rec, {next, encryption})
           {:error, reason, rec} -> {:fatal, reason, state, rec}
         end
     end
   end
 
-  defp build_dump(ctx, state, rec, next) do
-    case dump_database(ctx.dir, ctx.stamp, ctx.lease) do
+  # Encrypting, the plaintext dump and its age file are both on disk until
+  # the plaintext is removed (#3824).
+  defp dump_estimate(db_dir, stamp, nil), do: Preflight.dump_estimate(db_dir, stamp)
+  defp dump_estimate(db_dir, stamp, _encryption), do: 2 * Preflight.dump_estimate(db_dir, stamp)
+
+  defp build_dump(ctx, state, rec, {next, encryption}) do
+    case dump_database(ctx.dir, ctx.stamp, ctx.lease, encryption) do
       {:ok, db} ->
         state =
           state
@@ -1492,6 +1615,11 @@ defmodule KilnCMS.Backups.Steps do
       # can change that, so the run fails now with the reason.
       {:error, reason}
       when reason in [:refused_conninfo, :refused_sslpassword, :refused_password_case] ->
+        {:fatal, reason, state, Recorder.log(rec, :error, "dump", describe(reason))}
+
+      # Encrypting failed (#3824): no retry makes ML-KEM-768 appear or the
+      # cipher accept, and the dump is not kept in plaintext instead.
+      {:error, {:seal, _name, _why} = reason} ->
         {:fatal, reason, state, Recorder.log(rec, :error, "dump", describe(reason))}
 
       {:error, reason} ->
@@ -1531,8 +1659,8 @@ defmodule KilnCMS.Backups.Steps do
   # that no longer says what the reused dump's record says, before it is
   # rewritten: `{:ok, artifact, at, sidecar_kept_path | nil}`.
   # sobelow_skip ["Traversal.FileModule"]
-  defp reuse_dump(ctx, state) do
-    name = "kiln-db-#{ctx.stamp}.dump"
+  defp reuse_dump(ctx, state, encryption) do
+    name = dump_name(ctx.stamp, encryption)
     target = Path.join([ctx.dir, "db", name])
     sidecar = Path.join(Path.dirname(target), Artifact.sidecar_name(:db, ctx.stamp))
 
@@ -1543,7 +1671,8 @@ defmodule KilnCMS.Backups.Steps do
          :ok <- Checksum.recheck(target, sha256, bytes),
          {:ok, sidecar_kept} <- keep_changed_sidecar(ctx.lease, sidecar, [{name, sha256}]),
          :ok <- Checksum.write_sidecar(sidecar, [{name, sha256}], fence(ctx.lease)) do
-      {:ok, artifact("db", ctx.dir, target, sha256, bytes), entry["at"], sidecar_kept}
+      {:ok, artifact("db", ctx.dir, target, {sha256, bytes}, encryption), entry["at"],
+       sidecar_kept}
     else
       {:error, :superseded} = superseded -> superseded
       {:error, {:keep_failed, _path, _reason}} = failed -> failed
@@ -1621,11 +1750,17 @@ defmodule KilnCMS.Backups.Steps do
 
     result =
       with {:ok, plan, state, rec} <- result,
-           {:ok, rec} <- preflight(rec, :media, target_dir, unarchived_bytes(plan, state)),
+           {:ok, encryption} <- recorded_encryption(state),
+           {:ok, rec} <-
+             preflight(rec, :media, target_dir, unarchived_bytes(plan, state, encryption)),
            {:ok, rec} <- preflight(rec, :lists, ctx.work_dir, lists_bytes(plan)) do
         {:ok, plan, state, rec}
       end
 
+    planned(result, state, rec)
+  end
+
+  defp planned(result, state, rec) do
     case result do
       {:ok, plan, state, rec} ->
         state =
@@ -1644,6 +1779,9 @@ defmodule KilnCMS.Backups.Steps do
       {:error, {:not_enterable, _rel} = reason} ->
         {:fatal, reason, state, Recorder.log(rec, :error, "media", describe(reason))}
 
+      {:error, :encryption_unreadable = reason} ->
+        {:fatal, reason, state, Recorder.log(rec, :error, "media", describe(reason))}
+
       # Too little free space for the parts or their lists (#2423), logged by
       # `preflight/4`.
       {:error, {:insufficient_space, _} = reason, rec} ->
@@ -1655,12 +1793,17 @@ defmodule KilnCMS.Backups.Steps do
   end
 
   # What the archive step still has to write: the input bytes of every part
-  # without a recorded digest (a resume reuses the ones it has).
-  defp unarchived_bytes(plan, state) do
-    plan.parts
-    |> Enum.reject(&WorkState.part(state, &1.index))
-    |> Enum.map(& &1.bytes)
-    |> Enum.sum()
+  # without a recorded digest (a resume reuses the ones it has). Encrypting
+  # (#3824), one part's plaintext and its age file are on disk at once: the
+  # largest one's input bytes more, not twice the set.
+  defp unarchived_bytes(plan, state, encryption) do
+    remaining =
+      plan.parts
+      |> Enum.reject(&WorkState.part(state, &1.index))
+      |> Enum.map(& &1.bytes)
+
+    largest = if encryption, do: Enum.max(remaining, fn -> 0 end), else: 0
+    Enum.sum(remaining) + largest
   end
 
   # What a part's filtered copy of its list can take in the work directory,
@@ -1742,9 +1885,11 @@ defmodule KilnCMS.Backups.Steps do
   defp archive_media(ctx, index, state, rec) do
     target_dir = Path.join(ctx.dir, "media")
 
-    with {:ok, plan} <- load_plan(ctx),
+    with {:ok, encryption} <- recorded_encryption(state),
+         {:ok, plan} <- load_plan(ctx),
          %{} = part <- Enum.at(plan.parts, index - 1) do
       total = length(plan.parts)
+      plan = Map.put(plan, :encryption, encryption)
 
       case reuse_part(ctx, plan, part, target_dir, state) do
         {:ok, _finished, at} ->
@@ -1762,7 +1907,11 @@ defmodule KilnCMS.Backups.Steps do
           build_part(ctx, {plan, part, target_dir}, {index, total}, state, rec)
       end
     else
-      _lost -> {:fatal, :plan_lost, state, rec}
+      {:error, :encryption_unreadable = reason} ->
+        {:fatal, reason, state, Recorder.log(rec, :error, "media", describe(reason))}
+
+      _lost ->
+        {:fatal, :plan_lost, state, rec}
     end
   end
 
@@ -1771,7 +1920,8 @@ defmodule KilnCMS.Backups.Steps do
 
     case MediaArchive.archive_part(plan, part.index, target_dir,
            tag: fence[:tag],
-           rename: fence[:rename]
+           rename: fence[:rename],
+           encryption: plan.encryption
          ) do
       {:ok, finished} ->
         state = WorkState.put_part(state, finished)
@@ -1779,6 +1929,10 @@ defmodule KilnCMS.Backups.Steps do
 
       {:error, :superseded} ->
         {:result, {:cancel, :superseded}}
+
+      # See `build_dump/4`: not retried, nothing kept in plaintext.
+      {:error, {:seal, _name, _why} = reason} ->
+        {:fatal, reason, state, Recorder.log(rec, :error, "media", describe(reason))}
 
       {:error, reason} ->
         {:retry, reason, state, Recorder.log(rec, :error, "media", describe(reason))}
@@ -1798,7 +1952,7 @@ defmodule KilnCMS.Backups.Steps do
   # comes from the frozen plan, not from the state file. One that hashes to
   # something else is kept aside before it is rebuilt (#2484).
   defp reuse_part(ctx, plan, part, target_dir, state) do
-    name = plan |> MediaArchive.names() |> Enum.at(part.index - 1)
+    name = plan |> MediaArchive.names(plan.encryption != nil) |> Enum.at(part.index - 1)
     path = Path.join(target_dir, name)
 
     with %{"name" => ^name, "bytes" => bytes, "sha256" => sha256} = entry <-
@@ -1874,16 +2028,17 @@ defmodule KilnCMS.Backups.Steps do
   defp checksum_media(ctx, state, rec) do
     target_dir = Path.join(ctx.dir, "media")
 
-    with {:ok, plan} <- load_plan(ctx),
-         {:ok, parts} <- recorded_parts(plan, state, target_dir) do
+    with {:ok, encryption} <- recorded_encryption(state),
+         {:ok, plan} <- load_plan(ctx),
+         {:ok, parts} <- recorded_parts(plan, state, target_dir, encryption) do
       case MediaArchive.checksum(plan, parts, target_dir, fence(ctx.lease)) do
         {:ok, set} ->
           state =
             state
             |> WorkState.complete("checksum")
-            |> put_outputs(media_entries(parts))
+            |> put_outputs(media_entries(parts, encryption))
 
-          {:next, "prune", nil, state, record_media(rec, parts, set)}
+          {:next, "prune", nil, state, record_media(rec, parts, set, encryption)}
 
         {:error, {:checksum_changed, names} = reason} ->
           rec =
@@ -1907,8 +2062,8 @@ defmodule KilnCMS.Backups.Steps do
     end
   end
 
-  defp recorded_parts(plan, state, target_dir) do
-    names = MediaArchive.names(plan)
+  defp recorded_parts(plan, state, target_dir, encryption) do
+    names = MediaArchive.names(plan, encryption != nil)
 
     parts =
       for {part, name} <- Enum.zip(plan.parts, names),
@@ -1918,28 +2073,35 @@ defmodule KilnCMS.Backups.Steps do
     if length(parts) == length(plan.parts), do: {:ok, parts}, else: {:error, :parts_lost}
   end
 
-  # One flat manifest entry per part, in part order.
-  defp media_entries(parts) do
+  # One flat manifest entry per part, in part order; an encrypted part's
+  # says so, with the run's key ids (#3824).
+  defp media_entries(parts, encryption) do
     total = length(parts)
 
     for part <- parts do
-      %{
-        kind: "media",
-        path: Path.join("media", part.name),
-        bytes: part.bytes,
-        verified: part.verified and part.sha256 != nil,
-        sha256: part.sha256,
-        part: part.index,
-        parts_total: total
-      }
+      encrypted(
+        %{
+          kind: "media",
+          path: Path.join("media", part.name),
+          bytes: part.bytes,
+          verified: part.verified and part.sha256 != nil,
+          sha256: part.sha256,
+          part: part.index,
+          parts_total: total
+        },
+        encryption
+      )
     end
   end
 
+  defp encrypted(entry, nil), do: entry
+  defp encrypted(entry, %{key_ids: ids}), do: Map.merge(entry, %{encrypted: true, key_ids: ids})
+
   # The run row holds ONE artifact per media set (`Artifact.group_files/1`);
   # `group_files` can't know the digest of the concatenation, so it is set here.
-  defp record_media(rec, parts, set) do
+  defp record_media(rec, parts, set, encryption) do
     entries =
-      for {part, entry} <- Enum.zip(parts, media_entries(parts)) do
+      for {part, entry} <- Enum.zip(parts, media_entries(parts, encryption)) do
         {:ok, attrs} = Artifact.from_manifest(entry)
         Map.put(attrs, :oversize, part.oversize)
       end
@@ -4346,14 +4508,22 @@ defmodule KilnCMS.Backups.Steps do
   # temporary name, outside the lock; renamed into place last, under the lease
   # (#2819), so a dump that outlived its Cancel can't replace the resumed
   # chain's. A refused rename removes the temporary file and stops the step.
+  #
+  # Encrypted (#3824): `pg_dump` still writes a plaintext file (a dump to a
+  # pipe has no data offsets, so `pg_restore -j` could not restore it in
+  # parallel), created 0600 before it starts. It is listed, then sealed to
+  # `<name>.age`'s own temporary name (`Seal.seal/4`, which removes the
+  # plaintext), and only the age file is renamed into place. The digest and
+  # the sidecar line are the ciphertext's.
   # sobelow_skip ["Traversal.FileModule"]
-  defp dump_database(dir, stamp, lease) do
-    name = "kiln-db-#{stamp}.dump"
-    target = Path.join([dir, "db", name])
+  defp dump_database(dir, stamp, lease, encryption) do
+    target = Path.join([dir, "db", "kiln-db-#{stamp}.dump"])
     fence = fence(lease)
     tmp = Artifact.partial_name(target, fence[:tag])
+    sealed_tmp = Artifact.partial_name(Seal.encrypted_path(target), fence[:tag])
 
     with :ok <- File.mkdir_p(Path.dirname(target)),
+         :ok <- Seal.create_private(tmp),
          # Identical flags to scripts/backup.sh: custom format so `pg_restore`
          # can go table-by-table, and no-owner/no-privileges so a restore
          # doesn't depend on the production role existing on the target.
@@ -4380,27 +4550,47 @@ defmodule KilnCMS.Backups.Steps do
            ),
          :ok <- Command.cmd("pg_restore", ["--list", tmp]),
          :ok <- File.chmod(tmp, 0o600),
-         {:ok, sha256, hashed} <- Checksum.file(tmp),
-         :ok <- fence[:rename].(tmp, target) do
-      checksummed(dir, {stamp, name, target}, {sha256, hashed}, lease)
+         {:ok, written} <- written_dump(tmp, target, encryption, fence[:tag]),
+         :ok <- fence[:rename].(written.partial, written.final) do
+      checksummed(
+        dir,
+        {stamp, Path.basename(written.final), written.final},
+        {written.sha256, written.bytes},
+        lease,
+        encryption
+      )
     else
       error ->
         File.rm(tmp)
+        File.rm(sealed_tmp)
         fail_tuple(error)
     end
   end
 
+  # The file to rename into place: the listed dump itself, hashed, or its age
+  # file (`Seal.seal/4` hashes it and removes the plaintext).
+  defp written_dump(tmp, target, nil, _tag) do
+    with {:ok, sha256, bytes} <- Checksum.file(tmp),
+         do: {:ok, %{partial: tmp, final: target, sha256: sha256, bytes: bytes}}
+  end
+
+  defp written_dump(tmp, target, encryption, tag), do: Seal.seal(tmp, target, tag, encryption)
+
+  # The dump's file name: `.age` appended when the run is encrypted (#3824).
+  defp dump_name(stamp, nil), do: "kiln-db-#{stamp}.dump"
+  defp dump_name(stamp, _encryption), do: Artifact.encrypted_name(dump_name(stamp, nil))
+
   # A dump with no checksum on record is not a backup the panel can vouch for;
   # don't leave one lying beside a failed run. It is moved aside under the
   # lease and deleted outside it (`discard/4`), like every delete of a step.
-  defp checksummed(dir, {stamp, name, target}, {sha256, hashed}, lease) do
+  defp checksummed(dir, {stamp, name, target}, {sha256, hashed}, lease, encryption) do
     case Checksum.write_sidecar(
            Path.join(Path.dirname(target), Artifact.sidecar_name(:db, stamp)),
            [{name, sha256}],
            fence(lease)
          ) do
       :ok ->
-        {:ok, artifact("db", dir, target, sha256, hashed)}
+        {:ok, artifact("db", dir, target, {sha256, hashed}, encryption)}
 
       {:error, :superseded} = superseded ->
         superseded
@@ -4415,9 +4605,10 @@ defmodule KilnCMS.Backups.Steps do
 
   # `verified` is the conjunction the manifest promises: the listing passed
   # (the caller got here), the size on disk is the size hashed, and a digest is
-  # on record.
+  # on record. An encrypted dump's entry says so, with the run's key ids
+  # (#3824); its digest and size are the ciphertext's.
   # sobelow_skip ["Traversal.FileModule"]
-  defp artifact(kind, dir, target, sha256, hashed) do
+  defp artifact(kind, dir, target, {sha256, hashed}, encryption) do
     size =
       case File.stat(target) do
         {:ok, %{size: size}} -> size
@@ -4426,13 +4617,16 @@ defmodule KilnCMS.Backups.Steps do
 
     # Relative to the backup directory, so the manifest survives the
     # directory being moved or read from another mount.
-    %{
-      kind: kind,
-      path: Path.relative_to(target, dir),
-      bytes: hashed,
-      verified: size == hashed and is_binary(sha256),
-      sha256: sha256
-    }
+    encrypted(
+      %{
+        kind: kind,
+        path: Path.relative_to(target, dir),
+        bytes: hashed,
+        verified: size == hashed and is_binary(sha256),
+        sha256: sha256
+      },
+      encryption
+    )
   end
 
   ## Sweeps
@@ -4912,6 +5106,13 @@ defmodule KilnCMS.Backups.Steps do
   defp describe({:exit_status, _executable, _status, _output} = reason), do: describe_exit(reason)
   defp describe({:not_enterable, rel}), do: MediaArchive.describe_not_enterable(rel)
   defp describe({:insufficient_space, _} = reason), do: Preflight.describe(reason)
+  defp describe({:encryption, message}) when is_binary(message), do: message
+  defp describe({:seal, _name, _why} = reason), do: Seal.describe(reason)
+
+  defp describe(:encryption_unreadable) do
+    "The backup's work state names keys to encrypt to that can't be read, so nothing more " <>
+      "is written for it (it is never written in plaintext instead). Start a fresh backup."
+  end
 
   # A media list the planner could not write (#2423): its `close/1` reports a
   # failed delayed write, ENOSPC most often.

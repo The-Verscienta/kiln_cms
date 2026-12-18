@@ -280,7 +280,7 @@ defmodule KilnCMSWeb.BackupSettingsLiveTest do
       assert has_element?(lv, "#backup-setting-BACKUP_RCLONE_REMOTE [data-role=value]", "Not set")
     end
 
-    test "encryption rows: Set with the short key ids and a not-applied note, never a key",
+    test "encryption rows: Set with the short key ids and an applied note, never a key",
          %{conn: conn} do
       new_key = fn ->
         "age-secret-key-pq-"
@@ -310,14 +310,14 @@ defmodule KilnCMSWeb.BackupSettingsLiveTest do
              )
 
       assert has_element?(lv, "#backup-setting-BACKUP_ENCRYPTION_KEY [data-role=value]", "Set")
-      assert has_element?(lv, "#backup-encryption-key-not-applied", "Not applied to backups yet")
+      assert has_element?(lv, "#backup-encryption-key-applied", "Applied to new backups")
 
       assert has_element?(
                lv,
                "#backup-setting-BACKUP_ENCRYPTION_RECIPIENT[data-source=env] [data-role=key-id]"
              )
 
-      assert has_element?(lv, "#backup-encryption-recipient-not-applied")
+      assert has_element?(lv, "#backup-encryption-recipient-applied")
     end
 
     test "unset encryption rows say Not set, with no note", %{conn: conn} do
@@ -332,8 +332,8 @@ defmodule KilnCMSWeb.BackupSettingsLiveTest do
                )
       end
 
-      refute has_element?(lv, "#backup-encryption-key-not-applied")
-      refute has_element?(lv, "#backup-encryption-recipient-not-applied")
+      refute has_element?(lv, "#backup-encryption-key-applied")
+      refute has_element?(lv, "#backup-encryption-recipient-applied")
     end
 
     test "the exclusion globs and the BACKUP_BEFORE_* values are shown", %{conn: conn} do

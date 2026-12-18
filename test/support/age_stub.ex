@@ -4,7 +4,8 @@ defmodule KilnCMS.Test.AgeStub do
   so the decrypting paths run where no age 1.3 or later is installed (CI).
 
   Its "encryption" is no cipher at all: a file is a header line naming the
-  recipient, the plaintext, then a trailer line. What it keeps from the real
+  recipients (space-separated, in the order given), the plaintext, then a
+  trailer line. What it keeps from the real
   tool is what the scripts depend on: `age -d` refuses a key whose recipient
   the header doesn't name ("no identity matched any of the recipients"), and
   a file with no trailer (cut short) or no header (damaged); it reads its
@@ -12,6 +13,14 @@ defmodule KilnCMS.Test.AgeStub do
   writes everything at once and dies of SIGPIPE when its reader stops early;
   `-o /dev/null` and `--` behave as in age. `age-keygen -pq` prints
   `identity/0`, and `-y` maps an identity to its recipient.
+
+  Encrypting (#3824, `scripts/backup.sh`) takes any number of `-r <recipient>`
+  and `-R <file>` (one recipient per line, `#` lines and blank lines skipped;
+  read once, so a process substitution works). Like age, it refuses a
+  recipient that is not `age1pq1` and lowercase letters and digits; one
+  containing `typo` stands for a recipient whose Bech32 checksum fails, which
+  only age itself can tell. With `STUB_AGE_FAIL_ENCRYPT=1`, encrypting a named
+  file writes half its output and fails.
 
   With `STUB_AGE_COUNTER` (a file) set, each `age -d` of a named file is
   counted, and the one numbered `STUB_AGE_FAIL_ON` writes half the
@@ -21,7 +30,8 @@ defmodule KilnCMS.Test.AgeStub do
 
   `install!/2` with `old: true` installs an age that predates post-quantum
   keys (`age-keygen -pq` is an unknown flag), and `log:` a file each `age`
-  call appends its argv to, so a test can show the key was never in one.
+  and `age-keygen` call appends its argv to, so a test can show the key was
+  never in one.
 
   `real_age/0` says whether a real age 1.3 or later is on `PATH`, for tests
   that run the real tool.
@@ -50,16 +60,37 @@ defmodule KilnCMS.Test.AgeStub do
   def key_id(identity \\ @identity),
     do: "sha256:" <> Base.encode16(:crypto.hash(:sha256, recipient(identity)), case: :lower)
 
-  @doc "`plaintext`, \"encrypted\" by the stub to `recipient`."
-  @spec seal(binary(), String.t()) :: binary()
-  def seal(plaintext, recipient \\ recipient()),
+  @doc "`plaintext`, \"encrypted\" by the stub to `recipient` (or a list, in order)."
+  @spec seal(binary(), String.t() | [String.t()]) :: binary()
+  def seal(plaintext, recipient \\ recipient())
+
+  def seal(plaintext, recipients) when is_list(recipients),
+    do: seal(plaintext, Enum.join(recipients, " "))
+
+  def seal(plaintext, recipient),
     do: "FAKEAGE " <> recipient <> "\n" <> plaintext <> "FAKEEND\n"
+
+  @doc """
+  `{recipients, plaintext}` of a file the stub encrypted, or `:error` when it
+  is not one.
+  """
+  @spec open(binary()) :: {[String.t()], binary()} | :error
+  def open("FAKEAGE " <> rest) do
+    with [header, body] <- String.split(rest, "\n", parts: 2),
+         true <- String.ends_with?(body, "FAKEEND\n") do
+      {String.split(header, " "), binary_part(body, 0, byte_size(body) - 8)}
+    else
+      _ -> :error
+    end
+  end
+
+  def open(_other), do: :error
 
   @doc "Writes the stubs into `bin`. Options: `old: true`, `log: path`."
   @spec install!(Path.t(), keyword()) :: :ok
   def install!(bin, opts \\ []) do
     write!(Path.join(bin, "age"), age_script(opts[:log]))
-    write!(Path.join(bin, "age-keygen"), keygen_script(opts[:old] == true))
+    write!(Path.join(bin, "age-keygen"), keygen_script(opts[:old] == true, opts[:log]))
   end
 
   @doc """
@@ -82,7 +113,7 @@ defmodule KilnCMS.Test.AgeStub do
     File.chmod!(path, 0o755)
   end
 
-  defp keygen_script(true) do
+  defp keygen_script(true, _log) do
     """
     #!/bin/sh
     echo 'flag provided but not defined: -pq' >&2
@@ -90,10 +121,11 @@ defmodule KilnCMS.Test.AgeStub do
     """
   end
 
-  defp keygen_script(false) do
+  defp keygen_script(false, log) do
     ~S"""
     #!/usr/bin/env bash
     set -u
+    __LOG__
     if [ "${1:-}" = "-pq" ]; then
       echo "# created: 2026-12-16T00:00:00Z"
       echo "# public key: age1pq1kilntestkey"
@@ -114,26 +146,44 @@ defmodule KilnCMS.Test.AgeStub do
     done <<<"$text"
     exit "$found"
     """
+    |> String.replace("__LOG__", log_line("age-keygen", log))
   end
 
-  defp age_script(log) do
-    log_line =
-      if log,
-        do: ~s({ printf 'age'; printf '|%s' "$@"; echo; } >> '#{log}'),
-        else: ":"
+  defp log_line(_name, nil), do: ":"
 
+  defp log_line(name, log),
+    do: ~s({ printf '#{name}'; printf '|%s' "$@"; echo; } >> '#{log}')
+
+  defp age_script(log) do
     ~S"""
     #!/usr/bin/env bash
     set -u
     __LOG__
-    mode="" identity="" out="" recipient="" file=""
+    mode="" identity="" out="" recipients="" file=""
+    add_recipient() {
+      case "$1" in
+        age1pq1*typo*) ;;
+        age1pq1*) case "${1#age1pq1}" in *[!a-z0-9]* | '') ;; *) recipients="${recipients:+$recipients }$1"; return 0 ;; esac ;;
+      esac
+      echo "age: error: malformed recipient \"$1\"" >&2
+      exit 1
+    }
     while [ "$#" -gt 0 ]; do
       case "$1" in
         --version) echo "v1.4.0-stub"; exit 0 ;;
         -d) mode=d ;;
         -i) identity="$2"; shift ;;
         -o) out="$2"; shift ;;
-        -r) recipient="$2"; mode=e; shift ;;
+        -r) add_recipient "$2"; mode=e; shift ;;
+        -R)
+          mode=e
+          list="$(cat -- "$2")" || { echo "age: error: failed to open recipient file \"$2\"" >&2; exit 1; }
+          while IFS= read -r line; do
+            case "$line" in '' | '#'*) continue ;; esac
+            add_recipient "$line"
+          done <<<"$list"
+          shift
+          ;;
         --) shift; file="${1:-}"; break ;;
         *) file="$1" ;;
       esac
@@ -144,7 +194,13 @@ defmodule KilnCMS.Test.AgeStub do
     if [ -n "$file" ]; then cat -- "$file" >"$work"; else cat >"$work"; fi
     emit() { if [ -n "$out" ]; then cat >"$out"; else cat; fi; }
     if [ "$mode" = e ]; then
-      { printf 'FAKEAGE %s\n' "$recipient"; cat -- "$work"; printf 'FAKEEND\n'; } | emit
+      [ -n "$recipients" ] || { echo "age: error: missing recipients" >&2; exit 1; }
+      if [ -n "$file" ] && [ "${STUB_AGE_FAIL_ENCRYPT:-}" = 1 ]; then
+        { printf 'FAKEAGE %s\n' "$recipients"; head -c $(( $(wc -c <"$work") / 2 )) -- "$work"; } | emit
+        echo "age: error: write failed: no space left on device" >&2
+        exit 1
+      fi
+      { printf 'FAKEAGE %s\n' "$recipients"; cat -- "$work"; printf 'FAKEEND\n'; } | emit
       exit 0
     fi
     keys="$(cat -- "$identity")"
@@ -160,11 +216,12 @@ defmodule KilnCMS.Test.AgeStub do
          exit 1 ;;
     esac
     matched=1
+    named=" ${header#FAKEAGE } "
     while IFS= read -r line; do
       case "$line" in
         AGE-SECRET-KEY-PQ-1*)
           r="age1pq1$(printf '%s' "${line#AGE-SECRET-KEY-PQ-1}" | tr '[:upper:]' '[:lower:]')"
-          [ "FAKEAGE $r" = "$header" ] && matched=0
+          case "$named" in *" $r "*) matched=0 ;; esac
           ;;
       esac
     done <<<"$keys"
@@ -190,6 +247,6 @@ defmodule KilnCMS.Test.AgeStub do
     fi
     tail -c +$((skip + 1)) -- "$work" | head -c $((size - skip - 8)) | emit
     """
-    |> String.replace("__LOG__", log_line)
+    |> String.replace("__LOG__", log_line("age", log))
   end
 end

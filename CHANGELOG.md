@@ -63,12 +63,21 @@ Every summary line below that was shortened links to its own entry there.
 
 ### Upgrade notes
 
+- **`BACKUP_ENCRYPTION_RECIPIENT` and `BACKUP_ENCRYPTION_KEY` together now allow at most 16 keys (each counted once, the key's own included); a node set with more doesn't boot.**
+  Remove some before upgrading; `scripts/backup.sh` refuses the same count. No migration; rolling back lifts the cap.
+  ([#3930](https://github.com/The-Verscienta/kiln_cms/pull/3930), part of [#3824](https://github.com/The-Verscienta/kiln_cms/issues/3824) · [long form](docs/changelog/unreleased.md#backup-encryption-recipient-cap-upgrade))
+- **Turn backup encryption on only after every node runs this release: an older node ignores the setting for the backups it starts or resumes itself. It refuses the later steps of a backup this release started encrypted, which then end canceled, never plaintext.**
+  Rolled back to 1.17.x with encryption set, new backups are silently plaintext again; don't resume an encrypted backup from an older node. No migration.
+  ([#3930](https://github.com/The-Verscienta/kiln_cms/pull/3930), part of [#3824](https://github.com/The-Verscienta/kiln_cms/issues/3824) · [long form](docs/changelog/unreleased.md#backup-encryption-mixed-versions-upgrade))
 - **One migration adds a nullable `api_keys.last_used_at` column. Existing keys start with no recorded use, so right after the upgrade the security posture's API keys check shows every key created more than 90 days ago as unused (Review) until that key's next request.**
   No new setting, nothing breaking.
   ([#2523](https://github.com/The-Verscienta/kiln_cms/issues/2523) · [long form](docs/changelog/unreleased.md#api-key-last-used-upgrade))
 
 ### Added
 
+- **Backups are encrypted when written: with `BACKUP_ENCRYPTION_KEY(_FILE)` or `BACKUP_ENCRYPTION_RECIPIENT(_FILE)` set, the in-app dump and media parts, the pre-migrate dump and `scripts/backup.sh db`, `media` and `all` write `<name>.age` files to every key, never plaintext instead.**
+  Checksums are of the ciphertext; `backup.sh` then needs `age` 1.3 or later on the host. Unset, nothing changes.
+  ([#3930](https://github.com/The-Verscienta/kiln_cms/pull/3930), part of [#3824](https://github.com/The-Verscienta/kiln_cms/issues/3824) · [long form](docs/changelog/unreleased.md#backups-encrypted-at-creation))
 - **API keys record when they were last used, shown in a new Last used column on Operations → API keys; the security posture's API keys check now flags a key not used for 90 days, instead of any key created more than 180 days ago.**
   A use is recorded at most once an hour per key, and recording it never fails a request.
   ([#2523](https://github.com/The-Verscienta/kiln_cms/issues/2523) · [long form](docs/changelog/unreleased.md#api-key-last-used))

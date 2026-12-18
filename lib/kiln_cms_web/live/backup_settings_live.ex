@@ -23,12 +23,12 @@ defmodule KilnCMSWeb.BackupSettingsLive do
   "Set" or "Not set" and show only the short key ids, public fingerprints a
   manifest will use to name the key a backup needs.
 
-  ## Encryption is not applied yet
+  ## Encryption applies to new backups
 
-  This release reads and checks the encryption variables but encrypts no
-  backup, so a set encryption row carries the note "Not applied to backups
-  yet" (ADR 0112): an operator must not read "Set" as "my backups are
-  encrypted".
+  A backup started while an encryption row is set is encrypted (#3824), so
+  a set row carries the note "Applied to new backups" (ADR 0112): backups
+  taken before it was set stay as they were written, and a backup running
+  when it changed is refused a resume rather than mixing the two.
 
   ## While the console shares an origin
 
@@ -162,12 +162,12 @@ defmodule KilnCMSWeb.BackupSettingsLive do
               <.setting_value row={row} hidden?={hidden?(row, @origin_refusal)} />
               <span
                 :if={row.kind == :encryption and row.value != []}
-                id={not_applied_note_id(row.var)}
+                id={applied_note_id(row.var)}
                 data-role="note"
-                class="inline-flex items-center gap-1 text-xs text-warning-ink"
+                class="inline-flex items-center gap-1 text-xs text-base-content/70"
               >
-                <.icon name="hero-exclamation-triangle" class="size-3.5 shrink-0" />
-                {gettext("Not applied to backups yet")}
+                <.icon name="hero-lock-closed" class="size-3.5 shrink-0" />
+                {gettext("Applied to new backups")}
               </span>
               <span
                 :if={row.var in @skipped_vars and row.value == true}
@@ -284,9 +284,9 @@ defmodule KilnCMSWeb.BackupSettingsLive do
   defp skipped_note_id(var),
     do: (var |> String.downcase() |> String.replace("_", "-")) <> "-skipped"
 
-  # "BACKUP_ENCRYPTION_KEY" -> "backup-encryption-key-not-applied".
-  defp not_applied_note_id(var),
-    do: (var |> String.downcase() |> String.replace("_", "-")) <> "-not-applied"
+  # "BACKUP_ENCRYPTION_KEY" -> "backup-encryption-key-applied".
+  defp applied_note_id(var),
+    do: (var |> String.downcase() |> String.replace("_", "-")) <> "-applied"
 
   defp label("BACKUP_ENABLED"), do: gettext("In-app backups")
   defp label("BACKUP_DIR"), do: gettext("Backup directory")

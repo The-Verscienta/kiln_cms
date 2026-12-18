@@ -291,6 +291,35 @@ defmodule KilnCMS.SentryFilterTest do
 
       assert [%{stacktrace: %{frames: [%{vars: ^vars}]}}] = other.exception
     end
+
+    # #3824: a step that encrypts a backup holds the plaintext it seals in its
+    # frames. Its args (chain, step, stamp) are not private and stay.
+    test "a backup step's stack frames lose their variables; its args stay" do
+      vars = %{"arg0" => ~s(<<"LEAKED plaintext chunk">>)}
+      args = %{"chain" => "c1", "step" => "dump", "stamp" => "20261217-101500"}
+
+      exception = %Sentry.Interfaces.Exception{
+        type: "KilnCMS.Backups.Crypt.Error",
+        value: "encryption failed",
+        stacktrace: frames(vars)
+      }
+
+      thread = %Sentry.Interfaces.Thread{id: 1, stacktrace: frames(vars)}
+
+      scrubbed =
+        SentryFilter.before_send(
+          event(
+            extra: job_extra("KilnCMS.Backups.StepWorker", args),
+            exception: [exception],
+            threads: [thread]
+          )
+        )
+
+      refute inspect(scrubbed) =~ "LEAKED"
+      assert [%{stacktrace: %{frames: [%{vars: nil, function: "run/3"}]}}] = scrubbed.exception
+      assert [%{stacktrace: %{frames: [%{vars: nil}]}}] = scrubbed.threads
+      assert scrubbed.extra.args == args
+    end
   end
 
   describe "URLs and process dumps" do

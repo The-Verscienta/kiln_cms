@@ -60,14 +60,21 @@
 #   BACKUP_PING_URL      optional URL curl'd on success (healthchecks.io-style
 #                        dead-man's switch; the check fires when pings STOP)
 #   BACKUP_TRIGGER       label recorded in the manifest (default: "cron")
+#   BACKUP_ENCRYPTION_RECIPIENT_FILE, BACKUP_ENCRYPTION_RECIPIENT
+#                        age post-quantum recipients (`age1pq1…`, separated
+#                        by commas, spaces or lines; `#` lines are comments),
+#                        the same variables the app reads; set only one.
+#                        Every dump and media part is then encrypted to them
+#                        (see prepare_encryption)
 #   BACKUP_ENCRYPTION_KEY_FILE, BACKUP_ENCRYPTION_KEY
 #                        the node's age key (key mode), the same variables
-#                        the app reads; set only one. `verify` decrypts the
-#                        newest encrypted (`.age`) dump and media parts with
-#                        it and lists them; without it, an encrypted backup
-#                        is checked against its sidecar only. Decrypting
-#                        needs age 1.3 or later and age-keygen on PATH. This
-#                        script never encrypts (#3824)
+#                        the app reads; set only one. Backups are encrypted
+#                        to its own recipient too (listed first). `verify`
+#                        decrypts the newest encrypted (`.age`) dump and media
+#                        parts with it and lists them; without it, an
+#                        encrypted backup is checked against its sidecar
+#                        only. Encrypting and decrypting need age 1.3 or
+#                        later and age-keygen on PATH (#3824)
 #
 # `all` writes $BACKUP_DIR/manifest.json — the file the in-app backup panel
 # reads (#484). Kept in the same format KilnCMS.Backups.Manifest writes, so
@@ -93,6 +100,14 @@
 # Needs GNU tar or bsdtar (`--null -T`); busybox tar is refused up front.
 # `verify` treats a stamp's files as one set; `prune` treats each component
 # of a stamp (db, media) as one unit.
+#
+# With encryption configured, each dump and media part is listed in plaintext
+# (pg_restore --list, tar -tzf), then encrypted with age into
+# `<name>.age.partial`, its plaintext partial removed, and renamed to
+# `<name>.age`. Sidecars, the manifest and the off-site copy name the `.age`
+# file and hash its ciphertext; the manifest's entries add `"encrypted":true`
+# and the recipients' key ids. Configured but unusable (no age 1.3, a bad
+# recipient) fails before anything is dumped: never plaintext instead.
 #
 # Every dump is verified (pg_restore --list) before it counts as a backup.
 # Plain shell + pg_dump/tar so it behaves the same on a laptop and on the VPS
@@ -644,6 +659,10 @@ record_artifact() {
     "$1" "$1" "$(basename "$2")" "$bytes" "$3")"
   if [ -n "${4:-}" ]; then
     entry="${entry},\"part\":$4,\"parts_total\":$5"
+  fi
+  # Everything this run writes is encrypted, or nothing is (#3824).
+  if [ "$ENCRYPT" = 1 ]; then
+    entry="${entry},\"encrypted\":true,\"key_ids\":[${ENCRYPT_KEY_IDS}]"
   fi
   entry="${entry}}"
 
@@ -1256,13 +1275,21 @@ dump_estimate() {
 }
 
 cmd_db() {
+  prepare_encryption
   require DATABASE_URL
   pg_conn_split "$DATABASE_URL"
   [ -z "$PG_CONN_ERROR" ] || die "DATABASE_URL $PG_CONN_ERROR"
   read_lock_wait
   mkdir -p "$BACKUP_DIR/db"
-  check_free_space "database dump" "$BACKUP_DIR/db" "$(dump_estimate)"
+  local estimate
+  estimate="$(dump_estimate)"
+  # Encrypting, the plaintext partial and its ciphertext coexist for a while.
+  if [ "$ENCRYPT" = 1 ]; then estimate=$((estimate * 2)); fi
+  check_free_space "database dump" "$BACKUP_DIR/db" "$estimate"
   local out="$BACKUP_DIR/db/kiln-db-${STAMP}.dump" status=0 errors
+  # A plaintext dump about to be encrypted is private from its first byte;
+  # the end of this function and on_exit restore the operator's umask.
+  if [ "$ENCRYPT" = 1 ]; then umask 077; fi
 
   track_partial "${out}.partial"
   echo "==> pg_dump → ${out}"
@@ -1298,6 +1325,10 @@ cmd_db() {
   echo "==> Verifying dump (pg_restore --list)"
   run_child pg_restore --list "${out}.partial" >/dev/null ||
     die "dump failed verification and was removed — this backup did NOT succeed"
+  if [ "$ENCRYPT" = 1 ]; then
+    seal_partial "${out}.partial" "${out}.age.partial" "the dump"
+    out="${out}.age"
+  fi
   mv "${out}.partial" "$out"
 
   echo "    ok: $(du -h "$out" | cut -f1) $(basename "$out")"
@@ -1308,6 +1339,7 @@ cmd_db() {
   record_artifact db "$out" "$sha"
   offsite "$out" "$sha"
   offsite "$sidecar" "$sidecar_sha"
+  if [ "$ENCRYPT" = 1 ]; then umask "$ORIG_UMASK"; fi
 }
 
 # $1 = pg_dump's exit status, $2 = the last lines of its stderr. Prints the
@@ -1690,9 +1722,11 @@ drop_vanished() {
 # larger than the cap (strictly) is a part of its own; otherwise a part closes
 # when the next file would push its input total past the cap. An empty (or
 # fully excluded) tree is one empty part. Writes $WORK_DIR/partNN.list and sets
-# PLAN_PARTS and PLAN_OVERSIZE.
+# PLAN_PARTS, PLAN_OVERSIZE and PLAN_LARGEST_PART (the input bytes of the
+# largest part, for the free-space check of an encrypted set).
 PLAN_PARTS=0
 PLAN_OVERSIZE=0
+PLAN_LARGEST_PART=0
 PART_OPEN=0
 PART_COUNT=0
 PART_BYTES=0
@@ -1732,6 +1766,7 @@ assign_parts() {
     printf '%s\0' "$entry" >&5
     PART_COUNT=$((PART_COUNT + 1))
     PART_BYTES=$((PART_BYTES + size))
+    if [ "$PART_BYTES" -gt "$PLAN_LARGEST_PART" ]; then PLAN_LARGEST_PART="$PART_BYTES"; fi
     # An oversize part holds exactly its one file.
     if [ "$PART_IS_OVERSIZE" = 1 ]; then close_part; fi
   done < "$WORK_DIR/walk.list"
@@ -1782,9 +1817,12 @@ filter_list() {
 # a part counts only if tar exited 0 AND the archive lists cleanly. Anything
 # else removes the .partial, re-filters the list and tries once more; the
 # second failure stops the run. Not called from an `if`, so `set -e` holds.
+# Encrypting, $3 is the `.age` name: tar writes `<name without .age>.partial`,
+# which seal_partial turns into `$3.partial` once it lists cleanly.
 archive_part() {
   local index="$1" total="$2" final="$3"
   local partial="${final}.partial"
+  if [ "$ENCRYPT" = 1 ]; then partial="${final%.age}.partial"; fi
   local list run err ok attempt=1
   list="$WORK_DIR/$(printf 'part%02d.list' "$index")"
   run="$WORK_DIR/$(printf 'part%02d.run.list' "$index")"
@@ -1826,6 +1864,11 @@ archive_part() {
     die "media archive part ${index} of ${total} failed: $(tail -c 500 "$err")"
   done
 
+  if [ "$ENCRYPT" = 1 ]; then
+    seal_partial "$partial" "${final}.partial" "media archive part ${index} of ${total}"
+    partial="${final}.partial"
+  fi
+
   # Tracked before the rename: a signal between the two must not leave a
   # finished part nobody removes.
   SET_FILES+=("$final")
@@ -1866,6 +1909,7 @@ require_media_dir() {
 }
 
 cmd_media() {
+  prepare_encryption
   require_media_dir
   local dir="$BACKUP_DIR/media"
   private_media_dir
@@ -1903,8 +1947,11 @@ cmd_media() {
   fi
   # Every part is still to be written: cron has no resume. Its lists are in
   # TMPDIR, often a small tmpfs the margin alone would refuse: not checked.
-  check_free_space "media archive" "$dir" \
-    "$(awk '{ s += $1 } END { printf "%.0f\n", s }' "$WORK_DIR/walk.sizes")"
+  local estimate
+  estimate="$(awk '{ s += $1 } END { printf "%.0f\n", s }' "$WORK_DIR/walk.sizes")"
+  # Encrypting, one part's plaintext and its ciphertext coexist for a while.
+  if [ "$ENCRYPT" = 1 ]; then estimate=$((estimate + PLAN_LARGEST_PART)); fi
+  check_free_space "media archive" "$dir" "$estimate"
 
   local total="$PLAN_PARTS" i name final sha
   local -a names shas
@@ -1917,6 +1964,7 @@ cmd_media() {
     else
       name="$(printf 'kiln-media-%s.part%02d.tar.gz' "$STAMP" "$i")"
     fi
+    if [ "$ENCRYPT" = 1 ]; then name="${name}.age"; fi
     final="$dir/$name"
     touch "$marker"
     echo "==> Archiving media part ${i} of ${total} → ${final}"
@@ -1957,6 +2005,7 @@ cmd_media() {
 }
 
 cmd_all() {
+  prepare_encryption
   if [ -n "${MEDIA_DIR:-}" ] && [ -d "$MEDIA_DIR" ]; then
     open_media_marker
   fi
@@ -2121,19 +2170,24 @@ identity_key_ids() {
 }
 
 # age 1.3 or later: a round trip through a throwaway post-quantum key, which an
-# older age (Debian 13's apt package is 1.2) cannot make.
+# older age (Debian 13's apt package is 1.2) cannot make. With no arguments,
+# in verify's words; prepare_encryption passes its own: $1 = why age is needed
+# ("X is set, so …"), $2 = what needs 1.3, $3 = the docs section, $4 = a
+# closing sentence.
 AGE_CHECKED=0
 require_age() {
   local k r out=""
+  local why="${1:-${IDENTITY_SOURCE} is set, so verify decrypts}" who="${2:-verify}"
+  local section="${3:-Restoring an encrypted backup}" tail="${4:-}"
   [ "$AGE_CHECKED" = 0 ] || return 0
   if ! command -v age >/dev/null 2>&1 || ! command -v age-keygen >/dev/null 2>&1; then
-    die "${IDENTITY_SOURCE} is set, so verify decrypts, but age is not installed: it needs age 1.3 or later and age-keygen on PATH (docs/backups.md, \"Restoring an encrypted backup\")"
+    die "${why}, but age is not installed: it needs age 1.3 or later and age-keygen on PATH (docs/backups.md, \"${section}\")${tail}"
   fi
   if k="$(age-keygen -pq 2>/dev/null)" && r="$(printf '%s\n' "$k" | age-keygen -y 2>/dev/null)"; then
     out="$(printf ok | age -r "$r" 2>/dev/null | age -d -i <(printf '%s\n' "$k") 2>/dev/null)" || out=""
   fi
   [ "$out" = ok ] ||
-    die "this age ($(age --version 2>/dev/null || echo "version unknown")) cannot read post-quantum keys: verify needs age 1.3 or later (docs/backups.md, \"Restoring an encrypted backup\")"
+    die "this age ($(age --version 2>/dev/null || echo "version unknown")) cannot read post-quantum keys: ${who} needs age 1.3 or later (docs/backups.md, \"${section}\")${tail}"
   AGE_CHECKED=1
 }
 
@@ -2178,6 +2232,170 @@ newest_encrypted() {
       return 0
     fi
   done
+}
+
+# --- encrypting (#3824) ------------------------------------------------------
+# With BACKUP_ENCRYPTION_RECIPIENT(_FILE) or BACKUP_ENCRYPTION_KEY(_FILE) set,
+# every dump and media part this run writes is encrypted with age to every
+# recipient, read with the app's rules (KilnCMS.Backups.Crypt.Config and
+# Crypt.parse_recipients; keep them in step): a variable and its _FILE twin
+# not both; recipients separated by commas, spaces or lines, `#` lines
+# skipped, each an `age1pq1…` recipient (one case, compared in lowercase),
+# duplicates once; key mode adds the key's own recipient, first, derived by
+# `age-keygen -y` from the key on its stdin. At most ENCRYPT_MAX recipients in
+# all, the cap on an artifact's key ids. Every refusal names the variable,
+# never its value, and comes before anything is dumped: a backup that was
+# asked to be encrypted is never written in plaintext instead.
+#
+# The recipients are public keys, kept in ENCRYPT_RECIPIENTS (one per line)
+# and handed to age through a pipe (`-R <(…)`): no recipients file and no key
+# are written to disk. The key itself only ever reaches age-keygen's stdin.
+ENCRYPT=0
+ENCRYPT_READ=0
+ENCRYPT_MAX=16
+# Every recipient, one per line: the key's own first, then the rest sorted.
+ENCRYPT_RECIPIENTS=""
+ENCRYPT_COUNT=0
+# Their key ids for the manifest, sorted, as JSON strings: `"sha256:…","…"`.
+ENCRYPT_KEY_IDS=""
+PARSED_RECIPIENTS=""
+
+# The SHA-256 of the string $1, lowercase hex.
+text_sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    printf '%s' "$1" | sha256sum | cut -d' ' -f1
+  elif command -v shasum >/dev/null 2>&1; then
+    printf '%s' "$1" | shasum -a 256 | cut -d' ' -f1
+  else
+    die "neither sha256sum nor shasum is installed"
+  fi
+}
+
+# Dies, in the app's words (Crypt.Config.refused/3): $1 = the variable, $2 =
+# what it should hold, $3 = what is wrong with it.
+refuse_encryption() {
+  die "$1 is not $2: $3. Its value is not shown. Backups are not written in plaintext instead; fix or unset it"
+}
+
+# Parses the recipients text $2 of variable $1 as Crypt.parse_recipients does,
+# into PARSED_RECIPIENTS (lowercase, one per line, sorted, each once). The
+# loop reads a process substitution so a refusal's `die` ends the script, not
+# a subshell.
+parse_recipients() {
+  local var="$1" entry lower list=""
+  local what="a list of age post-quantum recipients (age1pq1…)"
+  while IFS= read -r entry; do
+    lower="$(printf '%s' "$entry" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
+    case "$lower" in
+      age-secret-key-*) refuse_encryption "$var" "$what" "a key in it is a different kind of age key" ;;
+    esac
+    # Bech32 is one case throughout; ASCII letters and digits only.
+    LC_ALL=C grep -Eq '^([a-z0-9]+|[A-Z0-9]+)$' <<<"$entry" ||
+      refuse_encryption "$var" "$what" "a key in it is not a valid Bech32 string (a typo, or cut off)"
+    case "$lower" in
+      age1pq1?*) ;;
+      age1*) refuse_encryption "$var" "$what" "a key in it is a different kind of age key" ;;
+      *) refuse_encryption "$var" "$what" "a key in it is not a valid Bech32 string (a typo, or cut off)" ;;
+    esac
+    list="${list}${lower}"$'\n'
+  done < <(printf '%s\n' "$2" | LC_ALL=C awk '
+    { gsub(/\r/, "") }
+    /^[[:space:]]*#/ { next }
+    { n = split($0, a, /[, \t]+/); for (i = 1; i <= n; i++) if (a[i] != "") print a[i] }')
+  [ -n "$list" ] || refuse_encryption "$var" "$what" "it holds no key"
+  PARSED_RECIPIENTS="$(printf '%s' "$list" | LC_ALL=C sort -u)"
+}
+
+# Reads the encryption settings once per run (`all` calls it before the dump,
+# so a refusal is recorded in its failure manifest) and sets ENCRYPT and the
+# rest. Not configured: returns at once, and nothing about the run changes.
+prepare_encryption() {
+  [ "$ENCRYPT_READ" = 0 ] || return 0
+  ENCRYPT_READ=1
+  local rvar="" kvar="" text="" own="" given="" r ids="" count
+  if nonblank "${BACKUP_ENCRYPTION_RECIPIENT:-}" && nonblank "${BACKUP_ENCRYPTION_RECIPIENT_FILE:-}"; then
+    die "Set BACKUP_ENCRYPTION_RECIPIENT or BACKUP_ENCRYPTION_RECIPIENT_FILE, not both; both are set"
+  elif nonblank "${BACKUP_ENCRYPTION_RECIPIENT_FILE:-}"; then
+    rvar=BACKUP_ENCRYPTION_RECIPIENT_FILE
+  elif nonblank "${BACKUP_ENCRYPTION_RECIPIENT:-}"; then
+    rvar=BACKUP_ENCRYPTION_RECIPIENT
+  fi
+  if find_identity; then kvar="$IDENTITY_SOURCE"; fi
+  [ -n "$rvar" ] || [ -n "$kvar" ] || return 0
+
+  require_age "${kvar:-$rvar} is set, so backups are encrypted" "encrypting backups" \
+    "Encrypting backups" ". Nothing was backed up, and backups are not written in plaintext instead"
+
+  if [ -n "$rvar" ]; then
+    if [ "$rvar" = BACKUP_ENCRYPTION_RECIPIENT_FILE ]; then
+      if [ ! -f "$BACKUP_ENCRYPTION_RECIPIENT_FILE" ] || [ ! -r "$BACKUP_ENCRYPTION_RECIPIENT_FILE" ]; then
+        die "BACKUP_ENCRYPTION_RECIPIENT_FILE does not name a readable file"
+      fi
+      text="$(cat -- "$BACKUP_ENCRYPTION_RECIPIENT_FILE")"
+    else
+      text="$BACKUP_ENCRYPTION_RECIPIENT"
+    fi
+    parse_recipients "$rvar" "$text"
+    given="$PARSED_RECIPIENTS"
+  fi
+
+  if [ -n "$kvar" ]; then
+    local what="an age post-quantum identity (AGE-SECRET-KEY-PQ-1…)"
+    own="$(identity_text | age-keygen -y 2>/dev/null)" ||
+      refuse_encryption "$kvar" "$what" "age-keygen could not read a key in it"
+    case "$own" in
+      '') refuse_encryption "$kvar" "$what" "it holds no key" ;;
+      *$'\n'*) refuse_encryption "$kvar" "$what" "it holds more than one key" ;;
+      age1pq1*) ;;
+      *) refuse_encryption "$kvar" "$what" "a key in it is a different kind of age key" ;;
+    esac
+    ENCRYPT_RECIPIENTS="$own"
+  fi
+  local nl=$'\n'
+  while IFS= read -r r; do
+    [ -n "$r" ] && [ "$r" != "$own" ] || continue
+    ENCRYPT_RECIPIENTS="${ENCRYPT_RECIPIENTS:+${ENCRYPT_RECIPIENTS}${nl}}${r}"
+  done <<<"$given"
+
+  count="$(printf '%s\n' "$ENCRYPT_RECIPIENTS" | awk 'NF { n++ } END { print n + 0 }')"
+  if [ "$count" -gt "$ENCRYPT_MAX" ]; then
+    local own_note=""
+    if [ -n "$kvar" ] && [ -n "$rvar" ]; then own_note=" (counting the key's own from ${kvar})"; fi
+    die "${rvar:-$kvar} gives ${count} different recipients${own_note}; backups go to at most ${ENCRYPT_MAX}. Remove some. Backups are not written in plaintext instead"
+  fi
+  # age parses every recipient now (its Bech32 checksum, the key inside), so a
+  # typo fails here and not after the dump.
+  if ! age -R <(printf '%s\n' "$ENCRYPT_RECIPIENTS") -o /dev/null </dev/null >/dev/null 2>&1; then
+    refuse_encryption "${rvar:-$kvar}" "a list of age post-quantum recipients (age1pq1…)" \
+      "age refused a key in it (a typo, or cut off)"
+  fi
+
+  while IFS= read -r r; do
+    ids="${ids}sha256:$(text_sha256 "$r")"$'\n'
+  done <<<"$ENCRYPT_RECIPIENTS"
+  ENCRYPT_KEY_IDS="$(printf '%s' "$ids" | LC_ALL=C sort | awk 'BEGIN{ORS=""} NR>1{print ","} {printf "\"%s\"", $0}')"
+  ENCRYPT_COUNT="$count"
+  ENCRYPT=1
+  echo "==> Encrypting this backup with age to ${ENCRYPT_COUNT} recipient(s)"
+}
+
+# Encrypts the listed plaintext partial $1 into $2 (`<name>.age.partial`,
+# created by age under the run's umask, tracked so on_exit removes it on any
+# failure), then removes $1. $3 names it in an error. A tracked child
+# (run_child), so age dies with the script (#2847).
+seal_partial() {
+  local plain="$1" sealed="$2" plain_bytes sealed_bytes
+  track_partial "$sealed"
+  rm -f -- "$sealed"
+  run_child age -R <(printf '%s\n' "$ENCRYPT_RECIPIENTS") -o "$sealed" -- "$plain" ||
+    die "could not encrypt $3 with age — this backup did NOT succeed, and nothing was kept in plaintext"
+  # Ciphertext is always longer than its plaintext (a header, then a tag per
+  # 64 KiB chunk): a shorter one was cut short.
+  plain_bytes="$(wc -c < "$plain" | tr -d ' ')"
+  sealed_bytes="$(wc -c < "$sealed" | tr -d ' ')"
+  [ "$sealed_bytes" -gt "$plain_bytes" ] ||
+    die "could not encrypt $3: age wrote ${sealed_bytes} bytes for ${plain_bytes} — this backup did NOT succeed"
+  rm -f -- "$plain"
 }
 
 cmd_verify() {

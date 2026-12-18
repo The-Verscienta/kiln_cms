@@ -33,6 +33,9 @@
   readers ship before producers, and `age` is a requirement of the host
   that runs `backup.sh` and `restore.sh`, not a pin in the image. See
   **The next slices**.
+- **Amended** (2026-12-17, [#3824](https://github.com/The-Verscienta/kiln_cms/issues/3824)):
+  the producers landed (**The next slices**, item 1): every new backup is
+  encrypted when a key or recipient is set.
 - **Changelog** — the release that ships the first slice, under Added. It
   encrypts nothing yet.
 
@@ -254,6 +257,56 @@ in-app ones.
    the `age -d` command to decrypt them. No producer writes `.age` yet, and
    nothing decrypts. So this slice keeps the pinned `age`, the producers
    and `backup.sh` encrypting.
+
+   *Amended (2026-12-17): landed*, after both readers, in the release that
+   ships them. What was built, where it differs from the text above:
+   - **One decision per run.** A backup's start step reads the setting once
+     (`KilnCMS.Backups.Crypt.Config.decision/0`) and records the
+     recipients' public `age1pq1…` strings and key ids in the run's
+     `state.json`. Every later step seals to what is recorded there, on
+     whichever node runs it. A resume under a changed setting (on, off,
+     other keys) is refused rather than rebuilt, so a stamp never holds
+     plaintext and `.age` data files of one backup, or two key sets. The
+     pre-migrate backup decides the same way, and reuses a recent dump only
+     when it matches.
+   - **Seal after the check.** `pg_dump` and `tar` still write a plaintext
+     file, created owner-only before they start, which is checked
+     (`pg_restore --list`, `tar -tzf`) and then sealed into the `.age`
+     name's own partial (`KilnCMS.Backups.Seal`), its size checked against
+     the plaintext's, and only then is the plaintext removed and the `.age`
+     file renamed into place. A dump to a pipe has no data offsets, so
+     `pg_restore -j` couldn't restore it in parallel. Checksums, sidecar
+     lines and the manifest's `encrypted` and `key_ids` are of the
+     ciphertext.
+   - **Fail closed, not retried.** Configured but not usable (no
+     ML-KEM-768, recipients that don't parse, more than 16) fails the
+     backup at its start; a failed seal fails its step without a retry.
+     Nothing falls back to plaintext. The 16-key cap, the most key ids an
+     artifact records, is also checked at boot, where it tightens the
+     variables the first slice shipped.
+   - **`backup.sh`** reads the same four variables with the app's parsing
+     rules, checks `age` 1.3 or later up front with a post-quantum round
+     trip, hands the recipients to `age -R` through a pipe and the key only
+     to `age-keygen -y`'s standard input. A host that drops its settings
+     after encrypting is not refused: its next backups are plaintext. A
+     guard for that was considered and left out.
+   - **Scrubbing.** Rather than registering the producer workers for
+     argument scrubbing (their arguments hold nothing private),
+     `KilnCMS.Jobs.PrivateArgs.frames_private?/1` names
+     `KilnCMS.Backups.StepWorker`, and `KilnCMS.SentryFilter` drops its
+     stack frames' variables, which can hold the plaintext being sealed.
+   - **Older nodes.** Every step of an encrypted backup after its start is
+     queued as `sealed:<step>` (`KilnCMS.Backups.JobStep`); the lock row
+     keeps the plain step. A release from before this one doesn't know the
+     name, so its unknown-step guard (#2225) snoozes such a job and then
+     cancels it, writing nothing, instead of running it in plaintext. A step
+     whose job name and `state.json` disagree on encryption fails the
+     backup.
+   - **Residual.** A node on an older release ignores the setting for the
+     backups it starts or resumes itself; so does a rollback to 1.17.x with
+     the setting kept. Operators turn encryption on once every node runs a
+     release that encrypts, and don't resume an encrypted backup from an
+     older node.
 2. **Readers.** `KilnCMS.Backups.Verify` decrypts and checks the dump in key
    mode, and says it can't in recipient mode. Before decrypting, it removes
    stale `.….partial` directories a killed run left. The in-app restore,

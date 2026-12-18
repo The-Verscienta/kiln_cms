@@ -7,6 +7,19 @@ carries the reasoning.
 
 ## Upgrade notes
 
+<a id="backup-encryption-recipient-cap-upgrade"></a>
+
+- **`BACKUP_ENCRYPTION_RECIPIENT` and `BACKUP_ENCRYPTION_KEY` together now allow at most 16 keys, and a node set with more doesn't boot (part of #3824).** The variables shipped in 1.16.0 with no limit. The count is of the combined list: each recipient given once, however often it is repeated, plus the key's own recipient in key mode. The boot error names the variables, never a value: "BACKUP_ENCRYPTION_RECIPIENT gives 17 recipients (with the key's own, from BACKUP_ENCRYPTION_KEY_FILE); at most 16 are allowed. Backups are not written in plaintext instead; remove some." `scripts/backup.sh db`, `media` and `all` refuse the same count before they dump.
+  - **Why 16.** A backup records the key ids of every key it was encrypted to, and an artifact holds at most 16 (`KilnCMS.Backups.Artifact`), so a backup to more could not say which keys open it.
+  - **Before you upgrade,** count the keys on every node and remove some if there are more than 16. No migration; rolling back lifts the cap.
+
+<a id="backup-encryption-mixed-versions-upgrade"></a>
+
+- **Turn backup encryption on only after every node runs this release: a node on an older release ignores the setting for the backups it starts or resumes itself (part of #3824).** A 1.17.x node reads the encryption variables but never applies them.
+  - **Mixed cluster.** Each backup records, when it starts, the keys it is encrypted to, and every later step seals to them on whichever node runs it. Those later steps are queued under step names older releases don't know (`sealed:dump`, `sealed:archive`, …), so an older node that fetches one waits (30 s at a time, up to 20 times), then gives it back and in the end cancels it, writing nothing; a node on this release runs it in the meantime. An encrypted backup is never finished in plaintext. A backup an older node starts itself is plaintext, though: upgrade every node, then set the variables and restart.
+  - **Rollback.** Rolled back to 1.17.x with the variables still set, new backups are plaintext again, and nothing says so: the Settings tab shows the old "Not applied to backups yet" note. A backup this release started encrypted and left running ends canceled on 1.17.x, with nothing written in plaintext. Don't **resume** such a backup from a 1.17.x node: its own resume rebuilds the dump and media in plaintext beside the `.age` files. Start a fresh backup instead, or resume it after upgrading again. If a node on this release later meets a step an older release queued for that backup, it fails the backup rather than mixing the two. Encrypted backups already written stay encrypted, and 1.17.x can't decrypt them: restore them with this release's tools or with `age` 1.3 or later ([Restoring an encrypted backup](../backups.md#restoring-an-encrypted-backup)).
+  - No migration. A host that runs `scripts/backup.sh` from cron is on whatever copy of the script it has: update it with the release, or its backups stay plaintext.
+
 <a id="api-key-last-used-upgrade"></a>
 
 - **One migration adds the nullable `api_keys.last_used_at` column (#2523).** It only adds a column, so a node on the previous release ignores it.
@@ -14,6 +27,19 @@ carries the reasoning.
   - No new setting, nothing breaking. See the [API key entry](#api-key-last-used).
 
 ## Added
+
+<a id="backups-encrypted-at-creation"></a>
+
+- **Backups are encrypted when they are written (part of #3824, ADR 0112).** With `BACKUP_ENCRYPTION_KEY_FILE` (or `BACKUP_ENCRYPTION_KEY`) or `BACKUP_ENCRYPTION_RECIPIENT` (or its `_FILE`) set, every new backup's data files are age files to every configured key: the in-app dump and media parts (**Back up now**, schedules, console backups, the backups before an editor operation), the pre-migrate dump, and `scripts/backup.sh db`, `media` and `all`. With none set, nothing changes: same names, same bytes. The readers that decrypt these files ship in the same release (entries below), so every release that writes one can read it back.
+  - **Files.** Each is its plaintext name with `.age` added (`kiln-db-<stamp>.dump.age`, `kiln-media-<stamp>.part01.tar.gz.age`). Sidecar lines and manifest `sha256` are of the ciphertext, and each manifest entry adds `"encrypted": true` and `key_ids`, the full `sha256:` ids of every key. The off-site copy and every destination get the `.age` files. Backups taken before stay plaintext; nothing re-encrypts them.
+  - **One decision per backup.** An in-app backup's start step reads the setting once and records the recipients (public keys only) in its work state; every later step seals to those, on whichever node runs it. Its log opens with "Encrypting this backup's files to N key(s): …" and the short ids. A backup resumed after the setting changed (on, off, other keys) is refused, "Resume refused: backup encryption … is set differently from when it started …": start a fresh backup. A recent dump is reused before migrations only when it matches the setting.
+  - **Fail closed.** Configured but unusable (no ML-KEM-768 in the app, recipients that can't be read, more than 16 keys, no `age` 1.3 for `backup.sh`, a bad recipient) fails the backup at its start, before anything is written; a file that can't be sealed fails its step without a retry. Nothing is written in plaintext instead, and every message names the variable, never its value.
+  - **How.** `pg_dump` and `tar` still write a plaintext file first, owner-only from the moment it is created: a dump written to a pipe has no data offsets, and `pg_restore -j` could not restore it in parallel. The file is checked (`pg_restore --list`, `tar -tzf`), encrypted into the `.age` file's own `.partial`, its size checked against the plaintext's, and only then is the plaintext removed and the `.age` file renamed into place. Before migrations, encrypting counts against `BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES`.
+  - **Disk.** Encrypting needs about twice a dump's size free, and a media set's size plus its largest part; the free-space checks of the app and `backup.sh` ask for that.
+  - **`scripts/backup.sh`** reads the same four variables with the app's rules and needs `age` 1.3 or later and `age-keygen` on the host whenever one is set; it checks with a post-quantum round trip before it dumps. Recipients reach `age` through a pipe, and the key only `age-keygen -y`'s standard input, never a command line or a file. Cron needs the variables on its own line.
+  - **Settings.** A set encryption row now carries the note **Applied to new backups** in place of **Not applied to backups yet**.
+  - **Error reports.** A backup step's Sentry events now drop their stack frames' variables (`KilnCMS.Jobs.PrivateArgs.frames_private?/1`), since a frame can hold the plaintext being sealed; its arguments stay.
+  - No migration. Upgrade order, the 16-key cap and the rollback hazard: [Upgrade notes](#backup-encryption-mixed-versions-upgrade). How to turn it on: [Encrypting backups](../backups.md#encrypting-backups).
 
 <a id="api-key-last-used"></a>
 

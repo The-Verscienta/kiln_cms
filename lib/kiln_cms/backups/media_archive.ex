@@ -77,6 +77,17 @@ defmodule KilnCMS.Backups.MediaArchive do
   resume, and a file already under the part's final name is left as it was
   (nothing trusts it without a recorded digest).
 
+  ## Encrypted parts (#3824)
+
+  With `encryption:` (the run's recorded decision, `KilnCMS.Backups.Seal`)
+  a part is written as above to its plaintext partial, which is created 0600
+  before tar starts, listed with `tar -tzf`, then sealed to the decision's
+  recipients (`Seal.seal/4`) and only the age file is renamed into place,
+  under the part's name with `.age` (`names/2`). Its `sha256` and `bytes` are
+  the ciphertext's. A failed seal is not retried (nothing a second tar run
+  changes would fix it) and leaves neither partial. `plan.json` does not say
+  whether a set is encrypted: the run's state does.
+
   ## Checksums
 
   `checksum/3` re-reads every finished part once, in order, checks each digest
@@ -85,7 +96,7 @@ defmodule KilnCMS.Backups.MediaArchive do
   `kiln-media-<stamp>.sha256` sidecar it writes (see `Checksum`).
   """
   alias KilnCMS.Backups
-  alias KilnCMS.Backups.{Artifact, Checksum, Redact}
+  alias KilnCMS.Backups.{Artifact, Checksum, Redact, Seal}
   alias KilnCMS.ExternalCommand
 
   require Logger
@@ -103,6 +114,9 @@ defmodule KilnCMS.Backups.MediaArchive do
         }
 
   @type plan :: %{
+          # Set in memory by `KilnCMS.Backups.Steps` from the run's recorded
+          # decision (#3824); never written to `plan.json`.
+          optional(:encryption) => KilnCMS.Backups.Seal.decision() | nil,
           stamp: String.t(),
           media_dir: Path.t(),
           work_dir: Path.t(),
@@ -279,9 +293,13 @@ defmodule KilnCMS.Backups.MediaArchive do
     end
   end
 
-  @doc "The final file names of a plan's parts, in order."
-  @spec names(plan()) :: [String.t()]
-  def names(%{stamp: stamp, parts: parts}), do: Artifact.set_names(stamp, length(parts))
+  @doc """
+  The final file names of a plan's parts, in order: with `.age` appended
+  when the run is encrypted (#3824), which the run's state says, not the plan.
+  """
+  @spec names(plan(), boolean()) :: [String.t()]
+  def names(%{stamp: stamp, parts: parts}, encrypted? \\ false),
+    do: Artifact.set_names(stamp, length(parts), encrypted?)
 
   # A list is a bare `partNN.list` (an untagged plan, an older release's) or
   # `partNN.<tag>.list`; nothing else is joined to the work directory.
@@ -679,9 +697,10 @@ defmodule KilnCMS.Backups.MediaArchive do
   the two), and `:close`, as for `plan/3`: the part's filtered list is also
   written with `:delayed_write`, and a close that fails (a failed flush) fails
   the attempt with `{:error, {:write_list, reason}}` rather than handing tar a
-  list cut short.
+  list cut short. `:encryption` is the run's decision (`KilnCMS.Backups.Seal`)
+  or nil (plaintext; see "Encrypted parts").
 
-  The result carries the final `name` (from `Artifact.set_names/2`), its `bytes`
+  The result carries the final `name` (from `Artifact.set_names/3`), its `bytes`
   and `sha256` as measured on disk before the rename, `dropped` (list entries
   that had vanished and were left out) and `verified`: `tar -tzf` passed AND
   the size on disk equals the size hashed AND a digest is recorded.
@@ -690,6 +709,8 @@ defmodule KilnCMS.Backups.MediaArchive do
           {:ok, finished()} | {:error, term()}
   def archive_part(plan, index, target_dir, opts \\ []) do
     part = Enum.find(plan.parts, &(&1.index == index))
+    # The plaintext name: the part is written and listed under it, and sealed
+    # to its `.age` name when the run is encrypted.
     name = plan |> names() |> Enum.at(index - 1)
 
     with {:ok, part} <- found(part, index),
@@ -721,31 +742,34 @@ defmodule KilnCMS.Backups.MediaArchive do
     tag = opts[:tag]
     rename = opts[:rename] || (&File.rename/2)
     partial = Artifact.partial_name(final, tag)
+    sealed_partial = Artifact.partial_name(Seal.encrypted_path(final), tag)
     filtered = Path.join(plan.work_dir, run_list_name(part.index, tag))
 
     result =
       with {:ok, kept, dropped} <- filter_list(plan, part, filtered, opts[:close] || list_close()),
+           :ok <- Seal.create_private(partial),
            :ok <- run_archive(tar, plan.media_dir, filtered, partial, kept),
            :ok <- run_tar(tar, ["-tzf", partial]),
            :ok <- File.chmod(partial, 0o600),
-           {:ok, sha256, hashed} <- Checksum.file(partial),
-           {:ok, %{size: size}} <- File.stat(partial),
-           :ok <- rename.(partial, final) do
+           {:ok, written} <- written(partial, final, opts[:encryption], tag),
+           {:ok, %{size: size}} <- File.stat(written.partial),
+           :ok <- rename.(written.partial, written.final) do
         {:ok,
          %{
            index: part.index,
-           name: name,
-           path: final,
-           bytes: hashed,
-           sha256: sha256,
+           name: Path.basename(written.final),
+           path: written.final,
+           bytes: written.bytes,
+           sha256: written.sha256,
            oversize: part.oversize,
            files: kept,
            dropped: dropped,
-           verified: size == hashed
+           verified: size == written.bytes
          }}
       end
 
     File.rm(partial)
+    File.rm(sealed_partial)
     File.rm(filtered)
 
     case result do
@@ -754,6 +778,11 @@ defmodule KilnCMS.Backups.MediaArchive do
 
       {:error, :superseded} = superseded ->
         superseded
+
+      # Sealing failed (no ML-KEM-768, the cipher refused): a second tar run
+      # changes nothing about that.
+      {:error, {:seal, _name, _reason}} = sealing ->
+        sealing
 
       {:error, reason} when attempt == 1 ->
         Logger.warning(
@@ -766,6 +795,15 @@ defmodule KilnCMS.Backups.MediaArchive do
         error
     end
   end
+
+  # The file to rename into place: the plaintext part itself, hashed, or its
+  # age file (`Seal.seal/4`, which hashes it and removes the plaintext).
+  defp written(partial, final, nil, _tag) do
+    with {:ok, sha256, bytes} <- Checksum.file(partial),
+         do: {:ok, %{partial: partial, final: final, sha256: sha256, bytes: bytes}}
+  end
+
+  defp written(partial, final, encryption, tag), do: Seal.seal(partial, final, tag, encryption)
 
   # `partial` is `<target dir>/<generated part name>.partial`.
   # sobelow_skip ["Traversal.FileModule"]

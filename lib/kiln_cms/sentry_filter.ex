@@ -81,6 +81,10 @@ defmodule KilnCMS.SentryFilter do
       in the worker's own helpers quotes their arguments there, and those are
       the same payload (or, for a mail job of the current shape, the
       recipient's account it read back).
+    * a backup step (`KilnCMS.Backups.StepWorker`) has no private args, but
+      one that encrypts a backup (#3824) holds the plaintext it is sealing in
+      its frames: its frames lose their variables, and its args stay
+      (`PrivateArgs.frames_private?/1`).
 
   ## URLs and process dumps
 
@@ -177,9 +181,10 @@ defmodule KilnCMS.SentryFilter do
 
   # A registered worker's frames lose their variables: Sentry fills them from
   # the arguments an exception's stacktrace carries, and a clause error in the
-  # worker's helpers is called with the job's payload.
+  # worker's helpers is called with the job's payload. So do a backup step's,
+  # whose frames can hold the plaintext of a backup it encrypts.
   defp scrub_frames(%Sentry.Event{extra: extra} = event) when is_map(extra) do
-    if PrivateArgs.registered?(worker(extra)) do
+    if PrivateArgs.frames_private?(worker(extra)) do
       %{
         event
         | exception: map_list(event.exception, &drop_vars/1),

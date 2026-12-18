@@ -147,6 +147,62 @@ defmodule KilnCMS.Backups.CryptConfigTest do
     end
   end
 
+  # #3824, A4: an artifact records at most 16 key ids, so at most 16
+  # recipients in all, counted once each, the key's own included.
+  describe "read/2: at most 16 recipients" do
+    setup do
+      %{recipients: for(_ <- 1..17, do: recipient_of(new_key()))}
+    end
+
+    test "16 given are accepted; 17 are refused, naming the variable, never a value", %{
+      recipients: recipients
+    } do
+      assert {:ok, opts} =
+               read(%{"BACKUP_ENCRYPTION_RECIPIENT" => Enum.join(Enum.take(recipients, 16), ",")})
+
+      assert length(opts[:recipients]) == 16
+
+      joined = Enum.join(recipients, "\n")
+      assert {:error, message} = read(%{"BACKUP_ENCRYPTION_RECIPIENT" => joined})
+      assert message =~ "BACKUP_ENCRYPTION_RECIPIENT gives 17 recipients; at most 16"
+      for recipient <- recipients, do: refute(message =~ recipient)
+    end
+
+    test "duplicates count once", %{recipients: recipients} do
+      sixteen = Enum.take(recipients, 16)
+      text = Enum.join(sixteen ++ sixteen, ",")
+      assert {:ok, opts} = read(%{"BACKUP_ENCRYPTION_RECIPIENT" => text})
+      assert length(opts[:recipients]) == 16
+    end
+
+    test "the key's own recipient counts, once, beside the given ones", %{
+      recipients: recipients,
+      tmp_dir: dir
+    } do
+      key = new_key()
+      own = recipient_of(key)
+      fifteen = Enum.take(recipients, 15)
+
+      assert {:ok, opts} =
+               read(%{
+                 "BACKUP_ENCRYPTION_KEY" => key,
+                 "BACKUP_ENCRYPTION_RECIPIENT" => Enum.join([own | fifteen], ",")
+               })
+
+      assert length(opts[:recipients]) == 16
+
+      file = Path.join(dir, "recipients")
+      File.write!(file, Enum.join(Enum.take(recipients, 16), "\n"))
+
+      assert {:error, message} =
+               read(%{"BACKUP_ENCRYPTION_KEY" => key, "BACKUP_ENCRYPTION_RECIPIENT_FILE" => file})
+
+      assert message =~ "BACKUP_ENCRYPTION_RECIPIENT_FILE gives 17 recipients"
+      assert message =~ "with the key's own, from BACKUP_ENCRYPTION_KEY"
+      refute message =~ key
+    end
+  end
+
   describe "config/runtime.exs" do
     setup do
       vars = CryptConfig.vars() ++ Map.keys(@prod_env)
@@ -257,6 +313,47 @@ defmodule KilnCMS.Backups.CryptConfigTest do
 
       File.rm!(file)
       assert CryptConfig.identity() == {:error, :unreadable}
+    end
+
+    # #3824: what a backup's start step records.
+    test "decision/0: off, the sorted key ids of every recipient, or a refusal naming the variable" do
+      Application.delete_env(:kiln_cms, KilnCMS.Backups.Crypt)
+      assert CryptConfig.decision() == :off
+
+      key = new_key()
+      offline = recipient_of(new_key())
+      configure(%{"BACKUP_ENCRYPTION_KEY" => key, "BACKUP_ENCRYPTION_RECIPIENT" => offline})
+
+      KilnCMS.Test.Sealer.use(:fake)
+      on_exit(fn -> KilnCMS.Test.Sealer.use(:real) end)
+
+      {:ok, own} = key |> recipient_of() |> Crypt.parse_recipient()
+      {:ok, extra} = Crypt.parse_recipient(offline)
+
+      assert {:ok, %{recipients: [^own, ^extra], key_ids: ids}} = CryptConfig.decision()
+      assert ids == Enum.sort([Crypt.key_id(own), Crypt.key_id(extra)])
+
+      KilnCMS.Test.Sealer.use(:unavailable)
+      assert {:error, {:encryption, message}} = CryptConfig.decision()
+      assert message =~ "BACKUP_ENCRYPTION_KEY and BACKUP_ENCRYPTION_RECIPIENT are set"
+      assert message =~ "no ML-KEM-768"
+      refute message =~ key
+      refute message =~ offline
+    end
+
+    @tag :tmp_dir
+    test "decision/0's refusal names the _FILE variable that was set, not its twin",
+         %{tmp_dir: tmp_dir} do
+      path = Path.join(tmp_dir, "key.txt")
+      File.write!(path, new_key())
+      configure(%{"BACKUP_ENCRYPTION_KEY_FILE" => path})
+
+      KilnCMS.Test.Sealer.use(:unavailable)
+      on_exit(fn -> KilnCMS.Test.Sealer.use(:real) end)
+
+      assert {:error, {:encryption, message}} = CryptConfig.decision()
+      assert message =~ "BACKUP_ENCRYPTION_KEY_FILE is set"
+      refute message =~ path
     end
   end
 end

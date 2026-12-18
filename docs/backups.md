@@ -1496,10 +1496,17 @@ of yours must take the sidecars too:
 
 ```bash
 rclone copy /var/backups/kiln/media r2:kiln-backups/media \
-  --include "kiln-media-*.tar.gz" --include "kiln-media-*.sha256"
+  --include "kiln-media-*.tar.gz" --include "kiln-media-*.tar.gz.age" \
+  --include "kiln-media-*.sha256"
 rclone copy /var/backups/kiln/db r2:kiln-backups/db \
-  --include "kiln-db-*.dump" --include "kiln-db-*.sha256"
+  --include "kiln-db-*.dump" --include "kiln-db-*.dump.age" \
+  --include "kiln-db-*.sha256"
 ```
+
+The `.age` patterns take [encrypted backups](#encrypting-backups):
+`kiln-db-*.dump` doesn't match `kiln-db-<stamp>.dump.age`, so a filter
+without them copies none of an encrypted backup's data, only its
+sidecars. Neither matches a `.partial` file.
 
 Don't widen it to `kiln-media-*`: that also copies a running backup's
 `.partial` files (and a killed one's), and `restore.sh` refuses a set with one
@@ -7273,7 +7280,7 @@ The rows are `BACKUP_ENABLED`, `BACKUP_DIR`, `BACKUP_KEEP_DAYS`,
 `BACKUP_BEFORE_ALLOW_FAILURE` (**Never** when no operation is let
 through), `BACKUP_ENCRYPTION_KEY` and `BACKUP_ENCRYPTION_RECIPIENT` (**Set**
 or **Not set**, with key ids but never a key; see
-[Encrypting backups](#encrypting-backups-not-applied-yet)). Each is described in
+[Encrypting backups](#encrypting-backups)). Each is described in
 [environment-variables.md](environment-variables.md#in-app-backups-484),
 which **All backup variables** at the top of the tab opens.
 
@@ -7312,22 +7319,40 @@ In development and test, every row reads **Not set in the environment**:
 Kiln records where each value came from only when it reads the production
 environment (`config/runtime/prod/backups.exs`).
 
-### Encrypting backups (not applied yet)
+### Encrypting backups
 
-> **This release does not encrypt any backup.** It reads, checks and shows
-> the encryption setting so you can prepare it. A later release encrypts the
-> database dump and the media parts in the app and in `scripts/backup.sh`
-> together. Until then, every backup is written as before, in plaintext,
-> even with a key set. What already reads encrypted files (`scripts/restore.sh`,
-> `scripts/backup.sh verify`, `bin/backup verify` and `bin/backup preflight`
-> decrypt them) is in
-> [the next section](#encrypted-backup-files-what-this-release-already-reads).
-
-Kiln encrypts backups as standard [age](https://age-encryption.org) files,
-to age's post-quantum recipient type (ML-KEM-768 + X25519). So a backup can
-be restored on any machine with `age` 1.3 or later, without Kiln. The format,
-the two modes and why are in
+With a key or a recipient set, every new backup is encrypted when it is
+written (#3824). Kiln writes each file as a standard
+[age](https://age-encryption.org) file, to age's post-quantum recipient
+type (ML-KEM-768 + X25519), so a backup can be restored on any machine
+with `age` 1.3 or later, without Kiln. The format, the two modes and why
+are in
 [ADR 0112](decisions/0112-backups-are-encrypted-as-age-files-to-post-quantum-recipients-and-only-the-ml-kem-key-expansion-is-kilns-own-code.md).
+
+What is encrypted, once `BACKUP_ENCRYPTION_KEY_FILE` (or
+`BACKUP_ENCRYPTION_KEY`) or `BACKUP_ENCRYPTION_RECIPIENT` (or its `_FILE`)
+is set:
+
+- the database dump and every media part of an in-app backup: **Back up
+  now**, a schedule, a backup started from a release console, and the
+  backup taken before an editor operation;
+- the dump of the [backup before release migrations](#backups-before-risky-operations-2228);
+- the dump and media parts of `scripts/backup.sh db`, `media` and `all`,
+  when the same variables are set in the environment it runs in.
+
+Each file is its plaintext name with `.age` added:
+`db/kiln-db-<stamp>.dump.age`,
+`media/kiln-media-<stamp>.part01.tar.gz.age`. The checksum sidecars keep
+their names, and their lines and the manifest's `sha256` are of the
+encrypted bytes. Each manifest entry adds `"encrypted": true` and the
+`key_ids` of every key the file was encrypted to
+([Encrypted backup files](#encrypted-backup-files)). The off-site copy and
+every destination get the `.age` files, with their sidecars.
+
+Every key or recipient set gets every file: any one of their keys
+decrypts it. With none set, nothing changes: backups are written as
+before, in plaintext, under the same names. Backups taken before you set
+it stay plaintext and keep restoring as before; nothing re-encrypts them.
 
 **Losing the key loses every backup encrypted to it.** Nothing in Kiln can
 recover it. Keep a copy somewhere that does not depend on this server.
@@ -7335,8 +7360,8 @@ recover it. Keep a copy somewhere that does not depend on this server.
 There are two modes:
 
 - **Key mode** (`BACKUP_ENCRYPTION_KEY_FILE`): the server holds the key, so
-  it can encrypt and also decrypt its own backups to verify and restore
-  them. `bin/backup verify` and `bin/backup preflight` already decrypt with
+  it encrypts to it and can also decrypt its own backups to verify and
+  restore them. `bin/backup verify` and `bin/backup preflight` decrypt with
   this key, and so do `scripts/backup.sh verify` and `scripts/restore.sh`
   when it is set in their environment. If the server is compromised, so are
   the backups it can read.
@@ -7352,7 +7377,44 @@ The recommended setup combines them: a key on the server, plus a recipient
 whose key you keep offline. Every backup goes to both, and either key
 restores it.
 
-To prepare it:
+A backup goes to at most 16 keys: the recipients given, each counted once,
+plus the server key's own in key mode. More stops the boot (and
+`scripts/backup.sh`), since a backup records at most 16 key ids.
+
+#### Before you turn encryption on
+
+- **Every node runs this release.** A node on an older release ignores the
+  setting: a backup it starts, or resumes, is written in plaintext. It can't
+  run a step of a backup a newer node started encrypted (those steps are
+  queued under names older releases refuse; it gives them back and in the
+  end cancels them, writing nothing), so an encrypted backup is never
+  finished in plaintext. Upgrade every node, then set the variables, and
+  don't resume an encrypted backup from an older node.
+- **Every host that runs `scripts/backup.sh` has `age` 1.3 or later and
+  `age-keygen` on `PATH`**, installed as in step 1 of
+  [Restoring an encrypted backup](#restoring-an-encrypted-backup). With a
+  variable set and no such `age`, the script stops before it dumps
+  anything. The app doesn't use `age`: it encrypts in its own VM, which
+  needs ML-KEM-768 (OTP built against OpenSSL 3.5 or later, as in the
+  release image), and a node without it doesn't boot with a variable set.
+- **The backup directory has room for a second copy.** The dump is written
+  in plaintext first, checked with `pg_restore --list`, then encrypted into
+  a second file, and only then is the plaintext removed. So the free-space
+  check before a dump asks for about twice its estimate. Media parts are
+  encrypted one at a time: a media backup needs room for the set plus its
+  largest part. `pg_dump` writes a file rather than straight into the
+  encryption because a dump written to a pipe has no data offsets, and
+  `pg_restore -j` could then not restore it in parallel. The plaintext file
+  is readable by its owner only from the moment it is created.
+- **Encrypting takes time on top of the dump.** On an Apple-silicon Mac it
+  ran at about 344 MiB/s for a 1 GiB file; measure on your own hardware
+  with a **Back up now**. Before migrations, encrypting counts against the
+  same `BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES` as the dump.
+
+#### Turn encryption on
+
+Starting point: every node runs this release, and you are a platform admin
+with shell access to each server.
 
 1. Install `age` 1.3 or later on a machine you trust (not the server), and
    make an offline key:
@@ -7365,39 +7427,109 @@ To prepare it:
    Store `offline-backup-key.txt` the way you store other recovery secrets.
 2. For key mode, make the server's key the same way, put the file on the
    server readable only by the user Kiln runs as, and point
-   `BACKUP_ENCRYPTION_KEY_FILE` at it. Prefer the `_FILE` form to
-   `BACKUP_ENCRYPTION_KEY`, so the key stays out of the process environment.
+   `BACKUP_ENCRYPTION_KEY_FILE` at it, on every node. Prefer the `_FILE`
+   form to `BACKUP_ENCRYPTION_KEY`, so the key stays out of the process
+   environment.
 3. Set `BACKUP_ENCRYPTION_RECIPIENT` to the offline key's `age1pq1…`
-   recipient: in recipient mode alone, or beside the key.
-4. Restart, then open **Backups → Settings**. **Encryption key (can
-   restore)** and **Encryption recipients (encrypt only)** read **Set**,
-   with each key's short id (a public fingerprint) and the note **Not
-   applied to backups yet**. The page never shows a key.
+   recipient, on every node: in recipient mode alone, or beside the key.
+4. If cron runs `scripts/backup.sh`, set the same variables on its line,
+   and check that the user it runs as can read the key file. Cron's
+   backups stay plaintext without them, while the app's are encrypted:
 
-If the server refuses to start after this, the boot log names the variable
-and the problem, never a key (a `_FILE` variable's path is shown when it is
-an absolute path):
+   ```cron
+   17 3 * * * kiln  DATABASE_URL=postgres://…/kiln_prod \
+     MEDIA_DIR=/data/kiln/uploads \
+     BACKUP_DIR=/var/backups/kiln \
+     BACKUP_RCLONE_REMOTE=r2:kiln-backups \
+     BACKUP_ENCRYPTION_KEY_FILE=/etc/kiln/backup-key.txt \
+     BACKUP_ENCRYPTION_RECIPIENT=age1pq1… \
+     /opt/kiln_cms/scripts/backup.sh all >> /var/log/kiln-backup.log 2>&1
+   ```
+
+   Its next run logs `==> Encrypting this backup with age to 2 recipient(s)`
+   before the dump.
+5. Restart every node, then open **Backups → Settings**. **Encryption key
+   (can restore)** and **Encryption recipients (encrypt only)** read
+   **Set**, with each key's short id (a public fingerprint) and the note
+   **Applied to new backups**. The page never shows a key.
+6. On **Backups**, click **Back up now**, then **View log** on its row. The
+   log's first lines include
+   `Encrypting this backup's files to 2 key(s): 3f1c0a9e5b7d2c44, 9a0b…`,
+   the short ids **Settings** shows. When it has finished, `BACKUP_DIR/db`
+   holds `kiln-db-<stamp>.dump.age` beside `kiln-db-<stamp>.sha256`.
+7. Check that the backup decrypts:
+   `bin/backup verify <stamp>` in key mode, or with
+   `--identity-file` and the offline key
+   ([Check an encrypted backup before you restore it](#check-an-encrypted-backup-before-you-restore-it)).
+   Each encrypted file gets an `ok decrypt` line.
+
+A backup that is already running when you change the setting keeps what it
+started with. One that stopped part way and is resumed after the change is
+refused (below): start a fresh backup instead.
+
+#### When encryption stops a backup
+
+A backup that was asked to be encrypted is never written in plaintext
+instead. Every refusal names the variable, never its value.
+
+**The server refuses to start** after you set a variable, and the boot log
+says why (a `_FILE` variable's path is shown when it is an absolute path):
 
 - a value that is not a post-quantum age key (a typo, a cut-off key, or a
   classical `AGE-SECRET-KEY-1…` / `age1…` key);
 - a file it can't read;
 - a variable set together with its `_FILE` twin;
+- more than 16 keys in all: "BACKUP_ENCRYPTION_RECIPIENT gives 17
+  recipients (with the key's own, from BACKUP_ENCRYPTION_KEY_FILE); at most
+  16 are allowed. Backups are not written in plaintext instead; remove
+  some.";
 - a release whose crypto library has no ML-KEM-768 (built against OpenSSL
   older than 3.5).
 
-This is on purpose: the alternative would be to carry on writing plaintext
-backups for someone who asked for encrypted ones. Fix or unset the variable
-and restart. The variables are in
+Fix or unset the variable and restart. The variables are in
 [environment-variables.md](environment-variables.md#in-app-backups-484).
 
-### Encrypted backup files: what this release already reads
+**An in-app backup fails.** Its row in **History** and its log say which:
 
-Nothing writes an encrypted backup yet. This release does teach every part
-of Kiln that reads backup files to recognise one, and `scripts/restore.sh`,
-`scripts/backup.sh verify`, `bin/backup verify` and `bin/backup preflight`
-to decrypt one, so every release that can
-write an encrypted backup can also read it back. If you encrypt files by
-hand with `age`, this is how Kiln treats them.
+| Message | Meaning |
+|---|---|
+| `BACKUP_ENCRYPTION_KEY_FILE is set, but this node's crypto library has no ML-KEM-768, which backup encryption needs. …` | The node that started the backup can't encrypt. It failed at its start, before anything was written. Run a release built against OpenSSL 3.5 or later. |
+| `… is set, but its recipients can't be read back. Restart the server. …` | The node's encryption setting couldn't be read when the backup started. Restart the node. |
+| `Could not encrypt kiln-db-<stamp>.dump (…). It was not kept in plaintext instead.` | Encrypting a file failed (the disk filled, say). The step is not retried, and neither the plaintext nor the partial encrypted file is left. Fix the cause and start a fresh backup. |
+| `Resume refused: backup encryption (BACKUP_ENCRYPTION_RECIPIENT, BACKUP_ENCRYPTION_KEY) is set differently from when it started, …` | The backup started with another setting (on, off or other keys), and one backup can't mix encrypted and plaintext files, or keys. Nothing under its stamp was touched. Start a fresh backup. |
+| `Resume refused: its work state's record of what it is encrypted to can't be read. …` | The backup's `.work/<stamp>/state.json` was changed or damaged. Start a fresh backup. |
+
+**The backup before migrations fails**, and the boot stops before any
+migration has run ([When the pre-migrate backup goes wrong](#when-the-pre-migrate-backup-goes-wrong)),
+with one of the sentences above, or
+"Encrypting the dump did not finish within
+BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES (60 min) and was stopped. It was
+not kept in plaintext instead." Raise the timeout, or take the backup
+yourself before the deploy. A dump reused for it
+([take the backup yourself](#take-the-backup-yourself-right-before-a-deploy))
+must match the setting: a recent plaintext dump is not reused once
+encryption is on, nor an encrypted one once it is off or goes to other
+keys.
+
+**`scripts/backup.sh` stops** before it dumps anything, unless the message
+says otherwise:
+
+| Message (abridged) | Meaning |
+|---|---|
+| `BACKUP_ENCRYPTION_KEY_FILE is set, so backups are encrypted, but age is not installed: it needs age 1.3 or later and age-keygen on PATH …` | Install `age` (step 1 of [Restoring an encrypted backup](#restoring-an-encrypted-backup)). |
+| `this age (…) cannot read post-quantum keys: encrypting backups needs age 1.3 or later …` | The `age` first on `PATH` is too old, typically the distribution's package. |
+| `Set BACKUP_ENCRYPTION_RECIPIENT or BACKUP_ENCRYPTION_RECIPIENT_FILE, not both; both are set`, or `both BACKUP_ENCRYPTION_KEY and BACKUP_ENCRYPTION_KEY_FILE are set: unset one` | Unset one of the two. |
+| `BACKUP_ENCRYPTION_RECIPIENT_FILE does not name a readable file` (or `BACKUP_ENCRYPTION_KEY_FILE …`) | The path is wrong, or cron's user can't read it. |
+| `BACKUP_ENCRYPTION_RECIPIENT is not a list of age post-quantum recipients (age1pq1…): …` | A recipient is mistyped, cut off, or a classical `age1…` one. The same for the key reads `… is not an age post-quantum identity (AGE-SECRET-KEY-PQ-1…): …`. |
+| `BACKUP_ENCRYPTION_RECIPIENT gives 17 different recipients …; backups go to at most 16` | Remove some. |
+| `could not encrypt the dump with age — this backup did NOT succeed, and nothing was kept in plaintext` | `age` failed after the dump (a full disk, say); the same for a media part. The run fails. |
+
+### Encrypted backup files
+
+How every part of Kiln that reads backup files treats an encrypted one,
+whether Kiln wrote it ([above](#encrypting-backups)) or you encrypted a
+copy by hand with `age`. `scripts/restore.sh`, `scripts/backup.sh verify`,
+`bin/backup verify` and `bin/backup preflight` decrypt it.
 
 **Names.** An encrypted file is the plaintext name with `.age` added:
 
@@ -10149,8 +10281,8 @@ The app reads them in production only.
 | `BACKUP_BEFORE_EMPTY_TRASH_REUSE_MINUTES` | app | a verified in-app backup this recent is held for Empty trash instead of a new one, 0 to 1440 (default 10) |
 | `BACKUP_BEFORE_DELETE_FORM` | app | as `BACKUP_BEFORE_EMPTY_TRASH`, for deleting a form that has submissions (default true) |
 | `BACKUP_BEFORE_DELETE_FORM_REUSE_MINUTES` | app | as `BACKUP_BEFORE_EMPTY_TRASH_REUSE_MINUTES`, for deleting a form (default 10) |
-| `BACKUP_ENCRYPTION_KEY`, `BACKUP_ENCRYPTION_KEY_FILE` | backup + restore + app | an age post-quantum identity (`AGE-SECRET-KEY-PQ-1…`), or a file holding one: key mode. **Not applied to any backup yet**; a value the app can't use stops the boot (default unset) ([details](#encrypting-backups-not-applied-yet)). `scripts/backup.sh verify` decrypts and lists the newest `.age` files with it, and `scripts/restore.sh` decrypts with it when `RESTORE_IDENTITY_FILE` is unset; both refuse when the two are set together ([details](#encrypted-backup-files-what-this-release-already-reads)) |
-| `BACKUP_ENCRYPTION_RECIPIENT`, `BACKUP_ENCRYPTION_RECIPIENT_FILE` | app | one or more age post-quantum recipients (`age1pq1…`), or a file holding them: recipient mode, alone or beside a key. **Not applied to any backup yet**; same boot refusals (default unset) ([details](#encrypting-backups-not-applied-yet)) |
+| `BACKUP_ENCRYPTION_KEY`, `BACKUP_ENCRYPTION_KEY_FILE` | backup + restore + app | an age post-quantum identity (`AGE-SECRET-KEY-PQ-1…`), or a file holding one: key mode. Every new backup, in the app and from `scripts/backup.sh db`, `media` and `all`, is encrypted to its recipient (and to `BACKUP_ENCRYPTION_RECIPIENT`'s); `backup.sh` then needs `age` 1.3 or later on the host. A value the app can't use stops the boot (default unset) ([details](#encrypting-backups)). `scripts/backup.sh verify` decrypts and lists the newest `.age` files with it, and `scripts/restore.sh` decrypts with it when `RESTORE_IDENTITY_FILE` is unset; both refuse when the two are set together ([details](#encrypted-backup-files)) |
+| `BACKUP_ENCRYPTION_RECIPIENT`, `BACKUP_ENCRYPTION_RECIPIENT_FILE` | backup + app | one or more age post-quantum recipients (`age1pq1…`), or a file holding them: recipient mode, alone or beside a key. Every new backup, in the app and from `scripts/backup.sh db`, `media` and `all`, is encrypted to each; at most 16 keys in all, the key's own included. Same boot refusals, and `backup.sh` refuses the same values before it dumps (default unset) ([details](#encrypting-backups)) |
 | `RCLONE_CONFIG`, `RCLONE_CONFIG_<NAME>_*`, `RCLONE_RETRIES` | rclone | read by `rclone` itself, which inherits the environment of whichever path runs it: the named remote's configuration file or settings, and rclone's retry count (default 3). Kiln does not read them. `kiln_offsite` is reserved ([above](#off-site-credentials-stay-out-of-the-rclone-command-line-2690)) |
 | `RESTORE_DATABASE_URL` | restore | target DB for `db`/`drill`/`end-access`: `postgres://`, `postgresql://` or `ecto://`; the password reaches `pg_restore`/`psql` as `PGPASSWORD` only, and a `key=value` string with a password, or a URL with `sslpassword`, is refused. A `key=value` string must name its database with one plain `dbname=`. Every connection uses `--no-password`. Put `sslmode=` in it to require TLS |
 | `RESTORE_MEDIA_DIR` | restore | target uploads root for `media` |

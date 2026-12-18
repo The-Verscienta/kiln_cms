@@ -298,7 +298,8 @@ before_opts =
 config :kiln_cms, KilnCMS.Backups.Before, before_opts
 
 # Encryption of backup artifacts in the age format (#2224, #3824, ADR 0112).
-# Not applied to any backup yet: this release reads, checks and shows it.
+# Applied to every new backup when set: the dump, the media parts and the
+# pre-migrate dump are written as age files to these recipients.
 # BACKUP_ENCRYPTION_RECIPIENT / _FILE (age1pq1… recipients: encrypt only) and
 # BACKUP_ENCRYPTION_KEY / _FILE (an AGE-SECRET-KEY-PQ-1… identity: encrypt,
 # verify and restore). Read once here, by `KilnCMS.Backups.Crypt.Config`.

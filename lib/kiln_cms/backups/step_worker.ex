@@ -89,6 +89,11 @@ defmodule KilnCMS.Backups.StepWorker do
   (`{:cancel, :unknown_step}`) instead, and the lock it held is left to
   `Chain.reap/0`, so a rollback never holds the lock for good.
 
+  An encrypted run's steps after its start are enqueued under a name only
+  #3824 and later know (`"sealed:dump"`, `KilnCMS.Backups.JobStep`), so this
+  guard is also what keeps an older release from running one in plaintext.
+  Here a sealed name is known, and stands for its base step everywhere.
+
   Args hold ids only: `chain`, `step`, `part`, `stamp`, `dir`, `trigger`,
   `resume` (and on a promoted start, `folded` and `requested_at`). Everything
   else is in `.work/<stamp>/state.json`.
@@ -115,7 +120,7 @@ defmodule KilnCMS.Backups.StepWorker do
   import Ecto.Query
 
   alias KilnCMS.Backups
-  alias KilnCMS.Backups.{Chain, DirId, DirQueues, Lock, Steps}
+  alias KilnCMS.Backups.{Chain, DirId, DirQueues, JobStep, Steps}
 
   require Logger
 
@@ -146,13 +151,13 @@ defmodule KilnCMS.Backups.StepWorker do
   @impl Oban.Worker
   def perform(%Oban.Job{args: args} = job) do
     with :ok <- known_step(job),
-         :ok <- affinity(job) do
+         :ok <- affinity(job, JobStep.base(args["step"])) do
       # `:duplicate` keys: a test drains every step in one process. The
       # heartbeat kills what is registered here: every step on its self-fence,
       # and a step whose job is canceled or otherwise over, by the job id
       # (#2538). Unregistered on the way out, so a step that returned is never
       # seen with its job already acked.
-      value = {args["step"], job.id}
+      value = {JobStep.base(args["step"]), job.id}
       {:ok, _} = Registry.register(KilnCMS.Backups.StepRegistry, args["chain"], value)
 
       try do
@@ -190,7 +195,9 @@ defmodule KilnCMS.Backups.StepWorker do
   defp known_step(%Oban.Job{args: args} = job) do
     step = args["step"]
 
-    if is_binary(step) and step in Enum.map(Lock.steps(), &Atom.to_string/1) do
+    # A sealed step (`JobStep`, #3824) is known here; it is a release from
+    # before #3824 that refuses it, through this same guard.
+    if JobStep.known?(step) do
       :ok
     else
       wait(job, :unknown_step, fn ->
@@ -212,7 +219,7 @@ defmodule KilnCMS.Backups.StepWorker do
   # snoozes (`Steps`) also count in `meta["snoozed"]`, so they can spend this
   # budget: that needs a node from before #2218 still running next to a run
   # pinned by #2539, and the outcome is a visible refusal.
-  defp affinity(%Oban.Job{args: %{"step" => "start", "resume" => stamp}} = job)
+  defp affinity(%Oban.Job{args: %{"resume" => stamp}} = job, "start")
        when is_binary(stamp) do
     case Backups.resume_dir_id(stamp) do
       {:ok, nil} ->
@@ -226,9 +233,9 @@ defmodule KilnCMS.Backups.StepWorker do
     end
   end
 
-  defp affinity(%Oban.Job{args: %{"step" => "start"}}), do: :ok
+  defp affinity(%Oban.Job{}, "start"), do: :ok
 
-  defp affinity(%Oban.Job{args: %{"dir" => dir_id}} = job),
+  defp affinity(%Oban.Job{args: %{"dir" => dir_id}} = job, _step),
     do: pinned(job, dir_id, fn -> {:error, :backup_dir_elsewhere} end)
 
   # The heartbeats are read only when there are files here to win with.

@@ -4853,6 +4853,11 @@ msgstr ""
 msgid "Applied"
 msgstr ""
 
+#: lib/kiln_cms_web/live/backup_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Applied to new backups"
+msgstr ""
+
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
 msgid "Applied when a new record leaves this field empty — never on later edits."
@@ -18368,11 +18373,6 @@ msgstr ""
 #: lib/kiln_cms_web/live/security_posture_live.ex
 #, elixir-autogen, elixir-format
 msgid "Not applicable"
-msgstr ""
-
-#: lib/kiln_cms_web/live/backup_settings_live.ex
-#, elixir-autogen, elixir-format
-msgid "Not applied to backups yet"
 msgstr ""
 
 #: lib/kiln_cms_web/live/billing_live.ex
