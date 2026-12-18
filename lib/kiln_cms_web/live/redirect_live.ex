@@ -16,10 +16,20 @@ defmodule KilnCMSWeb.RedirectLive do
   what makes the page useful right after a migration — you see what actually
   broke instead of guessing. Creating a redirect for a listed path clears its
   counter, so the list is a work queue rather than an archive.
+
+  **Import and export** (part of #2260): the redirects as CSV
+  (`path,locale,target_type,target_slug`, `KilnCMSWeb.RedirectCSV`). Export
+  is a download from `KilnCMSWeb.RedirectExportController`. Import reads one
+  `.csv` file (at most 1 MB, `RedirectCSV.max_rows/0` rows), shows a dry run
+  (each row new, repointed, unchanged or refused, with the reason), and only
+  "Import" writes: upsert on `(path, locale)`, through `CMS.create_redirect`,
+  never a delete. Every import event re-checks the admin tier; the action's
+  own policy checks each write again.
   """
   use KilnCMSWeb, :live_view
 
   require Ash.Query
+  require Logger
 
   alias KilnCMS.CMS
   alias KilnCMS.CMS.ContentTypes
@@ -27,6 +37,7 @@ defmodule KilnCMSWeb.RedirectLive do
   alias KilnCMS.CMS.Redirect
   alias KilnCMS.CMS.Slugs
   alias KilnCMS.I18n
+  alias KilnCMSWeb.RedirectCSV
 
   # Bounded list; the search box narrows large tables (count shown when capped).
   @limit 500
@@ -36,6 +47,14 @@ defmodule KilnCMSWeb.RedirectLive do
   @missed_limit 100
 
   @tabs ~w(redirects 404s)
+
+  # An import file: one CSV, read on "Preview import". `RedirectCSV.max_rows/0`
+  # bounds the rows; this bounds the bytes read before that is checked.
+  @max_import_bytes 1_000_000
+
+  # The preview lists the rows that would change or are refused, up to this
+  # many; the counts above it cover the rest.
+  @preview_rows 200
 
   @impl true
   def mount(_params, _session, socket) do
@@ -48,6 +67,14 @@ defmodule KilnCMSWeb.RedirectLive do
      |> assign(:tab, "redirects")
      |> assign(:missed_retention_days, MissedPath.retention_days())
      |> assign(:new, new_form(socket))
+     |> reset_import()
+     |> assign(:import_result, nil)
+     |> allow_upload(:redirects_csv,
+       accept: ~w(.csv),
+       max_entries: 1,
+       max_file_size: @max_import_bytes,
+       auto_upload: false
+     )
      |> load_redirects()
      |> load_missed()}
   end
@@ -104,6 +131,50 @@ defmodule KilnCMSWeb.RedirectLive do
     end
   end
 
+  def handle_event("validate_import", _params, socket), do: {:noreply, socket}
+
+  def handle_event("cancel_upload", %{"ref" => ref}, socket) when is_binary(ref),
+    do: {:noreply, cancel_upload(socket, :redirects_csv, ref)}
+
+  def handle_event("preview_import", _params, socket) do
+    with :ok <- admin(socket),
+         :ok <- upload_ready(socket),
+         [result] <- consume_import(socket),
+         {:ok, name, parsed} <- result,
+         {:ok, rows} <-
+           guarded(fn ->
+             RedirectCSV.plan(parsed, socket.assigns.actor, socket.assigns.current_org)
+           end) do
+      {:noreply,
+       socket
+       |> assign(:import_result, nil)
+       |> assign(:import_error, nil)
+       |> assign(:import_file, name)
+       |> assign(:import_parsed, parsed)
+       |> assign(:import_preview, summarize(rows))}
+    else
+      :forbidden ->
+        {:noreply, import_forbidden(socket)}
+
+      [] ->
+        {:noreply, assign(socket, :import_error, gettext("Choose a CSV file to preview."))}
+
+      {:error, message} ->
+        {:noreply, socket |> reset_import() |> assign(:import_error, message)}
+    end
+  end
+
+  def handle_event("apply_import", _params, socket) do
+    case {admin(socket), socket.assigns.import_parsed} do
+      {:forbidden, _parsed} -> {:noreply, import_forbidden(socket)}
+      {:ok, nil} -> {:noreply, socket}
+      {:ok, parsed} -> {:noreply, apply_import(socket, parsed)}
+    end
+  end
+
+  def handle_event("cancel_import", _params, socket),
+    do: {:noreply, reset_import(socket)}
+
   def handle_event("delete", %{"id" => id}, socket) when is_binary(id) do
     actor = socket.assigns.actor
     org = socket.assigns.current_org
@@ -118,6 +189,143 @@ defmodule KilnCMSWeb.RedirectLive do
 
     {:noreply, socket}
   end
+
+  # --- import ---
+
+  defp reset_import(socket) do
+    socket
+    |> assign(:import_error, nil)
+    |> assign(:import_file, nil)
+    |> assign(:import_parsed, nil)
+    |> assign(:import_preview, nil)
+  end
+
+  # Re-checked on every import event: the socket outlives a role change.
+  defp admin(socket) do
+    case KilnCMSWeb.LiveUserAuth.effective_tier(socket) do
+      :admin -> :ok
+      _other -> :forbidden
+    end
+  end
+
+  defp import_forbidden(socket) do
+    socket
+    |> reset_import()
+    |> put_flash(:error, gettext("Only an admin can import redirects."))
+  end
+
+  # Consuming while an entry is still uploading, or was rejected (too large,
+  # not a .csv), raises; the disabled button is only the UI's half of that.
+  defp upload_ready(socket) do
+    {_done, in_progress} = uploaded_entries(socket, :redirects_csv)
+
+    if in_progress == [],
+      do: :ok,
+      else: {:error, gettext("Wait for the file to finish uploading, or choose another file.")}
+  end
+
+  # The plan's reads (and the import's, which plans again before its first
+  # write) raise on a database failure; the page says so instead of crashing.
+  # Rows are only written after the whole plan has been read.
+  defp guarded(fun) do
+    {:ok, fun.()}
+  rescue
+    error in [
+      Ash.Error.Invalid,
+      Ash.Error.Unknown,
+      Ash.Error.Framework,
+      DBConnection.ConnectionError
+    ] ->
+      Logger.warning("redirect import failed: " <> Exception.message(error))
+      {:error, gettext("Couldn't read this site's redirects. Nothing was written; try again.")}
+  end
+
+  defp consume_import(socket) do
+    consume_uploaded_entries(socket, :redirects_csv, fn %{path: path}, entry ->
+      {:ok, read_import(path, entry.client_name)}
+    end)
+  end
+
+  # Checked by content, not by the file's name. The path is the upload's own
+  # temp file.
+  # sobelow_skip ["Traversal.FileModule"]
+  defp read_import(path, name) do
+    with {:ok, text} <- File.read(path),
+         {:ok, parsed} <- RedirectCSV.parse(text) do
+      {:ok, name, parsed}
+    else
+      {:error, message} when is_binary(message) -> {:error, message}
+      _other -> {:error, gettext("That file could not be read.")}
+    end
+  end
+
+  # What the screen shows: the counts, and the rows that change or are
+  # refused (refusals first), capped. Unchanged rows are only counted.
+  defp summarize(rows) do
+    shown =
+      rows
+      |> Enum.reject(&(&1.status == :unchanged))
+      |> Enum.sort_by(&{&1.status != :error, &1.row})
+
+    %{
+      counts: RedirectCSV.counts(rows),
+      rows: Enum.take(shown, @preview_rows),
+      hidden: max(length(shown) - @preview_rows, 0)
+    }
+  end
+
+  # Plans the file again against the site as it is now, then writes. The
+  # stored file is dropped either way; the result replaces the preview.
+  defp apply_import(socket, parsed) do
+    case guarded(fn ->
+           RedirectCSV.import(parsed, socket.assigns.actor, socket.assigns.current_org)
+         end) do
+      {:ok, rows} -> applied(socket, rows)
+      {:error, message} -> put_flash(socket, :error, message)
+    end
+  end
+
+  defp applied(socket, rows) do
+    result = summarize(rows)
+    written = Enum.filter(rows, &(&1.status in [:create, :update]))
+
+    socket
+    |> reset_import()
+    |> assign(:import_result, result)
+    |> load_redirects()
+    |> clear_missed_paths(written)
+    |> put_flash(
+      if(result.counts.error == 0, do: :info, else: :error),
+      gettext("Import finished: %{created} added, %{updated} repointed, %{failed} refused.",
+        created: result.counts.create,
+        updated: result.counts.update,
+        failed: result.counts.error
+      )
+    )
+  end
+
+  defp import_changes(%{counts: counts}), do: counts.create + counts.update
+
+  # The imported paths now resolve, so their 404 counters are answered work,
+  # as after a single create.
+  defp clear_missed_paths(socket, rows) do
+    Enum.reduce(rows, socket, &clear_missed(&2, &1.path, &1.locale))
+  end
+
+  defp status_label(:create), do: gettext("New")
+  defp status_label(:update), do: gettext("Repoint")
+  defp status_label(:unchanged), do: gettext("Unchanged")
+  defp status_label(:error), do: gettext("Refused")
+
+  defp status_variant(:create), do: "success"
+  defp status_variant(:update), do: "info"
+  defp status_variant(:unchanged), do: "neutral"
+  defp status_variant(:error), do: "error"
+
+  defp upload_error_text(:too_large), do: gettext("That file is larger than 1 MB.")
+  defp upload_error_text(:not_accepted), do: gettext("Only a .csv file can be imported.")
+  defp upload_error_text(:too_many_files), do: gettext("Choose one file.")
+  defp upload_error_text(_other), do: gettext("That file could not be uploaded.")
 
   # --- data ---
 
@@ -385,6 +593,58 @@ defmodule KilnCMSWeb.RedirectLive do
   defp stamp(nil), do: "—"
   defp stamp(datetime), do: Calendar.strftime(datetime, "%Y-%m-%d %H:%M")
 
+  attr :counts, :map, required: true
+
+  defp import_counts(assigns) do
+    ~H"""
+    <p class="text-sm" aria-live="polite">
+      {gettext("%{create} new, %{update} repointed, %{unchanged} unchanged, %{error} refused.",
+        create: @counts.create,
+        update: @counts.update,
+        unchanged: @counts.unchanged,
+        error: @counts.error
+      )}
+    </p>
+    """
+  end
+
+  attr :preview, :map, required: true
+
+  defp import_rows(assigns) do
+    ~H"""
+    <div :if={@preview.rows != []} class="overflow-x-auto">
+      <table class="table">
+        <thead>
+          <tr>
+            <th>{gettext("Row")}</th>
+            <th>{gettext("From")}</th>
+            <th>{gettext("Locale")}</th>
+            <th>{gettext("Target")}</th>
+            <th>{gettext("Result")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr :for={row <- @preview.rows} id={"import-row-#{row.row}"}>
+            <td class="tabular-nums text-xs text-base-content/70">{row.row}</td>
+            <td class="font-mono text-xs">{row.path}</td>
+            <td>{row.locale}</td>
+            <td class="text-xs">
+              <span :if={row.target_type != ""}>{row.target_type}/</span><span class="font-mono">{row.target_slug}</span>
+            </td>
+            <td class="text-xs">
+              <.badge variant={status_variant(row.status)}>{status_label(row.status)}</.badge>
+              <span :if={row.error} class="ml-1">{row.error}</span>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p :if={@preview.hidden > 0} class="text-xs text-base-content/70">
+      {gettext("…and %{count} more rows not shown.", count: @preview.hidden)}
+    </p>
+    """
+  end
+
   @impl true
   def render(assigns) do
     ~H"""
@@ -532,6 +792,120 @@ defmodule KilnCMSWeb.RedirectLive do
           </div>
         </.form>
       </div>
+
+      <section :if={@tab == "redirects"} id="redirect-import" class="card card-pad mt-6 space-y-4">
+        <div class="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 class="text-sm font-medium">{gettext("Import and export")}</h2>
+            <p class="mt-1 text-xs text-base-content/70">
+              {gettext(
+                "A CSV with the columns path, locale, target_type and target_slug. Importing adds or repoints redirects and never deletes one; you see what it would do before anything is written."
+              )}
+            </p>
+          </div>
+          <a
+            id="redirect-export"
+            href={~p"/editor/redirects/export.csv"}
+            download
+            class="btn btn-sm btn-default"
+          >
+            <.icon name="hero-arrow-down-tray" class="size-4" />
+            {gettext("Export CSV")}
+          </a>
+        </div>
+
+        <form
+          id="redirect-import-form"
+          phx-change="validate_import"
+          phx-submit="preview_import"
+          class="space-y-2"
+        >
+          <label for={@uploads.redirects_csv.ref} class="block text-sm font-medium">
+            {gettext("Redirects file (.csv, up to 1 MB and %{max} rows)",
+              max: RedirectCSV.max_rows()
+            )}
+          </label>
+          <div class="flex flex-wrap items-center gap-3">
+            <.live_file_input upload={@uploads.redirects_csv} class="block text-sm" />
+            <button
+              type="submit"
+              class="btn btn-sm btn-default"
+              disabled={
+                !Enum.any?(@uploads.redirects_csv.entries) or
+                  Enum.any?(@uploads.redirects_csv.entries, &(!&1.valid?))
+              }
+            >
+              {gettext("Preview import")}
+            </button>
+          </div>
+          <ul :if={@uploads.redirects_csv.entries != []} class="space-y-1">
+            <li
+              :for={entry <- @uploads.redirects_csv.entries}
+              class="flex flex-wrap items-center gap-2 text-sm"
+            >
+              <span class="min-w-0 truncate">{entry.client_name}</span>
+              <span :for={err <- upload_errors(@uploads.redirects_csv, entry)} class="text-error">
+                {upload_error_text(err)}
+              </span>
+              <button
+                type="button"
+                phx-click="cancel_upload"
+                phx-value-ref={entry.ref}
+                class="underline"
+              >
+                {gettext("Remove")}
+              </button>
+            </li>
+          </ul>
+          <p :for={err <- upload_errors(@uploads.redirects_csv)} class="text-sm text-error">
+            {upload_error_text(err)}
+          </p>
+          <p :if={@import_error} id="redirect-import-error" class="text-sm text-error" role="alert">
+            {@import_error}
+          </p>
+        </form>
+
+        <div :if={@import_preview} id="redirect-import-preview" class="space-y-3">
+          <h3 class="text-sm font-medium">
+            {gettext("Preview")}
+            <span class="font-normal text-base-content/70">— {@import_file}</span>
+          </h3>
+          <.import_counts counts={@import_preview.counts} />
+          <.import_rows preview={@import_preview} />
+          <div class="flex flex-wrap items-center gap-3">
+            <.button
+              :if={import_changes(@import_preview) > 0}
+              id="redirect-import-apply"
+              type="button"
+              variant="primary"
+              size="sm"
+              phx-click="apply_import"
+              phx-disable-with={gettext("Importing…")}
+            >
+              {ngettext(
+                "Import 1 redirect",
+                "Import %{count} redirects",
+                import_changes(@import_preview)
+              )}
+            </.button>
+            <.button type="button" variant="ghost" size="sm" phx-click="cancel_import">
+              {gettext("Cancel")}
+            </.button>
+            <span
+              :if={@import_preview.counts.error > 0 and import_changes(@import_preview) > 0}
+              class="text-xs text-base-content/70"
+            >
+              {gettext("Refused rows are skipped; the others are written.")}
+            </span>
+          </div>
+        </div>
+
+        <div :if={@import_result} id="redirect-import-result" class="space-y-3">
+          <h3 class="text-sm font-medium">{gettext("Last import")}</h3>
+          <.import_counts counts={@import_result.counts} />
+          <.import_rows preview={@import_result} />
+        </div>
+      </section>
 
       <div :if={@tab == "redirects"} class="mt-6 flex items-center justify-between gap-4">
         <form id="redirect-search" phx-change="search" class="flex-1" onsubmit="return false;">

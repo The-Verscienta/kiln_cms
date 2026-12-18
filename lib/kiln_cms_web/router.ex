@@ -902,6 +902,11 @@ defmodule KilnCMSWeb.Router do
     # the controller and again by `FieldSync.export/1`.
     get "/editor/fields/export.json", FieldSyncController, :export
 
+    # The site's redirects as CSV (part of #2260), the file `/editor/redirects`
+    # imports back. Admin-gated in the controller, like the page, and charged
+    # to the `:export` budget.
+    get "/editor/redirects/export.csv", RedirectExportController, :export_csv
+
     # XLIFF export for translation vendors (#502) — a file download, so a
     # controller route; editor-gated in the controller for the same reason as
     # the analytics exports above (`TranslationsLive` is editor-visible).
