@@ -10,7 +10,8 @@ defmodule KilnCMSWeb.RedirectExportController do
   Admin-gated, the same tier as `KilnCMSWeb.RedirectLive` itself, and charged
   to the `:export` rate bucket per actor. Reads run as the actor in the
   site's tenant, so another site's redirects never appear. Over
-  `RedirectCSV.max_export/0` rows the answer is 413, never a truncated file.
+  `RedirectCSV.max_export/0` rows the answer is 413, never a truncated file;
+  a failed read answers 503.
   Cells go through `KilnCMSWeb.CSV`'s formula guard. No security event is
   recorded: redirects are public information, served to anyone who requests
   the old URL and listed by the public JSON:API.
@@ -44,6 +45,14 @@ defmodule KilnCMSWeb.RedirectExportController do
 
       {:deny, retry_after_ms} ->
         RateLimitPlug.deny(conn, retry_after_ms)
+
+      {:error, :unavailable} ->
+        conn
+        |> put_status(:service_unavailable)
+        |> json(%{
+          error: "unavailable",
+          message: gettext("Couldn't read this site's redirects. Try again.")
+        })
 
       {:error, :too_many} ->
         conn

@@ -39,6 +39,7 @@ defmodule KilnCMSWeb.RedirectCSV do
   use Gettext, backend: KilnCMSWeb.Gettext
 
   require Ash.Query
+  require Logger
 
   alias KilnCMS.CMS
   alias KilnCMS.CMS.ContentTypes
@@ -93,12 +94,25 @@ defmodule KilnCMSWeb.RedirectCSV do
   The site's redirects as CSV lines (header first), sorted by path then
   locale so two exports of the same table diff cleanly.
 
-  `{:error, :too_many}` when the site holds more than `max_export/0` rows.
+  `{:error, :too_many}` when the site holds more than `max_export/0` rows,
+  `{:error, :unavailable}` when a read fails (logged).
   """
-  @spec export(term(), term()) :: {:ok, [String.t()]} | {:error, :too_many}
+  @spec export(term(), term()) ::
+          {:ok, [String.t()]} | {:error, :too_many} | {:error, :unavailable}
   def export(actor, org) do
-    opts = [actor: actor, tenant: org]
+    do_export(actor: actor, tenant: org)
+  rescue
+    error in [
+      Ash.Error.Invalid,
+      Ash.Error.Unknown,
+      Ash.Error.Framework,
+      DBConnection.ConnectionError
+    ] ->
+      Logger.warning("redirect export failed: " <> Exception.message(error))
+      {:error, :unavailable}
+  end
 
+  defp do_export(opts) do
     redirects =
       CMS.list_redirects!(
         Keyword.put(opts, :query,

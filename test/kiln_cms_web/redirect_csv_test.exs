@@ -280,6 +280,10 @@ defmodule KilnCMSWeb.RedirectCSVTest do
   end
 
   describe "export/2" do
+    test "a failed read is an error, not a raise" do
+      assert {:error, :unavailable} = RedirectCSV.export(user(:admin), "not-a-uuid")
+    end
+
     test "lists this site's redirects with their target slugs, sorted, guarded" do
       admin = user(:admin)
       target = page()
