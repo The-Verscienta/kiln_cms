@@ -122,7 +122,9 @@ defmodule KilnCMS.SiteSsoFixtures do
 
   @doc "An ID token signed by `key`, over valid defaults merged with `claims`."
   def id_token(key, claims, opts \\ []) do
-    now = System.system_time(:second)
+    # Assent validates exp and iat against the OS clock. The VM's corrected
+    # clock can lag it after a wall-clock jump during a long test run.
+    now = :os.system_time(:second)
 
     payload =
       Map.merge(
