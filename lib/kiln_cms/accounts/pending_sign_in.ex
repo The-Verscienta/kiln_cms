@@ -196,6 +196,23 @@ defmodule KilnCMS.Accounts.PendingSignIn do
   @type context :: Plug.Conn.t() | Phoenix.Socket.t() | module()
 
   @typedoc """
+  Which second factors the pending account holds, as `resolve/4` read them.
+
+  The full `t:KilnCMS.Accounts.second_factors/0` count for an `:any` or
+  `:passkey` resolve. A `:totp` resolve (the code prompts, both gates) reads
+  only the account row it already has, so `passkeys` is `:not_read`, never a
+  number (#2829): the code routes have no use for it, and reading every
+  passkey on each code attempt was a query for nothing.
+
+  Read the count only after an `:any` or `:passkey` resolve, and match on it
+  as an integer. In Erlang term order an atom sorts above every number, so
+  `:not_read > 0` is `true`: comparing without matching would read as "has a
+  passkey".
+  """
+  @type factors ::
+          Accounts.second_factors() | %{totp?: boolean(), passkeys: :not_read}
+
+  @typedoc """
   A resolved pending sign-in.
 
   One shape for both gates, so a caller cannot read a field that only its own
@@ -205,7 +222,7 @@ defmodule KilnCMS.Accounts.PendingSignIn do
   """
   @type t :: %__MODULE__{
           user: Accounts.User.t(),
-          factors: Accounts.second_factors(),
+          factors: factors(),
           jti: String.t() | nil,
           remember_me?: boolean(),
           password_breach?: boolean()
@@ -291,7 +308,8 @@ defmodule KilnCMS.Accounts.PendingSignIn do
 
   `{:ok, %PendingSignIn{}}`, with the first-factor token reattached to the
   user's `__metadata__` so a completed sign-in has something to return, and
-  `factors` saying which second factors the account holds now — or `:error`
+  `factors` saying which second factors the account holds now (for `:totp`,
+  only the app: see `t:factors/0`) — or `:error`
   when the blob is missing, malformed, expired, already spent, or names an
   account that no longer holds the factor `factor` asks for.
 
@@ -328,7 +346,7 @@ defmodule KilnCMS.Accounts.PendingSignIn do
          # removed its second factor in between has nothing to verify, and
          # honouring the blob anyway would complete a sign-in on a factor that
          # no longer exists.
-         factors = Accounts.second_factors(user),
+         factors = read_factors(user, factor),
          true <- holds?(factors, factor) do
       {:ok,
        %__MODULE__{
@@ -354,9 +372,18 @@ defmodule KilnCMS.Accounts.PendingSignIn do
       when is_map_key(@modes, mode) and factor in [:any, :totp, :passkey],
       do: :error
 
+  # Only what `factor` needs (#2829). A code prompt checks the authenticator
+  # app, which is a field on the account row already in hand, so it does not
+  # read the account's passkeys at all.
+  defp read_factors(user, :totp),
+    do: %{totp?: Accounts.totp_enabled?(user), passkeys: :not_read}
+
+  defp read_factors(user, _any_or_passkey), do: Accounts.second_factors(user)
+
   defp holds?(factors, :any), do: Accounts.has_second_factor?(factors)
   defp holds?(%{totp?: totp?}, :totp), do: totp?
-  defp holds?(%{passkeys: passkeys}, :passkey), do: passkeys > 0
+  # A count only: `:not_read` would compare above 0 (see `t:factors/0`).
+  defp holds?(%{passkeys: passkeys}, :passkey) when is_integer(passkeys), do: passkeys > 0
 
   @doc """
   Complete this attempt: release the first-factor token `mint_and_hold/4` held, and claim

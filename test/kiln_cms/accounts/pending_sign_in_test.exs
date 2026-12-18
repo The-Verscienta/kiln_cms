@@ -20,6 +20,7 @@ defmodule KilnCMS.Accounts.PendingSignInTest do
   alias KilnCMS.Accounts
   alias KilnCMS.Accounts.PendingSignIn
   alias KilnCMS.Accounts.Token
+  alias KilnCMS.Test.QueryCounting
   alias KilnCMS.TwoFactorFixtures
 
   @endpoint KilnCMSWeb.Endpoint
@@ -52,7 +53,7 @@ defmodule KilnCMS.Accounts.PendingSignInTest do
       {user, _secret} = enabled_user()
       blob = PendingSignIn.mint_and_hold(:session, @endpoint, user)
 
-      assert {:ok, %{factors: %{totp?: true, passkeys: 0}}} =
+      assert {:ok, %{factors: %{totp?: true, passkeys: :not_read}}} =
                PendingSignIn.resolve(:session, @endpoint, blob, :totp)
 
       assert :error = PendingSignIn.resolve(:session, @endpoint, blob, :passkey)
@@ -74,6 +75,56 @@ defmodule KilnCMS.Accounts.PendingSignInTest do
       for factor <- [:any, :totp, :passkey] do
         assert :error = PendingSignIn.resolve(:session, @endpoint, blob, factor)
       end
+    end
+  end
+
+  describe "a code resolve reads no passkeys (#2829)" do
+    import KilnCMS.PasskeyFixtures, only: [enroll: 2]
+
+    # The source tables of every query made on this test's behalf while
+    # `fun` ran, a `Task` it started included (`KilnCMS.Test.QueryCounting`).
+    defp sources_queried(fun) do
+      {result, queries} = QueryCounting.queries(fun)
+      {result, Enum.map(queries, & &1.source)}
+    end
+
+    setup do
+      {user, _secret} = enabled_user()
+      {:ok, _} = enroll(user, "psi-read-#{user.id}")
+      %{blob: PendingSignIn.mint_and_hold(:session, @endpoint, user)}
+    end
+
+    test "a :totp resolve of an account with both factors leaves the passkeys unread",
+         %{blob: blob} do
+      {result, sources} =
+        sources_queried(fn -> PendingSignIn.resolve(:session, @endpoint, blob, :totp) end)
+
+      assert {:ok, %{factors: %{totp?: true, passkeys: :not_read}}} = result
+      # Not vacuous: the account itself was read in this process.
+      assert "users" in sources
+      refute "passkeys" in sources
+    end
+
+    test "the page and the step-up still count them", %{blob: blob} do
+      for factor <- [:any, :passkey] do
+        {result, sources} =
+          sources_queried(fn -> PendingSignIn.resolve(:session, @endpoint, blob, factor) end)
+
+        assert {:ok, %{factors: %{totp?: true, passkeys: 1}}} = result
+        assert "passkeys" in sources
+      end
+    end
+
+    test "the headless gate's :totp resolve reads none either" do
+      {user, _secret} = enabled_user()
+      {:ok, _} = enroll(user, "psi-read-api-#{user.id}")
+      blob = PendingSignIn.mint_and_hold(:encrypted, @endpoint, user)
+
+      {result, sources} =
+        sources_queried(fn -> PendingSignIn.resolve(:encrypted, @endpoint, blob, :totp) end)
+
+      assert {:ok, %{factors: %{passkeys: :not_read}}} = result
+      refute "passkeys" in sources
     end
   end
 
