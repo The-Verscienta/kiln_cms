@@ -45,9 +45,25 @@ and are refused if they open its address.
    can bookmark or share a filtered view with another admin.
 
 The extra detail an event stores (the `metadata` in the table below, such as a
-sign-in method or an API key's name) is kept in the database but is not put in
-the CSV. The page shows it for three kinds of event only, as a small line
-under the event's badge:
+sign-in method or an API key's name) is shown under the event's badge (#2843),
+one labeled line per key, for example `Via: server console` and
+`Change: weakened` under **Two-step sign-in requirement changed**. It is also
+the last column of the CSV (see [Download the log as CSV](#download-the-log-as-csv)).
+
+- Only the keys the event's type may carry in this release are shown (the
+  `metadata` keys column below). A key an older release stored and no longer
+  allows, or any detail of a type this release does not know, is not shown.
+- Values are shown as text, never as markup, and at most 200 characters.
+- `via`, `change` and `level` values this release knows, and an
+  `ip_block_refused` event's `source: scanner_guard`, are translated (for
+  `second_factor_policy_changed`, `via: console` reads "server console", the
+  release command, and `via: admin` reads "an admin"); `true` and `false` read
+  **Yes** and **No**. Any other value is shown as stored.
+- An `ip_block_refused` event's `rule` is shown in full, like the row's IP
+  address. Only an alert, which leaves the site, masks it.
+
+Three kinds of event have their detail written as a sentence instead, and
+those keys are not repeated in the list:
 
 - Under a sign-in or a refused one: which second factor it passed, or which
   one the refused attempt came through ("Authenticator app", "Passkey" or
@@ -72,10 +88,11 @@ under the event's badge:
   | Account changed | The account's email address changed, or the account was erased, after the link was sent. | `account_changed` |
   | Couldn't lift the pause | The link was valid, but the sign-in counters could not be reached. The link is not used up; the person can try it again. | `unavailable` |
 
-  A `reason` a later release adds shows no line.
+  A `reason` a later release adds shows no line of its own; it is listed
+  with the rest of the metadata, as stored (`Reason: …`).
 
-Because the CSV has no metadata column, an export's details are on the page
-only: the CSV shows that someone exported content, and when, but not what.
+A two-step reset done on the server (`second_factor_reset` with
+`via: release`) says so in its label, so `via` is not listed under it either.
 
 ### What the page will not tell you
 
@@ -116,8 +133,9 @@ not fit, the line ends `and N more`.
 There is no filter on what the line says, so read down the filtered list. The
 entries are kept for the site's retention period like every other event (see
 [Set how long events are kept](#set-how-long-events-are-kept)); an export older
-than that is gone. The downloaded **CSV** of the log carries no metadata, so it
-lists the exports but not the line under them.
+than that is gone. The downloaded **CSV** of the log carries the same details in
+its `metadata` column, as JSON (`{"columns":"price,cost","format":"csv",…}`),
+so you can filter the file on `"include_private":true`.
 
 Things to know when reading it:
 
@@ -143,8 +161,18 @@ Things to know when reading it:
 
 The file holds what the page shows for the same filters, with these columns:
 `time` (ISO 8601, UTC), `type`, `actor` (the email), `target_type`,
-`target_id`, `ip`, `user_agent`. It opens in a spreadsheet with a byte-order
-mark so non-ASCII characters survive.
+`target_id`, `ip`, `user_agent`, `metadata`. It opens in a spreadsheet with a
+byte-order mark so non-ASCII characters survive.
+
+`metadata` (#2843) is the event's detail as a JSON object, with keys in
+alphabetical order, or `{}` when it has none, for example
+`{"change":"weakened","required_for":"none","via":"console"}`. It holds the
+same keys the page lists, filtered the same way (only the keys the type may
+carry in this release, values at most 200 characters), but every one of
+them, the ones the page writes as a sentence included, and values as stored
+rather than translated. It is the last column, so a script that reads the
+earlier columns by position keeps working; one that expects exactly seven
+columns needs updating.
 
 The export is bounded like the content-list export: at most the same number of
 rows (10,000 by default; `config :kiln_cms, :content_export, max_rows:`), and a
@@ -434,8 +462,8 @@ prompt — and only a refused passkey step-up is `passkey`. The key is absent on
 a one-factor sign-in, and on any `sign_in_failed` that was not at the
 second-factor prompt (a wrong password, a human-verification refusal, a
 breached password). The page shows it as a sub-line under the event
-("Authenticator app", "Passkey" or "Recovery code"); like all metadata it is
-not in the CSV, whose columns are unchanged.
+("Authenticator app", "Passkey" or "Recovery code"), and the CSV carries it
+in the `metadata` column.
 
 On `content_exported` (#2377): `type` is the export's content type
 identifier, or `all` for all types; `format` is `csv` or `json`; `rows` is

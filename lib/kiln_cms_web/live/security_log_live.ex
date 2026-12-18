@@ -361,6 +361,11 @@ defmodule KilnCMSWeb.SecurityLogLive do
                   {elem(unlock_reason, 0)}
                   <span class="sr-only">— {elem(unlock_reason, 1)}</span>
                 </div>
+                <%!-- The rest of its metadata, labeled (#2843). --%>
+                <SecurityLog.event_metadata
+                  event={event}
+                  id={"security-event-#{event.id}-metadata"}
+                />
               </td>
               <td class="py-2 pr-3 break-all">{event.actor_label || "-"}</td>
               <td class="py-2 pr-3 break-all text-base-content/70">{target_text(event) || "-"}</td>

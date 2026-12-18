@@ -464,6 +464,140 @@ defmodule KilnCMSWeb.SecurityLogLiveTest do
     end
   end
 
+  describe "metadata lines (#2843)" do
+    test "a two-step policy change shows how it was made and which way it went", %{
+      conn: conn,
+      org: org
+    } do
+      event =
+        record!(org, %{
+          type: :second_factor_policy_changed,
+          metadata: %{
+            "required_for" => "none",
+            "previous_required_for" => "admins",
+            "change" => "weakened",
+            "via" => "console"
+          }
+        })
+
+      {:ok, lv, _html} = admin_conn(conn, org) |> live(~p"/editor/security-log")
+
+      list = "#security-event-#{event.id}-metadata"
+      assert has_element?(lv, "#{list} [data-key=via]", "Via:")
+      assert has_element?(lv, "#{list} [data-key=via] dd", "server console")
+      assert has_element?(lv, "#{list} [data-key=change]", "Change:")
+      assert has_element?(lv, "#{list} [data-key=change] dd", "weakened")
+      assert has_element?(lv, "#{list} [data-key=required_for]", "Required for:")
+      assert has_element?(lv, "#{list} [data-key=previous_required_for] dd", "admins")
+    end
+
+    test "a person's save reads as an admin's", %{conn: conn, org: org} do
+      event =
+        record!(org, %{
+          type: :second_factor_policy_changed,
+          metadata: %{"change" => "strengthened", "via" => "admin"}
+        })
+
+      {:ok, lv, _html} = admin_conn(conn, org) |> live(~p"/editor/security-log")
+
+      list = "#security-event-#{event.id}-metadata"
+      assert has_element?(lv, "#{list} [data-key=via] dd", "an admin")
+      assert has_element?(lv, "#{list} [data-key=change] dd", "strengthened")
+    end
+
+    test "a value is escaped, never rendered as markup", %{conn: conn, org: org} do
+      event =
+        record!(org, %{
+          type: :ip_block_refused,
+          metadata: %{"rule" => "<script>alert(1)</script>", "surface" => "http"}
+        })
+
+      {:ok, lv, _html} = admin_conn(conn, org) |> live(~p"/editor/security-log")
+
+      row = lv |> element("#security-event-#{event.id}") |> render()
+      assert row =~ "&lt;script&gt;alert(1)&lt;/script&gt;"
+      refute row =~ "<script>"
+    end
+
+    test "a stored key the type no longer allows never shows; a long value is cut", %{
+      conn: conn,
+      org: org
+    } do
+      event = record!(org, %{type: :second_factor_policy_changed, metadata: %{"via" => "admin"}})
+
+      # Written past the sanitizer: a row an older allowlist kept, or a
+      # hand-edited one.
+      raw!("security_events", event.id, %{
+        "via" => "admin",
+        "token" => "leaked-secret",
+        "required_for" => String.duplicate("x", 300),
+        "change" => %{"nested" => "map"}
+      })
+
+      {:ok, lv, _html} = admin_conn(conn, org) |> live(~p"/editor/security-log")
+
+      row = lv |> element("#security-event-#{event.id}") |> render()
+      refute row =~ "leaked-secret"
+      refute row =~ "nested"
+      assert row =~ String.duplicate("x", 200)
+      refute row =~ String.duplicate("x", 201)
+      refute has_element?(lv, "#security-event-#{event.id}-metadata [data-key=change]")
+    end
+
+    test "what the row already shows is not repeated", %{conn: conn, org: org} do
+      signed_in =
+        record!(org, %{
+          type: :sign_in,
+          metadata: %{"method" => "password", "second_factor" => "passkey"}
+        })
+
+      exported =
+        record!(org, %{
+          type: :content_exported,
+          metadata: %{"format" => "csv", "type" => "all", "rows" => 3}
+        })
+
+      refused = record!(org, %{type: :sign_in_unlock_refused, metadata: %{"reason" => "used"}})
+
+      unknown =
+        record!(org, %{type: :sign_in_unlock_refused, metadata: %{"reason" => "from_the_future"}})
+
+      {:ok, lv, _html} = admin_conn(conn, org) |> live(~p"/editor/security-log")
+
+      assert has_element?(lv, "#security-event-#{signed_in.id}-metadata [data-key=method]")
+      refute has_element?(lv, "#security-event-#{signed_in.id}-metadata [data-key=second_factor]")
+      refute has_element?(lv, "#security-event-#{exported.id}-metadata")
+      refute has_element?(lv, "#security-event-#{refused.id}-metadata")
+
+      # A reason this release has no line for is still readable, as stored.
+      assert has_element?(
+               lv,
+               "#security-event-#{unknown.id}-metadata [data-key=reason] dd",
+               "from_the_future"
+             )
+    end
+
+    test "booleans read Yes or No; an event with no metadata shows no list", %{
+      conn: conn,
+      org: org
+    } do
+      revoked =
+        record!(org, %{
+          type: :all_sessions_revoked,
+          metadata: %{"count" => 4, "except_self" => true}
+        })
+
+      bare = record!(org, %{type: :sign_in})
+
+      {:ok, lv, _html} = admin_conn(conn, org) |> live(~p"/editor/security-log")
+
+      list = "#security-event-#{revoked.id}-metadata"
+      assert has_element?(lv, "#{list} [data-key=count] dd", "4")
+      assert has_element?(lv, "#{list} [data-key=except_self] dd", "Yes")
+      refute has_element?(lv, "#security-event-#{bare.id}-metadata")
+    end
+  end
+
   describe "retention" do
     test "shows the window and saves a new one", %{conn: conn, org: org} do
       {:ok, lv, html} = admin_conn(conn, org) |> live(~p"/editor/security-log")
@@ -565,6 +699,13 @@ defmodule KilnCMSWeb.SecurityLogLiveTest do
     end
 
     event
+  end
+
+  defp raw!(table, id, metadata) do
+    KilnCMS.Repo.query!("UPDATE #{table} SET metadata = $1 WHERE id = $2", [
+      metadata,
+      Ecto.UUID.dump!(id)
+    ])
   end
 
   defp position(html, needle) do
