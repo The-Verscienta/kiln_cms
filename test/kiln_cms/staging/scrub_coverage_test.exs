@@ -92,7 +92,8 @@ defmodule KilnCMS.Staging.ScrubCoverageTest do
     "saved_views" => "editor filter presets; owners are anonymized accounts",
     "schema_migrations" => "Ecto migration bookkeeping",
     "search_synonyms" => "site configuration",
-    "site_admin_allowlist" => "admin access rule; the cidrs column is listed in @kept_personal",
+    "site_admin_allowlist" =>
+      "admin access rule; the cidrs and pending_cidrs columns are listed in @kept_personal",
     "site_bot_budgets" => "site configuration",
     "site_branding" => "site configuration",
     "site_code_injection" => "site content (snippets the site serves)",
@@ -135,6 +136,8 @@ defmodule KilnCMS.Staging.ScrubCoverageTest do
       "operator-entered abuse blocks, not visitor logs; the clone should refuse the same sources",
     {"site_admin_allowlist", "cidrs"} =>
       "the operator's own admin networks; dropping them would widen admin access on the clone",
+    {"site_admin_allowlist", "pending_cidrs"} =>
+      "the operator's own proposed admin networks awaiting confirmation; never enforced (#2494)",
     {"site_security_txt", "contacts"} => "published in the site's security.txt, public by design"
   }
 
