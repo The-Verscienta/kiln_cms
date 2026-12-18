@@ -65,7 +65,10 @@ defmodule KilnCMS.CMS.FieldSync do
   before; `"edit_inline"` (#2283) is left out the same way unless it is `true`, and so is `"deliver_llm"` (#2282); a file with it cannot be imported by a release that predates it): every field carries
   `"width"`, a key such a release refuses as unknown. The same holds, from
   #2432, for `"step"`, `"prefix"` and `"suffix"` (a number's editor options,
-  `null` when unset); a file without them still imports unchanged.
+  `null` when unset); a file without them still imports unchanged. A file
+  with a group or item-type sub-field's `"widget"` set (#2673) cannot be
+  imported by a release that predates it: such a release offers a sub-field no
+  editor input and refuses the widget.
 
   ## Import
 

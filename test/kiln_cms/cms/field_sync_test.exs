@@ -538,6 +538,67 @@ defmodule KilnCMS.CMS.FieldSyncTest do
     end
   end
 
+  # A group sub-field's widget (#2673) travels with its group like any other
+  # attribute of the row.
+  describe "a sub-field's editor widget (#2673)" do
+    defp group_with_widget!(admin) do
+      group = field!(admin, %{name: "doses", label: "Doses", field_type: :group, multiple: true})
+
+      field!(admin, %{
+        content_type: nil,
+        group_of_id: group.id,
+        name: "unit",
+        label: "Unit",
+        field_type: :select,
+        options: ["g", "mg"],
+        widget: "buttons"
+      })
+    end
+
+    defp with_unit(doc, fun),
+      do:
+        update_in(
+          doc,
+          ["owners", Access.all(), "fields", Access.filter(&(&1["name"] == "doses"))],
+          fn doses -> Map.update!(doses, "group_fields", &Enum.map(&1, fun)) end
+        )
+
+    test "round-trips into an empty site, then is idempotent", %{admin: admin} do
+      group_with_widget!(admin)
+      doc = export!(admin)
+      post = owner(doc, "compiled", "post")
+      doses = Enum.find(post["fields"], &(&1["name"] == "doses"))
+      assert [%{"name" => "unit", "widget" => "buttons"}] = doses["group_fields"]
+
+      wipe!(admin)
+      assert {:ok, %{applied?: true}} = apply!(doc, admin)
+      assert export!(admin) == doc
+
+      assert {:ok, again} = apply!(doc, admin)
+      assert Map.keys(again.counts) == [:unchanged]
+    end
+
+    test "a changed sub-field widget imports as an update", %{admin: admin} do
+      group_with_widget!(admin)
+      doc = export!(admin) |> with_unit(&Map.put(&1, "widget", "radios"))
+
+      assert {:ok, report} = apply!(doc, admin)
+
+      assert [%{changes: %{"widget" => {"buttons", "radios"}}}] =
+               Enum.filter(report.ops, &(&1.op == :update))
+    end
+
+    test "a widget the sub-field's row can't draw is refused", %{admin: admin} do
+      group_with_widget!(admin)
+      doc = export!(admin) |> with_unit(&Map.put(&1, "widget", "checkboxes"))
+
+      assert {:error, %{errors: [%{messages: messages}]}} =
+               FieldSync.import_doc(doc, actor: admin)
+
+      assert Enum.any?(messages, &(&1 =~ "checkboxes"))
+    end
+  end
+
   describe "number options (#2432)" do
     defp options_field!(admin) do
       field!(admin, %{

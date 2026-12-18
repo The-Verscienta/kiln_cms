@@ -28,6 +28,16 @@ defmodule KilnCMS.CMS.FieldWidgetDefinitionTest do
   defp define(attrs, actor), do: CMS.create_field_definition(attrs(attrs), actor: actor)
   defp define!(attrs, actor), do: CMS.create_field_definition!(attrs(attrs), actor: actor)
 
+  defp sub(parent, attrs) do
+    CMS.create_field_definition(
+      Map.merge(
+        %{group_of_id: parent.id, name: "s#{System.unique_integer([:positive])}", label: "S"},
+        attrs
+      ),
+      actor: user(:admin)
+    )
+  end
+
   defp widget_error({:error, error}) do
     assert %Ash.Error.Invalid{errors: errors} = error
 
@@ -132,24 +142,80 @@ defmodule KilnCMS.CMS.FieldWidgetDefinitionTest do
       assert widget_error(result) =~ "no choice of editor input"
     end
 
-    test "any widget on a group sub-field" do
+    test "a widget a sub-field's row can't draw" do
       admin = user(:admin)
       group = define!(%{field_type: :group, multiple: true}, admin)
 
-      result =
-        CMS.create_field_definition(
-          %{
-            group_of_id: group.id,
-            name: "unit",
-            label: "Unit",
-            field_type: :select,
-            options: ~w(g mg),
-            widget: "radios"
-          },
+      slider =
+        sub(group, %{
+          field_type: :integer,
+          validation: %{"min" => 0, "max" => 5},
+          widget: "slider"
+        })
+
+      assert widget_error(slider) =~ "no choice of editor input"
+
+      number = sub(group, %{field_type: :float, widget: "number"})
+      assert widget_error(number) =~ "no choice of editor input"
+
+      assert widget_error(sub(group, %{field_type: :text, widget: "single_line"})) =~
+               "no choice of editor input"
+    end
+  end
+
+  # A group's sub-field, or an item type's (#2673).
+  describe "a sub-field" do
+    test "stores a widget its row draws" do
+      admin = user(:admin)
+      group = define!(%{field_type: :group, multiple: true}, admin)
+
+      for {settings, widgets} <- [
+            {@single_select, ~w(dropdown radios buttons)},
+            {@plain_text, ~w(textarea single_line)}
+          ],
+          widget <- widgets do
+        {:ok, stored} = sub(group, Map.put(settings, :widget, widget))
+        assert stored.widget == widget
+      end
+    end
+
+    test "of a flexible item type stores one too" do
+      admin = user(:admin)
+      flexible = define!(%{field_type: :flexible}, admin)
+
+      item =
+        CMS.create_field_definition!(
+          %{name: "hero", label: "Hero", field_type: :group, flex_of_id: flexible.id},
           actor: admin
         )
 
-      assert widget_error(result) =~ "no choice of editor input"
+      {:ok, stored} = sub(item, Map.put(@single_select, :widget, "buttons"))
+      assert stored.widget == "buttons"
+    end
+
+    # An item's reference sub-field is the reference picker, which reads a
+    # stored "dropdown" as its own: it keeps the search, so none is taken.
+    test "of an item type, a reference refuses a widget" do
+      admin = user(:admin)
+      flexible = define!(%{field_type: :flexible}, admin)
+
+      item =
+        CMS.create_field_definition!(
+          %{name: "card", label: "Card", field_type: :group, flex_of_id: flexible.id},
+          actor: admin
+        )
+
+      assert widget_error(sub(item, Map.put(@single_reference, :widget, "dropdown"))) =~
+               "no choice of editor input"
+    end
+
+    test "drops its widget when retyped, like a field's own" do
+      admin = user(:admin)
+      group = define!(%{field_type: :group, multiple: true}, admin)
+      {:ok, unit} = sub(group, Map.put(@single_select, :widget, "radios"))
+
+      assert CMS.update_field_definition!(unit, %{field_type: :string}, actor: admin).widget ==
+               nil
     end
   end
 

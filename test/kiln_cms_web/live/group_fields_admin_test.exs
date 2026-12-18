@@ -196,6 +196,75 @@ defmodule KilnCMSWeb.GroupFieldsAdminTest do
       refute has_element?(lv, "#link-field-#{unit.id}")
     end
 
+    # #2673: a sub-field's own editor input, from what its row can draw.
+    test "a select sub-field picks its editor input; a retype drops it", ctx do
+      ctx.lv |> element("#{panel(ctx.group)}-add") |> render_click()
+      form = "#link-field-form-new-#{ctx.group.id}"
+      cards = "#{form}-widget"
+
+      ctx.lv |> form(form, link_field: %{label: "Unit", field_type: "float"}) |> render_change()
+      # A number in a row keeps the number input: no choice, no cards.
+      refute has_element?(ctx.lv, cards)
+
+      ctx.lv |> form(form, link_field: %{label: "Unit", field_type: "select"}) |> render_change()
+
+      ctx.lv
+      |> form(form, link_field: %{label: "Unit", field_type: "select", options: "g\nmg"})
+      |> render_change()
+
+      assert has_element?(ctx.lv, "#{cards} input[type=radio][value='']")
+      assert has_element?(ctx.lv, "#{cards} input[type=radio][value=radios]")
+      assert has_element?(ctx.lv, "#{cards} input[type=radio][value=buttons]")
+
+      ctx.lv
+      |> form(form,
+        link_field: %{label: "Unit", field_type: "select", options: "g\nmg", widget: "buttons"}
+      )
+      |> render_submit()
+
+      assert [%{name: "unit", widget: "buttons"} = unit] = subs(ctx.group)
+
+      {:ok, lv, _html} = ctx.conn |> log_in(ctx.admin) |> live(~p"/editor/fields")
+      lv |> element("#link-field-#{unit.id} button[phx-click=link_edit]") |> render_click()
+      edit = "#link-field-form-#{unit.id}"
+      assert has_element?(lv, "#{edit}-widget input[value=buttons][checked]")
+
+      # A card checked before the retype is dropped, not refused.
+      lv
+      |> element(edit)
+      |> render_submit(%{"link_field" => %{"field_type" => "string", "widget" => "buttons"}})
+
+      assert [%{field_type: :string, widget: nil}] = subs(ctx.group)
+    end
+
+    test "a link field's form offers no editor input", ctx do
+      reference =
+        CMS.create_field_definition!(
+          %{
+            content_type: :post,
+            name: "ingredients_#{System.unique_integer([:positive])}",
+            label: "Ingredients",
+            field_type: :reference,
+            target_type: "page",
+            multiple: true
+          },
+          actor: ctx.admin
+        )
+
+      {:ok, lv, _html} = ctx.conn |> log_in(ctx.admin) |> live(~p"/editor/fields")
+      lv |> element("#field-#{reference.id}-details-add") |> render_click()
+      form = "#link-field-form-new-#{reference.id}"
+
+      lv |> form(form, link_field: %{label: "Role", field_type: "select"}) |> render_change()
+
+      lv
+      |> form(form, link_field: %{label: "Role", field_type: "select", options: "a\nb"})
+      |> render_change()
+
+      assert has_element?(lv, form)
+      refute has_element?(lv, "#{form}-widget")
+    end
+
     test "turning repeating rows into one row warns before saving", ctx do
       ctx.lv |> element("#field-#{ctx.group.id} button[phx-click=edit]") |> render_click()
       refute has_element?(ctx.lv, "#edit-field-multiple-#{ctx.group.id}-narrowing")
