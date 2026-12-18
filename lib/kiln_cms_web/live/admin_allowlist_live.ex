@@ -80,6 +80,9 @@ defmodule KilnCMSWeb.AdminAllowlistLive do
   @impl true
   def handle_info(:admin_allowlist_saved, socket), do: {:noreply, load_row(socket)}
 
+  # Anything else (a message an on_mount hook passes on) is not this page's.
+  def handle_info(_message, socket), do: {:noreply, socket}
+
   @impl true
   def handle_event("validate", %{"allowlist" => %{"cidrs" => text} = params}, socket)
       when is_binary(text) do
