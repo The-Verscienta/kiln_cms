@@ -72,6 +72,19 @@ defmodule KilnCMSWeb.AdminAllowlistRoutesTest do
 
   @gates [:admin_allowlist, :admin_allowlist_api, :sign_in_allowlist, :sign_in_allowlist_api]
 
+  test "confirming a pending list is a POST behind the console gate (#2494)" do
+    assert %{pipe_through: pipe_through, plug: KilnCMSWeb.AdminAllowlistController} =
+             Phoenix.Router.route_info(
+               Router,
+               "POST",
+               "/editor/admin-allowlist/confirm",
+               "localhost"
+             )
+
+    assert hd(pipe_through) == :admin_allowlist
+    refute :sign_in_allowlist in pipe_through
+  end
+
   test "every console route is gated (but the dev-only tools)" do
     missing =
       for route <- routes(),

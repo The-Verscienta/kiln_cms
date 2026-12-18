@@ -58,6 +58,10 @@ defmodule KilnCMS.Security.Event do
     :admin_access_refused,
     :admin_allowlist_changed,
     :admin_allowlist_overridden,
+    # A pending admin allowlist applied (#2494): an org admin confirmed it from
+    # an address the new list admits. The actor is the confirming admin, the
+    # target the settings row. Counts only, never entries.
+    :admin_allowlist_confirmed,
     :sign_in_unlock_requested,
     :sign_in_unlocked,
     :sign_in_unlock_refused,
@@ -189,6 +193,8 @@ defmodule KilnCMS.Security.Event do
     admin_access_refused: ~w(surface),
     admin_allowlist_changed: ~w(state count added removed sign_in),
     admin_allowlist_overridden: ~w(change count),
+    # `state` is "on" (#2494): the confirmed list is the active one now.
+    admin_allowlist_confirmed: ~w(state count added removed sign_in),
     sign_in_unlock_requested: ~w(surface),
     sign_in_unlocked: ~w(was_locked),
     # `reason`: "invalid", "expired", "used", "wrong_site", "account_changed"

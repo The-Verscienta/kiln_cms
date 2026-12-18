@@ -2,7 +2,9 @@
 
 - **Status** — accepted (2026-11-08); amended 2026-11-10 by
   [#2493](https://github.com/The-Verscienta/kiln_cms/issues/2493) (a per-site
-  "Also restrict sign-in" setting, see "Amendment").
+  "Also restrict sign-in" setting, see "Amendment"); amended 2026-12-18 by
+  [#2494](https://github.com/The-Verscienta/kiln_cms/issues/2494) (a narrowing
+  save waits for a confirmation, see "Amendment (2026-12-18, #2494)").
 - **References** — [#2248](https://github.com/The-Verscienta/kiln_cms/issues/2248),
   following [#2242](https://github.com/The-Verscienta/kiln_cms/issues/2242)
   (the block list) and
@@ -53,7 +55,9 @@ saved with no way back in is a site nobody can administer.
   plug was rejected: `KilnCMSWeb.Surface` shows prefixes are ambiguous
   (`/api/auth/sign_in`, `/media`, `/:slug`).
 - **The save refuses a list that excludes its author.** No "confirm anyway":
-  the lock-out is immediate and total.
+  the lock-out is immediate and total. (Since #2494 a save that narrows the
+  list also waits for a confirmation from inside it; the refusal still runs
+  first. See "Amendment (2026-12-18, #2494)".)
 - **Break-glass can only widen or clear.** `KilnCMS.Release.admin_allowlist/1`
   runs `operator_override` as the `:operator` system actor. It adds one entry
   to a list that is **on**, or empties the list, and records
@@ -111,6 +115,53 @@ Option 2 of #2493, gating sign-in only on the console host when
 `KILN_CONSOLE_HOST` is set, was not chosen: it helps only deployments that
 split the hosts, and decides by deployment shape what is a site's choice.
 
+## Amendment (2026-12-18, #2494): confirm or roll back
+
+The lock-out refusal checks the address the saver is at now. It cannot foresee
+a NAT or egress pool, a VPN or a corporate proxy that sends the next request
+from another address, and on such a network the saver's own next page load is
+refused. The owner approved amending "no confirm anyway" (2026-11-29) into the
+router-firewall pattern:
+
+- **A save that narrows the list is held as pending.** Narrowing is decided by
+  `KilnCMS.Security.AdminAllowlist.narrowing?/2`: turning the list on, turning
+  "Also restrict sign-in" on while it is on, or leaving out any active entry
+  (each active entry must sit inside one new entry, `Cidr.covers?/2`: a split
+  range counts as narrowing, which errs towards asking). A mixed add/remove
+  save is held whole. Turning the list off and widening it apply at once, and
+  drop a pending list. The lock-out refusal still runs first, on the new list.
+- **Pending lives beside the active list, never in it.** Three nullable
+  columns on `site_admin_allowlist` (`pending_cidrs`,
+  `pending_restrict_sign_in`, `pending_at`). The gates, the cache and the
+  broadcasts read only the active columns, so a pending list is never
+  enforced and never cached.
+- **It lapses on read, after a fixed 10 minutes.** `SiteAdminAllowlist.pending/2`
+  compares `pending_at` with the clock. No job reverts it, because nothing was
+  applied, so a lagging worker can never leave a lock-out in force. A lapse
+  records no event (a sweep that records one is a possible follow-up). A new
+  save while one is pending replaces it and restarts the window.
+- **Confirmation is an explicit HTTP request.** `POST
+  /editor/admin-allowlist/confirm`, behind the `:admin_allowlist` pipeline (so
+  the active list admits it), checks the request's own address against the
+  pending list. Not a LiveView event: the gate's next check is an HTTP request,
+  and the button is a person's decision, which an automatic "next request
+  confirms" cannot tell apart from a visitor in the same office. The request
+  carries the `pending_at` of the list the page showed, so a list another admin
+  saved in between is not confirmed unseen. Any org admin may confirm; the
+  confirmer is the actor of `admin_allowlist_confirmed` (counts only). The
+  page also offers **Discard**, which records `admin_allowlist_changed` with
+  `state: "discarded"`.
+- **Confirming is a write like a save.** It busts the cached list on every
+  node and sets the last-known value, as every write to the row does.
+- **The operator's levers act on the active list and drop a pending one.**
+  `KilnCMS.Release.admin_allowlist/1` (`add:` or `clear:`, `clear:` also on a
+  list that is off with one pending) clears the pending columns, so a list an
+  operator lifted is not one click from narrowing again.
+  `KILN_ADMIN_ALLOWLIST_DISABLED` ignores the whole row, pending included.
+- **Rolling back ignores pending.** An older release does not know the
+  columns and enforces the active list, which is what this one enforces too:
+  it fails safe.
+
 ## Considered and rejected
 
 - **Fail open, like the block list.** The control would vanish under load, the
@@ -133,5 +184,5 @@ split the hosts, and decides by deployment shape what is a site's choice.
 
 - A per-API-key address allowlist, for keys that should only be used from a
   known server.
-- Two-step activation: save the list, then confirm from inside it within a
-  few minutes or it rolls back.
+- ~~Two-step activation~~: done in #2494 (see its amendment).
+- Record a pending list that lapsed, from a sweep.

@@ -26,6 +26,22 @@ defmodule KilnCMSWeb.AdminAllowlistLive do
   form always sends it, and every save (Turn off included) writes it: `:save`
   is an upsert that resets an omitted `restrict_sign_in` to its default.
 
+  ## Confirming a narrowing save (#2494)
+
+  A save that would shut out anyone the active list admits (turning it on,
+  turning "Also restrict sign-in" on, or leaving out a network) is held as
+  **pending** (`KilnCMS.CMS.Changes.DeferNarrowingAdminAllowlist`): the active
+  list keeps applying, and a banner shows the new one for 10 minutes. Its
+  **Confirm** button is a plain form `POST /editor/admin-allowlist/confirm`
+  (`KilnCMSWeb.AdminAllowlistController`), so the address checked against the
+  new list is the HTTP request's; it carries the pending list's `pending_at`,
+  so a list another admin saved in between is not confirmed unseen. The button
+  is disabled when the new list leaves out one of your addresses (the socket's
+  too: the console's live pages check both). **Discard** drops the pending
+  list. Any org admin may do either; the page hears every write
+  (`AdminAllowlist.page_topic/1`), so another admin's pending list shows
+  without a reload.
+
   An address in private or carrier-grade NAT space is usually a proxy's, so the
   page warns that listing it admits everyone behind it; and when a forwarding
   header arrived that nothing trusts, it says so and refuses to save a list.
@@ -46,6 +62,9 @@ defmodule KilnCMSWeb.AdminAllowlistLive do
     socket_ip = ClientIp.socket_client_from(socket)
     {_resolved, untrusted?} = ClientIp.from_socket(socket)
 
+    if connected?(socket),
+      do: Phoenix.PubSub.subscribe(KilnCMS.PubSub, AdminAllowlist.page_topic(org_id))
+
     {:ok,
      socket
      |> assign(:page_title, gettext("Admin allowlist"))
@@ -55,6 +74,11 @@ defmodule KilnCMSWeb.AdminAllowlistLive do
      |> assign(:disabled?, AdminAllowlist.disabled?())
      |> load_list()}
   end
+
+  # Another write to the list (#2494), this page's own included: refresh what
+  # is active and pending, and leave the form as the admin is editing it.
+  @impl true
+  def handle_info(:admin_allowlist_saved, socket), do: {:noreply, load_row(socket)}
 
   @impl true
   def handle_event("validate", %{"allowlist" => %{"cidrs" => text} = params}, socket)
@@ -90,6 +114,35 @@ defmodule KilnCMSWeb.AdminAllowlistLive do
     end
   end
 
+  def handle_event("discard_pending", _params, socket) do
+    with true <- can_save?(socket),
+         {:ok, [row | _]} <-
+           CMS.list_site_admin_allowlist(
+             actor: socket.assigns.current_user,
+             tenant: socket.assigns.current_org
+           ),
+         {:ok, _row} <-
+           CMS.discard_site_admin_allowlist_pending(row,
+             actor: socket.assigns.current_user,
+             tenant: socket.assigns.current_org,
+             context: socket.assigns.security_context
+           ) do
+      {:noreply,
+       socket
+       |> put_flash(:info, gettext("The new list was discarded. The current list still applies."))
+       |> load_list()}
+    else
+      false ->
+        {:noreply, put_flash(socket, :error, forbidden_message())}
+
+      {:error, error} ->
+        {:noreply, put_flash(socket, :error, error_message(error))}
+
+      _no_row ->
+        {:noreply, load_list(socket)}
+    end
+  end
+
   # Keeps "Also restrict sign-in" as the form shows it: the next list turned
   # on starts from the site's last choice.
   def handle_event("turn_off", _params, socket) do
@@ -111,8 +164,8 @@ defmodule KilnCMSWeb.AdminAllowlistLive do
              tenant: socket.assigns.current_org,
              context: context
            ) do
-        {:ok, _row} ->
-          {:noreply, socket |> put_flash(:info, success) |> load_list()}
+        {:ok, row} ->
+          {:noreply, socket |> put_flash(:info, saved_flash(row, success)) |> load_list()}
 
         {:error, error} ->
           {:noreply, put_flash(socket, :error, error_message(error))}
@@ -122,6 +175,16 @@ defmodule KilnCMSWeb.AdminAllowlistLive do
     end
   end
 
+  # A narrowing save is held, not applied: say so instead of "saved".
+  defp saved_flash(row, success) do
+    if KilnCMS.CMS.SiteAdminAllowlist.pending(row),
+      do:
+        gettext(
+          "Saved, but not applied yet: the new list leaves out networks the current one allows. Confirm it within 10 minutes from a network on the new list, or it lapses and the current list stays."
+        ),
+      else: success
+  end
+
   defp can_save?(socket) do
     CMS.can_save_site_admin_allowlist?(socket.assigns.current_user, %{cidrs: []},
       tenant: socket.assigns.current_org
@@ -129,19 +192,41 @@ defmodule KilnCMSWeb.AdminAllowlistLive do
   end
 
   defp load_list(socket) do
-    {cidrs, restrict?} =
+    socket = load_row(socket)
+
+    assign(
+      socket,
+      :form,
+      list_form(Enum.join(socket.assigns.cidrs, "\n"), socket.assigns.restrict_sign_in?)
+    )
+  end
+
+  # The active list and the pending one (#2494), without touching the form.
+  defp load_row(socket) do
+    {cidrs, restrict?, pending} =
       case CMS.list_site_admin_allowlist(
              actor: socket.assigns.current_user,
              tenant: socket.assigns.current_org
            ) do
-        {:ok, [row | _]} -> {row.cidrs, row.restrict_sign_in != false}
-        _none_or_refused -> {[], true}
+        {:ok, [row | _]} ->
+          {row.cidrs, row.restrict_sign_in != false, pending_of(row)}
+
+        _none_or_refused ->
+          {[], true, nil}
       end
 
     socket
     |> assign(:cidrs, cidrs)
     |> assign(:restrict_sign_in?, restrict?)
-    |> assign(:form, list_form(Enum.join(cidrs, "\n"), restrict?))
+    |> assign(:pending, pending)
+  end
+
+  # What the banner needs: the pending list, and the row's `pending_at` for
+  # the Confirm form to send back.
+  defp pending_of(row) do
+    with %{} = pending <- KilnCMS.CMS.SiteAdminAllowlist.pending(row) do
+      Map.put(pending, :saved_at, row.pending_at)
+    end
   end
 
   defp list_form(text, restrict?),
@@ -160,6 +245,13 @@ defmodule KilnCMSWeb.AdminAllowlistLive do
     |> Enum.map(&String.trim/1)
     |> Enum.reject(&(&1 == ""))
   end
+
+  # Your addresses the pending list leaves out: the HTTP request's and the
+  # socket's, since the console's live pages check both.
+  defp pending_excludes(%{pending: %{cidrs: cidrs}} = assigns),
+    do: assigns |> own_addresses() |> Enum.reject(&AdminAllowlist.would_admit?(cidrs, &1))
+
+  defp pending_excludes(_assigns), do: []
 
   defp own_addresses(%{client_ip: client_ip, socket_ip: socket_ip}),
     do: Enum.reject([client_ip, socket_ip], &is_nil/1)
@@ -269,6 +361,7 @@ defmodule KilnCMSWeb.AdminAllowlistLive do
       assigns
       |> assign(:addresses, own_addresses(assigns))
       |> assign(:shared?, Enum.any?(own_addresses(assigns), &Cidr.shared_space?/1))
+      |> assign(:pending_excludes, pending_excludes(assigns))
 
     ~H"""
     <Layouts.console
@@ -305,6 +398,78 @@ defmodule KilnCMSWeb.AdminAllowlistLive do
             )}
         <% end %>
       </p>
+
+      <section
+        :if={@pending}
+        id="admin-allowlist-pending"
+        class="mt-6 rounded-lg border border-warning/40 bg-warning/10 p-4 text-sm"
+      >
+        <p class="font-medium text-warning-ink">
+          {gettext("A new list is waiting for confirmation")}
+        </p>
+        <p id="admin-allowlist-pending-summary" class="mt-1">
+          <%= if @pending.restrict_sign_in do %>
+            {ngettext(
+              "It allows %{count} network to open the console and sign in.",
+              "It allows %{count} networks to open the console and sign in.",
+              length(@pending.cidrs)
+            )}
+          <% else %>
+            {ngettext(
+              "It allows %{count} network to open the console; anyone can sign in.",
+              "It allows %{count} networks to open the console; anyone can sign in.",
+              length(@pending.cidrs)
+            )}
+          <% end %>
+          {gettext(
+            "The current list applies until someone confirms the new one from a network on it. If nobody does by %{time} UTC, it lapses.",
+            time: Calendar.strftime(@pending.expires_at, "%H:%M")
+          )}
+        </p>
+        <ul id="admin-allowlist-pending-entries" class="mt-2 font-mono text-xs">
+          <li :for={entry <- @pending.cidrs}>{entry}</li>
+        </ul>
+        <p
+          :if={@pending_excludes != []}
+          id="admin-allowlist-pending-excluded"
+          class="mt-2 text-warning-ink"
+        >
+          {gettext(
+            "The new list doesn't include your address %{ip}, so you can't confirm it from here.",
+            ip: Enum.map_join(@pending_excludes, ", ", &ip_text/1)
+          )}
+        </p>
+        <div class="mt-3 flex flex-wrap items-center gap-3">
+          <%!-- A real POST, not a LiveView event: see "Confirming a narrowing save". --%>
+          <.form
+            for={%{}}
+            id="admin-allowlist-confirm-form"
+            action={~p"/editor/admin-allowlist/confirm"}
+            method="post"
+          >
+            <input
+              type="hidden"
+              name="pending_at"
+              value={DateTime.to_iso8601(@pending.saved_at)}
+            />
+            <.button
+              id="admin-allowlist-confirm"
+              variant="primary"
+              disabled={@pending_excludes != [] or @addresses == []}
+            >
+              {gettext("Confirm new list")}
+            </.button>
+          </.form>
+          <.button
+            id="admin-allowlist-discard"
+            type="button"
+            variant="ghost"
+            phx-click="discard_pending"
+          >
+            {gettext("Discard")}
+          </.button>
+        </div>
+      </section>
 
       <div
         :if={@disabled?}

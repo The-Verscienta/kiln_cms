@@ -137,6 +137,37 @@ defmodule KilnCMS.Security.Cidr do
   def contains?(_cidr, _ip), do: false
 
   @doc """
+  Does `outer` hold every address of `inner`? Both are ranges, as strings or
+  parsed. Same family only: a stored range is canonical (an IPv4-mapped range
+  is stored as IPv4), so an IPv6 range is never counted as covering an IPv4
+  one, which errs towards "not covered". Anything unparseable covers nothing
+  and is covered by nothing.
+
+      iex> KilnCMS.Security.Cidr.covers?("10.0.0.0/8", "10.1.0.0/16")
+      true
+
+      iex> KilnCMS.Security.Cidr.covers?("10.1.0.0/16", "10.0.0.0/8")
+      false
+  """
+  @spec covers?(String.t() | t(), String.t() | t()) :: boolean()
+  def covers?(outer, inner) when is_binary(outer) or is_binary(inner) do
+    with {:ok, outer} <- parsed(outer), {:ok, inner} <- parsed(inner) do
+      covers?(outer, inner)
+    else
+      _invalid -> false
+    end
+  end
+
+  def covers?({fam, _, outer_prefix} = outer, {fam, net, inner_prefix})
+      when outer_prefix <= inner_prefix,
+      do: within?(outer, {fam, net})
+
+  def covers?(_outer, _inner), do: false
+
+  defp parsed({_, _, _} = cidr), do: {:ok, cidr}
+  defp parsed(text), do: parse(text)
+
+  @doc """
   Is the address loopback (`127.0.0.0/8`, `::1`, or the mapped form of either)?
   Loopback is never blocked, so a rule list can never cut off the node itself.
   """

@@ -206,6 +206,7 @@ defmodule KilnCMSWeb.SecurityLog do
 
   def type_label(:admin_access_refused), do: gettext("Refused outside the admin allowlist")
   def type_label(:admin_allowlist_changed), do: gettext("Admin allowlist changed")
+  def type_label(:admin_allowlist_confirmed), do: gettext("Admin allowlist confirmed")
 
   def type_label(:admin_allowlist_overridden),
     do: gettext("Admin allowlist changed from the server")

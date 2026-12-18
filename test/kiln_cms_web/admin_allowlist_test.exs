@@ -12,6 +12,8 @@ defmodule KilnCMSWeb.AdminAllowlistTest do
   """
   use KilnCMSWeb.ConnCase, async: false
 
+  import KilnCMS.AdminAllowlistFixtures
+
   import KilnCMS.OrgFixtures, only: [org: 1]
   import KilnCMS.RateLimitHelpers, only: [client_conn: 1]
   import Phoenix.LiveViewTest
@@ -100,7 +102,7 @@ defmodule KilnCMSWeb.AdminAllowlistTest do
   # Save `cidrs` as an admin of `site` working from `saving_from`, with
   # "Also restrict sign-in" as given (on unless said otherwise, #2493).
   defp allow!(site, cidrs, saving_from, restrict_sign_in \\ true) do
-    CMS.save_site_admin_allowlist!(%{cidrs: cidrs, restrict_sign_in: restrict_sign_in},
+    apply_admin_allowlist!(%{cidrs: cidrs, restrict_sign_in: restrict_sign_in},
       actor: admin_of(site),
       tenant: site.id,
       context: %{client_ip: saving_from}
@@ -270,7 +272,7 @@ defmodule KilnCMSWeb.AdminAllowlistTest do
 
   describe "with \"Also restrict sign-in\" on (the default)" do
     test "a list saved without the setting restricts sign-in", %{conn: conn, site: site} do
-      CMS.save_site_admin_allowlist!(%{cidrs: ["203.0.113.0/24"]},
+      apply_admin_allowlist!(%{cidrs: ["203.0.113.0/24"]},
         actor: admin_of(site),
         tenant: site.id,
         context: %{client_ip: {203, 0, 113, 7}}

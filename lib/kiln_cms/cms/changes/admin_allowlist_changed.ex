@@ -5,7 +5,8 @@ defmodule KilnCMS.CMS.Changes.AdminAllowlistChanged do
   back to (the saved list, at its version), then tells the site's open console and sign-in pages, carrying the new
   list compiled, so each judges its own address without re-reading the row
   (`KilnCMSWeb.AdminAllowlist`). A page whose address is no longer admitted
-  leaves at once.
+  leaves at once. The allowlist page also hears every write on its own topic
+  (`AdminAllowlist.page_topic/1`), pending lists included (#2494).
 
   After COMMIT, through `KilnCMS.AfterCommit`, as `SessionPolicyChanged` does: a
   node that re-read before the commit would cache the old list for a minute.
@@ -30,6 +31,14 @@ defmodule KilnCMS.CMS.Changes.AdminAllowlistChanged do
         KilnCMS.PubSub,
         AdminAllowlist.topic(org_id),
         {:admin_allowlist_changed, policy}
+      )
+
+      # The allowlist page itself, so another admin's open page shows (or
+      # drops) a pending list without a reload (#2494).
+      Phoenix.PubSub.broadcast(
+        KilnCMS.PubSub,
+        AdminAllowlist.page_topic(org_id),
+        :admin_allowlist_saved
       )
     end)
 

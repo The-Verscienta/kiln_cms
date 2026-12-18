@@ -22,7 +22,8 @@ defmodule KilnCMSWeb.SurfaceTest do
 
   @console ~w(
     /editor /editor/account/export.json /editor/accounts /editor/accounts/:id
-    /editor/admin-allowlist /editor/analytics /editor/analytics/export.csv
+    /editor/admin-allowlist /editor/admin-allowlist/confirm
+    /editor/analytics /editor/analytics/export.csv
     /editor/analytics/export.json /editor/api-keys /editor/automation /editor/backups
     /editor/backups/destinations /editor/backups/download /editor/backups/log
     /editor/backups/runs/:id/log.txt /editor/backups/schedules /editor/backups/settings

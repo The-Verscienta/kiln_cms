@@ -1251,6 +1251,9 @@ defmodule KilnCMS.CMS do
       define :list_site_admin_allowlist, action: :read
       define :save_site_admin_allowlist, action: :save
       define :override_site_admin_allowlist, action: :operator_override
+      # #2494: a narrowing save waits for one of these.
+      define :confirm_site_admin_allowlist, action: :confirm_pending
+      define :discard_site_admin_allowlist_pending, action: :discard_pending
     end
 
     # Per-class delivery ceilings by user agent (#2243). Delivery reads the row
