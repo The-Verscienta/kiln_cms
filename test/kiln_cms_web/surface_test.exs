@@ -22,7 +22,8 @@ defmodule KilnCMSWeb.SurfaceTest do
 
   @console ~w(
     /editor /editor/account/export.json /editor/accounts /editor/accounts/:id
-    /editor/admin-allowlist /editor/analytics /editor/analytics/export.csv
+    /editor/admin-allowlist /editor/admin-allowlist/confirm
+    /editor/analytics /editor/analytics/export.csv
     /editor/analytics/export.json /editor/api-keys /editor/automation /editor/backups
     /editor/backups/destinations /editor/backups/download /editor/backups/log
     /editor/backups/runs/:id/log.txt /editor/backups/schedules /editor/backups/settings
@@ -40,7 +41,7 @@ defmodule KilnCMSWeb.SurfaceTest do
     /editor/instance-security-log/export.csv /editor/ip-blocks
     /editor/links /editor/locales /editor/mail /editor/menus /editor/menus/:id /editor/newsletter /editor/organize
     /editor/overview /editor/pages/:id /editor/password-policy /editor/posts/:id /editor/presentation/:type/:slug
-    /editor/preview/:kind/:id /editor/redirects /editor/registrations /editor/releases /editor/releases/:id /editor/safety-fields
+    /editor/preview/:kind/:id /editor/redirects /editor/redirects/export.csv /editor/registrations /editor/releases /editor/releases/:id /editor/safety-fields
     /editor/search /editor/search-synonyms /editor/security-alerts /editor/security-log /editor/security-log/export.csv /editor/security-posture /editor/security-txt /editor/sessions /editor/settings /editor/site-ai /editor/site-mail /editor/site-push
     /editor/seo /editor/indexnow /editor/robots-txt
     /editor/site-search /editor/site-sso /editor/site/:type/:slug /editor/slugs

@@ -378,4 +378,93 @@ defmodule KilnCMSWeb.RedirectLiveTest do
 
     assert AccessibleNames.repeated(html, "tbody button") == []
   end
+
+  # Part of #2260: CSV import with a dry run, and the export link.
+  describe "CSV import" do
+    defp upload(lv, csv) do
+      lv
+      |> file_input("#redirect-import-form", :redirects_csv, [
+        %{name: "redirects.csv", content: csv, type: "text/csv"}
+      ])
+      |> render_upload("redirects.csv")
+
+      lv |> form("#redirect-import-form") |> render_submit()
+    end
+
+    defp rows_csv(rows),
+      do: Enum.map_join([KilnCMSWeb.RedirectCSV.header() | rows], &KilnCMSWeb.CSV.line/1)
+
+    test "previews without writing, then imports on confirm", %{conn: conn} do
+      page = published_page()
+      fresh = "/rl-import-#{uniq()}"
+      {lv, html} = open(conn, authed_user(:admin))
+
+      assert html =~ ~s(href="/editor/redirects/export.csv")
+
+      html =
+        upload(
+          lv,
+          rows_csv([
+            [fresh, "en", "page", page.slug],
+            ["/rl-bad", "en", "page", "nope-#{uniq()}"]
+          ])
+        )
+
+      assert html =~ "1 new, 0 repointed, 0 unchanged, 1 refused."
+      assert html =~ "No page with the slug"
+      assert has_element?(lv, "#redirect-import-apply", "Import 1 redirect")
+      assert CMS.list_redirects!(authorize?: false, query: [filter: [path: fresh]]) == []
+
+      html = lv |> element("#redirect-import-apply") |> render_click()
+
+      assert html =~ "1 added, 0 repointed, 1 refused"
+      refute has_element?(lv, "#redirect-import-preview")
+      assert has_element?(lv, "#redirect-import-result")
+
+      assert [%{target_id: id}] =
+               CMS.list_redirects!(authorize?: false, query: [filter: [path: fresh]])
+
+      assert id == page.id
+      assert redirected_to(get(conn, fresh), 301) == "/#{page.slug}"
+    end
+
+    test "a file that is not the redirect format is refused whole", %{conn: conn} do
+      {lv, _html} = open(conn, authed_user(:admin))
+
+      html = upload(lv, "title,slug\nA,a\n")
+
+      assert html =~ "The first row must name the columns"
+      refute has_element?(lv, "#redirect-import-preview")
+    end
+
+    test "a preview sent mid-upload says so instead of crashing", %{conn: conn} do
+      page = published_page()
+      {lv, _html} = open(conn, authed_user(:admin))
+
+      lv
+      |> file_input("#redirect-import-form", :redirects_csv, [
+        %{
+          name: "redirects.csv",
+          content: rows_csv([["/rl-half-#{uniq()}", "en", "page", page.slug]]),
+          type: "text/csv"
+        }
+      ])
+      |> render_upload("redirects.csv", 50)
+
+      html = render_hook(lv, "preview_import", %{})
+
+      assert html =~ "Wait for the file to finish uploading"
+      refute has_element?(lv, "#redirect-import-preview")
+    end
+
+    test "cancel drops the preview", %{conn: conn} do
+      page = published_page()
+      {lv, _html} = open(conn, authed_user(:admin))
+      upload(lv, rows_csv([["/rl-cancel-#{uniq()}", "en", "page", page.slug]]))
+      assert has_element?(lv, "#redirect-import-preview")
+
+      lv |> element("#redirect-import-preview button", "Cancel") |> render_click()
+      refute has_element?(lv, "#redirect-import-preview")
+    end
+  end
 end

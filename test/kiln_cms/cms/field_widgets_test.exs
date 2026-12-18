@@ -59,10 +59,10 @@ defmodule KilnCMS.CMS.FieldWidgetsTest do
       assert FieldWidgets.allowed(field(%{field_type: :reference, multiple: true})) == []
     end
 
-    test "a link field and a group sub-field have no choice, whatever their type" do
+    test "a link field and an item type have no choice, whatever their type" do
       parent = Ecto.UUID.generate()
 
-      for owner <- [:link_of_id, :group_of_id] do
+      for owner <- [:link_of_id, :flex_of_id] do
         select = field(%{:field_type => :select, :options => ~w(a b), owner => parent})
         text = field(%{:field_type => :text, :format => :plain, owner => parent})
 
@@ -121,14 +121,13 @@ defmodule KilnCMS.CMS.FieldWidgetsTest do
              ) == "number"
     end
 
-    test "a multiple number, and a number inside a group or link, have no choice" do
+    test "a multiple number, and a number on a link field, have no choice" do
       bounded = %{field_type: :integer, validation: %{"min" => 0, "max" => 5}}
 
       assert FieldWidgets.allowed(field(Map.put(bounded, :multiple, true))) == []
 
-      for owner <- [:link_of_id, :group_of_id] do
-        assert FieldWidgets.allowed(field(Map.put(bounded, owner, Ecto.UUID.generate()))) == []
-      end
+      assert FieldWidgets.allowed(field(Map.put(bounded, :link_of_id, Ecto.UUID.generate()))) ==
+               []
     end
 
     test "a plugin type offers what its widgets/1 declares, default first" do
@@ -152,6 +151,73 @@ defmodule KilnCMS.CMS.FieldWidgetsTest do
     test "an unknown type has no choice" do
       assert FieldWidgets.allowed(field(%{field_type: :no_such_type})) == []
       assert FieldWidgets.allowed(%{}) == []
+    end
+  end
+
+  # A group's sub-field, or an item type's (#2673): drawn in its row by the
+  # top-level inputs, so it offers what the row can draw.
+  describe "a sub-field (group_of_id)" do
+    defp sub(attrs), do: field(Map.put(attrs, :group_of_id, Ecto.UUID.generate()))
+
+    test "a select: dropdown, radios, buttons" do
+      select = sub(%{field_type: :select, options: ~w(a b)})
+
+      assert FieldWidgets.allowed(select) == ~w(dropdown radios buttons)
+      assert FieldWidgets.default(select) == "dropdown"
+    end
+
+    test "plain text: textarea, single_line; rich text none" do
+      assert FieldWidgets.allowed(sub(%{field_type: :text, format: :plain})) ==
+               ~w(textarea single_line)
+
+      assert FieldWidgets.allowed(sub(%{field_type: :text, format: :rich})) == []
+      assert FieldWidgets.allowed(%{field_type: :text, group_of_id: Ecto.UUID.generate()}) == []
+    end
+
+    # The slider's set and clear buttons name a top-level field: a number
+    # keeps the number input, with no choice to store.
+    test "a number has no choice, bounded or not" do
+      for type <- [:integer, :float],
+          validation <- [nil, %{"min" => 0, "max" => 10}] do
+        number = sub(%{field_type: type, validation: validation})
+
+        assert FieldWidgets.allowed(number) == []
+        assert FieldWidgets.resolve(Map.put(number, :widget, "slider")) == nil
+      end
+    end
+
+    # A sub-field is never `multiple` (`ClearMultiple`); a map saying so
+    # gets no list input's widgets.
+    test "a multiple one has no choice" do
+      assert FieldWidgets.allowed(sub(%{field_type: :select, multiple: true, options: ~w(a)})) ==
+               []
+
+      assert FieldWidgets.allowed(sub(%{field_type: :integer, multiple: true})) == []
+    end
+
+    test "an item's reference sub-field keeps its picker: no choice" do
+      assert FieldWidgets.allowed(sub(%{field_type: :reference, target_type: "page"})) == []
+    end
+
+    test "every other type has no choice" do
+      for type <- [:string, :boolean, :date, :datetime, :url, :media, :flexible, :rating] do
+        assert FieldWidgets.allowed(sub(%{field_type: type})) == [], "#{type}"
+      end
+    end
+
+    test "a stored widget the sub-field no longer offers resolves to the default" do
+      assert FieldWidgets.resolve(sub(%{field_type: :select, widget: "radios"})) == "radios"
+      assert FieldWidgets.resolve(sub(%{field_type: :select, widget: "tags"})) == "dropdown"
+
+      assert FieldWidgets.resolve(sub(%{field_type: :text, format: :rich, widget: "single_line"})) ==
+               nil
+    end
+
+    test "a per-option widget past the cap renders the dropdown" do
+      many = Enum.map(1..(FieldWidgets.option_cap() + 1), &"o#{&1}")
+
+      assert FieldWidgets.effective(sub(%{field_type: :select, options: many, widget: "buttons"})) ==
+               "dropdown"
     end
   end
 

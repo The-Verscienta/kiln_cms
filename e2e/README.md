@@ -45,6 +45,16 @@ runs. Two consequences:
 - **When the data is beyond saving**: `MIX_ENV=e2e mix e2e.reset` drops and
   rebuilds the (per-checkout) database with demo seeds.
 
+The seeds add one account only the e2e database gets (#2829):
+`passkey@kiln.test` (`PASSKEY_EDITOR` in `fixtures.js`), an editor with the
+authenticator app and a passkey whose **test-only** private key is in
+`sign_in_passkey_step_up.spec.js`. Signing in as it stops at the second-factor
+prompt, so don't use it as a general editor. The spec loads the key into
+Chromium's virtual authenticator with a counter taken from the clock, because
+the server refuses a counter that doesn't pass the one it stored on the last
+run. A server started before the account existed has to be restarted (or the
+database reset) before that spec can pass.
+
 ## Waiting discipline
 
 No `page.waitForTimeout` (#1352). Wait on a condition the patch itself

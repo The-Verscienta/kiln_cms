@@ -791,6 +791,27 @@ curl -s 'http://localhost:4000/api/json/posts' \
   renew itself: `POST /api/keys/rotate` with the key as the bearer returns a
   fresh key of the same account, scope and name and revokes the old one. See
   [headless-consumer-guide.md](headless-consumer-guide.md#keeping-the-key-alive-self-rotation).
+- A key can be **bound to its own networks** (#2494): the **Networks** box at
+  `/editor/api-keys` takes the addresses or CIDR ranges of the server that
+  will use it, one per line (`198.51.100.0/24`, `2001:db8::/48`), up to 100.
+  Leave it empty and the key works from anywhere, as before. The ranges are
+  fixed when the key is minted (mint a new key to change them), any scope can
+  have them, and a self-rotated key's successor keeps them. The same entry
+  rules as the [admin allowlist](admin-allowlist.md) apply: no loopback, no
+  range broader than `/8` (IPv4) or `/16` (IPv6). From any other address the
+  key gets **exactly the `401` an unknown key gets**, on JSON:API, GraphQL,
+  `/mcp`, the change feed, `GET /api/graphql/schema.graphql`,
+  `POST /api/keys/rotate` and the `/ws/bridge` handshake; it is not counted as
+  used, and the site's security log records `api_key_network_refused` once per
+  key per alert window
+  ([security-events.md](security-events.md)). The address checked is the one
+  the server resolves for the request, so behind a proxy set
+  `TRUSTED_PROXIES` or `CLIENT_IP_HEADER` first
+  ([deploy-platforms.md](deploy-platforms.md#client-addresses-and-rate-limiting)).
+  The bridge socket checks the address it can see: on Fly.io or DigitalOcean
+  App Platform without `CLIENT_IP_HEADER` set and honoured it cannot see the
+  client, and a bound key is refused there. A release older than this one
+  ignores the ranges, so rolling back lets a bound key in from anywhere.
 - Works on JSON:API (`/api/json`), GraphQL (`POST /gql`) and MCP (`/mcp`).
   The GraphQL subscription WebSocket (`/ws/gql`) takes a user JWT only and
   refuses a `kiln_` key

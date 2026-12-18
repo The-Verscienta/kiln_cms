@@ -53,9 +53,25 @@ defmodule KilnCMSWeb.ApiKeyRotationController do
   defp authenticate_and_rotate(conn, plaintext) do
     case Accounts.actor_from_api_key(plaintext) do
       {:ok, actor} ->
-        # The presenting key was used (#2523), even if it is retired below.
-        KilnCMS.Accounts.ApiKeyUse.note(actor)
-        rotate_as(conn, actor)
+        # A key bound to its own networks (#2494) is checked here too: this
+        # route verifies the key itself rather than through `ApiKeyAuth`.
+        # From elsewhere it is refused as an invalid key, before it is noted
+        # as used and before it could retire its legitimate holder's key.
+        case KilnCMS.Security.ApiKeyNetwork.check(actor, conn.remote_ip) do
+          :ok ->
+            # The presenting key was used (#2523), even if it is retired below.
+            KilnCMS.Accounts.ApiKeyUse.note(actor)
+            rotate_as(conn, actor)
+
+          :refused ->
+            KilnCMS.Security.ApiKeyNetwork.refuse(
+              actor,
+              :rotate,
+              KilnCMS.Security.Recorder.request_context(conn)
+            )
+
+            unauthorized(conn)
+        end
 
       :error ->
         ApiKeyReuse.check(plaintext, KilnCMS.Security.Recorder.context(conn))

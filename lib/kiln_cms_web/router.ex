@@ -846,6 +846,11 @@ defmodule KilnCMSWeb.Router do
       plugin_admin_routes()
     end
 
+    # Confirm a pending admin allowlist (#2494): a plain POST, so the address
+    # checked against the new list is the HTTP request's. Behind the active
+    # list (this scope's `:admin_allowlist`); admin-gated by the action's policy.
+    post "/editor/admin-allowlist/confirm", AdminAllowlistController, :confirm
+
     # Self-service data export (#212). Controller route (file download), gated by
     # the signed-in user loaded in `:browser`; the controller scopes the payload
     # to `current_user`.
@@ -901,6 +906,11 @@ defmodule KilnCMSWeb.Router do
     # The field definitions as a config-sync document (#2288). Admin-gated in
     # the controller and again by `FieldSync.export/1`.
     get "/editor/fields/export.json", FieldSyncController, :export
+
+    # The site's redirects as CSV (part of #2260), the file `/editor/redirects`
+    # imports back. Admin-gated in the controller, like the page, and charged
+    # to the `:export` budget.
+    get "/editor/redirects/export.csv", RedirectExportController, :export_csv
 
     # XLIFF export for translation vendors (#502) — a file download, so a
     # controller route; editor-gated in the controller for the same reason as
