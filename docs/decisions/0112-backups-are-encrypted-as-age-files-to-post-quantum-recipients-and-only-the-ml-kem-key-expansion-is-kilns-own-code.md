@@ -346,6 +346,14 @@ in-app ones.
    post-quantum tests skip there with that reason. A job on an OTP built
    against OpenSSL 3.5 or later (the release image's base) has to run them,
    and fail when `:mlkem768` is missing rather than skip.
+   *Amended (2026-12-17):* the `ml_kem` job in `ci.yml` (#3851). It runs in
+   the release's own builder, `hexpm/elixir` on Debian trixie (OpenSSL 3.5),
+   with the tag read from the Dockerfile's ARGs, so it tests what the
+   release runs. It checks `:crypto.supports(:kems)` before compiling, and
+   `KILN_REQUIRE_ML_KEM=1` makes `test/test_helper.exs` refuse to start a
+   run without ML-KEM-768. The other jobs keep the fakes. It isn't a
+   required check yet, like the other container jobs. The round trips
+   through a real `age` binary still skip there: Debian's `age` is 1.2.1.
 
 ## Consequences
 
