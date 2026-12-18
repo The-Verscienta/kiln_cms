@@ -106,6 +106,33 @@ defmodule KilnCMSWeb.InstanceSecurityLogLiveTest do
     end
   end
 
+  describe "metadata lines (#2843)" do
+    test "a platform admin reads an instance event's metadata, filtered by its allowlist", %{
+      conn: conn
+    } do
+      event =
+        record!(%{
+          type: :backup_destination_tested,
+          metadata: %{"name" => "<b>offsite</b>", "kind" => "s3", "ok" => false}
+        })
+
+      KilnCMS.Repo.query!("UPDATE instance_security_events SET metadata = $1 WHERE id = $2", [
+        %{"name" => "<b>offsite</b>", "kind" => "s3", "ok" => false, "secret" => "hunter2"},
+        Ecto.UUID.dump!(event.id)
+      ])
+
+      {:ok, lv, _html} =
+        conn |> log_in(authed_user(:admin)) |> live(~p"/editor/instance-security-log")
+
+      list = "#instance-security-event-#{event.id}-metadata"
+      assert has_element?(lv, "#{list} [data-key=kind] dd", "s3")
+      assert has_element?(lv, "#{list} [data-key=ok] dd", "No")
+      row = lv |> element("#instance-security-event-#{event.id}") |> render()
+      assert row =~ "&lt;b&gt;offsite&lt;/b&gt;"
+      refute row =~ "hunter2"
+    end
+  end
+
   describe "CSV" do
     test "a platform admin downloads the instance log", %{conn: conn} do
       record!(%{actor_label: "ops@example.com", ip: "203.0.113.7"})
@@ -122,6 +149,26 @@ defmodule KilnCMSWeb.InstanceSecurityLogLiveTest do
       assert conn.resp_body =~ "backup_canceled"
       assert conn.resp_body =~ "ops@example.com"
       assert conn.resp_body =~ "203.0.113.7"
+    end
+
+    test "the CSV's last column is the event's metadata as JSON (#2843)", %{conn: conn} do
+      record!(%{
+        type: :backup_destination_tested,
+        actor_label: "ops@example.com",
+        metadata: %{"name" => "offsite", "kind" => "s3", "ok" => true}
+      })
+
+      body =
+        conn
+        |> log_in(authed_user(:admin))
+        |> get(~p"/editor/instance-security-log/export.csv")
+        |> response(200)
+
+      [header, row | _rest] = body |> String.trim_leading("\uFEFF") |> String.split("\r\n")
+      assert header == "time,type,actor,target_type,target_id,ip,user_agent,metadata"
+      assert [_csv, json] = Regex.run(~r/,"(\{.*\})"$/, row)
+      decoded = json |> String.replace("\"\"", "\"") |> Jason.decode!()
+      assert decoded == %{"name" => "offsite", "kind" => "s3", "ok" => true}
     end
 
     test "the default site's admin and anonymous callers are refused", %{conn: conn} do
