@@ -196,6 +196,19 @@ defmodule KilnCMS.CMS.FieldSyncTest do
       assert {:ok, _json} = Jason.encode(doc)
     end
 
+    # `FieldSyncVersionTest` pins `document_owner_keys/0` (#2882); this keeps
+    # that list honest about what the export writes.
+    test "an owner entry carries only the document's owner keys", %{admin: admin} do
+      model!(admin)
+
+      for owner <- export!(admin)["owners"] do
+        assert Map.keys(owner) -- FieldSync.document_owner_keys() == [], inspect(owner["type"])
+      end
+
+      dynamic = Enum.find(export!(admin)["owners"], &(&1["kind"] == "dynamic"))
+      assert Enum.sort(Map.keys(dynamic)) == FieldSync.document_owner_keys()
+    end
+
     test "leaves out a layout no field of its owner carries", %{admin: admin} do
       model!(admin)
       # Left behind by a renamed section, on a type with fields and on one

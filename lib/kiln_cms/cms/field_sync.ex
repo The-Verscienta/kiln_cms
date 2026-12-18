@@ -128,6 +128,9 @@ defmodule KilnCMS.CMS.FieldSync do
     {"item_types", :flexible}
   ]
   @section_owner_keys ~w(content_type type_definition_id)a
+  # The keys of one entry of `"owners"`: what `export/1` writes and
+  # `parse_owner/2` reads.
+  @document_owner_keys ~w(kind type definition fields sections)
 
   @type report :: map()
 
@@ -166,6 +169,20 @@ defmodule KilnCMS.CMS.FieldSync do
     |> Enum.map(&Atom.to_string/1)
     |> Enum.sort()
   end
+
+  @doc false
+  # The keys of a field that hold its child rows (link fields, sub-fields,
+  # item types), sorted: pinned by `FieldSyncVersionTest` (#2882), since a
+  # reader refuses a field carrying a list it does not know.
+  @spec child_list_keys() :: [String.t()]
+  def child_list_keys, do: @child_lists |> Enum.map(&elem(&1, 0)) |> Enum.sort()
+
+  @doc false
+  # The keys of one owner entry in `"owners"`, sorted: pinned by
+  # `FieldSyncVersionTest` (#2882). Not `@owner_keys`, which names a field's
+  # owner attributes. `parse_owner/2` reads these and ignores any other.
+  @spec document_owner_keys() :: [String.t()]
+  def document_owner_keys, do: Enum.sort(@document_owner_keys)
 
   @doc "The dynamic-type attributes a document carries (strings)."
   @spec type_keys() :: [String.t()]
