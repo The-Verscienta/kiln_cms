@@ -13,7 +13,9 @@ defmodule KilnCMS.CMS.Changes.OperatorOverrideAdminAllowlist do
       lock out every admin who is not on the one network named.
 
   So the override can only widen or empty a list, never narrow it, and cannot
-  lock anyone out.
+  lock anyone out. Either way it drops a pending list (#2494): the override
+  acts on the active list, and an operator letting admins back in must not
+  leave a narrower list one confirmation from applying.
 
   It records `admin_allowlist_overridden` in its own transaction — `change` is
   `cleared` or `added`, `count` the entries after — with no actor (the server
@@ -34,8 +36,16 @@ defmodule KilnCMS.CMS.Changes.OperatorOverrideAdminAllowlist do
 
       case override(current, add, clear?) do
         {:ok, change, cidrs} ->
+          # The override acts on the active list and drops a pending one
+          # (#2494): an operator letting admins back in must not leave a
+          # narrower list one click from applying.
           changeset
-          |> Ash.Changeset.force_change_attribute(:cidrs, cidrs)
+          |> Ash.Changeset.force_change_attributes(%{
+            cidrs: cidrs,
+            pending_cidrs: nil,
+            pending_restrict_sign_in: nil,
+            pending_at: nil
+          })
           |> Ash.Changeset.after_action(&record(&1, &2, change))
 
         {:error, message} ->

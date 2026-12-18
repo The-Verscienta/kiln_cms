@@ -955,4 +955,65 @@ defmodule KilnCMSWeb.BridgeSocketTest do
       end
     end
   end
+
+  describe "a key bound to its own networks (#2494)" do
+    defp bound_key(owner) do
+      k =
+        Accounts.mint_api_key!(
+          owner.id,
+          "bs-bound",
+          DateTime.add(DateTime.utc_now(), 30, :day),
+          %{access: :read, allowed_cidrs: ["198.51.100.0/24"]},
+          actor: user(:admin)
+        )
+
+      {k, Ash.Resource.get_metadata(k, :plaintext_api_key)}
+    end
+
+    defp connect_from(post, plaintext, connect_info) do
+      BridgeSocket.connect(%{
+        params: %{"type" => "post", "id" => post.id, "api_key" => plaintext},
+        connect_info: connect_info
+      })
+    end
+
+    defp peer(ip), do: %{peer_data: %{address: ip, port: 1, ssl_cert: nil}, x_headers: []}
+
+    test "connects from inside its networks", %{} do
+      admin = user(:admin)
+      post = draft(admin)
+      {_key, plaintext} = bound_key(admin)
+
+      assert {:ok, _state} = connect_from(post, plaintext, peer({198, 51, 100, 4}))
+    end
+
+    test "is refused from outside, and when the socket can't see the client", %{} do
+      admin = user(:admin)
+      post = draft(admin)
+      {key, plaintext} = bound_key(admin)
+
+      assert :error = connect_from(post, plaintext, peer({203, 0, 113, 4}))
+      assert :error = connect_from(post, plaintext, %{})
+
+      %{rows: rows} =
+        KilnCMS.Repo.query!(
+          "SELECT metadata FROM security_events " <>
+            "WHERE type = 'api_key_network_refused' AND target_id = $1",
+          [Ecto.UUID.dump!(key.id)]
+        )
+
+      # Once per key per window, however many refusals.
+      assert [[%{"surface" => "bridge"}]] = rows
+    end
+
+    test "a refused connect does not note the key as used", %{} do
+      admin = user(:admin)
+      post = draft(admin)
+      {key, plaintext} = bound_key(admin)
+      on_exit(fn -> KilnCMS.Accounts.ApiKeyUse.forget(key.id) end)
+
+      assert :error = connect_from(post, plaintext, peer({203, 0, 113, 4}))
+      assert Accounts.get_api_key!(key.id, authorize?: false).last_used_at == nil
+    end
+  end
 end

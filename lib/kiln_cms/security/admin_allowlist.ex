@@ -85,6 +85,15 @@ defmodule KilnCMS.Security.AdminAllowlist do
   @spec topic(Ash.UUID.t()) :: String.t()
   def topic(org_id) when is_binary(org_id), do: "admin_allowlist:#{org_id}"
 
+  @doc """
+  The PubSub topic the site's own allowlist page hears every write on
+  (`:admin_allowlist_saved`), pending lists included (#2494). Separate from
+  `topic/1`, which every gated page hears and whose messages carry only the
+  active list.
+  """
+  @spec page_topic(Ash.UUID.t()) :: String.t()
+  def page_topic(org_id) when is_binary(org_id), do: "admin_allowlist_page:#{org_id}"
+
   @doc "Is the operator's switch (`KILN_ADMIN_ALLOWLIST_DISABLED`) on, on this node?"
   @spec disabled?() :: boolean()
   def disabled? do
@@ -283,4 +292,29 @@ defmodule KilnCMS.Security.AdminAllowlist do
   """
   @spec would_admit?([String.t()], :inet.ip_address() | nil) :: boolean()
   def would_admit?(cidr_texts, ip), do: verdict(from_cidrs(cidr_texts), [ip]) == :allowed
+
+  @doc """
+  Would saving `new` (entries, and whether they gate sign-in) over `active`
+  shut out anyone the active setting admits (#2494)? Such a save waits for a
+  confirmation (`KilnCMS.CMS.SiteAdminAllowlist`):
+
+    * turning the list off (`new` is `[]`) never narrows;
+    * turning it on (`active` is `[]`) always does;
+    * so does turning "Also restrict sign-in" on while the list is on;
+    * otherwise it narrows when some active entry is not inside a new one
+      (`KilnCMS.Security.Cidr.covers?/2`). An active entry that does not parse
+      admits nobody, so it needs no cover.
+  """
+  @spec narrowing?({[String.t()], boolean()}, {[String.t()], boolean()}) :: boolean()
+  def narrowing?({_active, _active_restrict?}, {[], _new_restrict?}), do: false
+  def narrowing?({[], _active_restrict?}, {_new, _new_restrict?}), do: true
+  def narrowing?({_active, false}, {_new, true}), do: true
+
+  def narrowing?({active, _active_restrict?}, {new, _new_restrict?}) do
+    parsed_new = Enum.flat_map(new, &parsed/1)
+
+    active
+    |> Enum.flat_map(&parsed/1)
+    |> Enum.any?(fn entry -> not Enum.any?(parsed_new, &Cidr.covers?(&1, entry)) end)
+  end
 end

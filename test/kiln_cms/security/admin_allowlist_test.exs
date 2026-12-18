@@ -10,6 +10,8 @@ defmodule KilnCMS.Security.AdminAllowlistTest do
   """
   use KilnCMS.DataCase, async: false
 
+  import KilnCMS.AdminAllowlistFixtures
+
   import KilnCMS.OrgFixtures, only: [org: 1]
 
   alias KilnCMS.Accounts
@@ -46,7 +48,7 @@ defmodule KilnCMS.Security.AdminAllowlistTest do
   # for the subscriber so the next check's fill is stored and `peek` sees it.
   defp save!(site, cidrs, saving_from \\ @me) do
     saved =
-      CMS.save_site_admin_allowlist!(%{cidrs: cidrs},
+      apply_admin_allowlist!(%{cidrs: cidrs},
         actor: admin(site),
         tenant: site.id,
         context: %{client_ip: saving_from}
@@ -136,6 +138,48 @@ defmodule KilnCMS.Security.AdminAllowlistTest do
     assert AdminAllowlist.check(a.id, @me) == :not_listed
   end
 
+  describe "narrowing?/2 (#2494)" do
+    test "off never narrows; on from off always does" do
+      refute AdminAllowlist.narrowing?({["203.0.113.0/24"], true}, {[], true})
+      assert AdminAllowlist.narrowing?({[], true}, {["203.0.113.0/24"], true})
+      assert AdminAllowlist.narrowing?({[], false}, {["203.0.113.0/24"], false})
+    end
+
+    test "restricting sign-in narrows; opening it does not" do
+      assert AdminAllowlist.narrowing?({["203.0.113.0/24"], false}, {["203.0.113.0/24"], true})
+      refute AdminAllowlist.narrowing?({["203.0.113.0/24"], true}, {["203.0.113.0/24"], false})
+    end
+
+    test "every active entry needs a new entry that holds it" do
+      refute AdminAllowlist.narrowing?({["203.0.113.0/24"], true}, {["203.0.0.0/16"], true})
+
+      refute AdminAllowlist.narrowing?(
+               {["203.0.113.0/24"], true},
+               {["203.0.113.0/24", "198.51.100.0/24"], true}
+             )
+
+      assert AdminAllowlist.narrowing?({["203.0.0.0/16"], true}, {["203.0.113.0/24"], true})
+
+      assert AdminAllowlist.narrowing?(
+               {["203.0.113.0/24", "198.51.100.0/24"], true},
+               {["203.0.113.0/24", "192.0.2.0/24"], true}
+             )
+
+      # A split range: same addresses, but no single entry holds the old one.
+      assert AdminAllowlist.narrowing?(
+               {["203.0.112.0/23"], true},
+               {["203.0.112.0/24", "203.0.113.0/24"], true}
+             )
+    end
+
+    test "an active entry that does not parse admits nobody and needs no cover" do
+      refute AdminAllowlist.narrowing?(
+               {["203.0.113.0/24", "garbage"], true},
+               {["203.0.113.0/24"], true}
+             )
+    end
+  end
+
   describe "an unreadable list" do
     test "fails closed and is not cached; the next good read is served" do
       site = org("aal-closed")
@@ -178,7 +222,7 @@ defmodule KilnCMS.Security.AdminAllowlistTest do
     test "a site last read with sign-in open stays closed on both surfaces (#2493)" do
       site = org("aal-last-console-only")
 
-      CMS.save_site_admin_allowlist!(%{cidrs: ["203.0.113.0/24"], restrict_sign_in: false},
+      apply_admin_allowlist!(%{cidrs: ["203.0.113.0/24"], restrict_sign_in: false},
         actor: admin(site),
         tenant: site.id,
         context: %{client_ip: @me}

@@ -952,6 +952,14 @@ defmodule KilnCMS.Release do
   end
 
   defp list_admin_allowlist(row) do
+    with %{} = pending <- KilnCMS.CMS.SiteAdminAllowlist.pending(row) do
+      IO.puts(
+        "A new list of #{length(pending.cidrs)} entr(y/ies) is waiting for an admin to " <>
+          "confirm it, until #{DateTime.to_iso8601(pending.expires_at)}. It does not apply " <>
+          "until then; clear: true drops it."
+      )
+    end
+
     case admin_allowlist_entries(row) do
       [] ->
         IO.puts("The admin allowlist is off on this site: sign-in is open to every network.")
@@ -969,7 +977,11 @@ defmodule KilnCMS.Release do
     end
   end
 
-  defp clear_admin_allowlist(_org_id, row) when is_nil(row) or row.cidrs == [] do
+  # A list that is off can still hold a pending one (#2494): an admin turned it
+  # on and has not confirmed yet. Clearing drops that too, so the operator's
+  # "off" is not one confirmation away from on.
+  defp clear_admin_allowlist(_org_id, row)
+       when is_nil(row) or (row.cidrs == [] and is_nil(row.pending_at)) do
     IO.puts("The admin allowlist is already off on this site; nothing to clear.")
     {:ok, []}
   end

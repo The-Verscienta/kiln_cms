@@ -8,6 +8,8 @@ defmodule KilnCMS.Security.Posture.Checks.AdminAllowlistTest do
   """
   use KilnCMS.DataCase, async: false
 
+  import KilnCMS.AdminAllowlistFixtures
+
   # The unreadable-row cases log the refused read on purpose.
   @moduletag :capture_log
 
@@ -29,7 +31,7 @@ defmodule KilnCMS.Security.Posture.Checks.AdminAllowlistTest do
 
   defp list!(site, admin, cidrs) do
     {:ok, _row} =
-      CMS.save_site_admin_allowlist(%{cidrs: cidrs},
+      apply_admin_allowlist(%{cidrs: cidrs},
         actor: admin,
         tenant: site.id,
         context: %{client_ip: @me}
@@ -74,7 +76,7 @@ defmodule KilnCMS.Security.Posture.Checks.AdminAllowlistTest do
     assert %{facts: %{sign_in_restricted: true}} = AdminAllowlist.run(context(site))
 
     {:ok, _row} =
-      CMS.save_site_admin_allowlist(%{cidrs: ["203.0.113.0/24"], restrict_sign_in: false},
+      apply_admin_allowlist(%{cidrs: ["203.0.113.0/24"], restrict_sign_in: false},
         actor: admin,
         tenant: site.id,
         context: %{client_ip: @me}

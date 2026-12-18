@@ -846,6 +846,11 @@ defmodule KilnCMSWeb.Router do
       plugin_admin_routes()
     end
 
+    # Confirm a pending admin allowlist (#2494): a plain POST, so the address
+    # checked against the new list is the HTTP request's. Behind the active
+    # list (this scope's `:admin_allowlist`); admin-gated by the action's policy.
+    post "/editor/admin-allowlist/confirm", AdminAllowlistController, :confirm
+
     # Self-service data export (#212). Controller route (file download), gated by
     # the signed-in user loaded in `:browser`; the controller scopes the payload
     # to `current_user`.

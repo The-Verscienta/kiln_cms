@@ -90,6 +90,24 @@ defmodule KilnCMSWeb.AdminAllowlistLiveTest do
   defp submit(lv, text),
     do: lv |> form("#admin-allowlist-form", allowlist: %{"cidrs" => text}) |> render_submit()
 
+  @held "Saved, but not applied yet"
+
+  # Confirms the site's pending list as another admin of it, from `@me`
+  # (#2494): what the Confirm button's POST does.
+  defp confirm!(site) do
+    admin = user_of(site, :admin)
+    {:ok, [row]} = CMS.list_site_admin_allowlist(actor: admin, tenant: site.id)
+
+    {:ok, row} =
+      CMS.confirm_site_admin_allowlist(row, %{pending_at: row.pending_at},
+        actor: admin,
+        tenant: site.id,
+        context: %{client_ip: @me}
+      )
+
+    row
+  end
+
   defp restore_env(key) do
     previous = Application.get_env(:kiln_cms, key)
 
@@ -166,10 +184,17 @@ defmodule KilnCMSWeb.AdminAllowlistLiveTest do
 
       html = submit(lv, "203.0.113.0/24\n198.51.100.9")
 
-      assert html =~ "Admin allowlist saved."
+      # Turning it on narrows: held until confirmed (#2494).
+      assert html =~ @held
+      assert stored(site) == []
+      assert has_element?(lv, "#admin-allowlist-status", "Off")
+      assert has_element?(lv, "#admin-allowlist-pending-entries", "198.51.100.9/32")
+
+      confirm!(site)
       assert stored(site) == ["203.0.113.0/24", "198.51.100.9/32"]
       assert stored(other) == nil
       assert has_element?(lv, "#admin-allowlist-status", "On: 2 networks")
+      refute has_element?(lv, "#admin-allowlist-pending")
     end
 
     test "a list without the admin's address is refused, naming it, and nothing changes", %{
@@ -202,8 +227,8 @@ defmodule KilnCMSWeb.AdminAllowlistLiveTest do
       assert has_element?(lv, "#admin-allowlist-form textarea", "203.0.113.7/32")
 
       html = lv |> element("#admin-allowlist-form") |> render_submit()
-      assert html =~ "Admin allowlist saved."
-      assert stored(site) == ["203.0.113.7/32"]
+      assert html =~ @held
+      assert confirm!(site).cidrs == ["203.0.113.7/32"]
     end
 
     test "Add my address adds an IPv6 client's /64", %{conn: conn, site: site} do
@@ -216,13 +241,23 @@ defmodule KilnCMSWeb.AdminAllowlistLiveTest do
     end
 
     test "Turn off saves an empty list", %{conn: conn, site: site} do
+      {:ok, _} =
+        KilnCMS.AdminAllowlistFixtures.apply_admin_allowlist(%{cidrs: ["203.0.113.0/24"]},
+          actor: user_of(site, :admin),
+          tenant: site.id,
+          context: %{client_ip: @me}
+        )
+
       {:ok, lv, _html} = open(conn, site)
-      submit(lv, "203.0.113.0/24")
+      # A pending narrower list too: turning off applies at once and drops it.
+      submit(lv, "203.0.113.0/25")
+      assert has_element?(lv, "#admin-allowlist-pending")
 
       html = lv |> element("#admin-allowlist-turn-off") |> render_click()
 
       assert html =~ "Admin allowlist turned off."
       assert stored(site) == []
+      refute has_element?(lv, "#admin-allowlist-pending")
     end
 
     test "an admin demoted while the page is open is refused on the next event", %{
@@ -270,6 +305,7 @@ defmodule KilnCMSWeb.AdminAllowlistLiveTest do
 
       assert has_element?(lv, "#admin-allowlist-restrict-sign-in[checked]")
       submit(lv, "203.0.113.0/24")
+      confirm!(site)
 
       assert stored_row(site).restrict_sign_in == true
       assert has_element?(lv, "#admin-allowlist-status", "can open the console and sign in")
@@ -282,7 +318,9 @@ defmodule KilnCMSWeb.AdminAllowlistLiveTest do
     } do
       {:ok, lv, _html} = open(conn, site)
 
-      assert submit(lv, "203.0.113.0/24", false) =~ "Admin allowlist saved."
+      assert submit(lv, "203.0.113.0/24", false) =~ @held
+      confirm!(site)
+      {:ok, lv, _html} = open(conn, site)
 
       row = stored_row(site)
       assert row.cidrs == ["203.0.113.0/24"]
@@ -296,6 +334,8 @@ defmodule KilnCMSWeb.AdminAllowlistLiveTest do
     test "Add my address and Turn off keep the stored choice", %{conn: conn, site: site} do
       {:ok, lv, _html} = open(conn, site)
       submit(lv, "203.0.113.0/24", false)
+      confirm!(site)
+      {:ok, lv, _html} = open(conn, site)
 
       lv |> element("#admin-allowlist-add-mine") |> render_click()
       refute has_element?(lv, "#admin-allowlist-restrict-sign-in[checked]")
@@ -314,6 +354,7 @@ defmodule KilnCMSWeb.AdminAllowlistLiveTest do
         conn |> from(site, @me) |> log_in(admin) |> live(~p"/editor/admin-allowlist")
 
       submit(lv, "203.0.113.0/24")
+      confirm!(site)
       Ash.Seed.update!(membership, %{role: :viewer})
 
       assert submit(lv, "203.0.113.0/24", false) =~ "permission"
@@ -371,7 +412,7 @@ defmodule KilnCMSWeb.AdminAllowlistLiveTest do
       refute has_element?(lv, ".admin-allowlist-address", "172.16.0.9")
 
       assert submit(lv, "198.51.100.0/24") =~ "current address, 203.0.113.70"
-      assert submit(lv, "203.0.113.0/24") =~ "Admin allowlist saved."
+      assert submit(lv, "203.0.113.0/24") =~ @held
     end
 
     test "the operator's switch is shown", %{conn: conn, site: site} do
@@ -380,6 +421,94 @@ defmodule KilnCMSWeb.AdminAllowlistLiveTest do
 
       {:ok, lv, _html} = open(conn, site)
       assert has_element?(lv, "#admin-allowlist-disabled", "KILN_ADMIN_ALLOWLIST_DISABLED")
+    end
+  end
+
+  describe "a narrowing save waits for confirmation (#2494)" do
+    test "the banner shows the new list, its deadline and a Confirm form that posts back the list it shows",
+         %{conn: conn, site: site} do
+      {:ok, lv, _html} = open(conn, site)
+      submit(lv, "203.0.113.0/24")
+
+      {:ok, [row]} =
+        CMS.list_site_admin_allowlist(
+          actor: KilnCMS.SystemActor.new(:operator),
+          tenant: site.id,
+          authorize_with: :error
+        )
+
+      assert has_element?(lv, "#admin-allowlist-pending-summary", "1 network")
+
+      assert has_element?(
+               lv,
+               ~s(#admin-allowlist-confirm-form[action="/editor/admin-allowlist/confirm"][method="post"])
+             )
+
+      assert has_element?(
+               lv,
+               ~s(#admin-allowlist-confirm-form input[name="pending_at"][value="#{DateTime.to_iso8601(row.pending_at)}"])
+             )
+
+      assert has_element?(lv, ~s(#admin-allowlist-confirm-form input[name="_csrf_token"]))
+      refute has_element?(lv, "#admin-allowlist-confirm[disabled]")
+    end
+
+    test "Discard drops the new list and keeps the current one", %{conn: conn, site: site} do
+      {:ok, lv, _html} = open(conn, site)
+      submit(lv, "203.0.113.0/24")
+
+      html = lv |> element("#admin-allowlist-discard") |> render_click()
+
+      assert html =~ "The new list was discarded"
+      refute has_element?(lv, "#admin-allowlist-pending")
+      assert stored(site) == []
+    end
+
+    test "another admin's pending list shows on an open page without a reload", %{
+      conn: conn,
+      site: site
+    } do
+      {:ok, lv, _html} = open(conn, site)
+      refute has_element?(lv, "#admin-allowlist-pending")
+
+      {:ok, _row} =
+        CMS.save_site_admin_allowlist(%{cidrs: ["203.0.113.0/24"]},
+          actor: user_of(site, :admin),
+          tenant: site.id,
+          context: %{client_ip: @me}
+        )
+
+      assert has_element?(lv, "#admin-allowlist-pending")
+    end
+
+    test "Confirm is disabled, and says why, when the new list leaves out your address", %{
+      conn: conn,
+      site: site
+    } do
+      # Saved by an admin on another network.
+      {:ok, _row} =
+        CMS.save_site_admin_allowlist(%{cidrs: ["198.51.100.0/24"]},
+          actor: user_of(site, :admin),
+          tenant: site.id,
+          context: %{client_ip: {198, 51, 100, 5}}
+        )
+
+      {:ok, lv, _html} = open(conn, site)
+      assert has_element?(lv, "#admin-allowlist-pending-excluded", "203.0.113.7")
+      assert has_element?(lv, "#admin-allowlist-confirm[disabled]")
+    end
+
+    test "an admin demoted while the page is open cannot discard", %{conn: conn, site: site} do
+      {admin, membership} = member_of(site, :admin)
+
+      {:ok, lv, _html} =
+        conn |> from(site, @me) |> log_in(admin) |> live(~p"/editor/admin-allowlist")
+
+      submit(lv, "203.0.113.0/24")
+      Ash.Seed.update!(membership, %{role: :viewer})
+
+      assert lv |> element("#admin-allowlist-discard") |> render_click() =~ "permission"
+      assert has_element?(lv, "#admin-allowlist-pending")
     end
   end
 end
