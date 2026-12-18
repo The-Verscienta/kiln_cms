@@ -510,6 +510,7 @@ defmodule KilnCMSWeb.SecurityLog do
   def metadata_key_label("bytes"), do: gettext("Bytes")
   def metadata_key_label("challenge"), do: gettext("Challenge")
   def metadata_key_label("change"), do: gettext("Change")
+  def metadata_key_label("cidrs"), do: gettext("Networks")
   def metadata_key_label("changed"), do: gettext("Changed")
   def metadata_key_label("column_count"), do: gettext("Column count")
   def metadata_key_label("columns"), do: gettext("Columns")
