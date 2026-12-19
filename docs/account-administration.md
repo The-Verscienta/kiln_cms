@@ -1676,6 +1676,10 @@ While it waits on the default site, the account has no access on site B either
 or was rejected, on any host, so the applicant sees "Waiting for approval on
 (default site name)" on B's host too.
 
+A later release changes this: every sign-up will belong to the site it was made
+on, and the default site's setting will stop covering the others
+([ADR 0118](decisions/0118-a-self-registration-belongs-to-the-site-it-was-made-on.md)).
+
 ### Paying is not a way in
 
 A paid membership grants its audiences through a membership on the site, and
