@@ -132,7 +132,7 @@ defmodule KilnCMS.Accounts.Registrations do
           do: id
 
     erasable = Erasure.advisory_erasable_ids(Accounts.org_id(org), ids)
-    Enum.map(entries, &%{&1 | erases?: MapSet.member?(erasable, &1.membership.id)})
+    Enum.map(entries, &%{&1 | erases?: &1.membership.id in erasable})
   end
 
   defp predict_erasure(entries, _org, _predict?), do: entries

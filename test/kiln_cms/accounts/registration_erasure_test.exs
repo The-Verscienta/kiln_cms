@@ -308,14 +308,14 @@ defmodule KilnCMS.Accounts.RegistrationErasureTest do
       rows = [erasable_row, elsewhere_row, referenced_row, confirmed_row, second_row, foreign_row]
       erasable = Erasure.advisory_erasable_ids(site.id, Enum.map(rows, & &1.id))
 
-      assert erasable == MapSet.new([erasable_row.id, second_row.id])
+      assert Enum.sort(erasable) == Enum.sort([erasable_row.id, second_row.id])
 
       for row <- rows -- [foreign_row] do
-        assert MapSet.member?(erasable, row.id) == (check(row) == :erasable), inspect(check(row))
+        assert row.id in erasable == (check(row) == :erasable), inspect(check(row))
       end
 
       assert check(foreign_row) == :erasable
-      assert Erasure.advisory_erasable_ids(site.id, []) == MapSet.new()
+      assert Erasure.advisory_erasable_ids(site.id, []) == []
     end
 
     test "each blocker keeps it, and the rejection keeps it", %{
@@ -414,7 +414,7 @@ defmodule KilnCMS.Accounts.RegistrationErasureTest do
 
         assert check(row) == {:keep, reason}, "expected #{inspect(reason)}"
         # The console's advisory prediction agrees on every blocker (#2515).
-        assert Erasure.advisory_erasable_ids(site.id, [row.id]) == MapSet.new(), inspect(reason)
+        assert Erasure.advisory_erasable_ids(site.id, [row.id]) == [], inspect(reason)
         assert {:ok, rejected} = reject(row, site_admin)
         assert rejected.__metadata__[:registration_outcome] == :kept, inspect(reason)
         assert reload_user(applicant).anonymized_at == applicant.anonymized_at

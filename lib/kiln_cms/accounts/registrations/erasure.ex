@@ -185,7 +185,7 @@ defmodule KilnCMS.Accounts.Registrations.Erasure do
 
   @doc """
   Of `membership_ids`, the registrations on `org_id` whose account
-  `check/1` would find erasable right now, as a set of ids: one query for the
+  `check/1` would find erasable right now, as a list of ids: one query for the
   lot, for the console's reject dialog to predict an erasure (#2515).
 
   **Advisory only.** It takes no lock, so what it reads may change before a
@@ -196,8 +196,8 @@ defmodule KilnCMS.Accounts.Registrations.Erasure do
   content elsewhere). Rows on another site are never returned. A flag that
   reads `NULL` counts as unset, as it does in `check/1`, so the two agree.
   """
-  @spec advisory_erasable_ids(Ash.UUID.t(), [Ash.UUID.t()]) :: MapSet.t(Ash.UUID.t())
-  def advisory_erasable_ids(_org_id, []), do: MapSet.new()
+  @spec advisory_erasable_ids(Ash.UUID.t(), [Ash.UUID.t()]) :: [Ash.UUID.t()]
+  def advisory_erasable_ids(_org_id, []), do: []
 
   # sobelow_skip ["SQL.Query"]
   def advisory_erasable_ids(org_id, membership_ids) when is_binary(org_id) do
@@ -207,7 +207,7 @@ defmodule KilnCMS.Accounts.Registrations.Erasure do
            Ecto.UUID.dump!(org_id)
          ]) do
       {:ok, %{rows: rows}} ->
-        MapSet.new(rows, fn [id] -> Ecto.UUID.load!(id) end)
+        Enum.map(rows, fn [id] -> Ecto.UUID.load!(id) end)
 
       # Advisory only: a failed read predicts "kept" for every row (so the
       # console asks for no erasure) rather than failing the page load.
@@ -216,7 +216,7 @@ defmodule KilnCMS.Accounts.Registrations.Erasure do
           "registration erasure prediction failed, predicting kept: " <> Exception.message(error)
         )
 
-        MapSet.new()
+        []
     end
   end
 
