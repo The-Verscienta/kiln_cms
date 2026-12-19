@@ -3060,11 +3060,11 @@ The how-to is
   `approval_required`, makes a **new** account the site's provider
   provisions a `:pending` row (`queue_registration`, `method: site_sso`)
   instead of a `:viewer` membership. The account gets a session that grants
-  nothing. Rule 3 of `SiteSso.Admission` (no access on any other site) is
-  unchanged and still sound: the pending row is on this site only, so the
+  nothing. Rule 3 of `SiteSso.Admission` (no access on any other site) still
+  holds: the pending row is on this site only, so the
   account stays affiliated and is never the legacy membership-less viewer on
   the default site, and a pending or rejected row on *another* site counts as
-  access elsewhere and refuses the sign-in, as any membership does. The
+  access elsewhere and refuses the sign-in. The
   setting is read only when an account would be provisioned, before the
   transaction, and fails closed: an unreadable row refuses the sign-in
   (`:registration_settings_unavailable`) and creates nothing.
@@ -3979,8 +3979,14 @@ the provider. See [sso.md](sso.md#per-site-providers).
   email to that domain already would.
 - **Reaching another site** — a site's provider never signs in an account with
   access anywhere else: a platform admin (standing or temporary), a member of
-  any other organization at any tier, or a membership-less account whose global
-  role reaches beyond the site. Checked at every sign-in, in
+  any other organization, or a membership-less account whose global
+  role reaches beyond the site. A **plain viewer** membership elsewhere is not
+  access ([ADR 0118](decisions/0118-a-self-registration-belongs-to-the-site-it-was-made-on.md)):
+  active, `:viewer`, with no live grant, audiences, custom role, scopes or
+  field grants. It reads what an anonymous visitor reads, the same as the
+  membership-less viewer this rule always admitted. Every other column refuses,
+  and a test fails when a membership column is added without deciding which
+  side it falls on. Checked at every sign-in, in
   `KilnCMS.Accounts.SiteSso.Admission`. Since #2489 a browser session is bound
   to the site it signed in on and is signed out on another site's host
   ([ADR 0090](decisions/0090-a-browser-session-is-bound-to-the-site-it-signed-in-on-and-is-signed-out-on-another-sites-host.md)), but the binding stops a cookie replayed on
