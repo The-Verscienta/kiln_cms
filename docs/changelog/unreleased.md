@@ -213,9 +213,9 @@ carries the reasoning.
 
 <a id="site-sso-plain-viewer"></a>
 
-- **A site's own single sign-on no longer refuses someone whose only membership elsewhere is a plain viewer one (ADR 0118).** Plain means active, *Viewer*, with no live temporary tier, audiences, custom role, scopes or field grants: it reads what any visitor reads.
+- **A site's own single sign-on no longer refuses someone whose only membership elsewhere is a plain viewer one (ADR 0118).** Plain means *Viewer*, with no live temporary tier, audiences, custom role, scopes or field grants: it reads what any visitor reads.
   - This takes effect on upgrade for viewers other sites already have, such as approved registrations and accounts another site's single sign-on created. They sign in and hold nothing on this site until it gives them a membership.
-  - Any other membership elsewhere still refuses, and so does a registration waiting or rejected on another site. The rule is checked at every sign-in, so a membership that gains a tier or an audience refuses from the next one.
+  - A registration waiting or rejected on another site is judged the same way. Any other membership elsewhere still refuses. The rule is checked at every sign-in, so a membership that gains a tier or an audience refuses from the next one.
   - See *What a site's provider may do* in [sso.md](../sso.md).
 
 ## Fixed
