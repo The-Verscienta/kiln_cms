@@ -1,5 +1,7 @@
 # Plan: post-quantum cryptography in Kiln
 
+**Status: implementation plan.** See the [operator guide](../post-quantum.md) for current release behavior.
+
 Written 2026-12-11, against `main` at 04a6f13a9 (after v1.15.1). Like the other
 pages in `docs/plans/`, this is a plan and not a status board. Where it and the
 issues disagree, the issues win.

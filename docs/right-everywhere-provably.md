@@ -1,27 +1,20 @@
 # Right, everywhere, provably
 
-<!-- seo-description: What Kiln is for: content that has to be right. A
-correction reaches every connected site in seconds, with a signed record of who
-changed it, who approved it and what readers saw. Start here. -->
+<!-- seo-description: Follow a correction from editorial approval to webhook acknowledgement. Inspect the signed publication history and understand the limits of that evidence. -->
 
 Kiln is a CMS for content that has to be right. When you publish a
-correction, every site, app and cache you connect is told within seconds. Kiln
-also keeps a record of who changed it, who approved it and exactly what
-readers were served at any moment, signed so someone outside the project can
-check it.
+correction, Kiln records the change, renders affected documents and
+notifies connected consumers. A reviewer can check what Kiln published
+at a point in time and which endpoints acknowledged the update.
 
-This page is the entry point to that story. Six guides cover it in detail,
-and each one is complete on its own; this page puts them in order and adds
-what shipped in 1.3 to 1.7, so you can follow one correction from the editor
-to the last reader. [path-forward.md](path-forward.md) explains why Kiln is
-built around this, and what comes next.
+> **Follow a correction.** Publish a fix, inspect dependent pages, withdraw
+> the entry and check the governance record. A receiver can acknowledge
+> the withdrawal before rebuilding its site. The record cannot establish
+> what an individual reader saw. [Downstream checks](https://github.com/The-Verscienta/kiln_cms/issues/3951)
+> would add observations of specific consumers.
 
-> **What a correction looks like, in four steps.** An editor publishes a fix.
-> Every page that shows it, including the pages that embed it, is refreshed
-> within seconds. If the entry is retracted instead, every consumer drops it
-> and no retraction is silently lost. Later, the governance view shows who
-> approved each step, when each consumer updated, and what any reader was
-> served at any instant in between, with a signature you can verify.
+These guides describe shipped behavior. The [strategy](path-forward.md)
+explains the decisions behind it.
 
 ## The six guides, in reading order
 
@@ -172,23 +165,21 @@ end can show the draft side of the same timeline (headless draft mode,
 
 ## What is not built yet
 
-These are planned, not shipped. The order is in
-[path-forward.md](path-forward.md).
+These are [roadmap candidates](../ROADMAP.md). Their sequence depends
+on the results of independent integrations.
 
-- **The change feed over Phoenix Channels**, and `kiln.subscribe()` /
-  `KilnClient.subscribe/2` so a front end updates its open pages in one call
-  (2.2, 2.3). Today a front end follows `GET /api/feed` (Server-Sent Events,
-  since 1.9; [how](headless-consumer-guide.md#live-updates-follow-the-change-feed)),
+- **The change feed over Phoenix Channels** and client subscription helpers
+  for JavaScript and Elixir. Today a front end follows `GET /api/feed`
+  (Server-Sent Events, since 1.9, [integration guide](headless-consumer-guide.md#live-updates-follow-the-change-feed)),
   your webhook receiver, or the experimental GraphQL subscriptions over
   `/ws/gql`.
-- **Fan-out numbers**: open connections per node and propagation p95 at 1k,
-  10k and 50k subscribers (2.4). The in-process feed has been measured at up
-  to 10,000 subscribers ([benchmarks](benchmarks.md)); the network transports
-  have not.
+- **Network and cluster measurements.** The [SSE benchmark](benchmarks.md)
+  reached 10,000 streams on loopback. Proxy, reconnect and cluster
+  behavior require separate measurements.
 - **A signed compliance bundle** that a reviewer verifies offline, without a
-  Kiln install (3.1).
+  Kiln install.
 - **Approval policies** such as "needs two approvers from this role before
-  publish" (3.3). Today the trail records who published; it does not require
+  publish". Today the trail records who published; it does not require
   more than one person.
 - **A recorded demo** of one correction traced end to end. It needs a real
-  correction on staging, and is part of the 2.0 exit criteria.
+  correction on staging, and is part of the proposed [2.0 review](release-lifecycle.md).

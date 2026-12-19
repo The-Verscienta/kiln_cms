@@ -1,12 +1,14 @@
 # Flexible content — plan for mixed typed items inside a custom field
 
-**Status:** PR 1 of 7 (section 9: model and write path) merged (#2969);
+**Status: shipped · Reviewed 2026-12-18.** PR 1 of 7 (section 9: model and write path) merged (#2969);
 PR 2 (admin Item types panel, editor cards, field-sync `item_types`) merged
 (#2980); PR 3 (media and reference in items) merged (#3217); PR 4 (grants) merged (#3220)
 ([ADR 0065](decisions/0065-a-flexible-field-keeps-its-mixed-items-inline-and-its-item-types-are-field-definitions.md#item-type-grants-pr-4-2282));
-PR 5 (API and typed export) is on branch `feat/2282-flexible-content-pr5-api-export`, not yet merged;
-PR 7 (the `:llm` / `:json_ld` projection, [ADR 0082](decisions/0082-a-fields-text-reaches-the-llm-and-json-ld-artifacts-only-when-its-container-opts-in-with-deliver-llm.md)) is done, in a pull request that is not yet merged, and is the last PR of this plan;
-PR 6 is plan only. Design record for
+PR 5 (API and typed export) merged in [#3257](https://github.com/The-Verscienta/kiln_cms/pull/3257),
+PR 6 (search, diff and display) in [#3348](https://github.com/The-Verscienta/kiln_cms/pull/3348)
+and PR 7 (opt-in projections) in [#3349](https://github.com/The-Verscienta/kiln_cms/pull/3349).
+The proposed theme helper was omitted. See [ADR 0082](decisions/0082-a-fields-text-reaches-the-llm-and-json-ld-artifacts-only-when-its-container-opts-in-with-deliver-llm.md)
+for projection rules. Design record for
 [#2282](https://github.com/The-Verscienta/kiln_cms/issues/2282), written from a
 read of the model as it stood on 2026-11-10 (after custom-field waves 1–5). Read
 the resources for current behavior and this for *why*. Nothing here is a
@@ -498,9 +500,9 @@ until PR 2**.
 | 2 | **Admin + editor (one PR)** | "Item types" panel, "Setting" checkbox, per-type `max_items`, purge-count warning; `FieldSync` `item_types` nesting; item cards (recursive for nested flexible sub-fields, each level collapsible), add menu, drag/move/duplicate/remove, collapse, settings section, `_id` wire form, error paths, scalar sub-fields; e2e. Split admin from editor only if size demands, because the admin panel alone is a dead end. Gettext for new strings. | 1 |
 | 3 | **Media + reference inside items** | `item_field_types` = link types + `:media` + `:reference` (group parity, Q1); snapshots at write; path pickers addressed by `_id`; `Firing.CustomFields` refresh recursion; edges with path + re-fire; `FieldDisplay.collect`; `SyncFieldValues`. Highest risk; changes the `GroupValue` shape if groups are included. | 2 |
 | 4 | **Grants** | Per-item-type grants, validators and pickers, `_id`-based `EnforceCustomFieldGrants` rewrite, copy-path handling. | 1 |
-| 5 | **API + typed export** (done on its branch; see "Where PR 5 differs") | GraphQL `FlexibleValue`, `SchemaExport` `oneOf`, TS/Swift/Kotlin/GraphQL emitters, goldens, `clients/` (js, elixir) and `kiln_client`, docs. **After 3**, so the emitters and goldens change once. | 1, 3 |
-| 6 | **Search + diff + display** | Walker skips meta keys and `searchable` becomes allowed, `VersionDiff` per item, `FieldDisplay` (coordinate with 3, which also edits it), history rendering. | 1 (after 3 for `FieldDisplay`) |
-| 7 | **`:llm` / `:json_ld` projection + theme helper** (projection done, in an unmerged pull request; the theme helper was not built, see "Where PR 7 differs") | Per Q2; `FlexibleItems` helper docs. | 1, decision |
+| 5 | **API + typed export** (merged, see "Where PR 5 differs") | GraphQL `FlexibleValue`, `SchemaExport` `oneOf`, TS/Swift/Kotlin/GraphQL emitters, goldens, `clients/` (js, elixir) and `kiln_client`, docs. **After 3**, so the emitters and goldens change once. | 1, 3 |
+| 6 | **Search + diff + display** (merged) | Walker skips meta keys and `searchable` becomes allowed, `VersionDiff` per item, `FieldDisplay` (coordinate with 3, which also edits it), history rendering. | 1 (after 3 for `FieldDisplay`) |
+| 7 | **`:llm` / `:json_ld` projection + theme helper** (projection merged, the theme helper was not built, see "Where PR 7 differs") | Per Q2; `FlexibleItems` helper docs. | 1, decision |
 
 Parallelism after 1: 2 and 4 can run together; 6 can run once 3 lands its
 `FieldDisplay` change; 5 waits for 3. Docs: every PR updates `docs/` and

@@ -1,25 +1,22 @@
 # KilnCMS: A World-Class CMS on the Elixir/Ash Ecosystem
 
-**Project Goal:** Build a modern, high-performance, developer- and editor-friendly Content Management System (headless + traditional) that rivals or exceeds Strapi and Sanity — but built natively on **Phoenix + Ash + LiveView + Tailwind + Elixir**. Client-side interactivity is LiveView + colocated JS hooks throughout; neither Surface nor Alpine.js is used.
+**Status: architecture reference and historical implementation plan · Reviewed 2026-12-18 against v1.17.0.**
 
-> *Amended 2026-11-12.* The original goal also named "parts of enterprise
-> DXPs like Sitecore/AEM". Kiln no longer aims at DXP parity. It is the
-> content core a digital experience platform can be built on, and it works
-> alongside customer-data, messaging and analytics tools rather than
-> replacing them. See [path-forward.md](docs/path-forward.md#toward-a-dxp-composable-not-owned)
-> and [Kiln in a composable DXP](docs/cms-comparison.md#kiln-in-a-composable-dxp).
+Kiln helps teams publish, correct and withdraw structured information across
+sites and apps. The next question is whether independent teams can verify
+a correction and operate the system through an upgrade. Follow the
+[roadmap](ROADMAP.md) for priorities, [strategy](docs/path-forward.md) for
+scope and [planning index](docs/planning-index.md) for related plans.
 
-**Why this exists:** Strapi is flexible but Node.js-based and limited in real-time/typing/performance. Beacon is great but lighter on modeling. Sitecore/AEM are bloated and expensive. KilnCMS leverages Ash's declarative power for the best content models, LiveView for instant real-time editing/preview, PostgreSQL + Ecto (via Ash) for reliability, and a deliberately minimal ops footprint — **native BEAM `Phoenix.PubSub`** for real-time, **Oban** (Postgres) for jobs, and in-process caching/rate-limiting — with **DragonflyDB** available as an *optional* multi-node shared cache rather than a hard dependency (see **Architectural Decisions** below).
-
-**Vision:** A self-hostable, privacy-first, blazing-fast CMS with:
-- Best-in-class content modeling (structured + flexible blocks)
-- LiveView-powered visual block editor + rich text (TipTap)
-- Instant previews, workflows, versioning
-- Powerful headless APIs (JSON:API + GraphQL)
-- Minimal ops (Postgres-centric; optional Dragonfly + Meilisearch only when scale demands)
-- Built for teams, agencies, and products like Verscienta Health
-
-**Status (reconciled 2026-09-11):** feature-complete against the phase checklist below, which is the status of record — every phase is shipped except the beta rounds (#59), which need people rather than code. Latest tag `v0.7.0`; `main` runs ahead of it (`CHANGELOG.md` → *Unreleased*). Suite size and coverage are measured in [`docs/test-coverage-plan.md`](docs/test-coverage-plan.md) rather than quoted here, because a count in this header is what went stale last time. Built on Phoenix 1.8 + Ash 3.
+- **Architecture.** Phoenix, Ash, LiveView and PostgreSQL form the baseline.
+  Read D1–D8 below before adding infrastructure. The [decision index](docs/architecture.md)
+  explains where later choices refine the original constraints.
+- **Product scope.** Kiln provides the [content core of a composable DXP](docs/path-forward.md#toward-a-dxp-composable-not-owned).
+  Integrations handle customer profiles and marketing automation.
+- **History.** The original estimates, phase labels, feature sketches and
+  design alternatives below record how the project started. The
+  [1.0 results](docs/benchmarks.md) include the completed beta rounds.
+  For current capabilities use the [release notes](CHANGELOG.md).
 
 *The rest of this block is the June 2026 MVP snapshot, kept for history:*
 
@@ -147,7 +144,10 @@ This architecture makes the editor feel magical for marketers while staying 100%
 
 ## Architectural Decisions (Resolved)
 
-These were previously "open questions." Resolved here to unblock implementation; revisit only with measured evidence, not speculation.
+Preserve these identifiers when a decision evolves. D10–D11 replaced the
+original single block shape while retaining D3’s embedded tree. D17 added
+runtime content types alongside D4’s compiled resources. D6 now uses
+[attribute-based tenancy](docs/multi-tenancy.md).
 
 ### D1. PubSub: native BEAM, not Dragonfly
 Use `Phoenix.PubSub` with the default PG2 (Erlang-distribution) backend for **all** real-time messaging, including the editor→preview channel. Native PubSub is in-process message passing with no network hop or serialization — lower latency than routing through any external broker. Multi-node is handled by `libcluster`. The right comparison is *native vs. Dragonfly*, **not** *Dragonfly vs. Redis*; native wins on the hot path. The backend stays adapter-swappable if a future shared-broker need is actually measured.
@@ -158,9 +158,13 @@ With Oban on Postgres, Cachex/Nebulex for in-BEAM caching, Hammer (ETS) for rate
 ### D3. Block model: embedded JSONB via Ash embedded resources
 Blocks are **embedded resources** stored as a JSON tree on the parent (Page/Post), **not** a separate polymorphic table. Rationale: matches Storyblok/Payload/Prismic storage, makes nesting/ordering trivial, and lets **AshPaperTrail snapshot the whole document as one restorable version** (atomic page+blocks versioning is painful with a separate table). Per-block-type Ash embedded schemas preserve compile-time validation and pattern-matched render components. Cross-block querying (e.g., "images missing alt text") is served by a **derived search/index document**, not by normalizing the editor model.
 
-> **v2 evolution (see D10/D11).** Today's single `Block` embedded resource (a `type` atom + free-form `data` map) becomes **one typed embedded struct per block type**, stored as an `Ash.Type.Union` array tagged by `_type`. Still embedded, still atomically versioned — this *deepens* D3's "per-block-type embedded schemas" intent rather than reversing it.
+> **v2 evolution (see D10/D11).** The original single `Block` embedded resource (a `type` atom + free-form `data` map) becomes **one typed embedded struct per block type**, stored as an `Ash.Type.Union` array tagged by `_type`. Still embedded, still atomically versioned — this *deepens* D3's "per-block-type embedded schemas" intent rather than reversing it.
 
 ### D4. Content types: compile-time, not a runtime meta-model
+
+> **Scope amended by D17.** The rule below describes compiled resources.
+> Runtime-defined types use [shared Entry storage](docs/dynamic-content-types-plan.md).
+
 Core types and block types are **compile-time Ash resources**. Avoid a runtime/dynamic meta-model — it forfeits the compile-time safety that is the core advantage over Strapi. Extensibility comes from *registered* embedded block types and the plugin system, not dynamic schemas.
 
 > **v2 evolution (see D10).** Block types are still compile-time, but defined through the **`Kiln.Block` Spark DSL** so one declarative definition fans out to schema, validation, editor form, renderers, search projection, and (D15) version/upcast functions. The plugin "register a custom block type" story becomes "add a `Kiln.Block` module."
@@ -220,11 +224,15 @@ Decisions after D16 live in the plan that argued them.
 
 ## Kiln v2: The Typed, Addressable Content Tree (Architecture North Star)
 
+**Historical design.** The name referred to the typed tree implementation.
+It does not describe the scope of the 2.0 release. The following design
+sketches and schedule retain their original planning perspective.
+
 > Full vision: **`kiln-cms-plan-v2.md`**. Step-by-step build with file paths, codegen, tests, and acceptance criteria per phase: **`docs/kiln-v2-implementation-guide.md`**.
 
 **The central bet:** *content is a typed, addressable tree, not an HTML blob.* Almost every v2 advantage flows from that one decision. By modeling every piece of content as a recursive, discriminated union of typed blocks (with Portable Text inside text blocks), one block definition fans out across the entire vertical slice (schema → validation → editor → renderers → search → embeddings → APIs), and firing/history/migrations/structured-data all reduce to operations on that single tree.
 
-**How v2 relates to the current build.** v2 is an **evolution**, not a rewrite — it lands behind seams so the app stays shippable. Several v2 ideas are already partly built (embedded blocks D3, TipTap editor, pgvector + Bumblebee search, PaperTrail versioning, Cachex delivery cache, signed previews). v2 deepens these: single `Block` → typed union blocks (D10/D11), TipTap HTML → Portable Text (D12), PaperTrail-only → PaperTrail + event log (D14), document embeddings → block-granular (D16), and adds the genuinely new **firing/artifact** layer (D9) with **reference-aware invalidation** (D13) and **block schema upcasting** (D15).
+**How v2 related to the original build.** v2 is an **evolution**, not a rewrite — it lands behind seams so the app stays shippable. Several v2 ideas are already partly built (embedded blocks D3, TipTap editor, pgvector + Bumblebee search, PaperTrail versioning, Cachex delivery cache, signed previews). v2 deepens these: single `Block` → typed union blocks (D10/D11), TipTap HTML → Portable Text (D12), PaperTrail-only → PaperTrail + event log (D14), document embeddings → block-granular (D16), and adds the genuinely new **firing/artifact** layer (D9) with **reference-aware invalidation** (D13) and **block schema upcasting** (D15).
 
 **Phased build (A–J).** Resequences the vision doc's Phase 0–5 so firing-for-real (which needs typed blocks) comes after the DSL, and the throwaway firing **spike** de-risks the format first:
 
@@ -347,11 +355,11 @@ These patterns elevate KilnCMS from “another CMS” to a **modern, delightful,
 
 ## Comprehensive TODO List
 
-Use this as living checklist. Mark as you progress. Grouped by phase/category. Priority: **P0** (blocker/MVP), **P1** (v1.0), **P2** (nice-to-have).
-
-**GitHub tracking:** Remaining work is filed as issues labeled `roadmap` (phases `phase-0` … `phase-9`, `stretch`). Master checklist: [#67](https://github.com/The-Verscienta/kiln_cms/issues/67). Project board: [KilnCMS Roadmap](https://github.com/users/The-Verscienta/projects/1). Regenerate with `scripts/create_roadmap_issues.sh` (idempotent only for new items — edit existing issues by hand).
-
-> **Checklist reconciled against main, 2026-08-28.** Caution on issue history: PR #106 ("complete remaining roadmap issues") merged **prematurely with only its first commit** (#46, notification prefs) — the other ~19 issue commits never reached main, though several were independently rebuilt later (plugins #262/#263, static export, a11y audits, localization #272). Issues whose scope was still genuinely missing were **reopened**: #42, #45, #48, #51, #53, #56, #57, #59, #60, #62, #65. **Every one of those has since been rebuilt on main and closed again except #59** — the beta rounds, which need people rather than code. #62 is closed by both the design doc it asked for (`docs/advanced-analytics-plan.md`) and five of its six implementation phases (#618–#622; #623 was closed as a deliberate non-build, see Stretch below), and #65 by the spike in `docs/mobile-admin-spike.md` plus the PWA it recommends.
+This records the original [phase checklist](https://github.com/The-Verscienta/kiln_cms/issues/67).
+Its P0–P2 designations belong to the original launch. For current priorities
+use the [roadmap](ROADMAP.md). Check individual merges when reconstructing
+history. For example, PR #106 merged only its first commit and the remaining
+work was revisited separately.
 
 ### Phase 0: Project Bootstrap & Environment (P0)
 - [x] Create GitHub repo + initial `mix phx.new kiln_cms --live --database postgres` (generated in-place)
@@ -441,7 +449,9 @@ Use this as living checklist. Mark as you progress. Grouped by phase/category. P
 - [x] Monitoring setup (#56) — Sentry (errors) + OpenTelemetry (tracing) wired, env-gated no-ops by default (`docs/observability.md`); LiveDashboard available. **Three** probes now back the healthcheck and external monitoring (`KilnCMSWeb.HealthController`): `GET /live` (liveness, no DB check — the *only* one that should ever trigger a restart, #816), `GET /up` (readiness, `SELECT 1`), and `GET /ready`, which returns a JSON snapshot carrying `db` plus `oban.available`/`retryable`/`backlog` counted straight from `oban_jobs`, so it needs no Oban Pro/Met dependency. Alert rules — DB connectivity, Oban queue depth, readiness flapping — are documented in `docs/observability.md` with a Prometheus rule sketch.
 - [x] Backup strategy (Postgres + media) (#57) — `scripts/backup.sh` and `scripts/restore.sh`, plain shell over `pg_dump`/`tar` so they behave identically on a laptop and on the VPS, with `KilnCMS.Backups` carrying the manifest and the scheduled worker. `docs/backups.md` is the runbook: what is covered, on what schedule, where copies live, how to restore, and the quarterly restore drill.
 - [x] Domain + SSL via Coolify — prod is live behind Coolify on the VPS.
-- [~] Beta user testing (internal or friendly clinics/agencies) — the **apparatus** is in place and ready to run: `docs/beta-testing.md` (round shapes, seven scenarios, session form, triage rubric) plus a **Beta feedback** issue form that files one finding per issue, labelled `beta`. Rebuilt after the #106 premature merge lost it. **Still open:** no round has actually run, so there are no triaged beta findings yet — #59 stays open and tracks the rounds.
+- [x] Beta user testing [#59](https://github.com/The-Verscienta/kiln_cms/issues/59).
+  See the [round results](docs/benchmarks.md#editor-page-building-and-beta-feedback)
+  and [testing method](docs/beta-testing.md).
 
 ### Stretch / Post-v1.0
 - [x] AI content generation assistant (block-level prompts via LLM) (#60) — `KilnCMS.Assist`: the author picks one block and one of six actions (Draft, Continue, Summarize, Improve, Shorten, Expand) and gets prose back to accept or throw away. **Off by default** (`generator: nil`) — a default install renders no assist control and nothing leaves the deployment. The shipped adapter is provider-agnostic via `req_llm`, and every provider's `base_url` is overridable, so an on-prem endpoint needs no Kiln code; API keys are resolved by `req_llm` from its own environment and never enter Kiln's config, database or release env. `egress?/0` reports which choice the operator actually made — a third-party provider logs a warning at boot and shows a standing notice next to the control. Guide: `docs/ai-assist.md`. The metadata half of the same surface is `KilnCMS.Seo` (`docs/seo.md`), with a separate switch. Adjacent AI surfaces: MCP server (`docs/mcp.md`), RAG (`docs/rag.md`), llms.txt/GEO delivery.
@@ -456,16 +466,8 @@ Use this as living checklist. Mark as you progress. Grouped by phase/category. P
 
 ## Getting Started (Once Implementation Begins)
 
-1. `git clone ... && cd kiln_cms`
-2. `docker compose up -d` (Postgres; add `--profile cache` for optional Dragonfly)
-3. For import testing: `docker compose --profile import-test up -d strapi directus`
-4. `mix setup` (or manual deps + migrate)
-5. `mix phx.server`
-6. Visit admin, log in with seeded admin, start creating content.
-
-Full setup guide will live in `/docs/setup.md`.
-
----
+The [getting started guide](docs/getting-started.md) supersedes the original
+bootstrap sketch. The following risks describe the original MVP planning period.
 
 ## Risks, Open Questions & Mitigations
 
@@ -486,7 +488,7 @@ Full setup guide will live in `/docs/setup.md`.
 - **Storage abstraction** → custom **`KilnCMS.Storage` behaviour** (Local + S3/MinIO/R2 adapters), not `waffle`.
 - **Firing / "published" semantics** → resolved by **D9** (compile to immutable per-surface artifacts) + **D13** (reference-aware invalidation); Phase A spike validated the format.
 
-**Still open** *(reconciled 2026-07-19 — all four since resolved)*:
+**Questions resolved in the original planning cycle**:
 - ~~Multitenancy~~ — shipped fully: org-scoped resources (#336), then **strict** tenancy + per-org capability tiers (#419).
 - ~~PaperTrail + event log~~ — coexistence stuck, as **D14** assumed.
 - ~~References~~ — reference fields are in the block DSL; **D13** graph invalidation shipped.
@@ -512,19 +514,4 @@ Full setup guide will live in `/docs/setup.md`.
 - AshPaperTrail, AshStateMachine, AshAdmin docs
 - Your previous Verscienta / Phoenix explorations
 
----
-
-**Next Immediate Steps**:
-1. ~~Review this plan~~ — done; feedback folded into Architectural Decisions (D1–D8), leaner MVP, and Risks.
-2. ~~Decide on project name~~ — **KilnCMS** (repo: `kiln_cms`).
-3. ~~Bootstrap the Phoenix + Ash project skeleton~~ — done; MVP backend largely complete (see Status).
-4. ~~Set up Docker dev environment~~ — done (Postgres + native PubSub; Dragonfly optional profile — D2).
-5. **Kiln v2 build (current focus)** — Phase A (firing spike) ✅ done; **Phase B next** (`Kiln.Block` Spark DSL + typed blocks + Portable Text). Roadmap A–J in `docs/kiln-v2-implementation-guide.md`.
-
-This plan is designed to be actionable, realistic, and ambitious enough to create something genuinely world-class while staying true to the Elixir/Phoenix philosophy of high productivity and joy in development.
-
-Let's build something exceptional. Ready when you are. 🚀
-
----
-
-*Document created: June 2026 | Living document — update as we progress.*
+For the next planning cycle, use the [current roadmap](ROADMAP.md).

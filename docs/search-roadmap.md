@@ -1,5 +1,7 @@
 # Search Roadmap — specs
 
+**Status: implementation history.** Check [benchmarks](benchmarks.md) for measured behavior and [system requirements](system-requirements.md) for the optional ML build.
+
 Builds on the shipped keyword (`:search`, ts_rank + GIN), semantic
 (`:search_semantic`, pgvector/HNSW), and hybrid (`KilnCMS.Search.hybrid/3`, RRF)
 search. Each item below is specced to be independently buildable; suggested
