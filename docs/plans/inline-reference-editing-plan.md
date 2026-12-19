@@ -1,6 +1,10 @@
 # Inline editing of related records: plan
 
-Status: PR 1 built (the `edit_inline` option, fields-admin checkbox, schema export and a read-only card); PR 2a built (Card Save, mock in [inline-reference-card-mock.html](inline-reference-card-mock.html)); PR 2b built (dirty tracking, expand-on-create, and the cascade on Save and workflow steps, pulled forward from PR 3); the 2b follow-ups #3251, #3252 and #3254 built; the rest of PR 3 is not built. Tracking issue: #2283. Written 2026-11-16 against
+**Status: shipped.** The record card, dirty guard and parent save cascade
+landed in #3218, #3219, #3221 and [#3244](https://github.com/The-Verscienta/kiln_cms/pull/3244).
+Tracking issue #2283 closed. Follow-ups include #3770 and #3771.
+
+Written 2026-11-16 against
 `main` after #2285 (reference selection and create-on-type, all four PRs) and
 the #2282 plan ([flexible-content-plan.md](../flexible-content-plan.md)). Nothing
 here is a decision until the PR that carries it merges; the questions for the

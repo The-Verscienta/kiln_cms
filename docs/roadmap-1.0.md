@@ -1,5 +1,7 @@
 # Roadmap: 0.9 → 1.0
 
+**Status: historical release record.** See the [active roadmap](../ROADMAP.md) and [measured outcomes](benchmarks.md).
+
 Written on 2026-09-18, against v0.9.0. This page says **what 1.0 means**
 and **the order of work to get there**. It does not track status. The
 [issue tracker](https://github.com/The-Verscienta/kiln_cms/issues) and the
@@ -15,11 +17,9 @@ changed.
 ## 1.0 is a promise, not a feature list
 
 The [project plan](../KilnCMS_Project_Plan.md) defined v1.0 as a feature set,
-the "World-Class Core". That list has shipped: every box is checked except
-the beta rounds (#59), and the rest of what is left is marked partial on
-purpose. So nothing on this page is "build feature X before 1.0" for its own
-sake. 1.0 is the point where Kiln starts **promising** things it
-currently only intends:
+the "World-Class Core". The beta rounds [#59](https://github.com/The-Verscienta/kiln_cms/issues/59)
+subsequently completed. The rest of this document preserves the release
+criteria as written before 1.0.
 
 1. **The overlay contract is frozen.** [`docs/overlay-contract.md`](overlay-contract.md)
    already says so: until 1.0 its covered list may gain and lose entries, and

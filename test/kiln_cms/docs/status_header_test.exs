@@ -1,6 +1,6 @@
 defmodule KilnCMS.Docs.StatusHeaderTest do
   @moduledoc """
-  Every plan and spike under `docs/` states its status in its opening lines.
+  Planning documents and spikes state their status in their opening lines.
 
   These are the documents an evaluator reads to learn what shipped, and they
   drifted in both directions (#1313): `advanced-analytics-plan.md` said
@@ -18,11 +18,25 @@ defmodule KilnCMS.Docs.StatusHeaderTest do
   @docs Path.expand("../../../docs", __DIR__)
   @head_lines 20
 
-  test "every docs/*-plan.md and docs/*-spike.md has a Status: line near the top" do
-    files = Path.wildcard(Path.join(@docs, "*-{plan,spike}.md"))
+  test "roadmaps, plans and spikes have a Status: line near the top" do
+    plans = Path.wildcard(Path.join(@docs, "*-{plan,spike}.md"))
+    dated = Path.wildcard(Path.join(@docs, "plans/*.md"))
 
     # A broken glob would otherwise pass vacuously.
-    assert length(files) >= 5
+    assert length(plans) >= 5
+    assert dated != []
+
+    files =
+      plans ++
+        dated ++
+        Enum.map(
+          ~w(../ROADMAP.md ../KilnCMS_Project_Plan.md ../kiln-cms-plan-v2.md
+             planning-index.md architecture.md adoption-strategy.md sustainability.md
+             release-lifecycle.md path-forward.md search-roadmap.md roadmap-1.0.md
+             competitive-gaps-todo.md differentiator-opportunities.md
+             kiln-v2-implementation-guide.md content-editor-modernization.md),
+          &Path.expand(&1, @docs)
+        )
 
     missing =
       for file <- files,

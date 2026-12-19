@@ -1,5 +1,7 @@
 # Differentiator Opportunities
 
+**Status: historical proposals.** The priorities below are from the original comparison. Use the [roadmap](../ROADMAP.md) for current investment decisions.
+
 Capabilities Kiln is uniquely positioned to ship — each is *near-free because a
 component already exists*, and *hard for competitors because of their stack*.
 That asymmetry is the point: these are not generic feature requests, they are

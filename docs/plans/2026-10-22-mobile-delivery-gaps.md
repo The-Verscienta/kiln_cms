@@ -1,5 +1,7 @@
 # Plan: what native apps need from Kiln's delivery
 
+**Status: historical gap analysis.** Check the [native app guide](../native-apps.md) for current integration support.
+
 Written 2026-10-22 against Kiln v1.5.0, from the Verscienta iOS/Android work.
 Like [path-forward.md](../path-forward.md), this page is a plan, not a status
 board: issues win when the two disagree.
