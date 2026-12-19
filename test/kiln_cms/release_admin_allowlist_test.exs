@@ -8,6 +8,8 @@ defmodule KilnCMS.ReleaseAdminAllowlistTest do
   """
   use KilnCMS.DataCase, async: true
 
+  import KilnCMS.AdminAllowlistFixtures
+
   import ExUnit.CaptureIO
   import KilnCMS.OrgFixtures, only: [org: 1]
 
@@ -38,7 +40,7 @@ defmodule KilnCMS.ReleaseAdminAllowlistTest do
       role: :admin
     })
 
-    CMS.save_site_admin_allowlist!(%{cidrs: cidrs},
+    apply_admin_allowlist!(%{cidrs: cidrs},
       actor: admin,
       tenant: site.id,
       context: %{client_ip: @me}

@@ -754,6 +754,77 @@ defmodule KilnCMS.SchemaExportTest do
       refute Map.has_key?(fields["tone"], "x-kiln-widget")
     end
 
+    # #2673: a sub-field's widget, on its group row's property and on an
+    # item type's member property.
+    test "x-kiln-widget names a sub-field's chosen widget", %{actor: actor, org: org} do
+      opts = [actor: actor, tenant: org]
+
+      group =
+        CMS.create_field_definition!(
+          %{
+            content_type: :page,
+            name: "doses",
+            label: "Doses",
+            field_type: :group,
+            multiple: true
+          },
+          opts
+        )
+
+      flexible =
+        CMS.create_field_definition!(
+          %{content_type: :page, name: "blocks", label: "Blocks", field_type: :flexible},
+          opts
+        )
+
+      banner =
+        CMS.create_field_definition!(
+          %{name: "xw_banner", label: "Banner", field_type: :group, flex_of_id: flexible.id},
+          opts
+        )
+
+      for parent <- [group, banner] do
+        CMS.create_field_definition!(
+          %{
+            group_of_id: parent.id,
+            name: "unit",
+            label: "Unit",
+            field_type: :select,
+            options: ["g", "mg"],
+            widget: "radios"
+          },
+          opts
+        )
+
+        CMS.create_field_definition!(
+          %{
+            group_of_id: parent.id,
+            name: "kind",
+            label: "Kind",
+            field_type: :select,
+            options: ["a", "b"]
+          },
+          opts
+        )
+      end
+
+      schema = SchemaExport.json_schema(org_id: org.id, types: ["page"])
+      fields = custom_fields(org, "content_page")["properties"]
+      row = fields["doses"]["items"]["properties"]
+
+      assert row["unit"]["x-kiln-widget"] == "radios"
+      refute Map.has_key?(row["kind"], "x-kiln-widget")
+
+      member =
+        schema
+        |> Jason.encode!()
+        |> Jason.decode!()
+        |> find_member("xw_banner")
+
+      assert member["properties"]["unit"]["x-kiln-widget"] == "radios"
+      refute Map.has_key?(member["properties"]["kind"], "x-kiln-widget")
+    end
+
     test "a stored widget the field no longer offers is not advertised",
          %{actor: actor, org: org} do
       CMS.create_field_definition!(
@@ -970,4 +1041,15 @@ defmodule KilnCMS.SchemaExportTest do
   defp custom_fields(org, def_name) do
     SchemaExport.json_schema(org_id: org.id)["$defs"][def_name]["properties"]["custom_fields"]
   end
+
+  # The schema of a flexible item type's member, wherever the export put it.
+  defp find_member(%{"properties" => %{"_type" => %{"const" => type}}} = schema, type),
+    do: schema
+
+  defp find_member(%{} = map, type), do: map |> Map.values() |> find_member(type)
+
+  defp find_member(list, type) when is_list(list),
+    do: Enum.find_value(list, &find_member(&1, type))
+
+  defp find_member(_other, _type), do: nil
 end

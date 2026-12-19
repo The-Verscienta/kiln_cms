@@ -279,6 +279,11 @@ defmodule KilnCMSWeb.InstanceSecurityLogLive do
               </td>
               <td class="py-2 pr-3">
                 <.badge variant="neutral">{SecurityLog.event_label(event)}</.badge>
+                <SecurityLog.event_metadata
+                  event={event}
+                  scope={:instance}
+                  id={"instance-security-event-#{event.id}-metadata"}
+                />
               </td>
               <td class="py-2 pr-3 break-all">{event.actor_label || "-"}</td>
               <td class="py-2 pr-3 break-all text-base-content/70">{target_text(event) || "-"}</td>

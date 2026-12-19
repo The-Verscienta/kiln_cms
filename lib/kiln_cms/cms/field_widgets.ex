@@ -17,9 +17,28 @@ defmodule KilnCMS.CMS.FieldWidgets do
   | `:reference`, single                    | `autocomplete`, `dropdown`            |
   | `:integer` / `:float`, single           | `number`, plus `slider` while `validation` has both a `min` and a `max` |
   | a `Kiln.FieldType` with `c:Kiln.FieldType.widgets/1` | what it declares         |
-  | a link field or group sub-field         | none                                  |
   | a `multiple` number                     | none (every item is a number input)   |
   | anything else (rich `:text` included)   | none                                  |
+
+  A **sub-field** (`group_of_id`: a `:group` field's row, or a flexible item
+  type's, #2673) is drawn inside its row by the same inputs, so it offers the
+  same choice where the row can draw it:
+
+  | Sub-field                               | Widgets                               |
+  | --------------------------------------- | ------------------------------------- |
+  | `:select`                               | `dropdown`, `radios`, `buttons`       |
+  | `:text`, `format: :plain`               | `textarea`, `single_line`             |
+  | anything else, a `multiple` one included | none                                 |
+
+  A sub-field is never `multiple` (`KilnCMS.CMS.Changes.ClearMultiple`), so
+  tags and checkboxes do not arise. A slider's "Set a value" and "Clear"
+  buttons name a top-level field, which a row cell is not, so a sub-field
+  number keeps the number input and offers no choice (nor a stored
+  `"number"`, which a release before #2673 would refuse on import). An item type's `:reference` sub-field is the
+  reference picker, not a row input, and keeps its search. Plugin types
+  cannot be sub-fields (`FieldDefinition.link_field_types/0`,
+  `item_field_types/0`). A link field (`link_of_id`) and an item type itself
+  (`flex_of_id`) offer none.
 
   Names are strings, as `FieldDefinition.widget` stores them: a plugin's
   widget is a name the registry answers today, and an atom column would fail
@@ -33,13 +52,14 @@ defmodule KilnCMS.CMS.FieldWidgets do
 
   Every function takes a `FieldDefinition` or any map with its keys
   (`:field_type`, `:multiple`, `:allow_custom`, `:format`, `:options`,
-  `:link_of_id`, `:group_of_id`, `:widget`, and `:validation` for the numbers'
-  slider); a missing key reads as the attribute's default, so a map without
-  `:validation` has no bounds and a number offers no slider. Labels for the core widgets are translated in the web
-  layer; a plugin's own labels come from `plugin_labels/1`.
+  `:link_of_id`, `:group_of_id`, `:flex_of_id`, `:widget`, and `:validation`
+  for the numbers' slider); a missing key reads as the attribute's default, so
+  a map without `:validation` has no bounds and a number offers no slider.
+  Labels for the core widgets are translated in the web layer; a plugin's own
+  labels come from `plugin_labels/1`.
   """
 
-  alias KilnCMS.CMS.{FieldConstraints, FieldTypes}
+  alias KilnCMS.CMS.{FieldConstraints, FieldDefinition, FieldTypes}
 
   @single_select ["dropdown", "radios", "buttons"]
   @multiple_select ["tags", "checkboxes"]
@@ -110,13 +130,32 @@ defmodule KilnCMS.CMS.FieldWidgets do
     for {name, label} <- entries(definition), is_binary(label), into: %{}, do: {name, label}
   end
 
-  # A link field or group sub-field renders inside its parent's row, which
-  # has no room for a choice of input: none, whatever its type.
+  # A top-level field offers what its type and settings do. A sub-field of a
+  # group or an item type (#2673) offers what its row input draws
+  # (`row_entries/2`). A link field sits on a connection's row, and an item
+  # type is a `:group` row of its own: none, whatever the type.
   defp entries(definition) do
-    if sub_field?(definition),
-      do: [],
-      else: definition |> Map.get(:field_type) |> entries(definition)
+    type = Map.get(definition, :field_type)
+
+    cond do
+      FieldDefinition.top_level?(definition) -> entries(type, definition)
+      row_cell?(definition) -> row_entries(type, definition)
+      true -> []
+    end
   end
+
+  # A row cell (`InspectorComponents.group_cell_input/1`) draws a select and a
+  # plain text through the top-level inputs, so they keep their choice. A
+  # slider's set and clear buttons name a top-level field, so a number has the
+  # number input alone: no choice. A sub-field is never `multiple`
+  # (`ClearMultiple`); a map saying so gets no choice rather than a list
+  # input's. Every other type (an item's reference picker, a media cell, a
+  # boolean) has none.
+  defp row_entries(type, definition) when type in [:select, :text] do
+    if Map.get(definition, :multiple) == true, do: [], else: entries(type, definition)
+  end
+
+  defp row_entries(_type, _definition), do: []
 
   defp entries(:select, definition) do
     cond do
@@ -204,5 +243,8 @@ defmodule KilnCMS.CMS.FieldWidgets do
 
   defp bare(names), do: Enum.map(names, &{&1, nil})
 
-  defp sub_field?(definition), do: not KilnCMS.CMS.FieldDefinition.top_level?(definition)
+  defp row_cell?(definition),
+    do:
+      not is_nil(Map.get(definition, :group_of_id)) and is_nil(Map.get(definition, :link_of_id)) and
+        is_nil(Map.get(definition, :flex_of_id))
 end

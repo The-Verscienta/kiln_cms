@@ -32,6 +32,11 @@ defmodule KilnCMSWeb.SecurityLogExportController do
   Cells go through `KilnCMSWeb.CSV`, which prefixes a leading `= + - @`, tab or
   carriage return with `'`: the actor label and the user agent are chosen by
   whoever made the request.
+
+  The last column, `metadata` (#2843), is the event's metadata as a JSON
+  object, filtered by `KilnCMSWeb.SecurityLog.metadata/2` like the page's
+  lines (only the keys its type allows today, values cut at the stored cap),
+  or `{}`. It is last so the columns before it keep their places.
   """
   use KilnCMSWeb, :controller
 
@@ -45,7 +50,8 @@ defmodule KilnCMSWeb.SecurityLogExportController do
   alias KilnCMSWeb.SecurityLog
 
   @page_size 500
-  @header ~w(time type actor target_type target_id ip user_agent)
+  # `metadata` (#2843) is last, so the columns before it keep their places.
+  @header ~w(time type actor target_type target_id ip user_agent metadata)
 
   # The body is a text/csv attachment, never a document.
   # sobelow_skip ["XSS.SendResp"]
@@ -204,18 +210,18 @@ defmodule KilnCMSWeb.SecurityLogExportController do
         :instance -> Security.list_instance_events!(args, opts)
       end
 
-    write_page(conn, first, 0)
+    write_page(conn, first, 0, scope)
   end
 
-  defp write_page(conn, page, rows) do
-    body = page.results |> Enum.map(&row/1) |> IO.iodata_to_binary()
+  defp write_page(conn, page, rows, scope) do
+    body = page.results |> Enum.map(&row(&1, scope)) |> IO.iodata_to_binary()
 
     case chunk(conn, body) do
       {:ok, conn} ->
         rows = rows + length(page.results)
 
         if page.more? and rows < ListScope.export_cap() do
-          write_page(conn, Ash.page!(page, :next), rows)
+          write_page(conn, Ash.page!(page, :next), rows, scope)
         else
           {conn, rows}
         end
@@ -226,7 +232,7 @@ defmodule KilnCMSWeb.SecurityLogExportController do
     end
   end
 
-  defp row(event) do
+  defp row(event, scope) do
     CSV.line([
       DateTime.to_iso8601(event.inserted_at),
       event.type,
@@ -234,7 +240,8 @@ defmodule KilnCMSWeb.SecurityLogExportController do
       event.target_type,
       event.target_id,
       event.ip,
-      event.user_agent
+      event.user_agent,
+      SecurityLog.metadata_json(event, scope)
     ])
   end
 end

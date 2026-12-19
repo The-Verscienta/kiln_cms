@@ -17,7 +17,7 @@ defmodule KilnCMS.Test.CheckoutHolderLog do
 
     1. finds the ownership proxy the waiter was queued on, the way
        `DBConnection.Ownership.Manager` routes a checkout: the first of the
-       waiter's callers (`opts[:caller]`, itself, its `$callers`) with a
+       waiter's callers (`opts[:caller]` or itself, then its `$callers`) with a
        checkout, else the shared-mode owner;
     2. reads the proxy's current `client`, `{holder, ref, checkout_stack}`;
     3. writes the holder's pid, current stacktrace, the stack it checked the
@@ -99,9 +99,8 @@ defmodule KilnCMS.Test.CheckoutHolderLog do
   end
 
   defp callers(opts) do
-    caller = Keyword.get(opts, :caller)
-    callers = [self() | Process.get(:"$callers", [])]
-    if is_pid(caller), do: [caller | callers], else: callers
+    # Match DBConnection.checkout: an explicit caller replaces self().
+    [Keyword.get(opts, :caller, self()) | Process.get(:"$callers") || []]
   end
 
   defp proxy_for(repo, callers) do

@@ -45,9 +45,25 @@ and are refused if they open its address.
    can bookmark or share a filtered view with another admin.
 
 The extra detail an event stores (the `metadata` in the table below, such as a
-sign-in method or an API key's name) is kept in the database but is not put in
-the CSV. The page shows it for three kinds of event only, as a small line
-under the event's badge:
+sign-in method or an API key's name) is shown under the event's badge (#2843),
+one labeled line per key, for example `Via: server console` and
+`Change: weakened` under **Two-step sign-in requirement changed**. It is also
+the last column of the CSV (see [Download the log as CSV](#download-the-log-as-csv)).
+
+- Only the keys the event's type may carry in this release are shown (the
+  `metadata` keys column below). A key an older release stored and no longer
+  allows, or any detail of a type this release does not know, is not shown.
+- Values are shown as text, never as markup, and at most 200 characters.
+- `via`, `change` and `level` values this release knows, and an
+  `ip_block_refused` event's `source: scanner_guard`, are translated (for
+  `second_factor_policy_changed`, `via: console` reads "server console", the
+  release command, and `via: admin` reads "an admin"); `true` and `false` read
+  **Yes** and **No**. Any other value is shown as stored.
+- An `ip_block_refused` event's `rule` is shown in full, like the row's IP
+  address. Only an alert, which leaves the site, masks it.
+
+Three kinds of event have their detail written as a sentence instead, and
+those keys are not repeated in the list:
 
 - Under a sign-in or a refused one: which second factor it passed, or which
   one the refused attempt came through ("Authenticator app", "Passkey" or
@@ -72,10 +88,11 @@ under the event's badge:
   | Account changed | The account's email address changed, or the account was erased, after the link was sent. | `account_changed` |
   | Couldn't lift the pause | The link was valid, but the sign-in counters could not be reached. The link is not used up; the person can try it again. | `unavailable` |
 
-  A `reason` a later release adds shows no line.
+  A `reason` a later release adds shows no line of its own; it is listed
+  with the rest of the metadata, as stored (`Reason: …`).
 
-Because the CSV has no metadata column, an export's details are on the page
-only: the CSV shows that someone exported content, and when, but not what.
+A two-step reset done on the server (`second_factor_reset` with
+`via: release`) says so in its label, so `via` is not listed under it either.
 
 ### What the page will not tell you
 
@@ -116,8 +133,9 @@ not fit, the line ends `and N more`.
 There is no filter on what the line says, so read down the filtered list. The
 entries are kept for the site's retention period like every other event (see
 [Set how long events are kept](#set-how-long-events-are-kept)); an export older
-than that is gone. The downloaded **CSV** of the log carries no metadata, so it
-lists the exports but not the line under them.
+than that is gone. The downloaded **CSV** of the log carries the same details in
+its `metadata` column, as JSON (`{"columns":"price,cost","format":"csv",…}`),
+so you can filter the file on `"include_private":true`.
 
 Things to know when reading it:
 
@@ -143,8 +161,18 @@ Things to know when reading it:
 
 The file holds what the page shows for the same filters, with these columns:
 `time` (ISO 8601, UTC), `type`, `actor` (the email), `target_type`,
-`target_id`, `ip`, `user_agent`. It opens in a spreadsheet with a byte-order
-mark so non-ASCII characters survive.
+`target_id`, `ip`, `user_agent`, `metadata`. It opens in a spreadsheet with a
+byte-order mark so non-ASCII characters survive.
+
+`metadata` (#2843) is the event's detail as a JSON object, with keys in
+alphabetical order, or `{}` when it has none, for example
+`{"change":"weakened","required_for":"none","via":"console"}`. It holds the
+same keys the page lists, filtered the same way (only the keys the type may
+carry in this release, values at most 200 characters), but every one of
+them, the ones the page writes as a sentence included, and values as stored
+rather than translated. It is the last column, so a script that reads the
+earlier columns by position keeps working; one that expects exactly seven
+columns needs updating.
 
 The export is bounded like the content-list export: at most the same number of
 rows (10,000 by default; `config :kiln_cms, :content_export, max_rows:`), and a
@@ -360,7 +388,7 @@ a type may carry only the keys below; anything else is dropped.
 | `invitation_revoked` | Invitation revoked | An admin revoked a pending invitation, or changed the tier or custom role of the person it names, or removed them, or added the address directly, which retires it | `role` |
 | `invitation_accepted` | Invitation accepted | Someone accepted an invitation to the site, whatever it changed: recorded beside the `role_granted` or `registration_approved` of the membership, and on its own when they already held the invited tier or a higher one. The person is the invitee | `outcome`, `role`, `via` |
 | `elevation_granted` | Temporary elevation granted | A time-boxed role was granted | `role`, `minutes`, `level`, `via` |
-| `api_key_created` | API key created | A key was minted, or a draft-write key was rotated into a new one | `name`, `scope`, `via`, `live_writes` |
+| `api_key_created` | API key created | A key was minted, or a draft-write key was rotated into a new one | `name`, `scope`, `via`, `live_writes`, `cidrs` |
 | `api_key_revoked` | API key revoked | A key was revoked by an admin, or when an invitation took over its unconfirmed account (a repeat revoke records nothing) | `name` |
 | `api_key_live_write` | Live change made with an API key | An API key created or changed a tag, category or tag group, or created, changed or deleted a payload link (`ContentLink`), on any surface: these are public the moment they commit. Every key, with or without [Live writes](mcp.md#live-writes); a person's own write in the console is not recorded. The person is the key's owner; the target is the record (target type `tag`, `category`, `tag_group` or `content_link`). Raises no security alert. See [API key live writes](#api-key-live-writes) | `key_id`, `key_name`, `surface`, `action`, `from_name`, `to_name`, `from_slug`, `to_slug`, `source_state`, `from_label`, `to_label` |
 | `sso_config_changed` | Single sign-on changed | The site's identity provider or a verified SSO domain was saved, verified or removed | `provider`, `change` |
@@ -373,6 +401,7 @@ a type may carry only the keys below; anything else is dropped.
 | `all_sessions_revoked_by_platform` | Everyone signed out on every site | A platform admin's [Sign everyone out on every site](account-administration.md#sign-everyone-out-on-every-site) reached this site: something signed out was bound to it (#3487). One per site reached, written after the sign-out commits, best effort. No person, no IP address and no user agent: who ran it is in the [instance log](#the-instance-log)'s `all_sessions_revoked_everywhere`, which only platform admins read. The target is the site (target type `organization`). Raises no security alert | `count` (this site's browser sessions and app tokens signed out; `0` when only a remember-me cookie or a two-factor hold was) |
 | `admin_access_refused` | Refused outside the admin allowlist | A request, page connection or collaboration connect from an address the site's [admin allowlist](admin-allowlist.md) does not list was refused. No person (the gate runs before anyone is known); the address is the event's IP. Sampled: see below | `surface` |
 | `admin_allowlist_changed` | Admin allowlist changed | An admin saved the site's [admin allowlist](admin-allowlist.md), including turning it off. The target is the list (target type `site_admin_allowlist`) | `state`, `count`, `added`, `removed`, `sign_in` |
+| `admin_allowlist_confirmed` | Admin allowlist confirmed | An admin confirmed a list that was waiting for confirmation, from an address it admits, and it now applies ([admin-allowlist.md](admin-allowlist.md#confirming-a-change-that-narrows-the-list)). The person is the confirming admin, who may not be the one who saved it. The target is the list (target type `site_admin_allowlist`) | `state`, `count`, `added`, `removed`, `sign_in` |
 | `admin_allowlist_overridden` | Admin allowlist changed from the server | An operator widened or cleared the list with [`KilnCMS.Release.admin_allowlist/1`](admin-allowlist.md#recovering-from-a-lock-out). No person and no IP address; the target is the site (target type `organization`) | `change`, `count` |
 | `sign_in_unlock_requested` | Sign-in unlock link sent | An [unlock link](account-administration.md#lift-a-sign-in-pause-by-email) was mailed to a paused account, asked for on `/sign-in/unlock` or through [`POST /api/auth/recovery`](api.md#start-an-account-recovery-from-your-app). Only once the mail is queued: a request that sends nothing records nothing. The person is the account mailed | `surface` |
 | `sign_in_unlocked` | Sign-in pause lifted by email | An unlock link was redeemed and the account's sign-in pause cleared. The person is the account | `was_locked` |
@@ -396,6 +425,7 @@ a type may carry only the keys below; anything else is dropped.
 | `api_key_reuse_detected` | Rotated API key used again | A draft-write key that had been rotated away was presented to `POST /api/keys/rotate` more than 120 seconds after its rotation, so two parties held it, and the live key of its lineage was revoked ([self-rotation](headless-consumer-guide.md#keeping-the-key-alive-self-rotation)). No person; the target is the presented key (target type `api_key`), the IP the request's. Raises the platform's `api_key_abuse` [alert](security-alerts.md) | `name`, `revoked` |
 | `ip_block_refused` | Blocked address refused | A request or socket connect from an address on the site's [block list](ip-blocking.md) was refused. **No IP address and no user agent**, and no person: nothing records a blocked address. Sampled: see below. Raises the site's `blocked_ip` [alert](security-alerts.md#blocked-addresses-raise-one-alert-per-window) unless the rule is a temporary one the scanner guard added, and is written even when the site turned that alert off | `rule`, `surface`, `source` |
 | `api_key_rate_limited` | API key hit a rate limit | An API key this server verified recently (it forgets a key 2.5 to 5 minutes after the key's last successful request there) went over a rate limit an API key can reach. No person (whoever presented it is not known to be the owner); the target is the key (target type `api_key`), the IP the request's. Sampled: see below. Raises the platform's `api_key_rate_limited` [alert](security-alerts.md#api-keys-over-a-rate-limit) | `name`, `bucket` |
+| `api_key_network_refused` | API key refused outside its networks | A key [bound to its own networks](api.md#api-keys-third-party-access) was presented from an address outside them, or from a socket that cannot see the client's address (#2494). The request got the `401` an unknown key gets. No person (whoever presented it is not known to be the owner); the target is the key (target type `api_key`), the IP the request's. At most one per key per alert window on each node. Raises no alert | `name`, `surface` |
 | `backup_downloaded` | Backup downloaded | A platform admin [downloaded one of a backup's local files](backups.md#download-the-files-of-a-backup) (part of #2225). Recorded once every check passed and before any byte is sent, once per download request, so a link used twice in its minute records two. A file that changed or went just before the send is not sent, and its event stays. In the instance log. The person is the admin; the target is the backup run (target type `backup_run`) | `stamp`, `file` (the file's name), `kind` (`db` or `media`), `bytes`, `node` (the node that served it) |
 | `backup_hold_released` | Backup hold released | A platform admin [released a failed operation's hold on a backup](backups.md#release-a-hold) (#2228), so the backup ages like any other. A hold that ends when its operation succeeds, or when nothing claims it, records no event. In the instance log. The person is the admin; the target is the hold (target type `backup_operation_hold`). Nothing starts a hold in this release, so there are none to release yet | `stamp`, `operation` (`empty_trash` or `delete_form`) |
 | `platform_alerts_changed` | Platform security alerts changed | A platform admin saved the platform's [security alert settings](security-alerts.md#turn-off-rate-limit-alerts-for-api-keys). In the [instance log](#the-instance-log), never a site's. The person is the admin; the target is the settings row (target type `platform_security_alerts`) | `disabled_kinds` |
@@ -434,8 +464,8 @@ prompt — and only a refused passkey step-up is `passkey`. The key is absent on
 a one-factor sign-in, and on any `sign_in_failed` that was not at the
 second-factor prompt (a wrong password, a human-verification refusal, a
 breached password). The page shows it as a sub-line under the event
-("Authenticator app", "Passkey" or "Recovery code"); like all metadata it is
-not in the CSV, whose columns are unchanged.
+("Authenticator app", "Passkey" or "Recovery code"), and the CSV carries it
+in the `metadata` column.
 
 On `content_exported` (#2377): `type` is the export's content type
 identifier, or `all` for all types; `format` is `csv` or `json`; `rows` is
@@ -515,7 +545,9 @@ written straight to the database and recorded nothing.
 For `api_key_created`, `via` is `rotate` when the key was minted by rotating
 its predecessor (absent for a key an admin minted), and `live_writes` is
 `true` when the key was minted with [Live writes](mcp.md#live-writes)
-(`false` otherwise; absent on a rotation, which only draft-write keys do). For
+(`false` otherwise; absent on a rotation, which only draft-write keys do).
+`cidrs` is how many networks the key is bound to (`0` for a key that works
+from anywhere), never the networks themselves. For
 `api_key_reuse_detected`, `name` is the presented key's name and `revoked` the
 number of live keys of its lineage the detection revoked; a lineage that is
 already dead records nothing.
@@ -534,7 +566,10 @@ added, and such an event raises no alert. It is absent for an admin's rule
 existed. For `api_key_rate_limited`, `name` is the key's name and
 `bucket` the rate limit it went over: `api`, `gql`, `media_upload`,
 `media_transform`, `plugin_endpoint`, or since #2809 `media_render`,
-`preview_api`, `unlock` or `feed_join`. For `platform_alerts_changed`,
+`preview_api`, `unlock` or `feed_join`. For `api_key_network_refused`, `name`
+is the key's name and `surface` where it was refused: `api` (JSON:API,
+GraphQL, `/mcp`, the change feed or the API docs), `rotate`
+(`POST /api/keys/rotate`) or `bridge` (`/ws/bridge`). For `platform_alerts_changed`,
 `disabled_kinds` is the platform alert kinds off after the save,
 comma-separated, or `none`.
 
@@ -565,15 +600,20 @@ For `admin_access_refused`, `surface` is where the refusal happened: `http`
 is not an event; it is only counted (see
 [admin-allowlist.md](admin-allowlist.md#when-the-list-cannot-be-read)).
 
-For `admin_allowlist_changed`, `state` is `on` or `off` after the save, `count`
-the number of entries after it, `added` and `removed` how many entries the
+For `admin_allowlist_changed`, `state` is `on` or `off` after the save,
+`pending` for a save that narrows the list and waits for confirmation (#2494;
+`count`, `added`, `removed` and `sign_in` then describe the waiting list), or
+`discarded` for an admin dropping a waiting list (the counts describe the list
+dropped). `count` is the number of entries after it, `added` and `removed` how many entries the
 save added and removed, and `sign_in` whether the list also gates sign-in
 after it (`restricted` or `open`, "Also restrict sign-in", #2493; absent on
 events from before that setting). The entries themselves are never recorded: an allowlist
 is often the admins' own home and office addresses, and the log keeps what it
 records for its whole retention. The page shows the current entries. This
 event replaces `org_setting_changed` for this setting, so a save is still
-exactly one event. For `admin_allowlist_overridden`, `change` is `cleared` or
+exactly one event. `admin_allowlist_confirmed` carries the same keys, with
+`state` `on`, `added` and `removed` counted against the list it replaced. A
+waiting list that lapses after 10 minutes records nothing. For `admin_allowlist_overridden`, `change` is `cleared` or
 `added` and `count` the number of entries after the change.
 
 For `second_factor_policy_changed`, `required_for` is who the requirement
@@ -806,6 +846,8 @@ minutes** across servers. The network is the sampling key only: it is hashed
 in the counter table and never stored as text. `api_key_rate_limited` is
 noted once per key and limit per window on each server, in memory, and
 capped at **1 per key and limit per 15 minutes** across servers.
+`api_key_network_refused` is noted once per key per window on each server and
+capped at **1 per key per 15 minutes** across servers.
 Each lockout is written once per subject and scope per 15 minutes (a locked
 account refuses every attempt until its window rolls, and one event says so).
 When a site has the `failed_sign_ins` [alert](security-alerts.md#failed-sign-ins-are-counted-per-site)
@@ -894,7 +936,7 @@ All sites write through `KilnCMS.Security.Recorder` (`record/2` in txn,
 | `invitation_revoked` | `Accounts.Invitation` `:revoke`, and `:retire` (#2452, from `Changes.RetirePendingInvitation` on `OrgMembership` `:update` and `:destroy`, and from `Invitations.AddOrInvite` when a direct add supersedes the invitation, both as `SystemActor.new(:invitations)`) | in txn (for a direct add, just after the membership commits); `role` is the invitation's tier; for `:retire`, the person is the admin who made the membership change or the add, or none when system code made it |
 | `invitation_accepted` | `KilnCMS.Accounts.Invitations.honour/4` (#2575), from `Invitation` `:accept_existing` (`Invitations.AcceptExisting`) and `User` `:register_with_invitation` and `:accept_invitation_with_password` (`Changes.AcceptInvitation`), and from single sign-on for an address with no account (#2450): a site's own provider (`KilnCMS.Accounts.SiteSso.Admission`) and the operator's (`User` `:register_with_sso`, `Changes.RegisterWithSso`) | in txn, after the membership and the consume; `outcome` is `joined`, `raised` or `already_member`; `role` is the tier the invitee now holds; `via` is `link` (the mailed token) or `sso` (a single sign-on); target is the invitation; a refused or rolled-back accept records nothing |
 | `elevation_granted`, and `role_revoked` when cleared early or when a live admin grant is replaced by a lower one | `lib/kiln_cms/security/changes/record_elevation.ex`, on `User` and `OrgMembership` `:grant_temporary_role` | in txn; `minutes` until it lapses; `level`; `change: "grant_revoked"` on the `role_revoked` |
-| `api_key_created` | `Accounts.ApiKey` `:create` and `:rotate` (`lib/kiln_cms/accounts/api_key.ex`) | in txn; `name`, `scope` (the key's `access`), `live_writes` from `:create`, and `via: "rotate"` from `:rotate`; never the key or its hash |
+| `api_key_created` | `Accounts.ApiKey` `:create` and `:rotate` (`lib/kiln_cms/accounts/api_key.ex`) | in txn; `name`, `scope` (the key's `access`), `live_writes` from `:create`, and `via: "rotate"` from `:rotate`; `cidrs`, the count of `allowed_cidrs`, from both; never the key, its hash or its networks |
 | `api_key_revoked` | `Accounts.ApiKey` `:revoke` and `:retire_rotated`; `:revoke` is also called by `Changes.ForgetPriorCredentials` (#2453) for each live key of an account an invitation takes over, with no person | in txn; only when the key was not already revoked; target is the key |
 | `api_key_live_write` | `lib/kiln_cms/cms/changes/record_api_key_live_write.ex` (`KilnCMS.CMS.Changes.RecordApiKeyLiveWrite`), on the taxonomy resources' `:create` and `:update` (`use KilnCMS.CMS.Taxonomy`, `lib/kiln_cms/cms/taxonomy.ex`: `Tag`, `Category`, `TagGroup`) and on `CMS.ContentLink` `:create_link`, `:update_link` and `:destroy_link` (`lib/kiln_cms/cms/content_link.ex`) | in txn, through `KilnCMS.Security.Changes.Record`; only when the actor is an API-key user. Has an atomic form for `Category`'s atomic `:update`, and declines it when the row was not loaded (a bulk update, as the `/mcp` `update_*` tools run), since `from_*` is read off the row |
 | `sso_config_changed` | `CMS.SiteSsoProvider` (every write, via the `audit: :sso_config` option of `use KilnCMS.CMS.OrgSettings`, `lib/kiln_cms/cms/site_sso_provider.ex`), and `CMS.SiteSsoDomain` `:add`, `:verify`, `:remove` (`lib/kiln_cms/cms/site_sso_domain.ex`) | in txn; never the issuer, client id, secret or domain |
@@ -906,6 +948,7 @@ All sites write through `KilnCMS.Security.Recorder` (`record/2` in txn,
 | `socket_session_ended` | `lib/kiln_cms_web/graphql_socket.ex`: `record_session_ended/1`, when the signed-in socket's own re-check (`SocketSession.verdict/2`) returns `:signed_out` and closes the socket | sampled, after commit, in the socket process (outside any transaction); tenant is the site the socket connected to; the user id is captured at connect and the row resolved fresh at emit (an account anonymized mid-socket is not logged with a stale email); target type `session`, no target id; no jti (it would leak the session id into an event that names the session only by type); `surface: "gql"` |
 | `admin_access_refused` | `KilnCMSWeb.AdminAllowlist.record_refusal/4`, called from `lib/kiln_cms_web/plugs/admin_allowlist.ex` (`surface` `http` or `api`) and from `lib/kiln_cms_web/admin_allowlist.ex`: the LiveView `on_mount` (`live`) and `check_connect/2`, from the collab socket's `connect/3` in `lib/kiln_cms_web/channels/collab_socket.ex` (`collab`) | sampled, after commit; only for an address not on the list, never for a list that could not be read |
 | `admin_allowlist_changed` | `lib/kiln_cms/cms/changes/record_admin_allowlist_change.ex`, on `CMS.SiteAdminAllowlist` `:save` and `:update` (the `audit: {:change, ...}` option of `use KilnCMS.CMS.OrgSettings`) | in txn; only when the actor is a user. The previous list is read in the same transaction; if it cannot be read the save fails |
+| `admin_allowlist_confirmed` | `lib/kiln_cms/cms/changes/confirm_pending_admin_allowlist.ex`, on `CMS.SiteAdminAllowlist` `:confirm_pending`, run by `KilnCMSWeb.AdminAllowlistController` (`POST /editor/admin-allowlist/confirm`) | in txn; only when the actor is a user. The discard (`:discard_pending`, `discard_pending_admin_allowlist.ex`) records `admin_allowlist_changed` the same way, only when a live pending list was dropped |
 | `admin_allowlist_overridden` | `lib/kiln_cms/cms/changes/operator_override_admin_allowlist.ex`, on `CMS.SiteAdminAllowlist` `:operator_override`, run by `KilnCMS.Release.admin_allowlist/1` | in txn: if the event cannot be written the list does not change |
 | `sign_in_unlock_requested` | `lib/kiln_cms/accounts/sign_in_unlock.ex`: the request's background task, via `AuthEvents.sign_in_unlock_requested/2`, once `SendSignInUnlock` has queued the mail | after commit, off the request path; tenant is the site the request was made on; `surface: "browser"`, or `"api"` when `KilnCMS.Accounts.RecoveryRequest` put `recovery_surface: "api"` in the context |
 | `sign_in_unlocked` | `sign_in_unlock.ex`: `redeem/2`, once the counter was cleared and then the token's atomic revoke succeeded (`AuthEvents.sign_in_unlocked/3`); also when the revoke failed for a reason other than a concurrent redeem, since the pause was lifted (#2511) | after commit; `was_locked` |
@@ -924,6 +967,7 @@ All sites write through `KilnCMS.Security.Recorder` (`record/2` in txn,
 | `api_key_reuse_detected` | `lib/kiln_cms/accounts/api_key_reuse.ex`: `check/2`, called by `KilnCMSWeb.ApiKeyRotationController` with the request context, after the lineage's live keys are revoked | `Recorder.record/2` outside any transaction, with `alert_required: true`: if its `api_key_abuse` alert cannot be claimed the event is not written either, and when the event is not written the platform admins get the plain reuse email instead |
 | `ip_block_refused` | `lib/kiln_cms/security/blocked_ip_alert.ex`: `note/5`, called by `KilnCMSWeb.Plugs.IpBlock` (`surface` `http`) and by `KilnCMSWeb.IpBlock.check_connect/2`, from its LiveView `on_mount` (`live`) and the `/ws/gql`, `/ws/collab` and `/ws/bridge` connects (`gql`, `collab`, `bridge`), with the rule and source `IpBlocklist.match/2` returned. Never by `IpBlocklist.blocked?/2`, which the scanner guard also asks | sampled, after commit, off the request path (a task under `KilnCMS.TaskSupervisor`); in-memory gates first; `request: nil`, so no IP or user agent |
 | `api_key_rate_limited` | `lib/kiln_cms/security/api_key_trip.ex`: `note/2`, called from the refusal branch of `KilnCMSWeb.Plugs.RateLimit` and `KilnCMSWeb.Plugs.GraphqlBatchLimit` for the `api`, `gql`, `media_upload`, `media_transform`, `plugin_endpoint`, `preview_api` and `unlock` buckets, from `KilnCMSWeb.MediaTransformController` for `media_render` and from `KilnCMSWeb.FeedStream.JoinBudget` for `feed_join` (#2809) | sampled, after commit, off the request path; only for a key in the node's verified-key cache (filled by `KilnCMSWeb.Plugs.ApiKeyAuth` and, on `/mcp`, by `KilnCMSWeb.Plugs.RememberApiKey` after `KilnCMSWeb.Plugs.RequireApiKey` verified the key), reloaded and still valid; tenant from `ApiKeyTrip.owner_org_id/1`; `user: nil` |
+| `api_key_network_refused` | `lib/kiln_cms/security/api_key_network.ex`: `refuse/3`, called from `KilnCMSWeb.Plugs.ApiKeyAuth.verify_key/3` (`api`), `KilnCMSWeb.ApiKeyRotationController` (`rotate`) and `KilnCMSWeb.BridgeSocket` (`bridge`) | sampled, after commit, off the request path; gated per node by `KilnCMSWeb.RateLimit` to one per key per alert window; tenant from `ApiKeyTrip.owner_org_id/1`; `user: nil` |
 | `platform_alerts_changed` | `KilnCMS.Security.Changes.Record` on `Security.PlatformAlertSettings` `:save` (`lib/kiln_cms/security/platform_alert_settings.ex`), called from the Security alerts page | in txn, with the save: if the event cannot be written the setting does not change; `scope: :instance`. A save that turns a kind off also writes a platform notice in the same transaction (`Changes.NoticePlatformAlertSettings`, #2811); if the notice cannot be written, the event rolls back with the save |
 | `all_sessions_revoked_everywhere` | `lib/kiln_cms/accounts/sign_out_everyone.ex`: `run/3`, the `:sign_out_everyone` action of `Accounts.InstanceSessions`, called from `/editor/sessions` | in txn, with the revocation: if the event cannot be written, or `Recorder.record/2` returns `:skipped`, nothing is signed out (`Accounts.Errors.SignOutNotRecorded`); `scope: :instance`. The platform notice is written after it in the same transaction (`AlertGate.insert_platform_notice!/1`, #3487); if the notice cannot be written, the event rolls back with the sign-out (`Accounts.Errors.SignOutNotAnnounced`) |
 | `restore_hold_approved` | `KilnCMS.Security.Changes.Record` on `User` `:approve_restore_hold` (`lib/kiln_cms/accounts/user.ex`; the hold lifted by `KilnCMS.Accounts.Changes.ApproveRestoreHold`), called from the account's page under **Accounts** | in txn, with the approval: if the event cannot be written the account stays held; `scope: :instance`. The password-link email is sent after the commit, and a failure to send it does not undo the approval or the event |

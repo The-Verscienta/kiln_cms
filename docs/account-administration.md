@@ -1412,7 +1412,7 @@ their address and registered more than that many days ago, oldest first:
 Since the job runs once a day, a row can wait up to a day longer than the
 number you set.
 
-#### When an applicant turned away confirms later
+### When an applicant turned away confirms later
 
 A row the expiry rejected goes back to waiting in one of two ways. Neither
 touches a row one of you rejected: only an admin approving it undoes that

@@ -236,4 +236,76 @@ ensure_content.(
   end
 )
 
+# --- Browser E2E only: an account with a passkey (#2829) --------------------
+
+# `e2e/tests/sign_in_passkey_step_up.spec.js` signs in as this account and
+# completes the second-factor prompt with its passkey, from a virtual
+# authenticator holding the private half of the key below. Its own account,
+# never the demo admin's: the e2e database is shared by every spec and kept
+# between runs, and a second factor on the admin would put every other journey
+# behind a code prompt.
+#
+# The key pair is a TEST-ONLY P-256 key made for this spec. Its private half is
+# in the spec, in the repository, so it guards nothing; it exists only in the
+# `:e2e` database and is never seeded anywhere else. The authenticator app is
+# enrolled too (a random secret the spec never needs), so the prompt is the
+# code prompt with the passkey offered beside it.
+if Mix.env() == :e2e do
+  alias KilnCMS.Accounts.Passkey
+
+  passkey_email = "passkey@kiln.test"
+  # base64url of "kiln-e2e-passkey"; the spec hands the same id to the
+  # authenticator.
+  passkey_credential_id = "a2lsbi1lMmUtcGFzc2tleQ"
+
+  passkey_user =
+    case Accounts.get_user_by_email(passkey_email, not_found_error?: false, authorize?: false) do
+      {:ok, nil} ->
+        IO.puts("  created editor user with a passkey: #{passkey_email}")
+
+        Ash.Seed.seed!(User, %{
+          email: passkey_email,
+          name: "Passkey Editor",
+          hashed_password: Bcrypt.hash_pwd_salt("kilnpasskey123"),
+          confirmed_at: DateTime.utc_now(),
+          role: :editor,
+          totp_secret: KilnCMS.Accounts.Totp.generate_secret(),
+          totp_confirmed_at: DateTime.utc_now()
+        })
+
+      {:ok, user} ->
+        IO.puts("  editor user with a passkey already exists: #{passkey_email}")
+        user
+    end
+
+  case Accounts.get_passkey_by_credential_id(passkey_credential_id,
+         authorize?: false,
+         not_found_error?: false
+       ) do
+    {:ok, nil} ->
+      # The ES256 COSE key, as `KilnCMS.Accounts.WebAuthn.register_passkey/4`
+      # stores the map Wax decodes from an attestation.
+      cose_key = %{
+        1 => 2,
+        3 => -7,
+        -1 => 1,
+        -2 => Base.decode16!("45162E5C9D2519F0FADA1FFA81A77252459EA3209371C006068B96223F6D25BC"),
+        -3 => Base.decode16!("0398C2FDEDCBDE223CE220772202689560FA398A01EFB5FA1B718B543A190CC6")
+      }
+
+      Ash.Seed.seed!(Passkey, %{
+        user_id: passkey_user.id,
+        name: "E2E virtual authenticator",
+        credential_id: passkey_credential_id,
+        public_key: :erlang.term_to_binary(cose_key),
+        sign_count: 0
+      })
+
+      IO.puts("  registered the e2e passkey for #{passkey_email}")
+
+    {:ok, _passkey} ->
+      IO.puts("  e2e passkey already registered")
+  end
+end
+
 IO.puts("Seeding complete.")

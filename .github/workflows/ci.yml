@@ -2010,6 +2010,149 @@ jobs:
       - name: Run the qpdf-tagged tests
         run: mix test test/kiln_cms/document_processor_test.exs --only qpdf
 
+  # The ML-KEM tests (backup encryption's hybrid age vectors, X-Wing, key mode
+  # and sealing; #2224, #3824) skip everywhere above: setup-beam's OTP is built
+  # against Ubuntu 24.04's OpenSSL 3.0, and OTP's crypto NIF decides at COMPILE
+  # time whether it offers ML-KEM (#3817). The release image's builder is
+  # `hexpm/elixir` on Debian trixie, whose OpenSSL is 3.5, so this job runs
+  # them in that exact image (#3851). Its tag comes from the Dockerfile's own
+  # ARGs, so the job tests what the release runs and can't drift from it.
+  # KILN_REQUIRE_ML_KEM makes test_helper.exs fail the run when the image has
+  # no ML-KEM, rather than skip every test this job exists for.
+  ml_kem_image:
+    name: ML-KEM builder image (from the Dockerfile)
+    runs-on: ubuntu-24.04
+    outputs:
+      image: ${{ steps.tag.outputs.image }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: Dockerfile
+          sparse-checkout-cone-mode: false
+
+      - name: Read the builder tag from the Dockerfile's ARGs
+        id: tag
+        run: |
+          arg() {
+            value=$(sed -n "s/^ARG $1=\(.*\)$/\1/p" Dockerfile | head -1)
+            if [ -z "$value" ]; then
+              echo "::error file=Dockerfile::no ARG $1 found"
+              exit 1
+            fi
+            printf '%s' "$value"
+          }
+          elixir=$(arg ELIXIR_VERSION)
+          otp=$(arg OTP_VERSION)
+          debian=$(arg DEBIAN_VERSION)
+          image="hexpm/elixir:${elixir}-erlang-${otp}-debian-${debian}"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          echo "Builder image: $image"
+
+  # NOT a required check yet, same posture as `qpdf_metadata_stripping`: a
+  # container job whose failure can come from the image, not the change.
+  # Promote it by adding it to `ci.needs` once its pass rate is known.
+  ml_kem:
+    name: ML-KEM tests (release builder, OpenSSL 3.5)
+    runs-on: ubuntu-24.04
+    needs: ml_kem_image
+    container:
+      image: ${{ needs.ml_kem_image.outputs.image }}
+
+    services:
+      postgres:
+        # Same image as `build`'s service, for the `vector` extension.
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      MIX_ENV: test
+      # Inside a `container:`, a service is reached by its name.
+      POSTGRES_HOST: postgres
+      KILN_REQUIRE_ML_KEM: "1"
+
+    steps:
+      # The slim builder has no git (checkout), no C toolchain (NIF deps) and
+      # no CA bundle (deps.get). `postgresql-client` is trixie's 17: the
+      # encrypted backup tests really run pg_dump against the pg16 service,
+      # and a client newer than the server is what pg_dump accepts.
+      - name: Install git, build-essential, CA certificates and the Postgres client
+        timeout-minutes: 10
+        run: |
+          apt_get() {
+            apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 \
+              -o Acquire::https::Timeout=30 -o DPkg::Lock::Timeout=120 "$@"
+          }
+          apt_get update -qq
+          apt_get install -y --no-install-recommends \
+            git build-essential ca-certificates postgresql-client
+
+      - uses: actions/checkout@v7
+
+      # Before anything is compiled: the image's own OTP says what it offers.
+      # The same check test_helper.exs makes, here so a builder without
+      # ML-KEM fails in seconds and says so plainly.
+      - name: Check this OTP offers ML-KEM-768
+        run: |
+          erl -noshell -eval '
+            Info = crypto:info_lib(),
+            Kems = proplists:get_value(kems, crypto:supports(), []),
+            io:format("~p~nKEMs: ~p~n", [Info, Kems]),
+            case lists:member(mlkem768, Kems) of
+              true -> halt(0);
+              false -> io:format("no mlkem768 in crypto:supports(kems)~n"), halt(1)
+            end.'
+
+      # Same lift as the other jobs and the Dockerfile (OTP 29.1.1's httpc
+      # header cap fails precompiled-NIF downloads from GitHub).
+      - name: Lift httpc's header limit (OTP 29.1.1)
+        run: |
+          script="$GITHUB_WORKSPACE/rel/docker/httpc_header_limit.escript"
+          if [ -f "$script" ]; then escript "$script"; else echo "::notice::no $script in this checkout; httpc left stock"; fi
+
+      - name: Cache deps and _build
+        uses: actions/cache@v6
+        with:
+          path: |
+            deps
+            _build
+          key: ${{ runner.os }}-mlkem-mix-${{ hashFiles('Dockerfile') }}-${{ hashFiles('mix.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-mlkem-mix-${{ hashFiles('Dockerfile') }}-
+
+      - name: Install dependencies
+        run: |
+          mix local.hex --force
+          mix local.rebar --force
+          mix deps.get
+
+      - name: Compile dependencies (retrying a failed download)
+        run: sh rel/docker/retry_download.sh mix deps.loadpaths
+
+      # Every test file that gates on `Crypt.available?/0`, plus the crypto
+      # capability checks. A test skipped here for another reason (a real
+      # `age` binary, running as root) still skips; one gated on ML-KEM can't.
+      - name: Run the ML-KEM tests
+        run: |
+          mix test \
+            test/kiln_cms/backups/crypt_test.exs \
+            test/kiln_cms/backups/crypt_testkit_test.exs \
+            test/kiln_cms/backups/crypt_config_test.exs \
+            test/kiln_cms/backups/seal_test.exs \
+            test/kiln_cms/backups/encrypted_backup_test.exs \
+            test/kiln_cms/backups/before_migrate_encrypted_test.exs \
+            test/kiln_cms/backups/verify_test.exs \
+            test/kiln_cms/backups/restore/decrypt_test.exs \
+            test/kiln_cms/crypto \
+            test/kiln_cms/security/posture/checks/post_quantum_test.exs
+
   # scripts/optimize_home_images.sh resizes with sips on macOS and with
   # ImageMagick everywhere else, and until #2461 the ImageMagick branch had
   # never run: `image_width` called `convert identify`, which ImageMagick 6

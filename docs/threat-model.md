@@ -4424,7 +4424,7 @@ because other files cite them by number.
 
    **1.0 verdict (decided, #1535): still accepted at 1.0 (correct the
    arithmetic).** Detection is in `KilnCMSWeb.Plugs.ClientIp`
-   (`lib/kiln_cms_web/plugs/client_ip.ex:226-232`, a once-per-node warning that
+   (`warn_once_if_forwarded/1` in `lib/kiln_cms_web/plugs/client_ip.ex`, a once-per-node warning that
    names the fix). Honouring forwarding headers without a trusted list would be
    the worse bug. The arithmetic had drifted: #747 doubled `:auth` to 40/min
    (`lib/kiln_cms_web/rate_limit.ex:28`), so a successful browser sign-in

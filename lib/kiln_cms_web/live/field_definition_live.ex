@@ -465,8 +465,10 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
     params = drop_default_on_type_change(params, lf.form)
     conds = ConditionsBuilder.apply_params(lf.conds, params["conditions"], lf.cond_siblings)
 
+    # Through `validate_definition/2`, as a field's own form: a widget card
+    # (#2673) the changed settings no longer offer leaves the page with them.
     form =
-      AshPhoenix.Form.validate(
+      validate_definition(
         lf.form,
         params |> link_params(lf) |> put_link_rules(lf, conds, params["field_type"])
       )
@@ -490,7 +492,11 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
       |> link_params(lf, socket.assigns)
       |> put_link_rules(lf, conds, params["field_type"])
 
-    case AshPhoenix.Form.submit(lf.form, params: submitted) do
+    # Validated first so a widget the saved settings don't offer is dropped
+    # (`validate_definition/2`, #2673); the submit then writes those params.
+    form = validate_definition(lf.form, submitted)
+
+    case AshPhoenix.Form.submit(form, params: nil) do
       {:ok, _link} ->
         {:noreply,
          socket
@@ -6208,6 +6214,10 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
       <.options_field form={@form} id={"#{@id}-options"} />
       <.default_field form={@form} />
       <.validation_field form={@form} id={"#{@id}-validation"} nested? />
+      <%!-- A row's own editor input (#2673): a select's radios or buttons, a
+            plain text's one line. A link field draws inside a connection's
+            row and has none. --%>
+      <.widget_field :if={@group?} form={@form} id={"#{@id}-widget"} />
       <.item_bounds_fieldset
         :if={@open.kind == :item and flexible?(@form)}
         form={@form}

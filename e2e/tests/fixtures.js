@@ -139,6 +139,11 @@ async function newGuardedContext(browser) {
 // Demo admin + editor seeded by priv/repo/seeds.exs (mix e2e.setup).
 const ADMIN = { email: "admin@kiln.test", password: "kilnadmin123" };
 const EDITOR = { email: "editor@kiln.test", password: "kilneditor123" };
+// An editor with the authenticator app and a passkey, seeded for the e2e
+// database only (#2829). Signing in as it stops at the second-factor prompt,
+// so it is never a stand-in for EDITOR; `sign_in_passkey_step_up.spec.js`
+// holds the passkey's test-only private key.
+const PASSKEY_EDITOR = { email: "passkey@kiln.test", password: "kilnpasskey123" };
 
 async function signInAs(page, { email, password }) {
   await page.goto("/sign-in");
@@ -385,6 +390,7 @@ module.exports = {
   newGuardedContext,
   ADMIN,
   EDITOR,
+  PASSKEY_EDITOR,
   signInAsAdmin,
   signInAsEditor,
   newDraftPage,

@@ -27,6 +27,9 @@ the first decides (`KilnCMSWeb.Plugs.RequireApiKey`, #2632). Mint keys at `/edit
 user, bounded by its `access` scope. A site's
 [two-step sign-in requirement](two-factor-auth.md#requiring-two-step-sign-in-on-a-site)
 never applies to a key: it keeps working for an owner the site holds.
+A key [bound to its own networks](api.md#api-keys-third-party-access) is
+answered with the same `401` from any other address (#2494), so mint an LLM
+client's key with the networks of the machine it runs on when you know them.
 
 | Key `access`  | Owner role | What the LLM can do over `/mcp`                          |
 | ------------- | ---------- | -------------------------------------------------------- |

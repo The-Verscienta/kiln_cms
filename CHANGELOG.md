@@ -72,6 +72,18 @@ Every summary line below that was shortened links to its own entry there.
 - **One migration adds a nullable `api_keys.last_used_at` column. Existing keys start with no recorded use, so right after the upgrade the security posture's API keys check shows every key created more than 90 days ago as unused (Review) until that key's next request.**
   No new setting, nothing breaking.
   ([#2523](https://github.com/The-Verscienta/kiln_cms/issues/2523) · [long form](docs/changelog/unreleased.md#api-key-last-used-upgrade))
+- **A saved admin allowlist that narrows the list now waits to be confirmed from an address on the new list within 10 minutes; a script that calls `CMS.save_site_admin_allowlist` gets a held save and must follow it with `CMS.confirm_site_admin_allowlist` (or use the release task).**
+  One expand-only migration adds three nullable `pending_*` columns. Rolling back ignores a pending list and keeps enforcing the active one.
+  ([#2494](https://github.com/The-Verscienta/kiln_cms/issues/2494) · [long form](docs/changelog/unreleased.md#admin-allowlist-confirm-upgrade))
+- **An API key bound to networks is checked against the resolved client address: behind a proxy set `TRUSTED_PROXIES` or `CLIENT_IP_HEADER` before binding one, or every bound key is refused; on Fly.io and App Platform the bridge socket also needs `CLIENT_IP_HEADER`.**
+  Rolling back fails open: a bound key works from anywhere again, so revoke such keys first if the binding matters. One expand-only migration adds `api_keys.allowed_cidrs`.
+  ([#2494](https://github.com/The-Verscienta/kiln_cms/issues/2494) · [long form](docs/changelog/unreleased.md#api-key-networks-upgrade))
+- **A field sync file that sets a `widget` on a group or flexible item sub-field can't be imported by 1.17.x or older; set those sub-fields' `"widget"` to `null` before moving the file to an older build.**
+  No migration.
+  ([#2673](https://github.com/The-Verscienta/kiln_cms/issues/2673) · [long form](docs/changelog/unreleased.md#sub-field-editor-inputs-upgrade))
+- **Both security log CSV downloads gain an eighth, trailing `metadata` column; a script that reads the CSV by position keeps working, one that expects exactly seven columns must allow the eighth.**
+  No migration.
+  ([#2843](https://github.com/The-Verscienta/kiln_cms/issues/2843) · [long form](docs/changelog/unreleased.md#security-log-metadata-upgrade))
 - **Two migrations add nullable columns, `site_registration.expire_unconfirmed_after_days` and `org_memberships.expired_at`, and a new daily job is scheduled by default (`KILN_REGISTRATION_EXPIRY_CRON`, `20 4 * * *`; `false` turns it off). It does nothing on a site until a standing admin sets the days.**
   A node on the previous release neither shows the setting nor runs the job; rolling back stops the expiry and the re-queue, and rows already rejected stay rejected.
   ([#2515](https://github.com/The-Verscienta/kiln_cms/issues/2515) · [long form](docs/changelog/unreleased.md#registration-expiry-upgrade))
@@ -93,6 +105,16 @@ Every summary line below that was shortened links to its own entry there.
   ([#2679](https://github.com/The-Verscienta/kiln_cms/issues/2679) · [long form](docs/changelog/unreleased.md#list-field-columns))
 - **Formulas, title templates and slug patterns read list fields: `sum`, `avg` (new), `min`, `max` and `count` (new) use every item, and text joins the items with ", ".**
   ([#2682](https://github.com/The-Verscienta/kiln_cms/issues/2682) · [long form](docs/changelog/unreleased.md#formulas-read-lists))
+- **Admin allowlist: a save that would narrow the list waits for a confirmation sent from an address on the new list, and lapses after 10 minutes if nobody confirms it, so a list that would lock the saver out no longer applies at once.**
+  Widening the list or turning it off still applies immediately.
+  ([#2494](https://github.com/The-Verscienta/kiln_cms/issues/2494) · [long form](docs/changelog/unreleased.md#admin-allowlist-confirm))
+- **API keys can be bound to their own networks: from any other address the key is refused exactly as an invalid key is, and the security log records `api_key_network_refused`.**
+  Up to 100 addresses or ranges, set when the key is created; a key with none works from anywhere, as before.
+  ([#2494](https://github.com/The-Verscienta/kiln_cms/issues/2494) · [long form](docs/changelog/unreleased.md#api-key-networks))
+- **Redirects can be exported and imported as CSV from `/editor/redirects`, with a dry-run preview and per-row errors; import adds or repoints and never deletes.**
+  ([#2260](https://github.com/The-Verscienta/kiln_cms/issues/2260) · [long form](docs/changelog/unreleased.md#redirects-csv))
+- **Group and flexible item sub-fields can choose their editor input: a select as radio buttons or a row of buttons, plain text on one line.**
+  ([#2673](https://github.com/The-Verscienta/kiln_cms/issues/2673) · [long form](docs/changelog/unreleased.md#sub-field-editor-inputs))
 - **Registrations → Settings can turn away unconfirmed registrations after 1 to 365 days: once a day, waiting rows whose applicant never confirmed their address are rejected, the account always kept and nobody emailed. Only a standing admin may set it.**
   Each row records `registration_rejected` with no person and the new metadata key `expired` `true`.
   ([#2515](https://github.com/The-Verscienta/kiln_cms/issues/2515) · [long form](docs/changelog/unreleased.md#registration-expiry))
@@ -104,6 +126,10 @@ Every summary line below that was shortened links to its own entry there.
 
 - **A formula, title template or slug pattern that reads a list field used to skip it as empty; it now reads the items. Stored values are not backfilled: each record picks up the new value on its next save.**
   ([#2682](https://github.com/The-Verscienta/kiln_cms/issues/2682) · [long form](docs/changelog/unreleased.md#formulas-read-lists-change))
+- **The site and instance security logs now show each event's details (such as `via: console`, `change: weakened`) under its row, and both security log CSV downloads gain a trailing `metadata` column (JSON).**
+  ([#2843](https://github.com/The-Verscienta/kiln_cms/issues/2843) · [long form](docs/changelog/unreleased.md#security-log-metadata))
+- **The second-factor code prompts no longer read the account's passkeys on each code; no visible change.**
+  ([#2829](https://github.com/The-Verscienta/kiln_cms/issues/2829) · [long form](docs/changelog/unreleased.md#code-resolve-reads-no-passkeys))
 - **On a site that erases unconfirmed applicants it rejects, the reject dialogs now say whether each account is erased or kept (Reject selected: how many of each); a row the dialog said is kept is never erased.**
   ([#2515](https://github.com/The-Verscienta/kiln_cms/issues/2515) · [long form](docs/changelog/unreleased.md#reject-dialog-predicts-erasure))
 - **A registration notice or security log retention notice opens in place in the bell and the inbox when read on the console it links to, instead of a full page load.**

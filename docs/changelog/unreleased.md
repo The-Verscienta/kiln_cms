@@ -26,6 +26,30 @@ carries the reasoning.
   - Existing keys start with no recorded use, so until each key's next request the security posture's **API keys** check counts it from its creation date. Right after the upgrade, every key created more than 90 days ago shows as unused and the check reads **Review**; each key clears on its next request.
   - No new setting, nothing breaking. See the [API key entry](#api-key-last-used).
 
+<a id="admin-allowlist-confirm-upgrade"></a>
+
+- **A narrowing admin allowlist save now waits for a confirmation (#2494).** An admin who saves a list that leaves out a network the current list allows (or turns the list on, or turns on **Also restrict sign-in**) must click **Confirm new list** from an address on the new list within 10 minutes, or the change lapses.
+  - **Scripts.** Code that saves the list through `KilnCMS.CMS.save_site_admin_allowlist` now gets a held save for a narrowing list. Follow it with `KilnCMS.CMS.confirm_site_admin_allowlist`, or use the operator release task (`KilnCMS.Release.admin_allowlist/1`), which acts on the active list and clears a pending one.
+  - **Migration.** One expand-only migration adds three nullable columns to `site_admin_allowlist`: `pending_cidrs`, `pending_restrict_sign_in` and `pending_at`. No new setting.
+  - **Rollback** is safe: an older release ignores a pending list and keeps enforcing the active one. See the [Added entry](#admin-allowlist-confirm).
+
+<a id="api-key-networks-upgrade"></a>
+
+- **API keys bound to networks need the real client address (#2494).** Binding a key is opt-in, so nothing changes until a key is created with networks. One expand-only migration adds `api_keys.allowed_cidrs` (text array, not null, default empty).
+  - **Behind a proxy,** a key's networks are checked against the address the server resolves for the request. Set `TRUSTED_PROXIES` or `CLIENT_IP_HEADER` before binding a key, or every bound key is refused, because each request appears to come from the proxy ([deploy-platforms.md](../deploy-platforms.md#client-addresses-and-rate-limiting)).
+  - **Fly.io and DigitalOcean App Platform:** without `CLIENT_IP_HEADER` set and honoured, the `/ws/bridge` socket can't see the client address, and a bound key is refused there. HTTP surfaces work when `TRUSTED_PROXIES` or `CLIENT_IP_HEADER` resolves the client.
+  - **Rollback fails open:** a release older than this one ignores the networks, so a bound key works from anywhere again. Revoke such keys before rolling back if the binding matters. See the [Added entry](#api-key-networks).
+
+<a id="sub-field-editor-inputs-upgrade"></a>
+
+- **A field sync file with a sub-field `widget` can't be imported by an older build (#2673).** 1.17.x and older offer a group or flexible item sub-field no editor input, so they refuse such a file with *this field has no choice of editor input* on the sub-field's path, and write nothing. A site that never picks one exports `"widget": null` on every sub-field, which every release reads.
+  - To move a file to an older build, set the sub-fields' `"widget"` to `null` first: *Editor inputs (`widget`)* in [field-sync.md](../field-sync.md) has a `jq` recipe. See also [Moving a file to an older build](../field-sync.md#moving-a-file-to-an-older-build).
+  - An older release reading a stored sub-field widget draws the default input and clears the widget the next time the sub-field is saved in its admin. No migration. See the [Added entry](#sub-field-editor-inputs).
+
+<a id="security-log-metadata-upgrade"></a>
+
+- **Both security log CSV downloads gain an eighth column, `metadata` (#2843).** It is the last column, so a script that reads the CSV by position keeps working; one that expects exactly seven columns must allow the eighth. No migration, no setting. See the [Changed entry](#security-log-metadata).
+
 <a id="registration-expiry-upgrade"></a>
 
 - **Two migrations add nullable columns, `site_registration.expire_unconfirmed_after_days` and `org_memberships.expired_at`, and a new daily job, `KILN_REGISTRATION_EXPIRY_CRON` (`20 4 * * *`), is scheduled by default (#2515).** Nothing changes for any site until a standing admin sets the number of days on **Registrations**; the job does nothing on a site without it.
@@ -92,6 +116,40 @@ carries the reasoning.
   - Anywhere a list is read as text (interpolation, `upcase`, a title template), its items are joined with ", ". A title can read "Mint, Sage blend". A slug pattern's `[field:tags]` slugifies the items: `mint-sage`.
   - This changes what existing formulas, titles and slugs produce; see the [Changed entry](#formulas-read-lists-change). See *Read a list in a formula* in [extending-content.md](../extending-content.md).
 
+<a id="admin-allowlist-confirm"></a>
+
+- **A narrowing admin allowlist waits for a confirmation (#2494).** Saving an admin allowlist that leaves out a network the current list allows no longer takes effect at once. Turning the list on and turning on **Also restrict sign-in** count the same way.
+  - The current list keeps applying, and the page shows the new one as **waiting for confirmation**. Any site admin confirms it from an address on the new list with **Confirm new list**. Nobody can confirm from outside it, so a list that would lock you out never applies.
+  - If nobody confirms within 10 minutes, the change lapses and the current list stays. **Discard** drops it at once. A new save replaces a pending list and restarts the window.
+  - Widening the list or turning it off still applies immediately, and drops any pending list.
+  - The security log records the held save (`admin_allowlist_changed`, `state: pending`), the confirmation (`admin_allowlist_confirmed`) and a discard. `KilnCMS.Release.admin_allowlist(clear: true)` also drops a pending list.
+  - See [Confirming a change that narrows the list](../admin-allowlist.md#confirming-a-change-that-narrows-the-list) and the [upgrade note](#admin-allowlist-confirm-upgrade).
+
+<a id="api-key-networks"></a>
+
+- **API keys bound to their own networks (#2494).** When you create an API key at `/editor/api-keys`, you can list the addresses or CIDR ranges it may be used from: up to 100, with the same rules as the admin allowlist.
+  - From any other address the key gets the same `401` as an unknown key, on JSON:API, GraphQL, `/mcp`, the change feed, `GET /api/graphql/schema.graphql`, `POST /api/keys/rotate` and the visual-editing bridge socket.
+  - The security log records `api_key_network_refused` at most once per key per alert window.
+  - The networks are fixed when the key is created, and a self-rotated key keeps them. A key with no networks works from anywhere, as before.
+  - See *API keys (third-party access)* in [api.md](../api.md#api-keys-third-party-access) and the [upgrade note](#api-key-networks-upgrade).
+
+<a id="redirects-csv"></a>
+
+- **Export and import redirects as CSV (part of #2260).** An admin can download every redirect of the site, both the automatic ones from slug renames and the manual ones, as `path,locale,target_type,target_slug` (**Export CSV** on `/editor/redirects`, or `GET /editor/redirects/export.csv`), and import such a file back on the same page.
+  - The preview shows which rows are new, would repoint an existing redirect, are unchanged, or are refused and why. Nothing is written until the admin confirms.
+  - Import only adds or repoints, keyed on path and locale, and never deletes. Each row goes through the same checks and admin-only policy as the **Add redirect** form and the API.
+  - Targets are named by slug in the row's locale, so a file moves between environments.
+  - Limits: 1 MB and 2,000 rows per file. Cells are formula-guarded. No security event is recorded. No migration, no setting.
+  - `docs/seo.md` also gains a summary of what redirects do today and what they don't yet do (hit counts, pattern rules). See [Export and import redirects as CSV](../seo.md#export-and-import-redirects-as-csv) and [What redirects do today](../seo.md#what-redirects-do-today).
+
+<a id="sub-field-editor-inputs"></a>
+
+- **Editor inputs for sub-fields (#2673).** A sub-field of a group (**Fields in each row**), or of a flexible field's item type (**Fields in each item**), now has the **Editor input** cards a top-level field has, where its row can draw the input.
+  - A select can be a dropdown, radio buttons or a row of buttons. Plain text (`format: :plain`, set through field sync or a code interface) can be several lines or one. Each row draws the chosen input with inputs of its own.
+  - A number sub-field keeps the number box (no slider in a row), an item's relationship sub-field keeps its search, and link fields still have no choice.
+  - The schema export reports a chosen input as `x-kiln-widget` on the sub-field's property inside the row or item object.
+  - Field sync files carrying a sub-field widget can't be imported by 1.17.x or older: see the [upgrade note](#sub-field-editor-inputs-upgrade). See [Editor inputs on sub-fields](../extending-content.md#editor-inputs-on-sub-fields).
+
 <a id="registration-expiry"></a>
 
 - **A site can turn away unconfirmed registrations automatically (#2515).** **Registrations → Settings** has a new field, **Turn away unconfirmed registrations after (days)**, 1 to 365, blank (*Never*) by default. Once a day, every waiting registration on the site whose applicant hasn't confirmed their address and registered more than that many days ago is rejected, so a wave of bot sign-ups clears itself.
@@ -119,6 +177,19 @@ carries the reasoning.
 
 - **Formulas, titles and slugs now read list fields instead of skipping them (#2682).** A formula, title template or slug pattern that read a list field used to treat it as empty. It now reads the items, as described in [Formulas read list fields](#formulas-read-lists).
   - Stored computed values are not backfilled: each record picks up the new value on its next save (or fire). The field page's formula note says so too.
+
+<a id="security-log-metadata"></a>
+
+- **The security logs show each event's details (#2843).** The site and instance security logs now list an event's stored metadata under its badge, labeled, with `via`, `change` and `level` values translated. For example, a two-step sign-in requirement change says whether it came from the server console and whether it weakened the requirement.
+  - Only keys the event's type allows in this release are shown, values are capped at 200 characters, and everything is shown as text.
+  - Both CSV exports (`/editor/security-log/export.csv`, `/editor/instance-security-log/export.csv`) have a new last column, `metadata`, holding the same allowlisted keys as a JSON object (alphabetical keys, `{}` when none). Values are as stored, not translated.
+  - See [Download the log as CSV](../security-events.md#download-the-log-as-csv) and the [upgrade note](#security-log-metadata-upgrade).
+
+<a id="code-resolve-reads-no-passkeys"></a>
+
+- **The second-factor code prompts no longer read the account's passkeys on each code (#2829).** A code typed at `/sign-in/verify` or sent to `POST /api/auth/sign_in/verify` used to load every passkey on the account, which nothing on that route uses. It now reads only the account row; the step-up and the prompt page still count passkeys.
+  - No visible change, no setting, no migration.
+  - A browser test now covers the passkey step-up on the second-factor prompt end to end (e2e only).
 
 <a id="reject-dialog-predicts-erasure"></a>
 
