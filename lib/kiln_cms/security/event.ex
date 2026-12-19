@@ -195,10 +195,16 @@ defmodule KilnCMS.Security.Event do
     # or "unavailable" (#2511: the counters could not be cleared; not spent).
     sign_in_unlock_refused: ~w(reason),
     sign_in_pause_lifted: ~w(was_locked),
-    registration_queued: ~w(method),
+    # `requeued`: true when a registration the expiry turned away waits again
+    # because the applicant confirmed their address (#2515,
+    # `OrgMembership.:requeue_expired_registration`); such an event carries
+    # no `method`, so it raises no `registration_pending` alert of its own.
+    registration_queued: ~w(method requeued),
     registration_approved: ~w(role via),
     # `bulk`: true on each row of a bulk rejection (#2515); absent otherwise.
-    registration_rejected: ~w(outcome bulk),
+    # `expired`: true when the site's expiry turned an unconfirmed applicant
+    # away (#2515, `OrgMembership.:expire_registration`); absent otherwise.
+    registration_rejected: ~w(outcome bulk expired),
     registration_confirmed: [],
     # `revoked`: how many keys of the lineage the detection revoked.
     api_key_reuse_detected: ~w(name revoked),

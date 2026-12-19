@@ -74,6 +74,24 @@ defmodule KilnCMSWeb.RegistrationApprovalTest do
   defp status_of(user, org),
     do: Accounts.get_org_membership!(user.id, org.id, authorize?: false).status
 
+  # A registration on `org` the site's expiry turned away (#2515); its
+  # applicant stays unconfirmed unless `confirmed?: true` (confirmed since,
+  # by a route that does not re-queue it).
+  defp expired_row(org, opts \\ []) do
+    applicant = seed_user(:viewer, %{confirmed_at: nil})
+    pending = row(applicant, org.id, :viewer, :pending)
+
+    expired =
+      Accounts.expire_registration!(pending, actor: KilnCMS.Accounts.Registrations.system())
+
+    if Keyword.get(opts, :confirmed?, false),
+      do: Ash.Seed.update!(applicant, %{confirmed_at: DateTime.utc_now()})
+
+    expired
+  end
+
+  defp applicant_of(membership), do: Accounts.get_user!(membership.user_id, authorize?: false)
+
   describe "the queue page" do
     setup do
       site = org("regqueue")
@@ -508,9 +526,8 @@ defmodule KilnCMSWeb.RegistrationApprovalTest do
 
       button = lv |> element("#reject-#{ctx.row.id}") |> render()
       assert button =~ ~s(phx-value-erase="true")
-      # No promise (#2515): erased only if nothing else uses it.
-      assert button =~
-               "the account is erased if it&#39;s used for nothing besides this registration"
+      # Predicted for this row (#2515): plainly erased.
+      assert button =~ "The account is erased: its address was never confirmed"
 
       assert button =~ "Erasing can&#39;t be undone, and an erased address can register again."
 
@@ -740,19 +757,12 @@ defmodule KilnCMSWeb.RegistrationApprovalTest do
     end
   end
 
-  describe "the reject confirmation promises no erasure (#2515)" do
-    test "it says the account may be kept, and the flash says which", %{conn: conn} do
-      site = org("regconfirm")
-      unconfirmed = seed_user(:viewer, %{confirmed_at: nil})
-
-      membership =
-        Ash.Seed.seed!(OrgMembership, %{
-          user_id: unconfirmed.id,
-          organization_id: site.id,
-          role: :viewer,
-          status: :pending,
-          created_account: true
-        })
+  # #2515: on a site that erases, each unconfirmed row's confirmation says
+  # whether its account is erased or kept, from a prediction the page makes;
+  # the rejection still decides under the lock, and the flash says what it did.
+  describe "the reject confirmation predicts the erasure row by row (#2515)" do
+    setup do
+      site = org("regpredict")
 
       CMS.save_site_registration!(
         %{approval_required: true, rejected_accounts: :erase_unconfirmed},
@@ -760,12 +770,139 @@ defmodule KilnCMSWeb.RegistrationApprovalTest do
         tenant: site.id
       )
 
+      %{site: site, admin: site_admin(site)}
+    end
+
+    # An unconfirmed applicant whose registration created the account.
+    defp erasable_applicant(site, user_attrs \\ %{}) do
+      user = seed_user(:viewer, Map.merge(%{confirmed_at: nil}, user_attrs))
+
+      membership =
+        Ash.Seed.seed!(OrgMembership, %{
+          user_id: user.id,
+          organization_id: site.id,
+          role: :viewer,
+          status: :pending,
+          created_account: true
+        })
+
+      {user, membership}
+    end
+
+    test "an account used for more than this registration is plainly kept, and the click keeps it",
+         %{conn: conn} = ctx do
+      {kept, kept_row} = erasable_applicant(ctx.site)
+      # Another site's membership: the reason is not shown here, only "kept".
+      row(kept, org("regpredict-other").id, :viewer, :active)
+
+      {:ok, lv, _html} =
+        conn |> org_conn(ctx.site) |> log_in(ctx.admin) |> live(~p"/editor/registrations")
+
+      button = lv |> element("#reject-#{kept_row.id}") |> render()
+      assert button =~ ~s(phx-value-erase="false")
+      assert button =~ "The account is kept, since it&#39;s used for more than this registration"
+      refute button =~ "erased"
+
+      html = lv |> element("#reject-#{kept_row.id}") |> render_click()
+      assert html =~ "Rejected #{kept.email}."
+      refute html =~ "erased the account"
+      assert Accounts.get_user!(kept.id, authorize?: false).anonymized_at == nil
+    end
+
+    test "a row predicted kept is not erased though it became erasable before the click",
+         %{conn: conn} = ctx do
+      {kept, kept_row} = erasable_applicant(ctx.site, %{audiences: [:member]})
+
+      {:ok, lv, _html} =
+        conn |> org_conn(ctx.site) |> log_in(ctx.admin) |> live(~p"/editor/registrations")
+
+      assert lv |> element("#reject-#{kept_row.id}") |> render() =~ "The account is kept"
+
+      # What kept it is gone by the time the admin confirms.
+      Ash.Seed.update!(kept, %{audiences: []})
+
+      html = lv |> element("#reject-#{kept_row.id}") |> render_click()
+      assert html =~ "Rejected #{kept.email}."
+      refute html =~ "erased the account"
+      assert Accounts.get_user!(kept.id, authorize?: false).anonymized_at == nil
+    end
+
+    test "a row predicted erased that is kept by the time it runs: the flash says kept",
+         %{conn: conn} = ctx do
+      {applicant, row} = erasable_applicant(ctx.site)
+
+      {:ok, lv, _html} =
+        conn |> org_conn(ctx.site) |> log_in(ctx.admin) |> live(~p"/editor/registrations")
+
+      assert lv |> element("#reject-#{row.id}") |> render() =~ "The account is erased"
+
+      Ash.Seed.update!(applicant, %{audiences: [:member]})
+
+      html = lv |> element("#reject-#{row.id}") |> render_click()
+      assert html =~ "The account was kept"
+      assert Accounts.get_user!(applicant.id, authorize?: false).anonymized_at == nil
+    end
+
+    test "a selection says how many are erased and how many kept, and erases only those",
+         %{conn: conn} = ctx do
+      {erasable, erasable_row} = erasable_applicant(ctx.site)
+      {kept, kept_row} = erasable_applicant(ctx.site, %{audiences: [:member]})
+      confirmed = seed_user()
+      confirmed_row = row(confirmed, ctx.site.id, :viewer, :pending)
+
+      {:ok, lv, _html} =
+        conn |> org_conn(ctx.site) |> log_in(ctx.admin) |> live(~p"/editor/registrations")
+
+      for row <- [erasable_row, kept_row, confirmed_row],
+          do: lv |> element("#select-#{row.id}") |> render_click()
+
+      button = lv |> element("#registrations-bulk-reject") |> render()
+      assert button =~ "Reject 3 selected registrations?"
+      assert button =~ "1 account is erased and 2 kept. Erasing can&#39;t be undone."
+
+      # The kept one's reason goes before the run: it is still not erased.
+      Ash.Seed.update!(kept, %{audiences: []})
+
+      lv |> element("#registrations-bulk-reject") |> render_click()
+      html = render_async(lv, 2_000)
+
+      assert html =~ "3 rejected (1 accounts erased, 2 kept), 0 skipped."
+      assert %DateTime{} = Accounts.get_user!(erasable.id, authorize?: false).anonymized_at
+      assert Accounts.get_user!(kept.id, authorize?: false).anonymized_at == nil
+      assert status_of(confirmed, ctx.site) == :rejected
+    end
+
+    test "a selection with nothing to erase says so", %{conn: conn} = ctx do
+      {_kept, kept_row} = erasable_applicant(ctx.site, %{audiences: [:member]})
+
+      {:ok, lv, _html} =
+        conn |> org_conn(ctx.site) |> log_in(ctx.admin) |> live(~p"/editor/registrations")
+
+      lv |> element("#select-#{kept_row.id}") |> render_click()
+
+      assert lv |> element("#registrations-bulk-reject") |> render() =~
+               "No account is erased; every one is kept."
+    end
+
+    test "turning erasure on re-reads the lists with the predictions", %{conn: conn} do
+      site = org("regpredict-off")
+      {_applicant, row} = erasable_applicant(site)
+
       {:ok, lv, _html} =
         conn |> org_conn(site) |> log_in(site_admin(site)) |> live(~p"/editor/registrations")
 
-      button = lv |> element("#reject-#{membership.id}") |> render()
-      refute button =~ "erase the account?"
-      assert button =~ "and kept otherwise; you&#39;ll see which."
+      refute lv |> element("#reject-#{row.id}") |> render() =~ "erased"
+
+      lv
+      |> form("#registration-settings-form", %{
+        "registration" => %{
+          "approval_required" => "true",
+          "rejected_accounts" => "erase_unconfirmed"
+        }
+      })
+      |> render_submit()
+
+      assert lv |> element("#reject-#{row.id}") |> render() =~ "The account is erased"
     end
   end
 
@@ -818,6 +955,185 @@ defmodule KilnCMSWeb.RegistrationApprovalTest do
                lv,
                "#registration-settings-form input[name='registration[approval_for_site_sso]'][disabled]"
              )
+    end
+  end
+
+  describe "turning away unconfirmed registrations (#2515)" do
+    defp stored_expiry(site) do
+      {:ok, [row]} = CMS.list_site_registration(tenant: site.id, authorize?: false)
+      row.expire_unconfirmed_after_days
+    end
+
+    test "a standing admin sets it, the intro says so, and a blank turns it off",
+         %{conn: conn} do
+      site = org("regexpiry-set")
+
+      {:ok, lv, _html} =
+        conn |> org_conn(site) |> log_in(site_admin(site)) |> live(~p"/editor/registrations")
+
+      refute has_element?(lv, "#registrations-expiry-on")
+      refute has_element?(lv, "#registration-expiry-standing-only")
+      refute has_element?(lv, "#registration-expiry-job-off")
+      assert has_element?(lv, "#registration-expiry-hint", "turns away everyone already waiting")
+
+      html =
+        lv
+        |> form("#registration-settings-form",
+          registration: %{"expire_unconfirmed_after_days" => "30"}
+        )
+        |> render_submit()
+
+      assert html =~ "Registration settings saved."
+      assert stored_expiry(site) == 30
+      assert has_element?(lv, "#registrations-expiry-on", "after 30 days")
+
+      assert has_element?(
+               lv,
+               "#registration-settings-form input[name='registration[expire_unconfirmed_after_days]'][value='30']"
+             )
+
+      lv
+      |> form("#registration-settings-form",
+        registration: %{"expire_unconfirmed_after_days" => ""}
+      )
+      |> render_submit()
+
+      assert stored_expiry(site) == nil
+      refute has_element?(lv, "#registrations-expiry-on")
+    end
+
+    test "an out-of-range value is refused and the stored one kept", %{conn: conn} do
+      site = org("regexpiry-range")
+
+      CMS.save_site_registration!(%{expire_unconfirmed_after_days: 14},
+        authorize?: false,
+        tenant: site.id
+      )
+
+      {:ok, lv, _html} =
+        conn |> org_conn(site) |> log_in(site_admin(site)) |> live(~p"/editor/registrations")
+
+      html =
+        lv
+        |> element("#registration-settings-form")
+        |> render_submit(%{"registration" => %{"expire_unconfirmed_after_days" => "0"}})
+
+      refute html =~ "Registration settings saved."
+      assert stored_expiry(site) == 14
+    end
+
+    # The `:save` upsert overwrites every field it is given; the page always
+    # gives it the stored expiry when the post has none.
+    test "saving the other switches keeps a stored expiry", %{conn: conn} do
+      site = org("regexpiry-keep")
+
+      CMS.save_site_registration!(%{expire_unconfirmed_after_days: 14},
+        authorize?: false,
+        tenant: site.id
+      )
+
+      {:ok, lv, _html} =
+        conn |> org_conn(site) |> log_in(site_admin(site)) |> live(~p"/editor/registrations")
+
+      lv
+      |> element("#registration-settings-form")
+      |> render_submit(%{"registration" => %{"approval_required" => "true"}})
+
+      assert {:ok, [%{approval_required: true, expire_unconfirmed_after_days: 14}]} =
+               CMS.list_site_registration(tenant: site.id, authorize?: false)
+
+      lv
+      |> form("#registration-settings-form", registration: %{"approval_required" => "false"})
+      |> render_submit()
+
+      assert {:ok, [%{approval_required: false, expire_unconfirmed_after_days: 14}]} =
+               CMS.list_site_registration(tenant: site.id, authorize?: false)
+    end
+
+    test "a temporary site admin sees it disabled, and saving keeps the stored value",
+         %{conn: conn} do
+      site = org("regexpiry-temp")
+
+      CMS.save_site_registration!(%{expire_unconfirmed_after_days: 14},
+        authorize?: false,
+        tenant: site.id
+      )
+
+      temporary = seed_user()
+
+      Ash.Seed.seed!(OrgMembership, %{
+        user_id: temporary.id,
+        organization_id: site.id,
+        role: :editor,
+        status: :active,
+        granted_role: :admin,
+        granted_role_expires_at: DateTime.add(DateTime.utc_now(), 3600)
+      })
+
+      {:ok, lv, _html} =
+        conn |> org_conn(site) |> log_in(temporary) |> live(~p"/editor/registrations")
+
+      assert has_element?(
+               lv,
+               "#registration-settings-form input[name='registration[expire_unconfirmed_after_days]'][disabled]"
+             )
+
+      assert has_element?(lv, "#registration-expiry-standing-only", "standing admin")
+
+      # A crafted post of a new value is ignored: the stored one is sent.
+      html =
+        lv
+        |> element("#registration-settings-form")
+        |> render_submit(%{
+          "registration" => %{
+            "approval_required" => "true",
+            "expire_unconfirmed_after_days" => "1"
+          }
+        })
+
+      assert html =~ "Registration settings saved."
+
+      assert {:ok, [%{approval_required: true, expire_unconfirmed_after_days: 14}]} =
+               CMS.list_site_registration(tenant: site.id, authorize?: false)
+    end
+
+    test "the hint says a turned-away applicant who confirms waits again", %{conn: conn} do
+      site = org("regexpiry-hint")
+
+      {:ok, lv, _html} =
+        conn |> org_conn(site) |> log_in(site_admin(site)) |> live(~p"/editor/registrations")
+
+      assert has_element?(
+               lv,
+               "#registration-expiry-hint",
+               "who confirms their address later goes back on the waiting list"
+             )
+
+      refute render(lv) =~ "can&#39;t register here again; once it&#39;s confirmed"
+    end
+
+    test "the Rejected list marks a row the expiry turned away, and only that one",
+         %{conn: conn} do
+      site = org("regexpiry-badge")
+      expired = expired_row(site)
+      by_admin = seed_user(:viewer, %{confirmed_at: nil})
+      admin_rejected = row(by_admin, site.id, :viewer, :pending)
+      Accounts.reject_registration!(admin_rejected, %{}, authorize?: false)
+
+      {:ok, lv, _html} =
+        conn
+        |> org_conn(site)
+        |> log_in(site_admin(site))
+        |> live(~p"/editor/registrations?status=rejected")
+
+      assert has_element?(
+               lv,
+               "#registration-#{expired.id} #registration-expired-#{expired.id}",
+               "Turned away automatically"
+             )
+
+      assert has_element?(lv, "#registration-#{admin_rejected.id}")
+      refute has_element?(lv, "#registration-expired-#{admin_rejected.id}")
     end
   end
 
@@ -1003,6 +1319,79 @@ defmodule KilnCMSWeb.RegistrationApprovalTest do
       {:ok, lv, _html} = build_conn() |> log_in(rejected) |> live(~p"/account")
       assert has_element?(lv, "#registration-status", "Your registration on")
       refute has_element?(lv, "#confirm-first")
+    end
+  end
+
+  # #2515: a registration the site's expiry turned away.
+  describe "/account: a registration that expired" do
+    test "an unconfirmed applicant is told to confirm, and offered a new link" do
+      expired = expired_row(Accounts.default_org())
+      applicant = applicant_of(expired)
+
+      {:ok, lv, _html} = build_conn() |> log_in(applicant) |> live(~p"/account")
+
+      assert has_element?(
+               lv,
+               "#registration-#{expired.id}",
+               "expired because your email address wasn"
+             )
+
+      refute has_element?(lv, "#registration-status", "wasn't approved")
+      assert has_element?(lv, "#confirm-first #resend-confirmation")
+      refute has_element?(lv, "#requeue-registration-#{expired.id}")
+    end
+
+    test "a confirmed applicant asks to be considered again, and waits again" do
+      site = Accounts.default_org()
+      expired = expired_row(site, confirmed?: true)
+      applicant = applicant_of(expired)
+
+      {:ok, lv, _html} = build_conn() |> log_in(applicant) |> live(~p"/account")
+
+      assert has_element?(
+               lv,
+               "#registration-#{expired.id}",
+               "expired before your address was confirmed"
+             )
+
+      refute has_element?(lv, "#confirm-first")
+
+      html = lv |> element("#requeue-registration-#{expired.id}") |> render_click()
+
+      assert html =~ "You&#39;re back on the waiting list."
+      assert has_element?(lv, "#registration-#{expired.id}", "Waiting for approval on")
+      refute has_element?(lv, "#requeue-registration-#{expired.id}")
+      assert status_of(applicant, site) == :pending
+    end
+
+    test "an admin's rejection offers no way back" do
+      user = seed_user()
+      row(user, Accounts.default_org_id(), :viewer, :rejected)
+
+      {:ok, lv, html} = build_conn() |> log_in(user) |> live(~p"/account")
+
+      assert has_element?(lv, "#registration-status", "Your registration on")
+      assert html =~ "wasn&#39;t approved"
+      refute html =~ "Ask to be considered again"
+    end
+
+    test "the event cannot re-queue another account's registration" do
+      site = Accounts.default_org()
+      own = expired_row(site, confirmed?: true)
+      other = expired_row(org("regexpiry-other"), confirmed?: true)
+
+      {:ok, lv, _html} = build_conn() |> log_in(applicant_of(own)) |> live(~p"/account")
+
+      html = render_click(lv, "requeue_registration", %{"id" => other.id})
+
+      assert html =~ "That registration can&#39;t go back on the waiting list."
+
+      assert %{status: :rejected} =
+               Accounts.get_org_membership!(other.user_id, other.organization_id,
+                 authorize?: false
+               )
+
+      assert status_of(applicant_of(own), site) == :rejected
     end
   end
 

@@ -346,7 +346,8 @@ defmodule KilnCMS.Accounts.AnonymizeUserTest do
                field_grants: %{"post" => ["title"]},
                field_read_grants: %{"post" => []},
                inserted_at: active.inserted_at,
-               decided_at: nil
+               decided_at: nil,
+               expired_at: nil
              }
 
       assert %{

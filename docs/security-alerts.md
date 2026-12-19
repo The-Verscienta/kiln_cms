@@ -112,7 +112,10 @@ alert. One site kind skips the bell and email columns: `registration_pending`
 goes only to the site's subscribed endpoints, whatever the delivery setting,
 because the site's standing admins already get the
 [registration notice](account-administration.md#get-told-when-someone-is-waiting)
-by bell and email. A held platform admin gets no platform alerts or notices either, until
+by bell and email. The posture check counts it as reaching someone when an
+endpoint subscribes to it or that notice has a recipient
+([Security alerts](security-posture.md#security-alerts) on the posture
+page). A held platform admin gets no platform alerts or notices either, until
 it is approved: a held account can't sign in to act on one, and the restore
 may have brought back an admin whose access was removed after the backup. So
 a site whose own admins are all held sends its alerts to the platform admins.
@@ -628,7 +631,7 @@ them already sends its site notice to the platform admins).
 |---|---|---|---|
 | A platform alert turned off | `platform_kind_disabled` | A save of **Platform alerts** on **Security alerts** that turns off **API keys over a rate limit** (#2811) or **Failed sign-ins across many accounts**. See [Turn off rate-limit alerts for API keys](#turn-off-rate-limit-alerts-for-api-keys) and [Turn off alerts for failed sign-ins across many accounts](#turn-off-alerts-for-failed-sign-ins-across-many-accounts) | Bell "Security alerts were turned down", inbox line "Some platform security alerts were turned off"; email "Platform security alerts were changed", "Turned off: API keys over a rate limit." (or the kinds turned off, as their checkboxes name them), linking to **Security alerts** |
 | Everyone signed out on every site | `all_sessions_revoked_everywhere` | A platform admin used [Sign everyone out on every site](account-administration.md#sign-everyone-out-on-every-site) on **Sessions** (#3487). Sent even when nobody else was signed in | Bell "Everyone was signed out on every site", inbox line "Everyone on every site was signed out"; email "Everyone was signed out on every site", "Signed out 240 sessions on every site.", linking to the instance security log |
-| A site's security log keeps events for less time | `site_security_log_retention_lowered` | The site notice `security_log_retention_lowered` above, on a site that has member admins of its own. Written in the same transaction as the save and the site notice, with the `site_id`, `days` and `previous_days`; one that can't be written rolls the save back | Bell "Security log retention was shortened", inbox line "A site's security log now keeps events for less time"; email "The security log on *site* now keeps events for less time", naming the site and both windows. The email and the bell row link to that site's **Security log** on the site's own console, so the bell row opens with a full page load |
+| A site's security log keeps events for less time | `site_security_log_retention_lowered` | The site notice `security_log_retention_lowered` above, on a site that has member admins of its own. Written in the same transaction as the save and the site notice, with the `site_id`, `days` and `previous_days`; one that can't be written rolls the save back | Bell "Security log retention was shortened", inbox line "A site's security log now keeps events for less time"; email "The security log on *site* now keeps events for less time", naming the site and both windows. The email and the bell row link to that site's **Security log** on the site's own console, so the bell row opens it with a full page load, or in place when it is read on that same console (#2515) |
 | A two-step sign-in reset on the server | `second_factor_reset_from_server` | Whoever runs the server ran [`KilnCMS.Release.reset_second_factor/2`](account-administration.md#reset-a-platform-admins-two-step-sign-in-on-the-server) (#3844), the only way to reset a platform admin's two-step sign-in. Written in the reset's transaction, with the account's `user_id`; one that can't be written rolls the reset back | Bell "A two-step sign-in was reset on the server", inbox line "An account's two-step sign-in was reset on the server"; email "A two-step sign-in was reset on the server", naming the account by address, linking to the instance security log |
 
 The second is not a change to the alerts, but it uses the same kind,
@@ -812,7 +815,9 @@ check was solved on:
 
 A `security.registration_pending` alert's `event` is either
 `registration_confirmed` (an applicant waiting on the site confirmed their
-address; the applicant is the target, and the metadata is empty) or
+address, or put a registration the site's expiry turned away back in the
+queue from `/account`, #2515; the applicant is the target, and the metadata
+is empty) or
 `registration_queued` with `metadata.method` `"site_sso"` (the site's own
 single sign-on queued a new account). Neither names the applicant's address:
 look them up on **Registrations**.
@@ -1444,7 +1449,7 @@ ways.
 | A blocked-address summary counts far fewer than the refusals | The summary counts client networks (at most 20 per server per window), not requests. `kiln_cms.ip_block.refused.count` counts every refusal. |
 | An API key went over a rate limit and no alert came | That server no longer remembered the key (it forgets one between 2.5 and 5 minutes after the key's last successful request there; see [API keys over a rate limit](#api-keys-over-a-rate-limit)), the route was `/ws/gql`, the limit is not one of the [nine covered](#api-keys-over-a-rate-limit), the key was revoked in the meantime, or a platform admin turned the kind off. |
 | An API key alert for a client that did nothing wrong | Limits are per address: someone else behind the same NAT or proxy used up the limit. |
-| "Security alerts reach someone" says some alerts reach nobody after an upgrade | Alerts go only by webhook on this site, and no endpoint has `security.blocked_ip` (or, from #2515 and #2503, `security.registration_pending` or `security.form_held_wrong_host`) ticked. Tick it, or untick **Requests from blocked addresses** (**Registration waiting**, **Form entries held for another host**). |
+| "Security alerts reach someone" says some alerts reach nobody after an upgrade | Alerts go only by webhook on this site, and no endpoint has `security.blocked_ip` (or, from #2503, `security.form_held_wrong_host`) ticked. Tick it, or untick **Requests from blocked addresses** (**Form entries held for another host**). `security.registration_pending` counts only when the site also has no one to get the registration notice (no standing platform admin and no standing site admin, #2515): tick it, give the site a standing admin, or untick **Registration waiting**. |
 | "You don't have permission to change this site's security alerts." | Your role on the site was lowered while the page was open. Reload. |
 | "The security alert settings could not be saved." | The save failed, for example because its notice could not be written; nothing changed. Try again, and check the application log. |
 | "can only be changed by the account holder" | Someone other than the account holder tried to change its security alert email setting. |

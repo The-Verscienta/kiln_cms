@@ -161,6 +161,13 @@ defmodule KilnCMS.Accounts do
       define :approve_registration, action: :approve_registration
       define :reject_registration, action: :reject_registration
 
+      # The registration expiry (#2515), system-only: `Registrations.ExpiryWorker`.
+      define :expire_registration, action: :expire_registration
+
+      # An expired registration back in the queue (#2515): the system on the
+      # applicant's confirmation, or the applicant from `/account`.
+      define :requeue_expired_registration, action: :requeue_expired_registration
+
       # An invitation honoured over a registration (#2514): system-only from
       # `Invitations.grant_membership/4`, or a platform admin's direct add.
       define :approve_registration_by_invitation, action: :approve_registration_by_invitation
@@ -683,7 +690,9 @@ defmodule KilnCMS.Accounts do
       field_grants: membership.field_grants,
       field_read_grants: membership.field_read_grants,
       inserted_at: membership.inserted_at,
-      decided_at: membership.decided_at
+      decided_at: membership.decided_at,
+      # When the site's expiry turned the registration away (#2515); nil otherwise.
+      expired_at: membership.expired_at
     }
   end
 

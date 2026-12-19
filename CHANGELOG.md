@@ -72,6 +72,9 @@ Every summary line below that was shortened links to its own entry there.
 - **One migration adds a nullable `api_keys.last_used_at` column. Existing keys start with no recorded use, so right after the upgrade the security posture's API keys check shows every key created more than 90 days ago as unused (Review) until that key's next request.**
   No new setting, nothing breaking.
   ([#2523](https://github.com/The-Verscienta/kiln_cms/issues/2523) · [long form](docs/changelog/unreleased.md#api-key-last-used-upgrade))
+- **Two migrations add nullable columns, `site_registration.expire_unconfirmed_after_days` and `org_memberships.expired_at`, and a new daily job is scheduled by default (`KILN_REGISTRATION_EXPIRY_CRON`, `20 4 * * *`; `false` turns it off). It does nothing on a site until a standing admin sets the days.**
+  A node on the previous release neither shows the setting nor runs the job; rolling back stops the expiry and the re-queue, and rows already rejected stay rejected.
+  ([#2515](https://github.com/The-Verscienta/kiln_cms/issues/2515) · [long form](docs/changelog/unreleased.md#registration-expiry-upgrade))
 
 ### Added
 
@@ -90,11 +93,26 @@ Every summary line below that was shortened links to its own entry there.
   ([#2679](https://github.com/The-Verscienta/kiln_cms/issues/2679) · [long form](docs/changelog/unreleased.md#list-field-columns))
 - **Formulas, title templates and slug patterns read list fields: `sum`, `avg` (new), `min`, `max` and `count` (new) use every item, and text joins the items with ", ".**
   ([#2682](https://github.com/The-Verscienta/kiln_cms/issues/2682) · [long form](docs/changelog/unreleased.md#formulas-read-lists))
+- **Registrations → Settings can turn away unconfirmed registrations after 1 to 365 days: once a day, waiting rows whose applicant never confirmed their address are rejected, the account always kept and nobody emailed. Only a standing admin may set it.**
+  Each row records `registration_rejected` with no person and the new metadata key `expired` `true`.
+  ([#2515](https://github.com/The-Verscienta/kiln_cms/issues/2515) · [long form](docs/changelog/unreleased.md#registration-expiry))
+- **A registration the expiry turned away goes back in the queue when the applicant confirms through the confirmation link, or when they click Ask to be considered again on /account after confirming another way; the site's admins are told either way.**
+  The Rejected tab badges such rows "Turned away automatically", and any invitation the applicant accepts lets them in over the expiry.
+  ([#2515](https://github.com/The-Verscienta/kiln_cms/issues/2515) · [long form](docs/changelog/unreleased.md#registration-requeue))
 
 ### Changed
 
 - **A formula, title template or slug pattern that reads a list field used to skip it as empty; it now reads the items. Stored values are not backfilled: each record picks up the new value on its next save.**
   ([#2682](https://github.com/The-Verscienta/kiln_cms/issues/2682) · [long form](docs/changelog/unreleased.md#formulas-read-lists-change))
+- **On a site that erases unconfirmed applicants it rejects, the reject dialogs now say whether each account is erased or kept (Reject selected: how many of each); a row the dialog said is kept is never erased.**
+  ([#2515](https://github.com/The-Verscienta/kiln_cms/issues/2515) · [long form](docs/changelog/unreleased.md#reject-dialog-predicts-erasure))
+- **A registration notice or security log retention notice opens in place in the bell and the inbox when read on the console it links to, instead of a full page load.**
+  ([#2515](https://github.com/The-Verscienta/kiln_cms/issues/2515) · [long form](docs/changelog/unreleased.md#notification-links-same-console))
+
+### Fixed
+
+- **The "Security alerts reach someone" posture check counts Registration waiting as reaching someone only through a subscribed webhook or a registration notice recipient (a standing admin), no longer through the bell and email it never uses.**
+  ([#2515](https://github.com/The-Verscienta/kiln_cms/issues/2515) · [long form](docs/changelog/unreleased.md#posture-registration-pending))
 
 ## [1.17.0] - 2026-12-17
 

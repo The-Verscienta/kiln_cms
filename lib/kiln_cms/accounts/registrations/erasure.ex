@@ -51,6 +51,8 @@ defmodule KilnCMS.Accounts.Registrations.Erasure do
   for the lock is seen (READ COMMITTED reads a fresh snapshot per statement).
   """
 
+  require Logger
+
   alias KilnCMS.Accounts.Registrations
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.Repo
@@ -181,19 +183,68 @@ defmodule KilnCMS.Accounts.Registrations.Erasure do
     end
   end
 
+  @doc """
+  Of `membership_ids`, the registrations on `org_id` whose account
+  `check/1` would find erasable right now, as a set of ids: one query for the
+  lot, for the console's reject dialog to predict an erasure (#2515).
+
+  **Advisory only.** It takes no lock, so what it reads may change before a
+  rejection runs, and it must never decide whether anything is erased: the
+  rejection asks `check/1` again under the account's lock, and that answer is
+  the one that counts. It names no reason, only erasable or not, so a caller
+  cannot show an admin of one site why an applicant is kept (a membership or
+  content elsewhere). Rows on another site are never returned. A flag that
+  reads `NULL` counts as unset, as it does in `check/1`, so the two agree.
+  """
+  @spec advisory_erasable_ids(Ash.UUID.t(), [Ash.UUID.t()]) :: MapSet.t(Ash.UUID.t())
+  def advisory_erasable_ids(_org_id, []), do: MapSet.new()
+
+  # sobelow_skip ["SQL.Query"]
+  def advisory_erasable_ids(org_id, membership_ids) when is_binary(org_id) do
+    # Built from the same names as `sql/1`; the ids are the only parameters.
+    case Repo.query(advisory_sql(blocking()), [
+           Enum.map(membership_ids, &Ecto.UUID.dump!/1),
+           Ecto.UUID.dump!(org_id)
+         ]) do
+      {:ok, %{rows: rows}} ->
+        MapSet.new(rows, fn [id] -> Ecto.UUID.load!(id) end)
+
+      # Advisory only: a failed read predicts "kept" for every row (so the
+      # console asks for no erasure) rather than failing the page load.
+      {:error, error} ->
+        Logger.warning(
+          "registration erasure prediction failed, predicting kept: " <> Exception.message(error)
+        )
+
+        MapSet.new()
+    end
+  end
+
+  defp advisory_sql(blocking) do
+    """
+    SELECT m.id
+    FROM users u
+    JOIN org_memberships m ON m.user_id = u.id
+    WHERE m.id = ANY($1::uuid[]) AND m.organization_id = $2
+    #{Enum.map_join(flags(blocking), "\n", &"  AND NOT coalesce((#{&1}), false)")}
+    """
+  end
+
   defp reasons(blocking),
     do: Keyword.keys(@checks) ++ Enum.map(blocking, fn {t, c} -> {:referenced, "#{t}.#{c}"} end)
 
-  defp sql(blocking) do
-    flags =
-      Keyword.values(@checks) ++
-        Enum.map(blocking, fn {t, c} ->
-          ~s|EXISTS (SELECT 1 FROM "#{t}" x WHERE x."#{c}" = u.id)|
-        end)
+  # One SQL condition per reason, in `reasons/1` order.
+  defp flags(blocking) do
+    Keyword.values(@checks) ++
+      Enum.map(blocking, fn {t, c} ->
+        ~s|EXISTS (SELECT 1 FROM "#{t}" x WHERE x."#{c}" = u.id)|
+      end)
+  end
 
+  defp sql(blocking) do
     """
     SELECT
-    #{Enum.map_join(flags, ",\n", &"  (#{&1})")}
+    #{Enum.map_join(flags(blocking), ",\n", &"  (#{&1})")}
     FROM users u
     JOIN org_memberships m ON m.user_id = u.id
     WHERE u.id = $1 AND m.id = $2

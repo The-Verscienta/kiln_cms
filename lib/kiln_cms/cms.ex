@@ -1220,6 +1220,7 @@ defmodule KilnCMS.CMS do
     resource KilnCMS.CMS.SiteRegistration do
       define :list_site_registration, action: :read
       define :save_site_registration, action: :save
+      define :update_site_registration, action: :update
       define :reset_site_registration, action: :destroy
     end
 

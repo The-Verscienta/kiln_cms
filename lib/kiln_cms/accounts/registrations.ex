@@ -40,6 +40,7 @@ defmodule KilnCMS.Accounts.Registrations do
   alias KilnCMS.Accounts
   alias KilnCMS.Accounts.Errors.ErasureRefused
   alias KilnCMS.Accounts.Errors.RegistrationRefused
+  alias KilnCMS.Accounts.Registrations.Erasure
   alias KilnCMS.Accounts.Scoping
 
   @typedoc "One row of the queue: the membership, and what an admin needs to decide it."
@@ -49,6 +50,8 @@ defmodule KilnCMS.Accounts.Registrations do
           name: String.t() | nil,
           confirmed?: boolean(),
           erased?: boolean(),
+          erases?: boolean(),
+          expired?: boolean(),
           registered_at: DateTime.t()
         }
 
@@ -76,6 +79,12 @@ defmodule KilnCMS.Accounts.Registrations do
   previous page, to continue from it (a keyset on `inserted_at, id`, so rows
   decided between pages shift nothing).
 
+  `predict_erasure: true` (for a site that erases unconfirmed rejections, #2515)
+  sets each unconfirmed, pending entry's `erases?` to whether rejecting it would
+  erase the account now (`Erasure.advisory_erasable_ids/2`, one query for the
+  page). A prediction for the confirmation to state, never a decision: the
+  rejection checks again under the account's lock. Otherwise `erases?` is false.
+
   The console pages confirmed and unconfirmed applicants separately, so a wave
   of unconfirmed sign-ups cannot push the ones an admin can approve off the
   first page. A caller
@@ -89,6 +98,7 @@ defmodule KilnCMS.Accounts.Registrations do
     {limit, opts} = Keyword.pop(opts, :limit, @page_size)
     {after_entry, opts} = Keyword.pop(opts, :after)
     {confirmed, opts} = Keyword.pop(opts, :confirmed)
+    {predict?, opts} = Keyword.pop(opts, :predict_erasure, false)
 
     query = [
       filter: Ash.Expr.expr(^after_filter(after_entry) and ^confirmed_filter(confirmed)),
@@ -103,14 +113,29 @@ defmodule KilnCMS.Accounts.Registrations do
            ) do
       {page, rest} = Enum.split(memberships, limit)
       applicants = applicants(Enum.map(page, & &1.user_id))
+      entries = Enum.map(page, &entry(&1, Map.get(applicants, &1.user_id)))
 
       {:ok,
        %{
-         entries: Enum.map(page, &entry(&1, Map.get(applicants, &1.user_id))),
+         entries: predict_erasure(entries, org, predict?),
          more?: rest != []
        }}
     end
   end
+
+  # Only unconfirmed rows still waiting can be erased by a rejection; the
+  # rest keep `erases?: false` and are not asked about.
+  defp predict_erasure(entries, org, true) do
+    ids =
+      for %{confirmed?: false, erased?: false, membership: %{status: :pending, id: id}} <-
+            entries,
+          do: id
+
+    erasable = Erasure.advisory_erasable_ids(Accounts.org_id(org), ids)
+    Enum.map(entries, &%{&1 | erases?: MapSet.member?(erasable, &1.membership.id)})
+  end
+
+  defp predict_erasure(entries, _org, _predict?), do: entries
 
   @doc "The first page of `page/2`, as a list."
   @spec queue(Accounts.Organization.t() | Ash.UUID.t() | nil, keyword()) ::
@@ -188,7 +213,9 @@ defmodule KilnCMS.Accounts.Registrations do
   Options: `:actor` (required), `:context` (the request's Ash context, for
   the events), `:erase?` — whether the confirmation the admin saw said that
   unconfirmed accounts may be erased (`erase: true` on each unconfirmed row;
-  `Changes.EraseRejectedAccount` still decides).
+  `Changes.EraseRejectedAccount` still decides), and `:erase_ids` — when
+  given, only these rows may be erased: the ones the confirmation said would
+  be (`page/2`'s `erases?`), so a row it said is kept is never erased.
 
   Only a standing admin of `org` (`standing_admin?/2`) whom the rejection's
   policy admits may run it: anyone else gets `{:error, %Ash.Error.Forbidden{}}`
@@ -217,29 +244,212 @@ defmodule KilnCMS.Accounts.Registrations do
         |> Map.merge(if unconfirmed_only?, do: %{require_unconfirmed: true}, else: %{})
 
       erase? = Keyword.get(opts, :erase?, false) == true
+      erase_ids = opts |> Keyword.get(:erase_ids) |> then(&(&1 && MapSet.new(&1)))
 
-      initial = %{
-        rejected: 0,
-        erased: 0,
-        kept: 0,
-        skipped: requested - length(rows),
-        erasure_refused: 0,
-        more?: more?,
-        # Rows whose action has run, for a run a policy refusal stops.
-        reached: 0
-      }
-
-      rows
-      |> Enum.reduce_while({:ok, initial}, fn row, {:ok, acc} ->
+      reject_each(rows, requested, more?, fn row ->
         confirmed? = match?(%{confirmed_at: %DateTime{}}, Map.get(applicants, row.user_id))
-        erase_row? = erase? and not confirmed?
 
-        row
-        |> Accounts.reject_registration(%{erase: erase_row?}, actor: actor, context: context)
-        |> tally(%{acc | reached: acc.reached + 1})
+        erase_row? =
+          erase? and not confirmed? and (erase_ids == nil or MapSet.member?(erase_ids, row.id))
+
+        Accounts.reject_registration(row, %{erase: erase_row?}, actor: actor, context: context)
       end)
-      |> finish(length(rows))
     end
+  end
+
+  # One action per row, each in its own transaction, tallied as
+  # `bulk_result/0`: `bulk_reject/3` and `expire_unconfirmed/2` alike.
+  defp reject_each(rows, requested, more?, action) do
+    initial = %{
+      rejected: 0,
+      erased: 0,
+      kept: 0,
+      skipped: requested - length(rows),
+      erasure_refused: 0,
+      more?: more?,
+      # Rows whose action has run, for a run a policy refusal stops.
+      reached: 0
+    }
+
+    rows
+    |> Enum.reduce_while({:ok, initial}, fn row, {:ok, acc} ->
+      row |> action.() |> tally(%{acc | reached: acc.reached + 1})
+    end)
+    |> finish(length(rows))
+  end
+
+  @expiry_passes 10
+
+  @doc """
+  The most rows one `expire_unconfirmed/2` run rejects on one site:
+  #{@expiry_passes} passes of `bulk_cap/0`.
+  """
+  @spec expiry_cap() :: pos_integer()
+  def expiry_cap, do: @expiry_passes * @bulk_cap
+
+  @doc """
+  Turn away `org`'s registrations still unconfirmed `days` days after they
+  were made (#2515): the site's `SiteRegistration.expire_unconfirmed_after_days`,
+  run by `Registrations.ExpiryWorker` and nothing else.
+
+  As `bulk_reject/3`'s `{:unconfirmed_older_than, days}`, oldest first, one
+  row per transaction, with three differences that follow from there being
+  no admin behind it. It runs as `system/0` (`:registration_expiry`), which
+  the queue read and `OrgMembership.:expire_registration` admit and no other
+  action does. That action never erases the account, whatever the site's
+  `rejected_accounts` says, and mails nobody; each row records
+  `registration_rejected` with `expired: true`. An applicant who confirmed
+  since the read is skipped, under the account's lock.
+
+  Passes of `bulk_cap/0` rows repeat while more are waiting, up to
+  `expiry_cap/0` rows, so a large wave clears in a few daily runs without one
+  run holding the queue for long. A pass that rejects nothing ends the run.
+  The cutoff is fixed when the run starts.
+  """
+  @spec expire_unconfirmed(Accounts.Organization.t() | Ash.UUID.t() | nil, pos_integer()) ::
+          {:ok, bulk_result()} | {:error, term()}
+  def expire_unconfirmed(org, days)
+      when is_integer(days) and days >= 1 and days <= @bulk_max_days do
+    org_id = Accounts.org_id(org)
+    cutoff = DateTime.add(DateTime.utc_now(), -days * 86_400, :second)
+    filter = Ash.Expr.expr(inserted_at < ^cutoff and ^confirmed_filter(false))
+
+    expire_passes(org_id, filter, @expiry_passes, %{
+      rejected: 0,
+      erased: 0,
+      kept: 0,
+      skipped: 0,
+      erasure_refused: 0,
+      more?: false
+    })
+  end
+
+  @doc "The actor the registration expiry (#2515) runs as."
+  @spec system() :: term()
+  def system, do: KilnCMS.SystemActor.resolve(:registration_expiry)
+
+  @doc """
+  Put every registration of `user`'s that the expiry turned away back in the
+  queue (#2515), after `user` confirmed their address through the
+  confirmation link (`Changes.AnnouncePendingRegistration`, after the
+  commit and before the admins are told). Each row through
+  `OrgMembership.:requeue_expired_registration` as `system/0`, in its own
+  transaction; a row it refuses (an admin's rejection, an erased account) is
+  left as it is.
+
+  Best effort, and never raises: a failure is logged and leaves the row
+  rejected, which fails closed, and the applicant can still ask from
+  `/account`. Returns how many rows wait again.
+  """
+  @spec requeue_expired(Accounts.User.t()) :: non_neg_integer()
+  def requeue_expired(user) do
+    # Read as the applicant: their own rows, which the self-read admits.
+    case Accounts.list_memberships_for_user(user.id, actor: user, authorize_with: :error) do
+      {:ok, memberships} ->
+        memberships
+        |> Enum.filter(&expired?/1)
+        |> Enum.count(&requeued?/1)
+
+      {:error, error} ->
+        Logger.error(
+          "expired registrations not re-queued: could not read the applicant's memberships: " <>
+            Exception.message(error)
+        )
+
+        0
+    end
+  rescue
+    error ->
+      Logger.error("expired registrations not re-queued: #{Exception.message(error)}")
+      0
+  end
+
+  @doc """
+  The applicant asks again (#2515): re-queue their own `membership`, which the
+  expiry turned away, as `user` (the action's policy admits only the
+  applicant's own row, or the system). An applicant who asks has confirmed
+  their address some other way than the confirmation link, so the
+  confirmation's own announcement passed this row by while it was
+  rejected: on success the site's standing admins are told now, as for any
+  newly confirmed applicant (`KilnCMS.Notifications.Registrations.announce_org/1`),
+  and `registration_confirmed` is recorded in the site's log, which raises its
+  `registration_pending` alert. Neither can fail the re-queue.
+  """
+  @spec requeue_own(Accounts.OrgMembership.t(), Accounts.User.t(), keyword()) ::
+          {:ok, Accounts.OrgMembership.t()} | {:error, term()}
+  def requeue_own(membership, user, opts \\ []) do
+    with {:ok, waiting} <- Accounts.requeue_expired_registration(membership, actor: user) do
+      KilnCMS.Security.Recorder.record_after_commit(:registration_confirmed,
+        tenant: waiting.organization_id,
+        user: user,
+        target_type: "user",
+        target_id: user.id,
+        request: Keyword.get(opts, :request)
+      )
+
+      KilnCMS.Notifications.Registrations.announce_org(waiting.organization_id)
+      {:ok, waiting}
+    end
+  end
+
+  @doc "Whether the expiry turned this registration away (#2515), so its applicant may re-queue it."
+  @spec expired?(Accounts.OrgMembership.t()) :: boolean()
+  def expired?(%{status: :rejected, expired_at: %DateTime{}}), do: true
+  def expired?(_membership), do: false
+
+  defp requeued?(membership) do
+    case Accounts.requeue_expired_registration(membership, actor: system()) do
+      {:ok, _waiting} ->
+        true
+
+      {:error, error} ->
+        Logger.warning(
+          "expired registration #{membership.id} not re-queued: " <> Exception.message(error)
+        )
+
+        false
+    end
+  end
+
+  defp expire_passes(_org_id, _filter, 0, acc), do: {:ok, acc}
+
+  defp expire_passes(org_id, filter, passes_left, acc) do
+    actor = system()
+
+    with {:ok, rows} <- read_bulk(org_id, actor, filter, @bulk_cap + 1),
+         {rows, rest} = Enum.split(rows, @bulk_cap),
+         {:ok, pass} <-
+           reject_each(rows, length(rows), rest != [], fn row ->
+             Accounts.expire_registration(row, actor: actor)
+           end) do
+      acc = add_pass(acc, pass)
+
+      cond do
+        pass.more? and pass.rejected > 0 ->
+          expire_passes(org_id, filter, passes_left - 1, acc)
+
+        # A whole pass rejected nothing with more waiting: the oldest rows
+        # keep failing, and every later run would read them first and stop
+        # here again, so the rows behind them never expire. Say so.
+        pass.more? ->
+          Logger.warning(
+            "registration expiry: org_id=#{org_id} rejected none of the oldest " <>
+              "#{@bulk_cap} waiting rows; the rows behind them are not reached"
+          )
+
+          {:ok, acc}
+
+        true ->
+          {:ok, acc}
+      end
+    end
+  end
+
+  defp add_pass(acc, pass) do
+    Map.merge(acc, pass, fn
+      :more?, _before, now -> now
+      _count, before, now -> before + now
+    end)
   end
 
   defp check_mode({:ids, ids}) when is_list(ids), do: :ok
@@ -503,6 +713,9 @@ defmodule KilnCMS.Accounts.Registrations do
       # Erased since registering (#2251): approving is refused, and a
       # rejection mails nobody, so the console says so.
       erased?: match?(%{anonymized_at: %DateTime{}}, user),
+      erases?: false,
+      # Turned away by the site's expiry, not by an admin (#2515).
+      expired?: expired?(membership),
       registered_at: membership.inserted_at
     }
   end

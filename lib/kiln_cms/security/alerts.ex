@@ -88,6 +88,10 @@ defmodule KilnCMS.Security.Alerts do
     :registration_pending
   ]
 
+  # Site kinds that go by webhook only: their bell row and email are another
+  # notifier's (`webhook_only_kinds/0`).
+  @webhook_only_kinds [:registration_pending]
+
   @platform_kinds [
     :new_admin,
     :platform_role_changed,
@@ -181,6 +185,16 @@ defmodule KilnCMS.Security.Alerts do
   @doc "The kinds a site raises and its admins can turn off, in display order."
   @spec site_kinds() :: [kind()]
   def site_kinds, do: @site_kinds
+
+  @doc """
+  The site kinds that go by webhook only, never by the alert's own bell row or
+  email: `registration_pending`, whose news the site's standing admins already
+  get from the registration notice (`KilnCMS.Notifications.Registrations`).
+  `KilnCMS.Security.Changes.DeliverAlert` sends them to no admin, and the
+  posture check counts them as reaching admins only when that notice does.
+  """
+  @spec webhook_only_kinds() :: [kind()]
+  def webhook_only_kinds, do: @webhook_only_kinds
 
   @doc """
   The kinds the platform raises, to every platform admin. Only

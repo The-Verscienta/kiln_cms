@@ -1075,7 +1075,10 @@ account is waiting. While their registration waits:
   registration, you can only read what's public on that site." It names the
   site rather than saying "here", because `/account` may be read on another
   site's host. A rejected registration reads "Your registration on (site)
-  wasn't approved.", with no reason.
+  wasn't approved.", with no reason. One the site's
+  [expiry](#turn-away-unconfirmed-registrations-automatically) turned away
+  reads differently, and tells them how to be considered again
+  ([When an applicant turned away confirms later](#when-an-applicant-turned-away-confirms-later)).
 - **An applicant who hasn't confirmed their address is told to do that
   first.** An administrator can't approve them until they do
   ([Unconfirmed addresses cannot be approved](#unconfirmed-addresses-cannot-be-approved)),
@@ -1096,7 +1099,11 @@ account is waiting. While their registration waits:
     confirmation email. Try again later, or reset your password to confirm
     your address."; that attempt still counts against the hourly budget. If
     the registration was decided, or the account erased or held, since the
-    page loaded, the button goes away and nothing is sent.
+    page loaded, the button goes away and nothing is sent. The prompt and the
+    button also show for a registration the site's expiry turned away, since
+    confirming through the link puts it back in the queue; never for one an
+    admin rejected. A reset offered beside it confirms the address without
+    re-queueing that row; the applicant then asks from the same page.
   - **A password reset** is the way for someone who no longer knows the
     password they signed up with: every unconfirmed account signed up with a
     password, and finishing the reset confirms the address.
@@ -1199,17 +1206,30 @@ You need the admin tier on the site: a site admin, or a platform admin.
    account**.)
 3. Click **Save**. You see "Registration settings saved."
 4. Under **Email not confirmed yet**, click **Reject** on a row. The
-   confirmation now reads "Reject (address)? This address was never
-   confirmed, so the account is erased if it's used for nothing besides this
-   registration, and kept otherwise; you'll see which. Erasing can't be
-   undone, and an erased address can register again." It promises no
-   erasure: whether one happens is decided when you confirm (#2515).
+   confirmation says what happens to that account (#2515):
+   - "Reject (address)? The account is erased: its address was never
+     confirmed and it's used for nothing besides this registration. Erasing
+     can't be undone, and an erased address can register again."
+   - "Reject (address)? The account is kept, since it's used for more than
+     this registration, but gets no access to this site, and they can't
+     register here again with this address."
+
+   The page works this out for each row when it loads the list. It never
+   says why an account is kept: the reason may be a membership or content on
+   another site, which isn't yours to see.
 5. Confirm. You see one of:
    - "Rejected (address) and erased the account." The row moves to the
      **Rejected** tab with an **Account erased** badge.
    - "Rejected (address). The account was kept, because it's more than this
      registration or it can't be erased right now." The rejection stands and
-     the account is kept, as with **Keep the account**.
+     the account is kept, as with **Keep the account**. You can see this
+     after a dialog that said "erased": the check runs again when you
+     confirm, and something may have changed since the list loaded (the
+     applicant confirmed their address, for example).
+
+A row the dialog said is kept is never erased, even if it has become
+erasable by the time you confirm. Reload the page to see the current
+answer.
 
 No email goes out either way: an applicant who never confirmed their address
 is never mailed. Rows under **Waiting for approval** have confirmed their
@@ -1277,8 +1297,11 @@ checkboxes and no bulk controls.
 3. Click **Reject selected** and confirm "Reject (n) selected registrations?
    Those who confirmed their address are emailed that they weren't approved."
    If the site [erases unconfirmed applicants](#erase-unconfirmed-applicants-you-reject),
-   the dialog adds that an unconfirmed account is erased if nothing else uses
-   it.
+   the dialog adds how many of the selected accounts are erased and how many
+   kept, for example "1 account is erased and 2 kept. Erasing can't be
+   undone.", or "No account is erased; every one is kept." Only the rows it
+   counts as erased can be erased (#2515); the others are kept even if they
+   have become erasable since the list loaded.
 
 **Every unconfirmed row older than N days.**
 
@@ -1306,8 +1329,8 @@ transaction, its decision email when the address was confirmed, its erasure
 when the site erases and the account qualifies, and its own *Registration
 rejected* entry in the security log, with `bulk` `true`.
 
-Waiting rows don't expire on their own yet; a scheduled clean-up needs a
-per-site setting of its own and is planned separately.
+To have unconfirmed rows cleared every day without anyone clicking, set the
+site's expiry ([Turn away unconfirmed registrations automatically](#turn-away-unconfirmed-registrations-automatically)).
 
 What can go wrong:
 
@@ -1323,6 +1346,140 @@ What can go wrong:
   part-way. Each row is its own
   transaction, so nothing is half-rejected. Check the lists and run it
   again for what is left.
+
+### Turn away unconfirmed registrations automatically
+
+A wave of bot sign-ups leaves rows under **Email not confirmed yet** that
+nobody will ever confirm. Instead of rejecting them by hand, a site can have
+them rejected once a day after they have waited a number of days (#2515).
+It is off until someone sets it.
+
+You need the **standing** admin tier on the site, or to be a standing
+platform admin. The rejections it makes run every day with nobody watching,
+long after a temporary grant would have ended, so a temporary admin (on the
+site or the platform) sees the field greyed out, with "Only a standing admin
+of this site, or a standing platform admin, can change this. A temporary
+admin role doesn't include it." A temporary admin can still save the other
+settings; the stored number is kept.
+
+1. Open **Registrations** (`/editor/registrations`).
+2. Under **Settings**, enter a number of days in **Turn away unconfirmed
+   registrations after (days)**, from 1 to 365. Leave it blank (it shows
+   *Never*) to keep it off.
+3. Click **Save**. You see "Registration settings saved." Under the page's
+   heading, a new line reads, for 14 days, "Registrations whose email address
+   is still unconfirmed after 14 days are turned away automatically. Their
+   accounts are kept."
+
+To turn it off again, clear the field and click **Save**. Rows it has
+already rejected stay rejected. Like the other settings on this page, saving
+it is recorded in the security log as *Site setting changed* (`setting`
+`site_registration`).
+
+**What the daily run does.** Once a day (04:20 UTC unless your host changed
+it), it rejects every row on this site whose applicant has not confirmed
+their address and registered more than that many days ago, oldest first:
+
+- **Rows already waiting count too.** Turning it on rejects everyone already
+  waiting longer than the number of days, at the next run.
+- **The account is always kept**, whatever **When you reject someone** says.
+  An erasure can't be undone, so it needs a standing admin who saw it
+  announced in a dialog
+  ([Erase unconfirmed applicants you reject](#erase-unconfirmed-applicants-you-reject)),
+  and here there is none. Reject the row yourself if you want the account
+  erased.
+- **Nobody is emailed.** An applicant who never confirmed their address is
+  never mailed, and the admins get no notice of the run.
+- **Confirmed applicants are never touched.** **Waiting for approval** is
+  left alone, and an applicant who confirms while the run is going is
+  skipped: each row is checked again, under a lock, as it is rejected.
+- **The row moves to the Rejected tab**, with a **Turned away
+  automatically** badge. As with any kept rejection, the address can't
+  register on this site again; the badge tells it from a rejection one of
+  you made.
+- **Confirming later puts it back in the queue.** The expiry turned the
+  person away for not confirming in time, not on anyone's judgement, so once
+  they confirm, the row goes back to **Waiting for approval** and you are
+  told as for any newly confirmed applicant
+  ([Get told when someone is waiting](#get-told-when-someone-is-waiting)).
+  See [When an applicant turned away confirms later](#when-an-applicant-turned-away-confirms-later).
+- **Each row is logged.** The security log gets one *Registration rejected*
+  per row, with no person (the system rejected it), the applicant as the
+  target, `outcome` `kept` and `expired` `true`.
+- **At most 1,000 rows per site per run.** A larger wave clears over the
+  next few days.
+
+Since the job runs once a day, a row can wait up to a day longer than the
+number you set.
+
+#### When an applicant turned away confirms later
+
+A row the expiry rejected goes back to waiting in one of two ways. Neither
+touches a row one of you rejected: only an admin approving it undoes that
+([Undo a rejection](#undo-a-rejection)).
+
+- **They confirm through the confirmation link.** The row goes back to
+  **Waiting for approval** at once, and the site's standing admins get the
+  usual notice and email. That link asks for the password they signed up
+  with, so it shows the person confirming is the one who registered.
+- **They confirm some other way and then ask.** A password reset, a magic
+  link, a single sign-on sign-in or accepting an invitation with a password
+  also confirms the address, but whoever holds the mailbox may not be the
+  person who registered, so the row stays rejected. Their **Your account**
+  page (`/account`) then reads "Your registration on (site) expired before
+  your address was confirmed." with an **Ask to be considered again**
+  button. Clicking it shows "You're back on the waiting list. An
+  administrator will decide your registration.", and the admins are told as
+  above. If the row can't go back (an admin approved it in the meantime,
+  for one), they see "That registration can't go back on the waiting list."
+  instead.
+
+An applicant who is still unconfirmed reads "Your registration on (site)
+expired because your email address wasn't confirmed. Confirm it to be
+considered again.", with the **Send a new confirmation email** button
+([What an applicant can do while they wait](#what-an-applicant-can-do-while-they-wait)).
+
+Accepting an invitation to the site lets the person in over an expiry,
+whenever the invitation was sent, since the expiry decided nothing about
+them ([Invitations and registrations](#invitations-and-registrations)).
+
+Each re-queue is logged as *Registration awaiting approval* with `requeued`
+`true`: with no person after the link, or the applicant when they asked.
+Asking also logs *Registration waiting: address confirmed*, as a
+confirmation does.
+
+For developers: the row's `expired_at` (private, on no API) is what marks
+it. `Accounts.requeue_expired_registration/2` admits only the
+`:registration_expiry` system actor (`Registrations.requeue_expired/1`, run
+after the link confirms) and the applicant on their own row
+(`Registrations.requeue_own/3`, behind the button); a platform admin is
+refused. A refusal carries `RegistrationRefused` reason `:not_expired` (not
+rejected by the expiry), `:unconfirmed` or `:erased`.
+
+What can go wrong:
+
+- **The field is greyed out**, with the standing-admin note above. You hold
+  the admin tier only by a temporary grant. Ask a standing admin of the site
+  or a standing platform admin.
+- **"The expiry job is turned off on this server, so nobody is turned away
+  automatically until your host turns it back on."** The operator has set
+  `KILN_REGISTRATION_EXPIRY_CRON` to `false`
+  ([environment variables](environment-variables.md)). The setting is kept,
+  but nothing is rejected, and the line under the heading is not shown.
+- **A number outside 1 to 365.** The browser won't send it. If one reaches
+  the server anyway, the save is refused with an error and the stored number
+  is kept.
+- **Old unconfirmed rows are still there the day after.** Check that the
+  job is on (the warning above), and that the row registered more than the
+  number of days before the last run. If the server log says
+  "registration expiry: org_id=(site) rejected none of the oldest 100
+  waiting rows; the rows behind them are not reached", the oldest rows keep
+  failing and block the rest: reject them by hand, or with
+  [Reject many registrations at once](#reject-many-registrations-at-once).
+
+Operators: the job is scheduled by default and does nothing on a site with
+no number set. A node on an older release neither runs it nor shows the
+field.
 
 ### Get told when someone is waiting
 
@@ -1366,6 +1523,8 @@ read."
 **The bell opens the right site.** The notice's link goes to the queue on
 the site's own console host, like the email's, so an admin who reads the bell
 on another site's console lands on the right **Registrations** page (#2515).
+That is a full page load. When you are already on that site's console, the
+bell and the inbox open the queue in place, like any other notice.
 Notices written before this release keep their old link, to the current
 host.
 
@@ -1433,8 +1592,10 @@ A rejection is not final.
    read this site as a viewer. We'll email them." The approval email goes out
    as for any other approval.
 
-A rejected registration cannot be put back to waiting or rejected again; the
-**Rejected** tab only offers **Approve**.
+A rejected registration cannot be put back to waiting or rejected again
+from here; the **Rejected** tab only offers **Approve**. The one way back to
+waiting is the applicant's, for a row marked **Turned away automatically**
+([When an applicant turned away confirms later](#when-an-applicant-turned-away-confirms-later)).
 
 ### Long queues
 
@@ -1468,7 +1629,10 @@ has on the same site:
   then says "This invitation is no longer valid", the registration stays
   rejected, and nothing about the account changes. To let them in after all,
   **Resend** the invitation (a resend counts as newer) or approve them from
-  the **Rejected** tab.
+  the **Rejected** tab. A rejection by the site's
+  [expiry](#turn-away-unconfirmed-registrations-automatically) is the
+  exception: no admin decided it, so any invitation, older or newer,
+  approves the registration.
 - **Add or invite** on Team, for an address with a confirmed account and a
   registration here, approves the registration at once with the tier you
   picked. A rejected one is approved too, whenever it was rejected, because
@@ -1634,7 +1798,8 @@ Accounts.approve_registration(entry.membership, %{}, actor: admin)
   `:invitation_mismatch` from `approve_registration_by_invitation` (below),
   and `:confirmed` from a bulk run's unconfirmed-only rejection when the
   applicant confirmed after the run picked the row (counted as skipped, not
-  returned). The same error
+  returned), and `:not_expired`, `:unconfirmed` or `:erased` from
+  `requeue_expired_registration` ([a re-queue](#when-an-applicant-turned-away-confirms-later)). The same error
   carries `:settings_unavailable` on a refused sign-up and `:not_approved` on
   a refused paid-membership start.
 - `save_site_registration/2` also takes `approval_for_site_sso`, the

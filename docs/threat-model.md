@@ -2949,9 +2949,8 @@ The how-to is
   A site that erases unconfirmed applicants it rejects (#2514, below) also
   removes the wave's accounts as it rejects them, rather than keeping a pile
   of accounts for addresses nobody proved they own.
-  Residual: there is no bulk reject, and waiting rows never expire (a
-  follow-up), so a wave stays in the unconfirmed list until rejected one by
-  one.
+  A standing admin can reject a wave in bulk (#2515), and a site can have
+  unconfirmed rows turned away daily after a number of days it sets (below).
 - **Notifying admins can't be turned into a mail flood.** Admins are told
   only when an applicant confirms an address (a link mailed to it, a password
   reset, or accepting an invitation), not on sign-up, so an unconfirmed wave
@@ -3140,6 +3139,115 @@ The how-to is
   notifications addressed to the account are deleted, and stored audiences
   are cleared in their own statement, which a stale copy of the account
   could previously skip ([data flows](data-flows.md#subject-rights-workflows)).
+- **Unconfirmed registrations expire without an admin (#2515).**
+  `SiteRegistration.expire_unconfirmed_after_days` (`nil`, off, by default;
+  1 to 365) has `Registrations.ExpiryWorker` reject, once a day, the waiting
+  rows whose applicant is still unconfirmed that many days after
+  registering. The automated path is held narrower than an admin's:
+  - **A scoped system actor.** It runs as `Registrations.system/0`
+    (`SystemActor.resolve(:registration_expiry)`), a label no other code uses,
+    which the policies admit to three actions only: `OrgMembership`
+    `:registration_queue` (to list one site's waiting rows),
+    `:expire_registration` and `:requeue_expired_registration` (below). The
+    platform-admin bypass forbids `:expire_registration`, so no person can
+    call it, a platform admin included, and its policy admits no other
+    subsystem.
+  - **Never an erasure, never a mail.** `:expire_registration` has no
+    `EraseRejectedAccount` and no `MailRegistrationDecision`: the account is
+    kept whatever `rejected_accounts` says, because an erasure takes a
+    standing admin who saw a confirmation
+    ([ADR 0024](decisions/0024-a-registration-awaiting-approval-is-a-membership-that-grants-nothing.md),
+    part three (c2)), and an
+    unconfirmed applicant is never mailed anyway.
+  - **Re-checked under the account's lock.** `RequireUnconfirmedApplicant`
+    runs with `always?: true`, so whatever the context says it takes the
+    account's row before the membership's and refuses an applicant who
+    confirmed after the worker read the row (`:confirmed`). A confirmation
+    racing the run either commits first and is skipped, or waits and lands
+    on a rejected row.
+  - **Rejects, never deletes.** Deleting the pending row would leave an
+    account with no membership at all, which the legacy affiliation reads as
+    a viewer on the default site: an expiry would hand a bot the access a
+    rejection withholds. A rejected row grants nothing and keeps the address
+    from registering on the site again.
+  - **Only a standing admin sets it.** The setting decides future
+    registrations every day, long after a temporary grant ends, so
+    `CMS.Validations.RegistrationExpiryStandingAdmin` refuses a temporary
+    site admin or temporary platform admin any change to it (on `:save`,
+    `:update` and `:destroy`), as deciding a registration already takes a
+    standing admin. If the stored value can't be read to compare, the write
+    is refused. Every other actor falls through to the policies.
+  - **Bounded.** At most `Registrations.expiry_cap/0` (1,000) rows per site
+    per run, one transaction each, and a site whose setting can't be read is
+    skipped, never treated as on. Each row records `registration_rejected`
+    with no person, `outcome: kept` and `expired: true`.
+  - **The re-queue undoes the expiry and nothing else.** A row the expiry
+    rejected carries `expired_at` (set with `decided_at`, cleared by an
+    approval), and `:requeue_expired_registration` puts back to `:pending`
+    only a `:rejected` row with it set, whose applicant is confirmed and not
+    erased (`Changes.RequeueExpiredRegistration`, refusing `:not_expired`,
+    `:unconfirmed`, `:erased`). An admin's rejection has no `expired_at`, so
+    it is never undone here; only an admin approving it does. The checks run
+    under `LockAccount` (account row first, `refuse_erased?: false` so the
+    change refuses `:erased` itself) and `get_and_lock_for_update()`, on the
+    row as locked, so an approval that commits first is seen and the
+    re-queue refused. Rows rejected before the upgrade have `expired_at`
+    `NULL` and read as an admin's.
+  - **Who may re-queue: the applicant's own row, or the system.** The policy
+    admits the `:registration_expiry` system actor scoped to this action, or
+    an actor whose id is the row's `user_id`. The platform-admin bypass
+    forbids the action, so no admin can push another person's row back into a queue;
+    an admin approves instead. The `/account` button re-reads the
+    applicant's own memberships as the applicant before calling it, so a
+    forged or replayed id finds nothing or is refused.
+  - **Only the confirmation link re-queues automatically.**
+    `Changes.AnnouncePendingRegistration` calls `Registrations.requeue_expired/1`
+    on `:confirm_new_user` only: that link asks for the sign-up password, so
+    it proves the registrant as well as the mailbox. A password reset, a
+    magic-link or single sign-on takeover, or an invitation accepted with a
+    password proves only the mailbox, whose holder may not be the person who
+    registered, so the row stays rejected until they click **Ask to be
+    considered again** on `/account` as a signed-in, confirmed account. An
+    invitation is the one exception the other way: it is an admin's decision,
+    so `DecideRegistration.superseded_invitation?/2` lets any invitation,
+    older or newer, approve over an expiry, while an admin's rejection is
+    still overruled only by a newer one.
+  - **Best effort, failing closed.** The automatic re-queue runs after the
+    confirmation commits, before the admins are told, as the system actor;
+    a refused or failed row is logged and stays rejected, and the
+    confirmation stands. Each re-queue records `registration_queued` with
+    `requeued: true` and no `method`, so it raises no `registration_pending`
+    alert of its own; the confirmation's `registration_confirmed` does (the
+    button records one too). A wave cannot turn this into a flood: the admins
+    hear through the per-site notice, which a wave collapses into one.
+  - **Resending the link to an expired-only applicant.** `ConfirmationResend`
+    now treats a row the expiry rejected as waiting on the confirmation, so
+    such an applicant can get a fresh link; never for a row an admin
+    rejected. The usual hourly per-address budget applies.
+- **The reject dialog predicts erasure, one bit per row (#2515).** On a site
+  that erases unconfirmed rejections, the console asks
+  `Erasure.advisory_erasable_ids/2` (one unlocked query for the page's
+  unconfirmed rows) whether each account is erasable, so the dialog can say
+  "erased" or "kept" before the click. That is a cross-site signal: a site
+  admin learns, before rejecting, whether an unconfirmed applicant has
+  anything beyond this registration (a membership or content elsewhere),
+  never what. Only a boolean reaches the page, never `Erasure.check/1`'s
+  reason. It is the same bit the "erased" or "kept" outcome below already
+  gives after the click, about an account their own site's registration
+  created. The prediction never decides anything: the rejection checks again
+  under the account's lock, and a row predicted kept is sent without
+  `erase: true`, so it is never erased.
+- **Notification links follow live on their own console (#2515).** A
+  registration notice or retention notice links to a site's own console
+  host (`Notifications.Link.external_url/1`). `Link.destination/2` follows it
+  with a live navigation when its scheme, host and port are the console's
+  the bell or inbox is read on, and with a full page load otherwise. The
+  comparison uses `socket.host_uri`, which the client supplies at join, but
+  it only chooses how that client's own click is followed: a forged value
+  can at most turn a full page load into a live navigation to the same path
+  on the host it is already connected to, where the router, the console host
+  checks and the policies apply as for any navigation. A URI that isn't one
+  keeps the full page load.
 - **Enumeration.** The sign-up page says nothing about waiting, and a
   registration for an existing address answers as before. Single sign-on
   answers a new and an existing account the same way whether or not the new

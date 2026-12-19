@@ -21,6 +21,9 @@ defmodule KilnCMS.Accounts.Errors.RegistrationRefused do
     * `:confirmed` — a rejection meant for unconfirmed applicants only (the
       bulk "unconfirmed, older than N days" run, #2515) found the applicant
       had confirmed their address since the run chose the row;
+    * `:not_expired` — `requeue_expired_registration` found a row the site's
+      expiry did not turn away: still waiting, approved, or rejected by an
+      admin, whose decision only an admin undoes (#2515);
     * `:not_approved` — the account's registration on this site awaits
       approval or was rejected, so a paid membership here is refused;
     * `:settings_unavailable` — the site's registration settings could not be
@@ -49,6 +52,9 @@ defmodule KilnCMS.Accounts.Errors.RegistrationRefused do
 
   def message(%{reason: :confirmed}),
     do: "was left waiting: the applicant has confirmed their email address since"
+
+  def message(%{reason: :not_expired}),
+    do: "can't go back to the waiting list: it wasn't turned away for an unconfirmed address"
 
   def message(%{reason: :not_approved}),
     do: "can't start a membership until the registration on this site is approved"

@@ -484,6 +484,64 @@ defmodule KilnCMS.Accounts.OrgMembership do
       change KilnCMS.Security.Changes.RecordRegistration
     end
 
+    # A registration whose address is still unconfirmed after the site's
+    # `SiteRegistration.expire_unconfirmed_after_days` is turned away (#2515),
+    # by `Registrations.ExpiryWorker` and nobody else: system-only, the
+    # platform admin included (the policies). The row becomes `:rejected` as
+    # `:reject_registration` would make it, with three differences:
+    #
+    #   * the account is always KEPT, whatever `rejected_accounts` says (no
+    #     `EraseRejectedAccount`): an erasure takes a standing admin who saw a
+    #     confirmation (ADR 0024);
+    #   * the applicant must still be unconfirmed, checked under the account's
+    #     lock whatever the context says (`always?: true`), so one who
+    #     confirmed since the worker read the row is refused (`:confirmed`);
+    #   * nobody is mailed (no `MailRegistrationDecision`; an unconfirmed
+    #     applicant never is anyway).
+    #
+    # `RecordRegistration` records it as `registration_rejected`, `expired: true`.
+    # The row's `expired_at` is set with `decided_at`, which is what lets
+    # `:requeue_expired_registration` below undo it, and nothing else.
+    update :expire_registration do
+      description "Turn away a registration still unconfirmed after the site's expiry (system-only)."
+      accept []
+      require_atomic? false
+
+      change {KilnCMS.Accounts.Changes.RequireUnconfirmedApplicant, always?: true}
+      change get_and_lock_for_update()
+      change {KilnCMS.Accounts.Changes.DecideRegistration, outcome: :reject, expired?: true}
+
+      change {KilnCMS.Accounts.Changes.EvictSessions,
+              reason: :registration_rejected, user_id: :user_id, after_commit?: true}
+
+      change KilnCMS.Security.Changes.RecordRegistration
+    end
+
+    # A registration the expiry turned away goes back to `:pending` once the
+    # applicant has confirmed their address (#2515): automatically when they
+    # confirm through the confirmation link (`Changes.AnnouncePendingRegistration`,
+    # as the `:registration_expiry` system actor), or when they ask on
+    # `/account` (as themselves, on their own row; the policies). Only a row
+    # with `expired_at` set: an admin's rejection is never undone here.
+    #
+    # The account's row first (`AccountLock`'s order), not refused here when
+    # erased: `RequeueExpiredRegistration` refuses that as `:erased`, and an
+    # unconfirmed applicant or a row the expiry did not reject, on the row as
+    # locked. Nothing to evict (neither status grants anything) and nobody to
+    # mail: the admins hear through the announcement that follows a
+    # confirmation. Recorded as `registration_queued`, `requeued: true`.
+    update :requeue_expired_registration do
+      description "Put a registration the expiry turned away back in the queue once its address is confirmed."
+      accept []
+      require_atomic? false
+
+      change {KilnCMS.Accounts.Changes.LockAccount, refuse_erased?: false}
+      change get_and_lock_for_update()
+      change KilnCMS.Accounts.Changes.RequeueExpiredRegistration
+
+      change KilnCMS.Security.Changes.RecordRegistration
+    end
+
     # The queue a site admin works through: one org's `:pending` rows, or its
     # `:rejected` ones. Admitted to an admin of the org the argument names (the
     # policies); `KilnCMS.Accounts.Registrations.queue/2` adds the applicant's
@@ -513,6 +571,14 @@ defmodule KilnCMS.Accounts.OrgMembership do
       # Erasure's own write (#2774), which no person makes: the erasure and
       # its backfill call it `authorize?: false`.
       forbid_if action(:erase)
+      # The registration expiry's own write (#2515), which no person makes:
+      # `Registrations.ExpiryWorker` only, as the `:registration_expiry` system actor
+      # (`Registrations.system/0`).
+      forbid_if action(:expire_registration)
+      # Putting an expired registration back in the queue (#2515) is the
+      # applicant's, or the system's on their confirmation: an admin approves
+      # instead.
+      forbid_if action(:requeue_expired_registration)
       authorize_if always()
     end
 
@@ -584,8 +650,34 @@ defmodule KilnCMS.Accounts.OrgMembership do
     # the queue, the argument) names — never the request's host, so another
     # site's admin is refused whichever host they ask from. A temporary platform
     # admin passes the bypass and is refused by `StandingAdminOnly` below.
+    #
+    # And the registration expiry (#2515), which lists one site's waiting rows
+    # to turn the unconfirmed ones away, with no admin to read them as.
     policy action(:registration_queue) do
       authorize_if KilnCMS.Accounts.Checks.AdminOfMembershipOrg
+
+      authorize_if {KilnCMS.Checks.SystemActor,
+                    subsystem: :registration_expiry, action: :registration_queue}
+    end
+
+    # The registration expiry's write (#2515) — system code only, from
+    # `Registrations.ExpiryWorker`. No person, the platform admin included
+    # (the bypass forbids it above).
+    policy action(:expire_registration) do
+      authorize_if {KilnCMS.Checks.SystemActor,
+                    subsystem: :registration_expiry, action: :expire_registration}
+    end
+
+    # Putting a registration the expiry turned away back in the queue
+    # (#2515): the system, on the applicant's confirmation
+    # (`Changes.AnnouncePendingRegistration`), or the applicant themselves on
+    # their own row, from `/account`. No admin, the platform admin included
+    # (the bypass forbids it above): an admin approves the row instead.
+    policy action(:requeue_expired_registration) do
+      authorize_if {KilnCMS.Checks.SystemActor,
+                    subsystem: :registration_expiry, action: :requeue_expired_registration}
+
+      authorize_if expr(user_id == ^actor(:id))
     end
 
     # Deciding takes a STANDING admin of the row's org (#2515): an admin by a
@@ -633,9 +725,24 @@ defmodule KilnCMS.Accounts.OrgMembership do
     # included — that would outlast the grant that let it act. Covers create,
     # `:update` and `:grant_temporary_role`; the actorless sweep and billing sync
     # pass. See the validation module.
+    #
+    # Nor on `:expire_registration` (#2515): system-only, so no person reaches
+    # it, and it confers no tier (it only rejects). Nor on
+    # `:requeue_expired_registration`: the system's or the applicant's own,
+    # never an admin's, and it confers no tier either (the row waits again).
     validate KilnCMS.Accounts.Validations.StandingAdminOnly,
       on: [:create, :update],
-      where: [negate(action_is([:erase, :approve_registration, :reject_registration]))]
+      where: [
+        negate(
+          action_is([
+            :erase,
+            :approve_registration,
+            :reject_registration,
+            :expire_registration,
+            :requeue_expired_registration
+          ])
+        )
+      ]
 
     # Deciding a registration (#2515): the same refusal, except for an actor
     # who is a standing admin of the row's site, whom the `standing?: true`
@@ -730,6 +837,17 @@ defmodule KilnCMS.Accounts.OrgMembership do
     # When a registration was approved or rejected; nil for every other row.
     attribute :decided_at, :utc_datetime_usec do
       public? true
+    end
+
+    # When the site's expiry turned this registration away (#2515,
+    # `:expire_registration`); nil on every other row. Set only on a
+    # `:rejected` row, with `decided_at`, and cleared by any later decision on
+    # it (an approval, or `:requeue_expired_registration` putting it back in
+    # the queue once the applicant confirms). It tells a rejection by the
+    # expiry, which a confirmation may undo, from an admin's, which nothing
+    # undoes but an admin. Private to the queue: not on any API.
+    attribute :expired_at, :utc_datetime_usec do
+      public? false
     end
 
     # Whether this row's registration created the account (#2514): true for a

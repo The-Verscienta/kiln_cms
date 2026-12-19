@@ -1177,6 +1177,12 @@ config :kiln_cms, :private_args_scrub_cron, "50 4 * * *"
 # turns it off. Down here for the same line-anchor reason as the entry above.
 config :kiln_cms, :form_retention_cron, "40 3 * * *"
 
+# Registration expiry (#2515, `KilnCMS.Accounts.Registrations.ExpiryWorker`):
+# turns away registrations still unconfirmed after a site's
+# `expire_unconfirmed_after_days`, daily. `false` turns it off. Down here for
+# the same line-anchor reason as the entry above.
+config :kiln_cms, :registration_expiry_cron, "20 4 * * *"
+
 # Billing webhook event retention (#3303, `KilnCMS.Billing.WebhookEventPurgeWorker`):
 # deletes settled provider webhook events past their retention
 # (`KILN_BILLING_WEBHOOK_EVENT_RETENTION_DAYS`, 30 by default) daily, off-peak.
