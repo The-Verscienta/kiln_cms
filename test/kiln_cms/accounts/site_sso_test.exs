@@ -30,6 +30,7 @@ defmodule KilnCMS.Accounts.SiteSsoTest do
   require Ash.Query
 
   alias KilnCMS.Accounts
+  alias KilnCMS.Accounts.Scoping
   alias KilnCMS.Accounts.SiteSso
   alias KilnCMS.Accounts.SiteSso.Admission
   alias KilnCMS.Accounts.User
@@ -66,12 +67,11 @@ defmodule KilnCMS.Accounts.SiteSsoTest do
     )
   end
 
-  defp member!(user, org, role) do
-    Ash.Seed.seed!(Accounts.OrgMembership, %{
-      user_id: user.id,
-      organization_id: org.id,
-      role: role
-    })
+  defp member!(user, org, role, attrs \\ %{}) do
+    Ash.Seed.seed!(
+      Accounts.OrgMembership,
+      Map.merge(%{user_id: user.id, organization_id: org.id, role: role}, attrs)
+    )
   end
 
   defp claims(email, extra \\ %{}),
@@ -262,16 +262,81 @@ defmodule KilnCMS.Accounts.SiteSsoTest do
       assert token_count(b_admin) == before
     end
 
-    test "any membership elsewhere refuses, even a viewer's", %{
+    test "a plain viewer membership elsewhere is no access, so it doesn't refuse (ADR 0118)", %{
       org: org,
       other: other,
       domain: domain
     } do
-      reader = user!("reader@#{domain}")
-      member!(reader, org, :editor)
-      member!(reader, other, :viewer)
+      member = user!("reader@#{domain}")
+      member!(member, org, :editor)
+      member!(member, other, :viewer)
 
-      assert {:error, :access_elsewhere} = Admission.admit(org.id, claims("reader@#{domain}"))
+      assert {:ok, %{id: id}} = Admission.admit(org.id, claims("reader@#{domain}"))
+      assert id == member.id
+
+      # Nor does it need a row here: it signs in and holds nothing on this site.
+      stranger = user!("stranger@#{domain}")
+      member!(stranger, other, :viewer)
+
+      assert {:ok, _user} = Admission.admit(org.id, claims("stranger@#{domain}"))
+      assert Scoping.effective_tier(stranger, org.id) == :none
+
+      # A temporary tier that has run out no longer counts.
+      lapsed = user!("lapsed@#{domain}")
+
+      member!(lapsed, other, :viewer, %{
+        granted_role: :editor,
+        granted_role_expires_at: DateTime.add(DateTime.utc_now(), -60)
+      })
+
+      assert {:ok, _user} = Admission.admit(org.id, claims("lapsed@#{domain}"))
+    end
+
+    test "anything a membership elsewhere carries refuses, a viewer's too", %{
+      org: org,
+      other: other,
+      domain: domain
+    } do
+      custom_role = Ash.Seed.seed!(Accounts.Role, %{name: "Desk", org_id: other.id})
+
+      carried = [
+        editor: %{role: :editor},
+        admin: %{role: :admin},
+        live_grant: %{
+          granted_role: :editor,
+          granted_role_expires_at: DateTime.add(DateTime.utc_now(), 3600)
+        },
+        audiences: %{audiences: [:member]},
+        custom_role: %{role_id: custom_role.id},
+        editable_types: %{editable_types: ["post"]},
+        readable_types: %{readable_types: ["post"]},
+        field_grants: %{field_grants: %{"post" => ["title"]}},
+        field_read_grants: %{field_read_grants: %{"post" => []}},
+        pending: %{status: :pending},
+        rejected: %{status: :rejected}
+      ]
+
+      for {what, attrs} <- carried do
+        email = "#{String.replace(to_string(what), "_", "-")}@#{domain}"
+        member!(user!(email), other, :viewer, attrs)
+
+        assert {what, Admission.admit(org.id, claims(email))} ==
+                 {what, {:error, :access_elsewhere}}
+      end
+    end
+
+    test "every membership column is either weighed by the rule or known not to grant anything" do
+      weighed =
+        ~w(role role_id granted_role granted_role_expires_at audiences editable_types
+           readable_types field_grants field_read_grants status)a
+
+      grants_nothing =
+        ~w(id organization_id user_id decided_at expired_at created_account inserted_at updated_at)a
+
+      columns = Accounts.OrgMembership |> Ash.Resource.Info.attributes() |> Enum.map(& &1.name)
+
+      assert Enum.sort(columns) == Enum.sort(weighed ++ grants_nothing),
+             "a new OrgMembership column: decide whether SiteSso.Admission.plain_viewer?/1 must weigh it"
     end
 
     test "a platform admin is refused, by standing role or by a live temporary grant",

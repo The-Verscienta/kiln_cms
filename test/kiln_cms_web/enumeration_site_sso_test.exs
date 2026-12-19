@@ -99,7 +99,8 @@ defmodule KilnCMSWeb.EnumerationSiteSsoTest do
     Ash.Seed.seed!(Accounts.OrgMembership, %{
       user_id: user.id,
       organization_id: other.id,
-      role: :viewer
+      # A plain viewer elsewhere is no longer refused (ADR 0118).
+      role: :editor
     })
 
     unconfirmed = address(domain, "unconfirmed")
