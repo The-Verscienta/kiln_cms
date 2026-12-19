@@ -203,6 +203,21 @@ carries the reasoning.
 
 - **A registration notice or a security log retention notice opens in place when you read it on the console it links to (#2515).** These notices link to a site's own console host, and the bell and the inbox followed them with a full page load even on that same console. They now navigate live when the link's scheme, host and port are the current console's, and keep the full page load for another console. `KilnCMS.Notifications.Link.destination/2` makes the choice for both.
 
+<a id="team-readers"></a>
+
+- **Team lists viewers with no custom role apart, under Readers (ADR 0118).** The page used to load every membership of the site into one list. Members now holds the people with something to manage: admins, editors, anyone with a live temporary tier, and anyone with a custom role.
+  - Readers shows the newest 50 with the total, loads 50 more at a time, and can be searched by email. Each row has the same Edit and remove buttons.
+  - Giving a reader a higher tier or a custom role moves them to Members.
+  - No migration and no change to anyone's access. It prepares for every sign-up getting a membership on its site, which is not in this release.
+  - See *Check a team member's role on this site* in [account-administration.md](../account-administration.md).
+
+<a id="site-sso-plain-viewer"></a>
+
+- **A site's own single sign-on no longer refuses someone whose only membership elsewhere is a plain viewer one (ADR 0118).** Plain means active, *Viewer*, with no live temporary tier, audiences, custom role, scopes or field grants: it reads what any visitor reads.
+  - This takes effect on upgrade for viewers other sites already have, such as approved registrations and accounts another site's single sign-on created. They sign in and hold nothing on this site until it gives them a membership.
+  - Any other membership elsewhere still refuses, and so does a registration waiting or rejected on another site. The rule is checked at every sign-in, so a membership that gains a tier or an audience refuses from the next one.
+  - See *What a site's provider may do* in [sso.md](../sso.md).
+
 ## Fixed
 
 <a id="posture-registration-pending"></a>

@@ -84,8 +84,13 @@ defmodule KilnCMS.Accounts.SiteSso.Admission do
 
     * is a platform admin — by its standing role or a live temporary grant
       (`KilnCMS.Accounts.RoleGrant.effective_role/1`);
-    * holds an `OrgMembership` on any other organization, at any tier (a
-      `:viewer` membership can still carry paid audiences);
+    * holds an `OrgMembership` on any other organization, unless that row is a
+      **plain viewer**: active, `:viewer`, with no live
+      temporary tier, audiences, custom role, scopes or field grants. Such a
+      row reads what an anonymous visitor reads, so it is no more than the
+      membership-less viewer this rule always admitted (ADR 0118). A viewer
+      row carrying any of those is access, and so is a pending or rejected
+      registration, whatever it holds;
     * holds no memberships at all and an `:editor` or `:admin` global role,
       when this site is not the default org — that role is a tier on the
       default org (`Scoping.effective_tier/2`'s legacy branch).
@@ -166,8 +171,9 @@ defmodule KilnCMS.Accounts.SiteSso.Admission do
   end
 
   @doc """
-  Rule 3 alone: `:ok` when `user` has no access on any org but `org_id`. Public
-  so the rule can be tested exhaustively on its own.
+  Rule 3 alone: `:ok` when `user` has no access on any org but `org_id`; a
+  plain viewer membership elsewhere is not access. Public so the rule can be
+  tested exhaustively on its own.
   """
   @spec isolated(Accounts.User.t(), Ash.UUID.t()) :: :ok | {:error, :access_elsewhere}
   def isolated(user, org_id) do
@@ -180,7 +186,7 @@ defmodule KilnCMS.Accounts.SiteSso.Admission do
       platform_admin?(user) ->
         {:error, :access_elsewhere}
 
-      Enum.any?(memberships, &(&1.organization_id != org_id)) ->
+      Enum.any?(memberships, &(&1.organization_id != org_id and not plain_viewer?(&1))) ->
         {:error, :access_elsewhere}
 
       memberships == [] and legacy_access_elsewhere?(user, org_id) ->
@@ -190,6 +196,26 @@ defmodule KilnCMS.Accounts.SiteSso.Admission do
         :ok
     end
   end
+
+  # A membership that gives its holder nothing an anonymous visitor lacks.
+  # Every axis is named, so a row carrying any of them is access. Asked on
+  # every sign-in: a row that gains one refuses from the next.
+  defp plain_viewer?(
+         %{
+           status: :active,
+           role: :viewer,
+           role_id: nil,
+           audiences: [],
+           editable_types: [],
+           readable_types: [],
+           field_grants: field_grants,
+           field_read_grants: field_read_grants
+         } = membership
+       )
+       when field_grants == %{} and field_read_grants == %{},
+       do: RoleGrant.effective_role(membership) == :viewer
+
+  defp plain_viewer?(_membership), do: false
 
   @doc "A sentence fragment for a refusal, for logs."
   @spec describe_refusal(refusal()) :: String.t()

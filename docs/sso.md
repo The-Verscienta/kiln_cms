@@ -134,9 +134,13 @@ not trusted for everything it asserts:
   record is looked up again on **every** sign-in — keep it in place; taking it
   down stops the provider signing anyone in.
 - **Never an account with access elsewhere.** The provider cannot sign in a
-  platform admin, anyone with a membership on another site (at any tier), or a
+  platform admin, anyone with a membership on another site, or a
   membership-less account whose global editor/admin role
-  reaches beyond this site. Those people sign in with a password, an email link,
+  reaches beyond this site. One kind of membership elsewhere doesn't count: a
+  plain *Viewer* one, with no live temporary tier, audiences, custom role or
+  scopes, because it reads only what any visitor reads
+  ([ADR 0118](decisions/0118-a-self-registration-belongs-to-the-site-it-was-made-on.md)).
+  A registration waiting or rejected on another site does count. Those people sign in with a password, an email link,
   a passkey, or the operator's provider instead.
 - **No pre-registered accounts.** An account whose address was never confirmed
   is refused rather than handed to the provider's user.

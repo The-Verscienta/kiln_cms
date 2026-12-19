@@ -7,7 +7,10 @@ defmodule KilnCMSWeb.TeamLive do
   every other console page):
 
     * **Members** — the org's memberships: capability tier, assigned custom
-      role, and per-member overrides of the scope axes. "Add or invite" adds
+      role, and per-member overrides of the scope axes. Viewers with no custom
+      role are listed apart, under **Readers**: searched by email, newest first
+      and a page at a time, since a site with open registration can have any
+      number of them (ADR 0118). "Add or invite" adds
       an address with a confirmed account and emails an invitation to any
       other (#2135, `KilnCMS.Accounts.Invitations.AddOrInvite`); **Pending
       invitations** lists this org's invitations to resend or revoke.
@@ -52,6 +55,9 @@ defmodule KilnCMSWeb.TeamLive do
 
   import KilnCMSWeb.RoleDisplay, only: [role_label: 1, role_summary: 1]
 
+  # How many readers the page lists at first, and adds per "Load more".
+  @readers_page 50
+
   @impl true
   def mount(_params, _session, socket) do
     actor = socket.assigns.current_user
@@ -63,6 +69,8 @@ defmodule KilnCMSWeb.TeamLive do
        |> assign(:page_title, gettext("Team"))
        |> assign(:member_edit, nil)
        |> assign(:member_rejected?, false)
+       |> assign(:readers_search, "")
+       |> assign(:readers_limit, @readers_page)
        |> assign(:role_edit, nil)
        |> assign(:role_form, role_form(actor))
        |> assign(:role_scope, blank_scope())
@@ -269,6 +277,23 @@ defmodule KilnCMSWeb.TeamLive do
 
     {:noreply, assign(socket, :member_edit, nil)}
   end
+
+  # The readers' search and paging. Each reads as the actor, like the page.
+  def handle_event("search_readers", %{"q" => q}, socket) when is_binary(q) do
+    {:noreply,
+     socket
+     |> assign(readers_search: String.trim(q), readers_limit: @readers_page, member_edit: nil)
+     |> load_data()}
+  end
+
+  def handle_event("search_readers", _params, socket), do: {:noreply, socket}
+
+  def handle_event("load_more_readers", _params, %{assigns: %{more_readers?: true}} = socket) do
+    {:noreply,
+     socket |> assign(:readers_limit, socket.assigns.readers_limit + @readers_page) |> load_data()}
+  end
+
+  def handle_event("load_more_readers", _params, socket), do: {:noreply, socket}
 
   def handle_event("edit_member", %{"id" => id}, socket) when is_binary(id) do
     case get_membership(socket, id) do
@@ -553,19 +578,21 @@ defmodule KilnCMSWeb.TeamLive do
   defp load_data(socket) do
     %{actor: actor, current_org: org} = socket.assigns
 
-    # `tenant: org`: while the console shares an origin, a platform admin
-    # reads this site's memberships and invitations and no other's
-    # (`Accounts.Checks.PlatformAdminOnRequestOrg`, ADR 0093). The accounts
-    # behind them stay hidden then (`with_hidden_user/1`).
     members =
-      Accounts.list_memberships_for_org!(
-        org.id,
-        actor: actor,
-        tenant: org,
-        load: [:user, :custom_role],
-        query: [sort: [inserted_at: :asc]]
+      list_members(socket, filter: Ash.Expr.expr(not (^reader())), sort: [inserted_at: :asc])
+
+    readers_filter = readers_filter(socket.assigns.readers_search)
+    limit = socket.assigns.readers_limit
+
+    # One row past the limit says whether there are more.
+    {readers, more} =
+      socket
+      |> list_members(
+        filter: readers_filter,
+        sort: [inserted_at: :desc, id: :desc],
+        limit: limit + 1
       )
-      |> Enum.map(&with_hidden_user/1)
+      |> Enum.split(limit)
 
     roles =
       Accounts.list_roles_for_org!(org.id, actor: actor, query: [sort: [name: :asc]])
@@ -582,11 +609,14 @@ defmodule KilnCMSWeb.TeamLive do
     socket
     |> assign(:catalog, ScopePickers.catalog(org, actor))
     |> assign(:members, members)
+    |> assign(:readers, readers)
+    |> assign(:more_readers?, more != [])
+    |> assign(:readers_total, count_members(socket, readers_filter))
     |> assign(:site_admins, site_admins)
     # Each person's tier on this site through the decision the policies make,
     # keyed by user — fed the rows just read rather than the policy checks'
     # memo, so the row shows what a save or a revoke left.
-    |> assign(:access, access(members, site_admins, org))
+    |> assign(:access, access(members ++ readers, site_admins, org))
     |> assign(:roles, roles)
     |> assign(:invitations, invitations)
     # The addresses whose registration here was rejected (#2515), one read.
@@ -596,6 +626,50 @@ defmodule KilnCMSWeb.TeamLive do
     )
     |> assign(:pending_registrations, Registrations.pending_count(org, actor: actor))
   end
+
+  # `tenant: org`: while the console shares an origin, a platform admin
+  # reads this site's memberships and invitations and no other's
+  # (`Accounts.Checks.PlatformAdminOnRequestOrg`, ADR 0093). The accounts
+  # behind them stay hidden then (`with_hidden_user/1`).
+  defp list_members(socket, query) do
+    %{actor: actor, current_org: org} = socket.assigns
+
+    org.id
+    |> Accounts.list_memberships_for_org!(
+      actor: actor,
+      tenant: org,
+      load: [:user, :custom_role],
+      query: query
+    )
+    |> Enum.map(&with_hidden_user/1)
+  end
+
+  defp count_members(socket, filter) do
+    %{actor: actor, current_org: org} = socket.assigns
+
+    org.id
+    |> Accounts.query_to_list_memberships_for_org(
+      actor: actor,
+      tenant: org,
+      query: [filter: filter]
+    )
+    |> Ash.count!(actor: actor, tenant: org)
+  end
+
+  # A reader: a viewer here now, with no custom role, who is not a platform
+  # admin (a viewer membership never demotes one). Everyone else is a member
+  # someone manages, and is listed in full.
+  defp reader do
+    viewer = RoleGrant.expression([:viewer])
+    admin = RoleGrant.expression([:admin])
+    Ash.Expr.expr(^viewer and is_nil(role_id) and not exists(user, ^admin))
+  end
+
+  defp readers_filter(""), do: reader()
+
+  # `contains/2` is case-insensitive on a `ci_string` email.
+  defp readers_filter(term),
+    do: Ash.Expr.expr(^reader() and exists(user, contains(email, ^term)))
 
   # Through the actor's own queue read: what the Rejected list shows them.
   defp rejected_here?(socket, email) do
@@ -689,14 +763,14 @@ defmodule KilnCMSWeb.TeamLive do
 
   # A member added (or a registration approved) here: the confirmation, and
   # the two-step sign-in warning when their new tier needs a factor they lack
-  # (#2247). Their membership is the one just created, so the warning is read
-  # from the reloaded list, which carries the account.
+  # (#2247). Read back by id, with the account: a reader added while a search
+  # is open, or approved long after they signed up, may not be on the page.
   defp added(socket, membership, confirmation) do
     socket = load_data(socket)
 
     warning =
-      case Enum.find(socket.assigns.members, &(&1.id == membership.id)) do
-        %{user: %{} = user} ->
+      case list_members(socket, filter: [id: membership.id]) do
+        [%{user: %{} = user}] ->
           PromotionWarning.message(user, membership.organization_id, membership.role)
 
         _missing ->
@@ -716,7 +790,7 @@ defmodule KilnCMSWeb.TeamLive do
   end
 
   defp get_membership(socket, id) do
-    case Enum.find(socket.assigns.members, &(&1.id == id)) do
+    case Enum.find(socket.assigns.members ++ socket.assigns.readers, &(&1.id == id)) do
       nil -> {:error, :not_found}
       membership -> {:ok, membership}
     end
@@ -914,6 +988,150 @@ defmodule KilnCMSWeb.TeamLive do
     do: "#{label}: #{Enum.join(ScopePickers.types_summary(types, catalog), ", ")}"
 
   # --- render ----------------------------------------------------------------
+
+  # One person on this site, in either list: their tier, what it carries, and
+  # (opened) the form that changes it.
+  attr :membership, :map, required: true
+  attr :access, :map, required: true
+  attr :edit, :map, default: nil
+  attr :roles, :list, required: true
+  attr :catalog, :any, required: true
+
+  defp member_row(assigns) do
+    ~H"""
+    <li id={"member-#{@membership.id}"} class="p-4">
+      <div
+        :if={@edit == nil || @edit.id != @membership.id}
+        class="flex items-start justify-between gap-4"
+      >
+        <div class="min-w-0 space-y-1">
+          <span class="font-medium">{@membership.user.email}</span>
+          <%!-- A membership never demotes a platform admin
+                (`Scoping.effective_tier/2`), so the row leads with
+                the tier that applies and names the one it overrides. --%>
+          <.role_summary
+            id={"member-#{@membership.id}-role"}
+            label={gettext("On this site:")}
+            access={@access}
+          >
+            <:note :if={@access.source == :platform}>
+              {gettext("Site tier %{tier}, overridden by the platform admin role.",
+                tier: role_label(RoleGrant.effective_role(@membership))
+              )}
+            </:note>
+          </.role_summary>
+          <p
+            :if={erased?(@membership.user)}
+            id={"member-#{@membership.id}-erased"}
+            class="flex flex-wrap items-center gap-1 text-xs text-base-content/70"
+          >
+            <.badge variant="outline">{gettext("Erased")}</.badge>
+            <span>
+              {gettext(
+                "This account was erased. It holds no tier here and cannot be given one; the row is kept as a record until you remove it."
+              )}
+            </span>
+          </p>
+          <%!-- No "Site admin" badge: the summary above already
+                says admin, and the note why (#2364). --%>
+          <p
+            :if={@membership.custom_role}
+            class="flex flex-wrap items-center gap-1 text-xs text-base-content/60"
+          >
+            <span>{gettext("Custom role:")}</span>
+            <.badge variant="outline">
+              {@membership.custom_role.name}
+            </.badge>
+          </p>
+          <p
+            :if={scope_summary(@membership, @catalog) != ""}
+            class="text-xs text-base-content/60"
+          >
+            {scope_summary(@membership, @catalog)}
+          </p>
+        </div>
+        <div class="flex shrink-0 items-center gap-1">
+          <button
+            :if={not erased?(@membership.user)}
+            type="button"
+            phx-click="edit_member"
+            phx-value-id={@membership.id}
+            aria-label={gettext("Edit %{email}", email: @membership.user.email)}
+            class="btn btn-sm btn-default"
+          >
+            {gettext("Edit")}
+          </button>
+          <button
+            type="button"
+            phx-click="remove_member"
+            phx-value-id={@membership.id}
+            data-confirm={gettext("Remove this member from the site?")}
+            aria-label={gettext("Remove %{email}", email: @membership.user.email)}
+            class="btn btn-sm btn-ghost text-base-content/60 hover:text-error"
+          >
+            <.icon name="hero-trash" class="size-4" />
+          </button>
+        </div>
+      </div>
+
+      <.form
+        :if={@edit != nil && @edit.id == @membership.id}
+        for={@edit.form}
+        id={"edit-member-#{@membership.id}"}
+        phx-change="validate_member"
+        phx-submit="save_member"
+        class="space-y-4"
+      >
+        <p class="text-sm font-medium">{@membership.user.email}</p>
+        <div class="grid gap-4 sm:grid-cols-2">
+          <.input
+            field={@edit.form[:role]}
+            type="select"
+            label={gettext("Site tier")}
+            options={tier_options()}
+          />
+          <.input
+            field={@edit.form[:role_id]}
+            type="select"
+            label={gettext("Custom role")}
+            options={custom_role_options(@roles)}
+          />
+        </div>
+        <p class="text-xs text-base-content/60">{tier_hint()}</p>
+        <p
+          :if={@edit.promotion}
+          id={"edit-member-#{@membership.id}-promotion"}
+          role="status"
+          class="flex items-start gap-2 rounded-md bg-warning/15 px-3 py-2 text-sm text-warning-ink"
+        >
+          <.icon name="hero-shield-exclamation" class="mt-0.5 size-4 shrink-0" />
+          <span>{@edit.promotion}</span>
+        </p>
+        <ScopePickers.scope_pickers
+          id={"edit-member-#{@membership.id}"}
+          form={@edit.form}
+          level={:member}
+          stored={@edit.stored}
+          picks={@edit.scope.picks}
+          errors={@edit.scope.errors}
+          catalog={@catalog}
+          inherited={@edit.inherited}
+        />
+        <div class="flex gap-2">
+          <.button type="submit" variant="primary">{gettext("Save")}</.button>
+          <button type="button" phx-click="cancel_member_edit" class="btn btn-sm btn-default">
+            {gettext("Cancel")}
+          </button>
+        </div>
+      </.form>
+
+      <.temporary_tier
+        :if={@edit != nil && @edit.id == @membership.id}
+        membership={@membership}
+      />
+    </li>
+    """
+  end
 
   @impl true
   def render(assigns) do
@@ -1143,7 +1361,9 @@ defmodule KilnCMSWeb.TeamLive do
           </section>
 
           <.empty_state
-            :if={@members == [] and @site_admins == []}
+            :if={
+              @members == [] and @site_admins == [] and @readers_total == 0 and @readers_search == ""
+            }
             id="team-members-empty"
             icon="hero-user-group"
             title={gettext("No members on this site yet.")}
@@ -1182,138 +1402,81 @@ defmodule KilnCMSWeb.TeamLive do
                 </p>
               </div>
             </li>
-            <li :for={membership <- @members} id={"member-#{membership.id}"} class="p-4">
-              <div
-                :if={@member_edit == nil || @member_edit.id != membership.id}
-                class="flex items-start justify-between gap-4"
-              >
-                <div class="min-w-0 space-y-1">
-                  <span class="font-medium">{membership.user.email}</span>
-                  <%!-- A membership never demotes a platform admin
-                        (`Scoping.effective_tier/2`), so the row leads with
-                        the tier that applies and names the one it overrides. --%>
-                  <.role_summary
-                    id={"member-#{membership.id}-role"}
-                    label={gettext("On this site:")}
-                    access={@access[membership.user.id]}
-                  >
-                    <:note :if={@access[membership.user.id].source == :platform}>
-                      {gettext("Site tier %{tier}, overridden by the platform admin role.",
-                        tier: role_label(RoleGrant.effective_role(membership))
-                      )}
-                    </:note>
-                  </.role_summary>
-                  <p
-                    :if={erased?(membership.user)}
-                    id={"member-#{membership.id}-erased"}
-                    class="flex flex-wrap items-center gap-1 text-xs text-base-content/70"
-                  >
-                    <.badge variant="outline">{gettext("Erased")}</.badge>
-                    <span>
-                      {gettext(
-                        "This account was erased. It holds no tier here and cannot be given one; the row is kept as a record until you remove it."
-                      )}
-                    </span>
-                  </p>
-                  <%!-- No "Site admin" badge: the summary above already
-                        says admin, and the note why (#2364). --%>
-                  <p
-                    :if={membership.custom_role}
-                    class="flex flex-wrap items-center gap-1 text-xs text-base-content/60"
-                  >
-                    <span>{gettext("Custom role:")}</span>
-                    <.badge variant="outline">
-                      {membership.custom_role.name}
-                    </.badge>
-                  </p>
-                  <p
-                    :if={scope_summary(membership, @catalog) != ""}
-                    class="text-xs text-base-content/60"
-                  >
-                    {scope_summary(membership, @catalog)}
-                  </p>
-                </div>
-                <div class="flex shrink-0 items-center gap-1">
-                  <button
-                    :if={not erased?(membership.user)}
-                    type="button"
-                    phx-click="edit_member"
-                    phx-value-id={membership.id}
-                    aria-label={gettext("Edit %{email}", email: membership.user.email)}
-                    class="btn btn-sm btn-default"
-                  >
-                    {gettext("Edit")}
-                  </button>
-                  <button
-                    type="button"
-                    phx-click="remove_member"
-                    phx-value-id={membership.id}
-                    data-confirm={gettext("Remove this member from the site?")}
-                    aria-label={gettext("Remove %{email}", email: membership.user.email)}
-                    class="btn btn-sm btn-ghost text-base-content/60 hover:text-error"
-                  >
-                    <.icon name="hero-trash" class="size-4" />
-                  </button>
-                </div>
-              </div>
-
-              <.form
-                :if={@member_edit != nil && @member_edit.id == membership.id}
-                for={@member_edit.form}
-                id={"edit-member-#{membership.id}"}
-                phx-change="validate_member"
-                phx-submit="save_member"
-                class="space-y-4"
-              >
-                <p class="text-sm font-medium">{membership.user.email}</p>
-                <div class="grid gap-4 sm:grid-cols-2">
-                  <.input
-                    field={@member_edit.form[:role]}
-                    type="select"
-                    label={gettext("Site tier")}
-                    options={tier_options()}
-                  />
-                  <.input
-                    field={@member_edit.form[:role_id]}
-                    type="select"
-                    label={gettext("Custom role")}
-                    options={custom_role_options(@roles)}
-                  />
-                </div>
-                <p class="text-xs text-base-content/60">{tier_hint()}</p>
-                <p
-                  :if={@member_edit.promotion}
-                  id={"edit-member-#{membership.id}-promotion"}
-                  role="status"
-                  class="flex items-start gap-2 rounded-md bg-warning/15 px-3 py-2 text-sm text-warning-ink"
-                >
-                  <.icon name="hero-shield-exclamation" class="mt-0.5 size-4 shrink-0" />
-                  <span>{@member_edit.promotion}</span>
-                </p>
-                <ScopePickers.scope_pickers
-                  id={"edit-member-#{membership.id}"}
-                  form={@member_edit.form}
-                  level={:member}
-                  stored={@member_edit.stored}
-                  picks={@member_edit.scope.picks}
-                  errors={@member_edit.scope.errors}
-                  catalog={@catalog}
-                  inherited={@member_edit.inherited}
-                />
-                <div class="flex gap-2">
-                  <.button type="submit" variant="primary">{gettext("Save")}</.button>
-                  <button type="button" phx-click="cancel_member_edit" class="btn btn-sm btn-default">
-                    {gettext("Cancel")}
-                  </button>
-                </div>
-              </.form>
-
-              <.temporary_tier
-                :if={@member_edit != nil && @member_edit.id == membership.id}
-                membership={membership}
-              />
-            </li>
+            <.member_row
+              :for={membership <- @members}
+              membership={membership}
+              access={@access[membership.user.id]}
+              edit={@member_edit}
+              roles={@roles}
+              catalog={@catalog}
+            />
           </ul>
+
+          <section
+            :if={@readers_total > 0 or @readers_search != ""}
+            id="team-readers"
+            class="space-y-3"
+            aria-labelledby="team-readers-heading"
+          >
+            <h3 id="team-readers-heading" class="text-base font-medium">
+              {gettext("Readers")} ({@readers_total})
+            </h3>
+            <p class="text-sm text-base-content/70">
+              {gettext(
+                "Viewers with no custom role, newest first. Give someone a higher tier or a custom role and they move to Members."
+              )}
+            </p>
+            <%!-- Not while the accounts are hidden (ADR 0093): a search by email
+                  could match none of them. --%>
+            <form
+              :if={!@origin_refusal}
+              id="team-readers-search"
+              phx-change="search_readers"
+              phx-submit="search_readers"
+            >
+              <.input
+                id="team-readers-q"
+                name="q"
+                type="search"
+                value={@readers_search}
+                label={gettext("Search readers by email")}
+                phx-debounce="300"
+                autocomplete="off"
+              />
+            </form>
+            <p
+              :if={@readers == []}
+              id="team-readers-none"
+              role="status"
+              class="text-sm text-base-content/70"
+            >
+              {gettext("No reader matches that search.")}
+            </p>
+            <ul
+              :if={@readers != []}
+              class="card divide-y divide-base-content/10 overflow-hidden"
+              aria-labelledby="team-readers-heading"
+            >
+              <.member_row
+                :for={membership <- @readers}
+                membership={membership}
+                access={@access[membership.user.id]}
+                edit={@member_edit}
+                roles={@roles}
+                catalog={@catalog}
+              />
+            </ul>
+            <button
+              :if={@more_readers?}
+              id="team-readers-load-more"
+              type="button"
+              phx-click="load_more_readers"
+              phx-disable-with={gettext("Loading…")}
+              class="btn btn-sm btn-default"
+            >
+              {gettext("Load more")}
+            </button>
+          </section>
         </section>
 
         <section class="space-y-4">

@@ -16223,6 +16223,7 @@ msgstr "En directo: las líneas nuevas aparecen al terminar cada paso."
 #: lib/kiln_cms_web/live/newsletter_live.ex
 #: lib/kiln_cms_web/live/registrations_live.ex
 #: lib/kiln_cms_web/live/security_log_live.ex
+#: lib/kiln_cms_web/live/team_live.ex
 #: lib/kiln_cms_web/live/trash_live.ex
 #, elixir-autogen, elixir-format
 msgid "Load more"
@@ -16238,6 +16239,7 @@ msgstr "Cargando la comprobación de verificación humana…"
 #: lib/kiln_cms_web/live/instance_security_log_live.ex
 #: lib/kiln_cms_web/live/media_live.ex
 #: lib/kiln_cms_web/live/security_log_live.ex
+#: lib/kiln_cms_web/live/team_live.ex
 #: lib/kiln_cms_web/live/trash_live.ex
 #, elixir-autogen, elixir-format
 msgid "Loading…"
@@ -18354,6 +18356,11 @@ msgstr "Ningún aviso de seguridad publicado afecta a Kiln %{version} ni al SDK 
 #, elixir-autogen, elixir-format
 msgid "No published, public posts available to send."
 msgstr "No hay entradas publicadas y públicas disponibles para enviar."
+
+#: lib/kiln_cms_web/live/team_live.ex
+#, elixir-autogen, elixir-format
+msgid "No reader matches that search."
+msgstr "Ningún lector coincide con esa búsqueda."
 
 #: lib/kiln_cms_web/live/mail_settings_live.ex
 #: lib/kiln_cms_web/live/site_mail_live.ex
@@ -21923,6 +21930,11 @@ msgstr "Solo lectura (entrega)"
 msgid "Read-only for you."
 msgstr "Solo lectura para ti."
 
+#: lib/kiln_cms_web/live/team_live.ex
+#, elixir-autogen, elixir-format
+msgid "Readers"
+msgstr "Lectores"
+
 #: lib/kiln_cms_web/components/seo_components.ex
 #, elixir-autogen, elixir-format
 msgid "Reading ease is %{score}/100 — shorter words and sentences would help."
@@ -24694,6 +24706,11 @@ msgstr "Buscar contenido publicado"
 #, elixir-autogen, elixir-format
 msgid "Search published content…"
 msgstr "Buscar contenido publicado…"
+
+#: lib/kiln_cms_web/live/team_live.ex
+#, elixir-autogen, elixir-format
+msgid "Search readers by email"
+msgstr "Buscar lectores por correo electrónico"
 
 #: lib/kiln_cms_web/live/newsletter_live.ex
 #, elixir-autogen, elixir-format
@@ -32865,6 +32882,11 @@ msgstr "Lector"
 #, elixir-autogen, elixir-format
 msgid "Viewers"
 msgstr "Lectores"
+
+#: lib/kiln_cms_web/live/team_live.ex
+#, elixir-autogen, elixir-format
+msgid "Viewers with no custom role, newest first. Give someone a higher tier or a custom role and they move to Members."
+msgstr "Lectores sin rol personalizado, primero los más recientes. Si asignas a alguien un nivel superior o un rol personalizado, pasa a Miembros."
 
 #: lib/kiln_cms_web/components/chart_components.ex
 #: lib/kiln_cms_web/live/editor_live.ex

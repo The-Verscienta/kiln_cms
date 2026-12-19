@@ -147,6 +147,12 @@ admin of one site is sent to the access-denied page.
    **On this site:** *Admin* and a line saying they are admin on every site
    through their account role. Neither carries a separate *Site admin* badge:
    the summary already says it.
+3. Viewers with no custom role are in their own list, **Readers**, below the
+   members. It shows the newest 50 and the total; **Load more** adds 50, and
+   **Search readers by email** finds anyone in it (not offered
+   [while the console shares an origin](#while-the-console-shares-an-origin), when addresses are hidden). Rows have the same **Edit**
+   and remove buttons. Someone given a higher tier (a temporary one included)
+   or a custom role moves to the members.
 
 ### Check your own access
 
@@ -432,7 +438,7 @@ Why an invitation is not an account until it is accepted: [ADR 0050](decisions/0
      clock; the old link stops working. Expired invitations stay listed for
      30 days, and inviting the address again resends it."
    - "Member added to this site." The address already had a confirmed account,
-     so it is in the member list now. Its owner is mailed "You were added to
+     so it is on **Team** now (a viewer under **Readers**). Its owner is mailed "You were added to
      (site)" with a sign-in link. There is nothing more to do.
    - "Their registration on this site is approved, and they are now a
      member." The address has a confirmed account whose registration was
@@ -496,7 +502,7 @@ Why an invitation is not an account until it is accepted: [ADR 0050](decisions/0
    verification, passkeys or API keys set up on this address before were
    removed; set them up again." They sign in as usual; a second factor still
    applies (a confirmed account keeps its own). On
-   **Team** they are in the member list, and their invitation is gone from
+   **Team** they are listed (a viewer under **Readers**), and their invitation is gone from
    **Pending invitations**.
 
 The link opens on the invited site, whichever host you were on when you sent it.
@@ -1157,7 +1163,7 @@ admins whose tier does too.
    Opening the page marks your registration notice for this site read.
 2. To let someone in, click **Approve** on their row. You see "Approved
    (address). They can now read this site as a viewer. We'll email them."
-   They leave the list and appear in Team's member list as a *Viewer*, with
+   They leave the list and appear on Team, under **Readers**, as a *Viewer*, with
    the audiences a platform admin set on their account page while they waited,
    if any: approving grants those too. A row with such audiences says so
    under the address, for example "Approving also grants: member", and the
@@ -3156,7 +3162,8 @@ An erased account's membership stays on each site's **Team** page until you
 remove it. You need the platform admin role.
 
 1. On the site, open **Team** (`/editor/team`).
-2. Find the member's row. Its address is the tombstone
+2. Find the member's row, under **Readers** unless it still has a custom role
+   (searching for `anonymized` finds them). Its address is the tombstone
    (`anonymized-<id>@deleted.invalid`), it reads **On this site:** *No access*,
    and under that an **Erased** badge and the note "This account was erased.
    It holds no tier here and cannot be given one; the row is kept as a record
