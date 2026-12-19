@@ -204,3 +204,13 @@ end
 with {:ok, days} <- Env.integer_in("KILN_SECURITY_LOG_MIN_RETENTION_DAYS", 1, 36_500) do
   config :kiln_cms, :security_log_min_retention_days, days
 end
+
+# ## Registration expiry (#2515)
+#
+# When registrations still unconfirmed after a site's
+# `expire_unconfirmed_after_days` are turned away
+# (`KilnCMS.Accounts.Registrations.ExpiryWorker`). Daily by default; `false`
+# turns it off, and such registrations then wait until an admin rejects them.
+if cron = System.get_env("KILN_REGISTRATION_EXPIRY_CRON") do
+  config :kiln_cms, :registration_expiry_cron, cron
+end

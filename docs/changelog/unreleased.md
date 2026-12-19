@@ -50,6 +50,14 @@ carries the reasoning.
 
 - **Both security log CSV downloads gain an eighth column, `metadata` (#2843).** It is the last column, so a script that reads the CSV by position keeps working; one that expects exactly seven columns must allow the eighth. No migration, no setting. See the [Changed entry](#security-log-metadata).
 
+<a id="registration-expiry-upgrade"></a>
+
+- **Two migrations add nullable columns, `site_registration.expire_unconfirmed_after_days` and `org_memberships.expired_at`, and a new daily job, `KILN_REGISTRATION_EXPIRY_CRON` (`20 4 * * *`), is scheduled by default (#2515).** Nothing changes for any site until a standing admin sets the number of days on **Registrations**; the job does nothing on a site without it.
+  - `org_memberships.expired_at` marks a registration the expiry rejected, so it can [go back in the queue](#registration-requeue) once the applicant confirms. Existing rows get `NULL`: every rejection made before the upgrade reads as an admin's, and nothing re-queues it.
+  - `KILN_REGISTRATION_EXPIRY_CRON=false` (or any off-spelling) leaves the job unscheduled. The setting is then kept but nothing is turned away, and the Registrations page says "The expiry job is turned off on this server" beside it.
+  - The migrations only add columns. A node on the previous release neither shows the setting nor runs the job, and saving the Registrations settings there leaves a stored value as it was. Rolling the pin back stops the expiry; rows it already rejected stay rejected, and the previous release neither re-queues them nor offers the applicant the button. A confirmation handled by a node on the previous release during a rolling deploy does not re-queue either; the applicant can still ask from `/account` once the new release serves them.
+  - See the [feature entry](#registration-expiry) and [`KILN_REGISTRATION_EXPIRY_CRON`](../environment-variables.md).
+
 ## Added
 
 <a id="backups-encrypted-at-creation"></a>
@@ -142,6 +150,27 @@ carries the reasoning.
   - The schema export reports a chosen input as `x-kiln-widget` on the sub-field's property inside the row or item object.
   - Field sync files carrying a sub-field widget can't be imported by 1.17.x or older: see the [upgrade note](#sub-field-editor-inputs-upgrade). See [Editor inputs on sub-fields](../extending-content.md#editor-inputs-on-sub-fields).
 
+<a id="registration-expiry"></a>
+
+- **A site can turn away unconfirmed registrations automatically (#2515).** **Registrations → Settings** has a new field, **Turn away unconfirmed registrations after (days)**, 1 to 365, blank (*Never*) by default. Once a day, every waiting registration on the site whose applicant hasn't confirmed their address and registered more than that many days ago is rejected, so a wave of bot sign-ups clears itself.
+  - **The account is always kept**, whatever **When you reject someone** says: an erasure can't be undone and takes a standing admin who saw it announced (ADR 0024). Nobody is emailed. A confirmed applicant is never touched, and one who confirms while the run is going is skipped, checked under the account's lock.
+  - **Only a standing admin sets it**, a site admin or a platform admin: the rejections run daily, long after a temporary grant ends. A temporary admin sees the field greyed out and can still save the other settings. A change from one through `CMS.save_site_registration`, `update_site_registration` or `reset_site_registration` is refused with "can only be changed by a standing admin — a temporary admin cannot turn registrations away automatically".
+  - Turning it on also turns away everyone already waiting longer than the number of days, at the next run. At most 1,000 rows per site per run, oldest first. The page's intro says when it is on.
+  - Each row records *Registration rejected* (`registration_rejected`) with no person, `outcome` `kept` and the new metadata key `expired` `true`.
+  - For developers: `SiteRegistration.expire_unconfirmed_after_days`, `RegistrationPolicy.settings/1`'s `expire_unconfirmed_after_days` key, `Registrations.expire_unconfirmed/2`, `Registrations.expiry_cap/0` and `Registrations.ExpiryWorker` (`run/0`, `enabled?/0`). `OrgMembership` `:expire_registration` (`Accounts.expire_registration/2`) is system-only: it admits the `:registration_expiry` system actor and nobody else, a platform admin included.
+  - See *Turn away unconfirmed registrations automatically* in [account-administration.md](../account-administration.md#turn-away-unconfirmed-registrations-automatically), and the [upgrade note](#registration-expiry-upgrade).
+
+<a id="registration-requeue"></a>
+
+- **A registration the expiry turned away goes back in the queue once the applicant confirms their address (#2515).** The expiry rejects applicants for not confirming in time, not on anyone's judgement, so confirming later puts them back under **Waiting for approval** and the site's standing admins are told, as for any newly confirmed applicant. An admin's own rejection is never undone this way.
+  - **Through the confirmation link, automatically.** Every expired registration of the applicant's goes back to waiting before the admins are told, so the notice, the email and the `registration_pending` alert cover it. Only the link does this: it asks for the password the applicant signed up with, so it proves the registrant as well as the mailbox. A password reset, a magic link, a single sign-on takeover or accepting an invitation with a password confirms the address but re-queues nothing, because whoever holds the mailbox may not be the person who registered.
+  - **Ask to be considered again, on `/account`.** An applicant who confirmed one of those other ways sees "Your registration on (site) expired before your address was confirmed." with an **Ask to be considered again** button. It puts the row back ("You're back on the waiting list. An administrator will decide your registration."), records `registration_confirmed` (which raises the `registration_pending` alert) and tells the admins. An applicant still unconfirmed reads "Your registration on (site) expired because your email address wasn't confirmed. Confirm it to be considered again.", with the **Send a new confirmation email** button, which now also works when the expired registration is their only one.
+  - **An invitation overrides an expiry**, whether it was sent before or after it: the expiry decided nothing about the person. An admin's rejection is still overruled only by a newer invitation.
+  - **Turned away automatically.** On the **Rejected** tab, a row the expiry rejected carries that badge. An approval clears the mark.
+  - Each re-queue records *Registration awaiting approval* (`registration_queued`) with the new metadata key `requeued` `true` and no `method`, so it raises no alert of its own. The person is the applicant when they asked, and none (the system) after the link.
+  - For developers: `OrgMembership.expired_at` (not on any API), `OrgMembership` `:requeue_expired_registration` (`Accounts.requeue_expired_registration/2`), `Registrations.requeue_expired/1`, `Registrations.requeue_own/3` and `Registrations.expired?/1`; `Registrations.page/2` entries gain `expired?`, and the account export's `site_memberships` entries gain `expired_at`. The action admits the `:registration_expiry` system actor or the applicant on their own row, nobody else, a platform admin included. It refuses with `RegistrationRefused` reason `:not_expired` (a row not rejected by the expiry), `:unconfirmed` or `:erased`.
+  - See *Turn away unconfirmed registrations automatically* in [account-administration.md](../account-administration.md#turn-away-unconfirmed-registrations-automatically), and the [upgrade note](#registration-expiry-upgrade).
+
 ## Changed
 
 <a id="formulas-read-lists-change"></a>
@@ -161,3 +190,25 @@ carries the reasoning.
 - **The second-factor code prompts no longer read the account's passkeys on each code (#2829).** A code typed at `/sign-in/verify` or sent to `POST /api/auth/sign_in/verify` used to load every passkey on the account, which nothing on that route uses. It now reads only the account row; the step-up and the prompt page still count passkeys.
   - No visible change, no setting, no migration.
   - A browser test now covers the passkey step-up on the second-factor prompt end to end (e2e only).
+
+<a id="reject-dialog-predicts-erasure"></a>
+
+- **On a site that erases unconfirmed applicants it rejects, the reject dialog now says whether each account is erased or kept (#2515).** It used to say "erased if it's used for nothing besides this registration, and kept otherwise; you'll see which".
+  - A single row reads "The account is erased: …" or "The account is kept, since it's used for more than this registration, …". **Reject selected** says how many of the selected accounts are erased and how many kept, or "No account is erased; every one is kept."
+  - The answer is worked out when the list loads, never with the reason an account is kept (it may be on another site). The rejection still checks again when you confirm, and the message afterwards says what happened. A row the dialog said is kept is never erased, even if it has become erasable since.
+  - `Registrations.page/2` takes `predict_erasure: true` and sets each entry's new `erases?`; `bulk_reject/3` takes `:erase_ids` to limit erasure to those rows. `Registrations.Erasure.advisory_erasable_ids/2` is the batched, unlocked check behind it: advisory only, never for a decision.
+  - See [Erase unconfirmed applicants you reject](../account-administration.md#erase-unconfirmed-applicants-you-reject).
+
+<a id="notification-links-same-console"></a>
+
+- **A registration notice or a security log retention notice opens in place when you read it on the console it links to (#2515).** These notices link to a site's own console host, and the bell and the inbox followed them with a full page load even on that same console. They now navigate live when the link's scheme, host and port are the current console's, and keep the full page load for another console. `KilnCMS.Notifications.Link.destination/2` makes the choice for both.
+
+## Fixed
+
+<a id="posture-registration-pending"></a>
+
+- **The "Security alerts reach someone" posture check no longer counts Registration waiting as carried by bell or email (#2515).** The `registration_pending` alert goes only by webhook: the site's admins hear about a waiting registration through the registration notice instead, which goes to its standing admins whatever the alert settings say.
+  - The kind now reaches someone when an endpoint subscribes to it, or when the registration notice has a recipient (a standing platform admin, or a member whose standing role on the site is admin). A site where it reaches nobody reads **Review**, with **Fix** on **Team**. Before, a site whose admins got bell alerts passed even with no one to get the notice, and a webhook-only site read **Review** for it even when its standing admins got the notice.
+  - A site whose only kind on is **Registration waiting** is no longer "every alert kind unticked".
+  - The check's facts gain `webhook_only_kinds`, `registration_notice_recipients` and `unheard_webhook_only_kinds`; `uncovered_kinds` no longer counts webhook-only kinds. `KilnCMS.Security.Alerts.webhook_only_kinds/0` lists them.
+  - See *Security alerts* in [security-posture.md](../security-posture.md#security-alerts).

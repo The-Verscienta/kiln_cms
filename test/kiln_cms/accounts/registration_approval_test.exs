@@ -127,7 +127,8 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
                 %{
                   approval_required: false,
                   approval_for_site_sso: false,
-                  rejected_accounts: :keep
+                  rejected_accounts: :keep,
+                  expire_unconfirmed_after_days: nil
                 }}
 
       CMS.save_site_registration!(%{approval_for_site_sso: true},
@@ -137,7 +138,12 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
 
       assert RegistrationPolicy.settings(site.id) ==
                {:ok,
-                %{approval_required: false, approval_for_site_sso: true, rejected_accounts: :keep}}
+                %{
+                  approval_required: false,
+                  approval_for_site_sso: true,
+                  rejected_accounts: :keep,
+                  expire_unconfirmed_after_days: nil
+                }}
 
       CMS.save_site_registration!(%{rejected_accounts: :erase_unconfirmed},
         actor: user(:admin),
@@ -467,6 +473,10 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
                :confirmed?,
                :email,
                :erased?,
+               # An erasure prediction (#2515): false unless `predict_erasure: true`.
+               :erases?,
+               # Turned away by the site's expiry, not an admin (#2515).
+               :expired?,
                :membership,
                :name,
                :registered_at

@@ -53,7 +53,10 @@ defmodule KilnCMSWeb.AccountLive do
 
   require Logger
 
+  alias KilnCMS.Accounts
   alias KilnCMS.Accounts.ConfirmationResend
+  alias KilnCMS.Accounts.Errors.RegistrationRefused
+  alias KilnCMS.Accounts.Registrations
   alias KilnCMS.Billing
   alias KilnCMS.Newsletter
 
@@ -238,6 +241,47 @@ defmodule KilnCMSWeb.AccountLive do
     end
   end
 
+  # --- asking to be considered again (#2515) --------------------------------
+
+  # A confirmed applicant whose registration the expiry turned away (they
+  # confirmed by a reset, a magic link or single sign-on, which do not
+  # re-queue it on their own). The row is re-read as the user, so only one of
+  # their own is found, and the action's policy admits only the applicant
+  # (`user_id == actor.id`) or the system: an id from another account, or a
+  # replayed event, finds nothing or is refused.
+  def handle_event("requeue_registration", %{"id" => id}, socket) when is_binary(id) do
+    user = socket.assigns.current_user
+
+    with {:ok, memberships} <- Accounts.list_memberships_for_user(user.id, actor: user),
+         %{} = membership <- Enum.find(memberships, &(&1.id == id)),
+         {:ok, _waiting} <- Registrations.requeue_own(membership, user) do
+      registrations = registrations(socket)
+
+      {:noreply,
+       socket
+       |> assign(:registrations, registrations)
+       |> assign(:confirm_first?, confirm_first?(user, registrations))
+       |> put_flash(
+         :info,
+         gettext(
+           "You're back on the waiting list. An administrator will decide your registration."
+         )
+       )}
+    else
+      error ->
+        Logger.info("account: registration not re-queued: #{requeue_refusal(error)}")
+        registrations = registrations(socket)
+
+        {:noreply,
+         socket
+         |> assign(:registrations, registrations)
+         |> assign(:confirm_first?, confirm_first?(user, registrations))
+         |> put_flash(:error, gettext("That registration can't go back on the waiting list."))}
+    end
+  end
+
+  def handle_event("requeue_registration", _params, socket), do: {:noreply, socket}
+
   # --- newsletter (issue #586) -----------------------------------------------
 
   def handle_event("newsletter_subscribe", _params, socket) do
@@ -306,12 +350,19 @@ defmodule KilnCMSWeb.AccountLive do
   defp newsletter_line(_subscriber),
     do: gettext("You're not receiving the newsletter.")
 
+  defp requeue_refusal({:error, error}),
+    do: to_string(RegistrationRefused.reason(error) || "refused")
+
+  defp requeue_refusal(_not_found), do: "not one of the account's registrations"
+
   defp org_id(socket), do: socket.assigns.current_org && socket.assigns.current_org.id
 
   # The account's registrations that have not been let in (#2251), on any
   # site — not only this host's: a sign-up on an open site is queued on the
-  # default site when that one requires approval. `[{status, site_name}]`,
-  # `:pending` first. Read as the user: their own rows, which the membership's
+  # default site when that one requires approval. `:pending` first, each as
+  # `%{id, status, site, expired?}`; `status` is `:expired` for a row the
+  # site's expiry turned away (#2515), which the applicant can put back in
+  # the queue. Read as the user: their own rows, which the membership's
   # self-read admits.
   defp registrations(socket) do
     user = socket.assigns.current_user
@@ -321,7 +372,13 @@ defmodule KilnCMSWeb.AccountLive do
         memberships
         |> Enum.filter(&(&1.status in [:pending, :rejected]))
         |> Enum.sort_by(&(&1.status != :pending))
-        |> Enum.map(&{&1.status, KilnCMS.Branding.for_org(&1.organization_id).site_name})
+        |> Enum.map(
+          &%{
+            id: &1.id,
+            status: if(Registrations.expired?(&1), do: :expired, else: &1.status),
+            site: KilnCMS.Branding.for_org(&1.organization_id).site_name
+          }
+        )
 
       _unreadable ->
         []
@@ -329,13 +386,17 @@ defmodule KilnCMSWeb.AccountLive do
   end
 
   # A pending registration waits on the applicant, not on an administrator,
-  # while the address is unconfirmed: approving one is refused (#2516).
-  # `confirmed_at` is not public, but it is selected on the session's user like
-  # every other attribute.
+  # while the address is unconfirmed: approving one is refused (#2516). So
+  # does one the expiry turned away (#2515): confirming through the link puts
+  # it back in the queue. `confirmed_at` is not public, but it is selected on
+  # the session's user like every other attribute.
   defp confirm_first?(%{confirmed_at: nil}, registrations),
-    do: Enum.any?(registrations, &match?({:pending, _site}, &1))
+    do: Enum.any?(registrations, &(&1.status in [:pending, :expired]))
 
   defp confirm_first?(_user, _registrations), do: false
+
+  defp confirmed?(%{confirmed_at: %DateTime{}}), do: true
+  defp confirmed?(_user), do: false
 
   # The link's lifetime, from the strategy's own setting.
   defp lifetime_text({count, :days}),
@@ -404,16 +465,52 @@ defmodule KilnCMSWeb.AccountLive do
         >
           <.icon name="hero-clock" class="mt-0.5 size-5 shrink-0" />
           <div class="space-y-1">
-            <p :for={{status, site} <- @registrations}>
-              <%= if status == :pending do %>
-                {gettext(
-                  "Waiting for approval on %{site}. Until an administrator there approves your registration, you can only read what's public on that site.",
-                  site: site
-                )}
-              <% else %>
-                {gettext("Your registration on %{site} wasn't approved.", site: site)}
+            <div :for={registration <- @registrations} id={"registration-#{registration.id}"}>
+              <%= case registration.status do %>
+                <% :pending -> %>
+                  <p>
+                    {gettext(
+                      "Waiting for approval on %{site}. Until an administrator there approves your registration, you can only read what's public on that site.",
+                      site: registration.site
+                    )}
+                  </p>
+                <% :expired -> %>
+                  <%!-- Turned away by the site's expiry, not by an
+                        administrator (#2515). Unconfirmed: confirming
+                        through the link puts it back in the queue. Confirmed
+                        some other way: the applicant asks here. --%>
+                  <p :if={not confirmed?(@current_user)}>
+                    {gettext(
+                      "Your registration on %{site} expired because your email address wasn't confirmed. Confirm it to be considered again.",
+                      site: registration.site
+                    )}
+                  </p>
+                  <div :if={confirmed?(@current_user)} class="space-y-2">
+                    <p>
+                      {gettext(
+                        "Your registration on %{site} expired before your address was confirmed.",
+                        site: registration.site
+                      )}
+                    </p>
+                    <button
+                      id={"requeue-registration-#{registration.id}"}
+                      type="button"
+                      phx-click="requeue_registration"
+                      phx-value-id={registration.id}
+                      phx-disable-with={gettext("Asking…")}
+                      class="btn btn-default btn-sm"
+                    >
+                      {gettext("Ask to be considered again")}
+                    </button>
+                  </div>
+                <% _rejected -> %>
+                  <p>
+                    {gettext("Your registration on %{site} wasn't approved.",
+                      site: registration.site
+                    )}
+                  </p>
               <% end %>
-            </p>
+            </div>
             <%!-- An administrator can't approve an unconfirmed account
                   (`KilnCMS.Accounts.Changes.DecideRegistration`). A magic-link
                   sign-in confirms one, and so never shows this (#2594). A

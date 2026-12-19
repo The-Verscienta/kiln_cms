@@ -117,9 +117,12 @@ defmodule KilnCMSWeb.NotificationBell do
         # following, and the editor would rather arrive than be stopped here.
         _marked = Notifications.mark_notification_read(notification, actor: actor, tenant: tenant)
 
-        case Link.external_url(notification) do
-          nil -> {:noreply, push_navigate(socket, to: Link.editor_path(notification))}
-          url -> {:noreply, redirect(socket, external: url)}
+        # A component's socket carries its parent LiveView's `host_uri`: the
+        # console this click came from, so a row on this same console follows
+        # live, and one on another console with a full page load.
+        case Link.destination(notification, socket.host_uri) do
+          {:navigate, path} -> {:noreply, push_navigate(socket, to: path)}
+          {:external, url} -> {:noreply, redirect(socket, external: url)}
         end
 
       # Somebody else's id, or a row that has since gone. The policy already

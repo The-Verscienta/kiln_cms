@@ -83,7 +83,7 @@ defmodule KilnCMS.Config.RuntimeEnvFlagsTest do
             KILN_BOT_BUDGET_SEARCH_ENGINE_PERCENT KILN_BOT_BUDGET_AI_CRAWLER_PERCENT
             KILN_BOT_BUDGET_DECLARED_BOT_PERCENT KILN_BOT_BUDGET_EMPTY_UA_PERCENT
             KILN_CRAWLER_VERIFICATION KILN_CRAWLER_RANGES KILN_CRAWLER_RANGES_CRON
-            KILN_PRIVATE_ARGS_SCRUB_CRON KILN_FORM_RETENTION_CRON
+            KILN_PRIVATE_ARGS_SCRUB_CRON KILN_FORM_RETENTION_CRON KILN_REGISTRATION_EXPIRY_CRON
             KILN_BILLING_WEBHOOK_PURGE_CRON KILN_BILLING_WEBHOOK_EVENT_RETENTION_DAYS
             KILN_BILLING_RECONCILE_CRON
             KILN_MEDIA_ROOT MEDIA_DIR S3_PUBLIC_BASE_URL
@@ -2236,6 +2236,20 @@ defmodule KilnCMS.Config.RuntimeEnvFlagsTest do
                "false"
 
       assert eval(%{})[:kiln_cms][:form_retention_cron] == nil
+    end
+  end
+
+  describe "KILN_REGISTRATION_EXPIRY_CRON (#2515)" do
+    test "sets the registration expiry schedule, false included" do
+      assert eval(%{"KILN_REGISTRATION_EXPIRY_CRON" => "5 2 * * *"})[:kiln_cms][
+               :registration_expiry_cron
+             ] == "5 2 * * *"
+
+      assert eval(%{"KILN_REGISTRATION_EXPIRY_CRON" => "false"})[:kiln_cms][
+               :registration_expiry_cron
+             ] == "false"
+
+      assert eval(%{})[:kiln_cms][:registration_expiry_cron] == nil
     end
   end
 end

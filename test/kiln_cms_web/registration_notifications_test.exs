@@ -187,10 +187,21 @@ defmodule KilnCMSWeb.RegistrationNotificationsTest do
       {:ok, _lv, html} = conn |> org_conn(site) |> log_in(admin) |> live(~p"/editor/inbox")
 
       assert html =~ "Registrations waiting for approval"
-      # On the site's own console host, as the email links (#2515).
-      url = KilnCMSWeb.Plugs.ConsoleHost.org_url("/editor/registrations", site)
-      assert String.starts_with?(url, "http")
-      assert html =~ ~s(href="#{url}")
+      # Read on the site's own console host, which is where its URL points
+      # (#2515), it is a live link to the queue rather than a page load.
+      [notification] = notices(admin, site)
+
+      assert notification.details["console_url"] ==
+               KilnCMSWeb.Plugs.ConsoleHost.org_url("/editor/registrations", site)
+
+      assert [link] =
+               html
+               |> Floki.parse_document!()
+               |> Floki.find("#main a.min-w-0")
+               |> Enum.filter(&(Floki.text(&1) =~ "Registrations waiting for approval"))
+
+      assert Floki.attribute(link, "href") == ["/editor/registrations"]
+      assert Floki.attribute(link, "data-phx-link") == ["redirect"]
     end
 
     test "the row links to its site's console host, wherever it is read", %{conn: _conn} do

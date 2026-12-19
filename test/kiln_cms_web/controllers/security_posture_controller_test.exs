@@ -433,7 +433,13 @@ defmodule KilnCMSWeb.SecurityPostureControllerTest do
                "bell_recipients" => 2,
                "email_recipients" => 1,
                "subscribed_endpoints" => 0,
-               "uncovered_kinds" => length(KilnCMS.Security.Alerts.site_kinds()) - 1
+               # `registration_pending` is webhook-only (#2515): the bell and
+               # email do not carry it, so it is not among their uncovered
+               # kinds; the registration notice reaches the two standing admins.
+               "uncovered_kinds" => length(KilnCMS.Security.Alerts.site_kinds()) - 2,
+               "webhook_only_kinds" => 1,
+               "registration_notice_recipients" => 2,
+               "unheard_webhook_only_kinds" => 0
              }
 
       for user <- [admin, muted] do

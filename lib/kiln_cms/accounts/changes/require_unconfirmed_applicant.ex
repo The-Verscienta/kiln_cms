@@ -18,6 +18,12 @@ defmodule KilnCMS.Accounts.Changes.RequireUnconfirmedApplicant do
   Declared before `get_and_lock_for_update()`, so the lock order stays the
   account's row first, then the membership's. Without the flag it does
   nothing: a single rejection, or a selected row, may reject anyone.
+
+  ## `always?: true`
+
+  On `OrgMembership.:expire_registration` (#2515), which exists only to turn
+  away unconfirmed applicants: the check runs whatever the context says, so
+  no caller can leave it off.
   """
   use Ash.Resource.Change
 
@@ -31,8 +37,15 @@ defmodule KilnCMS.Accounts.Changes.RequireUnconfirmedApplicant do
   def context_key, do: @context_key
 
   @impl true
-  def change(changeset, _opts, _context) do
-    if changeset.context[@context_key] == true,
+  def init(opts) do
+    if is_boolean(Keyword.get(opts, :always?, false)),
+      do: {:ok, opts},
+      else: {:error, "always?: must be a boolean"}
+  end
+
+  @impl true
+  def change(changeset, opts, _context) do
+    if Keyword.get(opts, :always?, false) or changeset.context[@context_key] == true,
       do: Ash.Changeset.before_action(changeset, &check/1),
       else: changeset
   end

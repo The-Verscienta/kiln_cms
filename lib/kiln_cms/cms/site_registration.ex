@@ -37,9 +37,20 @@ defmodule KilnCMS.CMS.SiteRegistration do
   """
   use KilnCMS.CMS.OrgSettings,
     table: "site_registration",
-    accept: [:approval_required, :approval_for_site_sso, :rejected_accounts],
+    accept: [
+      :approval_required,
+      :approval_for_site_sso,
+      :rejected_accounts,
+      :expire_unconfirmed_after_days
+    ],
     read: :admin,
-    admin_columns: [:approval_required, :approval_for_site_sso, :rejected_accounts, :updated_at],
+    admin_columns: [
+      :approval_required,
+      :approval_for_site_sso,
+      :rejected_accounts,
+      :expire_unconfirmed_after_days,
+      :updated_at
+    ],
     system_actions: [read: :registrations]
 
   attributes do
@@ -65,5 +76,20 @@ defmodule KilnCMS.CMS.SiteRegistration do
       public? true
       constraints one_of: [:keep, :erase_unconfirmed]
     end
+
+    # Turn away a registration still unconfirmed after this many days (#2515).
+    # `nil`, the default, never does. The upper bound is
+    # `Registrations.bulk_max_days/0`, the console's bulk rejection's own.
+    attribute :expire_unconfirmed_after_days, :integer do
+      public? true
+      constraints min: 1, max: 365
+    end
+  end
+
+  validations do
+    # Only a standing admin may change the expiry (#2515): the rejections it
+    # causes run daily and outlast a temporary admin's grant.
+    validate KilnCMS.CMS.Validations.RegistrationExpiryStandingAdmin,
+      on: [:create, :update, :destroy]
   end
 end

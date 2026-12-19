@@ -80,6 +80,7 @@ config :kiln_cms,
   index_now_sweep_cron: false,
   private_args_scrub_cron: false,
   form_retention_cron: false,
+  registration_expiry_cron: false,
   billing_webhook_purge_cron: false,
   billing_reconcile_cron: false
 

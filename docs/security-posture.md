@@ -298,7 +298,7 @@ Each check has an id, used in logs, telemetry and by plugins. A check with no
 | Idle sign-out (`core.idle_timeout`) | This site | The site's session policy | | Neither timeout is set | Unknown: the policy can't be read | **Sign-in & access → Sessions** (`/editor/sessions`) |
 | Admin allowlist (`core.admin_allowlist`) | This site | The site's allowlist, and `KILN_ADMIN_ALLOWLIST_DISABLED` | A list is saved, but the switch turns it off | | N/A: no list. Unknown: the list can't be read | **Sign-in & access → Admin allowlist** (`/editor/admin-allowlist`) |
 | Breached passwords (`core.breached_passwords`) | This site | The policy for administrators: the site's choice, else `BREACHED_PASSWORD_POLICY`, and `BREACHED_PASSWORD_CHECK` | Off, or `BREACHED_PASSWORD_CHECK=false` | Warn | Unknown: the site's policy can't be read | **Sign-in & access → Password policy** (`/editor/password-policy`) |
-| Security alerts reach someone (`core.security_alerts_reach_someone`) | This site | The site's security alert settings, its admins (or the platform administrators when it has none) and whether each muted the alert email, its active webhook endpoints subscribed to `security.*` events, and the deployment's alerts switch | | Alerts are off for the deployment; every kind is off; no admin and no webhook would get one; or no admin gets them and some kind on has no webhook | Unknown: the settings or the webhook endpoints can't be read | **Security alerts** (`/editor/security-alerts`), **Team** (`/editor/team`) or **Your settings** (`/editor/settings`), by case |
+| Security alerts reach someone (`core.security_alerts_reach_someone`) | This site | The site's security alert settings, its admins (or the platform administrators when it has none) and whether each muted the alert email, its active webhook endpoints subscribed to `security.*` events, and the deployment's alerts switch | | Alerts are off for the deployment; every kind is off; no admin and no webhook would get one; no admin gets them and some kind on has no webhook; or **Registration waiting** is on with no webhook for it and no one to get the registration notice | Unknown: the settings or the webhook endpoints can't be read | **Security alerts** (`/editor/security-alerts`), **Team** (`/editor/team`) or **Your settings** (`/editor/settings`), by case |
 | Two-step sign-in for platform administrators (`core.operator_second_factor`) | This installation | Every platform administrator and whether each has an authenticator app | A platform administrator has none | | N/A: no platform administrators | **Your settings** (`/editor/settings`), by each person |
 | HTTPS and secure cookies (`core.transport`) | This installation | What the running release was built with: `force_ssl`, HSTS, the public URL's scheme, the session cookie's `Secure` flag | Any of the four is off | | N/A: not a production build | Environment |
 | Post-quantum key exchange (`core.post_quantum`) | This installation | What this node's crypto offers: ML-KEM, the TLS groups `:ssl` offers by default, the SSH key exchanges `:ssh` offers by default | | No ML-KEM, or the hybrid TLS group or SSH key exchange is not offered | | Environment (the build) |
@@ -442,7 +442,20 @@ It is **Review** when:
   existed does not carry that kind until it is ticked: after upgrading to
   the release that added `security.blocked_ip`, a webhook-only site reads
   **Review** until its endpoint ticks it or **Requests from blocked
-  addresses** is turned off.
+  addresses** is turned off;
+- **Registration waiting** (`registration_pending`) is on and reaches
+  nobody: no endpoint subscribes to it, and the site has no one to get the
+  [registration notice](account-administration.md#get-told-when-someone-is-waiting)
+  (a standing platform admin, or a member whose standing role on the site is
+  admin).
+
+`registration_pending` is counted on its own (#2515). The alert itself goes
+only by webhook, and the admins hear of a waiting registration through the
+registration notice instead, so the bell and email facts say nothing about
+it. It reaches someone when an endpoint subscribes to it, or when that notice
+has a recipient, whatever **Notify this site's admins by bell and email**
+says. A temporary admin never gets the notice. A site whose only kind on is
+**Registration waiting** is not "every alert kind unticked".
 
 It is **OK**, and says how alerts arrive, when:
 
@@ -454,6 +467,10 @@ It is **OK**, and says how alerts arrive, when:
 - they go only by webhook, and every kind the site has on has an endpoint
   subscribed to it.
 
+A site whose only kind on is **Registration waiting** reads as reaching its
+administrators when the registration notice has a recipient, and as going
+only by webhook otherwise.
+
 **Unknown** means the site's alert settings or its webhook endpoints could
 not be read. An unreadable setting is not the site's choice, and a refused
 read of the endpoints is not "no endpoints".
@@ -461,7 +478,8 @@ read of the endpoints is not "no endpoints".
 The **Fix** link depends on the case: **Security alerts**
 (`/editor/security-alerts`) when kinds or admin notifications are off or
 webhooks are the only route, **Team** (`/editor/team`, a platform
-administrator's page) when the site has no admins of its own, and **Your
+administrator's page) when the site has no admins of its own or no one to get
+the registration notice, and **Your
 settings** (`/editor/settings`) when every admin muted the email: each of
 them turns it back on there for themselves.
 
@@ -470,8 +488,13 @@ flags only, never who the recipients are: `deployment_enabled`,
 `enabled_kinds`, `notify_admins`, `member_admins`, `fallback` (alerts go to
 the platform administrators), `bell_recipients`, `email_recipients`,
 `subscribed_endpoints` (endpoints carrying at least one kind the site has
-on) and `uncovered_kinds` (kinds the site has on that no endpoint carries,
-whether or not admins get them). With alerts off for the deployment, only
+on), `uncovered_kinds` (kinds the site has on that no endpoint carries,
+whether or not admins get them, not counting webhook-only kinds),
+`webhook_only_kinds` (how many of the kinds on go only by webhook: `1` while
+**Registration waiting** is on), `registration_notice_recipients` (how many
+accounts get the registration notice; `0` when no webhook-only kind is on)
+and `unheard_webhook_only_kinds` (webhook-only kinds on with neither an
+endpoint nor a notice recipient). With alerts off for the deployment, only
 `deployment_enabled: false` is given.
 
 ### HTTPS and secure cookies

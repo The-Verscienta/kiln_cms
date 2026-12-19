@@ -105,6 +105,13 @@ msgid_plural "%{count} a11y issues"
 msgstr[0] "%{count} problème d'accessibilité"
 msgstr[1] "%{count} problèmes d'accessibilité"
 
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} account is erased and %{kept} kept. Erasing can't be undone."
+msgid_plural "%{count} accounts are erased and %{kept} kept. Erasing can't be undone."
+msgstr[0] "%{count} compte est effacé et %{kept} conservés. L'effacement est irréversible."
+msgstr[1] "%{count} comptes sont effacés et %{kept} conservés. L'effacement est irréversible."
+
 #: lib/kiln_cms/security/posture/checks/second_factor.ex
 #, elixir-autogen, elixir-format
 msgid "%{count} administrator has no authenticator app. A passkey doesn't protect password sign-in."
@@ -5200,6 +5207,11 @@ msgstr "Demander à un administrateur de retirer à la mise en ligne"
 msgid "Ask on the site you sign in to; the link only works there."
 msgstr "Faites la demande sur le site auquel vous vous connectez ; le lien ne fonctionne que là."
 
+#: lib/kiln_cms_web/live/account_live.ex
+#, elixir-autogen, elixir-format
+msgid "Ask to be considered again"
+msgstr "Demander à être reconsidéré"
+
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
 msgid "Ask visitors to complete a human-verification check"
@@ -5209,6 +5221,11 @@ msgstr "Demander aux visiteurs de passer une vérification humaine"
 #, elixir-autogen, elixir-format
 msgid "Ask why on every change"
 msgstr "Demander la raison de chaque modification"
+
+#: lib/kiln_cms_web/live/account_live.ex
+#, elixir-autogen, elixir-format
+msgid "Asking…"
+msgstr "Demande en cours…"
 
 #: lib/kiln_cms_web/components/block_discussion_components.ex
 #: lib/kiln_cms_web/components/content_editor/inspector_components.ex
@@ -15856,6 +15873,11 @@ msgstr "Laissez vide pour conserver l'actuel."
 msgid "Leave blank to keep the stored value."
 msgstr "Laissez vide pour conserver la valeur enregistrée."
 
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "Leave blank to never turn anyone away automatically. Once a day, registrations whose email address is still unconfirmed after this many days are rejected. Their accounts are kept, whatever you chose above, and nobody is emailed. Turning this on also turns away everyone already waiting longer than that, at the next daily run. An applicant turned away who confirms their address later goes back on the waiting list."
+msgstr "Laissez vide pour ne jamais refuser personne automatiquement. Une fois par jour, les inscriptions dont l'adresse e-mail n'est toujours pas confirmée après ce nombre de jours sont refusées. Leurs comptes sont conservés, quel que soit votre choix ci-dessus, et personne ne reçoit d'e-mail. Activer cette option refuse aussi, au prochain passage quotidien, tous ceux qui attendent déjà depuis plus longtemps. Une personne ainsi refusée qui confirme son adresse plus tard revient sur la liste d'attente."
+
 #: lib/kiln_cms_web/live/automation_live/config_fields.ex
 #, elixir-autogen, elixir-format
 msgid "Leave blank to post the title, summary and link"
@@ -17314,6 +17336,7 @@ msgstr "Réseaux depuis lesquels on peut ouvrir la console et se connecter."
 
 #: lib/kiln_cms_web/live/api_key_live.ex
 #: lib/kiln_cms_web/live/backup_settings_live.ex
+#: lib/kiln_cms_web/live/registrations_live.ex
 #: lib/kiln_cms_web/live/session_policy_live.ex
 #, elixir-autogen, elixir-format
 msgid "Never"
@@ -17692,6 +17715,11 @@ msgstr[1] "Aucun problème d'accessibilité détecté sur %{count} vérification
 #, elixir-autogen, elixir-format
 msgid "No accessibility issues found. Opens the Accessibility panel."
 msgstr "Aucun problème d'accessibilité détecté. Ouvre le panneau Accessibilité."
+
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "No account is erased; every one is kept."
+msgstr "Aucun compte n'est effacé ; tous sont conservés."
 
 #: lib/kiln_cms_web/live/team_live.ex
 #, elixir-autogen, elixir-format
@@ -19709,6 +19737,11 @@ msgstr "Seul un administrateur de la plateforme peut télécharger les journaux 
 #, elixir-autogen, elixir-format
 msgid "Only a platform admin can re-send a backup."
 msgstr "Seul un administrateur de la plateforme peut renvoyer une sauvegarde."
+
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "Only a standing admin of this site, or a standing platform admin, can change this. A temporary admin role doesn't include it."
+msgstr "Seul un administrateur permanent de ce site, ou un administrateur permanent de la plateforme, peut modifier ce réglage. Un rôle d'administrateur temporaire ne le permet pas."
 
 #: lib/kiln_cms_web/live/accounts_live.ex
 #, elixir-autogen, elixir-format
@@ -22284,6 +22317,13 @@ msgstr "Inscriptions"
 msgid "Registrations waiting for approval"
 msgstr "Inscriptions en attente d'approbation"
 
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "Registrations whose email address is still unconfirmed after %{count} day are turned away automatically. Their accounts are kept."
+msgid_plural "Registrations whose email address is still unconfirmed after %{count} days are turned away automatically. Their accounts are kept."
+msgstr[0] "Les inscriptions dont l'adresse e-mail n'est toujours pas confirmée après %{count} jour sont refusées automatiquement. Leurs comptes sont conservés."
+msgstr[1] "Les inscriptions dont l'adresse e-mail n'est toujours pas confirmée après %{count} jours sont refusées automatiquement. Leurs comptes sont conservés."
+
 #: lib/kiln_cms_web/live/site_search_live.ex
 #, elixir-autogen, elixir-format
 msgid "Reindex now"
@@ -22301,6 +22341,11 @@ msgstr "Refuser"
 
 #: lib/kiln_cms_web/live/registrations_live.ex
 #, elixir-autogen, elixir-format
+msgid "Reject %{email}? The account is erased: its address was never confirmed and it's used for nothing besides this registration. Erasing can't be undone, and an erased address can register again."
+msgstr "Refuser %{email} ? Le compte est effacé : son adresse n'a jamais été confirmée et il ne sert à rien d'autre qu'à cette inscription. L'effacement est irréversible, et une adresse effacée peut s'inscrire à nouveau."
+
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
 msgid "Reject %{email}? The account is kept but gets no access to this site, and they can't register here again with this address."
 msgstr "Refuser %{email} ? Le compte est conservé mais n'a aucun accès à ce site, et cette adresse ne pourra plus s'inscrire ici."
 
@@ -22311,8 +22356,8 @@ msgstr "Refuser %{email} ? Le compte est conservé mais n'a aucun accès à ce s
 
 #: lib/kiln_cms_web/live/registrations_live.ex
 #, elixir-autogen, elixir-format
-msgid "Reject %{email}? This address was never confirmed, so the account is erased if it's used for nothing besides this registration, and kept otherwise; you'll see which. Erasing can't be undone, and an erased address can register again."
-msgstr "Refuser %{email} ? Cette adresse n'a jamais été confirmée : le compte est effacé s'il ne sert à rien d'autre qu'à cette inscription, et conservé sinon ; vous verrez lequel. L'effacement est irréversible, et une adresse effacée peut s'inscrire à nouveau."
+msgid "Reject %{email}? The account is kept, since it's used for more than this registration, but gets no access to this site, and they can't register here again with this address."
+msgstr "Refuser %{email} ? Le compte est conservé, car il sert à plus que cette inscription, mais n'a aucun accès à ce site, et cette adresse ne pourra plus s'inscrire ici."
 
 #: lib/kiln_cms_web/live/registrations_live.ex
 #, elixir-autogen, elixir-format
@@ -28117,6 +28162,11 @@ msgstr "Cette plage est trop large : utilisez au moins /8 pour IPv4 ou /16 pour 
 msgid "That re-send can't be canceled."
 msgstr "Ce renvoi ne peut pas être annulé."
 
+#: lib/kiln_cms_web/live/account_live.ex
+#, elixir-autogen, elixir-format
+msgid "That registration can't go back on the waiting list."
+msgstr "Cette inscription ne peut pas revenir sur la liste d'attente."
+
 #: lib/kiln_cms_web/live/registrations_live.ex
 #, elixir-autogen, elixir-format
 msgid "That registration has already been decided."
@@ -28710,6 +28760,11 @@ msgstr "L’exception est une personne qui administre aussi un autre site : son 
 #, elixir-autogen, elixir-format
 msgid "The expiry is not a valid date and time."
 msgstr "L'expiration n'est pas une date et heure valides."
+
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "The expiry job is turned off on this server, so nobody is turned away automatically until your host turns it back on."
+msgstr "La tâche d'expiration est désactivée sur ce serveur : personne n'est refusé automatiquement tant que votre hébergeur ne la réactive pas."
 
 #: lib/kiln_cms_web/live/ip_block_live.ex
 #, elixir-autogen, elixir-format
@@ -31744,6 +31799,11 @@ msgstr "mar."
 msgid "Tuesday"
 msgstr "mardi"
 
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "Turn away unconfirmed registrations after (days)"
+msgstr "Refuser les inscriptions non confirmées après (jours)"
+
 #: lib/kiln_cms_web/live/admin_allowlist_live.ex
 #: lib/kiln_cms_web/live/link_report_live.ex
 #: lib/kiln_cms_web/live/search_synonym_live.ex
@@ -31782,6 +31842,11 @@ msgstr "Activer la vérification des liens sortants"
 #, elixir-autogen, elixir-format
 msgid "Turn the admin allowlist off? Anyone will be able to sign in from any network."
 msgstr "Désactiver la liste des réseaux autorisés ? Tout le monde pourra se connecter depuis n’importe quel réseau."
+
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "Turned away automatically"
+msgstr "Refusé automatiquement"
 
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
@@ -34311,6 +34376,11 @@ msgstr "Vous aurez aussi un brouillon de page d'accueil à rédiger. Une fois pu
 msgid "You're already a member of %{site} as %{tier}; nothing changed."
 msgstr "Vous êtes déjà membre de %{site} en tant que %{tier} ; rien n’a changé."
 
+#: lib/kiln_cms_web/live/account_live.ex
+#, elixir-autogen, elixir-format
+msgid "You're back on the waiting list. An administrator will decide your registration."
+msgstr "Vous êtes de nouveau sur la liste d'attente. Un administrateur statuera sur votre inscription."
+
 #: lib/kiln_cms_web/controllers/form_html.ex
 #, elixir-autogen, elixir-format
 msgid "You're being taken to another page. If it doesn't open, use this link:"
@@ -34635,6 +34705,16 @@ msgstr "Votre fournisseur ne peut connecter que des adresses de ces domaines, un
 #, elixir-autogen, elixir-format
 msgid "Your recovery codes — save them now, they won't be shown again."
 msgstr "Vos codes de récupération — enregistrez-les maintenant, ils ne seront plus affichés."
+
+#: lib/kiln_cms_web/live/account_live.ex
+#, elixir-autogen, elixir-format
+msgid "Your registration on %{site} expired because your email address wasn't confirmed. Confirm it to be considered again."
+msgstr "Votre inscription sur %{site} a expiré car votre adresse e-mail n'a pas été confirmée. Confirmez-la pour être reconsidéré."
+
+#: lib/kiln_cms_web/live/account_live.ex
+#, elixir-autogen, elixir-format
+msgid "Your registration on %{site} expired before your address was confirmed."
+msgstr "Votre inscription sur %{site} a expiré avant que votre adresse ne soit confirmée."
 
 #: lib/kiln_cms_web/live/account_live.ex
 #, elixir-autogen, elixir-format

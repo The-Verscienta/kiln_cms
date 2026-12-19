@@ -221,7 +221,8 @@ defmodule KilnCMS.Notifications.Link do
   shortened (its row is in the default org's console, and it links to that
   site's security log on the site's own console host), and a registration
   notice (#2515), which links to the site's queue on its own console host.
-  Followed with a full page load, not a live navigation.
+  Followed with a full page load, unless it is on the console it is read on
+  (`destination/2`).
   """
   @spec external_url(map()) :: String.t() | nil
   def external_url(%{
@@ -242,6 +243,57 @@ defmodule KilnCMS.Notifications.Link do
   end
 
   def external_url(_subject), do: nil
+
+  @doc """
+  How the bell and the inbox follow a row, given the URI of the console it is
+  read on (`socket.host_uri`, or the URI `handle_params/3` was given).
+
+  `{:navigate, path}` is a live navigation within this console;
+  `{:external, url}` is a full page load. A row's `external_url/1` is
+  external only when it is on another origin: when its scheme, host and port
+  are the current console's own (an admin reading a registration notice on
+  the site it is about), it is followed live, to its path and query, like
+  any other row. A host that differs only in its port is another origin, and
+  a current URI that is not a `URI` (a LiveView not mounted at the router)
+  cannot be compared, so both keep the full page load.
+
+      iex> KilnCMS.Notifications.Link.destination(
+      ...>   %{event: :registration_pending, details: %{"console_url" => "https://a.test/editor/registrations"}},
+      ...>   URI.parse("https://a.test/editor/inbox")
+      ...> )
+      {:navigate, "/editor/registrations"}
+  """
+  @spec destination(subject(), URI.t() | term()) ::
+          {:navigate, String.t()} | {:external, String.t()}
+  def destination(subject, current_uri) do
+    case external_url(subject) do
+      nil -> {:navigate, editor_path(subject)}
+      url -> follow(URI.parse(url), current_uri, url)
+    end
+  end
+
+  defp follow(%URI{} = target, %URI{} = current, url) do
+    here = origin(current)
+
+    if here != :none and origin(target) == here do
+      {:navigate, (target.path || "/") <> if(target.query, do: "?" <> target.query, else: "")}
+    else
+      {:external, url}
+    end
+  end
+
+  defp follow(_target, _not_a_uri, url), do: {:external, url}
+
+  # Hostnames are case-insensitive and a rooted FQDN's trailing dot names the
+  # same host, as `KilnCMSWeb.Plugs.ConsoleHost` normalizes them. `URI.parse/1`
+  # fills in the scheme's default port, so `https://a.test` and
+  # `https://a.test:443` are one origin.
+  defp origin(%URI{scheme: scheme, host: host, port: port})
+       when is_binary(scheme) and is_binary(host) and host != "" do
+    {String.downcase(scheme), host |> String.trim_trailing(".") |> String.downcase(), port}
+  end
+
+  defp origin(_no_host), do: :none
 
   @doc """
   Where the "N unread platform alerts" entry another site's console shows

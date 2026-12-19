@@ -14,7 +14,8 @@ defmodule KilnCMS.Accounts.ConfirmationResend do
        old as the sign-in, and the page's as old as its mount: an account
        confirmed since (in another tab, by a reset), erased (a rejected
        registration, #2774), held after a restore, or no longer waiting on a
-       `:pending` registration gets nothing: no token, no mail, no budget
+       `:pending` registration (or on one the site's expiry turned away,
+       #2515, which confirming puts back in the queue) gets nothing: no token, no mail, no budget
        spent. The refusals are `KilnCMS.Accounts.PasswordResetMail`'s, for
        the same reasons: an erased account has no owner to mail, and a held
        one's tokens are refused by `Changes.RefuseRestoreHeldToken`.
@@ -43,6 +44,7 @@ defmodule KilnCMS.Accounts.ConfirmationResend do
   alias AshAuthentication.AddOn.Confirmation
   alias KilnCMS.Accounts
   alias KilnCMS.Accounts.AccountThrottle
+  alias KilnCMS.Accounts.Registrations
   alias KilnCMS.Accounts.RestoreHold
   alias KilnCMS.Accounts.User
 
@@ -114,11 +116,13 @@ defmodule KilnCMS.Accounts.ConfirmationResend do
     do: if(RestoreHold.held?(user), do: {:error, :restore_held}, else: :ok)
 
   # The account's own rows, read as the account (`/account` reads them the
-  # same way). Only a `:pending` registration waits on the confirmation.
+  # same way). A `:pending` registration waits on the confirmation, and so
+  # does one the site's expiry turned away (#2515): confirming through the
+  # link puts it back in the queue. Never a row an admin rejected.
   defp pending(user) do
     case Accounts.list_memberships_for_user(user.id, actor: user) do
       {:ok, memberships} ->
-        if Enum.any?(memberships, &(&1.status == :pending)),
+        if Enum.any?(memberships, &(&1.status == :pending or Registrations.expired?(&1))),
           do: :ok,
           else: {:error, :not_pending}
 

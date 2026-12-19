@@ -105,6 +105,13 @@ msgid_plural "%{count} a11y issues"
 msgstr[0] ""
 msgstr[1] ""
 
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} account is erased and %{kept} kept. Erasing can't be undone."
+msgid_plural "%{count} accounts are erased and %{kept} kept. Erasing can't be undone."
+msgstr[0] ""
+msgstr[1] ""
+
 #: lib/kiln_cms/security/posture/checks/second_factor.ex
 #, elixir-autogen, elixir-format
 msgid "%{count} administrator has no authenticator app. A passkey doesn't protect password sign-in."
@@ -5200,6 +5207,11 @@ msgstr ""
 msgid "Ask on the site you sign in to; the link only works there."
 msgstr ""
 
+#: lib/kiln_cms_web/live/account_live.ex
+#, elixir-autogen, elixir-format
+msgid "Ask to be considered again"
+msgstr ""
+
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
 msgid "Ask visitors to complete a human-verification check"
@@ -5208,6 +5220,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/safety_fields_live.ex
 #, elixir-autogen, elixir-format
 msgid "Ask why on every change"
+msgstr ""
+
+#: lib/kiln_cms_web/live/account_live.ex
+#, elixir-autogen, elixir-format
+msgid "Asking…"
 msgstr ""
 
 #: lib/kiln_cms_web/components/block_discussion_components.ex
@@ -15856,6 +15873,11 @@ msgstr ""
 msgid "Leave blank to keep the stored value."
 msgstr ""
 
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "Leave blank to never turn anyone away automatically. Once a day, registrations whose email address is still unconfirmed after this many days are rejected. Their accounts are kept, whatever you chose above, and nobody is emailed. Turning this on also turns away everyone already waiting longer than that, at the next daily run. An applicant turned away who confirms their address later goes back on the waiting list."
+msgstr ""
+
 #: lib/kiln_cms_web/live/automation_live/config_fields.ex
 #, elixir-autogen, elixir-format
 msgid "Leave blank to post the title, summary and link"
@@ -17314,6 +17336,7 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/api_key_live.ex
 #: lib/kiln_cms_web/live/backup_settings_live.ex
+#: lib/kiln_cms_web/live/registrations_live.ex
 #: lib/kiln_cms_web/live/session_policy_live.ex
 #, elixir-autogen, elixir-format
 msgid "Never"
@@ -17691,6 +17714,11 @@ msgstr[1] ""
 #: lib/kiln_cms_web/components/content_editor/chrome_components.ex
 #, elixir-autogen, elixir-format
 msgid "No accessibility issues found. Opens the Accessibility panel."
+msgstr ""
+
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "No account is erased; every one is kept."
 msgstr ""
 
 #: lib/kiln_cms_web/live/team_live.ex
@@ -19708,6 +19736,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Only a platform admin can re-send a backup."
+msgstr ""
+
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "Only a standing admin of this site, or a standing platform admin, can change this. A temporary admin role doesn't include it."
 msgstr ""
 
 #: lib/kiln_cms_web/live/accounts_live.ex
@@ -22284,6 +22317,13 @@ msgstr ""
 msgid "Registrations waiting for approval"
 msgstr ""
 
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "Registrations whose email address is still unconfirmed after %{count} day are turned away automatically. Their accounts are kept."
+msgid_plural "Registrations whose email address is still unconfirmed after %{count} days are turned away automatically. Their accounts are kept."
+msgstr[0] ""
+msgstr[1] ""
+
 #: lib/kiln_cms_web/live/site_search_live.ex
 #, elixir-autogen, elixir-format
 msgid "Reindex now"
@@ -22301,6 +22341,11 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/registrations_live.ex
 #, elixir-autogen, elixir-format
+msgid "Reject %{email}? The account is erased: its address was never confirmed and it's used for nothing besides this registration. Erasing can't be undone, and an erased address can register again."
+msgstr ""
+
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
 msgid "Reject %{email}? The account is kept but gets no access to this site, and they can't register here again with this address."
 msgstr ""
 
@@ -22311,7 +22356,7 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/registrations_live.ex
 #, elixir-autogen, elixir-format
-msgid "Reject %{email}? This address was never confirmed, so the account is erased if it's used for nothing besides this registration, and kept otherwise; you'll see which. Erasing can't be undone, and an erased address can register again."
+msgid "Reject %{email}? The account is kept, since it's used for more than this registration, but gets no access to this site, and they can't register here again with this address."
 msgstr ""
 
 #: lib/kiln_cms_web/live/registrations_live.ex
@@ -28117,6 +28162,11 @@ msgstr ""
 msgid "That re-send can't be canceled."
 msgstr ""
 
+#: lib/kiln_cms_web/live/account_live.ex
+#, elixir-autogen, elixir-format
+msgid "That registration can't go back on the waiting list."
+msgstr ""
+
 #: lib/kiln_cms_web/live/registrations_live.ex
 #, elixir-autogen, elixir-format
 msgid "That registration has already been decided."
@@ -28709,6 +28759,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/ip_block_live.ex
 #, elixir-autogen, elixir-format
 msgid "The expiry is not a valid date and time."
+msgstr ""
+
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "The expiry job is turned off on this server, so nobody is turned away automatically until your host turns it back on."
 msgstr ""
 
 #: lib/kiln_cms_web/live/ip_block_live.ex
@@ -31744,6 +31799,11 @@ msgstr ""
 msgid "Tuesday"
 msgstr ""
 
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "Turn away unconfirmed registrations after (days)"
+msgstr ""
+
 #: lib/kiln_cms_web/live/admin_allowlist_live.ex
 #: lib/kiln_cms_web/live/link_report_live.ex
 #: lib/kiln_cms_web/live/search_synonym_live.ex
@@ -31781,6 +31841,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/admin_allowlist_live.ex
 #, elixir-autogen, elixir-format
 msgid "Turn the admin allowlist off? Anyone will be able to sign in from any network."
+msgstr ""
+
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "Turned away automatically"
 msgstr ""
 
 #: lib/kiln_cms_web/security_log.ex
@@ -34311,6 +34376,11 @@ msgstr ""
 msgid "You're already a member of %{site} as %{tier}; nothing changed."
 msgstr ""
 
+#: lib/kiln_cms_web/live/account_live.ex
+#, elixir-autogen, elixir-format
+msgid "You're back on the waiting list. An administrator will decide your registration."
+msgstr ""
+
 #: lib/kiln_cms_web/controllers/form_html.ex
 #, elixir-autogen, elixir-format
 msgid "You're being taken to another page. If it doesn't open, use this link:"
@@ -34634,6 +34704,16 @@ msgstr ""
 #: lib/kiln_cms_web/live/totp_enrolment.ex
 #, elixir-autogen, elixir-format
 msgid "Your recovery codes — save them now, they won't be shown again."
+msgstr ""
+
+#: lib/kiln_cms_web/live/account_live.ex
+#, elixir-autogen, elixir-format
+msgid "Your registration on %{site} expired because your email address wasn't confirmed. Confirm it to be considered again."
+msgstr ""
+
+#: lib/kiln_cms_web/live/account_live.ex
+#, elixir-autogen, elixir-format
+msgid "Your registration on %{site} expired before your address was confirmed."
 msgstr ""
 
 #: lib/kiln_cms_web/live/account_live.ex

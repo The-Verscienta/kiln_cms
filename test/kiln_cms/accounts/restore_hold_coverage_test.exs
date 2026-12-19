@@ -92,6 +92,8 @@ defmodule KilnCMS.Accounts.RestoreHoldCoverageTest do
       # A custom role only narrows the membership's tier.
       role_id: :no_access,
       decided_at: :no_access,
+      # Marks a rejection the expiry made (#2515); grants nothing.
+      expired_at: :no_access,
       created_account: :no_access,
       inserted_at: :no_access,
       updated_at: :no_access

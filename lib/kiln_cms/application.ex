@@ -637,6 +637,10 @@ defmodule KilnCMS.Application do
     {:form_retention_cron, KilnCMS.Forms.RetentionWorker, "KILN_FORM_RETENTION_CRON",
      "form entries will NOT be deleted at the end of their retention, so they are kept " <>
        "forever. See #2265."},
+    {:registration_expiry_cron, KilnCMS.Accounts.Registrations.ExpiryWorker,
+     "KILN_REGISTRATION_EXPIRY_CRON",
+     "registrations still unconfirmed after a site's expiry will NOT be turned away, " <>
+       "so they wait until an admin rejects them. See #2515."},
     {:crawler_ranges_cron, KilnCMS.CrawlerVerification.RangesWorker, "KILN_CRAWLER_RANGES_CRON",
      "search engines' published crawler IP ranges will NOT be fetched at all (no " <>
        "boot or stale-list fetch either): once a list is stale, DuckDuckBot stays " <>
