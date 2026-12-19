@@ -1188,6 +1188,144 @@ defmodule KilnCMSWeb.TeamLiveTest do
     end
   end
 
+  describe "readers (ADR 0118)" do
+    setup %{conn: conn} do
+      %{conn: log_in(conn, authed_user(:admin))}
+    end
+
+    test "plain viewers are listed apart from the people with a role to manage", %{conn: conn} do
+      viewer = seed_member("plain-viewer")
+      editor = seed_member("an-editor", %{role: :editor})
+
+      temp =
+        seed_member("temp-editor", %{
+          granted_role: :editor,
+          granted_role_expires_at: in_hours(2)
+        })
+
+      role = Ash.Seed.seed!(Accounts.Role, %{name: "Desk", org_id: Accounts.default_org_id()})
+      custom = seed_member("custom-role", %{role_id: role.id})
+
+      {:ok, view, _html} = live(conn, ~p"/editor/team")
+
+      assert has_element?(view, "#team-readers #member-#{viewer.id}")
+
+      for row <- [editor, temp, custom] do
+        assert has_element?(view, "#member-#{row.id}")
+        refute has_element?(view, "#team-readers #member-#{row.id}")
+      end
+    end
+
+    test "a reader given a higher tier moves to Members", %{conn: conn} do
+      viewer = seed_member("promoted")
+      {:ok, view, _html} = live(conn, ~p"/editor/team")
+
+      view |> element("#member-#{viewer.id} button", "Edit") |> render_click()
+
+      view
+      |> form("#edit-member-#{viewer.id}", %{"member" => %{"role" => "editor"}})
+      |> render_submit()
+
+      assert reread_membership(viewer).role == :editor
+      assert has_element?(view, "#member-#{viewer.id}")
+      refute has_element?(view, "#team-readers #member-#{viewer.id}")
+    end
+
+    test "lists the newest 50, says how many there are, and loads the rest", %{conn: conn} do
+      # A marker no other row of the shared default org carries.
+      tag = "paged#{System.unique_integer([:positive])}"
+      start = ~U[2026-01-01 00:00:00.000000Z]
+
+      [oldest | _] =
+        for n <- 1..51, do: seed_member(tag, %{inserted_at: DateTime.add(start, n, :minute)})
+
+      {:ok, view, _html} = live(conn, ~p"/editor/team")
+      search(view, String.upcase(tag))
+
+      assert has_element?(view, "#team-readers-heading", "(51)")
+      assert reader_rows(view) == 50
+      refute has_element?(view, "#member-#{oldest.id}")
+
+      view |> element("#team-readers-load-more") |> render_click()
+
+      assert reader_rows(view) == 51
+      assert has_element?(view, "#member-#{oldest.id}")
+      refute has_element?(view, "#team-readers-load-more")
+
+      # A pushed event with nothing more to load changes nothing.
+      render_click(view, "load_more_readers")
+      assert reader_rows(view) == 51
+    end
+
+    test "a search that matches nobody says so, and clearing it brings the list back", %{
+      conn: conn
+    } do
+      viewer = seed_member("findme")
+      {:ok, view, _html} = live(conn, ~p"/editor/team")
+
+      search(view, "nobody-has-this-address")
+      assert has_element?(view, "#team-readers-none")
+      refute has_element?(view, "#member-#{viewer.id}")
+
+      search(view, "")
+      refute has_element?(view, "#team-readers-none")
+      assert has_element?(view, "#member-#{viewer.id}")
+
+      # A payload in another shape is ignored.
+      assert render_click(view, "search_readers", %{"q" => %{"a" => "b"}}) =~ "Readers"
+    end
+
+    test "another site's readers are neither listed nor counted", %{conn: conn} do
+      local = seed_member("local")
+      foreign = seed_member("elsewhere", %{organization_id: other_org().id})
+
+      {:ok, view, _html} = live(conn, ~p"/editor/team")
+
+      assert has_element?(view, "#team-readers-heading", "(1)")
+      assert has_element?(view, "#member-#{local.id}")
+      refute has_element?(view, "#member-#{foreign.id}")
+
+      # With a second site the console shares an origin (ADR 0093), so accounts
+      # are hidden and a search by email could match nobody: none is offered.
+      assert has_element?(view, "#member-#{local.id}", "Hidden account")
+      refute has_element?(view, "#team-readers-search")
+    end
+
+    defp other_org do
+      n = System.unique_integer([:positive])
+      Ash.Seed.seed!(Accounts.Organization, %{name: "Other #{n}", slug: "team-other-#{n}"})
+    end
+
+    defp seed_member(tag, attrs \\ %{}) do
+      user =
+        Ash.Seed.seed!(User, %{
+          email: "#{tag}-#{System.unique_integer([:positive])}@example.com",
+          # Nobody signs in as these accounts; the column is required.
+          hashed_password: "not-a-hash",
+          confirmed_at: DateTime.utc_now(),
+          role: :viewer
+        })
+
+      Ash.Seed.seed!(
+        Accounts.OrgMembership,
+        Map.merge(
+          %{user_id: user.id, organization_id: Accounts.default_org_id(), role: :viewer},
+          attrs
+        )
+      )
+    end
+
+    defp search(view, q), do: view |> form("#team-readers-search", %{"q" => q}) |> render_change()
+
+    defp reader_rows(view) do
+      view
+      |> render()
+      |> LazyHTML.from_document()
+      |> LazyHTML.query("#team-readers li[id^=member-]")
+      |> Enum.count()
+    end
+  end
+
   defp values(html, selector) do
     html
     |> LazyHTML.from_document()
