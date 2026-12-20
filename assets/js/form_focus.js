@@ -214,10 +214,12 @@ function dropUnfinishedPatches(form) {
 // though its form is built from the same saved content (`form_stamp/4` in the
 // editor). The server leaves the content out of the stamp once it shows the
 // banner; the line can drop before it has. The next patch of the form puts the
-// server's stamp back, and goes over every input again.
+// server's stamp back, and goes over every input again. A date that patch took
+// away no longer counts, though its hook is only told after this.
 function withholdContent(form) {
   const input = form.querySelector(STAMP)
-  if (input && (behind || heldDates.size)) input.value = `${generationOf(input.value)}-`
+  const held = [...heldDates].some(hook => hook.el.isConnected)
+  if (input && (behind || held)) input.value = `${generationOf(input.value)}-`
 }
 
 // Read out, once, that the focused field changed under the person.

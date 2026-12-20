@@ -12,6 +12,7 @@ import {
   carryFocusedValue,
   fieldName,
   noteFocus,
+  noteHeldDate,
   notePatchStart,
   noteSaved,
   unsent,
@@ -525,6 +526,27 @@ test("text over a value that stayed does not", t => {
   patch(el, "Alpha", {stamp: "m-0-b"})
   listeners["phx:update"]()
   assert.equal(owner.stamp, "m-0-b")
+})
+
+// Reload latest replaces the date, and its hook hears of it after `phx:update`.
+test("a held date takes the content off the stamp only while it is on the page", t => {
+  const {hook, listeners, owner} = reporter(t)
+  const stamp = {value: "n-1-b"}
+  owner.querySelector = () => stamp
+  hook.mounted()
+  const date = {form: owner, el: {isConnected: true}}
+  noteHeldDate(date, true)
+  t.after(() => noteHeldDate(date, false))
+  assert.equal(stamp.value, "n-1-")
+
+  stamp.value = "n-1-c"
+  listeners["phx:update"]()
+  assert.equal(stamp.value, "n-1-")
+
+  date.el.isConnected = false
+  stamp.value = "n-2-c"
+  listeners["phx:update"]()
+  assert.equal(stamp.value, "n-2-c")
 })
 
 test("typing in a page whose conflict the next process does not know is reported", t => {

@@ -781,6 +781,34 @@ test.describe("a focused input across another editor's save", () => {
     expect(await savedUnpublish()).toBe(DATE);
   });
 
+  // The date's own hook is told it went only after the page has been stamped.
+  test("after Reload latest over a held date, a short drop is not a conflict", async ({page}) => {
+    await openPair(page);
+    await openDates(page);
+    const restore = await line.cut();
+    await page.locator(UNPUBLISH).fill("2099-03-03T10:00");
+    await peerSetsUnpublish();
+    restore();
+    await expect(page.locator("#edit-conflict")).toBeVisible();
+
+    page.on("dialog", dialog => dialog.accept());
+    await page.locator("#flash-error button").first().click();
+    await page.locator('button[phx-click="reload_conflict"]').click();
+    await expect(page.locator("#edit-conflict")).toHaveCount(0);
+    await expect(page.locator(UNPUBLISH)).toHaveValue(DATE);
+
+    const before = await stamp(page);
+    expect(before).toMatch(/-\d+-[0-9a-f]+$/);
+    const back = await line.cut();
+    await page.locator(CITATION).click();
+    await page.keyboard.type("By A");
+    back();
+    await expect.poll(() => stamp(page)).not.toBe(before);
+    await expect.poll(() => saved(CITATION)).toBe("By A");
+    await expect(page.locator("#edit-conflict")).toHaveCount(0);
+    await expect(page.locator("#flash-error")).toHaveCount(0);
+  });
+
   // The other person's date remounted the input under a new id, which the new
   // process, counting from zero, does not give it again: the digits go.
   test("a half-typed date the new process can't keep is at least said", async ({page}) => {

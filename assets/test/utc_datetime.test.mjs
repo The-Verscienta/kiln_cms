@@ -44,6 +44,7 @@ const mounted = (t, value) => {
   }
   const hidden = {name: "form[unpublish_at]", value, dispatchEvent: e => posted.push(e.type)}
   const el = {
+    isConnected: true,
     dataset: {formNonce: "n", savedValue: value},
     querySelector: selector => (selector === "[data-local-input]" ? local : hidden),
     addEventListener: () => {},
