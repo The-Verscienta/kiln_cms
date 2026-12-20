@@ -250,3 +250,14 @@ carries the reasoning.
 <a id="document-notes-thread-order"></a>
 
 - **The content editor's Document notes list comment threads in time order.** The threads were sorted by their first comment's `inserted_at` without a `DateTime` sorter, so Elixir compared the timestamps field by field, the day before the month and the microsecond before the minute and second. A thread from 1 February could show above one from 31 January, and two threads started within the same hour could swap. They are now sorted as times, oldest first. Comments inside a thread were always in order, and no stored data changes.
+
+<a id="editor-keeps-unsaved-card-edits"></a>
+
+- **The content editor keeps unsaved related-record edits through a reload, a version restore and a field takeover, and keeps unsaved Settings through a takeover ([#3770](https://github.com/The-Verscienta/kiln_cms/issues/3770), [#3771](https://github.com/The-Verscienta/kiln_cms/issues/3771)).** This is about the cards a reference field opens when *Let editors edit the related record here* is on, and about the settings of a live document that wait for **Save draft**.
+  - **Restore and Reload latest go ahead when nothing would be lost.** A card whose record is still in the field keeps its unsaved edits. Before, any card with unsaved edits stopped both, even one in a field hidden by a condition, where nobody could see what to save.
+  - **When a card's record would leave the field, the page is left as it is.** A strip above the form names the fields and offers **Discard those changes**, which drops those cards' edits and nothing else. Save the card or discard, then restore or reload again.
+  - **Taking over a field follows the same rule.** It used to reload the page and drop a card whose record had left the field, along with any unsaved Settings on a live document. Now the Settings stay on screen over the other person's text. If a saved setting changed too, the *Someone else saved changes to this content* banner shows and your Settings stay in the form.
+  - **A Save stopped by a card in a field that is hidden right now says so.** It used to say *Fix it below* with nothing below. It now names the field and offers the same **Discard those changes**.
+  - **A Save sent while the conflict banner is up is refused with the reason.** **Reload latest** is the way on.
+  - No migration, no setting and no API change.
+  - See *When a co-editor saves while you have the document open* in [working-copy.md](../working-copy.md#when-a-co-editor-saves-while-you-have-the-document-open) and *Edit related records in place* in [extending-content.md](../extending-content.md#edit-related-records-in-place).

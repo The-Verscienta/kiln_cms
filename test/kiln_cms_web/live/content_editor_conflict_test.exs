@@ -389,6 +389,108 @@ defmodule KilnCMSWeb.ContentEditorConflictTest do
     end
   end
 
+  # A live document's Settings wait for Save, so a takeover by a session that
+  # holds some unsaved leaves `save_state` at `:saved`, and its reload used to
+  # drop them without a word (#3771).
+  describe "a lock takeover with unsaved Settings on a live document (#3771)" do
+    defp live_page(admin) do
+      %{title: "Live title", slug: slug(), seo_title: "SEO before"}
+      |> CMS.create_page!(actor: admin)
+      |> CMS.publish_page!(%{}, actor: admin)
+    end
+
+    defp type_seo(lv, value) do
+      lv
+      |> form("#page-editor")
+      |> render_change(%{"form" => %{"seo_title" => value}, "_target" => ["form", "seo_title"]})
+
+      assert %{settings_dirty?: true, save_state: :saved} = :sys.get_state(lv.pid).socket.assigns
+    end
+
+    defp grant_title(lv, page) do
+      send(lv.pid, {:lock_granted, "editing:page:#{page.id}", "title"})
+      render(lv)
+      assert_push_event(lv, "lock_granted", %{field: "title"}, 0)
+    end
+
+    test "takes the flushed text and keeps the Settings", %{conn: conn} do
+      admin = admin()
+      page = live_page(admin)
+      lv = open(conn, admin, page)
+      type_seo(lv, "My SEO")
+
+      CMS.save_page_working_copy!(page, %{working_title: "Flushed"}, actor: admin)
+      grant_title(lv, page)
+
+      assert has_element?(lv, ~s(input[name="form[title]"][value="Flushed"]))
+      assert has_element?(lv, ~s([name="form[seo_title]"][value="My SEO"]))
+      assert :sys.get_state(lv.pid).socket.assigns.settings_dirty?
+      refute has_element?(lv, "#edit-conflict")
+
+      lv |> form("#page-editor") |> render_submit()
+      assert reload(page).working_fields["seo_title"] == "My SEO"
+    end
+
+    test "holds the form when the peer moved a setting too", %{conn: conn} do
+      admin = admin()
+      page = live_page(admin)
+      lv = open(conn, admin, page)
+      type_seo(lv, "My SEO")
+
+      CMS.save_page_working_copy!(
+        page,
+        %{working_title: "Flushed", fields: %{"seo_title" => "Their SEO"}},
+        actor: admin
+      )
+
+      grant_title(lv, page)
+
+      assert has_element?(lv, "#edit-conflict", "Someone else saved changes")
+      refute has_element?(lv, "#card-notice")
+      assert has_element?(lv, ~s([name="form[seo_title]"][value="My SEO"]))
+      assert reload(page).working_fields["seo_title"] == "Their SEO"
+    end
+
+    test "with nothing unsaved, reloads as before", %{conn: conn} do
+      admin = admin()
+      page = live_page(admin)
+      lv = open(conn, admin, page)
+
+      CMS.save_page_working_copy!(page, %{working_title: "Flushed"}, actor: admin)
+      grant_title(lv, page)
+
+      assert has_element?(lv, ~s(input[name="form[title]"][value="Flushed"]))
+      refute has_element?(lv, "#edit-conflict")
+    end
+
+    test "after a publish in this session, the Settings are still kept", %{conn: conn} do
+      admin = admin()
+      page = CMS.create_page!(%{title: "Draft title", slug: slug()}, actor: admin)
+      lv = open(conn, admin, page)
+      render_click(lv, "workflow", %{"action" => "publish"})
+      type_seo(lv, "My SEO")
+
+      CMS.save_page_working_copy!(reload(page), %{working_title: "Flushed"}, actor: admin)
+      grant_title(lv, page)
+
+      refute has_element?(lv, "#edit-conflict")
+      assert has_element?(lv, ~s([name="form[seo_title]"][value="My SEO"]))
+    end
+
+    test "on a trashed document shows the gone banner and keeps them", %{conn: conn} do
+      admin = admin()
+      page = live_page(admin)
+      lv = open(conn, admin, page)
+      type_seo(lv, "My SEO")
+
+      trash_unannounced!(page)
+      grant_title(lv, page)
+
+      assert_gone_banner(lv)
+      assert has_element?(lv, ~s([name="form[seo_title]"][value="My SEO"]))
+    end
+  end
+
   # `Changes.BroadcastContentLifecycle` tells the open editor the moment the
   # trash, purge or restore commits. Every trash here goes through the code
   # interface, as the bulk bar, the API or a background sweep would, and the
@@ -506,6 +608,11 @@ defmodule KilnCMSWeb.ContentEditorConflictTest do
       assert has_element?(lv, ~s(input[name="form[title]"][value="My words"]))
       type_title(lv, "My words, more")
       assert autosave_timer(lv) == nil
+      assert row(page).title == "Comes back"
+
+      # Nor does a Save sent past the disabled button.
+      html = lv |> form("#page-editor") |> render_submit(%{"form" => %{"title" => "Forced"}})
+      assert html =~ "saving is paused after a restore"
       assert row(page).title == "Comes back"
 
       lv |> element("#edit-conflict button", "Reload latest") |> render_click()

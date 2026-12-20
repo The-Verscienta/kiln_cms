@@ -60,6 +60,8 @@ defmodule KilnCMSWeb.ContentEditorLive do
   alias KilnCMS.Search.Related
   alias KilnCMS.Slug
   alias KilnCMS.Unsplash
+  alias KilnCMSWeb.ContentEditor.CardNotice
+  alias KilnCMSWeb.ContentEditor.Conditional
   alias KilnCMSWeb.ContentEditor.FieldEvents
   alias KilnCMSWeb.ContentEditor.FlexibleItems
   alias KilnCMSWeb.ContentEditor.GroupRows
@@ -81,6 +83,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
   import KilnCMSWeb.ContentEditor.AdvisoryPanelComponents, only: [assist_panel: 1]
 
   import KilnCMSWeb.ContentEditor.BlockCanvasComponents
+  import KilnCMSWeb.ContentEditor.CardNotice, only: [card_notice: 1]
   import KilnCMSWeb.ContentEditor.ChromeComponents, only: [editor_action_bar: 1]
   import KilnCMSWeb.ContentEditor.BlockOps, only: [revalidate: 2, update_gallery_images: 3]
   import KilnCMSWeb.ContentEditor.InspectorComponents
@@ -405,6 +408,9 @@ defmodule KilnCMSWeb.ContentEditorLive do
     # holding the error after each one (#2653).
     |> assign(:cf_error_attempt, 0)
     |> assign(:inline_dirty, %{})
+    # The strip naming record cards whose unsaved edits stopped a reload, a
+    # restore or a Save (`CardNotice`); `nil` while there is none.
+    |> assign(:card_notice, nil)
     # The records open in a reference field's record cards, whose collab
     # topics this session listens on so a card hears of a trash (#3582,
     # `InlineLifecycle`): card id => %{picker:, topic:, record_id:}.
@@ -856,7 +862,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
         do: Map.delete(socket.assigns.inline_dirty, name),
         else: Map.put(socket.assigns.inline_dirty, name, {picker_id, keys})
 
-    {:noreply, assign(socket, :inline_dirty, dirty)}
+    {:noreply, put_inline_dirty(socket, dirty)}
   end
 
   # A record card read its record (#3582): listen on that record's collab
@@ -903,14 +909,19 @@ defmodule KilnCMSWeb.ContentEditorLive do
 
   # A card answered the cascade (I3): the next one goes, or, with every card
   # saved, the Save or workflow step that was waiting goes. The first failure
-  # stops it, and the parent is not written.
+  # stops it, and the parent is not written. A saved card is clean from here:
+  # its picker says so too, but only after the step that was waiting has run,
+  # and that step must not hold the form for its sake (`dirty_cards_lost/2`).
   def handle_info(
         {KilnCMSWeb.ContentEditor.ReferenceInline, {:cascade, ref, _key, outcome, title}},
         %{assigns: %{cascade: %{ref: ref} = cascade}} = socket
       ) do
     case outcome do
       :ok ->
-        {:noreply, advance_cascade(socket, %{cascade | saved: cascade.saved + 1})}
+        {:noreply,
+         socket
+         |> card_saved(Map.get(cascade, :card))
+         |> advance_cascade(%{cascade | saved: cascade.saved + 1})}
 
       :error ->
         {:noreply, fail_cascade(socket, cascade, title)}
@@ -2352,10 +2363,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
       fetch!(socket.assigns.kind, record.id, socket.assigns.actor, socket.assigns.current_org)
 
     socket
-    |> assign_record(reloaded)
-    |> broadcast_saved()
-    |> mark_saved()
-    |> assign(:settings_dirty?, false)
+    |> adopt_own_write(reloaded, &(&1 |> mark_saved() |> assign(:settings_dirty?, false)))
     |> clear_change_note()
     |> put_flash(:info, saved_message(reloaded, socket.assigns[:cascade_saved] || 0))
   end
@@ -3968,35 +3976,68 @@ defmodule KilnCMSWeb.ContentEditorLive do
 
   # A Save posts every input, as a change does, so one submitted from inputs
   # rendered before a rebuild is dropped the same way (#3284).
+  #
+  # Saving is paused in a conflict, and not by the disabled button alone.
+  # "Reload latest" is the way on.
   def handle_event("save", %{"form" => params} = all, socket) when is_map(params) do
-    if stale_editor_version?(all["_editor_version"], socket),
-      do: {:noreply, drop_stale_edit(socket)},
-      else: save_form(params, all, socket)
+    cond do
+      socket.assigns.conflict -> {:noreply, refuse_conflicted_save(socket)}
+      stale_editor_version?(all["_editor_version"], socket) -> {:noreply, drop_stale_edit(socket)}
+      true -> save_form(params, all, socket)
+    end
   end
 
   # Discard local changes and reload the latest saved version, clearing the
   # conflict. (The simplest safe resolution — a merge UI is future work.)
   # A record gone from under the editor (#2332) has no latest version; the
-  # banner no longer offers this, and `reload_latest/1` keeps the form.
+  # banner no longer offers this, and the form is kept.
   #
-  # Not while a record card has unsaved edits (#3254): the reload rebuilds this
-  # form while the cards keep their own state, and a reference the reload
-  # takes out of a field would take its card, and the edits in it, without a
-  # prompt. The cards are saved or discarded first.
-  def handle_event("reload_conflict", _params, %{assigns: %{inline_dirty: dirty}} = socket)
-      when dirty != %{},
-      do: {:noreply, put_flash(socket, :error, cards_first_message())}
+  # Not when it would take away a record card with unsaved edits (#3254): the
+  # reload rebuilds this form while the cards keep their own state, so a card
+  # whose row the latest version still has keeps its edits, and one whose row
+  # is gone would lose them. Nor while a cascade runs: the reload would give
+  # its parent write a lock version the older params would then pass.
+  def handle_event("reload_conflict", _params, %{assigns: %{cascade: %{}}} = socket),
+    do: {:noreply, put_flash(socket, :info, cascade_running_message())}
 
   # The banner's Reload is a click elsewhere, so no input keeps focus through
-  # it (#3284). Not in `reload_latest/1`: a lock takeover reloads with the
+  # it (#3284). Not in `load_latest/2`: a lock takeover reloads with the
   # caret in the field it took.
   def handle_event("reload_conflict", _params, socket) do
-    socket = socket |> reload_latest() |> assign(:caret_field, nil)
-
-    if socket.assigns.gone,
-      do: {:noreply, socket},
-      else: {:noreply, put_flash(socket, :info, gettext("Reloaded the latest version."))}
+    with {:ok, record} <- fetch_latest(socket),
+         [] <- dirty_cards_lost(socket, record) do
+      {:noreply,
+       socket
+       |> load_latest(record)
+       |> assign(:caret_field, nil)
+       |> put_flash(:info, gettext("Reloaded the latest version."))}
+    else
+      :gone -> {:noreply, flag_gone(socket)}
+      lost -> {:noreply, refuse_for_cards(socket, :reload, lost)}
+    end
   end
+
+  # The strip's two ways out (`CardNotice`). Discard asks each card the strip
+  # was raised for to put its own edits back, in this session only: nothing is
+  # written, so there is nothing to authorize, and the cards are the server's,
+  # never the client's to name. The strip goes when the cards report clean.
+  def handle_event("discard_notice_cards", _params, socket) do
+    socket = drop_unmounted_dirty(socket)
+
+    for %{cards: cards} <- List.wrap(socket.assigns.card_notice),
+        {_name, picker_id, keys} <- cards,
+        key <- keys do
+      send_update(KilnCMSWeb.ContentEditor.ReferenceInline,
+        id: card_id(picker_id, key),
+        discard: true
+      )
+    end
+
+    {:noreply, socket}
+  end
+
+  def handle_event("dismiss_card_notice", _params, socket),
+    do: {:noreply, assign(socket, :card_notice, nil)}
 
   # This tab's rich-text blocks could not join the collab room (refused, timed
   # out, or the socket never connected) and mounted single-user editors
@@ -4026,10 +4067,16 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # published record and say what happened, rather than leaving the editor
   # typing into a doc that is going nowhere.
   #
+  # Unless that would lose something (#3771): a record card with unsaved edits
+  # whose row the published record does not have, or the text a running Save
+  # cascade is waiting to write. Then the form is held behind the conflict
+  # banner (`adopt_published/3`).
+  #
   # Idempotent: every rich-text block on the page hears the browser event, so
-  # this arrives once per block.
+  # this arrives once per block. A form already held stays held: a second
+  # event must not rebuild what the first one kept.
   def handle_event("collab_published", _params, socket) do
-    if socket.assigns.record.state == :published do
+    if socket.assigns.record.state == :published or socket.assigns.conflict do
       {:noreply, socket}
     else
       case fetch(
@@ -4039,15 +4086,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
              socket.assigns.current_org
            ) do
         {:ok, record} ->
-          {:noreply,
-           socket
-           |> assign_record(record)
-           |> reset_editors()
-           |> mark_saved()
-           |> put_flash(
-             :info,
-             gettext("This was published. Your collaborative edits were saved with it.")
-           )}
+          {:noreply, adopt_published(socket, record, dirty_cards_lost(socket, record))}
 
         # Published, then trashed before this arrived (#2332).
         :gone ->
@@ -4339,9 +4378,11 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # change, not a policy), so that is checked by hand in `restore_refusal/1`.
   def handle_event("restore", %{"version_id" => version_id}, socket) when is_binary(version_id) do
     with :ok <- restore_refusal(socket),
-         {:ok, preview} <- build_restore_preview(socket, version_id) do
+         {:ok, preview} <- build_restore_preview(socket, version_id),
+         [] <- restore_cards_lost(socket, preview) do
       {:noreply, assign(socket, :restore_preview, preview)}
     else
+      [_ | _] = lost -> {:noreply, refuse_restore_for_cards(socket, lost)}
       {:refused, message} -> {:noreply, put_flash(socket, :error, message)}
       :error -> {:noreply, put_flash(socket, :error, gettext("Couldn't restore that version."))}
     end
@@ -4355,7 +4396,9 @@ defmodule KilnCMSWeb.ContentEditorLive do
       when is_binary(version_id) do
     with :ok <- restore_refusal(socket),
          %{version_id: ^version_id, error: nil} = shown <- socket.assigns.restore_preview,
-         {:ok, fresh} <- build_restore_preview(socket, version_id) do
+         {:ok, fresh} <- build_restore_preview(socket, version_id),
+         # Asked again: a card may have been edited since the preview.
+         [] <- restore_cards_lost(socket, fresh) do
       if same_restore?(shown, fresh) do
         {:noreply, run_restore(socket, version_id)}
       else
@@ -4367,6 +4410,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
          |> put_flash(:info, gettext("That version changed since the preview. Review it again."))}
       end
     else
+      [_ | _] = lost -> {:noreply, refuse_restore_for_cards(socket, lost)}
       {:refused, message} -> {:noreply, put_flash(socket, :error, message)}
       :error -> {:noreply, put_flash(socket, :error, gettext("Couldn't restore that version."))}
       # No preview for this version (a forged or stale confirm): nothing to do.
@@ -4401,6 +4445,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
         # showing describes a document that no longer exists.
         |> assign(:compare, nil)
         |> assign(:compare_pick, [])
+        |> assign(:card_notice, nil)
         |> put_flash(:info, gettext("Restored that version."))
 
       # `:restore_version` carries the optimistic lock (#2532): a page changed
@@ -4429,23 +4474,114 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # and `Changes.EnforceFieldGrants`, which refuses `:restore_version` outright
   # to an effective editor with a field grant for this type.
   #
-  # The handlers also refuse while a record card has unsaved edits (#3254), as
-  # "Reload latest" does: a restore replaces this form, and a reference it
-  # takes out of a field takes that card's edits with it. Only here,
-  # not in `restore_refusal_for/2`: the Restore buttons stay offered, and the
-  # click says what to do first.
-  defp restore_refusal(%{assigns: %{inline_dirty: dirty}}) when dirty != %{},
-    do: {:refused, cards_first_message()}
+  # The handlers also refuse while a Save cascade runs: the parent's write
+  # waits on it and would put the form back over the restored version. Only
+  # here, not in `restore_refusal_for/2`: the Restore buttons stay offered.
+  # Record cards with unsaved edits (#3254) are judged per version, once the
+  # preview says what it would bring (`restore_cards_lost/2`).
+  defp restore_refusal(%{assigns: %{cascade: %{}}}), do: {:refused, cascade_running_message()}
 
   defp restore_refusal(socket) do
     %{record: record, actor: actor} = socket.assigns
     restore_refusal_for(record, actor)
   end
 
-  # A version restore or a lost-update reload with a record card that has
-  # unsaved edits (#3254).
-  defp cards_first_message,
-    do: gettext("Save or discard the changes to the related records first.")
+  # The dirty cards the previewed restore would take away. A preview that only
+  # carries an error restores nothing.
+  defp restore_cards_lost(socket, %{error: nil, restored: restored}),
+    do: dirty_cards_lost(socket, restored)
+
+  defp restore_cards_lost(_socket, _preview), do: []
+
+  # The preview and the compare modal would cover the strip, so they close; the
+  # versions picked for the comparison stay picked.
+  defp refuse_restore_for_cards(socket, lost) do
+    socket
+    |> assign(:restore_preview, nil)
+    |> assign(:compare, nil)
+    |> refuse_for_cards(:restore, lost)
+  end
+
+  # ── Replacing the form under record cards with unsaved edits ─────────────
+  #
+  # One rule for every site that puts other data in the form (#3770, #3771): a
+  # card whose row the new data still has keeps its edits, so only a card whose
+  # row would go stops it (`dirty_cards_lost/2`). The form is then held, and a
+  # strip names the fields and offers to discard those edits (`CardNotice`).
+
+  # The dirty cards `record`, adopted now, would take away.
+  defp dirty_cards_lost(socket, record) do
+    CardNotice.lost(
+      mounted_dirty(socket),
+      socket.assigns.field_definitions,
+      WorkingCopy.view(record).custom_fields
+    )
+  end
+
+  # Something the person asked for, refused before anything changed.
+  defp refuse_for_cards(socket, reason, lost) do
+    socket
+    |> raise_card_notice(reason, lost)
+    |> put_flash(:error, gettext("Save or discard the changes to the related records first."))
+  end
+
+  # Newer content arrived that this session cannot take in: the form and the
+  # cards stay, and saving pauses until "Reload latest". With no card to name,
+  # the conflict banner alone.
+  defp hold_for_cards(socket, lost),
+    do: socket |> raise_card_notice(:reload, lost) |> flag_conflict()
+
+  defp raise_card_notice(socket, reason, cards),
+    do:
+      assign(
+        socket,
+        :card_notice,
+        CardNotice.build(reason, cards, socket.assigns.field_definitions)
+      )
+
+  # The record after a write of this session's own. A move and Mark reviewed
+  # do not take the lock and are re-read, and Unpublish folds in the working
+  # copy on the row, so each can carry a peer's save this session had held
+  # off, and with it the loss of a dirty card's row. A discard or publish of
+  # the working copy can drop a row too, under a card edited again after the
+  # cascade saved it.
+  defp adopt_own_write(socket, record, adopted \\ & &1) do
+    case dirty_cards_lost(socket, record) do
+      [] -> socket |> assign_record(record) |> broadcast_saved() |> adopted.()
+      lost -> socket |> broadcast_saved() |> hold_for_cards(lost)
+    end
+  end
+
+  # A running cascade is let go. The text its Save had taken is in this form
+  # and nowhere else, so the form is held rather than rebuilt over it, and the
+  # cards the cascade had not reached keep their edits.
+  defp adopt_published(%{assigns: %{cascade: %{}}} = socket, _record, lost),
+    do: socket |> assign(:cascade, nil) |> hold_for_cards(lost)
+
+  defp adopt_published(socket, record, []) do
+    socket
+    |> assign_record(record)
+    |> reset_editors()
+    |> mark_saved()
+    |> put_flash(
+      :info,
+      gettext("This was published. Your collaborative edits were saved with it.")
+    )
+  end
+
+  defp adopt_published(socket, _record, lost), do: hold_for_cards(socket, lost)
+
+  # A Save sent while saving is paused, with the reason it is. The record is
+  # looked for again, so one trashed since is told apart (`flag_conflict/1`).
+  defp refuse_conflicted_save(%{assigns: %{restored: true}} = socket) do
+    put_flash(
+      socket,
+      :error,
+      gettext("Reload to keep editing; saving is paused after a restore.")
+    )
+  end
+
+  defp refuse_conflicted_save(socket), do: flag_conflict(socket)
 
   defp restore_refusal_for(record, actor) do
     org = record.org_id
@@ -4506,6 +4642,8 @@ defmodule KilnCMSWeb.ContentEditorLive do
        %{
          version_id: version_id,
          label: label,
+         # The record as the restore would leave it (`restore_cards_lost/2`).
+         restored: planned,
          diff: diff,
          definitions: Map.new(socket.assigns.field_definitions, &{&1.name, &1}),
          display:
@@ -4518,6 +4656,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
        %{
          version_id: version_id,
          label: label,
+         restored: nil,
          diff: nil,
          definitions: %{},
          display: nil,
@@ -5387,8 +5526,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
       # parent picker and version list are as stale as this tab's was.
       {:ok, moved} ->
         socket
-        |> assign_record(fetch!(kind, moved.id, actor, record.org_id))
-        |> broadcast_saved()
+        |> adopt_own_write(fetch!(kind, moved.id, actor, record.org_id))
         |> put_flash(:info, gettext("Moved."))
 
       {:error, error} ->
@@ -5934,10 +6072,10 @@ defmodule KilnCMSWeb.ContentEditorLive do
         |> close_conflicts()
         |> close_severity()
         |> clear_change_note()
-        |> assign_record(fetch!(kind, updated.id, actor, record.org_id))
-        |> broadcast_saved()
-        |> mark_saved()
-        |> reset_editors()
+        |> adopt_own_write(
+          fetch!(kind, updated.id, actor, record.org_id),
+          &(&1 |> mark_saved() |> reset_editors())
+        )
         |> put_flash(:info, gettext("Published your changes."))
 
       {:error, form} ->
@@ -6158,8 +6296,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
         # from a value that is not there. The other open editors hear of it
         # (#3285), so their health pill and version list refresh too.
         socket
-        |> assign_record(fetch!(kind, record.id, actor, record.org_id))
-        |> broadcast_saved()
+        |> adopt_own_write(fetch!(kind, record.id, actor, record.org_id))
         |> put_flash(:info, gettext("Marked reviewed — the freshness clock is reset."))
 
       {:error, error} ->
@@ -6224,12 +6361,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
        do: {:started, assign(socket, :cascade, Map.merge(cascade, %{then: then, typed: nil}))}
 
   defp begin_cascade(%{assigns: %{cascade: %{}}} = socket, _then) do
-    {:started,
-     put_flash(
-       socket,
-       :info,
-       gettext("Still saving the related records. Try again when they are done.")
-     )}
+    {:started, put_flash(socket, :info, cascade_running_message())}
   end
 
   defp begin_cascade(socket, continuation) do
@@ -6239,8 +6371,8 @@ defmodule KilnCMSWeb.ContentEditorLive do
     queue =
       socket.assigns.inline_dirty
       |> Enum.sort_by(fn {name, _} -> Enum.find_index(order, &(&1 == name)) || length(order) end)
-      |> Enum.flat_map(fn {_name, {picker_id, keys}} ->
-        Enum.map(keys, &card_id(picker_id, &1))
+      |> Enum.flat_map(fn {name, {picker_id, keys}} ->
+        Enum.map(keys, &{name, picker_id, &1})
       end)
 
     if queue == [] do
@@ -6252,12 +6384,16 @@ defmodule KilnCMSWeb.ContentEditorLive do
         saved: 0,
         then: continuation,
         step: 0,
+        card: nil,
         typed: nil
       }
 
       {:started, socket |> cancel_autosave_timer() |> advance_cascade(cascade)}
     end
   end
+
+  defp cascade_running_message,
+    do: gettext("Still saving the related records. Try again when they are done.")
 
   defp card_id(picker_id, key), do: "#{picker_id}-inline-#{key}"
 
@@ -6273,27 +6409,54 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # custom field's picker reports dirty rows, `field_definitions` is read once
   # at mount, and conditions, tabs and accordions hide a field without
   # removing it.
-  defp drop_unmounted_dirty(socket) do
+  defp drop_unmounted_dirty(socket), do: put_inline_dirty(socket, mounted_dirty(socket))
+
+  defp mounted_dirty(socket) do
     mounted = socket.assigns.inline_cards
 
-    dirty =
-      socket.assigns.inline_dirty
-      |> Enum.map(fn {name, {picker_id, keys}} ->
-        cards = Map.get(mounted, picker_id, [])
-        {name, {picker_id, Enum.filter(keys, &(card_id(picker_id, &1) in cards))}}
-      end)
-      |> Enum.reject(fn {_name, {_picker_id, keys}} -> keys == [] end)
-      |> Map.new()
-
-    assign(socket, :inline_dirty, dirty)
+    socket.assigns.inline_dirty
+    |> Enum.map(fn {name, {picker_id, keys}} ->
+      cards = Map.get(mounted, picker_id, [])
+      {name, {picker_id, Enum.filter(keys, &(card_id(picker_id, &1) in cards))}}
+    end)
+    |> Enum.reject(fn {_name, {_picker_id, keys}} -> keys == [] end)
+    |> Map.new()
   end
 
-  defp advance_cascade(socket, %{queue: [card | rest]} = cascade) do
-    send_update(KilnCMSWeb.ContentEditor.ReferenceInline, id: card, cascade: cascade.ref)
+  # Takes one saved card out of the unsaved-changes guard; the field's other
+  # dirty cards stay.
+  defp card_saved(socket, {name, _picker_id, key}) do
+    case socket.assigns.inline_dirty do
+      %{^name => {_picker, [^key]}} = dirty ->
+        put_inline_dirty(socket, Map.delete(dirty, name))
+
+      %{^name => {picker_id, keys}} = dirty ->
+        put_inline_dirty(socket, Map.put(dirty, name, {picker_id, List.delete(keys, key)}))
+
+      _already_clean ->
+        socket
+    end
+  end
+
+  defp card_saved(socket, nil), do: socket
+
+  # The strip names dirty cards only, so it follows them.
+  defp put_inline_dirty(socket, dirty) do
+    socket
+    |> assign(:inline_dirty, dirty)
+    |> update(:card_notice, &CardNotice.prune(&1, dirty))
+  end
+
+  defp advance_cascade(socket, %{queue: [{_name, picker_id, key} = card | rest]} = cascade) do
+    send_update(KilnCMSWeb.ContentEditor.ReferenceInline,
+      id: card_id(picker_id, key),
+      cascade: cascade.ref
+    )
+
     step = cascade.step + 1
     # Each card gets its own wait; a card that is gone never answers.
     Process.send_after(self(), {:cascade_timeout, cascade.ref, step}, @cascade_timeout)
-    assign(socket, :cascade, %{cascade | queue: rest, step: step})
+    assign(socket, :cascade, Map.merge(cascade, %{queue: rest, step: step, card: card}))
   end
 
   # A stop after the cards committed (a parent conflict, a refused workflow
@@ -6388,7 +6551,45 @@ defmodule KilnCMSWeb.ContentEditorLive do
     |> assign(:cascade, nil)
     |> clear_flash(:info)
     |> resume_autosave()
-    |> put_flash(:error, cascade_message(cascade.saved, title))
+    |> cascade_stopped(cascade, title)
+  end
+
+  # "Fix it below" is no use for a card in a field its condition hides
+  # (#3770): there is nothing below to see. The message names the field, and
+  # the strip offers to discard that card's edits.
+  defp cascade_stopped(socket, cascade, title) do
+    with {name, picker_id, key} <- Map.get(cascade, :card),
+         %{hidden?: true} <- field_conditions(socket)[name] do
+      socket
+      |> raise_card_notice(:hidden, [{name, picker_id, [key]}])
+      |> put_flash(:error, hidden_cascade_message(title, custom_field_label(socket, name)))
+      |> note_cascade_saved(cascade.saved)
+    else
+      _in_sight -> put_flash(socket, :error, cascade_message(cascade.saved, title))
+    end
+  end
+
+  # What the form's current values make of each conditional field, as the
+  # Custom fields panel works it out.
+  defp field_conditions(%{assigns: %{form: form, field_definitions: definitions}}),
+    do: Conditional.effective(definitions, &custom_field_value(form, &1))
+
+  defp custom_field_label(socket, name),
+    do: Enum.find_value(socket.assigns.field_definitions, name, &(&1.name == name && &1.label))
+
+  defp hidden_cascade_message(title, field) when is_binary(title) and title != "" do
+    gettext(
+      "Couldn't save the related record “%{title}” in “%{field}”, which is hidden right now, so this record was not saved.",
+      title: title,
+      field: field
+    )
+  end
+
+  defp hidden_cascade_message(_title, field) do
+    gettext(
+      "Couldn't save a related record in “%{field}”, which is hidden right now, so this record was not saved.",
+      field: field
+    )
   end
 
   # The cascade cancelled the parent's autosave so it could not write the
@@ -6514,9 +6715,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
         socket
         |> cancel_autosave_timer()
         |> close_severity()
-        |> assign_record(record)
-        |> broadcast_saved()
-        |> mark_saved()
+        |> adopt_own_write(record, &mark_saved/1)
         |> put_flash(:info, KilnCMSWeb.WorkflowMessages.success(action, record.state))
         |> maybe_prompt_reviewer_assignment(action)
 
@@ -6563,10 +6762,10 @@ defmodule KilnCMSWeb.ContentEditorLive do
       # write landed: a refused one leaves the editor as it was.
       {:ok, updated} ->
         socket
-        |> assign_record(fetch!(kind, updated.id, actor, record.org_id))
-        |> reset_editors()
-        |> broadcast_saved()
-        |> mark_saved()
+        |> adopt_own_write(
+          fetch!(kind, updated.id, actor, record.org_id),
+          &(&1 |> reset_editors() |> mark_saved())
+        )
         |> put_flash(:info, flash)
 
       {:error, error} ->
@@ -6884,39 +7083,77 @@ defmodule KilnCMSWeb.ContentEditorLive do
       else: assign(socket, :save_state, :error)
   end
 
-  # Replace everything this session holds with the persisted record: the
-  # form, the block children, the rich-text bodies (the editor hosts remount
-  # through the `editor_version` bump). The conflict reload
-  # (`reload_conflict`) and a lock takeover that went through (`Session`'s
-  # `{:lock_granted, _, _}`) both come here; both have decided there is
-  # nothing of this session's own worth keeping.
-  #
+  # The record as it is now, for a session about to replace its form with it.
   # A record moved to the trash or purged in the meantime (#2332) has nothing
-  # to reload onto, so the session keeps its form and unsaved text and goes
-  # into the gone state (`flag_gone/1`) rather than crashing or carrying on
-  # with the old record. Any other read failure raises.
+  # to load, so the caller keeps its form and goes into the gone state
+  # (`flag_gone/1`). Any other read failure raises.
+  defp fetch_latest(socket) do
+    %{kind: kind, record: record, actor: actor, current_org: org} = socket.assigns
+
+    case fetch(kind, record.id, actor, org) do
+      {:error, error} -> raise Ash.Error.to_error_class(error)
+      found_or_gone -> found_or_gone
+    end
+  end
+
+  # Replace everything this session holds with `record`: the form, the block
+  # children, the rich-text bodies (the editor hosts remount through the
+  # `editor_version` bump). Both callers, the conflict reload
+  # (`reload_conflict`) and a lock takeover (`take_over/2`), have made sure no
+  # dirty record card goes with the old form.
+  defp load_latest(socket, record) do
+    socket
+    |> assign_record(record)
+    |> reset_editors()
+    |> assign(:conflict, false)
+    |> assign(:restored, false)
+    |> assign(:save_state, :saved)
+    |> assign(:settings_dirty?, false)
+    |> assign(:card_notice, nil)
+  end
+
+  # A lock takeover that went through (`Session`'s `{:lock_granted, _, _}`), in
+  # a session with no unsaved text: the displaced holder's flush saved what it
+  # had typed, and this session edits that text. `save_state` says nothing of
+  # record cards or of a live document's Settings, which are looked at here
+  # (#3771).
   @doc false
-  def reload_latest(socket) do
-    case fetch(
-           socket.assigns.kind,
-           socket.assigns.record.id,
-           socket.assigns.actor,
-           socket.assigns.current_org
-         ) do
-      {:ok, record} ->
+  def reload_taken_over(socket) do
+    case fetch_latest(socket) do
+      {:ok, record} -> take_over(socket, record)
+      :gone -> flag_gone(socket)
+    end
+  end
+
+  # A Save cascade ends in a write of this form as it was clicked. Over a
+  # reloaded record that write would pass the lock and put the old text back,
+  # so the record is not reloaded, and the write meets the lock.
+  defp take_over(%{assigns: %{cascade: %{}}} = socket, record),
+    do: if(locked_out?(socket, record), do: flag_conflict(socket), else: socket)
+
+  # Unsaved Settings go back on the rebuilt form, so every row they list stays
+  # and no card goes. Over a peer's settings they would revert those
+  # (`settings_moved?/2`), so the form is held instead, as `adopt_saved/2`
+  # holds it. Told at once even under collaboration: the text this session
+  # took over is not the text on its screen.
+  defp take_over(%{assigns: %{settings_dirty?: true} = previous} = socket, record) do
+    cond do
+      not settings_moved?(previous.record, record) ->
+        socket |> load_latest(record) |> keep_settings_edits(previous.form, true)
+
+      not locked_out?(socket, record) ->
         socket
-        |> assign_record(record)
-        |> reset_editors()
-        |> assign(:conflict, false)
-        |> assign(:restored, false)
-        |> assign(:save_state, :saved)
-        |> assign(:settings_dirty?, false)
 
-      :gone ->
-        flag_gone(socket)
+      # With no card to name, the conflict banner alone.
+      true ->
+        hold_for_cards(socket, dirty_cards_lost(socket, record))
+    end
+  end
 
-      {:error, error} ->
-        raise Ash.Error.to_error_class(error)
+  defp take_over(socket, record) do
+    case dirty_cards_lost(socket, record) do
+      [] -> load_latest(socket, record)
+      lost -> hold_for_cards(socket, lost)
     end
   end
 
@@ -7183,13 +7420,16 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # nothing; and not for a write that leaves `lock_version` alone, which this
   # session's next save does not conflict with.
   defp conflict_if_locked_out(socket, record) do
-    if not collab_active?(socket) and record.lock_version != socket.assigns.record.lock_version,
+    if not collab_active?(socket) and locked_out?(socket, record),
       do: flag_conflict(socket),
       else: socket
   end
 
+  defp locked_out?(socket, record),
+    do: record.lock_version != socket.assigns.record.lock_version
+
   # The idle row: everything is rebuilt from the save, as a conflict reload
-  # does (`reload_latest/1`), and the save line takes the record's stamp.
+  # does (`load_latest/2`), and the save line takes the record's stamp.
   defp rebuild_from_saved(socket, record) do
     previous = socket.assigns
 
@@ -8709,6 +8949,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
           {gettext("Reload latest")}
         </button>
       </div>
+      <.card_notice :if={@card_notice && !@gone} notice={@card_notice} />
       <.takeover_dialog
         :if={@takeover}
         takeover={@takeover}
