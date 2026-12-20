@@ -731,17 +731,48 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   # In a `before_action` rather than here, because `change/3` also runs on every
   # `AshPhoenix.Form.validate/2`: logging inline would put a line per keystroke
   # in the log for one record holding one stale key.
+  #
+  # Inside a hook already (`refresh_from_row/2`, a restore, a fold) it is said
+  # at once: Ash walks a fixed list, so a hook added there never runs. A pass
+  # `refresh_from_row/2` has replaced says nothing: what it dropped came from
+  # the caller's struct, not from the row.
   defp note_dropped(changeset, []), do: changeset
+
+  defp note_dropped(%{phase: :before_action} = changeset, keys), do: log_dropped(changeset, keys)
 
   defp note_dropped(changeset, keys) do
     Ash.Changeset.before_action(changeset, fn changeset ->
-      Logger.warning(
-        "custom_fields: dropped #{Enum.map_join(Enum.sort(keys), ", ", &inspect/1)} on " <>
-          "#{inspect(changeset.resource)} — no FieldDefinition declares them"
-      )
-
-      changeset
+      if changeset.context[:kiln_custom_fields_refreshed],
+        do: changeset,
+        else: log_dropped(changeset, keys)
     end)
+  end
+
+  defp log_dropped(changeset, keys) do
+    Logger.warning(
+      "custom_fields: dropped #{Enum.map_join(Enum.sort(keys), ", ", &inspect/1)} on " <>
+        "#{inspect(changeset.resource)} — no FieldDefinition declares them"
+    )
+
+    changeset
+  end
+
+  @doc """
+  The computed-only pass again, over the `custom_fields` the row holds now
+  (`stored`, read under a lock the caller took): for a write that takes no
+  optimistic lock and must not write the map its struct was loaded with back
+  over a field sync's (`Changes.RefreshCustomFields`, #3876).
+
+  Runs in a `before_action`. The definitions are read here, after the row was
+  locked, and replace the ones `change/3` stashed, so the two describe the
+  same moment; whatever `change/3` wrote is discarded first.
+  """
+  @spec refresh_from_row(Ash.Changeset.t(), map() | nil) :: Ash.Changeset.t()
+  def refresh_from_row(changeset, stored) do
+    %{changeset | data: %{changeset.data | custom_fields: stored}}
+    |> Ash.Changeset.clear_change(:custom_fields)
+    |> Ash.Changeset.set_context(%{kiln_custom_fields_refreshed: true})
+    |> refresh_computed()
   end
 
   # The computed-only path, for an update that changes the document but not

@@ -100,8 +100,10 @@ defmodule KilnCMS.CMS.CustomFieldSerializersTest do
       lib/kiln_cms/cms/changes/derive_title.ex
       lib/kiln_cms/cms/changes/enforce_custom_field_grants.ex
       lib/kiln_cms/cms/changes/enforce_field_grants.ex
+      lib/kiln_cms/cms/changes/fold_working_copy.ex
       lib/kiln_cms/cms/changes/promote_working_copy.ex
       lib/kiln_cms/cms/changes/record_change_severity.ex
+      lib/kiln_cms/cms/changes/refresh_custom_fields.ex
       lib/kiln_cms/cms/changes/restore_hidden_fields.ex
       lib/kiln_cms/cms/changes/set_next_occurrence.ex
       lib/kiln_cms/cms/changes/set_search_text.ex

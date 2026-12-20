@@ -23,6 +23,12 @@ defmodule KilnCMS.CMS.Changes.FoldWorkingCopy do
   `optimistic_lock`, so the struct an editor unpublishes from may predate the
   autosave that landed a second ago. Declared BEFORE `SetSearchText` on each
   action, so the search column is rebuilt from the folded text.
+
+  The live `custom_fields` are read with them (#3876). A field rename rewrites
+  the held map, its recorded base and the live map together
+  (`Changes.SyncFieldValues`); judged against the struct's older live map, the
+  moved base would read as a conflict nobody made, and the held fields would be
+  dropped. The definitions are read after the lock, so they match that row.
   """
   use Ash.Resource.Change
 
@@ -46,7 +52,8 @@ defmodule KilnCMS.CMS.Changes.FoldWorkingCopy do
             working_blocks: row.working_blocks,
             working_fields: row.working_fields,
             working_base: row.working_base,
-            working_copy_at: row.working_copy_at
+            working_copy_at: row.working_copy_at,
+            custom_fields: row.custom_fields
         }
 
         # The lost-update guard, unasked: an unpublish cannot stop to ask, so
@@ -65,6 +72,11 @@ defmodule KilnCMS.CMS.Changes.FoldWorkingCopy do
         |> keep_address_if_taken(context)
         |> PromoteWorkingCopy.promote_relationships(relationships)
         |> PromoteWorkingCopy.clear()
+
+      # Nothing held: the row's custom fields still replace the struct's, for
+      # the search text `SetSearchText` builds next.
+      {:ok, %{} = row} ->
+        %{changeset | data: %{changeset.data | custom_fields: row.custom_fields}}
 
       _none ->
         changeset
@@ -99,7 +111,8 @@ defmodule KilnCMS.CMS.Changes.FoldWorkingCopy do
   # change whose value equals what `changeset.data` already holds — so clearing
   # `working_copy_at` against a struct that never saw it set would write
   # nothing and leave the row's stamp in place. Bring the working columns on
-  # `data` up to the row first, so the clears below register as changes.
+  # `data` up to the row first, so the clears below register as changes, and
+  # `custom_fields` with them, for the held map to be compared with.
   defp adopt(changeset, row) do
     data = %{
       changeset.data
@@ -107,7 +120,8 @@ defmodule KilnCMS.CMS.Changes.FoldWorkingCopy do
         working_blocks: row.working_blocks,
         working_fields: row.working_fields,
         working_base: row.working_base,
-        working_copy_at: row.working_copy_at
+        working_copy_at: row.working_copy_at,
+        custom_fields: row.custom_fields
     }
 
     %{changeset | data: data}
@@ -131,7 +145,8 @@ defmodule KilnCMS.CMS.Changes.FoldWorkingCopy do
       :working_blocks,
       :working_fields,
       :working_base,
-      :working_copy_at
+      :working_copy_at,
+      :custom_fields
     ])
     |> Ash.Query.lock(:for_update)
     |> Ash.read_one(authorize?: false, tenant: org_id)

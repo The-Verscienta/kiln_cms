@@ -3435,6 +3435,10 @@ defmodule KilnCMS.CMS.Content do
           # read. A no-op without either.
           argument :expected_lock_version, :integer
           change KilnCMS.CMS.Changes.CheckExpectedVersion
+          # The row's own custom fields and the current definitions, under the
+          # row's lock (#3876): this action takes no optimistic lock, so the
+          # struct may predate a field rename. BEFORE the gates that read them.
+          change KilnCMS.CMS.Changes.RefreshCustomFields
           # No content input, and a compare-and-swap on state (#879) — see
           # `:return_to_draft`. Without the filter a publish landing after a
           # concurrent transition would stamp `published_at` + artifacts onto a
@@ -3498,6 +3502,8 @@ defmodule KilnCMS.CMS.Content do
           # for 09:00, keep editing collaboratively, and the cron fires at 09:00
           # into a live room. FIRST, so the gates below see the merged tree.
           change KilnCMS.CMS.Changes.CheckpointCollabRoom
+          # The row's own custom fields, as on `:publish` (#3876).
+          change KilnCMS.CMS.Changes.RefreshCustomFields
           # Same compliance gate as `:publish` (#356) — a scheduled publish must
           # also satisfy any required consent.
           validate KilnCMS.CMS.Validations.RequiredConsent

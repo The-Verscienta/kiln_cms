@@ -91,14 +91,31 @@ defmodule KilnCMS.I18n.SharedFieldsWorker do
     end
   end
 
+  # The source's values are read AFTER the definitions (#3876). The copy drops
+  # from a sibling every shared key the source does not hold
+  # (`SharedFields.plan/5`), so a source read before a field rename, judged by
+  # definitions read after it, would take the renamed value from every
+  # translation. The other way round, the copy names a key neither side holds
+  # any more and leaves the values alone.
   defp sync(record, definitions) do
     if FieldLocalization.source?(record) do
-      SharedFields.sync(record, definitions)
+      sync_reloaded(record, definitions)
     else
       case SharedFields.source(record) do
         nil -> {:ok, 0}
         source -> SharedFields.sync(source, definitions, only: record.id)
       end
+    end
+  end
+
+  defp sync_reloaded(record, definitions) do
+    type = KilnCMS.Firing.Engine.document_type(record)
+
+    case References.load_published(record.org_id, type, record.id) do
+      {:ok, source} -> SharedFields.sync(source, definitions)
+      # Unpublished (or gone) since the first read: it shares nothing now.
+      settled when settled in [:absent, :unknown_type] -> {:ok, 0}
+      {:error, reason} -> {:error, reason}
     end
   end
 

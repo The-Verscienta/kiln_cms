@@ -157,23 +157,28 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
       large type's rename. No statement or lock timeout is set beyond the
       repository's own.
 
-  A known limit remains: a write built from the definitions as they were
-  before the commit that reaches its row after the sync's statement passed
-  it.
+  ## Writes that take no optimistic lock
 
-    * A save that stores a *first* value under the old key, on a row that held
-      none when the statement started, is neither locked nor rewritten: the
-      value commits under a key no definition declares, and the next write
-      drops it with a warning (pinned by
-      `test/kiln_cms/cms/field_sync_race_test.exs`).
-    * A writer that takes no optimistic lock (`:publish_scheduled`,
-      `:refresh_computed`, `:resnapshot_media`, `:convert_custom_field`, a
-      `:publish` without `expected_lock_version`) that loaded a row before the
-      sync waits on the row lock, then writes its map, under the old key, back
-      over the rewritten one. This was so before #3372 as well.
+  A write can load a record before the sync and reach the row after it. The
+  editor's saves are refused by `lock_version` (above). The others must not
+  write the map they loaded back over the rewritten one (#3876):
 
-  Closing either would take a lock every content save shares with the sync,
-  which this module deliberately does not add to the save path.
+    * `:publish`, `:publish_scheduled` and the transitions out of
+      `:published` (`:unpublish`, `:archive` and their scheduled twins) must
+      happen, so they are not refused: they lock the row, take its
+      `custom_fields` as they are now and read the definitions after that
+      (`Changes.RefreshCustomFields`, `Changes.FoldWorkingCopy`).
+    * `:refresh_computed`, `:resnapshot_media` and `:convert_custom_field`
+      filter on the `lock_version` they read (`Changes.UnchangedSinceRead`),
+      which the sync moved. They lose, and their next run meets the new row.
+
+  A known limit remains: a save built from the definitions as they were before
+  the commit that stores a *first* value under the old key, on a row that held
+  none when the statement started, is neither locked nor rewritten. The value
+  commits under a key no definition declares, and the next write drops it with
+  a warning (pinned by `test/kiln_cms/cms/field_sync_race_test.exs`). Closing
+  it would take a lock every content save shares with the sync, which this
+  module deliberately does not add to the save path.
   """
   use Ash.Resource.Change
 

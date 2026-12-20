@@ -79,6 +79,28 @@ defmodule KilnCMS.I18n.FieldLocalizationTest do
     })
   end
 
+  # Calls `fun` once, right after this process's next query of `source`, and
+  # sends `:interleaved` when it is done.
+  defp after_first_read(source, fun) do
+    id = "after-first-read-#{System.unique_integer([:positive])}"
+    config = %{id: id, pid: self(), source: source, fun: fun}
+
+    :ok = :telemetry.attach(id, [:kiln_cms, :repo, :query], &__MODULE__.interleave/4, config)
+    on_exit(fn -> :telemetry.detach(id) end)
+  end
+
+  @doc false
+  # Telemetry handlers are global: this one acts only in the test's process.
+  def interleave(_event, _measurements, %{source: source}, %{source: source} = config) do
+    if self() == config.pid and not Process.get(config.id, false) do
+      Process.put(config.id, true)
+      config.fun.()
+      send(self(), :interleaved)
+    end
+  end
+
+  def interleave(_event, _measurements, _metadata, _config), do: :ok
+
   defp sync_jobs_for(record) do
     worker = inspect(SharedFieldsWorker)
 
@@ -231,6 +253,26 @@ defmodule KilnCMS.I18n.FieldLocalizationTest do
         |> Ash.read!(authorize?: false)
 
       assert Enum.any?(versions, &(&1.version_action_name == :sync_shared_fields))
+    end
+
+    # #3876: the copy drops from a translation every shared key the source does
+    # not hold. With the source read before the rename and the definitions
+    # after it, that was the renamed value itself.
+    test "a field renamed while the copy starts keeps its value on the translations" do
+      actor = admin()
+      price = field(actor, "price", :shared)
+      {en, fr} = document(actor, %{custom_fields: %{price.name => "10"}})
+
+      # Between the worker's first read of the source and the next query.
+      after_first_read("pages", fn ->
+        CMS.update_field_definition!(price, %{name: "cost"}, actor: actor)
+      end)
+
+      assert :ok = run_worker(en)
+
+      assert_received :interleaved
+      assert reload(en).custom_fields == %{"cost" => "10"}
+      assert reload(fr).custom_fields == %{"cost" => "10"}
     end
 
     test "a shared block field is copied by block id, and the localized ones are left alone" do
