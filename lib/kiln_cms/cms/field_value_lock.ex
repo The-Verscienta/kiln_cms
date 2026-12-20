@@ -181,9 +181,9 @@ defmodule KilnCMS.CMS.FieldValueLock do
 
   @doc """
   Marks `changeset` for `ahead/1`: whichever of it and `guard/2` runs first
-  does the work.
+  does the work, and leaves it marked `:done`.
   """
-  @spec mark(Ash.Changeset.t(), :wait | :try) :: Ash.Changeset.t()
+  @spec mark(Ash.Changeset.t(), :wait | :try | :done) :: Ash.Changeset.t()
   def mark(changeset, mode),
     do: Ash.Changeset.set_context(changeset, %{kiln_field_value_guard: mode})
 

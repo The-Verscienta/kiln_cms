@@ -247,8 +247,8 @@ defmodule KilnCMS.Release do
   Against the running node (`rpc`, not `eval`): it writes through the field
   definition's actions, which bust the running node's caches. Takes the
   options `KilnCMS.CMS.JoinGraduation.resolve/2` and `retire/2` take
-  (`:module`, `:org_id`, `:dry_run`), and refuses while any connection is not
-  in the join table. See `Mix.Tasks.Kiln.Join.Retire`.
+  (`:module`, `:org_id`, `:dry_run`, `:lock_timeout`), and refuses while any
+  connection is not in the join table. See `Mix.Tasks.Kiln.Join.Retire`.
   """
   @spec retire_join_field(String.t(), keyword()) :: term()
   def retire_join_field(field, opts \\ []) do
