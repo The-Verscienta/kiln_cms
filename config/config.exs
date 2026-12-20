@@ -28,7 +28,7 @@ config :kiln_cms, Oban,
   # can't starve transactional :mail.
   # Inbound payment webhooks get :billing so a provider redelivery backfill can't
   # starve anything else, and so an entitlement grant is never queued behind a
-  # newsletter blast (total worker concurrency is now ~40 — size POOL_SIZE
+  # newsletter blast (total worker concurrency is now 60 — size POOL_SIZE
   # accordingly).
   queues: [
     firing: 5,

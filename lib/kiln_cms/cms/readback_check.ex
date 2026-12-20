@@ -12,7 +12,7 @@ defmodule KilnCMS.CMS.ReadbackCheck do
       met the agreed withdrawal condition;
     * `:stale` — it showed an older revision, or a withdrawn document;
     * `:unreachable` — no usable answer (name lookup, connection, timeout, a
-      refused address, a 4xx or 5xx);
+      refused address, a 5xx, or a 4xx other than 404 and 410);
     * `:unsupported` — it answered, and Kiln cannot tell (no marker, a
       redirect, another document's marker, a 404 where this document was never
       seen);

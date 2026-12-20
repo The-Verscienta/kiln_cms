@@ -68,6 +68,17 @@ carries the reasoning.
   - **Generated types and strict validators.** The exported schema closes each content type to unknown keys, so a client that validates artifacts against a saved copy of `GET /api/schema` refuses the new key until it fetches the schema again. A CI job that runs `mix kiln.export.schema --check` or `kiln-types --check` fails until the file is regenerated. Generated Swift and Kotlin models ignore unknown keys and keep decoding.
   - **Rollback** is safe. An older release serves version 5 artifacts as stored, with the extra key, and logs a warning at most once a minute; `mix kiln.refire_all` on that release rewrites them. See the [Added entry](#artifact-updated-at).
 
+<a id="readback-checks-upgrade"></a>
+
+- **A deployment that sets its own Oban `queues:` list must add `readback: 3`, or no read-back check or sweep runs (part of #3951).** A deployment that keeps the list in `config/config.exs` has the queue already.
+  - **Add it even if you approve no target.** The sweep is scheduled on every install, so without the queue one job that never runs builds up in `oban_jobs` every ten minutes. With a target approved, checks are opened and acknowledged, and nobody ever looks at a page. See *Your own Oban `queues:` list* in [deploy.md](../deploy.md).
+  - **Pool size.** The default queue limits now add up to 60, where [performance.md](../performance.md) used to say 53: 3 of that is the new queue, and the rest is queues earlier releases added. The new queue is idle, apart from the sweep, until a target exists.
+  - **Migration.** One migration creates `readback_targets` and `readback_checks`, and changes no existing table.
+  - **New setting.** [`KILN_READBACK_SWEEP_CRON`](../environment-variables.md#read-back-checks-3951) says when the sweep runs (`*/10 * * * *`). It picks up checks whose webhook or job was lost and makes no outbound request. `false` turns it off: checks still run, but one that loses its place stays open.
+  - **Rolling deploy.** A node on the previous release knows nothing of checks. If it delivers the webhook of a check, the sweep on an upgraded node picks the check up.
+  - **Rollback** is safe. An older release ignores both tables and doesn't poll the queue, so checks stop where they are. After upgrading again, a check acknowledged more than a day earlier is settled without another look.
+  - See the [Added entry](#readback-checks).
+
 ## Added
 
 <a id="artifact-updated-at"></a>
@@ -78,6 +89,46 @@ carries the reasoning.
   - **It is optional.** A point-in-time read (`?as_of=`) never has it, and an artifact fired before this release lacks it until it is re-fired. It is never `null`. `GET /api/schema`, the exported types and the JavaScript client's `ArtifactDocument` declare it that way.
   - **Use the artifact's own value.** `/api/sync` also puts an `updated_at` beside the artifact; that one is the document's current time, and the body next to it may be older.
   - Why the format version moved: [ADR 0060](../decisions/0060-an-artifact-change-bumps-format-version-only-when-every-existing-document-needs-it.md). See the [upgrade note](#artifact-updated-at-upgrade).
+
+<a id="readback-checks"></a>
+
+- **Read-back checks: after a consumer's endpoint acknowledges a change, Kiln can look at the page that site serves and record whether the change is there (part of #3951).** A 2xx says only that a webhook was received; a site can answer 200 and keep serving the old page. This release has the engine. **Nothing is checked, and no page is requested, until an admin approves a target,** and the admin form, the results panel, the export, the report command and the user guide are still to come.
+  - **What is checked.** A publish (or bringing a document back from the trash live), an edit of a live document and a withdrawal (unpublishing, archiving or trashing a live document), each once per approved target. Documents only members can read, or behind a passphrase, are not checked, because Kiln asks as an anonymous visitor.
+  - **What the page must carry.** `<meta name="kiln-revision" content="<document id>@<updated_at>">`, with `updated_at` copied from the content the page was rendered from (for the `json` artifact, [its own `updated_at`](#artifact-updated-at)). A page without the tag is recorded as `unsupported`, never as verified.
+  - **When Kiln looks.** A few seconds after the 2xx, then at growing intervals until the page is right: ten looks over about two hours, plus one when the tenth is the first to find a withdrawn page gone. It sends one plain `GET` with no cookie or credential, follows no redirect, reads at most 256 KB, gives up after 30 seconds and sends each host at most one request every two seconds per node.
+  - **What proves a withdrawal.** By default (`:gone`) the page must answer 404 or 410 twice, at least 30 seconds apart, at an address where an earlier check saw this document. With `:marker`, the page must carry `<document id>@withdrawn` instead.
+  - **What is recorded.** One `KilnCMS.CMS.ReadbackCheck` per target and change, with its state (`waiting`, `acknowledged`, `verified`, `stale`, `unreachable`, `unsupported`, `not_delivered` or `superseded`) and each look's time, HTTP status and reason. Never the page's content. Only admins of the site can read checks, and no person can write one. They are kept for 90 days (`config :kiln_cms, :readback, retention_days:`, compile-time), except the few a later withdrawal needs as proof of an address.
+  - **What it can't see.** `verified` means one request from Kiln's server got the right page; a CDN region, a browser cache or an open tab may still differ. A change that re-fires a document without writing it, such as an edit to an embedded fragment, opens no check.
+  - **Approving a target today** takes code, from a release shell (`bin/kiln_cms remote`) as an admin of the site. The endpoint must use Kiln's own format and subscribe to the type's events. The address must be `https`, on the default port, with `{slug}` or `{id}` in its path (`{locale}` is allowed too):
+
+    ```elixir
+    alias KilnCMS.{Accounts, CMS}
+
+    site = Accounts.default_org_id()
+    admin = Accounts.get_user_by_email!("you@example.com", authorize?: false)
+
+    endpoint =
+      CMS.list_webhook_endpoints!(actor: admin, tenant: site)
+      |> Enum.find(&(&1.url == "https://www.example.com/webhooks/kiln"))
+
+    CMS.create_readback_target!(
+      %{
+        endpoint_id: endpoint.id,
+        document_type: "page",
+        url_template: "https://www.example.com/{locale}/{slug}",
+        withdrawal_condition: :gone
+      },
+      actor: admin,
+      tenant: site
+    )
+
+    # After the next publish:
+    CMS.list_readback_checks!(actor: admin, tenant: site)
+    ```
+
+    `CMS.update_readback_target/3` with `%{active: false}` switches it off. One target covers one endpoint and one content type.
+  - A staging scrub switches a clone's targets off (`readback_targets_deactivated`), so a clone never requests production's pages.
+  - See the [upgrade note](#readback-checks-upgrade).
 
 <a id="backups-encrypted-at-creation"></a>
 
@@ -236,6 +287,12 @@ carries the reasoning.
   - This takes effect on upgrade for viewers other sites already have, such as approved registrations and accounts another site's single sign-on created. They sign in and hold nothing on this site until it gives them a membership.
   - Any other membership elsewhere still refuses, and so does a registration waiting or rejected on another site. The rule is checked at every sign-in, so a membership that gains a tier or an audience refuses from the next one.
   - See *What a site's provider may do* in [sso.md](../sso.md).
+
+<a id="publish-stamps-updated-at-once"></a>
+
+- **Publishing, unpublishing or archiving a document stamps its `updated_at` once (part of #3951).** Each of these also records, in a second write, which version is live. That write is bookkeeping, but it used to move `updated_at` again, moments after the change itself. It now leaves the value alone, as re-indexing already did.
+  - `updated_at` is therefore the time of the publish, unpublish or archive itself, everywhere it is shown: the APIs, webhook payloads, the `json` artifact, `dateModified` and feeds. The same goes for a scheduled publish or expiry, and for publishing the held changes of a live document.
+  - Stored values are not rewritten. Nothing to configure and no migration.
 
 ## Fixed
 
