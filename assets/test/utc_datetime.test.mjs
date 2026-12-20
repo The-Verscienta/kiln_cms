@@ -160,6 +160,20 @@ test("a held date that was saved after all is no longer held", async t => {
   assert.deepEqual(posted, ["input"])
 })
 
+// As for text (form_focus.test.mjs): the next process must not go on from it.
+test("a held date takes the content off the form's stamp until it is let go", t => {
+  const {hook, form, hidden, patch} = mounted(t, OLD)
+  const input = {value: "m-0-b"}
+  form.querySelector = () => input
+  hidden.value = TYPED
+  patch("m", NEW)
+  assert.equal(input.value, "m-0-")
+  input.value = "m-0-c"
+  patch("m", TYPED)
+  assert.equal(input.value, "m-0-c")
+  hook.destroyed()
+})
+
 test("half a date replaced within the session is said, but not after Reload latest", t => {
   const {hook, form, hidden, local, sent} = mounted(t, OLD)
   hidden.value = TYPED

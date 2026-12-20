@@ -176,7 +176,7 @@ defmodule KilnCMSWeb.CollabSavedRefreshTest do
   # `_form_version` every change posts (#3284, #3877).
   defp form_version(lv) do
     [version] =
-      Regex.run(~r/name="_form_version" value="([0-9a-f]+-\d+-[0-9a-f]+)"/, render(lv),
+      Regex.run(~r/name="_form_version" value="([0-9a-f]+-\d+-[0-9a-f]*)"/, render(lv),
         capture: :all_but_first
       )
 
@@ -185,7 +185,7 @@ defmodule KilnCMSWeb.CollabSavedRefreshTest do
 
   # The same without the saved content it was built from, which a session's own
   # save moves too.
-  defp generation(lv), do: lv |> form_version() |> String.replace(~r/-[^-]+\z/, "")
+  defp generation(lv), do: lv |> form_version() |> String.replace(~r/-[^-]*\z/, "")
 
   # The element id of a date input's `phx-update="ignore"` wrapper: within a
   # session a new id is the only way a new date reaches the browser.
@@ -1105,6 +1105,56 @@ defmodule KilnCMSWeb.CollabSavedRefreshTest do
 
       report_unsent(lv_a, "form[title]", stamp)
       assert conflict?(lv_a)
+    end
+
+    # Its form was rebuilt from the peer's save, which is what the next process
+    # reads too, but its inputs still hold this person's text over it.
+    test "a change from a page in conflict is dropped by the next process", %{conn: conn} do
+      actor = authed_user()
+      page = CMS.create_page!(%{title: "Alpha", slug: slug()}, actor: actor)
+      %{lv_a: lv_a, lv_b: lv_b} = two_sessions(conn, page)
+      before = form_version(lv_a)
+
+      edit(lv_b, "title", "From B")
+      send(lv_b.pid, :autosave)
+      await(lv_a, &(&1 =~ ~s(value="From B")))
+      rebuilt = form_version(lv_a)
+      report_unsent(lv_a, "form[title]", before)
+      assert conflict?(lv_a)
+      stamp = from_another_process(form_version(lv_a))
+
+      # LiveView's replay of the form, which reads as an upload. The mount that
+      # follows takes the text off the page, and the banner went with the line.
+      replay = fn lv, stamp ->
+        render_change(lv, "validate", %{
+          "_target" => ["body_images"],
+          "_form_version" => stamp,
+          "form" => %{"title" => "Mine"}
+        })
+      end
+
+      notice = "while your last edit was on its way"
+      refute replay.(session(conn, page, actor), from_another_process(rebuilt)) =~ notice
+      refute replay.(lv_a, form_version(lv_a)) =~ notice
+      assert replay.(session(conn, page, actor), stamp) =~ notice
+
+      next = session(conn, page, actor)
+      html = post_change(next, %{"_form_version" => stamp}, "title", %{"title" => "Mine"})
+      assert html =~ notice
+      refute html =~ "Unsaved changes"
+      report_unsent(next, "form[title]", stamp)
+      assert conflict?(next)
+
+      # Under its own process it stays the form's generation, and Reload gives
+      # the saved content back.
+      assert post_change(lv_a, %{"_form_version" => form_version(lv_a)}, "title", %{
+               "title" => "Mine"
+             }) =~ ~s(value="Mine")
+
+      render_click(lv_a, "reload_conflict", %{})
+
+      assert List.last(String.split(form_version(lv_a), "-")) ==
+               List.last(String.split(rebuilt, "-"))
     end
 
     # The page a session is left with after its own save is what the next one

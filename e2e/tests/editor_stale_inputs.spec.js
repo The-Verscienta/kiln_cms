@@ -52,7 +52,7 @@ async function setCollab(page, enabled) {
 // `slow` makes every frame take that many milliseconds, each way. `linger` is
 // how long the server takes to notice that the line is gone.
 async function controlLine(page) {
-  const line = {hold: null, held: [], down: null, received: [], latency: 0, linger: 0};
+  const line = {hold: [], held: [], down: null, received: [], latency: 0, linger: 0};
   const later = send => (line.latency ? setTimeout(send, line.latency) : send());
   await page.routeWebSocket(/\/live\/websocket/, async ws => {
     if (line.down) await line.down;
@@ -60,7 +60,7 @@ async function controlLine(page) {
     ws.onClose(() => setTimeout(() => server.close(), line.linger));
     ws.onMessage(message => {
       const frame = typeof message === "string" ? JSON.parse(message) : null;
-      if (line.hold && frame?.[3] === "event" && frame[4].event === line.hold) {
+      if (frame?.[3] === "event" && line.hold.includes(frame[4].event)) {
         line.held.push(() => server.send(message));
       } else {
         later(() => server.send(message));
@@ -72,13 +72,13 @@ async function controlLine(page) {
     });
   });
   return {
-    hold: event => (line.hold = event),
+    hold: (...events) => (line.hold = events),
     slow: ms => (line.latency = ms),
     linger: ms => (line.linger = ms),
     held: () => line.held.length,
     received: text => line.received.some(message => message.includes(text)),
     release: () => {
-      line.hold = null;
+      line.hold = [];
       line.held.splice(0).forEach(send => send());
     },
     cut: async () => {
@@ -486,8 +486,8 @@ test.describe("a focused input across another editor's save", () => {
   // meanwhile goes out under the old one's.
 
   // A key every 60 ms for about 4 s, with the line down for 400 ms of it.
-  async function typeThroughDrop(page, {latency, meanwhile = async () => {}}) {
-    const input = page.locator(CITATION);
+  async function typeThroughDrop(page, {latency, meanwhile = async () => {}, field = CITATION}) {
+    const input = page.locator(field);
     await input.click();
     const before = await stamp(page);
     line.slow(latency);
@@ -502,7 +502,6 @@ test.describe("a focused input across another editor's save", () => {
     }
     await back;
     await expect.poll(() => stamp(page)).not.toBe(before);
-    await expect(input).toHaveValue(typed);
     return typed;
   }
 
@@ -510,6 +509,7 @@ test.describe("a focused input across another editor's save", () => {
     test(`typing through a short drop is saved, at ${latency} ms each way`, async ({page}) => {
       await openPair(page);
       const typed = await typeThroughDrop(page, {latency});
+      await expect(page.locator(CITATION)).toHaveValue(typed);
 
       await expect.poll(() => saved(CITATION)).toBe(typed);
       await expect(page.locator(CITATION)).toHaveValue(typed);
@@ -546,6 +546,94 @@ test.describe("a focused input across another editor's save", () => {
       await holdsAcross(page, () => input.inputValue(), typed, {windowMs: 2500});
       expect(await saved(CITATION)).toBe((await banner.count()) ? "" : typed);
       expect(await saved(TITLE)).toBe("Title by B");
+    });
+  }
+
+  // The conflict in one field, the typing in another: only the old process and
+  // the banner knew of it, and the page's inputs still hold this person's text
+  // over the content the next process starts from.
+  const TEXT = 'textarea[name="form[blocks][0][text]"]';
+
+  // Typing that the form rebuilt from B's save overtakes: never 300 ms apart, so
+  // this debounced field sends none of it before the new form is on the page.
+  async function typeOverRebuild(page) {
+    await page.locator(TEXT).click();
+    const [nonce, generation] = (await stamp(page)).split("-");
+    await peer.page.fill(TEXT, "From B");
+    const saving = save(peer.page);
+    await expect(async () => {
+      await page.keyboard.type("m");
+      expect(await stamp(page)).toContain(`${nonce}-${Number(generation) + 1}-`);
+    }).toPass({intervals: [40]});
+    await saving;
+  }
+
+  // The banner over the text, with B's save already taken in.
+  const conflicted = {
+    async online(page) {
+      // Late enough for the server not to have known of the typing.
+      line.hold("unsent_field");
+      await typeOverRebuild(page);
+      line.release();
+    },
+    async "through a reconnect"(page) {
+      const before = await stamp(page);
+      await page.locator(TEXT).click();
+      const restore = await line.cut();
+      await typeOffline(page, "Mine");
+      await peerSaves({field: TEXT, value: "From B"});
+      restore();
+      await expect.poll(() => stamp(page)).not.toBe(before);
+    },
+  };
+
+  for (const [how, conflict] of Object.entries(conflicted)) {
+    for (const latency of [0, 60, 150]) {
+      test(`a conflict met ${how} outlives typing elsewhere through a drop, at ${latency} ms`, async ({
+        page,
+      }) => {
+        await openPair(page);
+        await conflict(page);
+        await expect(page.locator("#edit-conflict")).toBeVisible();
+        await page.keyboard.type("y");
+        await page.waitForTimeout(1000);
+
+        await page.locator(CITATION).click();
+        await page.waitForTimeout(600);
+        const typed = await typeThroughDrop(page, {latency, field: CITATION});
+        // Past an autosave.
+        await page.waitForTimeout(4000);
+        line.slow(0);
+        await expect(page.locator(CITATION)).toHaveValue(typed);
+        expect(await saved(TEXT)).toBe("From B");
+        // The text gave way to B's, and the page says so.
+        await expect(page.locator("#edit-conflict, #flash-error").first()).toBeVisible();
+      });
+    }
+  }
+
+  // Between the rebuild reaching the page and the banner: the page knows, the
+  // server is being told.
+  for (const latency of [0, 60, 150]) {
+    test(`a drop just before the banner does not lose the conflict, at ${latency} ms`, async ({
+      page,
+    }) => {
+      await openPair(page);
+      line.hold("unsent_field", "validate");
+      await typeOverRebuild(page);
+      await expect(page.locator("#edit-conflict")).toHaveCount(0);
+
+      // No answer from here on: one would give the field left B's text. What was
+      // held goes with the line.
+      line.slow(2000);
+      await page.locator(CITATION).click();
+      const typed = await typeThroughDrop(page, {latency, field: CITATION, meanwhile: async () => line.release()});
+      await page.waitForTimeout(4000);
+      line.slow(0);
+      await expect(page.locator(CITATION)).toHaveValue(typed);
+      expect(await saved(TEXT)).toBe("From B");
+      // The text gave way to B's, and the page says so.
+      await expect(page.locator("#edit-conflict, #flash-error").first()).toBeVisible();
     });
   }
 

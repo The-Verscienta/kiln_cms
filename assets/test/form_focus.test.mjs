@@ -477,6 +477,68 @@ test("this session's own save is not a rebuild", () => {
   assert.equal(el.value, "abc ")
 })
 
+// ── The stamp of a page in conflict ─────────────────────────────────────────
+//
+// Built from the other person's save, with this one's text still over it: the
+// next process would mount from that same content and take the page for its own.
+
+const stamped = t => {
+  const page = reporter(t)
+  const input = {}
+  Object.defineProperty(input, "value", {
+    get: () => page.owner.stamp,
+    set: value => (page.owner.stamp = value),
+  })
+  page.owner.querySelector = () => input
+  page.owner.stamp = "n-0-a"
+  page.hook.mounted()
+  return page
+}
+
+test("text over a rebuilt value takes the content off the stamp, also once left", t => {
+  const {owner, listeners, focus} = stamped(t)
+  const el = input("Alpha", {form: owner})
+  focus(el)
+  el.value = "Alpha t"
+  patch(el, "From B", {stamp: "n-1-b"})
+  listeners["phx:update"]()
+  assert.equal(owner.stamp, "n-1-")
+
+  // The server has the text by now, and has not said more.
+  patch(el, "Alpha t", {stamp: "n-1-b", focused: null, dirty: true})
+  listeners["phx:update"]()
+  assert.equal(owner.stamp, "n-1-")
+
+  patch(el, "From B", {stamp: "n-2-b", focused: null})
+  listeners["phx:update"]()
+  assert.equal(owner.stamp, "n-2-b")
+})
+
+test("text over a value that stayed does not", t => {
+  const {owner, listeners, focus} = stamped(t)
+  const el = input("Alpha", {form: owner})
+  focus(el)
+  el.value = "Alpha t"
+  patch(el, "Alpha", {stamp: "n-1-b"})
+  listeners["phx:update"]()
+  assert.equal(owner.stamp, "n-1-b")
+  patch(el, "Alpha", {stamp: "m-0-b"})
+  listeners["phx:update"]()
+  assert.equal(owner.stamp, "m-0-b")
+})
+
+test("typing in a page whose conflict the next process does not know is reported", t => {
+  const {owner, sent, listeners, focus} = stamped(t)
+  owner.stamp = "n-1-"
+  const el = input("Alpha", {form: owner})
+  focus(el)
+  el.value = "Alpha t"
+  patch(el, "From B", {stamp: "m-0-b"})
+  listeners["phx:update"]()
+  assert.deepEqual(sent.at(-1), ["unsent_field", "form[title]", "n-1-"])
+  assert.equal(owner.stamp, "m-0-")
+})
+
 // ── Typing kept through a reconnect, sent on ────────────────────────────────
 
 const resent = async (t, saved, {value = "Alpha t", base = "Alpha", validity = {}} = {}) => {

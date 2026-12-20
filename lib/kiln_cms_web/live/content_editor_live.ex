@@ -492,7 +492,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
     # content — `phx-update="ignore"` otherwise keeps the stale editor (#135).
     |> assign(:editor_version, 0)
     # The generation of the form's inputs (#3877), posted with every change as
-    # part of `form_stamp/3`. Apart from `editor_version`, which a rebuild under
+    # part of `form_stamp/4`. Apart from `editor_version`, which a rebuild under
     # collaboration leaves alone so TipTap is not remounted. The nonce is this
     # mount's own: a counter alone would start again at a value an earlier
     # mount's inputs may still carry.
@@ -2533,8 +2533,15 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # A paste/drop upload starting (`BodyImageUploader` → `this.upload/2`) arrives
   # as the form's own change event with `_target` naming the file input. The
   # entries ride along on the socket; nothing in the form moved, so this must
-  # not touch the form or mark the draft dirty.
-  def handle_event("validate", %{"_target" => ["body_images"]}, socket), do: {:noreply, socket}
+  # not touch the form or mark the draft dirty. LiveView's replay of the form
+  # after a reconnect looks the same; from a page that was in conflict it is
+  # dropped with a word, since the banner went with the old process and the
+  # text it stood for goes with the next patch (#3877).
+  def handle_event("validate", %{"_target" => ["body_images"]} = event, socket) do
+    if stale_conflict?(event, socket),
+      do: {:noreply, drop_stale_edit(socket)},
+      else: {:noreply, socket}
+  end
 
   # A change posted from inputs rendered before the form was rebuilt from the
   # record (#3284): every input goes with it, the old values included, so
@@ -2542,7 +2549,8 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # `body_images` clause: LiveView replays the form after a reconnect with that
   # input as its `_target`, so the replay is taken for an upload change and
   # ignored. A known gap, not the aim: text typed offline in a field that has
-  # lost focus since goes with it, without a word (#3972).
+  # lost focus since goes with it, without a word unless the page was in
+  # conflict (#3972).
   def handle_event("validate", %{"form" => params} = event, socket) when is_map(params) do
     if stale_form?(event, socket),
       do: {:noreply, drop_stale_edit(socket)},
@@ -7765,9 +7773,27 @@ defmodule KilnCMSWeb.ContentEditorLive do
   defp stale_form?(%{"_editor_version" => _}, _socket), do: true
   defp stale_form?(_event, _socket), do: false
 
+  # Whether a change comes from another process's page that was in conflict: its
+  # stamp names no saved content (`form_stamp/4`).
+  defp stale_conflict?(%{"_form_version" => stamp} = event, socket) when is_binary(stamp),
+    do: String.ends_with?(stamp, "-") and stale_form?(event, socket)
+
+  defp stale_conflict?(_event, _socket), do: false
+
   # Which rendering of the form a page holds: the process and generation it
   # came from, and the saved content that was built from.
-  defp form_stamp(nonce, version, record), do: "#{nonce}-#{version}-#{saved_digest(record)}"
+  #
+  # In a conflict that last part is left empty, which no other process takes
+  # for its own (`own_generation/2`). The form may have been rebuilt from the
+  # other person's save already, so the next process would mount from the very
+  # same content, while the inputs still hold this person's text over it. The
+  # banner goes with this process, so the page has to carry that much itself.
+  # Between the rebuild and the banner the page empties it on its own
+  # (`FormFocus` in form_focus.js).
+  defp form_stamp(nonce, version, _record, true = _conflict), do: "#{nonce}-#{version}-"
+
+  defp form_stamp(nonce, version, record, false),
+    do: "#{nonce}-#{version}-#{saved_digest(record)}"
 
   # The generation of this process's form a stamp stands for, or `nil`.
   #
@@ -9262,7 +9288,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
         <input
           type="hidden"
           name="_form_version"
-          value={form_stamp(@form_nonce, @form_version, @record)}
+          value={form_stamp(@form_nonce, @form_version, @record, @conflict)}
         />
         <span id="form-focus" phx-hook="FormFocus" hidden></span>
         <%!-- Filled in by `FormFocus` when it puts a colleague's change into

@@ -54,12 +54,26 @@ let kept = null
 let focused = null
 export const notePatchStart = () => {
   focused = document.activeElement
+  behind = false
+}
+
+// Whether an input the patch went over holds text typed over a value that has
+// changed since, and the dates that do (assets/js/utc_datetime.js).
+let behind = false
+const heldDates = new Set()
+
+// At once: a hook's `updated` runs after the `phx:update` of its patch.
+export function noteHeldDate(hook, held) {
+  if (!held) return heldDates.delete(hook)
+  heldDates.add(hook)
+  withholdContent(hook.form)
 }
 
 export const formStamp = form => form?.querySelector(STAMP)?.value
 const stampOf = el => formStamp(el.form)
 
-// A stamp is `<process>-<generation>-<saved content it was built from>`.
+// A stamp is `<process>-<generation>-<saved content it was built from>`, the
+// last part empty in a conflict.
 const nonceOf = stamp => stamp?.split("-")[0]
 const generationOf = stamp => stamp?.split("-", 2).join("-")
 const savedOf = stamp => stamp?.split("-")[2]
@@ -78,6 +92,11 @@ function stateOf(el) {
   const server = rendered(el)
   const stamp = stampOf(el)
   return {server, sent: server, saved: server, stamp, base: stamp}
+}
+
+function note(el, state) {
+  known.set(el, state)
+  if (generationOf(state.base) !== generationOf(state.stamp)) behind = true
 }
 
 // The generation to count an input without unsent typing as based on. Not for
@@ -130,7 +149,7 @@ export function carryFocusedValue(from, to) {
   const rejoined = nonceOf(before.stamp) !== nonceOf(stamp)
   if (from !== focused) {
     const base = rejoined ? stamp : settled(from, before)
-    known.set(from, {server, sent: server, saved, stamp, base})
+    note(from, {server, sent: server, saved, stamp, base})
     return false
   }
 
@@ -150,14 +169,14 @@ export function carryFocusedValue(from, to) {
     const replaced = rebuilt && server !== basis && from.value !== server
     if (rebuilt) from.value = server
     const base = rejoined ? stamp : settled(from, before)
-    known.set(from, {server, sent: from.value, saved, stamp, base})
+    note(from, {server, sent: from.value, saved, stamp, base})
     return replaced
   }
 
   if (rebuilt && !rejoined && from.value === server) {
     // The typing was on its way when the form was rebuilt, so the server
     // dropped it; it is only LiveView's copy of this input that still has it.
-    known.set(from, {...before, stamp})
+    note(from, {...before, stamp})
   } else {
     // `before.server`: the old process may have saved what it had from here
     // after the line dropped, unheard. Text it had and the page had no answer
@@ -165,7 +184,7 @@ export function carryFocusedValue(from, to) {
     // need. Accepted: nothing is lost.
     const unmoved = !rebuilt || server === basis || (rejoined && server === before.server)
     const onTop = resumed || (before.base === before.stamp && unmoved)
-    known.set(from, {server, sent: server, saved, stamp, base: onTop ? stamp : before.base})
+    note(from, {server, sent: server, saved, stamp, base: onTop ? stamp : before.base})
     if (rejoined && onTop && from.value !== server) kept = from
   }
   return false
@@ -191,6 +210,16 @@ function dropUnfinishedPatches(form) {
   }
 }
 
+// A page with such text must not pass for one the next process can go on from,
+// though its form is built from the same saved content (`form_stamp/4` in the
+// editor). The server leaves the content out of the stamp once it shows the
+// banner; the line can drop before it has. The next patch of the form puts the
+// server's stamp back, and goes over every input again.
+function withholdContent(form) {
+  const input = form.querySelector(STAMP)
+  if (input && (behind || heldDates.size)) input.value = `${generationOf(input.value)}-`
+}
+
 // Read out, once, that the focused field changed under the person.
 export function announceReplaced(form) {
   const region = form?.querySelector("#form-focus-status")
@@ -214,6 +243,7 @@ export const FormFocus = {
     this.onInput = () => this.report()
     this.onPatch = () => {
       noteSaved(document.activeElement)
+      withholdContent(this.form)
       this.report()
       // Once the patch, and a rejoin it is part of, is through: the replayed
       // form has been answered by then, and an input the patch hid still has

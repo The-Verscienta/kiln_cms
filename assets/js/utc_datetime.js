@@ -1,4 +1,4 @@
-import {announceReplaced, formStamp} from "./form_focus.js"
+import {announceReplaced, formStamp, noteHeldDate} from "./form_focus.js"
 
 // Bridge between a UTC-stored datetime attribute and a `datetime-local` input:
 // the visible input shows/edits the editor's local wall-clock time, a hidden
@@ -86,11 +86,13 @@ export const UtcDatetimeInput = {
     } else if (instant(this.hidden.value) === instant(savedValue)) {
       this.held = false
     }
+    noteHeldDate(this, this.held)
     this.note()
   },
   // Replaced, or taken away, with a date of the person's own in it: that one
   // can't be kept, so at least say so.
   destroyed() {
+    noteHeldDate(this, false)
     // Not on leaving the page.
     if (!this.nonce || !this.form?.isConnected) return
     // Within the session the server has every whole date. Half a one is only
