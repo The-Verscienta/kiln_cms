@@ -736,11 +736,13 @@ defmodule KilnCMS.SchemaExport do
           "type" => "string",
           "format" => "date-time",
           "description" =>
-            "When the document was last written, as the webhook payload's `updated_at`. " <>
-              "Not a content revision: it can move without the published content " <>
-              "changing, and a change to a fragment the document embeds does not move " <>
-              "it. Absent on a point-in-time read (`?as_of=`) and on an artifact fired " <>
-              "before format version 5."
+            "When the document was last written, in the webhook payload's `updated_at` " <>
+              "format. It can be later than the last webhook's value, so compare with " <>
+              "\"at or after\", never equality. Not a content revision: it can move " <>
+              "without the content changing, and the body can change without it moving " <>
+              "(an embedded fragment, a computed field, a setting); use the ETag to " <>
+              "detect a changed body. Absent on a point-in-time read (`?as_of=`) and on " <>
+              "an artifact fired before format version 5."
         }
       },
       "required" => ["blocks", "custom_fields", "id", "locale", "slug", "title", "type"],

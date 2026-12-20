@@ -263,10 +263,13 @@ export interface ArtifactDocument {
   slug: string;
   blocks: Block[];
   /**
-   * When the document was last written (ISO 8601), the webhook payload's
-   * `updated_at`. Not a content revision: it can move without the content
-   * changing. Absent on an `as_of` read and on an artifact fired before
-   * format version 5.
+   * When the document was last written, in the webhook payload's
+   * `updated_at` format (ISO 8601). It can be later than the last webhook's
+   * value, so compare with "at or after", never equality. Not a content
+   * revision: it can move without the content changing, and the body can
+   * change without it moving (an embedded fragment, a computed field, a
+   * setting); use the ETag to detect a changed body. Absent on an `as_of`
+   * read and on an artifact fired before format version 5.
    */
   updated_at?: string;
   [key: string]: unknown;

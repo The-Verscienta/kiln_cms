@@ -1,14 +1,16 @@
 defmodule KilnCMS.Firing.UpdatedAtTest do
   @moduledoc """
   `updated_at` on the fired `:json` artifact (#3951): when the document was last
-  written, the same string the webhook payload carries, so a consumer can tell
-  which artifact a page was rendered from.
+  written, in the webhook payload's format, so a consumer can tell which artifact
+  a page was rendered from. At or after the last webhook's value, not always
+  equal to it.
 
   A point-in-time read leaves it out; see `KilnCMSWeb.ArtifactPointInTimeTest`.
   """
   use KilnCMS.DataCase, async: true
 
   alias KilnCMS.{CMS, Firing}
+  alias KilnCMS.CMS.Computed.{Context, DailyRefresh}
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.Firing.{Cache, Engine}
 
@@ -121,8 +123,27 @@ defmodule KilnCMS.Firing.UpdatedAtTest do
     assert second.body == first.body
   end
 
-  # The two ways it is not a content revision, pinned because the API docs
-  # tell consumers about them.
+  # Why a consumer compares with "at or after", never equality: the fire job
+  # reads the row when it runs, and holding a working copy sends no webhook.
+  test "can be later than the last webhook's value", %{actor: actor} do
+    page = CMS.create_page!(%{title: "Live", slug: slug()}, actor: actor)
+    page = CMS.publish_page!(page, %{}, actor: actor)
+    CMS.save_page_working_copy!(page, %{working_title: "Held"}, actor: actor)
+    drain_oban()
+
+    body = fired(:page, page)
+    assert body["title"] == "Live"
+
+    assert DateTime.after?(
+             parse!(body["updated_at"]),
+             parse!(webhook_updated_at("page.published"))
+           )
+
+    refute_received {:delivered, _payload}
+  end
+
+  # The ways it is not a content revision, pinned because the API docs tell
+  # consumers about them.
   test "a write that changes no content moves it at the next fire", %{actor: actor} do
     page = published_page(actor)
     before = fired(:page, page)
@@ -161,6 +182,39 @@ defmodule KilnCMS.Firing.UpdatedAtTest do
 
     later = fired(:page, host)
     assert Jason.encode!(later) =~ "New"
+    assert later["updated_at"] == before["updated_at"]
+  end
+
+  test "a computed-field refresh changes the body without moving it", %{actor: actor} do
+    name = "countdown_#{System.unique_integer([:positive])}"
+
+    for attrs <- [
+          %{name: "event_on", label: "Event on", field_type: :date},
+          %{
+            name: name,
+            label: "Countdown",
+            field_type: :computed,
+            compute: "{{ days_between(today(), event_on) }}"
+          }
+        ] do
+      CMS.create_field_definition!(Map.put(attrs, :content_type, :page), actor: actor)
+    end
+
+    monday = Context.pinned_context(~D[2026-10-19])
+
+    page =
+      %{title: "Gig", slug: slug(), custom_fields: %{"event_on" => "2026-10-23"}}
+      |> CMS.create_page!(actor: actor, context: monday)
+      |> CMS.publish_page!(%{}, actor: actor, context: monday)
+
+    drain_oban()
+    before = fired(:page, page)
+
+    DailyRefresh.run_org(page.org_id, today: ~D[2026-10-20])
+    drain_oban()
+
+    later = fired(:page, page)
+    assert later["custom_fields"][name] != before["custom_fields"][name]
     assert later["updated_at"] == before["updated_at"]
   end
 

@@ -635,14 +635,18 @@ defmodule KilnCMS.Firing.Engine do
     Map.put(body, "social", social)
   end
 
-  # When the document was last written (#3951), in the ISO 8601 form the webhook
-  # payload's `updated_at` takes, so a consumer can tell which artifact a page
-  # was rendered from.
+  # When the document was last written (#3951), from the same column and in the
+  # same ISO 8601 form as the webhook payload's `updated_at`, so a consumer can
+  # tell which artifact a page was rendered from. Compare with "at or after",
+  # never equality: it can be later than any webhook sent, because a write that
+  # sends none (a resolved oEmbed card, a working copy held before the fire job
+  # read the row) moves it too.
   #
   # A last-write time, NOT a content revision. It moves without the published
   # content changing (a working copy held or discarded on a live page, a review
-  # marked, the author reassigned), and the next fire then carries it. And it
-  # stays put when a fragment edit re-fires a host whose own row nobody wrote.
+  # marked, the author reassigned), and the next fire then carries it. The body
+  # can also change without it moving (an embedded fragment, a computed field, a
+  # setting); the ETag is what detects a changed body.
   #
   # Absent, never null, when the struct carries no time: a point-in-time read
   # (`Firing.PointInTime`) rebuilds the document from version rows, which do
