@@ -144,6 +144,8 @@ Every summary line below that was shortened links to its own entry there.
 
 - **The "Security alerts reach someone" posture check counts Registration waiting as reaching someone only through a subscribed webhook or a registration notice recipient (a standing admin), no longer through the bell and email it never uses.**
   ([#2515](https://github.com/The-Verscienta/kiln_cms/issues/2515) · [long form](docs/changelog/unreleased.md#posture-registration-pending))
+- **The content editor's Document notes always list comment threads oldest first; before, a thread from 1 February could show above one from 31 January, and threads started within the same hour could swap.**
+  ([long form](docs/changelog/unreleased.md#document-notes-thread-order))
 
 ## [1.17.0] - 2026-12-17
 

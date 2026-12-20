@@ -2873,7 +2873,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
     |> Enum.filter(&is_nil(&1.block_id))
     |> Enum.group_by(&(&1.thread_id || &1.id))
     |> Map.values()
-    |> Enum.sort_by(&(&1 |> List.first() |> Map.get(:inserted_at)))
+    |> Enum.sort_by(&hd(&1).inserted_at, DateTime)
   end
 
   attr :form, :any, required: true
