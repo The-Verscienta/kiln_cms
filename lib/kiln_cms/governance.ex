@@ -387,6 +387,8 @@ defmodule KilnCMS.Governance do
       %{item: %{type, id, title, slug, state, published_at},
         timeline: [event],           # newest first
         lost_retractions: [map],     # KilnCMS.Webhooks.lost_retractions/3 (#1926)
+        readback_checks: [map],      # what consumer pages showed, newest first (#3951)
+        readback_total: integer,     # how many there are, past `readback_limit` too
         publishes: [DateTime],       # publish points, newest first (for #338 links)
         transitions: [transition],   # one row per state transition, newest first (#1928)
         chain: verdict,              # KilnCMS.Governance.Chain.verdict/0
@@ -402,9 +404,12 @@ defmodule KilnCMS.Governance do
   timestamp — the distinction that decides whether a `{:tampered, …}` verdict
   on this document could be the ordering bug rather than real tampering. See
   `KilnCMS.Governance.Chain.predates_fold_order?/1` and #1058.
+
+  Options: `readback_limit`, the most `readback_checks` to read (all of them by
+  default, as the export wants).
   """
-  @spec trail(String.t(), Ash.UUID.t(), Ash.UUID.t()) :: map() | nil
-  def trail(type, id, org_id) do
+  @spec trail(String.t(), Ash.UUID.t(), Ash.UUID.t(), keyword()) :: map() | nil
+  def trail(type, id, org_id, opts \\ []) do
     # Scoped to the request's site (epic #336): the type resolves, the record
     # loads, and the version timeline reads all under `org_id`, so an admin on
     # one site's host can never pull another org's content or audit trail by id.
@@ -451,6 +456,14 @@ defmodule KilnCMS.Governance do
 
       gap = KilnCMS.Governance.Chain.attested_gap(anchors)
 
+      {readback_checks, readback_total} =
+        KilnCMS.Readback.for_document(
+          to_string(ct.type),
+          record.id,
+          record.org_id,
+          opts[:readback_limit]
+        )
+
       %{
         item: item,
         timeline: timeline,
@@ -461,6 +474,11 @@ defmodule KilnCMS.Governance do
         # whose ledger it is.
         lost_retractions:
           KilnCMS.Webhooks.lost_retractions(to_string(ct.type), record.id, record.org_id),
+        # What each approved consumer page showed after a publish, a live edit
+        # or a withdrawal (#3951). Beside the transitions and not in them: a
+        # live edit is checked too, and is no transition.
+        readback_checks: Enum.map(readback_checks, &describe_readback/1),
+        readback_total: readback_total,
         publishes: for(e <- timeline, e.publish?, do: e.at),
         # One row per state transition with what became of it on the delivery
         # path (#1928): its approver, its propagation record, its `?as_of=`
@@ -884,6 +902,51 @@ defmodule KilnCMS.Governance do
         end)
     }
   end
+
+  # A read-back check flattened for display and export (#3951). `outcome` is
+  # what became of it, decided by `settled_at`; `state` is the raw column, which
+  # a check that ended without an answer keeps as it was.
+  #
+  # `address_last_showed` is not a result. It is what the page last said about
+  # its address, kept for judging a later withdrawal's 404: a withdrawal that
+  # was verified reads `not_shown`.
+  defp describe_readback(check) do
+    %{
+      id: check.id,
+      kind: check.kind,
+      event: check.event,
+      endpoint_id: check.endpoint_id,
+      # Masked (#2245), as in `describe_propagation/1`. The page's address is
+      # shown whole: it is a public page, approved by an admin of the site.
+      endpoint_url: readback_endpoint(check),
+      page_url: check.url,
+      expected_revision: check.expected_revision,
+      withdrawal_condition: check.withdrawal_condition,
+      transitioned_at: check.transitioned_at,
+      acknowledged_at: check.acknowledged_at,
+      outcome: KilnCMS.Readback.outcome(check),
+      state: check.state,
+      verified_at: check.verified_at,
+      settled_at: check.settled_at,
+      next_look_at: check.next_look_at,
+      elapsed: KilnCMS.Readback.elapsed(check),
+      looks: check.looks,
+      observations:
+        Enum.map(
+          check.observations,
+          &Map.take(&1, [:at, :state, :reason, :http_status, :seen_revision, :queue_delay_ms])
+        ),
+      address_last_showed: check.last_evidence
+    }
+  end
+
+  defp readback_endpoint(%{endpoint: %{url: url}}) when is_binary(url),
+    do: KilnCMS.Webhooks.display_url(url)
+
+  defp readback_endpoint(%{delivery: %{endpoint_url: url}}) when is_binary(url),
+    do: KilnCMS.Webhooks.display_url(url)
+
+  defp readback_endpoint(_check), do: nil
 
   @doc false
   # The chain's verdict on ONE version (#1928): the document's own verdict

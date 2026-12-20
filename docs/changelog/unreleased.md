@@ -71,8 +71,8 @@ carries the reasoning.
 <a id="readback-checks-upgrade"></a>
 
 - **A deployment that sets its own Oban `queues:` list must add `readback: 3`, or no read-back check or sweep runs (part of #3951).** A deployment that keeps the list in `config/config.exs` has the queue already.
-  - **Add it even if you approve no target.** The sweep is scheduled on every install, so without the queue one job that never runs builds up in `oban_jobs` every ten minutes. With a target approved, checks are opened and acknowledged, and nobody ever looks at a page. See *Your own Oban `queues:` list* in [deploy.md](../deploy.md).
-  - **Pool size.** The default queue limits now add up to 60, where [performance.md](../performance.md) used to say 53: 3 of that is the new queue, and the rest is queues earlier releases added. The new queue is idle, apart from the sweep, until a target exists.
+  - **Add it even if you approve no page address.** The sweep is scheduled on every install, so without the queue one job that never runs builds up in `oban_jobs` every ten minutes. With an address approved, checks are opened and acknowledged, and nobody ever looks at a page. See *Your own Oban `queues:` list* in [deploy.md](../deploy.md).
+  - **Pool size.** The default queue limits now add up to 60, where [performance.md](../performance.md) used to say 53: 3 of that is the new queue, and the rest is queues earlier releases added. The new queue is idle, apart from the sweep, until an address is approved.
   - **Migration.** One migration creates `readback_targets` and `readback_checks`, and changes no existing table.
   - **New setting.** [`KILN_READBACK_SWEEP_CRON`](../environment-variables.md#read-back-checks-3951) says when the sweep runs (`*/10 * * * *`). It picks up checks whose webhook or job was lost and makes no outbound request. `false` turns it off: checks still run, but one that loses its place stays open.
   - **Rolling deploy.** A node on the previous release knows nothing of checks. If it delivers the webhook of a check, the sweep on an upgraded node picks the check up.
@@ -92,42 +92,17 @@ carries the reasoning.
 
 <a id="readback-checks"></a>
 
-- **Read-back checks: after a consumer's endpoint acknowledges a change, Kiln can look at the page that site serves and record whether the change is there (part of #3951).** A 2xx says only that a webhook was received; a site can answer 200 and keep serving the old page. This release has the engine. **Nothing is checked, and no page is requested, until an admin approves a target,** and the admin form, the results panel, the export, the report command and the user guide are still to come.
-  - **What is checked.** A publish (or bringing a document back from the trash live), an edit of a live document and a withdrawal (unpublishing, archiving or trashing a live document), each once per approved target. Documents only members can read, or behind a passphrase, are not checked, because Kiln asks as an anonymous visitor.
-  - **What the page must carry.** `<meta name="kiln-revision" content="<document id>@<updated_at>">`, with `updated_at` copied from the content the page was rendered from (for the `json` artifact, [its own `updated_at`](#artifact-updated-at)). A page without the tag is recorded as `unsupported`, never as verified.
+- **Page checks (read-back checks): after a consumer's endpoint acknowledges a change, Kiln can request the page that site serves and record whether the change is there (#3973, #3975, #3951).** A 2xx says only that a webhook was received; a site can answer 200 and keep serving the old page. **Nothing is requested until an admin approves a page address.** The guide is [Check that the page really changed](../webhooks.md#check-that-the-page-really-changed).
+  - **Approve an address.** On **Webhooks**, each Kiln-format endpoint has a **Page checks** section. **Add a page address** takes a content type, an address such as `https://www.example.com/{locale}/blog/{slug}`, and what the site does with a withdrawn page. A warning names the events the endpoint isn't sent, since those changes go unchecked. A save, or **Switch on**, is refused if another admin changed the address meanwhile. **Switch off** always works.
+  - **What the page must carry.** `<meta name="kiln-revision" content="<document id>@<updated_at>">`, with `updated_at` copied from the content the page was rendered from (for the `json` artifact, [its own `updated_at`](#artifact-updated-at)). A page without the tag reads **Can't tell**, never **Change seen**.
+  - **What is checked.** A publish (or bringing a document back from the trash live), an edit of a live document and a withdrawal (unpublishing, archiving or trashing a live document), each once per approved address. Documents only members can read, or behind a passphrase, are not checked, because Kiln asks as an anonymous visitor.
   - **When Kiln looks.** A few seconds after the 2xx, then at growing intervals until the page is right: ten looks over about two hours, plus one when the tenth is the first to find a withdrawn page gone. It sends one plain `GET` with no cookie or credential, follows no redirect, reads at most 256 KB, gives up after 30 seconds and sends each host at most one request every two seconds per node.
-  - **What proves a withdrawal.** By default (`:gone`) the page must answer 404 or 410 twice, at least 30 seconds apart, at an address where an earlier check saw this document. With `:marker`, the page must carry `<document id>@withdrawn` instead.
-  - **What is recorded.** One `KilnCMS.CMS.ReadbackCheck` per target and change, with its state (`waiting`, `acknowledged`, `verified`, `stale`, `unreachable`, `unsupported`, `not_delivered` or `superseded`) and each look's time, HTTP status and reason. Never the page's content. Only admins of the site can read checks, and no person can write one. They are kept for 90 days (`config :kiln_cms, :readback, retention_days:`, compile-time), except the few a later withdrawal needs as proof of an address.
-  - **What it can't see.** `verified` means one request from Kiln's server got the right page; a CDN region, a browser cache or an open tab may still differ. A change that re-fires a document without writing it, such as an edit to an embedded fragment, opens no check.
-  - **Approving a target today** takes code, from a release shell (`bin/kiln_cms remote`) as an admin of the site. The endpoint must use Kiln's own format and subscribe to the type's events. The address must be `https`, on the default port, with `{slug}` or `{id}` in its path (`{locale}` is allowed too):
-
-    ```elixir
-    alias KilnCMS.{Accounts, CMS}
-
-    site = Accounts.default_org_id()
-    admin = Accounts.get_user_by_email!("you@example.com", authorize?: false)
-
-    endpoint =
-      CMS.list_webhook_endpoints!(actor: admin, tenant: site)
-      |> Enum.find(&(&1.url == "https://www.example.com/webhooks/kiln"))
-
-    CMS.create_readback_target!(
-      %{
-        endpoint_id: endpoint.id,
-        document_type: "page",
-        url_template: "https://www.example.com/{locale}/{slug}",
-        withdrawal_condition: :gone
-      },
-      actor: admin,
-      tenant: site
-    )
-
-    # After the next publish:
-    CMS.list_readback_checks!(actor: admin, tenant: site)
-    ```
-
-    `CMS.update_readback_target/3` with `%{active: false}` switches it off. One target covers one endpoint and one content type.
-  - A staging scrub switches a clone's targets off (`readback_targets_deactivated`), so a clone never requests production's pages.
+  - **What proves a withdrawal.** Either the page answers 404 or 410, twice and at least 30 seconds apart, at an address where Kiln last saw this document; or, where that was agreed, it carries `<document id>@withdrawn`. [ADR 0119](../decisions/0119-a-consumers-page-is-verified-only-by-a-revision-marker-it-shows-and-a-missing-marker-is-never-proof.md) says why a missing marker is never proof.
+  - **Where the results are.** The item's governance page has **What consumer pages showed**: the newest 50 checks with their result, every look and the time taken as a range. The JSON export has them all as `readback_checks`; the CSV has none. `mix kiln.propagation` prints a `read-back` line per kind of change, `--kind update` for live edits included. Each check that ends emits `[:kiln_cms, :readback, :settled]` ([observability.md](../observability.md#read-back-checks)).
+  - **What it can't see.** Each look is one anonymous request from Kiln's server; a CDN region, a browser cache or an open tab may still differ. A change that re-fires a document without writing it, such as an edit to an embedded fragment, opens no check. A redelivered webhook doesn't start a check again.
+  - **What is kept.** Each look's time, HTTP status, reason and revision, never the page's content. Only admins of the site can read checks, and no person can write one. They are kept for 90 days (`config :kiln_cms, :readback, retention_days:`, compile-time), except the few a later withdrawal needs as proof of an address.
+  - **Refused addresses, in your language.** The messages for a refused web address are now translated into Spanish and French, on the endpoint's URL as well.
+  - A staging scrub switches a clone's addresses off (`readback_targets_deactivated`), so a clone never requests production's pages.
   - See the [upgrade note](#readback-checks-upgrade).
 
 <a id="backups-encrypted-at-creation"></a>

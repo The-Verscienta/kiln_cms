@@ -410,7 +410,7 @@ build if a resource is ever registered without that authorizer.
   never sees. `KilnCMS.SafeFetch` packages that plus a streaming byte cap, since
   an attacker-influenced response has an attacker-influenced *length* too.
   Since #753 there is exactly one implementation: every caller that fetches a
-  URL the *content* chose — webhook delivery, oEmbed, link checking, federation,
+  URL the *content* chose — webhook delivery, read-back checks, oEmbed, link checking, federation,
   social posting, portability import, Unsplash import (#1653) — goes through
   `SafeFetch`. A new caller
   reaching for `Req` directly, or copying its `connect_options`, is the bug that
@@ -1478,6 +1478,50 @@ see [bot-budgets.md](bot-budgets.md).
   validation errors carry no full URL either. The URL is still stored in the
   clear, in the endpoint and in each delivery row, so a database dump or
   backup holds it.
+
+### Read-back checks (#3951)
+
+After an endpoint acknowledges a change, Kiln requests the consumer's page and
+records what it showed (`KilnCMS.Readback`,
+[guide](webhooks.md#check-that-the-page-really-changed)). This is one more
+address the server dials because someone typed it.
+
+- **Who chooses it.** An admin of the site, per endpoint and content type
+  (`KilnCMS.CMS.ReadbackTarget`). It is on no API or MCP tool, and with no
+  target no request is made. The pipeline's system actor can only read a target.
+  A save or a **Switch on** is refused when the stored address, condition or
+  switch is not the one the admin was shown, so nobody approves an address
+  another admin swapped in. **Switch off** is never refused for that.
+- **What content can add.** Only the document's slug, locale and id, into the
+  path, percent-encoded; `.` and `..` are refused. The host is literal, and
+  user info, a port other than 443, a query string and a fragment are refused
+  on save. The address is never taken from a payload or from anything the page
+  says.
+- **SSRF.** `SafeUrl` checks the host on save, and `SafeFetch` checks it again
+  on every request and connects to the address it checked. Private, loopback,
+  link-local and metadata addresses are refused, no setting opens a private
+  host, and no redirect is followed.
+- **What is sent.** An anonymous `GET` with the user agent `KilnCMS-ReadBack`:
+  no cookie, credential, signature or query string.
+- **What comes back.** At most 256 KB is read, for the `kiln-revision` meta
+  tags only. What is stored is the HTTP status, one of a fixed list of reasons
+  and, when the page named this document at a revision Kiln could have issued,
+  that revision. Never the body, a header, a redirect's target, another
+  document's id or an error's text.
+- **Bounded.** At most 11 looks per check over about two hours, 30 seconds for
+  each whole request, one request per host every two seconds per node, and a
+  queue of three workers. The target and the document are read again before
+  every look, so removing an address or switching it off stops the requests.
+- **Who sees it.** Admins of the site, on the governance page and in its JSON
+  export. No person can write or delete a result.
+- **A page can claim what it likes.** The marker is the consumer's own
+  statement. A site that puts the current revision on an old page is recorded
+  as verified. The check catches stale caches, failed builds and forgotten
+  pages, not a consumer that lies.
+- **Residual.** A site admin can have the server request any public `https`
+  page on the default port and learn its status. Anyone with a browser can do
+  the same, except where the other site trusts Kiln's outbound address.
+  Don't let a firewall allow list stand in for a sign-in there.
 
 ### oEmbed resolution (`OEMBED_ENABLED`, #489)
 - **Content choosing the destination** — prevented by design. Kiln does **not**
@@ -3903,7 +3947,7 @@ SEO drafting, and the breached-password check (`api.pwnedpasswords.com`, a
 fixed host, 5-character hash prefix only, through `SafeFetch`; below),
 all make outbound requests to *operator-configured or fixed*
 endpoints, not user-supplied ones — so they are not SSRF vectors in the way
-webhooks are. The exceptions are a site's own SMTP relay (#1322) and AI
+webhooks and read-back checks are. The exceptions are a site's own SMTP relay (#1322) and AI
 endpoint (above), which are tenant-chosen and SSRF-checked, and
 `KilnCMS.Unsplash`: its API host is fixed, but the image URL an import downloads
 comes from Unsplash's response, so every Unsplash request goes through

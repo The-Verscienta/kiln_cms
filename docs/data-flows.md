@@ -83,6 +83,7 @@ your deployment.
 | Fediverse followers | `federation_followers` | Yes | One row per remote account following a site (#491): its actor URI, its inbox and shared inbox URIs, when it followed and its delivery counters. An actor URI names a person on another server. Removed when that account sends `Undo{Follow}`, when an admin blocks it or its instance, and after 12 deliveries to it fail in a row; at most 50,000 per site. Published only as a count (`GET /actor/followers`). Not touched by erasure: a follower is not an account here. Purged by the staging scrub. The block list (`federation_blocks`: an actor URI or a host, and a reason) is moderation data and is kept by the scrub. See [ActivityPub federation](federation.md#delivery). |
 | Fediverse delivery log | `federation_deliveries` | Pseudonymous | One row per activity per distinct inbox (#2753; followers on an instance with a shared inbox share one row): the inbox URI, the follower it was for when only one follower used that inbox, the activity as sent (published content), the document's id, the state, the attempts and the last error. Deleted 30 days after it was written (fixed). Not touched by erasure. Purged by the staging scrub. |
 | Webhook delivery log | `webhook_deliveries` | Yes | One row per delivery: the event, a snapshot of the endpoint URL, and the **payload as sent**, which for `form.submitted` is the submission, for `membership.*` the member's email address and user id, and for `security.*` user ids and an IP network or address (see [Webhooks](#webhooks-opt-in-per-endpoint)). Deleted 30 days after it was written; the window is `config :kiln_cms, :webhooks, delivery_retention_days:`, read at compile time, so changing it needs a rebuild. A failed retraction (#1926) is kept, and its payload is cut to the document's identity at the same age. No row can be deleted before then ([#2994](https://github.com/The-Verscienta/kiln_cms/issues/2994)), and erasure does not rewrite the log. Purged by the staging scrub. |
+| Read-back checks | `readback_checks`, `readback_targets` | No | What a consumer's page showed Kiln after a webhook (#3951). A target is the page address template an admin approved. A check has the document's id and type, the page's address (with its slug), the revision expected, and for each look the time, the HTTP status, a reason from a fixed list and the revision shown. Never the page's content, a header or a visitor. Admin-only; no person can write a check. See [Read-back checks](#read-back-checks-opt-in-per-page-address). |
 | Queued jobs | `oban_jobs` | Yes (transient) | A background job's args, mostly ids. Account mail (sign-in links, password resets, second-factor and security notices, registration mail) carries the recipient's address in the clear, the id of the account it is for, and the message sealed until the job finishes. Form mail and workflow and task mail queued by this release carry ids only; jobs queued by an earlier release can carry the form data (no longer read: cancelled, #3445), or the address, title, actor name and excerpt or note. Automation jobs carry the event's document, sealed. Oban's Pruner deletes a row 7 days after the job finishes. Private keys are dropped when the job finishes and by a daily scrub, and erasure withholds the account's mail still waiting to run (its address and message removed) and strips the address from finished mail jobs. Purged by the staging scrub. See [Job args retention](#job-args-retention). |
 | Entitlement audit trail | `billing_membership_events` | Pseudonymous | Status transitions and the audience delta, with the causing provider event id (none for a transition the hourly reconcile applied, whose `metadata` says `{"source": "reconcile"}`, #3304). `actor_id` nulled on erasure. |
 | Recorded payment webhooks | `billing_webhook_events` | Yes (transient) | The provider's full event payload, which can carry a customer email, name and amounts. A settled event (`processed` or `ignored`) is deleted 30 days after it was received (`KILN_BILLING_WEBHOOK_EVENT_RETENTION_DAYS`, at least 7; daily, `KILN_BILLING_WEBHOOK_PURGE_CRON`, #3303). An unsettled or given-up event is kept until an operator resolves it. Also deleted by the staging scrub. |
@@ -150,6 +151,25 @@ trail and its exports, notices and logs show them masked
 
 - **Disable:** delete the webhook endpoint(s) in `/editor/webhooks` (admin only).
   No endpoints configured ⇒ nothing is sent.
+
+### Read-back checks (opt-in, per page address)
+
+When an admin approves a page address under an endpoint's **Page checks**, Kiln
+requests that public page after each webhook the endpoint answers, to see
+whether the change is there
+([how it works](webhooks.md#check-that-the-page-really-changed)). The host sees
+the server's IP address, the user agent `KilnCMS-ReadBack` and the page's
+address, which holds the document's slug or id and its locale. **No content, personal
+data, cookie or credential is sent.** The request is a plain `GET`, made for up
+to 11 looks per change over about two hours, through the same SSRF guard as webhooks.
+
+Kiln keeps the result, never the page's content: see *Read-back checks* under
+[What personal data we store](#what-personal-data-we-store) and
+*Retention & automated purge*. Members-only and passphrase-locked
+documents are not checked.
+
+- **Disable:** press **Switch off** or **Remove** on the address in
+  `/editor/webhooks` (admin only). No address approved ⇒ nothing is requested.
 
 ### Form redirects (opt-in, per form)
 
@@ -377,6 +397,7 @@ default and run `:prune_expired` ([policy matrix](policy-matrix.md)).
 | Spam form submissions | 30 days since the submission arrived | `FormSubmission` `:prune_spam` (`35 3 * * *`) | `config :kiln_cms, :forms, spam_retention_days: 30` (compile-time) |
 | Form submissions, every status (#2265) | kept forever unless set: the form's own `retention_days`, else the site default (`FormRetentionSettings`), counted from when the submission arrived | `KilnCMS.Forms.RetentionWorker`, an Oban worker running `FormSubmission` `:prune_expired` for each form of each site (`40 3 * * *`), 1,000 rows per transaction (#3813) | per form on its **General** tab and per site on **Forms → Form settings**; the schedule is `KILN_FORM_RETENTION_CRON` (`false` turns it off) |
 | Webhook delivery log | 30 days since the delivery was written; a failed retraction is kept | `WebhookDelivery` `:prune_deliveries` (`20 3 * * *`) | `config :kiln_cms, :webhooks, delivery_retention_days: 30` (compile-time) |
+| Read-back checks | 90 days since the change; kept longer: the newest check that saw each document at its address, and what later contradicts it | `ReadbackCheck` `:prune_readback_checks` (`40 3 * * *`) | `config :kiln_cms, :readback, retention_days: 90` (compile-time) |
 | Payload of a kept failed retraction | cut to the document's identity 30 days after the delivery was written | `WebhookDelivery` `:scrub_retraction_payloads` (`25 3 * * *`) | the same `delivery_retention_days` |
 | Fediverse delivery log | 30 days since the delivery was written | `Federation.Delivery` `:prune_deliveries` (`40 3 * * *`) | — (fixed) |
 | Rate-limit and sign-in counters | the counter's window (one minute to six hours); a failed-sign-in tally one hour longer | `ThrottleCounter` `:prune` (`*/5 * * * *`) | — (fixed by each budget's window) |
@@ -1108,6 +1129,8 @@ the origin. For a funnel goal the goal page is the funnel's *final step*.
 
 - [ ] Reviewed configured webhook endpoints (`/editor/webhooks`), Slack-format
       ones included: their messages live in the chat workspace.
+- [ ] Reviewed the page addresses approved for read-back checks (**Page checks**,
+      `/editor/webhooks`).
 - [ ] Reviewed the other sites forms may redirect to
       (`/editor/forms/settings`) and checked what those sites collect
       ([Form redirects](#form-redirects-opt-in-per-form)).

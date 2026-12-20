@@ -199,7 +199,8 @@ whether the deployment submits at all. See [IndexNow](seo.md#indexnow).
 ### read-back checks (#3951)
 
 A read-back check looks at a consumer's page after its webhook is acknowledged.
-None runs until an admin approves a target, so there is no variable to turn the
+None runs until an admin approves a page address
+([how](webhooks.md#approve-a-page-address)), so there is no variable to turn the
 feature on or off.
 
 | Variable | Default | Purpose | Where it's read |

@@ -692,7 +692,9 @@ fired, so a fetch made straight away can still get the previous body.
 If your page states which version it shows, copy the value from the artifact
 you rendered. Don't take it from the webhook, or from the `updated_at` that
 `/api/sync` puts beside the artifact: those describe the document, and the body
-you hold may be older.
+you hold may be older. Put it in a `kiln-revision` meta tag and Kiln can check,
+after each change, that your page shows it
+([Add the marker to your pages](webhooks.md#add-the-marker-to-your-pages)).
 
 **What it does not tell you.** It is a last-write time, not a content
 revision:

@@ -2188,7 +2188,9 @@ under the `AshObanInteraction` bypass.
 
 A read-back target (#3951) is an admin's approval for Kiln to fetch one page
 address per webhook endpoint and content type; the endpoint and the target must
-both belong to the request's site. What the pages then showed is written by the
+both belong to the request's site. An update is refused when the stored address,
+condition or switch is no longer what the admin was shown, unless it only
+switches the target off. What the pages then showed is written by the
 webhook pipeline's system actor alone, and no person can write or delete a
 result. The `prune_readback_checks` AshOban trigger runs under the
 `AshObanInteraction` bypass.

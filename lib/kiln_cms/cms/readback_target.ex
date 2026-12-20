@@ -11,13 +11,16 @@ defmodule KilnCMS.CMS.ReadbackTarget do
 
   Managed by the admins of the site only, like the endpoint it belongs to. It
   is on no API. The endpoint and the content type are fixed at create: another
-  pair is another target.
+  pair is another target. An update is refused when the target is no longer the
+  one the admin was shown (`KilnCMS.CMS.Changes.ReadbackTargetUnchanged`).
   """
   use Ash.Resource,
     domain: KilnCMS.CMS,
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer],
     extensions: [AshAdmin.Resource]
+
+  use Gettext, backend: KilnCMSWeb.Gettext
 
   admin do
     resource_group :system
@@ -53,6 +56,7 @@ defmodule KilnCMS.CMS.ReadbackTarget do
       accept [:url_template, :withdrawal_condition, :active]
       validate KilnCMS.CMS.Validations.ReadbackUrlTemplate
       validate KilnCMS.CMS.Validations.ReadbackTargetInRequestOrg, before_action?: true
+      change KilnCMS.CMS.Changes.ReadbackTargetUnchanged
     end
 
     destroy :destroy do
@@ -136,6 +140,9 @@ defmodule KilnCMS.CMS.ReadbackTarget do
   end
 
   identities do
-    identity :unique_endpoint_type, [:endpoint_id, :document_type]
+    identity :unique_endpoint_type, [:endpoint_id, :document_type] do
+      field_names [:document_type]
+      message dgettext_noop("errors", "already has a page address for this endpoint")
+    end
   end
 end

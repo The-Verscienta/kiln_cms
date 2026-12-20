@@ -187,7 +187,7 @@ defmodule KilnCMS.Readback.CheckWorker do
 
     case CMS.record_readback_look(check, attrs, Readback.opts(check.org_id)) do
       {:ok, %{settled_at: nil}} -> {:snooze, seconds(delay)}
-      {:ok, _settled} -> :ok
+      {:ok, settled} -> Readback.report_settled(settled)
       {:error, error} -> if Readback.stale?(error), do: :ok, else: {:error, error}
     end
   end

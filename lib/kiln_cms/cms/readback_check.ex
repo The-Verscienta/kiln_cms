@@ -228,10 +228,11 @@ defmodule KilnCMS.CMS.ReadbackCheck do
     end
 
     # Too long ago for a look to mean anything. The state stays what it was:
-    # nothing was seen that would change it.
+    # nothing was seen that would change it. With the moment of the 2xx when
+    # that was only found out now.
     update :expire do
       require_atomic? false
-      accept []
+      accept [:acknowledged_at]
 
       change fn changeset, _context ->
         state = changeset.data.state
@@ -442,13 +443,16 @@ defmodule KilnCMS.CMS.ReadbackCheck do
              )
     end
 
+    # No address is an address here: of two checks that could not tell theirs,
+    # the newer says all the older did.
     has_many :newer_at_address, __MODULE__ do
       no_attributes? true
       public? false
 
       filter expr(
                target_id == parent(target_id) and document_id == parent(document_id) and
-                 transitioned_at > parent(transitioned_at) and url == parent(url)
+                 transitioned_at > parent(transitioned_at) and
+                 not is_distinct_from(url, parent(url))
              )
     end
   end
