@@ -192,6 +192,7 @@ curl -s 'https://cms.example.com/api/content/recipe/pancakes?fields=title,slug,c
   `custom_fields`, `custom_fields_plain`, `custom_fields_portable`, `social`
   for a share sheet's link preview
   ([the `social` object](headless-consumer-guide.md#link-previews-the-social-object)),
+  `updated_at` ([Tell how recent an artifact is](headless-consumer-guide.md#tell-how-recent-an-artifact-is)),
   and any other key the artifact carries) plus
   **`custom_fields.<name>`** for one custom field. `custom_fields` on its own
   keeps all of them.
@@ -480,7 +481,7 @@ The leniency rules above still apply: give the generated block and document
 unions a fallback for an unknown tag if your generator can, because a Kiln
 upgrade or a plugin can add a block kind your binary has never seen.
 
-`info.version` is the fired-artifact format version (`"4"` today), not the
+`info.version` is the fired-artifact format version (`"5"` today), not the
 Kiln version, so it moves only when the delivered shape does.
 
 ### Fail CI when the models are stale

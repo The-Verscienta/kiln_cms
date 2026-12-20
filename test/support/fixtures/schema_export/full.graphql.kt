@@ -3,7 +3,7 @@
 // The `:json` fired-artifact shape served by
 // `GET /api/content/:type/:slug?surface=json`.
 //
-// Artifact format version: 4
+// Artifact format version: 5
 //
 // Needs the kotlinx.serialization compiler plugin and
 // `org.jetbrains.kotlinx:kotlinx-serialization-json`. Decode with `KilnJson`.
@@ -634,6 +634,8 @@ public data class PageDocument(
     public val social: Social? = null,
     public val title: String? = null,
     public val type: String,
+    /** When the document was last written, in the webhook payload's `updated_at` format. It can be later than the last webhook's value, so compare with "at or after", never equality. Not a content revision: it can move without the content changing, and the body can change without it moving (an embedded fragment, a computed field, a setting); use the ETag to detect a changed body. Absent on a point-in-time read (`?as_of=`) and on an artifact fired before format version 5. */
+    @SerialName("updated_at") public val updatedAt: String? = null,
 ) : Document {
     @Serializable
     public data object CustomFields
@@ -671,6 +673,8 @@ public data class PostDocument(
     public val social: Social? = null,
     public val title: String? = null,
     public val type: String,
+    /** When the document was last written, in the webhook payload's `updated_at` format. It can be later than the last webhook's value, so compare with "at or after", never equality. Not a content revision: it can move without the content changing, and the body can change without it moving (an embedded fragment, a computed field, a setting); use the ETag to detect a changed body. Absent on a point-in-time read (`?as_of=`) and on an artifact fired before format version 5. */
+    @SerialName("updated_at") public val updatedAt: String? = null,
 ) : Document {
     @Serializable
     public data class CustomFields(
@@ -843,6 +847,8 @@ public data class ReviewDocument(
     public val social: Social? = null,
     public val title: String? = null,
     public val type: String,
+    /** When the document was last written, in the webhook payload's `updated_at` format. It can be later than the last webhook's value, so compare with "at or after", never equality. Not a content revision: it can move without the content changing, and the body can change without it moving (an embedded fragment, a computed field, a setting); use the ETag to detect a changed body. Absent on a point-in-time read (`?as_of=`) and on an artifact fired before format version 5. */
+    @SerialName("updated_at") public val updatedAt: String? = null,
 ) : Document {
     @Serializable
     public data class CustomFields(

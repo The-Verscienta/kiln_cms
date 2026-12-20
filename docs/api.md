@@ -1413,6 +1413,10 @@ Every response is `{"items": […], "cursor": "…", "has_more": bool,
 ```
 
 `artifact` is exactly what `GET /api/content/:type/:slug?surface=…` serves.
+The `json` artifact carries an `updated_at` of its own, and it can differ from
+the one beside it: the outer value is the document's now, the inner one is the
+document's when that body was fired. To say which version you render, use the
+inner one ([Tell how recent an artifact is](headless-consumer-guide.md#tell-how-recent-an-artifact-is)).
 `latest_edit_severity` (`critical` / `notable` / `routine`) and `latest_edit_at`
 say how much the document's latest edit to a safety-relevant field mattered and
 when it was made; both are `null` when it has none. They sit beside the
@@ -1903,6 +1907,11 @@ Notable properties:
   is optional: an artifact fired before `format_version` 4 lacks it until it
   is re-fired. Inside it, `title` is required (a string or `null`) and
   `description` and `image` are present only when set;
+- `updated_at`, when the document was last written
+  ([Tell how recent an artifact is](headless-consumer-guide.md#tell-how-recent-an-artifact-is)),
+  is an optional `date-time` string, never `null`: an artifact fired before
+  `format_version` 5 lacks it until it is re-fired, and a point-in-time read
+  (`?as_of=`) never has it;
 - a `required: true` block field is listed in `required` (the key is always
   present) **and** is non-nullable — a container child now runs through the
   same Ash cast a top-level block does (#935), so a nested block cannot carry

@@ -22,6 +22,10 @@ default, `json_ld`, `web`), plus response headers:
 - `x-kiln-as-of` — the moment requested.
 - `x-kiln-published-at` — the **effective publish time** of the version served.
 
+A historical `json` body has no `updated_at`, unlike a live one: version history
+does not record it, and today's value would be wrong for that date. Use
+`x-kiln-published-at` instead.
+
 `400 invalid_as_of` for an unparseable date, and two distinct 404s:
 
 - `not_published` — nothing had been published by that moment.
