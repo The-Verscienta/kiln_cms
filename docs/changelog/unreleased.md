@@ -60,7 +60,7 @@ carries the reasoning.
 
 <a id="artifact-updated-at-upgrade"></a>
 
-- **Fired `json` artifacts move to `format_version` 5 (a new `updated_at` key), so each published document is re-fired after the deploy, when it is first read. On a large site, run `mix kiln.refire_all` off-peak instead of waiting for reads (part of #3951).** No migration, no new setting.
+- **Fired `json` artifacts move to `format_version` 5 (a new `updated_at` key), so each published document is re-fired after the deploy, when it is first read. On a large site, run `mix kiln.refire_all` off-peak instead of waiting for reads (#3970, part of #3951).** No migration, no new setting.
   - **How documents converge.** The first read of an older artifact still serves the old body and queues a re-fire behind it. A document nobody reads keeps its old artifact. `mix kiln.refire_all` (on a release, `/app/bin/kiln_cms rpc "KilnCMS.Firing.Sweep.run()"`) re-fires every published document up front. Wait until every node runs this release: a node on the old one writes version 4 again ([Re-render published content after an upgrade](../releasing.md#re-render-published-content-after-an-upgrade)).
   - **The firing queue.** These re-fires share the `firing` queue with editors' publishes, at the same priority. On a large site a backlog, from reads or from the sweep, can delay when a new publish reaches the artifact. Run the sweep off-peak, and watch it drain with `KilnCMS.Firing.Sweep.pending()`.
   - **Before a static export,** run the sweep and wait for it to finish. An export copies the stored artifacts, so one made earlier writes the old bodies ([static-export.md](../static-export.md)).
@@ -72,7 +72,7 @@ carries the reasoning.
 
 <a id="artifact-updated-at"></a>
 
-- **The fired `json` artifact carries `updated_at`: when its document was last written, in the webhook payload's format (part of #3951).** A site that renders the artifact had nothing in the body to say how recent it was. It can now check that a body it fetched includes the edit a webhook announced, with the steps in [Tell how recent an artifact is](../headless-consumer-guide.md#tell-how-recent-an-artifact-is).
+- **The fired `json` artifact carries `updated_at`: when its document was last written, in the webhook payload's format (#3970, part of #3951).** A site that renders the artifact had nothing in the body to say how recent it was. It can now check that a body it fetched includes the edit a webhook announced, with the steps in [Tell how recent an artifact is](../headless-consumer-guide.md#tell-how-recent-an-artifact-is).
   - **Compare with "at or after".** The value can be later than the last webhook's, because some writes move it without sending one (a saved working copy, for example).
   - **It is not a content revision.** It can move while the content stays the same, and the body can change while it stays the same (an embedded fragment, a computed field, a setting). The `ETag` is what detects a changed body.
   - **It is optional.** A point-in-time read (`?as_of=`) never has it, and an artifact fired before this release lacks it until it is re-fired. It is never `null`. `GET /api/schema`, the exported types and the JavaScript client's `ArtifactDocument` declare it that way.
