@@ -936,7 +936,7 @@ holds nobody
 
 **Your own Oban `queues:` list.** A deployment that builds Oban's `queues:`
 itself rather than keeping `config/config.exs`'s must add each queue a
-release introduces, or that queue's jobs are accepted and never run. Four
+release introduces, or that queue's jobs are accepted and never run. Six
 are easy to miss because nothing visible waits on them:
 
 - `backup_steps: 1` (1.9): every in-app backup step. Without it a backup
@@ -958,8 +958,13 @@ are easy to miss because nothing visible waits on them:
   ([Backups before risky operations](backups.md#backups-before-risky-operations-2228)).
   Without it those operations are accepted and never run. Each job holds its slot while it waits for its backup,
   up to 2 hours (its timeout is 150 minutes), so the queue stays narrow.
+- `readback: 3`: the read-back checks, which look at a consumer's page after
+  its webhook is acknowledged, and the sweep that picks up lost ones. Without
+  it no page is ever looked at. Add it even if no read-back target is approved:
+  the sweep is queued every ten minutes on every install, and those jobs would
+  pile up.
 
-The first three are concurrency 1 and `backup_operations` is 3; if you size
+`backup_operations` and `readback` are concurrency 3 and the rest 1; if you size
 `POOL_SIZE` as the sum of queue limits plus web traffic, add that many. The per-directory backup queues,
 `backup_dir_<id>`, are started at runtime and need no entry (add one more
 connection for the one each node runs;

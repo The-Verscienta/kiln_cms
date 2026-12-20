@@ -75,7 +75,11 @@ defmodule KilnCMS.CMS.Changes.NotifyWebhooks do
             "#{event_prefix(record)}.#{event}",
             payload(payload, record),
             record.org_id,
-            withdraws: changeset.data.state == :published
+            withdraws: changeset.data.state == :published,
+            # Off the action's own record, before `payload/2` re-reads the
+            # row: the revision this write stamped, and the address the
+            # document was live under (#3951).
+            transition: KilnCMS.Readback.transition(changeset, record, event)
           )
         end
 

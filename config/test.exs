@@ -108,6 +108,11 @@ config :kiln_cms, KilnCMS.Accounts.SignInVelocity, enabled: false
 config :kiln_cms, KilnCMS.Links.External, req_options: [plug: {Req.Test, KilnCMS.Links.External}]
 config :kiln_cms, KilnCMS.Links.Throttle, per_host: {10_000, 1_000}
 
+# Read-back checks (#3951): off until a test approves a target, and then every
+# look goes to a Req.Test stub. The pacing is widened for the reason above.
+config :kiln_cms, KilnCMS.Readback, req_options: [plug: {Req.Test, KilnCMS.Readback}]
+config :kiln_cms, KilnCMS.Readback.Throttle, per_host: {10_000, 1_000}
+
 # S3 storage adapter: dummy credentials + route ExAws HTTP through a Req.Test
 # stub, so the adapter is exercised end-to-end (signing included) with no live S3.
 config :ex_aws, access_key_id: "test", secret_access_key: "test", region: "us-east-1"
