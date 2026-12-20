@@ -26,7 +26,7 @@ import {hooks as colocatedHooks} from "phoenix-colocated/kiln_cms"
 import topbar from "../vendor/topbar"
 import Sortable from "../vendor/sortable"
 import {FocusTrap} from "./focus_trap"
-import {FormFocus, announceReplaced, carryFocusedValue} from "./form_focus"
+import {FormFocus, announceReplaced, carryFocusedValue, notePatchStart} from "./form_focus"
 import {UtcDatetimeInput} from "./utc_datetime"
 import {initSearchShortcut} from "./search_shortcut"
 import {PasskeyEnroll, PasskeySignIn, initPasskeyStepUp} from "./passkeys"
@@ -1167,6 +1167,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
   params: {_csrf_token: csrfToken},
   hooks: {...colocatedHooks, ...Hooks},
   dom: {
+    onPatchStart: notePatchStart,
     // <details> open/closed is client-side state the server template doesn't
     // track, so a patch (e.g. the editor's per-keystroke validate) would reset
     // every accordion to its rendered default. Keep the user's toggle unless
@@ -1196,7 +1197,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
       // live redirect rebuilds the sidebar rather than updating it.
       if (from.hasAttribute("data-nav-group-toggle")) markNavGroup(to)
       // A focused editor input takes a rebuilt form's value (#3877).
-      if (carryFocusedValue(from, to, document.activeElement)) announceReplaced(from.form)
+      if (carryFocusedValue(from, to)) announceReplaced(from.form)
       if (from.tagName === "DETAILS") {
         const serverOpen = to.hasAttribute("open")
         const prevServerOpen = from.dataset.serverOpen

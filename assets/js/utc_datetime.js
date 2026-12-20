@@ -37,6 +37,7 @@ export const UtcDatetimeInput = {
     this.local = this.el.querySelector("[data-local-input]")
     this.hidden = this.el.querySelector("[data-utc-input]")
     this.form = this.local.form
+    this.reloads = this.form?.dataset.reloads
     this.note()
     this.show()
 
@@ -68,20 +69,39 @@ export const UtcDatetimeInput = {
       if (next === "hold") this.hold(this.nonce)
       // Until "Reload latest" remounts it, however often the line drops.
       this.held = next === "hold"
+      this.unsent =
+        next === "keep" &&
+        !this.local.disabled &&
+        !this.local.validity.badInput &&
+        instant(this.hidden.value) !== instant(savedValue)
       if (next === "adopt") {
         this.hidden.value = savedValue
         this.show()
         if (document.activeElement === this.local) announceReplaced(this.local.form)
       }
+    } else if (instant(this.hidden.value) === instant(savedValue)) {
+      this.held = false
     }
     this.note()
   },
-  // Replaced by the new process's own input, under another id, with a date of
-  // the person's own in it: that one can't be kept, so at least say so.
+  // A whole date the new process never had: sent as if set now, like the text
+  // in `FormFocus`.
+  reconnected() {
+    if (this.unsent) this.hidden.dispatchEvent(new Event("input", {bubbles: true}))
+    this.unsent = false
+  },
+  // Replaced, or taken away, with a date of the person's own in it: that one
+  // can't be kept, so at least say so.
   destroyed() {
-    // Not on leaving the page, nor for a remount within the session.
+    // Not on leaving the page.
     if (!this.nonce || !this.form?.isConnected) return
-    if (formStamp(this.form)?.startsWith(`${this.nonce}-`)) return
+    // Within the session the server has every whole date. Half a one is only
+    // here, and only "Reload latest" has asked whether it may go.
+    if (formStamp(this.form)?.startsWith(`${this.nonce}-`)) {
+      if (this.local.validity.badInput && this.form.dataset.reloads === this.reloads)
+        window.dispatchEvent(new CustomEvent("kiln:date-cleared"))
+      return
+    }
     if (!this.local.validity.badInput && instant(this.hidden.value) === instant(this.saved)) return
     window.dispatchEvent(
       new CustomEvent("kiln:unsent-lost", {detail: {field: this.hidden.name, nonce: this.nonce}})

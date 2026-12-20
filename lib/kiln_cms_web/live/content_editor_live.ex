@@ -404,6 +404,9 @@ defmodule KilnCMSWeb.ContentEditorLive do
     # The stamp and the record of the form the last rebuild replaced, for a
     # report of unsent typing that was on its way meanwhile.
     |> assign(:rebuilt_from, nil)
+    # How often "Reload latest" ran, the one remount the person agreed to lose
+    # a half-typed date to (assets/js/utc_datetime.js).
+    |> assign(:reloads, 0)
     |> assign(:takeover, nil)
     |> assign(:flushing, [])
     # Deep-link focus from an external front end (#355): `?focus=<field>`
@@ -4051,12 +4054,26 @@ defmodule KilnCMSWeb.ContentEditorLive do
       {:noreply,
        socket
        |> load_latest(record)
+       |> update(:reloads, &(&1 + 1))
        |> assign(:caret_field, nil)
        |> put_flash(:info, gettext("Reloaded the latest version."))}
     else
       :gone -> {:noreply, flag_gone(socket)}
       lost -> {:noreply, refuse_for_cards(socket, :reload, lost)}
     end
+  end
+
+  # Half a date can't be sent, so when its input goes the page says only that
+  # it went (assets/js/utc_datetime.js). Changes nothing but the flash.
+  def handle_event("date_cleared", _params, socket) do
+    {:noreply,
+     put_flash(
+       socket,
+       :error,
+       gettext(
+         "A date you had only half typed was cleared, because this page was updated. Check the dates in Settings."
+       )
+     )}
   end
 
   # The strip's two ways out (`CardNotice`). Discard asks each card the strip
@@ -9178,6 +9195,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
         phx-hook="UnsavedGuard"
         data-dirty={to_string(@save_state != :saved or @settings_dirty? or @inline_dirty != %{})}
         data-unsaved-message={gettext("You have unsaved changes. Leave without saving?")}
+        data-reloads={@reloads}
         class="space-y-6"
       >
         <%!-- The form generation the inputs were rendered under (#3284,

@@ -39,8 +39,22 @@ export function fieldName(el) {
 //   `saved`   the last `server` the form had nothing unsaved at
 //   `stamp`   the form generation of these
 //   `base`    the generation whose value the text on screen was typed over:
-//             behind `stamp` once that value changed under unsent typing
+//             behind `stamp` once that value changed under unsent typing, until
+//             the input takes the server's value or the form is saved. The
+//             server having the typing is not enough: it holds it unsaved, and
+//             the next process would know nothing of the conflict.
 const known = new WeakMap()
+
+// The input whose typing the last reconnect kept (`takeKept`).
+let kept = null
+
+// The input LiveView leaves alone in the patch being applied: the one focused
+// as it starts. A patch that moves the form, as one that puts the banner above
+// it does, takes the focus away until the end.
+let focused = null
+export const notePatchStart = () => {
+  focused = document.activeElement
+}
 
 export const formStamp = form => form?.querySelector(STAMP)?.value
 const stampOf = el => formStamp(el.form)
@@ -62,6 +76,10 @@ function stateOf(el) {
   return {server, sent: server, saved: server, stamp, base: stamp}
 }
 
+// The generation to count an input without unsent typing as based on. Not for
+// a patch that follows a reconnect, after which every form looks saved.
+const settled = (el, {base, stamp}) => (base === stamp || isSaved(el) ? stampOf(el) : base)
+
 // Whether the input holds something the server hasn't had. Half a number or
 // half a date reads as an empty value, so `badInput` counts too.
 export function unsent(el) {
@@ -78,14 +96,15 @@ export function unsent(el) {
 export function noteFocus(el) {
   if (!fieldName(el) || el.dataset?.caretField) return
   const state = stateOf(el)
-  const stamp = stampOf(el)
-  known.set(el, unsent(el) ? state : {...state, stamp, base: stamp})
+  known.set(el, unsent(el) ? state : {...state, stamp: stampOf(el), base: settled(el, state)})
 }
 
 // After a patch: a form with nothing unsaved makes its values the saved ones.
 export function noteSaved(el) {
   const state = known.get(el)
-  if (state && isSaved(el)) known.set(el, {...state, saved: state.server})
+  if (!state || !isSaved(el)) return
+  const stamp = stampOf(el)
+  known.set(el, {...state, saved: state.server, ...(unsent(el) ? {} : {stamp, base: stamp})})
 }
 
 // From LiveSocket's `onBeforeElUpdated`, which also runs for the focused input
@@ -96,41 +115,70 @@ export function noteSaved(el) {
 //
 // Not for the copy LiveView patches behind a form that waits for a reply
 // (`isConnected`): that copy comes through here as `to` once the reply is in.
-export function carryFocusedValue(from, to, focused) {
+export function carryFocusedValue(from, to) {
   if (!from.isConnected || !fieldName(from) || from.dataset?.caretField) return false
   const before = stateOf(from)
   const stamp = stampOf(from)
   const server = to.value
   const saved = isSaved(from) ? server : before.saved
+  const rebuilt = before.stamp !== stamp
+  const rejoined = nonceOf(before.stamp) !== nonceOf(stamp)
   if (from !== focused) {
-    known.set(from, {server, sent: server, saved, stamp, base: stamp})
+    const base = rejoined ? stamp : settled(from, before)
+    known.set(from, {server, sent: server, saved, stamp, base})
     return false
   }
 
-  const rebuilt = before.stamp !== stamp
-  const rejoined = nonceOf(before.stamp) !== nonceOf(stamp)
   // What the text on screen stood on, as far as this server process can know.
   const basis = rejoined ? before.saved : before.server
+  //
+  // `saved` can be behind: an autosave the line dropped before the answer to
+  // counts as another person's here, so typing on from it gets a banner it
+  // didn't need. Accepted: the page can't tell the two apart, and nothing is
+  // lost.
   const clean = rejoined
-    ? from.value === server || (from.value === basis && before.base === before.stamp)
+    ? !from.validity?.badInput &&
+      (from.value === server || (from.value === basis && before.base === before.stamp))
     : !unsent(from)
 
   if (clean) {
     const replaced = rebuilt && server !== basis && from.value !== server
     if (rebuilt) from.value = server
-    known.set(from, {server, sent: from.value, saved, stamp, base: stamp})
+    const base = rejoined ? stamp : settled(from, before)
+    known.set(from, {server, sent: from.value, saved, stamp, base})
     return replaced
   }
 
-  if (rebuilt && from.value === server) {
+  if (rebuilt && !rejoined && from.value === server) {
     // The typing was on its way when the form was rebuilt, so the server
     // dropped it; it is only LiveView's copy of this input that still has it.
     known.set(from, {...before, stamp})
   } else {
     const onTop = before.base === before.stamp && (!rebuilt || server === basis)
     known.set(from, {server, sent: server, saved, stamp, base: onTop ? stamp : before.base})
+    if (rejoined && onTop && from.value !== server) kept = from
   }
   return false
+}
+
+// The input whose typing the last reconnect kept over a value nobody changed,
+// once.
+function takeKept(form) {
+  const el = kept
+  kept = null
+  return el?.isConnected && el.form === form ? el : null
+}
+
+// While an element waits for the answer to a push, LiveView patches a copy of
+// it, kept in its private data, and brings that in with the answer. A rejoin
+// (`dropPendingRefs` in its view.ts, 1.2.17) forgets the wait but not the copy,
+// which then goes over the page with the element's next answer: a field back at
+// its value from before the drop, to be posted with the next change.
+function dropUnfinishedPatches(form) {
+  const page = form.closest("[data-phx-session]") || form
+  for (const el of [page, ...page.querySelectorAll("*")]) {
+    if (!el.hasAttribute("data-phx-ref-lock")) delete el.phxPrivate?.["data-phx-ref-lock"]
+  }
 }
 
 // Read out, once, that the focused field changed under the person.
@@ -161,6 +209,7 @@ export const FormFocus = {
     // A date of the person's own that went with the old process's input
     // (assets/js/utc_datetime.js): under a stamp this one doesn't know.
     this.onLost = ({detail: {field, nonce}}) => this.push(field, `${nonce}-`).catch(() => {})
+    this.onCleared = () => this.pushEvent("date_cleared", {}).catch(() => {})
     // After LiveView's own blur handling, which sends the typing first.
     this.onFocusOut = () => setTimeout(() => this.report())
     this.form.addEventListener("focusin", this.onFocusIn)
@@ -171,6 +220,7 @@ export const FormFocus = {
     // stamp's nonce says it is a new one.
     window.addEventListener("phx:update", this.onPatch)
     window.addEventListener("kiln:unsent-lost", this.onLost)
+    window.addEventListener("kiln:date-cleared", this.onCleared)
     noteFocus(document.activeElement)
     this.report()
   },
@@ -180,6 +230,15 @@ export const FormFocus = {
     this.form.removeEventListener("input", this.onInput)
     window.removeEventListener("phx:update", this.onPatch)
     window.removeEventListener("kiln:unsent-lost", this.onLost)
+    window.removeEventListener("kiln:date-cleared", this.onCleared)
+  },
+  // The new process never had the typing this page kept, and leaving the field
+  // would send nothing, so it goes as if typed now: LiveView's debounce then
+  // sends it on a blur too. The replayed form has been answered and the page
+  // patched by now, and the focus of an input the patch hid is still to go.
+  reconnected() {
+    dropUnfinishedPatches(this.form)
+    takeKept(this.form)?.dispatchEvent(new Event("input", {bubbles: true}))
   },
   report() {
     // Still the input after a switch to another window or tab, which blurs it.

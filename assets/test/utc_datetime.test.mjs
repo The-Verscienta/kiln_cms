@@ -35,26 +35,30 @@ test("a new process's date replaces the old one, and nothing the person typed", 
 
 const mounted = (t, value) => {
   const listeners = {}
-  const form = {isConnected: true, stamp: "n-0", querySelector: () => ({value: form.stamp})}
+  const form = {isConnected: true, stamp: "n-0", dataset: {reloads: "0"}, querySelector: () => ({value: form.stamp})}
   const local = {
     form,
     value: "",
     validity: {},
     addEventListener: (name, fn) => (listeners[name] = fn),
   }
-  const hidden = {name: "form[unpublish_at]", value, dispatchEvent: () => {}}
+  const hidden = {name: "form[unpublish_at]", value, dispatchEvent: e => posted.push(e.type)}
   const el = {
     dataset: {formNonce: "n", savedValue: value},
     querySelector: selector => (selector === "[data-local-input]" ? local : hidden),
     addEventListener: () => {},
   }
   globalThis.document = {activeElement: null}
-  globalThis.window = {dispatchEvent: e => sent.push(["lost", e.detail.field, e.detail.nonce])}
+  globalThis.window = {
+    dispatchEvent: ({type, detail}) =>
+      sent.push(type === "kiln:unsent-lost" ? ["lost", detail.field, detail.nonce] : [type]),
+  }
   t.after(() => {
     delete globalThis.document
     delete globalThis.window
   })
   const sent = []
+  const posted = []
   const hook = Object.assign(Object.create(UtcDatetimeInput), {
     el,
     pushEvent: (event, {field, stamp}) => {
@@ -67,7 +71,7 @@ const mounted = (t, value) => {
     el.dataset = {formNonce, savedValue}
     hook.updated()
   }
-  return {hook, form, local, hidden, listeners, patch, sent}
+  return {hook, form, local, hidden, listeners, patch, sent, posted}
 }
 
 test("the kept input shows and posts the new date", t => {
@@ -117,4 +121,55 @@ test("a typed date whose input the new process replaced is reported, an untouche
   assert.deepEqual(sent, [])
   gone("m-0")
   assert.deepEqual(sent, [["lost", "form[unpublish_at]", "n"]])
+})
+
+// The new process never had it, and nothing else would send it.
+test("a whole date kept over one nobody changed is sent as an edit, once", t => {
+  const after = (nonce, saved, {value = TYPED, badInput = false, disabled = false} = {}) => {
+    const {hook, hidden, local, patch, posted} = mounted(t, OLD)
+    hidden.value = value
+    Object.assign(local, {validity: {badInput}, disabled})
+    patch(nonce, saved)
+    hook.reconnected()
+    hook.reconnected()
+    return posted
+  }
+  assert.deepEqual(after("m", OLD), ["input"])
+  assert.deepEqual(after("m", OLD, {value: ""}), ["input"])
+  // Held over a date that changed, the date already saved, or an untouched one.
+  assert.deepEqual(after("m", NEW), [])
+  assert.deepEqual(after("m", TYPED), [])
+  assert.deepEqual(after("m", OLD, {value: OLD}), [])
+  assert.deepEqual(after("m", NEW, {value: OLD}), [])
+  assert.deepEqual(after("m", OLD, {value: "", badInput: true}), [])
+  assert.deepEqual(after("m", OLD, {disabled: true}), [])
+})
+
+test("a held date that was saved after all is no longer held", t => {
+  const {hook, hidden, patch, sent, posted} = mounted(t, OLD)
+  hidden.value = TYPED
+  patch("m", NEW)
+  patch("m", TYPED)
+  sent.length = 0
+  hidden.value = "2099-04-04T10:00:00.000Z"
+  patch("k", TYPED)
+  hook.reconnected()
+  assert.deepEqual(sent, [])
+  assert.deepEqual(posted, ["input"])
+})
+
+test("half a date replaced within the session is said, but not after Reload latest", t => {
+  const {hook, form, hidden, local, sent} = mounted(t, OLD)
+  hidden.value = TYPED
+  hook.destroyed()
+  assert.deepEqual(sent, [])
+  local.validity = {badInput: true}
+  hook.destroyed()
+  assert.deepEqual(sent, [["kiln:date-cleared"]])
+  form.dataset.reloads = "1"
+  hook.destroyed()
+  form.dataset.reloads = "0"
+  form.isConnected = false
+  hook.destroyed()
+  assert.equal(sent.length, 1)
 })

@@ -264,6 +264,9 @@ test.describe("a focused input across another editor's save", () => {
 
         // Still on screen, so the next keystroke sends all of it.
         await page.keyboard.type("!");
+        // With collaboration on only one of the two autosaves, whoever has the
+        // lower user id; the other saves such a field by hand.
+        if (collab) await save(page);
         await expect.poll(() => saved(CITATION)).toBe("Typed by A!");
         expect(await saved(TITLE)).toBe("Title by B");
       } finally {
@@ -351,6 +354,106 @@ test.describe("a focused input across another editor's save", () => {
     expect(await saved(CITATION)).toBe("From B");
   });
 
+  // Typing on sends it, to a process that has stopped saving. The next process
+  // knows nothing of that, so the page has to.
+  test("typing held over a field that changed is held again after a second drop", async ({page}) => {
+    await openPair(page);
+    const input = page.locator(CITATION);
+    await input.click();
+    const restore = await line.cut();
+    await page.keyboard.type("Typed offline");
+    await peerSaves({field: CITATION, value: "From B"});
+    restore();
+    await expect(page.locator("#edit-conflict")).toBeVisible();
+    await page.keyboard.type(", and on");
+    // Past the debounce and its answer.
+    await page.waitForTimeout(1000);
+
+    const before = await stamp(page);
+    (await line.cut())();
+    await expect.poll(() => stamp(page)).not.toBe(before);
+
+    await expect(page.locator("#edit-conflict")).toBeVisible();
+    await page.keyboard.type("!");
+    await holdsAcross(page, () => input.inputValue(), "Typed offline, and on!", {windowMs: 2500});
+    expect(await saved(CITATION)).toBe("From B");
+  });
+
+  // Type while the line is down, and past the debounce, which would otherwise
+  // run out after the line is back and send it.
+  async function typeOffline(page, text) {
+    await page.keyboard.type(text);
+    await page.waitForTimeout(500);
+  }
+
+  // Leaving the field sends nothing by itself: it was typed while there was no
+  // one to send it to.
+  for (const {name, field, nested} of [
+    {name: "a block's field", field: CITATION},
+    {name: "a field inside a column", field: NESTED, nested: true},
+  ]) {
+    test(`${name}: typing kept through a dropped line is saved, though left at once`, async ({
+      page,
+    }) => {
+      await openPair(page, {nested});
+      const before = await stamp(page);
+      await page.locator(field).click();
+      const restore = await line.cut();
+      await typeOffline(page, "Typed offline");
+      restore();
+      await expect.poll(() => stamp(page), {intervals: [20]}).not.toBe(before);
+      await page.keyboard.press("Tab");
+
+      await expect.poll(() => saved(field)).toBe("Typed offline");
+      await expect(page.locator(field)).toHaveValue("Typed offline");
+      await expect(page.locator("#edit-conflict")).toHaveCount(0);
+    });
+  }
+
+  // LiveView patches a copy of an element that waits for the answer to a push,
+  // here the block reporting its focus. With the answer lost, the copy outlived
+  // the reconnect and went over the page with that element's next answer.
+  test("a patch the dropped line left unfinished does not come back later", async ({page}) => {
+    await openPair(page);
+    const input = page.locator(CITATION);
+    const [nonce, generation] = (await stamp(page)).split("-");
+    line.hold("presence_focus");
+    await input.click();
+    await expect.poll(() => line.held()).toBeGreaterThan(0);
+    await peerSaves({title: "Title by B"});
+    await expect.poll(() => line.received(`${nonce}-${Number(generation) + 1}`)).toBe(true);
+    await expect(page.locator(TITLE)).toHaveValue("Title by B");
+    const restore = await line.cut();
+    line.release();
+    await peerSaves({field: CITATION, value: "From B"});
+    restore();
+    await expect(input).toHaveValue("From B");
+
+    // Leaving the block is its next push. Not for another field: the answer to
+    // that one's push would bring the copy up to date first, most times.
+    await input.blur();
+    await holdsAcross(page, () => input.inputValue(), "From B", {stepMs: 20});
+  });
+
+  // The new process opens the inspector on its first tab, which takes the
+  // focus from a field in this one.
+  test("typing kept in the Settings tab is saved, though the tab closes", async ({page}) => {
+    const slug = 'input[name="form[slug]"]';
+    await openPair(page);
+    await page.locator("#inspector-tab-settings").click();
+    const input = page.locator(slug);
+    await input.click();
+    const typed = `${await input.inputValue()}-offline`;
+    await caretToEnd(input);
+    const restore = await line.cut();
+    await typeOffline(page, "-offline");
+    restore();
+
+    await expect.poll(() => saved(slug)).toBe(typed);
+    await expect(input).toHaveValue(typed);
+    await expect(page.locator("#edit-conflict")).toHaveCount(0);
+  });
+
   // The old process had this text, so as far as the page knew it was sent; its
   // autosave never ran.
   test("text that was sent but not saved stays through a dropped line", async ({page}) => {
@@ -415,6 +518,59 @@ test.describe("a focused input across another editor's save", () => {
     await autosaved(page, () => page.fill(CITATION, "By A"));
     await expect.poll(() => saved(CITATION)).toBe("By A");
     expect(await savedUnpublish()).toBe(DATE);
+  });
+
+  test("a date set while the line was down is saved", async ({page}) => {
+    await openPair(page);
+    await openDates(page);
+    const restore = await line.cut();
+    await page.locator(UNPUBLISH).fill(DATE);
+    restore();
+
+    await expect.poll(() => savedUnpublish()).toBe(DATE);
+    await expect(page.locator(UNPUBLISH)).toHaveValue(DATE);
+    await expect(page.locator("#edit-conflict")).toHaveCount(0);
+  });
+
+  // An editor may not set the unpublish date of a live page, so the publish
+  // swaps that input for one that is locked. A proposed date has no input there.
+  for (const {name, selector, gone} of [
+    {name: "unpublish", selector: UNPUBLISH, gone: at => expect(at).toBeDisabled()},
+    {
+      name: "proposed",
+      selector: '[data-local-input][id^="proposed-publish-at-local"]',
+      gone: at => expect(at).toHaveCount(0),
+    },
+  ]) {
+    test(`a half-typed ${name} date that a publish takes away is said`, async ({page}) => {
+      await openPair(page);
+      await openDates(peer.page);
+      await halfType(peer.page, selector);
+      await page
+        .locator('button[phx-value-action="publish"], button[phx-click="publish"]')
+        .first()
+        .click();
+
+      await gone(peer.page.locator(selector));
+      await expect(peer.page.locator("#flash-error")).toContainText("half typed");
+    });
+  }
+
+  test("Reload latest clears a half-typed date without more words", async ({page}) => {
+    await openPair(page);
+    await openDates(page);
+    await halfType(page, UNPUBLISH);
+    await peerSetsUnpublish();
+    await expect(page.locator("#edit-conflict")).toBeVisible();
+    page.on("dialog", dialog => dialog.accept());
+    // The toast over the button.
+    await page.locator("#flash-error button").first().click();
+    await page.locator('button[phx-click="reload_conflict"]').click();
+
+    await expect(page.locator("#edit-conflict")).toHaveCount(0);
+    await expect(page.locator(UNPUBLISH)).toHaveValue(DATE);
+    await page.waitForTimeout(500);
+    await expect(page.locator("#flash-error")).toHaveCount(0);
   });
 
   test("a half-typed date outlives a reconnect, and is held over one that changed", async ({

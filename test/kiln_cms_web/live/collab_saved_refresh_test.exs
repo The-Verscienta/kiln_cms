@@ -1101,6 +1101,24 @@ defmodule KilnCMSWeb.CollabSavedRefreshTest do
       refute render(lv_a) =~ "2099-05-05"
     end
 
+    # The page reports half a date that a remount took, and tells Reload, which
+    # had asked first, from the rest by the count on the form.
+    test "a cleared half-typed date is said, and only Reload latest counts as asked", %{
+      conn: conn
+    } do
+      admin = authed_user(:admin)
+      page = CMS.create_page!(%{title: "Alpha", slug: slug()}, actor: admin)
+      %{lv_a: lv_a} = two_sessions(conn, page, :admin)
+
+      render_click(lv_a, "workflow", %{"action" => "publish"})
+      assert has_element?(lv_a, ~s(#page-editor[data-reloads="0"]))
+      assert render_hook(lv_a, "date_cleared", %{}) =~ "only half typed was cleared"
+      assert :sys.get_state(lv_a.pid).socket.assigns.save_state == :saved
+
+      render_click(lv_a, "reload_conflict", %{})
+      assert has_element?(lv_a, ~s(#page-editor[data-reloads="1"]))
+    end
+
     # What the `UtcDatetimeInput` hook goes by after a reconnect, where the new
     # process may give the input the id the old one had.
     test "a date input says which session rendered it, from what saved date", %{conn: conn} do

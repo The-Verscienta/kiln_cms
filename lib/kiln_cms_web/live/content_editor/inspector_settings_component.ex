@@ -721,7 +721,9 @@ defmodule KilnCMSWeb.ContentEditor.InspectorSettingsComponent do
                 current value, so a save leaves it untouched. On a draft it
                 does nothing until a publisher publishes, so it stays open. The
                 lock is in the wrapper's id because `phx-update="ignore"` would
-                otherwise keep a stale `disabled` once the record goes live. --%>
+                otherwise keep a stale `disabled` once the record goes live. In
+                the input's as well: under the same id the patch would move the
+                old one over, and half a date in it would go unnoticed. --%>
         <div
           id={"unpublish-at-v#{@dates_version.unpublish_at}#{if @unpublish_locked?, do: "-locked"}"}
           data-form-nonce={@form_nonce}
@@ -730,14 +732,14 @@ defmodule KilnCMSWeb.ContentEditor.InspectorSettingsComponent do
           phx-update="ignore"
         >
           <label
-            for={"unpublish-at-local-v#{@dates_version.unpublish_at}"}
+            for={"unpublish-at-local-v#{@dates_version.unpublish_at}#{if @unpublish_locked?, do: "-locked"}"}
             class="mb-1 block text-sm font-medium"
           >
             {gettext("Scheduled unpublish at")}
           </label>
           <input
             type="datetime-local"
-            id={"unpublish-at-local-v#{@dates_version.unpublish_at}"}
+            id={"unpublish-at-local-v#{@dates_version.unpublish_at}#{if @unpublish_locked?, do: "-locked"}"}
             data-local-input
             data-caret-field={@form[:unpublish_at].name}
             class="field-input"

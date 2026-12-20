@@ -12,6 +12,7 @@ import {
   carryFocusedValue,
   fieldName,
   noteFocus,
+  notePatchStart,
   noteSaved,
   unsent,
 } from "../js/form_focus.js"
@@ -40,7 +41,13 @@ const input = (value, attrs = {}) => {
 const patch = (el, value, {stamp = el.form.stamp, focused = el, dirty = false} = {}) => {
   el.form.stamp = stamp
   el.form.dataset.dirty = String(dirty)
-  const replaced = carryFocusedValue(el, {value}, focused)
+  // Focused as the patch starts, though the patch may take it away meanwhile.
+  const page = globalThis.document
+  globalThis.document = {activeElement: focused}
+  notePatchStart()
+  globalThis.document = {activeElement: null}
+  const replaced = carryFocusedValue(el, {value})
+  globalThis.document = page
   if (focused !== el) el.value = value
   return replaced
 }
@@ -244,6 +251,9 @@ const reporter = t => {
     stamp: "n-0",
     dataset: {dirty: "false"},
     querySelector: () => ({value: owner.stamp}),
+    closest: () => null,
+    hasAttribute: () => false,
+    querySelectorAll: () => [],
     addEventListener: (name, fn) => (listeners[name] = fn),
   }
   const page = {activeElement: {tagName: "BODY"}}
@@ -357,6 +367,87 @@ test("a second reconnect does not settle the first", t => {
     ["unsent_field", "form[title]", "n-0"],
     ["unsent_field", "form[title]", "n-0"],
   ])
+})
+
+// The server had the typing, so it was no longer unsent; its text was still
+// over the other person's.
+const heldThenSent = (t, between) => {
+  const {hook, listeners, owner, sent, focus} = reporter(t)
+  hook.mounted()
+  const el = input("Alpha", {form: owner})
+  const run = (value, opts) => {
+    patch(el, value, opts)
+    listeners["phx:update"]()
+  }
+  focus(el)
+  el.value = "Alpha t"
+  listeners.input()
+  run("From B", {stamp: "m-0"})
+  run("From B", {dirty: true})
+  el.value = "Alpha ty"
+  listeners.input()
+  run("Alpha ty", {dirty: true})
+  run("Alpha ty", {dirty: true})
+  between({el, run, focus, owner})
+  sent.length = 0
+  run("From B", {stamp: "k-0"})
+  return {el, sent, hook, owner}
+}
+
+test("nor does typing the server had between the two", t => {
+  const {el, sent} = heldThenSent(t, () => {})
+  assert.equal(el.value, "Alpha ty")
+  assert.deepEqual(sent, [["unsent_field", "form[title]", "n-0"]])
+})
+
+test("nor leaving the field and coming back", t => {
+  const {el, sent} = heldThenSent(t, ({run, focus, el}) => {
+    run("Alpha ty", {dirty: true, focused: null})
+    focus(el)
+  })
+  assert.equal(el.value, "Alpha ty")
+  assert.deepEqual(sent, [["unsent_field", "form[title]", "n-0"]])
+})
+
+test("a save in between does settle it", t => {
+  const {el, sent} = heldThenSent(t, ({run, el}) => {
+    run("Alpha ty", {dirty: false})
+    el.value = "Alpha typ"
+  })
+  // Over the value that was saved, which is not the one that came back.
+  assert.deepEqual(sent, [["unsent_field", "form[title]", "m-0"]])
+})
+
+// ── Typing kept through a reconnect, sent on ────────────────────────────────
+
+const resent = (t, saved, {value = "Alpha t", base = "Alpha", validity = {}} = {}) => {
+  const {hook, owner, focus} = reporter(t)
+  hook.mounted()
+  const events = []
+  const el = input(base, {form: owner, validity, dispatchEvent: e => events.push(e.type)})
+  // The rest of the form comes after it in the same patch.
+  const other = input("Other", {form: owner, name: "form[slug]"})
+  patch(other, "Other", {focused: el})
+  focus(el)
+  el.value = value
+  patch(el, saved, {stamp: "m-0"})
+  patch(other, "Other", {focused: el})
+  hook.reconnected()
+  hook.reconnected()
+  return {events, el}
+}
+
+test("typing kept over a value nobody changed is sent as an edit, once", t => {
+  assert.deepEqual(resent(t, "Alpha").events, ["input"])
+})
+
+test("not over one that changed, nor what the server has, nor half a number", t => {
+  assert.deepEqual(resent(t, "From B").events, [])
+  assert.deepEqual(resent(t, "Alpha t").events, [])
+  assert.deepEqual(resent(t, "Alpha", {value: "Alpha"}).events, [])
+  const half = resent(t, "", {value: "", base: "", validity: {badInput: true}})
+  assert.deepEqual(half.events, [])
+  assert.equal(unsent(half.el), true)
 })
 
 test("coming back to the window does not settle it either", t => {
