@@ -11,7 +11,8 @@ defmodule KilnCMS.CMS.ReadbackTarget do
 
   Managed by the admins of the site only, like the endpoint it belongs to. It
   is on no API. The endpoint and the content type are fixed at create: another
-  pair is another target.
+  pair is another target. An update is refused when the target is no longer the
+  one the admin was shown (`KilnCMS.CMS.Changes.ReadbackTargetUnchanged`).
   """
   use Ash.Resource,
     domain: KilnCMS.CMS,
@@ -55,6 +56,7 @@ defmodule KilnCMS.CMS.ReadbackTarget do
       accept [:url_template, :withdrawal_condition, :active]
       validate KilnCMS.CMS.Validations.ReadbackUrlTemplate
       validate KilnCMS.CMS.Validations.ReadbackTargetInRequestOrg, before_action?: true
+      change KilnCMS.CMS.Changes.ReadbackTargetUnchanged
     end
 
     destroy :destroy do

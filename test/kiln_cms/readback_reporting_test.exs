@@ -139,7 +139,7 @@ defmodule KilnCMS.ReadbackReportingTest do
       other = org("document")
       ended!(:stale, %{document_id: id, org_id: other.id})
 
-      ids = fn org -> "page" |> Readback.for_document(id, org) |> Enum.map(& &1.id) end
+      ids = fn org -> "page" |> Readback.for_document(id, org) |> elem(0) |> Enum.map(& &1.id) end
       assert ids.(first.org_id) == [second.id, first.id]
       assert [theirs] = ids.(other.id)
       assert theirs not in [first.id, second.id]

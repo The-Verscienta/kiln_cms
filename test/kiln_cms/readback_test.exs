@@ -992,6 +992,95 @@ defmodule KilnCMS.ReadbackTest do
 
       assert open_deliveries(ctx.page) == Enum.map(current, & &1.id)
     end
+
+    # The pass over the document's checks reads them and the document's row, one
+    # after the other: these run `inside` between the two.
+    test "a withdrawal between the two reads of an edit's pass keeps its check", ctx do
+      between_the_reads(fn -> CMS.unpublish_page!(ctx.second, %{}, actor: ctx.admin) end)
+      open_edit(ctx.second, [delivery!(ctx)])
+
+      assert_received :between
+      assert [%{kind: :withdraw, state: :waiting}] = still_open(ctx.page)
+    end
+
+    test "a republish between the two reads of a withdrawal's pass keeps its check", ctx do
+      draft = Ash.Seed.update!(ctx.second, %{state: :draft})
+      between_the_reads(fn -> CMS.publish_page!(draft, %{}, actor: ctx.admin) end)
+
+      Readback.open(
+        "page.unpublished",
+        transition(draft, :withdraw),
+        draft.org_id,
+        [delivery!(ctx)],
+        nil
+      )
+
+      assert_received :between
+      assert [%{kind: :publish, state: :waiting}] = still_open(ctx.page)
+    end
+
+    test "an edit between the two reads of an older one's pass keeps its check", ctx do
+      newer = [delivery!(ctx)]
+      seed_revision(ctx.second, ctx.first.updated_at)
+
+      between_the_reads(fn ->
+        seed_revision(ctx.first, ctx.second.updated_at)
+        open_edit(ctx.second, newer)
+      end)
+
+      open_edit(ctx.first, [delivery!(ctx)])
+      assert_received :between
+      assert open_deliveries(ctx.page) == Enum.map(newer, & &1.id)
+    end
+  end
+
+  test "an older edit dispatched late does not end the check of the row as it is", ctx do
+    page = page!(ctx.admin)
+    # The clock stepped back between the two: the older one claims to be newer.
+    older = seed_revision(page, DateTime.add(page.updated_at, 10, :second))
+    current = seed_revision(older, DateTime.add(page.updated_at, 5, :second))
+    [kept] = open_edit(current, [delivery!(ctx)])
+    [late] = open_edit(older, [delivery!(ctx)])
+
+    assert [%{delivery_id: id}] = still_open(page)
+    assert id == kept.id
+    assert %{state: :superseded} = Enum.find(checks(), &(&1.delivery_id == late.id))
+  end
+
+  defp still_open(page), do: Enum.filter(checks_of(page), &is_nil(&1.settled_at))
+
+  # Run `fun` in this process after the first of the two reads that follow the
+  # next check written, whichever of the two that is.
+  defp between_the_reads(fun) do
+    id = "readback-reads-#{System.unique_integer([:positive])}"
+    Process.put(id, :armed)
+
+    :ok =
+      :telemetry.attach(id, [:kiln_cms, :repo, :query], &__MODULE__.run_between/4, {
+        self(),
+        id,
+        fun
+      })
+
+    on_exit(fn -> :telemetry.detach(id) end)
+  end
+
+  @doc false
+  def run_between(_event, _measurements, %{query: query}, {pid, id, fun}) do
+    case self() == pid && Process.get(id) do
+      :armed ->
+        if query =~ ~s(INSERT INTO "readback_checks"), do: Process.put(id, :written)
+
+      :written ->
+        if query =~ ~r/^SELECT.* FROM "(pages|readback_checks)"/s do
+          Process.put(id, :fired)
+          fun.()
+          send(pid, :between)
+        end
+
+      _not_now ->
+        :ok
+    end
   end
 
   # Run `fun` in this process when the next read-back check is about to be

@@ -2564,7 +2564,7 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/governance_live/readback_panel.ex
 #, elixir-autogen, elixir-format
-msgid "A newer change, or a change to the approved address, took its place."
+msgid "A newer change took its place, or the address was changed, switched off or removed."
 msgstr ""
 
 #: lib/kiln_cms_web/live/backup_schedule_live.ex
@@ -3281,12 +3281,12 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/governance_live/readback_panel.ex
 #, elixir-autogen, elixir-format
-msgid "About the address, not this result: when it last answered clearly, this document was not there."
+msgid "About the address, not this result: when it last answered clearly, Kiln did not see this document there."
 msgstr ""
 
 #: lib/kiln_cms_web/live/governance_live/readback_panel.ex
 #, elixir-autogen, elixir-format
-msgid "About the address, not this result: when it last answered clearly, this document was there."
+msgid "About the address, not this result: when it last answered clearly, Kiln saw this document there."
 msgstr ""
 
 #: lib/kiln_cms_web/components/backup_components.ex
@@ -6634,6 +6634,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/backup_settings_live.ex
 #, elixir-autogen, elixir-format
 msgid "Change it in your settings"
+msgstr ""
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "Change not seen"
 msgstr ""
 
 #: lib/kiln_cms_web/live/settings_live.ex
@@ -18700,6 +18705,11 @@ msgstr ""
 msgid "No two documents of this type and language may hold the same value."
 msgstr ""
 
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "No usable answer"
+msgstr ""
+
 #: lib/kiln_cms_web/live/experiment_live.ex
 #, elixir-autogen, elixir-format
 msgid "No usable result"
@@ -20561,11 +20571,6 @@ msgstr ""
 #: lib/kiln_cms_web/controllers/error_html/404.html.heex
 #, elixir-autogen, elixir-format
 msgid "Page not found"
-msgstr ""
-
-#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
-#, elixir-autogen, elixir-format
-msgid "Page not reached"
 msgstr ""
 
 #: lib/kiln_cms_web/controllers/content_html/search.html.heex
@@ -27115,6 +27120,11 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/governance_live/readback_panel.ex
 #, elixir-autogen, elixir-format
+msgid "Still shown"
+msgstr ""
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
 msgid "Still the old version"
 msgstr ""
 
@@ -28330,6 +28340,16 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/webhook_live.ex
 #, elixir-autogen, elixir-format
+msgid "That page address changed since this page was loaded, so nothing was switched. Check it, then try again."
+msgstr ""
+
+#: lib/kiln_cms_web/live/webhook_live.ex
+#, elixir-autogen, elixir-format
+msgid "That page address changed since you opened it, so nothing was saved. The form now shows the current values: check them, then save again."
+msgstr ""
+
+#: lib/kiln_cms_web/live/webhook_live.ex
+#, elixir-autogen, elixir-format
 msgid "That page address no longer exists."
 msgstr ""
 
@@ -29179,7 +29199,7 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/governance_live/readback_panel.ex
 #, elixir-autogen, elixir-format
-msgid "The host points to a private address, which Kiln does not request."
+msgid "The host pointed to a private address, which Kiln does not request."
 msgstr ""
 
 #: lib/kiln_cms_web/components/backup_components.ex
@@ -29488,6 +29508,26 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/governance_live/readback_panel.ex
 #, elixir-autogen, elixir-format
+msgid "The page answered 404 or 410, but Kiln had not last seen this document there, so that proves nothing."
+msgstr ""
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "The page answered 404 or 410."
+msgstr ""
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "The page answered 404 or 410. That counts only when seen twice, at least %{seconds} seconds apart."
+msgstr ""
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "The page answered as if the document was withdrawn, but not in the way agreed for this address."
+msgstr ""
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
 msgid "The page answered with a status that is not a page."
 msgstr ""
 
@@ -29498,12 +29538,12 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/governance_live/readback_panel.ex
 #, elixir-autogen, elixir-format
-msgid "The page carries no revision marker."
+msgid "The page carried no revision marker."
 msgstr ""
 
 #: lib/kiln_cms_web/live/governance_live/readback_panel.ex
 #, elixir-autogen, elixir-format
-msgid "The page carries the marker of another document."
+msgid "The page carried the marker of another document."
 msgstr ""
 
 #: lib/kiln_cms_web/live/governance_live/readback_panel.ex
@@ -29518,37 +29558,17 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/governance_live/readback_panel.ex
 #, elixir-autogen, elixir-format
-msgid "The page is gone, but Kiln had not last seen this document there, so that proves nothing."
+msgid "The page redirected, and Kiln does not follow."
 msgstr ""
 
 #: lib/kiln_cms_web/live/governance_live/readback_panel.ex
 #, elixir-autogen, elixir-format
-msgid "The page is gone. A second look has to confirm it."
+msgid "The page said the document was withdrawn, and it was not."
 msgstr ""
 
 #: lib/kiln_cms_web/live/governance_live/readback_panel.ex
 #, elixir-autogen, elixir-format
-msgid "The page is not there."
-msgstr ""
-
-#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
-#, elixir-autogen, elixir-format
-msgid "The page redirects, and Kiln does not follow."
-msgstr ""
-
-#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
-#, elixir-autogen, elixir-format
-msgid "The page says the document is withdrawn, and it is not."
-msgstr ""
-
-#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
-#, elixir-autogen, elixir-format
-msgid "The page showed a revision that can't be told apart from the one before this change."
-msgstr ""
-
-#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
-#, elixir-autogen, elixir-format
-msgid "The page showed a withdrawal, but not in the way agreed for this address."
+msgid "The page showed a revision that can't be told apart from an earlier one."
 msgstr ""
 
 #: lib/kiln_cms_web/live/governance_live/readback_panel.ex
@@ -29578,7 +29598,7 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/governance_live/readback_panel.ex
 #, elixir-autogen, elixir-format
-msgid "The page's revision marker could not be read."
+msgid "The page's revision marker was unreadable, or not one Kiln issued."
 msgstr ""
 
 #: lib/kiln_cms_web/live/password_policy_live.ex

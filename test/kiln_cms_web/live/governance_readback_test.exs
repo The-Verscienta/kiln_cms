@@ -181,6 +181,96 @@ defmodule KilnCMSWeb.GovernanceReadbackTest do
     refute has_element?(lv, "#readback-checks table")
   end
 
+  test "a 2xx found out about a day late is on the record, and in the words", ctx do
+    page = page!(ctx.admin)
+    check = last_check(page)
+    at = DateTime.add(DateTime.utc_now(), -30, :hour)
+
+    check.delivery_id
+    |> CMS.get_webhook_delivery!(authorize?: false)
+    |> Ash.Seed.update!(%{status: :succeeded, delivered_at: at})
+
+    Ash.Seed.update!(check, %{transitioned_at: at, inserted_at: at})
+    :ok = Oban.Testing.perform_job(KilnCMS.Readback.SweepWorker, %{}, repo: KilnCMS.Repo)
+
+    check = last_check(page)
+    assert %{state: :waiting, settled_at: %DateTime{}, acknowledged_at: %DateTime{}} = check
+    assert DateTime.compare(check.acknowledged_at, at) == :eq
+
+    result = ctx.conn |> trail!(page) |> words(check.id, "result")
+    assert result =~ "Ended without an answer"
+    assert result =~ "The webhook was answered, but no look"
+    refute result =~ "never known"
+  end
+
+  test "a page that never appeared is not called an old version", ctx do
+    page = page!(ctx.admin)
+    deliver()
+    serve({404, ""})
+
+    check =
+      Enum.reduce_while(1..20, last_check(page), fn _n, check ->
+        case look(check) do
+          {_, %{settled_at: nil} = check} -> {:cont, check}
+          {_, check} -> {:halt, check}
+        end
+      end)
+
+    assert %{state: :stale, settled_at: %DateTime{}} = check
+    result = ctx.conn |> trail!(page) |> words(check.id, "result")
+    assert result =~ "Change not seen"
+    assert result =~ "The page answered 404 or 410."
+    refute result =~ "old version"
+  end
+
+  test "one 404 that was never confirmed does not read as still under way", ctx do
+    page = verified_page!(ctx.admin)
+    CMS.unpublish_page!(page, %{}, actor: ctx.admin)
+    deliver()
+    serve({404, ""})
+    {_, check} = look(last_check(page))
+    :ok = KilnCMS.Readback.expire(check)
+
+    result = ctx.conn |> trail!(page) |> words(check.id, "result")
+    assert result =~ "counts only when seen twice, at least 30 seconds apart"
+    refute result =~ "has to confirm"
+  end
+
+  test "what is stale says whether an older version was seen" do
+    label = &ReadbackPanel.outcome_label(:stale, &1)
+    assert label.(:older_revision) == "Still the old version"
+    assert label.(:still_shown) == "Still shown"
+
+    for reason <- [:not_found, :shows_withdrawn, nil],
+        do: assert(label.(reason) == "Change not seen")
+  end
+
+  test "no language says more of a 404 than that the page answered it" do
+    for {locale, answered, not_seen_there} <- [
+          {"en", "The page answered 404 or 410", "had not last seen this document there"},
+          {"es", "La página respondió 404 o 410", "Kiln no había visto este documento allí"},
+          {"fr", "La page a répondu 404 ou 410", "n'y avait pas vu ce document"}
+        ] do
+      Gettext.with_locale(KilnCMSWeb.Gettext, locale, fn ->
+        for reason <- [:address_never_seen, :gone_once, :not_found],
+            do: assert(ReadbackPanel.reason_label(reason) =~ answered)
+
+        assert ReadbackPanel.reason_label(:address_never_seen) =~ not_seen_there
+      end)
+    end
+  end
+
+  test "the trail reads as many checks as it is asked for, and counts them all", ctx do
+    page = draft!(ctx.admin)
+    for _n <- 1..4, do: seed!(page, %{state: :superseded, settled_at: DateTime.utc_now()})
+
+    trail = KilnCMS.Governance.trail("page", page.id, page.org_id, readback_limit: 2)
+    assert %{readback_total: 4, readback_checks: [_, _]} = trail
+    all = KilnCMS.Governance.trail("page", page.id, page.org_id)
+    assert %{readback_total: 4, readback_checks: [_, _, _, _]} = all
+    assert trail.readback_checks == Enum.take(all.readback_checks, 2)
+  end
+
   test "the page shows the newest 50, and the export all of them", ctx do
     page = draft!(ctx.admin)
     for _n <- 1..52, do: seed!(page, %{state: :superseded, settled_at: DateTime.utc_now()})
@@ -191,6 +281,7 @@ defmodule KilnCMSWeb.GovernanceReadbackTest do
       lv |> render() |> LazyHTML.from_fragment() |> LazyHTML.query("#readback-checks tbody tr")
 
     assert Enum.count(rows) == 50
+    assert length(:sys.get_state(lv.pid).socket.assigns.trail.readback_checks) == 50
     assert has_element?(lv, "#readback-checks", "The newest 50 of 52 checks.")
 
     assert ctx.conn

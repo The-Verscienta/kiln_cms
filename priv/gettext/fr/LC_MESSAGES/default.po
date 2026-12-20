@@ -2564,8 +2564,8 @@ msgstr "Une nouvelle liste attend une confirmation"
 
 #: lib/kiln_cms_web/live/governance_live/readback_panel.ex
 #, elixir-autogen, elixir-format
-msgid "A newer change, or a change to the approved address, took its place."
-msgstr "Une modification plus récente, ou un changement de l'adresse approuvée, a pris sa place."
+msgid "A newer change took its place, or the address was changed, switched off or removed."
+msgstr "Une modification plus récente a pris sa place, ou l'adresse a été changée, désactivée ou retirée."
 
 #: lib/kiln_cms_web/live/backup_schedule_live.ex
 #, elixir-autogen, elixir-format
@@ -3281,13 +3281,13 @@ msgstr "À propos du rattachement des tâches"
 
 #: lib/kiln_cms_web/live/governance_live/readback_panel.ex
 #, elixir-autogen, elixir-format
-msgid "About the address, not this result: when it last answered clearly, this document was not there."
-msgstr "À propos de l'adresse, pas de ce résultat : la dernière fois qu'elle a répondu clairement, ce document n'y était pas."
+msgid "About the address, not this result: when it last answered clearly, Kiln did not see this document there."
+msgstr "À propos de l'adresse, pas de ce résultat : la dernière fois qu'elle a répondu clairement, Kiln n'y a pas vu ce document."
 
 #: lib/kiln_cms_web/live/governance_live/readback_panel.ex
 #, elixir-autogen, elixir-format
-msgid "About the address, not this result: when it last answered clearly, this document was there."
-msgstr "À propos de l'adresse, pas de ce résultat : la dernière fois qu'elle a répondu clairement, ce document y était."
+msgid "About the address, not this result: when it last answered clearly, Kiln saw this document there."
+msgstr "À propos de l'adresse, pas de ce résultat : la dernière fois qu'elle a répondu clairement, Kiln y a vu ce document."
 
 #: lib/kiln_cms_web/components/backup_components.ex
 #: lib/kiln_cms_web/live/backup_schedule_live.ex
@@ -4207,7 +4207,7 @@ msgstr "Avis %{id}"
 #: lib/kiln_cms_web/live/governance_live/readback_panel.ex
 #, elixir-autogen, elixir-format
 msgid "After a webhook is answered, Kiln requests the page you approved and compares the revision it carries. Each look is one anonymous request from this server: another CDN region, a browser cache or an open tab may differ. Times are UTC."
-msgstr "Une fois le webhook reçu, Kiln demande la page que vous avez approuvée et compare la révision qu'elle porte. Chaque consultation est une requête anonyme depuis ce serveur : une autre région du CDN, le cache d'un navigateur ou un onglet ouvert peuvent montrer autre chose. Heures en UTC."
+msgstr "Une fois que le point de terminaison a répondu au webhook, Kiln demande la page que vous avez approuvée et compare la révision qu'elle porte. Chaque consultation est une requête anonyme depuis ce serveur : une autre région du CDN, le cache d'un navigateur ou un onglet ouvert peuvent montrer autre chose. Heures en UTC."
 
 #: lib/kiln_cms_web/live/slug_regen_live.ex
 #, elixir-autogen, elixir-format
@@ -6635,6 +6635,11 @@ msgstr "Changer les sous-titres"
 #, elixir-autogen, elixir-format
 msgid "Change it in your settings"
 msgstr "Modifiez-le dans vos réglages"
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "Change not seen"
+msgstr "Changement non constaté"
 
 #: lib/kiln_cms_web/live/settings_live.ex
 #, elixir-autogen, elixir-format
@@ -18700,6 +18705,11 @@ msgstr "Aucun niveau pour l'instant"
 msgid "No two documents of this type and language may hold the same value."
 msgstr "Deux documents de ce type et de cette langue ne peuvent pas avoir la même valeur."
 
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "No usable answer"
+msgstr "Pas de réponse exploitable"
+
 #: lib/kiln_cms_web/live/experiment_live.ex
 #, elixir-autogen, elixir-format
 msgid "No usable result"
@@ -20562,11 +20572,6 @@ msgstr "Vérifications de page"
 #, elixir-autogen, elixir-format
 msgid "Page not found"
 msgstr "Page introuvable"
-
-#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
-#, elixir-autogen, elixir-format
-msgid "Page not reached"
-msgstr "Page non atteinte"
 
 #: lib/kiln_cms_web/controllers/content_html/search.html.heex
 #: lib/kiln_cms_web/live/search_palette_live.ex
@@ -27115,6 +27120,11 @@ msgstr "Enregistrement des contenus liés en cours. Réessayez quand ce sera ter
 
 #: lib/kiln_cms_web/live/governance_live/readback_panel.ex
 #, elixir-autogen, elixir-format
+msgid "Still shown"
+msgstr "Toujours affiché"
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
 msgid "Still the old version"
 msgstr "Toujours l'ancienne version"
 
@@ -28330,6 +28340,16 @@ msgstr "Ce menu n'existe plus."
 
 #: lib/kiln_cms_web/live/webhook_live.ex
 #, elixir-autogen, elixir-format
+msgid "That page address changed since this page was loaded, so nothing was switched. Check it, then try again."
+msgstr "Cette adresse de page a changé depuis le chargement de cette page, rien n'a donc été activé ni désactivé. Vérifiez-la, puis réessayez."
+
+#: lib/kiln_cms_web/live/webhook_live.ex
+#, elixir-autogen, elixir-format
+msgid "That page address changed since you opened it, so nothing was saved. The form now shows the current values: check them, then save again."
+msgstr "Cette adresse de page a changé depuis que vous l'avez ouverte, rien n'a donc été enregistré. Le formulaire affiche maintenant les valeurs actuelles : vérifiez-les, puis enregistrez à nouveau."
+
+#: lib/kiln_cms_web/live/webhook_live.ex
+#, elixir-autogen, elixir-format
 msgid "That page address no longer exists."
 msgstr "Cette adresse de page n'existe plus."
 
@@ -29179,8 +29199,8 @@ msgstr "La page d'accueil n'a pas pu être créée."
 
 #: lib/kiln_cms_web/live/governance_live/readback_panel.ex
 #, elixir-autogen, elixir-format
-msgid "The host points to a private address, which Kiln does not request."
-msgstr "L'hôte pointe vers une adresse privée, que Kiln ne demande pas."
+msgid "The host pointed to a private address, which Kiln does not request."
+msgstr "L'hôte pointait vers une adresse privée, que Kiln ne demande pas."
 
 #: lib/kiln_cms_web/components/backup_components.ex
 #, elixir-autogen, elixir-format
@@ -29488,6 +29508,26 @@ msgstr "L’inverse de la condition."
 
 #: lib/kiln_cms_web/live/governance_live/readback_panel.ex
 #, elixir-autogen, elixir-format
+msgid "The page answered 404 or 410, but Kiln had not last seen this document there, so that proves nothing."
+msgstr "La page a répondu 404 ou 410, mais la dernière fois Kiln n'y avait pas vu ce document, cela ne prouve donc rien."
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "The page answered 404 or 410."
+msgstr "La page a répondu 404 ou 410."
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "The page answered 404 or 410. That counts only when seen twice, at least %{seconds} seconds apart."
+msgstr "La page a répondu 404 ou 410. Cela ne compte que si on le constate deux fois, à %{seconds} secondes d'intervalle au moins."
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "The page answered as if the document was withdrawn, but not in the way agreed for this address."
+msgstr "La page a répondu comme si le document était retiré, mais pas de la manière convenue pour cette adresse."
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
 msgid "The page answered with a status that is not a page."
 msgstr "La page a répondu avec un statut qui ne correspond pas à une page."
 
@@ -29498,13 +29538,13 @@ msgstr "La page répond 404 ou 410"
 
 #: lib/kiln_cms_web/live/governance_live/readback_panel.ex
 #, elixir-autogen, elixir-format
-msgid "The page carries no revision marker."
-msgstr "La page ne porte aucun marqueur de révision."
+msgid "The page carried no revision marker."
+msgstr "La page ne portait aucun marqueur de révision."
 
 #: lib/kiln_cms_web/live/governance_live/readback_panel.ex
 #, elixir-autogen, elixir-format
-msgid "The page carries the marker of another document."
-msgstr "La page porte le marqueur d'un autre document."
+msgid "The page carried the marker of another document."
+msgstr "La page portait le marqueur d'un autre document."
 
 #: lib/kiln_cms_web/live/governance_live/readback_panel.ex
 #, elixir-autogen, elixir-format
@@ -29518,38 +29558,18 @@ msgstr "La page n'a pas répondu à temps."
 
 #: lib/kiln_cms_web/live/governance_live/readback_panel.ex
 #, elixir-autogen, elixir-format
-msgid "The page is gone, but Kiln had not last seen this document there, so that proves nothing."
-msgstr "La page n'est plus là, mais ce document n'est pas ce que Kiln y avait vu en dernier, cela ne prouve donc rien."
+msgid "The page redirected, and Kiln does not follow."
+msgstr "La page a redirigé, et Kiln ne suit pas les redirections."
 
 #: lib/kiln_cms_web/live/governance_live/readback_panel.ex
 #, elixir-autogen, elixir-format
-msgid "The page is gone. A second look has to confirm it."
-msgstr "La page n'est plus là. Une seconde consultation doit le confirmer."
+msgid "The page said the document was withdrawn, and it was not."
+msgstr "La page indiquait que le document était retiré, alors qu'il ne l'était pas."
 
 #: lib/kiln_cms_web/live/governance_live/readback_panel.ex
 #, elixir-autogen, elixir-format
-msgid "The page is not there."
-msgstr "La page est introuvable."
-
-#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
-#, elixir-autogen, elixir-format
-msgid "The page redirects, and Kiln does not follow."
-msgstr "La page redirige, et Kiln ne suit pas la redirection."
-
-#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
-#, elixir-autogen, elixir-format
-msgid "The page says the document is withdrawn, and it is not."
-msgstr "La page indique que le document est retiré, alors qu'il ne l'est pas."
-
-#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
-#, elixir-autogen, elixir-format
-msgid "The page showed a revision that can't be told apart from the one before this change."
-msgstr "La page a montré une révision qu'on ne peut pas distinguer de celle d'avant cette modification."
-
-#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
-#, elixir-autogen, elixir-format
-msgid "The page showed a withdrawal, but not in the way agreed for this address."
-msgstr "La page a montré un retrait, mais pas de la manière convenue pour cette adresse."
+msgid "The page showed a revision that can't be told apart from an earlier one."
+msgstr "La page a montré une révision qu'on ne peut pas distinguer d'une révision antérieure."
 
 #: lib/kiln_cms_web/live/governance_live/readback_panel.ex
 #, elixir-autogen, elixir-format
@@ -29578,8 +29598,8 @@ msgstr "Le nom d'hôte de la page n'a pas pu être résolu."
 
 #: lib/kiln_cms_web/live/governance_live/readback_panel.ex
 #, elixir-autogen, elixir-format
-msgid "The page's revision marker could not be read."
-msgstr "Le marqueur de révision de la page n'a pas pu être lu."
+msgid "The page's revision marker was unreadable, or not one Kiln issued."
+msgstr "Le marqueur de révision de la page était illisible, ou n'a pas été émis par Kiln."
 
 #: lib/kiln_cms_web/live/password_policy_live.ex
 #, elixir-autogen, elixir-format

@@ -159,8 +159,9 @@ defmodule KilnCMSWeb.WebhookReadbackTargetsTest do
       assert targets() == []
 
       # What was typed is kept, and the field is marked.
-      assert has_element?(lv, "#readback_url_template[aria-invalid='true']")
-      assert has_element?(lv, "#readback_url_template[value='https://127.0.0.1/{slug}']")
+      field = "#new-readback-#{ctx.endpoint.id} [name='readback[url_template]']"
+      assert has_element?(lv, field <> "[aria-invalid='true']")
+      assert has_element?(lv, field <> "[value='https://127.0.0.1/{slug}']")
     end
 
     test "is offered each content type once per endpoint", ctx do
@@ -186,7 +187,7 @@ defmodule KilnCMSWeb.WebhookReadbackTargetsTest do
       partial =
         endpoint!(ctx.admin, %{
           url: "https://partial.test/hook",
-          events: ["page.published", "page.deleted", "post.unpublished"]
+          events: ["page.published", "page.deleted", "page.restored", "post.unpublished"]
         })
 
       covered = target!(ctx.endpoint, ctx.admin)
@@ -202,7 +203,9 @@ defmodule KilnCMSWeb.WebhookReadbackTargetsTest do
       open_form(lv, partial)
       warning = "#new-readback-#{partial.id}-events"
       lv |> new_form(partial, %{document_type: "post"}) |> render_change()
-      assert lv |> element(warning) |> render() =~ "post.published, post.updated, post.deleted"
+
+      assert lv |> element(warning) |> render() =~
+               "post.published, post.updated, post.deleted, post.restored"
     end
 
     test "gets the controls named, and the focus moved in and back", ctx do
@@ -214,13 +217,14 @@ defmodule KilnCMSWeb.WebhookReadbackTargetsTest do
         assert label =~ ~r/aria-label="[^"]*Page[^"]*consumer\.test/, action
       end
 
-      assert lv |> element("#readback-add-#{ctx.endpoint.id}") |> render() =~ "push_focus"
-
-      form =
-        lv |> open_form(ctx.endpoint) |> element("#new-readback-#{ctx.endpoint.id}") |> render()
-
-      assert form =~ "focus_first"
-      assert form =~ "pop_focus"
+      # Back to the button, or to the heading once that is gone. That the focus
+      # goes there is `e2e/tests/readback_targets.spec.js`'s to show.
+      form = "#new-readback-#{ctx.endpoint.id}"
+      open_form(lv, ctx.endpoint)
+      assert has_element?(lv, form <> " [phx-mounted*='focus_first']")
+      assert has_element?(lv, form <> "[phx-remove*='#readback-add-#{ctx.endpoint.id}']")
+      assert has_element?(lv, form <> "[phx-remove*='#readback-#{ctx.endpoint.id}-title']")
+      assert has_element?(lv, "#readback-#{ctx.endpoint.id}-title[tabindex='-1']")
 
       lv |> element("#new-readback-#{ctx.endpoint.id} button", "Cancel") |> render_click()
       refute has_element?(lv, "#new-readback-#{ctx.endpoint.id}")
@@ -257,6 +261,117 @@ defmodule KilnCMSWeb.WebhookReadbackTargetsTest do
     end
   end
 
+  describe "a page older than what is stored" do
+    setup ctx, do: %{target: target!(ctx.endpoint, ctx.admin)}
+
+    defp open_edit(lv, target) do
+      lv |> element("#readback-edit-#{target.id}") |> render_click()
+      lv
+    end
+
+    defp edit_form(lv, target, params \\ %{}),
+      do: form(lv, "#edit-readback-#{target.id}", readback: params)
+
+    for {what, change} <- [
+          address: %{url_template: "https://other.example.com/{slug}"},
+          condition: %{withdrawal_condition: :marker},
+          switch: %{active: false}
+        ] do
+      test "refuses a save once the #{what} changed, and shows what is stored", ctx do
+        lv = ctx.conn |> open!() |> open_edit(ctx.target)
+
+        stored =
+          CMS.update_readback_target!(ctx.target, unquote(Macro.escape(change)), actor: ctx.admin)
+
+        html = lv |> edit_form(ctx.target, %{withdrawal_condition: "marker"}) |> render_submit()
+        refute html =~ "Page address saved."
+        assert html =~ "changed since you opened it"
+        assert [now] = targets()
+        assert Map.take(now, fields()) == Map.take(stored, fields())
+
+        address = "#edit-readback-#{now.id} [name='readback[url_template]']"
+        assert has_element?(lv, address <> "[value='#{now.url_template}']")
+
+        # What is shown now is what is stored, so it can be approved.
+        assert lv |> edit_form(now, %{withdrawal_condition: "marker"}) |> render_submit() =~
+                 "Page address saved."
+
+        assert [%{withdrawal_condition: :marker, url_template: url}] = targets()
+        assert url == stored.url_template
+      end
+    end
+
+    defp fields, do: [:url_template, :withdrawal_condition, :active]
+
+    test "refuses a save of nothing, too: saving approves what is shown", ctx do
+      lv = ctx.conn |> open!() |> open_edit(ctx.target)
+      other = "https://other.example.com/{slug}"
+      CMS.update_readback_target!(ctx.target, %{url_template: other}, actor: ctx.admin)
+
+      html = lv |> edit_form(ctx.target) |> render_submit()
+      refute html =~ "Page address saved."
+      assert html =~ "changed since you opened it"
+    end
+
+    test "is refused where it cannot race: in the write itself", ctx do
+      CMS.update_readback_target!(
+        ctx.target,
+        %{url_template: "https://other.example.com/{slug}"},
+        actor: ctx.admin
+      )
+
+      for change <- [%{withdrawal_condition: :marker}, %{active: true}, %{}] do
+        assert {:error, %Ash.Error.Invalid{errors: [%Ash.Error.Changes.StaleRecord{}]}} =
+                 CMS.update_readback_target(ctx.target, change, actor: ctx.admin)
+      end
+
+      # Switching off approves nothing, so nothing holds it up.
+      assert {:ok, %{active: false}} =
+               CMS.update_readback_target(ctx.target, %{active: false}, actor: ctx.admin)
+
+      assert [%{active: false, url_template: "https://other.example.com/{slug}"}] = targets()
+    end
+
+    test "never switches on by the Switch off button", ctx do
+      lv = open!(ctx.conn)
+
+      CMS.update_readback_target!(
+        ctx.target,
+        %{active: false, url_template: "https://other.example.com/{slug}"},
+        actor: ctx.admin
+      )
+
+      lv |> element("#readback-toggle-#{ctx.target.id}", "Switch off") |> render_click()
+      assert [%{active: false}] = targets()
+      assert has_element?(lv, "#readback-toggle-#{ctx.target.id}", "Switch on")
+    end
+
+    test "switches off whatever the address is by now", ctx do
+      lv = open!(ctx.conn)
+      other = "https://other.example.com/{slug}"
+      CMS.update_readback_target!(ctx.target, %{url_template: other}, actor: ctx.admin)
+
+      lv |> element("#readback-toggle-#{ctx.target.id}", "Switch off") |> render_click()
+      assert [%{active: false, url_template: ^other}] = targets()
+    end
+
+    test "does not switch on an address it did not show", ctx do
+      off = CMS.update_readback_target!(ctx.target, %{active: false}, actor: ctx.admin)
+      lv = open!(ctx.conn)
+      other = "https://other.example.com/{slug}"
+      CMS.update_readback_target!(off, %{url_template: other}, actor: ctx.admin)
+
+      button = element(lv, "#readback-toggle-#{ctx.target.id}", "Switch on")
+      assert render_click(button) =~ "changed since this page was loaded"
+      assert [%{active: false}] = targets()
+
+      # The page shows it now, so the same press is an answer about it.
+      assert has_element?(lv, "#readback-target-#{ctx.target.id}", other)
+      render_click(button)
+      assert [%{active: true, url_template: ^other}] = targets()
+    end
+  end
+
   describe "refused" do
     test "an editor never reaches the page" do
       conn = log_in(build_conn(), authed_user(:editor))
@@ -274,8 +389,8 @@ defmodule KilnCMSWeb.WebhookReadbackTargetsTest do
       |> new_form(ctx.endpoint, %{document_type: "post", url_template: @address})
       |> render_submit()
 
-      for event <- ["toggle_readback", "edit_readback", "remove_readback", "add_readback"],
-          do: render_click(lv, event, %{"id" => target.id})
+      for event <- ["switch_readback", "edit_readback", "remove_readback", "add_readback"],
+          do: render_click(lv, event, %{"id" => target.id, "to" => "off"})
 
       assert [%{active: true, document_type: "page"}] = targets()
     end
@@ -303,8 +418,8 @@ defmodule KilnCMSWeb.WebhookReadbackTargetsTest do
       refute render(lv) =~ target.id
       refute render(lv) =~ ctx.endpoint.id
 
-      for event <- ["toggle_readback", "edit_readback", "remove_readback"] do
-        html = render_click(lv, event, %{"id" => target.id})
+      for event <- ["switch_readback", "edit_readback", "remove_readback"] do
+        html = render_click(lv, event, %{"id" => target.id, "to" => "off"})
         assert html =~ "That page address no longer exists."
       end
 
@@ -329,7 +444,7 @@ defmodule KilnCMSWeb.WebhookReadbackTargetsTest do
   end
 
   test "missing_events/2 names what would go unchecked, and nothing without a type" do
-    all = ["page.published", "page.updated", "page.unpublished", "page.deleted"]
+    all = ~w(page.published page.updated page.unpublished page.deleted page.restored)
     assert ReadbackTargets.missing_events(%{events: all}, "page") == []
     assert ReadbackTargets.missing_events(%{events: nil}, "page") == all
     assert ReadbackTargets.missing_events(%{events: []}, nil) == []

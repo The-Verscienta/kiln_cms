@@ -249,17 +249,21 @@ defmodule KilnCMS.Readback do
   defp place(_live_kind, nil, _earlier), do: :hidden
 
   # Live, and this transition wrote the row as it stands: current, whatever
-  # the clocks of earlier ones say. Otherwise a later edit may already have its
-  # check, and then this one is late.
+  # the clocks of earlier ones say. Otherwise the edit that did, or a later one,
+  # may already have its check, and then this one is late. The first of the two
+  # is asked of the row: by the clock alone, one that stepped back since would
+  # make this the newer.
+  defp place(%{revision: revision}, %{updated_at: revision}, _earlier), do: :current
+
   defp place(transition, row, earlier) do
-    if row.updated_at != transition.revision and
-         Enum.any?(
-           earlier,
-           &(&1.kind != :withdraw and
-               DateTime.after?(&1.expected_revision, transition.revision))
-         ),
-       do: :overtaken,
-       else: :current
+    overtaken? =
+      Enum.any?(earlier, fn check ->
+        check.kind != :withdraw and
+          (check.expected_revision == row.updated_at or
+             DateTime.after?(check.expected_revision, transition.revision))
+      end)
+
+    if overtaken?, do: :overtaken, else: :current
   end
 
   defp opens?(:hidden, _transition), do: false
@@ -283,12 +287,18 @@ defmodule KilnCMS.Readback do
   # down to the one per target that asks the current question. Two that both
   # stayed open would answer out of turn: the older one's later 404 would be
   # ignored by `proven?/1`, which goes by the order of the transitions.
+  #
+  # The checks before the row, and never the other way round. Whatever happens
+  # to the document in between is then in the row and not in the list, where it
+  # costs nothing: its own opening comes back here. The reverse would hold a
+  # check that is right against a row that no longer is, and end it, and nobody
+  # would look at the page.
   defp end_overtaken(type, document_id, org_id) do
+    checks = checks_of(document_id, org_id, [])
     row = live_row(type, document_id, org_id)
 
     {withdrawals, live} =
-      document_id
-      |> checks_of(org_id, [])
+      checks
       |> Enum.reject(&(&1.state == :superseded))
       |> Enum.split_with(&(&1.kind == :withdraw))
 
@@ -529,9 +539,11 @@ defmodule KilnCMS.Readback do
   end
 
   @doc false
-  @spec expire(struct()) :: :ok
-  def expire(check) do
-    check |> CMS.expire_readback_check(%{}, opts(check.org_id)) |> settled_or_raise()
+  # `acknowledged_at`: the 2xx of a check nobody had told about it.
+  @spec expire(struct(), DateTime.t() | nil) :: :ok
+  def expire(check, acknowledged_at \\ nil) do
+    input = if acknowledged_at, do: %{acknowledged_at: acknowledged_at}, else: %{}
+    check |> CMS.expire_readback_check(input, opts(check.org_id)) |> settled_or_raise()
   end
 
   @doc """
@@ -731,26 +743,41 @@ defmodule KilnCMS.Readback do
   def elapsed(_check), do: nil
 
   @doc """
-  Every read-back check of one document, newest transition first, each with its
-  endpoint and delivery loaded for their addresses. `type` is the public type
-  name. Read as the webhook pipeline's actor, whose record it is, and **fails
+  The read-back checks of one document, newest transition first, each with its
+  endpoint and delivery loaded for their addresses, and how many there are in
+  all. `type` is the public type name; `limit` reads only the newest, since each
+  carries every look it made.
+
+  Read as the webhook pipeline's actor, whose record it is, and **fails
   closed**: a lost grant raises rather than reading as "never checked".
   """
-  @spec for_document(String.t(), Ash.UUID.t(), Ash.ToTenant.t()) :: [struct()]
-  def for_document(type, id, org) do
-    CMS.list_readback_checks!(
-      [
-        query:
-          ReadbackCheck
-          |> Ash.Query.filter(document_type == ^type and document_id == ^id)
-          |> Ash.Query.sort(transitioned_at: :desc, inserted_at: :desc)
-          |> Ash.Query.load(
-            endpoint: Ash.Query.select(WebhookEndpoint, [:url]),
-            # The copy of the address that outlives the endpoint (#2330).
-            delivery: Ash.Query.select(CMS.WebhookDelivery, [:endpoint_url])
-          )
-      ] ++ read_opts(org)
-    )
+  @spec for_document(String.t(), Ash.UUID.t(), Ash.ToTenant.t(), pos_integer() | nil) ::
+          {[struct()], non_neg_integer()}
+  def for_document(type, id, org, limit \\ nil) do
+    query = Ash.Query.filter(ReadbackCheck, document_type == ^type and document_id == ^id)
+
+    checks =
+      CMS.list_readback_checks!(
+        [
+          query:
+            query
+            |> Ash.Query.sort(transitioned_at: :desc, inserted_at: :desc)
+            |> Ash.Query.limit(limit)
+            |> Ash.Query.load(
+              endpoint: Ash.Query.select(WebhookEndpoint, [:url]),
+              # The copy of the address that outlives the endpoint (#2330).
+              delivery: Ash.Query.select(CMS.WebhookDelivery, [:endpoint_url])
+            )
+        ] ++ read_opts(org)
+      )
+
+    # A count cannot tell a refusal from none; the read above has raised by now.
+    total =
+      if is_nil(limit) or length(checks) < limit,
+        do: length(checks),
+        else: Ash.count!(query, opts(org))
+
+    {checks, total}
   end
 
   @doc """

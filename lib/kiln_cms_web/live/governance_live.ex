@@ -15,6 +15,9 @@ defmodule KilnCMSWeb.GovernanceLive do
   alias KilnCMS.Governance
   alias KilnCMSWeb.EditorLive.Filters
 
+  # The most read-back checks one page draws.
+  @readback_shown 50
+
   @impl true
   def mount(_params, _session, socket) do
     {:ok, assign(socket, :page_title, gettext("Governance"))}
@@ -47,7 +50,7 @@ defmodule KilnCMSWeb.GovernanceLive do
   end
 
   defp apply_action(socket, :show, %{"type" => type, "id" => id}) do
-    case Governance.trail(type, id, socket.assigns.current_org.id) do
+    case trail(%{type: type, id: id, org_id: socket.assigns.current_org.id}) do
       nil ->
         socket
         |> put_flash(:error, gettext("That content couldn't be found."))
@@ -59,6 +62,11 @@ defmodule KilnCMSWeb.GovernanceLive do
         |> assign(:consent_form, blank_consent_form())
     end
   end
+
+  # With the read-back checks the page draws, each of which carries its looks;
+  # the JSON export has them all.
+  defp trail(%{type: type, id: id, org_id: org_id}),
+    do: Governance.trail(type, id, org_id, readback_limit: @readback_shown)
 
   # Record a consent from the dashboard (#352 — consent management UI).
   @impl true
@@ -85,7 +93,7 @@ defmodule KilnCMSWeb.GovernanceLive do
       {:ok, _consent} ->
         {:noreply,
          socket
-         |> assign(:trail, Governance.trail(item.type, item.id, item.org_id))
+         |> assign(:trail, trail(item))
          |> assign(:consent_form, blank_consent_form())
          |> put_flash(:info, gettext("Consent recorded."))}
 
@@ -117,7 +125,7 @@ defmodule KilnCMSWeb.GovernanceLive do
       :ok ->
         {:noreply,
          socket
-         |> assign(:trail, Governance.trail(item.type, item.id, item.org_id))
+         |> assign(:trail, trail(item))
          |> put_flash(:info, gettext("Redelivery queued."))}
 
       # The page is stale: the endpoint was deleted after it rendered
@@ -125,7 +133,7 @@ defmodule KilnCMSWeb.GovernanceLive do
       {:error, :endpoint_deleted} ->
         {:noreply,
          socket
-         |> assign(:trail, Governance.trail(item.type, item.id, item.org_id))
+         |> assign(:trail, trail(item))
          |> put_flash(
            :error,
            gettext("That delivery's endpoint was deleted, so it can't be redelivered.")
@@ -1117,7 +1125,7 @@ defmodule KilnCMSWeb.GovernanceLive do
 
       <.transitions_panel transitions={@trail.transitions} />
 
-      <.readback_panel checks={@trail.readback_checks} />
+      <.readback_panel checks={@trail.readback_checks} total={@trail.readback_total} />
 
       <section class="space-y-3">
         <h2 class="text-lg font-medium">{gettext("Version timeline")}</h2>

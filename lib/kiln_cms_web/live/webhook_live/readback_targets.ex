@@ -13,7 +13,7 @@ defmodule KilnCMSWeb.WebhookLive.ReadbackTargets do
 
   # The events a check can follow: without one of them that change reaches the
   # endpoint unannounced, and nobody looks.
-  @checked_verbs ~w(published updated unpublished deleted)
+  @checked_verbs ~w(published updated unpublished deleted restored)
 
   attr :endpoint, :map, required: true
   attr :targets, :list, required: true, doc: "this endpoint's `ReadbackTarget`s"
@@ -21,7 +21,7 @@ defmodule KilnCMSWeb.WebhookLive.ReadbackTargets do
 
   attr :edit, :any,
     required: true,
-    doc: "nil, or `%{endpoint_id:, target_id:, form:}` while a form is open on the page"
+    doc: "nil, or `%{endpoint_id:, target_id:, opening:, form:}` while a form is open on the page"
 
   def readback_targets(assigns) do
     assigns =
@@ -37,7 +37,8 @@ defmodule KilnCMSWeb.WebhookLive.ReadbackTargets do
       class="mt-3 space-y-3 border-t border-base-content/10 pt-3"
     >
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <h3 id={"readback-#{@endpoint.id}-title"} class="text-sm font-medium">
+        <%!-- Where the focus goes when the button that opened a form is gone. --%>
+        <h3 id={"readback-#{@endpoint.id}-title"} tabindex="-1" class="text-sm font-medium">
           {gettext("Page checks")}
           <span class="sr-only">{gettext("for %{url}", url: @masked)}</span>
         </h3>
@@ -45,7 +46,7 @@ defmodule KilnCMSWeb.WebhookLive.ReadbackTargets do
           :if={@free_types != []}
           type="button"
           id={"readback-add-#{@endpoint.id}"}
-          phx-click={JS.push_focus() |> JS.push("add_readback", value: %{id: @endpoint.id})}
+          phx-click={open_form("add_readback", @endpoint.id, "new-readback-#{@endpoint.id}")}
           aria-label={gettext("Add a page address for %{url}", url: @masked)}
           class="btn btn-sm btn-default"
         >
@@ -61,6 +62,8 @@ defmodule KilnCMSWeb.WebhookLive.ReadbackTargets do
       <.target_form
         :if={@editing && is_nil(@editing.target_id)}
         id={"new-readback-#{@endpoint.id}"}
+        opener={"readback-add-#{@endpoint.id}"}
+        opening={@editing.opening}
         form={@editing.form}
         endpoint={@endpoint}
         types={@free_types}
@@ -93,8 +96,9 @@ defmodule KilnCMSWeb.WebhookLive.ReadbackTargets do
               <button
                 type="button"
                 id={"readback-toggle-#{target.id}"}
-                phx-click="toggle_readback"
+                phx-click="switch_readback"
                 phx-value-id={target.id}
+                phx-value-to={if target.active, do: "off", else: "on"}
                 aria-label={toggle_label(target, @masked, @types)}
                 class="btn btn-sm btn-default"
               >
@@ -103,7 +107,7 @@ defmodule KilnCMSWeb.WebhookLive.ReadbackTargets do
               <button
                 type="button"
                 id={"readback-edit-#{target.id}"}
-                phx-click={JS.push_focus() |> JS.push("edit_readback", value: %{id: target.id})}
+                phx-click={open_form("edit_readback", target.id, "edit-readback-#{target.id}")}
                 aria-label={
                   gettext("Edit the page address for %{type} at %{url}",
                     type: type_label(target.document_type, @types),
@@ -140,6 +144,8 @@ defmodule KilnCMSWeb.WebhookLive.ReadbackTargets do
           <.target_form
             :if={@editing && @editing.target_id == target.id}
             id={"edit-readback-#{target.id}"}
+            opener={"readback-edit-#{target.id}"}
+            opening={@editing.opening}
             form={@editing.form}
             endpoint={@endpoint}
             types={@types}
@@ -151,14 +157,28 @@ defmodule KilnCMSWeb.WebhookLive.ReadbackTargets do
     """
   end
 
+  # The form being left does not take the focus back: it goes to the one that
+  # opens. `form_id`'s own is spared, since pressing its button again keeps it.
+  defp open_form(event, id, form_id) do
+    JS.remove_attribute("phx-remove", to: "[data-readback-form]:not(##{form_id})")
+    |> JS.push(event, value: %{id: id})
+  end
+
   attr :id, :string, required: true
+  attr :opener, :string, required: true, doc: "id of the button that opens it"
+  attr :opening, :integer, required: true, doc: "which opening of a form on the page this is"
   attr :form, :any, required: true
   attr :endpoint, :map, required: true
   attr :types, :list, required: true
   attr :target, :map, default: nil, doc: "the one being edited"
 
   # Opening it moves the focus in, and closing it gives the focus back to the
-  # button that opened it.
+  # button that opened it, or to the heading when that is gone: the last free
+  # content type takes the Add button with it. Both run after the page changed,
+  # the second only if there is such a button.
+  #
+  # The fields are keyed on the opening, so one that starts again in place
+  # (`WebhookLive.readback_refused/2`) has new ones, and the focus in them.
   defp target_form(assigns) do
     assigns = assign(assigns, :type, form_type(assigns))
 
@@ -168,62 +188,64 @@ defmodule KilnCMSWeb.WebhookLive.ReadbackTargets do
       id={@id}
       phx-change="validate_readback"
       phx-submit="save_readback"
-      phx-mounted={JS.focus_first()}
-      phx-remove={JS.pop_focus()}
-      class="card card-pad space-y-4"
+      phx-remove={JS.focus(to: "#readback-#{@endpoint.id}-title") |> JS.focus(to: "##{@opener}")}
+      data-readback-form
+      class="card card-pad"
     >
-      <p
-        :for={message <- endpoint_errors(@form)}
-        role="alert"
-        class="flex items-center gap-2 text-sm text-error-ink"
-      >
-        <.icon name="hero-exclamation-circle" class="size-5" />
-        {message}
-      </p>
-      <%!-- Fixed once saved: another pair is another approval. --%>
-      <.input
-        :if={is_nil(@target)}
-        field={@form[:document_type]}
-        type="select"
-        label={gettext("Content type")}
-        options={@types}
-      />
-      <p :if={@target} class="text-sm">
-        <span class="font-medium">{gettext("Content type")}:</span>
-        {type_label(@target.document_type, @types)}
-      </p>
-      <.input
-        field={@form[:url_template]}
-        type="text"
-        label={gettext("Page address")}
-        placeholder="https://www.example.com/blog/{slug}"
-        hint={
-          gettext(
-            "The public address of one item, with {slug}, {locale} or {id} where they go. It must start with https:// and answer without a sign-in or a redirect."
-          )
-        }
-        autocomplete="off"
-        spellcheck="false"
-      />
-      <.input
-        field={@form[:withdrawal_condition]}
-        type="select"
-        label={gettext("When an item is withdrawn")}
-        options={condition_options()}
-        hint={
-          gettext(
-            "What your site agreed to do. A page that only drops its marker never counts as withdrawn."
-          )
-        }
-      />
-      <.event_warning id={"#{@id}-events"} endpoint={@endpoint} type={@type} />
-      <div class="flex flex-wrap items-center gap-2">
-        <.button type="submit" variant="primary" phx-disable-with={gettext("Saving…")}>
-          {if @target, do: gettext("Save"), else: gettext("Save and allow checks")}
-        </.button>
-        <button type="button" phx-click="cancel_readback" class="btn btn-sm btn-default">
-          {gettext("Cancel")}
-        </button>
+      <div id={"#{@id}-#{@opening}"} phx-mounted={JS.focus_first()} class="space-y-4">
+        <p
+          :for={message <- endpoint_errors(@form)}
+          role="alert"
+          class="flex items-center gap-2 text-sm text-error-ink"
+        >
+          <.icon name="hero-exclamation-circle" class="size-5" />
+          {message}
+        </p>
+        <%!-- Fixed once saved: another pair is another approval. --%>
+        <.input
+          :if={is_nil(@target)}
+          field={@form[:document_type]}
+          type="select"
+          label={gettext("Content type")}
+          options={@types}
+        />
+        <p :if={@target} class="text-sm">
+          <span class="font-medium">{gettext("Content type")}:</span>
+          {type_label(@target.document_type, @types)}
+        </p>
+        <.input
+          field={@form[:url_template]}
+          type="text"
+          label={gettext("Page address")}
+          placeholder="https://www.example.com/blog/{slug}"
+          hint={
+            gettext(
+              "The public address of one item, with {slug}, {locale} or {id} where they go. It must start with https:// and answer without a sign-in or a redirect."
+            )
+          }
+          autocomplete="off"
+          spellcheck="false"
+        />
+        <.input
+          field={@form[:withdrawal_condition]}
+          type="select"
+          label={gettext("When an item is withdrawn")}
+          options={condition_options()}
+          hint={
+            gettext(
+              "What your site agreed to do. A page that only drops its marker never counts as withdrawn."
+            )
+          }
+        />
+        <.event_warning id={"#{@id}-events"} endpoint={@endpoint} type={@type} />
+        <div class="flex flex-wrap items-center gap-2">
+          <.button type="submit" variant="primary" phx-disable-with={gettext("Saving…")}>
+            {if @target, do: gettext("Save"), else: gettext("Save and allow checks")}
+          </.button>
+          <button type="button" phx-click="cancel_readback" class="btn btn-sm btn-default">
+            {gettext("Cancel")}
+          </button>
+        </div>
       </div>
     </.form>
     """

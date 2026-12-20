@@ -228,10 +228,11 @@ defmodule KilnCMS.CMS.ReadbackCheck do
     end
 
     # Too long ago for a look to mean anything. The state stays what it was:
-    # nothing was seen that would change it.
+    # nothing was seen that would change it. With the moment of the 2xx when
+    # that was only found out now.
     update :expire do
       require_atomic? false
-      accept []
+      accept [:acknowledged_at]
 
       change fn changeset, _context ->
         state = changeset.data.state

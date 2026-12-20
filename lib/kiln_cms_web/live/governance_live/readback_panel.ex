@@ -17,17 +17,13 @@ defmodule KilnCMSWeb.GovernanceLive.ReadbackPanel do
 
   import KilnCMSWeb.GovernanceLive.Times
 
-  # The newest, on the page; the JSON export has them all.
-  @shown 50
+  attr :checks, :list,
+    required: true,
+    doc: "`readback_checks` of `KilnCMS.Governance.trail/4`, the newest of them"
 
-  attr :checks, :list, required: true, doc: "`readback_checks` of `KilnCMS.Governance.trail/3`"
+  attr :total, :integer, required: true, doc: "how many the document has in all"
 
   def readback_panel(assigns) do
-    assigns =
-      assigns
-      |> assign(:rows, Enum.take(assigns.checks, @shown))
-      |> assign(:total, length(assigns.checks))
-
     ~H"""
     <section id="readback-checks" class="space-y-3">
       <div>
@@ -38,14 +34,14 @@ defmodule KilnCMSWeb.GovernanceLive.ReadbackPanel do
           )}
         </p>
       </div>
-      <p :if={@rows == []} class="text-sm text-base-content/70">
+      <p :if={@checks == []} class="text-sm text-base-content/70">
         {gettext(
           "No checks for this item. A check is made once a page address is approved for its content type."
         )}
         <.link navigate={~p"/editor/webhooks"} class="link">{gettext("Open webhooks")}</.link>
       </p>
       <div
-        :if={@rows != []}
+        :if={@checks != []}
         class="overflow-x-auto"
         tabindex="0"
         role="group"
@@ -64,7 +60,7 @@ defmodule KilnCMSWeb.GovernanceLive.ReadbackPanel do
             </tr>
           </thead>
           <tbody>
-            <tr :for={check <- @rows} id={"readback-#{check.id}"} class="align-top">
+            <tr :for={check <- @checks} id={"readback-#{check.id}"} class="align-top">
               <td class="whitespace-nowrap text-base-content/70">
                 {when_str(check.transitioned_at)}
               </td>
@@ -85,7 +81,7 @@ defmodule KilnCMSWeb.GovernanceLive.ReadbackPanel do
               </td>
               <td class="min-w-64 space-y-1 text-xs" data-role="result">
                 <.badge variant={outcome_variant(check.outcome)}>
-                  {outcome_label(check.outcome)}
+                  {outcome_label(check.outcome, last_reason(check))}
                 </.badge>
                 <p>{outcome_detail(check)}</p>
                 <.looks check={check} />
@@ -95,13 +91,13 @@ defmodule KilnCMSWeb.GovernanceLive.ReadbackPanel do
           </tbody>
         </table>
       </div>
-      <p :if={@total > length(@rows)} class="text-xs text-base-content/70">
+      <p :if={@total > length(@checks)} class="text-xs text-base-content/70">
         {gettext("The newest %{shown} of %{total} checks. The JSON export has them all.",
-          shown: length(@rows),
+          shown: length(@checks),
           total: @total
         )}
       </p>
-      <p :if={@rows != []} class="text-xs text-base-content/70">
+      <p :if={@checks != []} class="text-xs text-base-content/70">
         {gettext(
           "Time taken is a range: the page changed some time between two looks. Checks are kept for %{days} days.",
           days: KilnCMS.CMS.ReadbackCheck.retention_days()
@@ -161,17 +157,28 @@ defmodule KilnCMSWeb.GovernanceLive.ReadbackPanel do
     )
   end
 
-  @doc "A check's outcome (`KilnCMS.Readback.outcome/1`), as its badge reads."
-  @spec outcome_label(atom() | struct()) :: String.t()
-  def outcome_label(:in_progress), do: gettext("In progress")
-  def outcome_label(:no_answer), do: gettext("Ended without an answer")
-  def outcome_label(:verified), do: gettext("Change seen")
-  def outcome_label(:stale), do: gettext("Still the old version")
-  def outcome_label(:unreachable), do: gettext("Page not reached")
-  def outcome_label(:unsupported), do: gettext("Can't tell")
-  def outcome_label(:not_delivered), do: gettext("Webhook not delivered")
-  def outcome_label(:superseded), do: gettext("Replaced")
-  def outcome_label(other), do: to_string(other)
+  @doc """
+  A check's outcome (`KilnCMS.Readback.outcome/1`), as its badge reads. `reason`
+  is its last look's: a page that was never there showed no old version.
+  """
+  @spec outcome_label(atom() | struct(), atom() | struct() | nil) :: String.t()
+  def outcome_label(outcome, reason \\ nil)
+  def outcome_label(:stale, :older_revision), do: gettext("Still the old version")
+  def outcome_label(:stale, :still_shown), do: gettext("Still shown")
+  def outcome_label(:stale, _reason), do: gettext("Change not seen")
+  def outcome_label(outcome, _reason), do: outcome_label_of(outcome)
+
+  defp outcome_label_of(:in_progress), do: gettext("In progress")
+  defp outcome_label_of(:no_answer), do: gettext("Ended without an answer")
+  defp outcome_label_of(:verified), do: gettext("Change seen")
+  defp outcome_label_of(:unreachable), do: gettext("No usable answer")
+  defp outcome_label_of(:unsupported), do: gettext("Can't tell")
+  defp outcome_label_of(:not_delivered), do: gettext("Webhook not delivered")
+  defp outcome_label_of(:superseded), do: gettext("Replaced")
+  defp outcome_label_of(other), do: to_string(other)
+
+  defp last_reason(%{observations: [_ | _] = looks}), do: List.last(looks).reason
+  defp last_reason(_never_looked_at), do: nil
 
   defp outcome_variant(:verified), do: "success"
   defp outcome_variant(:stale), do: "error"
@@ -211,7 +218,10 @@ defmodule KilnCMSWeb.GovernanceLive.ReadbackPanel do
     do: gettext("The webhook was given up on, so the page was not looked at.")
 
   defp outcome_detail(%{outcome: :superseded}),
-    do: gettext("A newer change, or a change to the approved address, took its place.")
+    do:
+      gettext(
+        "A newer change took its place, or the address was changed, switched off or removed."
+      )
 
   defp outcome_detail(%{observations: [_ | _] = looks}), do: looks |> List.last() |> look_label()
   defp outcome_detail(_unknown), do: nil
@@ -234,28 +244,30 @@ defmodule KilnCMSWeb.GovernanceLive.ReadbackPanel do
   def reason_label(:timeout), do: gettext("The page did not answer in time.")
 
   def reason_label(:blocked_address),
-    do: gettext("The host points to a private address, which Kiln does not request.")
+    do: gettext("The host pointed to a private address, which Kiln does not request.")
 
   def reason_label(:busy), do: gettext("This server was too busy to make the request.")
 
   def reason_label(:http_status),
     do: gettext("The page answered with a status that is not a page.")
 
-  def reason_label(:redirect), do: gettext("The page redirects, and Kiln does not follow.")
-  def reason_label(:no_marker), do: gettext("The page carries no revision marker.")
-  def reason_label(:bad_marker), do: gettext("The page's revision marker could not be read.")
+  def reason_label(:redirect), do: gettext("The page redirected, and Kiln does not follow.")
+  def reason_label(:no_marker), do: gettext("The page carried no revision marker.")
+
+  def reason_label(:bad_marker),
+    do: gettext("The page's revision marker was unreadable, or not one Kiln issued.")
 
   def reason_label(:other_document),
-    do: gettext("The page carries the marker of another document.")
+    do: gettext("The page carried the marker of another document.")
 
   def reason_label(:ambiguous_revision),
-    do:
-      gettext(
-        "The page showed a revision that can't be told apart from the one before this change."
-      )
+    do: gettext("The page showed a revision that can't be told apart from an earlier one.")
 
   def reason_label(:condition_not_agreed),
-    do: gettext("The page showed a withdrawal, but not in the way agreed for this address.")
+    do:
+      gettext(
+        "The page answered as if the document was withdrawn, but not in the way agreed for this address."
+      )
 
   def reason_label(:no_address),
     do: gettext("The address of this document's page could not be worked out.")
@@ -263,32 +275,36 @@ defmodule KilnCMSWeb.GovernanceLive.ReadbackPanel do
   def reason_label(:address_never_seen),
     do:
       gettext(
-        "The page is gone, but Kiln had not last seen this document there, so that proves nothing."
+        "The page answered 404 or 410, but Kiln had not last seen this document there, so that proves nothing."
       )
 
   def reason_label(:gone_once),
-    do: gettext("The page is gone. A second look has to confirm it.")
+    do:
+      gettext(
+        "The page answered 404 or 410. That counts only when seen twice, at least %{seconds} seconds apart.",
+        seconds: KilnCMS.Readback.Judge.confirm_after_seconds()
+      )
 
   def reason_label(:older_revision), do: gettext("The page showed an older revision.")
-  def reason_label(:not_found), do: gettext("The page is not there.")
+  def reason_label(:not_found), do: gettext("The page answered 404 or 410.")
   def reason_label(:still_shown), do: gettext("The page still showed the withdrawn document.")
 
   def reason_label(:shows_withdrawn),
-    do: gettext("The page says the document is withdrawn, and it is not.")
+    do: gettext("The page said the document was withdrawn, and it was not.")
 
   def reason_label(other), do: to_string(other)
 
-  # Not a result, and said so: a verified withdrawal reads "was not there".
+  # Not a result, and said so: a verified withdrawal reads "did not see".
   defp address_label(:shown),
     do:
       gettext(
-        "About the address, not this result: when it last answered clearly, this document was there."
+        "About the address, not this result: when it last answered clearly, Kiln saw this document there."
       )
 
   defp address_label(:not_shown),
     do:
       gettext(
-        "About the address, not this result: when it last answered clearly, this document was not there."
+        "About the address, not this result: when it last answered clearly, Kiln did not see this document there."
       )
 
   defp address_label(_unknown), do: nil
