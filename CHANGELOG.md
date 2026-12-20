@@ -90,7 +90,7 @@ Every summary line below that was shortened links to its own entry there.
 - **Fired `json` artifacts move to `format_version` 5 and each published document is re-fired when first read; on a large site run `mix kiln.refire_all` off-peak after the deploy, and always before a static export. Clients that validate against a saved schema must regenerate it.**
   The backlog can delay new publishes, `/api/sync` sends re-fired documents again, and the `json` `ETag` changes. No migration; rolling back is safe.
   ([#3970](https://github.com/The-Verscienta/kiln_cms/pull/3970), part of [#3951](https://github.com/The-Verscienta/kiln_cms/issues/3951) · [long form](docs/changelog/unreleased.md#artifact-updated-at-upgrade))
-- **A deployment that sets its own Oban `queues:` list must add `readback: 3`, or no read-back check or sweep runs and a sweep job piles up every ten minutes, even with no target approved. With `config/config.exs`'s list there is nothing to do.**
+- **A deployment that sets its own Oban `queues:` list must add `readback: 3`, or no read-back check or sweep runs and a sweep job piles up every ten minutes, even with no page address approved. With `config/config.exs`'s list there is nothing to do.**
   One migration, which only adds two tables. New setting `KILN_READBACK_SWEEP_CRON` (`*/10 * * * *`; `false` turns the sweep off). Rolling back is safe.
   ([#3973](https://github.com/The-Verscienta/kiln_cms/pull/3973), part of [#3951](https://github.com/The-Verscienta/kiln_cms/issues/3951) · [long form](docs/changelog/unreleased.md#readback-checks-upgrade))
 
@@ -99,9 +99,9 @@ Every summary line below that was shortened links to its own entry there.
 - **The fired `json` artifact carries `updated_at`, when its document was last written, so a site can check that the body it fetched includes the edit a webhook announced.**
   Compare with "at or after", never equality; it is optional, and absent from `?as_of=` reads.
   ([#3970](https://github.com/The-Verscienta/kiln_cms/pull/3970), part of [#3951](https://github.com/The-Verscienta/kiln_cms/issues/3951) · [long form](docs/changelog/unreleased.md#artifact-updated-at))
-- **Read-back checks, the engine: once an endpoint acknowledges a publish, live edit or withdrawal, Kiln can look at the page that site serves and record whether the change is there. Nothing is checked until an admin approves a target, which today takes code; there is no admin screen yet.**
-  The page must carry a `kiln-revision` meta tag; a page without one is never counted as verified.
-  ([#3973](https://github.com/The-Verscienta/kiln_cms/pull/3973), part of [#3951](https://github.com/The-Verscienta/kiln_cms/issues/3951) · [long form](docs/changelog/unreleased.md#readback-checks))
+- **Page checks: approve a page address under a webhook endpoint (Webhooks → Page checks) and, after each publish, live edit or withdrawal, Kiln requests the page and records whether it shows the change, on the item's governance page, in its JSON export and in `mix kiln.propagation`.**
+  Off until an admin approves an address. The page must carry a `kiln-revision` meta tag; one without it is never counted as verified (ADR 0119).
+  ([#3973](https://github.com/The-Verscienta/kiln_cms/pull/3973), [#3951](https://github.com/The-Verscienta/kiln_cms/issues/3951) · [long form](docs/changelog/unreleased.md#readback-checks))
 - **Backups are encrypted when written: with `BACKUP_ENCRYPTION_KEY(_FILE)` or `BACKUP_ENCRYPTION_RECIPIENT(_FILE)` set, the in-app dump and media parts, the pre-migrate dump and `scripts/backup.sh db`, `media` and `all` write `<name>.age` files to every key, never plaintext instead.**
   Checksums are of the ciphertext; `backup.sh` then needs `age` 1.3 or later on the host. Unset, nothing changes.
   ([#3930](https://github.com/The-Verscienta/kiln_cms/pull/3930), part of [#3824](https://github.com/The-Verscienta/kiln_cms/issues/3824) · [long form](docs/changelog/unreleased.md#backups-encrypted-at-creation))

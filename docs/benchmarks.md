@@ -87,7 +87,9 @@ What this does **not** measure:
 - **Endpoint processing:** a webhook is delivered when the endpoint answers
   2xx, not when the consumer has finished acting on it. A consumer that
   accepts the request and then rebuilds asynchronously adds its own time on
-  top.
+  top. [Read-back checks](webhooks.md#check-that-the-page-really-changed)
+  look at the page itself, on a site that approved its address. Their numbers
+  are separate, and none has been published here.
 - **Open pages:** the open-page leg arrives with the change feed in 2.x
   ([path-forward.md](path-forward.md), release 2.5).
 
@@ -103,7 +105,9 @@ On the site being measured, with its real endpoint set subscribed:
    mix kiln.propagation --kind withdraw --days 1
    ```
 
-   It prints `withdraw  n=…  p50=…  p95=…  max=…  lost=…  no-endpoints=…  open=…`.
+   It prints `withdraw  n=…  p50=…  p95=…  max=…  lost=…  no-endpoints=…  open=…`,
+   which is this number. A second line that starts `withdraw  read-back` appears
+   when the site had read-back checks in the window; don't mix the two.
    In a release, call `KilnCMS.Propagation.percentiles/2` from a remote
    console (`bin/kiln_cms remote`).
 3. Record the row above:
