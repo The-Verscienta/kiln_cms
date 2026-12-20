@@ -93,6 +93,9 @@ Every summary line below that was shortened links to its own entry there.
 - **A deployment that sets its own Oban `queues:` list must add `readback: 3`, or no read-back check or sweep runs and a sweep job piles up every ten minutes, even with no page address approved. With `config/config.exs`'s list there is nothing to do.**
   One migration, which only adds two tables. New setting `KILN_READBACK_SWEEP_CRON` (`*/10 * * * *`; `false` turns the sweep off). Rolling back is safe.
   ([#3973](https://github.com/The-Verscienta/kiln_cms/pull/3973), part of [#3951](https://github.com/The-Verscienta/kiln_cms/issues/3951) · [long form](docs/changelog/unreleased.md#readback-checks-upgrade))
+- **During a rolling deploy, don't rename, delete or import custom fields until every node runs this release: older nodes don't take the new lock, so a first value saved meanwhile can still be lost. Code that writes content or fields can now get a "changed, try again" error.**
+  No migration; rolling back is safe.
+  ([#3875](https://github.com/The-Verscienta/kiln_cms/issues/3875), [#3876](https://github.com/The-Verscienta/kiln_cms/issues/3876) · [long form](docs/changelog/unreleased.md#first-value-field-change-upgrade))
 
 ### Added
 
@@ -167,6 +170,11 @@ Every summary line below that was shortened links to its own entry there.
 - **In the content editor, the field you are in and the dates no longer keep an old value after a colleague saves or the connection drops, which the next keystroke then saved over the colleague's work. Typing not yet sent stays, with the conflict banner if they changed that field.**
   Text typed offline in a field you have since left can still be lost without a message ([#3972](https://github.com/The-Verscienta/kiln_cms/issues/3972)).
   ([#3977](https://github.com/The-Verscienta/kiln_cms/pull/3977), closes [#3877](https://github.com/The-Verscienta/kiln_cms/issues/3877) · [long form](docs/changelog/unreleased.md#editor-stale-focused-field))
+- **Publishing, unpublishing or archiving while a custom field is being renamed or reshaped no longer puts old values back over the renamed one or drops a pending draft's fields; copying shared fields to translations no longer loses it either.**
+  ([#3876](https://github.com/The-Verscienta/kiln_cms/issues/3876) · [long form](docs/changelog/unreleased.md#publish-during-field-change))
+- **A custom field's first value, saved while the field is being renamed, reshaped or deleted, is now refused as changed elsewhere instead of silently lost. The editor keeps your text; enter it again in the renamed field.**
+  API updates get the usual stale-record error; a create is asked to save again. A field import or `mix kiln.join.retire` kept waiting for ten seconds in all says to try again.
+  ([#3875](https://github.com/The-Verscienta/kiln_cms/issues/3875) · [long form](docs/changelog/unreleased.md#first-value-field-change))
 
 ## [1.17.0] - 2026-12-17
 

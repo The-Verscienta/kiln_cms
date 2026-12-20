@@ -1729,6 +1729,18 @@ curl -s -X PATCH http://localhost:4000/api/json/posts/<uuid> \
   record whose values (or pending draft) it rewrites, so a client holding a
   tag from before the change gets one 412. Re-read the record: the response
   carries the new field names and a fresh tag.
+- **A first value for a field that is being changed is refused, with or without
+  `If-Match`** (#3875). The record didn't hold the field, so its tag doesn't
+  move. If a `PATCH` gives a custom field its first value while that field is
+  being renamed, deleted or reshaped, it waits up to ten seconds for the change
+  and then gets the usual stale-record `409` `invalid_state_transition`, with
+  nothing written. Read the record and the type's fields again, then resend
+  under the new name. A `POST` gets a `400` `invalid_attribute` on
+  `custom_fields` instead: *The fields of this content type were changed while
+  you were saving. Save again.* Resend it with a new `Idempotency-Key` if you
+  use one, because the `400` is stored and replayed.
+  [What a save meets while a field changes](extending-content.md#what-a-save-meets-while-a-field-changes)
+  has the other cases.
 - The check runs inside the write's transaction, against the row locked for
   update, so a save that lands between your request arriving and the write
   cannot slip past it.

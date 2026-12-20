@@ -1049,6 +1049,13 @@ error with `code: "precondition_failed"`, with the current `lock_version`,
 `state` and `etag` in `vars`. The check runs inside the write's transaction
 against the locked row. Omit the argument and nothing changes.
 
+With or without the argument, an update that gives a custom field its first value
+while an admin renames, deletes or reshapes that field returns an error with
+`code: "invalid_state_transition"`, and a create returns one on `custom_fields`
+that says to save again (#3875). Nothing is written. Read the record and its
+fields again and resend, with a new `Idempotency-Key` if you use one
+([json-api.md](json-api.md#concurrency-etag-and-if-match)).
+
 `lockVersion` does not move on a workflow transition (publishing doesn't edit
 content), so `expectedLockVersion: 4` on `publishPost` means "publish the
 content I reviewed", not "the record is still a draft". The JSON:API `ETag`
