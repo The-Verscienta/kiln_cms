@@ -166,7 +166,7 @@ Every summary line below that was shortened links to its own entry there.
   ([#3971](https://github.com/The-Verscienta/kiln_cms/pull/3971) · [long form](docs/changelog/unreleased.md#editor-keeps-unsaved-card-edits))
 - **In the content editor, the field you are in and the dates no longer keep an old value after a colleague saves or the connection drops, which the next keystroke then saved over the colleague's work. Typing not yet sent stays, with the conflict banner if they changed that field.**
   Text typed offline in a field you have since left can still be lost without a message ([#3972](https://github.com/The-Verscienta/kiln_cms/issues/3972)).
-  ([#3877](https://github.com/The-Verscienta/kiln_cms/issues/3877) · [long form](docs/changelog/unreleased.md#editor-stale-focused-field))
+  ([#3977](https://github.com/The-Verscienta/kiln_cms/pull/3977), closes [#3877](https://github.com/The-Verscienta/kiln_cms/issues/3877) · [long form](docs/changelog/unreleased.md#editor-stale-focused-field))
 
 ## [1.17.0] - 2026-12-17
 
