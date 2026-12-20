@@ -157,6 +157,11 @@ msgstr ""
 msgid "Slack endpoints can only receive security events"
 msgstr ""
 
+#: lib/kiln_cms/cms/readback_target.ex
+#, elixir-autogen, elixir-format
+msgid "already has a page address for this endpoint"
+msgstr ""
+
 #: lib/kiln_cms/backups/destination_config/validations/adapter_settings.ex
 #, elixir-autogen, elixir-format
 msgid "an SFTP destination stays disabled until its host key is confirmed"
@@ -276,6 +281,16 @@ msgstr ""
 msgid "holds a JSON-encoded list — send the terms as a list instead"
 msgstr ""
 
+#: lib/kiln_cms/webhooks/safe_url.ex
+#, elixir-autogen, elixir-format
+msgid "hostname could not be resolved"
+msgstr ""
+
+#: lib/kiln_cms/webhooks/safe_url.ex
+#, elixir-autogen, elixir-format
+msgid "hostname resolution timed out"
+msgstr ""
+
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex
 #, elixir-autogen, elixir-format
 msgid "image %{position} (%{id}) is not an existing media item — remove it from the gallery"
@@ -292,6 +307,11 @@ msgstr ""
 msgid "is invalid"
 msgstr ""
 
+#: lib/kiln_cms/cms/validations/readback_document_type.ex
+#, elixir-autogen, elixir-format
+msgid "is not a content type of this site"
+msgstr ""
+
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex
 #, elixir-autogen, elixir-format
 msgid "is not a field of the %{type} item type (fields: %{names})"
@@ -302,9 +322,19 @@ msgstr ""
 msgid "is not a known time zone"
 msgstr ""
 
+#: lib/kiln_cms/cms/validations/readback_target_in_request_org.ex
+#, elixir-autogen, elixir-format
+msgid "is not a read-back target of this site"
+msgstr ""
+
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex
 #, elixir-autogen, elixir-format
 msgid "is not a sub-field of this group (sub-fields: %{names})"
+msgstr ""
+
+#: lib/kiln_cms/cms/validations/readback_target_in_request_org.ex
+#, elixir-autogen, elixir-format
+msgid "is not a webhook endpoint of this site"
 msgstr ""
 
 #: lib/kiln_cms/cms/field_value.ex
@@ -429,6 +459,16 @@ msgstr ""
 msgid "must be a single value, not an object or a list"
 msgstr ""
 
+#: lib/kiln_cms/webhooks/safe_url.ex
+#, elixir-autogen, elixir-format
+msgid "must be a valid URL with a host"
+msgstr ""
+
+#: lib/kiln_cms/readback/template.ex
+#, elixir-autogen, elixir-format
+msgid "must be a valid web address"
+msgstr ""
+
 #: lib/kiln_cms/cms/field_value.ex
 #, elixir-autogen, elixir-format
 msgid "must be a whole number"
@@ -479,9 +519,69 @@ msgstr ""
 msgid "must be one value: the field type returned %{value}"
 msgstr ""
 
+#: lib/kiln_cms/readback/template.ex
+#, elixir-autogen, elixir-format
+msgid "must contain {slug} or {id}"
+msgstr ""
+
+#: lib/kiln_cms/readback/template.ex
+#, elixir-autogen, elixir-format
+msgid "must have a host name"
+msgstr ""
+
+#: lib/kiln_cms/readback/template.ex
+#, elixir-autogen, elixir-format
+msgid "must not contain a user name or password"
+msgstr ""
+
+#: lib/kiln_cms/readback/template.ex
+#, elixir-autogen, elixir-format
+msgid "must not have a fragment"
+msgstr ""
+
+#: lib/kiln_cms/readback/template.ex
+#, elixir-autogen, elixir-format
+msgid "must not have a placeholder in the host name"
+msgstr ""
+
+#: lib/kiln_cms/readback/template.ex
+#, elixir-autogen, elixir-format
+msgid "must not have a query string"
+msgstr ""
+
 #: lib/kiln_cms/backups/schedule/validations/ping_url.ex
 #, elixir-autogen, elixir-format
 msgid "must not include a user name or password"
+msgstr ""
+
+#: lib/kiln_cms/readback/template.ex
+#, elixir-autogen, elixir-format
+msgid "must not name a port"
+msgstr ""
+
+#: lib/kiln_cms/webhooks/safe_url.ex
+#, elixir-autogen, elixir-format
+msgid "must not resolve to a private or link-local address"
+msgstr ""
+
+#: lib/kiln_cms/webhooks/safe_url.ex
+#, elixir-autogen, elixir-format
+msgid "must not target .internal hostnames"
+msgstr ""
+
+#: lib/kiln_cms/webhooks/safe_url.ex
+#, elixir-autogen, elixir-format
+msgid "must not target .local hostnames"
+msgstr ""
+
+#: lib/kiln_cms/webhooks/safe_url.ex
+#, elixir-autogen, elixir-format
+msgid "must not target loopback or internal hostnames"
+msgstr ""
+
+#: lib/kiln_cms/webhooks/safe_url.ex
+#, elixir-autogen, elixir-format
+msgid "must not target private or link-local addresses"
 msgstr ""
 
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex
@@ -492,6 +592,26 @@ msgstr ""
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex
 #, elixir-autogen, elixir-format
 msgid "must say which type of content it links to (one of: %{types})"
+msgstr ""
+
+#: lib/kiln_cms/cms/validations/readback_target_in_request_org.ex
+#, elixir-autogen, elixir-format
+msgid "must send Kiln's own webhook format"
+msgstr ""
+
+#: lib/kiln_cms/readback/template.ex
+#, elixir-autogen, elixir-format
+msgid "must start with https://"
+msgstr ""
+
+#: lib/kiln_cms/webhooks/safe_url.ex
+#, elixir-autogen, elixir-format
+msgid "must use HTTP or HTTPS"
+msgstr ""
+
+#: lib/kiln_cms/webhooks/safe_url.ex
+#, elixir-autogen, elixir-format
+msgid "must use HTTPS"
 msgstr ""
 
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex

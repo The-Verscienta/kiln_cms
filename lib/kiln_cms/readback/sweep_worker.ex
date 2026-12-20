@@ -100,7 +100,7 @@ defmodule KilnCMS.Readback.SweepWorker do
         at = delivery.delivered_at || delivery.updated_at
 
         if Readback.too_old?(at),
-          do: Readback.expire(check),
+          do: Readback.expire(check, at),
           else: Readback.acknowledge(check, at)
 
       # Being sent again since the query, unless it has been for a week.

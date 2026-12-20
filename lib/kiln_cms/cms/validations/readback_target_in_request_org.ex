@@ -11,6 +11,7 @@ defmodule KilnCMS.CMS.Validations.ReadbackTargetInRequestOrg do
   Slack endpoint hears about no content, so nothing would ever be checked.
   """
   use Ash.Resource.Validation
+  use Gettext, backend: KilnCMSWeb.Gettext
 
   alias Ash.Error.Changes.{InvalidAttribute, InvalidChanges}
   alias KilnCMS.Accounts.Scoping
@@ -26,7 +27,10 @@ defmodule KilnCMS.CMS.Validations.ReadbackTargetInRequestOrg do
 
       %{org_id: other} when is_binary(other) ->
         # Names neither org: the caller is not entitled to learn where it lives.
-        {:error, InvalidChanges.exception(message: "is not a read-back target of this site")}
+        {:error,
+         InvalidChanges.exception(
+           message: dgettext_noop("errors", "is not a read-back target of this site")
+         )}
 
       _new ->
         endpoint(changeset, org_id, context.actor)
@@ -42,10 +46,10 @@ defmodule KilnCMS.CMS.Validations.ReadbackTargetInRequestOrg do
         :ok
 
       {:ok, _other_format} ->
-        refuse("must send Kiln's own webhook format")
+        refuse(dgettext_noop("errors", "must send Kiln's own webhook format"))
 
       {:error, _not_found_or_refused} ->
-        refuse("is not a webhook endpoint of this site")
+        refuse(dgettext_noop("errors", "is not a webhook endpoint of this site"))
     end
   end
 

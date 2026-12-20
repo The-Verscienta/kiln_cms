@@ -83,6 +83,17 @@ history (#338) together per content item. Admin-only.
     ([Recover after an auto-disable](webhooks.md#recover-after-an-auto-disable)).
     A resend from here counts as a later delivery of the document, so
     **Redeliver failed** does not send that row again.
+  - **What consumer pages showed** ([#3951](https://github.com/The-Verscienta/kiln_cms/issues/3951))
+    — one row per read-back check: after a webhook is answered, Kiln requests
+    the page at an address an admin approved and compares the revision it
+    carries. Each row has the change, the page and the endpoint (masked), what
+    was expected, when the webhook was answered, the result, each look behind
+    it and the time taken as a range. Live edits are checked too, which is why
+    this is not part of *What readers saw*. The page draws the newest 50 checks
+    and says how many there are in all. Each look is one anonymous request from
+    Kiln's server, so it says what the page showed Kiln, not what readers saw.
+    The results and how to set it up are in
+    [webhooks.md](webhooks.md#check-that-the-page-really-changed).
   - **Export trail (JSON / CSV)** — downloadable compliance records of the
     timeline + consents: JSON carries the full structure (diffs, chain
     verdict); CSV is the flat spreadsheet-friendly twin
@@ -99,15 +110,24 @@ history (#338) together per content item. Admin-only.
     receiver's credential. The JSON adds `endpoint_id` to each propagation
     endpoint and each lost retraction, since two endpoints on one host can
     mask to the same text (`null` once the endpoint has been deleted).
+    JSON alone carries the read-back checks, all of them, as
+    `readback_checks`: each has its `outcome` code, `page_url`,
+    `expected_revision`, `withdrawal_condition`, `elapsed` (`from_ms` and
+    `to_ms`, or `null`) and an `observations` list with every look's `at`,
+    `state`, `reason`, `http_status`, `seen_revision` and `queue_delay_ms`.
+    `address_last_showed` is not a result: it is what the page last said about
+    its address, kept for judging a later withdrawal's 404. The CSV has none of
+    this.
 
 ## How it's built
 
 `KilnCMS.Governance` is a read-only context that assembles the trail:
 `content_index/1` for the list (compiled resources plus the shared entry tier
-for dynamic types), and `trail/3` which loads the item, its PaperTrail versions
+for dynamic types), and `trail/4` which loads the item, its PaperTrail versions
 (via `Module.concat(resource, Version)` on the **storage** resource — dynamic
 types version on `KilnCMS.CMS.Entry`), and its consents
-(`KilnCMS.CMS.list_consents_for!`). Actor attribution comes from
+(`KilnCMS.CMS.list_consents_for!`). Its `readback_limit` option caps the read-back
+checks it reads (the page asks for 50, the export for all). Actor attribution comes from
 `belongs_to_actor :user` on the paper-trail config (nilified if the account is
 ever deleted — audit rows outlive users). Gathered behind the admin-gated
 route: anchors, checkpoints and the entitlement trail as
