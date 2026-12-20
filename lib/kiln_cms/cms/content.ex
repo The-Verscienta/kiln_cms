@@ -3981,6 +3981,9 @@ defmodule KilnCMS.CMS.Content do
         update :set_published_version_id do
           require_atomic? false
           accept [:published_version_id]
+          # The publish stamped `updated_at` already. A second time, moments
+          # later, gave the row a revision the publish never announced (#3951).
+          change KilnCMS.CMS.Changes.KeepUpdatedAt
         end
 
         # Internal: restore a publication date an importer carried over (#487).

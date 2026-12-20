@@ -142,6 +142,32 @@ defmodule KilnCMS.Firing.UpdatedAtTest do
     refute_received {:delivered, _payload}
   end
 
+  # `:set_published_version_id` runs inside the publish, after the row was
+  # stamped. Restamping it there gave the row, and so the artifact, a revision
+  # the action never returned and no webhook carried.
+  test "recording which version is live does not move it", %{actor: actor} do
+    page = CMS.create_page!(%{title: "Live", slug: slug()}, actor: actor)
+    published = CMS.publish_page!(page, %{}, actor: actor)
+
+    stored = CMS.get_page!(page.id, actor: actor)
+    assert stored.published_version_id
+    assert stored.updated_at == published.updated_at
+
+    # Nor does a later write of the pointer alone.
+    version = stored.published_version_id
+
+    for id <- [nil, version] do
+      # As `RecordPublishedVersion` calls it: the action has no interface.
+      Ash.update!(stored, %{published_version_id: id},
+        action: :set_published_version_id,
+        actor: KilnCMS.CMS.Bookkeeping.system(),
+        tenant: page.org_id
+      )
+
+      assert CMS.get_page!(page.id, actor: actor).updated_at == published.updated_at
+    end
+  end
+
   # The ways it is not a content revision, pinned because the API docs tell
   # consumers about them.
   test "a write that changes no content moves it at the next fire", %{actor: actor} do

@@ -87,6 +87,11 @@ config :kiln_cms, Oban,
     # instance-wide. Its own queue: a node of the previous release doesn't
     # have the worker.
     backup_operations: 3,
+    # Read-back checks of consumers' pages (#3951, `KilnCMS.Readback`). Narrow
+    # like `link_check`: every job is a request to somebody else's server,
+    # paced per host, and a stopped one holds its slot for up to 30 seconds.
+    # Its own queue: a node of the previous release doesn't have the workers.
+    readback: 3,
     default: 10
   ],
   repo: KilnCMS.Repo,

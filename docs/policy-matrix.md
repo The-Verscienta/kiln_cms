@@ -251,6 +251,8 @@ everyone, the anonymous visitor included (published `:public` content, a
 | `Social.Post` | `claim`, `succeed`, `fail`, `unresolved`, `skip` **only** | `claim`, `succeed`, `fail`, `unresolved`, `skip`: `:social` | The announce ledger (`Social.system/0`, #1659). The claim is written before the provider is called and its unique index is the "announce once" guarantee; a refused claim is a Forbidden that posts nothing, never "already announced". No read and no `destroy`: a deleted claim would free the dedupe key for a second post. |
 | `CMS.WebhookEndpoint` | `read`, `record_delivery_success`, `record_delivery_failure` **only** | `read`, `record_delivery_success`, `record_delivery_failure`: `:webhooks` | The dispatch scan and the delivery worker read endpoints (`Webhooks.system/0`, #1659), and the worker keeps the health counters behind auto-disable. Creating, editing or deleting an endpoint stays an admin act. Both reads pass `authorize_with: :error`: a refused scan would read as "no endpoint subscribed" and a refused lookup as "endpoint deleted", so a lost grant is logged (and, in the worker, retried) instead. |
 | `CMS.Propagation` | `read`, `completed_since`, `open_since`, `open`, `settle_cdn`, `complete` **only** | `read`, `settle_cdn`: `:webhooks`, `:cdn` · `completed_since`, `open_since`, `open`, `complete`: `:webhooks` | Propagation records (#1927): the fan-out opens one per publish or withdrawal, the delivery worker settles it, and the CDN purge worker records the purge half. Settling stays with `:webhooks` because it counts the record's deliveries, and a count under an actor the ledger refuses reads zero. Reads pass `authorize_with: :error`. `destroy` is not admitted; the prune trigger runs under its own `AshObanInteraction` bypass. |
+| `CMS.ReadbackTarget` | `read` **only** | `read`: `:webhooks` | The admin's approval of one page address per endpoint and content type (#3951). `KilnCMS.Readback` reads it to open a check and again right before each look at the page, as `Webhooks.system/0` with `authorize_with: :error`. Approving, re-pointing or switching one on stays an admin act. |
+| `CMS.ReadbackCheck` | `read`, `open`, `acknowledge`, `record_look`, `supersede`, `mark_not_delivered` **only** | `read`, `open`, `acknowledge`, `record_look`, `supersede`, `mark_not_delivered`: `:webhooks` | What a consumer's page showed (#3951): the fan-out opens a check, the delivery worker records the acknowledgement, and the check worker records each look. The only writer: no person may write a result, a site admin included. `destroy` is not admitted; the prune trigger runs under its own `AshObanInteraction` bypass. |
 | `CMS.WebhookDelivery` | `read`, `create`, `record_attempt`, `mark_recovered` **only** | `read`, `create`, `record_attempt`, `mark_recovered`: `:webhooks` | The delivery ledger: dispatch writes the row, the worker re-reads it (failing closed: a refused read is retried, not taken for "pruned"), records each attempt, and stamps a lost retraction recovered once a later one reaches the endpoint (#1926). `destroy` is not admitted; the prune trigger runs under its own `AshObanInteraction` bypass. |
 | `Mail.Settings` | `read`, `init` **only** | `read`, `init`: `:mail` | The DKIM signer and DNS checks read the singleton with no actor of their own, and `ensure_settings!/0` inserts the empty row (`Mail.system/0`, #1659). The read fails closed: `nil` would read as "no DKIM key" and send unsigned. Changing the key or the server IP stays platform-admin. |
 | `Mail.SuppressedRecipient`, `Mail.SiteSuppressedRecipient` | `read`, `suppress` **only** | `read`, `suppress`: `:mail` | The pipeline looks every recipient up before queuing and records a hard bounce on the list of the relay that reported it (`Mail.system/0`, #1659). The lookup passes `authorize_with: :error`: a refused read would otherwise be "not suppressed" and resume mail to dead addresses, so `enqueue!/2` drops the recipient and logs, and the workers that build their own mail and ask when they run let the raise retry the job: the newsletter worker through `Mail.suppressed?/2`, and through `Mail.check_suppression/2` `Notifications.WorkflowMailWorker` and `Notifications.TaskMailWorker` (#3036), `Forms.NotificationWorker`, `Forms.AutoresponderWorker` and `Automation.RuleWorker`'s email reactions (#3051). Clearing a suppression (`destroy`) stays an admin act. Erasure's `forget_erased` (#3036) is not admitted: it is actor-less only, and the system actor is refused it like everyone else (see the two suppression sections below). |
@@ -2175,6 +2177,21 @@ Propagation records (#1927) are admin-only. The webhook pipeline opens and
 settles them and the CDN purge worker records the purge half, each as its
 system actor (never `destroy`); the `prune_propagations` AshOban trigger runs
 under the `AshObanInteraction` bypass.
+
+## Read-back checks — `ReadbackTarget`, `ReadbackCheck`
+
+| Resource | Action | admin | editor | viewer | anonymous |
+|----------|--------|:-----:|:------:|:------:|:---------:|
+| `ReadbackTarget` | read, create, update, destroy | ✅ | ❌ | ❌ | ❌ |
+| `ReadbackCheck` | read | ✅ | ❌ | ❌ | ❌ |
+| `ReadbackCheck` | `open`, `acknowledge`, `record_look`, `supersede`, `mark_not_delivered`, `destroy` | ❌ | ❌ | ❌ | ❌ |
+
+A read-back target (#3951) is an admin's approval for Kiln to fetch one page
+address per webhook endpoint and content type; the endpoint and the target must
+both belong to the request's site. What the pages then showed is written by the
+webhook pipeline's system actor alone, and no person can write or delete a
+result. The `prune_readback_checks` AshOban trigger runs under the
+`AshObanInteraction` bypass.
 
 ## The API-key axis
 
