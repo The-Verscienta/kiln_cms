@@ -124,36 +124,38 @@ test("a typed date whose input the new process replaced is reported, an untouche
 })
 
 // The new process never had it, and nothing else would send it.
-test("a whole date kept over one nobody changed is sent as an edit, once", t => {
-  const after = (nonce, saved, {value = TYPED, badInput = false, disabled = false} = {}) => {
-    const {hook, hidden, local, patch, posted} = mounted(t, OLD)
+test("a whole date kept over one nobody changed is sent as an edit, once", async t => {
+  const after = async (nonce, saved, {value = TYPED, badInput = false, disabled = false} = {}) => {
+    const {hidden, local, patch, posted} = mounted(t, OLD)
     hidden.value = value
     Object.assign(local, {validity: {badInput}, disabled})
     patch(nonce, saved)
-    hook.reconnected()
-    hook.reconnected()
+    // Once the patch is through, and not again for the next one.
+    assert.deepEqual(posted, [])
+    patch(nonce, saved)
+    await Promise.resolve()
     return posted
   }
-  assert.deepEqual(after("m", OLD), ["input"])
-  assert.deepEqual(after("m", OLD, {value: ""}), ["input"])
+  assert.deepEqual(await after("m", OLD), ["input"])
+  assert.deepEqual(await after("m", OLD, {value: ""}), ["input"])
   // Held over a date that changed, the date already saved, or an untouched one.
-  assert.deepEqual(after("m", NEW), [])
-  assert.deepEqual(after("m", TYPED), [])
-  assert.deepEqual(after("m", OLD, {value: OLD}), [])
-  assert.deepEqual(after("m", NEW, {value: OLD}), [])
-  assert.deepEqual(after("m", OLD, {value: "", badInput: true}), [])
-  assert.deepEqual(after("m", OLD, {disabled: true}), [])
+  assert.deepEqual(await after("m", NEW), [])
+  assert.deepEqual(await after("m", TYPED), [])
+  assert.deepEqual(await after("m", OLD, {value: OLD}), [])
+  assert.deepEqual(await after("m", NEW, {value: OLD}), [])
+  assert.deepEqual(await after("m", OLD, {value: "", badInput: true}), [])
+  assert.deepEqual(await after("m", OLD, {disabled: true}), [])
 })
 
-test("a held date that was saved after all is no longer held", t => {
-  const {hook, hidden, patch, sent, posted} = mounted(t, OLD)
+test("a held date that was saved after all is no longer held", async t => {
+  const {hidden, patch, sent, posted} = mounted(t, OLD)
   hidden.value = TYPED
   patch("m", NEW)
   patch("m", TYPED)
   sent.length = 0
   hidden.value = "2099-04-04T10:00:00.000Z"
   patch("k", TYPED)
-  hook.reconnected()
+  await Promise.resolve()
   assert.deepEqual(sent, [])
   assert.deepEqual(posted, ["input"])
 })

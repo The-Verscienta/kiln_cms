@@ -49,26 +49,32 @@ async function setCollab(page, enabled) {
 // the pages loaded after this call; `release` sends them on, in order.
 // `received` is whether the server has sent a frame holding some text. `cut`
 // drops the line and keeps it down until the function it returns is called.
+// `slow` makes every frame take that many milliseconds, each way. `linger` is
+// how long the server takes to notice that the line is gone.
 async function controlLine(page) {
-  const line = {hold: null, held: [], down: null, received: []};
+  const line = {hold: null, held: [], down: null, received: [], latency: 0, linger: 0};
+  const later = send => (line.latency ? setTimeout(send, line.latency) : send());
   await page.routeWebSocket(/\/live\/websocket/, async ws => {
     if (line.down) await line.down;
     const server = ws.connectToServer();
+    ws.onClose(() => setTimeout(() => server.close(), line.linger));
     ws.onMessage(message => {
       const frame = typeof message === "string" ? JSON.parse(message) : null;
       if (line.hold && frame?.[3] === "event" && frame[4].event === line.hold) {
         line.held.push(() => server.send(message));
       } else {
-        server.send(message);
+        later(() => server.send(message));
       }
     });
     server.onMessage(message => {
       line.received.push(String(message));
-      ws.send(message);
+      later(() => ws.send(message));
     });
   });
   return {
     hold: event => (line.hold = event),
+    slow: ms => (line.latency = ms),
+    linger: ms => (line.linger = ms),
     held: () => line.held.length,
     received: text => line.received.some(message => message.includes(text)),
     release: () => {
@@ -471,6 +477,97 @@ test.describe("a focused input across another editor's save", () => {
     await expect(page.locator("#edit-conflict")).toHaveCount(0);
     await page.keyboard.type("!");
     await expect.poll(() => saved(CITATION)).toBe("Not saved yet!");
+  });
+
+  // ── Typing straight through a short drop ─────────────────────────────────
+  //
+  // LiveView locks the form from a change until its answer, so steady typing
+  // keeps the new process's stamp off the page for seconds, and every change
+  // meanwhile goes out under the old one's.
+
+  // A key every 60 ms for about 4 s, with the line down for 400 ms of it.
+  async function typeThroughDrop(page, {latency, meanwhile = async () => {}}) {
+    const input = page.locator(CITATION);
+    await input.click();
+    const before = await stamp(page);
+    line.slow(latency);
+    const restore = await line.cut();
+    const back = Promise.all([meanwhile(), page.waitForTimeout(400)]).then(restore);
+    let typed = "";
+    for (let i = 0; i < 60; i++) {
+      const key = String(i % 10);
+      await page.keyboard.type(key);
+      typed += key;
+      await page.waitForTimeout(60);
+    }
+    await back;
+    await expect.poll(() => stamp(page)).not.toBe(before);
+    await expect(input).toHaveValue(typed);
+    return typed;
+  }
+
+  for (const latency of [0, 60, 150]) {
+    test(`typing through a short drop is saved, at ${latency} ms each way`, async ({page}) => {
+      await openPair(page);
+      const typed = await typeThroughDrop(page, {latency});
+
+      await expect.poll(() => saved(CITATION)).toBe(typed);
+      await expect(page.locator(CITATION)).toHaveValue(typed);
+      await expect(page.locator("#edit-conflict")).toHaveCount(0);
+      await expect(page.locator("#flash-error")).toHaveCount(0);
+    });
+
+    test(`typing through a short drop is held over a field that changed, at ${latency} ms`, async ({
+      page,
+    }) => {
+      await openPair(page);
+      await peer.page.fill(CITATION, "From B");
+      const typed = await typeThroughDrop(page, {latency, meanwhile: () => save(peer.page)});
+
+      await expect(page.locator("#edit-conflict")).toBeVisible();
+      await holdsAcross(page, () => page.locator(CITATION).inputValue(), typed, {windowMs: 2500});
+      expect(await saved(CITATION)).toBe("From B");
+    });
+
+    test(`typing through a short drop keeps another person's other field, at ${latency} ms`, async ({
+      page,
+    }) => {
+      await openPair(page);
+      await peer.page.fill(TITLE, "Title by B");
+      const typed = await typeThroughDrop(page, {latency, meanwhile: () => save(peer.page)});
+
+      // Whether the changes got through under the new stamp is down to timing.
+      // Either they are saved, or the banner is up and the text still there.
+      const input = page.locator(CITATION);
+      const banner = page.locator("#edit-conflict");
+      await expect
+        .poll(async () => (await banner.count()) > 0 || (await saved(CITATION)) === typed)
+        .toBe(true);
+      await holdsAcross(page, () => input.inputValue(), typed, {windowMs: 2500});
+      expect(await saved(CITATION)).toBe((await banner.count()) ? "" : typed);
+      expect(await saved(TITLE)).toBe("Title by B");
+    });
+  }
+
+  // The old process outlives a line that just went quiet, so its autosave still
+  // runs, and the page never hears of it.
+  test("typing on over this person's own autosave, which the page missed, is saved", async ({
+    page,
+  }) => {
+    await openPair(page);
+    const input = page.locator(CITATION);
+    await input.click();
+    await page.keyboard.type("Sent");
+    await expect(page.locator("#page-editor")).toHaveAttribute("data-dirty", "true");
+    line.linger(4000);
+    const restore = await line.cut();
+    await typeOffline(page, " and more");
+    await expect.poll(() => saved(CITATION)).toBe("Sent");
+    restore();
+
+    await expect.poll(() => saved(CITATION)).toBe("Sent and more");
+    await expect(input).toHaveValue("Sent and more");
+    await expect(page.locator("#edit-conflict")).toHaveCount(0);
   });
 
   // ── The dates, which LiveView never patches ───────────────────────────────

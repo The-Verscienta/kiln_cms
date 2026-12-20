@@ -58,7 +58,11 @@ export const notePatchStart = () => {
 
 export const formStamp = form => form?.querySelector(STAMP)?.value
 const stampOf = el => formStamp(el.form)
+
+// A stamp is `<process>-<generation>-<saved content it was built from>`.
 const nonceOf = stamp => stamp?.split("-")[0]
+const generationOf = stamp => stamp?.split("-", 2).join("-")
+const savedOf = stamp => stamp?.split("-")[2]
 const isSaved = el => el.form?.dataset?.dirty !== "true"
 
 // The value as rendered, in the form `value` gives it back: the browser turns
@@ -121,7 +125,8 @@ export function carryFocusedValue(from, to) {
   const stamp = stampOf(from)
   const server = to.value
   const saved = isSaved(from) ? server : before.saved
-  const rebuilt = before.stamp !== stamp
+  // Not by this session's own save, which moves the rest of the stamp.
+  const rebuilt = generationOf(before.stamp) !== generationOf(stamp)
   const rejoined = nonceOf(before.stamp) !== nonceOf(stamp)
   if (from !== focused) {
     const base = rejoined ? stamp : settled(from, before)
@@ -129,16 +134,16 @@ export function carryFocusedValue(from, to) {
     return false
   }
 
+  // Nobody saved while the line was down, so the new process takes what this
+  // page goes on sending (`own_generation/2` in the editor), and whatever the
+  // input shows apart from the server's value is the person's own.
+  const resumed = rejoined && !!savedOf(stamp) && savedOf(before.base) === savedOf(stamp)
   // What the text on screen stood on, as far as this server process can know.
   const basis = rejoined ? before.saved : before.server
-  //
-  // `saved` can be behind: an autosave the line dropped before the answer to
-  // counts as another person's here, so typing on from it gets a banner it
-  // didn't need. Accepted: the page can't tell the two apart, and nothing is
-  // lost.
   const clean = rejoined
     ? !from.validity?.badInput &&
-      (from.value === server || (from.value === basis && before.base === before.stamp))
+      (from.value === server ||
+        (!resumed && from.value === basis && before.base === before.stamp))
     : !unsent(from)
 
   if (clean) {
@@ -154,7 +159,12 @@ export function carryFocusedValue(from, to) {
     // dropped it; it is only LiveView's copy of this input that still has it.
     known.set(from, {...before, stamp})
   } else {
-    const onTop = before.base === before.stamp && (!rebuilt || server === basis)
+    // `before.server`: the old process may have saved what it had from here
+    // after the line dropped, unheard. Text it had and the page had no answer
+    // to yet can't be told from another person's, and gets a banner it didn't
+    // need. Accepted: nothing is lost.
+    const unmoved = !rebuilt || server === basis || (rejoined && server === before.server)
+    const onTop = resumed || (before.base === before.stamp && unmoved)
     known.set(from, {server, sent: server, saved, stamp, base: onTop ? stamp : before.base})
     if (rejoined && onTop && from.value !== server) kept = from
   }
@@ -205,6 +215,10 @@ export const FormFocus = {
     this.onPatch = () => {
       noteSaved(document.activeElement)
       this.report()
+      // Once the patch, and a rejoin it is part of, is through: the replayed
+      // form has been answered by then, and an input the patch hid still has
+      // its focus.
+      queueMicrotask(() => this.resend())
     }
     // A date of the person's own that went with the old process's input
     // (assets/js/utc_datetime.js): under a stamp this one doesn't know.
@@ -232,12 +246,13 @@ export const FormFocus = {
     window.removeEventListener("kiln:unsent-lost", this.onLost)
     window.removeEventListener("kiln:date-cleared", this.onCleared)
   },
-  // The new process never had the typing this page kept, and leaving the field
-  // would send nothing, so it goes as if typed now: LiveView's debounce then
-  // sends it on a blur too. The replayed form has been answered and the page
-  // patched by now, and the focus of an input the patch hid is still to go.
   reconnected() {
     dropUnfinishedPatches(this.form)
+  },
+  // The new process never had the typing this page kept, and leaving the field
+  // would send nothing, so it goes as if typed now: LiveView's debounce then
+  // sends it on a blur too.
+  resend() {
     takeKept(this.form)?.dispatchEvent(new Event("input", {bubbles: true}))
   },
   report() {

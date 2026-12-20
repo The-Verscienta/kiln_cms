@@ -32,6 +32,7 @@ const input = (value, attrs = {}) => {
     isConnected: true,
     form: owner,
     cloneNode: () => ({}),
+    dispatchEvent: () => {},
     ...attrs,
   }
 }
@@ -409,6 +410,21 @@ test("nor leaving the field and coming back", t => {
   assert.deepEqual(sent, [["unsent_field", "form[title]", "n-0"]])
 })
 
+// Its autosave ran after the line dropped, so the page never heard of it.
+test("a saved value the old process had from this page is not someone else's", t => {
+  const {hook, listeners, owner, sent, focus} = reporter(t)
+  hook.mounted()
+  const el = input("Alpha", {form: owner})
+  focus(el)
+  el.value = "Alpha t"
+  patch(el, "Alpha t", {dirty: true})
+  el.value = "Alpha ty"
+  patch(el, "Alpha t", {stamp: "m-0"})
+  listeners["phx:update"]()
+  assert.equal(el.value, "Alpha ty")
+  assert.deepEqual(sent.at(-1), ["unsent_field", "form[title]", "m-0"])
+})
+
 test("a save in between does settle it", t => {
   const {el, sent} = heldThenSent(t, ({run, el}) => {
     run("Alpha ty", {dirty: false})
@@ -418,10 +434,53 @@ test("a save in between does settle it", t => {
   assert.deepEqual(sent, [["unsent_field", "form[title]", "m-0"]])
 })
 
+// ── A reconnect nobody saved during ─────────────────────────────────────────
+//
+// The last part of the stamp, the saved content, is the same on both sides.
+
+test("typing back to the saved value stays, over what the new process was sent", () => {
+  const el = input("Alpha")
+  el.form.stamp = "n-0-a"
+  noteFocus(el)
+  el.value = "Alpha t"
+  // Let through late, while the form waited for its answers.
+  el.value = "Alpha"
+  assert.equal(patch(el, "Alpha t", {stamp: "m-0-a", dirty: true}), false)
+  assert.equal(el.value, "Alpha")
+  assert.equal(unsent(el), true)
+  // Over content someone changed, the same is an untouched input.
+  const other = input("Alpha")
+  other.form.stamp = "n-0-a"
+  noteFocus(other)
+  assert.equal(patch(other, "From B", {stamp: "m-0-b"}), true)
+})
+
+test("typing ahead of what the new process was sent counts as based on it", t => {
+  const {hook, listeners, owner, sent, focus} = reporter(t)
+  owner.stamp = "n-0-a"
+  hook.mounted()
+  const el = input("", {form: owner, dispatchEvent: () => {}})
+  focus(el)
+  el.value = "abc"
+  patch(el, "ab", {stamp: "m-0-a", dirty: true})
+  listeners["phx:update"]()
+  assert.deepEqual(sent.at(-1), ["unsent_field", "form[title]", "m-0-a"])
+})
+
+test("this session's own save is not a rebuild", () => {
+  const el = input("Alpha")
+  el.form.stamp = "n-0-a"
+  noteFocus(el)
+  el.value = "abc "
+  patch(el, "abc ", {stamp: "n-0-a", dirty: true})
+  assert.equal(patch(el, "abc", {stamp: "n-0-b"}), false)
+  assert.equal(el.value, "abc ")
+})
+
 // ── Typing kept through a reconnect, sent on ────────────────────────────────
 
-const resent = (t, saved, {value = "Alpha t", base = "Alpha", validity = {}} = {}) => {
-  const {hook, owner, focus} = reporter(t)
+const resent = async (t, saved, {value = "Alpha t", base = "Alpha", validity = {}} = {}) => {
+  const {hook, listeners, owner, focus} = reporter(t)
   hook.mounted()
   const events = []
   const el = input(base, {form: owner, validity, dispatchEvent: e => events.push(e.type)})
@@ -432,20 +491,23 @@ const resent = (t, saved, {value = "Alpha t", base = "Alpha", validity = {}} = {
   el.value = value
   patch(el, saved, {stamp: "m-0"})
   patch(other, "Other", {focused: el})
-  hook.reconnected()
-  hook.reconnected()
+  listeners["phx:update"]()
+  listeners["phx:update"]()
+  // Not from inside the patch.
+  assert.deepEqual(events, [])
+  await Promise.resolve()
   return {events, el}
 }
 
-test("typing kept over a value nobody changed is sent as an edit, once", t => {
-  assert.deepEqual(resent(t, "Alpha").events, ["input"])
+test("typing kept over a value nobody changed is sent as an edit, once", async t => {
+  assert.deepEqual((await resent(t, "Alpha")).events, ["input"])
 })
 
-test("not over one that changed, nor what the server has, nor half a number", t => {
-  assert.deepEqual(resent(t, "From B").events, [])
-  assert.deepEqual(resent(t, "Alpha t").events, [])
-  assert.deepEqual(resent(t, "Alpha", {value: "Alpha"}).events, [])
-  const half = resent(t, "", {value: "", base: "", validity: {badInput: true}})
+test("not over one that changed, nor what the server has, nor half a number", async t => {
+  assert.deepEqual((await resent(t, "From B")).events, [])
+  assert.deepEqual((await resent(t, "Alpha t")).events, [])
+  assert.deepEqual((await resent(t, "Alpha", {value: "Alpha"})).events, [])
+  const half = await resent(t, "", {value: "", base: "", validity: {badInput: true}})
   assert.deepEqual(half.events, [])
   assert.equal(unsent(half.el), true)
 })

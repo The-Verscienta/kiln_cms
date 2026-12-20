@@ -69,11 +69,15 @@ export const UtcDatetimeInput = {
       if (next === "hold") this.hold(this.nonce)
       // Until "Reload latest" remounts it, however often the line drops.
       this.held = next === "hold"
-      this.unsent =
+      // A whole date the new process never had goes as if set now, like the
+      // text in `FormFocus`.
+      if (
         next === "keep" &&
         !this.local.disabled &&
         !this.local.validity.badInput &&
         instant(this.hidden.value) !== instant(savedValue)
+      )
+        queueMicrotask(() => this.hidden.dispatchEvent(new Event("input", {bubbles: true})))
       if (next === "adopt") {
         this.hidden.value = savedValue
         this.show()
@@ -83,12 +87,6 @@ export const UtcDatetimeInput = {
       this.held = false
     }
     this.note()
-  },
-  // A whole date the new process never had: sent as if set now, like the text
-  // in `FormFocus`.
-  reconnected() {
-    if (this.unsent) this.hidden.dispatchEvent(new Event("input", {bubbles: true}))
-    this.unsent = false
   },
   // Replaced, or taken away, with a date of the person's own in it: that one
   // can't be kept, so at least say so.

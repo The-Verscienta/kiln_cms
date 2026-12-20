@@ -131,6 +131,11 @@ defmodule KilnCMSWeb.CollabSavedRefreshTest do
     %{a: editor_a, lv_a: lv_a, lv_b: lv_b}
   end
 
+  defp session(conn, page, user) do
+    {:ok, lv, _} = conn |> recycle() |> log_in(user) |> live(~p"/editor/content/page/#{page.id}")
+    lv
+  end
+
   defp edit(lv, field, value) do
     lv
     |> form("#page-editor")
@@ -171,12 +176,16 @@ defmodule KilnCMSWeb.CollabSavedRefreshTest do
   # `_form_version` every change posts (#3284, #3877).
   defp form_version(lv) do
     [version] =
-      Regex.run(~r/name="_form_version" value="([0-9a-f]+-\d+)"/, render(lv),
+      Regex.run(~r/name="_form_version" value="([0-9a-f]+-\d+-[0-9a-f]+)"/, render(lv),
         capture: :all_but_first
       )
 
     version
   end
+
+  # The same without the saved content it was built from, which a session's own
+  # save moves too.
+  defp generation(lv), do: lv |> form_version() |> String.replace(~r/-[^-]+\z/, "")
 
   # The element id of a date input's `phx-update="ignore"` wrapper: within a
   # session a new id is the only way a new date reaches the browser.
@@ -196,6 +205,13 @@ defmodule KilnCMSWeb.CollabSavedRefreshTest do
   # typing the server has not had, or `nil`.
   defp report_unsent(lv, field, stamp \\ nil),
     do: render_hook(lv, "unsent_field", %{"field" => field, "stamp" => stamp || form_version(lv)})
+
+  # The same form as another process rendered it: the page of a session whose
+  # line dropped, which `lv` now answers.
+  defp from_another_process(stamp) do
+    [_nonce, version, saved] = String.split(stamp, "-")
+    "0123456789abcdef-#{version}-#{saved}"
+  end
 
   defp conflict?(lv), do: has_element?(lv, "#edit-conflict")
 
@@ -986,20 +1002,23 @@ defmodule KilnCMSWeb.CollabSavedRefreshTest do
     test "this session's own autosave and Save leave it alone", %{conn: conn} do
       page = rich_text_page(authed_user())
       %{a: a, lv_a: lv_a} = two_sessions(conn, page)
-      stamp = form_version(lv_a)
+      generation = generation(lv_a)
       host = rich_host_id(lv_a)
 
       edit(lv_a, "title", "Autosaved")
       send(lv_a.pid, :autosave)
       await(lv_a, &(&1 =~ "Saved"))
-      assert form_version(lv_a) == stamp
+      assert generation(lv_a) == generation
 
       lv_a |> form("#page-editor", form: %{seo_title: "Saved by A"}) |> render_submit()
-      assert form_version(lv_a) == stamp
+      assert generation(lv_a) == generation
       assert rich_host_id(lv_a) == host
 
       # Typed while the save was on its way: posted under the same generation.
-      post_change(lv_a, %{"_form_version" => stamp}, "title", %{"title" => "Typed on"})
+      post_change(lv_a, %{"_form_version" => form_version(lv_a)}, "title", %{
+        "title" => "Typed on"
+      })
+
       send(lv_a.pid, :autosave)
       render(lv_a)
       assert CMS.get_page!(page.id, actor: a).title == "Typed on"
@@ -1010,10 +1029,15 @@ defmodule KilnCMSWeb.CollabSavedRefreshTest do
     test "a change under any other stamp is dropped", %{conn: conn} do
       page = CMS.create_page!(%{title: "Alpha", slug: slug()}, actor: authed_user())
       %{lv_a: lv_a} = two_sessions(conn, page)
-      [_nonce, version] = lv_a |> form_version() |> String.split("-")
+      [nonce, version, saved] = lv_a |> form_version() |> String.split("-")
 
       for stamp <- [
             %{"_form_version" => "0123456789abcdef-#{version}"},
+            %{"_form_version" => "0123456789abcdef-#{version}-"},
+            %{"_form_version" => "0123456789abcdef-#{version}-#{saved}-0"},
+            %{"_form_version" => "0123456789abcdef-#{version}-0123456789abcdef"},
+            # Its own generations are told apart by their number alone.
+            %{"_form_version" => "#{nonce}-7-#{saved}"},
             %{"_form_version" => version},
             %{"_form_version" => %{"v" => "1"}}
           ] do
@@ -1032,6 +1056,128 @@ defmodule KilnCMSWeb.CollabSavedRefreshTest do
 
       assert html =~ "while your last edit was on its way"
       refute html =~ ~s(value="Old")
+    end
+
+    # After a short drop the page goes on posting under the old process's stamp
+    # for as long as LiveView holds the form's patches back.
+    test "a change from before a reconnect is taken when nothing was saved since",
+         %{conn: conn} do
+      actor = authed_user()
+      page = CMS.create_page!(%{title: "Alpha", slug: slug()}, actor: actor)
+      %{lv_a: lv_a} = two_sessions(conn, page)
+      stamp = from_another_process(form_version(lv_a))
+
+      report_unsent(lv_a, "form[title]", stamp)
+      refute conflict?(lv_a)
+
+      html = post_change(lv_a, %{"_form_version" => stamp}, "title", %{"title" => "Typed"})
+      refute html =~ "while your last edit was on its way"
+      send(lv_a.pid, :autosave)
+      await(lv_a, &(not (&1 =~ "Unsaved changes")))
+      assert CMS.get_page!(page.id, actor: actor).title == "Typed"
+
+      # Still under it, though this session has saved since.
+      post_change(lv_a, %{"_form_version" => stamp}, "title", %{"title" => "Typed on"})
+      report_unsent(lv_a, "form[title]", stamp)
+      send(lv_a.pid, :autosave)
+      await(lv_a, &(not (&1 =~ "Unsaved changes")))
+      refute conflict?(lv_a)
+      assert CMS.get_page!(page.id, actor: actor).title == "Typed on"
+    end
+
+    test "a change from before a reconnect is dropped when someone saved since",
+         %{conn: conn} do
+      actor = authed_user()
+      page = CMS.create_page!(%{title: "Alpha", slug: slug()}, actor: actor)
+      old = session(conn, page, actor)
+      stamp = from_another_process(form_version(old))
+      # No `lock_version` on this one, which a comparison of those would miss.
+      CMS.get_page!(page.id, actor: actor)
+      |> Ecto.Changeset.change(title: "From B")
+      |> KilnCMS.Repo.update!()
+
+      lv_a = session(conn, page, actor)
+
+      html = post_change(lv_a, %{"_form_version" => stamp}, "title", %{"title" => "Typed"})
+      assert html =~ "while your last edit was on its way"
+      refute html =~ "Unsaved changes"
+      refute conflict?(lv_a)
+
+      report_unsent(lv_a, "form[title]", stamp)
+      assert conflict?(lv_a)
+    end
+
+    # The page a session is left with after its own save is what the next one
+    # reads, or every drop after a save would look like someone else's.
+    test "the stamp after a save is the one a new session would give", %{conn: conn} do
+      actor = authed_user(:admin)
+
+      page =
+        CMS.create_page!(
+          %{
+            title: "Alpha",
+            slug: slug(),
+            blocks: [
+              %{"_type" => "quote", "text" => "Words", "citation" => "Them"},
+              %{"_type" => "rich_text", "legacy_html" => "<p>Body</p>"}
+            ]
+          },
+          actor: actor
+        )
+
+      same? = fn lv ->
+        fresh = session(conn, page, actor)
+        saved = &(&1 |> form_version() |> String.split("-") |> List.last())
+        saved.(lv) == saved.(fresh)
+      end
+
+      lv_a = session(conn, page, actor)
+      before = form_version(lv_a)
+      edit(lv_a, "title", "Autosaved")
+      send(lv_a.pid, :autosave)
+      await(lv_a, &(not (&1 =~ "Unsaved changes")))
+      refute form_version(lv_a) == before
+      assert same?.(lv_a)
+
+      lv_a
+      |> form("#page-editor")
+      |> render_submit(%{"form" => %{"unpublish_at" => "2099-01-02T03:04:00Z"}})
+
+      assert same?.(lv_a)
+
+      # Live, then with a working copy.
+      render_click(lv_a, "workflow", %{"action" => "publish"})
+      assert same?.(lv_a)
+      edit(lv_a, "title", "Held")
+      send(lv_a.pid, :autosave)
+      await(lv_a, &(not (&1 =~ "Unsaved changes")))
+      assert CMS.get_page!(page.id, actor: actor).working_title == "Held"
+      assert same?.(lv_a)
+    end
+
+    # The saved content can be the same on both sides of a rebuild, as after a
+    # "Reload latest" that only dropped typing.
+    test "a change from before a reconnect is not taken into a form rebuilt since",
+         %{conn: conn} do
+      actor = authed_user()
+      page = CMS.create_page!(%{title: "Alpha", slug: slug()}, actor: actor)
+      %{lv_a: lv_a, lv_b: lv_b} = two_sessions(conn, page)
+      stamp = from_another_process(form_version(lv_a))
+      render_click(lv_a, "reload_conflict", %{})
+
+      html = post_change(lv_a, %{"_form_version" => stamp}, "title", %{"title" => "Typed"})
+      assert html =~ "while your last edit was on its way"
+
+      # Rebuilt by a peer's save of another field, a report of typing under it
+      # is judged by its own field, as one under this session's own stamp is.
+      lv_a = session(conn, page, actor)
+      edit(lv_b, "title", "From B")
+      send(lv_b.pid, :autosave)
+      await(lv_a, &(&1 =~ ~s(value="From B")))
+      report_unsent(lv_a, "form[slug]", stamp)
+      refute conflict?(lv_a)
+      report_unsent(lv_a, "form[title]", stamp)
+      assert conflict?(lv_a)
     end
 
     # LiveView replays the form after a reconnect, with its first named input as
@@ -1132,7 +1278,7 @@ defmodule KilnCMSWeb.CollabSavedRefreshTest do
 
       %{lv_a: lv_a, lv_b: lv_b} = two_sessions(conn, page, :admin)
       host = "#" <> date_host_id(lv_a, "unpublish-at")
-      [nonce, _version] = String.split(form_version(lv_a), "-")
+      [nonce | _rest] = String.split(form_version(lv_a), "-")
 
       assert has_element?(lv_a, ~s(#{host}[data-form-nonce="#{nonce}"]))
       refute has_element?(lv_b, ~s([data-form-nonce="#{nonce}"]))
@@ -1205,14 +1351,14 @@ defmodule KilnCMSWeb.CollabSavedRefreshTest do
         CMS.update_page!(page, %{proposed_publish_at: ~U[2099-01-01 00:00:00Z]}, actor: admin)
 
       %{lv_a: lv_a} = two_sessions(conn, page, :admin)
-      stamp = form_version(lv_a)
+      generation = generation(lv_a)
       host = rich_host_id(lv_a)
 
       render_click(lv_a, "workflow", %{"action" => "publish"})
       record = :sys.get_state(lv_a.pid).socket.assigns.record
       assert record.state == :published
       assert record.proposed_publish_at == nil
-      assert form_version(lv_a) == stamp
+      assert generation(lv_a) == generation
       assert rich_host_id(lv_a) == host
     end
 

@@ -55,6 +55,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
   alias KilnCMS.CMS.WorkingCopy
   alias KilnCMS.Collab
   alias KilnCMS.Collab.FieldLock
+  alias KilnCMS.Keys.Vault
   alias KilnCMS.Media.Ingest
   alias KilnCMS.Notifications
   alias KilnCMS.Search.Related
@@ -491,12 +492,14 @@ defmodule KilnCMSWeb.ContentEditorLive do
     # content — `phx-update="ignore"` otherwise keeps the stale editor (#135).
     |> assign(:editor_version, 0)
     # The generation of the form's inputs (#3877), posted with every change as
-    # `<nonce>-<version>`. Apart from `editor_version`, which a rebuild under
+    # part of `form_stamp/3`. Apart from `editor_version`, which a rebuild under
     # collaboration leaves alone so TipTap is not remounted. The nonce is this
     # mount's own: a counter alone would start again at a value an earlier
     # mount's inputs may still carry.
     |> assign(:form_nonce, 8 |> :crypto.strong_rand_bytes() |> Base.encode16(case: :lower))
     |> assign(:form_version, 0)
+    # What was saved when this process took over (`own_generation/2`).
+    |> assign(:mounted_from, saved_digest(record))
     # Keys each schedule input, which LiveView never patches
     # (`phx-update="ignore"`): a new value reaches it by remounting.
     |> assign(:dates_version, Map.from_keys(@schedule_fields, 0))
@@ -7431,11 +7434,13 @@ defmodule KilnCMSWeb.ContentEditorLive do
   end
 
   defp moved_under?(%{assigns: assigns}, field, stamp) do
-    if stamp == form_stamp(assigns.form_nonce, assigns.form_version) do
+    generation = own_generation(stamp, assigns)
+
+    if generation == assigns.form_version do
       false
     else
       case assigns.rebuilt_from do
-        {^stamp, before} -> field_moved?(before, assigns.record, field)
+        {^generation, before} -> field_moved?(before, assigns.record, field)
         _unknown -> true
       end
     end
@@ -7651,12 +7656,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
   end
 
   defp note_rebuilt(socket, previous),
-    do:
-      assign(
-        socket,
-        :rebuilt_from,
-        {form_stamp(previous.form_nonce, previous.form_version), previous.record}
-      )
+    do: assign(socket, :rebuilt_from, {previous.form_version, previous.record})
 
   # Each remounts only when it moved itself, so a date being picked is not
   # lost to a save that left it alone (#3877).
@@ -7754,18 +7754,75 @@ defmodule KilnCMSWeb.ContentEditorLive do
   end
 
   # The form generation a change or Save was posted under (`_form_version`,
-  # #3877) against the one now; another mount's nonce never matches. The older
+  # #3877) against the one now (`own_generation/2`). The older
   # `_editor_version` alone is a page rendered before the deploy that brought
   # the stamp, and its generation can't be told, so it is stale. Neither is a
   # change that no rendered form posted (a new document's first title), and
   # counts as current.
   defp stale_form?(%{"_form_version" => stamp}, %{assigns: assigns}),
-    do: stamp != form_stamp(assigns.form_nonce, assigns.form_version)
+    do: own_generation(stamp, assigns) != assigns.form_version
 
   defp stale_form?(%{"_editor_version" => _}, _socket), do: true
   defp stale_form?(_event, _socket), do: false
 
-  defp form_stamp(nonce, version), do: "#{nonce}-#{version}"
+  # Which rendering of the form a page holds: the process and generation it
+  # came from, and the saved content that was built from.
+  defp form_stamp(nonce, version, record), do: "#{nonce}-#{version}-#{saved_digest(record)}"
+
+  # The generation of this process's form a stamp stands for, or `nil`.
+  #
+  # After a reconnect the page goes on posting under the old process's stamp
+  # for as long as LiveView holds the form's patches back, seconds under steady
+  # typing. What that page was based on matters, not who rendered it: if it is
+  # what this process mounted from, nobody saved in between, and the page is a
+  # later state of the form this process began with, its generation 0. A change
+  # from it then also brings what the old process held unsaved. Not compared
+  # with the record as it is now: this session's own saves move that, and a
+  # rebuild may not have.
+  #
+  # A save the old process made and the page never heard of counts as someone
+  # else's, since nothing here tells whose it was: refused, with the typing
+  # still on screen. The page can tell for the field it is in, and sends that
+  # one on under this process's stamp (`carryFocusedValue` in form_focus.js).
+  defp own_generation(stamp, assigns) when is_binary(stamp) do
+    %{form_nonce: nonce, mounted_from: mounted_from} = assigns
+
+    case String.split(stamp, "-") do
+      [^nonce, version, _saved] -> with {version, ""} <- Integer.parse(version), do: version
+      [_other, _version, ^mounted_from] -> 0
+      _unknown -> nil
+    end
+  end
+
+  defp own_generation(_malformed, _assigns), do: nil
+
+  # The saved content a form is built from, which is what a rebuild compares
+  # (`content_side/1`). Not `lock_version`: some writes change the content and
+  # leave that alone (a resolved embed, a computed or converted field, a
+  # transition that folds in the working copy).
+  defp saved_digest(record) do
+    {title, blocks, {settings, links, passphrase}} = content_side(record)
+    resource = record.__struct__
+
+    settings
+    |> Map.merge(%{title: title, blocks: blocks})
+    |> Map.new(fn {field, value} ->
+      {field, WorkingCopy.fingerprint(resource, Atom.to_string(field), value)}
+    end)
+    |> then(&:erlang.term_to_binary({record.id, &1, links, passphrase}, [:deterministic]))
+    |> then(&:crypto.mac(:hmac, :sha256, saved_digest_key(), &1))
+    |> binary_part(0, 8)
+    |> Base.encode16(case: :lower)
+  end
+
+  # Keyed, since the record can hold what the page does not show this person (a
+  # private field, the passphrase's fingerprint), which a plain hash would let
+  # them test guesses at. The same on every node, for a reconnect to another.
+  defp saved_digest_key,
+    do:
+      Plug.Crypto.KeyGenerator.generate(Vault.secret_key_base(), "kiln editor saved content v1",
+        cache: Plug.Crypto.Keys
+      )
 
   # A version stamp sent with a rich-text push — the host's
   # `data-editor-version` — against the editor generation now. No stamp at all
@@ -9202,7 +9259,11 @@ defmodule KilnCMSWeb.ContentEditorLive do
               #3877): hidden, so patched even while another input has focus,
               and posted with every change, so `validate` can tell a change
               typed before a rebuild from one typed after it. --%>
-        <input type="hidden" name="_form_version" value={form_stamp(@form_nonce, @form_version)} />
+        <input
+          type="hidden"
+          name="_form_version"
+          value={form_stamp(@form_nonce, @form_version, @record)}
+        />
         <span id="form-focus" phx-hook="FormFocus" hidden></span>
         <%!-- Filled in by `FormFocus` when it puts a colleague's change into
               the field that has focus, which nothing else would read out. --%>
