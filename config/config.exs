@@ -28,7 +28,7 @@ config :kiln_cms, Oban,
   # can't starve transactional :mail.
   # Inbound payment webhooks get :billing so a provider redelivery backfill can't
   # starve anything else, and so an entitlement grant is never queued behind a
-  # newsletter blast (total worker concurrency is now ~40 — size POOL_SIZE
+  # newsletter blast (total worker concurrency is now 60 — size POOL_SIZE
   # accordingly).
   queues: [
     firing: 5,
@@ -87,6 +87,11 @@ config :kiln_cms, Oban,
     # instance-wide. Its own queue: a node of the previous release doesn't
     # have the worker.
     backup_operations: 3,
+    # Read-back checks of consumers' pages (#3951, `KilnCMS.Readback`). Narrow
+    # like `link_check`: every job is a request to somebody else's server,
+    # paced per host, and a stopped one holds its slot for up to 30 seconds.
+    # Its own queue: a node of the previous release doesn't have the workers.
+    readback: 3,
     default: 10
   ],
   repo: KilnCMS.Repo,
@@ -1194,6 +1199,10 @@ config :kiln_cms, :billing_webhook_purge_cron, "50 3 * * *"
 # the payment provider for each paid membership whose period ended a day ago
 # with no update, and applies what it reports. Hourly. `false` turns it off.
 config :kiln_cms, :billing_reconcile_cron, "25 * * * *"
+
+# Read-back checks (#3951, `KilnCMS.Readback.SweepWorker`): picks up the ones
+# nobody is looking after, every 10 minutes. Makes no outbound request.
+config :kiln_cms, :readback_sweep_cron, "*/10 * * * *"
 
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.

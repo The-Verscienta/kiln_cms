@@ -106,6 +106,18 @@ defmodule KilnCMS.Staging.ScrubTest do
       refute reloaded.active
     end
 
+    test "switches read-back targets off, so a clone never fetches production's pages" do
+      admin = KilnCMS.ReadbackFixtures.user(:admin)
+
+      target =
+        admin |> KilnCMS.ReadbackFixtures.endpoint!() |> KilnCMS.ReadbackFixtures.target!(admin)
+
+      summary = Scrub.run([])
+
+      assert summary.readback_targets_deactivated >= 1
+      refute CMS.get_readback_target!(target.id, authorize?: false).active
+    end
+
     test "purges the mail settings row (with its encrypted DKIM private key)" do
       _settings = KilnCMS.Mail.ensure_settings!()
       assert Repo.aggregate(KilnCMS.Mail.Settings, :count) >= 1

@@ -180,6 +180,10 @@ defmodule KilnCMS.Webhooks.DeliveryWorker do
 
     Webhooks.mark_recovered(delivery, DateTime.utc_now())
     KilnCMS.Propagation.delivery_settled(delivery)
+
+    # The 2xx is where a read-back check starts looking (#3951). Like the two
+    # above it logs its own failures: raising here would send the webhook again.
+    KilnCMS.Readback.acknowledged(delivery, DateTime.utc_now())
   end
 
   defp settle(delivery, job, {:error, reason}, final?) do
@@ -191,8 +195,12 @@ defmodule KilnCMS.Webhooks.DeliveryWorker do
     )
     |> log_unrecorded(delivery, "attempt")
 
-    # A given-up delivery is terminal for its propagation record (#1927).
-    if final?, do: KilnCMS.Propagation.delivery_settled(delivery)
+    # A given-up delivery is terminal for its propagation record (#1927), and
+    # for its read-back check: there is no change to look for (#3951).
+    if final? do
+      KilnCMS.Propagation.delivery_settled(delivery)
+      KilnCMS.Readback.not_delivered(delivery)
+    end
 
     cond do
       not final? ->
