@@ -2935,6 +2935,10 @@ defmodule KilnCMS.CMS.Content do
           # this write is built on (#2281). BEFORE the change that reads them.
           change KilnCMS.CMS.Changes.RestoreHiddenFields
           change KilnCMS.CMS.Changes.ApplyCustomFields
+          # Refuses a value for a field that is being renamed, reshaped or
+          # deleted right now (#3875). Here and on every action below that
+          # builds the custom fields; AFTER the change that does.
+          change KilnCMS.CMS.Changes.GuardNewFieldValues
           # AFTER `ApplyCustomFields`: the schedule this reads is the coerced
           # value that changeset writes, not the editor's raw parts (#766).
           change KilnCMS.CMS.Changes.SetNextOccurrence
@@ -3016,6 +3020,7 @@ defmodule KilnCMS.CMS.Content do
           # this write is built on (#2281). BEFORE the change that reads them.
           change KilnCMS.CMS.Changes.RestoreHiddenFields
           change KilnCMS.CMS.Changes.ApplyCustomFields
+          change KilnCMS.CMS.Changes.GuardNewFieldValues
           # AFTER `ApplyCustomFields` — see `:create` (#766).
           change KilnCMS.CMS.Changes.SetNextOccurrence
           change KilnCMS.CMS.Changes.SetSearchText
@@ -3155,6 +3160,7 @@ defmodule KilnCMS.CMS.Content do
           # this write is built on (#2281). BEFORE the change that reads them.
           change KilnCMS.CMS.Changes.RestoreHiddenFields
           change KilnCMS.CMS.Changes.ApplyCustomFields
+          change KilnCMS.CMS.Changes.GuardNewFieldValues
           # AFTER `ApplyCustomFields` — see `:create` (#766).
           change KilnCMS.CMS.Changes.SetNextOccurrence
           change KilnCMS.CMS.Changes.SetSearchText
@@ -3252,6 +3258,7 @@ defmodule KilnCMS.CMS.Content do
           # this write is built on (#2281). BEFORE the change that reads them.
           change KilnCMS.CMS.Changes.RestoreHiddenFields
           change KilnCMS.CMS.Changes.StageWorkingFields
+          change KilnCMS.CMS.Changes.GuardNewFieldValues
           # The held title follows the held fields (#2287); BEFORE the stamp,
           # which compares it with the live title.
           change {KilnCMS.CMS.Changes.DeriveTitle, target: :working_title}
@@ -3304,6 +3311,7 @@ defmodule KilnCMS.CMS.Content do
           # this write is built on (#2281). BEFORE the change that reads them.
           change KilnCMS.CMS.Changes.RestoreHiddenFields
           change KilnCMS.CMS.Changes.PromoteWorkingCopy
+          change KilnCMS.CMS.Changes.GuardNewFieldValues
           # A held rename leaves its 301 now, when the new address goes live.
           change KilnCMS.CMS.Changes.RecordSlugRedirect
           # AFTER `PromoteWorkingCopy`: held custom fields move the schedule.
@@ -3435,6 +3443,10 @@ defmodule KilnCMS.CMS.Content do
           # read. A no-op without either.
           argument :expected_lock_version, :integer
           change KilnCMS.CMS.Changes.CheckExpectedVersion
+          # The row's own custom fields and the current definitions, under the
+          # row's lock (#3876): this action takes no optimistic lock, so the
+          # struct may predate a field rename. BEFORE the gates that read them.
+          change KilnCMS.CMS.Changes.RefreshCustomFields
           # No content input, and a compare-and-swap on state (#879) — see
           # `:return_to_draft`. Without the filter a publish landing after a
           # concurrent transition would stamp `published_at` + artifacts onto a
@@ -3498,6 +3510,8 @@ defmodule KilnCMS.CMS.Content do
           # for 09:00, keep editing collaboratively, and the cron fires at 09:00
           # into a live room. FIRST, so the gates below see the merged tree.
           change KilnCMS.CMS.Changes.CheckpointCollabRoom
+          # The row's own custom fields, as on `:publish` (#3876).
+          change KilnCMS.CMS.Changes.RefreshCustomFields
           # Same compliance gate as `:publish` (#356) — a scheduled publish must
           # also satisfy any required consent.
           validate KilnCMS.CMS.Validations.RequiredConsent
@@ -3940,6 +3954,8 @@ defmodule KilnCMS.CMS.Content do
           # jobs, which then commit or roll back with the purge.
           change set_context(%{warn_on_transaction_hooks?: false})
           change optimistic_lock(:lock_version)
+          # No `Changes.GuardNewFieldValues` (#3875): this only takes items out of
+          # values the row already holds, which the lock above covers.
           change KilnCMS.CMS.Changes.ClearReferenceTarget
           change KilnCMS.CMS.Changes.SetSearchText
           # Exempt from `Changes.RefuseTrashed`: a trashed referrer is cleared
@@ -4132,6 +4148,7 @@ defmodule KilnCMS.CMS.Content do
           accept []
           change optimistic_lock(:lock_version)
           change KilnCMS.I18n.Changes.ApplySharedFields
+          change KilnCMS.CMS.Changes.GuardNewFieldValues
           change KilnCMS.CMS.Changes.SetSearchText
           change {KilnCMS.CMS.Changes.FireArtifacts, only_when: :published}
           change {KilnCMS.CMS.Changes.NotifyWebhooks, event: "updated", only_when: :published}
@@ -4168,6 +4185,7 @@ defmodule KilnCMS.CMS.Content do
           # this write is built on (#2281). BEFORE the change that reads them.
           change KilnCMS.CMS.Changes.RestoreHiddenFields
           change KilnCMS.CMS.Changes.ApplyCustomFields
+          change KilnCMS.CMS.Changes.GuardNewFieldValues
           change KilnCMS.CMS.Changes.KeepUpdatedAt
           # The fire carries the pinned date (`Changes.FireArtifacts`), so the
           # artifact derives exactly what this write stored.
@@ -4194,6 +4212,7 @@ defmodule KilnCMS.CMS.Content do
           accept []
           change KilnCMS.CMS.Changes.UnchangedSinceRead
           change {KilnCMS.CMS.Changes.ApplyCustomFields, resnapshot: :media}
+          change KilnCMS.CMS.Changes.GuardNewFieldValues
           change KilnCMS.CMS.Changes.KeepUpdatedAt
           # Exempt from `Changes.RefuseTrashed` (#2533): a contract step must
           # reach trashed rows too. Fired only when the row the write returned
@@ -4222,6 +4241,7 @@ defmodule KilnCMS.CMS.Content do
           accept []
           change KilnCMS.CMS.Changes.UnchangedSinceRead
           change {KilnCMS.CMS.Changes.ApplyCustomFields, convert: true}
+          change KilnCMS.CMS.Changes.GuardNewFieldValues
           change KilnCMS.CMS.Changes.KeepUpdatedAt
           # Exempt from `Changes.RefuseTrashed` (#2533): a contract step must
           # reach trashed rows too. Fired only when the row the write returned

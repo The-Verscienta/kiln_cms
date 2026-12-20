@@ -211,7 +211,14 @@ the draft's value over it without a word. It no longer does (#1815):
   draft's value. The rewrite is part of the rename itself (#3372): if any
   record's values can't be rewritten, the rename, delete or reshape is
   refused and nothing changes, and while it runs, saves to the records it
-  rewrites wait for it. Versions keep the old key: restoring one saved before a
+  rewrites wait for it. A save that gives the field its **first** value while
+  it is being changed is refused too (#3875), with the same message. Your text
+  stays in the form, but it is not moved to the new name: copy it, click
+  **Reload latest**, and enter it again in the renamed field. Publishing,
+  unpublishing or archiving during the change is not refused for it and keeps
+  the renamed values, a pending draft's included (#3876);
+  [What a save meets while a field changes](extending-content.md#what-a-save-meets-while-a-field-changes)
+  lists every case. Versions keep the old key: restoring one saved before a
   rename drops that value (`KilnCMS.CMS.Changes.SyncFieldValues`, "Working
   copies"). A draft saved before a rename on 1.12.1 or earlier still holds
   the old key, and nothing records which renames happened, so it is not

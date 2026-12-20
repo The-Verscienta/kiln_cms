@@ -150,6 +150,10 @@ does not see no change. Where each kind of field opts in:
 - A translation with a **pending working copy** gets the value in the copy
   too, so its next *Publish changes* does not put the old value back, and the
   lost-update guard does not count the copy as a conflict.
+- **Renaming a shared custom field while its values are being copied** loses
+  nothing (#3876). The copy notices that the fields changed, and its job runs
+  again with the new name, so translations keep the value and still get the
+  source's latest one.
 - **Inherited values are filled where a variant is turned into something a
   reader sees**: the fired artifacts (whose `:json` body names what was filled
   under `inherited_fields`), the public page, and the search text. The row

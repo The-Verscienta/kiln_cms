@@ -169,6 +169,11 @@ msgstr ""
 msgid "Slack endpoints can only receive security events"
 msgstr ""
 
+#: lib/kiln_cms/cms/field_value_lock.ex
+#, elixir-autogen, elixir-format
+msgid "The fields of this content type were changed while you were saving. Save again."
+msgstr ""
+
 #: lib/kiln_cms/cms/readback_target.ex
 #, elixir-autogen, elixir-format
 msgid "already has a page address for this endpoint"

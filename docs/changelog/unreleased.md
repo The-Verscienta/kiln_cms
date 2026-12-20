@@ -79,6 +79,12 @@ carries the reasoning.
   - **Rollback** is safe. An older release ignores both tables and doesn't poll the queue, so checks stop where they are. After upgrading again, a check acknowledged more than a day earlier is settled without another look.
   - See the [Added entry](#readback-checks).
 
+<a id="first-value-field-change-upgrade"></a>
+
+- **During a rolling deploy, leave custom fields alone until every node runs this release: don't rename, delete or import them (#3875, #3876).** The protection in [A first value saved during a field change](#first-value-field-change) is a lock that nodes on an older release neither take nor wait for. While both run, a first value saved on one node during a field change on another can still be lost, as before.
+  - **Code that writes content or fields** can meet an error where it used to succeed. An update that gives a custom field its first value while that field is being changed returns `Ash.Error.Changes.StaleRecord`, and a create returns an error on `custom_fields`. A field import and `mix kiln.join.retire` can now answer *try again in a moment*. In each case nothing was written, and running it again is the answer.
+  - No migration and no setting. Rolling back is safe and brings the old behaviour back.
+
 ## Added
 
 <a id="artifact-updated-at"></a>
@@ -306,3 +312,25 @@ carries the reasoning.
   - **Known limitation:** text typed while the connection was down, in a field you have since left, can still be lost without a message, except on a page that was showing the banner ([#3972](https://github.com/The-Verscienta/kiln_cms/issues/3972)).
   - No migration, no setting and no API change.
   - See *When a co-editor saves while you have the document open* and *When your connection drops while you are editing* in [working-copy.md](../working-copy.md#when-your-connection-drops-while-you-are-editing).
+
+<a id="publish-during-field-change"></a>
+
+- **Publishing, unpublishing or archiving while a custom field is being renamed or reshaped no longer loses the field's value ([#3876](https://github.com/The-Verscienta/kiln_cms/issues/3876)).** These actions could load a record before the field change, wait for it to finish, and then write the values they had loaded back over the rewritten ones. The renamed value was gone.
+  - **Publish, unpublish and archive, scheduled ones included,** now lock the record first, and work from the values it holds then and from the fields as they are then. They are not refused because a field changed. A publish that names a version (`If-Match`, `expectedLockVersion`) is still refused when the record moved on.
+  - **A pending draft is folded in under the new name** when its page is unpublished or archived. Before, the rename could look like a conflict, and the draft's custom fields were dropped.
+  - **A required field that was just renamed no longer counts as empty** in a publish that started before the rename.
+  - **Shared fields on translations.** Renaming a shared field while its values were being copied could remove the renamed value from every translation, or leave translations without the source's latest one. The copy now notices that the fields changed and its job runs again.
+  - The daily computed-field refresh, the media re-snapshot and `mix kiln.fields.convert` already refused a record that had changed since they read it; tests now pin that for a rename.
+  - No migration, no setting and no API change. See *When the live page changes under a draft* in [working-copy.md](../working-copy.md#when-the-live-page-changes-under-a-draft) and [localization-workflows.md](../localization-workflows.md#what-happens-and-when).
+
+<a id="first-value-field-change"></a>
+
+- **A custom field's first value, saved while the field is being renamed, reshaped or deleted, is now refused instead of silently lost ([#3875](https://github.com/The-Verscienta/kiln_cms/issues/3875)).** The field change rewrites the records that hold a value. A record with none was invisible to it, so a first value saved there at that moment stayed under a name no field has, and the next save dropped it.
+  - **In the editor** you see *This content changed elsewhere. Reload to get the latest before saving.* and your text stays in the form. Copy it, click **Reload latest** and enter it in the renamed field. **The value is not moved to the new name for you.** A save that reaches the database before the field change is not refused, and its value is moved with the rest.
+  - **Over the API** an update gets the usual stale-record error (JSON:API `409`, code `invalid_state_transition`; the same code in GraphQL). Read the record and its fields again, then resend. A create gets an error on `custom_fields`: *The fields of this content type were changed while you were saving. Save again.* In the editor, a new draft that can't be created for this reason shows *Couldn't create the draft. Try again.*
+  - **The wait is at most ten seconds in all,** not ten for each field, and then the save is refused the same way. A version restore, a write of several records at once and a write inside a transaction its caller opened are refused at once instead of waiting.
+  - **Publish, unpublish and archive are not refused.** A computed value or a default the record didn't have yet may be left out, and the next save fills it in.
+  - **An item saved while its item type is being deleted** from a flexible field is refused too, instead of staying behind without a type.
+  - **Importing field definitions** takes its locks before it writes. If saves or another field change keep it waiting for ten seconds in all, it writes nothing and says *content that uses these fields is being saved, or another field change is running. Nothing was changed; try again in a moment*. `mix kiln.join.retire` does the same. Postgres can still stop a retire, or a save that changes references, with a deadlock error when the two meet; nothing was written, so run it again.
+  - **Ordinary saves cost nothing more.** A save that gives a field its first value runs two extra queries, however many fields are new.
+  - No migration and no setting; for a rolling deploy see the [upgrade note](#first-value-field-change-upgrade). See *What a save meets while a field changes* in [extending-content.md](../extending-content.md#what-a-save-meets-while-a-field-changes) and [ADR 0120](../decisions/0120-a-save-that-gives-a-custom-field-its-first-value-shares-a-lock-with-that-fields-rename-and-is-refused-not-moved.md).

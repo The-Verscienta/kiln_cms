@@ -1,6 +1,7 @@
 # 0065. A flexible field keeps its mixed items inline, and its item types are field definitions
 
-- **Status** — accepted (2026-11-16). PR 5 of 7 (the API and typed export) is done;
+- **Status** — accepted (2026-11-16); amended 2026-12-20 (the check-then-act
+  window is closed, see "Deleting an item type"). PR 5 of 7 (the API and typed export) is done;
   PRs 4 to 7 of the plan are tracked in `docs/flexible-content-plan.md`.
 - **References** — [#2282](https://github.com/The-Verscienta/kiln_cms/issues/2282)
   (PR 1 of `docs/flexible-content-plan.md`, section 9: the model and the
@@ -192,6 +193,14 @@ in which case `SyncFieldValues` removes the items in the destroy's own transacti
   `ApplyCustomFields` on the next write that names the field (the editor shows
   it as a locked card and drops it on save, see below). A purge that fails
   rolls the destroy back.
+
+  *Amended 2026-12-20 ([#3875](https://github.com/The-Verscienta/kiln_cms/issues/3875)):*
+  this window is closed. A save that adds an item shares a lock with the
+  destroy ([ADR 0120](0120-a-save-that-gives-a-custom-field-its-first-value-shares-a-lock-with-that-fields-rename-and-is-refused-not-moved.md)).
+  One that commits first has its item removed with the type; one that comes
+  later waits for the destroy and is refused as changed elsewhere, so no orphan
+  item is stored. During a rolling deploy this holds only between nodes that
+  run the release with #3875.
 
 ### Write strictness: strict, drop, import
 

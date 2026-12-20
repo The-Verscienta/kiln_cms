@@ -154,26 +154,41 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
     * **Locks for the length of the request.** The rewrite locks every row
       that carries the key and holds those locks, with the advisory lock,
       until the definition commits, so saves to those records wait for a
-      large type's rename. No statement or lock timeout is set beyond the
-      repository's own.
+      large type's rename, and so does a save that stores a first value for
+      the field (ten seconds at most in all, however many fields are being
+      changed, then it is refused). No statement or lock timeout is set here
+      beyond the repository's own.
 
-  A known limit remains: a write built from the definitions as they were
-  before the commit that reaches its row after the sync's statement passed
-  it.
+  ## Writes that take no optimistic lock
 
-    * A save that stores a *first* value under the old key, on a row that held
-      none when the statement started, is neither locked nor rewritten: the
-      value commits under a key no definition declares, and the next write
-      drops it with a warning (pinned by
-      `test/kiln_cms/cms/field_sync_race_test.exs`).
-    * A writer that takes no optimistic lock (`:publish_scheduled`,
-      `:refresh_computed`, `:resnapshot_media`, `:convert_custom_field`, a
-      `:publish` without `expected_lock_version`) that loaded a row before the
-      sync waits on the row lock, then writes its map, under the old key, back
-      over the rewritten one. This was so before #3372 as well.
+  A write can load a record before the sync and reach the row after it. The
+  editor's saves are refused by `lock_version` (above). The others must not
+  write the map they loaded back over the rewritten one (#3876):
 
-  Closing either would take a lock every content save shares with the sync,
-  which this module deliberately does not add to the save path.
+    * `:publish`, `:publish_scheduled` and the transitions out of
+      `:published` (`:unpublish`, `:archive` and their scheduled twins) must
+      happen, so they are not refused: they lock the row, take its
+      `custom_fields` as they are now and read the definitions after that
+      (`Changes.RefreshCustomFields`, `Changes.FoldWorkingCopy`).
+    * `:refresh_computed`, `:resnapshot_media` and `:convert_custom_field`
+      filter on the `lock_version` they read (`Changes.UnchangedSinceRead`),
+      which the sync moved. They lose, and their next run meets the new row.
+
+  ## A first value under the key
+
+  The statement finds the rows that hold the key when it starts. A write that
+  stores the **first** value under it on another row, or creates a row with
+  one, would commit a key no definition declares. So a write that introduces a
+  value shares an advisory lock the sync takes exclusively, and checks the
+  definition again before it goes on (`KilnCMS.CMS.FieldValueLock`, #3875). One
+  that meets a sync waits for it and is refused as changed elsewhere; one that
+  got there first makes the sync wait, and its value is moved with the rest.
+  Ordinary saves introduce nothing and take no lock.
+
+  The order every writer takes its locks in is written down in
+  `KilnCMS.CMS.FieldValueLock`, "The lock order". Here it is: the definition's
+  row (its own write), the field's advisory locks, the content rows by id, the
+  edges.
   """
   use Ash.Resource.Change
 
@@ -230,11 +245,10 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
   # Destroying an item type with `purge_items?: true` removes its items in the
   # destroy's own transaction (#2282): the type and its items go together or
   # not at all, and no write that commits between the guard and the purge can
-  # outlive the type with the purge still pending. A concurrent save that
-  # lands after this statement but before the commit can still add an item of
-  # the type (the window ADR 0065 accepts); `ApplyCustomFields` refuses it on
-  # the next write that names the field. A failure here rolls the destroy
-  # back, as a failure of the value sync below does.
+  # outlive the type with the purge still pending. A concurrent save that adds
+  # an item of the type waits for the commit and is refused
+  # (`KilnCMS.CMS.FieldValueLock`). A failure here rolls the destroy back, as a
+  # failure of the value sync below does.
   defp purge_items(
          %{action_type: :destroy} = changeset,
          %{flex_of_id: flex_id, name: name} = definition
@@ -618,6 +632,13 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
   def lock_key(table, definition),
     do: "kiln:field_sync:#{table}:#{definition.org_id}:#{definition.id}"
 
+  @doc false
+  # The second half of the field's lock, the one content writes share
+  # (`KilnCMS.CMS.FieldValueLock`). A key of its own, so `lock_key/2` is held
+  # only by syncs and two of them take turns whatever the saves are doing.
+  @spec writers_key(String.t(), FieldDefinition.t()) :: String.t()
+  def writers_key(table, definition), do: lock_key(table, definition) <> ":writers"
+
   # The live map and the held one in one statement, then the edges, then the
   # re-base of every copy the statement rewrote. Must run in a transaction.
   defp rewrite_held(op, definition, {table, filter, params}, links?) do
@@ -645,10 +666,26 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
   # other keys and edges, lock rows in id order, and are not held up: a lock
   # per table would serialize every field sync of a type, and a transaction
   # lock lasts until the caller's outer transaction ends.
-  defp lock(table, definition) do
-    case KilnCMS.Repo.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
-           lock_key(table, definition)
-         ]) do
+  #
+  # With it goes the lock a content write shares while it stores a first value
+  # for the field (#3875), so none does between this statement and the commit.
+  @doc false
+  @spec lock(String.t(), FieldDefinition.t()) :: :ok | {:error, term()}
+  def lock(table, definition), do: lock_all([{table, definition}])
+
+  @doc false
+  # `lock/2` of several fields, in the order given.
+  @spec lock_all([{String.t(), FieldDefinition.t()}]) :: :ok | {:error, term()}
+  def lock_all(fields) do
+    keys =
+      Enum.flat_map(fields, fn {table, definition} ->
+        [lock_key(table, definition), writers_key(table, definition)]
+      end)
+
+    case KilnCMS.Repo.query(
+           "SELECT pg_advisory_xact_lock(hashtextextended(key, 0)) FROM unnest($1::text[]) AS key",
+           [keys]
+         ) do
       {:ok, _result} -> :ok
       {:error, error} -> {:error, error}
     end

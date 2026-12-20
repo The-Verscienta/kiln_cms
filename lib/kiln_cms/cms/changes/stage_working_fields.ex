@@ -27,6 +27,7 @@ defmodule KilnCMS.CMS.Changes.StageWorkingFields do
 
   require Ash.Query
 
+  alias KilnCMS.CMS.Changes.ApplyCustomFields
   alias KilnCMS.CMS.WorkingCopy
 
   @impl true
@@ -69,6 +70,7 @@ defmodule KilnCMS.CMS.Changes.StageWorkingFields do
         changeset
         |> Ash.Changeset.force_change_attribute(:working_fields, held)
         |> Ash.Changeset.force_change_attribute(:working_base, bases(live, held))
+        |> ApplyCustomFields.stash_written(ApplyCustomFields.written_definitions(probe))
       else
         Ash.Changeset.add_error(changeset, probe.errors)
       end

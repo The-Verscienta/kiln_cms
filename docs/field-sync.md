@@ -66,6 +66,21 @@ refused, **nothing** is written. That includes the stored values a delete or
 a narrowing rewrites: if they can't be rewritten, the import fails with a
 `could not sync (…)` error naming the field, and nothing is written.
 
+An import waits for people who are saving. Before it writes, it locks every
+existing field it updates or deletes, and waits up to ten seconds in all for
+saves that are giving those fields a first value and for other field changes. A
+dry run takes the same locks, so it can wait too. Past the limit nothing is
+written and the report says (#3875):
+
+```text
+ERROR document: content that uses these fields is being saved, or another field change is running. Nothing was changed; try again in a moment
+```
+
+Run the import again. It is not a problem with the file. While the import runs,
+saves wait or are refused as
+[What a save meets while a field changes](extending-content.md#what-a-save-meets-while-a-field-changes)
+describes.
+
 Importing the same file again changes nothing (`14 unchanged`).
 
 On a release:

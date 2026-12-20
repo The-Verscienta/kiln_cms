@@ -445,13 +445,13 @@ UI" workflow, scoped to fields.
   just happens where the admin asked for it.) A live record's pending
   [working copy](working-copy.md) is rewritten in the same statement, so its
   draft value follows the rename too (#2744). The values are rewritten in the
-  definition's own transaction (#3372): an editor's save made meanwhile is
-  checked against the old definitions and keeps the key for the rewrite to
-  move (the known limits are in `KilnCMS.CMS.Changes.SyncFieldValues`, "When,
-  and what a failure does"), and if the values can't be rewritten (a malformed stored
-  draft, a lock that fails), the rename or delete is refused and nothing
-  changes. The rewrite holds a lock on each record it rewrites until the
-  definition commits, so on a large type, saves to those records wait for it. A rename
+  definition's own transaction (#3372): if they can't be rewritten (a
+  malformed stored draft, a lock that fails), the rename or delete is refused
+  and nothing changes. The rewrite holds a lock on each record it rewrites until
+  the definition commits, so on a large type, saves to those records wait for
+  it, and so does any save that gives the field its first value.
+  [What a save meets while a field changes](#what-a-save-meets-while-a-field-changes)
+  has the outcomes. A rename
   also moves what names the field by its key, in the same transaction (#3374):
   the per-field write and read grants of the site's roles and memberships
   (and, on the default site, the user-level grants of accounts with no other
@@ -513,6 +513,50 @@ CMS.create_field_definition!(%{
 CMS.create_page!(%{title: "Habanero salsa", slug: "habanero-salsa",
   custom_fields: %{"spice_level" => "hot"}}, actor: editor)
 ```
+
+### What a save meets while a field changes
+
+Renaming a custom field, deleting it, or switching it between one value and a
+list rewrites every record that holds a value for it. A write that arrives while
+that runs ends in one of these ways (#3875, #3876):
+
+| The write | What happens |
+| --- | --- |
+| Changes a record that already has a value for the field | It waits for the field change if that has reached the record, and is then refused as changed elsewhere. If it got there first, its value is moved with the rest. |
+| Gives the field its **first** value on a record, or changes a group, a flexible field or a reference with link fields | It waits for the field change, and is then refused as changed elsewhere. The value is not carried over to the new name. If it got there first, its value is moved with the rest. |
+| Creates a record with a value for the field | The same, but the error is on `custom_fields`: *The fields of this content type were changed while you were saving. Save again.* |
+| Publishes, unpublishes or archives | The field change does not refuse it. It goes through, with the record's values as the field change left them. A computed value or a default the record didn't have yet may be left out; the next save fills it in. |
+| Restores a version that brings a value back, writes several records at once, or runs inside a transaction its caller opened | If it introduces a value for the field, it is refused at once, without waiting. |
+
+A save that brings a value in waits at most ten seconds. That covers the whole
+wait, however many of its fields are being changed, and past it the save is
+refused the same way. A save that brings none in, such as a title edit, takes no
+such lock and runs no extra query; it can still wait for a record the field
+change is rewriting.
+
+**In the editor** a refused save shows the *changed elsewhere* message and keeps
+your text ([working copy](working-copy.md#when-the-live-page-changes-under-a-draft)).
+A new draft that can't be created, because its type has a default for that
+field, shows *Couldn't create the draft. Try again.*
+**Over the API** read the record and the fields again, then resend under the new
+name ([json-api.md](json-api.md#concurrency-etag-and-if-match)).
+
+**In overlay code**, an update comes back as `Ash.Error.Changes.StaleRecord` and
+a create as `Ash.Error.Changes.InvalidAttribute` on `:custom_fields`. Two things
+to know:
+
+- A transaction that renames, reshapes or deletes several fields must call
+  `KilnCMS.CMS.FieldValueLock.lock_fields/2` with all of them before its first
+  write, or it can deadlock with a save or another field change. It returns
+  `:ok`, or `{:error, message}` after ten seconds in all (`timeout:` in
+  milliseconds changes that). The transaction can't be used after an error, so
+  roll it back. `KilnCMS.CMS.JoinGraduation.retire/2` is an example.
+- An action of your own that builds `custom_fields` with
+  `KilnCMS.CMS.Changes.ApplyCustomFields` needs
+  `change KilnCMS.CMS.Changes.GuardNewFieldValues` after it.
+
+Why it refuses instead of moving the value is in
+[ADR 0120](decisions/0120-a-save-that-gives-a-custom-field-its-first-value-shares-a-lock-with-that-fields-rename-and-is-refused-not-moved.md).
 
 ### Name a field like a built-in column
 
@@ -3410,6 +3454,9 @@ Things to know:
   transaction, so the type and its items go together or not at all. Deleting
   the whole flexible field removes its item types, their
   sub-fields and every item, without the guard, as deleting a group does.
+  An item saved while the removal runs is refused as changed elsewhere, not
+  left behind without a type
+  ([What a save meets while a field changes](#what-a-save-meets-while-a-field-changes)).
 - **Copies, restores and imports.** A copy or a version restore drops an item
   whose `_type` the field no longer has, with a warning in the log. A JSON
   import fails that row instead, naming the path (`sections[2]._type`).
@@ -3869,6 +3916,17 @@ The check and the delete run in one transaction that holds `content_links`
 still, so a connection made in between waits rather than being lost. On a
 release, run it against the live node:
 `bin/kiln_cms rpc 'KilnCMS.Release.retire_join_field("recipe.ingredients")'`.
+
+Two errors mean that someone was saving at the same moment. Nothing was deleted,
+and the answer to both is to run the command again:
+
+- *content that uses these fields is being saved, or another field change is
+  running. Nothing was changed; try again in a moment*: the retire waits up to
+  ten seconds in all for the field, then gives up.
+- A Postgres `deadlock_detected` error: a save that changed a record's
+  references and the retire were waiting for each other, and Postgres stopped
+  the retire. It can stop the save instead, which then stores nothing and has to
+  be sent again.
 
 Before you start, know what graduation changes:
 

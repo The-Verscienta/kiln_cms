@@ -181,6 +181,7 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   alias KilnCMS.CMS.FieldConstraints
   alias KilnCMS.CMS.FieldDefinition
   alias KilnCMS.CMS.FieldValue
+  alias KilnCMS.CMS.FieldValueLock
   alias KilnCMS.CMS.PrivateFields
   alias KilnCMS.CMS.ReferenceSelection
   alias KilnCMS.CMS.ReferenceSnapshots
@@ -229,7 +230,9 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
     do: Enum.map(changesets, &change(&1, opts, context))
 
   @impl true
-  def before_batch(changesets, _opts, _context), do: UniqueValues.lock_batch(changesets)
+  # The field's lock first: "The lock order" in `KilnCMS.CMS.FieldValueLock`.
+  def before_batch(changesets, _opts, _context),
+    do: changesets |> FieldValueLock.ahead() |> UniqueValues.lock_batch()
 
   # A locale or type change moves the record into another uniqueness scope
   # (#2276) even when `custom_fields` is untouched.
@@ -672,6 +675,7 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
     |> Ash.Changeset.force_change_attribute(:custom_fields, cleaned)
     |> stash(all_defs)
     |> stash_held(held -- stale)
+    |> stash_written(all_defs ++ held)
     |> stash_supplied(supplied)
     |> stash_defaulted(defaulted)
     |> note_dropped(dropped)
@@ -731,17 +735,48 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   # In a `before_action` rather than here, because `change/3` also runs on every
   # `AshPhoenix.Form.validate/2`: logging inline would put a line per keystroke
   # in the log for one record holding one stale key.
+  #
+  # Inside a hook already (`refresh_from_row/2`, a restore, a fold) it is said
+  # at once: Ash walks a fixed list, so a hook added there never runs. A pass
+  # `refresh_from_row/2` has replaced says nothing: what it dropped came from
+  # the caller's struct, not from the row.
   defp note_dropped(changeset, []), do: changeset
+
+  defp note_dropped(%{phase: :before_action} = changeset, keys), do: log_dropped(changeset, keys)
 
   defp note_dropped(changeset, keys) do
     Ash.Changeset.before_action(changeset, fn changeset ->
-      Logger.warning(
-        "custom_fields: dropped #{Enum.map_join(Enum.sort(keys), ", ", &inspect/1)} on " <>
-          "#{inspect(changeset.resource)} — no FieldDefinition declares them"
-      )
-
-      changeset
+      if changeset.context[:kiln_custom_fields_refreshed],
+        do: changeset,
+        else: log_dropped(changeset, keys)
     end)
+  end
+
+  defp log_dropped(changeset, keys) do
+    Logger.warning(
+      "custom_fields: dropped #{Enum.map_join(Enum.sort(keys), ", ", &inspect/1)} on " <>
+        "#{inspect(changeset.resource)} — no FieldDefinition declares them"
+    )
+
+    changeset
+  end
+
+  @doc """
+  The computed-only pass again, over the `custom_fields` the row holds now
+  (`stored`, read under a lock the caller took): for a write that takes no
+  optimistic lock and must not write the map its struct was loaded with back
+  over a field sync's (`Changes.RefreshCustomFields`, #3876).
+
+  Runs in a `before_action`. The definitions are read here, after the row was
+  locked, and replace the ones `change/3` stashed, so the two describe the
+  same moment; whatever `change/3` wrote is discarded first.
+  """
+  @spec refresh_from_row(Ash.Changeset.t(), map() | nil) :: Ash.Changeset.t()
+  def refresh_from_row(changeset, stored) do
+    %{changeset | data: %{changeset.data | custom_fields: stored}}
+    |> Ash.Changeset.clear_change(:custom_fields)
+    |> Ash.Changeset.set_context(%{kiln_custom_fields_refreshed: true})
+    |> refresh_computed()
   end
 
   # The computed-only path, for an update that changes the document but not
@@ -755,7 +790,7 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   # diff, no phantom "changed" attribute for anything downstream to react to.
   defp refresh_computed(changeset) do
     {defs, held} = scope_for(changeset)
-    changeset = changeset |> stash(defs) |> stash_held(held)
+    changeset = changeset |> stash(defs) |> stash_held(held) |> stash_written(defs ++ held)
 
     # A held list (#2680) is kept as stored, as an unknown type's value is.
     {stale, defs} = Enum.split_with(defs, &FieldDefinition.held_list?/1)
@@ -925,6 +960,22 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
 
   defp stash_held(changeset, held),
     do: Ash.Changeset.set_context(changeset, %{kiln_held_fields: Enum.map(held, & &1.name)})
+
+  @doc """
+  Every definition whose value `changeset` may store, the held ones included:
+  what `KilnCMS.CMS.FieldValueLock` checks the write against. `nil` if no pass
+  over the definitions ran.
+  """
+  @spec written_definitions(Ash.Changeset.t()) :: [KilnCMS.CMS.FieldDefinition.t()] | nil
+  def written_definitions(changeset), do: changeset.context[:kiln_written_definitions]
+
+  @doc false
+  # For a write whose map was built elsewhere: the probe of
+  # `Changes.StageWorkingFields`, the shared-field copy.
+  @spec stash_written(Ash.Changeset.t(), [KilnCMS.CMS.FieldDefinition.t()] | nil) ::
+          Ash.Changeset.t()
+  def stash_written(changeset, defs),
+    do: Ash.Changeset.set_context(changeset, %{kiln_written_definitions: defs})
 
   # Carry each held field's value through the write (#2605). Its type is one
   # this release cannot coerce or check, so the value is never re-derived,
