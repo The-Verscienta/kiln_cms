@@ -239,10 +239,40 @@ on screen that is not saved yet (#2775):
 The banner reads *Someone else saved changes to this content. Saving is
 paused so you don't overwrite their work.* Copy anything you want to keep,
 then click **Reload latest**. It asks *Reload and discard your unsaved
-changes?* and loads their version. While a record card under a reference
-field has unsaved edits, **Reload latest** instead says *Save or discard the
-changes to the related records first.* and leaves the page as it is (#3254):
-save or discard each card, then click it again.
+changes?* and loads their version. Until then **Save** is disabled, and a save
+that is sent anyway is refused with *This content changed elsewhere. Reload to
+get the latest before saving.*
+
+**Record cards keep their unsaved edits through the reload** (#3770), as long
+as their version still lists the card's record in the same field. If it
+doesn't, the reload would take the card away with the edits in it, so the page
+stays as it is. You see *Save or discard the changes to the related records
+first.* and a strip that names the fields:
+
+1. Read the strip: *The latest version no longer has a related record with
+   unsaved changes in “Venue”. Save or discard those changes, then reload.*
+2. To keep the edits, save the card. To drop them, click **Discard those
+   changes** in the strip and confirm. Only the cards the strip is about are
+   discarded; it works even when their field is hidden. The strip goes away
+   once none of them has unsaved edits.
+3. Click **Reload latest** again.
+
+**Dismiss** only hides the strip. The edits stay, and the next **Reload
+latest** brings it back.
+
+### When you take over a field
+
+Clicking a field someone else is editing opens *Take over “…” from …?*. On a
+draft or a live document, what they had typed is saved first, and if you have
+no unsaved text of your own your editor then loads it. Your other unsaved work
+stays (#3771):
+
+| You have | What you see after **Take over** |
+| --- | --- |
+| On a live document, unsaved settings, and the saved settings have not changed | Their text, with your settings still on screen and unsaved. |
+| On a live document, unsaved settings, and a saved setting changed too | The banner, with your settings still on screen. |
+| A record card with unsaved edits, and its record is still in the field | Their text, with the card and its edits still open. |
+| A record card with unsaved edits, and its record is no longer in the field | The banner and the strip above. The page and the card stay as they are. |
 
 A few writes leave the version your next save is checked against alone: a
 workflow transition, a change of parent and **Mark reviewed**. After one of
@@ -445,11 +475,19 @@ What can go wrong:
 - A version that cannot be restored (a category or media item since deleted)
   opens the dialog with the reason and no confirm button.
 - *Couldn't restore that version.* The history read failed.
-- *Save or discard the changes to the related records first.* A record card
-  under one of the document's reference fields has unsaved edits. A restore
-  replaces the form, so it would take those edits with it; save or discard
-  each card, then choose *Restore* again. The *Restore* buttons stay enabled;
-  the message comes on the click.
+- *Save or discard the changes to the related records first.* The version
+  does not list a record whose card has unsaved edits, so restoring it would
+  take the card away with the edits in it (#3770). Nothing was restored. A
+  strip above the form names the fields: *That version wasn't restored. It would remove a
+  related record with unsaved changes from “Venue”. Save or discard those
+  changes, then restore again.* Save the card, or click **Discard those
+  changes** in the strip, then choose *Restore* again. The *Restore* buttons
+  stay enabled, because the answer depends on the version you pick. A card
+  whose record the version does list doesn't stop the restore and keeps its
+  unsaved edits.
+- *Still saving the related records. Try again when they are done.* You chose
+  *Restore* while a save was still working through the record cards. Wait,
+  then choose it again.
 - *Someone changed this content after you opened it, so the version wasn't
   restored. Reload latest, then restore again.* Someone saved, published,
   unpublished or archived the document after you opened it, so the restore

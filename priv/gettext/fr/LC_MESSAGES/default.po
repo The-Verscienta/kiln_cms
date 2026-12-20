@@ -2695,6 +2695,11 @@ msgstr "Une expression régulière à laquelle la valeur entière doit correspon
 msgid "A related record was moved to the trash or deleted, so this record was not saved. Copy anything you need from it, close it, then save again."
 msgstr "Un enregistrement lié a été mis à la corbeille ou supprimé, cet enregistrement n’a donc pas été enregistré. Copiez-en ce dont vous avez besoin, fermez-le, puis enregistrez à nouveau."
 
+#: lib/kiln_cms_web/live/content_editor/card_notice.ex
+#, elixir-autogen, elixir-format
+msgid "A related record with unsaved changes couldn't be saved. It is in %{fields}, which is hidden right now. Show that field to fix it, or discard those changes, then try again."
+msgstr "Un enregistrement lié avec des modifications non enregistrées n’a pas pu être enregistré. Il se trouve dans %{fields}, masqué pour le moment. Affichez ce champ pour le corriger, ou annulez ces modifications, puis réessayez."
+
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
 msgid "A relationship"
@@ -8702,6 +8707,11 @@ msgstr "Impossible de renouveler ce secret de signature."
 
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format
+msgid "Couldn't save a related record in “%{field}”, which is hidden right now, so this record was not saved."
+msgstr "Un enregistrement lié dans « %{field} », masqué pour le moment, n’a pas pu être enregistré, donc cet enregistrement n’a pas été enregistré."
+
+#: lib/kiln_cms_web/live/content_editor_live.ex
+#, elixir-autogen, elixir-format
 msgid "Couldn't save a related record, so this record was not saved. Fix it below, then save again."
 msgstr "Un enregistrement lié n’a pas pu être enregistré, donc cet enregistrement n’a pas été enregistré. Corrigez-le ci-dessous, puis enregistrez à nouveau."
 
@@ -8750,6 +8760,11 @@ msgstr "Impossible d’enregistrer le nouvel ordre, rien n’a donc été dépla
 #, elixir-autogen, elixir-format
 msgid "Couldn't save the new order."
 msgstr "Impossible d'enregistrer le nouvel ordre."
+
+#: lib/kiln_cms_web/live/content_editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "Couldn't save the related record “%{title}” in “%{field}”, which is hidden right now, so this record was not saved."
+msgstr "L’enregistrement lié « %{title} » dans « %{field} », masqué pour le moment, n’a pas pu être enregistré, donc cet enregistrement n’a pas été enregistré."
 
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format
@@ -10282,6 +10297,16 @@ msgstr "Abandonner les modifications"
 msgid "Discard the changes? The published text comes back in the editor; what you wrote is kept as a version."
 msgstr "Abandonner les modifications ? Le texte publié revient dans l’éditeur ; ce que vous avez écrit est conservé comme version."
 
+#: lib/kiln_cms_web/live/content_editor/card_notice.ex
+#, elixir-autogen, elixir-format
+msgid "Discard the unsaved changes to those related records?"
+msgstr "Annuler les modifications non enregistrées de ces enregistrements liés ?"
+
+#: lib/kiln_cms_web/live/content_editor/card_notice.ex
+#, elixir-autogen, elixir-format
+msgid "Discard those changes"
+msgstr "Annuler ces modifications"
+
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format
 msgid "Discarded the changes — the published text is back."
@@ -10326,6 +10351,7 @@ msgstr "Discussions sur des blocs supprimés"
 #: lib/kiln_cms_web/components/content_editor/media_picker_components.ex
 #: lib/kiln_cms_web/live/api_key_live.ex
 #: lib/kiln_cms_web/live/branding_live.ex
+#: lib/kiln_cms_web/live/content_editor/card_notice.ex
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #: lib/kiln_cms_web/live/seo_bulk_live.ex
 #: lib/kiln_cms_web/live/translations_live.ex
@@ -22572,6 +22598,7 @@ msgid "Reload this record"
 msgstr "Recharger cet enregistrement"
 
 #: lib/kiln_cms_web/components/content_editor/chrome_components.ex
+#: lib/kiln_cms_web/live/content_editor_live.ex
 #: lib/kiln_cms_web/live/in_context_edit_live.ex
 #: lib/kiln_cms_web/live/presentation_live.ex
 #, elixir-autogen, elixir-format
@@ -28249,6 +28276,11 @@ msgstr "Cette version a changé depuis l'aperçu. Vérifiez-la à nouveau."
 msgid "That version stored a value for each of these, but no field definition declares it any more."
 msgstr "Cette version stockait une valeur pour chacun d'eux, mais aucune définition de champ ne les déclare plus."
 
+#: lib/kiln_cms_web/live/content_editor/card_notice.ex
+#, elixir-autogen, elixir-format
+msgid "That version wasn't restored. It would remove a related record with unsaved changes from %{fields}. Save or discard those changes, then restore again."
+msgstr "Cette version n’a pas été restaurée. Elle retirerait de %{fields} un enregistrement lié avec des modifications non enregistrées. Enregistrez ou annulez ces modifications, puis restaurez à nouveau."
+
 #: lib/kiln_cms_web/live/organize_live.ex
 #, elixir-autogen, elixir-format
 msgid "That view couldn't be loaded. Try again in a moment."
@@ -29086,6 +29118,11 @@ msgstr "La dernière sauvegarde n'a pas été copiée hors site : %{reasons}"
 #, elixir-autogen, elixir-format
 msgid "The last save was at %{time}."
 msgstr "Le dernier enregistrement a eu lieu à %{time}."
+
+#: lib/kiln_cms_web/live/content_editor/card_notice.ex
+#, elixir-autogen, elixir-format
+msgid "The latest version no longer has a related record with unsaved changes in %{fields}. Save or discard those changes, then reload."
+msgstr "La dernière version n’a plus, dans %{fields}, un enregistrement lié avec des modifications non enregistrées. Enregistrez ou annulez ces modifications, puis rechargez."
 
 #: lib/kiln_cms_web/live/setup_live.ex
 #, elixir-autogen, elixir-format

@@ -24,8 +24,9 @@ defmodule KilnCMSWeb.ContentEditor.Session do
   pending draft autosave (the version snapshot), and answers `flushed/2` — or
   the `:flush_fallback` timer answers for a client that does not. Then the
   lock transfers: the holder gets `{:lock_taken, _, field, by}` and a note,
-  the taker gets `{:lock_granted, _, field}`, and a taker with nothing of its
-  own in flight reloads the record so the flushed text is what it edits.
+  the taker gets `{:lock_granted, _, field}`, and a taker with no unsaved
+  text reloads the record so the flushed text is what it edits. Its unsaved
+  Settings and record cards are kept, or the reload is held back for them.
 
   ## Trash, purge and restore
 
@@ -205,17 +206,19 @@ defmodule KilnCMSWeb.ContentEditor.Session do
   end
 
   # The takeover this session asked for went through. The displaced holder's
-  # flush persisted whatever it had (a draft autosaves), so a session with
-  # nothing of its own in flight reloads the record and edits the flushed
-  # text. A session with unsaved edits keeps its form — reloading would throw
-  # them away — and its next save meets the optimistic lock as any stale
-  # writer does. Either way the client is told to put the caret in the field.
+  # flush persisted whatever it had (a draft autosaves), so a session with no
+  # unsaved text of its own reloads the record and edits the flushed text,
+  # unless that would drop unsaved Settings or a record card's edits
+  # (`ContentEditorLive.reload_taken_over/1`, #3771). A session with unsaved
+  # text keeps its form, since reloading would throw it away, and its next
+  # save meets the optimistic lock as any stale writer does. Either way the
+  # client is told to put the caret in the field.
   # A live document autosaves into its working copy the way a draft does into
   # its row, so it reloads the same way (#2786).
   defp info({:lock_granted, _topic, field}, socket) do
     socket =
       if autosaves?(socket) and socket.assigns.save_state == :saved,
-        do: ContentEditorLive.reload_latest(socket),
+        do: ContentEditorLive.reload_taken_over(socket),
         else: socket
 
     {:halt, push_event(socket, "lock_granted", %{field: field})}
@@ -562,7 +565,7 @@ defmodule KilnCMSWeb.ContentEditor.Session do
   # A gone record came back from the trash while this session had it open
   # (#2529). Out of the gone state, but still in conflict: the form holds what
   # was on screen when it went, which may not be what was restored, so saving
-  # stays paused until the person takes "Reload latest" (`reload_latest/1`
+  # stays paused until the person takes "Reload latest" (`reload_conflict`
   # clears both flags). Their unsaved text stays to copy until then.
   def flag_restored(socket) do
     socket

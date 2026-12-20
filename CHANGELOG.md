@@ -146,6 +146,9 @@ Every summary line below that was shortened links to its own entry there.
   ([#2515](https://github.com/The-Verscienta/kiln_cms/issues/2515) · [long form](docs/changelog/unreleased.md#posture-registration-pending))
 - **The content editor's Document notes always list comment threads oldest first; before, a thread from 1 February could show above one from 31 January, and threads started within the same hour could swap.**
   ([#3967](https://github.com/The-Verscienta/kiln_cms/pull/3967) · [long form](docs/changelog/unreleased.md#document-notes-thread-order))
+- **The content editor keeps unsaved related-record edits through a reload, a version restore or a field takeover, and unsaved Settings through a takeover; if a record with unsaved edits would leave its field, the page is held and a strip offers to discard them.**
+  A Save stopped by a related record in a hidden field now names that field.
+  ([#3770](https://github.com/The-Verscienta/kiln_cms/issues/3770), [#3771](https://github.com/The-Verscienta/kiln_cms/issues/3771) · [long form](docs/changelog/unreleased.md#editor-keeps-unsaved-card-edits))
 
 ## [1.17.0] - 2026-12-17
 

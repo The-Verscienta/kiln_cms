@@ -1,6 +1,6 @@
 # Inline editing of related records: plan
 
-Status: PR 1 built (the `edit_inline` option, fields-admin checkbox, schema export and a read-only card); PR 2a built (Card Save, mock in [inline-reference-card-mock.html](inline-reference-card-mock.html)); PR 2b built (dirty tracking, expand-on-create, and the cascade on Save and workflow steps, pulled forward from PR 3); the 2b follow-ups #3251, #3252 and #3254 built; the rest of PR 3 is not built. Tracking issue: #2283. Written 2026-11-16 against
+Status: PR 1 built (the `edit_inline` option, fields-admin checkbox, schema export and a read-only card); PR 2a built (Card Save, mock in [inline-reference-card-mock.html](inline-reference-card-mock.html)); PR 2b built (dirty tracking, expand-on-create, and the cascade on Save and workflow steps, pulled forward from PR 3); the 2b follow-ups #3251, #3252 and #3254 built, with #3254's rule narrowed by #3770 and #3771; the rest of PR 3 is not built. Tracking issue: #2283. Written 2026-11-16 against
 `main` after #2285 (reference selection and create-on-type, all four PRs) and
 the #2282 plan ([flexible-content-plan.md](../flexible-content-plan.md)). Nothing
 here is a decision until the PR that carries it merges; the questions for the
@@ -500,14 +500,19 @@ PR 2b (dirty tracking and expand-on-create) differs from the plan in these place
 3. **"Every exit path" is the existing `UnsavedGuard`.** `beforeunload`, live
    links and `data-guard-nav` controls all read `data-dirty`, so one attribute
    covers them. Version restore and the conflict reload are in-page actions, not
-   exits, so they have their own guard (#3254): while any card is dirty, the
+   exits, so they have their own guard (#3254, narrowed by #3770): the
    restore preview, the restore confirm and *Reload latest* on the
    edit-conflict banner (the same button on the restored-from-trash banner)
-   are refused with *Save or discard the changes to the related records
-   first.* The Restore buttons stay offered; the click says what to do. A clean
-   open card whose reference the restored or reloaded form still holds stays
-   open, showing the record as stored (pinned by tests). A reload after a lock
-   takeover (`Session`) is not guarded.
+   are refused only when the incoming record lacks a dirty card's row in that
+   field. A card whose row survives keeps its edits. A refusal says *Save or
+   discard the changes to the related records first.* and raises a strip
+   (`KilnCMSWeb.ContentEditor.CardNotice`) that names the fields and offers
+   *Discard those changes*. The Restore buttons stay offered, since the answer
+   depends on the version. A clean open card whose reference the restored or
+   reloaded form still holds stays open, showing the record as stored (pinned
+   by tests). A reload after a lock takeover (`Session`) follows the same
+   rule, and keeps a live document's unsaved Settings or holds the form for
+   them (#3771).
 4. **A dirty row cannot be removed or replaced.** Not in the plan: *Remove*,
    a single-reference pick over it and a dropdown change are refused with
    *Save or discard the changes to this record before removing it.*, because
