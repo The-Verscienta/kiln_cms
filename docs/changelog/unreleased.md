@@ -246,3 +246,7 @@ carries the reasoning.
   - A site whose only kind on is **Registration waiting** is no longer "every alert kind unticked".
   - The check's facts gain `webhook_only_kinds`, `registration_notice_recipients` and `unheard_webhook_only_kinds`; `uncovered_kinds` no longer counts webhook-only kinds. `KilnCMS.Security.Alerts.webhook_only_kinds/0` lists them.
   - See *Security alerts* in [security-posture.md](../security-posture.md#security-alerts).
+
+<a id="document-notes-thread-order"></a>
+
+- **The content editor's Document notes list comment threads in time order.** The threads were sorted by their first comment's `inserted_at` without a `DateTime` sorter, so Elixir compared the timestamps field by field, the day before the month and the microsecond before the minute and second. A thread from 1 February could show above one from 31 January, and two threads started within the same hour could swap. They are now sorted as times, oldest first. Comments inside a thread were always in order, and no stored data changes.
