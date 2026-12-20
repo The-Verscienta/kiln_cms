@@ -85,6 +85,9 @@ defmodule KilnCMSWeb.ContentEditor.Session do
   # to give up on a healthy session.
   @flush_fallback_ms Application.compile_env(:kiln_cms, [:editor, :flush_fallback_ms], 700)
 
+  # Longer than any field's name in the form: a reported name is kept.
+  @max_field_name 500
+
   def on_mount(:default, _params, _session, socket) do
     {:cont,
      socket
@@ -324,6 +327,16 @@ defmodule KilnCMSWeb.ContentEditor.Session do
     {:halt, blur_field(socket)}
   end
 
+  # Which field holds typing the browser has not sent (`FormFocus`, #3877).
+  # A note for the next rebuild and nothing else: it takes and moves no field
+  # lock, so a name no field has costs its sender a needless banner at most.
+  defp event("unsent_field", %{"field" => field, "stamp" => stamp}, socket)
+       when (is_nil(field) or (is_binary(field) and byte_size(field) <= @max_field_name)) and
+              is_binary(stamp),
+       do: {:halt, ContentEditorLive.note_unsent_field(socket, field, stamp)}
+
+  defp event("unsent_field", _params, socket), do: {:halt, socket}
+
   # A click on a locked field (or its badge): open the takeover dialog for it,
   # with the holder as it stands. Nothing to ask about a field nobody else
   # holds — a stale click after the holder blurred is just a click.
@@ -407,12 +420,12 @@ defmodule KilnCMSWeb.ContentEditor.Session do
     socket = refresh_preview(socket)
 
     cond do
-      # The record is gone (#2332): nothing here can be saved, so no autosave
-      # is scheduled to be refused again. The edit stays in the form. Nor
-      # once it is restored (#2529), until "Reload latest": the restore may
-      # not have moved the lock version, and an autosave of this form would
-      # then overwrite what came back.
-      socket.assigns.gone or socket.assigns.restored ->
+      # Saving is paused until "Reload latest" (#3877), so no autosave is
+      # scheduled and the edit stays in the form. The lock would not always
+      # refuse it: a hold can leave this session on the current lock version,
+      # and so can a restore from the trash (#2529). Nor for a gone record
+      # (#2332): there is nothing to save to.
+      socket.assigns.conflict or socket.assigns.gone ->
         assign(socket, :save_state, :unsaved)
 
       published?(socket) and scope == :settings ->
@@ -491,8 +504,8 @@ defmodule KilnCMSWeb.ContentEditor.Session do
   defp perform_autosave(%{assigns: %{gone: true}} = socket),
     do: assign(socket, :autosave_timer, nil)
 
-  # Nor to a restored one before "Reload latest" (#2529, see `mark_dirty/2`).
-  defp perform_autosave(%{assigns: %{restored: true}} = socket),
+  # Nor while saving is paused, before "Reload latest" (see `mark_dirty/2`).
+  defp perform_autosave(%{assigns: %{conflict: true}} = socket),
     do: assign(socket, :autosave_timer, nil)
 
   # Nor while a Save cascade (#2283) is saving the record cards (#3248): the

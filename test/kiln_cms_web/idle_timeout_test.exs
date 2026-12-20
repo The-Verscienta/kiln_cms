@@ -423,6 +423,10 @@ defmodule KilnCMSWeb.IdleTimeoutTest do
       refute KilnCMSWeb.IdleSession.activity_event?("push_unsupported")
       # The collab persister relaying other peers' text (#3462).
       refute KilnCMSWeb.IdleSession.activity_event?("rich_text_mirror")
+      # Which field holds unsent typing: it also goes out after a patch (#3877).
+      refute KilnCMSWeb.IdleSession.activity_event?("unsent_field")
+      # A half-typed date that a patch took away.
+      refute KilnCMSWeb.IdleSession.activity_event?("date_cleared")
       assert KilnCMSWeb.IdleSession.activity_event?("rich_text_body")
       assert KilnCMSWeb.IdleSession.activity_event?("save")
     end

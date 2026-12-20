@@ -2343,6 +2343,11 @@ msgstr "Una fecha y una hora en formato de 24 horas, como 2026-12-01T14:30, para
 msgid "A date and a time of day. For when something opens, happened or expires."
 msgstr "Una fecha con su hora. Para cuándo algo abre, ocurrió o caduca."
 
+#: lib/kiln_cms_web/live/content_editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "A date you had only half typed was cleared, because this page was updated. Check the dates in Settings."
+msgstr "Se borró una fecha que habías escrito solo a medias, porque esta página se actualizó. Revisa las fechas en Configuración."
+
 #: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "A destination passed its test."
@@ -26737,6 +26742,11 @@ msgstr "Otra persona ya movió esto a la papelera o lo eliminó."
 #, elixir-autogen, elixir-format
 msgid "Someone else already restored that item."
 msgstr "Otra persona ya restauró ese elemento."
+
+#: lib/kiln_cms_web/live/content_editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "Someone else changed the field you are in. It now shows their version."
+msgstr "Otra persona cambió el campo en el que estás. Ahora muestra su versión."
 
 #: lib/kiln_cms_web/live/seo_bulk_live.ex
 #, elixir-autogen, elixir-format

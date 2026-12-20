@@ -2343,6 +2343,11 @@ msgstr ""
 msgid "A date and a time of day. For when something opens, happened or expires."
 msgstr ""
 
+#: lib/kiln_cms_web/live/content_editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "A date you had only half typed was cleared, because this page was updated. Check the dates in Settings."
+msgstr ""
+
 #: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "A destination passed its test."
@@ -26736,6 +26741,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/trash_live.ex
 #, elixir-autogen, elixir-format
 msgid "Someone else already restored that item."
+msgstr ""
+
+#: lib/kiln_cms_web/live/content_editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "Someone else changed the field you are in. It now shows their version."
 msgstr ""
 
 #: lib/kiln_cms_web/live/seo_bulk_live.ex

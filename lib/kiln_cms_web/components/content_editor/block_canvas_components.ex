@@ -1306,8 +1306,8 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
     """
   end
 
-  # Simple per-type field editors for a nested child block. Inputs are nameless
-  # (they never enter the form's params) and commit to socket state via
+  # Simple per-type field editors for a nested child block. Inputs are named
+  # outside the form's params (`nested_name/3`) and commit to socket state via
   # `col_update_child` on blur/change — see the columns handlers.
   #
   # A field the child's block declares `localized: :shared` is read-only on a
@@ -1339,6 +1339,7 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
           <span class="text-xs font-medium text-base-content/70">{label}</span>
           <input
             type="text"
+            name={nested_name(@block_id, @child, field)}
             value={nested_field_value(@child, field)}
             placeholder={nested_placeholder(@localization, @module, field, @child, label)}
             readonly={nested_locked?(@localization, @module, field)}
@@ -1362,23 +1363,25 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
           }
         />
       </div>
-      <%!-- Named, unlike its nameless siblings above, and the name carries the
-      identifiers (#893). A `<select>` inside a form routes its own `phx-change`
-      through LiveView's `pushInput`, which serializes the form filtered to the
-      changed input's `name` and scrapes `phx-value-*` off the FORM, not the
-      element — so a nameless select sends neither its value nor its ids, and
-      the handler head could not match. The text inputs beside it work because
+      <%!-- Here the name carries the identifiers to the server (#893).
+      A `<select>` inside a form routes its own `phx-change` through LiveView's
+      `pushInput`, which serializes the form filtered to the changed input's
+      `name` and scrapes `phx-value-*` off the FORM, not the element — so a
+      select without a name sends neither its value nor its ids, and the
+      handler head could not match. The text inputs beside it work because
       `phx-blur` is not a form binding and goes through `pushEvent`, which does
       carry `phx-value-*`; that asymmetry is what hid this.
 
       Named outside the `form[...]` namespace on purpose, so it stays out of the
-      content changeset exactly as the nameless inputs do: `validate` matches
-      `%{"form" => params}` and never sees this key, and the nested tree is
-      re-injected from socket state by `inject_children/2` regardless. --%>
+      content changeset: `validate` matches `%{"form" => params}` and never
+      reads this key, and the nested tree is re-injected from socket state by
+      `inject_children/2` regardless. The text inputs are named the same way so
+      that typing not sent yet can be told apart from a peer's change to another
+      child (`FormFocus`, #3877). --%>
       <label :if={@child["_type"] == "heading"} class="block space-y-1">
         <span class="text-xs font-medium text-base-content/70">{gettext("Heading level")}</span>
         <select
-          name={"col_child[#{@block_id}][#{@child["id"]}][level]"}
+          name={nested_name(@block_id, @child, "level")}
           phx-change="col_update_child"
           class="field-select text-sm"
         >
@@ -1393,6 +1396,8 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
     </div>
     """
   end
+
+  defp nested_name(block_id, child, field), do: "col_child[#{block_id}][#{child["id"]}][#{field}]"
 
   # The declared block field behind a nested input, or `nil` for one that is
   # not a field of its own (rich text's `"html"` edits `body`).

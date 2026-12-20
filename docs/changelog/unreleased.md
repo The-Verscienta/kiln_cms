@@ -293,3 +293,16 @@ carries the reasoning.
   - **A Save sent while the conflict banner is up is refused with the reason.** **Reload latest** is the way on.
   - No migration, no setting and no API change.
   - See *When a co-editor saves while you have the document open* in [working-copy.md](../working-copy.md#when-a-co-editor-saves-while-you-have-the-document-open) and *Edit related records in place* in [extending-content.md](../extending-content.md#edit-related-records-in-place).
+
+<a id="editor-stale-focused-field"></a>
+
+- **The content editor no longer saves an old value over a colleague's work from the field you are in, or from a date ([#3877](https://github.com/The-Verscienta/kiln_cms/issues/3877)).** When a colleague saved while you had the same document open, or your connection dropped and came back, the rest of the form was brought up to date but two things could stay behind: the field with the cursor in it, and the dates in Settings. They went on showing the old value, and the next keystroke saved it over the colleague's.
+  - **A field with nothing unsent in it now takes the saved value,** with the cursor still in it, and a screen reader is told that it changed. Before, some fields stopped with the conflict banner even when you had typed nothing, and others, such as a custom field, a field inside a column or a field of a table or gallery block, were not noticed at all.
+  - **Typing that hasn't been sent yet stays.** If the colleague changed that same field, the *Someone else saved changes to this content* banner shows and saving is paused. Autosave now waits for **Reload latest** in every conflict.
+  - **Typing through a short connection drop is saved when nobody changed that field.** If somebody did, it stays on screen under the banner, and it is held again if the connection drops a second time.
+  - **The dates in Settings follow the saved value,** after a reconnect and with the collaborative-editing prototype on too. A save that leaves a date alone no longer resets one you are halfway through.
+  - **A half-typed date that has to go is announced:** *A date you had only half typed was cleared, because this page was updated. Check the dates in Settings.*
+  - **You may see *…so that edit was not applied* in more places.** The check behind that message now covers the form's fields with collaborative editing on, and a page that reconnects after showing the banner. A **Save** that meets a colleague's save partway stops with it too, instead of writing the old settings back.
+  - **Known limitation:** text typed while the connection was down, in a field you have since left, can still be lost without a message, except on a page that was showing the banner ([#3972](https://github.com/The-Verscienta/kiln_cms/issues/3972)).
+  - No migration, no setting and no API change.
+  - See *When a co-editor saves while you have the document open* and *When your connection drops while you are editing* in [working-copy.md](../working-copy.md#when-your-connection-drops-while-you-are-editing).

@@ -164,6 +164,9 @@ Every summary line below that was shortened links to its own entry there.
 - **The content editor keeps unsaved related-record edits through a reload, a version restore or a field takeover, and unsaved Settings through a takeover; if a record with unsaved edits would leave its field, the page is held and a strip offers to discard them.**
   A Save stopped by a related record in a hidden field now names that field.
   ([#3971](https://github.com/The-Verscienta/kiln_cms/pull/3971) · [long form](docs/changelog/unreleased.md#editor-keeps-unsaved-card-edits))
+- **In the content editor, the field you are in and the dates no longer keep an old value after a colleague saves or the connection drops, which the next keystroke then saved over the colleague's work. Typing not yet sent stays, with the conflict banner if they changed that field.**
+  Text typed offline in a field you have since left can still be lost without a message ([#3972](https://github.com/The-Verscienta/kiln_cms/issues/3972)).
+  ([#3977](https://github.com/The-Verscienta/kiln_cms/pull/3977), closes [#3877](https://github.com/The-Verscienta/kiln_cms/issues/3877) · [long form](docs/changelog/unreleased.md#editor-stale-focused-field))
 
 ## [1.17.0] - 2026-12-17
 
