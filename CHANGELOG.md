@@ -92,7 +92,7 @@ Every summary line below that was shortened links to its own entry there.
   ([#3970](https://github.com/The-Verscienta/kiln_cms/pull/3970), part of [#3951](https://github.com/The-Verscienta/kiln_cms/issues/3951) · [long form](docs/changelog/unreleased.md#artifact-updated-at-upgrade))
 - **A deployment that sets its own Oban `queues:` list must add `readback: 3`, or no read-back check or sweep runs and a sweep job piles up every ten minutes, even with no target approved. With `config/config.exs`'s list there is nothing to do.**
   One migration, which only adds two tables. New setting `KILN_READBACK_SWEEP_CRON` (`*/10 * * * *`; `false` turns the sweep off). Rolling back is safe.
-  (Part of [#3951](https://github.com/The-Verscienta/kiln_cms/issues/3951) · [long form](docs/changelog/unreleased.md#readback-checks-upgrade))
+  ([#3973](https://github.com/The-Verscienta/kiln_cms/pull/3973), part of [#3951](https://github.com/The-Verscienta/kiln_cms/issues/3951) · [long form](docs/changelog/unreleased.md#readback-checks-upgrade))
 
 ### Added
 
@@ -101,7 +101,7 @@ Every summary line below that was shortened links to its own entry there.
   ([#3970](https://github.com/The-Verscienta/kiln_cms/pull/3970), part of [#3951](https://github.com/The-Verscienta/kiln_cms/issues/3951) · [long form](docs/changelog/unreleased.md#artifact-updated-at))
 - **Read-back checks, the engine: once an endpoint acknowledges a publish, live edit or withdrawal, Kiln can look at the page that site serves and record whether the change is there. Nothing is checked until an admin approves a target, which today takes code; there is no admin screen yet.**
   The page must carry a `kiln-revision` meta tag; a page without one is never counted as verified.
-  (Part of [#3951](https://github.com/The-Verscienta/kiln_cms/issues/3951) · [long form](docs/changelog/unreleased.md#readback-checks))
+  ([#3973](https://github.com/The-Verscienta/kiln_cms/pull/3973), part of [#3951](https://github.com/The-Verscienta/kiln_cms/issues/3951) · [long form](docs/changelog/unreleased.md#readback-checks))
 - **Backups are encrypted when written: with `BACKUP_ENCRYPTION_KEY(_FILE)` or `BACKUP_ENCRYPTION_RECIPIENT(_FILE)` set, the in-app dump and media parts, the pre-migrate dump and `scripts/backup.sh db`, `media` and `all` write `<name>.age` files to every key, never plaintext instead.**
   Checksums are of the ciphertext; `backup.sh` then needs `age` 1.3 or later on the host. Unset, nothing changes.
   ([#3930](https://github.com/The-Verscienta/kiln_cms/pull/3930), part of [#3824](https://github.com/The-Verscienta/kiln_cms/issues/3824) · [long form](docs/changelog/unreleased.md#backups-encrypted-at-creation))
@@ -153,7 +153,7 @@ Every summary line below that was shortened links to its own entry there.
   ([#2515](https://github.com/The-Verscienta/kiln_cms/issues/2515) · [long form](docs/changelog/unreleased.md#site-sso-plain-viewer))
 - **Publishing, unpublishing or archiving a document now stamps its `updated_at` once; recording which version is live used to stamp it again moments later.**
   Stored values are not rewritten, and there is nothing to do.
-  (Part of [#3951](https://github.com/The-Verscienta/kiln_cms/issues/3951) · [long form](docs/changelog/unreleased.md#publish-stamps-updated-at-once))
+  ([#3973](https://github.com/The-Verscienta/kiln_cms/pull/3973), part of [#3951](https://github.com/The-Verscienta/kiln_cms/issues/3951) · [long form](docs/changelog/unreleased.md#publish-stamps-updated-at-once))
 
 ### Fixed
 
