@@ -24,8 +24,21 @@ defmodule KilnCMS.Readback.CheckWorker do
   uses up no look: it says nothing about the page. Up to a limit
   (`@max_busy_hours`), past which the look is recorded as `:busy`, so a
   node that can never send the request still settles its checks.
+
+  ## One job per check
+
+  `unique`, in every state that still runs: the sweep
+  (`KilnCMS.Readback.SweepWorker`) queues a check whose job was lost, and must
+  not add a second one to a check whose job is only late.
   """
-  use Oban.Worker, queue: :readback, max_attempts: 3
+  use Oban.Worker,
+    queue: :readback,
+    max_attempts: 3,
+    unique: [
+      period: :infinity,
+      keys: [:check_id],
+      states: [:available, :scheduled, :executing, :retryable, :suspended]
+    ]
 
   alias KilnCMS.CMS
   alias KilnCMS.Readback
@@ -51,6 +64,14 @@ defmodule KilnCMS.Readback.CheckWorker do
   @spec looks() :: pos_integer()
   def looks, do: @looks
 
+  @doc "Queue the next look of `check`, at its `next_look_at`."
+  @spec enqueue(struct()) :: {:ok, Oban.Job.t()} | {:error, term()}
+  def enqueue(check) do
+    %{check_id: check.id, org_id: check.org_id}
+    |> new(scheduled_at: check.next_look_at)
+    |> Oban.insert()
+  end
+
   # Above the fetch's own limit (`KilnCMS.Readback.Page.timeout_ms/0`), which is
   # the one that gives an answer.
   @impl Oban.Worker
@@ -67,9 +88,11 @@ defmodule KilnCMS.Readback.CheckWorker do
   end
 
   defp look(check) do
-    case Readback.currency(check) do
-      :moved_on -> supersede(check)
-      {:current, _revision} -> address(check)
+    cond do
+      # A job that was stranded for a day: see `Readback.too_old?/1`.
+      Readback.too_old?(check.acknowledged_at) -> Readback.expire(check)
+      Readback.currency(check) == :moved_on -> supersede(check)
+      true -> address(check)
     end
   end
 
@@ -187,10 +210,5 @@ defmodule KilnCMS.Readback.CheckWorker do
   # Rounded up: Oban snoozes in whole seconds, and takes 0 as "at once".
   defp seconds(ms), do: max(1, ceil(ms / 1_000))
 
-  defp supersede(check) do
-    case CMS.supersede_readback_check(check, %{}, Readback.opts(check.org_id)) do
-      {:ok, _check} -> :ok
-      {:error, error} -> if Readback.stale?(error), do: :ok, else: {:error, error}
-    end
-  end
+  defp supersede(check), do: Readback.supersede(check)
 end

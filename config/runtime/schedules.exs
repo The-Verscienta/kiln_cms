@@ -214,3 +214,12 @@ end
 if cron = System.get_env("KILN_REGISTRATION_EXPIRY_CRON") do
   config :kiln_cms, :registration_expiry_cron, cron
 end
+
+# ## Read-back sweep (#3951)
+#
+# When to pick up read-back checks nobody is looking after
+# (`KilnCMS.Readback.SweepWorker`). Every 10 minutes by default; `false` turns
+# it off, and such a check then stays open.
+if cron = System.get_env("KILN_READBACK_SWEEP_CRON") do
+  config :kiln_cms, :readback_sweep_cron, cron
+end

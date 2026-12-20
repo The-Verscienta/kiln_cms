@@ -720,6 +720,8 @@ defmodule KilnCMS.CMS do
       define :record_readback_look, action: :record_look
       define :supersede_readback_check, action: :supersede
       define :mark_readback_check_not_delivered, action: :mark_not_delivered
+      define :requeue_readback_check, action: :requeue
+      define :expire_readback_check, action: :expire
     end
 
     # The delivery ledger — written by the pipeline, read by /editor/webhooks.

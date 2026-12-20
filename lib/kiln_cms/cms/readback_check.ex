@@ -29,10 +29,28 @@ defmodule KilnCMS.CMS.ReadbackCheck do
   when none did, and then the range starts at `transitioned_at`) and
   `verified_at`.
 
+  ## What outlives the retention
+
+  `last_evidence` is what the page last told about its address: that this
+  document was there (`:shown`) or was not (`:not_shown`). A later withdrawal's
+  404 counts only after a `:shown` that nothing has contradicted since
+  (`KilnCMS.Readback.proven?/1`), and the withdrawal may come years later. So
+  the nightly prune, after `retention_days/0`, keeps per document and target:
+
+    * the newest `:shown`, until a newer check has evidence of either sort;
+    * after it, whatever speaks against it: a newer `:not_shown`, and the newest
+      check at each address, since one at another address means it moved.
+
+  Deleting any other row cannot change the answer, in whatever order a night's
+  jobs run, and a `:shown` is never left without what contradicts it.
+
+  ## Settled without an answer
+
+  A check nobody looked after for too long (`KilnCMS.Readback.SweepWorker`) is
+  settled in the state it was in, `:waiting` and `:acknowledged` included.
+
   Written by `KilnCMS.Readback` as the webhook pipeline's system actor only:
-  no person, admin included, can write a result. Admin-only to read. Pruned
-  after `retention_days/0`, except the newest verified check of each document
-  at each target, which is what makes a later 404 there mean something.
+  no person, admin included, can write a result. Admin-only to read.
   """
   use Ash.Resource,
     domain: KilnCMS.CMS,
@@ -53,7 +71,15 @@ defmodule KilnCMS.CMS.ReadbackCheck do
     :superseded
   ]
 
-  @system_actions [:open, :acknowledge, :record_look, :supersede, :mark_not_delivered]
+  @system_actions [
+    :open,
+    :acknowledge,
+    :record_look,
+    :supersede,
+    :mark_not_delivered,
+    :requeue,
+    :expire
+  ]
 
   @doc "Days a read-back check is kept before the nightly prune."
   @spec retention_days() :: pos_integer()
@@ -92,6 +118,8 @@ defmodule KilnCMS.CMS.ReadbackCheck do
       # serve the nightly prunes of the rows they reference.
       index [:delivery_id], all_tenants?: true
       index [:propagation_id], all_tenants?: true
+      # The sweep's scan: the few still unsettled among three months of checks.
+      index [:org_id, :inserted_at], where: "settled_at IS NULL"
     end
   end
 
@@ -105,13 +133,14 @@ defmodule KilnCMS.CMS.ReadbackCheck do
         scheduler_cron "40 3 * * *"
         list_tenants KilnCMS.Accounts.ListOrgIds
 
-        # Not the newest verified publish or edit of a document at a target
-        # that still exists: a withdrawal may come years after the last edit,
-        # and its 404 counts only where the document was once seen.
+        # See "What outlives the retention". Without a target there is nothing
+        # left to prove.
         where expr(
                 transitioned_at <= ago(^@retention_days, :day) and
-                  not (state == :verified and kind != :withdraw and not is_nil(target_id) and
-                         not exists(newer_verified, true))
+                  (is_nil(target_id) or exists(newer_evidence, true) or
+                     (is_distinct_from(last_evidence, :shown) and
+                        (not exists(older_sighting, true) or
+                           (is_nil(last_evidence) and exists(newer_at_address, true)))))
               )
 
         worker_read_action :read
@@ -166,13 +195,51 @@ defmodule KilnCMS.CMS.ReadbackCheck do
       change set_attribute(:state, :acknowledged)
 
       change after_action(fn _changeset, check, _context ->
-               {:ok, _job} =
-                 %{check_id: check.id, org_id: check.org_id}
-                 |> KilnCMS.Readback.CheckWorker.new(scheduled_at: check.next_look_at)
-                 |> Oban.insert()
-
+               {:ok, _job} = KilnCMS.Readback.CheckWorker.enqueue(check)
                {:ok, check}
              end)
+    end
+
+    # The sweep found it unsettled with no job left: a look is planned again.
+    # The plan it read is part of the filter, so of two sweeps one is a no-op,
+    # and moving it keeps a check whose worker always fails from being queued
+    # again at every sweep.
+    update :requeue do
+      require_atomic? false
+      accept [:next_look_at]
+      require_attributes [:next_look_at]
+
+      change fn changeset, _context ->
+        planned = changeset.data.next_look_at
+
+        Ash.Changeset.filter(
+          changeset,
+          expr(
+            is_nil(settled_at) and state != :waiting and
+              not is_distinct_from(next_look_at, ^planned)
+          )
+        )
+      end
+
+      change after_action(fn _changeset, check, _context ->
+               {:ok, _job} = KilnCMS.Readback.CheckWorker.enqueue(check)
+               {:ok, check}
+             end)
+    end
+
+    # Too long ago for a look to mean anything. The state stays what it was:
+    # nothing was seen that would change it.
+    update :expire do
+      require_atomic? false
+      accept []
+
+      change fn changeset, _context ->
+        state = changeset.data.state
+        Ash.Changeset.filter(changeset, expr(is_nil(settled_at) and state == ^state))
+      end
+
+      change set_attribute(:next_look_at, nil)
+      change set_attribute(:settled_at, &DateTime.utc_now/0)
     end
 
     # One finished look. The filter is a compare-and-swap (ADR 0074): a check
@@ -316,6 +383,14 @@ defmodule KilnCMS.CMS.ReadbackCheck do
     # The newest revision of this document any look has shown.
     attribute :seen_revision, :utc_datetime_usec, writable?: false, public?: true
 
+    # What the page last told about its address ("What outlives the
+    # retention"); nil while no look has heard from it.
+    attribute :last_evidence, KilnCMS.Types.KnownAtom do
+      writable? false
+      public? true
+      constraints one_of: [:shown, :not_shown]
+    end
+
     # When the next look is planned; nil when there is none.
     attribute :next_look_at, :utc_datetime_usec, public?: true
 
@@ -342,17 +417,53 @@ defmodule KilnCMS.CMS.ReadbackCheck do
     # Nil for an edit or a restore, which open no propagation record.
     belongs_to :propagation, KilnCMS.CMS.Propagation, public?: true
 
-    # Later verified publishes and edits of the same document at the same
-    # target. For the prune only.
-    has_many :newer_verified, __MODULE__ do
+    # The three below compare a check with the others of the same document at
+    # the same target. For the prune only. Evidence counts once its check is
+    # settled: a withdrawal's first 404 must not take away the sighting its
+    # second one is about to be measured against.
+    has_many :newer_evidence, __MODULE__ do
       no_attributes? true
       public? false
 
       filter expr(
                target_id == parent(target_id) and document_id == parent(document_id) and
-                 state == :verified and kind != :withdraw and
-                 verified_at > parent(verified_at)
+                 transitioned_at > parent(transitioned_at) and not is_nil(last_evidence) and
+                 not is_nil(settled_at)
              )
     end
+
+    has_many :older_sighting, __MODULE__ do
+      no_attributes? true
+      public? false
+
+      filter expr(
+               target_id == parent(target_id) and document_id == parent(document_id) and
+                 transitioned_at <= parent(transitioned_at) and last_evidence == :shown
+             )
+    end
+
+    has_many :newer_at_address, __MODULE__ do
+      no_attributes? true
+      public? false
+
+      filter expr(
+               target_id == parent(target_id) and document_id == parent(document_id) and
+                 transitioned_at > parent(transitioned_at) and url == parent(url)
+             )
+    end
+  end
+
+  calculations do
+    # A job for this check that will run, or is running. As
+    # `KilnCMS.Billing.WebhookEvent` asks it, for the same reasons.
+    calculate :has_live_job?,
+              :boolean,
+              expr(
+                fragment(
+                  "EXISTS (SELECT 1 FROM oban_jobs AS j WHERE j.worker = 'KilnCMS.Readback.CheckWorker' AND j.args @> jsonb_build_object('check_id', (?)::text) AND j.state::text IN ('available', 'scheduled', 'retryable', 'executing', 'suspended'))",
+                  id
+                )
+              ),
+              public?: false
   end
 end

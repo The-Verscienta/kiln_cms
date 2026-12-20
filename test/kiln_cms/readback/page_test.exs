@@ -41,7 +41,7 @@ defmodule KilnCMS.Readback.PageTest do
     end
   end
 
-  test "so is one that names such an address, or is not https to a host" do
+  test "so is one that names such an address" do
     pinned(&ok/1)
 
     for url <- ["https://127.0.0.1/x", "https://[::1]/x", "https://localhost/x"] do
@@ -93,6 +93,15 @@ defmodule KilnCMS.Readback.PageTest do
     # Past the limit the marker is not seen, which is never a pass.
     Req.Test.stub(__MODULE__, &Plug.Conn.send_resp(&1, 200, filler <> meta()))
     assert Page.look(@url) == {:page, 200, []}
+  end
+
+  test "a transport failure comes back as its code, through the fetch itself" do
+    configure(req_options: [plug: {Req.Test, __MODULE__}])
+
+    for {failure, code} <- [timeout: :timeout, econnrefused: :connection, closed: :connection] do
+      Req.Test.stub(__MODULE__, &Req.Test.transport_error(&1, failure))
+      assert Page.look(@url) == {:error, code}, inspect(failure)
+    end
   end
 
   test "a failure comes back as a code, never as its text" do

@@ -21,8 +21,10 @@ defmodule KilnCMS.Readback.Judge do
 
     * **A missing marker is never proof**, for a withdrawal least of all: a site
       that never carried one would pass.
-    * **A 404 counts only at a proven address** (`proven?`): one where this
-      document itself was verified. A mistyped address answers 404 too.
+    * **A 404 counts only at a proven address** (`proven?`): one that, when it
+      last said anything (`evidence/3`), showed this document. A mistyped
+      address answers 404 too, and so does a page that was lost long before
+      its document was withdrawn.
     * **A revision that is not strictly newer than every one recorded for the
       document** (`comparable?` false) cannot be told from the page that was
       there before, so its best result is `unsupported`.
@@ -154,6 +156,36 @@ defmodule KilnCMS.Readback.Judge do
       do: verdict(:verified, nil),
       else: verdict(:unsupported, :gone_once)
   end
+
+  @doc """
+  What a look says about the address itself, for a later withdrawal's 404 to be
+  measured against: `:shown`, this document was there, at whatever revision;
+  `:not_shown`, something else or nothing was; nil, the page was not heard from
+  and what was known before still stands.
+
+  Nil is a closed list. A reason nobody thought of is `:not_shown`, which can
+  only cost a `verified`.
+  """
+  @spec evidence(atom(), map(), integer() | nil) :: :shown | :not_shown | nil
+  def evidence(kind, verdict, http_status)
+
+  # On a withdrawal, verified means gone.
+  def evidence(:withdraw, %{state: :verified}, _status), do: :not_shown
+  def evidence(_kind, %{state: :verified}, _status), do: :shown
+
+  def evidence(_kind, %{reason: reason}, _status)
+      when reason in [:older_revision, :ambiguous_revision, :still_shown],
+      do: :shown
+
+  def evidence(_kind, %{reason: reason}, _status)
+      when reason in [:busy, :dns, :connection, :timeout],
+      do: nil
+
+  def evidence(_kind, %{reason: :http_status}, status)
+      when status in [401, 403, 429] or status in 500..599,
+      do: nil
+
+  def evidence(_kind, _verdict, _status), do: :not_shown
 
   @doc "Whether `a` is newer than `b`, at the precision a page can carry."
   @spec newer?(DateTime.t(), DateTime.t() | nil) :: boolean()

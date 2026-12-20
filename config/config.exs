@@ -1200,6 +1200,10 @@ config :kiln_cms, :billing_webhook_purge_cron, "50 3 * * *"
 # with no update, and applies what it reports. Hourly. `false` turns it off.
 config :kiln_cms, :billing_reconcile_cron, "25 * * * *"
 
+# Read-back checks (#3951, `KilnCMS.Readback.SweepWorker`): picks up the ones
+# nobody is looking after, every 10 minutes. Makes no outbound request.
+config :kiln_cms, :readback_sweep_cron, "*/10 * * * *"
+
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.
 import_config "#{config_env()}.exs"

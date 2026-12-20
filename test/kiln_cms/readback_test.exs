@@ -250,15 +250,12 @@ defmodule KilnCMS.ReadbackTest do
       assert {:ok, %{state: :verified}} = look(check)
     end
 
-    test "a save that changes nothing a reader sees still moves the revision", ctx do
-      # The marker follows `updated_at`, so every later look judges by it.
+    test "expects the revision that edit stamped, not the publish's", ctx do
       page = verified_page!(ctx.admin)
-      edited = CMS.update_page!(page, %{title: page.title}, actor: ctx.admin)
+      edited = CMS.update_page!(page, %{title: "Edited"}, actor: ctx.admin)
 
-      case checks_of(page) do
-        [_published] -> assert edited.updated_at == page.updated_at
-        [_published, check] -> assert check.expected_revision == edited.updated_at
-      end
+      assert DateTime.after?(edited.updated_at, page.updated_at)
+      assert last_check(page).expected_revision == edited.updated_at
     end
   end
 
@@ -550,14 +547,14 @@ defmodule KilnCMS.ReadbackTest do
 
     test "a withdrawal is current whatever the clock said when it was written", ctx do
       page = verified_page!(ctx.admin)
-      CMS.unpublish_page!(page, %{}, actor: ctx.admin)
-      [published, withdrawn] = checks()
+      [published] = checks()
       Ash.Seed.update!(published, %{expected_revision: ~U[2999-01-01 00:00:00.000000Z]})
 
-      assert withdrawn.state == :waiting
+      CMS.unpublish_page!(page, %{}, actor: ctx.admin)
       deliver()
 
-      assert {:current, nil} = Readback.currency(reload(withdrawn))
+      assert %{kind: :withdraw, state: :acknowledged} = check = last_check(page)
+      assert {:current, nil} = Readback.currency(check)
     end
 
     test "a revision no newer than one already recorded is never verified", ctx do
@@ -575,6 +572,55 @@ defmodule KilnCMS.ReadbackTest do
       serve(shows(edited))
       assert {{:snooze, _}, %{state: :unsupported} = check} = look(check)
       assert [%{reason: :ambiguous_revision}] = check.observations
+    end
+
+    test "a revision an earlier check already saw is not ambiguous for being its own", ctx do
+      page = page!(ctx.admin)
+      deliver()
+
+      # Written before its event is dispatched, and the page is already ahead.
+      second = seed_revision(page, DateTime.add(page.updated_at, 1, :second))
+      serve(shows(second))
+      assert {:ok, %{state: :verified, seen_revision: seen}} = look(last_check(page))
+      assert seen == second.updated_at
+
+      delivery = delivery!(ctx)
+      Readback.open("page.updated", transition(second, :update), page.org_id, [delivery], nil)
+      Readback.acknowledged(delivery, DateTime.utc_now())
+
+      check = Enum.find(checks(), &(&1.delivery_id == delivery.id))
+      assert check.comparable
+      assert {:ok, %{state: :verified}} = look(check)
+    end
+
+    test "one seen in the same millisecond, but not the same, is ambiguous", ctx do
+      page = page!(ctx.admin)
+      [first] = checks_of(page)
+      revision = %{DateTime.add(first.expected_revision, 1, :second) | microsecond: {123_456, 6}}
+      Ash.Seed.update!(first, %{seen_revision: %{revision | microsecond: {123_000, 6}}})
+
+      delivery = delivery!(ctx)
+      transition = page |> seed_revision(revision) |> transition(:update)
+      Readback.open("page.updated", transition, page.org_id, [delivery], nil)
+
+      refute Enum.find(checks_of(page), &(&1.delivery_id == delivery.id)).comparable
+    end
+
+    test "a clock stepped back onto a recorded revision, or before one, is ambiguous", ctx do
+      for {seen, stepped_to} <- [{nil, 0}, {0, 0}, {10, 9}, {10, 0}] do
+        page = page!(ctx.admin)
+        [first] = checks_of(page)
+        at = &DateTime.add(first.expected_revision, &1, :second)
+        if seen, do: Ash.Seed.update!(first, %{seen_revision: at.(seen)})
+
+        # (Seeding the value it has already would stamp it with the time.)
+        page = if stepped_to == 0, do: page, else: seed_revision(page, at.(stepped_to))
+        delivery = delivery!(ctx)
+        Readback.open("page.updated", transition(page, :update), page.org_id, [delivery], nil)
+
+        check = Enum.find(checks_of(page), &(&1.delivery_id == delivery.id))
+        refute check.comparable, inspect({seen, stepped_to})
+      end
     end
 
     test "a target switched off, re-pointed or removed is asked nothing more", ctx do
@@ -738,12 +784,15 @@ defmodule KilnCMS.ReadbackTest do
   end
 
   describe "the nightly prune" do
-    test "removes old checks, but not the newest that saw each document", ctx do
-      old = DateTime.add(DateTime.utc_now(), -(CMS.ReadbackCheck.retention_days() + 1), :day)
-      page = page!(ctx.admin)
+    setup ctx do
+      page!(ctx.admin)
       [base] = checks()
+      days = CMS.ReadbackCheck.retention_days()
 
-      seed = fn attrs ->
+      # `n` places it among the others, the smallest first, all past retention.
+      seed = fn n, attrs ->
+        at = DateTime.add(DateTime.utc_now(), -(days + 100 - n), :day)
+
         Ash.Seed.seed!(
           CMS.ReadbackCheck,
           base
@@ -752,35 +801,96 @@ defmodule KilnCMS.ReadbackTest do
             :endpoint_id,
             :target_id,
             :document_type,
-            :document_id,
             :event,
             :kind,
             :url,
             :url_template,
             :expected_revision
           ])
-          |> Map.merge(%{transitioned_at: old, settled_at: old})
+          |> Map.merge(%{
+            document_id: ctx[:document_id] || base.document_id,
+            transitioned_at: at,
+            settled_at: at,
+            state: :superseded
+          })
           |> Map.merge(attrs)
         )
       end
 
-      seen_first = seed.(%{state: :verified, verified_at: DateTime.add(old, -1, :day)})
-      seen_last = seed.(%{state: :verified, verified_at: old})
-      other = seed.(%{state: :verified, verified_at: old, document_id: Ecto.UUID.generate()})
-      stale = seed.(%{state: :stale})
-      withdrawn = seed.(%{state: :verified, verified_at: old, kind: :withdraw})
-      orphan = seed.(%{state: :verified, verified_at: old, target_id: nil})
+      %{base: base, seed: seed}
+    end
 
-      AshOban.schedule_and_run_triggers(CMS.ReadbackCheck,
-        drain_queues?: true,
-        with_recursion: true,
-        with_scheduled: true
-      )
+    # The rows of `seeded` left after the first night, and after more.
+    defp nights(seeded) do
+      for nights <- [1, 2] do
+        for _night <- 1..nights do
+          AshOban.schedule_and_run_triggers(CMS.ReadbackCheck,
+            drain_queues?: true,
+            with_recursion: true,
+            with_scheduled: true
+          )
+        end
 
-      left = MapSet.new(checks(), & &1.id)
-      for kept <- [base, seen_last, other], do: assert(kept.id in left)
-      for gone <- [seen_first, stale, withdrawn, orphan], do: refute(gone.id in left)
-      assert page.id == base.document_id
+        left = MapSet.new(checks(), & &1.id)
+        for {name, check} <- seeded, check.id in left, do: name
+      end
+    end
+
+    test "keeps the newest sighting of each document, and what is recent", ctx do
+      seen = %{state: :verified, last_evidence: :shown}
+
+      seeded = [
+        first: ctx.seed.(1, seen),
+        gone: ctx.seed.(2, %{state: :stale, last_evidence: :not_shown}),
+        last: ctx.seed.(3, seen),
+        other_document: ctx.seed.(1, Map.put(seen, :document_id, Ecto.UUID.generate())),
+        no_target: ctx.seed.(4, Map.put(seen, :target_id, nil)),
+        never_seen: ctx.seed.(5, %{document_id: Ecto.UUID.generate(), last_evidence: :not_shown}),
+        recent: ctx.base
+      ]
+
+      assert nights(seeded) == List.duplicate([:last, :other_document, :recent], 2)
+    end
+
+    test "never leaves a sighting without what contradicts it", ctx do
+      seeded = [
+        seen: ctx.seed.(1, %{state: :verified, last_evidence: :shown}),
+        gone: ctx.seed.(2, %{state: :stale, last_evidence: :not_shown}),
+        unseen: ctx.seed.(3, %{})
+      ]
+
+      # The sighting goes first; then there is nothing left to contradict.
+      [first, later] = nights(seeded)
+      assert first in [[:gone, :unseen], [:gone], [:unseen], []]
+      assert later == []
+    end
+
+    @tag document_id: "22222222-2222-4222-8222-222222222222"
+    test "keeps the newest check at each address the document moved to since", ctx do
+      seeded = [
+        seen: ctx.seed.(1, %{state: :verified, last_evidence: :shown}),
+        moved: ctx.seed.(2, %{url: "https://www.example.com/blog/elsewhere"}),
+        moved_again: ctx.seed.(3, %{url: "https://www.example.com/blog/elsewhere"}),
+        back: ctx.seed.(4, %{}),
+        back_again: ctx.seed.(5, %{})
+      ]
+
+      assert nights(seeded) == List.duplicate([:seen, :moved_again, :back_again], 2)
+    end
+
+    test "a withdrawal still being looked at does not cost it the sighting", ctx do
+      seeded = [
+        seen: ctx.seed.(1, %{state: :verified, last_evidence: :shown}),
+        withdrawn:
+          ctx.seed.(2, %{
+            kind: :withdraw,
+            state: :unsupported,
+            last_evidence: :not_shown,
+            settled_at: nil
+          })
+      ]
+
+      assert nights(seeded) == List.duplicate([:seen, :withdrawn], 2)
     end
   end
 
@@ -795,6 +905,8 @@ defmodule KilnCMS.ReadbackTest do
       folded?: false
     }
   end
+
+  defp seed_revision(page, at), do: Ash.Seed.update!(page, %{updated_at: at})
 
   defp delivery!(ctx, attrs \\ %{}) do
     Ash.Seed.seed!(

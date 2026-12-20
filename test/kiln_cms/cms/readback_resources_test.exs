@@ -122,7 +122,7 @@ defmodule KilnCMS.CMS.ReadbackResourcesTest do
       for {template, message} <- [
             {"http://www.example.com/{slug}", "https://"},
             {"https://127.0.0.1/{slug}", "private"},
-            {"https://localhost/{slug}", ""},
+            {"https://localhost/{slug}", "loopback"},
             {"https://{slug}.example.com/{slug}", "placeholder in the host"},
             {"https://www.example.com/", "{slug} or {id}"}
           ] do
@@ -182,6 +182,8 @@ defmodule KilnCMS.CMS.ReadbackResourcesTest do
         for write <- [
               &CMS.supersede_readback_check(check, %{}, &1),
               &CMS.mark_readback_check_not_delivered(check, %{}, &1),
+              &CMS.expire_readback_check(check, %{}, &1),
+              &CMS.requeue_readback_check(check, %{next_look_at: DateTime.utc_now()}, &1),
               &CMS.record_readback_look(check, %{observation: observation}, &1),
               &CMS.acknowledge_readback_check(
                 check,
@@ -205,12 +207,10 @@ defmodule KilnCMS.CMS.ReadbackResourcesTest do
 
       # What the worker relies on: without the grant it fails, and does not
       # conclude that the target is gone.
-      for read <- [&CMS.list_readback_targets/1, &CMS.list_readback_checks/1] do
-        assert {:error, %Ash.Error.Forbidden{}} =
-                 read.(actor: stranger, authorize_with: :error)
-      end
+      opts = Keyword.put(Readback.read_opts(ctx.target.org_id), :actor, stranger)
 
-      assert Readback.read_opts("x")[:authorize_with] == :error
+      for read <- [&CMS.list_readback_targets/1, &CMS.list_readback_checks/1],
+          do: assert({:error, %Ash.Error.Forbidden{}} = read.(opts))
     end
 
     test "each site's checks are its own", ctx do

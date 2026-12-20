@@ -32,7 +32,9 @@ defmodule KilnCMS.CMS.Changes.RecordReadbackLook do
       state: observation.state,
       looks: looks + 1,
       observations: (check.observations || []) ++ [observation],
-      seen_revision: newest(check.seen_revision, observation.seen_revision)
+      seen_revision: newest(check.seen_revision, observation.seen_revision),
+      last_evidence:
+        Judge.evidence(check.kind, observation, observation.http_status) || check.last_evidence
     })
     |> force_if(observation.state == :stale, :last_stale_at, observation.at)
     |> force_if(verified?, :verified_at, observation.at)

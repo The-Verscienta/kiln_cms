@@ -17,6 +17,8 @@ defmodule KilnCMS.Readback do
     2. `acknowledged/2`, from the delivery worker at the 2xx, queues the first
        look; `not_delivered/1` ends the check when the delivery was given up.
     3. `KilnCMS.Readback.CheckWorker` looks, `KilnCMS.Readback.Judge` judges.
+    4. `KilnCMS.Readback.SweepWorker` picks up a check that lost its place in
+       this: nobody told it about its delivery, or its job is gone.
 
   Which transitions open one: `published`, and `restored` of a live document
   (`:publish`); `updated` (`:update`); `unpublished`, and `deleted` of a live
@@ -82,6 +84,10 @@ defmodule KilnCMS.Readback do
   # minutes, so it does not eat the two hours the looks are spread over.
   @spread_seconds 2
   @max_spread 300
+
+  # See `too_old?/1`. Over the looks' two hours, the six a busy node may add and
+  # the three before `Oban.Lifeline` gives back a dead node's job.
+  @max_age_hours 24
 
   # ── Opening ────────────────────────────────────────────────────────────────
 
@@ -168,6 +174,11 @@ defmodule KilnCMS.Readback do
 
   # Nothing of read-back's own is touched inside somebody else's transaction: a
   # statement that fails there aborts all of it, and no rescue can undo that.
+  #
+  # Not even to ask whether the site has a target, so a site without one gets
+  # the job too, which finds that out and stops. The job's insert is the one
+  # statement here, of the kind the fan-out beside it just made for each
+  # delivery; a read of another table would be a new way to fail the caller.
   defp open_or_enqueue(opening) do
     if KilnCMS.Repo.in_transaction?(),
       do: OpenWorker.enqueue(opening),
@@ -187,7 +198,7 @@ defmodule KilnCMS.Readback do
       transition = locate(transition, row, type, org_id)
       opening = %{opening | transition: transition}
       place = place(transition, row, earlier)
-      supersede(place, earlier, org_id)
+      supersede_earlier(place, earlier)
 
       for delivery <- deliveries(opening, org_id),
           target = target_for(delivery, type, org_id),
@@ -237,15 +248,15 @@ defmodule KilnCMS.Readback do
   defp opens?(:hidden, _transition), do: false
   defp opens?(_place, _transition), do: true
 
-  defp supersede(:overtaken, _earlier, _org_id), do: :ok
+  defp supersede_earlier(:overtaken, _earlier), do: :ok
 
-  defp supersede(place, earlier, org_id) do
+  defp supersede_earlier(place, earlier) do
     # A document gone from public view ends the checks that expected it there.
     # Not an open withdrawal: whether the old page is gone is still the question.
     for check <- earlier,
         is_nil(check.settled_at),
         place == :current or check.kind != :withdraw do
-      check |> CMS.supersede_readback_check(%{}, opts(org_id)) |> settled_or_raise()
+      supersede(check)
     end
 
     :ok
@@ -309,10 +320,16 @@ defmodule KilnCMS.Readback do
 
   # Strictly newer than every revision recorded for the document, expected or
   # seen. Irrelevant to a withdrawal, which no revision can prove.
-  defp comparable?(transition, earlier) do
-    Enum.all?(earlier, fn check ->
-      Judge.newer?(transition.revision, check.expected_revision) and
-        (is_nil(check.seen_revision) or Judge.newer?(transition.revision, check.seen_revision))
+  #
+  # One seen may be this transition's own, to the microsecond: the page was
+  # read between the write and its dispatch. That check expected an older one,
+  # or the first condition has refused already. Equal only to the millisecond
+  # is not enough; that can be another write.
+  defp comparable?(%{revision: revision}, earlier) do
+    Enum.all?(earlier, fn %{expected_revision: expected, seen_revision: seen} ->
+      Judge.newer?(revision, expected) and
+        (is_nil(seen) or Judge.newer?(revision, seen) or
+           DateTime.compare(revision, seen) == :eq)
     end)
   end
 
@@ -418,7 +435,9 @@ defmodule KilnCMS.Readback do
     end)
   end
 
-  defp acknowledge(check, at) do
+  @doc false
+  @spec acknowledge(struct(), DateTime.t()) :: :ok
+  def acknowledge(check, at) do
     delay = @first_look_seconds + @spread_seconds * first_looks_waiting(check)
     next = DateTime.add(DateTime.utc_now(), jitter(delay), :millisecond)
 
@@ -430,18 +449,48 @@ defmodule KilnCMS.Readback do
     |> settled_or_raise()
   end
 
-  defp give_up(check) do
+  @doc false
+  @spec give_up(struct()) :: :ok
+  def give_up(check) do
     check |> CMS.mark_readback_check_not_delivered(%{}, opts(check.org_id)) |> settled_or_raise()
   end
 
+  @doc false
+  @spec supersede(struct()) :: :ok
+  def supersede(check) do
+    check |> CMS.supersede_readback_check(%{}, opts(check.org_id)) |> settled_or_raise()
+  end
+
+  @doc false
+  @spec expire(struct()) :: :ok
+  def expire(check) do
+    check |> CMS.expire_readback_check(%{}, opts(check.org_id)) |> settled_or_raise()
+  end
+
+  @doc """
+  Whether a look would no longer say anything about a transition acknowledged
+  `at`: a day after the 2xx, when the last of its looks was due after two
+  hours. What it would find then may be something else's doing.
+  """
+  @spec too_old?(DateTime.t()) :: boolean()
+  def too_old?(at), do: DateTime.before?(at, oldest_acknowledged())
+
+  @doc false
+  @spec oldest_acknowledged() :: DateTime.t()
+  def oldest_acknowledged, do: DateTime.add(DateTime.utc_now(), -@max_age_hours, :hour)
+
   # How many of the target's checks are queued for their first look: a release
-  # of 200 pages is acknowledged within seconds.
+  # of 200 pages is acknowledged within seconds. Only looks still to come: one
+  # whose time has passed is running now or was lost, and holds nobody up.
   defp first_looks_waiting(%{target_id: target_id, org_id: org_id}) do
     CMS.list_readback_checks!(
       [
         query:
           ReadbackCheck
-          |> Ash.Query.filter(target_id == ^target_id and state == :acknowledged)
+          |> Ash.Query.filter(
+            target_id == ^target_id and state == :acknowledged and is_nil(settled_at) and
+              next_look_at > ^DateTime.utc_now()
+          )
           |> Ash.Query.select([:id])
           |> Ash.Query.limit(@max_spread)
       ] ++ read_opts(org_id)
@@ -492,35 +541,38 @@ defmodule KilnCMS.Readback do
 
   @doc """
   Whether a 404 at `check`'s address can mean its document was taken down: the
-  document itself was verified at that exact address, it was not live at
-  another one after that, and the last look while it was live was not already
-  answered 404.
+  last time anything was learned about the document at this target, it was the
+  document itself, at this exact address, and it has not been live at another
+  one since.
+
+  Earlier withdrawals are evidence like any other check: a page that went away
+  with one, and was not seen again after the republish, is not proven. Nor is a
+  move excused for never having been looked at.
+
+  The prune keeps what this reads (`KilnCMS.CMS.ReadbackCheck`); change the two
+  together.
   """
   @spec proven?(struct()) :: boolean()
   def proven?(%{kind: :withdraw, url: url, target_id: target_id} = check)
       when is_binary(url) and is_binary(target_id) do
-    document_id = check.document_id
+    %{id: id, document_id: document_id} = check
 
-    live =
+    others =
       CMS.list_readback_checks!(
         [
           query:
             ReadbackCheck
             |> Ash.Query.filter(
-              target_id == ^target_id and document_id == ^document_id and kind != :withdraw
+              target_id == ^target_id and document_id == ^document_id and id != ^id
             )
             |> Ash.Query.sort(transitioned_at: :desc, inserted_at: :desc)
-            |> Ash.Query.select([:id, :url, :state, :observations])
+            |> Ash.Query.select([:id, :url, :last_evidence])
         ] ++ read_opts(check.org_id)
       )
 
-    case live do
-      [%{url: ^url} = last | _] ->
-        Enum.any?(live, &(&1.url == url and &1.state == :verified)) and
-          not match?(%{reason: :not_found}, List.last(last.observations))
-
-      _elsewhere_or_never ->
-        false
+    case Enum.split_while(others, &is_nil(&1.last_evidence)) do
+      {since, [%{last_evidence: :shown, url: ^url} | _]} -> Enum.all?(since, &(&1.url == url))
+      _never_moved_or_contradicted -> false
     end
   end
 

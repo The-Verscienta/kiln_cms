@@ -184,4 +184,53 @@ defmodule KilnCMS.Readback.JudgeTest do
           do: assert(judge(facts, {:error, reason}) == {:unreachable, reason})
     end
   end
+
+  describe "evidence/3" do
+    test "is what the page last told about its address" do
+      live = for kind <- [:publish, :update], do: facts(kind: kind)
+
+      for facts <- live do
+        evidence = &evidence(facts, &1)
+
+        assert evidence.(page([{@id, @expected}])) == :shown
+        assert evidence.(page([{@id, @before}])) == :shown
+        assert evidence.(page([])) == :not_shown
+        assert evidence.(page([{@other, @expected}])) == :not_shown
+        assert evidence.(page([{@id, :withdrawn}])) == :not_shown
+        assert evidence.(page([{@id, :malformed}])) == :not_shown
+      end
+
+      assert evidence(facts(comparable?: false), page([{@id, @expected}])) == :shown
+
+      # Verified means gone here.
+      withdrawal = withdrawal(:gone)
+      assert Judge.judge(withdrawal, {:page, 404, []}).state == :verified
+      assert evidence(withdrawal, {:page, 404, []}) == :not_shown
+      assert evidence(withdrawal(:gone, gone_since: nil), {:page, 404, []}) == :not_shown
+      assert evidence(withdrawal, page([{@id, @before}])) == :shown
+    end
+
+    test "is nothing when the page was not heard from, and only then" do
+      for facts <- [facts([]), withdrawal(:gone)] do
+        for status <- [401, 403, 429, 500, 502, 503, 599],
+            do: assert(evidence(facts, {:page, status, []}) == nil)
+
+        for reason <- [:dns, :connection, :timeout, :busy],
+            do: assert(evidence(facts, {:error, reason}) == nil)
+
+        for status <- [204, 301, 302, 400, 404, 410, 451],
+            do: assert(evidence(facts, {:page, status, []}) == :not_shown)
+
+        assert evidence(facts, {:error, :blocked_address}) == :not_shown
+      end
+
+      # A reason of a later release, read after a rollback.
+      assert Judge.evidence(:publish, %{state: :unsupported, reason: :new}, 200) == :not_shown
+    end
+
+    defp evidence(facts, answer) do
+      status = if match?({:page, _, _}, answer), do: elem(answer, 1)
+      Judge.evidence(facts.kind, Judge.judge(facts, answer), status)
+    end
+  end
 end

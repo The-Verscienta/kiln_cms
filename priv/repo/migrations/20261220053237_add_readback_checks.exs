@@ -75,6 +75,7 @@ defmodule KilnCMS.Repo.Migrations.AddReadbackChecks do
       add :looks, :bigint, null: false, default: 0
       add :observations, {:array, :map}, null: false, default: []
       add :seen_revision, :utc_datetime_usec
+      add :last_evidence, :text
       add :next_look_at, :utc_datetime_usec
       add :last_stale_at, :utc_datetime_usec
       add :verified_at, :utc_datetime_usec
@@ -134,9 +135,13 @@ defmodule KilnCMS.Repo.Migrations.AddReadbackChecks do
     create index(:readback_checks, [:delivery_id])
 
     create index(:readback_checks, [:propagation_id])
+
+    create index(:readback_checks, [:org_id, :inserted_at], where: "settled_at IS NULL")
   end
 
   def down do
+    drop_if_exists index(:readback_checks, [:org_id, :inserted_at])
+
     drop_if_exists index(:readback_checks, [:propagation_id])
 
     drop_if_exists index(:readback_checks, [:delivery_id])

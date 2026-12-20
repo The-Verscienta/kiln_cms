@@ -237,6 +237,18 @@
       "references": null,
       "scale": null,
       "size": null,
+      "source": "last_evidence",
+      "type": "text"
+    },
+    {
+      "allow_nil?": true,
+      "default": "nil",
+      "generated?": false,
+      "precision": null,
+      "primary_key?": false,
+      "references": null,
+      "scale": null,
+      "size": null,
       "source": "next_look_at",
       "type": "utc_datetime_usec"
     },
@@ -571,11 +583,39 @@
       "unique": false,
       "using": null,
       "where": null
+    },
+    {
+      "all_tenants?": false,
+      "concurrently": false,
+      "error_fields": [
+        "org_id",
+        "inserted_at"
+      ],
+      "fields": [
+        {
+          "type": "atom",
+          "value": "org_id"
+        },
+        {
+          "type": "atom",
+          "value": "inserted_at"
+        }
+      ],
+      "include": null,
+      "include_base_filter?": true,
+      "message": null,
+      "name": null,
+      "nulls_distinct": true,
+      "prefix": null,
+      "table": null,
+      "unique": false,
+      "using": null,
+      "where": "settled_at IS NULL"
     }
   ],
   "custom_statements": [],
   "has_create_action": true,
-  "hash": "D8EE985ABE49CDF0F562A3703A88322BE00FF37DEE36B5BD421A3D9B1D62CC36",
+  "hash": "0CEBE2FFAABA1FE32851D0E839F3AD1400CF6618032C1828EAB97A26AE0E1725",
   "identities": [],
   "multitenancy": {
     "attribute": "org_id",

@@ -39,7 +39,7 @@ into whichever one holds the read.
 > `KILN_CRAWLER_RANGES_CRON`, `KILN_PRIVATE_ARGS_SCRUB_CRON`, `KILN_FORM_RETENTION_CRON`,
 > `KILN_REGISTRATION_EXPIRY_CRON`,
 > `KILN_BILLING_WEBHOOK_PURGE_CRON` / `KILN_BILLING_WEBHOOK_EVENT_RETENTION_DAYS`, `KILN_BILLING_RECONCILE_CRON`,
-> `KILN_INDEXNOW_SWEEP_CRON`, `PRESENTATION_PREVIEW_URL`, the `KILN_UPDATE_*`
+> `KILN_INDEXNOW_SWEEP_CRON`, `KILN_READBACK_SWEEP_CRON`, `PRESENTATION_PREVIEW_URL`, the `KILN_UPDATE_*`
 > group (plus `KILN_PIN_PATH`), `KILN_PLUGIN_HEALTH_CHECK` /
 > `KILN_SECURITY_NOTICES_URL` / `KILN_PLUGIN_STALE_MONTHS`, `KILN_ANALYTICS_REFERRERS`,
 > `KILN_ANALYTICS_LOW_COUNT_THRESHOLD`, `SENTRY_DSN` / `SENTRY_ENV` /
@@ -195,6 +195,7 @@ whether the deployment submits at all. See [IndexNow](seo.md#indexnow).
 |----------|---------|---------|-----------------|
 | `KILN_INDEXNOW` | unset (`:auto`) | Whether publishing may submit changed URLs to `api.indexnow.org` (**an outbound HTTPS request** per site, at most one in flight, after a 60-second debounce). Unset, a production build submits unless `KILN_ENV_LABEL` is set: a labelled staging, preview or demo deployment does not. `true` or `false` decides outright. A demo never submits, whatever this says. Dev and test never submit. Parsed by the shared [on/off rules](#boolean-variables). Read in production only. | [`config/runtime/delivery.exs:184`](../config/runtime/delivery.exs#L184) |
 | `KILN_INDEXNOW_SWEEP_CRON` | `*/10 * * * *` | Oban cron expression for the sweep that queues a flush for each site with IndexNow URLs still waiting: after a failed submission's backoff, past the 10,000-URL cap, or queued while that site's flush was running. `false` (or any [off-spelling](#cron-variables), in any case, such as `Off` or `NO`, or blank) removes it, and waiting URLs then go only with the next publish's flush. Read in every environment; the end-to-end config turns it off. | [`config/runtime/schedules.exs:166`](../config/runtime/schedules.exs#L166) |
+| `KILN_READBACK_SWEEP_CRON` | `*/10 * * * *` | Oban cron expression for the sweep that picks up read-back checks nobody is looking after: one whose webhook was delivered by a node of the previous release, or whose job was lost. It makes no outbound request. `false` (or any [off-spelling](#cron-variables), in any case, such as `Off` or `NO`, or blank) removes it, and such a check then stays open. Read in every environment; the end-to-end config turns it off. | [`config/runtime/schedules.exs:223`](../config/runtime/schedules.exs#L223) |
 
 ### smart 404 blocking (#2253)
 
