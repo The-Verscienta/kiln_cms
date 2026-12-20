@@ -136,6 +136,23 @@ defmodule KilnCMS.SchemaExportArtifactTest do
     refute JsonSchemaValidator.validate(extra, schema, document) == :ok
   end
 
+  # #3951: a string when present, optional because an artifact fired before
+  # format version 5 and a point-in-time read lack it, and never null.
+  test "`updated_at` may be absent but not null" do
+    actor = admin()
+    org_id = KilnCMS.Accounts.default_org_id()
+    page = published_page(actor)
+
+    {:ok, body} = Engine.read(org_id, :page, page.id, :json)
+    assert is_binary(body["updated_at"])
+
+    document = SchemaExport.json_schema(org_id: org_id)
+    schema = document["$defs"]["content_page"]
+
+    assert JsonSchemaValidator.validate(Map.delete(body, "updated_at"), schema, document) == :ok
+    refute JsonSchemaValidator.validate(%{body | "updated_at" => nil}, schema, document) == :ok
+  end
+
   test "custom-field values validate against their exported property schemas" do
     actor = admin()
     org_id = KilnCMS.Accounts.default_org_id()

@@ -262,6 +262,13 @@ export interface ArtifactDocument {
   title: string;
   slug: string;
   blocks: Block[];
+  /**
+   * When the document was last written (ISO 8601), the webhook payload's
+   * `updated_at`. Not a content revision: it can move without the content
+   * changing. Absent on an `as_of` read and on an artifact fired before
+   * format version 5.
+   */
+  updated_at?: string;
   [key: string]: unknown;
 }
 

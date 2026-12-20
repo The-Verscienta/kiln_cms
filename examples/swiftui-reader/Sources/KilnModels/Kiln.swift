@@ -3,7 +3,7 @@
 // The `:json` fired-artifact shape served by
 // `GET /api/content/:type/:slug?surface=json`.
 //
-// Artifact format version: 4
+// Artifact format version: 5
 
 
 // MARK: - Shared
@@ -867,8 +867,10 @@ public struct RecipeDocument: Codable, Hashable, Sendable {
     public let social: Social?
     public let title: String?
     public let type: String
+    /// When the document was last written, as the webhook payload's `updated_at`. Not a content revision: it can move without the published content changing, and a change to a fragment the document embeds does not move it. Absent on a point-in-time read (`?as_of=`) and on an artifact fired before format version 5.
+    public let updatedAt: String?
 
-    public init(blocks: [Block], customFields: CustomFields, customFieldsPlain: CustomFieldsPlain? = nil, customFieldsPortable: CustomFieldsPortable? = nil, id: String, inheritedFields: [String: JSONValue]? = nil, locale: String? = nil, robots: Robots? = nil, slug: String? = nil, social: Social? = nil, title: String? = nil, type: String) {
+    public init(blocks: [Block], customFields: CustomFields, customFieldsPlain: CustomFieldsPlain? = nil, customFieldsPortable: CustomFieldsPortable? = nil, id: String, inheritedFields: [String: JSONValue]? = nil, locale: String? = nil, robots: Robots? = nil, slug: String? = nil, social: Social? = nil, title: String? = nil, type: String, updatedAt: String? = nil) {
         self.blocks = blocks
         self.customFields = customFields
         self.customFieldsPlain = customFieldsPlain
@@ -881,6 +883,7 @@ public struct RecipeDocument: Codable, Hashable, Sendable {
         self.social = social
         self.title = title
         self.type = type
+        self.updatedAt = updatedAt
     }
 
     enum CodingKeys: String, CodingKey {
@@ -896,6 +899,7 @@ public struct RecipeDocument: Codable, Hashable, Sendable {
         case social
         case title
         case type
+        case updatedAt = "updated_at"
     }
 
     public struct CustomFields: Codable, Hashable, Sendable {
