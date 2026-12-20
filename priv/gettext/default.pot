@@ -26568,6 +26568,11 @@ msgstr ""
 msgid "Someone else already restored that item."
 msgstr ""
 
+#: lib/kiln_cms_web/live/content_editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "Someone else changed the field you are in. It now shows their version."
+msgstr ""
+
 #: lib/kiln_cms_web/live/seo_bulk_live.ex
 #, elixir-autogen, elixir-format
 msgid "Someone else changed this document since the page loaded. Its latest version is shown, with your edits kept on top: check them and save again."

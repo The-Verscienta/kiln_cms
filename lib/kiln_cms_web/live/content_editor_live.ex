@@ -113,6 +113,10 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # scalar lists, and a `:user` field's people (#2681).
   @list_item_types @scalar_list_types ++ [:user]
 
+  # The dates with an input LiveView does not patch, each remounted by its own
+  # count (`rekey_dates/2`).
+  @schedule_fields [:scheduled_at, :proposed_publish_at, :unpublish_at]
+
   # Bound the tag picker the same way (#1149). The filter is a server round-trip
   # (the client-side TagFilter only stops form propagation and pushes the
   # query), so a vocabulary larger than this is still reachable by name — and
@@ -490,9 +494,9 @@ defmodule KilnCMSWeb.ContentEditorLive do
     # mount's inputs may still carry.
     |> assign(:form_nonce, 8 |> :crypto.strong_rand_bytes() |> Base.encode16(case: :lower))
     |> assign(:form_version, 0)
-    # Keys the schedule inputs, which LiveView never patches
-    # (`phx-update="ignore"`): a new value reaches them by remounting.
-    |> assign(:dates_version, 0)
+    # Keys each schedule input, which LiveView never patches
+    # (`phx-update="ignore"`): a new value reaches it by remounting.
+    |> assign(:dates_version, Map.from_keys(@schedule_fields, 0))
     # Version compare (#467): the (at most two) history entries picked in the
     # version panel, and the computed diff while the modal is open. Restoring
     # blind is the thing this replaces, so the modal offers Restore itself.
@@ -2529,8 +2533,10 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # A change posted from inputs rendered before the form was rebuilt from the
   # record (#3284): every input goes with it, the old values included, so
   # applying it would put them back over what was just loaded. Below the
-  # `body_images` clause on purpose: LiveView replays the form after a
-  # reconnect with that input as its `_target`, and the replay stays ignored.
+  # `body_images` clause: LiveView replays the form after a reconnect with that
+  # input as its `_target`, so the replay is taken for an upload change and
+  # ignored. A known gap, not the aim: text typed offline in a field that has
+  # lost focus since goes with it, without a word (#3972).
   def handle_event("validate", %{"form" => params} = event, socket) when is_map(params) do
     if stale_form?(event, socket),
       do: {:noreply, drop_stale_edit(socket)},
@@ -4591,11 +4597,28 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # For a write that does not take the lock (a move, Mark reviewed, a
   # transition): the row it leaves can carry a peer's save this session had not
   # taken in. What the browser then holds is as old as after a rebuild (#3877).
-  defp carry_peer_changes(socket, previous) do
-    if content_side(previous.record) == content_side(socket.assigns.record),
-      do: socket,
-      else: carry_rich_text(socket, previous)
+  # Dates on their own remount no text editor, and are only a peer's when the
+  # lock moved too: publishing itself clears a proposed date.
+  defp carry_peer_changes(socket, %{record: before} = previous) do
+    record = socket.assigns.record
+
+    cond do
+      undated(content_side(before)) != undated(content_side(record)) ->
+        carry_rich_text(socket, previous)
+
+      before.lock_version != record.lock_version and content_side(before) != content_side(record) ->
+        socket
+        |> update(:form_version, &(&1 + 1))
+        |> note_rebuilt(previous)
+        |> rekey_dates(before)
+
+      true ->
+        rekey_dates(socket, before)
+    end
   end
+
+  defp undated({title, blocks, {settings, links, passphrase}}),
+    do: {title, blocks, {Map.drop(settings, @schedule_fields), links, passphrase}}
 
   defp content_side(record) do
     view = WorkingCopy.view(record)
@@ -5633,7 +5656,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
   defp reset_editors(socket),
     do:
       socket
-      |> update(:dates_version, &(&1 + 1))
+      |> update(:dates_version, &Map.new(&1, fn {field, version} -> {field, version + 1} end))
       |> assign(:rebuilt_from, nil)
       |> remount_editors()
 
@@ -7424,6 +7447,13 @@ defmodule KilnCMSWeb.ContentEditorLive do
         new_value = nested_value(new, address)
         new_value == :error or nested_value(old, address) != new_value
 
+      match = Regex.run(~r/\A_kiln_inline\[([^\]]+)\]\[([^\]]+)\]/, field) ->
+        [_all, name, key] = match
+        # A related record's card: that record is saved on its own, but the
+        # card goes, typing included, with the row it hangs on.
+        row = reference_row(new, name, key)
+        is_nil(row) or reference_row(old, name, key) != row
+
       attribute = update_attribute(old, field) ->
         Map.get(old, attribute) != Map.get(new, attribute)
 
@@ -7433,6 +7463,14 @@ defmodule KilnCMSWeb.ContentEditorLive do
   end
 
   defp custom_value(view, name), do: Map.get(view.custom_fields || %{}, name)
+
+  # Only a polymorphic field keys its rows `"type:id"`.
+  defp reference_row(view, name, key) do
+    view
+    |> custom_value(name)
+    |> ReferenceValues.entries(String.contains?(key, ":"))
+    |> List.keyfind(key, 0)
+  end
 
   # A column child's field as its input shows it, by the block's and child's ids.
   defp nested_value(view, [block_id, child_id, name]) do
@@ -7592,22 +7630,26 @@ defmodule KilnCMSWeb.ContentEditorLive do
         do: remount_editors(socket),
         else: update(socket, :form_version, &(&1 + 1))
 
-    socket
-    |> assign(
-      :rebuilt_from,
-      {form_stamp(previous.form_nonce, previous.form_version), previous.record}
-    )
-    |> rekey_dates(previous.record)
+    socket |> note_rebuilt(previous) |> rekey_dates(previous.record)
   end
 
-  @schedule_fields [:scheduled_at, :proposed_publish_at, :unpublish_at]
+  defp note_rebuilt(socket, previous),
+    do:
+      assign(
+        socket,
+        :rebuilt_from,
+        {form_stamp(previous.form_nonce, previous.form_version), previous.record}
+      )
 
-  # Remounted only when one of the dates moved, so a date being picked is not
-  # lost to a save that left the schedule alone (#3877).
+  # Each remounts only when it moved itself, so a date being picked is not
+  # lost to a save that left it alone (#3877).
   defp rekey_dates(socket, before) do
-    if Map.take(before, @schedule_fields) == Map.take(socket.assigns.record, @schedule_fields),
-      do: socket,
-      else: update(socket, :dates_version, &(&1 + 1))
+    update(socket, :dates_version, fn versions, %{record: record} ->
+      Map.new(versions, fn {field, version} ->
+        {field,
+         if(Map.get(before, field) == Map.get(record, field), do: version, else: version + 1)}
+      end)
+    end)
   end
 
   # A `save` of the current editor generation.
@@ -7709,9 +7751,10 @@ defmodule KilnCMSWeb.ContentEditorLive do
   defp form_stamp(nonce, version), do: "#{nonce}-#{version}"
 
   # A version stamp sent with a rich-text push — the host's
-  # `data-editor-version` — against the editor generation now. No stamp at all is a page still running older JavaScript
-  # or markup, and counts as current; a stamp of any other shape is not one
-  # this editor rendered, and is not trusted.
+  # `data-editor-version` — against the editor generation now. No stamp at all
+  # is a page still running older JavaScript or markup, and counts as current;
+  # a stamp of any other shape is not one this editor rendered, and is not
+  # trusted.
   defp stale_editor_version?(nil, _socket), do: false
 
   defp stale_editor_version?(version, socket) when is_binary(version),
@@ -9143,6 +9186,19 @@ defmodule KilnCMSWeb.ContentEditorLive do
               typed before a rebuild from one typed after it. --%>
         <input type="hidden" name="_form_version" value={form_stamp(@form_nonce, @form_version)} />
         <span id="form-focus" phx-hook="FormFocus" hidden></span>
+        <%!-- Filled in by `FormFocus` when it puts a colleague's change into
+              the field that has focus, which nothing else would read out. --%>
+        <p
+          id="form-focus-status"
+          phx-update="ignore"
+          role="status"
+          aria-live="polite"
+          class="sr-only"
+          data-updated={
+            gettext("Someone else changed the field you are in. It now shows their version.")
+          }
+        >
+        </p>
         <span
           :if={@focus_field}
           id="focus-field"
@@ -10099,6 +10155,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
               may_suggest_seo?={@may_suggest_seo?}
               conflict={@conflict}
               dates_version={@dates_version}
+              form_nonce={@form_nonce}
               seo_links={@seo_links}
               seo_links_loading?={@seo_links_loading?}
               intel_duplicates={@intel_duplicates}

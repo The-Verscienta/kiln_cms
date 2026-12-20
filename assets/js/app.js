@@ -26,7 +26,8 @@ import {hooks as colocatedHooks} from "phoenix-colocated/kiln_cms"
 import topbar from "../vendor/topbar"
 import Sortable from "../vendor/sortable"
 import {FocusTrap} from "./focus_trap"
-import {FormFocus, carryFocusedValue} from "./form_focus"
+import {FormFocus, announceReplaced, carryFocusedValue} from "./form_focus"
+import {UtcDatetimeInput} from "./utc_datetime"
 import {initSearchShortcut} from "./search_shortcut"
 import {PasskeyEnroll, PasskeySignIn, initPasskeyStepUp} from "./passkeys"
 import {Challenge, mountAllWhenReady as mountFormChallenges} from "./challenge"
@@ -324,40 +325,8 @@ const Hooks = {
     },
   },
   // Bridge between a UTC-stored datetime attribute and a `datetime-local`
-  // input: the visible input shows/edits the editor's local wall-clock time, a
-  // hidden form input carries the ISO-8601 UTC instant the server stores.
-  // Without this, a non-UTC editor's entry was silently stored as UTC and
-  // published hours off.
-  UtcDatetimeInput: {
-    mounted() {
-      this.local = this.el.querySelector("[data-local-input]")
-      this.hidden = this.el.querySelector("[data-utc-input]")
-
-      if (this.hidden.value) {
-        const d = new Date(this.hidden.value.replace(" ", "T"))
-        if (!isNaN(d)) this.local.value = this.toLocalValue(d)
-      }
-
-      this.local.addEventListener("input", () => {
-        this.hidden.value = this.local.value ? new Date(this.local.value).toISOString() : ""
-        this.hidden.dispatchEvent(new Event("input", {bubbles: true}))
-      })
-
-      // Set from elsewhere on the page (#1812: "Use this date" copies a
-      // proposed publish date in). Through the same input event, so the
-      // form sees a change and Save writes it.
-      this.el.addEventListener("kiln:set-utc", e => {
-        const d = new Date(e.detail.value)
-        if (isNaN(d) || this.local.disabled) return
-        this.local.value = this.toLocalValue(d)
-        this.local.dispatchEvent(new Event("input", {bubbles: true}))
-      })
-    },
-    toLocalValue(d) {
-      const pad = n => String(n).padStart(2, "0")
-      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
-    },
-  },
+  // input — see assets/js/utc_datetime.js.
+  UtcDatetimeInput,
   // Set the focal point on a media preview. Pointer: click position as
   // fractions of the rendered image (the <img> is display:block and unpadded,
   // so its element box equals the rendered image — no letterbox math needed).
@@ -1227,7 +1196,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
       // live redirect rebuilds the sidebar rather than updating it.
       if (from.hasAttribute("data-nav-group-toggle")) markNavGroup(to)
       // A focused editor input takes a rebuilt form's value (#3877).
-      carryFocusedValue(from, to, document.activeElement)
+      if (carryFocusedValue(from, to, document.activeElement)) announceReplaced(from.form)
       if (from.tagName === "DETAILS") {
         const serverOpen = to.hasAttribute("open")
         const prevServerOpen = from.dataset.serverOpen

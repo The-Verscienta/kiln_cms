@@ -183,6 +183,7 @@ test.describe("a focused input across another editor's save", () => {
       await expect(input).toBeFocused();
       expect(await stamp(page)).not.toBe(before);
       await expect(page.locator("#edit-conflict")).toHaveCount(0);
+      await expect(page.locator("#form-focus-status")).toHaveText(/Someone else changed/);
 
       await autosaved(page, async () => {
         await caretToEnd(input);
@@ -311,5 +312,161 @@ test.describe("a focused input across another editor's save", () => {
       await page.keyboard.type(", and A");
     });
     await expect.poll(() => saved(CITATION)).toBe("From B, and A");
+  });
+
+  // What was typed is on screen and nowhere else: the new server process never
+  // had it. It stays, and is refused only if the other person changed the
+  // same field meanwhile.
+  test("typing done while the line was down stays, over a field nobody changed", async ({page}) => {
+    await openPair(page);
+    const input = page.locator(CITATION);
+    const before = await stamp(page);
+    await input.click();
+    const restore = await line.cut();
+    await page.keyboard.type("Typed offline");
+    await peerSaves({title: "Title by B"});
+    restore();
+
+    await expect.poll(() => stamp(page)).not.toBe(before);
+    await expect(page.locator(TITLE)).toHaveValue("Title by B");
+    await expect(input).toHaveValue("Typed offline");
+    await autosaved(page, () => page.keyboard.type(", and on"));
+    await expect(page.locator("#edit-conflict")).toHaveCount(0);
+    await expect.poll(() => saved(CITATION)).toBe("Typed offline, and on");
+    expect(await saved(TITLE)).toBe("Title by B");
+  });
+
+  test("typing done while the line was down is held over a field that changed", async ({page}) => {
+    await openPair(page);
+    const input = page.locator(CITATION);
+    await input.click();
+    const restore = await line.cut();
+    await page.keyboard.type("Typed offline");
+    await peerSaves({field: CITATION, value: "From B"});
+    restore();
+
+    await expect(page.locator("#edit-conflict")).toBeVisible();
+    await page.keyboard.type(", and on");
+    await holdsAcross(page, () => input.inputValue(), "Typed offline, and on", {windowMs: 2500});
+    expect(await saved(CITATION)).toBe("From B");
+  });
+
+  // The old process had this text, so as far as the page knew it was sent; its
+  // autosave never ran.
+  test("text that was sent but not saved stays through a dropped line", async ({page}) => {
+    await openPair(page);
+    const input = page.locator(CITATION);
+    const before = await stamp(page);
+    await input.click();
+    await page.keyboard.type("Not saved yet");
+    await expect(page.locator("#page-editor")).toHaveAttribute("data-dirty", "true");
+    const restore = await line.cut();
+    restore();
+
+    await expect.poll(() => stamp(page)).not.toBe(before);
+    await expect(input).toHaveValue("Not saved yet");
+    await expect(page.locator("#edit-conflict")).toHaveCount(0);
+    await page.keyboard.type("!");
+    await expect.poll(() => saved(CITATION)).toBe("Not saved yet!");
+  });
+
+  // ── The dates, which LiveView never patches ───────────────────────────────
+
+  const UNPUBLISH = '[data-local-input][id^="unpublish-at-local"]';
+  const SCHEDULED = '[data-local-input][id^="scheduled-at-local"]';
+  const DATE = "2099-05-01T10:00";
+
+  const openDates = async at => {
+    await at.locator("#inspector-tab-settings").click();
+    await expect(at.locator(UNPUBLISH)).toBeVisible();
+  };
+
+  async function peerSetsUnpublish() {
+    await openDates(peer.page);
+    await peer.page.locator(UNPUBLISH).fill(DATE);
+    await save(peer.page);
+  }
+
+  async function savedUnpublish() {
+    await peer.page.reload();
+    return peer.page.locator(UNPUBLISH).inputValue();
+  }
+
+  // Two of a date's parts: nothing the page can send, or the server know of.
+  async function halfType(page, selector) {
+    await page.locator(selector).click({position: {x: 15, y: 15}});
+    await page.keyboard.type("0102");
+    expect(await halfTyped(page, selector)).toBe(true);
+  }
+
+  const halfTyped = (page, selector) =>
+    page
+      .locator(selector)
+      .evaluate(el => /** @type {HTMLInputElement} */ (el).validity.badInput);
+
+  test("a date saved while the line was down survives the next keystroke", async ({page}) => {
+    await openPair(page);
+    await openDates(page);
+    const restore = await line.cut();
+    await peerSetsUnpublish();
+    restore();
+
+    await expect(page.locator(UNPUBLISH)).toHaveValue(DATE);
+    await autosaved(page, () => page.fill(CITATION, "By A"));
+    await expect.poll(() => saved(CITATION)).toBe("By A");
+    expect(await savedUnpublish()).toBe(DATE);
+  });
+
+  test("a half-typed date outlives a reconnect, and is held over one that changed", async ({
+    page,
+  }) => {
+    await openPair(page);
+    await openDates(page);
+    await halfType(page, UNPUBLISH);
+
+    const before = await stamp(page);
+    (await line.cut())();
+    await expect.poll(() => stamp(page)).not.toBe(before);
+    // The inspector opens on its first tab again, which takes the caret but not
+    // the digits.
+    expect(await halfTyped(page, UNPUBLISH)).toBe(true);
+    await expect(page.locator("#edit-conflict")).toHaveCount(0);
+
+    const restore = await line.cut();
+    await peerSetsUnpublish();
+    restore();
+    await expect(page.locator("#edit-conflict")).toBeVisible();
+    expect(await halfTyped(page, UNPUBLISH)).toBe(true);
+    expect(await savedUnpublish()).toBe(DATE);
+  });
+
+  // The other person's date remounted the input under a new id, which the new
+  // process, counting from zero, does not give it again: the digits go.
+  test("a half-typed date the new process can't keep is at least said", async ({page}) => {
+    await openPair(page);
+    await openDates(page);
+    await peerSetsUnpublish();
+    await expect(page.locator(UNPUBLISH)).toHaveValue(DATE);
+    await page.locator(UNPUBLISH).click({position: {x: 15, y: 15}});
+    await page.keyboard.press("Delete");
+    expect(await halfTyped(page, UNPUBLISH)).toBe(true);
+
+    (await line.cut())();
+
+    await expect(page.locator("#edit-conflict")).toBeVisible();
+    await expect(page.locator(UNPUBLISH)).toHaveValue(DATE);
+  });
+
+  test("a half-typed date outlives a save of another date", async ({page}) => {
+    await openPair(page);
+    await openDates(page);
+    await halfType(page, SCHEDULED);
+
+    await peerSetsUnpublish();
+
+    await expect(page.locator(UNPUBLISH)).toHaveValue(DATE);
+    expect(await halfTyped(page, SCHEDULED)).toBe(true);
+    await expect(page.locator(SCHEDULED)).toBeFocused();
+    await expect(page.locator("#edit-conflict")).toHaveCount(0);
   });
 });

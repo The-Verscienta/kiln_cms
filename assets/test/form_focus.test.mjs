@@ -6,11 +6,19 @@
 import {test} from "node:test"
 import assert from "node:assert/strict"
 
-import {FormFocus, carryFocusedValue, fieldName, noteFocus, unsent} from "../js/form_focus.js"
+import {
+  FormFocus,
+  announceReplaced,
+  carryFocusedValue,
+  fieldName,
+  noteFocus,
+  noteSaved,
+  unsent,
+} from "../js/form_focus.js"
 
-// An input as the server rendered it, in a form of generation `n-0`.
+// An input as the server rendered it, in a saved form of generation `n-0`.
 const input = (value, attrs = {}) => {
-  const owner = {stamp: "n-0"}
+  const owner = {stamp: "n-0", dataset: {dirty: "false"}}
   owner.querySelector = () => ({value: owner.stamp})
   return {
     tagName: "INPUT",
@@ -22,20 +30,25 @@ const input = (value, attrs = {}) => {
     validity: {},
     isConnected: true,
     form: owner,
+    cloneNode: () => ({}),
     ...attrs,
   }
 }
 
-// One patch, as LiveView runs it: the stamp comes first in the form.
-const patch = (el, value, {stamp = el.form.stamp, focused = el} = {}) => {
+// One patch, as LiveView runs it: the form and its stamp come first. True when
+// another person's value replaced the one on screen.
+const patch = (el, value, {stamp = el.form.stamp, focused = el, dirty = false} = {}) => {
   el.form.stamp = stamp
-  carryFocusedValue(el, {value}, focused)
+  el.form.dataset.dirty = String(dirty)
+  const replaced = carryFocusedValue(el, {value}, focused)
   if (focused !== el) el.value = value
+  return replaced
 }
 
 test("only inputs holding a value of the record have a field name", () => {
   assert.equal(fieldName(input("")), "form[title]")
   assert.equal(fieldName(input("", {name: "col_child[b][c][text]"})), "col_child[b][c][text]")
+  assert.equal(fieldName(input("", {name: "_kiln_inline[f][k][title]"})), "_kiln_inline[f][k][title]")
   assert.equal(fieldName(input("", {tagName: "TEXTAREA", type: "textarea"})), "form[title]")
   const date = input("", {name: "", type: "datetime-local"})
   date.dataset.caretField = "form[scheduled_at]"
@@ -45,7 +58,6 @@ test("only inputs holding a value of the record have a field name", () => {
   assert.equal(fieldName({tagName: "BODY"}), null)
   assert.equal(fieldName({tagName: "SELECT", type: "select-one", name: "form[locale]"}), null)
   assert.equal(fieldName(input("", {name: ""})), null)
-  assert.equal(fieldName(input("", {name: "_kiln_inline[a][title]"})), null)
   for (const type of ["hidden", "checkbox", "radio", "file", "button"]) {
     assert.equal(fieldName(input("", {type})), null)
   }
@@ -88,7 +100,7 @@ test("within a generation the server's version does not replace the typing", () 
   noteFocus(el)
   el.value = "abc "
   assert.equal(unsent(el), true)
-  patch(el, "abc ")
+  patch(el, "abc ", {dirty: true})
   assert.equal(unsent(el), false)
   patch(el, "abc")
   assert.equal(el.value, "abc ")
@@ -149,12 +161,88 @@ test("the copy behind a locked form is left to LiveView", () => {
   assert.equal(el.value, "Alpha")
 })
 
+// The browser gives `value` back with LF, whatever the markup held.
+test("a textarea stored with CRLF is not typing", () => {
+  const browser = text => text.replace(/\r\n?/g, "\n")
+  const el = input("one\r\ntwo", {
+    tagName: "TEXTAREA",
+    type: "textarea",
+    value: "one\ntwo",
+    cloneNode: () => ({
+      set value(text) {
+        this.text = browser(text)
+      },
+      get value() {
+        return this.text
+      },
+    }),
+  })
+  noteFocus(el)
+  assert.equal(unsent(el), false)
+  patch(el, "three", {stamp: "n-1"})
+  assert.equal(el.value, "three")
+})
+
+// ── A reconnect ─────────────────────────────────────────────────────────────
+
+// The old process had this text and its autosave hadn't run: only the screen
+// still has it.
+test("text the old process had not saved stays through a reconnect", () => {
+  const el = input("Alpha")
+  noteFocus(el)
+  el.value = "Alpha typed"
+  patch(el, "Alpha typed", {dirty: true})
+  assert.equal(unsent(el), false)
+  patch(el, "Alpha", {stamp: "m-0"})
+  assert.equal(el.value, "Alpha typed")
+  assert.equal(unsent(el), true)
+})
+
+test("text saved before the reconnect is replaced, though typed here", () => {
+  const el = input("Alpha")
+  noteFocus(el)
+  el.value = "Alpha typed"
+  patch(el, "Alpha typed", {dirty: true})
+  // A patch that left this input alone, but the form saved.
+  el.form.dataset.dirty = "false"
+  noteSaved(el)
+  assert.equal(patch(el, "From B", {stamp: "m-0"}), true)
+  assert.equal(el.value, "From B")
+})
+
+test("only someone else's value counts as a replacement", () => {
+  const el = input("Alpha")
+  noteFocus(el)
+  assert.equal(patch(el, "Alpha", {stamp: "n-1"}), false)
+  el.value = "abc "
+  patch(el, "abc ", {dirty: true})
+  patch(el, "abc")
+  assert.equal(patch(el, "abc", {stamp: "n-2"}), false)
+  assert.equal(patch(el, "From B", {stamp: "n-3"}), true)
+  assert.equal(patch(el, "From C", {stamp: "n-4", focused: null}), false)
+})
+
+test("a replacement is read out, the second time as well", async () => {
+  const said = []
+  const region = {
+    dataset: {updated: "Changed"},
+    set textContent(text) {
+      said.push(text)
+    },
+  }
+  announceReplaced({querySelector: () => region})
+  await new Promise(resolve => setTimeout(resolve, 120))
+  assert.deepEqual(said, ["", "Changed"])
+  announceReplaced(null)
+})
+
 // ── The reporter ────────────────────────────────────────────────────────────
 
 const reporter = t => {
   const listeners = {}
   const owner = {
     stamp: "n-0",
+    dataset: {dirty: "false"},
     querySelector: () => ({value: owner.stamp}),
     addEventListener: (name, fn) => (listeners[name] = fn),
   }
@@ -220,7 +308,7 @@ test("a window switch does not clear the report; leaving the field does", async 
   assert.deepEqual(sent.at(-1), ["unsent_field", null, "n-0"])
 })
 
-test("a new server process is told again, and so is one that was not reached", async t => {
+test("a report that did not get through is sent again", async t => {
   const {hook, listeners, owner, sent, focus} = reporter(t)
   hook.mounted()
   const el = input("Alpha", {form: owner})
@@ -230,10 +318,61 @@ test("a new server process is told again, and so is one that was not reached", a
   listeners.input()
   await new Promise(resolve => setTimeout(resolve))
   hook.offline = false
-  owner.stamp = "m-0"
   listeners["phx:update"]()
   assert.deepEqual(sent.slice(1), [
     ["unsent_field", "form[title]", "n-0"],
-    ["unsent_field", "form[title]", "m-0"],
+    ["unsent_field", "form[title]", "n-0"],
   ])
+})
+
+// The stamp says what the typing was based on. Under the new process's own,
+// the server would see nothing wrong with typing over a value saved while the
+// line was down.
+const rejoined = (t, ...values) => {
+  const {hook, listeners, owner, sent, focus} = reporter(t)
+  hook.mounted()
+  const el = input("Alpha", {form: owner})
+  focus(el)
+  el.value = "Alpha t"
+  listeners.input()
+  values.forEach((value, i) => {
+    patch(el, value, {stamp: `m${i}-0`})
+    listeners["phx:update"]()
+    assert.equal(el.value, "Alpha t")
+  })
+  return sent.slice(2)
+}
+
+test("a new process is told of typing over a value that changed, under the old stamp", t => {
+  assert.deepEqual(rejoined(t, "From B"), [["unsent_field", "form[title]", "n-0"]])
+})
+
+test("and of typing over one that didn't, under its own", t => {
+  assert.deepEqual(rejoined(t, "Alpha"), [["unsent_field", "form[title]", "m0-0"]])
+})
+
+// The banner went with the process that showed it, the question didn't.
+test("a second reconnect does not settle the first", t => {
+  assert.deepEqual(rejoined(t, "From B", "From B"), [
+    ["unsent_field", "form[title]", "n-0"],
+    ["unsent_field", "form[title]", "n-0"],
+  ])
+})
+
+test("coming back to the window does not settle it either", t => {
+  const {hook, owner, sent, focus} = reporter(t)
+  hook.mounted()
+  const el = input("Alpha", {form: owner})
+  focus(el)
+  el.value = "Alpha t"
+  patch(el, "From B", {stamp: "m-0"})
+  focus(el)
+  assert.deepEqual(sent.at(-1), ["unsent_field", "form[title]", "n-0"])
+})
+
+test("a date lost with the old process's input is reported under its stamp", t => {
+  const {hook, listeners, sent} = reporter(t)
+  hook.mounted()
+  listeners["kiln:unsent-lost"]({detail: {field: "form[unpublish_at]", nonce: "n"}})
+  assert.deepEqual(sent.at(-1), ["unsent_field", "form[unpublish_at]", "n-"])
 })

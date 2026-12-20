@@ -178,10 +178,10 @@ defmodule KilnCMSWeb.CollabSavedRefreshTest do
     version
   end
 
-  # The element id of the publish-date input's `phx-update="ignore"` wrapper: a
-  # new id is the only way a new date reaches the browser.
-  defp date_host_id(lv) do
-    [id] = Regex.run(~r/id="(scheduled-at-\d+)"/, render(lv), capture: :all_but_first)
+  # The element id of a date input's `phx-update="ignore"` wrapper: within a
+  # session a new id is the only way a new date reaches the browser.
+  defp date_host_id(lv, name \\ "scheduled-at") do
+    [id] = Regex.run(~r/id="(#{name}-v?\d+)(?:-locked)?"/, render(lv), capture: :all_but_first)
     id
   end
 
@@ -907,6 +907,60 @@ defmodule KilnCMSWeb.CollabSavedRefreshTest do
       end
     end
 
+    # A card edits another record, which a save of this one leaves alone. Only
+    # its row going, or coming to hold something else, takes the typing.
+    test "typing in a related record's card is held only when its row moved", %{conn: conn} do
+      admin = authed_user(:admin)
+
+      [kept, gone] =
+        for n <- 1..2, do: CMS.create_page!(%{title: "C#{n}", slug: slug()}, actor: admin)
+
+      CMS.create_field_definition!(
+        %{
+          content_type: :page,
+          name: "csr_cards",
+          label: "Cards",
+          field_type: :reference,
+          target_type: "page",
+          multiple: true,
+          edit_inline: true
+        },
+        actor: admin
+      )
+
+      row = &%{"id" => &1.id, "type" => "page"}
+
+      page =
+        CMS.create_page!(
+          %{
+            title: "Host",
+            slug: slug(),
+            custom_fields: %{"csr_cards" => [row.(kept), row.(gone)]}
+          },
+          actor: admin
+        )
+
+      %{lv_a: lv_a} = two_sessions(conn, page, :admin)
+
+      save = fn attrs ->
+        CMS.update_page!(CMS.get_page!(page.id, actor: admin), attrs, actor: admin)
+        send(lv_a.pid, {:record_saved, self()})
+        render(lv_a)
+      end
+
+      lv_a |> element("#cf-ref-csr_cards-#{gone.id}-inline-toggle") |> render_click()
+      name = "_kiln_inline[csr_cards][#{gone.id}][title]"
+      assert has_element?(lv_a, ~s(input[name="#{name}"]))
+      report_unsent(lv_a, name)
+
+      assert save.(%{title: "From B"}) =~ ~s(value="From B")
+      refute conflict?(lv_a)
+
+      save.(%{custom_fields: %{"csr_cards" => [row.(kept)]}})
+      assert conflict?(lv_a)
+      assert has_element?(lv_a, ~s(input[name="#{name}"]))
+    end
+
     test "a malformed report is ignored", %{lv_a: lv_a} do
       for params <- [
             %{},
@@ -1018,6 +1072,59 @@ defmodule KilnCMSWeb.CollabSavedRefreshTest do
       refute date_host_id(lv_a) == host
     end
 
+    test "a new date leaves the other dates mounted", %{conn: conn} do
+      admin = authed_user(:admin)
+      page = CMS.create_page!(%{title: "Alpha", slug: slug()}, actor: admin)
+      %{lv_a: lv_a, lv_b: lv_b} = two_sessions(conn, page, :admin)
+      scheduled = date_host_id(lv_a)
+      unpublish = date_host_id(lv_a, "unpublish-at")
+
+      lv_b
+      |> form("#page-editor")
+      |> render_submit(%{"form" => %{"unpublish_at" => "2099-01-02T03:04:00Z"}})
+
+      await(lv_a, &(&1 =~ ~s(value="2099-01-02 03:04:00)))
+      refute date_host_id(lv_a, "unpublish-at") == unpublish
+      assert date_host_id(lv_a) == scheduled
+    end
+
+    # The record's date never moved, but the one on screen was typed over it.
+    test "Reload latest puts back a date typed and not saved", %{conn: conn} do
+      admin = authed_user(:admin)
+      page = CMS.create_page!(%{title: "Alpha", slug: slug()}, actor: admin)
+      %{lv_a: lv_a} = two_sessions(conn, page, :admin)
+      edit(lv_a, "unpublish_at", "2099-05-05T05:05:00Z")
+      host = date_host_id(lv_a, "unpublish-at")
+
+      render_click(lv_a, "reload_conflict", %{})
+      refute date_host_id(lv_a, "unpublish-at") == host
+      refute render(lv_a) =~ "2099-05-05"
+    end
+
+    # What the `UtcDatetimeInput` hook goes by after a reconnect, where the new
+    # process may give the input the id the old one had.
+    test "a date input says which session rendered it, from what saved date", %{conn: conn} do
+      admin = authed_user(:admin)
+
+      page =
+        CMS.create_page!(
+          %{title: "Alpha", slug: slug(), unpublish_at: ~U[2099-01-02 03:04:00Z]},
+          actor: admin
+        )
+
+      %{lv_a: lv_a, lv_b: lv_b} = two_sessions(conn, page, :admin)
+      host = "#" <> date_host_id(lv_a, "unpublish-at")
+      [nonce, _version] = String.split(form_version(lv_a), "-")
+
+      assert has_element?(lv_a, ~s(#{host}[data-form-nonce="#{nonce}"]))
+      refute has_element?(lv_b, ~s([data-form-nonce="#{nonce}"]))
+      assert has_element?(lv_a, ~s(#{host}[data-saved-value^="2099-01-02 03:04:00"]))
+
+      # The saved date, not the one typed over it.
+      edit(lv_a, "unpublish_at", "2099-05-05T05:05:00Z")
+      assert has_element?(lv_a, ~s(#{host}[data-saved-value^="2099-01-02 03:04:00"]))
+    end
+
     # Mark reviewed leaves the lock alone and re-reads the row, so it can bring
     # in a save this session was never told of (the API writes one).
     test "a re-read that brings in a peer's text moves it, and one that doesn't does not",
@@ -1041,6 +1148,27 @@ defmodule KilnCMSWeb.CollabSavedRefreshTest do
       refute rich_host_id(lv_a) == host
     end
 
+    test "a re-read that brings in a peer's date only leaves the text mounted", %{conn: conn} do
+      admin = authed_user(:admin)
+      page = rich_text_page(admin)
+      %{lv_a: lv_a} = two_sessions(conn, page, :admin)
+      stamp = form_version(lv_a)
+      rich = rich_host_id(lv_a)
+      date = date_host_id(lv_a, "unpublish-at")
+
+      CMS.update_page!(
+        CMS.get_page!(page.id, actor: admin),
+        %{unpublish_at: ~U[2099-01-02 03:04:00Z]},
+        actor: admin
+      )
+
+      assert render_click(lv_a, "mark_reviewed", %{}) =~ ~s(value="2099-01-02 03:04:00)
+      refute date_host_id(lv_a, "unpublish-at") == date
+      # A change already on its way still posts the old date.
+      refute form_version(lv_a) == stamp
+      assert rich_host_id(lv_a) == rich
+    end
+
     test "a workflow transition leaves it alone", %{conn: conn} do
       page = rich_text_page(authed_user())
       %{lv_a: lv_a} = two_sessions(conn, page)
@@ -1048,6 +1176,65 @@ defmodule KilnCMSWeb.CollabSavedRefreshTest do
 
       render_click(lv_a, "workflow", %{"action" => "submit"})
       assert form_version(lv_a) == stamp
+    end
+
+    # Publishing answers a proposed date, and clears it.
+    test "nor does a Publish that clears the proposed date", %{conn: conn} do
+      admin = authed_user(:admin)
+      page = rich_text_page(admin)
+
+      page =
+        CMS.update_page!(page, %{proposed_publish_at: ~U[2099-01-01 00:00:00Z]}, actor: admin)
+
+      %{lv_a: lv_a} = two_sessions(conn, page, :admin)
+      stamp = form_version(lv_a)
+      host = rich_host_id(lv_a)
+
+      render_click(lv_a, "workflow", %{"action" => "publish"})
+      record = :sys.get_state(lv_a.pid).socket.assigns.record
+      assert record.state == :published
+      assert record.proposed_publish_at == nil
+      assert form_version(lv_a) == stamp
+      assert rich_host_id(lv_a) == host
+    end
+
+    # Unpublish folds the working copy into the row: its text, settings and
+    # links are the ones this form already shows.
+    test "nor does an Unpublish that folds in the working copy", %{conn: conn} do
+      admin = authed_user(:admin)
+      page = rich_text_page(admin)
+      page = CMS.publish_page!(page, %{}, actor: admin)
+      tag = CMS.create_tag!(%{name: "Held", slug: slug()}, actor: admin)
+      related = CMS.create_page!(%{title: "Related", slug: slug()}, actor: admin)
+      %{lv_a: lv_a} = two_sessions(conn, page, :admin)
+
+      edit(lv_a, "title", "Beta")
+      send(lv_a.pid, :autosave)
+      await(lv_a, &(&1 =~ "Saved"))
+
+      lv_a
+      |> form("#page-editor")
+      |> render_submit(%{
+        "form" => %{
+          "seo_title" => "Held",
+          "tag_ids" => [tag.id],
+          "related_page_ids" => [related.id]
+        }
+      })
+
+      held = CMS.get_page!(page.id, actor: admin)
+      assert WorkingCopy.held_ids(held, :tag_ids) == [to_string(tag.id)]
+      assert WorkingCopy.held_ids(held, :related_page_ids) == [to_string(related.id)]
+      stamp = form_version(lv_a)
+      host = rich_host_id(lv_a)
+
+      render_click(lv_a, "workflow", %{"action" => "unpublish"})
+      saved = CMS.get_page!(page.id, actor: admin, load: [:tags, :related_pages])
+      assert {saved.state, saved.title} == {:draft, "Beta"}
+      assert [_] = saved.tags
+      assert [_] = saved.related_pages
+      assert form_version(lv_a) == stamp
+      assert rich_host_id(lv_a) == host
     end
   end
 
@@ -1338,17 +1525,17 @@ defmodule KilnCMSWeb.CollabSavedRefreshTest do
       assert body_text(page, low) == "typed in the room"
     end
 
-    test "a co-editor's new publish date reaches the date input", %{conn: conn} do
+    test "a co-editor's new date reaches the date input", %{conn: conn} do
       page = CMS.create_page!(%{title: "Alpha", slug: slug()}, actor: authed_user())
       %{persister: persister, co_editor: co_editor} = both_present(conn, page)
-      host = date_host_id(persister)
+      host = date_host_id(persister, "unpublish-at")
 
       co_editor
       |> form("#page-editor")
       |> render_submit(%{"form" => %{"unpublish_at" => "2099-01-02T03:04:00Z"}})
 
       await(persister, &(&1 =~ ~s(value="2099-01-02 03:04:00)))
-      refute date_host_id(persister) == host
+      refute date_host_id(persister, "unpublish-at") == host
     end
 
     # The persister writes the shared text for everyone, so a session with text
