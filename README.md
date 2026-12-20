@@ -1,11 +1,11 @@
 # KilnCMS
 
 KilnCMS is a self-hosted CMS for **content that has to be right: everywhere in
-seconds, provably.** When you publish or correct something, every site, app
-and cache you connect is told within seconds, and Kiln keeps a signed record
-of who changed it, who approved it and exactly what readers saw at any
-moment. [Right, everywhere, provably](docs/right-everywhere-provably.md) is
-the guide to how that works.
+seconds, provably.** When you publish or withdraw a document, Kiln notifies
+connected consumers. It records editorial decisions, signs published
+artifacts and tracks delivery acknowledgements. [Right, everywhere,
+provably](docs/right-everywhere-provably.md) explains what that evidence
+covers and where downstream verification is still needed.
 
 It is headless and traditional at once: the same app serves your website and
 the JSON:API and GraphQL APIs. It runs as one container plus PostgreSQL, and
@@ -13,9 +13,9 @@ is built on **Phoenix · Ash · LiveView · Tailwind · Elixir**, with the **Ash
 Framework** at its core. Client interactivity is handled by LiveView +
 colocated JS hooks — no Surface, no Alpine.js.
 
-See [`KilnCMS_Project_Plan.md`](KilnCMS_Project_Plan.md) for the full vision, architecture, and
-the resolved architectural decisions (D1–D8), and [`docs/path-forward.md`](docs/path-forward.md)
-for where Kiln is going from 1.1: live content delivery plus provable, governed publishing.
+Start with the [roadmap](ROADMAP.md) for priorities and the
+[planning index](docs/planning-index.md) for architecture, release decisions
+and earlier plans.
 
 ## Run it
 
@@ -39,7 +39,7 @@ services. To run the published image instead of a checkout, see
 
 **Content that has to be right, shipped in steps.** The wedge ships in
 minors: webhooks that name the other pages a change touched (1.3), retractions that cannot be silently lost (1.4), every publish and
-withdrawal timed end to end (1.5; first number p95 0.58 s, unpublish to last
+withdrawal timed to endpoint acknowledgement (1.5; first number p95 0.58 s, unpublish to last
 endpoint, on [benchmarks](docs/benchmarks.md#live-delivery-unpublish-to-last-endpoint)),
 a "what readers saw" trail per document (1.6), every published page
 signed by default (1.7), and a public change feed over Server-Sent Events,

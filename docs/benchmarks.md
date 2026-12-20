@@ -13,12 +13,22 @@ decision, not an automatic blocker: the maintainer decides.
 | [Headless API p95 under 50 ms](#headless-api-p95-under-50-ms) | **Partly met** (measured 2026-09-27). Delivery, JSON:API and GraphQL reads: p95 under 43 ms with 50 concurrent clients. Search, re-measured 2026-10-02 after #1725: 14–19 ms alone and 18–60 ms with 10 clients (a common word misses, a rare one meets), 197–231 ms with 50 ([search, after #1725](#search-after-1725)). The sync API initial page, which missed from 10, is under 15 ms p95 from 10 since #1713 (re-measured 2026-10-02) |
 | [Zero-downtime releases](#zero-downtime-releases) | **Not shown.** Migrations are now held to expand/contract in CI (#1716), but no swap has been run under traffic. The maintainer accepted shipping 1.0 without it (decision 2026-10-02) |
 
+## Next measurements
+
+**Status: proposed protocol.** Keep the historical baselines below intact.
+Report the Kiln tag, time window, denominator, failures and exclusions for
+each new observation. Do not substitute a target for a measurement.
+
+| Question | What to report |
+|---|---|
+| Has a correction reached a site? | From the same transition, report endpoint acknowledgement and first verified downstream revision separately. Give the probe interval, p50/p95 for observed successes and counts of stale, unreachable and unsupported targets. |
+| Can teams adopt independently? | Report [pilot cohorts](adoption-strategy.md), time to first approved publication, support hours and retention. Separate measured trials from walkthrough estimates. |
+| Can operators upgrade reliably? | For each version pair record dataset size, migration time, downtime, manual changes and recovery outcome. Report cumulative effort over six months per [release plan](release-lifecycle.md). |
+
 ## Provenance: share of published artifacts signed
 
-The number release 1.7 of the
-[path forward](https://github.com/The-Verscienta/kiln_cms/blob/main/docs/path-forward.md)
-has to produce (#1929): of the published documents' fired artifacts, the
-share carrying a manifest this instance can verify.
+The 1.7 measure (#1929) is the share of published artifacts carrying a
+manifest that this instance can verify.
 
 **First reading: pending.** It is taken on kilncms.dev after the 1.7 deploy
 and its re-fire sweep, then recorded here. Until then the expectation is
@@ -42,10 +52,9 @@ The same three numbers are emitted every five minutes as
 
 ## Live delivery: unpublish to last endpoint
 
-The path forward's first claim is that a correction reaches every page a site
-serves within N seconds ([path-forward.md](path-forward.md), release 1.5). This
-section is where N is published. The first number is **unpublish to last
-endpoint, p95**.
+The 1.5 baseline measures **unpublish to last webhook acknowledgement,
+p95**. [Downstream verification](path-forward.md) would measure a later
+event, when an observer can confirm that a site applied the change.
 
 | Measurement | Site and endpoints | Window | Withdrawals measured | p50 | p95 | Lost | Measured on |
 |---|---|---|---|---|---|---|---|
@@ -88,8 +97,8 @@ What this does **not** measure:
   2xx, not when the consumer has finished acting on it. A consumer that
   accepts the request and then rebuilds asynchronously adds its own time on
   top.
-- **Open pages:** the open-page leg arrives with the change feed in 2.x
-  ([path-forward.md](path-forward.md), release 2.5).
+- **Open pages:** the later SSE measurement ends at event parsing. When a
+  browser renders the change remains a separate question.
 
 ### How to take it
 
@@ -166,7 +175,7 @@ Measured on 2026-10-24 against `main` at `c4946b059` (the feed's server side,
 | Database | Its own, created for the run and dropped after it. The same corpus as the API benchmark: 500 pages, 1,500 posts, 200 drafts, 8,000 fired artifacts |
 | Model | The story is a published page in a "Live" category (the section front). Each update is a published post in that category with a `:reference` field to the story, which has an inverse, so the story's reverse field lists its updates. The overlay's `LiveStory`/`LiveUpdate` types fire through the same engine and the same reference edges |
 | Load | One update every 2–5 s (uniform) for 30 minutes per leg, each created and published through the domain actions as an admin. A fresh story per leg |
-| Subscribers | N processes in the same BEAM on the site's feed topic. No SSE, socket or network: those are 2.2 |
+| Subscribers | N processes in the same BEAM on the site's feed topic. This run excludes the SSE transport measured separately below |
 
 ### Results
 
@@ -288,7 +297,7 @@ On `main` (the table above) the 10,000-subscriber leg had publish p95
   counter. Fire p50 rises the same way, from 47 to 141 ms: the whole node
   is busy for about 140 ms per event, not just the publisher.
 - **What could close the gap.** Pacing the relay's local fan-out in chunks,
-  or having the 2.2 transports pace or batch delivery. The first is now done;
+  or having the transports pace or batch delivery. The first is now done;
   see the next section.
 
 ### With a paced relay

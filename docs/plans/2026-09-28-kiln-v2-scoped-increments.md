@@ -1,9 +1,12 @@
 # Plan: Close Kiln v2 Scoped Increments (remaining browser + cross-cutting work)
 
+**Status: historical proposal.** The typed tree project predates the 2.0 release decision.
+
 ## Goal
 Finish the six deferred increments that `docs/kiln-v2-implementation-guide.md` marks **Scoped** after otherwise shipping Phases A–J. When done, Kiln v2's "typed, addressable content tree" is fully end-to-end — legacy `Block` bridge retired, collab presence/prose-sync wired into the live editor, event emission connected, upcasting fully hooked, block-granular search hybrid, and production UX polish landed — without revisiting the locked decisions D1–D16 / A1–A4 / C1–C2 / H1.
 
-> **Assumption about your `/plan` intent:** you ran `/plan` with no prompt. This plan assumes you want the next shippable path for Kiln v2 (the natural successor to the 2026-09-27 security/usability audit remediations that just shipped on `cursor/2026-09-27-security-usability-audits`). If you meant a different target (new capability, audit follow-through, or a specific issue), treat the **Open Questions** as the fork — reply "Request changes: plan X instead" and this file will be rewritten.
+The original plan predates removal of the legacy write bridge. Check the
+[overlay contract](../overlay-contract.md) before using its assumptions.
 
 ## Success Criteria
 - [#1537](https://github.com/The-Verscienta/kiln_cms/issues/1537)-class backfill is green: every `pages.blocks`/`posts.blocks` row round-trips as `KilnCMS.CMS.BlockUnion` (typed, tagged `_type`/`_version`) and the `TypedBlocks.to_legacy/1` boundary in delivery/preview is removed. Legacy `KilnCMS.CMS.Block` no longer read on any path.
