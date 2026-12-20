@@ -17,6 +17,7 @@ defmodule KilnCMS.CMS.FieldSyncWriterRaceTest do
   alias Ash.Error.Changes.StaleRecord
   alias KilnCMS.CMS
   alias KilnCMS.CMS.Computed.DailyRefresh
+  alias KilnCMS.Repo
 
   @moduletag :capture_log
 
@@ -215,6 +216,86 @@ defmodule KilnCMS.CMS.FieldSyncWriterRaceTest do
     assert assert_moved(low, ctx, "Findme").search_text =~ "Findme"
   end
 
+  # A child's `parent_id` points at its parent's row, and the foreign key check
+  # locks that row `FOR KEY SHARE`. A transition waits for other writers of the
+  # row, not for those checks: a release holds its rows until it has gone live.
+  describe "the row lock a transition takes" do
+    setup ctx do
+      [draft, live] = posts!(List.duplicate(%{ctx.subtitle.name => "Kept"}, 2), ctx.opts)
+      %{draft: draft, live: unboxed(fn -> CMS.publish_post!(live, %{}, ctx.opts) end)}
+    end
+
+    for {action, record} <- [publish: :draft, unpublish: :live, archive: :live] do
+      test "in #{inspect(action)} lets a foreign key check through, but no writer", ctx do
+        post = ctx[unquote(record)]
+        parent = self()
+
+        # Stops after the action's own hooks, with the lock taken and before the
+        # UPDATE, which would take one of its own.
+        {open, _backend} =
+          started(fn ->
+            post
+            |> Ash.Changeset.for_update(unquote(action), %{}, ctx.opts)
+            |> Ash.Changeset.before_action(fn changeset ->
+              send(parent, {:locked, self()})
+              receive do: (:go -> changeset)
+            end)
+            |> Ash.update()
+          end)
+
+        assert_receive {:locked, pid}, 10_000
+
+        probes = for mode <- ["KEY SHARE", "NO KEY UPDATE", "UPDATE"], do: lockable?(post, mode)
+        send(pid, :go)
+        assert {:ok, _moved} = Task.await(open, 10_000)
+        assert probes == [true, false, false]
+      end
+    end
+
+    test "lets a page move under one an open release publishes", ctx do
+      [above, child] =
+        unboxed(fn ->
+          for _ <- 1..2 do
+            slug = "race-#{System.unique_integer([:positive])}"
+            CMS.create_page!(%{title: "Race", slug: slug}, ctx.opts)
+          end
+        end)
+
+      parent = self()
+
+      {open, _backend} =
+        started(fn ->
+          Repo.transaction(fn ->
+            CMS.publish_page!(above, %{}, ctx.opts)
+            send(parent, {:locked, self()})
+            receive do: (:go -> :ok)
+          end)
+        end)
+
+      assert_receive {:locked, pid}, 10_000
+      move = fn -> CMS.move_page(child, %{parent_id: above.id}, ctx.opts) end
+      moving = Task.async(fn -> unboxed(move) end)
+      moved = Task.yield(moving, 5_000)
+      send(pid, :go)
+      Task.await(open, 10_000)
+      if is_nil(moved), do: Task.await(moving, 10_000)
+
+      assert {:ok, {:ok, %{parent_id: parent_id}}} = moved
+      assert parent_id == above.id
+    end
+  end
+
+  defp lockable?(post, mode) do
+    unboxed(fn ->
+      case Repo.query("SELECT 1 FROM posts WHERE id = $1 FOR #{mode} NOWAIT", [
+             Ecto.UUID.dump!(post.id)
+           ]) do
+        {:ok, %{num_rows: 1}} -> true
+        {:error, %Postgrex.Error{postgres: %{code: :lock_not_available}}} -> false
+      end
+    end)
+  end
+
   # These three filter on the `lock_version` they read (`UnchangedSinceRead`),
   # which the sync moves: they lose, and the next run meets the new row.
   describe "a background writer refuses a row the rename rewrote:" do
@@ -241,7 +322,7 @@ defmodule KilnCMS.CMS.FieldSyncWriterRaceTest do
 
     test ":resnapshot_media", %{low: low, media: media} = ctx do
       unboxed(fn ->
-        KilnCMS.Repo.query!("UPDATE media_items SET width = 640, height = 480 WHERE id = $1", [
+        Repo.query!("UPDATE media_items SET width = 640, height = 480 WHERE id = $1", [
           Ecto.UUID.dump!(media.id)
         ])
       end)

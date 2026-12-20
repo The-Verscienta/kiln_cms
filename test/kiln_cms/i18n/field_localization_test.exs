@@ -275,6 +275,46 @@ defmodule KilnCMS.I18n.FieldLocalizationTest do
       assert reload(fr).custom_fields == %{"cost" => "10"}
     end
 
+    # The other side of the same moment: the definitions read before the rename
+    # and the source after it. The copy names a key neither side holds, so the
+    # source's new value would reach nobody and the job would say it was done.
+    test "a field renamed after the copy read the definitions is copied by a retry" do
+      actor = admin()
+      price = field(actor, "price", :shared)
+      {en, fr} = document(actor, %{custom_fields: %{price.name => "10"}})
+      CMS.update_page!(reload(en), %{custom_fields: %{price.name => "12"}}, actor: actor)
+
+      after_first_read("field_definitions", fn ->
+        CMS.update_field_definition!(price, %{name: "cost"}, actor: actor)
+      end)
+
+      assert {:error, reason} = run_worker(en)
+      assert reason =~ "changed"
+
+      assert_received :interleaved
+      assert reload(fr).custom_fields == %{"cost" => "10"}
+
+      assert :ok = run_worker(en)
+      assert reload(fr).custom_fields == %{"cost" => "12"}
+    end
+
+    test "a field renamed while a translation takes the source's values is retried" do
+      actor = admin()
+      price = field(actor, "price", :shared)
+      {en, fr} = document(actor, %{custom_fields: %{price.name => "10"}})
+      CMS.update_page!(reload(en), %{custom_fields: %{price.name => "12"}}, actor: actor)
+
+      after_first_read("field_definitions", fn ->
+        CMS.update_field_definition!(price, %{name: "cost"}, actor: actor)
+      end)
+
+      assert {:error, _reason} = run_worker(fr)
+      assert_received :interleaved
+
+      assert :ok = run_worker(fr)
+      assert reload(fr).custom_fields == %{"cost" => "12"}
+    end
+
     test "a shared block field is copied by block id, and the localized ones are left alone" do
       actor = admin()
       {en, fr} = document(actor, %{blocks: [card(%{})]})

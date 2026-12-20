@@ -70,8 +70,7 @@ defmodule KilnCMS.I18n.SharedFieldsWorker do
   defp run(org_id, type, id) do
     case References.load_published(org_id, type, id) do
       {:ok, record} ->
-        definitions =
-          FieldLocalization.definitions(record, KilnCMS.SystemActor.new(:localization))
+        definitions = definitions(record)
 
         if FieldLocalization.any?(record, definitions),
           do: follow_up(record, definitions),
@@ -96,28 +95,48 @@ defmodule KilnCMS.I18n.SharedFieldsWorker do
   # (`SharedFields.plan/5`), so a source read before a field rename, judged by
   # definitions read after it, would take the renamed value from every
   # translation. The other way round, the copy names a key neither side holds
-  # any more and leaves the values alone.
+  # any more, leaves the values alone, and the source's change reaches nobody:
+  # so the definitions are read once more, and the job retries when a field has
+  # come, gone or changed its name in between. A rename after that is caught by
+  # the copy's own write, which is refused (`KilnCMS.CMS.FieldValueLock`).
   defp sync(record, definitions) do
+    with {:ok, source, opts} <- current_source(record),
+         :ok <- same_fields(source, definitions) do
+      SharedFields.sync(source, definitions, opts)
+    else
+      :none -> {:ok, 0}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp current_source(record) do
     if FieldLocalization.source?(record) do
-      sync_reloaded(record, definitions)
+      type = KilnCMS.Firing.Engine.document_type(record)
+
+      case References.load_published(record.org_id, type, record.id) do
+        {:ok, source} -> {:ok, source, []}
+        # Unpublished (or gone) since the first read: it shares nothing now.
+        settled when settled in [:absent, :unknown_type] -> :none
+        {:error, reason} -> {:error, reason}
+      end
     else
       case SharedFields.source(record) do
-        nil -> {:ok, 0}
-        source -> SharedFields.sync(source, definitions, only: record.id)
+        nil -> :none
+        source -> {:ok, source, [only: record.id]}
       end
     end
   end
 
-  defp sync_reloaded(record, definitions) do
-    type = KilnCMS.Firing.Engine.document_type(record)
-
-    case References.load_published(record.org_id, type, record.id) do
-      {:ok, source} -> SharedFields.sync(source, definitions)
-      # Unpublished (or gone) since the first read: it shares nothing now.
-      settled when settled in [:absent, :unknown_type] -> {:ok, 0}
-      {:error, reason} -> {:error, reason}
-    end
+  defp same_fields(source, definitions) do
+    if names(definitions(source)) == names(definitions),
+      do: :ok,
+      else: {:error, "the custom fields changed while their shared values were being copied"}
   end
+
+  defp names(definitions), do: MapSet.new(definitions, &{&1.id, &1.name})
+
+  defp definitions(record),
+    do: FieldLocalization.definitions(record, KilnCMS.SystemActor.new(:localization))
 
   defp refire_siblings(record) do
     targets =

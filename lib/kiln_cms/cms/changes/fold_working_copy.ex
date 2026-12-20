@@ -130,9 +130,11 @@ defmodule KilnCMS.CMS.Changes.FoldWorkingCopy do
     %{changeset | data: data}
   end
 
-  # `FOR UPDATE`, so a `:save_working_copy` racing this transition waits behind
-  # it and then fails its own `state == :published` filter, rather than landing
-  # between this read and the UPDATE that follows it.
+  # Locked, so a `:save_working_copy` racing this transition waits behind it
+  # and then fails its own `state == :published` filter, rather than landing
+  # between this read and the UPDATE that follows it. `FOR NO KEY UPDATE`: a
+  # plain `FOR UPDATE` would also hold up the foreign key check of a child page
+  # being filed under this one, until a release that retires it has committed.
   defp current_working_copy(%{data: %{id: id, org_id: org_id}, resource: resource}) do
     # authorize?: false — #1402's content-read argument: this is the row the
     # caller's own transition was already authorized to write, re-read under a
@@ -151,7 +153,7 @@ defmodule KilnCMS.CMS.Changes.FoldWorkingCopy do
       :working_copy_at,
       :custom_fields
     ])
-    |> Ash.Query.lock(:for_update)
+    |> Ash.Query.lock("FOR NO KEY UPDATE")
     |> Ash.read_one(authorize?: false, tenant: org_id)
   end
 end

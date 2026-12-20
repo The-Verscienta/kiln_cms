@@ -14,7 +14,9 @@ defmodule KilnCMS.CMS.Changes.RefreshCustomFields do
 
   So, in a `before_action`:
 
-    1. lock the row (`FOR UPDATE`), waiting for a value sync that holds it;
+    1. lock the row (`FOR NO KEY UPDATE`), waiting for a value sync that holds
+       it, or another writer, but not for the foreign key check of a child page
+       being filed under it;
     2. put the row's own `custom_fields` on `changeset.data`;
     3. only then read the definitions again, in a later statement, which sees
        everything that committed before the lock was granted;
@@ -50,7 +52,7 @@ defmodule KilnCMS.CMS.Changes.RefreshCustomFields do
     resource
     |> Ash.Query.filter(id == ^id)
     |> Ash.Query.select([:custom_fields])
-    |> Ash.Query.lock(:for_update)
+    |> Ash.Query.lock("FOR NO KEY UPDATE")
     |> Ash.read_one(authorize?: false, tenant: org_id)
     |> case do
       {:ok, nil} -> changeset
