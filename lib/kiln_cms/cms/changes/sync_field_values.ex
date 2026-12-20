@@ -155,8 +155,9 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
       that carries the key and holds those locks, with the advisory lock,
       until the definition commits, so saves to those records wait for a
       large type's rename, and so does a save that stores a first value for
-      the field (ten seconds at most, then it is refused). No statement or
-      lock timeout is set here beyond the repository's own.
+      the field (ten seconds at most in all, however many fields are being
+      changed, then it is refused). No statement or lock timeout is set here
+      beyond the repository's own.
 
   ## Writes that take no optimistic lock
 
@@ -186,7 +187,8 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
 
   The order every writer takes its locks in is written down in
   `KilnCMS.CMS.FieldValueLock`, "The lock order". Here it is: the definition's
-  row (its own write), the advisory locks, the content rows by id, the edges.
+  row (its own write), the field's advisory locks, the content rows by id, the
+  edges.
   """
   use Ash.Resource.Change
 
@@ -669,11 +671,20 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
   # for the field (#3875), so none does between this statement and the commit.
   @doc false
   @spec lock(String.t(), FieldDefinition.t()) :: :ok | {:error, term()}
-  def lock(table, definition) do
+  def lock(table, definition), do: lock_all([{table, definition}])
+
+  @doc false
+  # `lock/2` of several fields, in the order given.
+  @spec lock_all([{String.t(), FieldDefinition.t()}]) :: :ok | {:error, term()}
+  def lock_all(fields) do
+    keys =
+      Enum.flat_map(fields, fn {table, definition} ->
+        [lock_key(table, definition), writers_key(table, definition)]
+      end)
+
     case KilnCMS.Repo.query(
-           "SELECT pg_advisory_xact_lock(hashtextextended($1, 0)), " <>
-             "pg_advisory_xact_lock(hashtextextended($2, 0))",
-           [lock_key(table, definition), writers_key(table, definition)]
+           "SELECT pg_advisory_xact_lock(hashtextextended(key, 0)) FROM unnest($1::text[]) AS key",
+           [keys]
          ) do
       {:ok, _result} -> :ok
       {:error, error} -> {:error, error}

@@ -105,6 +105,7 @@ defmodule KilnCMS.CMS.FieldSync do
   alias KilnCMS.CMS.FieldDefinition
   alias KilnCMS.CMS.FieldGrantSync
   alias KilnCMS.CMS.FieldSection
+  alias KilnCMS.CMS.FieldValueLock
   alias KilnCMS.CMS.FlexiblePath
   alias KilnCMS.CMS.SectionLayouts
   alias KilnCMS.CMS.TypeDefinition
@@ -339,7 +340,9 @@ defmodule KilnCMS.CMS.FieldSync do
   (archive the admin-defined types the file does not list), `allow_data_loss?:`,
   `expect_digest:` (a `digest/1` of the plan the caller showed; when the plan
   computed now differs, nothing runs and the result is `{:error, :stale}` —
-  how the console screen applies exactly the diff the admin confirmed).
+  how the console screen applies exactly the diff the admin confirmed),
+  `lock_timeout:` (how long to wait for saves and other field changes to finish,
+  in milliseconds; past it the import is an `:error` that says to try again).
   """
   @spec import_doc(map(), keyword()) ::
           {:ok, report()} | {:error, :forbidden | :stale | report()}
@@ -349,11 +352,15 @@ defmodule KilnCMS.CMS.FieldSync do
     prune = {Keyword.get(opts, :prune?, false), Keyword.get(opts, :prune_types?, false)}
     allow? = Keyword.get(opts, :allow_data_loss?, false)
     expect = Keyword.get(opts, :expect_digest)
+    lock_timeout = Keyword.get(opts, :lock_timeout)
 
     with :ok <- authorize(scope) do
       case parse(doc) do
-        {:error, problems} -> {:error, invalid_report(problems, apply?)}
-        {:ok, owners} -> plan_and_run(owners, scope, {apply?, prune, allow?, expect})
+        {:error, problems} ->
+          {:error, invalid_report(problems, apply?)}
+
+        {:ok, owners} ->
+          plan_and_run(owners, scope, {apply?, prune, allow?, expect, lock_timeout})
       end
     end
   end
@@ -363,7 +370,7 @@ defmodule KilnCMS.CMS.FieldSync do
     %{empty_report(apply?) | errors: errors}
   end
 
-  defp plan_and_run(owners, scope, {apply?, prune, allow?, expect}) do
+  defp plan_and_run(owners, scope, {apply?, prune, allow?, expect, lock_timeout}) do
     {ops, errors} = plan(owners, scope, prune)
     report = %{build_report(ops, apply?) | errors: errors}
 
@@ -371,7 +378,7 @@ defmodule KilnCMS.CMS.FieldSync do
       expect != nil and digest(report) != expect -> {:error, :stale}
       report.errors != [] -> {:error, report}
       report.blocked != [] and not allow? -> {:error, report}
-      true -> execute(report, scope, apply?)
+      true -> execute(report, Keyword.put(scope, :lock_timeout, lock_timeout), apply?)
     end
   end
 
@@ -1196,29 +1203,37 @@ defmodule KilnCMS.CMS.FieldSync do
   end
 
   defp in_transaction(report, scope, apply?) do
-    report.ops |> Enum.filter(&rewrites_values?/1) |> Enum.map(& &1.existing) |> lock_fields()
-
-    case run_ops(report.ops, scope) do
-      {:ok, ids} when apply? -> ids
-      {:ok, _ids} -> Repo.rollback(:dry_run)
+    with :ok <- lock_fields(report.ops, scope),
+         {:ok, ids} <- run_ops(report.ops, scope) do
+      if apply?, do: ids, else: Repo.rollback(:dry_run)
+    else
       {:error, errors} -> Repo.rollback({:errors, errors})
     end
   end
 
-  # Every field whose stored values this import rewrites, locked up front and
-  # in one order: taken one by one in the file's order, after rows an earlier
-  # field rewrote, they could wait for a content save or another import that
-  # waits for this one (`KilnCMS.CMS.FieldValueLock`, "The lock order").
-  defp lock_fields(definitions), do: KilnCMS.CMS.FieldValueLock.lock_fields(definitions)
+  # Every stored definition this import writes, and the lock of each field whose
+  # values it rewrites, up front and in one order: taken one by one in the
+  # file's order, after rows an earlier field rewrote, they could wait for a
+  # content save or another field change that waits for this import
+  # (`KilnCMS.CMS.FieldValueLock`, "The lock order").
+  defp lock_fields(ops, scope) do
+    written = Enum.filter(ops, &(&1.kind == :field and &1.op in [:update, :delete]))
+    {rewriting, others} = Enum.split_with(written, &rewrites_values?/1)
+
+    opts = [also: Enum.map(others, & &1.existing), timeout: scope[:lock_timeout]]
+
+    case rewriting |> Enum.map(& &1.existing) |> FieldValueLock.lock_fields(opts) do
+      :ok -> :ok
+      {:error, message} -> {:error, [%{path: "document", messages: [message]}]}
+    end
+  end
 
   # `multiple` may change without the file naming it (`Changes.ClearMultiple`
   # on a type change).
-  defp rewrites_values?(%{kind: :field, op: :delete}), do: true
+  defp rewrites_values?(%{op: :delete}), do: true
 
-  defp rewrites_values?(%{kind: :field, op: :update, changes: changes}),
+  defp rewrites_values?(%{changes: changes}),
     do: Enum.any?(["name", "field_type", "multiple"], &Map.has_key?(changes, &1))
-
-  defp rewrites_values?(_op), do: false
 
   defp run_ops(ops, scope) do
     # `section_layouts: :deferred`: a field write leaves the layouts alone

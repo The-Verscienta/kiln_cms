@@ -18,6 +18,8 @@ defmodule KilnCMS.CMS.FieldValueLockRaceTest do
 
   alias Ash.Error.Changes.StaleRecord
   alias KilnCMS.CMS
+  alias KilnCMS.CMS.Changes.SyncFieldValues
+  alias KilnCMS.CMS.FieldSync
   alias KilnCMS.CMS.FieldValueLock
   alias KilnCMS.Repo
 
@@ -198,6 +200,35 @@ defmodule KilnCMS.CMS.FieldValueLockRaceTest do
     end
   end
 
+  # Two fields, each being renamed by someone else: the first wait ends late,
+  # the second not at all. The limit is on the two together.
+  test "a save of several first values gives up after one timeout, not one each", ctx do
+    [first, second] = by_key([ctx.subtitle, field!(%{name: unique("summary")}, ctx.opts)])
+    [one, two, high] = posts!([%{first.name => "1"}, %{second.name => "2"}, %{}], ctx.opts)
+    opts = Keyword.put(ctx.opts, :context, %{field_value_lock_timeout: 2_000})
+
+    [{blocked, renaming}, {blocked_too, renaming_too}] =
+      for {post, field} <- [{one, first}, {two, second}] do
+        blocker = block(post)
+        to = unique("to")
+        rename = fn -> CMS.update_field_definition(field, %{name: to}, ctx.opts) end
+        {blocker, hold(blocker, rename)}
+      end
+
+    fields = %{first.name => "Late", second.name => "Late"}
+    saving = waiting(fn -> :timer.tc(fn -> save(high, fields, opts) end, :millisecond) end)
+    Process.sleep(1_500)
+    release(blocked)
+    assert {:ok, _renamed} = Task.await(renaming, 10_000)
+
+    {elapsed, result} = Task.await(saving, 20_000)
+    release(blocked_too)
+    assert {:ok, _renamed} = Task.await(renaming_too, 10_000)
+
+    assert_stale(result)
+    assert elapsed < 3_000
+  end
+
   # What `PATCH /api/json` and a GraphQL mutation run: a bulk write of one.
   test "an API update of a first value, behind a rename, is refused", ctx do
     [low, high] = posts!([%{ctx.subtitle.name => "Low"}, %{}], ctx.opts)
@@ -210,6 +241,34 @@ defmodule KilnCMS.CMS.FieldValueLockRaceTest do
     assert %Ash.BulkResult{status: :error, errors: [error]} = result
     assert Exception.message(error) =~ "stale record"
     assert row(high).custom_fields == %{}
+  end
+
+  # A bulk write takes the locks on its unique values before its records' own
+  # hooks run. Holding one while it waits for the rename would hold up a save
+  # that has nothing to do with the renamed field.
+  test "an API update waiting for a rename holds no unique value's lock", ctx do
+    code = field!(%{name: unique("code"), validation: %{"unique" => true}}, ctx.opts)
+    [low | rest] = posts!([%{ctx.subtitle.name => "Low"}, %{}, %{}, %{}], ctx.opts)
+    # `code` already has a value, so only its value's lock is taken for it.
+    [high, other, _spare] =
+      for {post, n} <- Enum.with_index(rest) do
+        unboxed(fn -> save(post, %{code.name => "old#{n}"}, ctx.opts) end) |> elem(1)
+      end
+
+    blocker = block(low)
+    syncing = hold(blocker, fn -> rename(ctx) end)
+    fields = %{ctx.subtitle.name => "Late", code.name => "new"}
+    patching = waiting(fn -> bulk_update([high], fields, ctx.opts) end)
+
+    saving = Task.async(fn -> unboxed(fn -> save(other, %{code.name => "new"}, ctx.opts) end) end)
+    saved = Task.yield(saving, 5_000)
+    release(blocker)
+    Task.await(syncing, 10_000)
+    if is_nil(saved), do: Task.await(saving, 10_000)
+
+    assert {:ok, {:ok, _saved}} = saved
+    assert %Ash.BulkResult{status: :error} = Task.await(patching, 10_000)
+    assert row(other).custom_fields[code.name] == "new"
   end
 
   # Its records share a transaction, so it must not wait with one's row held.
@@ -247,6 +306,87 @@ defmodule KilnCMS.CMS.FieldValueLockRaceTest do
 
       assert row(created).custom_fields == %{ctx.to => "First"}
     end
+  end
+
+  # Entries of every dynamic type share one table and lock on their own fields.
+  describe "an entry of a dynamic type" do
+    setup ctx do
+      type =
+        unboxed(fn ->
+          name = "race#{System.unique_integer([:positive])}"
+          CMS.create_type_definition!(%{name: name, label: "Race"}, ctx.opts)
+        end)
+
+      motto = %{name: unique("motto"), content_type: nil, type_definition_id: type.id}
+      motto = field!(motto, ctx.opts)
+      [low, high] = entries!(type, [%{motto.name => "Low"}, %{}], ctx.opts)
+
+      %{
+        motto: motto,
+        low: low,
+        high: high,
+        rename: fn -> CMS.update_field_definition(motto, %{name: ctx.to}, ctx.opts) end,
+        save: fn value ->
+          high.id
+          |> CMS.get_entry!(ctx.opts)
+          |> CMS.update_entry(%{custom_fields: %{motto.name => value}}, ctx.opts)
+        end
+      }
+    end
+
+    test "behind a rename, is refused a first value", ctx do
+      ctx.low |> behind(ctx.rename, fn -> ctx.save.("Late") end) |> assert_stale()
+
+      assert row(ctx.low).custom_fields == %{ctx.to => "Low"}
+      assert row(ctx.high).custom_fields == %{}
+    end
+
+    test "ahead of a rename, has its first value moved", ctx do
+      assert {:ok, _saved} = ahead(ctx.rename, fn -> ctx.save.("First") end)
+
+      assert row(ctx.low).custom_fields == %{ctx.to => "Low"}
+      assert row(ctx.high).custom_fields == %{ctx.to => "First"}
+    end
+  end
+
+  # A save that has not committed yet holds the field's lock, shared.
+  describe "an import that rewrites a field someone is saving" do
+    for {name, apply?} <- [{"its preview", false}, {"applied", true}] do
+      test "gives up with a message, #{name}", ctx do
+        attrs = %{name: unique("terms"), field_type: :select, options: ["a", "b"]}
+        terms = field!(attrs, ctx.opts)
+        [post] = posts!([%{}], ctx.opts)
+        document = unboxed(fn -> terms |> listed(ctx.opts) end)
+
+        import = fn ->
+          opts = [apply?: unquote(apply?), lock_timeout: 300] ++ ctx.opts
+          unboxed(fn -> FieldSync.import_doc(document, opts) end)
+        end
+
+        saving = open(fn -> {:ok, _} = save(post, %{terms.name => "a"}, ctx.opts) end)
+        result = import.()
+        assert {:ok, _saved} = finish(saving)
+
+        assert {:error, %{applied?: false, errors: [%{path: "document", messages: [message]}]}} =
+                 result
+
+        assert message =~ "try again"
+        assert row(post).custom_fields == %{terms.name => "a"}
+
+        assert {:ok, %{applied?: unquote(apply?)}} = import.()
+        stored = if unquote(apply?), do: ["a"], else: "a"
+        assert row(post).custom_fields == %{terms.name => stored}
+      end
+    end
+  end
+
+  # The site's own document, with `field` made a list.
+  defp listed(field, opts) do
+    {:ok, document} = FieldSync.export(opts)
+
+    update_in(document, ["owners", Access.all(), "fields", Access.all()], fn stored ->
+      if stored["name"] == field.name, do: Map.put(stored, "multiple", true), else: stored
+    end)
   end
 
   describe "a transition" do
@@ -369,27 +509,102 @@ defmodule KilnCMS.CMS.FieldValueLockRaceTest do
       assert row(ctx.high).custom_fields[ctx.box.name] == %{"span" => "1"}
     end
 
-    # Three fields renamed by transactions that lock them up front, in either
-    # order given.
+    # Two transactions that write sub-fields of the same two groups, named in
+    # opposite orders: different definition rows, the same two field locks. Both
+    # are started while a save holds the first of those, so unless each asks for
+    # that one first, the second sits on the lock the first needs next.
     test "between two transactions that write several fields", ctx do
-      fields = for _ <- 1..3, do: field!(%{name: unique("part")}, ctx.opts)
+      groups = for _ <- 1..2, do: field!(%{name: unique("box"), field_type: :group}, ctx.opts)
+      [first, _second] = groups = by_key(groups)
 
-      1..5
-      |> Enum.flat_map(fn _ -> [fields, Enum.reverse(fields)] end)
-      |> Task.async_stream(
-        fn fields ->
-          unboxed(fn ->
-            Repo.transaction(fn ->
-              :ok = FieldValueLock.lock_fields(fields)
-              Process.sleep(10)
-            end)
-          end)
-        end,
-        max_concurrency: 4,
-        timeout: 20_000
-      )
-      |> Enum.each(&assert {:ok, {:ok, :ok}} = &1)
+      [ones, others] =
+        for name <- ["one", "other"] do
+          for %{id: id} <- groups,
+              do: field!(%{name: name, content_type: nil, group_of_id: id}, ctx.opts)
+        end
+
+      saving = open(fn -> share(first) end)
+
+      writing =
+        for fields <- [ones, Enum.reverse(others)] do
+          waiting(fn -> Repo.transaction(fn -> FieldValueLock.lock_fields(fields) end) end)
+        end
+
+      assert {:ok, _shared} = finish(saving)
+      assert Task.await_many(writing, 20_000) == [{:ok, :ok}, {:ok, :ok}]
     end
+
+    test "waits for the first field without holding a later one", ctx do
+      [first, second] = by_key([ctx.subtitle, field!(%{name: unique("summary")}, ctx.opts)])
+      saving = open(fn -> share(first) end)
+
+      writing =
+        waiting(fn ->
+          Repo.transaction(fn -> FieldValueLock.lock_fields([second, first]) end)
+        end)
+
+      key = SyncFieldValues.writers_key("posts", second)
+      sql = "SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))"
+      %{rows: [[free?]]} = unboxed(fn -> Repo.query!(sql, [key]) end)
+
+      finish(saving)
+      assert {:ok, :ok} = Task.await(writing, 10_000)
+      assert free?
+    end
+
+    # A delete cascades to the fields under it, after the values are rewritten.
+    test "locks the fields under the ones it is given", ctx do
+      width = %{name: "depth", content_type: nil, group_of_id: ctx.box.id}
+      depth = field!(width, ctx.opts)
+      writing = open(fn -> FieldValueLock.lock_fields([ctx.box]) end)
+
+      locked =
+        unboxed(fn ->
+          sql = "SELECT 1 FROM field_definitions WHERE id = $1 FOR UPDATE NOWAIT"
+          Repo.query(sql, [Ecto.UUID.dump!(depth.id)])
+        end)
+
+      assert {:ok, :ok} = finish(writing)
+      assert {:error, %Postgrex.Error{postgres: %{code: :lock_not_available}}} = locked
+    end
+  end
+
+  # What a save that stores a first value for `field` holds.
+  defp share(field) do
+    Repo.query!("SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))", [
+      SyncFieldValues.writers_key("posts", field)
+    ])
+  end
+
+  defp by_key(fields), do: Enum.sort_by(fields, &SyncFieldValues.writers_key("posts", &1))
+
+  # The definition's row first, then the field's lock: one limit for both.
+  test "a transaction that writes several fields gives up after one timeout", ctx do
+    saving = open(fn -> share(ctx.subtitle) end)
+
+    editing =
+      open(fn ->
+        sql = "SELECT 1 FROM field_definitions WHERE id = $1 FOR UPDATE"
+        Repo.query!(sql, [Ecto.UUID.dump!(ctx.subtitle.id)])
+      end)
+
+    writing =
+      waiting(fn ->
+        :timer.tc(
+          fn ->
+            Repo.transaction(fn -> FieldValueLock.lock_fields([ctx.subtitle], timeout: 2_000) end)
+          end,
+          :millisecond
+        )
+      end)
+
+    Process.sleep(1_500)
+    finish(editing)
+    {elapsed, result} = Task.await(writing, 20_000)
+    finish(saving)
+
+    assert {:error, :rollback} = result
+    assert elapsed < 3_000
   end
 
   test "saves that introduce the same field do not wait for each other", ctx do
@@ -412,28 +627,36 @@ defmodule KilnCMS.CMS.FieldValueLockRaceTest do
     assert row(one).custom_fields == %{ctx.subtitle.name => "One"}
   end
 
-  test "the lock timeout a save sets is put back before it writes", ctx do
+  test "the timeout a save waits under is put back before it writes", ctx do
     [post] = posts!([%{}], ctx.opts)
+    settings = "SELECT current_setting('lock_timeout'), current_setting('statement_timeout')"
+    parent = self()
 
-    unboxed(fn ->
-      %{rows: [[before]]} = Repo.query!("SHOW lock_timeout")
-      parent = self()
+    # It waits, and nothing has changed when its turn comes.
+    syncing = open(fn -> :ok = FieldValueLock.lock_fields([ctx.subtitle]) end)
 
-      post.id
-      |> CMS.get_post!(ctx.opts)
-      |> Ash.Changeset.for_update(
-        :update,
-        %{custom_fields: %{ctx.subtitle.name => "First"}},
-        ctx.opts
-      )
-      |> Ash.Changeset.after_action(fn _changeset, record ->
-        send(parent, {:timeout, Repo.query!("SHOW lock_timeout").rows})
-        {:ok, record}
+    saving =
+      waiting(fn ->
+        send(parent, {:before, Repo.query!(settings).rows})
+
+        post.id
+        |> CMS.get_post!(ctx.opts)
+        |> Ash.Changeset.for_update(
+          :update,
+          %{custom_fields: %{ctx.subtitle.name => "First"}},
+          ctx.opts
+        )
+        |> Ash.Changeset.after_action(fn _changeset, record ->
+          send(parent, {:after, Repo.query!(settings).rows})
+          {:ok, record}
+        end)
+        |> Ash.update()
       end)
-      |> Ash.update!()
 
-      assert_receive {:timeout, [[^before]]}
-    end)
+    finish(syncing)
+    assert {:ok, _saved} = Task.await(saving, 10_000)
+    assert_receive {:before, timeouts}
+    assert_receive {:after, ^timeouts}
   end
 
   defp id(post), do: Ecto.UUID.dump!(post.id)

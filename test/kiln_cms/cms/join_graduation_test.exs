@@ -16,9 +16,11 @@ defmodule KilnCMS.CMS.JoinGraduationTest do
   use KilnCMS.DataCase, async: false
 
   alias KilnCMS.CMS
+  alias KilnCMS.CMS.Changes.SyncFieldValues
   alias KilnCMS.CMS.ContentLink
   alias KilnCMS.CMS.JoinGraduation
   alias KilnCMS.Repo
+  alias KilnCMS.Test.FieldSyncRace
 
   require Ash.Query
 
@@ -299,6 +301,29 @@ defmodule KilnCMS.CMS.JoinGraduationTest do
 
       at = fn text -> Enum.find_index(queries, &String.contains?(&1.sql, text)) end
       assert at.("SELECT pg_advisory_xact_lock(") < at.("LOCK TABLE content_links")
+    end
+
+    test "gives up with a message while a save holds the field's lock", ctx do
+      copy!(ctx.spec)
+      {:ok, field} = find_field(ctx)
+
+      # A connection of its own, with what a save that stores a first value
+      # holds until it commits.
+      saving =
+        FieldSyncRace.open(fn ->
+          Repo.query!("SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))", [
+            SyncFieldValues.writers_key("posts", field)
+          ])
+        end)
+
+      result = JoinGraduation.retire(ctx.spec, lock_timeout: 300)
+      FieldSyncRace.finish(saving)
+
+      assert {:error, message} = result
+      assert message =~ "try again"
+      assert {:ok, _field} = find_field(ctx)
+
+      assert {:ok, :retired, _reports} = JoinGraduation.retire(ctx.spec)
     end
 
     test "once the copy is complete, deletes the field, its values and its edges", ctx do

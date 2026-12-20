@@ -181,6 +181,7 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   alias KilnCMS.CMS.FieldConstraints
   alias KilnCMS.CMS.FieldDefinition
   alias KilnCMS.CMS.FieldValue
+  alias KilnCMS.CMS.FieldValueLock
   alias KilnCMS.CMS.PrivateFields
   alias KilnCMS.CMS.ReferenceSelection
   alias KilnCMS.CMS.ReferenceSnapshots
@@ -229,7 +230,9 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
     do: Enum.map(changesets, &change(&1, opts, context))
 
   @impl true
-  def before_batch(changesets, _opts, _context), do: UniqueValues.lock_batch(changesets)
+  # The field's lock first: "The lock order" in `KilnCMS.CMS.FieldValueLock`.
+  def before_batch(changesets, _opts, _context),
+    do: changesets |> FieldValueLock.ahead() |> UniqueValues.lock_batch()
 
   # A locale or type change moves the record into another uniqueness scope
   # (#2276) even when `custom_fields` is untouched.

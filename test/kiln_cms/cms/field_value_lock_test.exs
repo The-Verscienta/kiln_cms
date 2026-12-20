@@ -9,6 +9,8 @@ defmodule KilnCMS.CMS.FieldValueLockTest do
 
   import KilnCMS.Test.QueryCounting, only: [queries: 1]
 
+  require Ash.Query
+
   alias Ash.Error.Changes.StaleRecord
   alias KilnCMS.CMS
   alias KilnCMS.CMS.Changes
@@ -43,7 +45,7 @@ defmodule KilnCMS.CMS.FieldValueLockTest do
 
   defp guards(queries) do
     Enum.count(queries, fn %{sql: sql} ->
-      sql =~ "advisory_xact_lock_shared" or sql =~ "set_config('lock_timeout', coalesce"
+      sql =~ "advisory_xact_lock_shared" or sql =~ "statement_timeout"
     end)
   end
 
@@ -206,41 +208,110 @@ defmodule KilnCMS.CMS.FieldValueLockTest do
     end
   end
 
-  test "an import locks every field it rewrites first, sorted, before any value", ctx do
-    terms = for _ <- 1..3, do: field!(ctx.opts, %{field_type: :select, options: ["a"]})
-    post!(Map.new(terms, &{&1.name, "a"}), ctx.opts)
-
-    {:ok, document} = FieldSync.export(ctx.opts)
-    names = MapSet.new(terms, & &1.name)
-
-    document =
-      update_in(document, ["owners", Access.all(), "fields", Access.all()], fn field ->
-        if field["name"] in names, do: Map.put(field, "multiple", true), else: field
-      end)
+  # What a `PATCH` to the API runs, a bulk write of one: its unique values are
+  # locked before its record's own hooks, where the field's lock is taken in any
+  # other write.
+  test "a bulk write of one locks the field before its unique value, and once", ctx do
+    code = field!(ctx.opts, %{validation: %{"unique" => true}})
+    post = post!(%{}, ctx.opts)
 
     {result, queries} =
-      queries(fn -> FieldSync.import_doc(document, [apply?: true] ++ ctx.opts) end)
+      queries(fn ->
+        KilnCMS.CMS.Post
+        |> Ash.Query.filter(id == ^post.id)
+        |> Ash.bulk_update(
+          :update,
+          %{custom_fields: %{code.name => "one"}},
+          [strategy: [:atomic, :stream], return_errors?: true] ++ ctx.opts
+        )
+      end)
 
-    assert {:ok, _report} = result
-
-    keys =
-      for %{sql: "SELECT pg_advisory_xact_lock(hash" <> _, params: [key, _]} <- queries, do: key
-
-    first = Enum.take(keys, 3)
-    assert first == Enum.sort(first)
-    assert MapSet.new(first) == MapSet.new(terms, &Changes.SyncFieldValues.lock_key("posts", &1))
+    assert %Ash.BulkResult{status: :success} = result
+    assert guards(queries) == 2
 
     sql = Enum.map(queries, & &1.sql)
-    rows = Enum.find_index(sql, &(&1 =~ "FROM field_definitions" and &1 =~ "FOR UPDATE"))
-    values = Enum.find_index(sql, &(&1 =~ "WITH c AS"))
+    field = Enum.find_index(sql, &(&1 =~ "advisory_xact_lock_shared"))
+    value = Enum.find_index(sql, &(&1 =~ "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))"))
+    assert field < value
+  end
 
-    locks =
-      sql
-      |> Enum.with_index()
-      |> Enum.filter(fn {sql, _at} -> sql =~ "SELECT pg_advisory_xact_lock(hash" end)
-      |> Enum.map(&elem(&1, 1))
+  describe "an import" do
+    # Field by field in the file's order, and the file names them in the
+    # opposite order to the one their locks are taken in.
+    test "locks every field it rewrites first, sorted, before any value", ctx do
+      terms = for _ <- 1..3, do: field!(ctx.opts, %{field_type: :select, options: ["a"]})
+      post!(Map.new(terms, &{&1.name, "a"}), ctx.opts)
+      sorted = terms |> Enum.map(&Changes.SyncFieldValues.lock_key("posts", &1)) |> Enum.sort()
+      key = Map.new(terms, &{&1.name, Changes.SyncFieldValues.lock_key("posts", &1)})
 
-    assert rows < hd(locks)
-    assert Enum.at(locks, 2) < values
+      document =
+        edited(ctx.opts, fn fields ->
+          fields
+          |> Enum.map(&if(key[&1["name"]], do: Map.put(&1, "multiple", true), else: &1))
+          |> Enum.sort_by(&(key[&1["name"]] || ""), :desc)
+        end)
+
+      queries = import!(document, ctx.opts)
+      {keys, locked} = first_locks(queries)
+      assert Enum.take_every(keys, 2) == sorted
+      assert locked < Enum.find_index(queries, &(&1.sql =~ "WITH c AS"))
+    end
+
+    # Label edits, and the rules phase after every field, write a definition
+    # too: one locked after values were rewritten could wait for a rename that
+    # waits for those values.
+    test "locks the definitions of every field it writes first, sorted", ctx do
+      terms = field!(ctx.opts, %{field_type: :select, options: ["a"]})
+      post!(%{terms.name => "a"}, ctx.opts)
+
+      changes = %{
+        terms.name => %{"multiple" => true},
+        ctx.subtitle.name => %{"label" => "Other"},
+        ctx.summary.name => %{
+          "visible_when" => %{"field" => terms.name, "op" => "eq", "value" => "a"}
+        }
+      }
+
+      document =
+        edited(ctx.opts, fn fields ->
+          Enum.map(fields, &Map.merge(&1, Map.get(changes, &1["name"], %{})))
+        end)
+
+      queries = import!(document, ctx.opts)
+
+      rows = Enum.find_index(queries, &(&1.sql =~ ~r/FROM field_definitions.*FOR UPDATE/s))
+      %{sql: sql, params: [ids]} = Enum.at(queries, rows)
+      assert sql =~ ~r/ORDER BY id\s+FOR UPDATE/
+
+      assert MapSet.new(ids, &Ecto.UUID.load!/1) ==
+               MapSet.new([terms, ctx.subtitle, ctx.summary], & &1.id)
+
+      # And the field locks of only the one whose values it rewrites.
+      {keys, locked} = first_locks(queries)
+      assert hd(keys) == Changes.SyncFieldValues.lock_key("posts", terms)
+      assert length(keys) == 2
+      assert rows < locked
+    end
+  end
+
+  defp edited(opts, fun) do
+    {:ok, document} = FieldSync.export(opts)
+    update_in(document, ["owners", Access.all(), "fields"], fun)
+  end
+
+  defp import!(document, opts) do
+    {result, queries} = queries(fn -> FieldSync.import_doc(document, [apply?: true] ++ opts) end)
+    assert {:ok, %{applied?: true}} = result
+    queries
+  end
+
+  # The keys of the first exclusive field lock taken, and where it was.
+  defp first_locks(queries) do
+    at = Enum.find_index(queries, &(&1.sql =~ "SELECT pg_advisory_xact_lock(hash"))
+
+    case Enum.at(queries, at).params do
+      [keys] when is_list(keys) -> {keys, at}
+      keys -> {keys, at}
+    end
   end
 end

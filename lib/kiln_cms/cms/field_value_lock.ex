@@ -29,11 +29,14 @@ defmodule KilnCMS.CMS.FieldValueLock do
   ## What it does
 
     1. Takes, **shared**, an advisory lock the sync takes exclusively
-       (`SyncFieldValues.writers_key/2`) for each introduced field, in one
-       statement, sorted by key. Saves never wait for each other; only a sync
-       of one of those fields makes them wait, or waits for them.
-    2. In a **second** statement, reads the definitions again by id. It has to
-       be a second one: under READ COMMITTED a statement sees what had
+       (`SyncFieldValues.writers_key/2`) for each introduced field, sorted by
+       key. Saves never wait for each other; only a sync of one of those fields
+       makes them wait, or waits for them. One statement takes every lock that
+       is free, and stops at the first that is not: only then does the save ask
+       for the rest in a statement that waits, under a `statement_timeout`. A
+       `lock_timeout` would start again at every lock.
+    2. In a **later** statement, reads the definitions again by id. It has to
+       be a later one: under READ COMMITTED a statement sees what had
        committed when it started, and the lock may have been granted after
        that. A field whose name, parent or `multiple` is no longer what the
        write was built from, or which is gone, is a mismatch. A changed label
@@ -42,9 +45,8 @@ defmodule KilnCMS.CMS.FieldValueLock do
 
   A mismatch refuses the write (`guard/2`): an update as `StaleRecord`, the
   conflict the editor already keeps its text through, a create with an error on
-  `custom_fields` that says to save again. A wait longer than ten seconds is
-  refused the same way; the transaction's own `lock_timeout` is put back
-  afterwards.
+  `custom_fields` that says to save again. A save that has waited ten seconds
+  in all, however many fields it introduces, is refused the same way.
 
   A publish, an unpublish and an archive have to happen, so they are not
   refused (`settle/1`). The only values they introduce are computed ones and
@@ -53,21 +55,43 @@ defmodule KilnCMS.CMS.FieldValueLock do
 
   ## The lock order
 
-  One order everywhere, so that no two writers wait for each other in a ring:
+  One order, so that no two writers wait for each other in a ring:
 
-    1. the field definition's own row;
+    1. the field definition's own row, several by id;
     2. the advisory lock of the field the values live under (shared for a
        content write, exclusive for a sync), several sorted by key;
-    3. `LOCK TABLE content_links` (`JoinGraduation.retire/2`);
+    3. the advisory locks of the unique values a write stores
+       (`KilnCMS.CMS.UniqueValues`), sorted by key;
     4. the content rows, by id;
     5. their edges.
 
   A content write that already holds a row lock, or runs inside a transaction
   that may (a release, a bulk write), must not wait at step 2. It only **tries**
-  the lock, and a sync in progress counts as a mismatch at once. A definition
-  write that changes several fields in one transaction (a `FieldSync` import,
-  `JoinGraduation.retire/2`) takes steps 1 and 2 for all of them before it
-  rewrites any row (`lock_fields/1`).
+  the lock, and a sync in progress counts as a mismatch at once. A bulk write
+  of one record, which is what an API update is, takes step 3 before its
+  record's own hooks run, so it takes step 2 just ahead of that (`ahead/1`). A
+  definition write that changes several fields in one transaction (a
+  `FieldSync` import, `JoinGraduation.retire/2`) takes steps 1 and 2 for all of
+  them before it rewrites any row (`lock_fields/2`).
+
+  ### The exceptions
+
+  An unpublish or an archive that folds a draft in takes step 3 with its
+  record's row already held. A save of the same unique value to the same record
+  can then wait for it in a ring, which Postgres ends by aborting one of them.
+
+  `JoinGraduation.retire/2` locks the whole `content_links` table after step 2,
+  before the rows, so that no edge is written between its check and its
+  deletes. A save that changes the references a record already holds locks the
+  record's row first and writes its edges after, so the two can wait for each
+  other. Postgres finds that within its `deadlock_timeout` and aborts one of
+  them: the retire reports an error with nothing deleted, or the save fails
+  with nothing stored, and either can be run again.
+
+  Locking the rows before the table would only move the ring. A release writes
+  the edges of its first record and then the row of its second, which the
+  retire would hold while it waits for the table. Retiring a field is a single
+  step an operator takes once.
   """
   use Gettext, backend: KilnCMSWeb.Gettext
 
@@ -83,13 +107,39 @@ defmodule KilnCMS.CMS.FieldValueLock do
   # connection instead of refusing the save.
   @wait_ms 10_000
 
-  # `$2` is the timeout. The CTE makes the setting apply before the first lock
-  # is asked for, and hands back the one it replaced.
+  # Takes the keys in the order given up to the first one that is not free, and
+  # returns how many. Taking a later one past it would break the lock order.
+  @free_sql """
+  WITH RECURSIVE taken AS (
+    SELECT 1 AS at, pg_try_advisory_xact_lock_shared(hashtextextended(($1::text[])[1], 0)) AS free
+    UNION ALL
+    SELECT at + 1, pg_try_advisory_xact_lock_shared(hashtextextended(($1::text[])[at + 1], 0))
+      FROM taken
+     WHERE free AND at < cardinality($1::text[])
+  )
+  SELECT count(*) FILTER (WHERE free) FROM taken
+  """
+
   @wait_sql """
-  WITH previous AS MATERIALIZED (SELECT current_setting('lock_timeout') AS value),
-       timeout AS MATERIALIZED (SELECT value, set_config('lock_timeout', $2, true) FROM previous)
-  SELECT timeout.value, pg_advisory_xact_lock_shared(hashtextextended(key, 0))
-    FROM timeout CROSS JOIN unnest($1::text[]) AS key
+  SELECT pg_advisory_xact_lock_shared(hashtextextended(key, 0)) FROM unnest($1::text[]) AS key
+  """
+
+  # It limits the statements after it, and returns the limit it replaces.
+  @limit_sql """
+  WITH previous AS MATERIALIZED (SELECT current_setting('statement_timeout') AS value)
+  SELECT value, set_config('statement_timeout', $1, true) FROM previous
+  """
+
+  # The definitions given, and everything under them: a delete cascades there.
+  @rows_sql """
+  WITH RECURSIVE written AS (
+    SELECT id FROM field_definitions WHERE id = ANY($1::uuid[])
+    UNION
+    SELECT child.id
+      FROM field_definitions AS child
+      JOIN written ON written.id IN (child.link_of_id, child.group_of_id, child.flex_of_id)
+  )
+  SELECT 1 FROM field_definitions WHERE id IN (SELECT id FROM written) ORDER BY id FOR UPDATE
   """
 
   @try_sql """
@@ -99,7 +149,8 @@ defmodule KilnCMS.CMS.FieldValueLock do
 
   # Puts the timeout back (`$2`, or the one in force) on the way.
   @recheck_sql """
-  SELECT set_config('lock_timeout', coalesce($2::text, current_setting('lock_timeout')), true),
+  SELECT set_config(
+           'statement_timeout', coalesce($2::text, current_setting('statement_timeout')), true),
          (SELECT coalesce(jsonb_object_agg(id, jsonb_build_array(
                    name, multiple, link_of_id, group_of_id, flex_of_id)), '{}'::jsonb)
             FROM field_definitions
@@ -127,6 +178,35 @@ defmodule KilnCMS.CMS.FieldValueLock do
       _nothing_unsafe -> changeset
     end
   end
+
+  @doc """
+  Marks `changeset` for `ahead/1`: whichever of it and `guard/2` runs first
+  does the work.
+  """
+  @spec mark(Ash.Changeset.t(), :wait | :try) :: Ash.Changeset.t()
+  def mark(changeset, mode),
+    do: Ash.Changeset.set_context(changeset, %{kiln_field_value_guard: mode})
+
+  @doc """
+  `guard/2` for a changeset marked by `mark/2`, once.
+  """
+  @spec guard_marked(Ash.Changeset.t()) :: Ash.Changeset.t()
+  def guard_marked(changeset) do
+    case changeset.context[:kiln_field_value_guard] do
+      mode when mode in [:wait, :try] -> changeset |> guard(mode) |> mark(:done)
+      _done -> changeset
+    end
+  end
+
+  @doc """
+  Runs the guard of a bulk write of one record now, from a `before_batch`, for
+  a change that takes locks there (`Changes.ApplyCustomFields`). The records of
+  a larger batch only try their locks, which never waits, so theirs stays with
+  the record.
+  """
+  @spec ahead([Ash.Changeset.t()]) :: [Ash.Changeset.t()]
+  def ahead([changeset]), do: [guard_marked(changeset)]
+  def ahead(changesets), do: changesets
 
   @doc """
   For a transition that has to happen and already holds the row: each value it
@@ -165,27 +245,56 @@ defmodule KilnCMS.CMS.FieldValueLock do
   end
 
   @doc """
-  Takes, for every definition in `definitions`, the locks its own write will
-  take: the definition rows, then the exclusive advisory lock of each field the
-  values live under, sorted. For a transaction that writes several fields.
+  Takes the locks that writing `rewritten` takes, for a transaction that writes
+  several fields, before its first write: the rows of those definitions and of
+  everything under them, by id, then the exclusive advisory lock of each field
+  the values live under, sorted.
+
+  Options:
+
+    * `also:` definitions the transaction writes without rewriting a value (a
+      label, a rule). Only their rows are locked.
+    * `timeout:` the limit on the whole wait, in milliseconds (ten seconds).
+
+  `{:error, message}` past it, or on any other failure. The transaction is
+  aborted then, and the caller has to roll it back.
   """
-  @spec lock_fields([FieldDefinition.t()]) :: :ok
-  def lock_fields([]), do: :ok
+  @spec lock_fields([FieldDefinition.t()], keyword()) :: :ok | {:error, String.t()}
+  def lock_fields(rewritten, opts \\ []) do
+    case Enum.uniq_by(rewritten ++ Keyword.get(opts, :also, []), & &1.id) do
+      [] -> :ok
+      written -> lock_fields(rewritten, written, deadline(opts[:timeout] || @wait_ms))
+    end
+  end
 
-  def lock_fields(definitions) do
-    ids = definitions |> Enum.map(& &1.id) |> Enum.uniq() |> Enum.map(&Ecto.UUID.dump!/1)
+  defp lock_fields(rewritten, written, deadline) do
+    with {:ok, previous} <- limit(deadline),
+         {:ok, _rows} <- Repo.query(@rows_sql, [Enum.map(written, &Ecto.UUID.dump!(&1.id))]),
+         governing = governing(rewritten),
+         {:ok, _previous} <- limit(deadline),
+         :ok <- SyncFieldValues.lock_all(governing),
+         {:ok, _limit} <- Repo.query(@limit_sql, [previous]) do
+      :ok
+    else
+      {:error, error} -> {:error, lock_message(error)}
+    end
+  end
 
-    Repo.query!(
-      "SELECT 1 FROM field_definitions WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE",
-      [ids]
-    )
+  defp lock_message(error) do
+    if gave_up?(error),
+      do:
+        "content that uses these fields is being saved, or another field change is running. " <>
+          "Nothing was changed; try again in a moment",
+      else: "could not lock the fields: " <> Exception.message(error)
+  end
 
+  # The fields the values of `definitions` live under, in the lock order.
+  defp governing(definitions) do
     definitions
     |> Enum.map(&FlexiblePath.owner(&1, &1.org_id))
     |> Enum.flat_map(&governed/1)
-    |> Enum.uniq_by(fn {key, _table, _owner} -> key end)
-    |> Enum.sort_by(fn {key, _table, _owner} -> key end)
-    |> Enum.each(fn {_key, table, owner} -> :ok = SyncFieldValues.lock(table, owner) end)
+    |> Enum.uniq_by(fn {table, owner} -> {table, owner.id} end)
+    |> Enum.sort_by(fn {table, owner} -> SyncFieldValues.writers_key(table, owner) end)
   end
 
   # An orphaned field, or one whose owner is gone, syncs no table.
@@ -194,7 +303,7 @@ defmodule KilnCMS.CMS.FieldValueLock do
   defp governed(owner) do
     with false <- FieldDefinition.orphaned?(owner),
          {:ok, table, _filter, _params} <- SyncFieldValues.target(owner) do
-      [{SyncFieldValues.writers_key(table, owner), table, owner}]
+      [{table, owner}]
     else
       _no_table -> []
     end
@@ -285,9 +394,9 @@ defmodule KilnCMS.CMS.FieldValueLock do
   end
 
   defp lock(:wait, keys, timeout) do
-    case Repo.query(@wait_sql, [keys, "#{timeout}ms"]) do
-      {:ok, %{rows: [[previous, _void] | _]}} -> {:ok, MapSet.new(keys), previous}
-      {:error, %Postgrex.Error{postgres: %{code: :lock_not_available}}} -> {:error, :timeout}
+    case Repo.query(@free_sql, [keys]) do
+      {:ok, %{rows: [[free]]}} when free == length(keys) -> {:ok, MapSet.new(keys), nil}
+      {:ok, %{rows: [[free]]}} -> wait(keys, free, timeout)
       {:error, error} -> {:error, error}
     end
   end
@@ -296,6 +405,32 @@ defmodule KilnCMS.CMS.FieldValueLock do
     with {:ok, %{rows: rows}} <- Repo.query(@try_sql, [keys]),
          do: {:ok, for([key, true] <- rows, into: MapSet.new(), do: key), nil}
   end
+
+  defp wait(keys, free, timeout) do
+    with {:ok, previous} <- limit(deadline(timeout)),
+         {:ok, _locked} <- Repo.query(@wait_sql, [Enum.drop(keys, free)]) do
+      {:ok, MapSet.new(keys), previous}
+    else
+      {:error, error} -> {:error, if(gave_up?(error), do: :timeout, else: error)}
+    end
+  end
+
+  defp deadline(timeout), do: System.monotonic_time(:millisecond) + timeout
+
+  # What is left until `deadline`, as the limit on each statement from here on.
+  # Never zero, which would lift it.
+  defp limit(deadline) do
+    left = max(deadline - System.monotonic_time(:millisecond), 1)
+
+    with {:ok, %{rows: [[previous, _limit]]}} <- Repo.query(@limit_sql, ["#{left}ms"]),
+         do: {:ok, previous}
+  end
+
+  # The limit above, or a `lock_timeout` the database sets on its own.
+  defp gave_up?(%Postgrex.Error{postgres: %{code: code}}),
+    do: code in [:query_canceled, :lock_not_available]
+
+  defp gave_up?(_error), do: false
 
   # By id, with no org filter of its own: these are the definitions the write
   # has just read, and each lock is keyed on its definition's own org. Nothing

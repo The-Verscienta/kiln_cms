@@ -13,7 +13,8 @@ defmodule KilnCMS.CMS.Changes.GuardNewFieldValues do
   (`Changes.CheckExpectedVersion`): it may wait for a sync that is waiting for
   that row. Inside a transaction the caller opened (a release) earlier writes
   already hold rows, and so do the other records of a bulk write, so there it
-  does not wait. An API update is a bulk write of one record, and waits.
+  does not wait. An API update is a bulk write of one record, and waits, from
+  the batch's own hook when that takes locks (`FieldValueLock.ahead/1`).
   """
   use Ash.Resource.Change
 
@@ -28,6 +29,9 @@ defmodule KilnCMS.CMS.Changes.GuardNewFieldValues do
 
   defp guard(changeset, mode) do
     mode = if KilnCMS.Repo.in_transaction?(), do: :try, else: mode
-    Ash.Changeset.before_action(changeset, &FieldValueLock.guard(&1, mode), prepend?: true)
+
+    changeset
+    |> FieldValueLock.mark(mode)
+    |> Ash.Changeset.before_action(&FieldValueLock.guard_marked/1, prepend?: true)
   end
 end

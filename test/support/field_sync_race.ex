@@ -83,37 +83,60 @@ defmodule KilnCMS.Test.FieldSyncRace do
     end)
   end
 
-  @doc "The post as stored, trashed or not. Raises when it is gone."
+  @doc "One draft entry of the dynamic type `type` per map of custom fields, by ascending id."
+  @spec entries!(struct(), [map()], keyword()) :: [struct()]
+  def entries!(type, fields, opts) do
+    unboxed(fn ->
+      fields
+      |> Enum.map(fn _ ->
+        slug = "race-#{System.unique_integer([:positive])}"
+        CMS.create_entry!(%{type_definition_id: type.id, title: "Race", slug: slug}, opts)
+      end)
+      |> Enum.sort_by(& &1.id)
+      |> Enum.zip(fields)
+      |> Enum.map(fn
+        {entry, fields} when fields == %{} -> entry
+        {entry, fields} -> CMS.update_entry!(entry, %{custom_fields: fields}, opts)
+      end)
+    end)
+  end
+
+  @doc "The record as stored, trashed or not. Raises when it is gone."
   @spec row(struct()) :: map()
-  def row(post) do
+  def row(record) do
     %{columns: columns, rows: [row]} =
       unboxed(fn ->
         Repo.query!(
           """
           SELECT state, custom_fields, working_fields, working_base, lock_version, search_text
-            FROM posts WHERE id = $1
+            FROM #{table(record)} WHERE id = $1
           """,
-          [Ecto.UUID.dump!(post.id)]
+          [Ecto.UUID.dump!(record.id)]
         )
       end)
 
     columns |> Enum.map(&String.to_existing_atom/1) |> Enum.zip(row) |> Map.new()
   end
 
-  @doc "Holds `post`'s row `FOR UPDATE` on its own connection until `release/1`."
+  defp table(%resource{}), do: AshPostgres.DataLayer.Info.table(resource)
+
+  @doc "Holds `record`'s row `FOR UPDATE` on its own connection until `release/1`."
   @spec block(struct()) :: {Task.t(), pid(), integer()}
-  def block(post) do
+  def block(record) do
     parent = self()
 
-    task = Task.async(fn -> unboxed(fn -> hold_row(post, parent) end) end)
+    task = Task.async(fn -> unboxed(fn -> hold_row(record, parent) end) end)
 
     assert_receive {:blocking, pid, backend}, 5_000
     {task, pid, backend}
   end
 
-  defp hold_row(post, parent) do
+  defp hold_row(record, parent) do
     Repo.transaction(fn ->
-      Repo.query!("SELECT 1 FROM posts WHERE id = $1 FOR UPDATE", [Ecto.UUID.dump!(post.id)])
+      Repo.query!("SELECT 1 FROM #{table(record)} WHERE id = $1 FOR UPDATE", [
+        Ecto.UUID.dump!(record.id)
+      ])
+
       send(parent, {:blocking, self(), backend()})
       receive do: (:release -> :ok)
     end)
@@ -181,6 +204,38 @@ defmodule KilnCMS.Test.FieldSyncRace do
 
     assert_receive {:writing, backend}, 5_000
     {task, backend}
+  end
+
+  @doc """
+  Runs `fun` in a transaction on its own connection and keeps that open until
+  `finish/1`: a save or a sync part-way through, or a release.
+  """
+  @spec open((-> term())) :: {Task.t(), pid()}
+  def open(fun) do
+    parent = self()
+
+    task = Task.async(fn -> unboxed(fn -> hold_open(fun, parent) end) end)
+    assert_receive {:open, pid}, 10_000
+    {task, pid}
+  end
+
+  # No limit of its own: what waits for it has to be the one to give up.
+  defp hold_open(fun, parent) do
+    Repo.transaction(
+      fn ->
+        result = fun.()
+        send(parent, {:open, self()})
+        receive do: (:finish -> result)
+      end,
+      timeout: :infinity
+    )
+  end
+
+  @doc "Commits an `open/1`: the result of its transaction."
+  @spec finish({Task.t(), pid()}) :: {:ok, term()} | {:error, term()}
+  def finish({task, pid}) do
+    send(pid, :finish)
+    Task.await(task, 10_000)
   end
 
   defp count(sql) do
