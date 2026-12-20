@@ -8,6 +8,7 @@ defmodule KilnCMS.Readback.Template do
   carries can move the request to another host, port or query. Nothing a
   payload or a consumer says ever becomes the address.
   """
+  use Gettext, backend: KilnCMSWeb.Gettext
 
   @placeholders ~w(slug locale id)
 
@@ -32,17 +33,29 @@ defmodule KilnCMS.Readback.Template do
   # `URI.new/1`, not `URI.parse/1`: it refuses a space, a control character or
   # a stray brace instead of carrying it into the request.
   defp parse(address) do
-    with {:error, _part} <- URI.new(address), do: {:error, "must be a valid web address"}
+    with {:error, _part} <- URI.new(address),
+         do: {:error, dgettext_noop("errors", "must be a valid web address")}
   end
 
   defp check_origin(uri, template) do
     cond do
-      uri.scheme != "https" -> {:error, "must start with https://"}
-      uri.host in [nil, ""] -> {:error, "must have a host name"}
-      uri.userinfo -> {:error, "must not contain a user name or password"}
-      uri.port != 443 -> {:error, "must not name a port"}
-      placeholder_in_host?(template) -> {:error, "must not have a placeholder in the host name"}
-      true -> :ok
+      uri.scheme != "https" ->
+        {:error, dgettext_noop("errors", "must start with https://")}
+
+      uri.host in [nil, ""] ->
+        {:error, dgettext_noop("errors", "must have a host name")}
+
+      uri.userinfo ->
+        {:error, dgettext_noop("errors", "must not contain a user name or password")}
+
+      uri.port != 443 ->
+        {:error, dgettext_noop("errors", "must not name a port")}
+
+      placeholder_in_host?(template) ->
+        {:error, dgettext_noop("errors", "must not have a placeholder in the host name")}
+
+      true ->
+        :ok
     end
   end
 
@@ -55,8 +68,8 @@ defmodule KilnCMS.Readback.Template do
 
   defp check_tail(uri) do
     cond do
-      uri.query -> {:error, "must not have a query string"}
-      uri.fragment -> {:error, "must not have a fragment"}
+      uri.query -> {:error, dgettext_noop("errors", "must not have a query string")}
+      uri.fragment -> {:error, dgettext_noop("errors", "must not have a fragment")}
       true -> :ok
     end
   end
@@ -65,7 +78,7 @@ defmodule KilnCMS.Readback.Template do
   defp check_placeholders(template) do
     if String.contains?(template, ["{slug}", "{id}"]),
       do: :ok,
-      else: {:error, "must contain {slug} or {id}"}
+      else: {:error, dgettext_noop("errors", "must contain {slug} or {id}")}
   end
 
   @doc """

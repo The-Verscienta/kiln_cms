@@ -4,6 +4,7 @@ defmodule KilnCMS.CMS.Validations.ReadbackDocumentType do
   name its events carry. Anything else would be a target no event ever matches.
   """
   use Ash.Resource.Validation
+  use Gettext, backend: KilnCMSWeb.Gettext
 
   alias Ash.Error.Changes.InvalidAttribute
   alias KilnCMS.Accounts.Scoping
@@ -20,7 +21,7 @@ defmodule KilnCMS.CMS.Validations.ReadbackDocumentType do
         {:error,
          InvalidAttribute.exception(
            field: :document_type,
-           message: "is not a content type of this site"
+           message: dgettext_noop("errors", "is not a content type of this site")
          )}
   end
 end

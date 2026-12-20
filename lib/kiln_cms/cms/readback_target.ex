@@ -19,6 +19,8 @@ defmodule KilnCMS.CMS.ReadbackTarget do
     authorizers: [Ash.Policy.Authorizer],
     extensions: [AshAdmin.Resource]
 
+  use Gettext, backend: KilnCMSWeb.Gettext
+
   admin do
     resource_group :system
     table_columns [:document_type, :url_template, :withdrawal_condition, :active]
@@ -136,6 +138,9 @@ defmodule KilnCMS.CMS.ReadbackTarget do
   end
 
   identities do
-    identity :unique_endpoint_type, [:endpoint_id, :document_type]
+    identity :unique_endpoint_type, [:endpoint_id, :document_type] do
+      field_names [:document_type]
+      message dgettext_noop("errors", "already has a page address for this endpoint")
+    end
   end
 end

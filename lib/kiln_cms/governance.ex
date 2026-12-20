@@ -387,6 +387,7 @@ defmodule KilnCMS.Governance do
       %{item: %{type, id, title, slug, state, published_at},
         timeline: [event],           # newest first
         lost_retractions: [map],     # KilnCMS.Webhooks.lost_retractions/3 (#1926)
+        readback_checks: [map],      # what consumer pages showed, newest first (#3951)
         publishes: [DateTime],       # publish points, newest first (for #338 links)
         transitions: [transition],   # one row per state transition, newest first (#1928)
         chain: verdict,              # KilnCMS.Governance.Chain.verdict/0
@@ -461,6 +462,13 @@ defmodule KilnCMS.Governance do
         # whose ledger it is.
         lost_retractions:
           KilnCMS.Webhooks.lost_retractions(to_string(ct.type), record.id, record.org_id),
+        # What each approved consumer page showed after a publish, a live edit
+        # or a withdrawal (#3951). Beside the transitions and not in them: a
+        # live edit is checked too, and is no transition.
+        readback_checks:
+          to_string(ct.type)
+          |> KilnCMS.Readback.for_document(record.id, record.org_id)
+          |> Enum.map(&describe_readback/1),
         publishes: for(e <- timeline, e.publish?, do: e.at),
         # One row per state transition with what became of it on the delivery
         # path (#1928): its approver, its propagation record, its `?as_of=`
@@ -884,6 +892,51 @@ defmodule KilnCMS.Governance do
         end)
     }
   end
+
+  # A read-back check flattened for display and export (#3951). `outcome` is
+  # what became of it, decided by `settled_at`; `state` is the raw column, which
+  # a check that ended without an answer keeps as it was.
+  #
+  # `address_last_showed` is not a result. It is what the page last said about
+  # its address, kept for judging a later withdrawal's 404: a withdrawal that
+  # was verified reads `not_shown`.
+  defp describe_readback(check) do
+    %{
+      id: check.id,
+      kind: check.kind,
+      event: check.event,
+      endpoint_id: check.endpoint_id,
+      # Masked (#2245), as in `describe_propagation/1`. The page's address is
+      # shown whole: it is a public page, approved by an admin of the site.
+      endpoint_url: readback_endpoint(check),
+      page_url: check.url,
+      expected_revision: check.expected_revision,
+      withdrawal_condition: check.withdrawal_condition,
+      transitioned_at: check.transitioned_at,
+      acknowledged_at: check.acknowledged_at,
+      outcome: KilnCMS.Readback.outcome(check),
+      state: check.state,
+      verified_at: check.verified_at,
+      settled_at: check.settled_at,
+      next_look_at: check.next_look_at,
+      elapsed: KilnCMS.Readback.elapsed(check),
+      looks: check.looks,
+      observations:
+        Enum.map(
+          check.observations,
+          &Map.take(&1, [:at, :state, :reason, :http_status, :seen_revision, :queue_delay_ms])
+        ),
+      address_last_showed: check.last_evidence
+    }
+  end
+
+  defp readback_endpoint(%{endpoint: %{url: url}}) when is_binary(url),
+    do: KilnCMS.Webhooks.display_url(url)
+
+  defp readback_endpoint(%{delivery: %{endpoint_url: url}}) when is_binary(url),
+    do: KilnCMS.Webhooks.display_url(url)
+
+  defp readback_endpoint(_check), do: nil
 
   @doc false
   # The chain's verdict on ONE version (#1928): the document's own verdict

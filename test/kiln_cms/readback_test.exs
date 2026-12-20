@@ -878,6 +878,18 @@ defmodule KilnCMS.ReadbackTest do
       assert nights(seeded) == List.duplicate([:seen, :moved_again, :back_again], 2)
     end
 
+    @tag document_id: "22222222-2222-4222-8222-222222222222"
+    test "no address counts as one address", ctx do
+      seeded = [
+        seen: ctx.seed.(1, %{state: :verified, last_evidence: :shown}),
+        unknown: ctx.seed.(2, %{url: nil}),
+        unknown_again: ctx.seed.(3, %{url: nil}),
+        known: ctx.seed.(4, %{})
+      ]
+
+      assert nights(seeded) == List.duplicate([:seen, :unknown_again, :known], 2)
+    end
+
     test "a withdrawal still being looked at does not cost it the sighting", ctx do
       seeded = [
         seen: ctx.seed.(1, %{state: :verified, last_evidence: :shown}),
@@ -893,6 +905,120 @@ defmodule KilnCMS.ReadbackTest do
       assert nights(seeded) == List.duplicate([:seen, :withdrawn], 2)
     end
   end
+
+  # Two openings of one document at the same moment, on two processes: `inside`
+  # runs whole after the outer one has read the document's checks and before it
+  # writes its own.
+  describe "two changes dispatched at the same moment" do
+    setup ctx do
+      page = page!(ctx.admin)
+      first = seed_revision(page, DateTime.add(page.updated_at, 1, :second))
+      second = seed_revision(first, DateTime.add(page.updated_at, 2, :second))
+      %{page: page, first: first, second: second}
+    end
+
+    defp open_edit(page, deliveries) do
+      Readback.open("page.updated", transition(page, :update), page.org_id, deliveries, nil)
+      deliveries
+    end
+
+    defp interleave(outer, inside) do
+      on_next_open(inside)
+      outer.()
+    end
+
+    defp open_deliveries(page),
+      do: for(check <- checks_of(page), is_nil(check.settled_at), do: check.delivery_id)
+
+    test "leave one open check, the newer, when that one wrote last", ctx do
+      older = fn -> open_edit(ctx.first, [delivery!(ctx)]) end
+      [newer] = interleave(fn -> open_edit(ctx.second, [delivery!(ctx)]) end, older)
+      assert open_deliveries(ctx.page) == [newer.id]
+    end
+
+    test "and when the older one did", ctx do
+      newer = [delivery!(ctx)]
+
+      interleave(fn -> open_edit(ctx.first, [delivery!(ctx)]) end, fn ->
+        open_edit(ctx.second, newer)
+      end)
+
+      assert open_deliveries(ctx.page) == Enum.map(newer, & &1.id)
+    end
+
+    test "the older one makes no look that could be ignored later", ctx do
+      [older] =
+        interleave(fn -> open_edit(ctx.first, [delivery!(ctx)]) end, fn ->
+          open_edit(ctx.second, [delivery!(ctx)])
+        end)
+
+      Readback.acknowledged(older, DateTime.utc_now())
+      check = Enum.find(checks(), &(&1.delivery_id == older.id))
+      assert %{state: :superseded, acknowledged_at: nil} = check
+
+      serve({404, ""})
+      assert {:ok, %{looks: 0, last_evidence: nil}} = look(check)
+      refute_received {:looked, _conn}
+    end
+
+    test "each consumer keeps its check of the newer", ctx do
+      other = endpoint!(ctx.admin, %{url: "https://second.test/hook"})
+      target!(other, ctx.admin)
+      both = fn -> [delivery!(ctx), delivery!(ctx, %{endpoint_id: other.id})] end
+      newer = both.()
+
+      interleave(fn -> open_edit(ctx.first, both.()) end, fn -> open_edit(ctx.second, newer) end)
+
+      assert Enum.sort(open_deliveries(ctx.page)) == newer |> Enum.map(& &1.id) |> Enum.sort()
+    end
+
+    test "an edit overtaken by the withdrawal leaves the withdrawal's check alone", ctx do
+      interleave(fn -> open_edit(ctx.second, [delivery!(ctx)]) end, fn ->
+        CMS.unpublish_page!(ctx.second, %{}, actor: ctx.admin)
+      end)
+
+      assert [%{kind: :withdraw, state: :waiting}] =
+               Enum.filter(checks_of(ctx.page), &is_nil(&1.settled_at))
+    end
+
+    test "the row decides over a clock that stepped back", ctx do
+      # `first` is what the document is now, and the other claims to be newer.
+      seed_revision(ctx.second, ctx.first.updated_at)
+      current = [delivery!(ctx)]
+
+      interleave(fn -> open_edit(ctx.second, [delivery!(ctx)]) end, fn ->
+        open_edit(ctx.first, current)
+      end)
+
+      assert open_deliveries(ctx.page) == Enum.map(current, & &1.id)
+    end
+  end
+
+  # Run `fun` in this process when the next read-back check is about to be
+  # written: after `open_now/1`'s first reads, before its own transaction.
+  defp on_next_open(fun) do
+    id = "readback-seam-#{System.unique_integer([:positive])}"
+    Process.put(id, :armed)
+
+    :ok =
+      :telemetry.attach(id, [:ash, :cms, :create, :start], &__MODULE__.run_seam/4, {
+        self(),
+        id,
+        fun
+      })
+
+    on_exit(fn -> :telemetry.detach(id) end)
+  end
+
+  @doc false
+  def run_seam(_event, _measurements, %{resource: CMS.ReadbackCheck}, {pid, id, fun}) do
+    if self() == pid and Process.get(id) == :armed do
+      Process.put(id, :fired)
+      fun.()
+    end
+  end
+
+  def run_seam(_event, _measurements, _metadata, _config), do: :ok
 
   defp transition(page, kind \\ :publish) do
     %{

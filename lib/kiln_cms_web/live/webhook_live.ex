@@ -33,8 +33,17 @@ defmodule KilnCMSWeb.WebhookLive do
   Choosing Slack limits the picker to the security events and ticks them all.
   A Slack row wears a badge and shows no signing secret or Rotate secret:
   Slack checks no signature, so the URL is the credential.
+
+  ## Page checks (#3951)
+
+  Each Kiln-format endpoint lists the page addresses approved for read-back
+  checks (`KilnCMSWeb.WebhookLive.ReadbackTargets`), one per content type.
+  Saving one is the approval, so each event re-reads its endpoint or target as
+  this admin on this site, and the resource's policy has the last word.
   """
   use KilnCMSWeb, :live_view
+
+  import KilnCMSWeb.WebhookLive.ReadbackTargets, only: [readback_targets: 1]
 
   alias KilnCMS.CMS
   alias KilnCMS.CMS.WebhookEndpoint
@@ -51,6 +60,8 @@ defmodule KilnCMSWeb.WebhookLive do
      |> assign(:available_events, WebhookEndpoint.events(socket.assigns.current_org.id))
      |> assign(:default_events, WebhookEndpoint.default_events(socket.assigns.current_org))
      |> assign(:edit, nil)
+     |> assign(:readback_edit, nil)
+     |> assign(:content_types, CMS.ContentTypes.options(socket.assigns.current_org))
      |> assign(:revealed, MapSet.new())
      |> assign(:rotated, MapSet.new())
      |> assign(:revealed_urls, MapSet.new())
@@ -369,6 +380,162 @@ defmodule KilnCMSWeb.WebhookLive do
     {:noreply, assign(socket, :edit, nil)}
   end
 
+  # --- page checks (#3951) -----------------------------------------------------
+
+  # One form at a time, on the endpoint it was opened for.
+  def handle_event("add_readback", %{"id" => id}, socket) when is_binary(id) do
+    %{actor: actor, current_org: org} = socket.assigns
+
+    socket =
+      case CMS.get_webhook_endpoint(id, actor: actor, tenant: org) do
+        {:ok, endpoint} ->
+          assign(socket, :readback_edit, %{
+            endpoint_id: endpoint.id,
+            target_id: nil,
+            form: readback_form(endpoint, actor, org)
+          })
+
+        {:error, _error} ->
+          socket
+          |> assign(:readback_edit, nil)
+          |> load_endpoints()
+          |> put_flash(:error, gettext("That webhook no longer exists."))
+      end
+
+    {:noreply, socket}
+  end
+
+  def handle_event("edit_readback", %{"id" => id}, socket) when is_binary(id) do
+    %{actor: actor, current_org: org} = socket.assigns
+
+    {:noreply,
+     with_readback_target(socket, id, fn target ->
+       assign(socket, :readback_edit, %{
+         endpoint_id: target.endpoint_id,
+         target_id: target.id,
+         form: readback_form(target, actor, org)
+       })
+     end)}
+  end
+
+  def handle_event("cancel_readback", _params, socket),
+    do: {:noreply, assign(socket, :readback_edit, nil)}
+
+  def handle_event(
+        "validate_readback",
+        %{"readback" => params},
+        %{assigns: %{readback_edit: %{form: form} = edit}} = socket
+      )
+      when is_map(params) do
+    form = AshPhoenix.Form.validate(form, readback_params(params, edit))
+    {:noreply, assign(socket, :readback_edit, %{edit | form: form})}
+  end
+
+  def handle_event(
+        "save_readback",
+        %{"readback" => params},
+        %{assigns: %{readback_edit: %{form: form} = edit}} = socket
+      )
+      when is_map(params) do
+    case AshPhoenix.Form.submit(form, params: readback_params(params, edit)) do
+      {:ok, _target} ->
+        {:noreply,
+         socket
+         |> assign(:readback_edit, nil)
+         |> load_endpoints()
+         # The refusal of an earlier try, if it is still showing.
+         |> clear_flash(:error)
+         |> put_flash(:info, gettext("Page address saved."))}
+
+      {:error, form} ->
+        {:noreply,
+         socket
+         |> assign(:readback_edit, %{edit | form: form})
+         |> put_flash(:error, gettext("Couldn't save that page address."))}
+    end
+  end
+
+  # The form was closed, or its page is older than this one.
+  def handle_event(event, _params, socket) when event in ["validate_readback", "save_readback"],
+    do: {:noreply, socket}
+
+  def handle_event("toggle_readback", %{"id" => id}, socket) when is_binary(id) do
+    %{actor: actor, current_org: org} = socket.assigns
+
+    {:noreply,
+     with_readback_target(socket, id, fn target ->
+       case CMS.update_readback_target(target, %{active: not target.active},
+              actor: actor,
+              tenant: org
+            ) do
+         {:ok, _target} ->
+           load_endpoints(socket)
+
+         {:error, _error} ->
+           put_flash(socket, :error, gettext("Couldn't save that page address."))
+       end
+     end)}
+  end
+
+  def handle_event("remove_readback", %{"id" => id}, socket) when is_binary(id) do
+    %{actor: actor, current_org: org} = socket.assigns
+
+    {:noreply,
+     with_readback_target(socket, id, fn target ->
+       case CMS.destroy_readback_target(target, actor: actor, tenant: org) do
+         :ok ->
+           socket
+           |> assign(:readback_edit, nil)
+           |> load_endpoints()
+           |> put_flash(:info, gettext("Page address removed."))
+
+         {:error, _error} ->
+           put_flash(socket, :error, gettext("Couldn't remove that page address."))
+       end
+     end)}
+  end
+
+  # The id comes from the client, so the target is re-read as this admin on this
+  # site: another site's, or one removed since the page was drawn, is no target.
+  defp with_readback_target(socket, id, fun) do
+    case CMS.get_readback_target(id,
+           actor: socket.assigns.actor,
+           tenant: socket.assigns.current_org
+         ) do
+      {:ok, target} ->
+        fun.(target)
+
+      {:error, _error} ->
+        socket
+        |> assign(:readback_edit, nil)
+        |> load_endpoints()
+        |> put_flash(:error, gettext("That page address no longer exists."))
+    end
+  end
+
+  # The endpoint is the one the form was opened for, never one the browser names.
+  defp readback_params(params, %{target_id: nil, endpoint_id: endpoint_id}),
+    do: Map.put(params, "endpoint_id", endpoint_id)
+
+  defp readback_params(params, _edit), do: params
+
+  defp readback_form(%WebhookEndpoint{id: id}, actor, org) do
+    CMS.ReadbackTarget
+    |> AshPhoenix.Form.for_create(:create,
+      actor: actor,
+      tenant: org,
+      as: "readback",
+      params: %{"endpoint_id" => id}
+    )
+    |> to_form()
+  end
+
+  defp readback_form(%CMS.ReadbackTarget{} = target, actor, org) do
+    target
+    |> AshPhoenix.Form.for_update(:update, actor: actor, tenant: org, as: "readback")
+    |> to_form()
+  end
+
   # --- data ------------------------------------------------------------------
 
   # A revealed secret stays revealed across a refresh only while its endpoint
@@ -430,8 +597,16 @@ defmodule KilnCMSWeb.WebhookLive do
 
     listed = MapSet.new(endpoints, & &1.id)
 
+    readback_targets =
+      CMS.list_readback_targets!(
+        actor: socket.assigns.actor,
+        tenant: socket.assigns.current_org,
+        query: [sort: [document_type: :asc]]
+      )
+
     socket
     |> assign(:endpoints, endpoints)
+    |> assign(:readback_targets, Enum.group_by(readback_targets, & &1.endpoint_id))
     |> update(:revealed, &MapSet.intersection(&1, listed))
     |> update(:rotated, &MapSet.intersection(&1, listed))
     |> update(:revealed_urls, &MapSet.intersection(&1, listed))
@@ -920,6 +1095,16 @@ defmodule KilnCMSWeb.WebhookLive do
                   </p>
                 </div>
               </form>
+
+              <%!-- A Slack endpoint hears about no content, so there is no page
+                   to look at. --%>
+              <.readback_targets
+                :if={endpoint.format == :kiln && !editing?(@edit, endpoint.id)}
+                endpoint={endpoint}
+                targets={Map.get(@readback_targets, endpoint.id, [])}
+                types={@content_types}
+                edit={@readback_edit}
+              />
 
               <.form
                 :if={editing?(@edit, endpoint.id)}

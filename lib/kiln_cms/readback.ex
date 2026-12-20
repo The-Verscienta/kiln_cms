@@ -33,6 +33,18 @@ defmodule KilnCMS.Readback do
   anonymous reader would see it. Not the order events arrive in, and not their
   timestamps: those only tell two edits of a still-live document apart.
 
+  Two openings of one document can run at the same moment on two processes,
+  each reading before the other has written. So each reads the document's checks
+  again after writing its own and ends the ones that are not the current
+  question (`end_overtaken/3`); whichever writes last sees both.
+
+  ## What is reported
+
+  `for_document/3` is one document's checks, for the governance trail, and
+  `summary/2` a site's over a window. Whether a check is still going is
+  `settled_at`'s to say, never the state's: `outcome/1`. Each check that settles
+  emits `telemetry_event/0`.
+
   ## Never in the way
 
   Opening runs after the commit (`KilnCMS.AfterCommit`), and nothing here
@@ -47,6 +59,7 @@ defmodule KilnCMS.Readback do
   alias KilnCMS.CMS
   alias KilnCMS.CMS.ReadbackCheck
   alias KilnCMS.CMS.WebhookEndpoint
+  alias KilnCMS.Propagation
   alias KilnCMS.Readback.Judge
   alias KilnCMS.Readback.OpenWorker
   alias KilnCMS.Readback.Template
@@ -88,6 +101,8 @@ defmodule KilnCMS.Readback do
   # See `too_old?/1`. Over the looks' two hours, the six a busy node may add and
   # the three before `Oban.Lifeline` gives back a dead node's job.
   @max_age_hours 24
+
+  @event [:kiln_cms, :readback, :settled]
 
   # ── Opening ────────────────────────────────────────────────────────────────
 
@@ -205,6 +220,8 @@ defmodule KilnCMS.Readback do
           opens?(place, transition) do
         open_check(opening, type, delivery, target, place, earlier)
       end
+
+      if place == :current, do: end_overtaken(type, transition.document_id, org_id)
     end
 
     :ok
@@ -262,6 +279,51 @@ defmodule KilnCMS.Readback do
     :ok
   end
 
+  # The checks of the document as they are now, this opening's own included,
+  # down to the one per target that asks the current question. Two that both
+  # stayed open would answer out of turn: the older one's later 404 would be
+  # ignored by `proven?/1`, which goes by the order of the transitions.
+  defp end_overtaken(type, document_id, org_id) do
+    row = live_row(type, document_id, org_id)
+
+    {withdrawals, live} =
+      document_id
+      |> checks_of(org_id, [])
+      |> Enum.reject(&(&1.state == :superseded))
+      |> Enum.split_with(&(&1.kind == :withdraw))
+
+    {asked, moot} = if row, do: {live, withdrawals}, else: {withdrawals, live}
+
+    for check <- moot ++ overtaken(asked, row), is_nil(check.settled_at), do: supersede(check)
+
+    :ok
+  end
+
+  # A withdrawal that settled earlier says nothing about this one: which of the
+  # two is the newer is a clock's word, and that never ends a withdrawal's
+  # check (`place/3`). Between two still open it may: they ask the same.
+  defp overtaken(asked, row) do
+    asked = Enum.reject(asked, &(&1.kind == :withdraw and &1.settled_at))
+    newest = Enum.max_by(asked, &rank(&1, row), fn -> nil end)
+
+    current =
+      asked
+      |> Enum.filter(&(&1.expected_revision == newest.expected_revision))
+      |> Enum.group_by(& &1.target_id)
+      |> MapSet.new(fn {_target_id, checks} -> Enum.max_by(checks, &rank(&1, row)).id end)
+
+    Enum.reject(asked, &MapSet.member?(current, &1.id))
+  end
+
+  # The document's row decides when it can; then the revision, then the moment
+  # of dispatch. The id only makes two processes choose alike.
+  defp rank(check, row) do
+    {not is_nil(row) and check.expected_revision == row.updated_at,
+     DateTime.to_unix(check.expected_revision, :microsecond),
+     DateTime.to_unix(check.transitioned_at, :microsecond),
+     DateTime.to_unix(check.inserted_at, :microsecond), check.id}
+  end
+
   defp open_check(opening, type, delivery, target, place, earlier) do
     %{transition: transition, org_id: org_id} = opening
 
@@ -286,6 +348,8 @@ defmodule KilnCMS.Readback do
         },
         opts(org_id)
       )
+
+    report_settled(check)
 
     # The delivery may have finished before its check existed, and then nobody
     # else will say so. Read after the insert, so one of the two always sees
@@ -401,11 +465,14 @@ defmodule KilnCMS.Readback do
           |> Ash.Query.select([
             :id,
             :org_id,
+            :target_id,
             :kind,
             :state,
             :expected_revision,
             :seen_revision,
-            :settled_at
+            :transitioned_at,
+            :settled_at,
+            :inserted_at
           ])
       ] ++ read_opts(org_id)
     )
@@ -549,6 +616,12 @@ defmodule KilnCMS.Readback do
   with one, and was not seen again after the republish, is not proven. Nor is a
   move excused for never having been looked at.
 
+  The order is the one the transitions were dispatched in, by the clock of the
+  node that dispatched each. Two nodes whose clocks are further apart than two
+  changes of a document can put those two the wrong way round, here and in what
+  the prune keeps; nothing recorded could tell. Nodes are expected to keep their
+  clocks in step.
+
   The prune keeps what this reads (`KilnCMS.CMS.ReadbackCheck`); change the two
   together.
   """
@@ -631,6 +704,142 @@ defmodule KilnCMS.Readback do
     List.first(trashed)
   end
 
+  # ── Reporting ──────────────────────────────────────────────────────────────
+
+  @doc """
+  What became of `check`: `:in_progress` while more may happen, `:no_answer`
+  when it was settled before any look was finished
+  (`KilnCMS.Readback.SweepWorker`), and otherwise its state.
+  """
+  @spec outcome(struct()) :: atom() | KilnCMS.Types.UnknownAtom.t()
+  def outcome(%{settled_at: nil}), do: :in_progress
+  def outcome(%{state: state}) when state in [:waiting, :acknowledged], do: :no_answer
+  def outcome(%{state: state}), do: state
+
+  @doc """
+  How long the page took to be right, in milliseconds from the transition, as
+  the range it is known to: `from_ms` is the last look that showed it was not
+  right yet (0 when none did) and `to_ms` the look that verified it. Nil for a
+  check that was not verified.
+  """
+  @spec elapsed(struct()) :: %{from_ms: non_neg_integer(), to_ms: non_neg_integer()} | nil
+  def elapsed(%{verified_at: %DateTime{} = verified_at} = check) do
+    since = fn at -> max(DateTime.diff(at, check.transitioned_at, :millisecond), 0) end
+    %{from_ms: since.(check.last_stale_at || check.transitioned_at), to_ms: since.(verified_at)}
+  end
+
+  def elapsed(_check), do: nil
+
+  @doc """
+  Every read-back check of one document, newest transition first, each with its
+  endpoint and delivery loaded for their addresses. `type` is the public type
+  name. Read as the webhook pipeline's actor, whose record it is, and **fails
+  closed**: a lost grant raises rather than reading as "never checked".
+  """
+  @spec for_document(String.t(), Ash.UUID.t(), Ash.ToTenant.t()) :: [struct()]
+  def for_document(type, id, org) do
+    CMS.list_readback_checks!(
+      [
+        query:
+          ReadbackCheck
+          |> Ash.Query.filter(document_type == ^type and document_id == ^id)
+          |> Ash.Query.sort(transitioned_at: :desc, inserted_at: :desc)
+          |> Ash.Query.load(
+            endpoint: Ash.Query.select(WebhookEndpoint, [:url]),
+            # The copy of the address that outlives the endpoint (#2330).
+            delivery: Ash.Query.select(CMS.WebhookDelivery, [:endpoint_url])
+          )
+      ] ++ read_opts(org)
+    )
+  end
+
+  @doc """
+  The read-back numbers for `org` over a window, per check (one approved page
+  address, one change):
+
+      %{kind, since, verified, p50_ms, p95_ms, max_ms, in_progress, unresolved,
+        unresolved_by, superseded}
+
+  The percentiles are nearest-rank over the verified checks alone, from the
+  transition to the look that verified the page. That is an upper bound: the
+  page became right some time since the look before. `unresolved` counts the
+  checks that ended any other way, split by `outcome/1` in `unresolved_by`;
+  they, the ones `in_progress` and the `superseded` are never part of a
+  percentile.
+
+  Options: `kind` (`:withdraw`, the default, `:publish` or `:update`), `since`
+  (default 7 days ago), by the time of the transition.
+  """
+  @spec summary(Ash.ToTenant.t(), keyword()) :: map()
+  def summary(org, opts \\ []) do
+    kind = Keyword.get(opts, :kind, :withdraw)
+    since = Keyword.get_lazy(opts, :since, fn -> DateTime.add(DateTime.utc_now(), -7, :day) end)
+
+    checks =
+      CMS.list_readback_checks!(
+        [
+          query:
+            ReadbackCheck
+            |> Ash.Query.filter(kind == ^kind and transitioned_at >= ^since)
+            |> Ash.Query.select([:state, :settled_at, :verified_at, :transitioned_at])
+        ] ++ read_opts(org)
+      )
+
+    by_outcome = Enum.group_by(checks, &outcome/1)
+    times = by_outcome |> Map.get(:verified, []) |> Enum.map(&took_ms/1) |> Enum.sort()
+
+    unresolved =
+      by_outcome
+      |> Map.drop([:verified, :in_progress, :superseded])
+      |> Map.new(fn {outcome, checks} -> {outcome, length(checks)} end)
+
+    %{
+      kind: kind,
+      since: since,
+      verified: length(times),
+      p50_ms: Propagation.nearest_rank(times, 50),
+      p95_ms: Propagation.nearest_rank(times, 95),
+      max_ms: List.last(times),
+      in_progress: length(Map.get(by_outcome, :in_progress, [])),
+      unresolved: unresolved |> Map.values() |> Enum.sum(),
+      unresolved_by: unresolved,
+      superseded: length(Map.get(by_outcome, :superseded, []))
+    }
+  end
+
+  defp took_ms(check),
+    do: max(DateTime.diff(check.verified_at, check.transitioned_at, :millisecond), 0)
+
+  @doc "The telemetry event a check emits when it settles."
+  @spec telemetry_event() :: [atom()]
+  def telemetry_event, do: @event
+
+  @doc false
+  # Once per check, from whichever write settled it: every one of them filters
+  # on `settled_at`. After the commit when there is one to wait for.
+  #
+  # `elapsed_ms` is left out, not nil, when the page was not verified
+  # (`KilnCMS.Propagation` does the same, for the reporters that read it).
+  @spec report_settled(struct()) :: :ok
+  def report_settled(%{settled_at: nil}), do: :ok
+
+  def report_settled(check) do
+    outcome = outcome(check)
+
+    measurements =
+      if outcome == :verified, do: %{count: 1, elapsed_ms: took_ms(check)}, else: %{count: 1}
+
+    KilnCMS.AfterCommit.run(fn ->
+      :telemetry.execute(@event, measurements, %{
+        kind: check.kind,
+        state: outcome,
+        org_id: check.org_id
+      })
+    end)
+
+    :ok
+  end
+
   # ── Plumbing ───────────────────────────────────────────────────────────────
 
   @doc false
@@ -645,7 +854,7 @@ defmodule KilnCMS.Readback do
 
   # A stale record is one somebody else settled first, which is what its
   # filter is for.
-  defp settled_or_raise({:ok, _check}), do: :ok
+  defp settled_or_raise({:ok, check}), do: report_settled(check)
   defp settled_or_raise({:error, error}), do: if(stale?(error), do: :ok, else: raise(error))
 
   @doc false

@@ -213,6 +213,21 @@ defmodule KilnCMSWeb.Telemetry do
         description: "Webhook deliveries of a transition that were given up on"
       ),
 
+      # Read-back checks (#3951): what consumers' pages showed after a webhook
+      # was acknowledged, one event per check when it settles. `elapsed_ms` is
+      # on the verified ones only, and an upper bound (see
+      # `KilnCMS.Readback.summary/2`). Not tagged by site: that is unbounded.
+      counter("kiln_cms.readback.settled.count",
+        tags: [:kind, :state],
+        description:
+          "Read-back checks settled, by how they ended (no_answer = before any look was finished)"
+      ),
+      distribution("kiln_cms.readback.settled.elapsed_ms",
+        unit: :millisecond,
+        tags: [:kind],
+        description: "Transition to the look that saw it on the consumer's page"
+      ),
+
       # Delivery / cache / firing Metrics (#206)
       counter("kiln_cms.cache.content.count",
         tags: [:result],
