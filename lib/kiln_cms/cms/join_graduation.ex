@@ -74,6 +74,7 @@ defmodule KilnCMS.CMS.JoinGraduation do
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.CMS.Errors.TargetStillConnected
   alias KilnCMS.CMS.FieldDefinition
+  alias KilnCMS.CMS.FieldValueLock
 
   @domain_namespace KilnCMS.CMS
 
@@ -563,7 +564,12 @@ defmodule KilnCMS.CMS.JoinGraduation do
     end
   end
 
+  # Each definition and its field lock BEFORE the table: the destroy's value
+  # sync takes both, and a content save that holds the field lock goes on to
+  # write its edges (`KilnCMS.CMS.FieldValueLock`, "The lock order"). The
+  # definitions are read again afterwards, as they are now.
   defp retire_locked(spec, opts) do
+    spec |> definitions_by_org() |> Enum.map(&elem(&1, 1)) |> FieldValueLock.lock_fields()
     KilnCMS.Repo.query!("LOCK TABLE content_links IN SHARE MODE")
 
     definitions = definitions_by_org(spec)

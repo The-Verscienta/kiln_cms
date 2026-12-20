@@ -289,6 +289,18 @@ defmodule KilnCMS.CMS.JoinGraduationTest do
       assert {:ok, _field} = find_field(ctx)
     end
 
+    # A content save takes the field's lock and then writes its edges, so the
+    # other way round the two could wait for each other (#3875).
+    test "locks the field before it locks the edges", ctx do
+      copy!(ctx.spec)
+
+      {{:ok, :retired, _reports}, queries} =
+        KilnCMS.Test.QueryCounting.queries(fn -> JoinGraduation.retire(ctx.spec) end)
+
+      at = fn text -> Enum.find_index(queries, &String.contains?(&1.sql, text)) end
+      assert at.("SELECT pg_advisory_xact_lock(") < at.("LOCK TABLE content_links")
+    end
+
     test "once the copy is complete, deletes the field, its values and its edges", ctx do
       copy!(ctx.spec)
 

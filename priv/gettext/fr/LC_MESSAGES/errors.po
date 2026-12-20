@@ -170,6 +170,11 @@ msgstr "(copie de travail) %{message}"
 msgid "Slack endpoints can only receive security events"
 msgstr "les endpoints Slack ne peuvent recevoir que des événements de sécurité"
 
+#: lib/kiln_cms/cms/field_value_lock.ex
+#, elixir-autogen, elixir-format
+msgid "The fields of this content type were changed while you were saving. Save again."
+msgstr "Les champs de ce type de contenu ont été modifiés pendant l’enregistrement. Enregistrez à nouveau."
+
 #: lib/kiln_cms/backups/destination_config/validations/adapter_settings.ex
 #, elixir-autogen, elixir-format
 msgid "an SFTP destination stays disabled until its host key is confirmed"

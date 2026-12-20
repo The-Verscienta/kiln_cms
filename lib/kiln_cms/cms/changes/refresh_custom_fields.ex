@@ -19,7 +19,8 @@ defmodule KilnCMS.CMS.Changes.RefreshCustomFields do
     3. only then read the definitions again, in a later statement, which sees
        everything that committed before the lock was granted;
     4. re-derive the computed fields from the two
-       (`ApplyCustomFields.refresh_from_row/2`).
+       (`ApplyCustomFields.refresh_from_row/2`). A first value for a field that
+       is being changed right now is left out (`FieldValueLock.settle/1`).
 
   It never refuses: a publish has to happen. A row that is gone (or in the
   trash) is left to the action's own filters, and an `expected_lock_version`
@@ -35,6 +36,7 @@ defmodule KilnCMS.CMS.Changes.RefreshCustomFields do
   require Ash.Query
 
   alias KilnCMS.CMS.Changes.ApplyCustomFields
+  alias KilnCMS.CMS.FieldValueLock
 
   @impl true
   def change(changeset, _opts, _context),
@@ -52,8 +54,14 @@ defmodule KilnCMS.CMS.Changes.RefreshCustomFields do
     |> Ash.read_one(authorize?: false, tenant: org_id)
     |> case do
       {:ok, nil} -> changeset
-      {:ok, row} -> ApplyCustomFields.refresh_from_row(changeset, row.custom_fields)
+      {:ok, row} -> refresh_from(changeset, row)
       {:error, error} -> Ash.Changeset.add_error(changeset, error)
     end
+  end
+
+  defp refresh_from(changeset, row) do
+    changeset
+    |> ApplyCustomFields.refresh_from_row(row.custom_fields)
+    |> FieldValueLock.settle()
   end
 end

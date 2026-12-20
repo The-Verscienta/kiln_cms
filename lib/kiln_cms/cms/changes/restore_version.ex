@@ -95,6 +95,7 @@ defmodule KilnCMS.CMS.Changes.RestoreVersion do
   require Ash.Query
 
   alias KilnCMS.CMS.Changes.ApplyCustomFields
+  alias KilnCMS.CMS.FieldValueLock
   alias KilnCMS.CMS.FormerNames
   alias KilnCMS.CMS.Validations
   alias KilnCMS.CMS.VersionFields
@@ -116,7 +117,16 @@ defmodule KilnCMS.CMS.Changes.RestoreVersion do
     # binding (#954), keyed on the action name `:restore_version` rather than
     # any flag we set — the action is `accept []` with only a `version_id`, so
     # the tree it writes is wholly our own vetted history. Nothing to mark here.
-    Ash.Changeset.before_action(changeset, &plan(&1, version_id, context).changeset)
+    #
+    # The guard (#3875) is here and not in `plan/3`: a preview writes nothing.
+    # It only tries the field locks, as this runs after hooks that may have
+    # locked the row.
+    Ash.Changeset.before_action(changeset, fn changeset ->
+      changeset
+      |> plan(version_id, context)
+      |> Map.fetch!(:changeset)
+      |> FieldValueLock.guard(:try)
+    end)
   end
 
   defmodule Plan do

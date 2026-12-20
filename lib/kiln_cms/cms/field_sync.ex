@@ -1196,12 +1196,29 @@ defmodule KilnCMS.CMS.FieldSync do
   end
 
   defp in_transaction(report, scope, apply?) do
+    report.ops |> Enum.filter(&rewrites_values?/1) |> Enum.map(& &1.existing) |> lock_fields()
+
     case run_ops(report.ops, scope) do
       {:ok, ids} when apply? -> ids
       {:ok, _ids} -> Repo.rollback(:dry_run)
       {:error, errors} -> Repo.rollback({:errors, errors})
     end
   end
+
+  # Every field whose stored values this import rewrites, locked up front and
+  # in one order: taken one by one in the file's order, after rows an earlier
+  # field rewrote, they could wait for a content save or another import that
+  # waits for this one (`KilnCMS.CMS.FieldValueLock`, "The lock order").
+  defp lock_fields(definitions), do: KilnCMS.CMS.FieldValueLock.lock_fields(definitions)
+
+  # `multiple` may change without the file naming it (`Changes.ClearMultiple`
+  # on a type change).
+  defp rewrites_values?(%{kind: :field, op: :delete}), do: true
+
+  defp rewrites_values?(%{kind: :field, op: :update, changes: changes}),
+    do: Enum.any?(["name", "field_type", "multiple"], &Map.has_key?(changes, &1))
+
+  defp rewrites_values?(_op), do: false
 
   defp run_ops(ops, scope) do
     # `section_layouts: :deferred`: a field write leaves the layouts alone

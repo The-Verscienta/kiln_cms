@@ -672,6 +672,7 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
     |> Ash.Changeset.force_change_attribute(:custom_fields, cleaned)
     |> stash(all_defs)
     |> stash_held(held -- stale)
+    |> stash_written(all_defs ++ held)
     |> stash_supplied(supplied)
     |> stash_defaulted(defaulted)
     |> note_dropped(dropped)
@@ -786,7 +787,7 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   # diff, no phantom "changed" attribute for anything downstream to react to.
   defp refresh_computed(changeset) do
     {defs, held} = scope_for(changeset)
-    changeset = changeset |> stash(defs) |> stash_held(held)
+    changeset = changeset |> stash(defs) |> stash_held(held) |> stash_written(defs ++ held)
 
     # A held list (#2680) is kept as stored, as an unknown type's value is.
     {stale, defs} = Enum.split_with(defs, &FieldDefinition.held_list?/1)
@@ -956,6 +957,22 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
 
   defp stash_held(changeset, held),
     do: Ash.Changeset.set_context(changeset, %{kiln_held_fields: Enum.map(held, & &1.name)})
+
+  @doc """
+  Every definition whose value `changeset` may store, the held ones included:
+  what `KilnCMS.CMS.FieldValueLock` checks the write against. `nil` if no pass
+  over the definitions ran.
+  """
+  @spec written_definitions(Ash.Changeset.t()) :: [KilnCMS.CMS.FieldDefinition.t()] | nil
+  def written_definitions(changeset), do: changeset.context[:kiln_written_definitions]
+
+  @doc false
+  # For a write whose map was built elsewhere: the probe of
+  # `Changes.StageWorkingFields`, the shared-field copy.
+  @spec stash_written(Ash.Changeset.t(), [KilnCMS.CMS.FieldDefinition.t()] | nil) ::
+          Ash.Changeset.t()
+  def stash_written(changeset, defs),
+    do: Ash.Changeset.set_context(changeset, %{kiln_written_definitions: defs})
 
   # Carry each held field's value through the write (#2605). Its type is one
   # this release cannot coerce or check, so the value is never re-derived,

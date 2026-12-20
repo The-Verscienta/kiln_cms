@@ -35,6 +35,7 @@ defmodule KilnCMS.CMS.Changes.FoldWorkingCopy do
   require Ash.Query
 
   alias KilnCMS.CMS.Changes.PromoteWorkingCopy
+  alias KilnCMS.CMS.FieldValueLock
   alias KilnCMS.CMS.Validations
   alias KilnCMS.CMS.WorkingCopy
 
@@ -69,6 +70,8 @@ defmodule KilnCMS.CMS.Changes.FoldWorkingCopy do
         |> fold_text(:title, "title" in keys, row.working_title)
         |> fold_text(:blocks, "blocks" in keys, row.working_blocks || [])
         |> PromoteWorkingCopy.promote_attributes(attributes, context)
+        # A default or a computed value the draft did not hold (#3875).
+        |> FieldValueLock.settle()
         |> keep_address_if_taken(context)
         |> PromoteWorkingCopy.promote_relationships(relationships)
         |> PromoteWorkingCopy.clear()
