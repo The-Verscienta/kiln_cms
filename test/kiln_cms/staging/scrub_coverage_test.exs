@@ -84,6 +84,8 @@ defmodule KilnCMS.Staging.ScrubCoverageTest do
     "posts_versions" => "content history",
     "propagations" => "content propagation records",
     "published_artifacts" => "published content",
+    "readback_checks" =>
+      "what consumers' pages showed after a publish; no personal data, and the clone's targets are deactivated",
     "redirects" => "site configuration",
     "reference_edges" => "reference graph between content",
     "release_items" => "scheduled content releases",

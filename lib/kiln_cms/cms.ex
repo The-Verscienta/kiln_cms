@@ -701,6 +701,29 @@ defmodule KilnCMS.CMS do
       define :open_propagations_since, action: :open_since, args: [:kind, :since]
     end
 
+    # Read-back checks (#3951): the approval an admin gives per endpoint and
+    # content type, and what the consumer's pages then showed. The results are
+    # written by `KilnCMS.Readback` alone.
+    resource KilnCMS.CMS.ReadbackTarget do
+      define :list_readback_targets, action: :read
+      define :get_readback_target, action: :read, get_by: [:id]
+      define :create_readback_target, action: :create
+      define :update_readback_target, action: :update
+      define :destroy_readback_target, action: :destroy
+    end
+
+    resource KilnCMS.CMS.ReadbackCheck do
+      define :list_readback_checks, action: :read
+      define :get_readback_check, action: :read, get_by: [:id]
+      define :open_readback_check, action: :open
+      define :acknowledge_readback_check, action: :acknowledge
+      define :record_readback_look, action: :record_look
+      define :supersede_readback_check, action: :supersede
+      define :mark_readback_check_not_delivered, action: :mark_not_delivered
+      define :requeue_readback_check, action: :requeue
+      define :expire_readback_check, action: :expire
+    end
+
     # The delivery ledger — written by the pipeline, read by /editor/webhooks.
     resource KilnCMS.CMS.WebhookDelivery do
       define :create_webhook_delivery, action: :create

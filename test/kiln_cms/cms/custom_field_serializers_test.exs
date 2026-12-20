@@ -170,6 +170,7 @@ defmodule KilnCMS.CMS.CustomFieldSerializersTest do
       lib/kiln_cms_web/components/content_editor/inspector_components.ex
       lib/kiln_cms_web/components/content_editor/reference_inline.ex
       lib/kiln_cms_web/components/content_editor/reference_picker.ex
+      lib/kiln_cms_web/live/content_editor/card_notice.ex
       lib/kiln_cms_web/live/content_editor/flexible_items.ex
       lib/kiln_cms_web/live/content_editor/group_rows.ex
       lib/kiln_cms_web/live/content_editor/localization.ex

@@ -2906,7 +2906,9 @@ What to know before relying on it:
   with unsaved edits first**, one at a time, each as its own write; the first
   one that fails stops the run and the parent is not saved (it keeps what you
   typed, and the cards already saved stay saved). Fix the card, then save
-  again. Everything else that acts on the parent does the same first: the
+  again. If the card is in a field a condition hides right now, the message
+  names that field, and a strip above the form offers **Discard those
+  changes** (#3770). Everything else that acts on the parent does the same first: the
   workflow buttons (**Publish**, **Publish changes**, …), the change-severity
   question's **Publish**, the lost-update panel's **Publish**, and **Move to
   trash**. A card's own Save never saves the parent.
@@ -2925,10 +2927,16 @@ What to know before relying on it:
   or discarded. The parent's save indicator does not change, nothing is
   autosaved for the parent, and the parent's own autosave never saves a card.
   A row with unsaved card edits cannot be removed or replaced until you save
-  or discard them, and neither **Restore** on one of the parent's versions nor
-  **Reload latest** (after someone else saved the page) runs while any card
-  has unsaved edits. An open card with no unsaved edits stays open through
-  both, as long as the restored or reloaded page still links its record.
+  or discard them.
+- **A restore, a reload or a takeover keeps the card** (#3770, #3771).
+  **Restore** on one of the parent's versions, **Reload latest** (after
+  someone else saved the page) and taking over a field someone else is
+  editing all leave a card open, unsaved edits included, as long as the page
+  they bring still lists its record in the same field. If it doesn't and the
+  card has unsaved edits, the page is left as it is, and a strip above the
+  form names the fields and offers **Discard those changes**, which drops
+  those cards' edits and nothing else. The steps are in
+  [When a co-editor saves](working-copy.md#when-a-co-editor-saves-while-you-have-the-document-open).
 - **Draft or working copy.** A draft is updated in place. A published record
   gets `save_working_copy` with the title as `working_title`; its live text
   does not change until that record's own **Publish changes**.
@@ -2972,14 +2980,22 @@ What the editor can see go wrong:
 - *Close a record before opening another.* Ten cards are already open on the
   page.
 - *Still saving the related records. Try again when they are done.* You
-  clicked something other than **Save** while the cards were being saved
+  clicked something other than **Save** (a workflow button, **Restore**,
+  **Reload latest**) while the cards were being saved
   before the parent. Wait, then click again.
 - *Save or discard the changes to this record before closing it.* The card
   has unsaved edits.
 - *Save or discard the changes to the related records first.* You chose
   **Restore** or **Restore this version** on one of the parent's versions, or
-  **Reload latest**, while a card had unsaved edits. Save or discard each such
-  card, then try again.
+  **Reload latest**, and the page it would bring no longer lists a record
+  whose card has unsaved edits. The strip above the form names the fields.
+  Save the card or click **Discard those changes**, then try again.
+- *Couldn't save the related record “…” in “…”, which is hidden right now, so
+  this record was not saved.* The card that stopped the save is in a field
+  its condition hides. Change the value the condition depends on to show the
+  field and fix the card, or click **Discard those changes** in the strip,
+  then save again. If someone else changed that record meanwhile, discarding
+  also loads their version into the card.
 - *N problems on this record. Nothing was saved.* with messages under the
   inputs: the record's own validation refused the save. *Give it a title.*
   means the title was blank, which a card refuses because a blank working

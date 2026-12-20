@@ -3925,8 +3925,8 @@ defmodule KilnCMSWeb.EditorLiveTest do
     end
 
     # The select is named outside the `form[...]` namespace so it stays out of
-    # the content changeset, the way the nameless sibling inputs do. If it ever
-    # lands inside it, the level would be cast as a content attribute.
+    # the content changeset, the way its sibling inputs are. If it ever lands
+    # inside it, the level would be cast as a content attribute.
     test "the level select does not enter the content form's params", %{conn: conn} do
       page = draft_page(%{blocks: []})
 

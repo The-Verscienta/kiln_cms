@@ -58,7 +58,52 @@ carries the reasoning.
   - The migrations only add columns. A node on the previous release neither shows the setting nor runs the job, and saving the Registrations settings there leaves a stored value as it was. Rolling the pin back stops the expiry; rows it already rejected stay rejected, and the previous release neither re-queues them nor offers the applicant the button. A confirmation handled by a node on the previous release during a rolling deploy does not re-queue either; the applicant can still ask from `/account` once the new release serves them.
   - See the [feature entry](#registration-expiry) and [`KILN_REGISTRATION_EXPIRY_CRON`](../environment-variables.md).
 
+<a id="artifact-updated-at-upgrade"></a>
+
+- **Fired `json` artifacts move to `format_version` 5 (a new `updated_at` key), so each published document is re-fired after the deploy, when it is first read. On a large site, run `mix kiln.refire_all` off-peak instead of waiting for reads (#3970, part of #3951).** No migration, no new setting.
+  - **How documents converge.** The first read of an older artifact still serves the old body and queues a re-fire behind it. A document nobody reads keeps its old artifact. `mix kiln.refire_all` (on a release, `/app/bin/kiln_cms rpc "KilnCMS.Firing.Sweep.run()"`) re-fires every published document up front. Wait until every node runs this release: a node on the old one writes version 4 again ([Re-render published content after an upgrade](../releasing.md#re-render-published-content-after-an-upgrade)).
+  - **The firing queue.** These re-fires share the `firing` queue with editors' publishes, at the same priority. On a large site a backlog, from reads or from the sweep, can delay when a new publish reaches the artifact. Run the sweep off-peak, and watch it drain with `KilnCMS.Firing.Sweep.pending()`.
+  - **Before a static export,** run the sweep and wait for it to finish. An export copies the stored artifacts, so one made earlier writes the old bodies ([static-export.md](../static-export.md)).
+  - **What consumers see.** The `json` `ETag` of each re-fired document changes once, so a client that revalidates downloads the body again; a `?fields=` read that doesn't name `updated_at` is unaffected. `/api/sync` sends every re-fired document again, so expect large deltas after a sweep. No webhook is sent unless you sweep with `--notify`. A cache that answers `If-Modified-Since` itself can keep the old body, because a re-fire does not move `Last-Modified`.
+  - **Generated types and strict validators.** The exported schema closes each content type to unknown keys, so a client that validates artifacts against a saved copy of `GET /api/schema` refuses the new key until it fetches the schema again. A CI job that runs `mix kiln.export.schema --check` or `kiln-types --check` fails until the file is regenerated. Generated Swift and Kotlin models ignore unknown keys and keep decoding.
+  - **Rollback** is safe. An older release serves version 5 artifacts as stored, with the extra key, and logs a warning at most once a minute; `mix kiln.refire_all` on that release rewrites them. See the [Added entry](#artifact-updated-at).
+
+<a id="readback-checks-upgrade"></a>
+
+- **A deployment that sets its own Oban `queues:` list must add `readback: 3`, or no read-back check or sweep runs (part of #3951).** A deployment that keeps the list in `config/config.exs` has the queue already.
+  - **Add it even if you approve no page address.** The sweep is scheduled on every install, so without the queue one job that never runs builds up in `oban_jobs` every ten minutes. With an address approved, checks are opened and acknowledged, and nobody ever looks at a page. See *Your own Oban `queues:` list* in [deploy.md](../deploy.md).
+  - **Pool size.** The default queue limits now add up to 60, where [performance.md](../performance.md) used to say 53: 3 of that is the new queue, and the rest is queues earlier releases added. The new queue is idle, apart from the sweep, until an address is approved.
+  - **Migration.** One migration creates `readback_targets` and `readback_checks`, and changes no existing table.
+  - **New setting.** [`KILN_READBACK_SWEEP_CRON`](../environment-variables.md#read-back-checks-3951) says when the sweep runs (`*/10 * * * *`). It picks up checks whose webhook or job was lost and makes no outbound request. `false` turns it off: checks still run, but one that loses its place stays open.
+  - **Rolling deploy.** A node on the previous release knows nothing of checks. If it delivers the webhook of a check, the sweep on an upgraded node picks the check up.
+  - **Rollback** is safe. An older release ignores both tables and doesn't poll the queue, so checks stop where they are. After upgrading again, a check acknowledged more than a day earlier is settled without another look.
+  - See the [Added entry](#readback-checks).
+
 ## Added
+
+<a id="artifact-updated-at"></a>
+
+- **The fired `json` artifact carries `updated_at`: when its document was last written, in the webhook payload's format (#3970, part of #3951).** A site that renders the artifact had nothing in the body to say how recent it was. It can now check that a body it fetched includes the edit a webhook announced, with the steps in [Tell how recent an artifact is](../headless-consumer-guide.md#tell-how-recent-an-artifact-is).
+  - **Compare with "at or after".** The value can be later than the last webhook's, because some writes move it without sending one (a saved working copy, for example).
+  - **It is not a content revision.** It can move while the content stays the same, and the body can change while it stays the same (an embedded fragment, a computed field, a setting). The `ETag` is what detects a changed body.
+  - **It is optional.** A point-in-time read (`?as_of=`) never has it, and an artifact fired before this release lacks it until it is re-fired. It is never `null`. `GET /api/schema`, the exported types and the JavaScript client's `ArtifactDocument` declare it that way.
+  - **Use the artifact's own value.** `/api/sync` also puts an `updated_at` beside the artifact; that one is the document's current time, and the body next to it may be older.
+  - Why the format version moved: [ADR 0060](../decisions/0060-an-artifact-change-bumps-format-version-only-when-every-existing-document-needs-it.md). See the [upgrade note](#artifact-updated-at-upgrade).
+
+<a id="readback-checks"></a>
+
+- **Page checks (read-back checks): after a consumer's endpoint acknowledges a change, Kiln can request the page that site serves and record whether the change is there (#3973, #3975, #3951).** A 2xx says only that a webhook was received; a site can answer 200 and keep serving the old page. **Nothing is requested until an admin approves a page address.** The guide is [Check that the page really changed](../webhooks.md#check-that-the-page-really-changed).
+  - **Approve an address.** On **Webhooks**, each Kiln-format endpoint has a **Page checks** section. **Add a page address** takes a content type, an address such as `https://www.example.com/{locale}/blog/{slug}`, and what the site does with a withdrawn page. A warning names the events the endpoint isn't sent, since those changes go unchecked. A save, or **Switch on**, is refused if another admin changed the address meanwhile. **Switch off** always works.
+  - **What the page must carry.** `<meta name="kiln-revision" content="<document id>@<updated_at>">`, with `updated_at` copied from the content the page was rendered from (for the `json` artifact, [its own `updated_at`](#artifact-updated-at)). A page without the tag reads **Can't tell**, never **Change seen**.
+  - **What is checked.** A publish (or bringing a document back from the trash live), an edit of a live document and a withdrawal (unpublishing, archiving or trashing a live document), each once per approved address. Documents only members can read, or behind a passphrase, are not checked, because Kiln asks as an anonymous visitor.
+  - **When Kiln looks.** A few seconds after the 2xx, then at growing intervals until the page is right: ten looks over about two hours, plus one when the tenth is the first to find a withdrawn page gone. It sends one plain `GET` with no cookie or credential, follows no redirect, reads at most 256 KB, gives up after 30 seconds and sends each host at most one request every two seconds per node.
+  - **What proves a withdrawal.** Either the page answers 404 or 410, twice and at least 30 seconds apart, at an address where Kiln last saw this document; or, where that was agreed, it carries `<document id>@withdrawn`. [ADR 0119](../decisions/0119-a-consumers-page-is-verified-only-by-a-revision-marker-it-shows-and-a-missing-marker-is-never-proof.md) says why a missing marker is never proof.
+  - **Where the results are.** The item's governance page has **What consumer pages showed**: the newest 50 checks with their result, every look and the time taken as a range. The JSON export has them all as `readback_checks`; the CSV has none. `mix kiln.propagation` prints a `read-back` line per kind of change, `--kind update` for live edits included. Each check that ends emits `[:kiln_cms, :readback, :settled]` ([observability.md](../observability.md#read-back-checks)).
+  - **What it can't see.** Each look is one anonymous request from Kiln's server; a CDN region, a browser cache or an open tab may still differ. A change that re-fires a document without writing it, such as an edit to an embedded fragment, opens no check. A redelivered webhook doesn't start a check again.
+  - **What is kept.** Each look's time, HTTP status, reason and revision, never the page's content. Only admins of the site can read checks, and no person can write one. They are kept for 90 days (`config :kiln_cms, :readback, retention_days:`, compile-time), except the few a later withdrawal needs as proof of an address.
+  - **Refused addresses, in your language.** The messages for a refused web address are now translated into Spanish and French, on the endpoint's URL as well.
+  - A staging scrub switches a clone's addresses off (`readback_targets_deactivated`), so a clone never requests production's pages.
+  - See the [upgrade note](#readback-checks-upgrade).
 
 <a id="backups-encrypted-at-creation"></a>
 
@@ -218,6 +263,12 @@ carries the reasoning.
   - Any other membership elsewhere still refuses, and so does a registration waiting or rejected on another site. The rule is checked at every sign-in, so a membership that gains a tier or an audience refuses from the next one.
   - See *What a site's provider may do* in [sso.md](../sso.md).
 
+<a id="publish-stamps-updated-at-once"></a>
+
+- **Publishing, unpublishing or archiving a document stamps its `updated_at` once (part of #3951).** Each of these also records, in a second write, which version is live. That write is bookkeeping, but it used to move `updated_at` again, moments after the change itself. It now leaves the value alone, as re-indexing already did.
+  - `updated_at` is therefore the time of the publish, unpublish or archive itself, everywhere it is shown: the APIs, webhook payloads, the `json` artifact, `dateModified` and feeds. The same goes for a scheduled publish or expiry, and for publishing the held changes of a live document.
+  - Stored values are not rewritten. Nothing to configure and no migration.
+
 ## Fixed
 
 <a id="posture-registration-pending"></a>
@@ -231,3 +282,27 @@ carries the reasoning.
 <a id="document-notes-thread-order"></a>
 
 - **The content editor's Document notes list comment threads in time order.** The threads were sorted by their first comment's `inserted_at` without a `DateTime` sorter, so Elixir compared the timestamps field by field, the day before the month and the microsecond before the minute and second. A thread from 1 February could show above one from 31 January, and two threads started within the same hour could swap. They are now sorted as times, oldest first. Comments inside a thread were always in order, and no stored data changes.
+
+<a id="editor-keeps-unsaved-card-edits"></a>
+
+- **The content editor keeps unsaved related-record edits through a reload, a version restore and a field takeover, and keeps unsaved Settings through a takeover ([#3770](https://github.com/The-Verscienta/kiln_cms/issues/3770), [#3771](https://github.com/The-Verscienta/kiln_cms/issues/3771)).** This is about the cards a reference field opens when *Let editors edit the related record here* is on, and about the settings of a live document that wait for **Save draft**.
+  - **Restore and Reload latest go ahead when nothing would be lost.** A card whose record is still in the field keeps its unsaved edits. Before, any card with unsaved edits stopped both, even one in a field hidden by a condition, where nobody could see what to save.
+  - **When a card's record would leave the field, the page is left as it is.** A strip above the form names the fields and offers **Discard those changes**, which drops those cards' edits and nothing else. Save the card or discard, then restore or reload again.
+  - **Taking over a field follows the same rule.** It used to reload the page and drop a card whose record had left the field, along with any unsaved Settings on a live document. Now the Settings stay on screen over the other person's text. If a saved setting changed too, the *Someone else saved changes to this content* banner shows and your Settings stay in the form.
+  - **A Save stopped by a card in a field that is hidden right now says so.** It used to say *Fix it below* with nothing below. It now names the field and offers the same **Discard those changes**.
+  - **A Save sent while the conflict banner is up is refused with the reason.** **Reload latest** is the way on.
+  - No migration, no setting and no API change.
+  - See *When a co-editor saves while you have the document open* in [working-copy.md](../working-copy.md#when-a-co-editor-saves-while-you-have-the-document-open) and *Edit related records in place* in [extending-content.md](../extending-content.md#edit-related-records-in-place).
+
+<a id="editor-stale-focused-field"></a>
+
+- **The content editor no longer saves an old value over a colleague's work from the field you are in, or from a date ([#3877](https://github.com/The-Verscienta/kiln_cms/issues/3877)).** When a colleague saved while you had the same document open, or your connection dropped and came back, the rest of the form was brought up to date but two things could stay behind: the field with the cursor in it, and the dates in Settings. They went on showing the old value, and the next keystroke saved it over the colleague's.
+  - **A field with nothing unsent in it now takes the saved value,** with the cursor still in it, and a screen reader is told that it changed. Before, some fields stopped with the conflict banner even when you had typed nothing, and others, such as a custom field, a field inside a column or a field of a table or gallery block, were not noticed at all.
+  - **Typing that hasn't been sent yet stays.** If the colleague changed that same field, the *Someone else saved changes to this content* banner shows and saving is paused. Autosave now waits for **Reload latest** in every conflict.
+  - **Typing through a short connection drop is saved when nobody changed that field.** If somebody did, it stays on screen under the banner, and it is held again if the connection drops a second time.
+  - **The dates in Settings follow the saved value,** after a reconnect and with the collaborative-editing prototype on too. A save that leaves a date alone no longer resets one you are halfway through.
+  - **A half-typed date that has to go is announced:** *A date you had only half typed was cleared, because this page was updated. Check the dates in Settings.*
+  - **You may see *…so that edit was not applied* in more places.** The check behind that message now covers the form's fields with collaborative editing on, and a page that reconnects after showing the banner. A **Save** that meets a colleague's save partway stops with it too, instead of writing the old settings back.
+  - **Known limitation:** text typed while the connection was down, in a field you have since left, can still be lost without a message, except on a page that was showing the banner ([#3972](https://github.com/The-Verscienta/kiln_cms/issues/3972)).
+  - No migration, no setting and no API change.
+  - See *When a co-editor saves while you have the document open* and *When your connection drops while you are editing* in [working-copy.md](../working-copy.md#when-your-connection-drops-while-you-are-editing).

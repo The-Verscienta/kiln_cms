@@ -87,9 +87,21 @@ Every summary line below that was shortened links to its own entry there.
 - **Two migrations add nullable columns, `site_registration.expire_unconfirmed_after_days` and `org_memberships.expired_at`, and a new daily job is scheduled by default (`KILN_REGISTRATION_EXPIRY_CRON`, `20 4 * * *`; `false` turns it off). It does nothing on a site until a standing admin sets the days.**
   A node on the previous release neither shows the setting nor runs the job; rolling back stops the expiry and the re-queue, and rows already rejected stay rejected.
   ([#2515](https://github.com/The-Verscienta/kiln_cms/issues/2515) · [long form](docs/changelog/unreleased.md#registration-expiry-upgrade))
+- **Fired `json` artifacts move to `format_version` 5 and each published document is re-fired when first read; on a large site run `mix kiln.refire_all` off-peak after the deploy, and always before a static export. Clients that validate against a saved schema must regenerate it.**
+  The backlog can delay new publishes, `/api/sync` sends re-fired documents again, and the `json` `ETag` changes. No migration; rolling back is safe.
+  ([#3970](https://github.com/The-Verscienta/kiln_cms/pull/3970), part of [#3951](https://github.com/The-Verscienta/kiln_cms/issues/3951) · [long form](docs/changelog/unreleased.md#artifact-updated-at-upgrade))
+- **A deployment that sets its own Oban `queues:` list must add `readback: 3`, or no read-back check or sweep runs and a sweep job piles up every ten minutes, even with no page address approved. With `config/config.exs`'s list there is nothing to do.**
+  One migration, which only adds two tables. New setting `KILN_READBACK_SWEEP_CRON` (`*/10 * * * *`; `false` turns the sweep off). Rolling back is safe.
+  ([#3973](https://github.com/The-Verscienta/kiln_cms/pull/3973), part of [#3951](https://github.com/The-Verscienta/kiln_cms/issues/3951) · [long form](docs/changelog/unreleased.md#readback-checks-upgrade))
 
 ### Added
 
+- **The fired `json` artifact carries `updated_at`, when its document was last written, so a site can check that the body it fetched includes the edit a webhook announced.**
+  Compare with "at or after", never equality; it is optional, and absent from `?as_of=` reads.
+  ([#3970](https://github.com/The-Verscienta/kiln_cms/pull/3970), part of [#3951](https://github.com/The-Verscienta/kiln_cms/issues/3951) · [long form](docs/changelog/unreleased.md#artifact-updated-at))
+- **Page checks: approve a page address under a webhook endpoint (Webhooks → Page checks) and, after each publish, live edit or withdrawal, Kiln requests the page and records whether it shows the change, on the item's governance page, in its JSON export and in `mix kiln.propagation`.**
+  Off until an admin approves an address. The page must carry a `kiln-revision` meta tag; one without it is never counted as verified (ADR 0119).
+  ([#3973](https://github.com/The-Verscienta/kiln_cms/pull/3973), [#3975](https://github.com/The-Verscienta/kiln_cms/pull/3975), [#3951](https://github.com/The-Verscienta/kiln_cms/issues/3951) · [long form](docs/changelog/unreleased.md#readback-checks))
 - **Backups are encrypted when written: with `BACKUP_ENCRYPTION_KEY(_FILE)` or `BACKUP_ENCRYPTION_RECIPIENT(_FILE)` set, the in-app dump and media parts, the pre-migrate dump and `scripts/backup.sh db`, `media` and `all` write `<name>.age` files to every key, never plaintext instead.**
   Checksums are of the ciphertext; `backup.sh` then needs `age` 1.3 or later on the host. Unset, nothing changes.
   ([#3930](https://github.com/The-Verscienta/kiln_cms/pull/3930), part of [#3824](https://github.com/The-Verscienta/kiln_cms/issues/3824) · [long form](docs/changelog/unreleased.md#backups-encrypted-at-creation))
@@ -139,6 +151,9 @@ Every summary line below that was shortened links to its own entry there.
 - **A site's own single sign-on no longer refuses someone whose only membership on another site is a plain viewer one, with no temporary tier, audiences, custom role or scopes; any other membership elsewhere, and a waiting or rejected registration, still refuses.**
   It applies on upgrade to viewers other sites already have.
   ([#2515](https://github.com/The-Verscienta/kiln_cms/issues/2515) · [long form](docs/changelog/unreleased.md#site-sso-plain-viewer))
+- **Publishing, unpublishing or archiving a document now stamps its `updated_at` once; recording which version is live used to stamp it again moments later.**
+  Stored values are not rewritten, and there is nothing to do.
+  ([#3973](https://github.com/The-Verscienta/kiln_cms/pull/3973), part of [#3951](https://github.com/The-Verscienta/kiln_cms/issues/3951) · [long form](docs/changelog/unreleased.md#publish-stamps-updated-at-once))
 
 ### Fixed
 
@@ -146,6 +161,12 @@ Every summary line below that was shortened links to its own entry there.
   ([#2515](https://github.com/The-Verscienta/kiln_cms/issues/2515) · [long form](docs/changelog/unreleased.md#posture-registration-pending))
 - **The content editor's Document notes always list comment threads oldest first; before, a thread from 1 February could show above one from 31 January, and threads started within the same hour could swap.**
   ([#3967](https://github.com/The-Verscienta/kiln_cms/pull/3967) · [long form](docs/changelog/unreleased.md#document-notes-thread-order))
+- **The content editor keeps unsaved related-record edits through a reload, a version restore or a field takeover, and unsaved Settings through a takeover; if a record with unsaved edits would leave its field, the page is held and a strip offers to discard them.**
+  A Save stopped by a related record in a hidden field now names that field.
+  ([#3971](https://github.com/The-Verscienta/kiln_cms/pull/3971) · [long form](docs/changelog/unreleased.md#editor-keeps-unsaved-card-edits))
+- **In the content editor, the field you are in and the dates no longer keep an old value after a colleague saves or the connection drops, which the next keystroke then saved over the colleague's work. Typing not yet sent stays, with the conflict banner if they changed that field.**
+  Text typed offline in a field you have since left can still be lost without a message ([#3972](https://github.com/The-Verscienta/kiln_cms/issues/3972)).
+  ([#3977](https://github.com/The-Verscienta/kiln_cms/pull/3977), closes [#3877](https://github.com/The-Verscienta/kiln_cms/issues/3877) · [long form](docs/changelog/unreleased.md#editor-stale-focused-field))
 
 ## [1.17.0] - 2026-12-17
 

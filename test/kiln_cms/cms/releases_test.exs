@@ -459,6 +459,35 @@ defmodule KilnCMS.CMS.ReleasesTest do
       assert [] = CMS.recent_webhook_deliveries!(authorize?: false)
     end
 
+    # Read-back checks (#3951) open after the release commits, or not at all.
+    test "a failed go-live opens no read-back check, and a successful one does" do
+      admin = user(:admin)
+      KilnCMS.ReadbackFixtures.stub_hook()
+      endpoint = KilnCMS.ReadbackFixtures.endpoint!(admin)
+      KilnCMS.ReadbackFixtures.target!(endpoint, admin)
+
+      rel = release(admin, %{name: "Fails"})
+      {:ok, _} = add(rel, page(), admin)
+      {:ok, _} = add(rel, page(%{state: :archived}), admin)
+      {:ok, failed} = go_live(rel, admin)
+      assert failed.state == :failed
+      assert CMS.list_readback_checks!(authorize?: false) == []
+
+      KilnCMS.ReadbackFixtures.serve({200, ""})
+      rel = release(admin, %{name: "Ships"})
+      shipped = page()
+      {:ok, _} = add(rel, shipped, admin)
+      {:ok, _} = add(rel, page(), admin)
+      {:ok, published} = go_live(rel, admin)
+      assert published.state == :published
+
+      checks = CMS.list_readback_checks!(authorize?: false)
+      assert length(checks) == 2
+      assert Enum.all?(checks, &(&1.kind == :publish and not is_nil(&1.acknowledged_at)))
+      check = Enum.find(checks, &(&1.document_id == shipped.id))
+      assert check.expected_revision == reload_page(shipped).updated_at
+    end
+
     # An item's `after_transaction` hooks run inside the release's transaction,
     # before it commits. Its broadcasts and notifications wait for the commit
     # (`KilnCMS.AfterCommit`), so a release that rolls back tells no one.

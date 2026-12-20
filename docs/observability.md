@@ -965,6 +965,31 @@ subscription the provider does not know logs its own warning,
 A steady `ignored` or `failed` count is worth a look: those rows are retried
 every run and, oldest first, can crowd out others past the 100-per-site bound.
 
+## Read-back checks
+
+Where an admin approved a page address, Kiln looks at a consumer's page after
+its webhook is answered
+([webhooks.md](webhooks.md#check-that-the-page-really-changed)). Each check
+emits one event when it ends:
+
+| Event | When | Measurements | Metadata |
+|---|---|---|---|
+| `[:kiln_cms, :readback, :settled]` | A check ended, however it ended. Once per check | `count` (1), and `elapsed_ms` only when the page was verified | `kind` (`publish`, `update`, `withdraw`), `state` (below), `org_id` |
+
+`state` is `verified`, `stale`, `unreachable`, `unsupported`, `not_delivered`,
+`superseded`, or `no_answer` for a check that ended before any look was
+finished. `elapsed_ms` runs from the change to the look that saw it, the
+longest it can have taken. A check that ended any other way has no time, so it
+never counts as a slow one.
+
+Exported as the counter `kiln_cms.readback.settled.count`, tagged `kind` and
+`state`, and the distribution `kiln_cms.readback.settled.elapsed_ms`, tagged
+`kind`. Neither carries the site. The count worth an alert is
+`kind="withdraw", state="stale"`: a page that still showed a withdrawn document
+two hours after its site acknowledged the withdrawal. Kiln sends no notice of
+its own for that; it is on the document's
+[governance page](governance-dashboard.md). `superseded` is ordinary.
+
 ## Where the metrics go
 
 The matching `Telemetry.Metrics` definitions live in

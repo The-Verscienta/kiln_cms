@@ -535,16 +535,18 @@ artifact's `ETag` is a digest of the body served, so it moves with the re-fire
 ([#2463](https://github.com/The-Verscienta/kiln_cms/issues/2463)). Two kinds of
 consumer can still keep the old body:
 
-- **A `/api/sync` mirror** gets a document again only when it changes
-  editorially, and a re-fire is not an edit. To refresh a mirror, wait until
-  the operator's `mix kiln.refire_all` has finished, then run a fresh
-  `?initial=true` sync.
+- **A copy kept until a webhook says otherwise** (a static build, ISR). The
+  background re-fire sends no webhook, and neither does `mix kiln.refire_all`
+  without `--notify`.
 - **A cache that answers `If-Modified-Since` itself.** Kiln ignores
   `If-Modified-Since` and answers `304` only on `If-None-Match`. A cache
   between Kiln and your client that answers `If-Modified-Since` from the
   stored `Last-Modified` compares against the document's last edit, which a
   re-fire does not move. Its `304` renews the entry, so it keeps the old body
   until the document is next edited.
+
+A `/api/sync` mirror needs nothing: the next delta sends each re-fired
+document again (#2584).
 
 Read `social` as optional and fall back to `title` when it is missing. Why
 `social` moved `format_version` when other new keys didn't:
@@ -647,6 +649,74 @@ What can go wrong:
 - **`site_name` is `KilnCMS`.** Nobody has set a site name in Branding and the
   operator has not set `SITE_NAME`. A site admin sets one at
   **Delivery → Branding** (`/editor/branding`).
+
+## Tell how recent an artifact is
+
+The `json` artifact carries `updated_at`: when its document was last written,
+in the same ISO 8601 form as the webhook payload's `data.updated_at`
+([#3951](https://github.com/The-Verscienta/kiln_cms/issues/3951)). Use
+it to check that the body you fetched already includes the edit a webhook told
+you about. Kiln sends the webhook without waiting for the artifact to be
+fired, so a fetch made straight away can still get the previous body.
+
+1. **Keep two values from the webhook:** `data.id` and `data.updated_at`.
+2. **Fetch the document's `json` artifact.** `?fields=updated_at` is enough to
+   look at the key on its own:
+
+   ```bash
+   curl -s 'https://cms.example.com/api/content/post/hello-world?fields=updated_at'
+   ```
+
+   ```json
+   {"id": "…", "type": "post", "updated_at": "2026-12-19T17:17:27.123456Z"}
+   ```
+
+3. **Compare with "at or after", never equality:**
+
+   ```js
+   function includesEdit(artifact, event) {
+     return (
+       artifact.id === event.data.id &&
+       artifact.updated_at !== undefined &&
+       new Date(artifact.updated_at) >= new Date(event.data.updated_at)
+     );
+   }
+   ```
+
+   `true` means the body was fired from that edit or a later write. On
+   `false`, fetch again after a few seconds, and stop after a few tries. A
+   CDN in front of Kiln can also answer with an older copy (artifacts are
+   sent with `max-age=300`). A different `id` means the slug answered with
+   another document, such as a locale fallback.
+
+If your page states which version it shows, copy the value from the artifact
+you rendered. Don't take it from the webhook, or from the `updated_at` that
+`/api/sync` puts beside the artifact: those describe the document, and the body
+you hold may be older. Put it in a `kiln-revision` meta tag and Kiln can check,
+after each change, that your page shows it
+([Add the marker to your pages](webhooks.md#add-the-marker-to-your-pages)).
+
+**What it does not tell you.** It is a last-write time, not a content
+revision:
+
+- **It can be later than the last webhook's value.** Some writes send no
+  webhook but still move it, such as an editor saving a working copy of a live
+  page.
+- **It can move while the content stays the same.** Marking a page reviewed is
+  a write; the next time the document is fired, the artifact carries the new
+  time.
+- **The body can change while it stays the same.** An edit to an embedded
+  fragment, a computed field that depends on today's date or a changed setting
+  re-fires the document without writing it. Use the `ETag` to detect a changed
+  body ([Caching](#caching)).
+
+**When it is absent.** Treat a missing `updated_at` as "unknown", not as old:
+
+- a point-in-time read (`?as_of=`) never has it, because version history does
+  not record it;
+- an artifact fired before `format_version` 5 lacks it until it is re-fired,
+  which happens in the background after the document is first read on the new
+  release, or when an operator runs `mix kiln.refire_all`.
 
 ## Author / PII
 

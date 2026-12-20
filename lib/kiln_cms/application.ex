@@ -116,6 +116,8 @@ defmodule KilnCMS.Application do
       # host, so the table grows with the number of distinct hosts a sweep
       # touches — cleaned on the same schedule as the rest.
       {KilnCMS.Links.Throttle, clean_period: :timer.minutes(5)},
+      # The same for read-back checks of consumers' pages (#3951).
+      {KilnCMS.Readback.Throttle, clean_period: :timer.minutes(5)},
       # Caps concurrent on-the-fly image renders (`/media/:id/t/…`).
       KilnCMS.Media.TransformGate,
       # Bounded LRW content cache (see `KilnCMS.Cache.child_spec/1`).
@@ -648,6 +650,9 @@ defmodule KilnCMS.Application do
     {:index_now_sweep_cron, KilnCMS.IndexNow.SweepWorker, "KILN_INDEXNOW_SWEEP_CRON",
      "IndexNow URLs left by a failed or capped submission will wait for the next " <>
        "publish instead of being retried. See docs/seo.md."},
+    {:readback_sweep_cron, KilnCMS.Readback.SweepWorker, "KILN_READBACK_SWEEP_CRON",
+     "read-back checks whose webhook or job was lost will stay open instead of being " <>
+       "picked up again. See #3951."},
     {:billing_webhook_purge_cron, KilnCMS.Billing.WebhookEventPurgeWorker,
      "KILN_BILLING_WEBHOOK_PURGE_CRON",
      "recorded payment-provider webhook events (customer emails and names) will NOT be " <>

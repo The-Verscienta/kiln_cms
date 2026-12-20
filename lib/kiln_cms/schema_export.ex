@@ -729,6 +729,20 @@ defmodule KilnCMS.SchemaExport do
           },
           "required" => ["title"],
           "additionalProperties" => false
+        },
+        # Optional (#3951): an artifact fired before format_version 5 lacks it
+        # until it is re-fired, and a point-in-time read never has it.
+        "updated_at" => %{
+          "type" => "string",
+          "format" => "date-time",
+          "description" =>
+            "When the document was last written, in the webhook payload's `updated_at` " <>
+              "format. It can be later than the last webhook's value, so compare with " <>
+              "\"at or after\", never equality. Not a content revision: it can move " <>
+              "without the content changing, and the body can change without it moving " <>
+              "(an embedded fragment, a computed field, a setting); use the ETag to " <>
+              "detect a changed body. Absent on a point-in-time read (`?as_of=`) and on " <>
+              "an artifact fired before format version 5."
         }
       },
       "required" => ["blocks", "custom_fields", "id", "locale", "slug", "title", "type"],

@@ -58,9 +58,13 @@ defmodule KilnCMS.Firing.Engine do
   # documents it affects (except a field switched to `:fallback`, which re-fires
   # nothing; see `docs/decisions/0060-*`), `social` belongs on every existing
   # document — and only a bump makes those converge, through
-  # `migrate_if_stale/4`. When the next artifact change bumps this, what a bump
-  # costs, and the checklist: `docs/decisions/0060-*`.
-  @format_version 4
+  # `migrate_if_stale/4`.
+  # v5 added `updated_at` to `:json` (#3951): when the document was last
+  # written, so a site rendering the artifact can say which one it shows. Every
+  # document has one, so it bumps for the reason `social` did.
+  # When the next artifact change bumps this, what a bump costs, and the
+  # checklist: `docs/decisions/0060-*`.
+  @format_version 5
 
   @enqueue_log_key {__MODULE__, :last_refire_enqueue_failure_ms}
   @future_log_key {__MODULE__, :last_future_artifact_ms}
@@ -293,9 +297,9 @@ defmodule KilnCMS.Firing.Engine do
   Bumped whenever a surface's shape changes in a way every existing document
   should pick up. v2 added `custom_fields` to `:json` and `contentLocation` to
   `:json_ld` (#428/#429); v3 the media shape on `:json`; v4 the `social` object
-  on `:json` (#2258). A stored artifact older than this is re-fired when read
-  (`migrate_if_stale/4`). Which changes bump it, and which don't, is
-  `docs/decisions/0060-*`.
+  on `:json` (#2258); v5 `updated_at` on `:json` (#3951). A stored artifact older
+  than this is re-fired when read (`migrate_if_stale/4`). Which changes bump it,
+  and which don't, is `docs/decisions/0060-*`.
   """
   @spec format_version() :: pos_integer()
   def format_version, do: @format_version
@@ -631,6 +635,27 @@ defmodule KilnCMS.Firing.Engine do
     Map.put(body, "social", social)
   end
 
+  # When the document was last written (#3951), from the same column and in the
+  # same ISO 8601 form as the webhook payload's `updated_at`, so a consumer can
+  # tell which artifact a page was rendered from. Compare with "at or after",
+  # never equality: it can be later than any webhook sent, because a write that
+  # sends none (a resolved oEmbed card, a working copy held before the fire job
+  # read the row) moves it too.
+  #
+  # A last-write time, NOT a content revision. It moves without the published
+  # content changing (a working copy held or discarded on a live page, a review
+  # marked, the author reassigned), and the next fire then carries it. The body
+  # can also change without it moving (an embedded fragment, a computed field, a
+  # setting); the ETag is what detects a changed body.
+  #
+  # Absent, never null, when the struct carries no time: a point-in-time read
+  # (`Firing.PointInTime`) rebuilds the document from version rows, which do
+  # not record `updated_at`, and today's value would claim the wrong write.
+  defp put_updated_at(body, %{updated_at: %DateTime{} = at}),
+    do: Map.put(body, "updated_at", DateTime.to_iso8601(at))
+
+  defp put_updated_at(body, _document), do: body
+
   defp put_present(map, key, value) when is_binary(value) do
     case String.trim(value) do
       "" -> map
@@ -680,6 +705,7 @@ defmodule KilnCMS.Firing.Engine do
     |> put_portable_fields(custom)
     |> put_robots(document)
     |> put_social(document)
+    |> put_updated_at(document)
   end
 
   # Clean chunked Markdown for LLM/answer-engine extraction (#357, GEO).

@@ -116,10 +116,18 @@ defmodule KilnCMS.CMS.Changes.FoldWorkingCopy do
   # nothing and leave the row's stamp in place. Bring the working columns on
   # `data` up to the row first, so the clears below register as changes, and
   # `custom_fields` with them, for the held map to be compared with.
+  #
+  # The slug, locale and reader gates too: once the fold has written over them,
+  # `data` is the only place that still says where the document was live and for
+  # whom, which a read-back check of the withdrawal needs (#3951).
   defp adopt(changeset, row) do
     data = %{
       changeset.data
-      | working_title: row.working_title,
+      | slug: row.slug,
+        locale: row.locale,
+        audience: row.audience,
+        access_password_hash: row.access_password_hash,
+        working_title: row.working_title,
         working_blocks: row.working_blocks,
         working_fields: row.working_fields,
         working_base: row.working_base,
@@ -146,6 +154,10 @@ defmodule KilnCMS.CMS.Changes.FoldWorkingCopy do
     resource
     |> Ash.Query.filter(id == ^id)
     |> Ash.Query.select([
+      :slug,
+      :locale,
+      :audience,
+      :access_password_hash,
       :working_title,
       :working_blocks,
       :working_fields,

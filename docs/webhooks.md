@@ -991,7 +991,271 @@ governance trail.
 
 Each row is one delivery to one endpoint, and `delivered_at` is when that
 endpoint answered 2xx. For an `unpublished`, the latest `delivered_at` across
-the endpoints is when the last consumer heard about the withdrawal.
+the endpoints is when the last consumer heard about the withdrawal. Whether its
+page then changed is a separate question
+([Check that the page really changed](#check-that-the-page-really-changed)).
+
+## Check that the page really changed
+
+A delivered webhook says your site **received** a change. It doesn't say the
+page shows it: a site can answer 200 and go on serving what it had. With a
+**page check** (a read-back check, [#3951](https://github.com/The-Verscienta/kiln_cms/issues/3951)), Kiln
+requests the page after the webhook is answered and records what it showed.
+
+Nothing is requested until an admin approves an address, and the site has to
+put a small marker on its pages. So this takes two people, or one person twice:
+
+| Who | Does what |
+| --- | --- |
+| Developer of the consuming site | [Adds the marker](#add-the-marker-to-your-pages) and says what happens to a withdrawn page |
+| Admin of the Kiln site | [Approves the page address](#approve-a-page-address) and [reads the results](#read-the-results) |
+
+Add the marker first. Without it every check ends as **Can't tell**.
+
+### Add the marker to your pages
+
+1. **Put one meta tag in the page's `<head>`**: the document's id, an `@`, and
+   its `updated_at` copied as it is.
+
+   ```html
+   <meta name="kiln-revision" content="3f0c2b1e-6f0a-4c7d-9a53-0d1f5e8b7a11@2026-12-19T17:17:27.123456Z">
+   ```
+
+2. **Take both values from the response the page was rendered from.** For the
+   `json` artifact:
+
+   ```js
+   const res = await fetch(`https://cms.example.com/api/content/post/${slug}`);
+   const artifact = await res.json();
+   const marker = `${artifact.id}@${artifact.updated_at}`;
+   ```
+
+   A page built from JSON:API uses that document's `id` and `updated_at`, and
+   one built from GraphQL uses `id` and `updatedAt`. Never copy the value from the
+   webhook onto a page built from something else: the page would claim a
+   revision it doesn't show. If `updated_at` is missing from the artifact,
+   leave the tag out
+   ([when it is absent](headless-consumer-guide.md#tell-how-recent-an-artifact-is)).
+3. **Agree with the Kiln admin what a withdrawn document's page does.** There
+   are two choices:
+   - **The page answers 404 or 410.** Nothing to add.
+   - **The page stays**, for example to say that the article was withdrawn. It
+     then carries the document's id and the word `withdrawn`. Keep the id from
+     the webhook's `data.id`, since the artifact is gone by then:
+
+     ```html
+     <meta name="kiln-revision" content="3f0c2b1e-6f0a-4c7d-9a53-0d1f5e8b7a11@withdrawn">
+     ```
+
+   Only dropping the marker is not one of the choices. It never counts as
+   withdrawn, because a site that never had a marker would pass.
+4. **Let the request through.** It is an ordinary `GET` with the user agent
+   `KilnCMS-ReadBack` and no cookie or credential. The page must answer 200
+   itself: not a redirect, a sign-in or a bot challenge. Kiln reads the first
+   256 KB, so keep the tag near the top.
+5. **Check it.** The two commands must name the same id and time:
+
+   ```bash
+   curl -s https://www.example.com/blog/hello-world | grep kiln-revision
+   curl -s 'https://cms.example.com/api/content/post/hello-world?fields=updated_at'
+   ```
+
+### Approve a page address
+
+You need the admin role on the site.
+
+1. Open **Webhooks** (`/editor/webhooks`) and find the endpoint that feeds the
+   site. Each endpoint in the **Kiln (signed JSON)** format has a **Page
+   checks** section. A Slack endpoint has none, since it hears about no content.
+2. Press **Add a page address** and choose the **Content type**. An endpoint
+   takes one address per content type.
+3. Enter the **Page address** of one item, with placeholders where its values
+   go:
+
+   ```
+   https://www.example.com/{locale}/blog/{slug}
+   ```
+
+   It must start with `https://` and contain `{slug}` or `{id}`; `{locale}` is
+   optional. Placeholders go in the path only. A port, a query string, a
+   fragment (`#…`), a user name or a private host is refused.
+4. Under **When an item is withdrawn**, choose what the site agreed to: **the
+   page answers 404 or 410**, or **the page stays and carries the withdrawn
+   marker**.
+5. If a warning says **This endpoint isn't sent …**, edit the endpoint and tick
+   those events. Every change is checked only when the endpoint gets the
+   type's `published`, `updated`, `unpublished`, `deleted` and `restored`
+   events.
+6. Press **Save and allow checks**. The address is listed as **On**. Saving is
+   the approval: from the next change on, Kiln requests that type's pages.
+7. Publish or edit an item of that type, then open its governance page. Its
+   first check should end as **Change seen**.
+
+To change an address or the condition later, press **Edit**. Checks still
+running for the old address end as **Replaced**. **Switch off** stops the
+requests and keeps the address; **Remove** deletes it. Past results are kept
+either way.
+
+**A save approves exactly what the form showed.** If another admin changed the
+address, the condition or the switch meanwhile, the save is refused and the
+form shows the current values: check them, then save again. **Switch on** is
+refused the same way when the address or the condition is no longer the one on
+your page. **Switch off** always works.
+
+### Read the results
+
+Open the item's governance page (**Governance**, then the item) and find **What
+consumer pages showed**. There is one row per change and approved address. It
+shows the newest 50 and says how many there are; **Export trail (JSON)** has
+them all.
+
+| Result | What it means | Code |
+| --- | --- | --- |
+| **Change seen** | Kiln requested the page and it showed the expected revision or a newer one, or the withdrawal as agreed | `verified` |
+| **Still the old version** | The page showed an older revision at the last look | `stale` |
+| **Still shown** | The page still showed the withdrawn document at the last look | `stale` |
+| **Change not seen** | The page was missing, or said the document was withdrawn, while it was live | `stale` |
+| **No usable answer** | No connection, a timeout, a 401, 403 or 429, another 4xx, or a 5xx | `unreachable` |
+| **Can't tell** | The page answered, but that proves nothing (see below) | `unsupported` |
+| **Webhook not delivered** | The webhook was given up on, so the page was not looked at | `not_delivered` |
+| **Replaced** | A newer change took its place, or the address was changed, switched off or removed | `superseded` |
+| **In progress** | There may be more looks; the row says what the last one found and when the next is | `in_progress` |
+| **Ended without an answer** | The check lost its place (a node stopped, say) and no look was finished in time | `no_answer` |
+
+The JSON export, [`mix kiln.propagation`](#see-how-a-whole-site-is-doing) and the
+[telemetry event](observability.md#read-back-checks) use the codes (the task
+writes them with hyphens, such as `no-answer`). **Still the old
+version**, **Still shown** and **Change not seen** share the code `stale`; in the
+export, the last look's `reason` tells them apart.
+
+**Say what was seen, and no more.** The record supports "Kiln requested this
+page at 14:02 and it showed the expected revision". It doesn't support "readers
+saw it": each look is one anonymous request from Kiln's server, and another CDN
+region, a browser cache or an open tab may differ.
+
+**Time taken is a range.** The page changed some time between two looks, so a
+row reads "between 20.0 s and 50.0 s", or "at most 5.0 s" when the first look
+found it right.
+
+### When Kiln looks
+
+The first look comes about five seconds after the endpoint's 2xx, later in a
+large release so the site isn't hit all at once. The next ones follow after 15
+and 30 seconds, then 1, 2, 5, 10, 15, 30 and 60 minutes: ten looks over about
+two hours. The check ends at the first look that finds the page right. Any
+other result is final only after the last look.
+
+Each host gets at most one request every two seconds from each Kiln node.
+
+### When a 404 counts as a withdrawal
+
+A mistyped address answers 404 too, and so does a page that was lost weeks
+before its document was withdrawn. So a 404 or 410 counts only when all of
+these hold:
+
+- **the 404 was agreed** for this address;
+- **the page was last seen with this document**, at this exact address, by an
+  earlier check;
+- **it is seen twice**, at least 30 seconds apart.
+
+While the document is live, a 404, a redirect or a page without its marker
+takes that proof away. A timeout, a 401, 403 or 429, or a 5xx leaves it as it
+was. After a republish, a rename or a new address, the page must be seen
+there again. Until then a withdrawal's 404 reads **Can't tell**. Publish or
+edit the document once while the address is approved, and wait for **Change
+seen**, before you count on the proof of a withdrawal.
+
+[ADR 0119](decisions/0119-a-consumers-page-is-verified-only-by-a-revision-marker-it-shows-and-a-missing-marker-is-never-proof.md)
+says why the marker is the only proof.
+
+### What page checks can't do
+
+- **Changes that don't move `updated_at`.** An edit to an embedded fragment, a
+  changed setting or a computed field renders the page again without writing the
+  document, so no check is made.
+- **Gated documents.** Members-only and passphrase-locked documents are not
+  checked, since Kiln asks as an anonymous visitor.
+- **Private sites.** Kiln doesn't request an address on a private network, and
+  can't sign in.
+- **A redelivery doesn't start a check again.** A check that has ended stays as
+  it is; the next change gets a check of its own.
+- **A page that is right after more than two hours** stays recorded as it was
+  at the last look.
+- **Nodes with clocks that differ.** With several Kiln nodes, two changes of one
+  document made close together can be put in the wrong order if the nodes'
+  clocks differ by more than the time between them. Keep the clocks in step.
+- **Results are kept for 90 days**
+  (`config :kiln_cms, :readback, retention_days:`, set when Kiln is built).
+  Only the few needed to judge a later withdrawal are kept longer. Export the
+  trail if you need the evidence for longer.
+
+### If a result isn't what you expected
+
+| What you see | Likely cause |
+| --- | --- |
+| No checks at all for an item | No address is approved for its type, it is switched off, the endpoint doesn't get the event, or the document isn't public |
+| **The page carried no revision marker** | The tag is missing, is added by JavaScript in the browser, or comes after the first 256 KB |
+| **The page's revision marker was unreadable, or not one Kiln issued** | The value is not `<id>@<updated_at>`, or the time is newer than the document's own |
+| **The page carried the marker of another document** | The address leads somewhere else, or the site fell back to another locale's document |
+| **The page redirected, and Kiln does not follow** | A trailing slash, `www` or a locale redirect. Approve the final address |
+| **The page answered with a status that is not a page** | A sign-in, a bot challenge or a server error. Let `KilnCMS-ReadBack` through |
+| **The host pointed to a private address** | The name resolves to an internal address |
+| **The page showed a revision that can't be told apart from an earlier one** | The document's `updated_at` wasn't newer than one already recorded, usually after a server clock was set back. The next edit clears it |
+| Every check stays **In progress** and is never looked at | The deployment sets its own Oban `queues:` list without `readback` ([deploy.md](deploy.md)) |
+
+When an address is refused, the message under the field says why: "must start
+with https://", "must contain {slug} or {id}", "must not name a port", "must
+not have a query string", "hostname could not be resolved" or "already has a
+page address for this endpoint".
+
+### See how a whole site is doing
+
+`mix kiln.propagation` prints a line for each kind of change that had a check
+in the window: `withdraw`, `publish` and `update` (a live edit).
+
+```bash
+mix kiln.propagation --kind withdraw --days 7
+```
+
+```
+withdraw  read-back  verified=40  p50=9.10s  p95=64.00s  max=301.20s  in-progress=1  unresolved=3 (stale=1 unreachable=2)  superseded=4
+```
+
+The times cover verified checks only, from the change to the look that saw it,
+which is the longest it can have taken. `unresolved` is counted apart and is
+never part of a time. In a release, which has no `mix`, call
+`KilnCMS.Readback.summary(org_id, kind: :withdraw)` from a remote console
+(`bin/kiln_cms remote`).
+
+### Approve an address from code
+
+`KilnCMS.CMS.create_readback_target/2`, `update_readback_target/3` and
+`destroy_readback_target/2` are the same admin acts, with the same refusals:
+
+```elixir
+alias KilnCMS.{Accounts, CMS}
+
+site = Accounts.default_org_id()
+admin = Accounts.get_user_by_email!("you@example.com", authorize?: false)
+
+endpoint =
+  CMS.list_webhook_endpoints!(actor: admin, tenant: site)
+  |> Enum.find(&(&1.url == "https://www.example.com/webhooks/kiln"))
+
+CMS.create_readback_target!(
+  %{
+    endpoint_id: endpoint.id,
+    document_type: "page",
+    url_template: "https://www.example.com/{locale}/{slug}",
+    withdrawal_condition: :gone
+  },
+  actor: admin,
+  tenant: site
+)
+```
+
+`withdrawal_condition` is `:gone` (404 or 410, the default) or `:marker`. No
+API or MCP tool can approve an address.
 
 ## Configuration
 
@@ -1014,6 +1278,9 @@ config :kiln_cms, KilnCMS.Webhooks.Redelivery, cap: 100, spacing: 2
 config :kiln_cms, KilnCMS.Webhooks.SafeUrl,
   require_https: true,
   resolve_dns: true
+
+# Days a page check is kept (default 90); read when Kiln is built
+config :kiln_cms, :readback, retention_days: 90
 ```
 
 ## Multi-tenancy
