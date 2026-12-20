@@ -172,7 +172,7 @@ OpenAPI 3.1 document instead. `schemaComponents()` takes the same `types` and
 import { writeFile } from "node:fs/promises";
 
 const doc = await kiln.schemaComponents({ types: ["post"] });
-doc.info.version; // "4": the fired-artifact format version, not the Kiln version
+doc.info.version; // "5": the fired-artifact format version, not the Kiln version
 doc.components.schemas["block"]?.discriminator; // { propertyName: "_type", mapping: { heading: "#/components/schemas/block_heading", … } }
 await writeFile("openapi/kiln.openapi.json", JSON.stringify(doc, null, 2));
 ```

@@ -58,7 +58,26 @@ carries the reasoning.
   - The migrations only add columns. A node on the previous release neither shows the setting nor runs the job, and saving the Registrations settings there leaves a stored value as it was. Rolling the pin back stops the expiry; rows it already rejected stay rejected, and the previous release neither re-queues them nor offers the applicant the button. A confirmation handled by a node on the previous release during a rolling deploy does not re-queue either; the applicant can still ask from `/account` once the new release serves them.
   - See the [feature entry](#registration-expiry) and [`KILN_REGISTRATION_EXPIRY_CRON`](../environment-variables.md).
 
+<a id="artifact-updated-at-upgrade"></a>
+
+- **Fired `json` artifacts move to `format_version` 5 (a new `updated_at` key), so each published document is re-fired after the deploy, when it is first read. On a large site, run `mix kiln.refire_all` off-peak instead of waiting for reads (part of #3951).** No migration, no new setting.
+  - **How documents converge.** The first read of an older artifact still serves the old body and queues a re-fire behind it. A document nobody reads keeps its old artifact. `mix kiln.refire_all` (on a release, `/app/bin/kiln_cms rpc "KilnCMS.Firing.Sweep.run()"`) re-fires every published document up front. Wait until every node runs this release: a node on the old one writes version 4 again ([Re-render published content after an upgrade](../releasing.md#re-render-published-content-after-an-upgrade)).
+  - **The firing queue.** These re-fires share the `firing` queue with editors' publishes, at the same priority. On a large site a backlog, from reads or from the sweep, can delay when a new publish reaches the artifact. Run the sweep off-peak, and watch it drain with `KilnCMS.Firing.Sweep.pending()`.
+  - **Before a static export,** run the sweep and wait for it to finish. An export copies the stored artifacts, so one made earlier writes the old bodies ([static-export.md](../static-export.md)).
+  - **What consumers see.** The `json` `ETag` of each re-fired document changes once, so a client that revalidates downloads the body again; a `?fields=` read that doesn't name `updated_at` is unaffected. `/api/sync` sends every re-fired document again, so expect large deltas after a sweep. No webhook is sent unless you sweep with `--notify`. A cache that answers `If-Modified-Since` itself can keep the old body, because a re-fire does not move `Last-Modified`.
+  - **Generated types and strict validators.** The exported schema closes each content type to unknown keys, so a client that validates artifacts against a saved copy of `GET /api/schema` refuses the new key until it fetches the schema again. A CI job that runs `mix kiln.export.schema --check` or `kiln-types --check` fails until the file is regenerated. Generated Swift and Kotlin models ignore unknown keys and keep decoding.
+  - **Rollback** is safe. An older release serves version 5 artifacts as stored, with the extra key, and logs a warning at most once a minute; `mix kiln.refire_all` on that release rewrites them. See the [Added entry](#artifact-updated-at).
+
 ## Added
+
+<a id="artifact-updated-at"></a>
+
+- **The fired `json` artifact carries `updated_at`: when its document was last written, in the webhook payload's format (part of #3951).** A site that renders the artifact had nothing in the body to say how recent it was. It can now check that a body it fetched includes the edit a webhook announced, with the steps in [Tell how recent an artifact is](../headless-consumer-guide.md#tell-how-recent-an-artifact-is).
+  - **Compare with "at or after".** The value can be later than the last webhook's, because some writes move it without sending one (a saved working copy, for example).
+  - **It is not a content revision.** It can move while the content stays the same, and the body can change while it stays the same (an embedded fragment, a computed field, a setting). The `ETag` is what detects a changed body.
+  - **It is optional.** A point-in-time read (`?as_of=`) never has it, and an artifact fired before this release lacks it until it is re-fired. It is never `null`. `GET /api/schema`, the exported types and the JavaScript client's `ArtifactDocument` declare it that way.
+  - **Use the artifact's own value.** `/api/sync` also puts an `updated_at` beside the artifact; that one is the document's current time, and the body next to it may be older.
+  - Why the format version moved: [ADR 0060](../decisions/0060-an-artifact-change-bumps-format-version-only-when-every-existing-document-needs-it.md). See the [upgrade note](#artifact-updated-at-upgrade).
 
 <a id="backups-encrypted-at-creation"></a>
 

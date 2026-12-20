@@ -6,6 +6,7 @@
   which asked for this record;
   [#2258](https://github.com/The-Verscienta/kiln_cms/issues/2258) and
   [#2582](https://github.com/The-Verscienta/kiln_cms/pull/2582) (`social`, v4);
+  [#3951](https://github.com/The-Verscienta/kiln_cms/issues/3951) (`updated_at`, v5);
   [#2256](https://github.com/The-Verscienta/kiln_cms/issues/2256) (`robots`),
   [#2103](https://github.com/The-Verscienta/kiln_cms/issues/2103)
   (`custom_fields_portable`), `deliver_plain` (`custom_fields_plain`) and
@@ -34,7 +35,7 @@
 ## The problem
 
 Every fired artifact is stamped with `KilnCMS.Firing.Engine.format_version/0`
-(`@format_version`, now 4). Since #615 the stamp is read:
+(`@format_version`, now 5). Since #615 the stamp is read:
 `Engine.migrate_if_stale/4` runs whenever an artifact row is read: on a
 firing-cache miss in `Firing.Delivery`, the engine's own read and
 `Firing.Sync`, and on every request to the provenance controller, which reads
@@ -44,7 +45,8 @@ that anyone reads.
 
 The `json` surface has gained keys since v3 without a bump: `robots` (#2256),
 `custom_fields_portable` (#2103), `custom_fields_plain` (`deliver_plain`) and
-`inherited_fields` (#1327). `social` (#2258) bumped to v4. The `:web` markup
+`inherited_fields` (#1327). `social` (#2258) bumped to v4, and `updated_at`
+(#3951) to v5. The `:web` markup
 changed twice (#2164, #2464) with no bump either. The reasons lived in the
 engine's comments and in pull request text, and nothing told the author of the
 next artifact change which way to go.
@@ -87,6 +89,12 @@ The keys added so far, against that rule:
   present. Every artifact fired before the deploy lacks it, and no editorial
   action re-fires an untouched document. A bump is the only thing that makes
   those converge without an operator. **v4.**
+- **`updated_at`** (`put_updated_at/2`) is on every fired document: each one
+  has a last-write time. Every artifact fired before the deploy lacks it, and
+  nothing re-fires an untouched document, so it bumps for the reason `social`
+  did. A point-in-time read (`?as_of=`) leaves it out, because version rows
+  don't record it; that body is rebuilt per request and has no stored version
+  to converge. **v5.**
 
 Two cases the version cannot handle:
 
