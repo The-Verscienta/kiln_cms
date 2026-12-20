@@ -1,0 +1,239 @@
+// The editor's focused input across a server-side rebuild (#3877).
+// Run: `npm test` in assets/.
+//
+// LiveView never patches the input that has focus, so after another editor's
+// save it kept the old value and the next keystroke posted it over theirs.
+import {test} from "node:test"
+import assert from "node:assert/strict"
+
+import {FormFocus, carryFocusedValue, fieldName, noteFocus, unsent} from "../js/form_focus.js"
+
+// An input as the server rendered it, in a form of generation `n-0`.
+const input = (value, attrs = {}) => {
+  const owner = {stamp: "n-0"}
+  owner.querySelector = () => ({value: owner.stamp})
+  return {
+    tagName: "INPUT",
+    type: "text",
+    name: "form[title]",
+    value,
+    defaultValue: value,
+    dataset: {},
+    validity: {},
+    isConnected: true,
+    form: owner,
+    ...attrs,
+  }
+}
+
+// One patch, as LiveView runs it: the stamp comes first in the form.
+const patch = (el, value, {stamp = el.form.stamp, focused = el} = {}) => {
+  el.form.stamp = stamp
+  carryFocusedValue(el, {value}, focused)
+  if (focused !== el) el.value = value
+}
+
+test("only inputs holding a value of the record have a field name", () => {
+  assert.equal(fieldName(input("")), "form[title]")
+  assert.equal(fieldName(input("", {name: "col_child[b][c][text]"})), "col_child[b][c][text]")
+  assert.equal(fieldName(input("", {tagName: "TEXTAREA", type: "textarea"})), "form[title]")
+  const date = input("", {name: "", type: "datetime-local"})
+  date.dataset.caretField = "form[scheduled_at]"
+  assert.equal(fieldName(date), "form[scheduled_at]")
+
+  assert.equal(fieldName(null), null)
+  assert.equal(fieldName({tagName: "BODY"}), null)
+  assert.equal(fieldName({tagName: "SELECT", type: "select-one", name: "form[locale]"}), null)
+  assert.equal(fieldName(input("", {name: ""})), null)
+  assert.equal(fieldName(input("", {name: "_kiln_inline[a][title]"})), null)
+  for (const type of ["hidden", "checkbox", "radio", "file", "button"]) {
+    assert.equal(fieldName(input("", {type})), null)
+  }
+})
+
+test("a focused input with nothing unsent takes a rebuilt form's value", () => {
+  const el = input("Alpha")
+  noteFocus(el)
+  patch(el, "From B", {stamp: "n-1"})
+  assert.equal(el.value, "From B")
+  assert.equal(unsent(el), false)
+})
+
+test("so does one after a reconnect, whose stamp has another nonce", () => {
+  const el = input("Alpha")
+  noteFocus(el)
+  patch(el, "From B", {stamp: "m-0"})
+  assert.equal(el.value, "From B")
+})
+
+test("unsent typing stays on screen through a rebuild", () => {
+  const el = input("Alpha")
+  noteFocus(el)
+  el.value = "Alpha typed"
+  patch(el, "From B", {stamp: "n-1"})
+  assert.equal(el.value, "Alpha typed")
+  assert.equal(unsent(el), true)
+})
+
+test("half a number is unsent typing, though its value reads as empty", () => {
+  const el = input("", {type: "number", validity: {badInput: true}})
+  noteFocus(el)
+  assert.equal(unsent(el), true)
+})
+
+// The trimmed "abc" must not take the space from under the caret, and the
+// text counts as sent all the same.
+test("within a generation the server's version does not replace the typing", () => {
+  const el = input("")
+  noteFocus(el)
+  el.value = "abc "
+  assert.equal(unsent(el), true)
+  patch(el, "abc ")
+  assert.equal(unsent(el), false)
+  patch(el, "abc")
+  assert.equal(el.value, "abc ")
+  assert.equal(unsent(el), false)
+  patch(el, "From B", {stamp: "n-1"})
+  assert.equal(el.value, "From B")
+})
+
+test("typing back to an older value is unsent until the server has it", () => {
+  const el = input("ab")
+  noteFocus(el)
+  el.value = "abc"
+  patch(el, "abc")
+  el.value = "ab"
+  assert.equal(unsent(el), true)
+  patch(el, "From B", {stamp: "n-1"})
+  assert.equal(el.value, "ab")
+})
+
+// A textarea keeps the text content it was rendered with, so `defaultValue`
+// would call every later value typing.
+test("a value the server brought earlier is not typing", () => {
+  const el = input("one", {tagName: "TEXTAREA", type: "textarea"})
+  patch(el, "two", {focused: null})
+  noteFocus(el)
+  assert.equal(unsent(el), false)
+  patch(el, "three", {stamp: "n-1"})
+  assert.equal(el.value, "three")
+})
+
+// The server dropped the change, but the copy LiveView patches while the form
+// waits for the reply was made with the typing in it.
+test("typing dropped by a rebuild still counts as unsent", () => {
+  const el = input("Alpha")
+  noteFocus(el)
+  el.value = "Alpha typed"
+  patch(el, "Alpha typed", {stamp: "n-1"})
+  assert.equal(unsent(el), true)
+  el.value = "Alpha typed on"
+  patch(el, "Alpha typed on")
+  assert.equal(unsent(el), false)
+})
+
+test("focus on an input no patch touched since is of the form's generation now", () => {
+  const el = input("abc")
+  patch(el, "abc", {focused: null})
+  el.form.stamp = "n-4"
+  noteFocus(el)
+  el.value = "abc "
+  patch(el, "abc ")
+  patch(el, "abc")
+  assert.equal(el.value, "abc ")
+})
+
+test("the copy behind a locked form is left to LiveView", () => {
+  const el = input("Alpha", {isConnected: false})
+  patch(el, "From B", {stamp: "n-1"})
+  assert.equal(el.value, "Alpha")
+})
+
+// ── The reporter ────────────────────────────────────────────────────────────
+
+const reporter = t => {
+  const listeners = {}
+  const owner = {
+    stamp: "n-0",
+    querySelector: () => ({value: owner.stamp}),
+    addEventListener: (name, fn) => (listeners[name] = fn),
+  }
+  const page = {activeElement: {tagName: "BODY"}}
+  Object.assign(globalThis, {
+    document: page,
+    window: {addEventListener: (name, fn) => (listeners[name] = fn)},
+  })
+  t.after(() => {
+    delete globalThis.document
+    delete globalThis.window
+  })
+  const sent = []
+  const hook = Object.assign(Object.create(FormFocus), {
+    el: {closest: () => owner},
+    pushEvent: (event, payload) => {
+      sent.push([event, payload.field, payload.stamp])
+      return hook.offline ? Promise.reject(new Error("offline")) : Promise.resolve()
+    },
+  })
+  const focus = el => {
+    page.activeElement = el
+    listeners.focusin({target: el})
+  }
+  return {hook, listeners, owner, page, sent, focus}
+}
+
+test("the reporter names the field once typing starts, and once it is sent", t => {
+  const {hook, listeners, owner, sent, focus} = reporter(t)
+  hook.mounted()
+  const el = input("Alpha", {form: owner})
+  focus(el)
+  assert.deepEqual(sent, [["unsent_field", null, "n-0"]])
+
+  el.value = "Alpha t"
+  listeners.input()
+  el.value = "Alpha ty"
+  listeners.input()
+  assert.deepEqual(sent.slice(1), [["unsent_field", "form[title]", "n-0"]])
+
+  patch(el, "Alpha ty")
+  listeners["phx:update"]()
+  listeners["phx:update"]()
+  assert.deepEqual(sent.slice(2), [["unsent_field", null, "n-0"]])
+})
+
+// A window or tab switch blurs the input but leaves it the active element.
+test("a window switch does not clear the report; leaving the field does", async t => {
+  const {hook, listeners, owner, page, sent, focus} = reporter(t)
+  hook.mounted()
+  const el = input("Alpha", {form: owner})
+  focus(el)
+  el.value = "Alpha t"
+  listeners.input()
+
+  listeners.focusout()
+  await new Promise(resolve => setTimeout(resolve))
+  assert.equal(sent.length, 2)
+
+  page.activeElement = {tagName: "BODY"}
+  listeners.focusout()
+  await new Promise(resolve => setTimeout(resolve))
+  assert.deepEqual(sent.at(-1), ["unsent_field", null, "n-0"])
+})
+
+test("a new server process is told again, and so is one that was not reached", async t => {
+  const {hook, listeners, owner, sent, focus} = reporter(t)
+  hook.mounted()
+  const el = input("Alpha", {form: owner})
+  focus(el)
+  hook.offline = true
+  el.value = "Alpha t"
+  listeners.input()
+  await new Promise(resolve => setTimeout(resolve))
+  hook.offline = false
+  owner.stamp = "m-0"
+  listeners["phx:update"]()
+  assert.deepEqual(sent.slice(1), [
+    ["unsent_field", "form[title]", "n-0"],
+    ["unsent_field", "form[title]", "m-0"],
+  ])
+})

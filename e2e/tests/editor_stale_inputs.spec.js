@@ -1,0 +1,315 @@
+// @ts-check
+// The focused input across a rebuild of the editor's form (#3877, #3284).
+//
+// When another editor saves, an idle editor's form is rebuilt from the record,
+// and LiveView patches every input but the one with focus. The old value left
+// there went back over the other person's with the next keystroke. Now an
+// input with nothing unsent in it takes the new value (assets/js/form_focus.js),
+// one holding typing stops with the conflict banner when the other person
+// changed that very field, and a change already on its way is dropped with a
+// message.
+//
+// Not covered: a real switch to another window or tab. Playwright keeps every
+// page focused, so `bringToFront()` would prove nothing; check that by hand.
+const {
+  test,
+  expect,
+  signInAsAdmin,
+  signInAsEditor,
+  newDraftPage,
+  newGuardedContext,
+  addBlock,
+  save,
+  deleteContentById,
+  holdsAcross,
+} = require("./fixtures");
+
+const CITATION = 'input[name="form[blocks][0][citation]"]';
+const NESTED = 'input[name^="col_child["][name$="[citation]"]';
+const TITLE = 'input[name="form[title]"]';
+const DROPPED = "This content was reloaded while your last edit was on its way";
+
+const stamp = page => page.locator('input[name="_form_version"]').inputValue();
+
+// Switch `:collab_prototype` (KilnCMSWeb.Plugs.E2ECollab), returning the value
+// it had: see collab.spec.js.
+async function setCollab(page, enabled) {
+  return page.evaluate(async enabled => {
+    const token = document.querySelector('meta[name="csrf-token"]')?.getAttribute("content");
+    const res = await fetch("/dev/e2e-collab", {
+      method: "POST",
+      headers: {"content-type": "application/json", "x-csrf-token": token || ""},
+      body: JSON.stringify({enabled}),
+    });
+    return (await res.json()).was;
+  }, enabled);
+}
+
+// Hold back the LiveView events `hold` names on their way to the server, from
+// the pages loaded after this call; `release` sends them on, in order.
+// `received` is whether the server has sent a frame holding some text. `cut`
+// drops the line and keeps it down until the function it returns is called.
+async function controlLine(page) {
+  const line = {hold: null, held: [], down: null, received: []};
+  await page.routeWebSocket(/\/live\/websocket/, async ws => {
+    if (line.down) await line.down;
+    const server = ws.connectToServer();
+    ws.onMessage(message => {
+      const frame = typeof message === "string" ? JSON.parse(message) : null;
+      if (line.hold && frame?.[3] === "event" && frame[4].event === line.hold) {
+        line.held.push(() => server.send(message));
+      } else {
+        server.send(message);
+      }
+    });
+    server.onMessage(message => {
+      line.received.push(String(message));
+      ws.send(message);
+    });
+  });
+  return {
+    hold: event => (line.hold = event),
+    held: () => line.held.length,
+    received: text => line.received.some(message => message.includes(text)),
+    release: () => {
+      line.hold = null;
+      line.held.splice(0).forEach(send => send());
+    },
+    cut: async () => {
+      let restore;
+      line.down = new Promise(resolve => (restore = resolve));
+      // An abnormal close, as a lost network gives: see editor_body_upload.spec.js.
+      await page.evaluate(() =>
+        /** @type {any} */ (window).liveSocket.socket.conn.onclose({
+          code: 1006,
+          reason: "abnormal",
+          wasClean: false,
+        })
+      );
+      return () => {
+        line.down = null;
+        restore();
+      };
+    },
+  };
+}
+
+// Not the End key, which on macOS may scroll the page instead.
+const caretToEnd = input =>
+  input.evaluate(el => /** @type {HTMLInputElement} */ (el).setSelectionRange(99, 99));
+
+test.describe("a focused input across another editor's save", () => {
+  let id;
+  let peer;
+  let line;
+
+  test.beforeEach(async ({page, browser}) => {
+    id = null;
+    peer = await newGuardedContext(browser);
+    await signInAsAdmin(page);
+    line = await controlLine(page);
+  });
+
+  test.afterEach(async ({page}) => {
+    await peer.context.close();
+    if (id) await deleteContentById(page, "page", id);
+  });
+
+  // A quote block, or one in a column, on a draft both editors have open.
+  async function openPair(page, {nested = false} = {}) {
+    id = await newDraftPage(page);
+    await addBlock(page, nested ? "columns" : "quote");
+    if (nested) {
+      await page.locator('button[phx-click="col_add_child"][phx-value-type="quote"]').first().click();
+      await fillNested(page, '[name$="[text]"]', "Words");
+    } else {
+      await page.fill('textarea[name="form[blocks][0][text]"]', "Words");
+    }
+    await page.fill(TITLE, "Before");
+    await save(page);
+    await page.reload();
+    // Phoenix would otherwise swap a held WebSocket for longpoll, which the
+    // route does not see.
+    await page.evaluate(() => {
+      /** @type {any} */ (window).liveSocket.socket.longPollFallbackMs = 0;
+    });
+    await signInAsEditor(peer.page);
+    await peer.page.goto(new URL(page.url()).pathname);
+  }
+
+  // A nested input commits when focus leaves it.
+  async function fillNested(page, selector, value) {
+    const input = page.locator(`input[name^="col_child["]${selector}`).first();
+    await input.fill(value);
+    await input.blur();
+  }
+
+  async function peerSaves({field, value, title}) {
+    if (field) {
+      const input = peer.page.locator(field).first();
+      await input.fill(value);
+      await input.blur();
+    }
+    if (title) await peer.page.fill(TITLE, title);
+    await save(peer.page);
+  }
+
+  // What the database has, read by a page that was never part of the edit.
+  async function saved(selector) {
+    await peer.page.reload();
+    return peer.page.locator(selector).first().inputValue();
+  }
+
+  async function autosaved(page, act) {
+    const status = page.locator("#save-status");
+    const before = await status.getAttribute("data-at");
+    await act();
+    await expect(status).not.toHaveAttribute("data-at", before || "");
+  }
+
+  for (const {name, field, nested} of [
+    {name: "a block's second field", field: CITATION, nested: false},
+    {name: "a field inside a column", field: NESTED, nested: true},
+  ]) {
+    test(`${name}: an idle caret sees the new text, and typing goes on from it`, async ({page}) => {
+      await openPair(page, {nested});
+      const input = page.locator(field).first();
+      await input.click();
+      const before = await stamp(page);
+
+      await peerSaves({field, value: "From B", title: "Title by B"});
+
+      await expect(input).toHaveValue("From B");
+      await expect(input).toBeFocused();
+      expect(await stamp(page)).not.toBe(before);
+      await expect(page.locator("#edit-conflict")).toHaveCount(0);
+
+      await autosaved(page, async () => {
+        await caretToEnd(input);
+        await page.keyboard.type(", and A");
+        await input.blur();
+      });
+      await expect.poll(() => saved(field)).toBe("From B, and A");
+      expect(await saved(TITLE)).toBe("Title by B");
+    });
+
+    test(`${name}: typing not sent yet stays, and the banner says why`, async ({page}) => {
+      await openPair(page, {nested});
+      const input = page.locator(field).first();
+      await input.click();
+      // Held, so the typing stays unsent for as long as the peer needs.
+      line.hold("validate");
+      await page.keyboard.type("Typed by A");
+      await expect.poll(() => line.held()).toBeGreaterThan(0);
+
+      await peerSaves({field, value: "From B"});
+
+      await expect(page.locator("#edit-conflict")).toBeVisible();
+      await expect(input).toHaveValue("Typed by A");
+
+      // The held change arrives, and more typing: paused means nothing is saved.
+      line.release();
+      await page.keyboard.type(" and on");
+      await input.blur();
+      await holdsAcross(
+        page,
+        async () => (await page.locator("#edit-conflict").count()) === 1 && (await input.inputValue()),
+        "Typed by A and on",
+        {windowMs: 2500},
+      );
+      expect(await saved(field)).toBe("From B");
+
+      // The message that came with the banner lies over its button.
+      await page.locator("#flash-group").getByRole("button", {name: "close"}).first().click();
+      page.once("dialog", dialog => dialog.accept());
+      await page.getByRole("button", {name: "Reload latest"}).click();
+      await expect(page.locator("#edit-conflict")).toHaveCount(0);
+      await expect(input).toHaveValue("From B");
+      await autosaved(page, async () => {
+        await input.fill("From B, then A");
+        await input.blur();
+      });
+      await expect.poll(() => saved(field)).toBe("From B, then A");
+    });
+  }
+
+  for (const collab of [false, true]) {
+    test(`a change on its way during the rebuild is dropped and said so, collaboration ${
+      collab ? "on" : "off"
+    }`, async ({page}) => {
+      const collabWas = await setCollab(page, collab);
+      try {
+        await openPair(page);
+        const input = page.locator(CITATION);
+        await input.click();
+        const [nonce, generation] = (await stamp(page)).split("-");
+        line.hold("validate");
+        await page.keyboard.type("Typed by A");
+        await expect.poll(() => line.held()).toBeGreaterThan(0);
+
+        await peerSaves({title: "Title by B"});
+        // Off the wire, not the page: LiveView keeps the patch back while the
+        // form waits for the held change's reply.
+        await expect
+          .poll(() => line.received(`${nonce}-${Number(generation) + 1}`))
+          .toBe(true);
+        line.release();
+
+        await expect(page.locator("#flash-error")).toContainText(DROPPED);
+        await expect(page.locator(TITLE)).toHaveValue("Title by B");
+        await expect(input).toHaveValue("Typed by A");
+        await expect(page.locator("#edit-conflict")).toHaveCount(0);
+        expect(await saved(TITLE)).toBe("Title by B");
+
+        // Still on screen, so the next keystroke sends all of it.
+        await page.keyboard.type("!");
+        await expect.poll(() => saved(CITATION)).toBe("Typed by A!");
+        expect(await saved(TITLE)).toBe("Title by B");
+      } finally {
+        await setCollab(page, collabWas);
+      }
+    });
+  }
+
+  // The dialog gives focus back to the taken field, so that field was the one
+  // the reload left alone.
+  test("a field taken over shows what its holder had typed", async ({page}) => {
+    await openPair(page);
+    const field = 'textarea[name="form[blocks][0][text]"]';
+    const input = page.locator(field);
+    const held = peer.page.locator(field);
+    await held.click();
+    // Typing within the input's 300 ms debounce would cancel the focus event,
+    // and with it the lock.
+    await expect(input).toHaveAttribute("readonly", /.*/);
+    await held.fill("Words by B");
+
+    await input.click();
+    await page.locator("#takeover-confirm").click();
+    await expect(input).toHaveValue("Words by B");
+    await expect(input).toBeFocused();
+    await autosaved(page, async () => {
+      await caretToEnd(input);
+      await page.keyboard.type(", and A");
+    });
+    await expect.poll(() => saved(field)).toBe("Words by B, and A");
+  });
+
+  test("an idle caret sees what was saved while the line was down", async ({page}) => {
+    await openPair(page);
+    const input = page.locator(CITATION);
+    await input.click();
+    const restore = await line.cut();
+    await peerSaves({field: CITATION, value: "From B"});
+    await expect(input).toHaveValue("");
+    restore();
+
+    await expect(input).toHaveValue("From B");
+    await expect(input).toBeFocused();
+    await autosaved(page, async () => {
+      await caretToEnd(input);
+      await page.keyboard.type(", and A");
+    });
+    await expect.poll(() => saved(CITATION)).toBe("From B, and A");
+  });
+});

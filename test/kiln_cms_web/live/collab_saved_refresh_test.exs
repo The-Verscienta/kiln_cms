@@ -167,13 +167,58 @@ defmodule KilnCMSWeb.CollabSavedRefreshTest do
     version
   end
 
-  # The editor generation the form's inputs were rendered under: the hidden
-  # `_editor_version` every change posts (#3284).
+  # The form generation its inputs were rendered under: the hidden
+  # `_form_version` every change posts (#3284, #3877).
   defp form_version(lv) do
     [version] =
-      Regex.run(~r/name="_editor_version" value="(\d+)"/, render(lv), capture: :all_but_first)
+      Regex.run(~r/name="_form_version" value="([0-9a-f]+-\d+)"/, render(lv),
+        capture: :all_but_first
+      )
 
     version
+  end
+
+  # The element id of the publish-date input's `phx-update="ignore"` wrapper: a
+  # new id is the only way a new date reaches the browser.
+  defp date_host_id(lv) do
+    [id] = Regex.run(~r/id="(scheduled-at-\d+)"/, render(lv), capture: :all_but_first)
+    id
+  end
+
+  # A form change as the browser posts it, under the stamp it was rendered with.
+  defp post_change(lv, stamp, field, params) do
+    lv
+    |> form("#page-editor")
+    |> render_change(Map.merge(stamp, %{"form" => params, "_target" => ["form", field]}))
+  end
+
+  # What the `FormFocus` hook (assets/js/form_focus.js) sends: the field holding
+  # typing the server has not had, or `nil`.
+  defp report_unsent(lv, field, stamp \\ nil),
+    do: render_hook(lv, "unsent_field", %{"field" => field, "stamp" => stamp || form_version(lv)})
+
+  defp conflict?(lv), do: has_element?(lv, "#edit-conflict")
+
+  # Runs `fun` once, between `lv`'s next write of `event` and its re-read of the
+  # record: `EditorTelemetry.span/3` emits in the writing process as the write
+  # returns.
+  defp between_write_and_read(lv, event, fun) do
+    id = {__MODULE__, make_ref()}
+    pid = lv.pid
+
+    :telemetry.attach(
+      id,
+      [:kiln_cms, :editor, event],
+      fn _event, _measurements, _meta, _config ->
+        if self() == pid do
+          :telemetry.detach(id)
+          fun.()
+        end
+      end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(id) end)
   end
 
   defp versions(page, actor) do
@@ -545,7 +590,7 @@ defmodule KilnCMSWeb.CollabSavedRefreshTest do
         lv_a
         |> form("#page-editor")
         |> render_change(%{
-          "_editor_version" => stale,
+          "_form_version" => stale,
           "form" => %{"title" => "Alpha", "seo_title" => "From A"},
           "_target" => ["form", "seo_title"]
         })
@@ -557,7 +602,7 @@ defmodule KilnCMSWeb.CollabSavedRefreshTest do
       html =
         lv_a
         |> form("#page-editor")
-        |> render_submit(%{"_editor_version" => stale, "form" => %{"title" => "Alpha"}})
+        |> render_submit(%{"_form_version" => stale, "form" => %{"title" => "Alpha"}})
 
       assert html =~ "while your last edit was on its way"
       assert CMS.get_page!(page.id, actor: a).title == "From B"
@@ -659,6 +704,456 @@ defmodule KilnCMSWeb.CollabSavedRefreshTest do
     end
   end
 
+  # #3877: the browser takes the new value into an idle focused input itself, so
+  # only typing it has not sent yet can be lost, and only to a peer's change of
+  # that very field.
+  describe "unsent typing the browser reports, collaboration off" do
+    @first_child "0192f5a0-0000-7000-8000-000000000001"
+    @second_child "0192f5a0-0000-7000-8000-000000000002"
+
+    setup %{conn: conn} do
+      collab_off()
+
+      page =
+        CMS.create_page!(
+          %{
+            title: "Alpha",
+            slug: slug(),
+            blocks: [
+              %{"_type" => "quote", "text" => "First", "citation" => "Someone"},
+              %{
+                "_type" => "columns",
+                "columns" => [
+                  %{
+                    "blocks" => [
+                      %{"_type" => "quote", "id" => @first_child, "text" => "One"},
+                      %{"_type" => "quote", "id" => @second_child, "text" => "Two"}
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          actor: authed_user()
+        )
+
+      [_quote, %Ash.Union{value: columns}] = page.blocks
+      Map.merge(two_sessions(conn, page), %{page: page, columns_id: columns.id})
+    end
+
+    defp edit_citation(lv, value) do
+      lv
+      |> form("#page-editor")
+      |> render_change(%{
+        "form" => %{"blocks" => %{"0" => %{"citation" => value}}},
+        "_target" => ["form", "blocks", "0", "citation"]
+      })
+    end
+
+    defp edit_child(lv, block_id, child_id, value) do
+      render_hook(lv, "col_update_child", %{
+        "id" => block_id,
+        "child" => child_id,
+        "field" => "text",
+        "value" => value
+      })
+    end
+
+    defp autosave(lv) do
+      send(lv.pid, :autosave)
+      await(lv, &(&1 =~ "Saved"))
+    end
+
+    test "a focused field with nothing unsent does not stop the rebuild", context do
+      %{lv_a: lv_a, lv_b: lv_b} = context
+      lv_a |> element(~s(input[name="form[title]"])) |> render_focus()
+      report_unsent(lv_a, nil)
+
+      edit(lv_b, "title", "From B")
+      autosave(lv_b)
+
+      await(lv_a, &(&1 =~ ~s(value="From B")))
+      refute conflict?(lv_a)
+    end
+
+    test "a field the peer changed is held, and nothing is written over it", context do
+      %{a: a, lv_a: lv_a, lv_b: lv_b, page: page} = context
+      report_unsent(lv_a, "form[blocks][0][citation]")
+
+      edit_citation(lv_b, "From B")
+      autosave(lv_b)
+      await(lv_a, &(&1 =~ ~s(id="edit-conflict")))
+
+      # The typing arrives after all. It stays, unsaved.
+      edit_citation(lv_a, "Someone else")
+      send(lv_a.pid, :autosave)
+      assert render(lv_a) =~ ~s(value="Someone else")
+
+      assert [%Ash.Union{value: %{citation: "From B"}} | _] =
+               CMS.get_page!(page.id, actor: a).blocks
+    end
+
+    test "another field of the same block does not count", context do
+      %{lv_a: lv_a, lv_b: lv_b} = context
+      report_unsent(lv_a, "form[blocks][0][text]")
+
+      edit_citation(lv_b, "From B")
+      autosave(lv_b)
+
+      await(lv_a, &(&1 =~ ~s(value="From B")))
+      refute conflict?(lv_a)
+    end
+
+    test "a field inside a column is told from its neighbours", context do
+      %{lv_a: lv_a, lv_b: lv_b, columns_id: columns_id} = context
+      name = &"col_child[#{columns_id}][#{&1}][text]"
+      assert has_element?(lv_a, ~s(input[name="#{name.(@first_child)}"][value="One"]))
+
+      report_unsent(lv_a, name.(@first_child))
+      edit_child(lv_b, columns_id, @second_child, "Two by B")
+      autosave(lv_b)
+      await(lv_a, &(&1 =~ ~s(value="Two by B")))
+      refute conflict?(lv_a)
+
+      edit_child(lv_b, columns_id, @first_child, "One by B")
+      autosave(lv_b)
+      await(lv_a, &(&1 =~ ~s(id="edit-conflict")))
+    end
+
+    test "a field inside a column that the peer removed is held", context do
+      %{lv_a: lv_a, lv_b: lv_b, columns_id: columns_id} = context
+      report_unsent(lv_a, "col_child[#{columns_id}][#{@first_child}][text]")
+
+      render_hook(lv_b, "col_remove_child", %{"id" => columns_id, "child" => @first_child})
+      autosave(lv_b)
+      await(lv_a, &(&1 =~ ~s(id="edit-conflict")))
+    end
+
+    # LiveView never patches a date's visible input, so the caret alone is
+    # reported for it, under the name of the hidden input it fills.
+    test "a date the peer changed is held while the caret is in it", context do
+      %{lv_a: lv_a, lv_b: lv_b} = context
+      name = "form[unpublish_at]"
+      assert has_element?(lv_a, ~s(input[data-local-input][data-caret-field="#{name}"]))
+      report_unsent(lv_a, name)
+
+      edit(lv_b, "title", "From B")
+      autosave(lv_b)
+      await(lv_a, &(&1 =~ ~s(value="From B")))
+      refute conflict?(lv_a)
+
+      edit(lv_b, "unpublish_at", "2099-05-01T10:00:00Z")
+      autosave(lv_b)
+      await(lv_a, &(&1 =~ ~s(id="edit-conflict")))
+    end
+
+    test "a field compared on nothing of its own counts as moved by any change", context do
+      %{lv_a: lv_a, lv_b: lv_b} = context
+      report_unsent(lv_a, "form[access_password]")
+
+      edit(lv_b, "title", "From B")
+      autosave(lv_b)
+      await(lv_a, &(&1 =~ ~s(id="edit-conflict")))
+    end
+
+    # The report and the rebuild crossed. This session is already on the peer's
+    # lock version then, so nothing but the pause keeps the typing from being
+    # saved over it.
+    test "a report from before the rebuild holds only for a field that moved", context do
+      %{a: a, lv_a: lv_a, lv_b: lv_b, page: page} = context
+      stale = form_version(lv_a)
+      report_unsent(lv_a, nil)
+
+      edit(lv_b, "title", "From B")
+      autosave(lv_b)
+      await(lv_a, &(&1 =~ ~s(value="From B")))
+
+      report_unsent(lv_a, "form[blocks][0][citation]", stale)
+      refute conflict?(lv_a)
+
+      report_unsent(lv_a, "form[title]", stale)
+      assert conflict?(lv_a)
+
+      edit(lv_a, "title", "Alphax")
+      send(lv_a.pid, :autosave)
+      render(lv_a)
+      assert CMS.get_page!(page.id, actor: a).title == "From B"
+
+      render_click(lv_a, "reload_conflict", %{})
+      refute conflict?(lv_a)
+    end
+
+    # Another mount's form, or one from two rebuilds ago: what it showed is not
+    # known any more.
+    test "a report from a form no longer known holds", %{lv_a: lv_a} do
+      report_unsent(lv_a, nil, "0123456789abcdef-0")
+      refute conflict?(lv_a)
+
+      report_unsent(lv_a, "form[title]", "0123456789abcdef-0")
+      assert conflict?(lv_a)
+    end
+
+    test "a report takes no field lock and moves none", context do
+      %{lv_a: lv_a, lv_b: lv_b, page: page} = context
+      lv_b |> element(~s(input[name="form[title]"])) |> render_focus()
+      topic = KilnCMSWeb.Presence.topic("page", page.id)
+      locks = KilnCMS.Collab.FieldLock.locks(topic)
+      assert map_size(locks) == 1
+
+      # The peer's field, one nobody holds, and none.
+      for field <- ["form[title]", "form[blocks][0][citation]", nil] do
+        report_unsent(lv_a, field)
+        assert KilnCMS.Collab.FieldLock.locks(topic) == locks
+      end
+    end
+
+    test "a malformed report is ignored", %{lv_a: lv_a} do
+      for params <- [
+            %{},
+            %{"field" => "form[title]"},
+            %{"field" => %{"a" => "b"}, "stamp" => "x"},
+            %{"field" => "form[title]", "stamp" => ["x"]},
+            %{"field" => String.duplicate("x", 501), "stamp" => "x"}
+          ] do
+        render_hook(lv_a, "unsent_field", params)
+        refute conflict?(lv_a)
+      end
+
+      assert :sys.get_state(lv_a.pid).socket.assigns.unsent_field == :unknown
+    end
+  end
+
+  describe "the form's generation, collaboration off" do
+    setup do
+      collab_off()
+      :ok
+    end
+
+    test "this session's own autosave and Save leave it alone", %{conn: conn} do
+      page = rich_text_page(authed_user())
+      %{a: a, lv_a: lv_a} = two_sessions(conn, page)
+      stamp = form_version(lv_a)
+      host = rich_host_id(lv_a)
+
+      edit(lv_a, "title", "Autosaved")
+      send(lv_a.pid, :autosave)
+      await(lv_a, &(&1 =~ "Saved"))
+      assert form_version(lv_a) == stamp
+
+      lv_a |> form("#page-editor", form: %{seo_title: "Saved by A"}) |> render_submit()
+      assert form_version(lv_a) == stamp
+      assert rich_host_id(lv_a) == host
+
+      # Typed while the save was on its way: posted under the same generation.
+      post_change(lv_a, %{"_form_version" => stamp}, "title", %{"title" => "Typed on"})
+      send(lv_a.pid, :autosave)
+      render(lv_a)
+      assert CMS.get_page!(page.id, actor: a).title == "Typed on"
+    end
+
+    # A rejoined or other page's inputs, a page rendered before the deploy that
+    # brought the stamp, and a value no page rendered.
+    test "a change under any other stamp is dropped", %{conn: conn} do
+      page = CMS.create_page!(%{title: "Alpha", slug: slug()}, actor: authed_user())
+      %{lv_a: lv_a} = two_sessions(conn, page)
+      [_nonce, version] = lv_a |> form_version() |> String.split("-")
+
+      for stamp <- [
+            %{"_form_version" => "0123456789abcdef-#{version}"},
+            %{"_form_version" => version},
+            %{"_form_version" => %{"v" => "1"}}
+          ] do
+        html = post_change(lv_a, stamp, "title", %{"title" => "Old"})
+        assert html =~ "while your last edit was on its way"
+        refute html =~ "Unsaved changes"
+      end
+
+      # `form/2` fills in the rendered stamp, which this page did not have.
+      html =
+        render_change(lv_a, "validate", %{
+          "_editor_version" => "0",
+          "form" => %{"title" => "Old"},
+          "_target" => ["form", "title"]
+        })
+
+      assert html =~ "while your last edit was on its way"
+      refute html =~ ~s(value="Old")
+    end
+
+    # LiveView replays the form after a reconnect, with its first named input as
+    # the target. Those are inputs from before the reconnect.
+    test "the replay after a reconnect stays ignored", %{conn: conn} do
+      page = CMS.create_page!(%{title: "Alpha", slug: slug()}, actor: authed_user())
+      %{lv_a: lv_a} = two_sessions(conn, page)
+
+      html =
+        render_change(lv_a, "validate", %{
+          "_form_version" => "0123456789abcdef-0",
+          "form" => %{"title" => "Old"},
+          "_target" => ["body_images"]
+        })
+
+      refute html =~ ~s(value="Old")
+      refute html =~ "while your last edit was on its way"
+    end
+
+    # A date being picked is the browser's alone until it is complete.
+    test "a peer's text leaves the date inputs mounted; a new date remounts them",
+         %{conn: conn} do
+      admin = authed_user(:admin)
+      page = CMS.create_page!(%{title: "Alpha", slug: slug()}, actor: admin)
+      %{lv_a: lv_a, lv_b: lv_b} = two_sessions(conn, page, :admin)
+      host = date_host_id(lv_a)
+
+      edit(lv_b, "title", "From B")
+      send(lv_b.pid, :autosave)
+      await(lv_a, &(&1 =~ ~s(value="From B")))
+      assert date_host_id(lv_a) == host
+
+      lv_b
+      |> form("#page-editor")
+      |> render_submit(%{"form" => %{"scheduled_at" => "2099-01-02T03:04:00Z"}})
+
+      await(lv_a, &(&1 =~ ~s(value="2099-01-02 03:04:00)))
+      refute date_host_id(lv_a) == host
+    end
+
+    # Mark reviewed leaves the lock alone and re-reads the row, so it can bring
+    # in a save this session was never told of (the API writes one).
+    test "a re-read that brings in a peer's text moves it, and one that doesn't does not",
+         %{conn: conn} do
+      editor = authed_user()
+      page = rich_text_page(editor)
+      %{lv_a: lv_a} = two_sessions(conn, page)
+      stamp = form_version(lv_a)
+      host = rich_host_id(lv_a)
+
+      render_click(lv_a, "mark_reviewed", %{})
+      assert form_version(lv_a) == stamp
+      assert rich_host_id(lv_a) == host
+
+      CMS.update_page!(CMS.get_page!(page.id, actor: editor), %{title: "From the API"},
+        actor: editor
+      )
+
+      assert render_click(lv_a, "mark_reviewed", %{}) =~ ~s(value="From the API")
+      refute form_version(lv_a) == stamp
+      refute rich_host_id(lv_a) == host
+    end
+
+    test "a workflow transition leaves it alone", %{conn: conn} do
+      page = rich_text_page(authed_user())
+      %{lv_a: lv_a} = two_sessions(conn, page)
+      stamp = form_version(lv_a)
+
+      render_click(lv_a, "workflow", %{"action" => "submit"})
+      assert form_version(lv_a) == stamp
+    end
+  end
+
+  # The session re-reads the record after its own write. A peer's save landing
+  # in between came in with it, lock version and all, as this session's own:
+  # the browser's old inputs then wrote over it (#3877).
+  describe "a peer's save between this session's write and its re-read" do
+    setup do
+      collab_off()
+      :ok
+    end
+
+    defp save_from_the_api(page, attrs, actor) do
+      CMS.update_page!(CMS.get_page!(page.id, actor: actor), attrs, actor: actor)
+    end
+
+    test "after an autosave, rebuilds the form under a new generation", %{conn: conn} do
+      page = CMS.create_page!(%{title: "Alpha", slug: slug()}, actor: authed_user())
+      %{a: a, lv_a: lv_a} = two_sessions(conn, page)
+      stale = form_version(lv_a)
+
+      between_write_and_read(lv_a, :autosave, fn ->
+        save_from_the_api(page, %{seo_title: "From the API"}, a)
+      end)
+
+      edit(lv_a, "title", "From A")
+      send(lv_a.pid, :autosave)
+      await(lv_a, &(&1 =~ ~s(value="From the API")))
+
+      # The next keystroke of a person who kept typing: every old input with it.
+      html =
+        post_change(lv_a, %{"_form_version" => stale}, "title", %{
+          "title" => "From A, typed on",
+          "seo_title" => ""
+        })
+
+      assert html =~ "while your last edit was on its way"
+      send(lv_a.pid, :autosave)
+      render(lv_a)
+
+      saved = CMS.get_page!(page.id, actor: a)
+      assert saved.title == "From A"
+      assert saved.seo_title == "From the API"
+    end
+
+    test "after a Save, rebuilds the form under a new generation", %{conn: conn} do
+      page = CMS.create_page!(%{title: "Alpha", slug: slug()}, actor: authed_user())
+      %{a: a, lv_a: lv_a} = two_sessions(conn, page)
+      stale = form_version(lv_a)
+
+      between_write_and_read(lv_a, :save, fn ->
+        save_from_the_api(page, %{seo_title: "From the API"}, a)
+      end)
+
+      html = lv_a |> form("#page-editor", form: %{title: "From A"}) |> render_submit()
+      assert html =~ "Saved."
+      assert html =~ ~s(value="From the API")
+      refute html =~ "Unsaved changes"
+      refute form_version(lv_a) == stale
+      assert CMS.get_page!(page.id, actor: a).title == "From A"
+    end
+
+    # A live page's Save writes the waiting text first, then the settings the
+    # browser posted, which are older than the peer's.
+    test "stops a live page's Save before its old settings are written", %{conn: conn} do
+      admin = authed_user(:admin)
+      page = CMS.create_page!(%{title: "Alpha", slug: slug()}, actor: admin)
+      page = CMS.publish_page!(page, %{}, actor: admin)
+      %{a: a, lv_a: lv_a} = two_sessions(conn, page, :admin)
+
+      between_write_and_read(lv_a, :autosave, fn ->
+        save_from_the_api(page, %{seo_title: "From the API"}, a)
+      end)
+
+      edit(lv_a, "title", "From A")
+      html = lv_a |> form("#page-editor") |> render_submit()
+      assert html =~ "while your last edit was on its way"
+      assert html =~ ~s(value="From the API")
+
+      view = page.id |> CMS.get_page!(actor: a) |> WorkingCopy.view()
+      assert view.title == "From A"
+      assert view.seo_title == "From the API"
+    end
+
+    # Unsaved Settings over a peer's settings are held, as they are when the
+    # session is idle: put back on the rebuilt form they would revert them.
+    test "holds unsaved Settings the peer's save touched", %{conn: conn} do
+      admin = authed_user(:admin)
+      page = CMS.create_page!(%{title: "Alpha", slug: slug()}, actor: admin)
+      page = CMS.publish_page!(page, %{}, actor: admin)
+      %{a: a, lv_a: lv_a} = two_sessions(conn, page, :admin)
+
+      between_write_and_read(lv_a, :autosave, fn ->
+        save_from_the_api(page, %{seo_title: "From the API"}, a)
+      end)
+
+      edit(lv_a, "seo_description", "Typed by A")
+      edit(lv_a, "title", "From A")
+      send(lv_a.pid, :autosave)
+
+      html = await(lv_a, &(&1 =~ ~s(id="edit-conflict")))
+      assert html =~ "Typed by A"
+      assert (page.id |> CMS.get_page!(actor: a) |> WorkingCopy.view()).title == "From A"
+    end
+  end
+
   # Put back over a peer's settings, unsaved Settings would revert them at the
   # next Save — the browser posts every input, not only the changed ones — so
   # that session holds and is told instead of being rebuilt.
@@ -738,6 +1233,33 @@ defmodule KilnCMSWeb.CollabSavedRefreshTest do
       assert has_element?(lv_a, ~s(input[name="form[title]"][value="From A"]))
       assert CMS.get_page!(page.id, actor: a).title == "From B"
     end
+
+    # Paused means paused: typing on schedules no autosave, the text stays, and
+    # Reload latest starts it again (#3877).
+    test "does not autosave until Reload latest", %{conn: conn} do
+      page = CMS.create_page!(%{title: "Alpha", slug: slug()}, actor: authed_user())
+      %{a: a, lv_a: lv_a, lv_b: lv_b} = two_sessions(conn, page)
+
+      edit(lv_a, "title", "From A")
+      edit(lv_b, "title", "From B")
+      send(lv_b.pid, :autosave)
+      await(lv_a, &(&1 =~ ~s(id="edit-conflict")))
+
+      edit(lv_a, "title", "From A, typed on")
+      assigns = :sys.get_state(lv_a.pid).socket.assigns
+      assert assigns.save_state == :unsaved
+      assert assigns.autosave_timer == nil
+      assert has_element?(lv_a, ~s(input[name="form[title]"][value="From A, typed on"]))
+
+      render_click(lv_a, "reload_conflict", %{})
+      edit(lv_a, "seo_title", "After the reload")
+      send(lv_a.pid, :autosave)
+      await(lv_a, &(&1 =~ "Saved"))
+
+      saved = CMS.get_page!(page.id, actor: a)
+      assert saved.title == "From B"
+      assert saved.seo_title == "After the reload"
+    end
   end
 
   describe "collaboration on" do
@@ -772,6 +1294,61 @@ defmodule KilnCMSWeb.CollabSavedRefreshTest do
       assert saved.title == "Beta"
       assert saved.seo_title == "Saved by the co-editor"
       assert body_text(page, low) == "saved by the co-editor"
+    end
+
+    # The rebuild leaves TipTap alone, so `editor_version` does not move; the
+    # form's other inputs were still rebuilt (#3877).
+    test "a form change from before the rebuild is dropped, a rich-text push is not",
+         %{conn: conn} do
+      page = rich_text_page(authed_user())
+      [%Ash.Union{value: block}] = page.blocks
+      %{low: low, persister: persister, co_editor: co_editor} = both_present(conn, page)
+      stale = form_version(persister)
+      editor = editor_version(persister)
+      host = rich_host_id(persister)
+
+      edit(co_editor, "seo_title", "Saved by the co-editor")
+      co_editor |> form("#page-editor") |> render_submit()
+      await(persister, &(&1 =~ ~s(value="Saved by the co-editor")))
+
+      html =
+        post_change(persister, %{"_form_version" => stale}, "title", %{
+          "title" => "Beta",
+          "seo_title" => ""
+        })
+
+      assert html =~ "while your last edit was on its way"
+      refute html =~ "Unsaved changes"
+
+      assert rich_host_id(persister) == host
+
+      render_hook(persister, "rich_text_body", %{
+        "id" => block.id,
+        "idx" => "0",
+        "version" => editor,
+        "doc" => doc([para("typed in the room")])
+      })
+
+      send(persister.pid, :autosave)
+      render(persister)
+
+      saved = CMS.get_page!(page.id, actor: low)
+      assert saved.title == "Alpha"
+      assert saved.seo_title == "Saved by the co-editor"
+      assert body_text(page, low) == "typed in the room"
+    end
+
+    test "a co-editor's new publish date reaches the date input", %{conn: conn} do
+      page = CMS.create_page!(%{title: "Alpha", slug: slug()}, actor: authed_user())
+      %{persister: persister, co_editor: co_editor} = both_present(conn, page)
+      host = date_host_id(persister)
+
+      co_editor
+      |> form("#page-editor")
+      |> render_submit(%{"form" => %{"unpublish_at" => "2099-01-02T03:04:00Z"}})
+
+      await(persister, &(&1 =~ ~s(value="2099-01-02 03:04:00)))
+      refute date_host_id(persister) == host
     end
 
     # The persister writes the shared text for everyone, so a session with text

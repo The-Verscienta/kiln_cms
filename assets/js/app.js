@@ -26,6 +26,7 @@ import {hooks as colocatedHooks} from "phoenix-colocated/kiln_cms"
 import topbar from "../vendor/topbar"
 import Sortable from "../vendor/sortable"
 import {FocusTrap} from "./focus_trap"
+import {FormFocus, carryFocusedValue} from "./form_focus"
 import {initSearchShortcut} from "./search_shortcut"
 import {PasskeyEnroll, PasskeySignIn, initPasskeyStepUp} from "./passkeys"
 import {Challenge, mountAllWhenReady as mountFormChallenges} from "./challenge"
@@ -75,6 +76,9 @@ const Hooks = {
   FieldConditions,
   BodyImageUploader,
   FocusTrap,
+  // Which editor field holds typing the server hasn't had (#3877) — see
+  // assets/js/form_focus.js.
+  FormFocus,
   // Info flashes close themselves after a few seconds — see
   // assets/js/flash_auto_dismiss.js.
   FlashAutoDismiss,
@@ -1222,6 +1226,8 @@ const liveSocket = new LiveSocket("/live", Socket, {
       // while it is drawn shut. `onNodeAdded` below covers the other half: a
       // live redirect rebuilds the sidebar rather than updating it.
       if (from.hasAttribute("data-nav-group-toggle")) markNavGroup(to)
+      // A focused editor input takes a rebuilt form's value (#3877).
+      carryFocusedValue(from, to, document.activeElement)
       if (from.tagName === "DETAILS") {
         const serverOpen = to.hasAttribute("open")
         const prevServerOpen = from.dataset.serverOpen

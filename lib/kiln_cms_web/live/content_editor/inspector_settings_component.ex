@@ -609,23 +609,24 @@ defmodule KilnCMSWeb.ContentEditor.InspectorSettingsComponent do
         <.input field={@form[:locale]} label={gettext("Locale")} />
         <%!-- The visible input edits local wall-clock time; the hidden
                 input carries the UTC instant (UtcDatetimeInput hook).
-                Keyed on editor_version so conflict reloads / restores
-                remount it from the fresh form (as rich text does). --%>
+                Keyed on dates_version so a conflict reload, a restore or a
+                peer's new date remounts it from the fresh form. --%>
         <div
-          id={"scheduled-at-#{@editor_version}"}
+          id={"scheduled-at-#{@dates_version}"}
           phx-hook="UtcDatetimeInput"
           phx-update="ignore"
         >
           <label
-            for={"scheduled-at-local-#{@editor_version}"}
+            for={"scheduled-at-local-#{@dates_version}"}
             class="mb-1 block text-sm font-medium"
           >
             {gettext("Scheduled publish at")}
           </label>
           <input
             type="datetime-local"
-            id={"scheduled-at-local-#{@editor_version}"}
+            id={"scheduled-at-local-#{@dates_version}"}
             data-local-input
+            data-caret-field={@form[:scheduled_at].name}
             class="field-input"
             disabled={not @may_schedule?}
           />
@@ -653,20 +654,21 @@ defmodule KilnCMSWeb.ContentEditor.InspectorSettingsComponent do
                 for something already live answers nothing. --%>
         <div
           :if={not @may_schedule? and @record.state in [:draft, :in_review]}
-          id={"proposed-publish-at-#{@editor_version}"}
+          id={"proposed-publish-at-#{@dates_version}"}
           phx-hook="UtcDatetimeInput"
           phx-update="ignore"
         >
           <label
-            for={"proposed-publish-at-local-#{@editor_version}"}
+            for={"proposed-publish-at-local-#{@dates_version}"}
             class="mb-1 block text-sm font-medium"
           >
             {gettext("Proposed publish date")}
           </label>
           <input
             type="datetime-local"
-            id={"proposed-publish-at-local-#{@editor_version}"}
+            id={"proposed-publish-at-local-#{@dates_version}"}
             data-local-input
+            data-caret-field={@form[:proposed_publish_at].name}
             class="field-input"
           />
           <input
@@ -698,7 +700,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorSettingsComponent do
             class="btn btn-sm btn-default mt-2"
             phx-click={
               JS.dispatch("kiln:set-utc",
-                to: "#scheduled-at-#{@editor_version}",
+                to: "#scheduled-at-#{@dates_version}",
                 detail: %{value: DateTime.to_iso8601(@record.proposed_publish_at)}
               )
             }
@@ -715,20 +717,21 @@ defmodule KilnCMSWeb.ContentEditor.InspectorSettingsComponent do
                 lock is in the wrapper's id because `phx-update="ignore"` would
                 otherwise keep a stale `disabled` once the record goes live. --%>
         <div
-          id={"unpublish-at-#{@editor_version}#{if @unpublish_locked?, do: "-locked"}"}
+          id={"unpublish-at-#{@dates_version}#{if @unpublish_locked?, do: "-locked"}"}
           phx-hook="UtcDatetimeInput"
           phx-update="ignore"
         >
           <label
-            for={"unpublish-at-local-#{@editor_version}"}
+            for={"unpublish-at-local-#{@dates_version}"}
             class="mb-1 block text-sm font-medium"
           >
             {gettext("Scheduled unpublish at")}
           </label>
           <input
             type="datetime-local"
-            id={"unpublish-at-local-#{@editor_version}"}
+            id={"unpublish-at-local-#{@dates_version}"}
             data-local-input
+            data-caret-field={@form[:unpublish_at].name}
             class="field-input"
             disabled={@unpublish_locked?}
           />

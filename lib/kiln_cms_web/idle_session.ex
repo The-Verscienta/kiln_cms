@@ -49,7 +49,7 @@ defmodule KilnCMSWeb.IdleSession do
   @tracked {__MODULE__, :tracked}
 
   # Client events a hook sends without the person doing anything.
-  @automatic_events ~w(body_flushed push_state push_unsupported rich_text_mirror)
+  @automatic_events ~w(body_flushed push_state push_unsupported rich_text_mirror unsent_field)
 
   # How long to wait before looking again when a check could not read the row.
   @retry_ms :timer.seconds(60)
@@ -180,9 +180,10 @@ defmodule KilnCMSWeb.IdleSession do
   Whether a client event counts as the person's activity. Not the replies a
   hook sends by itself: `body_flushed` (the rich-text editor answering a
   lock takeover's `flush_body`), `rich_text_mirror` (the elected collab
-  persister's editor relaying text other peers typed, #3462), and
-  `push_state` / `push_unsupported` (the push hook reporting the browser's
-  state when it mounts).
+  persister's editor relaying text other peers typed, #3462), `unsent_field`
+  (the content editor noting which field holds unsent typing, also after a
+  patch or a reconnect, #3877), and `push_state` / `push_unsupported` (the
+  push hook reporting the browser's state when it mounts).
   """
   @spec activity_event?(String.t()) :: boolean()
   def activity_event?(event), do: event not in @automatic_events
