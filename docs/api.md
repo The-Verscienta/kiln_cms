@@ -2251,9 +2251,11 @@ search, semantic search and autocomplete stay published-only, and GraphQL and
 caching. A token is read on `GET`/`HEAD` only: a write ignores it and is
 authorized as before. On the artifact and visual-editing routes the URL must
 name the token's record: its type, its slug (the live one or the one its
-working copy holds) and, when `?locale=` is given, its locale. `?locale=` is
-validated as on the published read (`400 unsupported_locale`); the fallback
-options have no chain to walk, since the token names one variant.
+working copy holds) and, when `?locale=` is given, its locale. The artifact
+route validates `?locale=` as on the published read (`400 unsupported_locale`);
+the visual-editing route answers any locale that is not the document's with
+`404 invalid_preview`. The fallback options have no chain to walk, since the
+token names one variant.
 
 JSON:API includes of held **to-many** links (tags, curated related content)
 show the live set; the artifact body shows the working copy's.
@@ -3537,7 +3539,9 @@ widget details on a sign-in's `challenge_required`
 
 You get it from the headless sign-in, fired-artifact (`not_found` /
 `artifact_compiling`), related-content, provenance, form-schema and
-form-submission, visual-editing, media-upload ([§ Upload errors](#upload-errors)),
+form-submission, visual-editing (`not_found`, `ambiguous_locale`,
+`invalid_preview`, `temporarily_unavailable`;
+[which language you get](visual-editing-bridge.md#which-language-you-get)), media-upload ([§ Upload errors](#upload-errors)),
 version-history (`unauthenticated`, `invalid_id`, `invalid_cursor`,
 `forbidden`, `not_found`, `restore_failed`, `invalid_state_transition`), schema
 (`invalid_format`, `invalid_package`, `invalid_type`), key-rotation
