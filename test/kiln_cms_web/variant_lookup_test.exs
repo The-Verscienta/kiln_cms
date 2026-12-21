@@ -122,4 +122,26 @@ defmodule KilnCMSWeb.VariantLookupTest do
     assert %{"errors" => [%{"code" => "temporarily_unavailable"}]} =
              Jason.decode!(answered.resp_body)
   end
+
+  for live <- [KilnCMSWeb.InContextEditLive, KilnCMSWeb.PresentationLive] do
+    test "#{inspect(live)} says an outage is one, not that the content is missing", ctx do
+      variant(ctx, "fr")
+
+      socket = %Phoenix.LiveView.Socket{
+        assigns: %{
+          __changed__: %{},
+          flash: %{},
+          current_user: ctx.admin,
+          current_org: KilnCMS.Accounts.default_org()
+        }
+      }
+
+      {:ok, socket} =
+        without_db(fn ->
+          unquote(live).mount(%{"type" => "page", "slug" => ctx.slug}, %{}, socket)
+        end)
+
+      assert Phoenix.Flash.get(socket.assigns.flash, :error) =~ "try again"
+    end
+  end
 end

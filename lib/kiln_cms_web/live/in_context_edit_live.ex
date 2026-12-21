@@ -81,6 +81,14 @@ defmodule KilnCMSWeb.InContextEditLive do
            )
          )}
 
+      # Not "no such content": it may well be there, the database didn't answer.
+      :unavailable ->
+        {:ok,
+         redirect_to_editor(
+           socket,
+           gettext("Couldn't open this content just now. Please try again in a moment.")
+         )}
+
       _ ->
         {:ok, redirect_to_editor(socket, gettext("No such content to edit."))}
     end

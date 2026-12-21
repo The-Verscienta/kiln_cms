@@ -8587,6 +8587,12 @@ msgstr "Impossible de déplacer cette tâche."
 msgid "Couldn't move that to trash. It may already be gone."
 msgstr "Impossible de le placer dans la corbeille. Il a peut-être déjà été supprimé."
 
+#: lib/kiln_cms_web/live/in_context_edit_live.ex
+#: lib/kiln_cms_web/live/presentation_live.ex
+#, elixir-autogen, elixir-format
+msgid "Couldn't open this content just now. Please try again in a moment."
+msgstr "Impossible d'ouvrir ce contenu pour le moment. Veuillez réessayer dans un instant."
+
 #: lib/kiln_cms_web/live/webhook_live.ex
 #, elixir-autogen, elixir-format
 msgid "Couldn't ping that webhook."

@@ -8587,6 +8587,12 @@ msgstr "No se pudo mover esa tarea."
 msgid "Couldn't move that to trash. It may already be gone."
 msgstr "No se pudo mover a la papelera. Puede que ya no exista."
 
+#: lib/kiln_cms_web/live/in_context_edit_live.ex
+#: lib/kiln_cms_web/live/presentation_live.ex
+#, elixir-autogen, elixir-format
+msgid "Couldn't open this content just now. Please try again in a moment."
+msgstr "No se puede abrir este contenido en este momento. Inténtelo de nuevo en unos instantes."
+
 #: lib/kiln_cms_web/live/webhook_live.ex
 #, elixir-autogen, elixir-format
 msgid "Couldn't ping that webhook."

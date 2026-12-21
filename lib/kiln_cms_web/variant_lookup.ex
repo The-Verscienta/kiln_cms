@@ -73,7 +73,11 @@ defmodule KilnCMSWeb.VariantLookup do
         # have always answered it as a miss; the log line is what keeps a defect
         # from passing for one.
         true ->
-          Logger.warning("VariantLookup: unexpected error: #{Exception.message(error)}")
+          Logger.warning(
+            "VariantLookup: unexpected error for #{ct.type} (locale #{inspect(locale)}): " <>
+              Exception.message(error)
+          )
+
           :not_found
       end
   end
