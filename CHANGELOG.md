@@ -151,7 +151,7 @@ Every summary line below that was shortened links to its own entry there.
   ([#2515](https://github.com/The-Verscienta/kiln_cms/issues/2515) · [long form](docs/changelog/unreleased.md#notification-links-same-console))
 - **Team lists viewers with no custom role apart, under Readers: the newest 50 with the total, Load more, and a search by email. Members keeps everyone with a tier or custom role to manage.**
   ([#2515](https://github.com/The-Verscienta/kiln_cms/issues/2515) · [long form](docs/changelog/unreleased.md#team-readers))
-- **A site's own single sign-on no longer refuses someone whose only membership on another site is a plain viewer one, with no temporary tier, audiences, custom role or scopes; any other membership elsewhere, and a waiting or rejected registration, still refuses.**
+- **A site's own single sign-on no longer refuses someone whose only membership on another site is a plain viewer one, with no temporary tier, audiences, custom role or scopes; any other membership elsewhere still refuses.**
   It applies on upgrade to viewers other sites already have.
   ([#2515](https://github.com/The-Verscienta/kiln_cms/issues/2515) · [long form](docs/changelog/unreleased.md#site-sso-plain-viewer))
 - **Publishing, unpublishing or archiving a document now stamps its `updated_at` once; recording which version is live used to stamp it again moments later.**

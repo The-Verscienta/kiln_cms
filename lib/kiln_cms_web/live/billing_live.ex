@@ -23,6 +23,9 @@ defmodule KilnCMSWeb.BillingLive do
   """
   use KilnCMSWeb, :live_view
 
+  # Closes the page when a temporary platform role ends.
+  on_mount {KilnCMSWeb.RoleExpiry, :platform}
+
   alias KilnCMS.Billing
   alias KilnCMS.Billing.MembershipTier
   alias KilnCMS.Billing.Settings

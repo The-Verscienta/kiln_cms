@@ -8,10 +8,21 @@ defmodule KilnCMS.CMS.Changes.StateUnchangedSinceRead do
   `:unpublish` and `:unpublish_scheduled` (which fold a working copy into the
   live columns), `:archive` and `:unarchive`. A struct held across one of
   them still passes the lock while its `state` and text no longer describe
-  the row. `:restore_version` pairs the two, as `If-Match` pairs
-  `{lock_version, state}` (`KilnCMS.CMS.Changes.CheckExpectedVersion`),
-  because `RestoreVersion` judges the struct: its state picks the claim and
-  alt-text gates and its values decide which force-changes Ash drops.
+  the row. Two actions pair the two, as `If-Match` pairs
+  `{lock_version, state}` (`KilnCMS.CMS.Changes.CheckExpectedVersion`):
+
+    * `:update`, because its policies judge the struct: whether a change to
+      `unpublish_at` or `expiry_action` needs the publish permission
+      (`KilnCMS.CMS.Checks.LiveOrScheduled`). So do its publish gates and the
+      changes that re-fire and announce an edit to a live page.
+    * `:restore_version`, because `RestoreVersion` judges the struct: its state
+      picks the claim and alt-text gates and its values decide which
+      force-changes Ash drops.
+
+  The filter is part of the `UPDATE` itself, so it takes no lock of its own and
+  holds for a bulk update as for a single one. A caller that keeps a record
+  across a workflow write has to use the one that write returned, or read it
+  again.
 
   A miss raises `Ash.Error.Changes.StaleRecord`, the same error as the lock.
   """

@@ -132,6 +132,32 @@ defmodule KilnCMS.ProvenanceTest do
       {:ok, manifest} = Provenance.manifest_for(artifact, page)
       assert manifest["claim"]["ai_disclosure"] == "human"
     end
+
+    test "makes no disclosure claim the document may contradict" do
+      field = define_disclosure_field()
+
+      {page, artifact} =
+        fired_artifact(:json, %{custom_fields: %{"ai_disclosure" => "ai_generated"}})
+
+      claim = fn page ->
+        {:ok, manifest} = Provenance.manifest_for(artifact, page)
+        {:ok, %{"verified" => true}} = Provenance.verify(manifest, artifact.body)
+        manifest["claim"]
+      end
+
+      assert claim.(page)["ai_disclosure"] == "ai_generated"
+
+      # Declared, but not for a public manifest.
+      private = CMS.update_field_definition!(field, %{private: true}, authorize?: false)
+      refute Map.has_key?(claim.(page), "ai_disclosure")
+
+      # Declared by no field: nothing says whether it was private.
+      CMS.destroy_field_definition!(private, authorize?: false)
+      refute Map.has_key?(claim.(page), "ai_disclosure")
+
+      # Nothing declared at all is still the default.
+      assert claim.(%{page | custom_fields: %{}})["ai_disclosure"] == "human"
+    end
   end
 
   describe "parse_key_files/1" do

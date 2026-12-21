@@ -223,6 +223,16 @@ msgid_plural "can't be changed: the field holds unique values, and %{count} valu
 msgstr[0] "ne peut pas être modifié : le champ contient des valeurs uniques, et %{count} valeur serait partagée par plusieurs enregistrements avec le nouveau type. Rendez-les d’abord distinctes"
 msgstr[1] "ne peut pas être modifié : le champ contient des valeurs uniques, et %{count} valeurs seraient partagées par plusieurs enregistrements avec le nouveau type. Rendez-les d’abord distinctes"
 
+#: lib/kiln_cms/cms/unique_values.ex
+#, elixir-autogen, elixir-format
+msgid "can't be saved: another save is changing one of its values at the same time. Try again"
+msgstr "ne peut pas être enregistré : un autre enregistrement modifie l’une de ses valeurs en même temps. Réessayez"
+
+#: lib/kiln_cms/cms/unique_values.ex
+#, elixir-autogen, elixir-format
+msgid "can't be saved: one of its values is already in use"
+msgstr "ne peut pas être enregistré : l’une de ses valeurs est déjà utilisée"
+
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex
 #, elixir-autogen, elixir-format
 msgid "can't link to %{type} — this field links to %{types}"
@@ -276,6 +286,11 @@ msgstr "a un type de champ non enregistré"
 
 msgid "has invalid format"
 msgstr "a un format non valide"
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "has items that can't be matched to the stored ones — send each item with its _id"
+msgstr "contient des éléments qui ne correspondent pas à ceux enregistrés : envoyez chaque élément avec son _id"
 
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex
 #, elixir-autogen, elixir-format

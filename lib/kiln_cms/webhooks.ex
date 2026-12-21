@@ -312,6 +312,9 @@ defmodule KilnCMS.Webhooks do
     * `:transition` (default `nil`) — what the action did to the document
       (`KilnCMS.Readback.transition/3`), for the read-back checks of the
       endpoints that have an approved target (#3951). Nil opens none.
+    * `:live` (default `nil`) — on a withdrawal, the row the document was live
+      as (`KilnCMS.CMS.Changes.FoldWorkingCopy.live_row/1`), for IndexNow: the
+      row it left behind may name an address that was never served.
   """
   @spec dispatch(String.t(), map(), Ash.ToTenant.t() | nil, keyword()) :: :ok
   def dispatch(event, payload, org \\ KilnCMS.Accounts.default_org_id(), opts \\ []) do
@@ -327,7 +330,13 @@ defmodule KilnCMS.Webhooks do
       # IndexNow (#2257): tell search engines a public URL changed. Not for a
       # re-fire sweep (`:delivery`), which would submit the whole site.
       # Enqueue-only and non-raising, like the consumers above.
-      KilnCMS.IndexNow.handle_event(event, payload, org, Keyword.get(opts, :withdraws, true))
+      KilnCMS.IndexNow.handle_event(
+        event,
+        payload,
+        org,
+        Keyword.get(opts, :withdraws, true),
+        opts[:live]
+      )
     end
 
     # The optional CDN purge (`KILN_CDN_PURGE_URL`) is the fourth consumer: a

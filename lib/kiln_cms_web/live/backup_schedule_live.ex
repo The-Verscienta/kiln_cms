@@ -138,6 +138,9 @@ defmodule KilnCMSWeb.BackupScheduleLive do
   """
   use KilnCMSWeb, :live_view
 
+  # Closes the page when a temporary platform role ends.
+  on_mount {KilnCMSWeb.RoleExpiry, :platform}
+
   import KilnCMSWeb.BackupComponents
 
   alias KilnCMS.Backups

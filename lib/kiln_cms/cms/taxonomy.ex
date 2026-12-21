@@ -328,6 +328,12 @@ defmodule KilnCMS.CMS.Taxonomy do
         end
       end
 
+      preparations do
+        # Content is reachable from here by a public relationship, and its
+        # stored custom values include keys not every reader may learn about.
+        prepare KilnCMS.CMS.Preparations.RefuseCustomFieldsProbe
+      end
+
       policies do
         # Read-scoped API keys can never write taxonomy, and no key may
         # hard-delete it — BEFORE the admin bypass, so a key on an admin account

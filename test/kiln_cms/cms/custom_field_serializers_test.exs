@@ -69,6 +69,8 @@ defmodule KilnCMS.CMS.CustomFieldSerializersTest do
       lib/kiln_cms/cms/preparations/mask_private_fields.ex
       lib/kiln_cms/cms/preparations/mask_unreadable_references.ex
       lib/kiln_cms/cms/preparations/mask_version_fields.ex
+      lib/kiln_cms/cms/preparations/refuse_custom_fields_probe.ex
+      lib/kiln_cms/cms/preparations/returned_records.ex
     ),
     masked_read: ~w(
       lib/kiln_cms/cms/calculations/custom_fields_plain.ex
@@ -97,6 +99,7 @@ defmodule KilnCMS.CMS.CustomFieldSerializersTest do
       lib/kiln_cms/cms/field_retype/store.ex
       lib/kiln_cms/cms/field_value_lock.ex
       lib/kiln_cms/cms/flexible_path.ex
+      lib/kiln_cms/cms/hidden_references.ex
       lib/kiln_cms/cms/unique_values.ex
       lib/kiln_cms/cms/changes/apply_custom_fields.ex
       lib/kiln_cms/cms/changes/clear_reference_target.ex
@@ -105,6 +108,7 @@ defmodule KilnCMS.CMS.CustomFieldSerializersTest do
       lib/kiln_cms/cms/changes/enforce_field_grants.ex
       lib/kiln_cms/cms/changes/fold_working_copy.ex
       lib/kiln_cms/cms/changes/guard_new_field_values.ex
+      lib/kiln_cms/cms/changes/leave_old_type_fields.ex
       lib/kiln_cms/cms/changes/promote_working_copy.ex
       lib/kiln_cms/cms/changes/record_change_severity.ex
       lib/kiln_cms/cms/changes/refresh_custom_fields.ex
