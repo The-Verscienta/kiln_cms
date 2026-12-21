@@ -86,7 +86,8 @@ own `id` and `updated_at` into the page's `<head>`, and leave the tag out when
 `updated_at` is missing:
 
 ```ts
-const revision = doc.updated_at && `<meta name="kiln-revision" content="${doc.id}@${doc.updated_at}">`;
+const revision =
+  doc.updated_at && `<meta name="kiln-revision" content="${doc.id}@${doc.updated_at}">`;
 ```
 
 A Kiln admin then approves the page's address
