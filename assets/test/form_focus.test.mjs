@@ -11,6 +11,7 @@ import {
   announceReplaced,
   carryFocusedValue,
   fieldName,
+  markResent,
   noteFocus,
   noteHeldDate,
   notePatchStart,
@@ -310,12 +311,12 @@ test("a window switch does not clear the report; leaving the field does", async 
   el.value = "Alpha t"
   listeners.input()
 
-  listeners.focusout()
+  listeners.focusout({target: {}})
   await new Promise(resolve => setTimeout(resolve))
   assert.equal(sent.length, 2)
 
   page.activeElement = {tagName: "BODY"}
-  listeners.focusout()
+  listeners.focusout({target: {}})
   await new Promise(resolve => setTimeout(resolve))
   assert.deepEqual(sent.at(-1), ["unsent_field", null, "n-0"])
 })
@@ -564,10 +565,14 @@ test("typing in a page whose conflict the next process does not know is reported
 // ── Typing kept through a reconnect, sent on ────────────────────────────────
 
 const resent = async (t, saved, {value = "Alpha t", base = "Alpha", validity = {}} = {}) => {
-  const {hook, listeners, owner, focus} = reporter(t)
+  const {hook, listeners, owner, focus, sent} = reporter(t)
   hook.mounted()
   const events = []
-  const el = input(base, {form: owner, validity, dispatchEvent: e => events.push(e.type)})
+  const dispatchEvent = e => {
+    events.push(e.type)
+    sent.push(e.type)
+  }
+  const el = input(base, {form: owner, validity, dispatchEvent})
   // The rest of the form comes after it in the same patch.
   const other = input("Other", {form: owner, name: "form[slug]"})
   patch(other, "Other", {focused: el})
@@ -580,15 +585,56 @@ const resent = async (t, saved, {value = "Alpha t", base = "Alpha", validity = {
   // Not from inside the patch.
   assert.deepEqual(events, [])
   await Promise.resolve()
-  return {events, el}
+  return {events, el, sent}
 }
 
 test("typing kept over a value nobody changed is sent as an edit, once", async t => {
   assert.deepEqual((await resent(t, "Alpha")).events, ["input"])
 })
 
-test("not over one that changed, nor what the server has, nor half a number", async t => {
-  assert.deepEqual((await resent(t, "From B")).events, [])
+// The form takes it, in conflict, so that leaving the field does not lose it.
+test("typing kept over a value that changed is sent once the server knows", async t => {
+  const {events, sent} = await resent(t, "From B")
+  assert.deepEqual(events, ["input"])
+  assert.deepEqual(sent.slice(-2), [["unsent_field", "form[title]", "n-0"], "input"])
+})
+
+// The page may have said that the browser keeps the text there, and LiveView
+// patches an input once it is left (#3972).
+test("typing in a field that was left meanwhile is put back and sent at once", async t => {
+  const {hook, listeners, owner, page, focus, sent} = reporter(t)
+  hook.mounted()
+  const events = []
+  const el = input("Alpha", {form: owner, dispatchEvent: e => events.push(e.type)})
+  focus(el)
+  el.value = "Alpha t"
+  page.activeElement = {tagName: "BODY"}
+  listeners.focusout({target: el})
+  patch(el, "From B", {stamp: "m-0", focused: null})
+  el.value = "From B"
+  listeners["phx:update"]()
+  await Promise.resolve()
+  assert.equal(el.value, "Alpha t")
+  assert.deepEqual(events, ["input", "blur"])
+  assert.ok(sent.some(([, field, stamp]) => field === "form[title]" && stamp === "n-0"))
+  await new Promise(resolve => setTimeout(resolve))
+})
+
+test("what goes out again is marked, until the person does something", async t => {
+  const {hook, listeners, owner} = reporter(t)
+  const mark = {value: ""}
+  owner.querySelector = selector =>
+    selector === "[name=_resent]" ? mark : {value: owner.stamp}
+  hook.mounted()
+  markResent(owner)
+  assert.equal(mark.value, "true")
+  listeners.input({isTrusted: false})
+  assert.equal(mark.value, "true")
+  listeners.keydown({isTrusted: true})
+  assert.equal(mark.value, "")
+})
+
+test("not what the server has, nor half a number", async t => {
   assert.deepEqual((await resent(t, "Alpha t")).events, [])
   assert.deepEqual((await resent(t, "Alpha", {value: "Alpha"})).events, [])
   const half = await resent(t, "", {value: "", base: "", validity: {badInput: true}})

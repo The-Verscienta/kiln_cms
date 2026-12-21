@@ -1894,7 +1894,9 @@ It does **not** cover:
 - **LiveView and WebSocket sessions.** They are disconnected when their node
   stops, and the client reconnects to a new node, which remounts the view.
   LiveView's form recovery re-sends a form that has `phx-change`, and an open
-  GraphQL subscription must resubscribe.
+  GraphQL subscription must resubscribe. The content editor puts unsaved text
+  back, and says what it could not restore
+  ([working-copy.md](working-copy.md#when-your-connection-drops-while-you-are-editing)).
 - **A job that outlives the grace period, until it is rescued.** Oban kills
   it and leaves the row in `executing`. `Oban.Lifeline` moves it back to
   `available` (or `discarded` once its attempts are spent) after

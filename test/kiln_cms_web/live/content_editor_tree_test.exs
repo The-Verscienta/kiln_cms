@@ -96,7 +96,7 @@ defmodule KilnCMSWeb.ContentEditorTreeTest do
     |> render_change(%{"parent_id" => parent.id})
 
     pid = lv.pid
-    assert_receive {:record_saved, ^pid}
+    assert_receive {:record_saved, {^pid, _nonce}}
 
     KilnCMS.Test.Eventually.eventually(
       fn -> has_element?(other, ~s(#parent-field option[value="#{parent.id}"][selected])) end,

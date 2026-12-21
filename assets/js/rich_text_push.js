@@ -40,16 +40,33 @@ export function pushEventName({collab, pendingLocal}) {
   return !collab || pendingLocal ? "rich_text_body" : "rich_text_mirror"
 }
 
+// What becomes of a block's words when the LiveView socket rejoins, from the
+// stamp of the form they were typed in and the one on the page now
+// (`form_stamp/4` in the editor: `<process>-<generation>-<saved content>`).
+//
+//   * `"wait"`: the page is still the old process's.
+//   * `"send"`: nobody saved meanwhile, so the document goes up again. Also in
+//     a conflict (no saved content): the form takes it, saving nothing, and the
+//     words stay on screen with the rest of the text held there (#3972).
+//   * `"reload"`: someone saved, and theirs is what the block shows. With words
+//     in it that are not theirs, the caller makes that `"hold"`.
+export function afterRejoin(before, now) {
+  const [process, , saved] = (before || "").split("-")
+  const [nextProcess, , nextSaved] = (now || "").split("-")
+  if (process === nextProcess) return "wait"
+  return nextSaved === "" || saved === nextSaved ? "send" : "reload"
+}
+
 // What a rich-text block says to the server when the LiveView socket rejoins
 // (#3387). The rejoin is a new LiveView process that knows nothing of this
 // tab: it tracks presence as an ordinary collab tab. A block that fell back
 // to a single-user editor (`collab_unavailable`, #2772) must say so again,
 // first, or that tab stands in the persister election once more and either
 // saves its own form over the room's text or stands down and never saves its
-// own. Then the body goes up only when nobody else wrote the record meanwhile
-// and this block was edited; a moved record reloads instead (`onReconnected`).
-export function rejoinEvents({fellBack, versionMoved, everEdited}) {
+// own. Then the body goes up, if this block has unsaved words and `afterRejoin`
+// lets it, or the page goes into conflict over it.
+export function rejoinEvents({fellBack, next, edited}) {
   const events = fellBack ? ["collab_unavailable"] : []
-  if (!versionMoved && everEdited) events.push("rich_text_body")
+  if (["send", "hold"].includes(next) && edited) events.push("rich_text_body")
   return events
 }

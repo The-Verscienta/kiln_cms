@@ -2981,6 +2981,9 @@ What to know before relying on it:
   form names the fields and offers **Discard those changes**, which drops
   those cards' edits and nothing else. The steps are in
   [When a co-editor saves](working-copy.md#when-a-co-editor-saves-while-you-have-the-document-open).
+- **A dropped connection closes the card** (#3972). Its unsaved edits can't be
+  put back, and the page says so once it has reconnected; see
+  [When your connection drops](working-copy.md#when-your-connection-drops-while-you-are-editing).
 - **Draft or working copy.** A draft is updated in place. A published record
   gets `save_working_copy` with the title as `working_title`; its live text
   does not change until that record's own **Publish changes**.
