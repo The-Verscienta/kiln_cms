@@ -2411,7 +2411,8 @@ Configured at `/editor/sessions`.
   replays each recoverable form's `phx-change`, to the page or to the
   component it targets, and the first replayed event counts as activity, so a
   tab that reconnects just before its deadline can keep an idle session awake
-  ([#3474](https://github.com/The-Verscienta/kiln_cms/issues/3474)). Only the
+  ([#3474](https://github.com/The-Verscienta/kiln_cms/issues/3474)). The
+  content editor's own form no longer counts (#3972). Only the
   cookie's holder can send it. Since #2491, events a LiveComponent handles
   itself (`phx-target={@myself}`) count as activity like a page's own
   (`KilnCMSWeb.IdleSession.ComponentActivity`), which widens this to component

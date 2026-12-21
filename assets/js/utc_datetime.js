@@ -1,4 +1,4 @@
-import {announceReplaced, formStamp, noteHeldDate} from "./form_focus.js"
+import {announceReplaced, formStamp, markResent, noteHeldDate} from "./form_focus.js"
 
 // Bridge between a UTC-stored datetime attribute and a `datetime-local` input:
 // the visible input shows/edits the editor's local wall-clock time, a hidden
@@ -77,7 +77,10 @@ export const UtcDatetimeInput = {
         !this.local.validity.badInput &&
         instant(this.hidden.value) !== instant(savedValue)
       )
-        queueMicrotask(() => this.hidden.dispatchEvent(new Event("input", {bubbles: true})))
+        queueMicrotask(() => {
+          markResent(this.form)
+          this.hidden.dispatchEvent(new Event("input", {bubbles: true}))
+        })
       if (next === "adopt") {
         this.hidden.value = savedValue
         this.show()

@@ -318,31 +318,55 @@ rules above, so the *was not applied* message can appear here as well.
 
 ### When your connection drops while you are editing
 
-This is about the form's fields and dates, not the rich-text blocks. The page
-reconnects by itself, and says *Attempting to reconnect* only if the connection
-stays down for a few seconds. Leave the tab open and the cursor where it is:
-what happens next depends on the field you are in (#3877).
+The page reconnects by itself, and says *Attempting to reconnect* only if the
+connection stays down for a few seconds. Leave the tab open and carry on: text
+you type meanwhile, in a field, a date or a rich-text block, is still there
+afterwards (#3877, #3972).
 
 | While the connection was down | What you see once it is back |
 | --- | --- |
 | You typed nothing new | The saved version, with anything a co-editor saved meanwhile, also in the field your cursor is in. |
-| You typed in the field, and nobody else saved | Your typing stays and is saved as usual. |
-| You typed in the field, and someone changed another field | Your typing stays, with their change around it, and is normally saved. If you typed straight through the drop, the banner can appear instead. |
-| You typed in the field, and someone changed that field | The banner, with your typing still in the field. Nothing is saved over theirs. |
-| You set a date | The same: it is saved, unless someone changed that date, which brings the banner. |
-| The banner was already showing | It comes back if your cursor is still in the field with the conflict. If you had moved on, you may see *This content was reloaded while your last edit was on its way, so that edit was not applied.* instead, and that field shows their version. |
+| You typed, and nobody else saved | Your text, in every field and rich-text block, saved as usual. Settings of a live document, and content that does not autosave, still wait for you to save. |
+| You typed in one field, your cursor is still in it, and someone changed another field | Your typing stays, with their change around it, and is normally saved. If you typed straight through the drop, the banner can appear instead. |
+| You typed in one field, your cursor is still in it, and someone changed that field | The banner, with your typing still in the field, also after you leave it. Nothing is saved over theirs. |
+| You typed in a rich-text block, in several fields or in a field you have since left, or changed a choice or a checkbox, and someone saved a change anywhere in the document | The banner, with the form and the rich text as you had them. Nothing is saved over theirs, and you see their changes after **Reload latest**. |
+| The banner was already showing | It comes back, with your text. |
 
-The banner can also appear when nobody else saved: your own last save may have
-gone through just as the line dropped, and the page can't always tell it from
-someone else's. Copy what you typed, click **Reload latest**, and put back
-whatever is missing.
+When the banner shows, copy what you typed, click **Reload latest**, and put
+back whatever is missing. It can also appear when nobody else saved: your own
+last save may have gone through just as the line dropped, and if you typed more
+after it, the page can't always tell that save from someone else's.
 
-**Known limitation: text in a field you have since left can be lost without a
-message** ([#3972](https://github.com/The-Verscienta/kiln_cms/issues/3972)). If
-you type in one field while the connection is down and then move to another, only
-the field your cursor is in is kept. The exception is a page that was showing
-the banner, which tells you the edit was not applied. After a drop, check the
-other fields you changed before you go on.
+The same holds when the server restarts, or closes your connection because your
+role changed. If the server is up but can't open the page yet, the page keeps
+your text and tries again by itself, at most about 30 seconds apart. If you were signed out, or may no longer edit the content, the
+page takes you away and the unsaved text goes with it.
+
+If you close the tab or follow a link while the page holds text that is not
+saved, typed offline or not, you are asked first: *You have unsaved changes.
+Leave without saving?* (closing the tab shows the browser's own question).
+
+**Some things can't be put back.** You then see *The connection dropped before
+all of your changes were saved, and some could not be restored. Check your
+text, and any blocks or related items you added, moved or removed.* Look for:
+
+- blocks you added, moved or removed since the last save, inside columns too;
+- unsaved edits in a related record's card, in a connection's details, or in
+  the form for a new record;
+- text you were editing in the Markdown view;
+- a half-written comment, AI instruction or new category name;
+- the note, assignee, due date and auto-complete choice of a task you have not
+  created yet, and the release and action picked for a release you have not
+  added the page to yet.
+
+Text in the blocks that are still there is kept. A new order of related content
+is kept as well.
+
+Two other messages can appear. *This content was saved elsewhere while you were
+offline. A text block reloaded the saved version; the edits you made to it since
+were not applied.* means a rich-text block could not keep your words. *This
+content was reloaded while your last edit was on its way, so that edit was not
+applied.* can follow typing straight through the drop.
 
 ## Data model
 
@@ -463,8 +487,9 @@ published text back over it.
   (`keep_settings_edits/3`: the previous form's params minus `title` and
   `blocks`, re-validated, flag set again). The working-copy autosave and an
   idle session's rebuild after a peer's save are the second kind.
-- A peer's save arrives as `{:record_saved, pid}` on the document's presence
-  topic and lands in `refresh_saved_record/1`, which implements the table in
+- A peer's save arrives as `{:record_saved, {pid, form_nonce}}` on the
+  document's presence topic (a bare pid from a node on an older release) and
+  lands in `refresh_saved_record/2`, which implements the table in
   [When a co-editor saves](#when-a-co-editor-saves-while-you-have-the-document-open).
   `@record` is the optimistic lock's basis, so it moves only together with
   the form built from it: a session that holds anything of its own keeps
@@ -474,6 +499,17 @@ published text back over it.
   related content, plus the access passphrase's `password_fingerprint` (the
   passphrase is an argument, not an accepted field). A read failure there is logged at warning and leaves the
   session as it was.
+- After a reconnect LiveView replays the form to the new server process, through
+  `phx-auto-recover`, as `recover_form` (#3972). That process knows only the
+  saved record, so the page says what it holds unsaved in the hidden
+  `_form_unsaved` input (`assets/js/form_unsaved.js`, read by
+  `KilnCMSWeb.ContentEditor.UnsavedList`), and the hidden `_form_version`
+  stamp says which saved content that was typed over. `recover_form/3` then
+  ignores the replay, applies it as if typed now, or holds it in conflict;
+  the table above it in the source has the cases. A `record_saved` whose nonce
+  is that of the page's previous process is the session's own late save, not a
+  peer's. All of this is client-sent and goes through the same checks as any
+  change to the form.
 - *Publish changes* flushes first too, so what goes live is what is on screen.
 - *Publish changes* is also where the **change severity** is asked
   ([Say how much a published change matters](#say-how-much-a-published-change-matters)): saving

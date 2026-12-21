@@ -49,7 +49,8 @@ defmodule KilnCMSWeb.IdleSession do
   @tracked {__MODULE__, :tracked}
 
   # Client events a hook sends without the person doing anything.
-  @automatic_events ~w(body_flushed date_cleared push_state push_unsupported rich_text_mirror unsent_field)
+  @automatic_events ~w(body_flushed date_cleared push_state push_unsupported recover_failed
+                       recover_form rich_text_mirror rich_text_superseded unsent_field)
 
   # How long to wait before looking again when a check could not read the row.
   @retry_ms :timer.seconds(60)
@@ -158,9 +159,20 @@ defmodule KilnCMSWeb.IdleSession do
 
   # Every event a person sends is activity: note it, at most once per interval.
   # A few are the browser answering the server on its own, not the person.
-  defp handle_event(event, _params, socket) do
-    if activity_event?(event), do: {:cont, touch(socket)}, else: {:cont, socket}
+  defp handle_event(event, params, socket) do
+    if activity_event?(event) and not resent?(params),
+      do: {:cont, touch(socket)},
+      else: {:cont, socket}
   end
+
+  @doc """
+  Whether the page marked an event as its own doing: the content editor sending
+  again, after a reconnect, what the person typed before it (#3972). The mark is
+  client-sent, and only ever makes an event count for less: it notes no use and
+  holds no field lock, and the event is otherwise handled as any other.
+  """
+  @spec resent?(map()) :: boolean()
+  def resent?(params), do: match?(%{"_resent" => "true"}, params)
 
   @doc """
   Called by every Kiln LiveComponent's `handle_event/3`, in the LiveView
@@ -183,8 +195,11 @@ defmodule KilnCMSWeb.IdleSession do
   persister's editor relaying text other peers typed, #3462), `unsent_field`
   (the content editor noting which field holds unsent typing, also after a
   patch or a reconnect, #3877), `date_cleared` (it saying that a patch took a
-  half-typed date away), and `push_state` / `push_unsupported` (the
-  push hook reporting the browser's state when it mounts).
+  half-typed date away), `recover_form`, `recover_failed` and
+  `rich_text_superseded` (LiveView replaying the editor's form after a
+  reconnect, and the page saying what did not come back, #3972), and
+  `push_state` / `push_unsupported` (the push hook reporting the browser's
+  state when it mounts).
   """
   @spec activity_event?(String.t()) :: boolean()
   def activity_event?(event), do: event not in @automatic_events
