@@ -51,7 +51,7 @@ defmodule KilnCMS.CMS.ListFieldQuery do
   `integer`, `:float` as `float`, `:boolean` as `boolean`, `:date` as `date`,
   and `:string` or `:datetime` as `string` (a plugin's date-time spelling is its
   own, so it is matched as text). A plugin type with no such kind (`:json`, or
-  none), or whose `graphql_kind/1` raises (logged once per module), has no
+  none, or one whose `graphql_kind/1` raises, `KilnCMS.CMS.FieldKind`), has no
   conditions and no sort. The console checks the value as that
   core type, so "ten" is refused for an `:int` plugin field; the API's
   `custom_filter` (`KilnCMS.CMS.Preparations.CustomFieldQuery`) does the
@@ -73,8 +73,6 @@ defmodule KilnCMS.CMS.ListFieldQuery do
   The URL and saved-view spelling of these conditions (`cf`, `sort=field:…`)
   is `KilnCMSWeb.EditorLive.Filters`.
   """
-
-  require Logger
 
   alias KilnCMS.CMS.{FieldKind, FieldTypes, FieldValue}
 
@@ -149,29 +147,10 @@ defmodule KilnCMS.CMS.ListFieldQuery do
 
   def list_type(_definition), do: nil
 
-  # A plugin's `graphql_kind/1` is third-party code run on every list render,
-  # export and column save: one that raises means "no scalar kind" (the field
-  # is not offered) rather than a crashed list, and is logged once per module.
-  defp plugin_list_type(%{field_type: type} = definition) do
-    Map.get(@plugin_kinds, FieldKind.item_kind_for(definition))
-  rescue
-    exception ->
-      warn_once(FieldTypes.get(type), exception)
-      nil
-  end
-
-  defp warn_once(module, exception) do
-    key = {__MODULE__, :raising_graphql_kind, module}
-
-    unless :persistent_term.get(key, false) do
-      :persistent_term.put(key, true)
-
-      Logger.warning(
-        "#{inspect(module)}.graphql_kind/1 raised #{inspect(exception.__struct__)}; " <>
-          "the content list does not offer its fields as filters, sorts or columns"
-      )
-    end
-  end
+  # A plugin's `graphql_kind/1` that raises means "no scalar kind" here (the
+  # field is not offered); `FieldKind` rescues and logs it.
+  defp plugin_list_type(definition),
+    do: Map.get(@plugin_kinds, FieldKind.item_kind_for(definition))
 
   @doc """
   The ops a condition may use on a field: `field` is a definition (its

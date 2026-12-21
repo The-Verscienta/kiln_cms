@@ -178,6 +178,11 @@ const doc = await window.KilnBridge.fetchPreview("post", "hello-world")
 // render doc.title, doc.blocks, … exactly as your public renderer does
 ```
 
+**On a site with more than one language, name the language you are rendering**:
+`fetchPreview("post", "hello-world", "fr")`, or `?locale=fr` on the route.
+Variants of a document share a slug, and without a language Kiln has to choose
+([Which language you get](#which-language-you-get)).
+
 ### 3. (Optional) live updates
 
 ```js
@@ -215,7 +220,7 @@ the right variant of the slug. Prose inside an item list takes
 | `onUpdate(cb)` | Register a callback fired on a live `update` push. |
 | `connect(type, id)` | Open the live-preview socket for a document. The socket reconnects after the server closes it. |
 | `disconnect()` | Close the live-preview socket and stop reconnecting. |
-| `fetchPreview(type, slug, locale?)` | Fetch the annotated preview JSON with the token, or else the key. |
+| `fetchPreview(type, slug, locale?)` | Fetch the annotated preview JSON with the token, or else the key. Pass `locale` on a multilingual site ([which language you get](#which-language-you-get)). When the request fails, the promise rejects with the HTTP status number only; the error's `code` is in the response body, which you can read in the browser's network panel. |
 | `decode(text)` / `clean(text)` | Stega decode / strip (mirrors the server). |
 
 ## The protocol (for other clients)
@@ -239,8 +244,9 @@ the right variant of the slug. Prose inside an item list takes
   is documented in `KilnCMS.VisualEditing.Stega`; `bridge.js` has a matching JS
   decoder (verified cross-language).
 - **Annotated read:** `GET /api/visual-editing/:type/:slug` → the `:json`
-  artifact shape plus the working copy's custom fields
-  (`{id, type, title, slug, blocks, custom_fields}`) with prose stega-encoded.
+  artifact shape, rendered live from the working copy
+  (`{id, type, title, slug, locale, custom_fields, blocks, …}`) with prose
+  stega-encoded.
   Only the title, a block's plain-text translatable fields (heading text,
   image alt, video title and caption, …), the declared prose keys of each item
   in an item list (FAQ questions and answers, how-to step names and text,
@@ -259,7 +265,12 @@ the right variant of the slug. Prose inside an item list takes
   document's, the host must be the token's site, and `?locale=`, if given,
   must be the document's. Any mismatch, and an expired or tampered token, gets
   `404` with code `invalid_preview`. A presented token is the only credential
-  consulted. (The public fired artifact still omits `custom_fields`.)
+  consulted. Without a
+  token, `?locale=` picks the language, and
+  [Which language you get](#which-language-you-get) says what happens when it is
+  absent. A database outage is `503` `temporarily_unavailable` with
+  `Retry-After: 2`, not a `404`: retry it, and don't treat the document as
+  missing.
 - **Live push:** `WS /ws/bridge?type=&id=&preview_token=` (or `&api_key=`) →
   JSON frames `{event: "update", type, id, title, excerpt}`. `title` and
   `excerpt` are the editor's unsaved values, so only a preview-token
@@ -330,6 +341,49 @@ the right variant of the slug. Prose inside an item list takes
   instead of opening a tab — the hook a future Kiln "Presentation" console (a
   Kiln-hosted iframe of your site) will consume.
 
+### Which language you get
+
+Locale variants of a document share a slug, so a slug alone can name several
+documents. The annotated read decides like this:
+
+| Request | Answer |
+|---------|--------|
+| `?locale=fr` | The `fr` variant, or `404` `not_found`. There is no fallback to another language. |
+| No `locale`, and you can read the default-locale variant | The default-locale variant, however many others there are. |
+| No `locale`, and the only variant you can read is in another language | That variant. The answer is `200` in that language. |
+| No `locale`, and you can read several, none in the default locale | `404` `ambiguous_locale`. Send `?locale=`. |
+| A preview token and no `locale` | The token's own document, whatever its language. |
+
+The default locale is the installation's (`KilnCMS.I18n.default_locale/0`, `en`
+unless configured). "Can read" follows the caller's credential, so the answer
+never tells a caller about a variant it may not see: with a published `fr` and
+a draft `en`, an anonymous caller gets `fr`.
+
+If you send no `locale`, **compare the response's `locale` with the language of
+the page you are rendering**. A slug that exists only in French answers `200`
+with the French document. Before
+[#3886](https://github.com/The-Verscienta/kiln_cms/issues/3886) it was a `404`.
+
+The ambiguous answer is:
+
+```json
+{
+  "errors": [
+    {
+      "status": "404",
+      "code": "ambiguous_locale",
+      "detail": "This content exists in more than one language, and none is the site's default. Name one with `?locale=`.",
+      "source": { "parameter": "locale" }
+    }
+  ]
+}
+```
+
+The two editors (the in-context editor and the
+[Presentation console](#which-language-the-console-opens)) are stricter. They
+save, so with several readable variants they ask for a language even when one of
+them is the default.
+
 ## Security
 
 - **Drafts require a preview token or an API key; writes require a key.** A
@@ -367,6 +421,37 @@ Placeholders: `{path}` (the locale-prefixed public path, e.g. `/blog/hello`),
 front end serves that URL with `bridge.js` in edit mode (the `?kilnPreview=1`
 flag is yours to gate on).
 
+### Which language the console opens
+
+Add `?locale=` to the console's address on a multilingual site:
+`/editor/presentation/post/hello-world?locale=fr`. Without it:
+
+- if you can read one variant of the slug, that one opens, whatever its
+  language;
+- if you can read several, the console opens none of them, even when one is the
+  default locale's. It sends you back to `/editor` with *This content exists in
+  more than one language (en, fr). Add the one you want to the end of the
+  Presentation address, for example ?locale=fr.* The variants of a
+  document can share block ids, so opening the wrong one could save your edit
+  into the wrong language.
+
+Two other messages also send you back to `/editor`. *No such content to edit.*
+means the slug has no variant you can read, or none in the language you named.
+*Couldn't open this content just now. Please try again in a moment.* means the
+database did not answer; the content may well be there.
+
+`PRESENTATION_PREVIEW_URL` does not choose the language. Kiln fills in `{path}`
+and `{locale}` from the document the console has already opened. They do matter
+for what the frame shows: `{path}` starts with the language (`/fr/blog/hello`)
+except in the default locale, and `{locale}` is always the bare code. A template
+that uses only `{type}` and `{slug}` gives your front end the same URL for every
+language. Read the language from the URL and pass it on as
+`fetchPreview(type, slug, locale)`. If the frame renders another variant than
+the one the console opened, a click in it opens no field and only offers **Open
+the full editor**.
+
+### Editing in the console
+
 The loop: click a region in the framed site → `bridge.js` `postMessage`s the
 field up to the console (origin-validated) → the console opens that block's
 field in the right pane → edit (same contenteditable hooks as in-context
@@ -382,6 +467,14 @@ elsewhere. Reload before saving.*) leaves the pane as it was; **Reload**
 fetches the latest and closes it. Before 1.13 the pane kept showing the
 pre-save text after a Save, and the next keystroke wrote that old text back
 (#2759).
+
+If a temporary role ends while the Presentation console or the in-context
+editor is open, the page stays, unsaved edits included, as long as your own role
+may edit the document. Otherwise it closes and unsaved edits are lost. While
+either page shows *We can't check your access right now. Nothing is being saved
+until we can, so keep this page open.*, what you type is not taken in: wait
+until the notice has gone, make the edit again, then **Save**. See
+[What happens to an open page when a temporary role ends](account-administration.md#what-happens-to-an-open-page-when-a-temporary-role-ends).
 
 ### Preview iframe sandbox (#1059)
 

@@ -107,21 +107,21 @@ defmodule KilnCMS.CMS.FieldTypes.Range do
   @impl Kiln.FieldType
   def cast(value, _definition) when is_map(value) and not is_struct(value) do
     with {:ok, parts} <- parts(value),
-         {:ok, min} <- bound(Map.get(parts, "min"), "from"),
-         {:ok, max} <- bound(Map.get(parts, "max"), "to") do
+         {:ok, min} <- bound(Map.get(parts, "min"), :from),
+         {:ok, max} <- bound(Map.get(parts, "max"), :to) do
       assemble(min, max)
     end
   end
 
   def cast(_value, _definition),
-    do: {:error, "must be a range with a \"min\" and/or a \"max\""}
+    do: {:error, dgettext("errors", "must be a range with a \"min\" and/or a \"max\"")}
 
   defp parts(map) do
     parts = Map.new(map, fn {key, value} -> {key_name(key), value} end)
 
     if Map.keys(parts) -- ["min", "max"] == [],
       do: {:ok, parts},
-      else: {:error, "may only have \"min\" and \"max\""}
+      else: {:error, dgettext("errors", "may only have \"min\" and \"max\"")}
   end
 
   defp key_name(key) when is_binary(key), do: key
@@ -183,10 +183,13 @@ defmodule KilnCMS.CMS.FieldTypes.Range do
     end
   end
 
-  defp bad_bound, do: {:error, "bounds must both be numbers or both be dates (YYYY-MM-DD)"}
-  defp too_large(name), do: {:error, "the #{name} bound is too large"}
+  defp bad_bound,
+    do: {:error, dgettext("errors", "bounds must both be numbers or both be dates (YYYY-MM-DD)")}
 
-  defp assemble(nil, nil), do: {:error, "needs a minimum, a maximum, or both"}
+  defp too_large(:from), do: {:error, dgettext("errors", "the from bound is too large")}
+  defp too_large(:to), do: {:error, dgettext("errors", "the to bound is too large")}
+
+  defp assemble(nil, nil), do: {:error, dgettext("errors", "needs a minimum, a maximum, or both")}
 
   defp assemble(min, max) do
     bounds = for {key, {kind, value}} <- [{"min", min}, {"max", max}], do: {key, kind, value}
@@ -197,10 +200,10 @@ defmodule KilnCMS.CMS.FieldTypes.Range do
 
         if ordered?(range),
           do: {:ok, range},
-          else: {:error, "the minimum must not be greater than the maximum"}
+          else: {:error, dgettext("errors", "the minimum must not be greater than the maximum")}
 
       _mixed ->
-        {:error, "bounds must both be numbers or both be dates (YYYY-MM-DD)"}
+        bad_bound()
     end
   end
 

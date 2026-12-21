@@ -1033,6 +1033,45 @@ defmodule KilnCMSWeb.InContextEditLiveTest do
 
       assert block_value(page.id, heading_id, :text) == "FR edited"
     end
+
+    # The variants the shared lookup counts are the actor's own (#3886).
+    test "without a locale, only the variants the actor can read are counted",
+         %{conn: conn} = ctx do
+      CMS.publish_page!(ctx.fr, %{}, actor: ctx.admin)
+
+      {:ok, reader} =
+        KilnCMS.Accounts.manage_user_access(
+          authed_user(:editor),
+          %{editable_types: ["post"], readable_types: ["post"]},
+          actor: ctx.admin
+        )
+
+      assert {:error, {:live_redirect, %{to: to}}} =
+               conn |> log_in(reader) |> live(~p"/editor/site/page/#{ctx.en.slug}")
+
+      assert to == "/editor/preview/page/#{ctx.fr.id}"
+    end
+
+    test "without a locale, another site's variant is not counted", %{conn: conn} = ctx do
+      page =
+        CMS.create_page!(%{title: "French here", slug: slug(), locale: "fr"}, actor: ctx.admin)
+
+      CMS.create_page!(%{title: "English there", slug: page.slug, locale: "en"},
+        actor: ctx.admin,
+        tenant: KilnCMS.OrgFixtures.org("icvariant")
+      )
+
+      {:ok, _lv, html} = conn |> log_in(ctx.admin) |> live(~p"/editor/site/page/#{page.slug}")
+
+      assert html =~ "French here"
+    end
+
+    test "a locale the slug has no variant in finds nothing", %{conn: conn} = ctx do
+      assert {:error, {:live_redirect, %{to: "/editor", flash: flash}}} =
+               conn |> log_in(ctx.admin) |> live(~p"/editor/site/page/#{ctx.en.slug}?locale=zz")
+
+      assert flash["error"] =~ "No such content"
+    end
   end
 
   defp link_href(lv, selector) do

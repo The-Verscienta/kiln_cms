@@ -318,6 +318,10 @@ What it means for a deploy:
   finish reuses it instead of dumping again
   ([how](backups.md#take-the-backup-yourself-right-before-a-deploy)). That
   needs the new container to see the same `BACKUP_DIR`.
+- **With backup encryption on, the dump is encrypted too.** It then needs
+  about twice the room in `BACKUP_DIR` and some extra boot time, and a dump
+  that can't be encrypted stops the boot rather than being kept in plaintext
+  ([When encryption stops a backup](backups.md#when-encryption-stops-a-backup)).
 - **A "can't be pinned" warning doesn't stop the boot.** The backup the boot
   reuses has a `.keep` that the boot can't rely on, such as a backup hold's.
   The migrations run, and no new dump replaces that backup. The warning
@@ -489,7 +493,7 @@ Do this before the first real content, not after the first incident.
 deployment's state (the database, media if on the Local adapter, and the
 environment including `SECRET_KEY_BASE`), the nightly cron using
 [`scripts/backup.sh`](../scripts/backup.sh), retention, off-site copy, and the
-**restore runbook** from total loss to serving. Two things it insists on that
+**restore runbook** from total loss to serving. Three things in it
 are worth repeating here:
 
 - **`SECRET_KEY_BASE` is part of the backup.** A database restored under a
@@ -500,6 +504,12 @@ are worth repeating here:
   independently of it and are not ended, so don't use it to secure a restored
   database: `restore.sh db` ends the access stored in it and holds its staff accounts, which need approving before you
   reopen (see *Restore runbook* in [backups.md](backups.md)).
+- **Backups are plaintext until you set a key.** Set `BACKUP_ENCRYPTION_KEY_FILE`
+  or `BACKUP_ENCRYPTION_RECIPIENT` and every new one is encrypted when it is
+  written, in the app and by `scripts/backup.sh`. The app runs as `nobody`
+  (uid 65534), which must be able to read a mounted key file. Keep a copy of the
+  key off the server: without it the backups can't be opened
+  ([Turn encryption on](backups.md#turn-encryption-on)).
 - **The client tools must be at least the server's major version.** `pg_dump`
   refuses a server newer than itself but dumps any older one. The image ships
   `postgresql-client-18`, so it dumps every server up to Postgres 18; the
@@ -564,7 +574,10 @@ Five more things the two paths need from a deployment:
   Since v1.11.0 an in-app backup names its temporary files
   `<name>.<job>-<attempt>.partial`, which an older copy's `prune` neither
   counts nor removes, and the script reads `BACKUP_LOCK_WAIT_SECONDS` and
-  `BACKUP_FREE_SPACE_CHECK` as the app does. Copy `scripts/restore.sh` in the
+  `BACKUP_FREE_SPACE_CHECK` as the app does. Since v1.18.0 the script encrypts
+  its backups when a `BACKUP_ENCRYPTION_*` variable is on its cron line, and
+  needs `age` 1.3 or later on the host for it; an older copy ignores
+  the variables and writes plaintext. Copy `scripts/restore.sh` in the
   same rollout. The script needs
   GNU tar or bsdtar on the host, not busybox tar
   ([system-requirements.md](system-requirements.md#running-the-backup-scripts-on-the-host)).
@@ -814,7 +827,9 @@ is the canonical list; in deploy order:
   config, so this is a rebuild, not an env change. Bring people in afterwards
   by [inviting them from Team](account-administration.md#invite-someone-to-a-site);
   invitations are mailed, so outgoing mail must work first.
-- Backups scheduled and a restore rehearsed ([`backups.md`](backups.md#restore-drill-quarterly)).
+- Backups scheduled and a restore rehearsed ([`backups.md`](backups.md#restore-drill-quarterly)),
+  and encrypted if they leave the server
+  ([Encrypting backups](backups.md#encrypting-backups)).
 - Error tracking / tracing (`SENTRY_DSN`, OpenTelemetry) — env-gated no-ops
   until set ([`observability.md`](observability.md)).
 - Sensitive files kept out of public storage — see the warning below.
@@ -952,15 +967,16 @@ are easy to miss because nothing visible waits on them:
   recorded provider webhook events and the hourly membership reconcile
   ([Memberships](memberships.md#reconciling-memberships-with-the-provider)).
   Without it recorded events, with customer emails and names, are kept forever
-  and a membership whose cancellation was lost keeps granting access.
+  and a membership whose cancellation was lost keeps granting access, or one
+  whose payment event was lost keeps granting none.
 - `backup_operations: 3`: the editor operations that back up first, **Empty
   trash** and deleting a form that has submissions
   ([Backups before risky operations](backups.md#backups-before-risky-operations-2228)).
   Without it those operations are accepted and never run. Each job holds its slot while it waits for its backup,
   up to 2 hours (its timeout is 150 minutes), so the queue stays narrow.
-- `readback: 3`: the read-back checks, which look at a consumer's page after
-  its webhook is acknowledged, and the sweep that picks up lost ones. Without
-  it no page is ever looked at. Add it even if no read-back target is approved:
+- `readback: 3` (1.18): the read-back checks (**Webhooks → Page checks**), which
+  look at a consumer's page after its webhook is acknowledged, and the sweep
+  that picks up lost ones. Without it no page is ever looked at. Add it even if no read-back target is approved:
   the sweep is queued every ten minutes on every install, and those jobs would
   pile up.
 

@@ -367,6 +367,15 @@ site?" prompt, and clicking a link within Kiln, such as **← All forms**, asks
 *You have unsaved changes. Leave without saving?* Confirm and every unsaved
 value is lost; cancel to stay and save.
 
+**It does not ask when a temporary admin role ends.** If that role was what let
+you into the builder, the page closes at that moment and unsaved values are
+lost, so save before then. If you are an admin of the site without it, the
+builder stays open with your values. While it shows *We can't check your access
+right now. Nothing is being saved until we can, so keep this page open.*,
+nothing you type or click is taken in: wait until the notice has gone, then
+check your latest changes and click **Save**. See
+[What happens to an open page when a temporary role ends](account-administration.md#what-happens-to-an-open-page-when-a-temporary-role-ends).
+
 **Renaming a field keeps your unsaved autoresponder text.** Kiln rewrites the
 field's tokens in the stored autoresponder **Subject** and **Body** (see
 [Autoresponder tokens follow a rename](#autoresponder-tokens-follow-a-rename)),
@@ -2022,12 +2031,15 @@ The builder warns you on both sides of the change:
 - Under **Slug**, the hint says *Changing the slug changes the form's public
   address, its embed code and its API path. Links and embeds that use the old
   slug stop working: Kiln does not redirect them.*
-- When you save a new slug on an active form, the message names both
-  addresses, for example *Saved. The form's address is now
+- When you save a new slug on a form whose address answers, the message names
+  both addresses, for example *Saved. The form's address is now
   /forms/contact-us. Links and embed code that use /forms/contact no longer
-  work: Kiln does not redirect them.* If the same save also turns the form
-  off, it names only the old address. A form that was inactive had no public
-  address, so its save just says *Saved.*
+  work: Kiln does not redirect them.* An address answers when the form is
+  active, or inactive with a [closed message](#say-why-a-form-is-closed). If
+  the new address doesn't answer after the same save, for example because it
+  also turns off a form with no closed message, it names only the old address.
+  An inactive form with no closed message had no public address, so its save
+  just says *Saved.*
 
 Before changing the slug of a form you have shared, update the links, QR
 codes and embed snippets that use it, or plan to: the old address answers 404

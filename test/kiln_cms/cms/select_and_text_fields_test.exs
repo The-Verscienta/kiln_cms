@@ -351,7 +351,7 @@ defmodule KilnCMS.CMS.SelectAndTextFieldsTest do
       assert Exception.message(error) =~ "must be a list of terms"
 
       assert {:error, error} = page(%{field.name => ["a", "b"]}, admin)
-      assert Exception.message(error) =~ "at most 1 items"
+      assert Exception.message(error) =~ "at most 1 item (has 2)"
     end
 
     # #2683: a value rule names an item by its position from 1 in the list as

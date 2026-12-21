@@ -52,6 +52,7 @@ defmodule KilnCMS.CMS.FieldTypes.DatetimeRange do
       and is what a definition's `default` must be, that column being a string.
   """
   use Kiln.FieldType
+  use Gettext, backend: KilnCMSWeb.Gettext
 
   alias KilnCMS.Events
 
@@ -65,9 +66,9 @@ defmodule KilnCMS.CMS.FieldTypes.DatetimeRange do
   @impl Kiln.FieldType
   def cast(value, _definition) do
     with {:ok, parts} <- parts(value),
-         {:ok, start_at} <- required_datetime(parts, ["start", "start_at"], "start"),
+         {:ok, start_at} <- required_datetime(parts, ["start", "start_at"]),
          {:ok, zone} <- time_zone(parts),
-         {:ok, end_at} <- optional_datetime(parts, ["end", "end_at"], "end"),
+         {:ok, end_at} <- optional_datetime(parts, ["end", "end_at"]),
          :ok <- ordered(start_at, end_at) do
       {:ok,
        %{
@@ -158,17 +159,17 @@ defmodule KilnCMS.CMS.FieldTypes.DatetimeRange do
   defp parts(value) when is_binary(value), do: {:ok, %{"start" => value}}
   defp parts(_value), do: {:error, format_message()}
 
-  defp required_datetime(parts, keys, name) do
+  defp required_datetime(parts, keys) do
     case fetch_first(parts, keys) do
-      nil -> {:error, "#{name} is required — give a date and time"}
-      raw -> parse_datetime(raw, name)
+      nil -> {:error, dgettext("errors", "start is required — give a date and time")}
+      raw -> parse_datetime(raw, :start)
     end
   end
 
-  defp optional_datetime(parts, keys, name) do
+  defp optional_datetime(parts, keys) do
     case fetch_first(parts, keys) do
       nil -> {:ok, nil}
-      raw -> parse_datetime(raw, name)
+      raw -> parse_datetime(raw, :end)
     end
   end
 
@@ -200,10 +201,16 @@ defmodule KilnCMS.CMS.FieldTypes.DatetimeRange do
         # `datetime-local` submits `2026-03-15T19:00` with no seconds.
         case NaiveDateTime.from_iso8601(trimmed <> ":00") do
           {:ok, naive} -> {:ok, naive}
-          _error -> {:error, "#{name} must be a date and time like 2026-03-15T19:00"}
+          _error -> {:error, not_datetime(name)}
         end
     end
   end
+
+  defp not_datetime(:start),
+    do: dgettext("errors", "start must be a date and time like 2026-03-15T19:00")
+
+  defp not_datetime(:end),
+    do: dgettext("errors", "end must be a date and time like 2026-03-15T19:00")
 
   defp time_zone(parts) do
     case Map.get(parts, "time_zone") || Map.get(parts, "timezone") do
@@ -211,9 +218,17 @@ defmodule KilnCMS.CMS.FieldTypes.DatetimeRange do
         trimmed = String.trim(value)
 
         cond do
-          trimmed == "" -> {:ok, Events.default_time_zone()}
-          Events.known_time_zone?(trimmed) -> {:ok, trimmed}
-          true -> {:error, "#{trimmed} isn't a known timezone name (e.g. Europe/London)"}
+          trimmed == "" ->
+            {:ok, Events.default_time_zone()}
+
+          Events.known_time_zone?(trimmed) ->
+            {:ok, trimmed}
+
+          true ->
+            {:error,
+             dgettext("errors", "%{zone} isn't a known timezone name (e.g. Europe/London)",
+               zone: trimmed
+             )}
         end
 
       _other ->
@@ -225,7 +240,7 @@ defmodule KilnCMS.CMS.FieldTypes.DatetimeRange do
 
   defp ordered(start_at, end_at) do
     if NaiveDateTime.compare(end_at, start_at) == :lt,
-      do: {:error, "the end must not be before the start"},
+      do: {:error, dgettext("errors", "the end must not be before the start")},
       else: :ok
   end
 
@@ -234,5 +249,5 @@ defmodule KilnCMS.CMS.FieldTypes.DatetimeRange do
   defp truthy?(_value), do: false
 
   defp format_message,
-    do: "must be a date and time, or a start/end pair"
+    do: dgettext("errors", "must be a date and time, or a start/end pair")
 end

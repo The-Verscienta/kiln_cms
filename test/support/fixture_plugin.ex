@@ -347,10 +347,12 @@ defmodule KilnCMS.FixturePlugin.FieldTypes.Exploding do
   @impl Kiln.FieldType
   def tokens(_definition), do: raise("plugin token list blew up")
 
-  # Raises only for a field named `kaboom…` (#3412), so the console list's
-  # rescue has a case and every other path keeps the default `:json` kind.
+  # Raises only for a field named `kaboom…` (#3412) and throws for one named
+  # `kathrow…` (#3884), so the host's guard has a case and every other path
+  # keeps the default `:json` kind.
   @impl Kiln.FieldType
   def graphql_kind(%{name: "kaboom" <> _rest}), do: raise("plugin graphql_kind blew up")
+  def graphql_kind(%{name: "kathrow" <> _rest}), do: throw(:plugin_graphql_kind_threw)
   def graphql_kind(_definition), do: :json
 end
 
@@ -469,7 +471,10 @@ defmodule KilnCMS.FixturePlugin.FieldTypes.Shapeshifter do
   a value starting with `{` (test fixture, #2680): the case that proves the
   write path refuses a list item that is not one string or number, rather
   than storing it. Its `json_schema/1` is an `anyOf` with a `null` member,
-  for the schema export's item normaliser.
+  for the schema export's item normaliser. Its `graphql_kind/1` raises for a
+  field named `kaboom…` (#3884): a list whose kind cannot be told. Its `cast/2`
+  raises for `!raise`, throws for `!throw` and breaks its contract for
+  `!contract`.
   """
   use Kiln.FieldType
 
@@ -481,7 +486,14 @@ defmodule KilnCMS.FixturePlugin.FieldTypes.Shapeshifter do
     do: %{"anyOf" => [%{"type" => "string"}, %{"type" => "object"}, %{"type" => "null"}]}
 
   @impl Kiln.FieldType
+  def graphql_kind(%{name: "kaboom" <> _rest}), do: raise("plugin graphql_kind blew up")
+  def graphql_kind(_definition), do: :json
+
+  @impl Kiln.FieldType
   def cast("{" <> _rest = value, _definition), do: {:ok, %{"raw" => value}}
+  def cast("!raise", _definition), do: raise("plugin cast blew up")
+  def cast("!throw", _definition), do: throw(:plugin_cast)
+  def cast("!contract", _definition), do: :not_a_cast
   def cast(value, _definition), do: {:ok, value |> to_string() |> String.trim()}
 end
 

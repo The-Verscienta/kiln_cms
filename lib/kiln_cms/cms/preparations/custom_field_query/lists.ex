@@ -259,14 +259,33 @@ defmodule KilnCMS.CMS.Preparations.CustomFieldQuery.Lists do
 
   defp cast(raw, %{name: name, field_type: type} = definition)
        when type in @typed and (is_binary(raw) or is_number(raw)) do
-    case ApplyCustomFields.coerce_item(definition, raw) do
-      {:ok, value} when is_binary(value) or is_number(value) -> {:ok, value}
-      _refused -> CustomFieldQuery.cast_operand(raw, definition, name)
+    case coerce_item(raw, definition) do
+      {:ok, value} when is_binary(value) or is_number(value) ->
+        {:ok, value}
+
+      :raised ->
+        {:error,
+         "custom field #{inspect(name)} can't be compared with this value: its field type " <>
+           "failed to read it"}
+
+      _refused ->
+        CustomFieldQuery.cast_operand(raw, definition, name)
     end
   end
 
   defp cast(raw, %{name: name} = definition),
     do: CustomFieldQuery.cast_operand(raw, definition, name)
+
+  # A plugin's `cast/2` is third-party code, given here whatever a reader sent:
+  # one that raises, throws or exits, or breaks its contract, refuses the
+  # operand instead of failing the read (#3884). A write still fails loudly.
+  defp coerce_item(raw, definition) do
+    ApplyCustomFields.coerce_item(definition, raw)
+  rescue
+    _exception -> :raised
+  catch
+    _kind, _reason -> :raised
+  end
 
   defp cast_all(raw, definition, op) do
     raw
