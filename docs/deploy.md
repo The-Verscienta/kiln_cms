@@ -967,7 +967,8 @@ are easy to miss because nothing visible waits on them:
   recorded provider webhook events and the hourly membership reconcile
   ([Memberships](memberships.md#reconciling-memberships-with-the-provider)).
   Without it recorded events, with customer emails and names, are kept forever
-  and a membership whose cancellation was lost keeps granting access.
+  and a membership whose cancellation was lost keeps granting access, or one
+  whose payment event was lost keeps granting none.
 - `backup_operations: 3`: the editor operations that back up first, **Empty
   trash** and deleting a form that has submissions
   ([Backups before risky operations](backups.md#backups-before-risky-operations-2228)).

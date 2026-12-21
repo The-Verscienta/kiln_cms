@@ -126,6 +126,8 @@ defmodule KilnCMS.Billing do
       define :stale_memberships, action: :stale, args: [:before]
       # System-only (`system/0`) — the webhook worker and reconcile sweep.
       define :apply_provider_state, action: :apply_provider_state
+      # The reconcile sweep's bookkeeping — system-only (`system/0`).
+      define :record_reconcile_check, action: :record_reconcile_check
       # GDPR erasure — system-only (`system/0`).
       define :anonymize_membership_row, action: :anonymize
       define :comp_membership, action: :comp

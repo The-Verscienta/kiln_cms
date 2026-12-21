@@ -965,15 +965,26 @@ billing is configured. Not in `KilnCMSWeb.Telemetry.metrics/0` either.
 
 | Event | Emitted when | Measurements | Metadata |
 |-------|--------------|--------------|----------|
-| `[:kiln_cms, :billing, :reconcile]` | A reconcile run finished (also one that found nothing to check, or whose org failed before it raised) | `checked`, `changed` (state applied), `unchanged` (the provider reports what the row holds), `ignored` (the provider does not know the subscription, or its status is unknown), `failed` (a provider or transport error, or a write that raced a webhook; retried next run) | none |
+| `[:kiln_cms, :billing, :reconcile]` | A reconcile run finished (also one that found nothing to check, or whose org failed before it raised) | `checked`, `changed` (state applied), `unchanged` (the provider reports what the row holds), `ignored` (not applied: the provider does not know the subscription, its status is unknown, a newer event was already applied, or the account was erased), `failed` (a provider or transport error, or a write that raced a webhook; tried again after about an hour), `backlog` (due rows the 100-per-site limit left for a later run) | none |
 
 The same counts are logged once per run that checked anything,
-`billing reconcile: checked 3, changed 1, unchanged 1, ignored 1, failed 0`,
-at `warning` when anything was ignored or failed and at `info` otherwise. A
-subscription the provider does not know logs its own warning,
-`billing reconcile: the provider does not know subscription "sub_…" of membership …`.
-A steady `ignored` or `failed` count is worth a look: those rows are retried
-every run and, oldest first, can crowd out others past the 100-per-site bound.
+`billing reconcile: checked 3, changed 1, unchanged 1, ignored 1, failed 0, backlog 0`,
+at `warning` when a row failed or was newly warned about and at `info`
+otherwise.
+
+A row that could not be brought up to date logs its own warning, for example
+`billing reconcile: the provider does not know subscription "sub_…" of membership …`,
+when its answer differs from the last one, and then at most every 7 days while
+it stays the same; in between it is logged at `debug` (#3878). Don't alert on
+those lines repeating every hour. What to watch instead:
+
+| Signal | What it means |
+|---|---|
+| `failed` above 0 in several runs in a row | The provider is failing, or refuses the credentials. On a single-site install an outage shows as `failed` 3, since that site's turn ends there |
+| The warning `billing reconcile: stopped early, with 4 more organization(s) not reached. …` | The run ended before every site was swept: refused credentials, an outage across sites, or the 20-minute limit. The rest of the line says which |
+| `ignored` staying above 0 | Rows only an operator can settle. A settled answer stands for about 6 hours, so each such row counts in about one run in six ([how to list them](memberships.md#see-what-the-reconcile-found)) |
+| `backlog` staying above 0 | A site has more due rows than its runs get through. Rows an early stop left out are not counted in it |
+| The job fails with `billing reconcile incomplete for orgs […]` | A site's rows could not be read, or a check could not be saved. The error gives the sites' ids, and a log line at `error` gives the cause |
 
 ## Read-back checks
 

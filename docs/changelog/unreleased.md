@@ -17,6 +17,15 @@ carries the reasoning.
   - Only variants the caller can read count, so an anonymous caller cannot tell from the answer that a draft exists in another language.
   - No migration and no setting. Rolling back restores the old answers. See [Which language you get](../visual-editing-bridge.md#which-language-you-get).
 
+<a id="billing-reconcile-rotation-upgrade"></a>
+
+- **The hourly membership reconcile checks more memberships, and warns less often (#3878).** This affects sites that sell memberships; the reconcile still does nothing until billing is configured.
+  - **The first runs may change access.** The sweep now also checks `active` and `past_due` memberships with no stored period end, and `incomplete` ones that hold a subscription id, once nothing has happened to them for 24 hours. A member who paid but whose event was lost gets access, with the usual `membership.activated` webhook; a checkout that expired becomes `canceled`. Each change adds a trail row whose `metadata` is `{"source": "reconcile"}`. To hold this back while you look at the rows, set `KILN_BILLING_RECONCILE_CRON=false` before you upgrade.
+  - **Alerts.** A membership the provider can't help with used to log a warning every hour. It now warns when the answer changes, then at most every 7 days. Alert on the counts instead: `[:kiln_cms, :billing, :reconcile]` has a new `backlog` measurement, `ignored` now includes erased accounts (they were counted as `changed`), and the summary line ends in `backlog N`. On a single-site install a provider outage shows as `failed 3`. A handler or log parser that matches the exact counts or line needs updating.
+  - **A check that can't be saved fails the job,** which gives the ids of the sites concerned.
+  - **Migration.** One expand-only migration adds `reconcile_checked_at`, `reconcile_outcome` and `reconcile_warned_at` to `billing_memberships`, all nullable. The previous release ignores them, so a rolling deploy and a rollback are safe. Rolling back doesn't undo access already granted or canceled. No new setting.
+  - See the [Fixed entry](#billing-reconcile-rotation) and [Reconciling memberships with the provider](../memberships.md#reconciling-memberships-with-the-provider).
+
 ## Fixed
 
 <a id="presentation-only-variant"></a>
@@ -57,3 +66,13 @@ carries the reasoning.
   - **APIs answer in the request's locale, as other messages already did.** That is English by default. A site whose default locale is French or Spanish, or a request under `/fr/…` or `/es/…`, now gets these messages translated where they were English. If a client matches on the text, match on `code` instead.
   - Visitors' form messages are unchanged, and a plugin type's own messages are shown as the plugin wrote them.
   - No migration and no setting. See [The language of a refusal](../json-api.md#language-of-a-refusal).
+
+<a id="billing-reconcile-rotation"></a>
+
+- **The membership reconcile reaches every stale membership in turn (#3878).** It took the 100 rows per site with the oldest period end, every hour. Rows the provider kept answering the same way for (a 404 after a switch from test to live keys, an unknown status) stayed at the front, and past 100 of them the rest of the site was never checked, so a lost cancellation kept granting access.
+  - **Rows take turns.** Each row the sweep asks about is marked with the time and the answer, and the one checked longest ago goes first, after any never checked. An answer stands for about 6 hours, a failed check for about 1. Sites are taken in a random order.
+  - **More rows are checked.** Paying memberships with no stored period end, and `incomplete` ones that hold a subscription id, were never looked at. A provider event that carries no period end also no longer clears the stored date of the same subscription.
+  - **An outage doesn't use up the run.** Refused credentials (401) end it at once. Three outages in a row (a timeout, a connection error, 403, 408, 429 or 5xx) end that site's turn when they are all its own, and the run when they come from more than one site. A run that stops logs one warning with the reason and how many sites it didn't reach.
+  - **Warnings mean something new.** A row warns when its answer changes, then at most every 7 days. A membership whose account was erased, and whose provider state therefore wasn't applied, is counted as `ignored` with a warning to check that the subscription is canceled; it was counted as a repair.
+  - **Still not covered:** an `incomplete` membership with no subscription id, since there is nothing to ask the provider about. [Recover a paid checkout whose event was lost](../memberships.md#recover-a-paid-checkout-whose-event-was-lost) has the steps to find and resend the event.
+  - See the [upgrade note](#billing-reconcile-rotation-upgrade).

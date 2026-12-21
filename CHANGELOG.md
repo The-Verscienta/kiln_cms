@@ -67,6 +67,10 @@ Every summary line below that was shortened links to its own entry there.
   Several variants and no default is `404` `ambiguous_locale` (was `not_found`); a database outage is `503` (was `404`). No migration.
   ([#3987](https://github.com/The-Verscienta/kiln_cms/pull/3987), closes [#3886](https://github.com/The-Verscienta/kiln_cms/issues/3886) · [long form](docs/changelog/unreleased.md#visual-editing-locale-answers))
 
+- **Billing: the first reconcile runs after the upgrade can grant access to members who paid but whose event was lost, and cancel checkouts that expired; alerts that rely on an hourly 404 warning go quiet.**
+  One migration adds three nullable columns; rolling back is safe but doesn't undo changes already applied.
+  ([#3878](https://github.com/The-Verscienta/kiln_cms/issues/3878) · [long form](docs/changelog/unreleased.md#billing-reconcile-rotation-upgrade))
+
 ### Fixed
 
 - **The Presentation console opens a slug that exists in only one language, and asks for `?locale=` when you can read several, instead of opening only the default locale's. A second site's own content types open there too.**
@@ -86,6 +90,9 @@ Every summary line below that was shortened links to its own entry there.
 - **What a built-in custom field type says about a value it refuses is now in French or Spanish for editors who use the console in that language, and a limit of 1 reads "at most 1 item".**
   An API whose request locale is not English gets the translated text too; match on `code`, not on `detail`.
   ([#3882](https://github.com/The-Verscienta/kiln_cms/issues/3882) · [long form](docs/changelog/unreleased.md#field-refusals-translated))
+
+- **Billing: memberships the provider can't help with no longer keep the rest from being reconciled, and paid memberships left `incomplete` or without a period end are now checked too.**
+  ([#3878](https://github.com/The-Verscienta/kiln_cms/issues/3878) · [long form](docs/changelog/unreleased.md#billing-reconcile-rotation))
 
 ## [1.18.0] - 2026-12-21
 
