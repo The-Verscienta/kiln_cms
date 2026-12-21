@@ -8126,6 +8126,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
   defp put_replayed(socket, params, event, list, names) do
     children = if own_page?(event, socket), do: :all, else: names
     socket = socket |> stage_children(event["col_child"], children) |> stage_texts(list.texts)
+    {params, socket} = leave_out_hidden(params, socket)
 
     params =
       params |> keep_prose(socket.assigns.form) |> drop_withheld(socket) |> posted_form(socket)

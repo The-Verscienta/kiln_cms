@@ -176,6 +176,46 @@ defmodule KilnCMSWeb.CustomFieldConsoleTest do
       end
     end
 
+    # The same after the connection dropped: the page sends its form again, with
+    # the field that has gone in it. Hidden while it was away, the saved content
+    # is no longer what the page was built from, so the text is held in conflict.
+    test "a page that reconnects around the field being hidden keeps the rest", ctx do
+      for hidden_before_mount? <- [true, false] do
+        secret!(ctx, false)
+        page = page!(ctx, :draft)
+        path = ~p"/editor/content/page/#{page.id}"
+
+        {:ok, before, html} = live(log_in(build_conn(), ctx.restricted), path)
+        [_, stamp] = Regex.run(~r/name="_form_version" value="([^"]*)"/, html)
+        GenServer.stop(before.pid)
+
+        if hidden_before_mount?, do: secret!(ctx, true)
+        {:ok, lv, _html} = live(log_in(build_conn(), ctx.restricted), path)
+
+        secret!(ctx, true)
+
+        names = for name <- ~w(notes secret), do: "form[custom_fields][#{name}]"
+
+        render_hook(lv, "recover_form", %{
+          "_form_version" => stamp,
+          "_form_unsaved" => Jason.encode!(%{"names" => names}),
+          "form" => %{
+            "title" => page.title,
+            "custom_fields" => %{"notes" => "changed", "secret" => "TYPED"}
+          }
+        })
+
+        refute has_element?(lv, "#custom-field-secret")
+        assert has_element?(lv, ~s(input[name="form[custom_fields][notes]"][value="changed"]))
+        assert has_element?(lv, "#edit-conflict") == hidden_before_mount?
+
+        unless hidden_before_mount?, do: lv |> form("#page-editor") |> render_submit()
+        notes = if hidden_before_mount?, do: "n", else: "changed"
+        fields = CMS.get_page!(page.id, actor: ctx.admin).custom_fields
+        assert %{"notes" => ^notes, "secret" => @canary} = fields
+      end
+    end
+
     defp type(lv, fields),
       do: lv |> form("#page-editor", %{"form" => %{"custom_fields" => fields}}) |> render_change()
 
