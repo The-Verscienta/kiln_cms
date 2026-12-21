@@ -115,6 +115,29 @@ defmodule KilnCMS.IndexNowTest do
       assert queued() == [url(page)]
     end
 
+    test "withdrawing a page with held edits queues the address it was live at" do
+      enable()
+      actor = admin()
+
+      for withdraw <- [&CMS.unpublish_page!/3, &CMS.archive_page!/3] do
+        page = CMS.create_page!(%{title: "Hello", slug: slug()}, actor: actor)
+        page = CMS.publish_page!(page, %{}, actor: actor)
+
+        held = %{
+          "slug" => slug(),
+          "locale" => "fr",
+          "path_alias" => "/held/#{slug()}",
+          "noindex" => true
+        }
+
+        page = CMS.save_page_working_copy!(page, %{fields: held}, actor: actor)
+        CMS.destroy_index_now_pending!(queued_rows(), authorize?: false, tenant: org_id())
+
+        withdraw.(page, %{}, actor: actor)
+        assert queued() == [url(page)]
+      end
+    end
+
     test "a draft's edits, archive and trash queue nothing" do
       enable()
       actor = admin()
