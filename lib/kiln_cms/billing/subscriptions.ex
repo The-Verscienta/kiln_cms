@@ -76,6 +76,7 @@ defmodule KilnCMS.Billing.Subscriptions do
   require Logger
 
   alias KilnCMS.Billing
+  alias KilnCMS.Billing.Changes.SettleErasedAccount
   alias KilnCMS.Billing.EventGuard
 
   @handled ~w(
@@ -159,14 +160,14 @@ defmodule KilnCMS.Billing.Subscriptions do
     subscription = object(event)
 
     with {:ok, membership} <- Billing.Webhooks.resolve(event),
-         {:ok, status} <- status_of(subscription) do
+         {:ok, status} <- event_status(subscription) do
       apply_state(
         membership,
         %{
           status: status,
           provider_subscription_id: subscription["id"],
           provider_customer_id: customer_id(subscription),
-          current_period_end: period_end(subscription),
+          current_period_end: period_end(subscription, membership, subscription["id"]),
           cancel_at_period_end: !!subscription["cancel_at_period_end"]
         },
         event
@@ -194,14 +195,14 @@ defmodule KilnCMS.Billing.Subscriptions do
     with {:ok, membership} <- Billing.Webhooks.resolve(event),
          subscription_id = subscription_id(session),
          {:ok, subscription} <- retrieve(subscription_id),
-         {:ok, status} <- status_of(subscription) do
+         {:ok, status} <- event_status(subscription) do
       apply_state(
         membership,
         %{
           status: status,
           provider_customer_id: session["customer"] || customer_id(subscription),
           provider_subscription_id: subscription_id,
-          current_period_end: period_end(subscription),
+          current_period_end: period_end(subscription, membership, subscription_id),
           cancel_at_period_end: !!subscription["cancel_at_period_end"]
         },
         event,
@@ -233,11 +234,19 @@ defmodule KilnCMS.Billing.Subscriptions do
   Returns `{:ok, membership}` when state was written, `{:unchanged, membership}`
   when the provider reports what the row already holds (nothing is written, so
   the trail gets no row), `{:ignored, reason}` when there is nothing to apply
-  (the provider does not know the subscription, an unknown status, or the
-  guard's verdict), or `{:error, reason}` for a failure to retry next run.
+  (the provider does not know the subscription, `{:unknown_status, status}`,
+  the guard's verdict, or `:erased_account`, whose row erasure settled), or
+  `{:error, reason}` for a failure to retry next run.
+
+  Logs nothing: the same row can be ignored for the same reason on every run,
+  so the sweep decides what is worth a warning (#3878). A delivered event's
+  warnings are `apply/1`'s.
   """
   @spec reconcile(struct()) ::
-          {:ok, struct()} | {:unchanged, struct()} | {:ignored, atom()} | {:error, term()}
+          {:ok, struct()}
+          | {:unchanged, struct()}
+          | {:ignored, atom() | {:unknown_status, term()}}
+          | {:error, term()}
   def reconcile(%{provider_subscription_id: subscription_id} = membership)
       when is_binary(subscription_id) do
     # Taken BEFORE the provider call: the retrieved state is at least this
@@ -255,8 +264,7 @@ defmodule KilnCMS.Billing.Subscriptions do
         status: status,
         provider_subscription_id: subscription_id,
         provider_customer_id: customer_id(subscription) || membership.provider_customer_id,
-        # A response without a period end never clears the stored one.
-        current_period_end: period_end(subscription) || membership.current_period_end,
+        current_period_end: period_end(subscription, membership, subscription_id),
         cancel_at_period_end: !!subscription["cancel_at_period_end"]
       }
 
@@ -270,12 +278,21 @@ defmodule KilnCMS.Billing.Subscriptions do
           target_status: status
         }
 
-        write_state(membership, attrs, target, %{"type" => "reconcile", "id" => nil}, :reconcile)
+        write_reconciled(membership, attrs, target)
       end
     end
   end
 
   def reconcile(_membership), do: {:ignored, :no_subscription}
+
+  defp write_reconciled(membership, attrs, target) do
+    with :ok <- check(membership, target),
+         {:ok, written} <- write_state(membership, attrs, target, nil, :reconcile) do
+      if SettleErasedAccount.settled?(written),
+        do: {:ignored, :erased_account},
+        else: {:ok, written}
+    end
+  end
 
   defp retrieve_for_reconcile(subscription_id) do
     case retrieve(subscription_id) do
@@ -306,76 +323,82 @@ defmodule KilnCMS.Billing.Subscriptions do
       target_status: attrs.status
     }
 
-    write_state(membership, attrs, target, event, nil)
+    warn_unordered(target, event)
+
+    case check(membership, target) do
+      :ok ->
+        write_state(membership, attrs, target, event["id"], nil)
+
+      {:ignored, reason} = ignored ->
+        warn_ignored(reason, membership, target, event)
+        ignored
+    end
   end
 
   # `source` tags the trail row of a transition no provider event caused
   # (`:reconcile`); nil for a delivered event, whose id is the provenance.
-  defp write_state(membership, attrs, target, event, source) do
-    with :ok <- check(membership, target, event) do
-      attrs = Map.put(attrs, :provider_event_id, event["id"])
+  defp write_state(membership, attrs, target, event_id, source) do
+    attrs = Map.put(attrs, :provider_event_id, event_id)
 
-      # As the billing system actor (#1659): `Membership` closes
-      # `:apply_provider_state` to every person and admits this actor by name.
-      # A refusal is an `{:error, _}`, which the worker records and retries.
-      #
-      # The action repeats the check under the row lock
-      # (`Changes.GuardProviderEvent`) and reports a superseded event as
-      # metadata on the row it returns.
-      membership
-      |> Billing.apply_provider_state(
-        attrs
-        |> put_stamp(stamp(target))
-        |> Map.put(:event_kind, target.kind)
-        |> Map.put(:event_subscription_id, target.subscription_id)
-        |> Map.put(:event_created_at, target.created_at)
-        |> put_source(source),
-        actor: Billing.system(),
-        tenant: membership.org_id
-      )
-      |> ignored_or_ok()
-    end
+    # As the billing system actor (#1659): `Membership` closes
+    # `:apply_provider_state` to every person and admits this actor by name.
+    # A refusal is an `{:error, _}`, which the worker records and retries.
+    #
+    # The action repeats the check under the row lock
+    # (`Changes.GuardProviderEvent`) and reports a superseded event as
+    # metadata on the row it returns.
+    membership
+    |> Billing.apply_provider_state(
+      attrs
+      |> put_stamp(stamp(target))
+      |> Map.put(:event_kind, target.kind)
+      |> Map.put(:event_subscription_id, target.subscription_id)
+      |> Map.put(:event_created_at, target.created_at)
+      |> put_source(source),
+      actor: Billing.system(),
+      tenant: membership.org_id
+    )
+    |> ignored_or_ok()
   end
 
-  defp check(membership, target, event) do
-    if target.kind == :event and is_nil(target.created_at) do
-      Logger.warning(
-        "billing: event #{inspect(event["id"])} carries no usable `created`; " <>
-          "applying it without an ordering check."
-      )
-    end
-
+  defp check(membership, target) do
     case EventGuard.check(membership, target) do
-      :ok ->
-        :ok
-
-      {:ignore, :other_subscription = reason} ->
-        # An operator signal: the provider is still billing a subscription this
-        # membership does not hold, or an event arrived for an abandoned one.
-        Logger.warning(
-          "billing: ignoring #{inspect(event["type"])} #{inspect(event["id"])} for " <>
-            "subscription #{inspect(target.subscription_id)}; membership #{membership.id} " <>
-            "holds #{inspect(membership.provider_subscription_id)}."
-        )
-
-        {:ignored, reason}
-
-      {:ignore, :comped_not_provider_managed = reason} ->
-        # The provider may still be billing this member: a comp over a billed
-        # row is refused now (#3156), but a row comped before that keeps its
-        # subscription. The operator cancels it in the provider's dashboard.
-        Logger.warning(
-          "billing: ignoring #{inspect(event["type"])} #{inspect(event["id"])} for " <>
-            "subscription #{inspect(target.subscription_id)}: membership #{membership.id} " <>
-            "is comped and not provider-managed."
-        )
-
-        {:ignored, reason}
-
-      {:ignore, reason} ->
-        {:ignored, reason}
+      :ok -> :ok
+      {:ignore, reason} -> {:ignored, reason}
     end
   end
+
+  defp warn_unordered(%{kind: :event, created_at: nil}, event) do
+    Logger.warning(
+      "billing: event #{inspect(event["id"])} carries no usable `created`; " <>
+        "applying it without an ordering check."
+    )
+  end
+
+  defp warn_unordered(_target, _event), do: :ok
+
+  # An operator signal: the provider is still billing a subscription this
+  # membership does not hold, or an event arrived for an abandoned one.
+  defp warn_ignored(:other_subscription, membership, target, event) do
+    Logger.warning(
+      "billing: ignoring #{inspect(event["type"])} #{inspect(event["id"])} for " <>
+        "subscription #{inspect(target.subscription_id)}; membership #{membership.id} " <>
+        "holds #{inspect(membership.provider_subscription_id)}."
+    )
+  end
+
+  # The provider may still be billing this member: a comp over a billed row is
+  # refused now (#3156), but a row comped before that keeps its subscription.
+  # The operator cancels it in the provider's dashboard.
+  defp warn_ignored(:comped_not_provider_managed, membership, target, event) do
+    Logger.warning(
+      "billing: ignoring #{inspect(event["type"])} #{inspect(event["id"])} for " <>
+        "subscription #{inspect(target.subscription_id)}: membership #{membership.id} " <>
+        "is comped and not provider-managed."
+    )
+  end
+
+  defp warn_ignored(_reason, _membership, _target, _event), do: :ok
 
   defp put_source(attrs, nil), do: attrs
   defp put_source(attrs, source), do: Map.put(attrs, :source, source)
@@ -427,17 +450,26 @@ defmodule KilnCMS.Billing.Subscriptions do
   defp id_of(%{"id" => id}) when is_binary(id), do: id
   defp id_of(_other), do: nil
 
-  defp status_of(%{"status" => provider_status}) do
-    case membership_status(provider_status) do
-      nil ->
+  # `status_of/1` for a delivered event: warns, and answers a bare reason,
+  # which the webhook worker stores as text.
+  defp event_status(subscription) do
+    case status_of(subscription) do
+      {:ignored, {:unknown_status, provider_status}} ->
         Logger.warning(
           "billing: unknown provider subscription status #{inspect(provider_status)}"
         )
 
         {:ignored, :unknown_status}
 
-      status ->
-        {:ok, status}
+      other ->
+        other
+    end
+  end
+
+  defp status_of(%{"status" => provider_status}) do
+    case membership_status(provider_status) do
+      nil -> {:ignored, {:unknown_status, provider_status}}
+      status -> {:ok, status}
     end
   end
 
@@ -454,6 +486,16 @@ defmodule KilnCMS.Billing.Subscriptions do
   defp customer_id(%{"customer" => %{"id" => id}}), do: id
   defp customer_id(%{"customer" => id}) when is_binary(id), do: id
   defp customer_id(_subscription), do: nil
+
+  # A subscription without a period end never clears the stored one (#3878):
+  # the sweep finds a lapsed row by it. Only while it is the stored
+  # subscription's; another subscription's date says nothing about this one.
+  defp period_end(subscription, membership, subscription_id) do
+    period_end(subscription) ||
+      if(membership.provider_subscription_id == subscription_id,
+        do: membership.current_period_end
+      )
+  end
 
   # Stripe moved the period end onto each subscription item; accept both shapes so
   # a version bump can't silently null the member's renewal date.

@@ -284,6 +284,23 @@ defmodule KilnCMS.Billing.Membership do
       change KilnCMS.Billing.Changes.RecordTransition
     end
 
+    # The reconcile sweep's bookkeeping (#3878): when it last asked the provider
+    # about this row, what the answer was, and when it last warned about it.
+    # `KilnCMS.Billing.ReconcileWorker` sorts by the first, which is what keeps
+    # rows nobody can repair from starving the rest.
+    #
+    # One UPDATE of these columns and nothing else: not a transition, so no
+    # account lock, no trail row and no recompute, and `updated_at` stays
+    # (`:stale` reads it as the age of a row no event has stamped). Writes only
+    # columns no other action does, so it cannot undo a webhook's write.
+    # System-only, like `:apply_provider_state`.
+    update :record_reconcile_check do
+      accept [:reconcile_checked_at, :reconcile_outcome, :reconcile_warned_at]
+
+      # An attribute the changeset already changes gets no update default.
+      change atomic_update(:updated_at, expr(updated_at))
+    end
+
     # GDPR erasure (#212 × #337 Phase 2): terminate the membership locally and
     # drop the provider identifiers, while KEEPING the row so the entitlement
     # audit trail stays referentially intact.
@@ -360,14 +377,28 @@ defmodule KilnCMS.Billing.Membership do
       # tenanted by each row's own `org_id`.
     end
 
-    # Memberships whose paid period lapsed without an update — we missed an
-    # event. Backs the reconcile sweep.
+    # Memberships whose provider events we probably missed. Backs the reconcile
+    # sweep. All hold a provider subscription, the thing to ask about, and:
+    #
+    #   * a paying row's period ended before the cutoff; or
+    #   * a paying row has no stored period end (#3878), so only its age says
+    #     anything; or
+    #   * the row is still `:incomplete` (#3878): the member may have paid, and
+    #     the event that said so was lost.
+    #
+    # The age of the last two is that of the last provider event applied, or of
+    # the row's last write when none was (`:record_reconcile_check` does not
+    # count as one).
     read :stale do
       argument :before, :utc_datetime_usec, allow_nil?: false
 
       filter expr(
-               status in [:active, :past_due] and not is_nil(provider_subscription_id) and
-                 not is_nil(current_period_end) and current_period_end < ^arg(:before)
+               not is_nil(provider_subscription_id) and
+                 ((status in [:active, :past_due] and current_period_end < ^arg(:before)) or
+                    ((status == :incomplete or
+                        (status in [:active, :past_due] and is_nil(current_period_end))) and
+                       (last_provider_event_at < ^arg(:before) or
+                          (is_nil(last_provider_event_at) and updated_at < ^arg(:before)))))
              )
     end
   end
@@ -403,12 +434,12 @@ defmodule KilnCMS.Billing.Membership do
     end
 
     # Provider state is applied only by the verified webhook worker and the
-    # reconcile sweep; `:anonymize` only by GDPR erasure. Unlike
+    # reconcile sweep, whose bookkeeping is its own; `:anonymize` only by GDPR erasure. Unlike
     # `KilnCMS.Accounts.User`, this resource has NO admin bypass, so
-    # `forbid_if always()` genuinely closes both actions to every person —
+    # `forbid_if always()` genuinely closes these actions to every person —
     # admin included — and the system actor is now named here (#1402) instead
     # of reaching around the block with `authorize?: false`.
-    policy action([:apply_provider_state, :anonymize]) do
+    policy action([:apply_provider_state, :record_reconcile_check, :anonymize]) do
       authorize_if {KilnCMS.Checks.SystemActor, subsystem: :billing}
       forbid_if always()
     end
@@ -463,6 +494,15 @@ defmodule KilnCMS.Billing.Membership do
     # accepts anything. Not public: it is bookkeeping, not a field of the
     # membership.
     attribute :last_provider_event_at, :utc_datetime_usec, public?: false
+
+    # The reconcile sweep's bookkeeping (#3878), written only by
+    # `:record_reconcile_check`: when the provider was last asked about this
+    # row, the answer (`"changed"`, `"unchanged"`, `"failed"` or why it was
+    # ignored), and when that was last logged as a warning. Null until the
+    # first check. Not public, like the stamp above.
+    attribute :reconcile_checked_at, :utc_datetime_usec, public?: false
+    attribute :reconcile_outcome, :string, public?: false
+    attribute :reconcile_warned_at, :utc_datetime_usec, public?: false
 
     attribute :activated_at, :utc_datetime_usec, public?: true
     attribute :canceled_at, :utc_datetime_usec, public?: true

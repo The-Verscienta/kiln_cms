@@ -4,10 +4,12 @@ defmodule KilnCMS.Billing.ReconcileTest do
   `KilnCMS.Billing.ReconcileWorker` and `KilnCMS.Billing.Subscriptions.reconcile/1`.
 
   A row is stale when it is `:active` or `:past_due` with a subscription and
-  its period ended more than a day ago. The sweep retrieves the subscription
-  from the provider (`KilnCMS.StubBillingProvider`) and applies its state
-  through the normal path, stamped with the retrieval time. A 404 and a
-  transient error change nothing; the sweep is bounded and fails closed.
+  its period ended more than a day ago, or it has no stored period end, or it
+  is still `:incomplete`, and nothing happened to it for a day (#3878). The
+  sweep retrieves the subscription from the provider
+  (`KilnCMS.StubBillingProvider`) and applies its state through the normal
+  path, stamped with the retrieval time. A 404 and a transient error change
+  nothing; the sweep is bounded, takes turns between rows and fails closed.
 
   `async: false`: the provider double is selected through application env.
   """
@@ -105,6 +107,34 @@ defmodule KilnCMS.Billing.ReconcileTest do
       )
     )
   end
+
+  defp erased_member do
+    m = stale_member()
+
+    User
+    |> Ash.get!(m.user_id, authorize?: false)
+    |> Ash.Seed.update!(%{anonymized_at: DateTime.utc_now()})
+
+    m
+  end
+
+  defp in_hours(hours), do: hours_ago(-hours)
+
+  # The provider's answer about every subscription, whatever its id.
+  defp answer(status, overrides \\ %{}) do
+    StubBillingProvider.put(:subscription, fn id ->
+      {:ok, StubBillingProvider.subscription(id, status, overrides)}
+    end)
+  end
+
+  defp not_found, do: StubBillingProvider.put(:subscription, {:error, {:http_status, 404, %{}}})
+
+  defp run_log(opts \\ []) do
+    {counts, log} = with_log(fn -> ReconcileWorker.run(opts) end)
+    {counts, String.split(log, "\n") |> Enum.filter(&(&1 =~ "[warning]"))}
+  end
+
+  defp audiences_of(user_id), do: Ash.get!(User, user_id, authorize?: false).audiences
 
   defp reload(m), do: Billing.get_membership!(m.id, authorize?: false, tenant: m.org_id)
 
@@ -242,8 +272,25 @@ defmodule KilnCMS.Billing.ReconcileTest do
         StubBillingProvider.subscription(m.provider_subscription_id, "some_new_status")
       )
 
-      assert {:ignored, :unknown_status} = Subscriptions.reconcile(m)
+      log =
+        capture_log(fn ->
+          assert {:ignored, {:unknown_status, "some_new_status"}} = Subscriptions.reconcile(m)
+        end)
+
+      # The sweep decides what to log, not this.
+      refute log =~ "some_new_status"
       assert reload(m).status == :active
+    end
+
+    # Erasure cancels a membership and drops its subscription, so this row is
+    # one it missed. The transition is a no-op that succeeds; not a repair.
+    test "an erased account's row is ignored, not changed" do
+      m = erased_member()
+      answer("canceled")
+
+      assert {:ignored, :erased_account} = Subscriptions.reconcile(m)
+      assert reload(m).status == :active
+      assert trail(m) == []
     end
   end
 
@@ -348,8 +395,9 @@ defmodule KilnCMS.Billing.ReconcileTest do
       assert %{failed: 1} = ReconcileWorker.run()
       assert reload(m).status == :active
 
-      # Retried next run: nothing marked it.
-      assert %{checked: 1, failed: 1} = ReconcileWorker.run()
+      # Asked again by the next hourly run, not by one right after.
+      assert %{checked: 0} = ReconcileWorker.run()
+      assert %{checked: 1, failed: 1} = ReconcileWorker.run(now: in_hours(1))
     end
 
     test "an exception on one row does not stop the others" do
@@ -382,11 +430,436 @@ defmodule KilnCMS.Billing.ReconcileTest do
       assert reload(m).status == :active
     end
 
+    # The read is granted to more subsystems than the mark. An unmarked row is
+    # taken first again, so a mark that cannot be saved must not be quiet.
+    test "a check that cannot be marked fails the job" do
+      configure_billing()
+      m = stale_member()
+      not_found()
+
+      log =
+        capture_log(fn ->
+          assert_raise RuntimeError, ~r/billing reconcile incomplete/, fn ->
+            Billing.with_actor(KilnCMS.SystemActor.new(:newsletter), fn ->
+              ReconcileWorker.run()
+            end)
+          end
+        end)
+
+      assert log =~ "the check of membership #{m.id} was not saved"
+    end
+
     test "runs on its own queue, unique, hourly by default" do
       assert ReconcileWorker.__opts__()[:queue] == :billing_maintenance
       assert ReconcileWorker.__opts__()[:unique][:period] == :infinity
       assert :executing in ReconcileWorker.__opts__()[:unique][:states]
       assert Application.fetch_env!(:kiln_cms, :billing_reconcile_cron) == "25 * * * *"
+    end
+  end
+
+  # Rows the provider keeps answering the same way for used to be the oldest,
+  # so taken first, on every run (#3878).
+  describe "taking turns" do
+    setup do
+      configure_billing()
+    end
+
+    test "rows nobody can repair do not starve one that can be" do
+      per_org = 2
+
+      stuck =
+        for n <- 1..5,
+            do: stale_member(%{period_ended_hours: 1000 + n, last_provider_event_at: nil})
+
+      repairable = stale_member(%{last_provider_event_at: nil})
+
+      StubBillingProvider.put(:subscription, fn id ->
+        if id == repairable.provider_subscription_id,
+          do: {:ok, StubBillingProvider.subscription(id, "canceled")},
+          else: {:error, {:http_status, 404, %{}}}
+      end)
+
+      # Six rows, two a run.
+      runs = ceil((length(stuck) + 1) / per_org)
+      for hour <- 0..(runs - 1), do: ReconcileWorker.run(now: in_hours(hour), per_org: per_org)
+
+      assert reload(repairable).status == :canceled
+      for m <- stuck, do: assert(reload(m).status == :active)
+    end
+
+    test "the row checked longest ago is taken first, after those never checked" do
+      test = self()
+
+      StubBillingProvider.put(:subscription, fn id ->
+        send(test, {:asked, id})
+        {:error, {:http_status, 404, %{}}}
+      end)
+
+      recent = stale_member(%{period_ended_hours: 900, reconcile_checked_at: hours_ago(8)})
+      earlier = stale_member(%{period_ended_hours: 100, reconcile_checked_at: hours_ago(9)})
+      never = stale_member(%{period_ended_hours: 50})
+
+      assert %{checked: 3} = ReconcileWorker.run()
+
+      asked = for _ <- 1..3, do: assert_received({:asked, _id}) |> elem(1)
+      assert asked == Enum.map([never, earlier, recent], & &1.provider_subscription_id)
+    end
+
+    test "every answer marks the row and leaves updated_at alone" do
+      now = DateTime.utc_now()
+
+      answers = [
+        {"unchanged", :same},
+        {"subscription_not_found", {:error, {:http_status, 404, %{}}}},
+        {"unknown_status", :unknown},
+        {"failed", {:error, :timeout}},
+        {"failed", {:error, {:http_status, 400, %{}}}},
+        {"failed", {:raise, "boom"}}
+      ]
+
+      for {outcome, response} <- answers do
+        m = stale_member(%{updated_at: hours_ago(500)})
+
+        StubBillingProvider.put(
+          :subscription,
+          case response do
+            :same ->
+              StubBillingProvider.subscription(m.provider_subscription_id, "active", %{
+                "current_period_end" => DateTime.to_unix(m.current_period_end)
+              })
+
+            :unknown ->
+              StubBillingProvider.subscription(m.provider_subscription_id, "some_new_status")
+
+            other ->
+              other
+          end
+        )
+
+        assert %{checked: 1} = ReconcileWorker.run(now: now)
+
+        reloaded = reload(m)
+        assert reloaded.reconcile_outcome == outcome
+        assert reloaded.reconcile_checked_at == now
+        assert reloaded.updated_at == m.updated_at
+        assert reloaded.last_provider_event_at == m.last_provider_event_at
+        assert trail(m) == []
+      end
+    end
+
+    test "a changed and an erased row are marked too" do
+      now = DateTime.utc_now()
+      changed = stale_member()
+      erased = erased_member()
+      answer("canceled")
+
+      assert %{checked: 2, changed: 1, ignored: 1} = ReconcileWorker.run(now: now)
+
+      assert %{reconcile_outcome: "changed", reconcile_checked_at: ^now} = reload(changed)
+      assert %{reconcile_outcome: "erased_account", reconcile_checked_at: ^now} = reload(erased)
+    end
+
+    test "a row the run did not reach is not marked" do
+      m = stale_member()
+      ReconcileWorker.run(budget_ms: -1)
+      assert reload(m).reconcile_checked_at == nil
+    end
+
+    test "a settled answer stands for hours, with slack for a run that starts early" do
+      stale_member()
+      not_found()
+      wait = ReconcileWorker.settled_recheck_hours()
+
+      assert %{checked: 1} = ReconcileWorker.run()
+      assert %{checked: 0} = ReconcileWorker.run(now: in_hours(wait - 1))
+
+      early = DateTime.add(in_hours(wait), -2, :minute)
+      assert %{checked: 1} = ReconcileWorker.run(now: early)
+    end
+
+    test "due rows over the limit are counted as the backlog" do
+      attach_telemetry()
+      for _ <- 1..3, do: stale_member()
+      not_found()
+
+      assert %{checked: 2, backlog: 1} = ReconcileWorker.run(per_org: 2)
+      assert_received {:reconcile, %{backlog: 1}}
+      assert %{checked: 1, backlog: 0} = ReconcileWorker.run(per_org: 2)
+    end
+
+    # The mark is written from the row as the sweep read it.
+    test "a mark does not undo a webhook that landed meanwhile" do
+      m = stale_member()
+      stamp = DateTime.truncate(DateTime.utc_now(), :second)
+      Ash.Seed.update!(m, %{status: :canceled, last_provider_event_at: stamp})
+
+      Billing.record_reconcile_check!(
+        m,
+        %{reconcile_checked_at: DateTime.utc_now(), reconcile_outcome: "failed"},
+        actor: Billing.system(),
+        tenant: m.org_id
+      )
+
+      reloaded = reload(m)
+      assert reloaded.status == :canceled
+      assert DateTime.compare(reloaded.last_provider_event_at, stamp) == :eq
+    end
+  end
+
+  describe "an early stop" do
+    setup do
+      configure_billing()
+    end
+
+    test "refused credentials end the run at the first row, with one warning" do
+      rows = for _ <- 1..4, do: stale_member()
+      StubBillingProvider.put(:subscription, {:error, {:http_status, 401, %{}}})
+
+      {counts, warnings} = run_log()
+
+      assert %{checked: 1, failed: 1} = counts
+      assert [stopped, summary] = warnings
+      assert stopped =~ "stopped early"
+      assert stopped =~ "rejected these credentials"
+      assert summary =~ "checked 1"
+
+      assert Enum.count(rows, &reload(&1).reconcile_checked_at) == 1
+    end
+
+    test "three outages in a row end the run" do
+      for _ <- 1..5, do: stale_member()
+
+      for reason <- [
+            :timeout,
+            %Req.TransportError{reason: :econnrefused},
+            {:http_status, 503, %{}}
+          ] do
+        StubBillingProvider.put(:subscription, {:error, reason})
+
+        {counts, warnings} =
+          run_log(now: in_hours(24 * System.unique_integer([:positive, :monotonic])))
+
+        assert %{checked: 3, failed: 3} = counts
+        assert Enum.count(warnings, &(&1 =~ "stopped early")) == 1
+      end
+    end
+
+    test "an answer in between, or an error about the row, does not" do
+      ids =
+        for n <- 1..6, do: stale_member(%{period_ended_hours: 1000 - n}).provider_subscription_id
+
+      StubBillingProvider.put(:subscription, fn id ->
+        if rem(Enum.find_index(ids, &(&1 == id)), 3) == 2,
+          do: {:error, {:http_status, 404, %{}}},
+          else: {:error, :timeout}
+      end)
+
+      assert %{checked: 6, failed: 4, ignored: 2} = ReconcileWorker.run()
+
+      StubBillingProvider.put(:subscription, {:error, {:http_status, 400, %{}}})
+      assert %{checked: 6, failed: 6} = ReconcileWorker.run(now: in_hours(24))
+    end
+  end
+
+  describe "warnings" do
+    setup do
+      configure_billing()
+    end
+
+    test "a new answer warns once, then not again for 7 days" do
+      m = stale_member()
+      answer("active", %{"current_period_end" => DateTime.to_unix(m.current_period_end)})
+      assert {%{unchanged: 1}, []} = run_log()
+
+      not_found()
+
+      assert {%{ignored: 1}, [row, summary]} = run_log(now: in_hours(6))
+      assert row =~ "does not know subscription"
+      assert summary =~ "ignored 1"
+
+      assert {%{ignored: 1}, []} = run_log(now: in_hours(12))
+      assert {%{ignored: 1}, []} = run_log(now: in_hours(6 + 24 * 7 - 1))
+      assert {%{ignored: 1}, [_row, _summary]} = run_log(now: in_hours(12 + 24 * 7))
+    end
+
+    test "a different answer warns at once" do
+      stale_member()
+      not_found()
+      assert {_counts, [_row, _summary]} = run_log()
+
+      answer("some_new_status")
+      assert {_counts, [row, _summary]} = run_log(now: in_hours(6))
+      assert row =~ ~s("some_new_status")
+    end
+
+    test "a repeated failure is quiet per row; the summary still warns" do
+      m = stale_member()
+      StubBillingProvider.put(:subscription, {:error, {:http_status, 400, %{}}})
+
+      assert {_counts, [row, _summary]} = run_log()
+      assert row =~ m.id
+      assert {_counts, [summary]} = run_log(now: in_hours(1))
+      assert summary =~ "failed 1"
+    end
+  end
+
+  describe "rows no period end could find" do
+    setup do
+      configure_billing()
+    end
+
+    test "a paying row with no stored period end is checked once nothing happened for a day" do
+      answer("canceled")
+
+      by_event = stale_member(%{current_period_end: nil})
+
+      by_age =
+        stale_member(%{
+          status: :past_due,
+          current_period_end: nil,
+          last_provider_event_at: nil,
+          updated_at: hours_ago(48)
+        })
+
+      recent_event =
+        stale_member(%{
+          current_period_end: nil,
+          last_provider_event_at: DateTime.truncate(hours_ago(3), :second),
+          updated_at: hours_ago(48)
+        })
+
+      recent_row = stale_member(%{current_period_end: nil, last_provider_event_at: nil})
+
+      assert %{checked: 2, changed: 2} = ReconcileWorker.run()
+      assert reload(by_event).status == :canceled
+      assert reload(by_age).status == :canceled
+      assert reload(recent_event).status == :active
+      assert reload(recent_row).status == :active
+    end
+
+    test "an incomplete row whose subscription was paid is activated and granted" do
+      m = stale_member(%{status: :incomplete, current_period_end: nil, activated_at: nil})
+      answer("active")
+
+      assert audiences_of(m.user_id) == []
+      assert %{checked: 1, changed: 1} = ReconcileWorker.run()
+
+      reloaded = reload(m)
+      assert reloaded.status == :active
+      assert reloaded.current_period_end
+      assert audiences_of(m.user_id) == [@gated]
+      assert [%{kind: :activated, metadata: %{"source" => "reconcile"}}] = trail(m)
+    end
+
+    test "an incomplete row whose checkout expired is canceled and grants nothing" do
+      m = stale_member(%{status: :incomplete, current_period_end: nil, activated_at: nil})
+      answer("incomplete_expired")
+
+      assert %{checked: 1, changed: 1} = ReconcileWorker.run()
+      assert reload(m).status == :canceled
+      assert audiences_of(m.user_id) == []
+    end
+
+    test "an incomplete row that is new, or has no subscription, is left alone" do
+      StubBillingProvider.put(:subscription, {:raise, "the provider must not be dialed"})
+      stale_member(%{status: :incomplete, last_provider_event_at: nil})
+      stale_member(%{status: :incomplete, provider_subscription_id: nil})
+
+      assert %{checked: 0} = ReconcileWorker.run()
+    end
+  end
+
+  # The reconcile stopped logging these itself (#3878); a delivered event's
+  # path must not have.
+  describe "a delivered event" do
+    setup do
+      configure_billing()
+    end
+
+    defp updated_event(m, subscription) do
+      %{
+        "id" => "evt_#{uniq()}",
+        "type" => "customer.subscription.updated",
+        "created" => DateTime.to_unix(DateTime.utc_now()),
+        "data" => %{
+          "object" =>
+            Map.put(subscription, "metadata", %{"membership_id" => m.id, "org_id" => m.org_id})
+        }
+      }
+    end
+
+    test "still warns every time, and answers a plain reason" do
+      m = stale_member()
+      comped = stale_member(%{status: :comped})
+      sub = &StubBillingProvider.subscription/2
+
+      cases = [
+        {updated_event(m, sub.(m.provider_subscription_id, "some_new_status")), :unknown_status,
+         "unknown provider subscription status"},
+        {updated_event(m, sub.("sub_other", "active")), :other_subscription, "holds"},
+        {updated_event(comped, sub.(comped.provider_subscription_id, "active")),
+         :comped_not_provider_managed, "is comped"}
+      ]
+
+      for {event, reason, text} <- cases, _twice <- 1..2 do
+        {result, log} = with_log(fn -> Subscriptions.apply(event) end)
+        assert result == {:ignored, reason}
+        assert log =~ "[warning]"
+        assert log =~ text
+      end
+    end
+
+    test "without a period end keeps the stored one" do
+      m = stale_member()
+      sub = StubBillingProvider.subscription(m.provider_subscription_id, "past_due")
+
+      assert {:ok, _} =
+               Subscriptions.apply(updated_event(m, Map.delete(sub, "current_period_end")))
+
+      reloaded = reload(m)
+      assert reloaded.status == :past_due
+      assert DateTime.compare(reloaded.current_period_end, m.current_period_end) == :eq
+    end
+
+    test "completing a checkout without a period end keeps the stored one, for that subscription only" do
+      for {completed, kept?} <- [{:same, true}, {"sub_new_#{uniq()}", false}] do
+        m = stale_member(%{status: :incomplete})
+        id = if completed == :same, do: m.provider_subscription_id, else: completed
+
+        StubBillingProvider.put(
+          :subscription,
+          id |> StubBillingProvider.subscription("active") |> Map.delete("current_period_end")
+        )
+
+        event = %{
+          "id" => "evt_#{uniq()}",
+          "type" => "checkout.session.completed",
+          "created" => DateTime.to_unix(DateTime.utc_now()),
+          "data" => %{
+            "object" => %{
+              "mode" => "subscription",
+              "customer" => "cus_stub",
+              "subscription" => id,
+              "metadata" => %{"membership_id" => m.id, "org_id" => m.org_id}
+            }
+          }
+        }
+
+        assert {:ok, _} = Subscriptions.apply(event)
+        reloaded = reload(m)
+        assert reloaded.status == :active
+        assert reloaded.provider_subscription_id == id
+        assert is_nil(reloaded.current_period_end) != kept?
+      end
+    end
+
+    test "for an erased account still settles as applied, changing nothing" do
+      m = erased_member()
+      sub = StubBillingProvider.subscription(m.provider_subscription_id, "canceled")
+
+      assert {:ok, _} = Subscriptions.apply(updated_event(m, sub))
+      assert reload(m).status == :active
+      assert trail(m) == []
     end
   end
 end
