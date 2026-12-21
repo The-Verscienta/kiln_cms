@@ -858,7 +858,11 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
           {gettext("Press Enter to add.")}
         </span>
         <span :if={@full?}>
-          {gettext("At the limit of %{max} items.", max: @definition.max_items)}
+          {ngettext(
+            "At the limit of %{count} item.",
+            "At the limit of %{count} items.",
+            @definition.max_items
+          )}
         </span>
       </p>
       <.custom_field_errors_list definition={@definition} errors={@errors} />
@@ -987,7 +991,11 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
       <p class="mt-1 text-xs text-base-content/70">
         <span :if={@definition.help_text}>{@definition.help_text}</span>
         <span :if={@full?}>
-          {gettext("At the limit of %{max} items.", max: @definition.max_items)}
+          {ngettext(
+            "At the limit of %{count} item.",
+            "At the limit of %{count} items.",
+            @definition.max_items
+          )}
         </span>
       </p>
       <.custom_field_errors_list definition={@definition} errors={@errors} />
@@ -1388,7 +1396,11 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
           )}
         </span>
         <span :if={@full?}>
-          {gettext("At the limit of %{max} terms.", max: @definition.max_items)}
+          {ngettext(
+            "At the limit of %{count} term.",
+            "At the limit of %{count} terms.",
+            @definition.max_items
+          )}
         </span>
       </p>
       <.custom_field_errors_list definition={@definition} errors={@errors} />
@@ -1570,7 +1582,11 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
       <p class="mt-1 text-xs text-base-content/70">
         <span :if={@definition.help_text}>{@definition.help_text}</span>
         <span :if={@full?}>
-          {gettext("At the limit of %{max} terms.", max: @definition.max_items)}
+          {ngettext(
+            "At the limit of %{count} term.",
+            "At the limit of %{count} terms.",
+            @definition.max_items
+          )}
         </span>
       </p>
       <.custom_field_errors_list definition={@definition} errors={@errors} />

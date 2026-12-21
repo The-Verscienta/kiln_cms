@@ -728,6 +728,16 @@ In the API, `:email`, `:telephone`, `:color`, `:slug` and `:time` are strings;
 `:json` is the generic JSON value. The schema export describes the formats
 (`format: "email"` or a `pattern`).
 
+**The refusal is in the editor's language.** In the console, what a built-in
+type says about a value it refuses follows the console language (English,
+Spanish or French): *must be a hex colour such as #ff8800* reads *doit être une
+couleur hexadécimale comme #ff8800* in French. That covers all 14 built-in
+`Kiln.FieldType`s: the six above, geolocation, computed, date range,
+recurrence, range, key/value, link and address. This guide quotes the English.
+The APIs answer in the request's language, which is English by default
+([json-api.md](json-api.md#language-of-a-refusal)). A plugin type's message is
+shown as its `cast/2` returned it.
+
 **JSON fields.** The value must be an object or an array (a bare number or
 string is refused). Limits: 256 KB of input text, 64 KB once re-encoded, 32
 levels deep and 5,000 values; a string or key containing a NUL character is
@@ -1165,7 +1175,8 @@ A `:datetime` plugin field is matched as text, because its spelling is the
 plugin's own, so "Contains" `2026-03` finds a value in March 2026. The value
 you type is checked as that core type (an `:int` field refuses `ten`); the
 comparison itself is the API's `custom_filter`, so `9` is below `10`. A plugin
-type with no `graphql_kind/1`, or one that answers `:json`, is not offered.
+type with no `graphql_kind/1`, one that answers `:json`, or one whose
+`graphql_kind/1` raises, is not offered.
 
 On a list, **Has** keeps the rows whose list holds the value, **Doesn't
 have** the rows whose list does not hold it (a row with no list included),
@@ -3533,7 +3544,7 @@ Things to know:
 | `"teaser" is not an item type of this field (item types: hero, quote)` at `sections[1]._type` | The type name is not one of the field's item types. |
 | `is not a field of the hero item type (fields: background, headline)` | A key the item type does not declare. Settings go in `_settings`. |
 | `must be a list of items` | The value was not a list (an object, a string). |
-| `can have at most 3 hero items (has 4)` / `needs at least 1 hero items (has 0)` | The item type's `max_items` / `min_items`. |
+| `can have at most 3 hero items (has 4)` / `needs at least 1 hero item (has 0)` | The item type's `max_items` / `min_items`. |
 | `can have at most 100 items (has 101)` | The field's own `max_items`, or the default. |
 | `flexible fields nest at most 3 levels deep` | Creating a flexible sub-field or an item type one level past the cap. |
 | `item types can only be added to a flexible field` / `an item type must be a group` | `flex_of_id` points at another type of field, or the item type isn't a `:group`. |
@@ -4168,9 +4179,9 @@ re-published, or until `mix kiln.refire_all`.
 
 <a id="filters-on-a-plugin-field-type"></a>
 
-**Filters on a plugin field type follow its GraphQL kind.** `cast/2` runs on
-writes only. A `custom_filter` or `customWhere` operand on a plugin type's
-field is not passed through `cast/2`, because the `Kiln.FieldType` contract
+**Filters on a plugin field type follow its GraphQL kind.** On a field that
+holds one value, `cast/2` runs on writes only. A `custom_filter` or
+`customWhere` operand on a plugin type's field is not passed through `cast/2`, because the `Kiln.FieldType` contract
 does not promise that `cast/2` is deterministic. Instead, the kind
 `graphql_kind/1` names decides how it compares (#2855):
 
@@ -4190,6 +4201,9 @@ The console's content list follows the same kinds (#3412): a plugin field
 with one of these kinds is offered under **Columns**, as a field filter and as
 a field sort, as the core type it maps to (see "Filter and sort the content
 list by custom fields").
+
+A type whose `graphql_kind/1` fails is the exception: comparing its value is
+refused ([below](#when-graphql_kind1-or-cast2-fails)).
 
 No operand that was answered before is refused now. Before #2855 every
 operand was compared as text, and a jsonb string sorts below every number:
@@ -4226,7 +4240,57 @@ its own `GeolocationValue`). Leave it out for a map, a list or any mixed shape: 
 `graphql_kind/1` (or compiled against an older SDK) is served as a
 `JsonValue`, and a `multiple` field is always a `ListValue` of its kind. An
 unrecognised answer is also treated as `:json`. The kinds are fixed in the
-core, so this is a choice among them, not a way to add a GraphQL type.
+core, so this is a choice among them, not a way to add a GraphQL type. One
+that raises is a fault in the plugin, handled as below.
+
+<a id="when-graphql_kind1-or-cast2-fails"></a>
+
+**When `graphql_kind/1` or `cast/2` fails on a read.** Kiln runs both on reads,
+so a callback that raises, throws or exits does not fail the read (#3884). Fix
+the plugin; until then this is what a client gets.
+
+If `graphql_kind/1` fails for a field, Kiln can't tell whether the stored value
+is a number or text, so it refuses to compare it rather than answer with the
+wrong records:
+
+- `eq` (a bare value included), `not_eq`, `in`, `gt`, `gte`, `lt` and `lte` in
+  `custom_filter` are a `400` over JSON:API, and an entry in `errors` for
+  GraphQL's `customFilter`:
+
+  ```
+  GET /api/json/posts?custom_filter[score][gt]=9
+  ```
+
+  ```
+  custom field "score" can't be compared by value: its field type failed to say what kind of value it holds
+  ```
+
+- `null`, `contains`, `starts_with`, `ilike` and `custom_sort` work as before:
+  none of them needs the kind.
+- `customWhere` refuses the field, as it does a type of kind `:json`: *custom
+  field "score" has kind json, which customWhere does not support; use
+  customFilter*.
+- On a **list** field, an operand your `cast/2` accepts still matches, because it
+  is compared as the item was stored. One your `cast/2` refuses gets the message
+  above. `count` and `null` work.
+- GraphQL serves the value (or each item of a list) as a `JsonValue`, the
+  schema export gives it the GraphQL kind `json`, and the console's content list doesn't offer the field
+  as a column, a filter or a sort.
+- The log has one warning per module on each node, until the node restarts:
+  `Ratings.FieldTypes.Stars.graphql_kind/1 raised RuntimeError; its fields have
+  no kind: …`. It names the exception, never its message.
+
+If `cast/2` fails on a filter operand of a **list** field, or returns something
+other than `{:ok, value}` or `{:error, message}`, that filter is refused the
+same way, and nothing is logged:
+
+```
+custom field "tags" can't be compared with this value: its field type failed to read it
+```
+
+A **write** is not protected: the exception is not caught, so the save fails
+and nothing is stored. Return `{:error, message}` from `cast/2` for a value you
+refuse; the message is what the editor or the API client sees.
 
 **Offering a choice of editor input.** A plugin `Kiln.FieldType` that can be
 edited in more than one way lists those ways with the optional `widgets/1`
@@ -4413,7 +4477,9 @@ The rules a list of a plugin type follows:
   values; use customFilter`).
 - **Filtering** takes the list operators (`eq`, `not_eq`, `in`, `has`,
   `has_all`, `has_none`, `count`, `null`), each operand passed through
-  `cast/2`, so `custom_filter[tags]=RED` finds `red`. Comparing items and
+  `cast/2`, so `custom_filter[tags]=RED` finds `red`. An operand your `cast/2`
+  raises on is refused
+  ([When it fails](#when-graphql_kind1-or-cast2-fails)). Comparing items and
   sorting are refused, as on any list
   ([Lists of values](json-api.md#lists-of-values)).
 - **The editor** doesn't attach `input_hook/1` to a list field's item
@@ -4446,7 +4512,9 @@ update that asks for `multiple: true` on one is cleared.
 | `item 2 must be at most 40 characters` | Your `cast/2` refused the second item, counted as the list is stored: from 1, blanks left out, and repeats too when `unique_items?/0` is `true`. The rest of the message is yours. |
 | `must be a list of values (got …)` | An item sent was an object, a boolean or a list. |
 | `custom field "tags" (a list) is not sortable` | A `custom_sort` named a list field. |
-| `custom field "scores": customWhere does not support a list of json values; use customFilter` | The type has no `graphql_kind/1`. Filter the list with `customFilter`. |
+| `custom field "scores": customWhere does not support a list of json values; use customFilter` | The type has no `graphql_kind/1`, or it raises. Filter the list with `customFilter`. |
+| `custom field "tags" can't be compared with this value: its field type failed to read it` | Your `cast/2` raised, threw or returned neither `{:ok, value}` nor `{:error, message}` for a filter operand. |
+| `custom field "tags" can't be compared by value: its field type failed to say what kind of value it holds` | Your `graphql_kind/1` raised or threw, and your `cast/2` did not accept the operand. |
 
 ## 6. Nested layout: columns (#335)
 

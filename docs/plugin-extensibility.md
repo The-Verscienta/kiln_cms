@@ -1185,7 +1185,10 @@ agility of a live marketplace while staying compile-time-safe:
   [Choose how editors fill in a field](extending-content.md#choose-how-editors-fill-in-a-field)).
   The optional `graphql_kind/1` (`kiln_plugin` 1.4) names how the GraphQL API
   types the stored value (`:string`, `:int`, `:float`, `:boolean`, `:date`,
-  `:datetime` or `:json`); a type without it is served as `:json`. A scalar
+  `:datetime` or `:json`); a type without it is served as `:json`. So is one whose
+  `graphql_kind/1` raises, and API filters that compare its value are then
+  refused ([When it fails](extending-content.md#when-graphql_kind1-or-cast2-fails)).
+  A scalar
   type can also opt into holding a **list** with the optional `multiple?/0`
   (`kiln_plugin` 1.6), and drop repeated items with `unique_items?/0`; the
   fields admin then offers **A list** for it, and `cast/2` runs once per

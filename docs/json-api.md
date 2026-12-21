@@ -342,6 +342,12 @@ GET /api/json/posts?filter[locale]=en&custom_filter[price][lte]=20&custom_sort=-
     and every operand on a plugin type of another kind, compares as the
     text sent, never a `400`
     ([Filters on a plugin field type](extending-content.md#filters-on-a-plugin-field-type)).
+    The exception is a plugin type whose `graphql_kind/1` fails: `eq`,
+    `not_eq`, `in` and the range operators are a `400`, `custom field "score"
+    can't be compared by value: its field type failed to say what kind of
+    value it holds`, while `null`, `ilike`, `contains`, `starts_with` and
+    `custom_sort` still work. It is a fault in the plugin, not in the request
+    ([When it fails](extending-content.md#when-graphql_kind1-or-cast2-fails)).
     A list of a plugin's type passes each operand through the type's
     `cast/2` ([Lists of values](#lists-of-values)).
   - An operand the field could never hold (`custom_filter[email]=foo` on an
@@ -667,7 +673,9 @@ GET /api/json/posts?custom_filter[scores][count][gte]=2
   number `10` on an integer list, and `10` finds `10.0` on a float list. On
   a plugin type's list the operand goes through the type's `cast/2`, so
   `RED` finds a tag the type stored as `red`. An operand the field could
-  never hold is a `400` (`invalid date value`).
+  never hold is a `400` (`invalid date value`). So is one a plugin type's
+  `cast/2` fails on: `custom field "tags" can't be compared with this value:
+  its field type failed to read it`.
   A single email, color, telephone, time, slug, string, URL or select field
   tidies its `eq`, `not_eq` and `in` operands too, and also matches them as
   sent (see "Equality operands also match the value as a save stores it"
@@ -1392,6 +1400,16 @@ Nothing is written. The same rule holds for a reference's link values
 and for GraphQL and MCP writes. The format types (`email`, `color`, …) and a
 plugin's field type decide in their own `cast/2`, so a composite such as a
 geolocation still takes an object.
+
+<a id="language-of-a-refusal"></a>
+
+**The language of a refusal.** The `detail` of a refused custom field value is
+a sentence for a person, in the request's language: the site's default locale,
+which is English unless you configured another, or the locale the path starts
+with (`PATCH /fr/api/json/pages/:id`, on a site that has `fr`). A request with
+a Kiln session cookie and no such prefix takes the language chosen in that
+session. `Accept-Language` is not read. Rely on `code` and `source`, not on the text.
+The messages `custom_filter` and `custom_where` answer with are always English.
 
 `scheduled_at` takes publish rights (an admin, or an editor on a site that lets
 editors publish). Without them, write **`proposed_publish_at`** instead: a date

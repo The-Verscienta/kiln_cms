@@ -5404,13 +5404,17 @@ msgstr "Au plus le nombre que vous fixez — trois intervenants par table ronde.
 
 #: lib/kiln_cms_web/components/content_editor/inspector_components.ex
 #, elixir-autogen, elixir-format
-msgid "At the limit of %{max} items."
-msgstr "Limite de %{max} éléments atteinte."
+msgid "At the limit of %{count} item."
+msgid_plural "At the limit of %{count} items."
+msgstr[0] "Limite de %{count} élément atteinte."
+msgstr[1] "Limite de %{count} éléments atteinte."
 
 #: lib/kiln_cms_web/components/content_editor/inspector_components.ex
 #, elixir-autogen, elixir-format
-msgid "At the limit of %{max} terms."
-msgstr "Limite de %{max} termes atteinte."
+msgid "At the limit of %{count} term."
+msgid_plural "At the limit of %{count} terms."
+msgstr[0] "Limite de %{count} terme atteinte."
+msgstr[1] "Limite de %{count} termes atteinte."
 
 #: lib/kiln_cms_web/components/layouts.ex
 #, elixir-autogen, elixir-format

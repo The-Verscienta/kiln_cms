@@ -212,7 +212,7 @@ defmodule KilnCMS.CMS.ListFieldQueryTest do
 
     test "a plugin whose graphql_kind/1 raises offers nothing, and is logged once" do
       :persistent_term.erase(
-        {ListFieldQuery, :raising_graphql_kind, KilnCMS.FixturePlugin.FieldTypes.Exploding}
+        {KilnCMS.CMS.FieldKind, :raising_graphql_kind, KilnCMS.FixturePlugin.FieldTypes.Exploding}
       )
 
       kaboom = %{name: "kaboom_#{uniq()}", field_type: :exploding}
@@ -226,7 +226,7 @@ defmodule KilnCMS.CMS.ListFieldQueryTest do
         end)
 
       assert log =~ "KilnCMS.FixturePlugin.FieldTypes.Exploding.graphql_kind/1 raised"
-      assert length(String.split(log, "graphql_kind/1 raised")) == 2
+      assert length(String.split(log, "Exploding.graphql_kind/1 raised")) == 2
     end
 
     test "ops follow the mapped type: ranges for numbers and dates, equality for a boolean" do
