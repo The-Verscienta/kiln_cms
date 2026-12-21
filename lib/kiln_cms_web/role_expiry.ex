@@ -43,13 +43,18 @@ defmodule KilnCMSWeb.RoleExpiry do
   saved (`assets/js/connection_notice.js`), loads nothing and takes nothing in.
   It is asked again every few seconds, and at every event. Messages are kept
   and arrive, in order, once it is decided that the person may stay: an
-  autosave that came due, or another editor's save. After a minute the page
-  joins again instead, which keeps what any reconnect keeps.
+  autosave that came due, or another editor's save.
 
   Events are dropped. For a page that would lose typing by that, `c:resend_event/1`
   names the event its browser sends everything on screen with. Once such a page
   has dropped one, only that event can decide: anything else would draw the
   page over the typing first.
+
+  Without an answer the page joins again in the end, which keeps what any
+  reconnect keeps. A page with a `c:resend_event/1` does so after a minute, as
+  its browser can bring everything to the new process. Any other waits ten:
+  what only its process holds, the SEO table's rows on another page say, goes
+  with it.
 
   ## What acts on the moment
 
@@ -86,6 +91,8 @@ defmodule KilnCMSWeb.RoleExpiry do
   # How soon to ask again when a page could not be judged, and for how long.
   @undecided_ms :timer.seconds(3)
   @give_up_ms :timer.minutes(1)
+  # For a page whose process holds what its browser can't send again.
+  @give_up_unsent_ms :timer.minutes(10)
 
   # A timer takes at most about 49 days; look again daily rather than arm one
   # for the whole of a long grant.
@@ -120,7 +127,8 @@ defmodule KilnCMSWeb.RoleExpiry do
   @doc """
   The event with which the page's browser answers `kiln:undecided` when
   `send_again` is set: everything on screen, as after a reconnect. `nil` for a
-  page that loses nothing by a dropped event.
+  page that loses nothing by a dropped event, or can't send it all again; it is
+  also given longer to be judged.
 
   While the page waits, any other event is answered with `%{taken: false}`.
   """
@@ -427,7 +435,7 @@ defmodule KilnCMSWeb.RoleExpiry do
   defp ask_again(%{private: %{@key => state}} = socket, send_again?) do
     now = System.monotonic_time(:millisecond)
     waiting = state.waiting || %{since: now, missed?: false, kept: []}
-    if now - waiting.since >= @give_up_ms, do: rejoin()
+    if now - waiting.since >= give_up_ms(socket), do: rejoin()
 
     if state.timer, do: Process.cancel_timer(state.timer)
     timer = Process.send_after(self(), :kiln_role_expiry_again, @undecided_ms)
@@ -437,6 +445,9 @@ defmodule KilnCMSWeb.RoleExpiry do
     |> LiveView.put_private(@key, %{state | timer: timer, waiting: waiting})
     |> LiveView.push_event("kiln:undecided", %{send_again: send_again?})
   end
+
+  defp give_up_ms(socket),
+    do: if(resend_event(socket), do: @give_up_ms, else: @give_up_unsent_ms)
 
   defp settle(socket, ahead) do
     waiting = waiting(socket)

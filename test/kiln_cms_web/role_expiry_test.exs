@@ -897,6 +897,40 @@ defmodule KilnCMSWeb.RoleExpiryTest do
       assert {:cont, %{assigns: assigns}} = Lifecycle.handle_event("set_tab", %{}, answered)
       assert %{role: :editor, granted_role: nil} = assigns.actor
     end
+
+    # Its browser can't bring the drafts to a new process.
+    test "waits ten minutes with a page that can't send again", %{conn: conn} do
+      Process.flag(:trap_exit, true)
+      user = user!(:editor)
+      member!(user, :admin)
+      form = CMS.create_form!(%{name: "Contact", slug: unique_slug()}, actor: user!(:admin))
+      conn = log_in(conn, user)
+      expires_at = grant!(user, :admin)
+      lv = open!(conn, ~p"/editor/forms/#{form.id}")
+
+      :sys.replace_state(lv.pid, fn state ->
+        update_in(state.socket.assigns.form, &%{&1 | id: "not an id"})
+      end)
+
+      wait_past(expires_at)
+      assert_push_event(lv, "kiln:undecided", %{send_again: false})
+      {_lv, ref} = watched = watch(lv)
+
+      waited = fn minutes ->
+        :sys.replace_state(lv.pid, fn state ->
+          since = System.monotonic_time(:millisecond) - :timer.minutes(minutes)
+          put_in(state.socket.private.kiln_role_expiry.waiting.since, since)
+        end)
+
+        send(lv.pid, :kiln_role_expiry_again)
+      end
+
+      waited.(9)
+      :sys.get_state(lv.pid)
+      refute_received {:DOWN, ^ref, :process, _pid, _reason}
+      waited.(10)
+      assert_judged_again(watched)
+    end
   end
 
   # The database does not answer when the role ends, and later it does. What the
@@ -1050,6 +1084,139 @@ defmodule KilnCMSWeb.RoleExpiryTest do
       refute send_again(lv, ctx, %{}) =~ "Typed before"
       send(lv.pid, :autosave)
       render(lv)
+      assert CMS.get_page!(ctx.page.id, actor: ctx.admin).title == "Theirs"
+    end
+
+    # A single-line input can't show a line break, so the browser posts these
+    # without. A heading with no level shows the one it is published with.
+    @code "<pre><code>one\ntwo</code></pre>"
+    @lines "Said here\r\nand there"
+
+    defp columns_page!(ctx) do
+      children = [
+        %{"_type" => "rich_text", "body" => KilnCMS.Blocks.PortableText.from_html(@code)},
+        %{"_type" => "quote", "text" => @lines, "citation" => "Theirs"},
+        %{"_type" => "heading", "text" => "No level"}
+      ]
+
+      children = Enum.map(children, &Map.put(&1, "id", Ash.UUID.generate()))
+
+      blocks = [
+        %{"_type" => "columns", "columns" => [%{"blocks" => children}, %{"blocks" => []}]},
+        %{"_type" => "quote", "text" => @lines, "citation" => @lines}
+      ]
+
+      page =
+        CMS.create_page!(%{title: "Theirs", slug: unique_slug(), blocks: blocks},
+          actor: ctx.admin
+        )
+
+      %{ctx | page: page}
+    end
+
+    # As the browser has them: `typed` by the last part of the name.
+    defp send_columns(lv, ctx, title, typed, names) do
+      [%{value: columns}, %{value: quote_block}] = ctx.page.blocks
+      [%{"blocks" => children}, _empty] = columns.columns
+      [rich, said, heading] = Enum.map(children, & &1["id"])
+
+      render_hook(lv, "recover_form", %{
+        "_form_version" => stamp(lv),
+        "_form_unsaved" => Jason.encode!(%{"names" => names.(columns.id, said)}),
+        "col_child" => %{
+          columns.id => %{
+            rich => %{"html" => "<pre><code>onetwo</code></pre>"},
+            said => Map.merge(%{"text" => "Said hereand there", "citation" => "Theirs"}, typed),
+            heading => %{"text" => "No level", "level" => "2"}
+          }
+        },
+        "form" => %{
+          "title" => title,
+          "slug" => ctx.page.slug,
+          "blocks" => %{
+            "0" => %{"id" => columns.id},
+            "1" => %{
+              "id" => quote_block.id,
+              "text" => "Said here\nand there",
+              "citation" => "Said hereand there"
+            }
+          }
+        }
+      })
+    end
+
+    defp column(page) do
+      [%{value: %{columns: [%{"blocks" => children} | _]}} | _] = page.blocks
+      children
+    end
+
+    test "what the browser shows without its line breaks is left alone", ctx do
+      ctx = columns_page!(ctx)
+      lv = undecided!(ctx)
+      assert render(lv) =~ "one\ntwo"
+      render_hook(lv, "switch_inspector_tab", %{"tab" => "history"})
+      database(lv, ctx.page.id)
+      send_columns(lv, ctx, "Theirs", %{}, fn _block, _child -> [] end)
+      assert_push_event(lv, "kiln:decided", %{})
+
+      assert has_element?(lv, "#page-editor[data-dirty=false]")
+      assert :sys.get_state(lv.pid).socket.assigns.autosave_timer == nil
+      send(lv.pid, :autosave)
+      render(lv)
+      saved = CMS.get_page!(ctx.page.id, actor: ctx.admin)
+      assert saved.blocks == ctx.page.blocks
+      assert saved.lock_version == ctx.page.lock_version
+    end
+
+    test "so it is beside what was typed", ctx do
+      ctx = columns_page!(ctx)
+      lv = undecided!(ctx)
+      type_title(lv, "Typed title")
+      database(lv, ctx.page.id)
+
+      send_columns(lv, ctx, "Typed title", %{"citation" => "Typed too"}, fn block, child ->
+        ["form[title]", "col_child[#{block}][#{child}][citation]"]
+      end)
+
+      autosaved!(lv)
+      saved = CMS.get_page!(ctx.page.id, actor: ctx.admin)
+      assert saved.title == "Typed title"
+      [rich, said, heading] = column(ctx.page)
+      assert column(saved) == [rich, %{said | "citation" => "Typed too"}, heading]
+    end
+
+    test "a child's text taken back meanwhile is not saved", ctx do
+      ctx = columns_page!(ctx)
+      [_rich, said, _heading] = column(ctx.page)
+      [%{value: %{id: block}} | _] = ctx.page.blocks
+
+      lv =
+        undecided!(ctx, fn lv ->
+          render_hook(lv, "col_update_child", %{
+            "id" => block,
+            "child" => said["id"],
+            "field" => "citation",
+            "value" => "Typed before"
+          })
+        end)
+
+      type_title(lv, "Theirs")
+      database(lv, ctx.page.id)
+      refute send_columns(lv, ctx, "Theirs", %{}, fn _, _ -> [] end) =~ "Typed before"
+      send(lv.pid, :autosave)
+      render(lv)
+      saved = CMS.get_page!(ctx.page.id, actor: ctx.admin)
+      assert column(saved) == column(ctx.page)
+    end
+
+    test "a sign-out from another device does not wait, and nothing is saved", ctx do
+      lv = undecided!(ctx, &type_title(&1, "Typed before"))
+      send(lv.pid, :autosave)
+      render(lv)
+
+      %{assigns: %{current_session_jti: jti}} = :sys.get_state(lv.pid).socket
+      send(lv.pid, {:session_revoked, jti})
+      assert_redirect(lv, "/sign-in")
       assert CMS.get_page!(ctx.page.id, actor: ctx.admin).title == "Theirs"
     end
 

@@ -138,6 +138,100 @@ test.describe("text typed while nobody can say who may stay", () => {
     await expect(page.locator("#flash-error")).toHaveCount(0);
   });
 
+  // LiveView draws the page for an upload, over what was typed.
+  test("is still there after a picture was picked, dropped or pasted", async ({ page }) => {
+    const picker = page.locator("#image-picker-dialog");
+    const picture = { name: "late.png", mimeType: "image/png", buffer: Buffer.from("late") };
+    const files = () =>
+      page.evaluateHandle(() => {
+        const data = new DataTransfer();
+        data.items.add(new File(["late"], "late.png", { type: "image/png" }));
+        return data;
+      });
+
+    const openPicker = async () => {
+      await page
+        .locator('[phx-click="open_featured_picker"]')
+        .evaluate(el => /** @type {any} */ (el).click());
+      await expect(picker).toBeVisible();
+    };
+
+    await openUndecided(page, async () => {
+      await page.click('[phx-click="switch_inspector_tab"][phx-value-tab="settings"]');
+      await openPicker();
+    });
+    await page.locator(CITATION).evaluate(el => {
+      /** @type {any} */ (el).value = "Typed citation";
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await page.evaluate(() => {
+      const seen = ((/** @type {any} */ (window)).seen = { again: 0, pushed: 0 });
+      new MutationObserver(() => seen.again++).observe(
+        /** @type {any} */ (document.querySelector("#undecided-notice")),
+        { childList: true }
+      );
+      document.addEventListener("track-uploads", () => seen.pushed++);
+    });
+    const again = () => page.evaluate(() => /** @type {any} */ (window).seen.again);
+
+    // No file dialog.
+    let dialogs = 0;
+    page.on("filechooser", () => dialogs++);
+    await picker.locator("[phx-drop-target]").click();
+    await expect.poll(again).toBe(1);
+    // One that was open already.
+    await picker.locator('input[type="file"]').setInputFiles(picture);
+    await expect.poll(again).toBeGreaterThan(1);
+    let before = await again();
+    await picker
+      .locator("[phx-drop-target]")
+      .dispatchEvent("drop", { dataTransfer: await files() });
+    await expect.poll(again).toBeGreaterThan(before);
+    for (const type of ["paste", "drop"]) {
+      before = await again();
+      await page.locator(RICH).evaluate(
+        (el, [type, data]) => {
+          const box = el.getBoundingClientRect();
+          const init = { bubbles: true, cancelable: true, clientX: box.x + 5, clientY: box.y + 5 };
+          el.dispatchEvent(
+            type === "paste"
+              ? new ClipboardEvent("paste", { ...init, clipboardData: data })
+              : new DragEvent("drop", { ...init, dataTransfer: data })
+          );
+        },
+        /** @type {any} */ ([type, await files()])
+      );
+      await expect.poll(again).toBeGreaterThan(before);
+    }
+
+    await page.waitForTimeout(1000);
+    expect(dialogs).toBe(0);
+    expect(await page.evaluate(() => /** @type {any} */ (window).seen.pushed)).toBe(0);
+    await expect(page.getByText("late.png")).toHaveCount(0);
+    await expect(page.locator(CITATION)).toHaveValue("Typed citation");
+    // Not under the picker.
+    const top = await page.locator(NOTICE).evaluate(el => {
+      const box = el.getBoundingClientRect();
+      const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      return el.contains(hit);
+    });
+    expect(top).toBe(true);
+
+    back();
+    await expect(page.locator(NOTICE)).toBeHidden();
+    await expect(page.locator(CITATION)).toHaveValue("Typed citation");
+    await expect(async () => {
+      await admin.page.goto(`/editor/content/page/${id}`);
+      await expect(admin.page.locator(CITATION)).toHaveValue("Typed citation", { timeout: 500 });
+    }).toPass({ timeout: 10000 });
+
+    // Uploads work again, in the picker that was closed with the ended role.
+    await openPicker();
+    const chooser = page.waitForEvent("filechooser");
+    await picker.locator("[phx-drop-target]").click();
+    await chooser;
+  });
+
   test("outlives the page's process when no answer comes", async ({ page }) => {
     test.setTimeout(180000);
     const nonce = async () =>
