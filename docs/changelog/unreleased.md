@@ -39,3 +39,21 @@ carries the reasoning.
 - **The IndexNow page's Dropped count gives both reasons a URL is dropped (#3895).** The count takes in URLs that waited more than a week and URLs whose host is no longer the site's, but the page said they all "waited more than a week". After a change of domain, that sent an admin looking for an engine that refused for a week.
   - It now reads "2 URLs were dropped: they waited more than a week, or their host is no longer this site's.", with a proper singular, in English, French and Spanish.
   - The page can't say which reason applies to which URL: one number is stored for both. What is counted has not changed, and there is no migration.
+
+<a id="plugin-field-kind-fails"></a>
+
+- **A plugin field type that raises no longer breaks API filters on its fields ([#3884](https://github.com/The-Verscienta/kiln_cms/issues/3884)).** Kiln calls a plugin type's `graphql_kind/1` on filters, typed GraphQL reads, schema exports and the console's content list, but only the content list was ready for it to raise. Now a raise, a throw or an exit is caught everywhere.
+  - **Comparing the value is refused.** `eq`, `not_eq`, `in`, `gt`, `gte`, `lt` and `lte` are a `400` over JSON:API and an error in GraphQL: `custom field "score" can't be compared by value: its field type failed to say what kind of value it holds`. Kiln can't tell whether the stored value is a number, and a number compared as text would silently match the wrong records. `null`, `contains`, `starts_with`, `ilike` and `custom_sort` still work.
+  - **A list field still matches** the operands the type's `cast/2` accepts. An operand `cast/2` itself raises or throws on, or answers with something other than `{:ok, value}` or `{:error, message}`, is refused: `custom field "tags" can't be compared with this value: its field type failed to read it`.
+  - **Typed reads and exports serve the field as JSON**, as they do for a type that names no kind.
+  - **The log has one warning per module on each node** for a failing `graphql_kind/1`. It names the module and the exception, never the exception's message.
+  - Writes are unchanged: a `cast/2` that raises still fails the save.
+  - No migration and no setting. If you see the warning, update or fix the plugin. See [When `graphql_kind/1` or `cast/2` fails](../extending-content.md#when-graphql_kind1-or-cast2-fails).
+
+<a id="field-refusals-translated"></a>
+
+- **Custom field refusals follow the editor's language ([#3882](https://github.com/The-Verscienta/kiln_cms/issues/3882)).** The 14 built-in field types (email, telephone, color, slug, time, JSON, geolocation, computed, date range, recurrence, range, key/value, link and address) answered in English whatever the console language. *must be a hex colour such as #ff8800* now reads *doit être une couleur hexadécimale comme #ff8800* in French, and is translated in Spanish too.
+  - **Counts agree with the limit.** A limit of 1 used to read "can have at most 1 items (has 3)"; it is now "can have at most 1 item (has 3)", and the same for "needs at least 1 … item" and the editor's "At the limit of 1 item" (or "1 term"). These are the only English texts that changed, in API answers as well.
+  - **APIs answer in the request's locale, as other messages already did.** That is English by default. A site whose default locale is French or Spanish, or a request under `/fr/…` or `/es/…`, now gets these messages translated where they were English. If a client matches on the text, match on `code` instead.
+  - Visitors' form messages are unchanged, and a plugin type's own messages are shown as the plugin wrote them.
+  - No migration and no setting. See [The language of a refusal](../json-api.md#language-of-a-refusal).

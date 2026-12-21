@@ -79,6 +79,14 @@ Every summary line below that was shortened links to its own entry there.
 - **The IndexNow page's Dropped count now gives both reasons a URL is dropped: it waited more than a week, or its host is no longer the site's.**
   ([#3985](https://github.com/The-Verscienta/kiln_cms/pull/3985), closes [#3895](https://github.com/The-Verscienta/kiln_cms/issues/3895) · [long form](docs/changelog/unreleased.md#indexnow-dropped-reasons))
 
+- **An API filter on a plugin field whose type's `graphql_kind/1` or `cast/2` raises is refused with a message naming the field, instead of failing with a server error.**
+  `null`, `contains`, `starts_with`, `ilike` and sorting still work; the log names a plugin whose `graphql_kind/1` fails.
+  ([#3884](https://github.com/The-Verscienta/kiln_cms/issues/3884) · [long form](docs/changelog/unreleased.md#plugin-field-kind-fails))
+
+- **What a built-in custom field type says about a value it refuses is now in French or Spanish for editors who use the console in that language, and a limit of 1 reads "at most 1 item".**
+  An API whose request locale is not English gets the translated text too; match on `code`, not on `detail`.
+  ([#3882](https://github.com/The-Verscienta/kiln_cms/issues/3882) · [long form](docs/changelog/unreleased.md#field-refusals-translated))
+
 ## [1.18.0] - 2026-12-21
 
 Long form: [docs/changelog/v1.18.0.md](docs/changelog/v1.18.0.md) —
