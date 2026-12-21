@@ -444,12 +444,17 @@ defmodule KilnCMS.Accounts.Scoping do
   actually differs from the one before it. So a temporary platform admin whose
   membership here is standing admin has no change ahead, and one whose live
   membership grant outlasts the platform grant steps down through it.
-  Display only — no decision consults it.
+  Each entry is this module's own decision, asked for a later moment, so a
+  console page also uses it to know when to close (`KilnCMSWeb.RoleExpiry`).
   """
   @spec tier_changes(
           map() | nil,
           Ash.Query.t() | Ash.Changeset.t() | struct() | String.t() | nil
         ) :: [tier_change()]
+  # A standing platform admin is one on every site whatever a membership says,
+  # so nothing is ahead and no membership need be read.
+  def tier_changes(%{role: :admin, granted_role: nil}, _subject), do: []
+
   def tier_changes(%{} = actor, subject) do
     org = subject_org_id(subject)
     changes(actor, org, affiliation(actor, org))

@@ -20,6 +20,8 @@ defmodule KilnCMSWeb.ContentEditorLive do
   on_mount KilnCMSWeb.ContentEditor.MarkdownImport
   on_mount KilnCMSWeb.ContentEditor.MarkdownMode
 
+  @behaviour KilnCMSWeb.RoleExpiry
+
   require Ash.Query
   require Logger
 
@@ -207,6 +209,92 @@ defmodule KilnCMSWeb.ContentEditorLive do
     end
   end
 
+  # The temporary role this page was opened with has ended, and the one that is
+  # left still opens the route (`KilnCMSWeb.RoleExpiry`). An unsaved new document
+  # holds a title at most, which the form's recovery brings to the new process.
+  # A saved one stays open for a writer who may go on: a new process would start
+  # from the saved record, and typing the old one had received goes with it.
+  # Everything the role decided is worked out again here instead
+  # (`take_role/2`), and the form is left alone.
+  @impl KilnCMSWeb.RoleExpiry
+  def role_ended(%{assigns: %{record: nil} = assigns}) do
+    if NewDraft.may_author?(assigns.current_user, assigns.current_org.id, assigns.content_type),
+      do: :rejoin,
+      else: {:leave, {:type, to_string(assigns.kind)}}
+  end
+
+  def role_ended(%{assigns: assigns} = socket) do
+    %{kind: kind, record: record, current_user: actor, current_org: org} = assigns
+
+    # A reader who could not write before either has nothing to lose, and stays.
+    if may_write?(record, actor, org) or not assigns.may_write? do
+      case reread(kind, record.id, actor, org) do
+        {:ok, current} -> {:ok, take_role(socket, current)}
+        # Trashed while open: the page only offers its text to copy.
+        :gone when assigns.gone -> {:ok, take_role(socket, record)}
+        :undecided -> :undecided
+        _unreadable -> {:leave, {:type, to_string(kind)}}
+      end
+    else
+      {:leave, {:type, to_string(kind)}}
+    end
+  end
+
+  defp reread(kind, id, actor, org),
+    do: KilnCMSWeb.RoleExpiry.reread(fn -> fetch(kind, id, actor, org) end)
+
+  # `current` is the record as the role that is left reads it. It becomes
+  # `@record` only while it is the version the form was built from, since
+  # `@record` is what the optimistic lock is judged against
+  # (`refresh_saved_record/1`). Otherwise the one held stays, and its private
+  # fields are masked here as a read would have.
+  defp take_role(socket, current) do
+    %{current_user: actor, record: held, release_draft: release_draft} = socket.assigns
+
+    record = if current.lock_version == held.lock_version, do: current, else: held
+
+    socket
+    |> assign(:actor, actor)
+    |> assign(:tier, KilnCMSWeb.LiveUserAuth.effective_tier(socket))
+    |> assign(:record, record)
+    # Views computed from what the ended role could read.
+    |> cancel_async(:content_intel)
+    |> assign(:intel_duplicates, nil)
+    |> assign(:compare, nil)
+    |> assign(:compare_pick, [])
+    |> assign(:restore_preview, nil)
+    |> close_conflicts()
+    |> close_severity()
+    |> reset_picker()
+    |> assign_type_fields()
+    |> mask_record()
+    |> drop_withheld_edits()
+    |> load_pick_lists()
+    |> load_discussion()
+    |> assign(:release_draft, release_draft)
+    |> assign_permissions()
+    |> refresh_tag_index()
+    |> load_around_record()
+  end
+
+  defp mask_record(socket),
+    do: update(socket, :record, &HiddenFields.drop(&1, socket.assigns.hidden_fields))
+
+  # A value typed into a custom field the ended role alone could write: a save
+  # is refused whole for one such field, and its input is gone.
+  defp drop_withheld_edits(socket) do
+    withheld = socket.assigns.hidden_fields ++ socket.assigns.read_only_fields
+
+    with %{"custom_fields" => %{} = custom} = params <-
+           AshPhoenix.Form.params(socket.assigns.form),
+         kept when kept != custom <- Map.drop(custom, withheld) do
+      params = Map.put(params, "custom_fields", kept)
+      assign(socket, :form, AshPhoenix.Form.validate(socket.assigns.form, params))
+    else
+      _nothing_withheld -> socket
+    end
+  end
+
   # No URL state of its own: the one patch this view makes is the unsaved
   # editor becoming the saved one (`materialize_draft/1`), which has already
   # mounted the record by the time the URL follows. LiveView calls
@@ -316,16 +404,6 @@ defmodule KilnCMSWeb.ContentEditorLive do
     id = record.id
     content_type = ContentTypes.get!(kind, org)
 
-    # A private field the editor's role may not read is not rendered (nor
-    # posted); one it may read but not change renders read-only (#2281).
-    all_definitions = field_definitions(kind, actor, org)
-
-    {field_definitions, read_only_fields} =
-      HiddenFields.console_access(actor, org, content_type, all_definitions)
-
-    hidden_fields =
-      for %{name: name} <- all_definitions -- field_definitions, do: name
-
     topic = Presence.topic(kind, id)
 
     if connected?(socket) do
@@ -365,13 +443,6 @@ defmodule KilnCMSWeb.ContentEditorLive do
     |> assign(:change_note, "")
     |> assign(:change_note_error?, false)
     |> assign(:slug_targets, slug_targets(content_type))
-    # The type's own field-type tokens (#804), off the definitions this
-    # mount already loaded — so the live preview derives through exactly
-    # the vocabulary `Changes.DeriveSlug` uses, at no extra query.
-    |> assign(
-      :slug_token_definitions,
-      KilnCMS.CMS.Slugs.type_token_definitions(field_definitions)
-    )
     |> assign(:has_excerpt, content_type.excerpt?)
     |> assign(:actor, actor)
     # The last preview link this session minted (Copy preview link), shown
@@ -553,12 +624,11 @@ defmodule KilnCMSWeb.ContentEditorLive do
     |> assign(:assist_instruction, nil)
     |> assign(:assist_running?, false)
     |> assign(:assist_result, nil)
-    # Block-level editorial comments (#404): loaded once at mount (a
+    # Block-level editorial comments (#404): loaded by `load_discussion/1` (a
     # document's comment volume is small) and refreshed after
     # add/resolve/unresolve. `comment_block` is the id of the block whose
     # thread panel is open (nil = closed, one at a time — same pattern as
     # `assist_block`); `comment_draft` is that panel's textarea value.
-    |> assign(:comments, load_comments(kind, record.id, actor, org))
     # `?comment=<block_id>` opens that block's thread on arrival — the
     # landing side of the shared preview's comment pins (#802).
     |> assign(:comment_block, params["comment"])
@@ -639,6 +709,104 @@ defmodule KilnCMSWeb.ContentEditorLive do
     # the drawer closed (or was reopened, maybe for another target) is told
     # apart from one for the drawer still on screen (#2784).
     |> assign(:picker_session, 0)
+    |> assign(:file_picking, nil)
+    |> assign(:picker_files, nil)
+    |> assign(:file_query, "")
+    # The A/V picker fills one of three different field pairs on a video
+    # block (the media itself, its poster, its caption track), so it
+    # carries a `{block_id, field}` target rather than a bare block id
+    # like `@file_picking` does — see `open_av_picker`.
+    |> assign(:av_picking, nil)
+    |> assign(:picker_av, nil)
+    |> assign(:av_query, "")
+    |> assign(:category_draft, nil)
+    |> assign(:category_error, nil)
+    |> assign(:tag_query, "")
+    |> assign(:max_tags, max_tags())
+    |> load_pick_lists()
+    # Which tag-picker sections render expanded, and which have rendered at
+    # all (#523). Both start empty and are filled by `assign_record/2`
+    # below — see `refresh_tag_index/1`.
+    |> assign(:tag_sections_open, MapSet.new())
+    |> assign(:tag_sections_seen, MapSet.new())
+    |> assign(:audiences, audience_options())
+    |> assign_type_fields()
+    # CRDT collab prototype: when enabled, rich-text blocks sync live
+    # between editors over the collab channel (see KilnCMS.Collab.Crdt).
+    |> assign(
+      :collab_token,
+      collab_token(
+        actor,
+        socket.assigns[:second_factor_verified?],
+        socket.assigns[:current_session_jti]
+      )
+    )
+    # Set when this tab's rich-text blocks could not join the room and edit on
+    # their own (#2772): the session then saves its own text, as with
+    # collaboration off (`Session.collab_active?/1`).
+    |> assign(:collab_solo?, false)
+    # From `record.id`, not the route param: the channel rebuilds the doc
+    # key from the record it resolves, and a differently-cased id in the
+    # URL would otherwise name the same document under a different key
+    # (#655).
+    |> assign(:collab_topic, "collab:#{kind}:#{record.id}")
+    # The org members eligible to be assigned a task (#501), loaded once (an
+    # org's editor roster doesn't change mid-session): only the people who can
+    # open a task on this type (`AssigneeReadsContentType`).
+    |> assign(:assignable_users, assignable_users(org, kind))
+    |> assign(:task_assign_open?, assign_deep_link?)
+    |> assign(:task_draft, %{})
+    # What the site does with an open task on publish (#818) — the assign
+    # form's blank option names it, so the author sees what "site default"
+    # means rather than having to go and look.
+    |> assign(:auto_complete_default, KilnCMS.CMS.TaskSettings.site_default(org))
+    |> assign(:record, record)
+    |> load_discussion()
+    |> assign_record(record)
+    # `?focus=slug` / `?focus=path_alias` names an input in Settings → URL,
+    # which the FocusField hook cannot scroll to while the panel is hidden.
+    |> open_settings_if_deep_linked(
+      assign_deep_link? or params["focus"] in ["slug", "path_alias"]
+    )
+  end
+
+  # The type's custom fields as the actor's role has them: a private field it
+  # may not read is not rendered (nor posted); one it may read but not change
+  # renders read-only (#2281).
+  defp assign_type_fields(socket) do
+    %{kind: kind, content_type: content_type, actor: actor, current_org: org} = socket.assigns
+    all_definitions = field_definitions(kind, actor, org)
+
+    {field_definitions, read_only_fields} =
+      HiddenFields.console_access(actor, org, content_type, all_definitions)
+
+    hidden_fields =
+      for %{name: name} <- all_definitions -- field_definitions, do: name
+
+    socket
+    |> assign(:field_definitions, field_definitions)
+    # The type's own field-type tokens (#804), off the definitions just
+    # loaded — so the live preview derives through exactly the vocabulary
+    # `Changes.DeriveSlug` uses, at no extra query.
+    |> assign(
+      :slug_token_definitions,
+      KilnCMS.CMS.Slugs.type_token_definitions(field_definitions)
+    )
+    # How the type's sections are laid out (#2280); read only when a field
+    # is filed under one.
+    |> assign(:field_sections, field_sections(content_type, field_definitions, actor, org))
+    |> assign(:read_only_fields, read_only_fields)
+    |> assign(:hidden_fields, hidden_fields)
+    # Who a `:user` field may name (#2044); read only when the type has one.
+    |> assign(:site_people, site_people(org, field_definitions))
+    # Terms already in use on an open-vocabulary multiple select, which its
+    # tag picker suggests beside the options; read only when the type has one.
+    |> assign(:select_terms, KilnCMS.CMS.SelectTerms.used(field_definitions))
+  end
+
+  # What the media and taxonomy pickers offer, read as the actor.
+  defp load_pick_lists(%{assigns: %{actor: actor, current_org: org}} = socket) do
+    socket
     |> assign(
       :media,
       # The picker grid needs only these fields; a select keeps 500
@@ -716,16 +884,6 @@ defmodule KilnCMSWeb.ContentEditorLive do
         ]
       )
     )
-    |> assign(:file_picking, nil)
-    |> assign(:picker_files, nil)
-    |> assign(:file_query, "")
-    # The A/V picker fills one of three different field pairs on a video
-    # block (the media itself, its poster, its caption track), so it
-    # carries a `{block_id, field}` target rather than a bare block id
-    # like `@file_picking` does — see `open_av_picker`.
-    |> assign(:av_picking, nil)
-    |> assign(:picker_av, nil)
-    |> assign(:av_query, "")
     # Taxonomy pick-lists are scanned by eye, so they load in alphabetical
     # order rather than whatever Postgres hands back. Tags additionally
     # carry their group, which sections the picker (see `tag_picker/1`).
@@ -738,16 +896,12 @@ defmodule KilnCMSWeb.ContentEditorLive do
     # name field (`nil` = closed).
     |> assign(:can_create_tag?, InlineTerms.can_create?(:tag, actor, org))
     |> assign(:can_create_category?, InlineTerms.can_create?(:category, actor, org))
-    |> assign(:category_draft, nil)
-    |> assign(:category_error, nil)
     # Three columns, not every column (#528). Cap at `@max_tags` (#1149) —
     # since #638 an unrendered tag is no longer detached by omission, so a
     # bounded window is safe. The filter box queries the full vocabulary;
     # `all_pickable_tags/2` still unions every attached tag so detach stays
     # reachable. See `load_org_tags/3` and `handle_event("filter_tags", …)`.
-    |> assign(:tag_query, "")
-    |> assign(:tags, load_org_tags(actor, org, ""))
-    |> assign(:max_tags, max_tags())
+    |> assign(:tags, load_org_tags(actor, org, socket.assigns.tag_query))
     # `TagGroup`'s primary read is already ordered by position then name.
     #
     # #528 also proposed skipping this read when no tag carries a group —
@@ -763,49 +917,17 @@ defmodule KilnCMSWeb.ContentEditorLive do
     # an editor nothing about why a tag they cannot find in any group is on
     # their post.
     |> assign(:tag_groups, CMS.list_tag_groups!(actor: actor, tenant: org))
-    # Which tag-picker sections render expanded, and which have rendered at
-    # all (#523). Both start empty and are filled by `assign_record/2`
-    # below — see `refresh_tag_index/1`.
-    |> assign(:tag_sections_open, MapSet.new())
-    |> assign(:tag_sections_seen, MapSet.new())
-    |> assign(:audiences, audience_options())
-    |> assign(:field_definitions, field_definitions)
-    # How the type's sections are laid out (#2280); read only when a field
-    # is filed under one.
-    |> assign(:field_sections, field_sections(content_type, field_definitions, actor, org))
-    |> assign(:read_only_fields, read_only_fields)
-    |> assign(:hidden_fields, hidden_fields)
-    # Who a `:user` field may name (#2044); read only when the type has one.
-    |> assign(:site_people, site_people(org, field_definitions))
-    # Terms already in use on an open-vocabulary multiple select, which its
-    # tag picker suggests beside the options; read only when the type has one.
-    |> assign(:select_terms, KilnCMS.CMS.SelectTerms.used(field_definitions))
-    # CRDT collab prototype: when enabled, rich-text blocks sync live
-    # between editors over the collab channel (see KilnCMS.Collab.Crdt).
-    |> assign(
-      :collab_token,
-      collab_token(
-        actor,
-        socket.assigns[:second_factor_verified?],
-        socket.assigns[:current_session_jti]
-      )
-    )
-    # Set when this tab's rich-text blocks could not join the room and edit on
-    # their own (#2772): the session then saves its own text, as with
-    # collaboration off (`Session.collab_active?/1`).
-    |> assign(:collab_solo?, false)
-    # From `record.id`, not the route param: the channel rebuilds the doc
-    # key from the record it resolves, and a differently-cased id in the
-    # URL would otherwise name the same document under a different key
-    # (#655).
-    |> assign(:collab_topic, "collab:#{kind}:#{record.id}")
-    # Editorial tasks (#501): open tasks on this record (usually zero or
-    # one), plus the org members eligible to be assigned one. Reloaded
-    # after assign/complete; the assignee list is loaded once (an org's
-    # editor roster doesn't change mid-session), and offers only the people
-    # who can open a task on this type (`AssigneeReadsContentType`).
+  end
+
+  # The document's comments, tasks and release, read as the actor.
+  defp load_discussion(socket) do
+    %{kind: kind, record: record, actor: actor, current_org: org} = socket.assigns
+
+    socket
+    |> assign(:comments, load_comments(kind, record.id, actor, org))
+    # Open tasks on this record (#501; usually zero or one). Reloaded after
+    # assign/complete.
     |> assign(:tasks, load_tasks(kind, record.id, actor, org))
-    |> assign(:assignable_users, assignable_users(org, kind))
     # Whether the actor may add to this document's discussion and tasks
     # (`Checks.EditorialAnchorReadable`): an editor whose read scope leaves
     # the type out can open a published document of it, but not its
@@ -813,21 +935,9 @@ defmodule KilnCMSWeb.ContentEditorLive do
     # writes are refused by policy either way.
     |> assign(:can_comment?, can_discuss?(:comment, kind, record, actor, org))
     |> assign(:can_task?, can_discuss?(:task, kind, record, actor, org))
-    |> assign(:task_assign_open?, assign_deep_link?)
-    |> assign(:task_draft, %{})
-    # What the site does with an open task on publish (#818) — the assign
-    # form's blank option names it, so the author sees what "site default"
-    # means rather than having to go and look.
-    |> assign(:auto_complete_default, KilnCMS.CMS.TaskSettings.site_default(org))
     # Content releases (#500 / #836): the record's pending release, if any,
     # plus the releases it could be added to.
     |> assign_release_state(kind, record.id, actor, org)
-    |> assign_record(record)
-    # `?focus=slug` / `?focus=path_alias` names an input in Settings → URL,
-    # which the FocusField hook cannot scroll to while the panel is hidden.
-    |> open_settings_if_deep_linked(
-      assign_deep_link? or params["focus"] in ["slug", "path_alias"]
-    )
   end
 
   # See the `:inspector_tab` mount comment above for why this runs AFTER
@@ -1074,6 +1184,11 @@ defmodule KilnCMSWeb.ContentEditorLive do
     end
   end
 
+  # Stopped because the role that asked for it ended (`take_role/2`): nothing
+  # failed, and the panel offers to look again.
+  def handle_async(:content_intel, {:exit, {:shutdown, :cancel}}, socket),
+    do: {:noreply, assign(socket, :intel_loading?, false)}
+
   def handle_async(:content_intel, {:exit, reason}, socket) do
     Logger.warning("Content intelligence task exited: #{inspect(reason)}")
 
@@ -1196,6 +1311,23 @@ defmodule KilnCMSWeb.ContentEditorLive do
     socket
     |> assign(:page_title, view.title)
     |> assign(:slug_customized?, slug_customized?(socket))
+    |> assign_permissions()
+    |> assign(:form, build_form(view, socket.assigns.actor))
+    # A form built fresh from the record holds no unsaved settings, so the
+    # flag goes with the form it described. A caller that must not lose them
+    # either refuses first (`settle_before_workflow/1`, `publish_changes/2`)
+    # or puts them back on the new form (`keep_settings_edits/3`).
+    |> assign(:settings_dirty?, false)
+    |> refresh_featured_media()
+    |> refresh_tag_index()
+    |> seed_block_children(view)
+    |> load_around_record()
+  end
+
+  # What the actor may do with `@record`: which buttons, fields and assists are
+  # offered. The writes ask again.
+  defp assign_permissions(%{assigns: %{record: record}} = socket) do
+    socket
     |> assign(:may_write?, may_write?(record, socket.assigns.actor, socket.assigns.current_org))
     |> assign_restore_refusal()
     # Only OFFERS the Settings tab's Move to trash (#2137); `move_to_trash`
@@ -1235,15 +1367,11 @@ defmodule KilnCMSWeb.ContentEditorLive do
       :may_assist_blocks?,
       may_write_fields?(record, socket.assigns.actor, socket.assigns.current_org, ["blocks"])
     )
-    |> assign(:form, build_form(view, socket.assigns.actor))
-    # A form built fresh from the record holds no unsaved settings, so the
-    # flag goes with the form it described. A caller that must not lose them
-    # either refuses first (`settle_before_workflow/1`, `publish_changes/2`)
-    # or puts them back on the new form (`keep_settings_edits/3`).
-    |> assign(:settings_dirty?, false)
-    |> refresh_featured_media()
-    |> refresh_tag_index()
-    |> seed_block_children(view)
+  end
+
+  # What the page shows beside the form, read as the actor.
+  defp load_around_record(socket) do
+    socket
     |> refresh_preview()
     |> load_versions()
     |> load_translations()
@@ -2172,7 +2300,17 @@ defmodule KilnCMSWeb.ContentEditorLive do
          false <- Enum.any?(resolved, &is_nil/1),
          [left, right] <- Enum.sort(resolved, &pick_before?/2),
          {:ok, old, new} <- snapshots(Module.concat(resource, Version), record, left, right, opts) do
-      diff = VersionDiff.between(old, new, resource)
+      # A read of the versions masks these already; the record held may be from
+      # before a temporary role ended.
+      hidden = socket.assigns.hidden_fields
+
+      diff =
+        VersionDiff.between(
+          HiddenFields.drop_changes(old, hidden),
+          HiddenFields.drop_changes(new, hidden),
+          resource
+        )
+
       definitions = Map.new(socket.assigns.field_definitions, &{&1.name, &1})
 
       {:ok,

@@ -100,7 +100,7 @@ defmodule KilnCMS.Accounts.OrgMembership do
       change KilnCMS.Accounts.Changes.RevokeLegacyTier
 
       change {KilnCMS.Accounts.Changes.EvictSessions,
-              reason: :membership_removed, user_id: :user_id}
+              reason: :membership_removed, user_id: :user_id, after_commit?: true}
 
       # Audit log (#2241), in the transaction: the role the person no longer has.
       change KilnCMS.Security.Changes.RecordRoleChange
@@ -132,7 +132,7 @@ defmodule KilnCMS.Accounts.OrgMembership do
       # The per-org role, audiences and type scopes all live here, so an edit
       # narrows a live socket's grant the same way `manage_access` does (#675).
       change {KilnCMS.Accounts.Changes.EvictSessions,
-              reason: :membership_changed, user_id: :user_id}
+              reason: :membership_changed, user_id: :user_id, after_commit?: true}
 
       # Audit log (#2241), in the transaction: a raised or lowered role (an edit
       # that leaves the role alone records nothing).
@@ -195,7 +195,7 @@ defmodule KilnCMS.Accounts.OrgMembership do
       change KilnCMS.Accounts.Changes.LockAccount
 
       change {KilnCMS.Accounts.Changes.EvictSessions,
-              reason: :role_grant_changed, user_id: :user_id}
+              reason: :role_grant_changed, user_id: :user_id, after_commit?: true}
 
       # Audit log (#2241), in the transaction: an elevation granted or revoked.
       change KilnCMS.Security.Changes.RecordElevation
@@ -213,7 +213,7 @@ defmodule KilnCMS.Accounts.OrgMembership do
       change set_attribute(:granted_role_expires_at, nil)
 
       change {KilnCMS.Accounts.Changes.EvictSessions,
-              reason: :role_grant_changed, user_id: :user_id}
+              reason: :role_grant_changed, user_id: :user_id, after_commit?: true}
 
       change KilnCMS.Security.Changes.RecordElevation
     end
@@ -228,7 +228,7 @@ defmodule KilnCMS.Accounts.OrgMembership do
       change set_attribute(:granted_role_expires_at, nil)
 
       change {KilnCMS.Accounts.Changes.EvictSessions,
-              reason: :role_grant_expired, user_id: :user_id}
+              reason: :role_grant_expired, user_id: :user_id, after_commit?: true}
     end
 
     # Erasure's write (#2774, `KilnCMS.Accounts.Changes.AnonymizeUser`, and
