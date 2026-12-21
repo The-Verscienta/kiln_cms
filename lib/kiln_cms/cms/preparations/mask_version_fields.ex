@@ -37,7 +37,9 @@ defmodule KilnCMS.CMS.Preparations.MaskVersionFields do
   so it comes from the source: the version module's parent resource, and for
   the shared entry tier the `type_definition_id` the entry had when the version
   was written, read from its history: an entry can change type, and a name both
-  types share can be private in the first.
+  types share can be private in the first. Grants go by a type's name, so where
+  the type then is archived or unknown, an editor under any read restriction gets
+  the version without its custom fields.
   """
   use Ash.Resource.Preparation
 
@@ -183,28 +185,30 @@ defmodule KilnCMS.CMS.Preparations.MaskVersionFields do
   defp mask([], _actor, _version_module), do: []
 
   defp mask(versions, actor, version_module) do
+    org_id = versions |> List.first() |> Map.get(:org_id)
     scopes = scopes(versions, version_module)
 
     {masked, _memo} =
       Enum.map_reduce(versions, %{}, fn version, memo ->
         {scope, type} = Map.fetch!(scopes, version.id)
-        key = {version.org_id, scope, type}
+        memo = Map.put_new_lazy(memo, {scope, type}, fn -> hidden(actor, org_id, scope, type) end)
 
-        {hidden, memo} =
-          case memo do
-            %{^key => hidden} ->
-              {hidden, memo}
-
-            _ ->
-              hidden = HiddenFields.names_for_scope(actor, version.org_id, scope, type)
-              {hidden, Map.put(memo, key, hidden)}
-          end
-
-        {%{version | changes: HiddenFields.drop_changes(version.changes, hidden)}, memo}
+        {%{version | changes: drop(version.changes, memo[{scope, type}])}, memo}
       end)
 
     masked
   end
+
+  # Grants are filed under a type's name. For a type that has none any more,
+  # nothing says which fields a restricted editor may read.
+  defp hidden(actor, org_id, _scope, nil),
+    do: if(Scoping.field_read_restricted?(actor, org_id), do: :all, else: [])
+
+  defp hidden(actor, org_id, scope, type),
+    do: HiddenFields.names_for_scope(actor, org_id, scope, type)
+
+  defp drop(changes, :all), do: HiddenFields.drop_all_changes(changes)
+  defp drop(changes, hidden), do: HiddenFields.drop_changes(changes, hidden)
 
   # Drops the last segment of a module that already exists, so the result is an existing atom.
   # sobelow_skip ["DOS.ModuleConcat"]
@@ -212,7 +216,8 @@ defmodule KilnCMS.CMS.Preparations.MaskVersionFields do
     version_module |> Module.split() |> Enum.drop(-1) |> Module.concat()
   end
 
-  # `{private-field scope, grant key}` per version. A compiled type is one scope
+  # `{private-field scope, grant key}` per version, the grant key `nil` for a type
+  # the registry does not list: archived, or unknown. A compiled type is one scope
   # for every version; an entry's depends on the type it had then.
   defp scopes(versions, version_module) do
     source = source_resource(version_module)
@@ -230,18 +235,11 @@ defmodule KilnCMS.CMS.Preparations.MaskVersionFields do
     types = types_over_time(versions, version_module, org_id)
     definition_ids = Map.new(versions, &{&1.id, type_at(types, &1)})
 
-    scopes =
-      definition_ids
-      |> Map.values()
-      |> Enum.uniq()
-      |> Map.new(fn definition_id ->
-        entry = struct(source, type_definition_id: definition_id, org_id: org_id)
+    names = Map.new(ContentTypes.dynamic_all(org_id), &{&1.definition.id, to_string(&1.type)})
 
-        {definition_id,
-         {definition_id || ContentTypes.type_atom(source), ContentTypes.type_name_for(entry)}}
-      end)
-
-    Map.new(definition_ids, fn {id, definition_id} -> {id, Map.fetch!(scopes, definition_id)} end)
+    Map.new(definition_ids, fn {id, definition_id} ->
+      {id, {definition_id || ContentTypes.type_atom(source), names[definition_id]}}
+    end)
   end
 
   # Each document's types, latest first, with when it got them. Creation records

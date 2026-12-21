@@ -42,8 +42,8 @@ defmodule KilnCMS.CMS.PrivateFields do
       current name before the edit is left out of history until the document's
       custom fields are saved again;
     * a **former** name is its own from the day the field was created, unless
-      the map also holds a later name of the same field: a field has one name at
-      a time, so the old key is then another field's.
+      the map also holds another name of the same field: a field has one name at
+      a time, so one of the two keys is another field's, and nothing says which.
 
   What this cannot tell: a private field that took a public field's former name
   and was deleted since. A map from its day is shown under that key if the
@@ -147,18 +147,55 @@ defmodule KilnCMS.CMS.PrivateFields do
   @spec keep_snapshot(term(), Ash.UUID.t(), atom() | Ash.UUID.t(), DateTime.t()) :: term()
   def keep_snapshot(values, org_id, scope, %DateTime{} = stored_at)
       when is_map(values) and not is_struct(values) do
-    held = Enum.map(Map.keys(values), &to_string/1)
-
-    names =
-      for {name, since, later_names} <- names_in(:snapshot, org_id, scope),
-          DateTime.compare(since, stored_at) != :gt,
-          not Enum.any?(later_names, &(&1 in held)),
-          do: name
-
-    keep(values, names)
+    keep(values, names_at(names_in(:snapshot, org_id, scope), values, stored_at))
   end
 
   def keep_snapshot(values, _org_id, _scope, _stored_at), do: values
+
+  @doc """
+  The names `keep_snapshot/4` keeps of `values`, by `definitions` read with a
+  write rather than the cached ones.
+  """
+  @spec snapshot_names([struct()], map(), DateTime.t()) :: [String.t()]
+  def snapshot_names(definitions, values, stored_at) do
+    {private, public} = Enum.split_with(definitions, & &1.private)
+    public |> names_by_day(private) |> names_at(values, stored_at)
+  end
+
+  defp names_at(names_by_day, values, stored_at) do
+    held = held(values)
+
+    for {name, since, other_names} <- names_by_day,
+        by?(since, stored_at),
+        not Enum.any?(other_names, &(&1 in held)),
+        do: name
+  end
+
+  @doc """
+  The keys of `values`, stored at `stored_at`, that may each be the value of a
+  public field among `definitions` or of a field deleted since: the map holds
+  more than one name of that field, and it did not certainly have its current
+  one by then. A key that was another field's name by then is that field's.
+  """
+  @spec ambiguous_names([struct()], map(), DateTime.t()) :: [String.t()]
+  def ambiguous_names(definitions, values, stored_at) do
+    held = held(values)
+    own = for %{name: name} = field <- definitions, by?(since(field), stored_at), do: name
+
+    definitions
+    |> Enum.reject(&(&1.private or &1.name in own))
+    |> Enum.flat_map(fn field ->
+      case Enum.filter([field.name | field.former_names || []], &(&1 in held and &1 not in own)) do
+        [_, _ | _] = names -> names
+        _one_or_none -> []
+      end
+    end)
+    |> Enum.uniq()
+  end
+
+  defp held(values), do: Enum.map(Map.keys(values), &to_string/1)
+
+  defp by?(since, stored_at), do: DateTime.compare(since, stored_at) != :gt
 
   @doc "`values` with only the keys in `names`, whether they are strings or atoms."
   @spec keep(term(), [String.t()]) :: term()
@@ -261,35 +298,32 @@ defmodule KilnCMS.CMS.PrivateFields do
 
     registry
     |> put_in([:public, owner], public_names -- private_names)
-    |> put_in([:snapshot, owner], snapshot_names(public, private))
+    |> put_in([:snapshot, owner], names_by_day(public, private))
   end
 
   # Every name the public fields have carried and no private one has, as
-  # `{name, since when it is the field's, the field's later names}`: see
+  # `{name, since when it is the field's, the field's other names}`: see
   # "Declared or absent". Two public fields can share a name (the second took
   # one the first gave up), and either's value may be shown.
-  defp snapshot_names(public, private) do
+  defp names_by_day(public, private) do
     taken = MapSet.new(private, & &1.name) |> MapSet.union(MapSet.new(former_names(private)))
 
     for definition <- public,
-        {name, since, later_names} <- names_over_time(definition),
+        {name, since, other_names} <- names_over_time(definition),
         name not in taken,
-        do: {name, since, later_names}
+        do: {name, since, other_names}
   end
 
-  # `former_names` is most recent first (`Changes.RecordFormerName`).
   defp names_over_time(%{name: name} = definition) do
-    former = definition.former_names || []
+    names = [name | definition.former_names || []]
+    former = for once <- tl(names), do: {once, definition.inserted_at, names -- [once]}
 
-    since = if former == [], do: definition.inserted_at, else: definition.updated_at
-
-    {former, _later} =
-      Enum.map_reduce(former, [name], fn former_name, later ->
-        {{former_name, definition.inserted_at, later}, [former_name | later]}
-      end)
-
-    [{name, since, []} | former]
+    [{name, since(definition), []} | former]
   end
+
+  # Since when the current name is certainly the field's own.
+  defp since(%{former_names: [_ | _], updated_at: updated_at}), do: updated_at
+  defp since(%{inserted_at: inserted_at}), do: inserted_at
 
   defp former_names(definitions), do: Enum.flat_map(definitions, &(&1.former_names || []))
 

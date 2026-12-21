@@ -1037,6 +1037,11 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
     end
   end
 
+  @doc "The most items a `:flexible` field takes: its own `max_items`, or the default cap."
+  @spec flexible_max_items(map()) :: pos_integer()
+  def flexible_max_items(definition),
+    do: Map.get(definition, :max_items) || @flexible_max_items
+
   @doc """
   The definitions this change read for `changeset`, if it ran — stashed in
   the changeset's context so `Changes.SetSearchText`, declared after it on
@@ -1968,10 +1973,8 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
 
   # The field's own bounds, with the default cap standing in for a missing
   # `max_items`.
-  defp flexible_bounds(items, def) do
-    max = Map.get(def, :max_items) || @flexible_max_items
-    within_bounds(items, Map.put(def, :max_items, max))
-  end
+  defp flexible_bounds(items, def),
+    do: within_bounds(items, Map.put(def, :max_items, flexible_max_items(def)))
 
   # Per item type: `max_items` (and `min_items`, once the field holds items).
   defp type_bounds(items, types, path) do

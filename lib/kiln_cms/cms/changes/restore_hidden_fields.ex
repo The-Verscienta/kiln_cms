@@ -23,6 +23,9 @@ defmodule KilnCMS.CMS.Changes.RestoreHiddenFields do
   leaving the changeset). A read that fails or finds no row fails the write
   closed.
 
+  A write that changes an entry's type gets back what the old type hid as well;
+  `Changes.LeaveOldTypeFields`, next, then decides what the entry takes along.
+
   A writer **below editor** (a `:draft_write` API key, on its owner's drafts)
   is served less: only the fields the type declares and does not mark private
   (`Preparations.MaskPrivateFields`), and no reference to a document they
@@ -41,6 +44,7 @@ defmodule KilnCMS.CMS.Changes.RestoreHiddenFields do
 
   alias KilnCMS.Accounts.Scoping
   alias KilnCMS.CMS.Changes.EnforceCustomFieldGrants
+  alias KilnCMS.CMS.Changes.LeaveOldTypeFields
 
   @impl true
   def change(changeset, _opts, %{actor: %KilnCMS.SystemActor{}}), do: changeset
@@ -51,9 +55,9 @@ defmodule KilnCMS.CMS.Changes.RestoreHiddenFields do
         changeset
 
       :editor ->
-        case EnforceCustomFieldGrants.restriction(changeset, actor) do
-          %{hidden: [_ | _] = hidden} -> restore(changeset, hidden)
-          _none -> changeset
+        case hidden(changeset, actor) do
+          [] -> changeset
+          names -> restore(changeset, names)
         end
 
       _below_editor ->
@@ -62,6 +66,18 @@ defmodule KilnCMS.CMS.Changes.RestoreHiddenFields do
   end
 
   def change(changeset, _opts, _context), do: changeset
+
+  # The restriction is the new type's when the write changes the type, but the
+  # record was served under the old one's.
+  defp hidden(changeset, actor) do
+    now =
+      case EnforceCustomFieldGrants.restriction(changeset, actor) do
+        %{hidden: hidden} -> hidden
+        nil -> []
+      end
+
+    Enum.uniq(now ++ LeaveOldTypeFields.hidden(changeset, actor))
+  end
 
   # A `can?` probe (the MCP tool list, a policy-driven control) builds this
   # action on a blank record: nothing stored to put back, and nothing to fail.

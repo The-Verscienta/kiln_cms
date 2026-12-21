@@ -1,18 +1,22 @@
 defmodule KilnCMS.CMS.Changes.LeaveOldTypeFields do
   @moduledoc """
-  An entry that changes type takes along only the custom fields its old type
-  publicly declares.
+  An entry that changes type takes along the custom fields its old type
+  publicly declares, and those private in both types.
 
   A key means what the type declares it to mean, so the same name can be a
   private field of the old type and a public one of the new. Carried over, the
-  private value would be published. The values the old type does not publicly
-  declare are therefore taken out of the stored map when `type_definition_id`
-  changes: for every writer, whether or not the write sends `custom_fields`,
-  and in a held working copy as well. A value the write itself sends is the
-  writer's own and is stored under the new type as usual.
+  private value would be published. Every value but those above
+  (`travelling/4`) is therefore taken out of the stored map when
+  `type_definition_id` changes: for every writer, whether or not the write
+  sends `custom_fields`, and in a held working copy as well. A value the write
+  itself sends is the writer's own and is stored under the new type as usual.
 
-  Runs right after `Changes.RestoreHiddenFields`, before anything is derived
-  from the record. What stays is put into `changeset.data`, the base every later
+  A field private in both types stays out of public either way, so its value is
+  kept. The exception is an editor whose read grants (#2281) hide it on the old
+  type and not on the new one, where they could then read it.
+
+  Runs right after `Changes.RestoreHiddenFields`, which completes the record with
+  what the writer was not shown, and before anything is derived from it. What stays is put into `changeset.data`, the base every later
   change builds on; `settle/1`, called by `Changes.ApplyCustomFields` when it is
   done, puts the stored map back there and makes the result a change. Ash drops
   a change equal to the data, so without that the old map would stay in the row.
@@ -23,38 +27,83 @@ defmodule KilnCMS.CMS.Changes.LeaveOldTypeFields do
   use Ash.Resource.Change
 
   alias KilnCMS.CMS.Changes.ApplyCustomFields
+  alias KilnCMS.CMS.HiddenFields
   alias KilnCMS.CMS.PrivateFields
   alias KilnCMS.CMS.WorkingCopy
 
   @impl true
-  def change(%{action_type: :update, data: %{id: id}} = changeset, _opts, _context)
-      when not is_nil(id) do
-    if Ash.Resource.Info.attribute(changeset.resource, :type_definition_id) != nil and
-         Ash.Changeset.changing_attribute?(changeset, :type_definition_id),
-       do: leave(changeset),
-       else: changeset
+  def change(changeset, _opts, context) do
+    if changes_type?(changeset), do: leave(changeset, context.actor), else: changeset
   end
 
-  def change(changeset, _opts, _context), do: changeset
+  defp changes_type?(%{action_type: :update, data: %{id: id}} = changeset) when not is_nil(id) do
+    Ash.Resource.Info.attribute(changeset.resource, :type_definition_id) != nil and
+      Ash.Changeset.changing_attribute?(changeset, :type_definition_id)
+  end
 
-  defp leave(%{data: data} = changeset) do
-    public =
-      changeset.resource
-      |> ApplyCustomFields.declared(data.type_definition_id, changeset.to_tenant)
-      |> PrivateFields.public_names()
+  defp changes_type?(_changeset), do: false
 
-    kept = PrivateFields.keep(data.custom_fields || %{}, public)
+  @doc """
+  The names a stored map keeps when it goes from the type `old_id` to a type
+  declaring `new`, which `changeset` gives the entry, moved by `actor`.
+  `public_names` picks the public names among the old type's definitions: a
+  version restored onto another type (`Changes.RestoreVersion`) keeps the same,
+  but for those of its day.
+  """
+  @spec travelling(
+          Ash.Changeset.t(),
+          Ash.UUID.t() | nil,
+          [struct()],
+          term(),
+          ([struct()] -> [String.t()])
+        ) :: [String.t()]
+  def travelling(changeset, old_id, new, actor, public_names \\ &PrivateFields.public_names/1) do
+    old = declared(changeset, old_id)
+    new_id = Ash.Changeset.get_attribute(changeset, :type_definition_id)
+    both = Enum.filter(PrivateFields.names(old), &(&1 in PrivateFields.names(new)))
+    shown = hidden(changeset, old_id, old, actor) -- hidden(changeset, new_id, new, actor)
+
+    public_names.(old) ++ (both -- shown)
+  end
+
+  @doc """
+  The old type's fields `actor` was not shown on the record this write changes
+  the type of. `[]` when it changes no type. `Changes.RestoreHiddenFields` puts
+  them back into the record first: what is not in it cannot be seen to go.
+  """
+  @spec hidden(Ash.Changeset.t(), term()) :: [String.t()]
+  def hidden(%{data: data} = changeset, actor) do
+    if changes_type?(changeset) do
+      old_id = data.type_definition_id
+      hidden(changeset, old_id, declared(changeset, old_id), actor)
+    else
+      []
+    end
+  end
+
+  defp hidden(changeset, type_id, definitions, actor) do
+    entry = struct(changeset.resource, org_id: changeset.data.org_id, type_definition_id: type_id)
+    HiddenFields.names_among(actor, entry, definitions)
+  end
+
+  defp declared(changeset, type_id),
+    do: ApplyCustomFields.declared(changeset.resource, type_id, changeset.to_tenant)
+
+  defp leave(%{data: data} = changeset, actor) do
+    new = declared(changeset, Ash.Changeset.get_attribute(changeset, :type_definition_id))
+    names = travelling(changeset, data.type_definition_id, new, actor)
+    kept = PrivateFields.keep(data.custom_fields || %{}, names)
 
     %{changeset | data: %{data | custom_fields: kept}}
     |> Ash.Changeset.set_context(%{kiln_type_change: %{stored: data.custom_fields}})
-    |> leave_held(public, kept)
+    |> leave_held(names, kept)
   end
 
   # The held map moves with the live one, and its lost-update base with both
   # (`WorkingCopy.rebase/5`): what is left behind is nobody's edit.
-  defp leave_held(%{data: data} = changeset, public, kept) do
+  defp leave_held(%{data: data} = changeset, names, kept) do
     with %{"custom_fields" => %{} = held} = fields <- WorkingCopy.held_fields(data),
-         held_kept when held_kept != held <- PrivateFields.keep(held, public) do
+         held_kept when held_kept != held <- PrivateFields.keep(held, names) do
       base =
         WorkingCopy.rebase(
           changeset.resource,

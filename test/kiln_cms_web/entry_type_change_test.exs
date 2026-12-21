@@ -1,8 +1,9 @@
 defmodule KilnCMSWeb.EntryTypeChangeTest do
   @moduledoc """
-  An entry moved to another dynamic type takes along only the custom fields its
-  old type publicly declares (`Changes.LeaveOldTypeFields`), whoever moves it:
-  a key the two types share can be private in the one and public in the other.
+  An entry moved to another dynamic type takes along the custom fields its old
+  type publicly declares, and those private in both types
+  (`Changes.LeaveOldTypeFields`): a key the two share can be private in the one
+  and public in the other.
   History judges each version by the type the entry had then.
 
   `closed` declares `code` private, `open` declares it public.
@@ -10,7 +11,8 @@ defmodule KilnCMSWeb.EntryTypeChangeTest do
   # async: false — the reads go through the shared endpoint.
   use KilnCMSWeb.ConnCase, async: false
 
-  import KilnCMSWeb.McpHelpers, only: [user: 1, mint: 2, call: 3, text: 1, refused?: 1]
+  import KilnCMSWeb.McpHelpers,
+    only: [user: 1, mint: 2, call: 3, text: 1, decoded: 1, refused?: 1]
 
   alias KilnCMS.CMS
   alias KilnCMS.CMS.ContentTypes
@@ -221,5 +223,225 @@ defmodule KilnCMSWeb.EntryTypeChangeTest do
 
     CMS.restore_entry_version!(moved, %{version_id: first.id}, actor: ctx.editor)
     assert stored(entry.id) == %{"note" => "KEPT"}
+  end
+
+  describe "a field private in both types" do
+    setup ctx do
+      vault = type!(ctx.admin, "vault")
+      field!(ctx.admin, vault, %{name: "code", private: true})
+      field!(ctx.admin, vault, %{name: "ghost", private: true})
+      field!(ctx.admin, vault, %{name: "note"})
+      %{vault: vault}
+    end
+
+    defp versions(entry) do
+      KilnCMS.CMS.Entry.Version
+      |> Ash.Query.filter(version_source_id == ^entry.id)
+      |> Ash.Query.sort(version_inserted_at: :asc)
+      |> Ash.read!(authorize?: false, tenant: entry.org_id)
+    end
+
+    defp move!(entry, type, actor, input \\ %{}) do
+      entry.id
+      |> CMS.get_entry!(actor: actor)
+      |> CMS.update_entry!(Map.put(input, :type_definition_id, type.id), actor: actor)
+    end
+
+    defp held!(ctx) do
+      entry = entry!(ctx.admin, ctx.closed, %{"code" => @canary, "note" => "KEPT"})
+      {:ok, entry} = ContentTypes.transition(ctx.closed.name, "publish", entry, actor: ctx.admin)
+
+      CMS.save_entry_working_copy!(
+        entry,
+        %{fields: %{"custom_fields" => %{"note" => "HELD", "code" => "wc-" <> @canary}}},
+        actor: ctx.admin
+      )
+    end
+
+    test "keeps its value, unless nothing declared it", ctx do
+      for actor <- [ctx.admin, ctx.editor],
+          input <- [%{}, %{custom_fields: %{"note" => "KEPT"}}] do
+        entry = entry!(ctx.admin, ctx.closed, %{"code" => @canary, "note" => "KEPT"})
+
+        KilnCMS.Repo.query!(
+          ~s|UPDATE entries SET custom_fields = custom_fields \|\| '{"ghost": "left"}' WHERE id = $1|,
+          [Ecto.UUID.dump!(entry.id)]
+        )
+
+        move!(entry, ctx.vault, actor, input)
+        assert stored(entry.id) == %{"code" => @canary, "note" => "KEPT"}
+      end
+    end
+
+    test "keeps it in the held copy, and raises no conflict", ctx do
+      entry = held!(ctx)
+      moved = move!(entry, ctx.vault, ctx.editor)
+      assert stored(entry.id) == %{"code" => @canary, "note" => "KEPT"}
+
+      held = %{"code" => "wc-" <> @canary, "note" => "HELD"}
+      assert stored(entry.id, "working_fields") == %{"custom_fields" => held}
+
+      CMS.publish_entry_changes!(moved, %{}, actor: ctx.admin)
+      assert stored(entry.id) == held
+    end
+
+    test "leaves it behind on the way to a type where it is public", ctx do
+      entry = held!(ctx)
+      move!(entry, ctx.vault, ctx.admin)
+      [first | _] = versions(entry)
+
+      preview =
+        &KilnCMS.CMS.Changes.RestoreVersion.preview(&1, &2.id,
+          actor: ctx.editor,
+          tenant: entry.org_id
+        )
+
+      # Between the two types it stays private, and so it is restored.
+      in_vault = CMS.get_entry!(entry.id, actor: ctx.editor)
+      assert %{custom_fields: %{"code" => @canary}, dropped: []} = preview.(in_vault, first)
+
+      in_vault_at = DateTime.utc_now()
+      Process.sleep(5)
+      move!(entry, ctx.open, ctx.admin)
+      assert stored(entry.id) == %{"note" => "KEPT"}
+      assert stored(entry.id, "working_fields") == %{"custom_fields" => %{"note" => "HELD"}}
+      refute stored(entry.id, "search_text") =~ @canary
+
+      for as_of <- [in_vault_at, DateTime.utc_now()] do
+        {:ok, body, _at} =
+          KilnCMS.Firing.PointInTime.read(entry.org_id, KilnCMS.CMS.Entry, entry.id, :json, as_of)
+
+        refute inspect(body) =~ @canary
+        assert inspect(body) =~ "KEPT"
+      end
+
+      in_open = CMS.get_entry!(entry.id, actor: ctx.editor)
+
+      restored =
+        for version <- versions(entry) do
+          plan = preview.(in_open, version)
+          refute inspect({plan.custom_fields, plan.values[:working_fields]}) =~ @canary
+          plan.dropped
+        end
+
+      assert ["code"] in restored
+    end
+
+    test "leaves it behind when the editor may not read it in the old type", ctx do
+      restricted =
+        Ash.Seed.update!(user(:editor), %{field_read_grants: %{ctx.closed.name => []}})
+
+      for type <- [ctx.vault, ctx.open], input <- [%{}, %{custom_fields: %{"note" => "KEPT"}}] do
+        entry = held!(ctx)
+        refute inspect(CMS.get_entry!(entry.id, actor: restricted).custom_fields) =~ @canary
+
+        moved = move!(entry, type, restricted, input)
+        refute inspect({moved.custom_fields, moved.working_fields}) =~ @canary
+        assert stored(entry.id) == %{"note" => "KEPT"}
+        assert stored(entry.id, "working_fields") == %{"custom_fields" => %{"note" => "HELD"}}
+
+        in_type = CMS.get_entry!(entry.id, actor: restricted)
+
+        for version <- versions(entry) do
+          plan =
+            KilnCMS.CMS.Changes.RestoreVersion.preview(in_type, version.id,
+              actor: restricted,
+              tenant: entry.org_id
+            )
+
+          refute inspect({plan.custom_fields, plan.values[:working_fields]}) =~ @canary
+        end
+      end
+    end
+
+    test "keeps it when the editor may read it in neither type", ctx do
+      grants = %{ctx.closed.name => [], ctx.vault.name => []}
+      restricted = Ash.Seed.update!(user(:editor), %{field_read_grants: grants})
+
+      for input <- [%{}, %{custom_fields: %{"note" => "KEPT"}}] do
+        entry = held!(ctx)
+        moved = move!(entry, ctx.vault, restricted, input)
+        refute inspect({moved.custom_fields, moved.working_fields}) =~ @canary
+        assert stored(entry.id) == %{"code" => @canary, "note" => "KEPT"}
+
+        assert stored(entry.id, "working_fields") ==
+                 %{"custom_fields" => %{"code" => "wc-" <> @canary, "note" => "HELD"}}
+      end
+    end
+
+    test "stays out of what a draft-write key is shown", ctx do
+      key = mint(user(:viewer), :draft_write)
+      input = %{title: "Mine", slug: "mine-#{uniq()}", type_definition_id: ctx.closed.id}
+      input = Map.put(input, :custom_fields, %{note: "KEPT"})
+      resp = call(key, "create_entry", %{input: input})
+      refute refused?(resp), inspect(resp)
+      entry = CMS.get_entry!(decoded(resp)["id"], actor: ctx.admin)
+      CMS.update_entry!(entry, %{custom_fields: %{"code" => @canary}}, actor: ctx.admin)
+
+      for {type, input} <- [{ctx.vault, %{}}, {ctx.closed, %{custom_fields: %{note: "KEPT"}}}] do
+        input = Map.put(input, :type_definition_id, type.id)
+        resp = call(key, "update_entry", %{id: entry.id, input: input})
+        refute refused?(resp), inspect(resp)
+        assert text(resp) =~ "KEPT"
+        refute text(resp) =~ @canary
+        assert stored(entry.id) == %{"code" => @canary, "note" => "KEPT"}
+      end
+
+      history =
+        call(key, "read_entry_versions", %{
+          input: %{document_id: entry.id, include_changes: true}
+        })
+
+      refute refused?(history), inspect(history)
+      assert text(history) =~ "KEPT"
+      refute text(history) =~ @canary
+    end
+  end
+
+  test "an archived type's versions show a restricted editor no custom fields", ctx do
+    entry = entry!(ctx.admin, ctx.closed, %{"code" => @canary, "note" => "KEPT"})
+    CMS.update_entry!(entry, %{type_definition_id: ctx.open.id}, actor: ctx.admin)
+    restricted = Ash.Seed.update!(user(:editor), %{field_read_grants: %{ctx.closed.name => []}})
+
+    read = fn actor ->
+      CMS.list_entry_versions!(actor: actor, query: [filter: [version_source_id: entry.id]])
+      |> Enum.map(&Map.get(&1.changes, "custom_fields"))
+      |> inspect()
+    end
+
+    refute read.(restricted) =~ @canary
+    CMS.destroy_type_definition!(ctx.closed, actor: ctx.admin)
+
+    refute read.(restricted) =~ @canary
+    assert read.(ctx.editor) =~ @canary
+  end
+
+  test "an older version of another type is judged by the names of its day", ctx do
+    entry = entry!(ctx.admin, ctx.closed, %{"code" => @canary, "note" => "KEPT"})
+    moved = CMS.update_entry!(entry, %{type_definition_id: ctx.open.id}, actor: ctx.admin)
+
+    [code] =
+      CMS.list_field_definitions!(
+        actor: ctx.admin,
+        query: [filter: [type_definition_id: ctx.closed.id, name: "code"]]
+      )
+
+    CMS.destroy_field_definition!(code, actor: ctx.admin)
+    field!(ctx.admin, ctx.closed, %{name: "code"})
+
+    [first | _] =
+      CMS.list_entry_versions!(
+        actor: ctx.admin,
+        query: [filter: [version_source_id: entry.id], sort: [version_inserted_at: :asc]]
+      )
+
+    plan =
+      KilnCMS.CMS.Changes.RestoreVersion.preview(moved, first.id,
+        actor: ctx.editor,
+        tenant: entry.org_id
+      )
+
+    assert plan.custom_fields == %{"note" => "KEPT"}
+    assert plan.dropped == ["code"]
   end
 end

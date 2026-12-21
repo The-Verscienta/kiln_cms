@@ -626,8 +626,9 @@ defmodule KilnCMSWeb.DeclaredCustomFieldsTest do
       CMS.destroy_field_definition!(taken, actor: ctx.admin)
       assert historical(post, then_at)["custom_fields"] == %{"slogan" => "SHOWN"}
 
+      # Renamed again, either name may have been the field's then.
       CMS.update_field_definition!(slogan, %{name: "claim"}, actor: ctx.admin)
-      assert historical(post, then_at)["custom_fields"] == %{"slogan" => "SHOWN"}
+      assert historical(post, then_at)["custom_fields"] == %{}
     end
 
     test "restoring a version keeps a deleted field's value out of a new public one", ctx do
@@ -675,6 +676,90 @@ defmodule KilnCMSWeb.DeclaredCustomFieldsTest do
       # And into a private field the old one may go.
       CMS.update_field_definition!(field, %{private: true}, actor: ctx.admin)
       assert preview.(editor).custom_fields["secret"] == @canary
+    end
+
+    defp editor_restore(post, admin) do
+      [first | _] =
+        KilnCMS.CMS.Post.Version
+        |> Ash.Query.filter(version_source_id == ^post.id)
+        |> Ash.Query.sort(version_inserted_at: :asc)
+        |> Ash.read!(authorize?: false, tenant: post.org_id)
+
+      post.id
+      |> CMS.get_post!(actor: admin)
+      |> KilnCMS.CMS.Changes.RestoreVersion.preview(first.id,
+        actor: user(:editor),
+        tenant: post.org_id
+      )
+    end
+
+    defp rename!(definition, name, ctx),
+      do: CMS.update_field_definition!(definition, %{name: name}, actor: ctx.admin)
+
+    defp motto(ctx),
+      do: Enum.find(CMS.list_field_definitions!(actor: ctx.admin), &(&1.name == "motto"))
+
+    test "restoring: a name taken over from a deleted field", ctx do
+      post = post!(ctx.admin, %{"motto" => "SHOWN", "secret" => @canary})
+      CMS.destroy_field_definition!(ctx.secret, actor: ctx.admin)
+      rename!(motto(ctx), "secret", ctx)
+
+      plan = editor_restore(post, ctx.admin)
+      refute inspect(plan.custom_fields) =~ @canary
+      assert "secret" in plan.dropped
+    end
+
+    test "restoring: a former name another field had by then", ctx do
+      motto = motto(ctx)
+      slogan = rename!(motto, "slogan", ctx)
+      taken = field!(ctx.admin, %{name: "motto", private: true})
+      post = post!(ctx.admin, %{"slogan" => "SHOWN", "motto" => @canary})
+      CMS.destroy_field_definition!(taken, actor: ctx.admin)
+      assert editor_restore(post, ctx.admin).custom_fields == %{"slogan" => "SHOWN"}
+
+      # Which of the two the field was called then is no longer known.
+      CMS.update_field_definition!(slogan, %{label: "Slogan"}, actor: ctx.admin)
+      refute inspect(editor_restore(post, ctx.admin).custom_fields) =~ @canary
+    end
+
+    test "restoring: two fields that swapped a name on the way keep their values", ctx do
+      motto = motto(ctx)
+      rename!(motto, "slogan", ctx)
+      field!(ctx.admin, %{name: "motto"})
+      post = post!(ctx.admin, %{"slogan" => "ONE", "motto" => "TWO"})
+      CMS.update_field_definition!(motto, %{label: "Edited"}, actor: ctx.admin)
+
+      assert editor_restore(post, ctx.admin).custom_fields == %{
+               "slogan" => "ONE",
+               "motto" => "TWO"
+             }
+    end
+
+    test "restoring: a name a deleted private field had between two public ones", ctx do
+      rename!(motto(ctx), "slogan", ctx)
+      taken = field!(ctx.admin, %{name: "motto", private: true})
+      post = post!(ctx.admin, %{"slogan" => "SHOWN", "motto" => @canary})
+      CMS.destroy_field_definition!(taken, actor: ctx.admin)
+      field!(ctx.admin, %{name: "motto"})
+
+      plan = editor_restore(post, ctx.admin)
+      assert plan.custom_fields == %{"slogan" => "SHOWN"}
+      assert plan.dropped == ["motto"]
+    end
+
+    test "a former name is another field's in a map that holds an earlier one", ctx do
+      slogan = field!(ctx.admin, %{name: "slogan", private: true})
+
+      post =
+        ctx.admin
+        |> post!(%{"motto" => "SHOWN", "slogan" => @canary})
+        |> CMS.publish_post!(actor: ctx.admin)
+
+      then_at = DateTime.utc_now()
+      CMS.destroy_field_definition!(slogan, actor: ctx.admin)
+      ctx |> motto() |> rename!("slogan", ctx) |> rename!("claim", ctx)
+      refute inspect(historical(post, then_at)) =~ @canary
+      refute inspect(editor_restore(post, ctx.admin).custom_fields) =~ @canary
     end
 
     test "a former name taken by a new public field shows no earlier field's value", ctx do

@@ -44,10 +44,12 @@ defmodule KilnCMS.CMS.Changes.RestoreVersion do
   could also produce.
 
   A key is a name, and names are reused. A value the entry had under another type
-  comes back only if that type declared it public. One saved before the field that
+  comes back only if a change of type would have kept it
+  (`Changes.LeaveOldTypeFields`). One saved before the field that
   has the name now was created belonged to a field deleted since, and whether that
   one was private is recorded nowhere: into a public field it comes back only on an
-  admin's restore.
+  admin's restore. So does a value saved before a rename beside another name of the
+  same field: one of the two was another field's.
 
   ## References
 
@@ -102,6 +104,7 @@ defmodule KilnCMS.CMS.Changes.RestoreVersion do
 
   alias KilnCMS.Accounts.Scoping
   alias KilnCMS.CMS.Changes.ApplyCustomFields
+  alias KilnCMS.CMS.Changes.LeaveOldTypeFields
   alias KilnCMS.CMS.FieldDefinition
   alias KilnCMS.CMS.FieldValueLock
   alias KilnCMS.CMS.FormerNames
@@ -271,8 +274,7 @@ defmodule KilnCMS.CMS.Changes.RestoreVersion do
     if :custom_fields in restorable do
       type_id = Ash.Changeset.get_attribute(changeset, :type_definition_id)
       defs = ApplyCustomFields.declared(changeset.resource, type_id, changeset.to_tenant)
-      admin? = Scoping.effective_tier(context.actor, changeset) == :admin
-      convert = &to_current_fields(&1, &2, changeset, {type_id, defs, admin?}, history)
+      convert = &to_current_fields(&1, &2, changeset, {type_id, defs, context.actor}, history)
 
       live_before = Ash.Changeset.get_attribute(changeset, :custom_fields) || %{}
       {live_after, left} = convert.(live_before, "custom_fields")
@@ -289,43 +291,56 @@ defmodule KilnCMS.CMS.Changes.RestoreVersion do
   # The map under today's names, and the keys whose value is not a value of the
   # field that has the name now, and so is left out:
   #
-  #   * saved while the entry was of another type: what that type does not
-  #     publicly declare, as when an entry changes type
-  #     (`Changes.LeaveOldTypeFields`);
-  #   * saved before the field was created: `younger/3`.
-  defp to_current_fields(map, attribute, changeset, {type_id, defs, admin?}, history) do
+  #   * saved while the entry was of another type: what an entry leaves behind
+  #     when it changes type (`Changes.LeaveOldTypeFields`). Only an entry has
+  #     had another: a promoted document's old versions name the type its fields
+  #     come from (`KilnCMS.CMS.Promotion`);
+  #   * saved before the field was created (`younger/3`), or before it was
+  #     renamed, beside another of its names (`PrivateFields.ambiguous_names/3`).
+  #
+  # Nothing records whether a field deleted since was private, and in a public
+  # one its value would be published. An admin's restore brings it back: they
+  # decide which fields the type has, and one deleted and created again is theirs
+  # to call the same.
+  defp to_current_fields(map, attribute, changeset, {type_id, defs, actor}, history) do
     stored_at = VersionSnapshot.changed_at(history, attribute)
     type_then = stored_at && VersionSnapshot.value_at(history, "type_definition_id", stored_at)
+    trusted? = is_nil(stored_at) or Scoping.effective_tier(actor, changeset) == :admin
 
-    if is_nil(stored_at) or type_then == type_id do
+    if is_nil(stored_at) or type_then == type_id or not dynamic?(changeset.resource) do
+      {map, ambiguous} =
+        split_out(
+          map,
+          if(trusted?, do: [], else: PrivateFields.ambiguous_names(defs, map, stored_at))
+        )
+
       # Versions are never rewritten (#671), so a value saved before a rename
       # sits under the old name, which the registry pass would drop as
       # undeclared (#3371): moved by the definitions' rename ledger.
-      map
-      |> FormerNames.translate(Enum.reject(defs, &FieldDefinition.unknown_type?/1))
-      |> split_out(if(admin? or is_nil(stored_at), do: [], else: younger(defs, stored_at)))
-    else
-      then_public =
-        changeset.resource
-        |> ApplyCustomFields.declared(type_then, changeset.to_tenant)
-        |> PrivateFields.public_names()
+      {map, younger} =
+        map
+        |> FormerNames.translate(Enum.reject(defs, &FieldDefinition.unknown_type?/1))
+        |> split_out(if(trusted?, do: [], else: younger(defs, map, stored_at)))
 
-      split_out(map, Map.keys(map) -- then_public)
+      {map, ambiguous ++ younger}
+    else
+      public =
+        if trusted?,
+          do: &PrivateFields.public_names/1,
+          else: &PrivateFields.snapshot_names(&1, map, stored_at)
+
+      travelling = LeaveOldTypeFields.travelling(changeset, type_then, defs, actor, public)
+      split_out(map, Map.keys(map) -- travelling)
     end
   end
 
-  # The public fields created since `stored_at`: another field had the name then.
-  # Unless that is a public field renamed since, nothing records whether it was
-  # private, and here its value would be published.
-  #
-  # An admin's restore brings it back: they decide which fields the type has, and
-  # one deleted and created again is theirs to call the same.
-  defp younger(defs, stored_at) do
-    {then, since} = Enum.split_with(defs, &(DateTime.compare(&1.inserted_at, stored_at) != :gt))
-    {private, public} = Enum.split_with(then, & &1.private)
-    once = fn defs -> Enum.flat_map(defs, &(&1.former_names || [])) end
+  defp dynamic?(resource), do: function_exported?(resource, :__kiln_dynamic_entry__, 0)
 
-    PrivateFields.public_names(since) -- (once.(public) -- once.(private))
+  # The public fields created since `stored_at`: another field had the name then.
+  # Unless that is a public field renamed since.
+  defp younger(defs, map, stored_at) do
+    since = Enum.filter(defs, &(DateTime.compare(&1.inserted_at, stored_at) == :gt))
+    PrivateFields.public_names(since) -- PrivateFields.snapshot_names(defs, map, stored_at)
   end
 
   defp split_out(map, names) do

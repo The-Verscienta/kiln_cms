@@ -178,4 +178,66 @@ defmodule KilnCMS.CMS.PromotionTest do
     assert opts[:excerpt] == true
     assert opts[:published] == true
   end
+
+  # A promoted document's old versions keep the dynamic type's id; its fields
+  # are the compiled type's own now.
+  test "a version from before the promotion restores as one of the type's own" do
+    actor = admin()
+    editor = Ash.Seed.update!(admin(), %{role: :editor})
+    definition = define_type!(actor)
+
+    [old, new, code] =
+      for name <- ~w(old new code), do: "#{name}#{slug()}" |> String.replace("-", "")
+
+    field = fn attrs ->
+      %{type_definition_id: definition.id, label: "F", field_type: :string}
+      |> Map.merge(attrs)
+      |> CMS.create_field_definition!(actor: actor)
+    end
+
+    renamed = field.(%{name: old})
+    field.(%{name: code, private: true})
+
+    entry =
+      ContentTypes.create!(
+        definition.name,
+        %{title: "First", slug: slug(), custom_fields: %{old => "OLD", code => "PRIVATE"}},
+        actor: actor
+      )
+
+    {:ok, entry} = ContentTypes.transition(definition.name, "publish", entry, actor: actor)
+    then_at = DateTime.utc_now()
+    CMS.update_field_definition!(renamed, %{name: new}, actor: actor)
+    {:ok, _counts} = Promotion.promote!(definition.name, into: :page)
+
+    [first | _] =
+      CMS.list_page_versions!(
+        actor: actor,
+        query: [filter: [version_source_id: entry.id], sort: [version_inserted_at: :asc]]
+      )
+
+    page =
+      entry.id
+      |> CMS.get_page!(actor: actor)
+      |> CMS.update_page!(%{custom_fields: %{new => "NEW", code => "CHANGED"}}, actor: actor)
+
+    for restorer <- [actor, editor] do
+      plan =
+        KilnCMS.CMS.Changes.RestoreVersion.preview(page, first.id,
+          actor: restorer,
+          tenant: page.org_id
+        )
+
+      assert plan.custom_fields == %{new => "OLD", code => "PRIVATE"}
+      assert plan.dropped == []
+    end
+
+    assert CMS.restore_page_version!(page, %{version_id: first.id}, actor: editor).custom_fields ==
+             %{new => "OLD", code => "PRIVATE"}
+
+    {:ok, body, _at} =
+      KilnCMS.Firing.PointInTime.read(page.org_id, KilnCMS.CMS.Page, page.id, :json, then_at)
+
+    assert body["custom_fields"] == %{old => "OLD"}
+  end
 end

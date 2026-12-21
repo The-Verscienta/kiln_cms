@@ -55,6 +55,22 @@ defmodule KilnCMS.CMS.HiddenFields do
   end
 
   @doc """
+  Like `names/3` among `definitions`, those of `document`'s type as read with a
+  write: what it stores would outlast a cache that was behind. For any actor:
+  `[]` for one who is not an editor.
+  """
+  @spec names_among(term(), struct(), [struct()]) :: [String.t()]
+  def names_among(actor, %{org_id: org_id} = document, definitions) do
+    if is_map(actor) and Scoping.effective_tier(actor, org_id) == :editor do
+      type = ContentTypes.type_name_for(document)
+      read = Scoping.field_read_grant(actor, org_id, type)
+      FieldAccess.hidden_names(definitions, read, Scoping.field_grant(actor, org_id, type))
+    else
+      []
+    end
+  end
+
+  @doc """
   Does `query` filter or sort on the `custom_fields` attribute itself — the
   whole stored map — in a way that could answer questions about a value the
   `actor` may not read (#2281)?
@@ -237,6 +253,16 @@ defmodule KilnCMS.CMS.HiddenFields do
   end
 
   def drop_changes(changes, _hidden), do: changes
+
+  @doc "A version's dumped `changes` map without any custom fields, in either place."
+  @spec drop_all_changes(term()) :: term()
+  def drop_all_changes(%{} = changes) when not is_struct(changes) do
+    changes
+    |> Map.delete("custom_fields")
+    |> map_value("working_fields", &Map.delete(&1, "custom_fields"))
+  end
+
+  def drop_all_changes(changes), do: changes
 
   @doc """
   A version's `changes` with `keep` applied to each custom fields map in it, the

@@ -19,7 +19,16 @@ defmodule KilnCMS.CMS.HiddenReferences do
       removed, and its references with it.
 
   Items that match nothing, where a hidden reference is at stake, are not
-  guessed at: the field is reported instead, and the write refused.
+  guessed at: the field is reported instead, and the write refused. So is a
+  payload that leaves the ids out and has both an item gone, with a hidden
+  reference in it, and one that is new: it may be the same item, moved. An item
+  replaced by another in the same place reads as that item edited, and takes over
+  its hidden references. A client that moves or replaces items sends each one's
+  `_id`, a new UUID for a new item.
+
+  Items without ids are compared only up to the number the field takes: the
+  comparison costs the square of the length, and nothing has judged the
+  payload's yet.
 
   A carried reference is wrapped as `{:kept, snapshot}`. `ApplyCustomFields`
   stores it as it is, without the read as the writer that a supplied one must
@@ -30,6 +39,7 @@ defmodule KilnCMS.CMS.HiddenReferences do
   while the whole value is sent back unedited: no definition says what it is.
   """
 
+  alias KilnCMS.CMS.Changes.ApplyCustomFields
   alias KilnCMS.CMS.FieldDefinition
   alias KilnCMS.CMS.ReferenceSnapshots
 
@@ -76,7 +86,7 @@ defmodule KilnCMS.CMS.HiddenReferences do
     types = Map.new(FieldDefinition.item_types(definition), &{&1.name, &1})
 
     supplied
-    |> pair(stored, readable)
+    |> pair(stored, readable, ApplyCustomFields.flexible_max_items(definition))
     |> Enum.map(fn
       {%{"_type" => type} = item, %{"_type" => type} = held} when is_map_key(types, type) ->
         put_back_item(FieldDefinition.group_fields(types[type]), item, held, readable)
@@ -106,35 +116,42 @@ defmodule KilnCMS.CMS.HiddenReferences do
   # ── a list of references ──────────────────────────────────────────────────
 
   # Each hidden reference goes back behind the nearest item before it that the
-  # payload still has, or first.
+  # payload still has, or first. One pass over each list: nothing has judged
+  # their length.
   defp weave(supplied, stored, readable) do
     supplied = supplied |> List.wrap() |> Enum.reject(&blank?/1)
+    present = supplied |> Enum.map(&target/1) |> Enum.reject(&is_nil/1) |> MapSet.new()
 
-    {woven, _behind} =
+    {_behind, hidden} =
       stored
       |> List.wrap()
-      |> Enum.reduce({supplied, nil}, fn item, {woven, behind} ->
+      |> Enum.reduce({nil, %{}}, fn item, {behind, hidden} ->
         id = target(item)
 
         cond do
-          hidden?(item, readable) -> {insert_behind(woven, behind, {:kept, item}), id}
-          Enum.any?(woven, &(target(&1) == id)) -> {woven, id}
-          true -> {woven, behind}
+          hidden?(item, readable) ->
+            {behind, Map.update(hidden, behind, [{:kept, item}], &[{:kept, item} | &1])}
+
+          MapSet.member?(present, id) ->
+            {id, hidden}
+
+          true ->
+            {behind, hidden}
         end
       end)
 
-    woven
-  end
+    {first, hidden} = Map.pop(hidden, nil, [])
 
-  defp insert_behind(list, nil, item), do: [item | list]
+    {woven, _hidden} =
+      Enum.flat_map_reduce(supplied, hidden, fn item, hidden ->
+        {behind, hidden} = Map.pop(hidden, target(item), [])
+        {[item | Enum.reverse(behind)], hidden}
+      end)
 
-  defp insert_behind(list, id, item) do
-    index = Enum.find_index(list, &(target(&1) == id))
-    List.insert_at(list, index + 1, item)
+    Enum.reverse(first) ++ woven
   end
 
   # What a list item points at, whichever way it is spelled.
-  defp target({:kept, snapshot}), do: target(snapshot)
   defp target(%{"id" => id}), do: target(id)
   defp target(id) when is_binary(id), do: ReferenceSnapshots.canonical_id(id) || id
   defp target(_item), do: nil
@@ -142,14 +159,19 @@ defmodule KilnCMS.CMS.HiddenReferences do
   # ── items ─────────────────────────────────────────────────────────────────
 
   # Each supplied item with the stored one it stands for, or `nil`.
-  defp pair(supplied, stored, readable) do
+  defp pair(supplied, stored, readable, max) do
     supplied = Enum.map(supplied, &stringify/1)
 
-    if Enum.all?(supplied, &is_binary(item_id(&1))) do
-      by_id = Map.new(stored, &{item_id(&1), &1})
-      Enum.map(supplied, &{&1, by_id[item_id(&1)]})
-    else
-      pair_in_order(supplied, stored, readable)
+    cond do
+      Enum.all?(supplied, &is_binary(item_id(&1))) ->
+        by_id = Map.new(stored, &{item_id(&1), &1})
+        Enum.map(supplied, &{&1, by_id[item_id(&1)]})
+
+      length(supplied) > max ->
+        throw(:unmatched)
+
+      true ->
+        pair_in_order(supplied, stored, readable)
     end
   end
 
@@ -158,27 +180,31 @@ defmodule KilnCMS.CMS.HiddenReferences do
   defp pair_in_order(supplied, stored, readable) do
     comparable = fn items -> Enum.map(items, &(&1 |> comparable() |> without_id())) end
 
-    stored
-    |> view(readable)
-    |> comparable.()
-    |> List.myers_difference(comparable.(supplied))
-    |> gaps()
-    |> Enum.flat_map_reduce({supplied, stored}, fn {gone, come}, {supplied, stored} ->
-      {items, supplied} = Enum.split(supplied, come)
-      {held, stored} = Enum.split(stored, gone)
+    {pairs, {_supplied, _stored, lost?}} =
+      stored
+      |> view(readable)
+      |> comparable.()
+      |> List.myers_difference(comparable.(supplied))
+      |> gaps()
+      |> Enum.flat_map_reduce({supplied, stored, false}, fn {gone, come},
+                                                            {supplied, stored, lost?} ->
+        {items, supplied} = Enum.split(supplied, come)
+        {held, stored} = Enum.split(stored, gone)
+        {pairs, lost_here?} = pair_gap(items, held, readable)
+        {pairs, {supplied, stored, lost? or lost_here?}}
+      end)
 
-      pairs =
-        cond do
-          gone == come -> Enum.zip(items, held)
-          come == 0 -> []
-          hides?(held, readable) -> throw(:unmatched)
-          true -> Enum.map(items, &{&1, nil})
-        end
-
-      {pairs, {supplied, stored}}
-    end)
-    |> elem(0)
+    if lost? and Enum.any?(pairs, fn {_item, held} -> is_nil(held) end),
+      do: throw(:unmatched),
+      else: pairs
   end
+
+  # The pairs, and whether a stored item that hides something is in none.
+  defp pair_gap(items, held, _readable) when length(items) == length(held),
+    do: {Enum.zip(items, held), false}
+
+  defp pair_gap(items, held, readable),
+    do: {Enum.map(items, &{&1, nil}), hides?(held, readable)}
 
   # The edit script as `{stored, supplied}` counts, a removal and an addition
   # beside each other taken together.

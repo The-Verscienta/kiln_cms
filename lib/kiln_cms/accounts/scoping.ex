@@ -241,6 +241,32 @@ defmodule KilnCMS.Accounts.Scoping do
     do: resolve_grant(actor, subject, type_name, :field_read_grants)
 
   @doc """
+  Is the actor under a READ restriction (`field_read_grant/3`) for any type at
+  all on the subject's org? For a document whose type is no longer known by name.
+  """
+  @spec field_read_restricted?(
+          map(),
+          Ash.Query.t() | Ash.Changeset.t() | struct() | String.t() | nil
+        ) :: boolean()
+  def field_read_restricted?(actor, subject) do
+    case affiliation(actor, subject_org_id(subject)) do
+      {:member, %{status: :active} = membership} ->
+        Enum.any?([membership, role_of(membership), actor], &read_grants?/1)
+
+      :unaffiliated ->
+        read_grants?(actor)
+
+      _none ->
+        true
+    end
+  end
+
+  defp read_grants?(%{field_read_grants: grants}) when is_map(grants),
+    do: Enum.any?(grants, fn {_type, fields} -> is_list(fields) end)
+
+  defp read_grants?(_source), do: false
+
+  @doc """
   The consumer **audiences** the actor holds on the org the subject runs under
   (#337 Phase 2).
 

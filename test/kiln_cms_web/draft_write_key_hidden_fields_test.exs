@@ -320,6 +320,25 @@ defmodule KilnCMSWeb.DraftWriteKeyHiddenFieldsTest do
       assert stored(ctx.post.id) == ctx.before
     end
 
+    test "refuses an item that moved past another and hid a reference", ctx do
+      %{seen: seen} = ctx
+      fields = read!(ctx)
+      [r1, r2, r3] = Enum.map(fields["rows"], &Map.delete(&1, "_id"))
+
+      for rows <- [[r2, r1, r3], [r2, Map.put(r1, "link", seen.id), r3]] do
+        resp = update(ctx.key, ctx.post, %{custom_fields: Map.put(fields, "rows", rows)})
+        assert refused?(resp)
+        assert refusal_text(resp) =~ "send each item with its _id"
+        assert stored(ctx.post.id) == ctx.before
+      end
+
+      # With their ids they may move.
+      [r1, r2, r3] = fields["rows"]
+      moved = write!(ctx, Map.put(fields, "rows", [r2, r1, r3]))
+      assert for(row <- moved["rows"], do: row["note"]) == ~w(r2 r1 r3)
+      assert get_in(moved, ["rows", Access.at(1), "link", "id"]) == ctx.hidden.id
+    end
+
     test "keeps them in items it edits", ctx do
       %{hidden: hidden} = ctx
       fields = read!(ctx)

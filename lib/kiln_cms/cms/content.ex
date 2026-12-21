@@ -3004,7 +3004,8 @@ defmodule KilnCMS.CMS.Content do
           # a title, a slug and an alias are derived from them too.
           change KilnCMS.CMS.Changes.RestoreHiddenFields
           # A change of type leaves behind what the old type did not declare
-          # public. AFTER the restore, which brings the whole stored map.
+          # public, unless private in both. AFTER the restore, which brings the
+          # whole stored map.
           change KilnCMS.CMS.Changes.LeaveOldTypeFields
           # Clearing the slug regenerates it from the title — see `:create`.
           # A type's `title_template` owns the title (#2287); BEFORE the slug,
@@ -3148,7 +3149,8 @@ defmodule KilnCMS.CMS.Content do
           # a title, a slug and an alias are derived from them too.
           change KilnCMS.CMS.Changes.RestoreHiddenFields
           # A change of type leaves behind what the old type did not declare
-          # public. AFTER the restore, which brings the whole stored map.
+          # public, unless private in both. AFTER the restore, which brings the
+          # whole stored map.
           change KilnCMS.CMS.Changes.LeaveOldTypeFields
           # Clearing the slug regenerates it from the title — see `:create`.
           # A type's `title_template` owns the title (#2287); BEFORE the slug,
