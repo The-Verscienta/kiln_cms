@@ -76,6 +76,9 @@ Every summary line below that was shortened links to its own entry there.
 - **Renaming an inactive form that has a closed message now warns that links and embeds using the old address no longer work, as it does for an active form; it said only "Saved.".**
   ([#3983](https://github.com/The-Verscienta/kiln_cms/pull/3983), closes [#3894](https://github.com/The-Verscienta/kiln_cms/issues/3894) · [long form](docs/changelog/unreleased.md#closed-form-rename-warning))
 
+- **The IndexNow page's Dropped count now gives both reasons a URL is dropped: it waited more than a week, or its host is no longer the site's.**
+  ([#3985](https://github.com/The-Verscienta/kiln_cms/pull/3985), closes [#3895](https://github.com/The-Verscienta/kiln_cms/issues/3895) · [long form](docs/changelog/unreleased.md#indexnow-dropped-reasons))
+
 ## [1.18.0] - 2026-12-21
 
 Long form: [docs/changelog/v1.18.0.md](docs/changelog/v1.18.0.md) —
