@@ -1,7 +1,8 @@
 defmodule KilnCMS.CMS.HiddenReferencesTest do
   @moduledoc """
-  `HiddenReferences.carry/4` on lists far longer than a field takes: the
-  payload is compared before anything has judged its length.
+  `HiddenReferences.carry/4` on its own: lists far longer than a field takes,
+  compared before anything has judged their length, and items only some of which
+  carry an id.
   """
   use ExUnit.Case, async: true
 
@@ -35,6 +36,22 @@ defmodule KilnCMS.CMS.HiddenReferencesTest do
 
       assert {_supplied, [%{name: "rows"}]} = carry(rows(max), [sent | more.(limit)], [held], [])
     end
+  end
+
+  test "an item that names itself never takes over another item's reference" do
+    [a, b] = for _n <- 1..2, do: Ash.UUID.generate()
+
+    held = %{"_type" => "row", "_id" => a, "link" => snapshot(Ash.UUID.generate())}
+    other = %{"_type" => "row", "_id" => b, "note" => "b"}
+    edited = %{other | "note" => "b, edited"}
+    new = %{"_type" => "row", "note" => "new"}
+
+    # `held` is gone, `other` edited and an item without an id added.
+    assert {_supplied, [%{name: "rows"}]} = carry(rows(nil), [edited, new], [held, other], [])
+
+    # With nothing hidden in the item it is no matter.
+    assert {%{"rows" => [^edited, ^new]}, []} =
+             carry(rows(nil), [edited, new], [Map.delete(held, "link"), other], [])
   end
 
   test "a long list of references costs in proportion to its length" do

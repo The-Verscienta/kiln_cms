@@ -194,9 +194,18 @@ defmodule KilnCMS.CMS.HiddenReferences do
         {pairs, {supplied, stored, lost? or lost_here?}}
       end)
 
-    if lost? and Enum.any?(pairs, fn {_item, held} -> is_nil(held) end),
-      do: throw(:unmatched),
-      else: pairs
+    if (lost? and Enum.any?(pairs, fn {_item, held} -> is_nil(held) end)) or
+         Enum.any?(pairs, &other_item?(&1, readable)),
+       do: throw(:unmatched),
+       else: pairs
+  end
+
+  # In a payload that names only some items, a pair whose ids say it is not one.
+  defp other_item?({_item, nil}, _readable), do: false
+
+  defp other_item?({item, held}, readable) do
+    id = item_id(item)
+    is_binary(id) and id != item_id(held) and hides?(held, readable)
   end
 
   # The pairs, and whether a stored item that hides something is in none.
