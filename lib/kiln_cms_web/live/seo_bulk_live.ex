@@ -31,6 +31,8 @@ defmodule KilnCMSWeb.SeoBulkLive do
   """
   use KilnCMSWeb, :live_view
 
+  @behaviour KilnCMSWeb.RoleExpiry
+
   alias KilnCMS.Accounts
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.CMS.WorkingCopy
@@ -98,6 +100,65 @@ defmodule KilnCMSWeb.SeoBulkLive do
      |> assign(:offset, 0)
      |> load_page([])}
   end
+
+  # The temporary role this page was opened with has ended, and the one that is
+  # left still opens the route (`KilnCMSWeb.RoleExpiry`). A table with nothing
+  # typed joins again. One with unsaved rows stays open: the page of the list it
+  # is on is held by this process alone, so after a join the client would send
+  # its rows back to the first page, which has others. Its rows are read again
+  # as the person who is left, and keep what that person may still write.
+  @impl KilnCMSWeb.RoleExpiry
+  def role_ended(socket) do
+    %{current_user: actor, current_org: org, descriptor: descriptor} = socket.assigns
+    types = ListScope.types(actor, org.id)
+
+    cond do
+      not dirty?(socket) -> :rejoin
+      not offered?(types, descriptor) -> {:leave, {:type, ListScope.type_value(descriptor)}}
+      true -> socket |> assign(:actor, actor) |> assign(:types, types) |> take_role()
+    end
+  end
+
+  defp offered?(types, descriptor),
+    do: Enum.any?(types, &(ListScope.type_value(&1) == ListScope.type_value(descriptor)))
+
+  defp take_role(socket) do
+    %{descriptor: descriptor, actor: actor, current_org: org, row_ids: ids} = socket.assigns
+    writable_fields = Bulk.writable_fields(actor, org, descriptor)
+
+    fresh =
+      descriptor
+      |> ContentTypes.list!([query: [filter: [id: [in: ids]]]] ++ opts(socket))
+      |> Map.new(&{&1.id, &1})
+
+    rows =
+      for id <- ids, record = fresh[id], into: %{} do
+        row = socket.assigns.rows[id]
+        {id, retake(row, new_row(record, descriptor, actor, org, row.keyset), writable_fields)}
+      end
+
+    socket =
+      socket.assigns.suggesting
+      |> Enum.reduce(socket, &cancel_async(&2, {:suggest, &1}))
+      |> assign(:writable_fields, writable_fields)
+      |> assign(:row_ids, Enum.filter(ids, &is_map_key(rows, &1)))
+      |> assign(:rows, rows)
+
+    # Every typed row may have been one they can no longer read or write.
+    if dirty?(socket), do: {:ok, socket}, else: :rejoin
+  end
+
+  # What was typed in `row`, on the row as read now. One saved elsewhere since
+  # says so, as its Save would have.
+  defp retake(row, %{writable?: true} = fresh, writable_fields) do
+    kept = take_edits(fresh, changes(row), writable_fields)
+
+    if changes(kept) != %{} and row.snapshot != fresh.snapshot,
+      do: %{kept | status: :stale},
+      else: kept
+  end
+
+  defp retake(_row, fresh, _writable_fields), do: fresh
 
   # The type is always one of the actor's authorable types: a `?type=` naming
   # anything else (another site's type, one outside `editable_types`) falls
@@ -285,6 +346,10 @@ defmodule KilnCMSWeb.SeoBulkLive do
   end
 
   @impl true
+  # Stopped because the role that asked for it ended (`take_role/1`).
+  def handle_async({:suggest, id}, {:exit, {:shutdown, :cancel}}, socket),
+    do: {:noreply, update(socket, :suggesting, &MapSet.delete(&1, id))}
+
   def handle_async({:suggest, id}, result, socket) do
     socket = update(socket, :suggesting, &MapSet.delete(&1, id))
 

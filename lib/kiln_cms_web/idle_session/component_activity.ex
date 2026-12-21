@@ -12,6 +12,10 @@ defmodule KilnCMSWeb.IdleSession.ComponentActivity do
   tells the LiveView process (a component runs inside it) that the person did
   something, and the LiveView's idle hook notes the use, throttled as usual.
 
+  The same wrapper drops an event that arrives once a temporary role behind the
+  page has ended (`KilnCMSWeb.RoleExpiry.component_event?/0`), for the same
+  reason: no LiveView hook sees it.
+
   A component that defines no `handle_event/3` is left alone. Every Kiln
   component goes through `use KilnCMSWeb, :live_component`, never
   `use Phoenix.LiveComponent` directly; `KilnCMSWeb.IdleSession.ComponentActivityTest`
@@ -32,7 +36,10 @@ defmodule KilnCMSWeb.IdleSession.ComponentActivity do
         @impl Phoenix.LiveComponent
         def handle_event(event, params, socket) do
           KilnCMSWeb.IdleSession.component_event(event)
-          super(event, params, socket)
+
+          if KilnCMSWeb.RoleExpiry.component_event?(),
+            do: super(event, params, socket),
+            else: {:noreply, socket}
         end
       end
     end

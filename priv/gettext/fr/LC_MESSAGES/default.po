@@ -8587,6 +8587,12 @@ msgstr "Impossible de déplacer cette tâche."
 msgid "Couldn't move that to trash. It may already be gone."
 msgstr "Impossible de le placer dans la corbeille. Il a peut-être déjà été supprimé."
 
+#: lib/kiln_cms_web/live/in_context_edit_live.ex
+#: lib/kiln_cms_web/live/presentation_live.ex
+#, elixir-autogen, elixir-format
+msgid "Couldn't open this content just now. Please try again in a moment."
+msgstr "Impossible d'ouvrir ce contenu pour le moment. Veuillez réessayer dans un instant."
+
 #: lib/kiln_cms_web/live/webhook_live.ex
 #, elixir-autogen, elixir-format
 msgid "Couldn't ping that webhook."
@@ -30702,6 +30708,11 @@ msgstr "Ce contenu a été modifié ailleurs. Rechargez avant d'enregistrer."
 msgid "This content changed elsewhere. Reload to get the latest before saving."
 msgstr "Ce contenu a été modifié ailleurs. Rechargez pour obtenir la dernière version avant d'enregistrer."
 
+#: lib/kiln_cms_web/live/presentation_live.ex
+#, elixir-autogen, elixir-format
+msgid "This content exists in more than one language (%{locales}). Add the one you want to the end of the Presentation address, for example ?locale=%{example}."
+msgstr "Ce contenu existe en plusieurs langues (%{locales}). Ajoutez celle que vous voulez à la fin de l'adresse de Présentation, par exemple ?locale=%{example}."
+
 #: lib/kiln_cms_web/live/in_context_edit_live.ex
 #, elixir-autogen, elixir-format
 msgid "This content exists in more than one language. Open it from its editor and choose Visual there."
@@ -33488,6 +33499,11 @@ msgstr "Était verrouillé"
 
 #: lib/kiln_cms_web/components/layouts.ex
 #, elixir-autogen, elixir-format
+msgid "We can't check your access right now. Nothing is being saved until we can, so keep this page open."
+msgstr "Nous ne pouvons pas vérifier votre accès pour le moment. Rien n’est enregistré d’ici là : gardez cette page ouverte."
+
+#: lib/kiln_cms_web/components/layouts.ex
+#, elixir-autogen, elixir-format
 msgid "We can't find the internet"
 msgstr "Connexion Internet introuvable"
 
@@ -35247,6 +35263,11 @@ msgstr "Votre site n'a pas encore de page d'accueil."
 #, elixir-autogen, elixir-format
 msgid "Your site is ready — sign in with the account you just created. A draft home page is waiting for you."
 msgstr "Votre site est prêt — connectez-vous avec le compte que vous venez de créer. Un brouillon de page d'accueil vous attend."
+
+#: lib/kiln_cms_web/role_expiry.ex
+#, elixir-autogen, elixir-format
+msgid "Your temporary access has ended."
+msgstr "Votre accès temporaire a pris fin."
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format

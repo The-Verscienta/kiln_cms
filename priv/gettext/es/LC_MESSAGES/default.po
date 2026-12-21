@@ -8587,6 +8587,12 @@ msgstr "No se pudo mover esa tarea."
 msgid "Couldn't move that to trash. It may already be gone."
 msgstr "No se pudo mover a la papelera. Puede que ya no exista."
 
+#: lib/kiln_cms_web/live/in_context_edit_live.ex
+#: lib/kiln_cms_web/live/presentation_live.ex
+#, elixir-autogen, elixir-format
+msgid "Couldn't open this content just now. Please try again in a moment."
+msgstr "No se puede abrir este contenido en este momento. Inténtelo de nuevo en unos instantes."
+
 #: lib/kiln_cms_web/live/webhook_live.ex
 #, elixir-autogen, elixir-format
 msgid "Couldn't ping that webhook."
@@ -30702,6 +30708,11 @@ msgstr "Este contenido cambió en otro lugar. Recargue antes de guardar."
 msgid "This content changed elsewhere. Reload to get the latest before saving."
 msgstr "Este contenido cambió en otro lugar. Recargue para obtener la última versión antes de guardar."
 
+#: lib/kiln_cms_web/live/presentation_live.ex
+#, elixir-autogen, elixir-format
+msgid "This content exists in more than one language (%{locales}). Add the one you want to the end of the Presentation address, for example ?locale=%{example}."
+msgstr "Este contenido existe en más de un idioma (%{locales}). Añade el que quieras al final de la dirección de Presentación, por ejemplo ?locale=%{example}."
+
 #: lib/kiln_cms_web/live/in_context_edit_live.ex
 #, elixir-autogen, elixir-format
 msgid "This content exists in more than one language. Open it from its editor and choose Visual there."
@@ -33488,6 +33499,11 @@ msgstr "Estaba bloqueado"
 
 #: lib/kiln_cms_web/components/layouts.ex
 #, elixir-autogen, elixir-format
+msgid "We can't check your access right now. Nothing is being saved until we can, so keep this page open."
+msgstr "No podemos comprobar su acceso ahora mismo. No se guarda nada hasta que podamos, así que mantenga esta página abierta."
+
+#: lib/kiln_cms_web/components/layouts.ex
+#, elixir-autogen, elixir-format
 msgid "We can't find the internet"
 msgstr "No encontramos conexión a Internet"
 
@@ -35247,6 +35263,11 @@ msgstr "Tu sitio todavía no tiene página de inicio."
 #, elixir-autogen, elixir-format
 msgid "Your site is ready — sign in with the account you just created. A draft home page is waiting for you."
 msgstr "Tu sitio está listo: inicia sesión con la cuenta que acabas de crear. Un borrador de página de inicio te está esperando."
+
+#: lib/kiln_cms_web/role_expiry.ex
+#, elixir-autogen, elixir-format
+msgid "Your temporary access has ended."
+msgstr "Su acceso temporal ha terminado."
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format

@@ -515,6 +515,10 @@ defmodule KilnCMS.Cache do
   @spec archived_type_names_key(Ash.UUID.t()) :: String.t()
   def archived_type_names_key(org_id), do: "content_types:archived_names:#{org_id}"
 
+  @doc "Cache key for a site's archived type names by definition id (`KilnCMS.CMS.ContentTypes.grant_key/2`) — busted with the type registry."
+  @spec archived_types_key(Ash.UUID.t()) :: String.t()
+  def archived_types_key(org_id), do: "content_types:archived_types:#{org_id}"
+
   @doc "Cache key for a site's private fields (`KilnCMS.CMS.PrivateFields`) — busted with the type registry."
   @spec private_fields_key(Ash.UUID.t()) :: String.t()
   def private_fields_key(org_id), do: "content_types:private_fields:#{org_id}"
@@ -584,6 +588,7 @@ defmodule KilnCMS.Cache do
         [
           type_registry_key(org_id),
           archived_type_names_key(org_id),
+          archived_types_key(org_id),
           name_fields_key(org_id),
           private_fields_key(org_id),
           calendar_types_key(org_id),

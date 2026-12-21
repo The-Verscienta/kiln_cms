@@ -26,7 +26,7 @@ A historical `json` body has no `updated_at`, unlike a live one: version history
 does not record it, and today's value would be wrong for that date. Use
 `x-kiln-published-at` instead.
 
-`400 invalid_as_of` for an unparseable date, and two distinct 404s:
+`400 invalid_as_of` for an unparseable date, and three distinct 404s:
 
 - `not_published` — nothing had been published by that moment.
 - `withdrawn` — it *had* been published, but was unpublished or archived
@@ -101,6 +101,33 @@ feature is about *when*; it widens nothing else.
   Version tracking records every attribute on create, defaults included, so
   this only affects history older than the `audience` column itself.
 
+## Custom fields in a historical read
+
+A historical `json` body carries `custom_fields` as they were stored then, under
+the names the fields had then: a field renamed since appears under its old name.
+Which of them may be shown is decided by the fields as they are **today**, for an
+anonymous reader. A value is left out when:
+
+- its field is private today, whatever it was then or was called then;
+- its field has been deleted. Nothing records whether a deleted field was
+  private;
+- the name has belonged to more than one field and Kiln can't tell whose value
+  it is: a public and a private field have both had the name, the value was
+  stored before the field that has the name now was created, or the same
+  document held values under two names of one field;
+- the document had another type when the value was stored, and the field was
+  private in that type.
+
+**A renamed field needs care.** The date of a rename isn't recorded, so a value
+stored under the field's current name counts as its own only from the last time
+the field's definition was changed. Editing the definition again, its label for
+example, moves that date: values stored under the current name before the edit
+disappear from historical reads. The field shows again only for dates after the
+document's custom fields have next been changed and the document published again.
+
+So a missing key means "not shown", not "empty then". An admin, or an editor who
+may read the field, can see the stored values in the document's history.
+
 ## Dynamic (D17) types
 
 Dynamic types are served too, under their public type name. They need no
@@ -112,9 +139,9 @@ The **collection index** does need care: every dynamic type shares the
 `KilnCMS.CMS.Entry` table, so an unscoped historical index for one type would
 list every other type's documents. `index/4` takes a `:type_definition_id` and
 scopes on the **source row**, not the version `changes` map — a publish or
-unpublish version carries no `type_definition_id` in its diff (only the create
-version does), and the source row is the authority anyway since a document
-can't change type.
+unpublish version carries no `type_definition_id` in its diff (only the versions
+that set the type do). An entry that has changed type since is therefore listed
+under the type it has now, for every date.
 
 Because the governance dashboard's "View as of then" links no longer have to
 be suppressed for dynamic entries, every publish row in a trail now links to

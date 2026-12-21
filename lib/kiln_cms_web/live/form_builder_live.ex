@@ -16,6 +16,8 @@ defmodule KilnCMSWeb.FormBuilderLive do
   """
   use KilnCMSWeb, :live_view
 
+  @behaviour KilnCMSWeb.RoleExpiry
+
   alias KilnCMS.CMS
   alias KilnCMS.CMS.Conditions
   alias KilnCMS.CMS.Errors.FormEntryLimit
@@ -158,6 +160,24 @@ defmodule KilnCMSWeb.FormBuilderLive do
          socket
          |> put_flash(:error, gettext("That form doesn't exist."))
          |> push_navigate(to: ~p"/editor/forms")}
+    end
+  end
+
+  # A platform role has ended for someone who is still an admin of this site
+  # (`KilnCMSWeb.RoleExpiry`; without that the page leaves). It stays open rather
+  # than joining again because what is typed into the tabs not on screen is held
+  # by this process alone (`@form_draft`). Nothing here is drawn for a platform
+  # admin alone.
+  @impl KilnCMSWeb.RoleExpiry
+  def role_ended(socket) do
+    %{form: form, current_user: actor, current_org: org} = socket.assigns
+
+    case KilnCMSWeb.RoleExpiry.reread(fn ->
+           CMS.get_form(form.id, actor: actor, tenant: org)
+         end) do
+      {:ok, _form} -> {:ok, assign(socket, :actor, actor)}
+      :undecided -> :undecided
+      {:error, _refused} -> {:leave, :admin}
     end
   end
 
