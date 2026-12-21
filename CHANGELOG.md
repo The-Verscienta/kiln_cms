@@ -61,6 +61,18 @@ Long form: [docs/changelog/unreleased.md](docs/changelog/unreleased.md) —
 the Unreleased entries as they were written when each change merged.
 Every summary line below that was shortened links to its own entry there.
 
+### Upgrade notes
+
+- **`GET /api/visual-editing/:type/:slug` without `?locale=` now answers `200` when a slug's only readable variant is in another language than the default; it was a `404`. Send `?locale=`, or compare the response's `locale` with the page's language.**
+  Several variants and no default is `404` `ambiguous_locale` (was `not_found`); a database outage is `503` (was `404`). No migration.
+  ([#3987](https://github.com/The-Verscienta/kiln_cms/pull/3987), closes [#3886](https://github.com/The-Verscienta/kiln_cms/issues/3886) · [long form](docs/changelog/unreleased.md#visual-editing-locale-answers))
+
+### Fixed
+
+- **The Presentation console opens a slug that exists in only one language, and asks for `?locale=` when you can read several, instead of opening only the default locale's. A second site's own content types open there too.**
+  Add `?locale=` to bookmarks and to links your front end builds. A database outage no longer reads as "No such content to edit."
+  ([#3987](https://github.com/The-Verscienta/kiln_cms/pull/3987), closes [#3886](https://github.com/The-Verscienta/kiln_cms/issues/3886) · [long form](docs/changelog/unreleased.md#presentation-only-variant))
+
 ## [1.18.0] - 2026-12-21
 
 Long form: [docs/changelog/v1.18.0.md](docs/changelog/v1.18.0.md) —
