@@ -936,7 +936,7 @@ holds nobody
 
 **Your own Oban `queues:` list.** A deployment that builds Oban's `queues:`
 itself rather than keeping `config/config.exs`'s must add each queue a
-release introduces, or that queue's jobs are accepted and never run. Six
+release introduces, or that queue's jobs are accepted and never run. Seven
 are easy to miss because nothing visible waits on them:
 
 - `backup_steps: 1` (1.9): every in-app backup step. Without it a backup
@@ -963,6 +963,11 @@ are easy to miss because nothing visible waits on them:
   it no page is ever looked at. Add it even if no read-back target is approved:
   the sweep is queued every ten minutes on every install, and those jobs would
   pile up.
+- `media_maintenance: 1`: the hourly sweep that asks again for the poster,
+  duration or variants of media whose processing met a storage outage
+  ([Media pipeline](media-pipeline.md#after-a-storage-outage)). Without it one
+  sweep job waits for ever, and such an item stays without them until you
+  [ask by hand](media-pipeline.md#process-media-again-by-hand).
 
 `backup_operations` and `readback` are concurrency 3 and the rest 1; if you size
 `POOL_SIZE` as the sum of queue limits plus web traffic, add that many. The per-directory backup queues,
@@ -971,6 +976,16 @@ connection for the one each node runs;
 [Which node runs a step](backups.md#which-node-runs-a-step)). A plugin that already declares a queue of the
 same name turns `mix kiln.plugins.doctor` red
 ([overlay-contract.md](overlay-contract.md)).
+
+**Media processed during a storage outage before the upgrade.** The upgrade
+that adds the `media_maintenance` queue (#3295) starts recording which media
+items still need their poster, duration or variants. Items from before it have
+no such record, so the hourly sweep skips them. If storage was ever
+unavailable while files were being uploaded, run
+`mix kiln.media.reprocess_av` (audio and video) and
+`mix kiln.media.regenerate_variants` (images) once every node runs the new
+release. The commands for a release, and for several sites, are in
+[Process media again by hand](media-pipeline.md#process-media-again-by-hand).
 
 **Reporting access.** BI tools read published content through the
 `kiln_reporting_v1` views with a read-only role that

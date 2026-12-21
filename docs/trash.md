@@ -167,7 +167,7 @@ file (one with an audience other than public), or an upload trashed while
 Kiln still held it for its metadata strip, the original is in private
 storage, and that goes too (#3067). If that last delete fails, the file is
 still reported as deleted and the error log names the stored file to remove
-by hand ([Orphaned private blobs](media-pipeline.md#orphaned-private-blobs-no-sweep-by-design)).
+by hand, and the store it is in ([Orphaned private blobs](media-pipeline.md#orphaned-private-blobs-no-sweep-by-design)).
 If someone restored the file after your list loaded, the file and everything
 stored for it stay, including a file that was trashed while its upload was still being
 processed. **Restore** there likewise acts only on a file still in the
