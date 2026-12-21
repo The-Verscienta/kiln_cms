@@ -620,6 +620,8 @@ by themselves:
 | *A field's type is being changed. Wait until that is done, then try again.* | You used another control on the page during the change. |
 | `can't be changed: the field holds unique values, and 1 value would be shared by several records as the new type. Make them distinct first` | The field is unique, and two values become the same (`05` and `5` as integers). Edit one of them first. |
 
+<a id="change-a-type-from-code"></a>
+
 #### Change a type from code
 
 `KilnCMS.CMS.update_field_definition/3` converts the values in the same way. It
