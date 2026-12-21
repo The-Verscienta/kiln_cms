@@ -451,7 +451,9 @@ defmodule KilnCMS.FixturePlugin.FieldTypes.Shapeshifter do
   write path refuses a list item that is not one string or number, rather
   than storing it. Its `json_schema/1` is an `anyOf` with a `null` member,
   for the schema export's item normaliser. Its `graphql_kind/1` raises for a
-  field named `kaboom…` (#3884): a list whose kind cannot be told.
+  field named `kaboom…` (#3884): a list whose kind cannot be told. Its `cast/2`
+  raises for `!raise`, throws for `!throw` and breaks its contract for
+  `!contract`.
   """
   use Kiln.FieldType
 
@@ -468,6 +470,9 @@ defmodule KilnCMS.FixturePlugin.FieldTypes.Shapeshifter do
 
   @impl Kiln.FieldType
   def cast("{" <> _rest = value, _definition), do: {:ok, %{"raw" => value}}
+  def cast("!raise", _definition), do: raise("plugin cast blew up")
+  def cast("!throw", _definition), do: throw(:plugin_cast)
+  def cast("!contract", _definition), do: :not_a_cast
   def cast(value, _definition), do: {:ok, value |> to_string() |> String.trim()}
 end
 

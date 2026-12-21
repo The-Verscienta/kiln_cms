@@ -146,6 +146,21 @@ defmodule KilnCMS.CMS.RaisingFieldKindTest do
     assert gql_error!(%{"f" => Jason.encode!(%{list => %{"eq" => "{x"}})}) =~ @refused
   end
 
+  test "a list operand its type's cast/2 fails on is refused, never a 500", ctx do
+    failed = ~s(custom field "#{ctx.list}" can't be compared with this value)
+
+    for value <- ["!raise", "!throw", "!contract"] do
+      for op <- ["has", "has_none"] do
+        assert {400, %{"errors" => [error]}} =
+                 json_api("custom_filter[#{ctx.list}][#{op}]=#{value}")
+
+        assert error["detail"] =~ failed
+      end
+
+      assert gql_error!(%{"f" => Jason.encode!(%{ctx.list => %{"eq" => value}})}) =~ failed
+    end
+  end
+
   test "typed GraphQL reads serve the value as JSON", ctx do
     query = """
     query ($slug: String!, $name: String!, $names: [String!]!) {
