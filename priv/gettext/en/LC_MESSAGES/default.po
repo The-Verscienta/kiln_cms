@@ -33488,6 +33488,11 @@ msgstr ""
 
 #: lib/kiln_cms_web/components/layouts.ex
 #, elixir-autogen, elixir-format
+msgid "We can't check your access right now. Nothing is being saved until we can, so keep this page open."
+msgstr ""
+
+#: lib/kiln_cms_web/components/layouts.ex
+#, elixir-autogen, elixir-format
 msgid "We can't find the internet"
 msgstr ""
 

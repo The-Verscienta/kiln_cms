@@ -118,6 +118,37 @@ defmodule KilnCMSWeb.ContentEditorBodyUploadTest do
   end
 
   describe "paste / drop into a rich-text block" do
+    # `KilnCMSWeb.RoleExpiry`: the read that would tell fails, and later works.
+    test "a picture that arrives while nobody can say who may stay waits for the answer",
+         %{conn: conn} do
+      admin = authed_user(:admin)
+      pg = page(admin)
+      user = authed_user(:editor)
+      expires_at = DateTime.add(DateTime.utc_now(), 4, :second)
+      Ash.Seed.update!(user, %{granted_role: :admin, granted_role_expires_at: expires_at})
+      {lv, _html} = open(conn, user, pg)
+
+      read_from = fn id ->
+        :sys.replace_state(lv.pid, fn state ->
+          update_in(state.socket.assigns.record, &%{&1 | id: id})
+        end)
+      end
+
+      read_from.("not an id")
+      Process.sleep(max(DateTime.diff(expires_at, DateTime.utc_now(), :millisecond), 0) + 50)
+      assert_push_event(lv, "kiln:undecided", _payload)
+
+      lv |> png_input("late.png") |> render_upload("late.png")
+      render(lv)
+      assert CMS.list_media_items!(actor: admin) == []
+
+      read_from.(pg.id)
+      send(lv.pid, :kiln_role_expiry_again)
+      render(lv)
+      render(lv)
+      assert [%{filename: "late.png"}] = CMS.list_media_items!(actor: admin)
+    end
+
     test "a dropped image stands in the list while it uploads, then becomes an image block after its anchor",
          %{conn: conn} do
       admin = authed_user(:admin)

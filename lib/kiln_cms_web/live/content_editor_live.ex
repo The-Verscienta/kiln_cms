@@ -80,6 +80,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
   alias KilnCMSWeb.IdleSession
   alias KilnCMSWeb.InlineEditing
   alias KilnCMSWeb.Presence
+  alias KilnCMSWeb.RoleExpiry
   alias KilnCMSWeb.VersionDiffComponents
 
   import KilnCMSWeb.ContentEditor.BlockParams
@@ -250,7 +251,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # from the saved record, and typing the old one had received goes with it.
   # Everything the role decided is worked out again here instead
   # (`take_role/2`), and the form is left alone.
-  @impl KilnCMSWeb.RoleExpiry
+  @impl RoleExpiry
   def role_ended(%{assigns: %{record: nil} = assigns}) do
     if NewDraft.may_author?(assigns.current_user, assigns.current_org.id, assigns.content_type),
       do: :rejoin,
@@ -274,8 +275,14 @@ defmodule KilnCMSWeb.ContentEditorLive do
     end
   end
 
+  # The form, as after a reconnect (`recover_form/3`). An unsaved new document
+  # joins again whatever it dropped, and its form comes with it.
+  @impl RoleExpiry
+  def resend_event(%{assigns: %{record: nil}}), do: nil
+  def resend_event(_socket), do: "recover_form"
+
   defp reread(kind, id, actor, org),
-    do: KilnCMSWeb.RoleExpiry.reread(fn -> fetch(kind, id, actor, org) end)
+    do: RoleExpiry.reread(fn -> fetch(kind, id, actor, org) end)
 
   # `current` is the record as the role that is left reads it. It becomes
   # `@record` only while it is the version the form was built from, since
@@ -317,17 +324,20 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # A value typed into a custom field the ended role alone could write: a save
   # is refused whole for one such field, and its input is gone.
   defp drop_withheld_edits(socket) do
-    withheld = socket.assigns.hidden_fields ++ socket.assigns.read_only_fields
+    params = AshPhoenix.Form.params(socket.assigns.form)
 
-    with %{"custom_fields" => %{} = custom} = params <-
-           AshPhoenix.Form.params(socket.assigns.form),
-         kept when kept != custom <- Map.drop(custom, withheld) do
-      params = Map.put(params, "custom_fields", kept)
-      assign(socket, :form, AshPhoenix.Form.validate(socket.assigns.form, params))
-    else
-      _nothing_withheld -> socket
+    case drop_withheld(params, socket) do
+      ^params -> socket
+      kept -> assign(socket, :form, AshPhoenix.Form.validate(socket.assigns.form, kept))
     end
   end
+
+  defp drop_withheld(%{"custom_fields" => %{} = custom} = params, %{assigns: assigns}) do
+    kept = Map.drop(custom, assigns.hidden_fields ++ assigns.read_only_fields)
+    %{params | "custom_fields" => kept}
+  end
+
+  defp drop_withheld(params, _socket), do: params
 
   # No URL state of its own: the one patch this view makes is the unsaved
   # editor becoming the saved one (`materialize_draft/1`), which has already
@@ -1139,6 +1149,15 @@ defmodule KilnCMSWeb.ContentEditorLive do
         socket
       ),
       do: {:noreply, socket}
+
+  # An upload that finished after a temporary role had ended (`hold_upload/2`).
+  def handle_info({:upload_done, upload, ref}, socket) do
+    case Enum.find(socket.assigns.uploads[upload].entries, &(&1.ref == ref)) do
+      nil -> {:noreply, socket}
+      entry when upload == :body_images -> handle_body_image_progress(upload, entry, socket)
+      entry -> handle_picker_image_progress(upload, entry, socket)
+    end
+  end
 
   # Last. The editor listens on topics it does not own: the collab topic of
   # every record open in a card (#3582), whose message set may grow
@@ -4992,6 +5011,19 @@ defmodule KilnCMSWeb.ContentEditorLive do
     do: {:noreply, socket}
 
   defp handle_body_image_progress(:body_images, entry, socket) do
+    if RoleExpiry.ended?(),
+      do: hold_upload(:body_images, entry, socket),
+      else: take_body_image(entry, socket)
+  end
+
+  # No hook of `RoleExpiry` sees an upload's progress, but it sees a message:
+  # it reaches `handle_info/2` once the person may stay.
+  defp hold_upload(upload, entry, socket) do
+    send(self(), {:upload_done, upload, entry.ref})
+    {:noreply, socket}
+  end
+
+  defp take_body_image(entry, socket) do
     name = entry.client_name
 
     if socket.assigns.may_write? do
@@ -5049,6 +5081,12 @@ defmodule KilnCMSWeb.ContentEditorLive do
     do: {:noreply, socket}
 
   defp handle_picker_image_progress(:picker_images, entry, socket) do
+    if RoleExpiry.ended?(),
+      do: hold_upload(:picker_images, entry, socket),
+      else: take_picker_image(entry, socket)
+  end
+
+  defp take_picker_image(entry, socket) do
     name = entry.client_name
 
     if socket.assigns.may_write? do
@@ -8035,25 +8073,45 @@ defmodule KilnCMSWeb.ContentEditorLive do
   #
   # The text of a record that no longer opens is out of reach here: the page
   # has left the editor by then.
+  #
+  # This process's own page sends the form again too, after a time in which
+  # nothing was taken in (`resend_event/1`). It is the later state of the form
+  # held here, so it is taken as it is, text that is back at the saved value
+  # included; and the panels are still open.
   defp recover_form(socket, %{"form" => params} = event, list) do
     names = UnsavedList.form_names(list)
 
     socket =
-      if only?(names, []) and list.texts == %{},
+      if only?(names, []) and list.texts == %{} and not own_page?(event, socket),
         do: socket,
         else: replay(socket, params, event, list, names)
 
     socket
     |> assign(:replayed?, true)
     |> take_change_note(event)
-    |> tell_not_replayed(params, list, names)
+    |> tell_not_replayed(params, list, names, own_page?(event, socket))
+  end
+
+  defp own_page?(event, %{assigns: %{form_nonce: nonce}}),
+    do: stamp_nonce(event["_form_version"]) == nonce
+
+  defp own_form?(event, socket),
+    do: own_page?(event, socket) and not stale_form?(event, socket)
+
+  # Another process's page, or this one's that knows of a conflict nobody told
+  # this process of (`FormFocus`).
+  defp page_in_conflict?(event, socket, names) do
+    if own_page?(event, socket),
+      do: not socket.assigns.conflict and String.ends_with?(event["_form_version"], "-"),
+      else: stale_conflict?(event, socket) and names != :all
   end
 
   defp replay(socket, params, event, list, names) do
     replayed = put_replayed(socket, params, event, list, names)
 
     cond do
-      stale_conflict?(event, socket) and names != :all -> hold_replayed(replayed, event)
+      page_in_conflict?(event, socket, names) -> hold_replayed(replayed, event)
+      own_form?(event, socket) -> mark_replayed(replayed, names)
       same_as_saved?(replayed) -> socket
       not stale_form?(event, socket) -> mark_replayed(replayed, names)
       only?(names, [list.focused]) and list.texts == %{} -> socket
@@ -8066,8 +8124,12 @@ defmodule KilnCMSWeb.ContentEditorLive do
   defp only?(names, these), do: MapSet.equal?(names, MapSet.new(these))
 
   defp put_replayed(socket, params, event, list, names) do
-    socket = socket |> stage_children(event["col_child"], names) |> stage_texts(list.texts)
-    params = params |> keep_prose(socket.assigns.form) |> posted_form(socket)
+    children = if own_page?(event, socket), do: :all, else: names
+    socket = socket |> stage_children(event["col_child"], children) |> stage_texts(list.texts)
+
+    params =
+      params |> keep_prose(socket.assigns.form) |> drop_withheld(socket) |> posted_form(socket)
+
     {params, socket} = sync_slug(params, slug_change(names, socket), socket)
 
     socket
@@ -8230,13 +8292,13 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # or view, or a half-written comment, whose state went with the old process,
   # and blocks added, removed or moved since the last save. A field of a block
   # that is gone from the record too.
-  defp tell_not_replayed(socket, params, list, names) do
+  defp tell_not_replayed(socket, params, list, names, own_page?) do
     %{form: form, block_children: children} = socket.assigns
     now = UnsavedList.structure(form, children)
 
     ids = MapSet.new(now)
 
-    if UnsavedList.closed_panel?(list) or list.structure not in [nil, now] or
+    if (UnsavedList.closed_panel?(list) and not own_page?) or list.structure not in [nil, now] or
          not Enum.all?(Map.keys(list.texts), &(&1 in ids)) or
          (names != :all and Enum.any?(names, &orphaned?(&1, params, ids))),
        do: tell_lost(socket),

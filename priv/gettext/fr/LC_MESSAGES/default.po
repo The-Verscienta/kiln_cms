@@ -33488,6 +33488,11 @@ msgstr "Était verrouillé"
 
 #: lib/kiln_cms_web/components/layouts.ex
 #, elixir-autogen, elixir-format
+msgid "We can't check your access right now. Nothing is being saved until we can, so keep this page open."
+msgstr "Nous ne pouvons pas vérifier votre accès pour le moment. Rien n’est enregistré d’ici là : gardez cette page ouverte."
+
+#: lib/kiln_cms_web/components/layouts.ex
+#, elixir-autogen, elixir-format
 msgid "We can't find the internet"
 msgstr "Connexion Internet introuvable"
 
