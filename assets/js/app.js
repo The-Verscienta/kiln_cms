@@ -27,6 +27,7 @@ import topbar from "../vendor/topbar"
 import Sortable from "../vendor/sortable"
 import {FocusTrap} from "./focus_trap"
 import {FormFocus, announceReplaced, carryFocusedValue, notePatchStart} from "./form_focus"
+import {FormUnsaved, editorPage, hasUnsaved, noteRendered} from "./form_unsaved"
 import {UtcDatetimeInput} from "./utc_datetime"
 import {initSearchShortcut} from "./search_shortcut"
 import {PasskeyEnroll, PasskeySignIn, initPasskeyStepUp} from "./passkeys"
@@ -80,6 +81,7 @@ const Hooks = {
   // Which editor field holds typing the server hasn't had (#3877) — see
   // assets/js/form_focus.js.
   FormFocus,
+  FormUnsaved,
   // Info flashes close themselves after a few seconds — see
   // assets/js/flash_auto_dismiss.js.
   FlashAutoDismiss,
@@ -321,7 +323,7 @@ const Hooks = {
       document.removeEventListener("click", this.onClick, true)
     },
     dirty() {
-      return this.el.dataset.dirty === "true"
+      return this.el.dataset.dirty === "true" || hasUnsaved(this.el)
     },
   },
   // Bridge between a UTC-stored datetime attribute and a `datetime-local`
@@ -549,6 +551,15 @@ const Hooks = {
     },
     updated() {
       if (this.editor) import("./rich_text").then(({updateField}) => updateField(this))
+    },
+    // The input the form is replayed from after a reconnect must not be behind
+    // the text (#3972), so it is written at once until then.
+    disconnected() {
+      this._offline = true
+      if (this.editor) import("./rich_text").then(({flushField}) => flushField(this))
+    },
+    reconnected() {
+      this._offline = false
     },
     destroyed() {
       this._destroyed = true
@@ -894,6 +905,8 @@ const Hooks = {
             .map(c => c.dataset.sortId)
             .filter(id => id !== undefined)
           const {sortEvent, sortField} = this.el.dataset
+          // For `FormUnsaved`: offline, the page is all that knows of the move.
+          this.el.dispatchEvent(new CustomEvent("kiln:moved", {bubbles: true}))
           this.pushEvent(sortEvent || "reorder", sortField ? {field: sortField, order} : {order})
         },
       })
@@ -959,6 +972,7 @@ const Hooks = {
             const cols = Array.from(this.el.querySelectorAll("[data-col-list]")).map(col =>
               Array.from(col.querySelectorAll("[data-child-id]")).map(c => c.dataset.childId),
             )
+            this.el.dispatchEvent(new CustomEvent("kiln:moved", {bubbles: true}))
             this.pushEvent("col_reorder", {id: blockId, cols})
           },
         }),
@@ -1164,7 +1178,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
   localStorage: localStore,
   sessionStorage: sessionStore,
-  params: {_csrf_token: csrfToken},
+  params: view => ({_csrf_token: csrfToken, ...editorPage(view)}),
   hooks: {...colocatedHooks, ...Hooks},
   dom: {
     onPatchStart: notePatchStart,
@@ -1198,6 +1212,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
       if (from.hasAttribute("data-nav-group-toggle")) markNavGroup(to)
       // A focused editor input takes a rebuilt form's value (#3877).
       if (carryFocusedValue(from, to)) announceReplaced(from.form)
+      noteRendered(from, to)
       if (from.tagName === "DETAILS") {
         const serverOpen = to.hasAttribute("open")
         const prevServerOpen = from.dataset.serverOpen

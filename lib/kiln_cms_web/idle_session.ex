@@ -49,7 +49,8 @@ defmodule KilnCMSWeb.IdleSession do
   @tracked {__MODULE__, :tracked}
 
   # Client events a hook sends without the person doing anything.
-  @automatic_events ~w(body_flushed date_cleared push_state push_unsupported rich_text_mirror unsent_field)
+  @automatic_events ~w(body_flushed date_cleared push_state push_unsupported recover_form
+                       rich_text_mirror unsent_field)
 
   # How long to wait before looking again when a check could not read the row.
   @retry_ms :timer.seconds(60)
@@ -183,7 +184,8 @@ defmodule KilnCMSWeb.IdleSession do
   persister's editor relaying text other peers typed, #3462), `unsent_field`
   (the content editor noting which field holds unsent typing, also after a
   patch or a reconnect, #3877), `date_cleared` (it saying that a patch took a
-  half-typed date away), and `push_state` / `push_unsupported` (the
+  half-typed date away), `recover_form` (LiveView replaying the editor's form
+  after a reconnect, #3972), and `push_state` / `push_unsupported` (the
   push hook reporting the browser's state when it mounts).
   """
   @spec activity_event?(String.t()) :: boolean()

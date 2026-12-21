@@ -564,10 +564,14 @@ test("typing in a page whose conflict the next process does not know is reported
 // ── Typing kept through a reconnect, sent on ────────────────────────────────
 
 const resent = async (t, saved, {value = "Alpha t", base = "Alpha", validity = {}} = {}) => {
-  const {hook, listeners, owner, focus} = reporter(t)
+  const {hook, listeners, owner, focus, sent} = reporter(t)
   hook.mounted()
   const events = []
-  const el = input(base, {form: owner, validity, dispatchEvent: e => events.push(e.type)})
+  const dispatchEvent = e => {
+    events.push(e.type)
+    sent.push(e.type)
+  }
+  const el = input(base, {form: owner, validity, dispatchEvent})
   // The rest of the form comes after it in the same patch.
   const other = input("Other", {form: owner, name: "form[slug]"})
   patch(other, "Other", {focused: el})
@@ -580,15 +584,21 @@ const resent = async (t, saved, {value = "Alpha t", base = "Alpha", validity = {
   // Not from inside the patch.
   assert.deepEqual(events, [])
   await Promise.resolve()
-  return {events, el}
+  return {events, el, sent}
 }
 
 test("typing kept over a value nobody changed is sent as an edit, once", async t => {
   assert.deepEqual((await resent(t, "Alpha")).events, ["input"])
 })
 
-test("not over one that changed, nor what the server has, nor half a number", async t => {
-  assert.deepEqual((await resent(t, "From B")).events, [])
+// The form takes it, in conflict, so that leaving the field does not lose it.
+test("typing kept over a value that changed is sent once the server knows", async t => {
+  const {events, sent} = await resent(t, "From B")
+  assert.deepEqual(events, ["input"])
+  assert.deepEqual(sent.slice(-2), [["unsent_field", "form[title]", "n-0"], "input"])
+})
+
+test("not what the server has, nor half a number", async t => {
   assert.deepEqual((await resent(t, "Alpha t")).events, [])
   assert.deepEqual((await resent(t, "Alpha", {value: "Alpha"})).events, [])
   const half = await resent(t, "", {value: "", base: "", validity: {badInput: true}})

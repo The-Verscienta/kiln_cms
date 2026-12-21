@@ -427,6 +427,8 @@ defmodule KilnCMSWeb.IdleTimeoutTest do
       refute KilnCMSWeb.IdleSession.activity_event?("unsent_field")
       # A half-typed date that a patch took away.
       refute KilnCMSWeb.IdleSession.activity_event?("date_cleared")
+      # LiveView replaying the editor's form after a reconnect (#3972).
+      refute KilnCMSWeb.IdleSession.activity_event?("recover_form")
       assert KilnCMSWeb.IdleSession.activity_event?("rich_text_body")
       assert KilnCMSWeb.IdleSession.activity_event?("save")
     end

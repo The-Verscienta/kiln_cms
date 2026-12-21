@@ -1,0 +1,446 @@
+// @ts-check
+// Typing the server had not saved when the connection dropped (#3972), in any
+// field and not only the focused one, which editor_stale_inputs.spec.js covers.
+//
+// LiveView replays the form to the process that answers a reconnect. With
+// nobody else's save in between that text goes on as if typed now; over
+// someone else's it stays on screen under the conflict banner.
+const {
+  test,
+  expect,
+  signInAsAdmin,
+  signInAsEditor,
+  newDraftPage,
+  newGuardedContext,
+  waitForLiveConnected,
+  addBlock,
+  save,
+  deleteContentById,
+  holdsAcross,
+} = require("./fixtures");
+const { controlLine } = require("./connection_line");
+
+const TITLE = 'input[name="form[title]"]';
+const SLUG = 'input[name="form[slug]"]';
+const TEXT = 'textarea[name="form[blocks][0][text]"]';
+const CITATION = 'input[name="form[blocks][0][citation]"]';
+const NESTED_TEXT = '[name^="col_child["][name$="[text]"]';
+const NESTED = 'input[name^="col_child["][name$="[citation]"]';
+
+const stamp = page => page.locator('input[name="_form_version"]').inputValue();
+const banner = page => page.locator("#edit-conflict");
+
+test.describe("text typed while the connection was down", () => {
+  let id;
+  let field;
+  let peer;
+  let line;
+
+  test.beforeEach(async ({ page, browser }) => {
+    id = null;
+    field = null;
+    peer = await newGuardedContext(browser);
+    await signInAsAdmin(page);
+    line = await controlLine(page);
+  });
+
+  test.afterEach(async ({ page }) => {
+    await peer.context.close();
+    if (id) await deleteContentById(page, "page", id);
+    if (field) {
+      await page.goto("/editor/fields?type=page");
+      await waitForLiveConnected(page);
+      const row = page.locator("li").filter({ has: page.locator(`code:text-is("${field}")`) });
+      page.once("dialog", dialog => dialog.accept());
+      await row.getByRole("button", { name: "Delete field" }).click();
+      await expect(row).toHaveCount(0);
+    }
+  });
+
+  // A saved draft with one block, open for both editors.
+  async function openPair(page, { block = "quote" } = {}) {
+    id = await newDraftPage(page);
+    await addBlock(page, block);
+    if (block === "quote") await page.fill(TEXT, "Words");
+    if (block === "columns") {
+      await page.locator('button[phx-click="col_add_child"][phx-value-type="quote"]').first().click();
+      await page.locator(NESTED_TEXT).fill("Words");
+    }
+    await page.fill(TITLE, "Before");
+    await save(page);
+    await page.reload();
+    await withoutFallback(page);
+    await signInAsEditor(peer.page);
+    await peer.page.goto(new URL(page.url()).pathname);
+  }
+
+  // Phoenix would otherwise swap a held WebSocket for longpoll, which the
+  // route does not see.
+  const withoutFallback = page =>
+    page.evaluate(() => {
+      /** @type {any} */ (window).liveSocket.socket.longPollFallbackMs = 0;
+    });
+
+  async function peerSaves(field, value) {
+    await peer.page.fill(field, value);
+    await peer.page.locator(field).blur();
+    await save(peer.page);
+  }
+
+  // What the database has, read by a page that was never part of the edit.
+  async function saved(selector) {
+    await peer.page.reload();
+    return peer.page.locator(selector).first().inputValue();
+  }
+
+  // Do `act` with the line down; back once the new process's form is there.
+  async function offline(page, act) {
+    const before = await stamp(page);
+    const restore = await line.cut();
+    await act();
+    restore();
+    await expect.poll(() => stamp(page)).not.toBe(before);
+  }
+
+  async function typeAndLeave(page, selector, text) {
+    await page.locator(selector).first().click();
+    await page.keyboard.type(text);
+    await page.keyboard.press("Tab");
+  }
+
+  for (const { name, field, block } of [
+    { name: "a block's field", field: CITATION, block: "quote" },
+    { name: "a field inside a column", field: NESTED, block: "columns" },
+  ]) {
+    test(`${name} left with Tab is saved when nobody else saved`, async ({ page }) => {
+      await openPair(page, { block });
+      await offline(page, () => typeAndLeave(page, field, "Typed offline"));
+
+      await expect(page.locator(field)).toHaveValue("Typed offline");
+      await expect.poll(() => saved(field)).toBe("Typed offline");
+      await expect(page.locator(field)).toHaveValue("Typed offline");
+      await expect(banner(page)).toHaveCount(0);
+      await expect(page.locator("#flash-error")).toHaveCount(0);
+    });
+
+    test(`${name} left with Tab is held when a co-editor saved meanwhile`, async ({ page }) => {
+      await openPair(page, { block });
+      await offline(page, async () => {
+        await typeAndLeave(page, field, "Typed offline");
+        await peerSaves(TITLE, "Title by B");
+      });
+
+      await expect(banner(page)).toBeVisible();
+      await holdsAcross(page, () => page.locator(field).inputValue(), "Typed offline", {
+        windowMs: 2500,
+      });
+      expect(await saved(field)).toBe("");
+      expect(await saved(TITLE)).toBe("Title by B");
+    });
+  }
+
+  const settings = async page => {
+    await waitForLiveConnected(page);
+    await page.locator("#inspector-tab-settings").click();
+    await expect(page.locator(SLUG)).toBeVisible();
+  };
+  const dirty = (page, is) =>
+    expect(page.locator("#page-editor")).toHaveAttribute("data-dirty", String(is));
+
+  test("a choice and a ticked box are saved", async ({ page }) => {
+    await openPair(page);
+    await settings(page);
+    const audience = page.locator('select[name="form[audience]"]');
+    const noindex = page.locator('input[name="form[noindex]"][type="checkbox"]');
+    const other = await audience.locator("option:not([value=public])").first().getAttribute("value");
+    await offline(page, async () => {
+      await audience.selectOption(other);
+      await noindex.check();
+    });
+
+    await expect.poll(() => saved('select[name="form[audience]"]')).toBe(other);
+    await expect(
+      peer.page.locator('input[name="form[noindex]"][type="checkbox"]'),
+    ).toBeChecked();
+    await expect(banner(page)).toHaveCount(0);
+  });
+
+  test("text that was sent and not saved yet is saved after all", async ({ page }) => {
+    await openPair(page);
+    await offline(page, async () => {});
+    await typeAndLeave(page, CITATION, "Sent");
+    await dirty(page, true);
+    await offline(page, async () => {});
+
+    await expect(page.locator(CITATION)).toHaveValue("Sent");
+    await expect.poll(() => saved(CITATION)).toBe("Sent");
+    await expect(banner(page)).toHaveCount(0);
+  });
+
+  test("text saved before the drop is not saved again", async ({ page }) => {
+    await openPair(page);
+    await typeAndLeave(page, CITATION, "Saved");
+    await dirty(page, true);
+    await dirty(page, false);
+    await offline(page, async () => {});
+
+    await holdsAcross(
+      page,
+      () => page.locator("#page-editor").getAttribute("data-dirty"),
+      "false",
+      { windowMs: 2500 },
+    );
+    await expect(page.locator(CITATION)).toHaveValue("Saved");
+    await expect(banner(page)).toHaveCount(0);
+  });
+
+  test("text outlives two drops in a row", async ({ page }) => {
+    await openPair(page);
+    await offline(page, () => typeAndLeave(page, CITATION, "Typed offline"));
+    await offline(page, () => typeAndLeave(page, TITLE, " and after"));
+
+    await expect.poll(() => saved(CITATION)).toBe("Typed offline");
+    expect(await saved(TITLE)).toContain(" and after");
+    await expect(banner(page)).toHaveCount(0);
+  });
+
+  test("a held conflict and its text outlive another drop", async ({ page }) => {
+    await openPair(page);
+    await offline(page, async () => {
+      await typeAndLeave(page, CITATION, "Typed offline");
+      await peerSaves(TITLE, "Title by B");
+    });
+    await expect(banner(page)).toBeVisible();
+    await typeAndLeave(page, TEXT, "More");
+    await offline(page, async () => {});
+
+    await expect(banner(page)).toBeVisible();
+    await expect(page.locator(CITATION)).toHaveValue("Typed offline");
+    await expect(page.locator(TEXT)).toHaveValue(/More/);
+    expect(await saved(CITATION)).toBe("");
+
+    // The message that came with the banner lies over its button.
+    await page.locator("#flash-group").getByRole("button", { name: "close" }).first().click();
+    page.once("dialog", dialog => dialog.accept());
+    await page.getByRole("button", { name: "Reload latest" }).click();
+    await expect(page.locator(TITLE)).toHaveValue("Title by B");
+    await expect(page.locator(CITATION)).toHaveValue("");
+  });
+
+  // The old process lives on after the line went quiet, and saves what it had.
+  for (const when of ["before", "after"]) {
+    test(`its own old process saving ${when} the reconnect is no conflict`, async ({ page }) => {
+      await openPair(page);
+      await typeAndLeave(page, CITATION, "Sent");
+      await dirty(page, true);
+      line.linger(6000);
+      await offline(page, async () => {
+        if (when === "before") await expect.poll(() => saved(CITATION)).toBe("Sent");
+      });
+
+      await expect.poll(() => saved(CITATION)).toBe("Sent");
+      await page.waitForTimeout(3000);
+      await expect(page.locator(CITATION)).toHaveValue("Sent");
+      await expect(banner(page)).toHaveCount(0);
+      await typeAndLeave(page, TITLE, "!");
+      await expect.poll(() => saved(TITLE)).toContain("!");
+      await expect(banner(page)).toHaveCount(0);
+    });
+  }
+
+  test("a co-editor's save that arrives before the replay is a conflict", async ({ page }) => {
+    await openPair(page);
+    line.hold("recover_form");
+    const restore = await line.cut();
+    await typeAndLeave(page, CITATION, "Typed offline");
+    restore();
+    await expect.poll(() => line.held()).toBe(1);
+    await peerSaves(TITLE, "Title by B");
+    line.release();
+
+    await expect(banner(page)).toBeVisible();
+    await expect(page.locator(CITATION)).toHaveValue("Typed offline");
+    expect(await saved(TITLE)).toBe("Title by B");
+    expect(await saved(CITATION)).toBe("");
+  });
+
+  // Held with the caret still in it, over a value the co-editor changed.
+  test("conflicted text stays when the field is left", async ({ page }) => {
+    await openPair(page);
+    await offline(page, async () => {
+      await page.locator(CITATION).click();
+      await page.keyboard.type("Mine");
+      await peerSaves(CITATION, "From B");
+    });
+    await expect(banner(page)).toBeVisible();
+    await page.keyboard.press("Tab");
+
+    await holdsAcross(page, () => page.locator(CITATION).inputValue(), "Mine", { windowMs: 2500 });
+    expect(await saved(CITATION)).toBe("From B");
+  });
+
+  // The new process shows the Preview tab, which takes the focus away at once.
+  test("conflicted text in Settings stays", async ({ page }) => {
+    await openPair(page);
+    await settings(page);
+    const seo = 'input[name="form[seo_title]"]';
+    await settings(peer.page);
+    await offline(page, async () => {
+      await page.locator(seo).click();
+      await page.keyboard.type("Mine");
+      await peerSaves(seo, "From B");
+    });
+
+    await expect(banner(page)).toBeVisible();
+    await holdsAcross(page, () => page.locator(seo).inputValue(), "Mine", { windowMs: 2500 });
+    expect(await saved(seo)).toBe("From B");
+  });
+
+  test("an automatic slug follows a title typed offline", async ({ page }) => {
+    await openPair(page);
+    const title = `Offline ${Date.now()}`;
+    await offline(page, async () => {
+      await page.fill(TITLE, title);
+      await page.keyboard.press("Tab");
+    });
+
+    await expect.poll(() => saved(TITLE)).toBe(title);
+    await expect(page.locator(SLUG)).toHaveValue(title.toLowerCase().replace(" ", "-"));
+  });
+
+  test("a slug typed offline stays the person's", async ({ page }) => {
+    await openPair(page);
+    await settings(page);
+    const slug = `mine-${Date.now()}`;
+    await offline(page, async () => {
+      await page.fill(SLUG, slug);
+      await page.fill(TITLE, "Something else");
+      await page.keyboard.press("Tab");
+    });
+
+    await expect.poll(() => saved(SLUG)).toBe(slug);
+    await expect(page.locator(TITLE)).toHaveValue("Something else");
+  });
+
+  test("a live page saves the title and keeps the URL for Save", async ({ page }) => {
+    await openPair(page);
+    await page.click('button[phx-click="workflow"][phx-value-action="publish"]');
+    await expect(
+      page.locator('button[phx-click="workflow"][phx-value-action="unpublish"]'),
+    ).toBeVisible();
+    await page.reload();
+    await withoutFallback(page);
+    await settings(page);
+    const slug = `mine-${Date.now()}`;
+    await offline(page, async () => {
+      await page.fill(SLUG, slug);
+      await page.fill(TITLE, "Live title");
+      await page.keyboard.press("Tab");
+    });
+
+    await expect.poll(() => saved(TITLE)).toBe("Live title");
+    expect(await saved(SLUG)).not.toBe(slug);
+    await expect(page.locator(SLUG)).toHaveValue(slug);
+    await dirty(page, true);
+    await expect(banner(page)).toHaveCount(0);
+  });
+
+  test("a date set offline is saved without a banner", async ({ page }) => {
+    await openPair(page);
+    await settings(page);
+    const date = '[data-local-input][id^="unpublish-at-local"]';
+    await offline(page, () => page.locator(date).fill("2099-05-01T10:00"));
+
+    await expect.poll(() => saved(date)).toBe("2099-05-01T10:00");
+    await expect(banner(page)).toHaveCount(0);
+    await expect(page.locator("#flash-error")).toHaveCount(0);
+  });
+
+  test("a block that did not make it is mentioned, and the text beside it kept", async ({
+    page,
+  }) => {
+    await openPair(page);
+    await typeAndLeave(page, CITATION, "Kept");
+    await addBlock(page, "heading");
+    await expect(page.locator("#blocks-sortable > [data-block-id]")).toHaveCount(2);
+    await offline(page, async () => {});
+
+    await expect(page.locator("#flash-error")).toContainText("could not be restored");
+    await expect(page.locator("#blocks-sortable > [data-block-id]")).toHaveCount(1);
+    await expect(page.locator(CITATION)).toHaveValue("Kept");
+    await expect.poll(() => saved(CITATION)).toBe("Kept");
+  });
+
+  // Its text goes through a hidden input of the form (assets/js/rich_text.js).
+  test("a rich-text custom field is saved, and held over a co-editor's save", async ({ page }) => {
+    const name = `offline_${Date.now()}`;
+    await page.goto("/editor/fields?type=page");
+    const fields = page.locator("#new-field-form");
+    await fields.locator('input[name="field_definition[label]"]').fill(name);
+    await fields.locator('input[name="field_definition[name]"]').fill(name);
+    await fields.locator('select[name="field_definition[field_type]"]').selectOption("text");
+    await expect(page.locator("#new-field-format-rich")).toBeChecked();
+    await fields.locator("button[type=submit]").click();
+    await expect(page.locator(`code:text-is("${name}")`)).toBeVisible();
+    field = name;
+
+    await openPair(page);
+    const hidden = `#cf-rich-${name} input[data-field-value]`;
+    const editor = page.locator(`#cf-rich-${name} .ProseMirror`);
+    await settings(page);
+    const type = async text => {
+      await editor.click();
+      await page.keyboard.type(text);
+    };
+    await offline(page, () => type("Typed offline"));
+    await expect(editor).toHaveText("Typed offline");
+    await expect.poll(() => saved(hidden)).toBe("<p>Typed offline</p>");
+    await dirty(page, false);
+
+    await settings(page);
+    await offline(page, async () => {
+      await type("More. ");
+      await peerSaves(TITLE, "Title by B");
+    });
+    await expect(banner(page)).toBeVisible();
+    await expect(editor).toContainText("More. ");
+    expect(await saved(hidden)).toBe("<p>Typed offline</p>");
+  });
+
+  // Not a record yet, so nothing to compare: the title is what creates it.
+  test("a new page's title typed offline still creates it", async ({ page }) => {
+    await page.goto("/editor/content/page/new");
+    await waitForLiveConnected(page);
+    await withoutFallback(page);
+    const restore = await line.cut();
+    await typeAndLeave(page, TITLE, "Begun offline");
+    restore();
+
+    await page.waitForURL(/\/editor\/content\/page\/[0-9a-f-]{36}$/);
+    id = new URL(page.url()).pathname.split("/").pop();
+    await expect(page.locator(TITLE)).toHaveValue("Begun offline");
+    await signInAsEditor(peer.page);
+    await peer.page.goto(new URL(page.url()).pathname);
+    await expect.poll(() => saved(TITLE)).toBe("Begun offline");
+    await expect(banner(page)).toHaveCount(0);
+    await expect(page.locator("#flash-error")).toHaveCount(0);
+  });
+
+  test("leaving the page asks about text typed offline", async ({ page }) => {
+    await openPair(page);
+    await dirty(page, false);
+    const restore = await line.cut();
+    await typeAndLeave(page, CITATION, "Typed offline");
+    await dirty(page, false);
+    let asked = 0;
+    page.on("dialog", dialog => {
+      asked += 1;
+      return dialog.dismiss();
+    });
+    await page.locator('a[data-phx-link][href="/editor"]').first().click();
+    expect(asked).toBe(1);
+    await expect(page.locator(CITATION)).toHaveValue("Typed offline");
+    restore();
+    await expect.poll(() => saved(CITATION)).toBe("Typed offline");
+  });
+});

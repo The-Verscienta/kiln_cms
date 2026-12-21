@@ -45,7 +45,9 @@ export function fieldName(el) {
 //             the next process would know nothing of the conflict.
 const known = new WeakMap()
 
-// The input whose typing the last reconnect kept (`takeKept`).
+// The input whose typing the last reconnect kept, and, when that typing stands
+// over a value that has changed since, the generation it was based on
+// (`takeKept`).
 let kept = null
 
 // The input LiveView leaves alone in the patch being applied: the one focused
@@ -185,17 +187,16 @@ export function carryFocusedValue(from, to) {
     const unmoved = !rebuilt || server === basis || (rejoined && server === before.server)
     const onTop = resumed || (before.base === before.stamp && unmoved)
     note(from, {server, sent: server, saved, stamp, base: onTop ? stamp : before.base})
-    if (rejoined && onTop && from.value !== server) kept = from
+    if (rejoined && from.value !== server) kept = {el: from, base: onTop ? null : before.base}
   }
   return false
 }
 
-// The input whose typing the last reconnect kept over a value nobody changed,
-// once.
+// What the last reconnect kept, once.
 function takeKept(form) {
-  const el = kept
+  const last = kept
   kept = null
-  return el?.isConnected && el.form === form ? el : null
+  return last?.el.isConnected && last.el.form === form ? last : null
 }
 
 // While an element waits for the answer to a push, LiveView patches a copy of
@@ -283,9 +284,14 @@ export const FormFocus = {
   },
   // The new process never had the typing this page kept, and leaving the field
   // would send nothing, so it goes as if typed now: LiveView's debounce then
-  // sends it on a blur too.
+  // sends it on a blur too. Over a value someone else changed, the server is
+  // told of that first: it goes into conflict, saves nothing, and its form
+  // takes the text all the same, so leaving the field does not lose it (#3972).
   resend() {
-    takeKept(this.form)?.dispatchEvent(new Event("input", {bubbles: true}))
+    const last = takeKept(this.form)
+    if (!last) return
+    if (last.base) this.push(fieldName(last.el), last.base).catch(() => {})
+    last.el.dispatchEvent(new Event("input", {bubbles: true}))
   },
   report() {
     // Still the input after a switch to another window or tab, which blurs it.

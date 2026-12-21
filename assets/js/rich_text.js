@@ -1373,6 +1373,7 @@ export function mountField(hook) {
     onUpdate: () => {
       sync()
       clearTimeout(hook._debounce)
+      if (hook._offline) return writeField(hook)
       hook._debounce = setTimeout(() => writeField(hook), 250)
     },
     onSelectionUpdate: sync,
@@ -1380,10 +1381,7 @@ export function mountField(hook) {
     onTransaction: ({transaction}) => {
       if (transaction.storedMarksSet) sync()
     },
-    onBlur: () => {
-      clearTimeout(hook._debounce)
-      if (hook._dirty) writeField(hook)
-    },
+    onBlur: () => flushField(hook),
   })
   hook.editor.on("update", () => (hook._dirty = true))
 
@@ -1408,6 +1406,12 @@ export function updateField(hook) {
     hook.editor.commands.setContent(fieldContent(input.value), {emitUpdate: false})
     syncFieldToolbar(hook)
   }
+}
+
+// Write what the debounce still holds.
+export function flushField(hook) {
+  clearTimeout(hook._debounce)
+  if (hook._dirty) writeField(hook)
 }
 
 function writeField(hook) {

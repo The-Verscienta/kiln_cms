@@ -1,0 +1,78 @@
+defmodule KilnCMSWeb.ContentEditor.UnsavedList do
+  @moduledoc """
+  What the editor's page holds that no save has, as the page reports it with
+  the form LiveView replays after a reconnect (#3972).
+
+  The new process has only the saved record, so it can't tell the page's
+  unsaved text from the page merely being older than the record.
+  `assets/js/form_unsaved.js` can, and keeps the answer in the hidden
+  `_form_unsaved` input as JSON:
+
+    * `names`: the inputs whose value differs from the last saved one;
+    * `focused`: the text input with focus, whose typing the browser keeps and
+      sends by itself (`assets/js/form_focus.js`);
+    * `structure`: the blocks and column children on the page, when they are not
+      the saved ones, else `null` (`structure/2`).
+
+  All of it is client-sent. It decides what is tried and said; the values go
+  through the same checks as any change to the form.
+  """
+
+  import KilnCMSWeb.ContentEditor.BlockParams, only: [full_blocks_input: 1]
+
+  defstruct names: [], focused: nil, structure: nil
+
+  @type t :: %__MODULE__{
+          names: [String.t()],
+          focused: String.t() | nil,
+          structure: [String.t()] | nil
+        }
+
+  # Far above what a form LiveView can render would list.
+  @max_bytes 1_000_000
+
+  # Inputs of a panel the new process has closed, with its text in it.
+  @closed ~r/\A(?:_kiln_inline|_kiln_ref_new|_kiln_reverse_link)\[|\Amarkdown_source\z/
+
+  @doc """
+  The list, or `:unknown` for a page that sent none (rendered before the deploy
+  that brought it) or something that isn't one.
+  """
+  @spec parse(term()) :: {:ok, t()} | :unknown
+  def parse(json) when is_binary(json) and byte_size(json) <= @max_bytes do
+    with {:ok, %{"names" => names} = list} when is_list(names) <- Jason.decode(json),
+         focused when is_nil(focused) or is_binary(focused) <- list["focused"],
+         structure when is_nil(structure) or is_list(structure) <- list["structure"],
+         true <- Enum.all?(names ++ List.wrap(structure), &is_binary/1) do
+      {:ok, %__MODULE__{names: names, focused: focused, structure: structure}}
+    else
+      _other -> :unknown
+    end
+  end
+
+  def parse(_other), do: :unknown
+
+  @doc "The names of the content form's own inputs, which a replay can put back."
+  @spec form_names(t()) :: [String.t()]
+  def form_names(%__MODULE__{names: names}),
+    do: Enum.filter(names, &String.starts_with?(&1, ["form[", "col_child["]))
+
+  @doc "Whether text was in a panel that is closed now, a related record's card say."
+  @spec closed_panel?(t()) :: boolean()
+  def closed_panel?(%__MODULE__{names: names}), do: Enum.any?(names, &(&1 =~ @closed))
+
+  @doc """
+  The ids of the blocks in order, each followed by its columns' children, with a
+  `"|"` ahead of every column. The page's own list has the same shape.
+  """
+  @spec structure(Phoenix.HTML.Form.t(), map()) :: [String.t()]
+  def structure(form, block_children) do
+    Enum.flat_map(full_blocks_input(form), fn %{"id" => id} ->
+      columns =
+        for column <- Map.get(block_children, id, []),
+            do: ["|" | Enum.map(column["blocks"], & &1["id"])]
+
+      [to_string(id) | List.flatten(columns)]
+    end)
+  end
+end

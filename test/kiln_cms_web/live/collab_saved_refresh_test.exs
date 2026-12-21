@@ -1123,21 +1123,8 @@ defmodule KilnCMSWeb.CollabSavedRefreshTest do
       assert conflict?(lv_a)
       stamp = from_another_process(form_version(lv_a))
 
-      # LiveView's replay of the form, which reads as an upload. The mount that
-      # follows takes the text off the page, and the banner went with the line.
-      replay = fn lv, stamp ->
-        render_change(lv, "validate", %{
-          "_target" => ["body_images"],
-          "_form_version" => stamp,
-          "form" => %{"title" => "Mine"}
-        })
-      end
-
+      # The replay of its form is `KilnCMSWeb.EditorFormRecoveryTest`'s.
       notice = "while your last edit was on its way"
-      refute replay.(session(conn, page, actor), from_another_process(rebuilt)) =~ notice
-      refute replay.(lv_a, form_version(lv_a)) =~ notice
-      assert replay.(session(conn, page, actor), stamp) =~ notice
-
       next = session(conn, page, actor)
       html = post_change(next, %{"_form_version" => stamp}, "title", %{"title" => "Mine"})
       assert html =~ notice
@@ -1228,23 +1215,6 @@ defmodule KilnCMSWeb.CollabSavedRefreshTest do
       refute conflict?(lv_a)
       report_unsent(lv_a, "form[title]", stamp)
       assert conflict?(lv_a)
-    end
-
-    # LiveView replays the form after a reconnect, with its first named input as
-    # the target. Those are inputs from before the reconnect.
-    test "the replay after a reconnect stays ignored", %{conn: conn} do
-      page = CMS.create_page!(%{title: "Alpha", slug: slug()}, actor: authed_user())
-      %{lv_a: lv_a} = two_sessions(conn, page)
-
-      html =
-        render_change(lv_a, "validate", %{
-          "_form_version" => "0123456789abcdef-0",
-          "form" => %{"title" => "Old"},
-          "_target" => ["body_images"]
-        })
-
-      refute html =~ ~s(value="Old")
-      refute html =~ "while your last edit was on its way"
     end
 
     # A date being picked is the browser's alone until it is complete.

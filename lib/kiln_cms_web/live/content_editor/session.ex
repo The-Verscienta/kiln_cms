@@ -47,7 +47,7 @@ defmodule KilnCMSWeb.ContentEditor.Session do
   and taking in a peer's save — a rebuild for an idle session, a hold (and a
   conflict, for unsaved text) otherwise — re-enter it through
   `ContentEditorLive.do_autosave/1` and
-  `ContentEditorLive.refresh_saved_record/1`.
+  `ContentEditorLive.refresh_saved_record/2`.
 
   Function bodies are moved verbatim from `KilnCMSWeb.ContentEditorLive`.
   """
@@ -243,9 +243,13 @@ defmodule KilnCMSWeb.ContentEditor.Session do
   # the form built from it: an idle session is rebuilt from the save, and a
   # session with edits of its own keeps both, so nothing it is typing is
   # thrown away and its next save still meets the optimistic lock (#2775).
-  # The full rule is `ContentEditorLive.refresh_saved_record/1`'s.
+  # The full rule is `ContentEditorLive.refresh_saved_record/2`'s.
   defp info({:record_saved, from}, socket) do
-    if from == self() do
+    # `{pid, nonce}` since #3972; a bare pid from a node still on the release
+    # before, or from the SEO table, which has no form.
+    {pid, nonce} = if is_tuple(from), do: from, else: {from, nil}
+
+    if pid == self() do
       # Our own echo; `assign_record/2` already ran. Keyed on the PID, not the
       # actor id: one person with the document open in two tabs is two sessions
       # with two stale views, and an actor-id guard silently excluded exactly
@@ -253,7 +257,7 @@ defmodule KilnCMSWeb.ContentEditor.Session do
       # windows.
       {:halt, socket}
     else
-      {:halt, ContentEditorLive.refresh_saved_record(socket)}
+      {:halt, ContentEditorLive.refresh_saved_record(socket, nonce)}
     end
   end
 
@@ -453,7 +457,7 @@ defmodule KilnCMSWeb.ContentEditor.Session do
 
   # More than one editor present with the CRDT prototype on — text edits flow
   # through the shared Y.Doc rather than each session's form. Public for
-  # `ContentEditorLive.refresh_saved_record/1`, which must not raise a conflict
+  # `ContentEditorLive.refresh_saved_record/2`, which must not raise a conflict
   # on a session whose text another editor persists for it. Not for a tab whose
   # blocks fell back to single-user editors (#2772): its text never reached the
   # room, so nobody else can persist it. Nor when every other editor present is
@@ -756,7 +760,9 @@ defmodule KilnCMSWeb.ContentEditor.Session do
   # Reuses the Presence editing topic every session already subscribes to, so
   # this costs no new subscription and no new fan-out.
   #
-  # Carries the writing session's PID and nothing else. The payload is
+  # Carries the writing session's PID and form nonce (#3972: a page's new
+  # process knows the old one's save by it) and nothing else. In one element,
+  # which a node on the release before still matches. The payload is
   # deliberately not the record: a broadcast body would have to be authorized per
   # recipient, and each session re-reads through `fetch!/4` with its OWN actor
   # and tenant anyway — so a session that may no longer read the record simply
@@ -765,7 +771,7 @@ defmodule KilnCMSWeb.ContentEditor.Session do
     Phoenix.PubSub.broadcast(
       KilnCMS.PubSub,
       Presence.topic(socket.assigns.kind, socket.assigns.record.id),
-      {:record_saved, self()}
+      {:record_saved, {self(), socket.assigns.form_nonce}}
     )
 
     socket
