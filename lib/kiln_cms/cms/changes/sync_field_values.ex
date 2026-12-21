@@ -5,9 +5,10 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
   its key, **renaming** one moves the values to the new key, and flipping a
   media, reference or select field's `multiple` flag **reshapes** its values
   between a single value and a list (a gallery, a list of references, several
-  terms).
+  terms). Changing a top-level field's **type** converts its values
+  (`KilnCMS.CMS.FieldRetype`, #3881).
 
-  Both cases otherwise leave records holding a key no definition declares, and
+  The first two otherwise leave records holding a key no definition declares, and
   such a key is on borrowed time. `Changes.ApplyCustomFields` folds the stored
   map out of the *definitions*, so the value dies on whatever write touches
   that record next — which is normally an edit to something else entirely. An
@@ -34,9 +35,38 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
       version per record, re-fire, bump `updated_at`, or notify;
     * a type can hold hundreds of thousands of rows, and this is one statement.
 
-  Published artifacts are unaffected either way: firing already projects onto
-  the current definitions (`KilnCMS.Firing.CustomFields.resolve/2`), so no live
-  surface was serving a retired key by the time this runs.
+  Firing projects a record's values onto the current definitions by name
+  (`KilnCMS.Firing.CustomFields.resolve/3`), so a newly fired artifact never
+  holds a retired key. It does not look at types, and an artifact fired before
+  the change keeps what it held: `Changes.BustTypeRegistry` re-fires the type's
+  published documents after the commit.
+
+  ## A changed type
+
+  A value stored under the old type is converted to the new one by the cast a
+  save would use, in the same transaction and under the same locks. That
+  replaces the reshape, since the conversion settles the list shape too, and
+  follows the rename. It is the one operation that reads the values here rather
+  than rewriting them in one SQL statement (`KilnCMS.CMS.FieldRetype.Store`),
+  because the casts are Elixir, plugin types' included.
+
+    * **What would be lost is refused.** A value the new type cannot hold is
+      removed, and one that cannot be converted back is rewritten. Either
+      refuses the update with exact numbers
+      (`KilnCMS.CMS.Errors.FieldValuesWouldBeLost`) unless the caller passed
+      `remove_at_most` and `rewrite_at_most` at those numbers or above.
+    * **The type it had is read again.** The values are read as the type
+      `changeset.data` names, so a type change holds the definition's row and is
+      refused as stale if another one has changed it since.
+    * **A minute at most.** Saves of the records wait while it runs, so a type
+      change is cancelled after `retype_timeout/0`, and nothing is changed. An
+      action has no such limit of its own, and one that runs inside a
+      caller's transaction has the caller's.
+    * **Only top-level fields** (`converts?/1`). A link field, a group
+      sub-field and a sub-field of an item type keep their stored values as
+      they are when their type changes, and `remove_at_most` and
+      `rewrite_at_most` do nothing there. An orphaned field has no records to
+      convert. One whose content type cannot be found otherwise is refused.
 
   ## Link fields
 
@@ -194,14 +224,25 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
 
   alias KilnCMS.CMS.Errors.FieldValuesNotSynced
   alias KilnCMS.CMS.FieldDefinition
+  alias KilnCMS.CMS.FieldRetype
   alias KilnCMS.CMS.FlexiblePath
   alias KilnCMS.CMS.WorkingCopy
 
   require Logger
 
+  @retype_timeout :timer.seconds(60)
+
+  @doc """
+  How long a type change may hold its transaction, in milliseconds. A caller
+  that opens the transaction itself has to give it as long.
+  """
+  @spec retype_timeout() :: pos_integer()
+  def retype_timeout, do: @retype_timeout
+
   @impl true
   def change(changeset, _opts, context) do
     changeset
+    |> prepare_retype()
     |> Ash.Changeset.after_action(&rewrite_conditions(&1, &2, context))
     |> Ash.Changeset.after_action(&purge_items(&1, &2))
     # Registered last, so it runs after the two above as it did when it ran
@@ -210,6 +251,65 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
     # no save can commit between the definition and its values; see "When,
     # and what a failure does" in the moduledoc.
     |> Ash.Changeset.after_action(&sync(&1, {:ok, &2}))
+  end
+
+  @doc """
+  Whether `changeset` changes the type of a field whose stored values are
+  converted with it: a top-level one.
+  """
+  @spec converts?(Ash.Changeset.t()) :: boolean()
+  def converts?(%{action_type: :update} = changeset) do
+    Ash.Changeset.changing_attribute?(changeset, :field_type) and
+      FieldDefinition.top_level?(changeset.data)
+  end
+
+  def converts?(_changeset), do: false
+
+  defp prepare_retype(changeset) do
+    if converts?(changeset) do
+      # Two limits. Ash hands the changeset's own timeout to the transaction,
+      # and `:infinity` where there is none, which `with_timeout/2` does not
+      # override: that one is for the statements inside.
+      changeset
+      |> Ash.Changeset.timeout(changeset.timeout, @retype_timeout)
+      |> Ash.Changeset.around_transaction(&with_retype_timeout/2)
+      |> Ash.Changeset.before_action(&refuse_stale_type/1)
+    else
+      changeset
+    end
+  end
+
+  defp with_retype_timeout(changeset, callback),
+    do: KilnCMS.Repo.with_timeout(@retype_timeout, fn -> callback.(changeset) end)
+
+  # The conversion reads the stored values as the type `changeset.data` names.
+  # Holding the row first keeps the lock order: the definition's row, then the
+  # field's advisory locks, then the content.
+  defp refuse_stale_type(changeset) do
+    %{data: data} = changeset
+
+    held = [data.name, to_string(data.field_type), data.multiple, to_string(data.format)]
+
+    case KilnCMS.Repo.query(
+           "SELECT name, field_type, multiple, format FROM field_definitions " <>
+             "WHERE id = $1 FOR UPDATE",
+           [uuid(data.id)]
+         ) do
+      {:ok, %{rows: [^held]}} ->
+        changeset
+
+      {:ok, _changed_or_gone} ->
+        Ash.Changeset.add_error(
+          changeset,
+          Ash.Error.Changes.StaleRecord.exception(
+            resource: changeset.resource,
+            field: :field_type
+          )
+        )
+
+      {:error, error} ->
+        Ash.Changeset.add_error(changeset, error)
+    end
   end
 
   # A rename moves the field every conditional rule (#2277) of its siblings
@@ -387,9 +487,10 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
   end
 
   # A destroy purges; an update purges nothing. It moves the key if `name`
-  # moved, and reshapes the values (under the key they now live at) if a media
-  # or reference field's `multiple` flipped. Every other definition edit (label, help text,
-  # position, even the field *type*) leaves the stored values where they are.
+  # moved, then converts the values (under the key they now live at) if the
+  # type changed, or reshapes them if only a list field's `multiple` flipped.
+  # Every other definition edit (label, help text, position) leaves the stored
+  # values where they are.
   defp operations(%{action_type: :destroy}, definition), do: [{:purge, definition.name}]
 
   defp operations(%{action_type: :update} = changeset, definition) do
@@ -400,10 +501,24 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
         do: [],
         else: [{:rename, previous.name, definition.name}]
 
-    # A list field is any `ClearMultiple.list_types/0` field with `multiple`; retyping
-    # one to another type narrows it too (ClearMultiple drops the flag), so it
-    # keeps its first item like any other narrowing rather than leaving lists
-    # under a key that cannot hold one.
+    rename ++
+      if(converts?(changeset),
+        do: [{:convert, definition.name, previous, definition, limits(changeset)}],
+        else: reshape(previous, definition)
+      )
+  end
+
+  defp operations(_changeset, _definition), do: []
+
+  defp limits(changeset) do
+    %{
+      remove_at_most: Ash.Changeset.get_argument(changeset, :remove_at_most),
+      rewrite_at_most: Ash.Changeset.get_argument(changeset, :rewrite_at_most)
+    }
+  end
+
+  defp reshape(previous, definition) do
+    # A list field is any `ClearMultiple.list_types/0` field with `multiple`.
     #
     # A held list (`FieldDefinition.held_list?/1`, #2680) counts as a list on
     # both sides: it stays one through every update (`ClearMultiple`), and the
@@ -411,32 +526,12 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
     was_list? = list_or_held?(previous)
     list? = list_or_held?(definition)
 
-    reshape =
-      cond do
-        was_list? == list? ->
-          []
-
-        # Retyping a field *into* a scalar list (a `:text` holding JSON
-        # strings made a multiple select, a `:string` made a list of dates) is
-        # not a flip of the same values: wrapping each string in a list would
-        # store `["[\"a\",\"b\"]"]`, or a phrase as a date. The values stay as
-        # they are — the next write of each reports them — and
-        # `mix kiln.fields.convert` is the tool that moves them.
-        list? and definition.field_type in KilnCMS.CMS.ScalarLists.types() and
-            previous.field_type != definition.field_type ->
-          []
-
-        list? ->
-          [{:reshape, definition.name, :to_list}]
-
-        true ->
-          [{:reshape, definition.name, :to_single}]
-      end
-
-    rename ++ reshape
+    cond do
+      was_list? == list? -> []
+      list? -> [{:reshape, definition.name, :to_list}]
+      true -> [{:reshape, definition.name, :to_single}]
+    end
   end
-
-  defp operations(_changeset, _definition), do: []
 
   defp link_operations(%{action_type: :destroy}, parent, definition),
     do: [{:purge_link, parent.name, definition.name}]
@@ -584,6 +679,11 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
           {:error, reason} -> {:error, reason}
         end
 
+      # A conversion that cannot reach the values would leave them all under a
+      # type they do not have.
+      :error when elem(op, 0) == :convert ->
+        {:error, not_synced(op, :unresolved)}
+
       :error ->
         Logger.warning(
           "custom_fields: could not resolve the table for field " <>
@@ -607,6 +707,8 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
   defp rewrite_values(op, definition, target) do
     case rewrite_held(op, definition, target, true) do
       :ok -> :ok
+      # An answer to the caller, with nothing gone wrong to log.
+      {:refused, error} -> {:error, error}
       {:error, error} -> {:error, not_synced(op, error)}
     end
   rescue
@@ -641,6 +743,17 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
 
   # The live map and the held one in one statement, then the edges, then the
   # re-base of every copy the statement rewrote. Must run in a transaction.
+  defp rewrite_held({:convert, _name, from, to, limits} = op, definition, target, _links?) do
+    {table, filter, params} = target
+
+    with {:ok, resource} <- resolve_resource(definition),
+         :ok <- lock(table, definition),
+         {:ok, count} <- FieldRetype.Store.convert(from, to, target, resource, limits) do
+      if count > 0, do: Logger.info("custom_fields: #{describe(op)} #{count} record(s)")
+      op |> link_statements(table, filter, params) |> run_all()
+    end
+  end
+
   defp rewrite_held(op, definition, {table, filter, params}, links?) do
     statements = if links?, do: link_statements(op, table, filter, params), else: []
 
@@ -777,9 +890,12 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
   # Each rewritten copy's lost-update base follows the rewrite
   # (`WorkingCopy.rebase/5`), and a copy left equal to the live map stops
   # holding `custom_fields` at all — a copy holds only what differs. One
-  # statement for all of them.
+  # statement for all of them. Shared with `FieldRetype.Store`: each row is its
+  # id, live map, held map and base before the rewrite, then both maps after it.
+  @doc false
+  @spec rebase([list()], module(), String.t()) :: :ok | {:error, term()}
   # sobelow_skip ["SQL.Query"]
-  defp rebase(rows, resource, table) do
+  def rebase(rows, resource, table) do
     changes =
       for [id, l0, h0, b0, l1, h1] <- rows,
           change = rebased(resource, id, {l0, h0, b0}, {l1, h1}),
@@ -834,6 +950,9 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
   defp describe({:rename, from, to}), do: "moved #{inspect(from)} to #{inspect(to)} on"
   defp describe({:reshape, name, :to_list}), do: "made #{inspect(name)} a list on"
   defp describe({:reshape, name, :to_single}), do: "made #{inspect(name)} a single item on"
+
+  defp describe({:convert, name, from, to, _limits}),
+    do: "converted #{inspect(name)} from #{from.field_type} to #{to.field_type} on"
 
   defp describe({:purge_link, field, name}),
     do: "purged link value #{inspect(name)} of #{inspect(field)} from"
@@ -1046,6 +1165,12 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
   end
 
   defp link_statements({:reshape, _name, :to_list}, _table, _filter, _params), do: []
+
+  # No value of a reference outlives a change of its type, nor does its edge.
+  defp link_statements({:convert, name, %{field_type: :reference}, _, _}, table, filter, params),
+    do: link_statements({:purge, name}, table, filter, params)
+
+  defp link_statements({:convert, _name, _from, _to, _limits}, _table, _filter, _params), do: []
 
   # An item tree's edges follow their values: the path of the sub-field or
   # item type the operation names, as `ContentLinks.desired/2` keys them.

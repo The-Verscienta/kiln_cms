@@ -272,7 +272,7 @@ defmodule KilnCMS.CMS.CustomFieldPickersTest do
       assert CMS.get_entry!(gallery.id, actor: actor).custom_fields["shots"] == [snapshot(a)]
     end
 
-    test "the flag only sticks to a media field; retyping a gallery narrows it", %{
+    test "the flag only sticks to a media field; retyping a gallery removes it", %{
       actor: actor,
       definition: definition,
       field: field
@@ -286,11 +286,13 @@ defmodule KilnCMS.CMS.CustomFieldPickersTest do
           actor: actor
         )
 
-      field = CMS.update_field_definition!(field, %{field_type: :text}, actor: actor)
+      field =
+        CMS.update_field_definition!(field, %{field_type: :text, remove_at_most: 2}, actor: actor)
+
       refute field.multiple
 
-      # No list left under a field that is no longer a gallery.
-      assert CMS.get_entry!(entry.id, actor: actor).custom_fields["shots"] == snapshot(a)
+      # No list, and no image, left under a field that is no longer a gallery.
+      refute Map.has_key?(CMS.get_entry!(entry.id, actor: actor).custom_fields, "shots")
     end
 
     test "a single media field handed a gallery list keeps its first item", %{

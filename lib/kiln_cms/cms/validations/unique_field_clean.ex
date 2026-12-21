@@ -13,11 +13,17 @@ defmodule KilnCMS.CMS.Validations.UniqueFieldClean do
   It runs only when `unique` is being switched on; a definition that is
   already unique keeps saving whatever the data holds. Fields on a type with
   no readable resource (an orphaned stored type) have nothing to probe.
+
+  The values are looked up under the name the field has now: a rename in the
+  same update moves them later. A change of a top-level field's type converts
+  them, so what repeats is not known yet, and
+  `KilnCMS.CMS.FieldRetype.Store` checks it after the conversion instead.
   """
   use Ash.Resource.Validation
   use Gettext, backend: KilnCMSWeb.Gettext
 
   alias Ash.Error.Changes.InvalidAttribute
+  alias KilnCMS.CMS.Changes.SyncFieldValues
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.CMS.FieldConstraints
   alias KilnCMS.CMS.UniqueValues
@@ -26,10 +32,10 @@ defmodule KilnCMS.CMS.Validations.UniqueFieldClean do
 
   @impl true
   def validate(changeset, _opts, _context) do
-    if turning_on?(changeset) do
+    if turning_on?(changeset) and not SyncFieldValues.converts?(changeset) do
       case scope(changeset) do
         nil -> :ok
-        scope -> report(UniqueValues.duplicates(scope, name(changeset), @samples))
+        scope -> report(UniqueValues.duplicates(scope, stored_name(changeset), @samples))
       end
     else
       :ok
@@ -46,6 +52,9 @@ defmodule KilnCMS.CMS.Validations.UniqueFieldClean do
   end
 
   defp name(changeset), do: Ash.Changeset.get_attribute(changeset, :name)
+
+  defp stored_name(%{action_type: :update, data: data}), do: data.name
+  defp stored_name(changeset), do: name(changeset)
 
   defp scope(changeset) do
     org_id = Ash.Changeset.get_attribute(changeset, :org_id) || changeset.to_tenant

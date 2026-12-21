@@ -317,11 +317,22 @@ defmodule KilnCMS.FixturePlugin.FieldTypes.Exploding do
   A third party's token list must never be able to fail the save it was merely
   decorating, so `type_token_definitions/1` rescues. This is the case that
   proves the rescue is still there.
+
+  A test that needs a broken or a changing `cast/2` puts a function under
+  `cast_key/0` in the process that will cast (#3881).
   """
   use Kiln.FieldType
 
+  @doc "The process dictionary key of a `cast/1` to use instead."
+  def cast_key, do: {__MODULE__, :cast}
+
   @impl Kiln.FieldType
-  def cast(value, _definition), do: {:ok, to_string(value)}
+  def cast(value, _definition) do
+    case Process.get(cast_key()) do
+      nil -> {:ok, to_string(value)}
+      cast -> cast.(value)
+    end
+  end
 
   @impl Kiln.FieldType
   def tokens(_definition), do: raise("plugin token list blew up")

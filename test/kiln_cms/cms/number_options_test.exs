@@ -115,6 +115,7 @@ defmodule KilnCMS.CMS.NumberOptionsTest do
       field = define!(%{step: 5, prefix: "$", suffix: "kg"}, user(:admin))
 
       for type <- [:string, :boolean, :date] do
+        field = CMS.get_field_definition!(field.id, actor: user(:admin))
         retyped = CMS.update_field_definition!(field, %{field_type: type}, actor: user(:admin))
         assert {retyped.step, retyped.prefix, retyped.suffix} == {nil, nil, nil}, "#{type}"
       end

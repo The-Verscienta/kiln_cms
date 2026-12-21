@@ -38,10 +38,10 @@ defmodule KilnCMS.CMS.FieldValueLock do
     2. In a **later** statement, reads the definitions again by id. It has to
        be a later one: under READ COMMITTED a statement sees what had
        committed when it started, and the lock may have been granted after
-       that. A field whose name, parent or `multiple` is no longer what the
-       write was built from, or which is gone, is a mismatch. A changed label
-       or a new sibling field is not. Nor is a changed type: the sync rewrites
-       values on a type change only when `multiple` changes with it.
+       that. A field whose name, type, parent or `multiple` is no longer what
+       the write was built from, or which is gone, is a mismatch: the sync has
+       converted the other records' values to the new type (#3881). A changed
+       label or a new sibling field is not.
 
   A mismatch refuses the write (`guard/2`): an update as `StaleRecord`, the
   conflict the editor already keeps its text through, a create with an error on
@@ -152,7 +152,7 @@ defmodule KilnCMS.CMS.FieldValueLock do
   SELECT set_config(
            'statement_timeout', coalesce($2::text, current_setting('statement_timeout')), true),
          (SELECT coalesce(jsonb_object_agg(id, jsonb_build_array(
-                   name, multiple, link_of_id, group_of_id, flex_of_id)), '{}'::jsonb)
+                   name, field_type, multiple, link_of_id, group_of_id, flex_of_id)), '{}'::jsonb)
             FROM field_definitions
            WHERE id = ANY($1::uuid[]))
   """
@@ -445,6 +445,9 @@ defmodule KilnCMS.CMS.FieldValueLock do
   defp shape(definition) do
     [
       definition.name,
+      # The column's text on both sides: a type is an atom here, or a
+      # `KilnCMS.Types.UnknownAtom`.
+      to_string(definition.field_type),
       definition.multiple,
       definition.link_of_id,
       definition.group_of_id,

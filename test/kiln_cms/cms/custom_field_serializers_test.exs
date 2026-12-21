@@ -93,6 +93,7 @@ defmodule KilnCMS.CMS.CustomFieldSerializersTest do
     write_path: ~w(
       lib/kiln_cms/cms/dynamic_defaults.ex
       lib/kiln_cms/cms/titles.ex
+      lib/kiln_cms/cms/field_retype/store.ex
       lib/kiln_cms/cms/field_value_lock.ex
       lib/kiln_cms/cms/flexible_path.ex
       lib/kiln_cms/cms/unique_values.ex
