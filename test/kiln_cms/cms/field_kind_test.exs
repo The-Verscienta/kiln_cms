@@ -37,6 +37,31 @@ defmodule KilnCMS.CMS.FieldKindTest do
     def graphql_kind(_definition), do: :banana
   end
 
+  # Each fails its own way, with a message or value that must not be logged.
+  defmodule Raising do
+    use Kiln.FieldType
+    @impl true
+    def cast(value, _definition), do: {:ok, value}
+    @impl true
+    def graphql_kind(_definition), do: raise("secret detail")
+  end
+
+  defmodule Throwing do
+    use Kiln.FieldType
+    @impl true
+    def cast(value, _definition), do: {:ok, value}
+    @impl true
+    def graphql_kind(_definition), do: throw("secret detail")
+  end
+
+  defmodule Exiting do
+    use Kiln.FieldType
+    @impl true
+    def cast(value, _definition), do: {:ok, value}
+    @impl true
+    def graphql_kind(_definition), do: exit("secret detail")
+  end
+
   test "every registered field type has a kind" do
     # A new core, built-in or plugin type that `kind_for/1` cannot place raises
     # or returns a non-kind here, so the registry cannot grow a silent gap.
@@ -132,6 +157,42 @@ defmodule KilnCMS.CMS.FieldKindTest do
 
     test "falls back to :json for an unregistered type" do
       assert FieldKind.kind_for(definition(:not_registered)) == :json
+      assert FieldKind.item_kind(definition(:not_registered)) == {:ok, :json}
+    end
+
+    test "one that raises, throws or exits is :json, logged once per module by name only" do
+      for {module, what} <- [
+            {Raising, "raised RuntimeError"},
+            {Throwing, "threw"},
+            {Exiting, "exited"}
+          ] do
+        :persistent_term.erase({FieldKind, :raising_graphql_kind, module})
+
+        log =
+          ExUnit.CaptureLog.capture_log(fn ->
+            for _call <- 1..3,
+                do: assert(FieldKind.kind_from_module(module, definition(:failing)) == :json)
+          end)
+
+        assert length(String.split(log, "#{inspect(module)}.graphql_kind/1 #{what};")) == 2
+        refute log =~ "secret detail"
+      end
+    end
+
+    test "item_kind/1 tells a failing callback from a type with no kind" do
+      kaboom = definition(:exploding, %{name: "kaboom"})
+      kathrow = definition(:exploding, %{name: "kathrow"})
+
+      for failing <- [kaboom, kathrow] do
+        assert FieldKind.item_kind(failing) == {:error, :raised}
+        assert FieldKind.item_kind_for(failing) == :json
+        assert FieldKind.kind_for(failing) == :json
+        assert FieldKind.kind_for(%{failing | multiple: true}) == :list
+      end
+
+      assert FieldKind.item_kind(definition(:exploding, %{name: "calm"})) == {:ok, :json}
+      assert FieldKind.item_kind(definition(:score)) == {:ok, :int}
+      assert FieldKind.item_kind(definition(:integer)) == {:ok, :int}
     end
   end
 end
