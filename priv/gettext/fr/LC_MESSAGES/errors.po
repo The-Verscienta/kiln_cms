@@ -1159,8 +1159,8 @@ msgstr[1] "doit avoir %{count} éléments"
 
 msgid "should have at least %{count} item(s)"
 msgid_plural "should have at least %{count} item(s)"
-msgstr[0] "nécessite au moins %{count} élément"
-msgstr[1] "nécessite au moins %{count} éléments"
+msgstr[0] "doit avoir au moins %{count} élément"
+msgstr[1] "doit avoir au moins %{count} éléments"
 
 msgid "should have at most %{count} item(s)"
 msgid_plural "should have at most %{count} item(s)"
