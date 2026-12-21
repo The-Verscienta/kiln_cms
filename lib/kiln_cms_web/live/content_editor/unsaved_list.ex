@@ -34,12 +34,13 @@ defmodule KilnCMSWeb.ContentEditor.UnsavedList do
           structure: [String.t()] | nil
         }
 
-  # Far above what a form LiveView can render would list, and its texts hold.
-  @max_bytes 10_000_000
+  # No message is longer (Bandit's `max_frame_size`), and the page leaves the
+  # texts out before it gets there.
+  @max_bytes 8_000_000
   @max_names 20_000
 
   # Inputs of a panel the new process has closed, with its text in it.
-  @closed ~r/\A(?:_kiln_inline|_kiln_ref_new|_kiln_reverse_link)\[|\A(?:markdown_source|comment_body|assist_instruction|task_note)\z/
+  @closed ~r/\A(?:_kiln_inline|_kiln_ref_new|_kiln_reverse_link)\[|\A(?:markdown_source|comment_body|assist_instruction|task_note|new_category_name)\z/
 
   @doc """
   The list, or `:unknown` for a page that sent none (rendered before the deploy

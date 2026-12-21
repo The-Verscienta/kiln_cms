@@ -50,6 +50,7 @@ import {TabKeys} from "./tab_keys"
 import {ReferencePicker} from "./reference_picker"
 import {FieldConditions} from "./field_conditions"
 import {BodyImageUploader} from "./body_image_uploader"
+import {keepUnsavedLine} from "./kept_line"
 import {watchLiveness} from "./liveness"
 import {watchConnectionNotices} from "./connection_notice"
 import {safeStorage} from "./safe_storage"
@@ -1345,22 +1346,10 @@ initRevealInvalidField(liveSocket)
 
 // connect if there are any LiveViews on the page
 liveSocket.connect()
-// The server closes the line of a person whose role changed, and LiveView
-// answers that close by loading the page again, in a few seconds. That would
-// take the editor's unsaved text with it, so such a page connects again
-// instead, as after any other drop: the new process checks the person as a new
-// page would, and the reload still comes if it has not let them in by then.
-// LiveView watches for that close once, so this goes on for it afterwards.
-let keptLine = false
-liveSocket.socket.onClose(event => {
-  if (event?.code !== 1000) return
+// Unsaved text in the content editor outlives the server closing the line.
+keepUnsavedLine(liveSocket, () => {
   const form = document.querySelector("form[phx-hook=UnsavedGuard]")
-  keptLine ||= !!form && (form.dataset.dirty === "true" || hasUnsaved(form))
-  if (!keptLine) return
-  setTimeout(() => {
-    liveSocket.socket.closeWasClean = false
-    liveSocket.connect()
-  }, 500 + Math.random() * 1000)
+  return !!form && (form.dataset.dirty === "true" || hasUnsaved(form))
 })
 // A line that is cut without a goodbye looks exactly like a working one; this
 // asks for itself while the page is in front and rebuilds a quiet line.

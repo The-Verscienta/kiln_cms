@@ -1062,7 +1062,10 @@ function buildEditor(hook, extensions, content = null, {isRemote = () => false} 
       doc: hook.editor.getJSON(),
       ...(resent && {_resent: "true"}),
     }
-    const answered = () => {
+    // One the server dropped as stale is still only here. Servers before #3972
+    // don't say.
+    const answered = reply => {
+      if (reply?.taken === false) return
       hook._acked = edits
       noteSaved()
     }

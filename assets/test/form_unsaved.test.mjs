@@ -224,13 +224,17 @@ test("a page whose list the hook never wrote has nothing to warn of", () => {
 
 // ── Between two server processes ────────────────────────────────────────────
 
-const live = () => {
+const live = (inputs = []) => {
+  globalThis.FormData = class {
+    *[Symbol.iterator]() {}
+  }
   const sent = []
-  const built = page([])
+  const built = page(inputs)
   const {form, hidden, hook} = built
   const stamp = {value: "a-3-d"}
   form.id = "page-editor"
   form.isConnected = true
+  form.fire = built.fire
   form.querySelector = at => (at === "#form-unsaved" ? hidden : stamp)
   Object.assign(hidden.dataset, {versions: '{"editor":2,"markdown":0,"dates":{"unpublish_at":1}}'})
   hook.destroyed()
@@ -242,6 +246,7 @@ const live = () => {
     stamp.value = value
     listeners["phx:update"]()
     await Promise.resolve()
+    await new Promise(resolve => setTimeout(resolve))
   }
   return {...built, sent, stamp, pending, view, back}
 }
@@ -267,6 +272,8 @@ test("a replay without an answer goes out again, a few times", async () => {
     editorPage(view)
     assert.equal(!pending.has("page-editor"), again)
   }
+  // LiveView has put the saved record on screen.
+  form.structure = []
   await back("b-0-d")
   assert.deepEqual(sent, ["recover_failed"])
   // The next drop starts over.
@@ -286,6 +293,60 @@ test("nothing is said of a replay that was answered, or had nothing in it", asyn
   hidden.dataset.replayed = "true"
   await back("c-0-d")
   assert.deepEqual(sent, [])
+})
+
+test("without an answer, only what is gone from the page is lost", async () => {
+  const title = input("form[title]", "Before")
+  const {form, view, sent, back} = live([title])
+  title.value = "Mine"
+  editorPage(view)
+  // Typed after the page asked for the new process.
+  title.value = "Mine, all of it"
+  form.fire("input")
+  await back("b-0-d")
+  assert.deepEqual(sent, [])
+
+  editorPage(view)
+  title.value = "Before"
+  await back("c-0-d")
+  assert.deepEqual(sent, ["recover_failed"])
+})
+
+test("typing between the ask and the answer can be lost too", async () => {
+  const title = input("form[title]", "Before")
+  const {form, view, sent, back} = live([title])
+  editorPage(view)
+  title.value = "Mine"
+  form.fire("input")
+  title.value = "Before"
+  await back("b-0-d")
+  assert.deepEqual(sent, ["recover_failed"])
+})
+
+test("documents too long for one message are left out, and nothing else", t => {
+  const title = input("form[title]", "Before")
+  const {form, hidden, list, view} = live([title])
+  let doc = "a"
+  globalThis.FormData = class {
+    *[Symbol.iterator]() {
+      yield ["_form_unsaved", hidden.value]
+    }
+  }
+  const text = {
+    el: {dataset: {blockId: "b1"}, closest: () => form},
+    editor: {getJSON: () => doc},
+    unsavedText: () => true,
+  }
+  trackText(text)
+  t.after(() => forgetText(text))
+  title.value = "Mine"
+  editorPage(view)
+  assert.deepEqual(list().texts, {b1: "a"})
+  doc = "ж".repeat(1_200_000)
+  assert.deepEqual(list().texts, {})
+  assert.deepEqual(list().names, ["form[title]"])
+  doc = "a".repeat(1_200_000)
+  assert.equal(list().texts.b1, doc)
 })
 
 test("rich text counts until it is saved, and is listed while the page is away", async () => {
@@ -335,12 +396,14 @@ test("custom fields and columns may be called id or legacy_html", () => {
   assert.deepEqual(list().names, names)
 })
 
-test("a half-written comment counts though the server has it", () => {
-  const box = input("comment_body", "")
-  const {form, list} = page([box])
-  box.value = "Half a"
-  patch(form, [[box, "Half a"]])
-  assert.deepEqual(list().names, ["comment_body"])
-  box.value = ""
-  assert.deepEqual(list().names, [])
+test("a panel's half-written text counts though the server has it", () => {
+  for (const name of ["comment_body", "new_category_name"]) {
+    const box = input(name, "")
+    const {form, list} = page([box])
+    box.value = "Half a"
+    patch(form, [[box, "Half a"]])
+    assert.deepEqual(list().names, [name])
+    box.value = ""
+    assert.deepEqual(list().names, [])
+  }
 })

@@ -178,7 +178,7 @@ defmodule KilnCMSWeb.EditorFormRecoveryTest do
             ~s({"names": [], "structure": [1]}),
             ~s({"names": [], "focused": {}}),
             ~s({"names": [], "texts": {"a": "b"}}),
-            ~s({"names": ["#{String.duplicate("a", 10_000_001)}"]}),
+            ~s({"names": ["#{String.duplicate("a", 8_000_001)}"]}),
             Jason.encode!(%{"names" => List.duplicate("a", 20_001)}),
             %{"names" => ["form[title]"]}
           ] do
@@ -249,6 +249,98 @@ defmodule KilnCMSWeb.EditorFormRecoveryTest do
       autosave(lv)
       assert %{working_title: "New"} = saved(page, admin)
       refute has_element?(lv, "#page-editor[data-dirty=true]")
+    end
+
+    # The picker posts the ticked tags, and the server makes of them what to
+    # attach and what to detach.
+    defp tagged_page(actor, attrs \\ %{}) do
+      [ticked, other] =
+        for name <- ~w(ticked other),
+            do: Ash.Seed.seed!(KilnCMS.CMS.Tag, %{name: name, slug: slug()}).id
+
+      page = quote_page(actor, Map.put(attrs, :tag_ids, [ticked]))
+      posted = %{"title" => page.title, "slug" => page.slug, "tag_ids" => [ticked]}
+      %{page: page, posted: posted, other: other}
+    end
+
+    test "tags nobody touched are not unsaved for a page that can't say",
+         %{conn: conn, actor: actor} do
+      %{page: page, posted: posted} = tagged_page(actor)
+      %{stamp: stamp} = page_before(conn, page, actor)
+      lv = session(conn, page, actor)
+      html = replay(lv, stamp, [], posted, %{"_form_unsaved" => "unknown"})
+      refute html =~ "Unsaved changes"
+    end
+
+    test "text on a tagged page that the old process saved, unheard, is no conflict",
+         %{conn: conn, actor: actor} do
+      %{page: page, posted: posted} = tagged_page(actor)
+      %{stamp: stamp} = page_before(conn, page, actor)
+      CMS.update_page!(page, %{title: "Typed"}, actor: actor)
+      lv = session(conn, page, actor)
+
+      for extra <- [%{}, %{"_form_unsaved" => "unknown"}] do
+        names = ["form[title]", "form[slug]"]
+        html = replay(lv, stamp, names, %{posted | "title" => "Typed"}, extra)
+        refute html =~ "Unsaved changes"
+        refute html =~ ~s(id="flash-error")
+        refute conflict?(lv)
+      end
+    end
+
+    test "tags nobody touched do not wait for Save on a live document", %{conn: conn} = ctx do
+      admin = authed_user(:admin)
+      %{page: page, posted: posted} = tagged_page(ctx.actor)
+      page = CMS.publish_page!(page, %{}, actor: admin)
+      %{stamp: stamp} = page_before(conn, page, admin)
+      lv = session(conn, page, admin)
+      replay(lv, stamp, ["form[title]"], %{posted | "title" => "New"})
+      autosave(lv)
+      assert %{working_title: "New"} = saved(page, admin)
+      refute has_element?(lv, "#page-editor[data-dirty=true]")
+    end
+
+    test "a change of the tags is kept, and held over a newer record",
+         %{conn: conn, actor: actor} do
+      %{page: page, posted: posted, other: other} = tagged_page(actor)
+      name = "form[tag_ids][]"
+
+      for {ticked, attached} <- [
+            {[other], [other]},
+            {posted["tag_ids"] ++ [other], posted["tag_ids"] ++ [other]},
+            {[], []}
+          ] do
+        %{stamp: stamp} = page_before(conn, page, actor)
+        lv = session(conn, page, actor)
+        change = %{posted | "tag_ids" => ticked}
+        assert replay(lv, stamp, [name], change) =~ "Unsaved changes"
+        autosave(lv)
+        tags = CMS.get_page!(page.id, actor: actor, load: [:tags]).tags
+        assert Enum.sort(Enum.map(tags, & &1.id)) == Enum.sort(attached)
+        GenServer.stop(lv.pid)
+      end
+
+      %{stamp: stamp} = page_before(conn, page, actor)
+      CMS.update_page!(saved(page, actor), %{title: "From B"}, actor: actor)
+      lv = session(conn, page, actor)
+      replay(lv, stamp, [name], %{posted | "tag_ids" => [other]})
+      assert conflict?(lv)
+    end
+
+    test "a new order of the related content is a change", %{conn: conn} = ctx do
+      ids = for title <- ~w(One Two), do: quote_page(ctx.actor, %{title: title}).id
+      page = quote_page(ctx.actor, %{related_page_ids: ids})
+      %{stamp: stamp} = page_before(conn, page, ctx.actor)
+      form = &%{"title" => "Alpha", "slug" => page.slug, "related_page_ids" => ["" | &1]}
+      name = "form[related_page_ids][]"
+
+      lv = session(conn, page, ctx.actor)
+      refute replay(lv, stamp, [name], form.(ids)) =~ "Unsaved changes"
+      assert replay(lv, stamp, [name], form.(Enum.reverse(ids))) =~ "Unsaved changes"
+      autosave(lv)
+
+      related = CMS.get_page!(page.id, actor: ctx.actor, load: [:related_pages]).related_pages
+      assert Enum.map(related, & &1.id) == Enum.reverse(ids)
     end
 
     test "content that does not autosave waits for Save", %{conn: conn} = ctx do
@@ -533,7 +625,7 @@ defmodule KilnCMSWeb.EditorFormRecoveryTest do
     end
 
     test "a half-written comment, and a replay that was never answered", %{conn: conn} = ctx do
-      for name <- ~w(comment_body assist_instruction task_note) do
+      for name <- ~w(comment_body assist_instruction task_note new_category_name) do
         lv = session(conn, ctx.page, ctx.actor)
         assert replay(lv, ctx.stamp, [name], ctx.typed) =~ @lost
       end
@@ -799,6 +891,22 @@ defmodule KilnCMSWeb.EditorFormRecoveryTest do
       assert render(lv) =~ "Mine"
       autosave(lv)
       refute words(ctx.page, ctx.actor) =~ "Mine"
+    end
+
+    test "says whether a push was taken", %{conn: conn} = ctx do
+      lv = session(conn, ctx.page, ctx.actor)
+      [_all, id] = Regex.run(~r/id="rt-(.{36})-v/, render(lv))
+      push = %{"id" => id, "version" => "0", "_form_version" => stamp(lv), "doc" => doc("Typed")}
+
+      render_hook(lv, "rich_text_body", push)
+      assert_reply(lv, %{taken: true})
+      render_hook(lv, "rich_text_mirror", push)
+      assert_reply(lv, %{taken: true})
+
+      for event <- ~w(rich_text_body rich_text_mirror) do
+        render_hook(lv, event, %{push | "version" => "9"})
+        assert_reply(lv, %{taken: false})
+      end
     end
 
     test "is mentioned when its block is gone", %{conn: conn} = ctx do

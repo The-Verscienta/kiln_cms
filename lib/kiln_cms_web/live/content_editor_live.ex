@@ -2628,20 +2628,23 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # After a reconnect the generation alone would let through what was typed
   # before it, whoever saved meanwhile, so the push names its form as well
   # (`stale_text?/2`, #3972).
+  #
+  # The reply says whether the body was taken: the page counts one that was not
+  # as unsaved still (`noteSaved` in assets/js/rich_text.js).
   def handle_event(event, %{"doc" => doc} = params, socket)
       when event in ["rich_text_body", "rich_text_mirror"] and is_map(doc) do
     cond do
       not (stale_editor_version?(Map.get(params, "version"), socket) or
                stale_text?(params, socket)) ->
-        {:noreply, apply_rich_text_push(socket, doc, params)}
+        {:reply, %{taken: true}, apply_rich_text_push(socket, doc, params)}
 
       # Only other peers' text, which the shared document still holds: nothing
       # of this person's is lost, so nothing to tell them.
       event == "rich_text_mirror" ->
-        {:noreply, socket}
+        {:reply, %{taken: false}, socket}
 
       true ->
-        {:noreply, drop_stale_edit(socket)}
+        {:reply, %{taken: false}, drop_stale_edit(socket)}
     end
   end
 
@@ -7998,7 +8001,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
   defp unsaved_fields(%{assigns: %{form: form, record: record}}) do
     %{attributes: attributes, arguments: arguments} = form.source.source
     view = WorkingCopy.view(record)
-    links = WorkingCopy.held_relationships(record.__struct__)
+    links = saved_links(record)
 
     fields =
       for {field, value} <- attributes,
@@ -8007,17 +8010,41 @@ defmodule KilnCMSWeb.ContentEditorLive do
 
     linked =
       for {argument, value} <- arguments,
-          not same_argument?(record, List.keyfind(links, argument, 0), value),
+          not same_argument?(links, to_string(argument), value),
           do: argument
 
     Enum.map(fields ++ linked, &to_string/1)
   end
 
-  defp same_argument?(_record, nil, value), do: value in [nil, false, "", []]
+  # The linked ids under the argument that sets them all. Only related content
+  # has an order.
+  defp saved_links(record) do
+    for {argument, relationship} <- WorkingCopy.held_relationships(record.__struct__),
+        linked = Map.get(record, relationship),
+        is_list(linked),
+        into: %{},
+        do: {to_string(argument), Enum.map(linked, &to_string(&1.id))}
+  end
 
-  defp same_argument?(record, {_argument, relationship}, value) do
-    value |> List.wrap() |> Enum.map(&to_string/1) |> Enum.sort() ==
-      linked_ids(Map.get(record, relationship))
+  # A verb (`merge_tag_params/2`) changes nothing when all it adds is linked, or
+  # nothing it removes is.
+  defp same_argument?(links, argument, value) do
+    ids = value |> List.wrap() |> Enum.map(&to_string/1)
+
+    {verb, name} =
+      case argument do
+        "add_" <> name -> {:add, name}
+        "remove_" <> name -> {:remove, name}
+        name -> {:set, name}
+      end
+
+    case {verb, links[name]} do
+      {_verb, nil} -> value in [nil, false, "", []]
+      {:add, linked} -> ids -- linked == []
+      {:remove, linked} -> ids -- linked == ids
+      {:set, linked} when name == "tag_ids" -> Enum.sort(ids) == Enum.sort(linked)
+      {:set, linked} -> ids == linked
+    end
   end
 
   defp same_value?(resource, field, value, saved) do

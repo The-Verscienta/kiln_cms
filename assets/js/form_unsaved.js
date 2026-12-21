@@ -25,7 +25,7 @@ const rendered = new WeakMap()
 // Inputs of a panel with state of its own, which the form's `data-dirty` says
 // nothing about: what they first held stays what they are compared with.
 const OWN_STATE =
-  /^(_kiln_ref_new|_kiln_reverse_link)\[|^(comment_body|assist_instruction|task_note)$/
+  /^(_kiln_ref_new|_kiln_reverse_link)\[|^(comment_body|assist_instruction|task_note|new_category_name)$/
 const CARD = /^_kiln_inline\[|^markdown_source$/
 const FIELD = /^(form|col_child)\[/
 
@@ -39,6 +39,13 @@ const PLUMBING = /\[_[^\]]*\]$|^form\[blocks\]\[\d+\]\[(id|legacy_html)\]$/
 // takes the form for one that can't be recovered, for as long as the page is
 // open (`pendingForms` in its view.ts, 1.2.17).
 const RETRIES = 3
+
+// What the replay may take up, in characters of the form as LiveView posts it,
+// percent-encoded: a Cyrillic letter is six. The server closes the line on a
+// message over 8 MB (Bandit's `max_frame_size`), and would on every retry.
+const MAX_REPLAY = 7_000_000
+
+const postedLength = form => new URLSearchParams(new FormData(form)).toString().length
 
 const SLUG = "form[slug]"
 
@@ -191,21 +198,32 @@ export const FormUnsaved = {
     this.away = true
     if (forms?.has(this.form.id) && this.tries++ < RETRIES) forms.delete(this.form.id)
     this.write()
-    this.held = hasUnsaved(this.form)
     this.forms = forms
   },
   // On the new process's page. Without its answer the saved record is on screen
-  // where the text was.
+  // where the text was, except where the browser kept it.
   back() {
     const nonce = this.nonce()
     if (nonce === this.nonces[0]) return
+    const held = this.held
     this.nonces = [nonce, ...this.nonces].slice(0, 5)
     this.away = false
     this.forms?.delete(this.form.id)
     this.write()
-    if (this.held && this.el.dataset.replayed !== "true")
-      this.pushEvent("recover_failed", {}).catch(() => {})
-    this.held = false
+    if (this.el.dataset.replayed === "true") return
+    // `FormFocus` may only now put some of it back. A rich-text block sends its
+    // own words again, or says that it couldn't (`onLost`).
+    setTimeout(() => {
+      if (this.form.isConnected && this.lost(held))
+        this.pushEvent("recover_failed", {}).catch(() => {})
+    })
+  },
+  lost({typed, structure}) {
+    const now = byName(this.form, valuesNow)
+    return (
+      [...typed].some(([name, values]) => !same(values, now.get(name))) ||
+      (!!structure && !same(structure, structureOf(this.form)))
+    )
   },
   // With nothing unsaved, what the server rendered is what was saved.
   note() {
@@ -227,8 +245,7 @@ export const FormUnsaved = {
     this.saved = saved
   },
   // The names whose values are not the saved ones, removed rows included.
-  names() {
-    const now = byName(this.form, valuesNow)
+  names(now) {
     const names = [...now.keys()].filter(name => !same(now.get(name), this.saved.get(name)))
     for (const name of this.saved.keys()) {
       if (FIELD.test(name) && !now.has(name) && !this.form.elements[name]) names.push(name)
@@ -243,19 +260,22 @@ export const FormUnsaved = {
     return !!slug && !same(valuesNow(slug), renderedValues(slug))
   },
   write() {
-    const names = this.names()
-    const structure = structureOf(this.form)
+    const now = byName(this.form, valuesNow)
+    const names = this.names(now)
+    const blocks = structureOf(this.form)
+    const structure = same(blocks, this.structure) ? null : blocks
+    // Not from a page the new process is already rendering over.
+    if (this.nonce() === this.nonces[0])
+      this.held = {typed: new Map(names.map(name => [name, now.get(name)])), structure}
     const el = document.activeElement
     const focused = el?.form === this.form && names.includes(fieldName(el)) ? fieldName(el) : null
     const docs = this.away
       ? unsavedTexts(this.form).map(({el, editor}) => [el.dataset.blockId, editor.getJSON()])
       : []
-    this.el.value = JSON.stringify({
-      names,
-      focused,
-      texts: Object.fromEntries(docs),
-      structure: same(structure, this.structure) ? null : structure,
-    })
+    const list = texts => JSON.stringify({names, focused, texts, structure})
+    this.el.value = list(Object.fromEntries(docs))
+    // The rest still comes back, and the blocks send their words themselves.
+    if (docs.length && postedLength(this.form) > MAX_REPLAY) this.el.value = list({})
   },
 }
 

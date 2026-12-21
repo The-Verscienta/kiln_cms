@@ -476,18 +476,35 @@ test.describe("text typed while the connection was down", () => {
     await expect.poll(() => saved(CITATION)).toContain("again");
   });
 
-  test("a replay that is never answered is given up, and said", async ({ page }) => {
-    test.slow();
-    await openPair(page);
+  // Four drops, each before the answer; then the line stays.
+  async function neverAnswered(page, change) {
     const before = await stamp(page);
     let restore = await line.cut();
-    await typeAndLeave(page, CITATION, "Typed offline");
+    await change();
     line.hold("recover_form");
     for (let i = 0; i < 4; i++) restore = await dropUnanswered(restore);
     restore();
-
     await expect.poll(() => stamp(page), { timeout: 20000 }).not.toBe(before);
+  }
+
+  test("a replay that is never answered is given up, and said", async ({ page }) => {
+    test.slow();
+    await openPair(page);
+    const box = page.locator('input[type="checkbox"][name="form[noindex]"]');
+    await neverAnswered(page, () => box.evaluate(el => /** @type {any} */ (el).click()));
+
     await expect(page.locator("#flash-error")).toContainText("could not be restored");
+    await expect(box).not.toBeChecked();
+  });
+
+  test("but not of text the browser kept, which goes on", async ({ page }) => {
+    test.slow();
+    await openPair(page);
+    await neverAnswered(page, () => typeAndLeave(page, CITATION, "Typed offline"));
+
+    await expect(page.locator(CITATION)).toHaveValue("Typed offline");
+    await expect.poll(() => saved(CITATION)).toBe("Typed offline");
+    await expect(page.locator("#flash-error")).toHaveCount(0);
   });
 
   // LiveView copies the form as the new process answers, with the caret still
@@ -574,6 +591,37 @@ test.describe("text typed while the connection was down", () => {
         await expect(page.locator("#flash-error")).toHaveCount(0);
       });
     }
+  }
+
+  // LiveView loads the page again a few seconds after such a close.
+  for (const { block, field, read } of [
+    { block: "quote", field: CITATION, read: at => at.locator(CITATION).inputValue() },
+    { block: "rich_text", field: RICH, read: at => at.locator(RICH).innerText() },
+  ]) {
+    test(`typing in a ${block} block after the server closed the socket stays`, async ({
+      page,
+    }) => {
+      test.slow();
+      await openPair(page, { block });
+      await expect(page.locator(field)).toBeVisible();
+      const before = await stamp(page);
+      await line.evict();
+      await page.waitForTimeout(2500);
+      expect(await stamp(page)).toBe(before);
+      await page.locator(field).click();
+      await page.keyboard.type("Typed after");
+      await expect.poll(() => stamp(page).catch(() => before), { timeout: 20000 }).not.toBe(before);
+
+      expect(await read(page)).toBe("Typed after");
+      await expect
+        .poll(async () => {
+          await peer.page.reload();
+          await expect(peer.page.locator(field)).toBeVisible();
+          return read(peer.page);
+        })
+        .toBe("Typed after");
+      await expect(page.locator("#flash-error")).toHaveCount(0);
+    });
   }
 
   // ── Rich-text blocks, whose words the editor sends by itself ──────────────
@@ -732,6 +780,48 @@ test.describe("text typed while the connection was down", () => {
     await expect(banner(page)).toBeVisible();
     await holdsAcross(page, () => page.locator(RICH).innerText(), "Mine", { windowMs: 2500 });
     expect(await saved(TITLE)).toBe("Title by B");
+  });
+
+  test("text the page kept is not called lost when no replay was answered", async ({ page }) => {
+    test.slow();
+    await openPair(page, { block: "rich_text" });
+    await expect(page.locator(RICH)).toBeVisible();
+    await neverAnswered(page, async () => {
+      await typeWords(page, "Mine");
+      await page.locator(TITLE).click();
+      await page.keyboard.press("End");
+      await page.keyboard.type(" and mine");
+    });
+
+    await expect.poll(savedWords).toBe("Mine");
+    await expect.poll(() => saved(TITLE)).toBe("Before and mine");
+    await expect(page.locator(TITLE)).toHaveValue("Before and mine");
+    await expect(page.locator("#flash-error")).toHaveCount(0);
+  });
+
+  // The server takes no message over 8 MB, and a form's text is sent
+  // percent-encoded: six characters for a Cyrillic letter.
+  test("a long text does not keep the page from coming back", async ({ page }) => {
+    test.slow();
+    const length = () => page.locator(RICH).evaluate(el => el.textContent?.length);
+    await openPair(page, { block: "rich_text" });
+    await expect(page.locator(RICH)).toBeVisible();
+    await offline(page, async () => {
+      await page.locator(RICH).click();
+      await page.evaluate(() => {
+        const data = new DataTransfer();
+        data.setData("text/plain", Array(1500).fill("ж".repeat(1000)).join("\n\n"));
+        document.activeElement?.dispatchEvent(
+          new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
+        );
+      });
+      await expect.poll(length).toBe(1500000);
+      await typeAndLeave(page, TITLE, "Mine ");
+    });
+
+    expect(line.longest()).toBeLessThan(8000000);
+    await expect.poll(() => saved(TITLE), { timeout: 30000 }).toContain("Mine");
+    expect(await length()).toBe(1500000);
   });
 
   test("leaving the page asks about rich text typed offline, until it is saved", async ({

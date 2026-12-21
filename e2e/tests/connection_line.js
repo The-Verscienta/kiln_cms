@@ -4,7 +4,8 @@
 
 // Hold back the LiveView events `hold` names on their way to the server, from
 // the pages loaded after this call; `release` sends them on, in order.
-// `received` is whether the server has sent a frame holding some text. `cut`
+// `received` is whether the server has sent a frame holding some text, and
+// `longest` how long the longest one from the page was. `cut`
 // drops the line and keeps it down until the function it returns is called.
 // `slow` makes every frame take that many milliseconds, each way. `linger` is
 // how long the server takes to notice that the line is gone. `evict` closes the
@@ -12,7 +13,7 @@
 // (`KilnCMS.Accounts.SessionEviction`): 1000, which LiveView answers with a
 // page reload instead of a rejoin.
 async function controlLine(page) {
-  const line = {hold: [], held: [], ws: null, down: null, received: [], latency: 0, linger: 0};
+  const line = {hold: [], held: [], ws: null, down: null, received: [], longest: 0, latency: 0, linger: 0};
   const later = send => (line.latency ? setTimeout(send, line.latency) : send());
   await page.routeWebSocket(/\/live\/websocket/, async ws => {
     if (line.down) await line.down;
@@ -20,6 +21,7 @@ async function controlLine(page) {
     line.ws = ws;
     ws.onClose(() => setTimeout(() => server.close(), line.linger));
     ws.onMessage(message => {
+      line.longest = Math.max(line.longest, message.length);
       const frame = typeof message === "string" ? JSON.parse(message) : null;
       if (frame?.[3] === "event" && line.hold.includes(frame[4].event)) {
         line.held.push(() => server.send(message));
@@ -38,6 +40,7 @@ async function controlLine(page) {
     linger: ms => (line.linger = ms),
     held: () => line.held.length,
     received: text => line.received.some(message => message.includes(text)),
+    longest: () => line.longest,
     release: () => {
       line.hold = [];
       line.held.splice(0).forEach(send => send());
