@@ -2,7 +2,10 @@ defmodule KilnCMS.CMS.Checks.LiveOrScheduled do
   @moduledoc """
   Matches an **update** of a content record that is live (`:published`) or
   already scheduled to go live (`scheduled_at` set), as the row was read
-  (`changeset.data`), not the state the update moves it to.
+  (`changeset.data`), not the state the update moves it to. That is the row
+  being written, too: `:update` refuses as stale one whose `state`
+  (`KilnCMS.CMS.Changes.StateUnchangedSinceRead`) or `lock_version`, which
+  setting `scheduled_at` moves, has changed since the read.
 
   A policy condition beside `changing_attributes/1` on the content resource's
   `unpublish_at` and `expiry_action` policies (#2134). On such a record those
