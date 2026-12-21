@@ -521,7 +521,7 @@ defmodule KilnCMSWeb.FieldSyncLive do
                 </label>
                 <p id="sync-loss-help" class="ml-6 text-xs text-base-content/70">
                   {gettext(
-                    "Off: a delete, a type change or a list made single is refused while records hold a value."
+                    "Off: a delete, a list made single or a type change that can't keep every value is refused while records hold a value."
                   )}
                 </p>
               </div>

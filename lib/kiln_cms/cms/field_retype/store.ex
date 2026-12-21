@@ -1,11 +1,16 @@
 defmodule KilnCMS.CMS.FieldRetype.Store do
   @moduledoc """
-  Converts the values every record stores under a top-level field whose type
-  changed (`KilnCMS.CMS.FieldRetype`, #3881), in the definition's own
-  transaction. Called by `KilnCMS.CMS.Changes.SyncFieldValues` with the field's
-  advisory locks held.
+  Converts the values every record stores under a field whose type changed
+  (`KilnCMS.CMS.FieldRetype`, #3881), wherever in the record they are
+  (`KilnCMS.CMS.FieldRetype.Place`).
 
-    1. Locks every row that carries the key, in the live map or a working
+  ## The conversion
+
+  `convert/6` runs in the definition's own transaction. Called by
+  `KilnCMS.CMS.Changes.SyncFieldValues` with the advisory locks of the
+  top-level field held.
+
+    1. Locks every row that carries a value, in the live map or a working
        copy's, by id.
     2. In **later** statements, reads the values in pages, converts each once
        and writes the page back. Under READ COMMITTED a value read by the
@@ -20,11 +25,26 @@ defmodule KilnCMS.CMS.FieldRetype.Store do
   Once a limit is passed, the pages that are left are still converted, for the
   count, but no longer written.
 
-  Every row that carries the key gets a new `lock_version`, also where its
+  Every row that carries a value gets a new `lock_version`, also where the
   value stays as it is: a save built under the old type must be refused, not
   store a value of that type after the change.
 
-  A value that is the same in the live map and the working copy counts once.
+  A link field's values are on the edges of its reference as well
+  (`metadata`). Those follow the value of the record they mirror, and are not
+  counted.
+
+  ## The count
+
+  `count/4` reads the same rows without a lock and converts them with the same
+  code, but writes nothing: what a change would lose, for a plan of it. Saves
+  go on meanwhile, so the number is for showing and for a limit, and the
+  conversion counts again.
+
+  ## What counts as one value
+
+  The live map and the working copy of a record usually hold the same values,
+  so a value both hold counts once: as often as the copy that holds it more
+  often does.
   """
   use Gettext, backend: KilnCMSWeb.Gettext
 
@@ -32,6 +52,7 @@ defmodule KilnCMS.CMS.FieldRetype.Store do
   alias KilnCMS.CMS.Changes.SyncFieldValues
   alias KilnCMS.CMS.Errors.FieldValuesWouldBeLost
   alias KilnCMS.CMS.FieldRetype
+  alias KilnCMS.CMS.FieldRetype.Place
   alias KilnCMS.CMS.UniqueValues
   alias KilnCMS.Repo
 
@@ -45,9 +66,18 @@ defmodule KilnCMS.CMS.FieldRetype.Store do
           rewrite_at_most: non_neg_integer() | nil
         }
 
+  @typedoc "What a conversion loses, and on how many records (the trash included)."
+  @type tally :: %{
+          removed: non_neg_integer(),
+          rewritten: non_neg_integer(),
+          examples: [%{from: String.t(), to: String.t()}],
+          documents: non_neg_integer(),
+          trashed: non_neg_integer()
+        }
+
   @doc """
-  Converts the values under `to`'s name from the definition `from` to `to`, in
-  the table, filter and parameters of `SyncFieldValues.target/1`.
+  Converts the values at `place` from the definition `from` to `to`, in the
+  table, filter and parameters of `SyncFieldValues.target/1`.
 
   `{:ok, count}` is the number of records rewritten. `{:refused, error}` is an
   answer for the caller as it stands: values would be lost, or unique values
@@ -57,20 +87,54 @@ defmodule KilnCMS.CMS.FieldRetype.Store do
   Must run in a transaction, which has to be rolled back on either of the last
   two.
   """
-  @spec convert(struct(), struct(), tuple(), module(), limits()) ::
+  @spec convert(struct(), struct(), Place.t(), tuple(), module(), limits()) ::
           {:ok, non_neg_integer()} | {:refused, Exception.t()} | {:error, String.t()}
-  def convert(from, to, {table, filter, params}, resource, limits) do
-    state = %{from: from, to: to, table: table, resource: resource, limits: limits}
-    repeated = repeated(from, state)
+  def convert(from, to, place, {table, filter, params} = target, resource, limits) do
+    state = %{
+      from: from,
+      to: to,
+      place: place,
+      table: table,
+      resource: resource,
+      limits: limits
+    }
 
-    with {:ok, ids} <- lock_rows(to.name, table, filter, params),
-         {:ok, tally} <- pages(ids, state),
-         :ok <- within(tally, state),
-         :ok <- still_unique(repeated, state) do
-      {:ok, length(ids)}
-    else
-      {:refused, _error} = refused -> refused
+    guarded(fn ->
+      repeated = repeated(from, state)
+
+      with {:ok, ids} <- carrying(place, target, "FOR UPDATE"),
+           {:ok, tally} <- pages(ids, state, &store/3),
+           :ok <- within(tally, state),
+           :ok <- still_unique(repeated, state),
+           :ok <- drop_stale_metadata(ids, place, {filter, params}, state) do
+        {:ok, length(ids)}
+      end
+    end)
+  end
+
+  @doc """
+  What converting the values at `place` from `from` to `to` would lose, or the
+  reason it can't be told: a sentence that holds no stored value.
+  """
+  @spec count(struct(), struct(), Place.t(), tuple()) :: {:ok, tally()} | {:error, String.t()}
+  def count(from, to, place, {table, _filter, _params} = target) do
+    state = %{from: from, to: to, place: place, table: table}
+
+    keep_nothing = fn _converted, _tally, _state -> :ok end
+
+    guarded(fn ->
+      with {:ok, ids} <- carrying(place, target, ""), do: pages(ids, state, keep_nothing)
+    end)
+  end
+
+  @doc "The tally of a change that loses nothing."
+  @spec nothing_lost() :: tally()
+  def nothing_lost, do: Map.merge(FieldRetype.none(), %{documents: 0, trashed: 0})
+
+  defp guarded(fun) do
+    case fun.() do
       {:error, reason} -> {:error, describe(reason)}
+      answer -> answer
     end
   rescue
     # A boundary: what a cast of a malformed map or an encoder raises may quote
@@ -91,28 +155,32 @@ defmodule KilnCMS.CMS.FieldRetype.Store do
 
   defp describe(%{__exception__: true, __struct__: module}), do: "#{inspect(module)} was raised"
 
-  # The table name and the `$n` tail are the only interpolations, as in
+  # The ids of the rows that hold a value. The table name, the predicate's own
+  # SQL, the lock and the `$n` tail are the only interpolations, as in
   # `SyncFieldValues.rewrite_both/4`; every value is a bound parameter.
   # sobelow_skip ["SQL.Query"]
-  defp lock_rows(name, table, filter, params) do
+  defp carrying(place, {table, filter, params}, lock) do
+    {live, bound} = Place.carries(place, "custom_fields")
+    {held, ^bound} = Place.carries(place, @held)
+
     sql = """
     SELECT id FROM #{table}
-     WHERE (custom_fields ? $1::text OR #{@held} ? $1::text)#{filter.(1)}
+     WHERE (#{live} OR #{held})#{filter.(length(bound))}
      ORDER BY id
-       FOR UPDATE
+     #{lock}
     """
 
-    with {:ok, %{rows: rows}} <- Repo.query(sql, [name | params]),
+    with {:ok, %{rows: rows}} <- Repo.query(sql, bound ++ params),
          do: {:ok, Enum.map(rows, &hd/1)}
   end
 
-  defp pages(ids, state) do
+  defp pages(ids, state, store) do
     ids
     |> Enum.chunk_every(@page)
     |> Enum.reduce_while(
-      {:ok, Map.merge(FieldRetype.none(), %{documents: 0, trashed: 0})},
+      {:ok, nothing_lost()},
       fn page, {:ok, tally} ->
-        case page(page, tally, state) do
+        case page(page, tally, state, store) do
           {:ok, tally} -> {:cont, {:ok, tally}}
           {:error, reason} -> {:halt, {:error, reason}}
         end
@@ -120,11 +188,18 @@ defmodule KilnCMS.CMS.FieldRetype.Store do
     )
   end
 
-  defp page(ids, tally, state) do
+  defp page(ids, tally, state, store) do
     with {:ok, rows} <- read(ids, state),
          {:ok, converted, tally} <- convert_rows(rows, tally, state),
-         :ok <- if(over?(tally, state.limits), do: :ok, else: write(converted, state)) do
-      {:ok, tally}
+         :ok <- store.(converted, tally, state),
+         do: {:ok, tally}
+  end
+
+  defp store(converted, tally, state) do
+    if over?(tally, state.limits) do
+      :ok
+    else
+      with :ok <- write(converted, state), do: write_metadata(converted, state)
     end
   end
 
@@ -132,7 +207,7 @@ defmodule KilnCMS.CMS.FieldRetype.Store do
   # reads as `nil` too. The three images are what the re-base needs, and only
   # of a row that holds a copy.
   # sobelow_skip ["SQL.Query"]
-  defp read(ids, %{table: table, to: to}) do
+  defp read(ids, %{table: table, place: place}) do
     sql = """
     SELECT id, custom_fields ? $1::text, custom_fields -> $1::text,
            coalesce(#{@held} ? $1::text, false), #{@held} -> $1::text,
@@ -144,15 +219,17 @@ defmodule KilnCMS.CMS.FieldRetype.Store do
      ORDER BY id
     """
 
-    with {:ok, %{rows: rows}} <- Repo.query(sql, [to.name, ids]), do: {:ok, rows}
+    with {:ok, %{rows: rows}} <- Repo.query(sql, [Place.key(place), ids]), do: {:ok, rows}
   end
 
+  # Each row as `{row, {live, held}, casts}`: what becomes of the top-level key
+  # in each map, and of each value found under it.
   defp convert_rows(rows, tally, state) do
     rows
     |> Enum.reduce_while({:ok, [], tally}, fn row, {:ok, converted, tally} ->
       case convert_row(row, state) do
-        {:ok, outcomes, lost} ->
-          {:cont, {:ok, [{row, outcomes} | converted], add(tally, lost, row)}}
+        {:ok, outcomes, casts, lost} ->
+          {:cont, {:ok, [{row, outcomes, casts} | converted], add(tally, lost, row)}}
 
         {:error, reason} ->
           {:halt, {:error, reason}}
@@ -164,21 +241,59 @@ defmodule KilnCMS.CMS.FieldRetype.Store do
     end
   end
 
-  # The same value in both maps is converted, and counted, once.
-  defp convert_row([_id, true, value, true, value | _rest], state) do
-    with {:ok, outcome, lost} <- FieldRetype.convert(value, state.from, state.to),
-         do: {:ok, {outcome, outcome}, lost}
+  # The two maps share `casts`, so a value is asked about once in a record.
+  defp convert_row([_id, live?, live, held?, held | _rest], state) do
+    start = %{casts: %{}, seen: [], error: nil}
+
+    {live, after_live} = walk(live?, live, start, state)
+    {held, after_held} = walk(held?, held, %{after_live | seen: []}, state)
+
+    if after_held.error,
+      do: {:error, after_held.error},
+      else: {:ok, {live, held}, after_held.casts, lost(after_live, after_held)}
   end
 
-  defp convert_row([_id, live?, live, held?, held | _rest], state) do
-    with {:ok, live, lost_live} <- convert_carried(live?, live, state),
-         {:ok, held, lost_held} <- convert_carried(held?, held, state) do
-      {:ok, {live, held}, FieldRetype.merge(lost_live, lost_held)}
+  defp walk(false, _value, acc, _state), do: {:keep, acc}
+
+  defp walk(true, value, acc, state),
+    do: Place.walk(value, state.place, acc, &convert_value(&1, &2, state))
+
+  defp convert_value(_value, %{error: error} = acc, _state) when error != nil, do: {:keep, acc}
+
+  defp convert_value(value, acc, state) do
+    case acc.casts do
+      %{^value => {outcome, _lost}} ->
+        {outcome, %{acc | seen: [value | acc.seen]}}
+
+      _new ->
+        case FieldRetype.convert(value, state.from, state.to) do
+          {:ok, outcome, lost} ->
+            casts = Map.put(acc.casts, value, {outcome, lost})
+            {outcome, %{acc | casts: casts, seen: [value | acc.seen]}}
+
+          {:error, reason} ->
+            {:keep, %{acc | error: reason}}
+        end
     end
   end
 
-  defp convert_carried(false, _value, _state), do: {:ok, :keep, FieldRetype.none()}
-  defp convert_carried(true, value, state), do: FieldRetype.convert(value, state.from, state.to)
+  # See "What counts as one value".
+  defp lost(%{seen: live}, %{seen: held, casts: casts}) do
+    {live_times, held_times} = {Enum.frequencies(live), Enum.frequencies(held)}
+
+    (Enum.reverse(live) ++ Enum.reverse(held))
+    |> Enum.uniq()
+    |> Enum.reduce(FieldRetype.none(), fn value, tally ->
+      {_outcome, lost} = Map.fetch!(casts, value)
+      times = max(Map.get(live_times, value, 0), Map.get(held_times, value, 0))
+
+      FieldRetype.merge(tally, %{
+        lost
+        | removed: lost.removed * times,
+          rewritten: lost.rewritten * times
+      })
+    end)
+  end
 
   defp add(tally, %{removed: 0, rewritten: 0}, _row), do: tally
 
@@ -191,7 +306,7 @@ defmodule KilnCMS.CMS.FieldRetype.Store do
   end
 
   # sobelow_skip ["SQL.Query"]
-  defp write(converted, %{table: table, to: to, resource: resource}) do
+  defp write(converted, %{table: table, place: place, resource: resource}) do
     sql = """
     UPDATE #{table} AS t
        SET custom_fields =
@@ -214,13 +329,13 @@ defmodule KilnCMS.CMS.FieldRetype.Store do
               t.working_fields -> 'custom_fields'
     """
 
-    ids = for {[id | _row], _outcomes} <- converted, do: id
+    ids = for {[id | _row], _outcomes, _casts} <- converted, do: id
     {live, held} = converted |> Enum.map(&elem(&1, 1)) |> Enum.unzip()
     {live, live_values} = live |> Enum.map(&bound/1) |> Enum.unzip()
     {held, held_values} = held |> Enum.map(&bound/1) |> Enum.unzip()
 
     with {:ok, %{rows: rows}} <-
-           Repo.query(sql, [to.name, ids, live, live_values, held, held_values]) do
+           Repo.query(sql, [Place.key(place), ids, live, live_values, held, held_values]) do
       converted |> images(rows) |> SyncFieldValues.rebase(resource, table)
     end
   end
@@ -235,10 +350,85 @@ defmodule KilnCMS.CMS.FieldRetype.Store do
   defp images(converted, written) do
     after_images = for [id, live, held] <- written, held != nil, into: %{}, do: {id, [live, held]}
 
-    for {[id, _, _, _, _, _, live, held, base], _outcomes} <- converted, held != nil do
+    for {[id, _, _, _, _, _, live, held, base], _outcomes, _casts} <- converted, held != nil do
       [id, live, held, base | Map.fetch!(after_images, id)]
     end
   end
+
+  # ── Link values on the edges ──────────────────────────────────────────────
+
+  # An edge's `metadata` mirrors the `"link"` map of a live connection, so its
+  # value becomes what the connection's did. One no longer in the record (the
+  # edge was behind) is converted here, and one that fails goes.
+  # sobelow_skip ["SQL.Query"]
+  defp write_metadata(converted, %{place: {:link, field, name}} = state) do
+    casts = for {[id | _row], _outcomes, casts} <- converted, into: %{}, do: {id, casts}
+
+    sql = """
+    SELECT id, source_id, metadata -> $2::text
+      FROM content_links
+     WHERE kind = 'reference' AND field = $1 AND metadata ? $2::text
+       AND source_id = ANY($3::uuid[])
+     ORDER BY id
+       FOR UPDATE
+    """
+
+    with {:ok, %{rows: edges}} <- Repo.query(sql, [field, name, Map.keys(casts)]),
+         {:ok, changes} <- edge_changes(edges, casts, state) do
+      update_metadata(changes, name)
+    end
+  end
+
+  defp write_metadata(_converted, _state), do: :ok
+
+  defp edge_changes(edges, casts, state) do
+    Enum.reduce_while(edges, {:ok, []}, fn [id, source_id, value], {:ok, changes} ->
+      acc = %{casts: Map.get(casts, source_id, %{}), seen: [], error: nil}
+
+      case convert_value(value, acc, state) do
+        {_outcome, %{error: reason}} when reason != nil -> {:halt, {:error, reason}}
+        {:keep, _acc} -> {:cont, {:ok, changes}}
+        {outcome, _acc} -> {:cont, {:ok, [{id, bound(outcome)} | changes]}}
+      end
+    end)
+  end
+
+  defp update_metadata([], _name), do: :ok
+
+  defp update_metadata(changes, name) do
+    {ids, bound} = Enum.unzip(changes)
+    {actions, values} = Enum.unzip(bound)
+
+    """
+    UPDATE content_links AS l
+       SET metadata = CASE u.action
+                        WHEN 'put' THEN jsonb_set(l.metadata, ARRAY[$1::text], u.value -> 'v')
+                        ELSE l.metadata - $1::text END
+      FROM unnest($2::uuid[], $3::text[], $4::jsonb[]) AS u(id, action, value)
+     WHERE l.id = u.id
+    """
+    |> Repo.query([name, ids, actions, values])
+    |> done()
+  end
+
+  # An edge whose record holds no such value any more mirrors nothing.
+  # sobelow_skip ["SQL.Query"]
+  defp drop_stale_metadata(ids, {:link, field, name}, {filter, params}, %{table: table}) do
+    """
+    UPDATE content_links
+       SET metadata = metadata - $2::text
+     WHERE kind = 'reference' AND field = $1 AND metadata ? $2::text
+       AND source_id IN (SELECT id FROM #{table}
+                          WHERE id <> ALL($3::uuid[])#{filter.(3)})
+    """
+    |> Repo.query([field, name, ids | params])
+    |> done()
+  end
+
+  defp drop_stale_metadata(_ids, _place, _scope, _state), do: :ok
+
+  defp done({:ok, _result}), do: :ok
+  defp done({:error, error}), do: {:error, error}
 
   # ── The limits ────────────────────────────────────────────────────────────
 
@@ -269,8 +459,10 @@ defmodule KilnCMS.CMS.FieldRetype.Store do
   # for unique values may keep the repeats it had, which a definition saves
   # with whatever the data holds, but gains none. One that starts to ask for
   # them (`Validations.UniqueFieldClean`) may hold none.
+  # Only a top-level field can.
   defp repeated(from, state) do
     cond do
+      not match?({:key, _name}, state.place) -> :any
       not UniqueValues.unique_def?(state.to) -> :any
       not UniqueValues.unique_def?(from) -> 0
       true -> groups(state)

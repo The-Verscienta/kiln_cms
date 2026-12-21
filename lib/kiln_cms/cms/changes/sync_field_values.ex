@@ -5,7 +5,7 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
   its key, **renaming** one moves the values to the new key, and flipping a
   media, reference or select field's `multiple` flag **reshapes** its values
   between a single value and a list (a gallery, a list of references, several
-  terms). Changing a top-level field's **type** converts its values
+  terms). Changing a field's **type** converts its values
   (`KilnCMS.CMS.FieldRetype`, #3881).
 
   The first two otherwise leave records holding a key no definition declares, and
@@ -57,16 +57,20 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
       `remove_at_most` and `rewrite_at_most` at those numbers or above.
     * **The type it had is read again.** The values are read as the type
       `changeset.data` names, so a type change holds the definition's row and is
-      refused as stale if another one has changed it since.
-    * **A minute at most.** Saves of the records wait while it runs, so a type
-      change is cancelled after `retype_timeout/0`, and nothing is changed. An
-      action has no such limit of its own, and one that runs inside a
-      caller's transaction has the caller's.
-    * **Only top-level fields** (`converts?/1`). A link field, a group
-      sub-field and a sub-field of an item type keep their stored values as
-      they are when their type changes, and `remove_at_most` and
-      `rewrite_at_most` do nothing there. An orphaned field has no records to
-      convert. One whose content type cannot be found otherwise is refused.
+      refused as stale if another one has changed it since. So is one of a
+      nested field that finds a parent renamed once it holds the locks.
+    * **Ten minutes at most.** Saves of the records wait while it runs, as they
+      do for a rename, and a large type takes minutes. `retype_timeout/0` is
+      there to end a statement that hangs: past it the change is cancelled and
+      nothing is changed. An action has no such limit of its own, and one that
+      runs inside a caller's transaction has the caller's.
+    * **At every depth.** A link field, a group sub-field and a sub-field of an
+      item type are converted where they are (`KilnCMS.CMS.FieldRetype.Place`),
+      a link field's edges included.
+    * **Never left undone.** An orphaned field has no records to convert. One
+      whose values cannot be reached for any other reason (its content type or
+      a parent does not resolve, its items are nested too deep) is refused,
+      where a rename goes ahead.
 
   ## Link fields
 
@@ -225,12 +229,13 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
   alias KilnCMS.CMS.Errors.FieldValuesNotSynced
   alias KilnCMS.CMS.FieldDefinition
   alias KilnCMS.CMS.FieldRetype
+  alias KilnCMS.CMS.FieldRetype.Place
   alias KilnCMS.CMS.FlexiblePath
   alias KilnCMS.CMS.WorkingCopy
 
   require Logger
 
-  @retype_timeout :timer.seconds(60)
+  @retype_timeout :timer.minutes(10)
 
   @doc """
   How long a type change may hold its transaction, in milliseconds. A caller
@@ -254,16 +259,41 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
   end
 
   @doc """
-  Whether `changeset` changes the type of a field whose stored values are
-  converted with it: a top-level one.
+  Whether `changeset` changes the type of a field, and so converts its stored
+  values. An item type is no field: it has items, and is always a group.
   """
   @spec converts?(Ash.Changeset.t()) :: boolean()
   def converts?(%{action_type: :update} = changeset) do
     Ash.Changeset.changing_attribute?(changeset, :field_type) and
-      FieldDefinition.top_level?(changeset.data)
+      not FieldDefinition.item_type?(changeset.data)
   end
 
   def converts?(_changeset), do: false
+
+  @doc """
+  What changing the field `from` into `to` would lose of its stored values
+  (`KilnCMS.CMS.FieldRetype.Store.count/4`), or why that can't be told, as a
+  sentence that holds no stored value. Takes no lock and writes nothing: for a
+  plan of the change, which counts again when it runs.
+
+  `from` is the definition as stored, `to` the one the update would store.
+  """
+  @spec loss(FieldDefinition.t(), FieldDefinition.t()) ::
+          {:ok, FieldRetype.Store.tally()} | {:error, String.t()}
+  def loss(from, to) do
+    with {:ok, top, place} <- Place.locate(from),
+         {:orphaned, false} <- {:orphaned, FieldDefinition.orphaned?(top)},
+         {:ok, table, filter, params} <- target(top) do
+      KilnCMS.Repo.with_timeout(@retype_timeout, fn ->
+        FieldRetype.Store.count(from, to, place, {table, filter, params})
+      end)
+    else
+      # No table, so no records: a change of it converts nothing.
+      {:orphaned, true} -> {:ok, FieldRetype.Store.nothing_lost()}
+      :error -> {:error, FieldValuesNotSynced.describe(:unresolved)}
+      {:error, reason} -> {:error, FieldValuesNotSynced.describe(reason)}
+    end
+  end
 
   defp prepare_retype(changeset) do
     if converts?(changeset) do
@@ -423,7 +453,7 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
       :gone ->
         # The parent went first (its destroy cascades to this row) and took
         # every value with it.
-        result
+        unreachable(changeset, definition, :gone, result)
 
       {:error, _refused} = refused ->
         refused
@@ -439,7 +469,7 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
        when not is_nil(parent_id) do
     case parent(parent_id, definition) do
       :gone ->
-        result
+        unreachable(changeset, definition, :gone, result)
 
       {:error, _refused} = refused ->
         refused
@@ -501,14 +531,21 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
         do: [],
         else: [{:rename, previous.name, definition.name}]
 
-    rename ++
-      if(converts?(changeset),
-        do: [{:convert, definition.name, previous, definition, limits(changeset)}],
-        else: reshape(previous, definition)
-      )
+    case conversion(changeset, {:key, definition.name}, definition) do
+      [] -> rename ++ reshape(previous, definition)
+      conversion -> rename ++ conversion
+    end
   end
 
   defp operations(_changeset, _definition), do: []
+
+  # The conversion of the values at `place`, under the names they have after a
+  # rename in the same update.
+  defp conversion(changeset, place, definition) do
+    if converts?(changeset),
+      do: [{:convert, place, changeset.data, definition, limits(changeset)}],
+      else: []
+  end
 
   defp limits(changeset) do
     %{
@@ -537,9 +574,12 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
     do: [{:purge_link, parent.name, definition.name}]
 
   defp link_operations(%{action_type: :update} = changeset, parent, definition) do
-    if changeset.data.name == definition.name,
-      do: [],
-      else: [{:rename_link, parent.name, changeset.data.name, definition.name}]
+    rename =
+      if changeset.data.name == definition.name,
+        do: [],
+        else: [{:rename_link, parent.name, changeset.data.name, definition.name}]
+
+    rename ++ conversion(changeset, {:link, parent.name, definition.name}, definition)
   end
 
   defp link_operations(_changeset, _parent, _definition), do: []
@@ -548,9 +588,12 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
     do: [{:purge_sub_field, parent.name, definition.name}]
 
   defp group_operations(%{action_type: :update} = changeset, parent, definition) do
-    if changeset.data.name == definition.name,
-      do: [],
-      else: [{:rename_sub_field, parent.name, changeset.data.name, definition.name}]
+    rename =
+      if changeset.data.name == definition.name,
+        do: [],
+        else: [{:rename_sub_field, parent.name, changeset.data.name, definition.name}]
+
+    rename ++ conversion(changeset, {:row, parent.name, definition.name}, definition)
   end
 
   defp group_operations(_changeset, _parent, _definition), do: []
@@ -564,10 +607,11 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
         |> Enum.reduce(result, &run(&1, top, &2))
 
       {:error, :gone} ->
-        result
+        unreachable(changeset, definition, :gone, result)
 
       {:error, :too_deep} ->
-        too_deep(item_type, result)
+        with {:ok, _definition} <- unreachable(changeset, definition, :too_deep, result),
+             do: too_deep(item_type, result)
 
       {:error, :unreadable = reason} ->
         {:error,
@@ -582,12 +626,13 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
     do: [{:item, steps, {:purge_field, definition.name, definition.item_setting}}]
 
   defp item_field_operations(%{action_type: :update} = changeset, steps, definition) do
-    if changeset.data.name == definition.name,
-      do: [],
-      else: [
-        {:item, steps,
-         {:rename_field, changeset.data.name, definition.name, definition.item_setting}}
-      ]
+    %{name: name, item_setting: setting?} = definition
+    from = changeset.data.name
+
+    rename =
+      if from == name, do: [], else: [{:item, steps, {:rename_field, from, name, setting?}}]
+
+    rename ++ conversion(changeset, {:item, steps, name, setting?}, definition)
   end
 
   defp item_field_operations(_changeset, _steps, _definition), do: []
@@ -609,6 +654,15 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
   end
 
   defp item_type_operations(_changeset, _steps, _definition), do: []
+
+  # A conversion that cannot reach the values would leave them all under a type
+  # they do not have. Any other operation goes ahead.
+  defp unreachable(changeset, definition, reason, result) do
+    case conversion(changeset, {:key, definition.name}, definition) do
+      [] -> result
+      [op] -> {:error, not_synced(op, reason)}
+    end
+  end
 
   # A chain deeper than `FieldDefinition.max_flexible_depth/0` is malformed:
   # no statement can address its items. A rename or a plain destroy is logged
@@ -679,8 +733,7 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
           {:error, reason} -> {:error, reason}
         end
 
-      # A conversion that cannot reach the values would leave them all under a
-      # type they do not have.
+      # As in `unreachable/4`.
       :error when elem(op, 0) == :convert ->
         {:error, not_synced(op, :unresolved)}
 
@@ -743,12 +796,13 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
 
   # The live map and the held one in one statement, then the edges, then the
   # re-base of every copy the statement rewrote. Must run in a transaction.
-  defp rewrite_held({:convert, _name, from, to, limits} = op, definition, target, _links?) do
+  defp rewrite_held({:convert, place, from, to, limits} = op, definition, target, _links?) do
     {table, filter, params} = target
 
     with {:ok, resource} <- resolve_resource(definition),
          :ok <- lock(table, definition),
-         {:ok, count} <- FieldRetype.Store.convert(from, to, target, resource, limits) do
+         :ok <- still_there(to, definition, place),
+         {:ok, count} <- FieldRetype.Store.convert(from, to, place, target, resource, limits) do
       if count > 0, do: Logger.info("custom_fields: #{describe(op)} #{count} record(s)")
       op |> link_statements(table, filter, params) |> run_all()
     end
@@ -762,6 +816,23 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
          {:ok, rows} <- rewrite_both(op, table, filter, params),
          :ok <- run_all(statements) do
       rebase(rows, resource, table)
+    end
+  end
+
+  # A parent's name was read before the lock was granted, and a rename of it may
+  # have held that lock. The values are then under another key, and looking
+  # under the old one would find nothing to convert.
+  defp still_there(to, %{id: top_id}, place) do
+    case Place.locate(to) do
+      {:ok, %{id: ^top_id}, ^place} ->
+        :ok
+
+      {:error, :unreadable} ->
+        {:error, :unreadable}
+
+      _moved ->
+        {:refused,
+         Ash.Error.Changes.StaleRecord.exception(resource: FieldDefinition, field: :field_type)}
     end
   end
 
@@ -951,8 +1022,8 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
   defp describe({:reshape, name, :to_list}), do: "made #{inspect(name)} a list on"
   defp describe({:reshape, name, :to_single}), do: "made #{inspect(name)} a single item on"
 
-  defp describe({:convert, name, from, to, _limits}),
-    do: "converted #{inspect(name)} from #{from.field_type} to #{to.field_type} on"
+  defp describe({:convert, place, from, to, _limits}),
+    do: "converted #{inspect(Place.path(place))} from #{from.field_type} to #{to.field_type} on"
 
   defp describe({:purge_link, field, name}),
     do: "purged link value #{inspect(name)} of #{inspect(field)} from"
@@ -1167,10 +1238,11 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
   defp link_statements({:reshape, _name, :to_list}, _table, _filter, _params), do: []
 
   # No value of a reference outlives a change of its type, nor does its edge.
-  defp link_statements({:convert, name, %{field_type: :reference}, _, _}, table, filter, params),
-    do: link_statements({:purge, name}, table, filter, params)
+  defp link_statements({:convert, place, %{field_type: :reference}, _, _}, table, filter, params),
+    do: link_statements({:purge, Place.path(place)}, table, filter, params)
 
-  defp link_statements({:convert, _name, _from, _to, _limits}, _table, _filter, _params), do: []
+  # `FieldRetype.Store` has converted a link field's, value by value.
+  defp link_statements({:convert, _place, _from, _to, _limits}, _table, _filter, _params), do: []
 
   # An item tree's edges follow their values: the path of the sub-field or
   # item type the operation names, as `ContentLinks.desired/2` keys them.

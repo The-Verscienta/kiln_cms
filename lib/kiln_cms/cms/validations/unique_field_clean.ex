@@ -15,7 +15,7 @@ defmodule KilnCMS.CMS.Validations.UniqueFieldClean do
   no readable resource (an orphaned stored type) have nothing to probe.
 
   The values are looked up under the name the field has now: a rename in the
-  same update moves them later. A change of a top-level field's type converts
+  same update moves them later. A change of the field's type converts
   them, so what repeats is not known yet, and
   `KilnCMS.CMS.FieldRetype.Store` checks it after the conversion instead.
   """

@@ -19490,8 +19490,8 @@ msgstr "Hors site inconnu"
 
 #: lib/kiln_cms_web/live/field_sync_live.ex
 #, elixir-autogen, elixir-format
-msgid "Off: a delete, a type change or a list made single is refused while records hold a value."
-msgstr "Désactivé : une suppression, un changement de type ou une liste devenue simple est refusé tant que des enregistrements contiennent une valeur."
+msgid "Off: a delete, a list made single or a type change that can't keep every value is refused while records hold a value."
+msgstr "Désactivé : une suppression, une liste devenue simple ou un changement de type qui ne peut pas conserver toutes les valeurs est refusé tant que des enregistrements contiennent une valeur."
 
 #: lib/kiln_cms_web/live/field_sync_live.ex
 #, elixir-autogen, elixir-format

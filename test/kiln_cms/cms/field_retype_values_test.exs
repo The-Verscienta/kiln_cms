@@ -4,7 +4,8 @@ defmodule KilnCMS.CMS.FieldRetypeValuesTest do
   the definition's own transaction, or refuses with exact numbers and changes
   nothing (#3881). What one value becomes is `field_retype_test.exs`; the
   change against saves running at the same time is
-  `field_retype_race_test.exs`.
+  `field_retype_race_test.exs`, and a field inside another one
+  `field_retype_nested_test.exs`.
   """
   use KilnCMS.DataCase, async: true
 
@@ -541,7 +542,8 @@ defmodule KilnCMS.CMS.FieldRetypeValuesTest do
       Ash.Changeset.for_update(field, :update, attrs, ctx.opts ++ opts).timeout
     end
 
-    assert limit.(%{field_type: :integer}, []) == SyncFieldValues.retype_timeout()
+    assert limit.(%{field_type: :integer}, []) == :timer.minutes(10)
+    assert SyncFieldValues.retype_timeout() == :timer.minutes(10)
     assert limit.(%{field_type: :integer}, timeout: 5_000) == 5_000
     assert limit.(%{name: uniq("renamed")}, []) == nil
   end
@@ -583,42 +585,5 @@ defmodule KilnCMS.CMS.FieldRetypeValuesTest do
 
     gone = %KilnCMS.CMS.OrphanedContentType{name: "gone"}
     assert {:ok, %{field_type: :integer}, _changeset, _meta} = refused.(%{content_type: gone})
-  end
-
-  # Until nested values are converted (#3881), they are left alone.
-  test "a field in a group, a connection or an item keeps its values as they are", ctx do
-    group = field!(ctx, %{field_type: :group})
-    size = field!(ctx, %{content_type: nil, group_of_id: group.id, name: "size"})
-
-    refs = field!(ctx, %{field_type: :reference, target_type: "page"})
-    dose = field!(ctx, %{content_type: nil, link_of_id: refs.id, name: "dose"})
-
-    sections = field!(ctx, %{field_type: :flexible})
-
-    hero =
-      field!(ctx, %{
-        content_type: nil,
-        flex_of_id: sections.id,
-        name: "hero",
-        field_type: :group
-      })
-
-    width = field!(ctx, %{content_type: nil, group_of_id: hero.id, name: "width"})
-
-    target = CMS.create_page!(%{title: "Target", slug: slug()}, ctx.opts)
-
-    post =
-      post!(ctx, %{
-        group.name => %{"size" => "five"},
-        refs.name => %{"id" => target.id, "link" => %{"dose" => "five"}},
-        sections.name => [%{"_type" => "hero", "width" => "five"}]
-      })
-
-    before = stored(post)
-
-    for nested <- [size, dose, width],
-        do: assert({:ok, %{field_type: :integer}} = retype(ctx, nested, :integer))
-
-    assert stored(post) == before
   end
 end

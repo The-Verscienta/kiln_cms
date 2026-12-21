@@ -85,4 +85,55 @@ defmodule KilnCMS.CMS.FieldRetypeRaceTest do
     assert {:ok, _post} = Task.await(saving, 10_000)
     assert {value(low, ctx), value(high, ctx)} == {"9", "six"}
   end
+
+  test "a first nested value built under the old type is refused too", ctx do
+    box = field!(%{name: unique("box"), field_type: :group}, ctx.opts)
+    size = field!(%{content_type: nil, group_of_id: box.id, name: "size"}, ctx.opts)
+    field!(%{content_type: nil, group_of_id: box.id, name: "unit"}, ctx.opts)
+    fields = [%{box.name => %{"size" => "5"}}, %{box.name => %{"unit" => "m"}}]
+    [low, high] = posts!(fields, ctx.opts)
+
+    blocker = block(low)
+
+    retyping =
+      hold(blocker, fn -> CMS.update_field_definition(size, %{field_type: :integer}, ctx.opts) end)
+
+    late = %{custom_fields: %{box.name => %{"size" => "7", "unit" => "m"}}}
+    saving = waiting(fn -> CMS.update_post(high, late, ctx.opts) end)
+    release(blocker)
+
+    assert {:ok, _size} = Task.await(retyping, 10_000)
+    assert stale?(Task.await(saving, 10_000))
+    assert row(low).custom_fields == %{box.name => %{"size" => 5}}
+    assert row(high).custom_fields == %{box.name => %{"unit" => "m"}}
+  end
+
+  test "a nested field whose parent is renamed meanwhile is refused, not skipped", ctx do
+    box = field!(%{name: unique("box"), field_type: :group}, ctx.opts)
+    size = field!(%{content_type: nil, group_of_id: box.id, name: "size"}, ctx.opts)
+    [post] = posts!([%{box.name => %{"size" => "5"}}], ctx.opts)
+    renamed = unique("crate")
+
+    blocker = block(post)
+
+    renaming =
+      hold(blocker, fn -> CMS.update_field_definition(box, %{name: renamed}, ctx.opts) end)
+
+    retyping =
+      waiting(fn -> CMS.update_field_definition(size, %{field_type: :integer}, ctx.opts) end)
+
+    release(blocker)
+
+    assert {:ok, _box} = Task.await(renaming, 10_000)
+    assert stale?(Task.await(retyping, 10_000))
+    assert row(post).custom_fields == %{renamed => %{"size" => "5"}}
+
+    # Asked again, it finds the values where they are now.
+    assert {:ok, _size} =
+             unboxed(fn ->
+               CMS.update_field_definition(size, %{field_type: :integer}, ctx.opts)
+             end)
+
+    assert row(post).custom_fields == %{renamed => %{"size" => 5}}
+  end
 end

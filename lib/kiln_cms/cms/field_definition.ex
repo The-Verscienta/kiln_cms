@@ -561,7 +561,7 @@ defmodule KilnCMS.CMS.FieldDefinition do
       # (`Changes.ClearMultiple`).
       argument :narrow_held_list?, :boolean, default: false, allow_nil?: false
 
-      # Changing a top-level field's type converts its stored values (#3881,
+      # Changing a field's type converts its stored values (#3881,
       # `FieldRetype`). One that would lose any is refused with exact numbers
       # (`Errors.FieldValuesWouldBeLost`) unless these allow as many: values
       # the new type cannot hold, and values that cannot be converted back.

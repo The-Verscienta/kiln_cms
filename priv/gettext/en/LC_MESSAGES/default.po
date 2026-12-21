@@ -19490,7 +19490,7 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/field_sync_live.ex
 #, elixir-autogen, elixir-format
-msgid "Off: a delete, a type change or a list made single is refused while records hold a value."
+msgid "Off: a delete, a list made single or a type change that can't keep every value is refused while records hold a value."
 msgstr ""
 
 #: lib/kiln_cms_web/live/field_sync_live.ex

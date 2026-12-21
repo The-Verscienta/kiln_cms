@@ -19490,8 +19490,8 @@ msgstr "Fuera del servidor: desconocido"
 
 #: lib/kiln_cms_web/live/field_sync_live.ex
 #, elixir-autogen, elixir-format
-msgid "Off: a delete, a type change or a list made single is refused while records hold a value."
-msgstr "Desactivado: se rechaza una eliminación, un cambio de tipo o una lista que pasa a ser simple mientras los registros contengan un valor."
+msgid "Off: a delete, a list made single or a type change that can't keep every value is refused while records hold a value."
+msgstr "Desactivado: se rechaza una eliminación, una lista que pasa a ser simple o un cambio de tipo que no puede conservar todos los valores mientras los registros contengan un valor."
 
 #: lib/kiln_cms_web/live/field_sync_live.ex
 #, elixir-autogen, elixir-format
