@@ -56,7 +56,7 @@ defmodule KilnCMSWeb.EditorFormRecoveryTest do
   # With `after_page`, the stamp of the page it takes over, as after a
   # reconnect.
   defp session(conn, page, user, after_page \\ nil) do
-    editor = if after_page, do: %{"editor" => %{"nonce" => nonce(after_page)}}, else: %{}
+    editor = if after_page, do: %{"editor" => %{"nonces" => [nonce(after_page)]}}, else: %{}
 
     {:ok, lv, _html} =
       conn
@@ -164,9 +164,9 @@ defmodule KilnCMSWeb.EditorFormRecoveryTest do
       refute value(lv, @citation) =~ "Typed"
     end
 
-    test "a page without a list, or with something else, changes nothing",
+    test "a page without a list, or with something else, has unsaved what differs",
          %{conn: conn} = ctx do
-      lv = session(conn, ctx.page, ctx.actor)
+      untyped = put_in(ctx.typed, ["blocks", "0", "citation"], "")
 
       for list <- [
             nil,
@@ -177,21 +177,78 @@ defmodule KilnCMSWeb.EditorFormRecoveryTest do
             ~s({"names": [1]}),
             ~s({"names": [], "structure": [1]}),
             ~s({"names": [], "focused": {}}),
-            ~s({"names": ["#{String.duplicate("a", 1_000_001)}"]}),
+            ~s({"names": [], "texts": {"a": "b"}}),
+            ~s({"names": ["#{String.duplicate("a", 10_000_001)}"]}),
+            Jason.encode!(%{"names" => List.duplicate("a", 20_001)}),
             %{"names" => ["form[title]"]}
           ] do
         assert UnsavedList.parse(list) == :unknown
 
-        html =
-          replay(lv, ctx.stamp, [], ctx.typed, %{"_form_unsaved" => list})
-
+        lv = session(conn, ctx.page, ctx.actor)
+        html = replay(lv, ctx.stamp, [], untyped, %{"_form_unsaved" => list})
         refute html =~ "Unsaved changes"
-        refute html =~ @stale
+        refute html =~ ~s(id="flash-error")
+
+        assert replay(lv, ctx.stamp, [], ctx.typed, %{"_form_unsaved" => list}) =~
+                 "Unsaved changes"
+
+        assert value(lv, @citation) =~ "Typed"
+        GenServer.stop(lv.pid)
       end
 
+      lv = session(conn, ctx.page, ctx.actor)
       render_hook(lv, "recover_form", %{"form" => "x"})
       render_hook(lv, "recover_form", %{})
+      render_hook(lv, "recover_failed", %{})
       refute value(lv, @citation) =~ "Typed"
+    end
+
+    test "a page without a list keeps a child's text and its own slug", %{conn: conn} = ctx do
+      child = %{"id" => Ash.UUID.generate(), "_type" => "quote", "text" => "Child"}
+      blocks = [%{"_type" => "columns", "columns" => [%{"blocks" => [child]}, %{"blocks" => []}]}]
+      page = quote_page(ctx.actor, %{blocks: blocks, seo_title: "Search title"})
+      lv = session(conn, page, ctx.actor)
+      stamp = stamp(lv)
+
+      [_all, block, child] =
+        Regex.run(~r/name="col_child\[([^\]]+)\]\[([^\]]+)\]\[text\]"/, render(lv))
+
+      posted = %{"title" => "Alpha", "slug" => page.slug, "seo_title" => "Search title"}
+      GenServer.stop(lv.pid)
+
+      lv = session(conn, page, ctx.actor)
+
+      same = %{
+        "_form_unsaved" => "unknown",
+        "col_child" => %{block => %{child => %{"text" => "Child"}}}
+      }
+
+      refute replay(lv, stamp, [], posted, same) =~ "Unsaved changes"
+
+      typed = put_in(same, ["col_child", block, child, "text"], "Typed")
+      assert replay(lv, stamp, [], Map.put(posted, "title", "Beta"), typed) =~ "Unsaved changes"
+      autosave(lv)
+      assert %{title: "Beta", slug: slug, blocks: [%{value: columns}]} = saved(page, ctx.actor)
+      assert slug == page.slug
+      assert inspect(columns) =~ "Typed"
+    end
+
+    test "only what is not the record's counts as unsaved", %{conn: conn} = ctx do
+      lv = session(conn, ctx.page, ctx.actor)
+      html = replay(lv, ctx.stamp, ["form[title]", "form[slug]"], %{ctx.typed | "blocks" => nil})
+      refute html =~ "Unsaved changes"
+      # A second editor on the page could be the one that saves.
+      GenServer.stop(lv.pid)
+
+      # On a live document a setting waits for Save, and text does not.
+      admin = authed_user(:admin)
+      page = CMS.publish_page!(ctx.page, %{}, actor: admin)
+      %{stamp: stamp} = page_before(conn, page, admin)
+      lv = session(conn, page, admin)
+      replay(lv, stamp, ["form[title]", "form[slug]"], %{ctx.typed | "title" => "New"})
+      autosave(lv)
+      assert %{working_title: "New"} = saved(page, admin)
+      refute has_element?(lv, "#page-editor[data-dirty=true]")
     end
 
     test "content that does not autosave waits for Save", %{conn: conn} = ctx do
@@ -334,11 +391,18 @@ defmodule KilnCMSWeb.EditorFormRecoveryTest do
       assert value(lv, "form[title]") =~ "From B"
     end
 
-    test "a page that can't say is told", %{conn: conn} = ctx do
+    test "a page that can't say is held, unless it is as saved", %{conn: conn} = ctx do
+      unknown = %{"_form_unsaved" => "unknown"}
       lv = session(conn, ctx.page, ctx.actor)
-      html = replay(lv, ctx.stamp, [], ctx.typed, %{"_form_unsaved" => "unknown"})
-      assert html =~ @stale
+      same = %{"title" => "From B", "slug" => ctx.page.slug}
+      refute replay(lv, ctx.stamp, [], same, unknown) =~ ~s(id="flash-error")
       refute conflict?(lv)
+
+      replay(lv, ctx.stamp, [], ctx.typed, unknown)
+      assert conflict?(lv)
+      assert value(lv, @citation) =~ "Typed"
+      autosave(lv)
+      assert %{title: "From B"} = saved(ctx.page, ctx.actor)
     end
 
     test "text the save has already is no conflict", %{conn: conn} = ctx do
@@ -466,6 +530,19 @@ defmodule KilnCMSWeb.EditorFormRecoveryTest do
       id = ctx.typed["blocks"]["0"]["id"]
       lv = session(conn, ctx.page, ctx.actor)
       refute replay(lv, ctx.stamp, %{"names" => [], "structure" => [id]}, ctx.typed) =~ @lost
+    end
+
+    test "a half-written comment, and a replay that was never answered", %{conn: conn} = ctx do
+      for name <- ~w(comment_body assist_instruction task_note) do
+        lv = session(conn, ctx.page, ctx.actor)
+        assert replay(lv, ctx.stamp, [name], ctx.typed) =~ @lost
+      end
+
+      lv = session(conn, ctx.page, ctx.actor)
+      assert has_element?(lv, "#form-unsaved[data-replayed=false]")
+      assert render_hook(lv, "recover_failed", %{}) =~ @lost
+      replay(lv, ctx.stamp, [], ctx.typed)
+      assert has_element?(lv, "#form-unsaved[data-replayed=true]")
     end
 
     test "a related record's card", %{conn: conn} = ctx do
@@ -623,7 +700,7 @@ defmodule KilnCMSWeb.EditorFormRecoveryTest do
 
     test "keeps its element, and a date its own, across a reconnect", %{conn: conn} = ctx do
       editor = %{
-        "nonce" => "0123456789abcdef",
+        "nonces" => ["0123456789abcdef", 3],
         "editor" => 3,
         "markdown" => 2,
         "dates" => %{"unpublish_at" => 4, "other" => 5}
@@ -641,11 +718,11 @@ defmodule KilnCMSWeb.EditorFormRecoveryTest do
 
     test "is not taken in by made-up counts", %{conn: conn} = ctx do
       for bad <- [-1, 1_000_001, "3", 1.5, nil, %{"a" => 1}, "\"><script>"] do
-        editor = %{"nonce" => "x", "editor" => bad, "markdown" => bad, "dates" => bad}
+        editor = %{"nonces" => ["x"], "editor" => bad, "markdown" => bad, "dates" => bad}
         assert conn |> resumed(ctx.page, ctx.actor, editor) |> render() =~ ~r/id="rt-.{36}-v0-m0"/
       end
 
-      for bad <- ["x", nil, %{}, %{"nonce" => 3, "editor" => 3}] do
+      for bad <- ["x", nil, %{}, %{"nonces" => 3, "editor" => 3}, %{"nonces" => []}] do
         assert conn |> resumed(ctx.page, ctx.actor, bad) |> render() =~ ~r/id="rt-.{36}-v0-m0"/
       end
     end
@@ -677,6 +754,57 @@ defmodule KilnCMSWeb.EditorFormRecoveryTest do
       assert :sys.get_state(lv.pid).socket.assigns.rich_bodies |> inspect() =~ "Typed"
       autosave(lv)
       refute words(ctx.page, ctx.actor) =~ "Typed"
+    end
+
+    defp doc(words),
+      do: %{
+        "type" => "doc",
+        "content" => [
+          %{"type" => "paragraph", "content" => [%{"type" => "text", "text" => words}]}
+        ]
+      }
+
+    test "comes back with the replay", %{conn: conn} = ctx do
+      lv = session(conn, ctx.page, ctx.actor)
+      stamp = stamp(lv)
+      [_all, id] = Regex.run(~r/id="rt-(.{36})-v/, render(lv))
+      GenServer.stop(lv.pid)
+      texts = &%{"names" => [], "texts" => %{id => doc(&1)}}
+      form = %{"title" => "Alpha", "slug" => ctx.page.slug}
+
+      lv = session(conn, ctx.page, ctx.actor)
+      replay(lv, stamp, texts.("Typed"), form)
+      autosave(lv)
+      assert words(ctx.page, ctx.actor) =~ "Typed"
+      refute has_element?(lv, "#page-editor[data-dirty=true]")
+
+      # The page sends it once more, which changes nothing.
+      render_hook(lv, "rich_text_body", %{
+        "id" => id,
+        "version" => "0",
+        "_form_version" => stamp(lv),
+        "_resent" => "true",
+        "doc" => doc("Typed")
+      })
+
+      refute has_element?(lv, "#page-editor[data-dirty=true]")
+
+      # Saved by the old process, unheard: no conflict. Anything else is one.
+      GenServer.stop(lv.pid)
+      lv = session(conn, ctx.page, ctx.actor)
+      replay(lv, stamp, texts.("Typed"), form)
+      refute conflict?(lv)
+      replay(lv, stamp, texts.("Mine"), form)
+      assert conflict?(lv)
+      assert render(lv) =~ "Mine"
+      autosave(lv)
+      refute words(ctx.page, ctx.actor) =~ "Mine"
+    end
+
+    test "is mentioned when its block is gone", %{conn: conn} = ctx do
+      lv = session(conn, ctx.page, ctx.actor)
+      list = %{"names" => [], "texts" => %{Ash.UUID.generate() => doc("Typed")}}
+      assert replay(lv, stamp(lv), list, %{"title" => "Alpha", "slug" => ctx.page.slug}) =~ @lost
     end
 
     test "is not taken from a page that knows of a conflict first", %{conn: conn} = ctx do

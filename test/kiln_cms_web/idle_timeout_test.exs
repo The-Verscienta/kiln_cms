@@ -364,7 +364,11 @@ defmodule KilnCMSWeb.IdleTimeoutTest do
       idle_for!(jti, 120)
       aged = row(jti).last_used_at
 
-      render_submit(lv, "save", %{})
+      # Marked as sent again by the page itself (#3972). Any other mark is none.
+      render_submit(lv, "save", %{"_resent" => "true"})
+      assert row(jti).last_used_at == aged
+
+      render_submit(lv, "save", %{"_resent" => ""})
       assert DateTime.compare(row(jti).last_used_at, aged) == :gt
     end
 
@@ -429,6 +433,8 @@ defmodule KilnCMSWeb.IdleTimeoutTest do
       refute KilnCMSWeb.IdleSession.activity_event?("date_cleared")
       # LiveView replaying the editor's form after a reconnect (#3972).
       refute KilnCMSWeb.IdleSession.activity_event?("recover_form")
+      refute KilnCMSWeb.IdleSession.activity_event?("recover_failed")
+      refute KilnCMSWeb.IdleSession.activity_event?("rich_text_superseded")
       assert KilnCMSWeb.IdleSession.activity_event?("rich_text_body")
       assert KilnCMSWeb.IdleSession.activity_event?("save")
     end

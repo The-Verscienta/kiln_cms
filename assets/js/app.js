@@ -26,8 +26,16 @@ import {hooks as colocatedHooks} from "phoenix-colocated/kiln_cms"
 import topbar from "../vendor/topbar"
 import Sortable from "../vendor/sortable"
 import {FocusTrap} from "./focus_trap"
-import {FormFocus, announceReplaced, carryFocusedValue, formStamp, notePatchStart} from "./form_focus"
-import {FormUnsaved, editorPage, hasUnsaved, noteRendered} from "./form_unsaved"
+import {FormFocus, announceReplaced, carryFocusedValue, notePatchStart} from "./form_focus"
+import {
+  FormUnsaved,
+  editorPage,
+  forgetText,
+  hasUnsaved,
+  isAway,
+  noteRendered,
+  trackText,
+} from "./form_unsaved"
 import {UtcDatetimeInput} from "./utc_datetime"
 import {initSearchShortcut} from "./search_shortcut"
 import {PasskeyEnroll, PasskeySignIn, initPasskeyStepUp} from "./passkeys"
@@ -402,6 +410,8 @@ const Hooks = {
   // makes esbuild split ./rich_text (+ deps) into its own chunk.
   RichText: {
     mounted() {
+      trackText(this)
+      this.isAway = isAway
       import("./rich_text").then(({mount}) => {
         if (!this._destroyed) mount(this)
       })
@@ -429,22 +439,14 @@ const Hooks = {
       // `data-collab-persister` may have moved to this tab (#3462).
       if (this.onAttrsUpdated) this.onAttrsUpdated()
     },
-    // The form these words belong to, until `onReconnected` (see rich_text.js)
-    // has compared it with the one the rejoin brought.
-    disconnected() {
-      this._leftForm ||= formStamp(this.el.closest("form")) || "-"
-    },
-    reconnected() {
-      if (!this._leftForm) return
-      if (this.onReconnected) this.onReconnected()
-      else this._leftForm = null
-    },
     destroyed() {
       this._destroyed = true
-      // Replaced before that, by a save the new process had taken in: the
-      // words went with it.
-      if (this._leftForm && this._everEdited && !this.collab)
-        window.dispatchEvent(new CustomEvent("kiln:rich-text-lost"))
+      forgetText(this)
+      // Replaced as the page came back, by a save the new process had taken in.
+      if (isAway() && this.unsavedText?.()) {
+        const detail = {id: this.el.dataset.blockId, text: this.editor.getText()}
+        window.dispatchEvent(new CustomEvent("kiln:rich-text-lost", {detail}))
+      }
       window.removeEventListener("phx:update", this._settle)
       // A pending debounced push would otherwise fire after a remount (conflict
       // reload, version restore) and send the PRE-reload document under the
@@ -1343,6 +1345,23 @@ initRevealInvalidField(liveSocket)
 
 // connect if there are any LiveViews on the page
 liveSocket.connect()
+// The server closes the line of a person whose role changed, and LiveView
+// answers that close by loading the page again, in a few seconds. That would
+// take the editor's unsaved text with it, so such a page connects again
+// instead, as after any other drop: the new process checks the person as a new
+// page would, and the reload still comes if it has not let them in by then.
+// LiveView watches for that close once, so this goes on for it afterwards.
+let keptLine = false
+liveSocket.socket.onClose(event => {
+  if (event?.code !== 1000) return
+  const form = document.querySelector("form[phx-hook=UnsavedGuard]")
+  keptLine ||= !!form && (form.dataset.dirty === "true" || hasUnsaved(form))
+  if (!keptLine) return
+  setTimeout(() => {
+    liveSocket.socket.closeWasClean = false
+    liveSocket.connect()
+  }, 500 + Math.random() * 1000)
+})
 // A line that is cut without a goodbye looks exactly like a working one; this
 // asks for itself while the page is in front and rebuilds a quiet line.
 watchLiveness(liveSocket)

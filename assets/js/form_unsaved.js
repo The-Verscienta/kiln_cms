@@ -12,6 +12,10 @@ import {instant} from "./utc_datetime.js"
 //
 // Kept up to date by every change and every patch, not when the line drops:
 // the copy LiveView replays can be taken before any hook hears of it.
+//
+// How the line dropped does not matter either. A page is away from the moment
+// it asks for a new process (`editorPage`) until its form shows that process's
+// stamp, whatever ended the old one.
 
 // Per input, the values it held when the server last rendered it. Not read off
 // the element later: LiveView leaves a focused textarea's default alone, and a
@@ -20,13 +24,21 @@ const rendered = new WeakMap()
 
 // Inputs of a panel with state of its own, which the form's `data-dirty` says
 // nothing about: what they first held stays what they are compared with.
-const OWN_STATE = /^(_kiln_ref_new|_kiln_reverse_link)\[/
+const OWN_STATE =
+  /^(_kiln_ref_new|_kiln_reverse_link)\[|^(comment_body|assist_instruction|task_note)$/
 const CARD = /^_kiln_inline\[|^markdown_source$/
 const FIELD = /^(form|col_child)\[/
 
 // AshPhoenix's own inputs (`_touched`), a block's id, and the HTML copy of a
-// rich-text block, whose text goes to the server by itself (rich_text.js).
-const PLUMBING = /\[(_[^\]]*|id|legacy_html)\]$/
+// rich-text block, whose text is listed by itself (`trackText`). Custom fields
+// and columns can have those two names.
+const PLUMBING = /\[_[^\]]*\]$|^form\[blocks\]\[\d+\]\[(id|legacy_html)\]$/
+
+// How often a replay that got no answer is tried again. LiveView never does:
+// if the line drops before the answer, or the replay ends the process, it
+// takes the form for one that can't be recovered, for as long as the page is
+// open (`pendingForms` in its view.ts, 1.2.17).
+const RETRIES = 3
 
 const SLUG = "form[slug]"
 
@@ -46,6 +58,18 @@ function shown(el, value) {
   probe.value = value
   return probe.value
 }
+
+// The rich-text blocks' hooks (app.js), and the page's own.
+const texts = new Set()
+export const trackText = hook => texts.add(hook)
+export const forgetText = hook => texts.delete(hook)
+let current = null
+
+const unsavedTexts = form =>
+  [...texts].filter(hook => hook.el.closest("form") === form && hook.unsavedText?.())
+
+// Whether the page is between two server processes.
+export const isAway = () => !!current?.away
 
 const isDate = el => el.hasAttribute("data-utc-input")
 
@@ -109,20 +133,37 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 
 export const FormUnsaved = {
   mounted() {
+    current = this
     this.form = this.el.form
+    this.nonces = [this.nonce()]
     this.onChange = () => this.write()
+    // Every document in full is only worth it while the page is away.
+    this.onTyped = () => this.away && this.write()
     this.onPatch = () => {
       this.note()
       this.write()
+      // Once the patch, and the join it is part of, is through: the answer to
+      // the replay comes in another, right after the first.
+      if (this.nonce() !== this.nonces[0]) queueMicrotask(() => this.back())
     }
+    // Which field has focus is part of the list.
+    this.form.addEventListener("focusin", this.onChange)
+    this.form.addEventListener("focusout", this.onChange)
+    this.form.addEventListener("kiln:typed", this.onTyped)
     this.form.addEventListener("input", this.onChange)
     this.form.addEventListener("change", this.onChange)
     this.form.addEventListener("kiln:moved", this.onChange)
     window.addEventListener("phx:update", this.onPatch)
-    // From a rich-text block's editor that went with words typed offline in it.
-    this.onLost = () => {
-      if (this.form.isConnected) this.pushEvent("rich_text_superseded", {}).catch(() => {})
-    }
+    // From a rich-text block's editor that went with unsaved words in it. The
+    // one in its place has them if the replay did.
+    this.onLost = ({detail: {id, text}}) =>
+      setTimeout(() => {
+        const host = [...this.form.querySelectorAll("[phx-hook=RichText]")].find(
+          el => el.dataset.blockId === id,
+        )
+        if (this.form.isConnected && (!host || textOf(host.dataset.content) !== squeeze(text)))
+          this.pushEvent("rich_text_superseded", {}).catch(() => {})
+      })
     window.addEventListener("kiln:rich-text-lost", this.onLost)
     // A form that is dirty as it appears (a new document's first title) has
     // nothing saved to compare with, so everything in it counts.
@@ -131,11 +172,40 @@ export const FormUnsaved = {
     this.onPatch()
   },
   destroyed() {
+    if (current === this) current = null
+    this.form.removeEventListener("focusin", this.onChange)
+    this.form.removeEventListener("focusout", this.onChange)
+    this.form.removeEventListener("kiln:typed", this.onTyped)
     this.form.removeEventListener("input", this.onChange)
     this.form.removeEventListener("change", this.onChange)
     this.form.removeEventListener("kiln:moved", this.onChange)
     window.removeEventListener("phx:update", this.onPatch)
     window.removeEventListener("kiln:rich-text-lost", this.onLost)
+  },
+  nonce() {
+    return formStamp(this.form)?.split("-")[0]
+  },
+  // Asking for a new process, which `forms` says LiveView would replay to.
+  leave(forms) {
+    if (!this.away) this.tries = 0
+    this.away = true
+    if (forms?.has(this.form.id) && this.tries++ < RETRIES) forms.delete(this.form.id)
+    this.write()
+    this.held = hasUnsaved(this.form)
+    this.forms = forms
+  },
+  // On the new process's page. Without its answer the saved record is on screen
+  // where the text was.
+  back() {
+    const nonce = this.nonce()
+    if (nonce === this.nonces[0]) return
+    this.nonces = [nonce, ...this.nonces].slice(0, 5)
+    this.away = false
+    this.forms?.delete(this.form.id)
+    this.write()
+    if (this.held && this.el.dataset.replayed !== "true")
+      this.pushEvent("recover_failed", {}).catch(() => {})
+    this.held = false
   },
   // With nothing unsaved, what the server rendered is what was saved.
   note() {
@@ -177,17 +247,29 @@ export const FormUnsaved = {
     const structure = structureOf(this.form)
     const el = document.activeElement
     const focused = el?.form === this.form && names.includes(fieldName(el)) ? fieldName(el) : null
+    const docs = this.away
+      ? unsavedTexts(this.form).map(({el, editor}) => [el.dataset.blockId, editor.getJSON()])
+      : []
     this.el.value = JSON.stringify({
       names,
       focused,
+      texts: Object.fromEntries(docs),
       structure: same(structure, this.structure) ? null : structure,
     })
   },
 }
 
+const squeeze = text => text.replace(/\s+/g, "")
+function textOf(html) {
+  const template = document.createElement("template")
+  template.innerHTML = html || ""
+  return squeeze(template.content.textContent)
+}
+
 // Whether the page holds something no save has, by its own account: text typed
 // while the line is down, which `data-dirty` can't know of.
 export function hasUnsaved(form) {
+  if (unsavedTexts(form).length) return true
   try {
     const {names, structure} = JSON.parse(form.querySelector("#form-unsaved").value)
     return names.length > 0 || !!structure
@@ -201,7 +283,8 @@ export function hasUnsaved(form) {
 // socket itself, which asks for the same params without a view.
 export function editorPage(view) {
   const list = view?.querySelector("#form-unsaved")
-  if (!list || list.value === "unknown") return {}
-  const versions = JSON.parse(list.dataset.versions || "{}")
-  return {editor: {...versions, nonce: formStamp(list.form)?.split("-")[0]}}
+  if (!list || list !== current?.el || list.value === "unknown") return {}
+  // LiveView's own record of the element: no public API says what it replays.
+  current.leave(view.phxPrivate?.view?.pendingForms)
+  return {editor: {...JSON.parse(list.dataset.versions || "{}"), nonces: current.nonces}}
 }

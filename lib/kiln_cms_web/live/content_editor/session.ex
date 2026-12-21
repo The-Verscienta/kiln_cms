@@ -63,6 +63,7 @@ defmodule KilnCMSWeb.ContentEditor.Session do
 
   alias KilnCMS.Collab.FieldLock
   alias KilnCMSWeb.ContentEditorLive
+  alias KilnCMSWeb.IdleSession
   alias KilnCMSWeb.Presence
 
   # Idle delay before a draft is autosaved after the last edit. Configurable so
@@ -382,9 +383,10 @@ defmodule KilnCMSWeb.ContentEditor.Session do
   end
 
   # A keystroke: activity for the idle rule and the takeover dialog's
-  # "is typing right now" — then on to the LiveView's own handler.
-  defp event(event, _params, socket) when event in ["validate", "rich_text_body"] do
-    {:cont, touch_lock(socket)}
+  # "is typing right now" — then on to the LiveView's own handler. Not one the
+  # page sends again by itself after a reconnect (#3972).
+  defp event(event, params, socket) when event in ["validate", "rich_text_body"] do
+    if IdleSession.resent?(params), do: {:cont, socket}, else: {:cont, touch_lock(socket)}
   end
 
   # Block-scoped presence (advisory only — nothing here locks a block). The

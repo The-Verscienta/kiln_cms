@@ -4,7 +4,15 @@
 import {beforeEach, test} from "node:test"
 import assert from "node:assert/strict"
 
-import {FormUnsaved, editorPage, hasUnsaved, noteRendered} from "../js/form_unsaved.js"
+import {
+  FormUnsaved,
+  editorPage,
+  forgetText,
+  hasUnsaved,
+  isAway,
+  noteRendered,
+  trackText,
+} from "../js/form_unsaved.js"
 
 const listeners = {}
 
@@ -51,7 +59,8 @@ const select = (name, chosen, values, attrs = {}) => ({
 })
 
 const page = (elements, {dirty = false, slugTyped = false, structure = []} = {}) => {
-  const form = {dataset: {dirty: String(dirty)}, structure, addEventListener() {}}
+  const on = {}
+  const form = {dataset: {dirty: String(dirty)}, structure, addEventListener: (name, fn) => (on[name] = fn), removeEventListener() {}}
   const hidden = {dataset: {slugTyped: String(slugTyped)}, form}
   form.querySelectorAll = () => form.structure.map(id => ({dataset: {blockId: id}}))
   form.querySelector = selector => (selector === "#form-unsaved" ? hidden : null)
@@ -63,7 +72,8 @@ const page = (elements, {dirty = false, slugTyped = false, structure = []} = {})
   form.set(elements)
   const hook = {...FormUnsaved, el: hidden}
   hook.mounted()
-  return {form, list: () => (hook.write(), JSON.parse(hidden.value))}
+  const list = () => (hook.write(), JSON.parse(hidden.value))
+  return {form, hidden, hook, list, fire: name => on[name]()}
 }
 
 // One patch as LiveView runs it, for the inputs named.
@@ -82,7 +92,7 @@ test("a page as rendered holds nothing unsaved", () => {
     box("form[noindex]", "true", false),
     select("form[locale]", null, ["en", "es"]),
   ])
-  assert.deepEqual(list(), {names: [], focused: null, structure: null})
+  assert.deepEqual(list(), {names: [], focused: null, texts: {}, structure: null})
   assert.equal(hasUnsaved(form), false)
 })
 
@@ -212,15 +222,125 @@ test("a page whose list the hook never wrote has nothing to warn of", () => {
   assert.equal(hasUnsaved({querySelector: () => null}), false)
 })
 
-test("only a page that was live says which one it was", () => {
-  const dataset = {versions: '{"editor":2,"markdown":0,"dates":{"unpublish_at":1}}'}
-  const list = {value: "unknown", dataset, form: {querySelector: () => ({value: "abc-3-d"})}}
-  const view = {querySelector: () => list}
-  assert.deepEqual(editorPage(view), {})
+// ── Between two server processes ────────────────────────────────────────────
+
+const live = () => {
+  const sent = []
+  const built = page([])
+  const {form, hidden, hook} = built
+  const stamp = {value: "a-3-d"}
+  form.id = "page-editor"
+  form.isConnected = true
+  form.querySelector = at => (at === "#form-unsaved" ? hidden : stamp)
+  Object.assign(hidden.dataset, {versions: '{"editor":2,"markdown":0,"dates":{"unpublish_at":1}}'})
+  hook.destroyed()
+  hook.pushEvent = event => (sent.push(event), Promise.resolve())
+  hook.mounted()
+  const pending = new Set()
+  const view = {querySelector: () => hidden, phxPrivate: {view: {pendingForms: pending}}}
+  const back = async value => {
+    stamp.value = value
+    listeners["phx:update"]()
+    await Promise.resolve()
+  }
+  return {...built, sent, stamp, pending, view, back}
+}
+
+test("only a page that was live says which one it was", async () => {
+  const {hidden, view, back} = live()
   assert.deepEqual(editorPage({querySelector: () => null}), {})
   assert.deepEqual(editorPage(undefined), {})
-  list.value = "{}"
   assert.deepEqual(editorPage(view), {
-    editor: {nonce: "abc", editor: 2, markdown: 0, dates: {unpublish_at: 1}},
+    editor: {nonces: ["a"], editor: 2, markdown: 0, dates: {unpublish_at: 1}},
   })
+  await back("b-0-d")
+  assert.deepEqual(editorPage(view).editor.nonces, ["b", "a"])
+  hidden.value = "unknown"
+  assert.deepEqual(editorPage(view), {})
+})
+
+test("a replay without an answer goes out again, a few times", async () => {
+  const {form, view, pending, sent, back} = live()
+  form.structure = ["new"]
+  for (const again of [true, true, true, false]) {
+    pending.add("page-editor")
+    editorPage(view)
+    assert.equal(!pending.has("page-editor"), again)
+  }
+  await back("b-0-d")
+  assert.deepEqual(sent, ["recover_failed"])
+  // The next drop starts over.
+  assert.equal(pending.has("page-editor"), false)
+  form.structure = ["newer"]
+  pending.add("page-editor")
+  editorPage(view)
+  assert.equal(pending.has("page-editor"), false)
+})
+
+test("nothing is said of a replay that was answered, or had nothing in it", async () => {
+  const {form, hidden, view, sent, back} = live()
+  editorPage(view)
+  await back("b-0-d")
+  form.structure = ["new"]
+  editorPage(view)
+  hidden.dataset.replayed = "true"
+  await back("c-0-d")
+  assert.deepEqual(sent, [])
+})
+
+test("rich text counts until it is saved, and is listed while the page is away", async () => {
+  const {form, list, view, back} = live()
+  const text = {
+    el: {dataset: {blockId: "b1"}, closest: () => form},
+    editor: {getJSON: () => ({type: "doc"})},
+    unsavedText: () => true,
+  }
+  trackText(text)
+  assert.equal(hasUnsaved(form), true)
+  assert.deepEqual(list().texts, {})
+  editorPage(view)
+  assert.equal(isAway(), true)
+  assert.deepEqual(list().texts, {b1: {type: "doc"}})
+  await back("b-0-d")
+  assert.equal(isAway(), false)
+  assert.deepEqual(list().texts, {})
+  text.unsavedText = () => false
+  assert.equal(hasUnsaved(form), false)
+  forgetText(text)
+})
+
+test("focus moving is enough to rewrite the list", () => {
+  const title = input("form[title]", "Before")
+  const {hidden, fire} = page([title])
+  document.activeElement = title
+  title.value = "Mine"
+  fire("change")
+  assert.equal(JSON.parse(hidden.value).focused, "form[title]")
+  document.activeElement = null
+  fire("focusout")
+  assert.equal(JSON.parse(hidden.value).focused, null)
+})
+
+test("custom fields and columns may be called id or legacy_html", () => {
+  const names = [
+    "form[custom_fields][id]",
+    "form[custom_fields][legacy_html]",
+    "form[custom_fields][rows][0][id]",
+  ]
+  const inputs = [...names, "form[blocks][0][id]", "form[blocks][0][legacy_html]"].map(name =>
+    input(name, "a"),
+  )
+  const {list} = page(inputs)
+  inputs.forEach(el => (el.value = "b"))
+  assert.deepEqual(list().names, names)
+})
+
+test("a half-written comment counts though the server has it", () => {
+  const box = input("comment_body", "")
+  const {form, list} = page([box])
+  box.value = "Half a"
+  patch(form, [[box, "Half a"]])
+  assert.deepEqual(list().names, ["comment_body"])
+  box.value = ""
+  assert.deepEqual(list().names, [])
 })

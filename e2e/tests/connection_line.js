@@ -7,13 +7,17 @@
 // `received` is whether the server has sent a frame holding some text. `cut`
 // drops the line and keeps it down until the function it returns is called.
 // `slow` makes every frame take that many milliseconds, each way. `linger` is
-// how long the server takes to notice that the line is gone.
+// how long the server takes to notice that the line is gone. `evict` closes the
+// line as the server does to a person whose role changed
+// (`KilnCMS.Accounts.SessionEviction`): 1000, which LiveView answers with a
+// page reload instead of a rejoin.
 async function controlLine(page) {
-  const line = {hold: [], held: [], down: null, received: [], latency: 0, linger: 0};
+  const line = {hold: [], held: [], ws: null, down: null, received: [], latency: 0, linger: 0};
   const later = send => (line.latency ? setTimeout(send, line.latency) : send());
   await page.routeWebSocket(/\/live\/websocket/, async ws => {
     if (line.down) await line.down;
     const server = ws.connectToServer();
+    line.ws = ws;
     ws.onClose(() => setTimeout(() => server.close(), line.linger));
     ws.onMessage(message => {
       const frame = typeof message === "string" ? JSON.parse(message) : null;
@@ -38,6 +42,9 @@ async function controlLine(page) {
       line.hold = [];
       line.held.splice(0).forEach(send => send());
     },
+    // What was held is lost with its line.
+    drop: () => (line.held = []),
+    evict: () => line.ws.close({code: 1000}),
     cut: async () => {
       let restore;
       line.down = new Promise(resolve => (restore = resolve));

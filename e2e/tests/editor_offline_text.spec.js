@@ -27,6 +27,8 @@ const CITATION = 'input[name="form[blocks][0][citation]"]';
 const NESTED_TEXT = '[name^="col_child["][name$="[text]"]';
 const NESTED = 'input[name^="col_child["][name$="[citation]"]';
 
+const RICH = '[phx-hook="RichText"] .ProseMirror';
+
 const stamp = page => page.locator('input[name="_form_version"]').inputValue();
 const banner = page => page.locator("#edit-conflict");
 
@@ -444,9 +446,138 @@ test.describe("text typed while the connection was down", () => {
     await expect.poll(() => saved(CITATION)).toBe("Typed offline");
   });
 
+  // The line comes back, the replay goes out, and the line drops again before
+  // the answer.
+  async function dropUnanswered(restore) {
+    restore();
+    await expect.poll(() => line.held()).toBe(1);
+    const again = await line.cut();
+    line.drop();
+    return again;
+  }
+
+  test("text outlives a drop that comes before the replay is answered", async ({ page }) => {
+    await openPair(page);
+    const before = await stamp(page);
+    const restore = await line.cut();
+    await typeAndLeave(page, CITATION, "Typed offline");
+    line.hold("recover_form");
+    const again = await dropUnanswered(restore);
+    line.hold();
+    again();
+    await expect.poll(() => stamp(page)).not.toBe(before);
+
+    await expect(page.locator(CITATION)).toHaveValue("Typed offline");
+    await expect.poll(() => saved(CITATION)).toBe("Typed offline");
+    await expect(page.locator("#flash-error")).toHaveCount(0);
+
+    // And the next drop is like the first.
+    await offline(page, () => typeAndLeave(page, CITATION, " again"));
+    await expect.poll(() => saved(CITATION)).toContain("again");
+  });
+
+  test("a replay that is never answered is given up, and said", async ({ page }) => {
+    test.slow();
+    await openPair(page);
+    const before = await stamp(page);
+    let restore = await line.cut();
+    await typeAndLeave(page, CITATION, "Typed offline");
+    line.hold("recover_form");
+    for (let i = 0; i < 4; i++) restore = await dropUnanswered(restore);
+    restore();
+
+    await expect.poll(() => stamp(page), { timeout: 20000 }).not.toBe(before);
+    await expect(page.locator("#flash-error")).toContainText("could not be restored");
+  });
+
+  // LiveView copies the form as the new process answers, with the caret still
+  // in the title, and patches it once the replay is through.
+  test("text whose field is left while the replay is on its way stays", async ({ page }) => {
+    await openPair(page);
+    line.hold("recover_form");
+    const restore = await line.cut();
+    await page.locator(TITLE).click();
+    await page.keyboard.press("End");
+    await page.keyboard.type(" and mine");
+    await peerSaves(CITATION, "Citation by B");
+    restore();
+    await expect.poll(() => line.held()).toBe(1);
+    await page.keyboard.press("Tab");
+    line.release();
+
+    // Only that field goes out again, and nobody else changed it.
+    await expect.poll(() => saved(TITLE)).toBe("Before and mine");
+    await expect(page.locator(TITLE)).toHaveValue("Before and mine");
+    expect(await saved(CITATION)).toBe("Citation by B");
+    await expect(banner(page)).toHaveCount(0);
+  });
+
+  test("and is held when a co-editor changed that very field", async ({ page }) => {
+    await openPair(page);
+    line.hold("recover_form");
+    const restore = await line.cut();
+    await page.locator(TITLE).click();
+    await page.keyboard.press("End");
+    await page.keyboard.type(" and mine");
+    await peerSaves(TITLE, "Title by B");
+    restore();
+    await expect.poll(() => line.held()).toBe(1);
+    await page.keyboard.press("Tab");
+    line.release();
+
+    await expect(banner(page)).toBeVisible();
+    await holdsAcross(page, () => page.locator(TITLE).inputValue(), "Before and mine", {
+      windowMs: 2500,
+    });
+    expect(await saved(TITLE)).toBe("Title by B");
+  });
+
+  // Not a lost line: the server ends the page's process, or closes the socket.
+  for (const { name, end } of [
+    {
+      name: "the page's process dying",
+      end: page =>
+        page.evaluate(() => {
+          /** @type {any} */ (window).liveSocket.main.channel.push("event", {
+            type: "click",
+            event: "no_such_event",
+            value: {},
+          });
+        }),
+    },
+    { name: "the server closing the socket", end: async () => line.evict() },
+  ]) {
+    for (const { block, field, read } of [
+      { block: "quote", field: CITATION, read: at => at.locator(CITATION).inputValue() },
+      { block: "rich_text", field: RICH, read: at => at.locator(RICH).innerText() },
+    ]) {
+      test(`typing in a ${block} block outlives ${name}`, async ({ page }) => {
+        test.slow();
+        await openPair(page, { block });
+        await expect(page.locator(field)).toBeVisible();
+        const before = await stamp(page);
+        await page.locator(field).click();
+        await page.keyboard.type("Typed before, ");
+        await end(page);
+        await page.keyboard.type("and after");
+        await expect.poll(() => stamp(page).catch(() => before), { timeout: 20000 }).not.toBe(before);
+
+        expect(await read(page)).toBe("Typed before, and after");
+        await expect
+          .poll(async () => {
+            await peer.page.reload();
+            await expect(peer.page.locator(field)).toBeVisible();
+            return read(peer.page);
+          })
+          .toBe("Typed before, and after");
+        await expect(banner(page)).toHaveCount(0);
+        await expect(page.locator("#flash-error")).toHaveCount(0);
+      });
+    }
+  }
+
   // ── Rich-text blocks, whose words the editor sends by itself ──────────────
 
-  const RICH = '[phx-hook="RichText"] .ProseMirror';
   const SUPERSEDED = "reloaded the saved version";
 
   async function savedWords() {
@@ -488,15 +619,15 @@ test.describe("text typed while the connection was down", () => {
     await expect(page.locator("#flash-error")).toHaveCount(0);
   });
 
-  test("rich text gives way to a co-editor's save, and says so", async ({ page }) => {
+  test("rich text stays over a co-editor's, and does not replace it", async ({ page }) => {
     await openRebuilt(page);
     await offline(page, async () => {
       await typeWords(page, "Mine");
       await peerSavesWords("From B");
     });
 
-    await expect(page.locator("#flash-error")).toContainText(SUPERSEDED);
-    await expect(page.locator(RICH)).toHaveText("From B");
+    await expect(banner(page)).toBeVisible();
+    await holdsAcross(page, () => page.locator(RICH).innerText(), "Mine", { windowMs: 2500 });
     expect(await savedWords()).toBe("From B");
   });
 
@@ -529,12 +660,12 @@ test.describe("text typed while the connection was down", () => {
     await page.waitForTimeout(600);
     line.release();
 
-    await expect(page.locator("#flash-error")).toContainText(SUPERSEDED);
-    await page.waitForTimeout(2500);
+    await expect(banner(page)).toBeVisible();
+    await holdsAcross(page, () => page.locator(RICH).innerText(), "Mine", { windowMs: 2500 });
     expect(await savedWords()).toBe("From B");
   });
 
-  test("rich text whose editor goes before the page is back is mentioned", async ({ page }) => {
+  test("rich text whose editor is replaced before the page is back is in the new one", async ({ page }) => {
     await openRebuilt(page);
     line.hold("recover_form");
     const restore = await line.cut();
@@ -546,8 +677,9 @@ test.describe("text typed while the connection was down", () => {
     await peerSavesWords("From B");
     line.release();
 
-    await expect(page.locator("#flash-error")).toContainText(SUPERSEDED);
-    await expect(page.locator(RICH)).toHaveText("From B");
+    await expect(banner(page)).toBeVisible();
+    await holdsAcross(page, () => page.locator(RICH).innerText(), "Mine", { windowMs: 2500 });
+    await expect(page.locator("#flash-error")).not.toContainText(SUPERSEDED);
     expect(await savedWords()).toBe("From B");
   });
 
@@ -569,5 +701,61 @@ test.describe("text typed while the connection was down", () => {
     await expect(page.locator("#flash-error, #edit-conflict").first()).toBeVisible();
     await page.waitForTimeout(3000);
     expect(await savedWords()).toContain("From B");
+  });
+
+  test("rich text typed offline stays when a co-editor changed something else", async ({
+    page,
+  }) => {
+    await openPair(page, { block: "rich_text" });
+    await expect(page.locator(RICH)).toBeVisible();
+    await offline(page, async () => {
+      await typeWords(page, "Mine");
+      await peerSaves(TITLE, "Title by B");
+    });
+
+    await expect(banner(page)).toBeVisible();
+    await holdsAcross(page, () => page.locator(RICH).innerText(), "Mine", { windowMs: 2500 });
+    expect((await savedWords()).trim()).toBe("");
+    expect(await saved(TITLE)).toBe("Title by B");
+  });
+
+  test("a conflict over rich text alone outlives a drop", async ({ page }) => {
+    await openPair(page, { block: "rich_text" });
+    await expect(page.locator(RICH)).toBeVisible();
+    await typeWords(page, "Mine");
+    await expect(page.locator("#page-editor")).toHaveAttribute("data-dirty", "true");
+    await peer.page.fill(TITLE, "Title by B");
+    await save(peer.page);
+    await expect(banner(page)).toBeVisible();
+    await offline(page, async () => {});
+
+    await expect(banner(page)).toBeVisible();
+    await holdsAcross(page, () => page.locator(RICH).innerText(), "Mine", { windowMs: 2500 });
+    expect(await saved(TITLE)).toBe("Title by B");
+  });
+
+  test("leaving the page asks about rich text typed offline, until it is saved", async ({
+    page,
+  }) => {
+    await openPair(page, { block: "rich_text" });
+    await expect(page.locator(RICH)).toBeVisible();
+    const restore = await line.cut();
+    await typeWords(page, "Mine");
+    await dirty(page, false);
+    let asked = 0;
+    page.on("dialog", dialog => {
+      asked += 1;
+      return dialog.dismiss();
+    });
+    const leave = page.locator('a[data-phx-link][href="/editor"]').first();
+    await leave.click();
+    expect(asked).toBe(1);
+    await expect(page.locator(RICH)).toHaveText("Mine");
+    restore();
+    await expect.poll(savedWords).toBe("Mine");
+    await dirty(page, false);
+    await leave.click();
+    await expect(page).toHaveURL(/\/editor$/);
+    expect(asked).toBe(1);
   });
 });

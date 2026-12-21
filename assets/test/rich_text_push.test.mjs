@@ -57,30 +57,30 @@ test("a page LiveView has not brought up to date yet decides nothing", () => {
 // #3387: a rejoined LiveView starts as an ordinary collab tab, so a block that
 // fell back to single-user editing says so again, before any body.
 test("a fallen-back block re-reports itself on rejoin, ahead of its body", () => {
-  assert.deepEqual(rejoinEvents({fellBack: true, next: "send", everEdited: true}), [
+  assert.deepEqual(rejoinEvents({fellBack: true, next: "send", edited: true}), [
     "collab_unavailable",
     "rich_text_body",
   ])
-  assert.deepEqual(rejoinEvents({fellBack: true, next: "send", everEdited: false}), [
+  assert.deepEqual(rejoinEvents({fellBack: true, next: "send", edited: false}), [
     "collab_unavailable",
   ])
   // Someone saved meanwhile: the block reloads, but is still solo.
-  assert.deepEqual(rejoinEvents({fellBack: true, next: "reload", everEdited: true}), [
+  assert.deepEqual(rejoinEvents({fellBack: true, next: "reload", edited: true}), [
     "collab_unavailable",
   ])
 })
 
 test("a block that never fell back rejoins as before", () => {
-  assert.deepEqual(rejoinEvents({fellBack: false, next: "send", everEdited: true}), [
+  assert.deepEqual(rejoinEvents({fellBack: false, next: "send", edited: true}), [
     "rich_text_body",
   ])
-  assert.deepEqual(rejoinEvents({fellBack: false, next: "reload", everEdited: true}), [])
-  assert.deepEqual(rejoinEvents({fellBack: false, next: "send", everEdited: false}), [])
+  assert.deepEqual(rejoinEvents({fellBack: false, next: "reload", edited: true}), [])
+  assert.deepEqual(rejoinEvents({fellBack: false, next: "send", edited: false}), [])
 })
 
 // The page is not up to date yet: the solo report can't wait, the body does.
 test("a page still waiting for its form sends no body", () => {
-  assert.deepEqual(rejoinEvents({fellBack: true, next: "wait", everEdited: true}), [
+  assert.deepEqual(rejoinEvents({fellBack: true, next: "wait", edited: true}), [
     "collab_unavailable",
   ])
 })

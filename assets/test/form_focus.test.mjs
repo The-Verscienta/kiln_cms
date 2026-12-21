@@ -11,6 +11,7 @@ import {
   announceReplaced,
   carryFocusedValue,
   fieldName,
+  markResent,
   noteFocus,
   noteHeldDate,
   notePatchStart,
@@ -310,12 +311,12 @@ test("a window switch does not clear the report; leaving the field does", async 
   el.value = "Alpha t"
   listeners.input()
 
-  listeners.focusout()
+  listeners.focusout({target: {}})
   await new Promise(resolve => setTimeout(resolve))
   assert.equal(sent.length, 2)
 
   page.activeElement = {tagName: "BODY"}
-  listeners.focusout()
+  listeners.focusout({target: {}})
   await new Promise(resolve => setTimeout(resolve))
   assert.deepEqual(sent.at(-1), ["unsent_field", null, "n-0"])
 })
@@ -596,6 +597,41 @@ test("typing kept over a value that changed is sent once the server knows", asyn
   const {events, sent} = await resent(t, "From B")
   assert.deepEqual(events, ["input"])
   assert.deepEqual(sent.slice(-2), [["unsent_field", "form[title]", "n-0"], "input"])
+})
+
+// The page may have said that the browser keeps the text there, and LiveView
+// patches an input once it is left (#3972).
+test("typing in a field that was left meanwhile is put back and sent at once", async t => {
+  const {hook, listeners, owner, page, focus, sent} = reporter(t)
+  hook.mounted()
+  const events = []
+  const el = input("Alpha", {form: owner, dispatchEvent: e => events.push(e.type)})
+  focus(el)
+  el.value = "Alpha t"
+  page.activeElement = {tagName: "BODY"}
+  listeners.focusout({target: el})
+  patch(el, "From B", {stamp: "m-0", focused: null})
+  el.value = "From B"
+  listeners["phx:update"]()
+  await Promise.resolve()
+  assert.equal(el.value, "Alpha t")
+  assert.deepEqual(events, ["input", "blur"])
+  assert.ok(sent.some(([, field, stamp]) => field === "form[title]" && stamp === "n-0"))
+  await new Promise(resolve => setTimeout(resolve))
+})
+
+test("what goes out again is marked, until the person does something", async t => {
+  const {hook, listeners, owner} = reporter(t)
+  const mark = {value: ""}
+  owner.querySelector = selector =>
+    selector === "[name=_resent]" ? mark : {value: owner.stamp}
+  hook.mounted()
+  markResent(owner)
+  assert.equal(mark.value, "true")
+  listeners.input({isTrusted: false})
+  assert.equal(mark.value, "true")
+  listeners.keydown({isTrusted: true})
+  assert.equal(mark.value, "")
 })
 
 test("not what the server has, nor half a number", async t => {
