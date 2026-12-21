@@ -248,7 +248,7 @@ at all, set `KILN_SECURITY_NOTICES_URL=false` or `KILN_UPDATE_CHECK=false`
 | "Plugin checks are off." | `KILN_PLUGIN_HEALTH_CHECK=false`, or `KILN_UPDATE_CHECK=false` with `KILN_PLUGIN_HEALTH_CHECK` unset. Hex, git and path plugins show **Not checked** (or **Incompatible with this Kiln**, which needs no request); there is no **Check plugins now**. Nothing is logged at boot. |
 | "No dependency plugins to check." | Every plugin is built from this project. No request is made. |
 | "The security notices feed is turned off; only Hex's own advisories were checked. Set KILN_SECURITY_NOTICES_URL to check plugins against a notices feed; a fork or mirror of the update feed has none by default." | `KILN_SECURITY_NOTICES_URL=false`, or a fork or mirror whose `KILN_UPDATE_FEED_URL` is its own site and that doesn't name a notices feed. Set `KILN_SECURITY_NOTICES_URL` to a published-entries URL to check notices, or leave it if you turned it off on purpose. After "Hex could not be reached; these results are unknown, not OK." the same two sentences follow: with the feed off, only Hex can have failed. |
-| "You need admin access to do that." | You selected **Check plugins now** after losing platform administrator rights (a temporary grant that expired, say). Nothing was asked. |
+| "You need admin access to do that." | Your platform administrator role ended just as you selected **Check plugins now**. Nothing was asked. Normally the page closes by itself when the role ends. |
 | Every Hex, git and path plugin is **Unknown**, and the log says "KILN_SECURITY_NOTICES_URL is not an absolute http(s) URL; security notices are unknown." | Fix the value: it must be `http://` or `https://` with a host. The same value makes [Security notices for Kiln](#security-notices-for-kiln) **Unknown** too. |
 | Every plugin is **Unknown** with `KILN_SECURITY_NOTICES_URL` pointing at an internal mirror | Requests go through Kiln's outbound guard, which refuses private and loopback addresses. Serve the mirror on a public address, or set `KILN_SECURITY_NOTICES_URL=false`. |
 | The log says "Plugin health check failed for: *name* (*reason*)" | A check that just asked Hex found a plugin that fails. Open System for the details. Kiln sends no alert for it. |
@@ -394,6 +394,10 @@ A saved list is **Fix now** while `KILN_ADMIN_ALLOWLIST_DISABLED` is on: the
 console is open to every network, though the list is still saved. The check
 reads the switch on the server that runs the report, so on a deployment
 where the nodes disagree, the line can differ from one page load to the next.
+
+The line reads the list in force. One still
+[waiting for confirmation](admin-allowlist.md#confirming-a-change-that-narrows-the-list)
+doesn't count until an admin confirms it.
 
 ### Breached passwords
 

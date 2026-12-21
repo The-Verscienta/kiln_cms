@@ -42,9 +42,11 @@ minors: webhooks that name the other pages a change touched (1.3), retractions t
 withdrawal timed end to end (1.5; first number p95 0.58 s, unpublish to last
 endpoint, on [benchmarks](docs/benchmarks.md#live-delivery-unpublish-to-last-endpoint)),
 a "what readers saw" trail per document (1.6), every published page
-signed by default (1.7), and a public change feed over Server-Sent Events,
+signed by default (1.7), a public change feed over Server-Sent Events,
 `GET /api/feed`, that resumes from a `/api/sync` cursor (1.9;
-[live updates](docs/headless-consumer-guide.md#live-updates-follow-the-change-feed)).
+[live updates](docs/headless-consumer-guide.md#live-updates-follow-the-change-feed)),
+and checks that a consumer's page really shows a change (1.18;
+[page checks](docs/webhooks.md#check-that-the-page-really-changed)).
 The Phoenix Channels transport and the client subscribe helpers are not
 shipped yet; the
 [guide](docs/right-everywhere-provably.md#what-is-not-built-yet) lists what

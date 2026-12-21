@@ -782,6 +782,16 @@ tells you which limits real clients run into.
 
 Useful Grafana panel: `sum(rate(kiln_cms_security_api_key_trip_count[5m])) by (result, bucket)`.
 
+`[:kiln_cms, :security, :api_key_network_refused]` (#2494, measurement
+`count`) fires when a key bound to its own networks is used from outside
+them, with `surface` (`api`, `rotate` or `bridge`) and `result`: `noted`, or
+`debounced` for a key already noted in this window on this server. It carries
+no key, user or address, and is not in `KilnCMSWeb.Telemetry.metrics/0`:
+attach a handler to count it. The key's name is in the site's security log,
+under `api_key_network_refused`. If every bound key is refused, the server is
+probably seeing its proxy's address
+([Client addresses](deploy-platforms.md#client-addresses-and-rate-limiting)).
+
 ### Refused API credentials
 
 Two events count user tokens the API refused. Neither writes a security event
@@ -1454,7 +1464,10 @@ Wiring (all gated on the DSN):
   must not send out: a mail job's message (#1843), and the submitted form
   data, autoresponder address or automation payload of the workers
   `KilnCMS.Jobs.PrivateArgs` registers (#2992). For those workers it also
-  drops every stack frame's variables, which can quote the same data. See
+  drops every stack frame's variables, which can quote the same data. A
+  backup step (`KilnCMS.Backups.StepWorker`) loses its frames' variables
+  too, since they can hold the plaintext of a backup it is encrypting; its
+  args stay. See
   [Job args retention](data-flows.md#job-args-retention). Since #3668 it
   also drops the recipient (`to`) and `subject` of every job's
   `extra.args`, the same keys `KilnCMS.Mail` forgets of a skipped mail job,

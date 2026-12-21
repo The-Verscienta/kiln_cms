@@ -99,6 +99,16 @@ Kiln's APIs, or an operator running a site, follow
 [Reading paths by role](reading-paths.md). It is the one list of those, and
 the kilncms.dev `/docs` index shows the same tracks.
 
+New in 1.18, each in the guide for its area:
+[checking that a page really shows a change](webhooks.md#check-that-the-page-really-changed),
+[encrypting backups](backups.md#encrypting-backups),
+[API keys limited to your server's networks](account-administration.md#give-an-app-or-service-an-api-key),
+[turning away registrations nobody confirms](account-administration.md#turn-away-unconfirmed-registrations-automatically),
+[confirming a narrower admin allowlist](admin-allowlist.md#confirming-a-change-that-narrows-the-list),
+[person fields that hold several people](extending-content.md#let-a-person-field-hold-several-people),
+[lists in formulas](extending-content.md#read-a-list-in-a-formula),
+and [redirects as CSV](seo.md#export-and-import-redirects-as-csv).
+
 New in 1.16, each in the guide for its area:
 [the backups setup page](backups.md#set-up-backups),
 [backups sent to a WebDAV server](backups.md#back-up-to-a-webdav-server),

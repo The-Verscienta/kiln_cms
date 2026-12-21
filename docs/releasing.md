@@ -1761,10 +1761,11 @@ involved.
 
 ### Rolling back past a new backup step
 
-This release adds no backup step; it reads one a later release adds
-(#2225). Rolling back from that release to this one is safe for backups,
-with one pause to expect: a backup that was on a new step when the last new
-node stopped holds the backup lock for about an hour, while its step job
+Releases since #2225 recognise a backup step they don't have, and refuse it.
+v1.18.0 is the first to queue such steps: every step of an
+[encrypted backup](#rolling-back-past-encrypted-backups) after its start.
+Rolling back is safe for backups, with one pause to expect: a backup that
+was on such a step when the last new node stopped holds the backup lock for about an hour, while its step job
 waits on each attempt for a node that knows the step and then cancels
 itself ([above](#new-values-in-an-atom-column)). Backups requested or
 scheduled meanwhile queue behind it, and the next one starts once the reap
@@ -1776,6 +1777,45 @@ releases the lock.
   the stale-run check fails it, 2 h 15 min after its last update, and its
   work directory is left as the newer release wrote it. The strip shows
   "Working" while the lock is held.
+
+### Rolling back past encrypted backups
+
+From v1.18.0 (#3824), a backup is encrypted when it is written, if
+`BACKUP_ENCRYPTION_KEY`, `BACKUP_ENCRYPTION_RECIPIENT` or a `_FILE` twin is
+set. v1.17 reads and checks those variables but never applies them. No
+migration is involved.
+
+- **During a rolling deploy**, a node on v1.17 writes the backups it starts or
+  resumes itself in plaintext. It refuses the later steps of a backup that a
+  v1.18 node started encrypted, and never finishes one in plaintext. Set the
+  variables only once every node runs v1.18.
+- **Before rolling back**, let a running backup finish, or cancel it.
+- **After rolling back**, new in-app backups are plaintext even with the
+  variables set; only **Backups → Settings** says so ("Not applied to backups
+  yet"). Don't resume an encrypted backup there.
+  v1.17's `restore.sh`, `backup.sh verify`, `bin/backup verify` and
+  `bin/backup preflight` decrypt the encrypted ones.
+
+The steps are in
+[Roll back to a release that writes plaintext backups](backups.md#roll-back-to-a-release-that-writes-plaintext-backups).
+
+### Rolling back past API keys bound to networks
+
+From v1.18.0 (#2494), an API key can be bound to its own addresses and
+ranges, in `api_keys.allowed_cidrs`. v1.17 doesn't read the column, so
+**a bound key works from anywhere** on a v1.17 node, during a rolling deploy
+and after a rollback. If the binding matters, bind keys only once every node
+runs v1.18, and revoke the bound ones on **Operations → API keys** before you
+roll back.
+
+### Rolling back past page checks
+
+From v1.18.0 (#3951), Kiln can request a consumer's page after its webhook is
+acknowledged. The checks are rows in `readback_checks`, and their jobs run on
+a new `readback` queue. Nothing needs doing before a rollback: v1.17 ignores
+the tables and doesn't poll the queue, so checks stop where they are. After
+rolling forward, the sweep picks them up again, and a check whose webhook was
+acknowledged more than a day before is settled without another look.
 
 ### Account mail that names its account
 

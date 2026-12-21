@@ -17,7 +17,7 @@ carries the reasoning.
 
 - **Turn backup encryption on only after every node runs this release: a node on an older release ignores the setting for the backups it starts or resumes itself (part of #3824).** A 1.17.x node reads the encryption variables but never applies them.
   - **Mixed cluster.** Each backup records, when it starts, the keys it is encrypted to, and every later step seals to them on whichever node runs it. Those later steps are queued under step names older releases don't know (`sealed:dump`, `sealed:archive`, …), so an older node that fetches one waits (30 s at a time, up to 20 times), then gives it back and in the end cancels it, writing nothing; a node on this release runs it in the meantime. An encrypted backup is never finished in plaintext. A backup an older node starts itself is plaintext, though: upgrade every node, then set the variables and restart.
-  - **Rollback.** Rolled back to 1.17.x with the variables still set, new backups are plaintext again, and nothing says so: the Settings tab shows the old "Not applied to backups yet" note. A backup this release started encrypted and left running ends canceled on 1.17.x, with nothing written in plaintext. Don't **resume** such a backup from a 1.17.x node: its own resume rebuilds the dump and media in plaintext beside the `.age` files. Start a fresh backup instead, or resume it after upgrading again. If a node on this release later meets a step an older release queued for that backup, it fails the backup rather than mixing the two. Encrypted backups already written stay encrypted, and 1.17.x can't decrypt them: restore them with this release's tools or with `age` 1.3 or later ([Restoring an encrypted backup](../backups.md#restoring-an-encrypted-backup)).
+  - **Rollback.** Rolled back to 1.17.x with the variables still set, new backups are plaintext again, and nothing says so: the Settings tab shows the old "Not applied to backups yet" note. A backup this release started encrypted and left running ends canceled on 1.17.x, with nothing written in plaintext. Don't **resume** such a backup from a 1.17.x node: its own resume rebuilds the dump and media in plaintext beside the `.age` files. Start a fresh backup instead, or resume it after upgrading again. If a node on this release later meets a step an older release queued for that backup, it fails the backup rather than mixing the two. Encrypted backups already written stay encrypted, and 1.17.x can still check and restore them; 1.16.x only recognises them ([Restoring an encrypted backup](../backups.md#restoring-an-encrypted-backup)).
   - No migration. A host that runs `scripts/backup.sh` from cron is on whatever copy of the script it has: update it with the release, or its backups stay plaintext.
 
 <a id="api-key-last-used-upgrade"></a>
@@ -29,7 +29,7 @@ carries the reasoning.
 <a id="admin-allowlist-confirm-upgrade"></a>
 
 - **A narrowing admin allowlist save now waits for a confirmation (#2494).** An admin who saves a list that leaves out a network the current list allows (or turns the list on, or turns on **Also restrict sign-in**) must click **Confirm new list** from an address on the new list within 10 minutes, or the change lapses.
-  - **Scripts.** Code that saves the list through `KilnCMS.CMS.save_site_admin_allowlist` now gets a held save for a narrowing list. Follow it with `KilnCMS.CMS.confirm_site_admin_allowlist`, or use the operator release task (`KilnCMS.Release.admin_allowlist/1`), which acts on the active list and clears a pending one.
+  - **Scripts.** Code that saves the list through `KilnCMS.CMS.save_site_admin_allowlist` now gets a held save for a narrowing list. Follow it with `KilnCMS.CMS.confirm_site_admin_allowlist`, which needs the `pending_at` the save returned and a `client_ip` the new list admits ([Save the list from a script](../admin-allowlist.md#save-the-list-from-a-script)), or use the operator release task (`KilnCMS.Release.admin_allowlist/1`), which acts on the active list and clears a pending one.
   - **Migration.** One expand-only migration adds three nullable columns to `site_admin_allowlist`: `pending_cidrs`, `pending_restrict_sign_in` and `pending_at`. No new setting.
   - **Rollback** is safe: an older release ignores a pending list and keeps enforcing the active one. See the [Added entry](#admin-allowlist-confirm).
 
@@ -85,6 +85,96 @@ carries the reasoning.
   - **Code that writes content or fields** can meet an error where it used to succeed. An update that gives a custom field its first value while that field is being changed returns `Ash.Error.Changes.StaleRecord`, and a create returns an error on `custom_fields`. A field import and `mix kiln.join.retire` can now answer *try again in a moment*. In each case nothing was written, and running it again is the answer.
   - No migration and no setting. Rolling back is safe and brings the old behaviour back.
 
+<a id="custom-fields-read-below-editor-upgrade"></a>
+
+- **API clients below editor get less from `custom_fields`, and can't filter or sort by the whole map.** "Below editor" is an anonymous caller, a viewer and a `draft_write` key.
+  - **Only declared, public fields are served,** on JSON:API, GraphQL (subscriptions included) and `/mcp`. A stored key that no field of the type defines used to be served and is now left out: define the field if clients need it.
+  - **Replace `filter[custom_fields]` and `sort=custom_fields`** with `custom_filter[<name>]` and `custom_sort=<name>`. The whole-map forms are a `400`, *cannot be filtered or sorted as a whole*, also through a category, tag, tag group or media item, and also for an editor whose role hides a field from them. See *Custom fields* in [json-api.md](../json-api.md).
+  - **`?as_of=` reads can be missing keys they had before.** The value of a field that is private today, or deleted since, is left out, and so is one whose name has belonged to more than one field. Don't read a missing key as "empty then" ([Custom fields in a historical read](../point-in-time.md#custom-fields-in-a-historical-read)).
+  - **`claim.ai_disclosure` can be absent from a provenance manifest,** when the document's value is in a private field. Treat it as "not stated", never as `human`. A stored manifest changes when the document is next fired; `mix kiln.refire_all` does them all ([AI-generation disclosure](../provenance.md#ai-generation-disclosure)).
+  - No migration, no new setting. Rolling back brings the old answers back.
+
+<a id="custom-fields-write-limits-upgrade"></a>
+
+- **Clients that write with limited rights must leave out fields they can't see, and send items with their `_id`.** This affects `draft_write` keys, and keys and accounts of an editor with `field_grants` or `field_read_grants`.
+  - **A hidden field is refused whenever it is sent,** even with the value it already has: *custom_fields.<name> cannot be changed: outside your field grant for this content type*. Leave the key out; the stored value stays. A `draft_write` key gets *"<name>" is not a defined custom field* for a private field.
+  - **Send every item's `_id`** in a flexible field, and a new UUID for an item you add. A `draft_write` key that leaves them out can get *has items that can't be matched to the stored ones — send each item with its _id*, when an item refers to a document the key can't read.
+  - **Changing an entry's type needs `type_definition_id` in the `field_grants` of both types,** for an editor who has a list for either. The team page doesn't offer that key, so add it from code for an editor whose client moves entries. The other fields sent with the move must be in both lists too.
+  - **The move no longer carries every value.** Only a field that is public in the old type, or private in both, keeps its value ([Change the type of an entry](../extending-content.md#change-the-type-of-an-entry)).
+  - **Grants on an archived type now apply.** An editor whose list names a type that has since been archived was unlimited on its entries, and no longer is. Check those lists on `/editor/team`.
+  - **A restore can list more under *These custom fields will be discarded*:** values saved under another type, or under a name that has since passed to another field ([Comparing and restoring versions](../working-copy.md#comparing-and-restoring-versions)).
+  - No migration. Rolling back lifts the limits.
+
+<a id="moved-entries-check-upgrade"></a>
+
+- **Check entries that were moved to another content type: a value that was private in the old type may sit in a public field of the new one.** Up to 1.17.x a change of type kept every custom field value whose name both types define, so a value from a private field was published under a public field of the same name. This release drops it when an entry moves, but doesn't touch entries moved earlier. Nothing in the content editor changes an entry's type, so a site where no script, API client or MCP agent has done it has nothing to check.
+  - **Run this query** once every node runs this release, against the Kiln database (with `psql`, for example). It only reads.
+
+    ```sql
+    WITH had_type AS (
+      SELECT DISTINCT v.org_id,
+             v.version_source_id AS entry_id,
+             (v.changes ->> 'type_definition_id')::uuid AS type_id
+      FROM entries_versions v
+      WHERE v.changes ->> 'type_definition_id' IS NOT NULL
+    ),
+    field AS (
+      SELECT type_definition_id AS type_id, name, private,
+             name || COALESCE(former_names, '{}') AS names
+      FROM field_definitions
+      WHERE type_definition_id IS NOT NULL
+        AND link_of_id IS NULL AND group_of_id IS NULL AND flex_of_id IS NULL
+    )
+    SELECT e.org_id,
+           e.id AS entry_id,
+           e.title,
+           e.state,
+           e.archived_at IS NOT NULL AS in_trash,
+           now_type.name AS current_type,
+           now_field.name AS field,
+           string_agg(DISTINCT old_type.name, ', ') AS private_in,
+           COALESCE(e.custom_fields -> now_field.name, 'null') NOT IN ('null', '""') AS has_live_value,
+           COALESCE(e.working_fields -> 'custom_fields' -> now_field.name, 'null') NOT IN ('null', '""')
+             AS has_held_value
+    FROM entries e
+    JOIN had_type h ON h.entry_id = e.id AND h.org_id = e.org_id
+                   AND h.type_id <> e.type_definition_id
+    JOIN field old_field ON old_field.type_id = h.type_id AND old_field.private
+    JOIN field now_field ON now_field.type_id = e.type_definition_id AND NOT now_field.private
+                        AND now_field.names && old_field.names
+    JOIN type_definitions old_type ON old_type.id = h.type_id
+    JOIN type_definitions now_type ON now_type.id = e.type_definition_id
+    GROUP BY e.org_id, e.id, e.title, e.state, e.archived_at, e.custom_fields, e.working_fields,
+             now_type.name, now_field.name
+    ORDER BY has_live_value DESC, has_held_value DESC, e.org_id, e.id, now_field.name;
+    ```
+
+  - **No rows** means nothing to do. The query lists every site of the installation; `org_id` says which one a row belongs to.
+  - **`has_live_value` true:** the field `field` holds a value now. If `state` is `published`, readers and the API can see it. Open the entry from **Content**, and look at that field. The query can't tell where the value came from, so decide whether it should be public. If not, clear or replace it, save, and choose **Publish changes** on a live page.
+  - **`has_held_value` true:** the saved changes waiting on a live page hold one. Fix the field there, or choose **Discard the changes**, before anyone publishes them.
+  - **Both false:** the field is empty now. An older version may still hold the value, as below.
+  - **`in_trash` true:** nobody is served the entry. Fix it if you restore it, or delete it permanently.
+  - **Clearing the field doesn't clear history.** If custom fields were edited after the move, those versions hold the value under the new type, so an `?as_of=` date from that time can show it and a restore can bring it back. Making the field private in the new type takes it out of `?as_of=`. Deleting the entry permanently does not remove its versions: Kiln keeps them as an audit record.
+  - **Copies already taken are out of reach.** Mirrors, webhook receivers, search engines and CDNs may have the value. If it was a secret and the entry was live, treat it as disclosed and replace it.
+  - **What the query can't see:** a private field that has since been deleted from the old type or made public there, and an entry that has been deleted permanently.
+
+<a id="unpublished-event-live-page-upgrade"></a>
+
+- **The `unpublished` event now describes the page as it was live, not the draft it became.** Before, a page with saved, unpublished changes sent those changes, and their address, when it was taken down.
+  - **Webhook receivers:** withdraw the page at the `slug` in the payload. Don't store the payload as the current draft; read the document over the API for that. `state`, `updated_at` and the payload's shape are unchanged. The `archived` tombstone names the live address too ([Event names and payload](../webhooks.md)).
+  - **Automation:** `{{title}}` and `{{slug}}` in a rule on `unpublished` are the live page's ([What a rule on unpublished sees](../automation.md)).
+  - **Social posts:** a `social_post` rule on `unpublished`, `in_review` or any other event posts only while the document is published, so a rule on *is unpublished* stops posting and records `skipped` on `/editor/social`. Delete it, or change it to *is published*. If you relied on it to announce a withdrawal, post that by hand ([What is never posted](../social-posting.md#what-is-never-posted)).
+  - **Look back:** receivers and social accounts may hold draft text sent before the upgrade. The console's delivery log keeps the payloads of recent deliveries.
+  - No migration. Rolling back brings the old payload back.
+
+<a id="stale-state-update-upgrade"></a>
+
+- **An update is refused when the document was published, unpublished or archived after it was read.** Before, only another save in between refused it.
+  - **API clients:** a `PATCH` or `update*` mutation reads and writes in one request, so this is rare. When it happens nothing is written, and the answer is the one another save in between already gave: `404` `not_found` on JSON:API, `result: null` with `code: "not_found"` on GraphQL. Read the document again; if it is still there, look at its `state` and resend. A client that sends `If-Match` gets a `412` as before.
+  - **Overlay code and scripts:** `CMS.update_page` and the like, your own content types included, return `Ash.Error.Changes.StaleRecord` for a struct read before a publish, unpublish or archive. Use the record the workflow call returned, or read it again. `Ash.bulk_update` leaves such a row out of its result without an error.
+  - **Actions that no longer take content:** `:publish_scheduled`, `:unpublish_scheduled`, `:archive_scheduled`, `:reindex_search_text`, `:set_embedding` and `:set_next_occurrence` refuse any content field, and the last three refuse an editor. Write content through `:update` ([overlay-contract.md](../overlay-contract.md)).
+  - No migration. Rolling back is safe.
+
 ## Added
 
 <a id="artifact-updated-at"></a>
@@ -113,7 +203,7 @@ carries the reasoning.
 
 <a id="backups-encrypted-at-creation"></a>
 
-- **Backups are encrypted when they are written (part of #3824, ADR 0112).** With `BACKUP_ENCRYPTION_KEY_FILE` (or `BACKUP_ENCRYPTION_KEY`) or `BACKUP_ENCRYPTION_RECIPIENT` (or its `_FILE`) set, every new backup's data files are age files to every configured key: the in-app dump and media parts (**Back up now**, schedules, console backups, the backups before an editor operation), the pre-migrate dump, and `scripts/backup.sh db`, `media` and `all`. With none set, nothing changes: same names, same bytes. The readers that decrypt these files ship in the same release (entries below), so every release that writes one can read it back.
+- **Backups are encrypted when they are written (part of #3824, ADR 0112).** With `BACKUP_ENCRYPTION_KEY_FILE` (or `BACKUP_ENCRYPTION_KEY`) or `BACKUP_ENCRYPTION_RECIPIENT` (or its `_FILE`) set, every new backup's data files are age files to every configured key: the in-app dump and media parts (**Back up now**, schedules, console backups, the backups before an editor operation), the pre-migrate dump, and `scripts/backup.sh db`, `media` and `all`. With none set, nothing changes: same names, same bytes. The tools that decrypt these files shipped in 1.17.0, so every release that writes one can read it back, and so can the one before.
   - **Files.** Each is its plaintext name with `.age` added (`kiln-db-<stamp>.dump.age`, `kiln-media-<stamp>.part01.tar.gz.age`). Sidecar lines and manifest `sha256` are of the ciphertext, and each manifest entry adds `"encrypted": true` and `key_ids`, the full `sha256:` ids of every key. The off-site copy and every destination get the `.age` files. Backups taken before stay plaintext; nothing re-encrypts them.
   - **One decision per backup.** An in-app backup's start step reads the setting once and records the recipients (public keys only) in its work state; every later step seals to those, on whichever node runs it. Its log opens with "Encrypting this backup's files to N key(s): …" and the short ids. A backup resumed after the setting changed (on, off, other keys) is refused, "Resume refused: backup encryption … is set differently from when it started …": start a fresh backup. A recent dump is reused before migrations only when it matches the setting.
   - **Fail closed.** Configured but unusable (no ML-KEM-768 in the app, recipients that can't be read, more than 16 keys, no `age` 1.3 for `backup.sh`, a bad recipient) fails the backup at its start, before anything is written; a file that can't be sealed fails its step without a retry. Nothing is written in plaintext instead, and every message names the variable, never its value.
@@ -275,6 +365,14 @@ carries the reasoning.
   - `updated_at` is therefore the time of the publish, unpublish or archive itself, everywhere it is shown: the APIs, webhook payloads, the `json` artifact, `dateModified` and feeds. The same goes for a scheduled publish or expiry, and for publishing the held changes of a live document.
   - Stored values are not rewritten. Nothing to configure and no migration.
 
+<a id="open-page-temporary-role"></a>
+
+- **An open console page closes or reloads by itself when the temporary role it was opened with ends.** If the person's own role can't open the page, it goes to the access-denied page with "Your temporary access has ended." Otherwise it reloads as the remaining role.
+  - The content editor, the SEO bulk editor, the form builder, the in-context editor and the Presentation console stay open with unsaved work the remaining role may still save. A page that closes loses what was not saved, without asking, so save before the role ends.
+  - If the database does not answer, the page says so and saves nothing until it does. The content editor keeps what is typed meanwhile.
+  - An overlay page that needs a platform admin adds `on_mount {KilnCMSWeb.RoleExpiry, :platform}`; see *Plugin console pages when a temporary role ends* in [plugin-extensibility.md](../plugin-extensibility.md). Other plugin pages need no change.
+  - See [What happens to an open page when a temporary role ends](../account-administration.md#what-happens-to-an-open-page-when-a-temporary-role-ends).
+
 ## Fixed
 
 <a id="posture-registration-pending"></a>
@@ -347,3 +445,29 @@ carries the reasoning.
   - **Importing field definitions** takes its locks before it writes. If saves or another field change keep it waiting for ten seconds in all, it writes nothing and says *content that uses these fields is being saved, or another field change is running. Nothing was changed; try again in a moment*. `mix kiln.join.retire` does the same. Postgres can still stop a retire, or a save that changes references, with a deadlock error when the two meet; nothing was written, so run it again.
   - **Ordinary saves cost nothing more.** A save that gives a field its first value runs two extra queries, however many fields are new.
   - No migration and no setting; for a rolling deploy see the [upgrade note](#first-value-field-change-upgrade). See *What a save meets while a field changes* in [extending-content.md](../extending-content.md#what-a-save-meets-while-a-field-changes) and [ADR 0120](../decisions/0120-a-save-that-gives-a-custom-field-its-first-value-shares-a-lock-with-that-fields-rename-and-is-refused-not-moved.md).
+
+## Security
+
+<a id="private-custom-fields-readable"></a>
+
+- **Values of private custom fields could be read without signing in: through a filter or sort on the whole `custom_fields` map, `?as_of=` reads, GraphQL subscriptions, the provenance manifest, and entries moved to another type.** Affects 1.5.0 up to 1.17.x. Below editor, only the fields a type declares as public are served, filtered, sorted, pushed or signed. An entry that changes type leaves a private value behind unless the new field is private too. Entries moved before the upgrade are not cleaned up: run the query under [Upgrade notes](#moved-entries-check-upgrade). See also [what API clients get](#custom-fields-read-below-editor-upgrade). ([GHSA-4mf2-25jx-gfxj](https://github.com/The-Verscienta/kiln_cms/security/advisories/GHSA-4mf2-25jx-gfxj))
+
+<a id="field-limited-editors"></a>
+
+- **An editor limited to certain fields could get around the limit, by changing an entry's type, restoring a version, or on an archived type, and could learn a hidden field's value from the answer to a write.** Affects 0.5.0 up to 1.17.x, on sites that use field grants. A hidden field is refused whatever is sent for it, a change of type is held to both types' grants, history is shown by the type of its day, and grants on archived types apply. Clients may need a change: see [Upgrade notes](#custom-fields-write-limits-upgrade).
+
+<a id="unpublished-event-carried-draft"></a>
+
+- **Taking down a page with saved, unpublished changes sent those changes to `unpublished` webhooks, automation rules and social posts.** Affects 0.8.0 up to 1.17.x. The event now describes the page as it was live, and only a published document is announced socially. See [Upgrade notes](#unpublished-event-live-page-upgrade). ([GHSA-qmh7-8wg7-4wc4](https://github.com/The-Verscienta/kiln_cms/security/advisories/GHSA-qmh7-8wg7-4wc4))
+
+<a id="unpublish-date-on-live-page"></a>
+
+- **An editor without publish permission could set an unpublish date on a live page, by sending an update based on a copy read while it was a draft.** Affects 1.9.0 up to 1.17.x. An update is refused when the document's state changed since it was read. See [Upgrade notes](#stale-state-update-upgrade). ([GHSA-54q6-q8jh-pmhh](https://github.com/The-Verscienta/kiln_cms/security/advisories/GHSA-54q6-q8jh-pmhh))
+
+<a id="console-pages-outlived-a-temporary-role"></a>
+
+- **A console page opened with a temporary role kept working after the role ended, until it was reloaded.** Affects 0.9.0 up to 1.17.x. An open page is now checked again the moment the role ends: see [the entry under Changed](#open-page-temporary-role). ([GHSA-45wh-9v3m-487p](https://github.com/The-Verscienta/kiln_cms/security/advisories/GHSA-45wh-9v3m-487p))
+
+<a id="registration-blocked-site-sso"></a>
+
+- **A registration made on one site with someone's address could block that person from another site's own single sign-on.** Affects 1.9.0 up to 1.17.x, on installations with more than one site. A waiting or rejected registration elsewhere now counts only if it carries something, such as an audience or a custom role. Nothing to do on upgrade. ([GHSA-cfm8-x8qg-69cx](https://github.com/The-Verscienta/kiln_cms/security/advisories/GHSA-cfm8-x8qg-69cx))

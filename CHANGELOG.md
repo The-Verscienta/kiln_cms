@@ -57,6 +57,8 @@ else.
 
 ## [Unreleased]
 
+What's new, with examples and migration steps: [docs/whats-new/v1.18.md](docs/whats-new/v1.18.md).
+
 Long form: [docs/changelog/unreleased.md](docs/changelog/unreleased.md) —
 the Unreleased entries as they were written when each change merged.
 Every summary line below that was shortened links to its own entry there.
@@ -96,6 +98,56 @@ Every summary line below that was shortened links to its own entry there.
 - **During a rolling deploy, don't rename, delete or import custom fields until every node runs this release: older nodes don't take the new lock, so a first value saved meanwhile can still be lost. Code that writes content or fields can now get a "changed, try again" error.**
   No migration; rolling back is safe.
   ([#3981](https://github.com/The-Verscienta/kiln_cms/pull/3981), closes [#3875](https://github.com/The-Verscienta/kiln_cms/issues/3875), [#3876](https://github.com/The-Verscienta/kiln_cms/issues/3876) · [long form](docs/changelog/unreleased.md#first-value-field-change-upgrade))
+- **Below editor (anonymous, viewers, `draft_write` keys), `custom_fields` holds only the public fields the type defines, and a filter or sort on the whole map is a `400`: use `custom_filter` / `custom_sort`.**
+  `?as_of=` reads leave out deleted and private fields, and `claim.ai_disclosure` in a provenance manifest can be absent: read that as "not stated". No migration.
+  ([long form](docs/changelog/unreleased.md#custom-fields-read-below-editor-upgrade))
+- **Clients that write as a field-limited editor or with a `draft_write` key must leave out fields hidden from them, and send every item of a flexible field with its `_id`.**
+  Changing an entry's type needs `type_definition_id` in both types' `field_grants`, set from code, and drops some values. Grants on archived types now apply.
+  ([long form](docs/changelog/unreleased.md#custom-fields-write-limits-upgrade))
+- **If a script, API client or agent ever moved an entry to another content type, run the read-only query in the long form: a value that was private in the old type may sit in a public field of the new one.**
+  Check each entry it lists and clear what shouldn't be public. Upgrading does not clean up entries moved earlier.
+  ([long form](docs/changelog/unreleased.md#moved-entries-check-upgrade))
+- **The `unpublished` webhook, and automation rules on it, now describe the page as it was live, not the draft: receivers should withdraw the `slug` it names, and not store it as the draft.**
+  Only a published document is announced socially, so a `social_post` rule on `unpublished` stops posting: delete it or change its event.
+  ([long form](docs/changelog/unreleased.md#unpublished-event-live-page-upgrade))
+- **An update of a document that was published, unpublished or archived after it was read is refused: read it again and resend. The APIs answer `not_found`; overlay code gets `Ash.Error.Changes.StaleRecord`.**
+  Overlay code: use the record a workflow call returns. Six internal actions no longer take content fields. No migration.
+  ([long form](docs/changelog/unreleased.md#stale-state-update-upgrade))
+
+### Known issues
+
+- **Retyping a custom field leaves its stored values in the old type.**
+  ([#3881](https://github.com/The-Verscienta/kiln_cms/issues/3881) · [long form](docs/changelog/v1.16.1.md#retyping-a-custom-field-leaves-its-stored-values-in-the-old-type))
+- **Renaming an inactive form that shows a closed message breaks its links, and
+  the save says only "Saved.".**
+  ([#3894](https://github.com/The-Verscienta/kiln_cms/issues/3894) · [long form](docs/changelog/v1.16.1.md#renaming-an-inactive-form-that-shows-a-closed-message-breaks-its-links-and-the))
+- **Presentation and the preview API open only the default-locale variant of a
+  slug.**
+  ([#3886](https://github.com/The-Verscienta/kiln_cms/issues/3886) · [long form](docs/changelog/v1.16.1.md#presentation-and-the-preview-api-open-only-the-default-locale-variant-of-a-slug))
+- **A plugin field type whose `graphql_kind/1` raises makes API filters on its
+  fields fail with a server error.**
+  ([#3884](https://github.com/The-Verscienta/kiln_cms/issues/3884) · [long form](docs/changelog/v1.16.1.md#a-plugin-field-type-whose-graphqlkind1-raises-makes-api-filters-on-its-fields))
+- **Audio and video processed during a storage outage of more than about a
+  minute never get their poster, duration or probe, and no command redoes
+  them.**
+  ([#3295](https://github.com/The-Verscienta/kiln_cms/issues/3295) · [long form](docs/changelog/v1.16.1.md#audio-and-video-processed-during-a-storage-outage-of-more-than-about-a-minute))
+- **Billing: memberships the provider keeps answering the same way (a 404, an
+  unknown status) are retried every hour, and past 100 on one site the rest are
+  never reconciled.**
+  ([#3878](https://github.com/The-Verscienta/kiln_cms/issues/3878) · [long form](docs/changelog/v1.16.1.md#billing-memberships-the-provider-keeps-answering-the-same-way-a-404-an-unknown))
+- **IndexNow's Dropped count says the URLs "waited more than a week", but it
+  also counts URLs dropped because their host is no longer the site's.**
+  ([#3895](https://github.com/The-Verscienta/kiln_cms/issues/3895) · [long form](docs/changelog/v1.16.1.md#indexnows-dropped-count-says-the-urls-waited-more-than-a-week-but-it-also))
+- **Some custom field error messages stay in English for French and Spanish
+  editors, and count messages read "at most 1 items".**
+  ([#3882](https://github.com/The-Verscienta/kiln_cms/issues/3882) · [long form](docs/changelog/v1.16.1.md#some-custom-field-error-messages-stay-in-english-for-french-and-spanish-editors))
+- **In the content editor, a connection drop of a second or so can leave the field you were typing in read-only.** Take the field over, or
+  leave it, wait a minute and click it again. Text already typed stays.
+  ([#3978](https://github.com/The-Verscienta/kiln_cms/issues/3978))
+- **In the content editor, a message can cover the conflict banner's Reload latest button.** Close the message first.
+  ([#3979](https://github.com/The-Verscienta/kiln_cms/issues/3979))
+- **Restoring an earlier version in the content editor drops unsaved Settings and unsaved text without a warning.** Save the draft
+  before you restore. ([#3969](https://github.com/The-Verscienta/kiln_cms/issues/3969))
 
 ### Added
 
@@ -157,6 +209,9 @@ Every summary line below that was shortened links to its own entry there.
 - **Publishing, unpublishing or archiving a document now stamps its `updated_at` once; recording which version is live used to stamp it again moments later.**
   Stored values are not rewritten, and there is nothing to do.
   ([#3973](https://github.com/The-Verscienta/kiln_cms/pull/3973), part of [#3951](https://github.com/The-Verscienta/kiln_cms/issues/3951) · [long form](docs/changelog/unreleased.md#publish-stamps-updated-at-once))
+- **An open console page closes or reloads by itself when the temporary role it was opened with ends; editors that hold unsaved work stay open if the remaining role may save it.**
+  An overlay page that needs a platform admin adds one hook.
+  ([long form](docs/changelog/unreleased.md#open-page-temporary-role))
 
 ### Fixed
 
@@ -177,6 +232,27 @@ Every summary line below that was shortened links to its own entry there.
 - **A custom field's first value, saved while the field is being renamed, reshaped or deleted, is now refused as changed elsewhere instead of silently lost. The editor keeps your text; enter it again in the renamed field.**
   API updates get the usual stale-record error; a create is asked to save again. A field import or `mix kiln.join.retire` kept waiting for ten seconds in all says to try again.
   ([#3981](https://github.com/The-Verscienta/kiln_cms/pull/3981), closes [#3875](https://github.com/The-Verscienta/kiln_cms/issues/3875) · [long form](docs/changelog/unreleased.md#first-value-field-change))
+
+### Security
+
+- **Values of private custom fields could be read without signing in: through a filter or sort on the whole `custom_fields` map, `?as_of=` reads, GraphQL subscriptions, the provenance manifest, and entries moved to another type.**
+  Affects 1.5.0 up to 1.17.x.
+  ([GHSA-4mf2-25jx-gfxj](https://github.com/The-Verscienta/kiln_cms/security/advisories/GHSA-4mf2-25jx-gfxj) · [long form](docs/changelog/unreleased.md#private-custom-fields-readable))
+- **An editor limited to certain fields could get around the limit, by changing an entry's type, restoring a version, or on an archived type, and could learn a hidden field's value from the answer to a write.**
+  Affects 0.5.0 up to 1.17.x, on sites that use field grants.
+  ([long form](docs/changelog/unreleased.md#field-limited-editors))
+- **Taking down a page with saved, unpublished changes sent those changes to `unpublished` webhooks, automation rules and social posts.**
+  Affects 0.8.0 up to 1.17.x.
+  ([GHSA-qmh7-8wg7-4wc4](https://github.com/The-Verscienta/kiln_cms/security/advisories/GHSA-qmh7-8wg7-4wc4) · [long form](docs/changelog/unreleased.md#unpublished-event-carried-draft))
+- **An editor without publish permission could set an unpublish date on a live page, by sending an update based on a copy read while it was a draft.**
+  Affects 1.9.0 up to 1.17.x.
+  ([GHSA-54q6-q8jh-pmhh](https://github.com/The-Verscienta/kiln_cms/security/advisories/GHSA-54q6-q8jh-pmhh) · [long form](docs/changelog/unreleased.md#unpublish-date-on-live-page))
+- **A console page opened with a temporary role kept working after the role ended, until it was reloaded.**
+  Affects 0.9.0 up to 1.17.x.
+  ([GHSA-45wh-9v3m-487p](https://github.com/The-Verscienta/kiln_cms/security/advisories/GHSA-45wh-9v3m-487p) · [long form](docs/changelog/unreleased.md#console-pages-outlived-a-temporary-role))
+- **A registration made on one site with someone's address could block that person from another site's own single sign-on.**
+  Affects 1.9.0 up to 1.17.x, on installations with more than one site.
+  ([GHSA-cfm8-x8qg-69cx](https://github.com/The-Verscienta/kiln_cms/security/advisories/GHSA-cfm8-x8qg-69cx) · [long form](docs/changelog/unreleased.md#registration-blocked-site-sso))
 
 ## [1.17.0] - 2026-12-17
 
