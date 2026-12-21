@@ -375,6 +375,20 @@ watching for content leaving delivery should not have to subscribe to two
 events to hear about it. The payload's `data.state` reflects which happened:
 `"draft"` for an unpublish, `"archived"` for an archive.
 
+**An `unpublished` payload describes the page as it was live.** Taking a page
+down turns any saved, unpublished changes into the draft, but the event doesn't
+carry them: `title`, `slug`, `locale`, `blocks`, `excerpt`, the SEO fields,
+`canonical_url`, `audience` and `locked` are the ones readers had. `state`,
+`updated_at` and the other dates are the document's new ones. The `archived`
+tombstone sent beside it names the live `slug` and `locale` too. So:
+
+- withdraw the page at the `slug` in the payload; it is the address you were
+  serving;
+- don't store the payload as the current draft. Read the document over the API,
+  or subscribe to `in_review`, for the draft's text;
+- expect the same payload on every endpoint, those subscribed to events with
+  unpublished content included.
+
 `in_review`, `returned_to_draft` and `created` are opt-in only. Their payload is
 the full serialized body of a document that has **never been published**, and a
 receiver built for publish-mirroring must not be sent draft or embargoed content
@@ -1027,7 +1041,8 @@ Add the marker first. Without it every check ends as **Can't tell**.
    ```js
    const res = await fetch(`https://cms.example.com/api/content/post/${slug}`);
    const artifact = await res.json();
-   const marker = `${artifact.id}@${artifact.updated_at}`;
+   const marker = artifact.updated_at && `${artifact.id}@${artifact.updated_at}`;
+   // Write the tag only when `marker` is set.
    ```
 
    A page built from JSON:API uses that document's `id` and `updated_at`, and
@@ -1210,22 +1225,30 @@ page address for this endpoint".
 
 ### See how a whole site is doing
 
-`mix kiln.propagation` prints a line for each kind of change that had a check
-in the window: `withdraw`, `publish` and `update` (a live edit).
+`mix kiln.propagation` prints a `read-back` line for each kind of change that
+had a check in the window: `withdraw`, `publish` and `update` (a live edit).
 
 ```bash
 mix kiln.propagation --kind withdraw --days 7
 ```
 
 ```
+Propagation for org 6d1c…, last 7 day(s):
+withdraw   n=42  p50=0.38s  p95=1.92s  max=4.10s  lost=0  no-endpoints=3  open=1
 withdraw  read-back  verified=40  p50=9.10s  p95=64.00s  max=301.20s  in-progress=1  unresolved=3 (stale=1 unreachable=2)  superseded=4
 ```
 
-The times cover verified checks only, from the change to the look that saw it,
-which is the longest it can have taken. `unresolved` is counted apart and is
-never part of a time. In a release, which has no `mix`, call
+The first `withdraw` line is about the webhooks: how long until the last
+endpoint answered. The `read-back` line is about the pages. Leave `--kind` out
+for all three kinds. Without `--days` the window is 7 days, and without
+`--org-id <site id>` the site is the default one.
+
+On the `read-back` line, the times cover verified checks only, from the change
+to the look that saw it, which is the longest it can have taken. `unresolved`
+is counted apart and is never part of a time. In a release, which has no `mix`, call
 `KilnCMS.Readback.summary(org_id, kind: :withdraw)` from a remote console
-(`bin/kiln_cms remote`).
+(`bin/kiln_cms remote`), with `KilnCMS.Accounts.default_org_id()` as `org_id`
+for the default site. It covers the last 7 days unless you pass `since:`.
 
 ### Approve an address from code
 

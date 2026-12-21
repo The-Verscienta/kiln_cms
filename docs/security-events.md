@@ -28,8 +28,9 @@ and are refused if they open its address.
    `/editor/security-log`.
 2. Read the table, newest first: **Time**, **Event**, **Who**, **Target**,
    **IP address** and **Browser**. Failed sign-ins, lockouts, refused unlock
-   links, a rotated API key used again, a request from a blocked address and
-   an API key over a rate limit are marked with a warning badge. Under a
+   links, a rotated API key used again, a request from a blocked address, an
+   API key over a rate limit and an API key refused outside its networks are
+   marked with a warning badge. Under a
    sign-in or a failed one, a small line names the second factor it dealt
    with, and under a content export a small line says what was downloaded
    (see below). **Load more** fetches the next 50.
@@ -320,9 +321,9 @@ again ([code-injection.md](code-injection.md),
 [backups.md](backups.md#while-the-console-shares-an-origin)).
 
 If you are not a platform admin, the page sends you to the access-denied page
-and the CSV answers `403`. If your grant expires while the page is open, the
-next filter or **Load more** shows "Only platform administrators can view the
-instance security log."
+and the CSV answers `403`. If your temporary platform role ends while the page
+is open, the page goes there by itself
+([what happens to an open page](account-administration.md#what-happens-to-an-open-page-when-a-temporary-role-ends)).
 
 **Retention.** The instance log has no site, so no site's retention setting
 applies. It keeps events for `KILN_INSTANCE_SECURITY_LOG_RETENTION_DAYS` days
@@ -1133,7 +1134,7 @@ person sees the usual error, so a credential change is never unrecorded.
 |---|---|
 | The **Security log** entry is missing from the sidebar | You are not an admin on this site. |
 | A canceled backup is not in the site's **Security log** | It is in the [instance log](#the-instance-log) (#2541), which only platform admins can read. |
-| "Only platform administrators can view the instance security log." | Your platform admin grant expired while the page was open. |
+| "Only platform administrators can view the instance security log." | Your platform admin role ended just as you filtered or loaded more. Normally the page closes by itself when the role ends. |
 | "You don't have permission to view or change this site's security log." | Your role was lowered while the page was open. Reload. |
 | "The log could not be loaded." | The read failed; try again, and check the application log. |
 | "No member of this site has that email address." | The **Who** filter matched no actor label in this site's log. Check the spelling, or that the person has an event on this site. |

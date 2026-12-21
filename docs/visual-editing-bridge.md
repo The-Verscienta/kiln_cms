@@ -244,8 +244,8 @@ the right variant of the slug. Prose inside an item list takes
   is documented in `KilnCMS.VisualEditing.Stega`; `bridge.js` has a matching JS
   decoder (verified cross-language).
 - **Annotated read:** `GET /api/visual-editing/:type/:slug` → the `:json`
-  artifact shape plus the working copy's custom fields
-  (`{id, type, locale, title, slug, blocks, custom_fields}`) with prose
+  artifact shape, rendered live from the working copy
+  (`{id, type, title, slug, locale, custom_fields, blocks, …}`) with prose
   stega-encoded.
   Only the title, a block's plain-text translatable fields (heading text,
   image alt, video title and caption, …), the declared prose keys of each item
@@ -265,7 +265,7 @@ the right variant of the slug. Prose inside an item list takes
   document's, the host must be the token's site, and `?locale=`, if given,
   must be the document's. Any mismatch, and an expired or tampered token, gets
   `404` with code `invalid_preview`. A presented token is the only credential
-  consulted. (The public fired artifact still omits `custom_fields`.) Without a
+  consulted. Without a
   token, `?locale=` picks the language, and
   [Which language you get](#which-language-you-get) says what happens when it is
   absent. A database outage is `503` `temporarily_unavailable` with
@@ -467,6 +467,14 @@ elsewhere. Reload before saving.*) leaves the pane as it was; **Reload**
 fetches the latest and closes it. Before 1.13 the pane kept showing the
 pre-save text after a Save, and the next keystroke wrote that old text back
 (#2759).
+
+If a temporary role ends while the Presentation console or the in-context
+editor is open, the page stays, unsaved edits included, as long as your own role
+may edit the document. Otherwise it closes and unsaved edits are lost. While
+either page shows *We can't check your access right now. Nothing is being saved
+until we can, so keep this page open.*, what you type is not taken in: wait
+until the notice has gone, make the edit again, then **Save**. See
+[What happens to an open page when a temporary role ends](account-administration.md#what-happens-to-an-open-page-when-a-temporary-role-ends).
 
 ### Preview iframe sandbox (#1059)
 

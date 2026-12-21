@@ -86,7 +86,8 @@ Platform alerts:
   `invitation_accepted`; an accept that raises a member's tier also records
   `role_granted`, which can raise **Role raised** or **New admin**), a
   platform admin lifting someone's sign-in pause (`sign_in_pause_lifted`),
-  passkeys, recovery codes, API key revocations, the admin allowlist, other
+  passkeys, recovery codes, API key revocations, an API key refused outside
+  its own networks (`api_key_network_refused`), the admin allowlist, other
   site settings, a subscription socket closed because its sign-in ended
   (`socket_session_ended`), a webhook signing secret rotated
   (`webhook_secret_rotated`; an endpoint subscribed to `security.*` events
@@ -524,8 +525,8 @@ cannot turn the alert off without every other platform admin hearing of it:
 What can go wrong:
 
 - **"Only platform administrators can change the platform's security
-  alerts."** Your platform admin role was lowered, or a temporary platform
-  grant expired, while the page was open. Nothing changed.
+  alerts."** Your platform admin role ended just as you saved. Nothing
+  changed. Normally the page reloads or closes by itself when the role ends.
 - **"The platform alert settings could not be saved."** The save failed, for
   example because its instance log event or its platform notice could not be
   written (all three are saved together). Nothing changed; try again and
