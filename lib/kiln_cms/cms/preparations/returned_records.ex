@@ -19,7 +19,8 @@ defmodule KilnCMS.CMS.Preparations.ReturnedRecords do
   `query` with `mask` applied to what it returns. `mask` takes the records and
   the query and returns the records.
   """
-  @spec mask(Ash.Query.t(), ([Ash.Resource.record()], Ash.Query.t() -> [Ash.Resource.record()])) ::
+  @spec mask(Ash.Query.t(), ([Ash.Resource.Record.t()], Ash.Query.t() ->
+                               [Ash.Resource.Record.t()])) ::
           Ash.Query.t()
   def mask(query, mask) do
     query
