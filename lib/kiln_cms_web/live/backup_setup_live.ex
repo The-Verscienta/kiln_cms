@@ -66,6 +66,9 @@ defmodule KilnCMSWeb.BackupSetupLive do
   """
   use KilnCMSWeb, :live_view
 
+  # Closes the page when a temporary platform role ends.
+  on_mount {KilnCMSWeb.RoleExpiry, :platform}
+
   import KilnCMSWeb.BackupComponents,
     only: [
       component_label: 1,
