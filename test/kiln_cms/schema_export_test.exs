@@ -115,7 +115,7 @@ defmodule KilnCMS.SchemaExportTest do
       refute Jason.encode!(fields) =~ "Shown under the title."
 
       # Open: a point-in-time read serves the values stored at that instant,
-      # which may include fields since removed from the registry.
+      # under the names their fields had then.
       assert fields["additionalProperties"] == true
     end
 

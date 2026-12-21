@@ -13,7 +13,8 @@ defmodule KilnCMS.CMS.Preparations.MaskUnreadableReferences do
   policy.
 
   Declared on the resource's top-level `preparations`, so it runs on every
-  read action, relationship loads included. Skipped — the value is returned
+  read action, relationship loads included, and on a load of a record already
+  read (`Preparations.ReturnedRecords`). Skipped — the value is returned
   whole — when masking could never hide anything or could feed a write:
 
     * `authorize?: false` reads (firing, workers, internal plumbing);
@@ -23,8 +24,9 @@ defmodule KilnCMS.CMS.Preparations.MaskUnreadableReferences do
       every document of their site, and theirs are the reads an edit form is
       built from.
 
-  So a masked value only ever reaches a reader who cannot write it back. The
-  stored value is never changed. The cost is one `id in ^ids` read per
+  One reader below editor can still write: a `:draft_write` API key, to its
+  owner's drafts. `Changes.RestoreHiddenFields` puts what this left out back
+  under such a write, so the stored value is never changed. The cost is one `id in ^ids` read per
   content resource per read that returned a snapshot, none otherwise.
 
   The same read answers each readable target's current slug and title, and
@@ -38,6 +40,7 @@ defmodule KilnCMS.CMS.Preparations.MaskUnreadableReferences do
   alias KilnCMS.Accounts
   alias KilnCMS.Accounts.Scoping
   alias KilnCMS.CMS.Checks.LinkEndsReadable
+  alias KilnCMS.CMS.Preparations.ReturnedRecords
   alias KilnCMS.CMS.PreviewGrant
   alias KilnCMS.CMS.ReferenceSnapshots
 
@@ -46,8 +49,10 @@ defmodule KilnCMS.CMS.Preparations.MaskUnreadableReferences do
     if mask?(query, context) do
       grant = PreviewGrant.from_context(query.context)
 
-      Ash.Query.after_action(query, fn query, records ->
-        {:ok, mask(records, context.actor, query.tenant, grant)}
+      query
+      |> ReturnedRecords.keep_loaded(:custom_fields)
+      |> ReturnedRecords.mask(fn records, query ->
+        mask(records, context.actor, query.tenant, grant)
       end)
     else
       query
@@ -69,7 +74,12 @@ defmodule KilnCMS.CMS.Preparations.MaskUnreadableReferences do
   # A preview grant on the read (#1887) is carried into the targets' read, as
   # `LinkEndsReadable` carries it into the edges' — a snapshot of the shared
   # draft is shown wherever the draft itself is.
-  defp mask(records, actor, tenant, grant) do
+  @doc """
+  `records` without the reference snapshots `actor` cannot read. Shared with
+  `Changes.MaskHiddenFields`, for the record a write returns.
+  """
+  @spec mask([struct()], map() | nil, term(), term()) :: [struct()]
+  def mask(records, actor, tenant, grant \\ nil) do
     case records |> Enum.flat_map(&ReferenceSnapshots.ids(Map.get(&1, :custom_fields))) do
       [] ->
         records

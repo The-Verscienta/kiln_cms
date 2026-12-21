@@ -70,6 +70,7 @@ defmodule KilnCMS.CMS.CustomFieldSerializersTest do
       lib/kiln_cms/cms/preparations/mask_unreadable_references.ex
       lib/kiln_cms/cms/preparations/mask_version_fields.ex
       lib/kiln_cms/cms/preparations/refuse_custom_fields_probe.ex
+      lib/kiln_cms/cms/preparations/returned_records.ex
     ),
     masked_read: ~w(
       lib/kiln_cms/cms/calculations/custom_fields_plain.ex

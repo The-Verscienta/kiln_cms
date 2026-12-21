@@ -112,14 +112,17 @@ defmodule KilnCMS.Firing.CustomFields do
       # anonymous reader may see of it is today's question, so the unreadable
       # references are left out all the same (labels are not refreshed).
       # Private fields (#2044) are today's question too, under whatever name
-      # the field had then: `drop_from_snapshot/2` keeps the public fields,
+      # the field had then: `drop_from_snapshot/4` keeps the public fields,
       # those of a type this release does not know (#2605) included. The value
       # of a field deleted since is left out, as nothing says any more whether
       # it was private.
+      # Without `stored_at:` the map is the one in hand, stored as of now.
+      stored_at = Keyword.get_lazy(opts, :stored_at, &DateTime.utc_now/0)
+
       values =
         stored
         |> PrivateFields.drop(definitions)
-        |> PrivateFields.drop_from_snapshot(document)
+        |> PrivateFields.drop_from_snapshot(document, stored_at)
         |> mask_unreadable(Map.get(document, :org_id))
 
       %{values: values, definitions: definitions}

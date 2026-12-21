@@ -18,6 +18,7 @@ defmodule KilnCMSWeb.DeclaredCustomFieldsTest do
   alias KilnCMS.CMS
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.CMS.PrivateFields
+  alias KilnCMS.CMS.Slugs
 
   require Ash.Query
 
@@ -201,12 +202,46 @@ defmodule KilnCMSWeb.DeclaredCustomFieldsTest do
       assert [%{custom_fields: %{"stranded" => @canary}}] = loaded.(ctx.editor)
     end
 
+    test "stays out of a record that is loaded again", ctx do
+      opts = [actor: ctx.viewer, tenant: ctx.post.org_id]
+      record = CMS.get_post!(ctx.post.id, opts)
+      assert record.custom_fields == %{"motto" => "SHOWN"}
+
+      reselect = fn ->
+        KilnCMS.CMS.Post
+        |> Ash.Query.for_read(:read, %{}, opts)
+        |> Ash.Query.select([:id, :title, :custom_fields])
+      end
+
+      for load <- [
+            [:custom_fields],
+            [:custom_fields, :title, :effective_seo_title],
+            [:category],
+            reselect.(),
+            Ash.Query.load(reselect.(), [:category])
+          ],
+          extra <- [[], [reuse_values?: true]] do
+        loaded = Ash.load!(record, load, opts ++ extra)
+        assert loaded.custom_fields == %{"motto" => "SHOWN"}, inspect(load)
+      end
+
+      # The other way round: the record in hand was read by someone who sees more.
+      whole = CMS.get_post!(ctx.post.id, actor: ctx.admin)
+      assert Ash.load!(whole, reselect.(), opts).custom_fields == %{"motto" => "SHOWN"}
+    end
+
     test "is not what an SEO or slug pattern expands", ctx do
       stored = CMS.get_post!(ctx.post.id, actor: ctx.admin)
       assert stored.custom_fields["stranded"] == @canary
 
+      slug_fields = fn record ->
+        definitions = Slugs.all_definitions(ContentTypes.get!("post"), record.org_id)
+        Slugs.record_context(record, definitions).custom_fields
+      end
+
       assert PrivateFields.drop_for(stored.custom_fields, stored) == %{"motto" => "SHOWN"}
-      refute inspect(KilnCMS.CMS.Slugs.record_context(stored).custom_fields) =~ @canary
+      assert slug_fields.(stored) == %{"motto" => "SHOWN"}
+      refute inspect(slug_fields.(stored)) =~ @canary
 
       refute inspect(KilnCMS.Seo.Patterns.context(stored, stored.org_id).custom_fields) =~
                @canary
@@ -270,6 +305,17 @@ defmodule KilnCMSWeb.DeclaredCustomFieldsTest do
       assert {200, body} = api(hd(paths), ctx.editor_key)
       assert body =~ category.id
 
+      # An editor under a read restriction is refused, whichever type it is on.
+      for grant <- [%{"post" => []}, %{"page" => []}] do
+        field!(ctx.admin, %{name: "aside#{uniq()}", content_type: :page, private: true})
+        restricted = :editor |> user() |> Ash.Seed.update!(%{field_read_grants: grant})
+        restricted_key = mint(restricted, :read)
+
+        for path <- ["/api/json/posts?filter[category][posts][custom_fields]=#{whole}" | paths] do
+          assert {400, _} = api(path, restricted_key)
+        end
+      end
+
       # Any other filter through the relationship still answers.
       assert {200, body} = api("/api/json/categories?filter[posts][slug]=#{post.slug}")
       assert body =~ category.id
@@ -329,6 +375,44 @@ defmodule KilnCMSWeb.DeclaredCustomFieldsTest do
       Cache.bust_type_registry(ctx.org_id)
       assert json_api(ctx.post) =~ "LATE"
       refute json_api(ctx.post) =~ @canary
+    end
+
+    test "a stored slug and title take their fields from the definitions", ctx do
+      type =
+        CMS.create_type_definition!(
+          %{
+            name: "derived#{uniq()}",
+            label: "Derived",
+            slug_pattern: "s-[field:one]-[field:two]",
+            title_template: "t {{ one }} {{ two }}"
+          },
+          actor: ctx.admin
+        )
+
+      of_type = &%{content_type: nil, type_definition_id: type.id, name: &1}
+      one = field!(ctx.admin, of_type.("one"))
+
+      with_stale_cache(ctx.org_id, fn ->
+        CMS.update_field_definition!(one, %{private: true}, actor: ctx.admin)
+        field!(ctx.admin, of_type.("two"))
+      end)
+
+      entry =
+        ContentTypes.create!(type.name, %{custom_fields: %{"one" => "hush", "two" => "loud"}},
+          actor: ctx.admin
+        )
+
+      assert entry.custom_fields["one"] == "hush"
+      assert entry.title =~ "loud"
+      refute entry.title =~ "hush"
+      assert entry.slug =~ "loud"
+      refute entry.slug =~ "hush"
+
+      # The sweeps that rewrite stored slugs and titles, from the same cache.
+      CMS.SlugRegeneration.run(type.name, ctx.org_id, include_pinned: true, actor: ctx.admin)
+      CMS.TitleRegeneration.run(ContentTypes.get!(type.name, ctx.org_id), ctx.org_id)
+      swept = ContentTypes.get_record!(type.name, entry.id, actor: ctx.admin)
+      assert {swept.slug, swept.title} == {entry.slug, entry.title}
     end
 
     test "a private field made public, and back, follows the write", ctx do
@@ -423,6 +507,54 @@ defmodule KilnCMSWeb.DeclaredCustomFieldsTest do
       assert historical(post, then_at)["custom_fields"] == %{}
     end
 
+    test "a name taken by a new public field does not show an earlier field's value", ctx do
+      post =
+        ctx.admin
+        |> post!(%{"motto" => "SHOWN", "secret" => @canary})
+        |> CMS.publish_post!(actor: ctx.admin)
+
+      then_at = DateTime.utc_now()
+      CMS.destroy_field_definition!(ctx.secret, actor: ctx.admin)
+      field!(ctx.admin, %{name: "secret"})
+      assert historical(post, then_at)["custom_fields"] == %{"motto" => "SHOWN"}
+
+      # Published again without a word about the fields: the map is as old.
+      post.id
+      |> CMS.get_post!(actor: ctx.admin)
+      |> CMS.unpublish_post!(%{}, actor: ctx.admin)
+      |> CMS.publish_post!(%{}, actor: ctx.admin)
+
+      refute inspect(historical(post, DateTime.utc_now())) =~ @canary
+
+      # The new field's own value is served from the day it is stored.
+      post.id
+      |> CMS.get_post!(actor: ctx.admin)
+      |> CMS.update_post!(%{custom_fields: %{"secret" => "PLAIN"}}, actor: ctx.admin)
+      |> CMS.unpublish_post!(%{}, actor: ctx.admin)
+      |> CMS.publish_post!(%{}, actor: ctx.admin)
+
+      assert historical(post, DateTime.utc_now())["custom_fields"] ==
+               %{"motto" => "SHOWN", "secret" => "PLAIN"}
+
+      assert historical(post, then_at)["custom_fields"] == %{"motto" => "SHOWN"}
+    end
+
+    test "a former name taken by a new public field shows no earlier field's value", ctx do
+      post =
+        ctx.admin
+        |> post!(%{"motto" => "SHOWN", "secret" => @canary})
+        |> CMS.publish_post!(actor: ctx.admin)
+
+      then_at = DateTime.utc_now()
+
+      ctx.secret
+      |> CMS.update_field_definition!(%{name: "renamed"}, actor: ctx.admin)
+      |> CMS.destroy_field_definition!(actor: ctx.admin)
+
+      field!(ctx.admin, %{name: "secret"})
+      assert historical(post, then_at)["custom_fields"] == %{"motto" => "SHOWN"}
+    end
+
     test "a draft-write key's own history leaves out the old name of a private field", ctx do
       key = mint(ctx.viewer, :draft_write)
       slug = "declared-#{uniq()}"
@@ -434,7 +566,7 @@ defmodule KilnCMSWeb.DeclaredCustomFieldsTest do
         actor: ctx.admin
       )
 
-      CMS.update_field_definition!(ctx.secret, %{name: "renamed"}, actor: ctx.admin)
+      renamed = CMS.update_field_definition!(ctx.secret, %{name: "renamed"}, actor: ctx.admin)
 
       history = fn key ->
         resp =
@@ -444,6 +576,13 @@ defmodule KilnCMSWeb.DeclaredCustomFieldsTest do
         text(resp)
       end
 
+      refute history.(key) =~ @canary
+      assert history.(key) =~ "SHOWN"
+      assert history.(ctx.editor_key) =~ @canary
+
+      # Nor once the private field is gone and a public one has its old name.
+      CMS.destroy_field_definition!(renamed, actor: ctx.admin)
+      field!(ctx.admin, %{name: "secret"})
       refute history.(key) =~ @canary
       assert history.(key) =~ "SHOWN"
       assert history.(ctx.editor_key) =~ @canary

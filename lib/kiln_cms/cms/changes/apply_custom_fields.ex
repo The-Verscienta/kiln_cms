@@ -617,9 +617,14 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
     # and the media/convert passes (which hand their own `supplied`) skip it.
     required_when? = mode == :strict and is_nil(supplied)
 
+    # What a writer below editor cannot see they cannot write: `unseen/3`.
+    blind? = below_editor?(changeset, context, supplied)
+
     supplied =
       supplied ||
         stringify_keys(Ash.Changeset.get_attribute(changeset, :custom_fields) || %{})
+
+    {supplied, unseen} = unseen(supplied, all_defs ++ held, blind? && mode)
 
     # Computed fields (#429) are resolved in a second pass, after the editable
     # ones: their formulas reference sibling values, so they must see the
@@ -653,6 +658,7 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
       editable
       |> Conditions.apply_to(Map.merge(existing, supplied), required_when: required_when?)
       |> defer_required(changeset)
+      |> defer_private(blind?)
 
     {cleaned, errors} =
       Enum.reduce(
@@ -670,7 +676,7 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
     # `defs ++ held`, not `all_defs`: under an import's `:drop` a held list is
     # in neither, so its value is dropped WITH the warning `note_dropped/2` logs.
     {refused, dropped} = undefined(defs ++ held, supplied, existing, mode)
-    errors = Enum.map(refused, &undefined_error(&1, all_defs)) ++ errors
+    errors = Enum.map(refused, &undefined_error(&1, all_defs)) ++ unseen ++ errors
 
     changeset
     |> Ash.Changeset.force_change_attribute(:custom_fields, cleaned)
@@ -700,6 +706,48 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
        do: Enum.map(editable, &%{&1 | required: false})
 
   defp defer_required(editable, _changeset), do: editable
+
+  # An actor whose reads are masked (`Preparations.MaskPrivateFields`) and who
+  # writes all the same: a `:draft_write` API key, on its owner's drafts.
+  #
+  # `supplied` is set by the passes that hand their own values (a restore, the
+  # media and convert passes), which are not a writer's payload.
+  #
+  # authorize?: false — a match on the write's own flag, not a bypass: such a
+  # write is internal plumbing.
+  defp below_editor?(_changeset, %{authorize?: false}, _supplied), do: false
+  defp below_editor?(_changeset, %{actor: %KilnCMS.SystemActor{}}, _supplied), do: false
+
+  defp below_editor?(changeset, %{actor: %{} = actor}, nil),
+    do: KilnCMS.Accounts.Scoping.effective_tier(actor, changeset) not in [:admin, :editor]
+
+  defp below_editor?(_changeset, _context, _supplied), do: false
+
+  # Takes the keys such a writer cannot see out of the payload: a private
+  # field's, and one no definition declares. The two are answered alike, and
+  # neither answer depends on the stored value: a value is refused as an
+  # undefined field (left out, in `:drop` mode), a blank is ignored. The stored
+  # value stays (`Changes.RestoreHiddenFields`), and a create gets the default.
+  defp unseen(supplied, _defs, false), do: {supplied, []}
+
+  defp unseen(supplied, defs, mode) do
+    visible = Enum.reject(defs, & &1.private)
+    names = Enum.map(visible, & &1.name)
+    {seen, unseen} = Map.split(supplied, names)
+
+    refused =
+      if mode == :strict,
+        do: for({key, value} <- unseen, not blank?(value), do: undefined_error(key, visible)),
+        else: []
+
+    {seen, refused}
+  end
+
+  # Nor are they asked for a private value: the first editor's save is.
+  defp defer_private(editable, false), do: editable
+
+  defp defer_private(editable, true),
+    do: Enum.map(editable, &if(&1.private, do: %{&1 | required: false}, else: &1))
 
   # Split the keys no definition declares into the ones this write refuses and
   # the ones it drops. Neither is ever stored — the cleaned map is folded out of

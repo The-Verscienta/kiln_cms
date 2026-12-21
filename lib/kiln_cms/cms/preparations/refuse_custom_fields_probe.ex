@@ -1,8 +1,9 @@
 defmodule KilnCMS.CMS.Preparations.RefuseCustomFieldsProbe do
   @moduledoc """
-  Refuses, below editor, a filter or sort on the whole `custom_fields` map of a
+  Refuses a filter or sort on the whole `custom_fields` map of a
   **related** content record: `filter[posts][custom_fields]` on a category, a
-  tag, a tag group or a media item.
+  tag, a tag group or a media item. Below editor always, and for an editor a read
+  restriction hides a field from (`HiddenFields.probes_hidden?/3`).
 
   Whether the row matched depends on every stored key, the ones
   `Preparations.MaskPrivateFields` leaves out of such a reader's response
@@ -32,11 +33,18 @@ defmodule KilnCMS.CMS.Preparations.RefuseCustomFieldsProbe do
     actor = Map.get(context, :actor)
 
     Ash.Query.before_action(query, fn query ->
-      if HiddenFields.touches_custom_fields?(query) and
-           Scoping.effective_tier(actor, query) not in [:admin, :editor],
-         do: refuse(query),
-         else: query
+      if HiddenFields.touches_custom_fields?(query) and probe?(actor, query),
+        do: refuse(query),
+        else: query
     end)
+  end
+
+  defp probe?(actor, query) do
+    case Scoping.effective_tier(actor, query) do
+      :admin -> false
+      :editor -> HiddenFields.probes_hidden?(actor, query, query.tenant)
+      _below_editor -> true
+    end
   end
 
   @doc "The refusal, shared with `Preparations.MaskPrivateFields`."

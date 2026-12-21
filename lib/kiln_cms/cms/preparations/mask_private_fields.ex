@@ -16,8 +16,8 @@ defmodule KilnCMS.CMS.Preparations.MaskPrivateFields do
   against the same definitions, so an undeclared key is unknown there.
 
   Declared beside `MaskUnreadableReferences` on the resource's top-level
-  `preparations`, so it runs on every read action, and skipped by the same
-  rule, for the same reason: a value that could feed a write is returned
+  `preparations`, so it runs on every read action and on a load of a record
+  already read (`Preparations.ReturnedRecords`), and skipped by the same rule, for the same reason: a value that could feed a write is returned
   whole.
 
     * `authorize?: false` reads (firing, workers, internal plumbing) — the
@@ -30,8 +30,9 @@ defmodule KilnCMS.CMS.Preparations.MaskPrivateFields do
   (`field_read_grants`, #2281) is served the record without the private fields
   that restriction hides (`KilnCMS.CMS.HiddenFields`), in `custom_fields` and in
   the held working copy's `"custom_fields"`. A write built on such a record
-  puts them back (`Changes.RestoreHiddenFields`). Admins and the skips above
-  still see everything.
+  puts them back (`Changes.RestoreHiddenFields`), as it does for the one writer
+  below editor, a `:draft_write` API key. Admins and the skips above still see
+  everything.
 
   The stored value is never changed. The names come from the site's
   cached map (`PrivateFields.all/1`), so a read costs no definitions query.
@@ -41,6 +42,7 @@ defmodule KilnCMS.CMS.Preparations.MaskPrivateFields do
   alias KilnCMS.Accounts.Scoping
   alias KilnCMS.CMS.HiddenFields
   alias KilnCMS.CMS.Preparations.RefuseCustomFieldsProbe
+  alias KilnCMS.CMS.Preparations.ReturnedRecords
   alias KilnCMS.CMS.PrivateFields
 
   @impl true
@@ -56,9 +58,8 @@ defmodule KilnCMS.CMS.Preparations.MaskPrivateFields do
         query
         |> ensure_keys()
         |> refuse_probe(mode)
-        |> Ash.Query.after_action(fn query, records ->
-          {:ok, mask(records, mode, query.tenant)}
-        end)
+        |> keep_loaded(mode)
+        |> ReturnedRecords.mask(fn records, query -> mask(records, mode, query.tenant) end)
     end
   end
 
@@ -84,6 +85,17 @@ defmodule KilnCMS.CMS.Preparations.MaskPrivateFields do
 
     Ash.Query.ensure_selected(query, keys)
   end
+
+  # An editor's restriction is decided per record type; one that hides nothing
+  # here leaves their loads as they are.
+  defp keep_loaded(query, {:editor, actor}) do
+    if ReturnedRecords.load?(query) and
+         HiddenFields.restricted?(actor, query.resource, query.tenant),
+       do: ReturnedRecords.keep_loaded(query, :custom_fields),
+       else: query
+  end
+
+  defp keep_loaded(query, :private), do: ReturnedRecords.keep_loaded(query, :custom_fields)
 
   # A filter or sort on the whole `custom_fields` map would answer questions
   # about the keys an editor's read restriction hides. Checked once the query
@@ -115,7 +127,20 @@ defmodule KilnCMS.CMS.Preparations.MaskPrivateFields do
     end)
   end
 
-  defp mask(records, :private, tenant) do
+  defp mask(records, :private, tenant), do: keep_public(records, tenant)
+
+  defp mask(records, {:editor, actor}, tenant) do
+    hidden = per_type(records, &HiddenFields.names(actor, &1, tenant))
+    Enum.map(records, &HiddenFields.drop(&1, Map.fetch!(hidden, type_key(&1))))
+  end
+
+  @doc """
+  `records` as a reader below editor may be given them: `custom_fields` with only
+  the keys the record's type publicly declares. Shared with
+  `Changes.MaskHiddenFields`, for the record a write returns.
+  """
+  @spec keep_public([struct()], term()) :: [struct()]
+  def keep_public(records, tenant) do
     # A record with nothing in its map, or whose map was not read, costs no
     # lookup.
     public =
@@ -131,11 +156,6 @@ defmodule KilnCMS.CMS.Preparations.MaskPrivateFields do
         record
       end
     end)
-  end
-
-  defp mask(records, {:editor, actor}, tenant) do
-    hidden = per_type(records, &HiddenFields.names(actor, &1, tenant))
-    Enum.map(records, &HiddenFields.drop(&1, Map.fetch!(hidden, type_key(&1))))
   end
 
   # What a reader may see depends on the record's type, not the record: decided

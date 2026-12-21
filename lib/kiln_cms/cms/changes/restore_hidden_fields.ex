@@ -1,6 +1,6 @@
 defmodule KilnCMS.CMS.Changes.RestoreHiddenFields do
   @moduledoc """
-  Keeps the custom fields an editor cannot see out of harm's way on their write
+  Keeps the custom fields a writer cannot see out of harm's way on their write
   (#2281).
 
   An editor under a read restriction (`field_read_grants`) is served a record
@@ -21,6 +21,13 @@ defmodule KilnCMS.CMS.Changes.RestoreHiddenFields do
   leaving the changeset). A read that fails or finds no row fails the write
   closed.
 
+  A writer **below editor** (a `:draft_write` API key, on its owner's drafts)
+  is served less: only the fields the type declares and does not mark private
+  (`Preparations.MaskPrivateFields`), and no reference to a document they
+  cannot read (`Preparations.MaskUnreadableReferences`). Their write is built on
+  the stored maps themselves, from the same fresh read, so whatever the payload
+  does not name is kept.
+
   A write carrying no hidden keys' worth of restriction — an admin, a system
   write, an editor with no read restriction or one hiding nothing — is passed
   through untouched and costs nothing.
@@ -29,13 +36,25 @@ defmodule KilnCMS.CMS.Changes.RestoreHiddenFields do
 
   require Ash.Query
 
+  alias KilnCMS.Accounts.Scoping
   alias KilnCMS.CMS.Changes.EnforceCustomFieldGrants
 
   @impl true
+  def change(changeset, _opts, %{actor: %KilnCMS.SystemActor{}}), do: changeset
+
   def change(%{action_type: :update} = changeset, _opts, %{actor: %{} = actor}) do
-    case EnforceCustomFieldGrants.restriction(changeset, actor) do
-      %{hidden: [_ | _] = hidden} -> restore(changeset, hidden)
-      _none -> changeset
+    case Scoping.effective_tier(actor, changeset) do
+      :admin ->
+        changeset
+
+      :editor ->
+        case EnforceCustomFieldGrants.restriction(changeset, actor) do
+          %{hidden: [_ | _] = hidden} -> restore(changeset, hidden)
+          _none -> changeset
+        end
+
+      _below_editor ->
+        restore(changeset, :all)
     end
   end
 
@@ -62,6 +81,20 @@ defmodule KilnCMS.CMS.Changes.RestoreHiddenFields do
           field: :custom_fields,
           message: "could not be checked against your field access"
         )
+    end
+  end
+
+  # Below editor the record in hand is only ever a masked view of the row.
+  defp patch(data, row, :all) do
+    held = held_custom_fields(row.working_fields)
+    data = %{data | custom_fields: stringify(row.custom_fields || %{})}
+
+    case data.working_fields do
+      %{"custom_fields" => %{}} = fields when held != nil ->
+        %{data | working_fields: Map.put(fields, "custom_fields", held)}
+
+      _no_held_map ->
+        data
     end
   end
 

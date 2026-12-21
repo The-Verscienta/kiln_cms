@@ -40,6 +40,13 @@ defmodule KilnCMS.CMS.Preparations.CustomFieldQuery do
   `null`, array or object as `NULL` (last in either direction), so it neither
   leads the order nor breaks the keyset cursor of page 2.
 
+  A read of entries of every type resolves a name against all of them, and one
+  type may keep private what another publishes. For a reader below editor the
+  key then counts as present only on rows whose own type publicly declares it:
+  on any other row a condition answers, and a sort places it, as if the key were
+  absent, so neither can tell that a value is there. A read of one type needs no
+  such test and its SQL has none.
+
   An equality operand (`eq`, `not_eq`, each item of `in`) on a field whose
   write tidies the value — a string or URL's spaces, a select's label, an
   email, color, telephone, time or slug — matches both as sent and as the
@@ -243,8 +250,26 @@ defmodule KilnCMS.CMS.Preparations.CustomFieldQuery do
         case KilnCMS.Accounts.Scoping.effective_tier(actor, query) do
           :admin -> defs
           :editor -> reject_hidden(defs, actor, query, context)
-          _below_editor -> Enum.reject(defs, &(Map.get(&1, :private) == true))
+          _below_editor -> defs |> Enum.reject(&(Map.get(&1, :private) == true)) |> declare(query)
         end
+    end
+  end
+
+  # An Entry read that names no type resolves a name against every type's
+  # definitions, but the rows it reaches include those of a type that declares
+  # the name private or not at all. For a caller below editor each definition
+  # then carries the types that publicly declare its name (`:declared_by`), and
+  # on any other row the field is absent (`on_declaring_rows/4`, `sort_key/2`).
+  #
+  # A read of one type reaches no other rows, so its SQL stays the plain one
+  # the declared indexes (`IndexedCustomFields`) are built on.
+  defp declare(defs, query) do
+    if function_exported?(query.resource, :__kiln_dynamic_entry__, 0) and
+         entry_type(query) == nil do
+      owners = Enum.group_by(defs, & &1.name, & &1.type_definition_id)
+      Enum.map(defs, &Map.put(&1, :declared_by, Map.fetch!(owners, &1.name)))
+    else
+      defs
     end
   end
 
@@ -293,26 +318,55 @@ defmodule KilnCMS.CMS.Preparations.CustomFieldQuery do
   end
 
   defp entry_definitions(query, tenant) do
+    case entry_type(query) do
+      {:id, id} -> CustomFieldRegistry.for_definition(id, tenant)
+      {:name, name} -> CustomFieldRegistry.for_type_name(name, tenant)
+      nil -> CustomFieldRegistry.for_all_dynamic(tenant)
+    end
+  end
+
+  # The one dynamic type an Entry read is held to, or nil.
+  defp entry_type(query) do
     cond do
-      id = equality_filter_value(query, :type_definition_id) ->
-        CustomFieldRegistry.for_definition(id, tenant)
-
-      name = equality_filter_value(query, :type_name) ->
-        CustomFieldRegistry.for_type_name(name, tenant)
-
-      true ->
-        CustomFieldRegistry.for_all_dynamic(tenant)
+      id = equality_filter_value(query, :type_definition_id) -> {:id, id}
+      name = equality_filter_value(query, :type_name) -> {:name, name}
+      true -> nil
     end
   end
 
   # The value of a `field == value` predicate already on the query (the
   # JSON:API layer applies `filter[...]` before `for_read`, so it's visible
   # here), or nil.
-  defp equality_filter_value(%{filter: %Ash.Filter{expression: expression}}, field) do
-    Ash.Filter.find_simple_equality_predicate(expression, field)
-  end
+  #
+  # Only one that every row must meet: a conjunct of the whole filter, on the
+  # record's own column. The same predicate under a `not` or an `or`, or on a
+  # related record, leaves rows of other types in the read
+  # (`Ash.Filter.find_simple_equality_predicate/2` finds it under a `not`).
+  defp equality_filter_value(%{filter: %Ash.Filter{expression: expression}}, field),
+    do: conjunct_value(expression, field)
 
   defp equality_filter_value(_query, _field), do: nil
+
+  defp conjunct_value(%Ash.Query.BooleanExpression{op: :and, left: left, right: right}, field),
+    do: conjunct_value(left, field) || conjunct_value(right, field)
+
+  defp conjunct_value(%Ash.Query.Operator.Eq{left: left, right: right}, field) do
+    cond do
+      own_column?(left, field) and not Ash.Expr.expr?(right) -> right
+      own_column?(right, field) and not Ash.Expr.expr?(left) -> left
+      true -> nil
+    end
+  end
+
+  defp conjunct_value(_expression, _field), do: nil
+
+  defp own_column?(%Ash.Query.Ref{relationship_path: [], attribute: %{name: name}}, field),
+    do: name == field
+
+  defp own_column?(%Ash.Query.Ref{relationship_path: [], attribute: name}, field),
+    do: name == field
+
+  defp own_column?(_operand, _field), do: false
 
   # One field name may exist under several dynamic types; that's fine as long
   # as every owner agrees on the value type (the SQL cast is the same) and,
@@ -631,11 +685,49 @@ defmodule KilnCMS.CMS.Preparations.CustomFieldQuery do
   defp conditions(target, condition, ctx) do
     Enum.reduce_while(condition, {:ok, []}, fn {op, raw}, {:ok, acc} ->
       case relation_or_condition(target, to_string(op), raw, ctx) do
-        {:ok, expr} -> {:cont, {:ok, [expr | acc]}}
+        {:ok, expr} -> {:cont, {:ok, [on_declaring_rows(expr, target, to_string(op), raw) | acc]}}
         {:error, message} -> {:halt, {:error, message}}
       end
     end)
   end
+
+  # `condition` held to the rows whose type declares the field (`declare/2`).
+  # On any other row it answers what `op` answers for a record without the key,
+  # so neither the condition nor its negation tells the two apart.
+  defp on_declaring_rows(condition, %{declared_by: ids} = definition, op, raw) do
+    declared = declared(ids)
+
+    case without_key(normalize_op(op), raw, definition) do
+      true -> expr(not (^declared) or ^condition)
+      false -> expr(^declared and ^condition)
+      nil -> expr(fragment("(CASE WHEN ? THEN ? END)", ^declared, ^condition))
+    end
+  end
+
+  defp on_declaring_rows(condition, _target, _op, _raw), do: condition
+
+  defp declared(ids), do: expr(^ref(:type_definition_id) in ^ids)
+
+  # What an operator answers for a record without the key: SQL NULL (neither it
+  # nor its negation matches) unless named here. Containment is a plain false,
+  # and stays a top-level conjunct a GIN index can serve.
+  defp without_key(op, _raw, _definition) when op in ~w(eq in has has_all), do: false
+  defp without_key("has_none", _raw, _definition), do: true
+  defp without_key("null", raw, _definition), do: raw in [true, "true", "1"]
+
+  defp without_key("count", raw, %{name: name}) do
+    {:ok, comparisons} = Relations.count_comparisons(raw, name)
+
+    Enum.all?(comparisons, fn
+      {"eq", n} -> 0 == n
+      {"gt", n} -> 0 > n
+      {"gte", n} -> 0 >= n
+      {"lt", n} -> 0 < n
+      {"lte", n} -> 0 <= n
+    end)
+  end
+
+  defp without_key(_op, _raw, _definition), do: nil
 
   defp relation_or_condition({:builtin, builtin}, op, raw, ctx),
     do: Relations.builtin_condition(builtin, op, raw, ctx)
@@ -680,7 +772,12 @@ defmodule KilnCMS.CMS.Preparations.CustomFieldQuery do
     Enum.reduce_while(condition, {:ok, []}, fn {op, raw}, {:ok, acc} ->
       case link_condition(link, normalize_op(op), raw, label) do
         {:ok, condition} ->
-          {:cont, {:ok, [Relations.link(parent, condition, ctx, targets) | acc]}}
+          linked =
+            parent
+            |> Relations.link(condition, ctx, targets)
+            |> on_declaring_rows(parent, "eq", raw)
+
+          {:cont, {:ok, [linked | acc]}}
 
         {:error, message} ->
           {:halt, {:error, message}}
@@ -1553,10 +1650,21 @@ defmodule KilnCMS.CMS.Preparations.CustomFieldQuery do
 
   defp target_sort(query, definition, direction, ctx) do
     case Relations.sort_key(definition, ctx) do
-      {:ok, key} -> Ash.Query.sort(query, [{Ash.Sort.expr_sort(^key), direction}])
-      {:error, message} -> invalid(query, :custom_sort, message)
+      {:ok, key} ->
+        key = sort_key(key, definition)
+        Ash.Query.sort(query, [{Ash.Sort.expr_sort(^key), direction}])
+
+      {:error, message} ->
+        invalid(query, :custom_sort, message)
     end
   end
+
+  # No key on a row whose type does not declare the field (`declare/2`): it
+  # sorts with the unset records, and the cursor carries NULL.
+  defp sort_key(key, %{declared_by: ids}),
+    do: expr(fragment("(CASE WHEN ? THEN ? END)", ^declared(ids), ^key))
+
+  defp sort_key(key, _definition), do: key
 
   # A built-in column inside a mixed order (#2356): `_native:title` sorts by the
   # public attribute, calculation or aggregate, parsed by Ash as `sort=` is, so
@@ -1591,29 +1699,14 @@ defmodule KilnCMS.CMS.Preparations.CustomFieldQuery do
   # Neither is a value a field of a sortable type holds unless it was retyped.
   #
   # Typed `JsonbSortKey` so the keyset filter compares in jsonb too (#3272).
-  defp sort_expr(%{name: name}, table) do
-    if IndexedCustomFields.valid?(table, name) do
-      # The expression a declared btree is built on (#2359), name inlined.
-      Ash.Sort.expr_sort(^range_field(name, table), KilnCMS.CMS.Types.JsonbSortKey)
-    else
-      bound_sort_expr(name)
-    end
+  defp sort_expr(%{name: name} = definition, table) do
+    # The expression a declared btree is built on (#2359), its name inlined
+    # where the site declared one and bound otherwise.
+    key = name |> range_field(table) |> sort_key(definition)
+    Ash.Sort.expr_sort(^key, KilnCMS.CMS.Types.JsonbSortKey)
   end
 
   defp table_of(query), do: AshPostgres.DataLayer.Info.table(query.resource)
-
-  defp bound_sort_expr(name) do
-    Ash.Sort.expr_sort(
-      fragment(
-        "(CASE WHEN jsonb_typeof(? -> ?::text) IN ('null', 'array', 'object') THEN NULL ELSE (? -> ?::text) END)",
-        ^ref(:custom_fields),
-        ^name,
-        ^ref(:custom_fields),
-        ^name
-      ),
-      KilnCMS.CMS.Types.JsonbSortKey
-    )
-  end
 
   # --- value casting -------------------------------------------------------------
 

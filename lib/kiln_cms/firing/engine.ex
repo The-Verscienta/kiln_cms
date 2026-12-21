@@ -147,13 +147,14 @@ defmodule KilnCMS.Firing.Engine do
     # `custom_fields: :as_stored` opts out of recomputation and of projecting
     # onto the current definitions — for point-in-time reads, where deriving
     # from today's formulas and today's field registry would report values that
-    # were never live at the requested instant.
+    # were never live at the requested instant. It comes with `stored_at:`, the
+    # moment the map was written, which decides whose values its keys are.
     custom =
       KilnCMS.Firing.CustomFields.resolve(
         document,
         body_text(expanded),
         [recompute?: Keyword.get(opts, :custom_fields, :recompute) == :recompute] ++
-          Keyword.take(opts, [:today])
+          Keyword.take(opts, [:today, :stored_at])
       )
 
     artifacts =

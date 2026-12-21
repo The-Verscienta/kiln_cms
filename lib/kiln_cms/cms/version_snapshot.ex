@@ -127,8 +127,8 @@ defmodule KilnCMS.CMS.VersionSnapshot do
   @doc """
   Chronological history of `source_id`, bounded at `up_to`.
 
-  Exposed so a caller holding a fold cursor can reuse one read; prefer `at/4` or
-  `pair/5`.
+  Exposed so a caller holding a fold cursor can reuse one read (`merge/2`,
+  `changed_at/2`); prefer `at/4`, `at_time/4` or `pair/5`.
   """
   @spec history(module(), term(), DateTime.t(), keyword()) :: [struct()]
   def history(version_module, source_id, up_to, opts) do
@@ -152,6 +152,19 @@ defmodule KilnCMS.CMS.VersionSnapshot do
   @spec at_time(module(), term(), DateTime.t(), keyword()) :: t()
   def at_time(version_module, source_id, up_to, opts) do
     version_module |> history(source_id, up_to, opts) |> fold(%{})
+  end
+
+  @doc """
+  When the value `attribute` has at the end of `history` was written: the instant
+  of the last version that carries it, or `nil` when none does.
+
+  `history` is the ascending list from `history/4`.
+  """
+  @spec changed_at([struct()], String.t()) :: DateTime.t() | nil
+  def changed_at(history, attribute) do
+    history
+    |> Enum.reverse()
+    |> Enum.find_value(&if(Map.has_key?(changes(&1), attribute), do: &1.version_inserted_at))
   end
 
   @doc """

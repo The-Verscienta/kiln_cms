@@ -329,17 +329,26 @@ defmodule KilnCMS.Provenance do
   The AI-generation disclosure for a document: its own `custom_fields`
   `"ai_disclosure"` when set to a valid value, otherwise the configured default.
   This lets an editor declare disclosure per-document with no schema change.
+
+  `nil` when the document declares one that may not be shown: the field is
+  private (#2044) and the manifest is public, or no definition declares the key,
+  so nothing says whether it was. The manifest then makes no claim rather than
+  the default one, which the document may contradict. The definitions are read
+  here, not taken from a cache: a signed manifest outlasts it.
   """
-  @spec disclosure_for(struct()) :: String.t()
+  @spec disclosure_for(struct()) :: String.t() | nil
   def disclosure_for(document) do
-    # A private `ai_disclosure` field (#2044) declares nothing: the manifest
-    # is public, so it falls to the default like an absent one.
-    document
-    |> Map.get(:custom_fields)
-    |> KilnCMS.CMS.PrivateFields.drop_for(document)
-    |> case do
-      %{"ai_disclosure" => value} -> normalize_disclosure(to_string(value))
-      _ -> default_disclosure()
+    case Map.get(document, :custom_fields) do
+      %{"ai_disclosure" => value} when not is_nil(value) ->
+        public =
+          document
+          |> KilnCMS.Firing.CustomFields.definitions()
+          |> KilnCMS.CMS.PrivateFields.public_names()
+
+        if "ai_disclosure" in public, do: normalize_disclosure(to_string(value))
+
+      _undeclared ->
+        default_disclosure()
     end
   end
 
@@ -365,16 +374,19 @@ defmodule KilnCMS.Provenance do
           "value" => Canonical.digest(artifact.body)
         }
       },
-      "claim" => %{
-        "signer" => signer(),
-        "origin" => origin(),
-        "version" => artifact.source_version_id,
-        "ai_disclosure" => disclosure_for(document),
-        # The artifact is immutable per publish, so "signed as of firing" is the
-        # honest timestamp — not the wall-clock of this (re-)derivation.
-        "fired_at" => fired_at,
-        "signed_at" => fired_at
-      }
+      "claim" =>
+        put_disclosure(
+          %{
+            "signer" => signer(),
+            "origin" => origin(),
+            "version" => artifact.source_version_id,
+            # The artifact is immutable per publish, so "signed as of firing" is
+            # the honest timestamp — not the wall-clock of this (re-)derivation.
+            "fired_at" => fired_at,
+            "signed_at" => fired_at
+          },
+          disclosure_for(document)
+        )
     }
 
     with {:ok, key_id} <- Signer.key_id(),
@@ -389,6 +401,9 @@ defmodule KilnCMS.Provenance do
       {:ok, manifest}
     end
   end
+
+  defp put_disclosure(claim, nil), do: claim
+  defp put_disclosure(claim, disclosure), do: Map.put(claim, "ai_disclosure", disclosure)
 
   @doc """
   Verify a manifest against an artifact `body`: the hash must match the body's

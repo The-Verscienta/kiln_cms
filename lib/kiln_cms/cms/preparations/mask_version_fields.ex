@@ -21,7 +21,7 @@ defmodule KilnCMS.CMS.Preparations.MaskVersionFields do
   `/mcp`). It gets what `Preparations.MaskPrivateFields` and
   `Preparations.MaskUnreadableReferences` leave it on the document itself:
   only the public fields kept in `changes`, under the names they have or once
-  had (`PrivateFields.snapshot_names/2`), and each
+  had when the version was written (`PrivateFields.snapshot_names/3`), and each
   `:reference` snapshot shown only when the key may read its target
   (`Checks.LinkEndsReadable.readable_labels/4`). It also does not learn
   other people's account ids: `user_id` is kept only when it is the key's own
@@ -61,7 +61,12 @@ defmodule KilnCMS.CMS.Preparations.MaskVersionFields do
 
       {:private, actor} ->
         query
-        |> Ash.Query.ensure_selected([:org_id, :version_source_id, :changes])
+        |> Ash.Query.ensure_selected([
+          :org_id,
+          :version_source_id,
+          :version_inserted_at,
+          :changes
+        ])
         |> Ash.Query.after_action(fn query, versions ->
           {:ok, mask_private(versions, actor, query.resource)}
         end)
@@ -97,19 +102,14 @@ defmodule KilnCMS.CMS.Preparations.MaskVersionFields do
     org_id = versions |> List.first() |> Map.get(:org_id)
     scopes = scopes(versions, source_resource(version_module))
 
-    public =
-      scopes
-      |> Map.values()
-      |> Enum.uniq()
-      |> Map.new(fn {scope, _type} -> {scope, PrivateFields.snapshot_names(org_id, scope)} end)
-
     versions =
       Enum.map(versions, fn version ->
         {scope, _type} = Map.fetch!(scopes, version.version_source_id)
+        public = PrivateFields.snapshot_names(org_id, scope, version.version_inserted_at)
 
         %{
           version
-          | changes: HiddenFields.keep_changes(version.changes, Map.fetch!(public, scope)),
+          | changes: HiddenFields.keep_changes(version.changes, public),
             user_id: own_user_id(version.user_id, actor)
         }
       end)

@@ -66,13 +66,29 @@ defmodule KilnCMS.CMS.HiddenFields do
   resolve against the definitions the actor may see
   (`Preparations.CustomFieldQuery`).
 
-  `true` only when the actor is restricted somewhere the query can reach: the
-  query's type for a compiled resource, any dynamic type for the shared entry
-  tier.
+  `true` only for an actor a read restriction hides something from, on any type
+  of the site: a filter can name the map of a related record
+  (`filter[category][posts][custom_fields]`), so the query's own type does not
+  bound what it asks about.
   """
   @spec probes_hidden?(map(), Ash.Query.t(), term()) :: boolean()
   def probes_hidden?(actor, %Ash.Query{} = query, tenant) do
-    touches_custom_fields?(query) and restricted_somewhere?(actor, query.resource, tenant)
+    touches_custom_fields?(query) and restricted_somewhere?(actor, tenant)
+  end
+
+  # Only a type with a private field can have one hidden, and `all/1` lists
+  # exactly those.
+  defp restricted_somewhere?(actor, tenant) do
+    org_id = Accounts.org_id(tenant)
+    dynamic = Map.new(ContentTypes.dynamic_all(org_id), &{&1.definition.id, to_string(&1.type)})
+
+    org_id
+    |> PrivateFields.all()
+    |> Enum.any?(fn {scope, names} ->
+      type = if is_atom(scope), do: to_string(scope), else: Map.get(dynamic, scope)
+      read = Scoping.field_read_grant(actor, org_id, type)
+      read != nil and restricted(actor, org_id, type, read, names) != []
+    end)
   end
 
   @doc """
@@ -96,6 +112,8 @@ defmodule KilnCMS.CMS.HiddenFields do
 
   defp probe?(%Ash.Query.Not{expression: expression}), do: probe?(expression)
 
+  defp probe?(%Ash.Query.Exists{expr: expression}), do: probe?(expression)
+
   defp probe?(%{__predicate__?: true} = predicate) do
     operands =
       [Map.get(predicate, :left), Map.get(predicate, :right)] ++
@@ -111,7 +129,12 @@ defmodule KilnCMS.CMS.HiddenFields do
   defp custom_fields?(%{name: :custom_fields}), do: true
   defp custom_fields?(_other), do: false
 
-  defp restricted_somewhere?(actor, resource, tenant) do
+  @doc """
+  Does a read restriction hide any private field from `actor` on `resource`?
+  Any dynamic type's counts for the shared entry tier.
+  """
+  @spec restricted?(map(), module(), term()) :: boolean()
+  def restricted?(actor, resource, tenant) do
     org_id = Accounts.org_id(tenant)
 
     if function_exported?(resource, :__kiln_dynamic_entry__, 0) do
