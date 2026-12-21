@@ -49,7 +49,11 @@ UI" workflow, scoped to fields.
   is derived from it either: a computed field cannot read it, and a slug or
   SEO pattern's `[field:<name>]` reads it as empty. Below editor,
   `custom_filter` and `custom_sort` treat it as an unknown field, so a value
-  cannot be probed, and the schema export does not describe it. Only the
+  cannot be probed, and the schema export does not describe it. Those readers
+  get only the keys the type defines and does not mark private, so a stored
+  key that no field declares is left out for them too, and they can't filter
+  or sort by the whole `custom_fields` map
+  ([json-api.md](json-api.md) → "Custom fields"). Only the
   plain top-level types can be private (`KilnCMS.CMS.PrivateFields.types/0`),
   and a private field cannot also be `searchable`, `names_record`,
   `deliver_plain`, `deliver_portable`, `deliver_llm` or `:fallback`-localized: each of those copies the value
@@ -175,7 +179,9 @@ UI" workflow, scoped to fields.
   [Make a field hold a list of values](#make-a-field-hold-a-list-of-values).
   Record-level fields only. A plugin field type can be a list too when it
   opts in ([Let a plugin field type take a list](#let-a-plugin-field-type-take-a-list)).
-  `:boolean`, `:text`, `:json`, `:user`, `:computed`, `:recurrence`, the
+  A `:user` field can hold several people, with rules of its own
+  ([Let a person field hold several people](#let-a-person-field-hold-several-people)).
+  `:boolean`, `:text`, `:json`, `:computed`, `:recurrence`, the
   composite types and plugin types that don't opt in cannot be lists; for a
   list of composite values use a repeating `:group`.
 - **Rich or plain text**: a `:text` field's `format` is `:rich` by default —
@@ -442,7 +448,10 @@ UI" workflow, scoped to fields.
   next, which is how an unrelated title edit came to be what destroyed an
   editor's prose. (A destroy really does mean the values go: `custom_fields` is
   public, and a deleted definition must stop publishing what was under it. It
-  just happens where the admin asked for it.) A live record's pending
+  just happens where the admin asked for it. Version history is not rewritten:
+  what a later read or restore shows of it is in
+  [point-in-time.md](point-in-time.md#custom-fields-in-a-historical-read) and
+  [working-copy.md](working-copy.md#comparing-and-restoring-versions).) A live record's pending
   [working copy](working-copy.md) is rewritten in the same statement, so its
   draft value follows the rename too (#2744). The values are rewritten in the
   definition's own transaction (#3372): if they can't be rewritten (a
@@ -484,7 +493,7 @@ UI" workflow, scoped to fields.
 - **History**: the editor's version compare shows each custom key on its own
   with its label, a typed value (`KilnCMS.CMS.FieldDisplay`) and an
   added / removed / changed pill, and a restore previews itself first, listing
-  stored keys whose definition is gone as discarded. The stored history is
+  the stored values it will not bring back as discarded. The stored history is
   unchanged: a version's `changes` still carry `custom_fields` as one whole map.
   The single-revision API read adds `changed_custom_fields`, the sorted keys
   that write added, removed or edited (see [api.md](api.md)).
@@ -513,6 +522,47 @@ CMS.create_field_definition!(%{
 CMS.create_page!(%{title: "Habanero salsa", slug: "habanero-salsa",
   custom_fields: %{"spice_level" => "hot"}}, actor: editor)
 ```
+
+### Change the type of an entry
+
+An entry of an admin-defined type can be moved to another admin-defined type.
+The content editor has no control for it: send the new type's id as
+`type_definition_id` on an update. Anyone who may edit the entry may move it,
+within their field grants.
+
+1. Look up the new type's id with
+   `GET /api/json/type-definitions/by-name/recipe`.
+2. Send it, with any custom fields of the new type you want to set:
+
+   ```bash
+   curl -s -X PATCH http://localhost:4000/api/json/entries/$ID \
+     -H 'accept: application/vnd.api+json' \
+     -H 'content-type: application/vnd.api+json' \
+     -H "authorization: Bearer $KILN_API_KEY" \
+     -d '{"data": {"type": "entry", "id": "'$ID'", "attributes": {
+           "type_definition_id": "'$NEW_TYPE_ID'",
+           "custom_fields": {"serves": "4"}}}}'
+   ```
+
+3. Read the entry back: `type_definition_id` is the new type's, and
+   `custom_fields` holds what the move kept. It does not carry everything:
+
+| The stored value belongs to | After the move |
+| --- | --- |
+| A field that is public in the old type, and that the new type also defines | Kept |
+| A field that is private in both types | Kept. If the editor making the move may not read it in the old type but could in the new one, it is dropped |
+| A field that is private in the old type and public in the new one | Dropped |
+| A public field the new type doesn't define | Dropped if the move, or a later save, sends `custom_fields`. Until then it stays stored, and is not served below editor |
+| A private field the new type doesn't define, or a key neither type defines | Dropped |
+
+A value sent in the same request is stored under the new type. A held working
+copy is treated the same way. The dropped values stay in version history, and
+restoring a version from before the move leaves them out again.
+
+An editor with a `field_grants` list for either type needs
+`type_definition_id`, and every other field the request changes, in both
+types' lists ([granular-rbac.md](granular-rbac.md) → "per-field write grants").
+Without it the update is refused and nothing is written.
 
 ### What a save meets while a field changes
 
@@ -1154,8 +1204,8 @@ saved in the field, so a list sorted by a media field may not look
 alphabetical.
 Fields the Columns picker does not offer
 (groups, flexible content, geolocation, JSON, ranges, key/value pairs, links,
-addresses, date ranges, recurrence, computed and multi-valued fields) cannot
-be filtered either. A value typed into a condition on an email,
+addresses, date ranges, recurrence, computed fields, galleries and lists of
+references) cannot be filtered either. A value typed into a condition on an email,
 telephone, color, slug or time field is cleaned the way the field cleans what
 an editor saves (a colour's case, a time's padding), so `#FF8800` finds
 `#ff8800`; "Contains" is matched as typed.
@@ -1249,7 +1299,8 @@ type=product&cf=color:eq:red;price:gte:10&sort=-field:price
 Inside a field name or value a `:` or `;` is itself percent-encoded, so the
 separators are unambiguous.) The ops are `eq`, `contains`,
 `gt`, `gte`, `lt`, `lte` and `null` (value `true` for empty, `false` for has a
-value); `datetime` takes a date (`2026-11-01`). `cf` is stored in saved views
+value), and on a list `has`, `has_none`, `count` and `null`
+(`cf=herbs:has:sage;herbs:count:2`); `datetime` takes a date (`2026-11-01`). `cf` is stored in saved views
 too, with a 600-character limit instead of 200. **This format is a URL and
 saved-view contract**: stored views hold it, so changing it later has to keep
 reading the old form. Anything that is not valid for the single
@@ -1352,8 +1403,9 @@ characters.
   HTTP 413 with *This export has more than 10,000 rows. Narrow the list with a
   filter and try again.* Nothing is truncated.
 - **60 seconds.** A download that runs longer is stopped.
-- **10 downloads a minute per account.** Over it the answer is 429 with a
-  `Retry-After` header. A refused request (not an editor, an unknown type, a
+- **10 downloads a minute per account.** The console's other downloads
+  (redirects, security log, backups) count toward the same ten. Over it the
+  answer is 429 with a `Retry-After` header. A refused request (not an editor, an unknown type, a
   too-large export) spends one of the ten as well. The count is kept per
   server node, so a cluster admits ten a minute on each node. A `HEAD` request
   is answered with headers only and is not counted.
@@ -1744,9 +1796,11 @@ CMS.create_field_definition!(%{
 
 ### Read a list in a formula
 
-A list field (a list of numbers, dates, phrases, terms or people; see
+A list field (a list of numbers, dates, phrases or terms; see
 [Make a field hold a list of values](#make-a-field-hold-a-list-of-values))
-is read item by item:
+is read item by item. A list of people is the exception: a person field is
+always private, so a formula reads it as empty, as it does any private field,
+and a title template that names it is refused.
 
 | Formula | Over `scores = [3, 4, 3]`, `tags = ["mint", "sage"]`, `harvests = ["2026-05-01", "2026-09-14"]` |
 | --- | --- |
@@ -1771,7 +1825,9 @@ is read item by item:
 - A template that is only `{{ tags }}` still yields the list itself, as any
   single expression keeps its native value. A title template renders it as
   its items joined (`{{ field.herbs }}` → `Mint, Sage`), and a slug or alias
-  pattern's `[field:herbs]` as their slug (`mint-sage`).
+  pattern's `[field:herbs]` as their slug (`mint-sage`). An
+  [SEO pattern](seo.md#per-type-default-patterns) is the
+  exception: there `[field:herbs]` on a list is empty.
 - **Stored values are recomputed on the next save.** A computed value
   stored before formulas read lists keeps its old answer until that record
   is saved again (or re-fired: the fired artifact always derives afresh).
@@ -4431,8 +4487,10 @@ The rules a list of a plugin type follows:
   Kiln's own. A `date`, `datetime-local`, `time`, `color`, `month` or `week`
   `input_type/0` adds an item by Enter or **Add** and doesn't split pasted
   lines.
-- **The content list** offers a plugin type's field under **Columns**, list or
-  not, when its `graphql_kind/1` names a kind other than `:json` (#3412).
+- **The content list** offers the field under **Columns** and in the **Field
+  conditions**, single or list, when the type's `graphql_kind/1` is a scalar it
+  can filter; see
+  [Show custom fields on the content list](#show-custom-fields-on-the-content-list).
 - **A single field of the type** sent a list keeps its first non-blank item,
   as a core scalar does, and is refused an empty list (`must be a single
   value, not an object or a list`).

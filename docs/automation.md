@@ -98,7 +98,7 @@ What can go wrong:
 | `suggest_tags` | Email semantic tag suggestions for the document (#377) | `to` |
 | `suggest_links` | Email internal-link suggestions for the document (#377) | `to` |
 | `suggest_metadata` | Email proposed `seo_title` / `seo_description` / `seo_keywords` (#377) | `to`, `allow_egress` |
-| `social_post` | Announce the publish on Bluesky / Mastodon (#497) — see [social-posting.md](social-posting.md) | `provider` (required), `template` |
+| `social_post` | Announce the publish on Bluesky / Mastodon (#497). Only a document that is published when the job runs is posted, whatever the rule's trigger — see [social-posting.md](social-posting.md) | `provider` (required), `template` |
 
 `send_email` subject/body and templates support `{{title}}`, `{{slug}}`,
 `{{id}}`, `{{type}}`, `{{event}}` (each HTML-escaped).
@@ -255,6 +255,18 @@ When page.unpublished      → broadcast   {"topic": "site:page"}
 When post.in_review        → suggest_links     {"to": "editors@example.com"}
 When post.in_review        → suggest_metadata  {"to": "editors@example.com"}
 ```
+
+### What a rule on `unpublished` sees
+
+Taking a live page down turns its saved, unpublished changes into the draft. A
+rule on `unpublished` describes the page as readers had it:
+
+- **`send_email` and `broadcast`** use the event's payload, so `{{title}}` and
+  `{{slug}}` are the live title and address, not the draft's. `state` is the new
+  one (`draft` or `archived`).
+- **The four intelligence reactions** read the document when the job runs, so
+  their findings are about the draft.
+- **`social_post`** posts nothing.
 
 ## How it works
 

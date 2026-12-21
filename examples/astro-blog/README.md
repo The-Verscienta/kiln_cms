@@ -85,9 +85,13 @@ The second call returns the structured artifact this example renders:
 
 ```json
 {
+  "id": "…",
   "type": "post",
   "title": "Hello World",
   "slug": "hello-world",
+  "locale": "en",
+  "updated_at": "2026-12-19T17:17:27.123456Z",
+  "custom_fields": {},
   "blocks": [
     { "_type": "heading", "text": "…", "level": 2 },
     { "_type": "rich_text", "body": [ /* Portable Text */ ] },
@@ -95,6 +99,8 @@ The second call returns the structured artifact this example renders:
   ]
 }
 ```
+
+It is shortened here: `social`, the link-preview values, is left out.
 
 > Other surfaces: `?surface=web` returns `{ "html": "…" }` (server-rendered HTML,
 > if you'd rather not render blocks yourself), and `?surface=json_ld` returns a
@@ -151,4 +157,8 @@ document is fetched and pre-rendered at build time.
   (as this example does) keeps full control over the markup.
 - **Revalidation.** This is a static build; rebuild to pick up new content. KilnCMS
   also emits HMAC-signed webhooks on publish/unpublish, which you can wire to a
-  rebuild hook for incremental deploys.
+  rebuild hook for incremental deploys. To have Kiln check that the rebuilt page
+  went live, add
+  ``{doc.updated_at && <meta name="kiln-revision" content={`${doc.id}@${doc.updated_at}`} />}`` to
+  the page's `<head>` (this example doesn't) and approve its address
+  ([Check that the page really changed](../../docs/webhooks.md#check-that-the-page-really-changed)).

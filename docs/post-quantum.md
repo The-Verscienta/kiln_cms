@@ -164,8 +164,8 @@ it. Each item names what is done and what is still open in this release.
    dump, and `scripts/backup.sh` (#3824). Then a copy that leaves the
    server, by rclone or any destination, is ciphertext, which also protects
    it from a recorded transfer whose key exchange is outside the profile.
-   Set it only once every node runs a release that encrypts (an older node
-   writes plaintext), give each host that runs `scripts/backup.sh` `age`
+   Set it only once every node runs 1.18 or later (an older node ignores
+   it and writes plaintext), give each host that runs `scripts/backup.sh` `age`
    1.3 or later, and keep the key, or an offline key the backups also go
    to, somewhere that does not depend on the server
    ([Backups](backups.md#encrypting-backups)). Backups taken before stay

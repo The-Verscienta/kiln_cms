@@ -95,8 +95,10 @@ msgstr[1] "%{count} OK"
 
 #: lib/kiln_cms_web/live/index_now_live.ex
 #, elixir-autogen, elixir-format
-msgid "%{count} URLs waited more than a week and were dropped."
-msgstr "%{count} URL ont attendu plus d'une semaine et ont été abandonnées."
+msgid "%{count} URL was dropped: it waited more than a week, or its host is no longer this site's."
+msgid_plural "%{count} URLs were dropped: they waited more than a week, or their host is no longer this site's."
+msgstr[0] "%{count} URL a été abandonnée : elle a attendu plus d'une semaine, ou son hôte n'est plus celui de ce site."
+msgstr[1] "%{count} URL ont été abandonnées : elles ont attendu plus d'une semaine, ou leur hôte n'est plus celui de ce site."
 
 #: lib/kiln_cms_web/components/content_editor/chrome_components.ex
 #, elixir-autogen, elixir-format
@@ -8590,6 +8592,12 @@ msgstr "Impossible de déplacer cette tâche."
 #, elixir-autogen, elixir-format
 msgid "Couldn't move that to trash. It may already be gone."
 msgstr "Impossible de le placer dans la corbeille. Il a peut-être déjà été supprimé."
+
+#: lib/kiln_cms_web/live/in_context_edit_live.ex
+#: lib/kiln_cms_web/live/presentation_live.ex
+#, elixir-autogen, elixir-format
+msgid "Couldn't open this content just now. Please try again in a moment."
+msgstr "Impossible d'ouvrir ce contenu pour le moment. Veuillez réessayer dans un instant."
 
 #: lib/kiln_cms_web/live/webhook_live.ex
 #, elixir-autogen, elixir-format
@@ -30705,6 +30713,11 @@ msgstr "Ce contenu a été modifié ailleurs. Rechargez avant d'enregistrer."
 #, elixir-autogen, elixir-format
 msgid "This content changed elsewhere. Reload to get the latest before saving."
 msgstr "Ce contenu a été modifié ailleurs. Rechargez pour obtenir la dernière version avant d'enregistrer."
+
+#: lib/kiln_cms_web/live/presentation_live.ex
+#, elixir-autogen, elixir-format
+msgid "This content exists in more than one language (%{locales}). Add the one you want to the end of the Presentation address, for example ?locale=%{example}."
+msgstr "Ce contenu existe en plusieurs langues (%{locales}). Ajoutez celle que vous voulez à la fin de l'adresse de Présentation, par exemple ?locale=%{example}."
 
 #: lib/kiln_cms_web/live/in_context_edit_live.ex
 #, elixir-autogen, elixir-format

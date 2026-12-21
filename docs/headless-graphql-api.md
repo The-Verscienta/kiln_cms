@@ -109,7 +109,7 @@ consumers never need the plain, credential-widened list.
 > "<id>"]}, related_posts: {has_none: ["<id>"]}}`. A target the caller may not
 > read (a draft, for an anonymous caller) neither matches nor counts.
 >
-> A list of values (`multiple` on a string, select, number, date, link, …
+> A list of values (`multiple` on a string, select, number, date, link, user, …
 > field) takes the same names for its items: `customFilter: {scores: {has:
 > [3, 7], count: {gte: 2}}, event_dates: "2026-03-01"}`. `has_none` matches a
 > record with no value; `not_eq` does not. See
@@ -215,8 +215,8 @@ reads):
   field) takes the kind of its items, with the list's meaning: `eq` (contains),
   `notEq` (does not contain), `in` (contains any) and `isNull`. A list of
   integers is `int: {eq: 10}`, a list of dates `date: {in: ["2026-03-01",
-  "2026-03-08"]}`; a list of URLs, emails, phone numbers, colours, slugs or
-  times is `string`, and a list of a plugin's type takes the kind its
+  "2026-03-08"]}`; a list of URLs, emails, phone numbers, colours, slugs,
+  times or people (account ids) is `string`, and a list of a plugin's type takes the kind its
   `graphql_kind/1` names. A plugin type with no `graphql_kind/1`, or
   one whose `graphql_kind/1` fails, is refused
   (`customWhere does not support a list of json values; use customFilter`).
@@ -444,6 +444,13 @@ generated types [below](#generate-types-and-fragments-for-your-site).
 private one look the same on purpose: a client can't learn from the response
 which private fields exist.
 
+The untyped `customFields` map follows the same rule: below editor it holds
+only the fields the type defines as public. `filter: {customFields: …}` and a
+`sort` on `CUSTOM_FIELDS` are refused below editor, and for an editor from whom
+any type on the site hides a field; use `customFilter`, `customWhere` and
+`customSort`. [json-api.md](json-api.md) → "Custom fields" has the messages, and
+what a write may send.
+
 ### Generate types and fragments for your site
 
 `GET /api/schema` takes a `format` (a closed set; anything else is a `400` with
@@ -644,7 +651,10 @@ Each push carries the record under `created`/`updated` (or its id under
 queries**: an anonymous subscriber only ever receives published-visible data
 — draft edits simply never arrive — while a bearer-authed editor also sees
 draft activity. A record's *publish* arrives as an `updated` push (the
-workflow transition is an update).
+workflow transition is an update). Fields inside the record follow the same
+rules as a query by that subscriber: a private custom field is left out below
+editor and for an editor whose role hides it, and a custom-field reference to a
+document the subscriber can't read is left out too.
 
 **`destroyed` means the record left the published feed**, whichever action
 took it out: unpublished, archived, or deleted. A retraction is an update to
@@ -1061,6 +1071,11 @@ while an admin renames, deletes or reshapes that field returns an error with
 that says to save again (#3875). Nothing is written. Read the record and its
 fields again and resend, with a new `Idempotency-Key` if you use one
 ([json-api.md](json-api.md#concurrency-etag-and-if-match)).
+
+An `update*` whose record is published, unpublished, archived or saved in the
+moment between the mutation reading it and writing it also writes nothing: it
+returns `result: null` and an error with `code: "not_found"`. Read the record
+again; if it is still there, look at its `state` and resend.
 
 `lockVersion` does not move on a workflow transition (publishing doesn't edit
 content), so `expectedLockVersion: 4` on `publishPost` means "publish the

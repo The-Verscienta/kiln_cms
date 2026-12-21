@@ -403,6 +403,139 @@ This is `KilnDepFixture.HookPlug`'s `:webhook` action in
 non-default org host, a redelivery, a wrong, missing or re-serialised
 signature, the wrong tenant, and an unconfigured hook.
 
+#### Plugin console pages when a temporary role ends
+
+A LiveView mounted by `admin_routes/0` or `editor_routes/0` is checked again
+when the [temporary role](account-administration.md#temporary-roles) it was
+opened with ends (`KilnCMSWeb.RoleExpiry`, since Kiln 1.18). You do nothing to
+get this. If the reader's own role can't open the route, the page leaves for the
+access-denied page. If it can, the page's process ends and the browser mounts it
+afresh at the same URL, so everything in `mount/3` is read as the remaining
+role. A form with an `id` and a `phx-change` is sent back to the new process as
+the browser shows it; any other unsaved state is gone.
+
+`public_routes/0` pages are not covered. Components must use
+`use KilnCMSWeb, :live_component`, not `use Phoenix.LiveComponent`: that is what
+stops a component's own events once the role has ended.
+
+These are core modules, so this applies to an overlay plugin. `KilnCMSWeb.*` is
+**Internal** in the [overlay contract](overlay-contract.md): check these calls
+when you upgrade.
+
+##### Require a platform admin
+
+The admin routes admit any admin of the site. A page that shows or changes
+something of the whole installation checks for a platform admin in `mount/3`,
+and declares the hook so that it also closes when a temporary platform role
+ends for someone who stays an admin of the site:
+
+```elixir
+defmodule MyPlugin.InstanceLive do
+  use KilnCMSWeb, :live_view
+
+  on_mount {KilnCMSWeb.RoleExpiry, :platform}
+
+  def mount(_params, _session, socket) do
+    if KilnCMSWeb.LiveUserAuth.platform_admin?(socket),
+      do: {:ok, load(socket)},
+      else: {:ok, push_navigate(socket, to: KilnCMSWeb.AccessDenied.path(:platform))}
+  end
+end
+```
+
+The hook refuses nobody by itself. Without the check in `mount/3`, a site admin
+opens the page. `:platform` is the only argument the hook takes; a page that
+needs only the role its route asks for needs no hook.
+
+##### Keep unsaved text on the page
+
+A page whose process holds text the browser can't send back can stay open.
+Implement the optional callback `role_ended/1`. `:current_user` is already the
+account without the ended role; read what is open again as that account:
+
+```elixir
+@behaviour KilnCMSWeb.RoleExpiry
+
+@impl KilnCMSWeb.RoleExpiry
+def role_ended(socket) do
+  %{note: note, current_user: actor, current_org: org} = socket.assigns
+
+  case KilnCMSWeb.RoleExpiry.reread(fn ->
+         MyPlugin.Notes.get_note(note.id, actor: actor, tenant: org)
+       end) do
+    {:ok, _note} -> {:ok, assign(socket, :actor, actor)}
+    :undecided -> :undecided
+    {:error, _refused} -> {:leave, :editor}
+  end
+end
+```
+
+| Return | What happens |
+|---|---|
+| `{:ok, socket}` | The page stays open. Bring every assign the ended role decided up to date first, and pass the new `:current_user` to your components. A read is not enough if the page writes: check that the person may still do that too |
+| `:rejoin` | The page is mounted afresh, as without the callback |
+| `{:leave, needs}` | The page goes to access denied. `needs` is `:editor`, `:admin`, `:platform` or `{:type, name}` |
+| `:undecided` | Nobody can say yet. The page keeps what it has, takes nothing in, and is asked again every few seconds |
+
+`reread/1` runs the read a second time if it failed, and answers `:undecided`
+when it failed twice. A refusal or a missing record is an answer, and comes back
+as it is.
+
+**While the page waits**, the reader sees *We can't check your access right now.
+Nothing is being saved until we can, so keep this page open.* Messages are kept
+and arrive afterwards. Events and async results are dropped. After ten minutes
+the page mounts afresh.
+
+If the browser can send everything on screen in one event, name that event in
+the optional callback `resend_event/1`; the wait is then one minute. Your
+client hook listens for `kiln:undecided` and, when its `send_again` is true,
+pushes that event. Other events the page drops are answered with
+`%{taken: false}`. Once the page has dropped one, only the event you name lets
+it go on, so the hook must always send it. Return `nil` when there is nothing
+to send again.
+
+```elixir
+@impl KilnCMSWeb.RoleExpiry
+def resend_event(_socket), do: "recover_note"
+```
+
+```js
+this.handleEvent("kiln:undecided", ({send_again}) => {
+  if (send_again) this.pushEvent("recover_note", {text: this.el.value})
+})
+```
+
+##### Finish an upload that ends late
+
+An upload's progress callback runs even after the role has ended. If it writes,
+ask `ended?/0` first and send the work to the page as a message, which arrives
+only if the person may stay:
+
+```elixir
+defp handle_progress(:files, entry, socket) do
+  cond do
+    not entry.done? ->
+      {:noreply, socket}
+
+    KilnCMSWeb.RoleExpiry.ended?() ->
+      send(self(), {:upload_done, entry.ref})
+      {:noreply, socket}
+
+    true ->
+      {:noreply, store(socket, entry)}
+  end
+end
+
+def handle_info({:upload_done, ref}, socket) do
+  case Enum.find(socket.assigns.uploads.files.entries, &(&1.ref == ref)) do
+    nil -> {:noreply, socket}
+    entry -> {:noreply, store(socket, entry)}
+  end
+end
+```
+
+A component's `update/2` runs too, so one that writes there asks the same.
+
 #### Human-verification providers (#2249)
 
 The operator's sign-in, registration and form checks

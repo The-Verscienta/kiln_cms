@@ -95,8 +95,10 @@ msgstr[1] "%{count} correctas"
 
 #: lib/kiln_cms_web/live/index_now_live.ex
 #, elixir-autogen, elixir-format
-msgid "%{count} URLs waited more than a week and were dropped."
-msgstr "%{count} URL esperaron más de una semana y se descartaron."
+msgid "%{count} URL was dropped: it waited more than a week, or its host is no longer this site's."
+msgid_plural "%{count} URLs were dropped: they waited more than a week, or their host is no longer this site's."
+msgstr[0] "%{count} URL se descartó: esperó más de una semana o su host ya no es el de este sitio."
+msgstr[1] "%{count} URL se descartaron: esperaron más de una semana o su host ya no es el de este sitio."
 
 #: lib/kiln_cms_web/components/content_editor/chrome_components.ex
 #, elixir-autogen, elixir-format
@@ -8590,6 +8592,12 @@ msgstr "No se pudo mover esa tarea."
 #, elixir-autogen, elixir-format
 msgid "Couldn't move that to trash. It may already be gone."
 msgstr "No se pudo mover a la papelera. Puede que ya no exista."
+
+#: lib/kiln_cms_web/live/in_context_edit_live.ex
+#: lib/kiln_cms_web/live/presentation_live.ex
+#, elixir-autogen, elixir-format
+msgid "Couldn't open this content just now. Please try again in a moment."
+msgstr "No se puede abrir este contenido en este momento. Inténtelo de nuevo en unos instantes."
 
 #: lib/kiln_cms_web/live/webhook_live.ex
 #, elixir-autogen, elixir-format
@@ -30705,6 +30713,11 @@ msgstr "Este contenido cambió en otro lugar. Recargue antes de guardar."
 #, elixir-autogen, elixir-format
 msgid "This content changed elsewhere. Reload to get the latest before saving."
 msgstr "Este contenido cambió en otro lugar. Recargue para obtener la última versión antes de guardar."
+
+#: lib/kiln_cms_web/live/presentation_live.ex
+#, elixir-autogen, elixir-format
+msgid "This content exists in more than one language (%{locales}). Add the one you want to the end of the Presentation address, for example ?locale=%{example}."
+msgstr "Este contenido existe en más de un idioma (%{locales}). Añade el que quieras al final de la dirección de Presentación, por ejemplo ?locale=%{example}."
 
 #: lib/kiln_cms_web/live/in_context_edit_live.ex
 #, elixir-autogen, elixir-format
