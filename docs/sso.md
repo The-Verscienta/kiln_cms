@@ -140,7 +140,8 @@ not trusted for everything it asserts:
   plain *Viewer* one, with no live temporary tier, audiences, custom role or
   scopes, because it reads only what any visitor reads
   ([ADR 0118](decisions/0118-a-self-registration-belongs-to-the-site-it-was-made-on.md)).
-  A registration waiting or rejected on another site does count. Those people sign in with a password, an email link,
+  A registration waiting or rejected on another site is judged the same way.
+  Those people sign in with a password, an email link,
   a passkey, or the operator's provider instead.
 - **No pre-registered accounts.** An account whose address was never confirmed
   is refused rather than handed to the provider's user.
