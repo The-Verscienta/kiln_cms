@@ -13,7 +13,7 @@ defmodule KilnCMS.Media.VariantWorker do
   When processing finishes it broadcasts on `"media:updated"` so an open media
   library refreshes live. A non-raster upload, a gated item (its original is
   private), a since-deleted item or an original that is definitely missing
-  (`KilnCMS.Storage.missing/2`) is a graceful no-op — the original is still
+  (`KilnCMS.Storage.missing/3`) is a graceful no-op — the original is still
   served. Any other failed read is
   retried, up to `max_attempts`, and the job is then discarded (#3066). So is
   a variant that could not be stored (the ones the run had already stored are
@@ -124,7 +124,7 @@ defmodule KilnCMS.Media.VariantWorker do
   # that isn't there) is retried, whatever holds the file (#3066), and leaves
   # the item's request standing for the sweep.
   defp unreadable(item, reason, tenant) do
-    if Storage.missing(reason, :public) == :object do
+    if Storage.missing(reason, item, :public) == :object do
       Logger.warning(
         "Variant processing for media #{item.id}: original unreadable (#{inspect(reason)}); nothing to derive."
       )
@@ -335,7 +335,7 @@ defmodule KilnCMS.Media.VariantWorker do
 
       {:error, reason} ->
         rm(tmp)
-        {:error, reason}
+        {:error, {:temp_file, reason}}
     end
   end
 

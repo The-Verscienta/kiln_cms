@@ -367,20 +367,27 @@ defmodule KilnCMS.ImageProcessor do
   defp remove_written(%{path: path}), do: File.rm(path)
 
   # The operating system's words for a full disk or quota, a disk error, and
-  # running out of file handles or memory, as libvips quotes them.
-  @passing ~r/system error: (No space left on device|Disk quota exceeded|Input\/output error|I\/O error|Too many open files|Cannot allocate memory|Out of memory)/
+  # running out of file handles or memory, as libvips quotes them; libvips'
+  # own words for a refused allocation; and no words at all.
+  @passing [
+    ~r/system error: (No space left on device|Disk quota exceeded|Input\/output error|I\/O error|Too many open files|Cannot allocate memory|Out of memory)/,
+    ~r/vips_tracked: out of memory/,
+    ~r/(\A|operation build:)\s*\z/
+  ]
 
   @doc """
   Whether a libvips error is the machine's (a full disk) rather than a verdict
   on the image.
 
-  libvips has no error codes: the message is the only signal. It quotes the
-  operating system's own text after `system error: `, and only the few listed
-  in `@passing` count. Anything else is taken as the encoder's refusal.
+  libvips has no error codes: the message is the only signal, and only the few
+  in `@passing` count. An empty one does too: libvips keeps one error buffer
+  for the whole process, so another job can take the text, and nothing then
+  says it was a refusal. Any other message is taken as the encoder's refusal.
   """
   @spec may_pass?(term()) :: boolean()
-  def may_pass?(%{message: message}) when is_binary(message), do: message =~ @passing
-  def may_pass?(message) when is_binary(message), do: message =~ @passing
+  def may_pass?(%Image.Error{reason: reason}) when is_binary(reason), do: may_pass?(reason)
+  def may_pass?(%{message: message}) when is_binary(message), do: may_pass?(message)
+  def may_pass?(message) when is_binary(message), do: Enum.any?(@passing, &(message =~ &1))
   def may_pass?(_reason), do: false
 
   defp interrupted(reason), do: if(may_pass?(reason), do: {:interrupted, reason}, else: reason)
@@ -391,7 +398,12 @@ defmodule KilnCMS.ImageProcessor do
   defp step_failed({:error, reason}),
     do: {[], if(may_pass?(reason), do: [{:interrupted, reason}], else: [])}
 
-  defp step_failed(_other), do: {[], []}
+  # A target that raised, before or between its writes (`write_to/5` handles
+  # its own), so that `process/3` still learns what the others wrote.
+  defp step_raised(error) do
+    Logger.warning("ImageProcessor could not make a variant: #{inspect(error)}")
+    {[], [{:interrupted, error}]}
+  end
 
   @typedoc """
   A variant `process/3` would write, described instead of encoded: its map
@@ -675,8 +687,10 @@ defmodule KilnCMS.ImageProcessor do
       # which is `encodings/3`'s per-format concern. Reporting nothing here
       # keeps the item repairable by a later run instead of freezing it on a
       # transient failure.
-      other -> step_failed(other)
+      {:error, _reason} = error -> step_failed(error)
     end
+  rescue
+    error -> step_raised(error)
   end
 
   # A full-size re-encode, in the ALTERNATE formats only (#473).
@@ -706,8 +720,10 @@ defmodule KilnCMS.ImageProcessor do
       {:ok, stripped} -> alternates(stripped, source)
       # Unreadable is not "will never encode" — it is this run failing. Report no
       # failures so the item stays repairable by a later run.
-      other -> step_failed(other)
+      {:error, _reason} = error -> step_failed(error)
     end
+  rescue
+    error -> step_raised(error)
   end
 
   defp alternates(_image, :gif), do: {[], []}
@@ -751,8 +767,10 @@ defmodule KilnCMS.ImageProcessor do
     else
       # Same reasoning as `focal_crop/7`'s else clause: a resize/strip failure
       # is this run failing, not a permanent per-format verdict.
-      other -> step_failed(other)
+      {:error, _reason} = error -> step_failed(error)
     end
+  rescue
+    error -> step_raised(error)
   end
 
   # Write one already-resized image in the source format and in every configured
@@ -788,12 +806,17 @@ defmodule KilnCMS.ImageProcessor do
     {format, "#{label}.#{format}", extension}
   end
 
+  # The name is one `KilnCMS.Media.DeriveSweepWorker` cleans up after a killed
+  # job.
+  defp write(image, key, format, ext) do
+    tmp = Path.join(System.tmp_dir!(), "kiln-encode-#{Ecto.UUID.generate()}#{ext}")
+    write_to(tmp, image, key, format, ext)
+  end
+
   # `tmp` is server-built (System.tmp_dir! + a UUID), never user input — the
   # File.rm traversal warning is a false positive (as in strip_metadata/2).
   # sobelow_skip ["Traversal.FileModule"]
-  defp write(image, key, format, ext) do
-    tmp = Path.join(System.tmp_dir!(), "#{Ecto.UUID.generate()}-#{key}#{ext}")
-
+  defp write_to(tmp, image, key, format, ext) do
     case writer().(image, tmp, quality: quality(format)) do
       {:ok, _} ->
         %{
@@ -815,6 +838,11 @@ defmodule KilnCMS.ImageProcessor do
         File.rm(tmp)
         if may_pass?(reason), do: {:interrupted, reason}, else: :refused
     end
+  rescue
+    error ->
+      Logger.warning("ImageProcessor could not write #{key} as #{format}: #{inspect(error)}")
+      File.rm(tmp)
+      {:interrupted, error}
   end
 
   # Replaced in tests: a full disk can't be arranged portably.

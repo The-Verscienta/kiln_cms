@@ -450,9 +450,8 @@ defmodule KilnCMS.Storage do
 
   Two near misses, both accepted. S3 answers `403`, not `404`, for a missing
   key when the credentials lack `s3:ListBucket`; that is `false`, the safe
-  direction for a caller that retries. And `File.open/2` on a temp file
-  answers `:enoent` when the temp directory itself is gone, which reads as a
-  missing blob; a host whose temp directory vanished has bigger problems.
+  direction for a caller that retries. And an unmounted volume or a missing
+  bucket answers like a missing file: `missing/3` tells them apart.
   """
   @spec not_found?(term()) :: boolean()
   def not_found?(:enoent), do: true
@@ -462,7 +461,8 @@ defmodule KilnCMS.Storage do
 
   @doc """
   What a read's `{:error, reason}` says is missing, for a caller that would
-  stop asking for the file (#3295). `copy` is the copy that was read.
+  stop asking for the file (#3295). `at` is the item, or its store, that was
+  read (`t:at/0`), and `copy` which of its copies.
 
   `not_found?/1` answers "is the file there now"; a volume that isn't mounted
   and a bucket that doesn't exist answer that like a deleted file, so this
@@ -470,21 +470,35 @@ defmodule KilnCMS.Storage do
 
     * `:object`: the store is there and doesn't have the file. S3's
       `NoSuchKey`, `:not_found`, or `:enoent` from a Local directory that
-      holds other files;
+      holds other files. From an image backend, `:not_found` alone, as
+      `c:Kiln.ImageBackend.fetch/1` promises;
     * `:store`: S3's `NoSuchBucket`, or `:enoent` from a Local directory that
       is missing or empty, as a volume's mount point is without the volume;
     * `:unclear`: a `404` that names neither (some S3-compatible stores and
-      proxies send no body);
-    * `nil`: nothing is, the read failed in some other way.
+      proxies send no body), or `:enoent` from an operator's own adapter: this
+      behaviour gives a read's `reason` no meaning, so it may be about a file
+      or about the adapter's own disk. Such an adapter says `:not_found`;
+    * `nil`: nothing is, the read failed in some other way. That includes
+      `{:temp_file, reason}`, Kiln's own copy.
 
   A Local directory that was written to while its volume was away holds files,
   and so reads as the store.
   """
-  @spec missing(term(), :public | :private) :: :object | :store | :unclear | nil
-  def missing(:not_found, _copy), do: :object
-  def missing(:enoent, copy), do: if(Local.holds_files?(copy), do: :object, else: :store)
+  @spec missing(term(), at(), :public | :private) :: :object | :store | :unclear | nil
+  def missing(:not_found, _at, _copy), do: :object
+  def missing(_reason, %BackendTarget{}, _copy), do: nil
+  def missing(_reason, %{image_backend: name}, _copy) when is_binary(name), do: nil
 
-  def missing({:http_error, 404, response}, _copy) do
+  def missing(:enoent, at, copy) do
+    cond do
+      site_store?(at) -> nil
+      adapter() != Local -> :unclear
+      Local.holds_files?(copy) -> :object
+      true -> :store
+    end
+  end
+
+  def missing({:http_error, 404, response}, _at, _copy) do
     case response do
       %{body: body} when is_binary(body) ->
         cond do
@@ -498,7 +512,11 @@ defmodule KilnCMS.Storage do
     end
   end
 
-  def missing(_reason, _copy), do: nil
+  def missing(_reason, _at, _copy), do: nil
+
+  defp site_store?(%Profile{}), do: true
+  defp site_store?(%{storage_profile_id: id}), do: is_binary(id)
+  defp site_store?(_operators), do: false
 
   # Resolve `at` once, then run the operator's, the site's or the backend's half.
   defp run(at, operator, site, backend) do
@@ -551,6 +569,9 @@ defmodule KilnCMS.Storage do
   mid-copy failure used to answer `:ok` and leave a short file for the caller
   to notice; the callers — direct-upload ingest, the metadata strip — took it
   as complete.)
+
+  A failure of `dest` itself is `{:error, {:temp_file, reason}}`, so that a
+  temp directory that is gone doesn't read as a blob that is.
   """
   # `dest` is server-built (System.tmp_dir! + a UUID) at every call site, never
   # user input — the File traversal warning is a false positive.
@@ -558,7 +579,7 @@ defmodule KilnCMS.Storage do
   @spec copy_to_file(String.t(), Path.t(), keyword()) :: :ok | {:error, term()}
   def copy_to_file(key, dest, opts \\ []) do
     with {:ok, site} <- locate(Keyword.get(opts, :at)),
-         {:ok, io} <- File.open(dest, [:write, :binary]) do
+         {:ok, io} <- open_dest(dest) do
       read =
         if Keyword.get(opts, :private?, false),
           do: &fetch_private_range(&1, &2, &3, site),
@@ -570,6 +591,12 @@ defmodule KilnCMS.Storage do
         File.close(io)
       end
     end
+  end
+
+  # sobelow_skip ["Traversal.FileModule"]
+  defp open_dest(dest) do
+    with {:error, reason} <- File.open(dest, [:write, :binary]),
+         do: {:error, {:temp_file, reason}}
   end
 
   defp copy_chunks(read, key, io, offset) do
@@ -590,7 +617,9 @@ defmodule KilnCMS.Storage do
 
   defp write_chunk(_read, _key, _io, next, total, :ok) when next >= total, do: :ok
   defp write_chunk(read, key, io, next, _total, :ok), do: copy_chunks(read, key, io, next)
-  defp write_chunk(_read, _key, _io, _next, _total, {:error, reason}), do: {:error, reason}
+
+  defp write_chunk(_read, _key, _io, _next, _total, {:error, reason}),
+    do: {:error, {:temp_file, reason}}
 
   @doc """
   Builds a collision-resistant storage key from an upload's filename, keeping

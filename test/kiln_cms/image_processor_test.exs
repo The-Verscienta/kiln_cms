@@ -405,6 +405,19 @@ defmodule KilnCMS.ImageProcessorTest do
     assert ImageProcessor.may_pass?(%Image.Error{message: full})
     assert ImageProcessor.may_pass?(full)
 
+    # Its own refusal to allocate, and a message a parallel job took: libvips
+    # has one error buffer per process.
+    for passing <- [
+          "operation build: vips_tracked: out of memory -- size == 256MB",
+          "operation build:",
+          "operation build: ",
+          ""
+        ] do
+      assert ImageProcessor.may_pass?(passing), inspect(passing)
+      error = Image.Error.wrap(passing, operation: :write, path: "/tmp/a.webp")
+      assert ImageProcessor.may_pass?(error), inspect(error)
+    end
+
     for refusal <- [
           "operation build: webpsave: image too large",
           "Failed to find load",

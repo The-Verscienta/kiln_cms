@@ -21,10 +21,10 @@ defmodule KilnCMS.Media.AVWorker do
   editor can always set a poster image by hand.
 
   Reading the original is the exception (#3066). An original that is
-  definitely missing (`KilnCMS.Storage.missing/2`) completes the job, as
+  definitely missing (`KilnCMS.Storage.missing/3`) completes the job, as
   there is nothing to probe. Any other failed read (a timeout, a `5xx`, a full
-  temp disk, a volume or bucket that isn't there) returns `{:error, _}`, so Oban retries it up to `max_attempts` and
-  then discards the job.
+  temp disk, a volume or bucket that isn't there) returns `{:error, _}`, so Oban
+  retries it up to `max_attempts` and then discards the job.
 
   So does anything else that may go better later (#3295): a poster that could
   not be stored, and an ffprobe or ffmpeg run that hit its time limit or a full
@@ -116,7 +116,7 @@ defmodule KilnCMS.Media.AVWorker do
   # full temp disk, a volume or bucket that isn't there) is retried, and
   # leaves the item's request standing for the sweep.
   defp unreadable(item, reason, tenant) do
-    if Storage.missing(reason, copy(item)) == :object do
+    if Storage.missing(reason, item, copy(item)) == :object do
       Logger.warning(
         "A/V processing for media #{item.id}: original unreadable (#{inspect(reason)}); nothing to probe."
       )

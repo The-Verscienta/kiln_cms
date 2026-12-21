@@ -117,6 +117,9 @@ defmodule KilnCMS.Media.DeriveSweepWorkerTest do
     stored_item!(path, ext, content_type)
   end
 
+  defp process_original(item, root),
+    do: KilnCMS.ImageProcessor.process(Path.join(root, item.storage_key), ".png")
+
   defp job(item), do: %{"media_item_id" => item.id, "org_id" => item.org_id}
   defp run(worker, item), do: worker.perform(%Oban.Job{args: job(item)})
 
@@ -367,7 +370,10 @@ defmodule KilnCMS.Media.DeriveSweepWorkerTest do
            fn _key ->
              if Process.get(:gated, false) == false do
                Process.put(:gated, true)
+               # Moves the file, reading it through this hook.
                {:ok, _} = CMS.update_media_item(item, %{audience: :member}, authorize?: false)
+               # So the job's own read finds its public copy gone.
+               {:error, :not_found}
              end
            end}
       })
@@ -453,6 +459,25 @@ defmodule KilnCMS.Media.DeriveSweepWorkerTest do
       end
     end
 
+    # Kiln's own copy can't be made; the original is there. The temp file's
+    # name is the longer of the two, and too long.
+    test "not a temp file that can't be written" do
+      for {worker, type} <- [{AVWorker, "video/mp4"}, {VariantWorker, "image/png"}] do
+        key = "a#{System.unique_integer([:positive])}." <> String.duplicate("x", 230)
+        source = Path.join(System.tmp_dir!(), "sweep-#{System.unique_integer([:positive])}")
+        File.write!(source, "bytes")
+        on_exit(fn -> File.rm(source) end)
+        {:ok, ^key} = Storage.store(key, source)
+        item = waiting!(5, %{content_type: type, storage_key: key})
+
+        capture_log(fn ->
+          assert {:error, {:temp_file, :enametoolong}} = run(worker, item)
+        end)
+
+        assert reload(item).derive_pending_since
+      end
+    end
+
     # The mount point is there and empty; the files are on the volume.
     test "not a file on a volume that isn't mounted", %{root: root} do
       image = image!()
@@ -522,18 +547,59 @@ defmodule KilnCMS.Media.DeriveSweepWorkerTest do
       assert image_temp_files() -- before == []
     end
 
-    test "not an exception while encoding" do
+    # On every write in turn, so whatever was written before it is there to
+    # be left behind.
+    test "not an exception while encoding, which leaves no file behind", %{root: root} do
       item = image!()
-      :ok = Derivation.request(item)
+      before = image_temp_files()
+      {:ok, count} = Agent.start_link(fn -> 0 end)
 
+      # How many writes a whole run makes.
       Application.put_env(:kiln_cms, KilnCMS.ImageProcessor,
-        writer: fn _image, _path, _opts -> raise "no more threads" end
+        writer: fn image, path, opts ->
+          Agent.update(count, &(&1 + 1))
+          Image.write(image, path, opts)
+        end
       )
 
       on_exit(fn -> Application.delete_env(:kiln_cms, KilnCMS.ImageProcessor) end)
+      assert {:ok, %{variants: written}} = process_original(item, root)
+      for %{path: path} <- written, do: File.rm!(path)
+      writes = Agent.get(count, & &1)
+      assert writes > 3
 
-      capture_log(fn -> assert {:error, %RuntimeError{}} = run(VariantWorker, item) end)
-      assert reload(item).derive_pending_since
+      for failing <- 1..writes do
+        :ok = Derivation.request(item)
+        Agent.update(count, fn _ -> 0 end)
+
+        Application.put_env(:kiln_cms, KilnCMS.ImageProcessor,
+          writer: fn image, path, opts ->
+            result = Image.write(image, path, opts)
+
+            if Agent.get_and_update(count, &{&1 + 1, &1 + 1}) == failing,
+              do: raise("no more threads"),
+              else: result
+          end
+        )
+
+        capture_log(fn -> assert {:error, %RuntimeError{}} = run(VariantWorker, item) end)
+        assert reload(item).derive_pending_since
+        assert {failing, image_temp_files() -- before} == {failing, []}
+      end
+    end
+
+    test "not an encoder that ran out of memory, or whose words were lost" do
+      item = image!()
+      :ok = Derivation.request(item)
+
+      for words <- [
+            "operation build: vips_tracked: out of memory -- size == 512MB",
+            "operation build:"
+          ] do
+        encoder_says(words)
+        capture_log(fn -> assert {:error, %Image.Error{}} = run(VariantWorker, item) end)
+        assert reload(item).derive_pending_since
+      end
     end
 
     test "an encoder that refuses the image, which is remembered" do
@@ -844,7 +910,7 @@ defmodule KilnCMS.Media.DeriveSweepWorkerTest do
       assert %{derive_attempts: 0, derive_attempted_at: nil} = reload(item)
     end
 
-    test "gives up after the 30 days and the last backoff, once, and says so" do
+    test "gives up after the 32 days, once, and says so" do
       last_chance = waiting!(24 * 31)
       item = waiting!(24 * 33, %{derive_attempts: 34, derive_attempted_at: hours_ago(2)})
 
@@ -864,21 +930,18 @@ defmodule KilnCMS.Media.DeriveSweepWorkerTest do
   end
 
   describe "a store that doesn't answer" do
-    test "keeps its items past the 32 days, and loses them after 180" do
+    test "keeps its items however old they are, and they keep no other waiting" do
       gone = Ecto.UUID.generate()
-      kept = waiting!(24 * 179, %{storage_profile_id: gone})
-      lost = waiting!(24 * 181, %{storage_profile_id: gone})
+      kept = for _ <- 1..55, do: waiting!(24 * 400, %{storage_profile_id: gone})
       # As old, but its store is there: it is tried.
-      here = waiting!(24 * 181)
+      here = waiting!(24 * 400)
 
-      {result, log} = with_log(fn -> DeriveSweepWorker.run() end)
-
-      assert result == %{enqueued: 1, given_up: 1, stores_skipped: 1}
-      assert reload(kept).derive_pending_since
-      assert reload(lost).derive_pending_since == nil
-      assert log =~ lost.id
-      refute log =~ kept.id
+      assert %{enqueued: 1, given_up: 0, stores_skipped: 1} = sweep()
       assert enqueued_ids() == [here.id]
+
+      for item <- kept do
+        assert %{derive_pending_since: %DateTime{}, derive_attempts: 0} = reload(item)
+      end
     end
 
     test "holds up neither another store of the site nor another site" do
@@ -954,7 +1017,9 @@ defmodule KilnCMS.Media.DeriveSweepWorkerTest do
       stale = [
         temp_file!("kiln-av-#{id}.mp4", 25),
         temp_file!("kiln-av-#{id}", 25),
-        temp_file!("kiln-variant-#{id}.png", 25)
+        temp_file!("kiln-variant-#{id}.png", 25),
+        temp_file!("kiln-encode-#{id}.webp", 25),
+        temp_file!("kiln-poster-#{id}.jpg", 25)
       ]
 
       kept = [
@@ -962,7 +1027,8 @@ defmodule KilnCMS.Media.DeriveSweepWorkerTest do
         temp_file!("kiln-avstrip-#{id}.mp4", 25),
         temp_file!("kiln-av-notes.txt", 25),
         temp_file!("my-kiln-av-#{id}.mp4", 25),
-        temp_file!("kiln-poster-#{id}.jpg", 25)
+        temp_file!("kiln-encode-#{id}-thumb.webp", 25),
+        temp_file!("#{id}-stripped.png", 25)
       ]
 
       link = Path.join(System.tmp_dir!(), "kiln-av-#{Ecto.UUID.generate()}.mp4")
@@ -1008,10 +1074,10 @@ defmodule KilnCMS.Media.DeriveSweepWorkerTest do
 
   defp av_temp_files, do: Path.wildcard(Path.join(System.tmp_dir!(), "kiln-av-*"))
 
-  # The encoder's own, named after a variant, and the worker's download.
+  # The encoder's own, and the worker's download.
   defp image_temp_files do
-    for pattern <- ["kiln-variant-*", "*-{thumb,small,medium,large,card,full}*"],
-        path <- Path.wildcard(Path.join(System.tmp_dir!(), pattern)),
+    for prefix <- ["kiln-variant-*", "kiln-encode-*"],
+        path <- Path.wildcard(Path.join(System.tmp_dir!(), prefix)),
         do: path
   end
 

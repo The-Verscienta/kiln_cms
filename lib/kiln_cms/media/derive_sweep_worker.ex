@@ -14,30 +14,30 @@ defmodule KilnCMS.Media.DeriveSweepWorker do
        the sweep was off, is tried first.
     2. **Probe** each store that has items due, all at once: one byte of one
        of them, killed after 10 seconds. A store that doesn't answer, or isn't
-       there (`KilnCMS.Storage.missing/2`), is skipped with one log line, and
-       its items keep their place. An image backend is not probed (it would
+       there (`KilnCMS.Storage.missing/3`), is skipped with one log line, and
+       its items keep waiting, however long: they were not tried, and take no
+       place of the others'. An image backend is not probed (it would
        mean fetching a whole image); it has the backoff, and its rate limit
        snoozes the job.
-    3. **Give up on a store that never came back**: items pending for 180
-       days whose store did not answer this run either. They can't be tried,
-       so step 1 never reaches them.
-    4. **Enqueue** up to 50 items per site from the stores that answered,
+    3. **Enqueue** up to 50 items per site from the stores that answered,
        those waiting longest since their last attempt first. An item whose
        job is still waiting is left out: it takes no place and counts no
        attempt.
 
   Giving up logs one error naming the item and clears its request.
-  `mix kiln.media.reprocess_av` (A/V) and
-  `mix kiln.media.regenerate_variants` (images) still find it.
+  `mix kiln.media.reprocess_av` (A/V) still finds it, and
+  `mix kiln.media.regenerate_variants --all` runs every image again (without
+  `--all` it skips GIFs and images that have variants from an earlier crop).
 
   Items that keep failing back off from 1 hour to 24, and each attempt sends
   them behind the ones not tried since, so they can't keep the rest waiting.
 
   ## Temporary files
 
-  A worker that is killed (a timeout, a node going down) leaves its download
-  in the temp directory. Each run deletes `kiln-av-*` and `kiln-variant-*`
-  files there that nothing has written to for a day, on the node it runs on.
+  A worker that is killed (a timeout, a node going down) leaves its files in
+  the temp directory: the download (`kiln-av-*`, `kiln-variant-*`), an encoded
+  variant (`kiln-encode-*`), a poster frame (`kiln-poster-*`). Each run deletes
+  those that nothing has written to for a day, on the node it runs on.
 
   ## Fails closed
 
@@ -67,7 +67,6 @@ defmodule KilnCMS.Media.DeriveSweepWorker do
   # A request's own job gets this long before the sweep steps in.
   @settle_hours 1
   @give_up_days 32
-  @lost_store_days 180
   @per_site 50
   @probe_timeout_ms 10_000
   @probe_concurrency 10
@@ -78,7 +77,7 @@ defmodule KilnCMS.Media.DeriveSweepWorker do
   # cut off by a crash is rescued after 3 hours. The name is all of the
   # prefix, a UUID and an extension, so `kiln-avstrip-*` doesn't match.
   @stale_temp_hours 24
-  @temp_name ~r/\Akiln-(av|variant)-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}(\.[^\/]*)?\z/
+  @temp_name ~r/\Akiln-(av|variant|encode|poster)-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}(\.[^\/]*)?\z/
 
   @impl Oban.Worker
   def timeout(_job), do: :timer.minutes(45)
@@ -112,7 +111,6 @@ defmodule KilnCMS.Media.DeriveSweepWorker do
       |> unreachable_stores(Keyword.get(opts, :probe_timeout_ms, @probe_timeout_ms))
 
     waiting = for {org_id, [_ | _]} <- due, do: org_id
-    {lost, failed} = each_site(waiting, failed, &give_up_lost(&1, now, down))
     {enqueued, failed} = each_site(waiting, failed, &enqueue_due(&1, now, down))
 
     if failed != [] do
@@ -121,7 +119,7 @@ defmodule KilnCMS.Media.DeriveSweepWorker do
 
     %{
       enqueued: total(enqueued),
-      given_up: total(given_up ++ lost),
+      given_up: total(given_up),
       stores_skipped: MapSet.size(down)
     }
   end
@@ -155,23 +153,6 @@ defmodule KilnCMS.Media.DeriveSweepWorker do
     |> Enum.count(&abandon(&1, org_id))
   end
 
-  # Nothing here can be tried, so age decides, far beyond the 32 days: a store
-  # that is only away for this run costs an item its request only if it has
-  # been pending for half a year.
-  defp give_up_lost(org_id, now, down) do
-    cutoff = DateTime.add(now, -@lost_store_days, :day)
-
-    down
-    |> Enum.flat_map(fn store ->
-      due(now, org_id,
-        filter: [in_store(store), Ash.Expr.expr(derive_pending_since < ^cutoff)],
-        sort: [derive_pending_since: :asc, id: :asc],
-        limit: @per_site
-      )
-    end)
-    |> Enum.count(&abandon(&1, org_id))
-  end
-
   defp abandon(item, org_id) do
     case CMS.abandon_media_derivation(item, %{}, actor: Media.system(), tenant: org_id) do
       {:ok, _item} ->
@@ -181,7 +162,7 @@ defmodule KilnCMS.Media.DeriveSweepWorker do
             "on after #{item.derive_attempts} more attempt(s). Once " <>
             "#{Storage.describe(item, copy(item))} is reachable, run " <>
             "mix kiln.media.reprocess_av (audio, video) or " <>
-            "mix kiln.media.regenerate_variants (images)."
+            "mix kiln.media.regenerate_variants --all (images)."
         )
 
         true
@@ -221,7 +202,7 @@ defmodule KilnCMS.Media.DeriveSweepWorker do
     )
     |> Enum.zip(samples)
     |> Enum.flat_map(fn {result, item} ->
-      case verdict(result, copy(item)) do
+      case verdict(result, item) do
         :reachable ->
           []
 
@@ -245,13 +226,13 @@ defmodule KilnCMS.Media.DeriveSweepWorker do
       else: Storage.fetch_range(item.storage_key, 0, 0, item)
   end
 
-  defp verdict({:exit, :timeout}, _copy), do: {:unreachable, "timeout"}
-  defp verdict({:exit, _reason}, _copy), do: {:unreachable, "crashed"}
-  defp verdict({:ok, :reachable}, _copy), do: :reachable
-  defp verdict({:ok, {:ok, _range}}, _copy), do: :reachable
+  defp verdict({:exit, :timeout}, _item), do: {:unreachable, "timeout"}
+  defp verdict({:exit, _reason}, _item), do: {:unreachable, "crashed"}
+  defp verdict({:ok, :reachable}, _item), do: :reachable
+  defp verdict({:ok, {:ok, _range}}, _item), do: :reachable
 
-  defp verdict({:ok, {:error, reason}}, copy) do
-    case Storage.missing(reason, copy) do
+  defp verdict({:ok, {:error, reason}}, item) do
+    case Storage.missing(reason, item, copy(item)) do
       :store -> {:unreachable, "no such bucket, or an empty directory"}
       nil -> refusal(reason)
       _the_file -> :reachable

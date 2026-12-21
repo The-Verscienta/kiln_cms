@@ -267,7 +267,7 @@ defmodule KilnCMS.StorageTest do
     end
   end
 
-  describe "missing/2 (#3295)" do
+  describe "missing/3 (#3295)" do
     # The media workers complete a job only on `:object`; the derive sweep
     # skips a store on `:store`.
     defp http_404(body), do: {:http_error, 404, %{status_code: 404, body: body}}
@@ -275,15 +275,15 @@ defmodule KilnCMS.StorageTest do
     test "tells a missing object from a missing bucket, and says when it can't" do
       xml = &~s(<?xml version="1.0"?>\n<Error><Code>#{&1}</Code><Key>a.png</Key></Error>)
 
-      assert Storage.missing(http_404(xml.("NoSuchKey")), :public) == :object
-      assert Storage.missing(http_404(xml.("NoSuchBucket")), :public) == :store
-      assert Storage.missing(http_404(""), :public) == :unclear
-      assert Storage.missing(http_404("<html>NoSuchKey</html>"), :public) == :unclear
-      assert Storage.missing({:http_error, 404, %{}}, :public) == :unclear
-      assert Storage.missing(:not_found, :public) == :object
+      assert Storage.missing(http_404(xml.("NoSuchKey")), nil, :public) == :object
+      assert Storage.missing(http_404(xml.("NoSuchBucket")), nil, :public) == :store
+      assert Storage.missing(http_404(""), nil, :public) == :unclear
+      assert Storage.missing(http_404("<html>NoSuchKey</html>"), nil, :public) == :unclear
+      assert Storage.missing({:http_error, 404, %{}}, nil, :public) == :unclear
+      assert Storage.missing(:not_found, nil, :public) == :object
 
       for reason <- [:timeout, :eio, {:http_error, 403, %{body: xml.("NoSuchKey")}}] do
-        assert Storage.missing(reason, :public) == nil
+        assert Storage.missing(reason, nil, :public) == nil
       end
     end
 
@@ -292,18 +292,53 @@ defmodule KilnCMS.StorageTest do
       # As boot's probe and a volume's own file system leave them.
       File.write!(Path.join(root, ".kiln-write-probe"), "")
       File.mkdir_p!(Path.join(root, "lost+found"))
-      assert Storage.missing(:enoent, :public) == :store
+      assert Storage.missing(:enoent, nil, :public) == :store
 
       # Each copy has its own directory.
       File.write!(Path.join(private_root, "a.pdf"), "x")
-      assert Storage.missing(:enoent, :public) == :store
-      assert Storage.missing(:enoent, :private) == :object
+      assert Storage.missing(:enoent, nil, :public) == :store
+      assert Storage.missing(:enoent, nil, :private) == :object
 
       File.write!(Path.join(root, "a.png"), "x")
-      assert Storage.missing(:enoent, :public) == :object
+      assert Storage.missing(:enoent, nil, :public) == :object
 
       File.rm_rf!(root)
-      assert Storage.missing(:enoent, :public) == :store
+      assert Storage.missing(:enoent, nil, :public) == :store
+    end
+
+    test ":enoent is about the operator's Local directory only", %{root: root} do
+      File.write!(Path.join(root, "a.png"), "x")
+      operators = %{image_backend: nil, storage_profile_id: nil}
+      sites = %{operators | storage_profile_id: Ecto.UUID.generate()}
+      backends = %{operators | image_backend: "nobody"}
+      target = %Storage.BackendTarget{name: "nobody", module: Nobody}
+
+      assert Storage.missing(:enoent, operators, :public) == :object
+      assert Storage.missing(:enoent, sites, :public) == nil
+
+      # A backend promises `:not_found` for an image that is gone, nothing else.
+      for at <- [backends, target] do
+        assert Storage.missing(:not_found, at, :public) == :object
+        assert Storage.missing(:enoent, at, :public) == nil
+        assert Storage.missing(http_404("<Code>NoSuchKey</Code>"), at, :public) == nil
+      end
+
+      # Another adapter's `:enoent` has no documented meaning.
+      bare_adapter(fn _first -> {:error, :enoent} end)
+      assert Storage.missing(:enoent, operators, :public) == :unclear
+      assert Storage.missing(:not_found, operators, :public) == :object
+    end
+  end
+
+  describe "copy_to_file/3 when the copy itself fails (#3295)" do
+    test "says so, rather than that the blob is gone" do
+      key = Storage.generate_key("a.txt")
+      {:ok, ^key} = Storage.store(key, tmp_source("bytes"))
+      dest = Path.join([System.tmp_dir!(), "no-such-#{System.unique_integer([:positive])}", "f"])
+
+      assert {:error, {:temp_file, :enoent} = reason} = Storage.copy_to_file(key, dest)
+      refute Storage.not_found?(reason)
+      assert Storage.missing(reason, nil, :public) == nil
     end
   end
 
