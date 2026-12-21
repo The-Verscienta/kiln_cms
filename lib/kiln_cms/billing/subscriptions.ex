@@ -66,7 +66,8 @@ defmodule KilnCMS.Billing.Subscriptions do
   provider's makes an event created in the seconds after the retrieval look
   older than the stamp, and the guard ignores it; a local clock behind makes
   the reconcile look older than an event already applied, and it is ignored
-  until the sweep asks about the row again, about 6 hours later. The docs ask for a synchronized clock.
+  until the sweep asks about the row again, about 6 hours later. The docs ask
+  for a synchronized clock.
 
   Deliberately unhandled: `invoice.paid` / `invoice.payment_succeeded` (a renewal
   already arrives as `subscription.updated` carrying the new period) and
