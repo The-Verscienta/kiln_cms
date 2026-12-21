@@ -223,3 +223,13 @@ end
 if cron = System.get_env("KILN_READBACK_SWEEP_CRON") do
   config :kiln_cms, :readback_sweep_cron, cron
 end
+
+# ## Media derivation left outstanding (#3295)
+#
+# When media items whose poster, duration or variants could not be derived
+# during a storage outage are asked for again
+# (`KilnCMS.Media.DeriveSweepWorker`). Hourly by default; `false` turns it off,
+# and such an item then waits for an operator.
+if cron = System.get_env("KILN_MEDIA_DERIVE_SWEEP_CRON") do
+  config :kiln_cms, :media_derive_sweep_cron, cron
+end

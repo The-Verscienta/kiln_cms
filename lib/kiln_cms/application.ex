@@ -660,6 +660,9 @@ defmodule KilnCMS.Application do
     {:billing_reconcile_cron, KilnCMS.Billing.ReconcileWorker, "KILN_BILLING_RECONCILE_CRON",
      "paid memberships whose provider events were lost will NOT be repaired from the " <>
        "provider, so a lapsed subscription can keep granting access. See #3304."},
+    {:media_derive_sweep_cron, KilnCMS.Media.DeriveSweepWorker, "KILN_MEDIA_DERIVE_SWEEP_CRON",
+     "media whose poster, duration or variants could not be derived during a storage " <>
+       "outage will NOT be asked for again once the store is back. See #3295."},
     # Only ever set when KILN_DEMO_RESET=confirm (config/runtime.exs).
     {:demo_reset_cron, KilnCMS.Demo.ResetWorker, "KILN_DEMO_RESET_CRON",
      "the demo will NOT reset on a schedule. See docs/demo-mode.md."}

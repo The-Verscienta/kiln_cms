@@ -160,7 +160,8 @@ defmodule KilnCMS.Media.QuarantineReaper do
 
       {:error, reason} ->
         Logger.error(
-          "Reaped media #{item.id} left its private blob #{key} behind: #{inspect(reason)}"
+          "Reaped media #{item.id} left its private blob #{key} behind in " <>
+            "#{Storage.describe(item, :private)}: #{inspect(reason)}"
         )
     end
 

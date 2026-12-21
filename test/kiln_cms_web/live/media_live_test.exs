@@ -1229,7 +1229,10 @@ defmodule KilnCMSWeb.MediaLiveTest do
           assert html =~ "Permanently deleted stuck.pdf."
         end)
 
-      assert log =~ "Purged media #{item.id} left its private blob #{key} behind: :eio"
+      assert log =~
+               "Purged media #{item.id} left its private blob #{key} behind in " <>
+                 "the operator's store, private copy: :eio"
+
       assert {:error, _} = CMS.get_media_item(item.id, authorize?: false)
     end
 

@@ -423,4 +423,87 @@ defmodule KilnCMS.Media.RegenerationTest do
                )
     end
   end
+
+  describe "outstanding derivation (#3295)" do
+    defp pending(item),
+      do: Ash.get!(MediaItem, item.id, authorize?: false).derive_pending_since
+
+    test "a run records a request for what it enqueues, and only that" do
+      stale = media(%{variants: %{"thumb" => variant("/t.jpg", "image/jpeg")}})
+      current = media(%{content_type: "image/gif"})
+
+      assert %{enqueued: 1} = Regeneration.run(org_id())
+      asked = pending(stale)
+      assert asked
+      assert pending(current) == nil
+
+      # The duplicate leaves the request its job will answer.
+      assert %{enqueued: 0} = Regeneration.run(org_id())
+      assert pending(stale) == asked
+    end
+  end
+
+  describe "run_av/1 (#3295)" do
+    defp av(type, attrs \\ %{}),
+      do: media(Map.merge(%{content_type: type, filename: "m-#{uniq()}"}, attrs))
+
+    defp av_ids do
+      KilnCMS.Repo.all(
+        from(j in Oban.Job,
+          where: j.worker == "KilnCMS.Media.AVWorker",
+          select: fragment("? ->> 'media_item_id'", j.args)
+        )
+      )
+    end
+
+    test "finds items from before the upgrade by what they lack" do
+      poster = %{"poster" => %{"key" => "p.jpg", "url" => "/uploads/p.jpg"}}
+      year_ago = DateTime.add(DateTime.utc_now(), -365, :day)
+
+      unprobed = av("audio/mpeg", %{inserted_at: year_ago})
+      posterless = av("video/mp4", %{duration_seconds: 3.0})
+      gated_unprobed = av("video/mp4", %{audience: :member})
+
+      _done = av("video/mp4", %{duration_seconds: 3.0, variants: poster})
+      _heard = av("audio/mpeg", %{duration_seconds: 3.0})
+      _gated = av("video/mp4", %{duration_seconds: 3.0, audience: :member})
+      _quarantined = av("video/mp4", %{quarantined: true})
+      _image = media()
+      _document = av("application/pdf")
+
+      expected = [unprobed, posterless, gated_unprobed]
+      assert Enum.all?(expected, &(pending(&1) == nil))
+
+      assert %{scanned: 6, missing: 3, enqueued: 3} = report = Regeneration.run_av(org_id())
+      assert Enum.sort(av_ids()) == expected |> Enum.map(& &1.id) |> Enum.sort()
+      assert Enum.all?(expected, &pending/1)
+      assert Regeneration.describe_av(report, org_id()) =~ "Enqueued 3 of 3"
+    end
+
+    test "leaves an item whose job is waiting alone, but not one whose job finished" do
+      item = av("audio/mpeg")
+      assert %{enqueued: 1} = Regeneration.run_av(org_id())
+      assert %{missing: 1, enqueued: 0} = Regeneration.run_av(org_id())
+
+      KilnCMS.Repo.update_all(from(j in Oban.Job), set: [state: "completed"])
+      assert %{enqueued: 1} = Regeneration.run_av(org_id())
+      assert av_ids() == [item.id, item.id]
+    end
+
+    test "another site's items are not touched" do
+      other = KilnCMS.OrgFixtures.org("regen-av")
+      av("audio/mpeg", %{org_id: other.id})
+
+      assert %{scanned: 0} = Regeneration.run_av(org_id())
+      assert %{enqueued: 1} = Regeneration.run_av(other.id)
+    end
+
+    test "a refused scan raises rather than reporting an empty library" do
+      av("audio/mpeg", %{audience: :member})
+
+      assert_raise Ash.Error.Forbidden, fn ->
+        KilnCMS.Media.with_actor(nil, fn -> Regeneration.run_av(org_id()) end)
+      end
+    end
+  end
 end

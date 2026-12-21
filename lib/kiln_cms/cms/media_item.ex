@@ -162,6 +162,13 @@ defmodule KilnCMS.CMS.MediaItem do
         name: "media_items_uploaded_by_id_account_ref_index",
         all_tenants?: true,
         concurrently: true
+
+      # The derive sweep's per-site read (`:derivation_due`, #3295): the few
+      # rows with derivation outstanding, least recently attempted first.
+      index [:derive_attempted_at],
+        name: "media_items_derive_pending_index",
+        where: "derive_pending_since IS NOT NULL",
+        concurrently: true
     end
   end
 
@@ -402,6 +409,103 @@ defmodule KilnCMS.CMS.MediaItem do
       require_atomic? false
     end
 
+    # ## Outstanding derivation (#3295)
+    #
+    # `derive_pending_since` says derivation was asked for and has not
+    # completed. The four writes below keep it, all through
+    # `KilnCMS.Media.Derivation` or `KilnCMS.Media.DeriveSweepWorker`, and all
+    # are admitted to `KilnCMS.Media.system/0` alone by a policy above the
+    # admin bypass. The counters are set with `atomic_update`: the struct a
+    # caller holds is often older than the sweep's last write, and a plain
+    # change equal to the struct's own value is dropped.
+
+    # Something asked for derivation: a new request, so a new timestamp, and
+    # the sweep's backoff starts over.
+    update :request_derivation do
+      accept []
+      require_atomic? false
+      change set_attribute(:derive_pending_since, &DateTime.utc_now/0)
+      change atomic_update(:derive_attempted_at, expr(nil))
+      change atomic_update(:derive_attempts, expr(0))
+    end
+
+    # A worker's run is complete: what it derived, and the request it answers
+    # cleared, in one statement. Only while the row still holds the request
+    # and the file the worker read (`Changes.SameDerivationRequest`); a newer
+    # request stays pending, and an older run's output never replaces its
+    # result. Either is a `StaleRecord`.
+    update :complete_derivation do
+      accept [:width, :height, :duration_seconds, :variants, :variant_failures]
+      require_atomic? false
+      change KilnCMS.CMS.Changes.SameDerivationRequest
+      change set_attribute(:derive_pending_since, nil)
+      change atomic_update(:derive_attempted_at, expr(nil))
+      change atomic_update(:derive_attempts, expr(0))
+    end
+
+    # A video's generated poster, added to `variants`. The row is checked by
+    # the write itself: an item gated, quarantined, moved to another file or
+    # given a poster since the worker read it is a `StaleRecord`, and the
+    # worker deletes the frame it stored.
+    update :record_poster do
+      accept []
+      require_atomic? false
+      argument :poster, :map, allow_nil?: false
+      change KilnCMS.CMS.Changes.AddGeneratedPoster
+    end
+
+    # The sweep is about to enqueue this item again.
+    update :record_derivation_attempt do
+      accept []
+      require_atomic? false
+      change KilnCMS.CMS.Changes.SameDerivationRequest
+      change set_attribute(:derive_attempted_at, &DateTime.utc_now/0)
+      change atomic_update(:derive_attempts, expr(derive_attempts + 1))
+    end
+
+    # The sweep gives the item up: no longer pending, nothing derived.
+    update :abandon_derivation do
+      accept []
+      require_atomic? false
+      change KilnCMS.CMS.Changes.SameDerivationRequest
+      change set_attribute(:derive_pending_since, nil)
+    end
+
+    # One site's items the sweep should ask for again: pending since before
+    # `requested_before` (a request's own job gets that long) and after
+    # `given_up_before`, and past their backoff, which is 1 hour after the
+    # first attempt and doubles to 24. A trashed item is not among them, nor
+    # one still quarantined: its strip asks once it is released.
+    read :derivation_due do
+      argument :requested_before, :utc_datetime_usec, allow_nil?: false
+      argument :given_up_before, :utc_datetime_usec, allow_nil?: false
+      argument :now, :utc_datetime_usec, allow_nil?: false
+
+      filter expr(
+               not is_nil(derive_pending_since) and
+                 derive_pending_since < ^arg(:requested_before) and
+                 derive_pending_since >= ^arg(:given_up_before) and
+                 quarantined == false and not is_nil(storage_key) and
+                 (is_nil(derive_attempted_at) or
+                    fragment(
+                      "? + least(interval '1 hour' * power(2, least(?, 6) - 1), interval '24 hours') <= ?",
+                      derive_attempted_at,
+                      derive_attempts,
+                      ^arg(:now)
+                    ))
+             )
+    end
+
+    # One site's items pending since before `given_up_before`.
+    read :derivation_given_up do
+      argument :given_up_before, :utc_datetime_usec, allow_nil?: false
+
+      filter expr(
+               not is_nil(derive_pending_since) and
+                 derive_pending_since < ^arg(:given_up_before)
+             )
+    end
+
     # System-only (#1955): `KilnCMS.Media.Adoption` hands an image backend a
     # row whose image it already holds — imported by URL, so Kiln has no file
     # for it and can't rotate, derive or delete it. Only such a row: one with
@@ -595,6 +699,22 @@ defmodule KilnCMS.CMS.MediaItem do
       authorize_if expr(quarantined == true)
     end
 
+    # Outstanding derivation (#3295) is the media pipeline's alone, reads and
+    # writes. Above the admin bypass on purpose: the marker decides what the
+    # sweep downloads and when it stops, and the two completing writes put
+    # derived files on the row.
+    policy action([
+             :request_derivation,
+             :complete_derivation,
+             :record_poster,
+             :record_derivation_attempt,
+             :abandon_derivation,
+             :derivation_due,
+             :derivation_given_up
+           ]) do
+      authorize_if {KilnCMS.Checks.SystemActor, subsystem: :media}
+    end
+
     # Read-scoped API keys can never write media, and no key may delete it —
     # before the admin bypass so a key on an admin account can't skip it
     # (mirrors the content policy; see Checks.ApiKeyWithoutWriteAccess).
@@ -629,8 +749,8 @@ defmodule KilnCMS.CMS.MediaItem do
     # private blob before it did. Written into the policy, not a UI filter,
     # because the JSON:API and GraphQL surfaces read through this too.
     #
-    # The system actor reads `read` and `quarantine_expired`, nothing else
-    # (#1659). The media pipeline (`KilnCMS.Media.system/0`) re-reads the item
+    # The system actor reads `read`, `quarantine_expired` and the derive
+    # sweep's two reads, nothing else (#1659, #3295). The media pipeline (`KilnCMS.Media.system/0`) re-reads the item
     # a worker was enqueued for, quarantined or gated included, and the reaper
     # scans for stale quarantines. The publish gate `Validations.MediaAltText`
     # asks which of a document's media ids are marked decorative, and it also
@@ -643,16 +763,34 @@ defmodule KilnCMS.CMS.MediaItem do
       authorize_if KilnCMS.CMS.Checks.OrgEditor
       authorize_if expr(^ref(:audience) == :public and ^ref(:quarantined) == false)
       authorize_if KilnCMS.CMS.Checks.MediaInAudience
-      forbid_unless action([:read, :quarantine_expired])
+
+      forbid_unless action([
+                      :read,
+                      :quarantine_expired,
+                      :derivation_due,
+                      :derivation_given_up
+                    ])
+
       authorize_if {KilnCMS.Checks.SystemActor, subsystem: [:media, :publish_gate]}
     end
 
     # Uploading and editing media metadata is reserved for editors (and admins
-    # via the bypass above). The media pipeline writes only its two own
+    # via the bypass above). The media pipeline writes only its own
     # actions, never `:update` (which can gate an item) or `:update_metadata`.
     policy action_type([:create, :update]) do
       authorize_if KilnCMS.CMS.Checks.OrgEditor
-      forbid_unless action([:record_processing, :release_quarantine, :adopt_into_image_backend])
+
+      forbid_unless action([
+                      :record_processing,
+                      :release_quarantine,
+                      :adopt_into_image_backend,
+                      :request_derivation,
+                      :complete_derivation,
+                      :record_poster,
+                      :record_derivation_attempt,
+                      :abandon_derivation
+                    ])
+
       authorize_if {KilnCMS.Checks.SystemActor, subsystem: :media}
     end
 
@@ -871,6 +1009,22 @@ defmodule KilnCMS.CMS.MediaItem do
       default false
       allow_nil? false
       public? false
+    end
+
+    # Derivation asked for and not completed (#3295): when it was last asked
+    # for, or `nil` for nothing outstanding, which is also every row from
+    # before the columns existed. `derive_attempted_at` and `derive_attempts`
+    # are the sweep's backoff since that request. Written only by the
+    # system actions above; the timestamp doubles as the request's identity,
+    # so a run that finishes late can't clear a newer one.
+    attribute :derive_pending_since, :utc_datetime_usec, public?: false, writable?: false
+    attribute :derive_attempted_at, :utc_datetime_usec, public?: false, writable?: false
+
+    attribute :derive_attempts, :integer do
+      default 0
+      allow_nil? false
+      public? false
+      writable? false
     end
 
     # Focal point (0.0–1.0) for smart cropping. Constrained since the upload

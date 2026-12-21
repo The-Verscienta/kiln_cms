@@ -336,7 +336,8 @@ defmodule KilnCMS.Media.AVStripWorker do
 
       {:error, reason} ->
         Logger.error(
-          "Purged media #{item.id} left its private blob #{key} behind: #{inspect(reason)}"
+          "Purged media #{item.id} left its private blob #{key} behind in " <>
+            "#{Storage.describe(item, :private)}: #{inspect(reason)}"
         )
     end
   end
@@ -384,7 +385,8 @@ defmodule KilnCMS.Media.AVStripWorker do
         Logger.error(
           "Media #{item.id}'s release was stale, and whether its row still exists could not " <>
             "be checked (#{inspect(reason)}). Its public copy #{key} will not be cleaned up " <>
-            "automatically; if the item is gone, delete that key from its store by hand."
+            "automatically; if the item is gone, delete that key by hand from " <>
+            "#{Storage.describe(item, :public)}."
         )
 
         {:error, reason}
@@ -425,7 +427,7 @@ defmodule KilnCMS.Media.AVStripWorker do
         Logger.error(
           "Media #{item.id} was purged while its strip ran, and the copy at its public key " <>
             "#{key} could not be deleted (#{inspect(reason)}). It stays public until it is " <>
-            "deleted by hand."
+            "deleted by hand from #{Storage.describe(item, :public)}."
         )
     end
 
@@ -435,7 +437,8 @@ defmodule KilnCMS.Media.AVStripWorker do
 
       {:error, reason} ->
         Logger.error(
-          "Purged media #{item.id} left its private blob #{key} behind: #{inspect(reason)}"
+          "Purged media #{item.id} left its private blob #{key} behind in " <>
+            "#{Storage.describe(item, :private)}: #{inspect(reason)}"
         )
     end
 

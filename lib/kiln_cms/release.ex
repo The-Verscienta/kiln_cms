@@ -739,6 +739,40 @@ defmodule KilnCMS.Release do
   end
 
   @doc """
+  `mix kiln.media.reprocess_av` for a release (#3295): ask again for the
+  duration and poster of every audio or video item that lacks one, in the
+  **running** node.
+
+      bin/kiln_cms rpc 'KilnCMS.Release.reprocess_av()'
+      bin/kiln_cms rpc 'KilnCMS.Release.reprocess_av(org: "<uuid>")'
+
+  `org:` names a site other than the default one. Prints the task's report and
+  returns `KilnCMS.Media.Regeneration.run_av/1`'s, or `{:error, message}`.
+
+  Through `rpc`, not `eval`: it enqueues jobs, which need the running
+  application's queue.
+  """
+  @spec reprocess_av(keyword()) :: {:ok, map()} | {:error, String.t()}
+  def reprocess_av(opts \\ []), do: run_reprocess_av(opts, serving?())
+
+  # `serving?` is an argument only so the test can take the `eval` branch.
+  @doc false
+  def run_reprocess_av(opts, serving?) do
+    result = if serving?, do: reprocess(opts), else: {:error, @needs_running_node}
+    with {:error, message} <- result, do: IO.puts(message)
+    result
+  end
+
+  defp reprocess(opts) do
+    org_id = opts[:org] || KilnCMS.Accounts.default_org_id()
+    if warning = KilnCMS.Media.Regeneration.av_tools_warning(), do: IO.puts(warning)
+
+    report = KilnCMS.Media.Regeneration.run_av(org_id)
+    IO.puts(KilnCMS.Media.Regeneration.describe_av(report, org_id))
+    {:ok, report}
+  end
+
+  @doc """
   `mix kiln.fields.convert` for a release: move a JSON-in-text custom field's
   values into a `:group` field, in the **running** node
   (docs/field-conversion.md).

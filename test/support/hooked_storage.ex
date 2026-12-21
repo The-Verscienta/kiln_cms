@@ -8,10 +8,13 @@ defmodule KilnCMS.Test.HookedStorage do
   `:fetch`, `:fetch_range`, `:fetch_private_range`, `:store`, `:delete`
   and `:delete_private`. A hook is either
 
-    * `{:error, reason}`, returned in place of the call, or
+    * `{:error, reason}`, returned in place of the call,
     * a 0- or 1-arity function (given the key), run before the Local call.
       For `:store` it runs **after** the store, so a test can act at the
-      moment the bytes have landed.
+      moment the bytes have landed, or
+    * `{:before, fun}`, a 1-arity function run before the Local call (for
+      `:store` too); an `{:error, reason}` from it is returned in place of
+      the call.
 
   An operation with no hook is the Local adapter's. The hooks live in the
   app env, which is VM-global, so a test using this must be `async: false`.
@@ -46,6 +49,10 @@ defmodule KilnCMS.Test.HookedStorage do
       nil ->
         Local.store(key, source_path)
 
+      {:before, fun} ->
+        with result when not is_tuple(result) or elem(result, 0) != :error <- fun.(key),
+             do: Local.store(key, source_path)
+
       fun ->
         result = Local.store(key, source_path)
         run(fun, key)
@@ -78,6 +85,10 @@ defmodule KilnCMS.Test.HookedStorage do
 
       nil ->
         local.()
+
+      {:before, fun} ->
+        with result when not is_tuple(result) or elem(result, 0) != :error <- fun.(key),
+             do: local.()
 
       fun ->
         run(fun, key)

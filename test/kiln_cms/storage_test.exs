@@ -293,6 +293,23 @@ defmodule KilnCMS.StorageTest do
     end
   end
 
+  describe "describe/2 (#3295)" do
+    test "names the store the row records and which copy is meant" do
+      id = Ecto.UUID.generate()
+      org_id = Ecto.UUID.generate()
+      item = %{image_backend: nil, storage_profile_id: nil, org_id: org_id}
+
+      assert Storage.describe(item) == "the operator's store, public copy"
+      assert Storage.describe(item, :private) == "the operator's store, private copy"
+
+      # A profile that no longer resolves is still named.
+      site = Storage.describe(%{item | storage_profile_id: id}, :private)
+      assert site =~ id
+      assert site =~ org_id
+      assert Storage.describe(%{item | image_backend: "gone"}) =~ ~s(image backend "gone")
+    end
+  end
+
   describe "check_writable/0 (#1529)" do
     test "creates missing directories and passes when both are writable", ctx do
       File.rm_rf!(ctx.root)

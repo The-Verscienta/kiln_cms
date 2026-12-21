@@ -255,6 +255,30 @@ defmodule KilnCMS.Storage do
   def image_backend(%BackendTarget{name: name}), do: name
   def image_backend(_store), do: nil
 
+  @doc """
+  Which store `item`'s file is in, for a log line an operator will act on:
+  the operator's, the site's own (by its storage profile's id) or an image
+  backend, and which `copy` of the file is meant. Read off the row alone, so
+  it also names a store that `locate/1` can no longer resolve, and it never
+  carries an endpoint, a bucket or a credential.
+  """
+  @spec describe(map(), :public | :private) :: String.t()
+  def describe(item, copy \\ :public) when copy in [:public, :private] do
+    store =
+      case item do
+        %{image_backend: name} when is_binary(name) ->
+          "the image backend #{inspect(name)}"
+
+        %{storage_profile_id: id} when is_binary(id) ->
+          "the site's own store (storage profile #{id}, site #{item.org_id})"
+
+        _operators ->
+          "the operator's store"
+      end
+
+    "#{store}, #{copy} copy"
+  end
+
   @spec store(String.t(), String.t(), at()) :: {:ok, String.t()} | {:error, term()}
   def store(key, source_path, at \\ nil),
     do:
