@@ -17,12 +17,13 @@ defmodule KilnCMS.CMS.Changes.EnforceCustomFieldGrants do
       creates ungoverned.
     * **Hidden keys.** A private field the editor's `field_read_grants` hides
       from them (`FieldAccess.hidden_names/3`) cannot be written by them
-      either, on a create or an update.
+      either: sent at all, on a create or an update, it is refused
+      (`refuse_hidden/2`, which `Changes.RestoreHiddenFields` calls ahead of
+      everything that reads the payload).
 
   A write that gives an entry **another type** is held to both types' rules: a
-  custom field must be granted under each, and one the old type hides from the
-  editor can't be sent at all. The stored value is not compared there, as an
-  accepted guess would confirm it.
+  custom field must be granted under each, and one either type hides from the
+  editor can't be sent.
 
   A restricted editor also may not run `:restore_version` for a type they hold
   a read restriction on: a restore rewrites `custom_fields` wholesale and would
@@ -30,6 +31,10 @@ defmodule KilnCMS.CMS.Changes.EnforceCustomFieldGrants do
   refused it by `EnforceFieldGrants`.)
 
   ## What counts as a change
+
+  For a field the editor may read. A hidden one is never compared, neither with
+  the stored value nor with a default: whatever is sent for it, a blank
+  included, gets the same answer.
 
   Only the keys the editor **supplied**, compared **after coercion** against the
   stored value, the way `KilnCMS.I18n.Validations.SharedFieldsReadOnly` judges a
@@ -134,6 +139,40 @@ defmodule KilnCMS.CMS.Changes.EnforceCustomFieldGrants do
     end
   end
 
+  @doc """
+  Refuses each of the `hidden` fields the write sends, and takes them out of the
+  payload, so that nothing after this (coercion, the unique check, a comparison)
+  answers for their values.
+  """
+  @spec refuse_hidden(Ash.Changeset.t(), [String.t()]) :: Ash.Changeset.t()
+  def refuse_hidden(changeset, hidden) do
+    case Enum.filter(hidden, &(&1 in sent(changeset))) do
+      [] -> changeset
+      names -> names |> Enum.reduce(leave_out(changeset, names), &add_violation(&2, [&1]))
+    end
+  end
+
+  # What was cast from the input as well: Ash drops a change equal to the data.
+  defp sent(changeset) do
+    for %{} = fields <- [
+          Map.get(changeset.attributes, :custom_fields),
+          Map.get(changeset.casted_attributes, :custom_fields)
+        ],
+        key <- Map.keys(fields),
+        do: to_string(key)
+  end
+
+  defp leave_out(changeset, names) do
+    case Ash.Changeset.fetch_change(changeset, :custom_fields) do
+      {:ok, %{} = fields} ->
+        rest = Map.reject(fields, fn {key, _value} -> to_string(key) in names end)
+        Ash.Changeset.force_change_attribute(changeset, :custom_fields, rest)
+
+      _not_changed ->
+        changeset
+    end
+  end
+
   # A restore force-changes the whole map; nothing key-wise can scope it.
   defp enforce(%{action: %{name: :restore_version}} = changeset, %{read: read}, _context)
        when is_list(read) do
@@ -154,17 +193,15 @@ defmodule KilnCMS.CMS.Changes.EnforceCustomFieldGrants do
     end
   end
 
-  # The payload is in the new type's fields, so those say what it changes. Judged
-  # by what was sent, not by `judged?/1`: a right guess leaves the map as it was.
-  # The new type's own rule may have refused a path already.
+  # The payload is in the new type's fields, so those say what it changes. The
+  # new type's own rule may have refused a path already.
   defp enforce_old(changeset, old, context) do
-    if supplied(changeset) != [] and (old.per_key? or old.hidden != []) do
+    if judged?(changeset) and (old.per_key? or old.hidden != []) do
       type_id = Ash.Changeset.get_attribute(changeset, :type_definition_id)
       new = ApplyCustomFields.definitions(changeset.resource, type_id, changeset.to_tenant)
-      sent = for name <- supplied(changeset), name in old.hidden, do: [name]
 
-      (sent ++ changed_paths(changeset, %{old | definitions: new}, context))
-      |> Enum.uniq()
+      changeset
+      |> changed_paths(%{old | definitions: new}, context)
       |> Enum.reject(&allowed?(&1, old))
       |> Enum.map(&violation/1)
       |> Enum.reject(&already?(changeset, &1))

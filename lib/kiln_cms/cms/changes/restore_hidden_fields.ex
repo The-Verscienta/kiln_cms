@@ -17,6 +17,9 @@ defmodule KilnCMS.CMS.Changes.RestoreHiddenFields do
   working copy's held `custom_fields`, so the editor's save leaves them
   byte-identical in the row and in the version diff.
 
+  Before that, a hidden field the payload names is refused and taken out of it
+  (`Changes.EnforceCustomFieldGrants.refuse_hidden/2`), on a create too.
+
   The values come from a fresh read of the row (the one narrow
   `authorize?: false` read `Changes.FoldWorkingCopy` also makes: the row the
   caller's write was already authorized for, selecting two columns, none of it
@@ -57,7 +60,7 @@ defmodule KilnCMS.CMS.Changes.RestoreHiddenFields do
       :editor ->
         case hidden(changeset, actor) do
           [] -> changeset
-          names -> restore(changeset, names)
+          names -> changeset |> EnforceCustomFieldGrants.refuse_hidden(names) |> restore(names)
         end
 
       _below_editor ->
@@ -65,18 +68,22 @@ defmodule KilnCMS.CMS.Changes.RestoreHiddenFields do
     end
   end
 
+  # Nothing is stored yet.
+  def change(%{action_type: :create} = changeset, _opts, %{actor: %{} = actor}),
+    do: EnforceCustomFieldGrants.refuse_hidden(changeset, hidden_now(changeset, actor))
+
   def change(changeset, _opts, _context), do: changeset
 
   # The restriction is the new type's when the write changes the type, but the
   # record was served under the old one's.
-  defp hidden(changeset, actor) do
-    now =
-      case EnforceCustomFieldGrants.restriction(changeset, actor) do
-        %{hidden: hidden} -> hidden
-        nil -> []
-      end
+  defp hidden(changeset, actor),
+    do: Enum.uniq(hidden_now(changeset, actor) ++ LeaveOldTypeFields.hidden(changeset, actor))
 
-    Enum.uniq(now ++ LeaveOldTypeFields.hidden(changeset, actor))
+  defp hidden_now(changeset, actor) do
+    case EnforceCustomFieldGrants.restriction(changeset, actor) do
+      %{hidden: hidden} -> hidden
+      nil -> []
+    end
   end
 
   # A `can?` probe (the MCP tool list, a policy-driven control) builds this

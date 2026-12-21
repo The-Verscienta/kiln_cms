@@ -2931,8 +2931,8 @@ defmodule KilnCMS.CMS.Content do
           # leading indentation is a code block, not noise.
           argument :body_markdown, :string, constraints: [trim?: false, allow_empty?: true]
           change KilnCMS.CMS.Changes.ApplyBlocksInput
-          # The hidden custom fields' stored values go back under the record
-          # this write is built on (#2281). BEFORE the change that reads them.
+          # Refuses a custom field hidden from the writer (#2281). BEFORE the
+          # change that reads the payload.
           change KilnCMS.CMS.Changes.RestoreHiddenFields
           change KilnCMS.CMS.Changes.ApplyCustomFields
           # Refuses a value for a field that is being renamed, reshaped or

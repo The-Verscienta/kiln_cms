@@ -129,6 +129,77 @@ defmodule KilnCMSWeb.CustomFieldConsoleTest do
       assert reread.custom_fields["secret"] == @canary
     end
 
+    test "a restricted editor's edits to a live page leave the hidden value alone", ctx do
+      CMS.publish_page!(ctx.page, actor: ctx.admin)
+
+      {:ok, lv, _html} =
+        live(log_in(ctx.conn, ctx.restricted), ~p"/editor/content/page/#{ctx.page.id}")
+
+      lv
+      |> form("#page-editor", %{"form" => %{"custom_fields" => %{"notes" => "held"}}})
+      |> render_change()
+
+      lv |> form("#page-editor") |> render_submit()
+
+      held = CMS.get_page!(ctx.page.id, actor: ctx.admin).working_fields["custom_fields"]
+      assert %{"notes" => "held", "secret" => @canary} = held
+    end
+
+    # The open page still shows the input of a field that was hidden since. What
+    # it posts for it is left out, and the rest is saved.
+    test "a page opened before the field was hidden still saves", ctx do
+      for {state, save} <- [draft: :submit, draft: :autosave, live: :submit] do
+        secret!(ctx, false)
+        page = page!(ctx, state)
+
+        {:ok, lv, _html} =
+          live(log_in(build_conn(), ctx.restricted), ~p"/editor/content/page/#{page.id}")
+
+        assert has_element?(lv, "#custom-field-secret")
+        # Typed before, so the form holds it already, and again after.
+        type(lv, %{"notes" => "first", "secret" => "TYPED"})
+        secret!(ctx, true)
+        type(lv, %{"notes" => "changed", "secret" => "TYPED"})
+
+        if save == :submit,
+          do: lv |> form("#page-editor") |> render_submit(),
+          else: send(lv.pid, :autosave)
+
+        render(lv)
+        saved = CMS.get_page!(page.id, actor: ctx.admin)
+
+        fields =
+          if state == :live, do: saved.working_fields["custom_fields"], else: saved.custom_fields
+
+        assert %{"notes" => "changed", "secret" => @canary} = fields
+        refute has_element?(lv, "#custom-field-secret")
+      end
+    end
+
+    defp type(lv, fields),
+      do: lv |> form("#page-editor", %{"form" => %{"custom_fields" => fields}}) |> render_change()
+
+    defp secret!(ctx, private?) do
+      :page
+      |> CMS.field_definitions_for!(actor: ctx.admin)
+      |> Enum.find(&(&1.name == "secret"))
+      |> CMS.update_field_definition!(%{private: private?}, actor: ctx.admin)
+    end
+
+    defp page!(ctx, state) do
+      page =
+        CMS.create_page!(
+          %{
+            title: "Opened #{uniq()}",
+            slug: "opened-#{uniq()}",
+            custom_fields: %{"notes" => "n", "secret" => @canary}
+          },
+          actor: ctx.admin
+        )
+
+      if state == :live, do: CMS.publish_page!(page, actor: ctx.admin), else: page
+    end
+
     test "a field the write grant does not name is read-only, with a hint", ctx do
       editor = seed(:editor, %{field_grants: %{"page" => ["custom_fields.notes"]}})
 
