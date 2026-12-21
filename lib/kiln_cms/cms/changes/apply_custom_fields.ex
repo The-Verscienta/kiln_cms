@@ -661,7 +661,8 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
         &accumulate(&1, supplied, existing, {read_opts, mode, check?}, &2, refs)
       )
 
-    {cleaned, errors} = apply_computed(computed, changeset, cleaned, errors)
+    {cleaned, errors} =
+      apply_computed(computed, changeset, cleaned, errors, PrivateFields.names(defs))
 
     # After the formulas, so none of them reads a held value (#2605).
     {cleaned, errors} = hold(held, changeset, supplied, mode, {cleaned, errors})
@@ -823,7 +824,10 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
     {held_values, defined} = Map.split(defined, Enum.map(held, & &1.name))
 
     editable = Map.drop(defined, Enum.map(computed, & &1.name))
-    {cleaned, errors} = apply_computed(computed, changeset, editable, [])
+
+    {cleaned, errors} =
+      apply_computed(computed, changeset, editable, [], PrivateFields.names(defs))
+
     cleaned = Map.merge(cleaned, held_values)
 
     if cleaned == stored and errors == [] do
@@ -848,7 +852,7 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   # type, bricking it until an admin edits the definition.
   # `Validations.ComputeExpression` refuses `required` on a computed definition
   # up front so the option can't be set in the first place.
-  defp apply_computed([], _changeset, cleaned, errors), do: {cleaned, errors}
+  defp apply_computed([], _changeset, cleaned, errors, _private), do: {cleaned, errors}
 
   #
   # In dependency order (`Computed.derive/3`), so a formula over another
@@ -856,24 +860,14 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   #
   # A private field (#2044) is out of the formulas' sight: a computed value is
   # delivered, so one derived from a private value would publish it. The
-  # private values are put back for storage, untouched.
-  defp apply_computed(defs, changeset, cleaned, errors) do
-    private =
-      Map.take(cleaned, PrivateFields.names_for(written_document(changeset), changeset.to_tenant))
-
-    visible = Map.drop(cleaned, Map.keys(private))
+  # private values are put back for storage, untouched. `private` comes from the
+  # definitions this write read, not the cached names: what a formula derives is
+  # stored, so a cache that is behind would outlive its bust here.
+  defp apply_computed(defs, changeset, cleaned, errors, private) do
+    {private, visible} = Map.split(cleaned, private)
     context = KilnCMS.CMS.Computed.Context.from_changeset(changeset, visible)
 
     {defs |> KilnCMS.CMS.Computed.derive(context, visible) |> Map.merge(private), errors}
-  end
-
-  # The record a changeset writes, as `PrivateFields.names_for/2` reads it: an
-  # entry being created carries its type definition on the changeset only.
-  defp written_document(changeset) do
-    case Ash.Changeset.get_attribute(changeset, :type_definition_id) do
-      id when is_binary(id) -> Map.put(changeset.data, :type_definition_id, id)
-      _ -> changeset.data
-    end
   end
 
   # The definitions in scope: a compiled content type's (by its type atom) or,

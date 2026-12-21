@@ -305,8 +305,10 @@ defmodule KilnCMS.Firing.PointInTime do
         # `:as_stored` — the replayed `custom_fields` are what this document
         # actually carried at `as_of`. Recomputing them would derive from
         # today's formulas, and projecting onto today's field definitions
-        # would add fields defined since and drop fields since deleted, making
-        # the historical artifact assert values that were never live then.
+        # would lose a field renamed since, making the historical artifact
+        # assert values that were never live then. Today's definitions decide
+        # only what an anonymous reader may be shown of them
+        # (`KilnCMS.CMS.PrivateFields.drop_from_snapshot/3`).
         # `fragments: as_of` for the same reason (#917). `Fragments.expand/3`
         # otherwise reads the target's *current* published blocks, so a
         # historical read returned the fragment as edited today — or an empty

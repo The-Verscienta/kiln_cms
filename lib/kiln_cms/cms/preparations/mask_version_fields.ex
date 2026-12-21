@@ -20,7 +20,8 @@ defmodule KilnCMS.CMS.Preparations.MaskVersionFields do
   on its own drafts (`Checks.DraftWriteOwnDrafts`, #3341 serves it over
   `/mcp`). It gets what `Preparations.MaskPrivateFields` and
   `Preparations.MaskUnreadableReferences` leave it on the document itself:
-  every private field dropped from `changes` (`PrivateFields.all/1`), and each
+  only the public fields kept in `changes`, under the names they have or once
+  had (`PrivateFields.snapshot_names/2`), and each
   `:reference` snapshot shown only when the key may read its target
   (`Checks.LinkEndsReadable.readable_labels/4`). It also does not learn
   other people's account ids: `user_id` is kept only when it is the key's own
@@ -95,16 +96,20 @@ defmodule KilnCMS.CMS.Preparations.MaskVersionFields do
   defp mask_private(versions, actor, version_module) do
     org_id = versions |> List.first() |> Map.get(:org_id)
     scopes = scopes(versions, source_resource(version_module))
-    private = PrivateFields.all(org_id)
+
+    public =
+      scopes
+      |> Map.values()
+      |> Enum.uniq()
+      |> Map.new(fn {scope, _type} -> {scope, PrivateFields.snapshot_names(org_id, scope)} end)
 
     versions =
       Enum.map(versions, fn version ->
         {scope, _type} = Map.fetch!(scopes, version.version_source_id)
-        hidden = Map.get(private, scope, [])
 
         %{
           version
-          | changes: HiddenFields.drop_changes(version.changes, hidden),
+          | changes: HiddenFields.keep_changes(version.changes, Map.fetch!(public, scope)),
             user_id: own_user_id(version.user_id, actor)
         }
       end)

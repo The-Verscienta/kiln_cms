@@ -78,7 +78,7 @@ defmodule KilnCMS.CMS.HiddenFields do
   @doc """
   Does `query` filter or sort on the whole `custom_fields` map? The syntactic
   half of `probes_hidden?/3`, for `Preparations.MaskPrivateFields`, which asks
-  the same question of a reader below editor about the site's private fields.
+  the same question of a reader below editor.
   """
   @spec touches_custom_fields?(Ash.Query.t()) :: boolean()
   def touches_custom_fields?(query) do
@@ -214,6 +214,21 @@ defmodule KilnCMS.CMS.HiddenFields do
   end
 
   def drop_changes(changes, _hidden), do: changes
+
+  @doc """
+  The reverse of `drop_changes/2`: a version's `changes` with only the `public`
+  names, in the same two places.
+  """
+  @spec keep_changes(term(), [String.t()]) :: term()
+  def keep_changes(%{} = changes, public) when not is_struct(changes) do
+    changes
+    |> map_value("custom_fields", &PrivateFields.keep(&1, public))
+    |> map_value("working_fields", fn working ->
+      map_value(working, "custom_fields", &PrivateFields.keep(&1, public))
+    end)
+  end
+
+  def keep_changes(changes, _public), do: changes
 
   defp map_value(map, key, fun) do
     case Map.get(map, key) do

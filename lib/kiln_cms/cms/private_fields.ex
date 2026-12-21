@@ -16,6 +16,40 @@ defmodule KilnCMS.CMS.PrivateFields do
     * what is derived from a document for the public: computed fields, slug
       and SEO patterns (`[field:<name>]` reads as empty).
 
+  ## Declared or absent
+
+  Those readers get the keys the type's current definitions **declare** and do
+  not mark private (`public_names_for/2`), never "everything but the private
+  names". A key no definition declares says nothing about whether its value was
+  private, so it is left out like a private one. A field of a type this release
+  does not know (#2605) is declared: its value stays readable unless it is
+  private. Editors and admins read the map as stored.
+
+  A history snapshot keeps the keys of its day, so for one
+  (`drop_from_snapshot/3`) a field's former names (`former_names`, #3371) count
+  as its own: a renamed public field stays readable under its old key, a
+  renamed private one stays private. A name both kinds of field have carried is
+  left out, and so is the value of a field deleted since, whose privacy nothing
+  records any more.
+
+  Only top-level keys are judged. A group's sub-field, an item type's and a
+  link field cannot be private, so the rows and items of a public field are
+  served as stored.
+
+  ## When the cached names are behind
+
+  The names are cached (`all/1`). Between a field's commit and the bust, or
+  until the TTL on a node that missed the broadcast, a reader below editor
+  sees:
+
+    * a field added, renamed or made public: its value missing, until the bust;
+    * a field **made private**, or a private one given a name that was public
+      until then: its value, until the bust. The cache still says that name is
+      public.
+
+  No such reader gets a value under a name the cache does not know, which is
+  what a private field that was just renamed has.
+
   A non-editor cannot probe a value through `custom_filter` / `custom_sort`
   either: naming a private field there is refused as an unknown field.
 
@@ -60,37 +94,60 @@ defmodule KilnCMS.CMS.PrivateFields do
   @doc """
   The private field names of `document`'s own type, from the site's cached
   map (`all/1`) rather than a definitions read — for the paths that run per
-  record in a batch (patterns, feeds, the read mask).
+  record in a batch.
 
   The site is the document's `org_id`, else `tenant` (a read that did not
   select `org_id`), else the default org.
   """
   @spec names_for(struct(), term()) :: [String.t()]
-  def names_for(document, tenant \\ nil) do
-    org_id =
-      case Map.get(document, :org_id) do
-        id when is_binary(id) -> id
-        _ -> KilnCMS.Accounts.org_id(tenant)
-      end
+  def names_for(document, tenant \\ nil),
+    do: names_in(:private, org_id(document, tenant), scope(document))
 
-    Map.get(all(org_id), scope(document), [])
-  end
+  @doc """
+  The names a reader below editor may be given on `document`: declared by its
+  type and not private. Cached and resolved like `names_for/2`.
+  """
+  @spec public_names_for(struct(), term()) :: [String.t()]
+  def public_names_for(document, tenant \\ nil),
+    do: names_in(:public, org_id(document, tenant), scope(document))
 
-  @doc "`values` without `document`'s private fields (`names_for/2`)."
+  @doc """
+  The keys a history snapshot may show a reader below editor: the public
+  fields' names and former names. `scope` is the key `all/1` files a type's
+  fields under.
+  """
+  @spec snapshot_names(Ash.UUID.t(), atom() | Ash.UUID.t()) :: [String.t()]
+  def snapshot_names(org_id, scope), do: names_in(:snapshot, org_id, scope)
+
+  @doc "`values` with only the keys in `names`, whether they are strings or atoms."
+  @spec keep(term(), [String.t()]) :: term()
+  def keep(values, names) when is_map(values) and not is_struct(values),
+    do: Map.filter(values, fn {key, _value} -> to_string(key) in names end)
+
+  def keep(values, _names), do: values
+
+  @doc """
+  `values` as a reader below editor may be given them: only `document`'s
+  declared, non-private fields (`public_names_for/2`).
+  """
   @spec drop_for(term(), struct(), term()) :: term()
   def drop_for(values, document, tenant \\ nil)
 
   # Nothing to drop, so nothing to look up: an empty map costs no read.
   def drop_for(values, _document, _tenant) when values == %{}, do: values
 
-  def drop_for(values, document, tenant) when is_map(values) and not is_struct(values) do
-    case names_for(document, tenant) do
-      [] -> values
-      names -> Map.drop(values, names)
-    end
-  end
+  def drop_for(values, document, tenant) when is_map(values) and not is_struct(values),
+    do: keep(values, public_names_for(document, tenant))
 
   def drop_for(values, _document, _tenant), do: values
+
+  @doc """
+  `drop_for/3` for the values `document` held at some moment in the past, whose
+  keys are the field names of that day (`snapshot_names/2`).
+  """
+  @spec drop_from_snapshot(term(), struct(), term()) :: term()
+  def drop_from_snapshot(values, document, tenant \\ nil),
+    do: keep(values, snapshot_names(org_id(document, tenant), scope(document)))
 
   @doc """
   Every private field on the site, keyed by its owner: a compiled type's atom,
@@ -102,7 +159,14 @@ defmodule KilnCMS.CMS.PrivateFields do
   private", and a field made private is private on the next read.
   """
   @spec all(Ash.UUID.t()) :: %{optional(atom() | Ash.UUID.t()) => [String.t()]}
-  def all(org_id) do
+  def all(org_id), do: registry(org_id).private
+
+  defp names_in(kind, org_id, scope),
+    do: org_id |> registry() |> Map.fetch!(kind) |> Map.get(scope, [])
+
+  # Every kind of name in one entry, from one read: a second key could be a
+  # definition write apart from the first.
+  defp registry(org_id) do
     if ContentTypes.cache_registry?() do
       Cache.fetch(Cache.private_fields_key(org_id), @ttl, fn -> load(org_id) end)
     else
@@ -110,18 +174,18 @@ defmodule KilnCMS.CMS.PrivateFields do
     end
   end
 
-  # A field of a type this release does not know (#2605) is private all the
-  # same: `private` does not depend on the type, and its value is still
-  # stored. Left out of this read, it would be served to everyone below editor.
+  # A field of a type this release does not know (#2605) is declared, and
+  # private or not, all the same: `private` does not depend on the type, and
+  # its value is still stored.
   defp load(org_id) do
     KilnCMS.CMS.list_field_definitions!(
       query: [
         filter: [
-          private: true,
           link_of_id: [is_nil: true],
           group_of_id: [is_nil: true],
           flex_of_id: [is_nil: true]
-        ]
+        ],
+        select: [:name, :former_names, :private, :content_type, :type_definition_id]
       ],
       actor: KilnCMS.CMS.Housekeeping.system(:cms_registry),
       authorize_with: :error,
@@ -129,12 +193,39 @@ defmodule KilnCMS.CMS.PrivateFields do
       context: KilnCMS.CMS.FieldDefinition.all_types_context()
     )
     |> Enum.reject(&KilnCMS.CMS.FieldDefinition.orphaned?/1)
-    |> Enum.group_by(&owner/1, & &1.name)
-    |> Map.new(fn {owner, names} -> {owner, Enum.uniq(names)} end)
+    |> Enum.group_by(&owner/1)
+    |> Enum.reduce(%{private: %{}, public: %{}, snapshot: %{}}, &file/2)
   end
+
+  defp file({owner, definitions}, registry) do
+    {private, public} = Enum.split_with(definitions, & &1.private)
+    private_names = private |> Enum.map(& &1.name) |> Enum.uniq()
+    public_names = public |> Enum.map(& &1.name) |> Enum.uniq()
+
+    # `all/1` lists only the types that have a private field.
+    registry =
+      if private_names == [],
+        do: registry,
+        else: put_in(registry, [:private, owner], private_names)
+
+    registry
+    |> put_in([:public, owner], public_names -- private_names)
+    |> put_in([:snapshot, owner], Enum.uniq(ever_named(public)) -- ever_named(private))
+  end
+
+  # `--` takes one occurrence per element, so its left side is unique above.
+  defp ever_named(definitions),
+    do: Enum.flat_map(definitions, &[&1.name | &1.former_names || []])
 
   defp owner(%{type_definition_id: nil, content_type: type}), do: type
   defp owner(%{type_definition_id: id}), do: id
+
+  defp org_id(document, tenant) do
+    case Map.get(document, :org_id) do
+      id when is_binary(id) -> id
+      _ -> KilnCMS.Accounts.org_id(tenant)
+    end
+  end
 
   # A dynamic entry's fields belong to its type definition; a compiled
   # document's to its type.
