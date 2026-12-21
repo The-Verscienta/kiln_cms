@@ -1043,7 +1043,10 @@ defmodule KilnCMS.CMS.FieldSync do
     # A deleted parent takes its children along; their own rows are not
     # reported as separate deletions of data.
     blocked =
-      for %{blocked: reason} = op <- ops, reason, do: %{path: op.path, reason: reason}
+      for %{blocked: reason} = op <- ops, reason do
+        # What a type change would lose, for a screen that words it itself.
+        Map.merge(%{path: op.path, reason: reason}, Map.take(op, [:loss]))
+      end
 
     %{
       dry_run?: not apply?,
@@ -1069,7 +1072,8 @@ defmodule KilnCMS.CMS.FieldSync do
       case SyncFieldValues.loss(from, to) do
         {:ok, lost} ->
           limits = %{"remove_at_most" => lost.removed, "rewrite_at_most" => lost.rewritten}
-          Map.merge(op, %{blocked: retype_loss(lost), limits: limits})
+          loss = Map.take(lost, [:removed, :rewritten, :documents, :trashed])
+          Map.merge(op, %{blocked: retype_loss(lost), limits: limits, loss: loss})
 
         {:error, reason} ->
           Map.merge(op, %{

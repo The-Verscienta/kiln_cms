@@ -319,7 +319,8 @@ defmodule KilnCMS.FixturePlugin.FieldTypes.Exploding do
   proves the rescue is still there.
 
   A test that needs a broken or a changing `cast/2` puts a function under
-  `cast_key/0` in the process that will cast (#3881).
+  `cast_key/0` in its own process, which casts itself or is a caller of the one
+  that does (#3881).
   """
   use Kiln.FieldType
 
@@ -328,10 +329,19 @@ defmodule KilnCMS.FixturePlugin.FieldTypes.Exploding do
 
   @impl Kiln.FieldType
   def cast(value, _definition) do
-    case Process.get(cast_key()) do
+    case Enum.find_value([self() | Process.get(:"$callers", [])], &cast_of/1) do
       nil -> {:ok, to_string(value)}
       cast -> cast.(value)
     end
+  end
+
+  defp cast_of(pid) when pid == self(), do: Process.get(cast_key())
+
+  defp cast_of(pid) do
+    with {:dictionary, held} <- Process.info(pid, :dictionary),
+         {_key, cast} <- List.keyfind(held, cast_key(), 0),
+         do: cast,
+         else: (_none -> nil)
   end
 
   @impl Kiln.FieldType

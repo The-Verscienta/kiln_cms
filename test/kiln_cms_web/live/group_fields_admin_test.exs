@@ -234,6 +234,8 @@ defmodule KilnCMSWeb.GroupFieldsAdminTest do
       |> element(edit)
       |> render_submit(%{"link_field" => %{"field_type" => "string", "widget" => "buttons"}})
 
+      render_async(lv)
+
       assert [%{field_type: :string, widget: nil}] = subs(ctx.group)
     end
 
