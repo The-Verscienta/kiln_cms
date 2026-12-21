@@ -7869,7 +7869,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
     names = UnsavedList.form_names(list)
 
     socket =
-      if names == MapSet.new() and list.texts == %{},
+      if only?(names, []) and list.texts == %{},
         do: socket,
         else: replay(socket, params, event, list, names)
 
@@ -7886,10 +7886,14 @@ defmodule KilnCMSWeb.ContentEditorLive do
       stale_conflict?(event, socket) and names != :all -> hold_replayed(replayed, event)
       same_as_saved?(replayed) -> socket
       not stale_form?(event, socket) -> mark_replayed(replayed, names)
-      names == MapSet.new([list.focused]) and list.texts == %{} -> socket
+      only?(names, [list.focused]) and list.texts == %{} -> socket
       true -> hold_replayed(replayed, event)
     end
   end
+
+  # Are the unsaved names (`UnsavedList.form_names/1`) just these?
+  defp only?(:all, _these), do: false
+  defp only?(names, these), do: MapSet.equal?(names, MapSet.new(these))
 
   defp put_replayed(socket, params, event, list, names) do
     socket = socket |> stage_children(event["col_child"], names) |> stage_texts(list.texts)
