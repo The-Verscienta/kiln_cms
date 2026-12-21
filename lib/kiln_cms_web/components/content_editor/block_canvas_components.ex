@@ -16,8 +16,7 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
       block_type_string: 1,
       item_row_maps: 1,
       nested_field_value: 2,
-      nested_fields_for: 1,
-      to_int: 1
+      nested_fields_for: 1
     ]
 
   import KilnCMSWeb.ContentEditor.Shared
@@ -1390,7 +1389,9 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
           was `selected` and the browser showed the first — H1 — while delivery
           renders `h2`, because `Blocks.Heading.clamp/1` falls back to its default.
           Harmless while the control was inert; a lie now that it works. --%>
-          <option :for={n <- 1..6} value={n} selected={child_heading_level(@child) == n}>H{n}</option>
+          <option :for={n <- 1..6} value={n} selected={nested_field_value(@child, "level") == n}>
+            H{n}
+          </option>
         </select>
       </label>
     </div>
@@ -1421,19 +1422,6 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
       text
     else
       _none -> label
-    end
-  end
-
-  # The level the select must show: what `KilnCMS.Blocks.Heading` will render,
-  # not what happens to be stored. Anything outside 1..6 — including a missing
-  # or unparseable value — resolves to the same default that block clamps to, so
-  # the control and the published page cannot disagree.
-  @heading_default_level 2
-
-  defp child_heading_level(child) do
-    case to_int(child["level"]) do
-      n when n in 1..6 -> n
-      _out_of_range -> @heading_default_level
     end
   end
 end

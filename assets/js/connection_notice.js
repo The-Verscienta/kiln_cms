@@ -21,7 +21,9 @@
 // A third notice, #undecided-notice, is about a line that works: the server can't
 // tell whether the person may still be here and takes nothing in until it can
 // (`KilnCMSWeb.RoleExpiry`). Shown from here because a patch would draw the page
-// over what was typed. The page that comes after has it hidden.
+// over what was typed. The page that comes after has it hidden. No upload starts
+// while it is up (`holdUploads`): LiveView draws the page for one, and that puts
+// every field but the focused one back to what the server has.
 
 // A browser test may shorten this through `window.__lineTiming.notice` before
 // the page scripts run, like the liveness clock (liveness.js).
@@ -42,6 +44,52 @@ export function troubleOf(main) {
 // trouble without a break. On its own so the rule reads without a browser.
 export function noticeFor(trouble, troubledMs, grace = GRACE_MS) {
   return trouble && troubledMs >= grace ? trouble : null
+}
+
+const undecidedNotice = () => document.getElementById("undecided-notice")
+
+// Whether an upload must wait, saying why again if so: put back in its place,
+// the text is read out once more, and it blinks for who can see it.
+export function uploadMustWait() {
+  const el = undecidedNotice()
+  if (!el || el.hidden) return false
+  el.replaceChildren(...el.childNodes)
+  el.animate?.([{opacity: 0.2}, {opacity: 1}], 400)
+  return true
+}
+
+const isFileInput = el => el instanceof HTMLInputElement && el.type === "file"
+
+// Ahead of LiveView, which listens on the window too, but on the way back up.
+// Pictures for the text of a page come another way (body_image_uploader.js).
+function holdUploads() {
+  const hold = e => {
+    e.preventDefault()
+    e.stopImmediatePropagation()
+  }
+  window.addEventListener("click", e => {
+    if (isFileInput(e.target) && uploadMustWait()) hold(e)
+  }, true)
+
+  // From a file dialog that was open already.
+  for (const type of ["input", "change"]) {
+    window.addEventListener(type, e => {
+      if (!isFileInput(e.target) || !e.target.files.length || !uploadMustWait()) return
+      hold(e)
+      e.target.value = ""
+    }, true)
+  }
+
+  window.addEventListener("drop", e => {
+    const zone = e.target instanceof Element && e.target.closest("[phx-drop-target]")
+    if (!zone || !e.dataTransfer?.files.length || !uploadMustWait()) return
+    // LiveView still has to end the drag, and takes no files for a disabled
+    // input.
+    const input = document.getElementById(zone.getAttribute("phx-drop-target"))
+    if (!input || input.disabled) return
+    input.disabled = true
+    setTimeout(() => (input.disabled = false))
+  }, true)
 }
 
 export function watchConnectionNotices(liveSocket) {
@@ -107,11 +155,12 @@ export function watchConnectionNotices(liveSocket) {
   }
 
   const undecided = on => {
-    const el = document.getElementById("undecided-notice")
+    const el = undecidedNotice()
     if (el) el.hidden = !on
   }
   window.addEventListener("phx:kiln:undecided", () => undecided(true))
   window.addEventListener("phx:kiln:decided", () => undecided(false))
+  holdUploads()
 
   document.addEventListener("click", e => {
     const button = e.target instanceof Element && e.target.closest("[data-connection-retry]")

@@ -8077,12 +8077,14 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # This process's own page sends the form again too, after a time in which
   # nothing was taken in (`resend_event/1`). It is the later state of the form
   # held here, so it is taken as it is, text that is back at the saved value
-  # included; and the panels are still open.
+  # included; and the panels are still open. With nothing unsaved here or there
+  # nothing is taken: a value nobody touched can differ from the record's, as
+  # the browser changes line breaks.
   defp recover_form(socket, %{"form" => params} = event, list) do
     names = UnsavedList.form_names(list)
 
     socket =
-      if only?(names, []) and list.texts == %{} and not own_page?(event, socket),
+      if only?(names, []) and list.texts == %{} and nothing_to_take_back?(event, socket),
         do: socket,
         else: replay(socket, params, event, list, names)
 
@@ -8090,6 +8092,12 @@ defmodule KilnCMSWeb.ContentEditorLive do
     |> assign(:replayed?, true)
     |> take_change_note(event)
     |> tell_not_replayed(params, list, names, own_page?(event, socket))
+  end
+
+  defp nothing_to_take_back?(event, %{assigns: assigns} = socket) do
+    not own_page?(event, socket) or
+      (assigns.save_state == :saved and not assigns.settings_dirty? and
+         not page_in_conflict?(event, socket, MapSet.new()))
   end
 
   defp own_page?(event, %{assigns: %{form_nonce: nonce}}),
