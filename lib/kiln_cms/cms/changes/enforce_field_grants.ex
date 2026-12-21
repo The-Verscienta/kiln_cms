@@ -50,7 +50,7 @@ defmodule KilnCMS.CMS.Changes.EnforceFieldGrants do
       # The RECORD's type, not its module: every dynamic type shares `Entry`,
       # so asking the module returns "entry" for all of them and a per-type
       # grant reads as no grant at all (#927).
-      type = KilnCMS.CMS.ContentTypes.type_name_for(changeset)
+      type = KilnCMS.CMS.ContentTypes.grant_key(changeset)
 
       case Scoping.field_grant(actor, changeset, type) do
         nil -> changeset

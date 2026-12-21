@@ -1536,7 +1536,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # the opposite direction. The per-card accept re-checks with this.
   defp field_granted?(record, actor, org, field) do
     if Scoping.effective_tier(actor, org) == :editor do
-      case Scoping.field_grant(actor, org, ContentTypes.type_name_for(record)) do
+      case Scoping.field_grant(actor, org, ContentTypes.grant_key(record)) do
         nil -> true
         allowed -> field in allowed
       end
@@ -4716,7 +4716,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
 
   defp restore_field_grant?(record, actor, org) do
     Scoping.effective_tier(actor, org) == :editor and
-      Scoping.field_grant(actor, org, ContentTypes.type_name_for(record)) != nil
+      Scoping.field_grant(actor, org, ContentTypes.grant_key(record)) != nil
   end
 
   # What the restore would do, as the same `RestoreVersion.plan/3` the action

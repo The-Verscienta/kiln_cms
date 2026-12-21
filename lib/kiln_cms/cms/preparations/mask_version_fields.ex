@@ -38,7 +38,7 @@ defmodule KilnCMS.CMS.Preparations.MaskVersionFields do
   the shared entry tier the `type_definition_id` the entry had when the version
   was written, read from its history: an entry can change type, and a name both
   types share can be private in the first. Grants go by a type's name, so where
-  the type then is archived or unknown, an editor under any read restriction gets
+  the type then can't be named, an editor under any read restriction gets
   the version without its custom fields.
   """
   use Ash.Resource.Preparation
@@ -199,9 +199,9 @@ defmodule KilnCMS.CMS.Preparations.MaskVersionFields do
     masked
   end
 
-  # Grants are filed under a type's name. For a type that has none any more,
-  # nothing says which fields a restricted editor may read.
-  defp hidden(actor, org_id, _scope, nil),
+  # Grants are filed under a type's name: without it nothing says which fields a
+  # restricted editor may read.
+  defp hidden(actor, org_id, _scope, :unknown),
     do: if(Scoping.field_read_restricted?(actor, org_id), do: :all, else: [])
 
   defp hidden(actor, org_id, scope, type),
@@ -216,8 +216,8 @@ defmodule KilnCMS.CMS.Preparations.MaskVersionFields do
     version_module |> Module.split() |> Enum.drop(-1) |> Module.concat()
   end
 
-  # `{private-field scope, grant key}` per version, the grant key `nil` for a type
-  # the registry does not list: archived, or unknown. A compiled type is one scope
+  # `{private-field scope, grant key}` per version, the grant key `:unknown` where
+  # the type then can't be named. A compiled type is one scope
   # for every version; an entry's depends on the type it had then.
   defp scopes(versions, version_module) do
     source = source_resource(version_module)
@@ -235,11 +235,16 @@ defmodule KilnCMS.CMS.Preparations.MaskVersionFields do
     types = types_over_time(versions, version_module, org_id)
     definition_ids = Map.new(versions, &{&1.id, type_at(types, &1)})
 
-    names = Map.new(ContentTypes.dynamic_all(org_id), &{&1.definition.id, to_string(&1.type)})
+    scopes =
+      definition_ids
+      |> Map.values()
+      |> Enum.uniq()
+      |> Map.new(fn
+        nil -> {nil, {ContentTypes.type_atom(source), :unknown}}
+        id -> {id, {id, ContentTypes.grant_key(id, org_id)}}
+      end)
 
-    Map.new(definition_ids, fn {id, definition_id} ->
-      {id, {definition_id || ContentTypes.type_atom(source), names[definition_id]}}
-    end)
+    Map.new(definition_ids, fn {id, definition_id} -> {id, Map.fetch!(scopes, definition_id)} end)
   end
 
   # Each document's types, latest first, with when it got them. Creation records

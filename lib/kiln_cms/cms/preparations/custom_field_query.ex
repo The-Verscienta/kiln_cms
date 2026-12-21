@@ -299,8 +299,7 @@ defmodule KilnCMS.CMS.Preparations.CustomFieldQuery do
           KilnCMS.CMS.HiddenFields.names_for_scope(actor, org_id, scope, type)
 
         definition_id ->
-          probe = struct(resource, type_definition_id: definition_id, org_id: org_id)
-          type = KilnCMS.CMS.ContentTypes.type_name_for(probe)
+          type = KilnCMS.CMS.ContentTypes.grant_key(definition_id, org_id)
           KilnCMS.CMS.HiddenFields.names_for_scope(actor, org_id, definition_id, type)
       end)
 

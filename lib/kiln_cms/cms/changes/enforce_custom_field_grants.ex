@@ -89,7 +89,7 @@ defmodule KilnCMS.CMS.Changes.EnforceCustomFieldGrants do
   @spec restriction(Ash.Changeset.t(), map()) :: restriction() | nil
   def restriction(changeset, actor) do
     with :editor <- Scoping.effective_tier(actor, changeset),
-         type when is_binary(type) <- ContentTypes.type_name_for(changeset) do
+         type when not is_nil(type) <- ContentTypes.grant_key(changeset) do
       write = Scoping.field_grant(actor, changeset, type)
       read = Scoping.field_read_grant(actor, changeset, type)
       per_key? = FieldAccess.per_key?(write)

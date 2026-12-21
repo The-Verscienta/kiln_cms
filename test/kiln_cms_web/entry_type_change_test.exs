@@ -398,22 +398,90 @@ defmodule KilnCMSWeb.EntryTypeChangeTest do
     end
   end
 
-  test "an archived type's versions show a restricted editor no custom fields", ctx do
-    entry = entry!(ctx.admin, ctx.closed, %{"code" => @canary, "note" => "KEPT"})
-    CMS.update_entry!(entry, %{type_definition_id: ctx.open.id}, actor: ctx.admin)
-    restricted = Ash.Seed.update!(user(:editor), %{field_read_grants: %{ctx.closed.name => []}})
-
-    read = fn actor ->
-      CMS.list_entry_versions!(actor: actor, query: [filter: [version_source_id: entry.id]])
-      |> Enum.map(&Map.get(&1.changes, "custom_fields"))
-      |> inspect()
+  describe "an archived type" do
+    setup ctx do
+      vault = type!(ctx.admin, "vault")
+      for name <- ~w(code note), do: field!(ctx.admin, vault, %{name: name, private: true})
+      grants = %{ctx.closed.name => []}
+      %{vault: vault, restricted: Ash.Seed.update!(user(:editor), %{field_read_grants: grants})}
     end
 
-    refute read.(restricted) =~ @canary
-    CMS.destroy_type_definition!(ctx.closed, actor: ctx.admin)
+    defp archive!(type, ctx), do: CMS.destroy_type_definition!(type, actor: ctx.admin)
 
-    refute read.(restricted) =~ @canary
-    assert read.(ctx.editor) =~ @canary
+    test "hides from an editor what it hid before", ctx do
+      entry = entry!(ctx.admin, ctx.closed, %{"code" => @canary, "note" => "KEPT"})
+      archive!(ctx.closed, ctx)
+
+      assert CMS.get_entry!(entry.id, actor: ctx.restricted).custom_fields == %{"note" => "KEPT"}
+      assert CMS.get_entry!(entry.id, actor: ctx.editor).custom_fields["code"] == @canary
+
+      # Nor is it returned, or overwritten, by a write.
+      saved =
+        entry.id
+        |> CMS.get_entry!(actor: ctx.restricted)
+        |> CMS.update_entry!(%{custom_fields: %{"note" => "NEW"}}, actor: ctx.restricted)
+
+      assert saved.custom_fields == %{"note" => "NEW"}
+      assert stored(entry.id) == %{"code" => @canary, "note" => "NEW"}
+
+      assert {:error, _refused} =
+               CMS.update_entry(saved, %{custom_fields: %{"code" => "MINE"}},
+                 actor: ctx.restricted
+               )
+    end
+
+    test "answers no question about it", ctx do
+      entry = entry!(ctx.admin, ctx.closed, %{"code" => @canary, "note" => "KEPT"})
+      archive!(ctx.closed, ctx)
+
+      whole = [custom_fields: [eq: %{"code" => @canary, "note" => "KEPT"}]]
+      guess = &CMS.list_entries(actor: &1, query: [filter: whole])
+      assert {:ok, [_entry]} = guess.(ctx.editor)
+      assert {:error, _refused} = guess.(ctx.restricted)
+
+      ask = fn actor ->
+        KilnCMS.CMS.Entry
+        |> Ash.Query.for_read(:read, %{custom_filter: %{"code" => %{"eq" => @canary}}},
+          actor: actor,
+          tenant: entry.org_id
+        )
+        |> Ash.Query.filter(type_definition_id == ^ctx.closed.id)
+        |> Ash.read()
+      end
+
+      assert {:ok, [_entry]} = ask.(ctx.editor)
+      assert {:error, _unknown_field} = ask.(ctx.restricted)
+    end
+
+    test "leaves it behind when the entry moves on", ctx do
+      entry = entry!(ctx.admin, ctx.closed, %{"code" => @canary, "note" => "KEPT"})
+      archive!(ctx.closed, ctx)
+
+      entry.id
+      |> CMS.get_entry!(actor: ctx.restricted)
+      |> CMS.update_entry!(%{type_definition_id: ctx.vault.id}, actor: ctx.restricted)
+
+      assert stored(entry.id) == %{"note" => "KEPT"}
+    end
+
+    test "hides it in history, and nothing else", ctx do
+      entry = entry!(ctx.admin, ctx.closed, %{"code" => @canary, "note" => "KEPT"})
+      CMS.update_entry!(entry, %{type_definition_id: ctx.open.id}, actor: ctx.admin)
+
+      read = fn actor ->
+        [actor: actor, query: [filter: [version_source_id: entry.id]]]
+        |> CMS.list_entry_versions!()
+        |> Enum.flat_map(&List.wrap(&1.changes["custom_fields"]))
+      end
+
+      before = read.(ctx.restricted)
+      refute inspect(before) =~ @canary
+      archive!(ctx.closed, ctx)
+
+      assert Enum.sort(read.(ctx.restricted)) == Enum.sort(before)
+      assert inspect(before) =~ "KEPT"
+      assert inspect(read.(ctx.editor)) =~ @canary
+    end
   end
 
   test "an older version of another type is judged by the names of its day", ctx do

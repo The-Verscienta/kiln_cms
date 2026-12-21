@@ -32,7 +32,7 @@ defmodule KilnCMS.CMS.HiddenFields do
   @spec names(map(), struct(), term()) :: [String.t()]
   def names(actor, %{} = document, tenant \\ nil) do
     org_id = org_id(document, tenant)
-    type = ContentTypes.type_name_for(document)
+    type = ContentTypes.grant_key(document)
 
     case Scoping.field_read_grant(actor, org_id, type) do
       nil -> []
@@ -45,7 +45,7 @@ defmodule KilnCMS.CMS.HiddenFields do
   is the key `PrivateFields.all/1` files its fields under (a type atom, or a
   dynamic type's definition id) and `type` its grant key (`ContentTypes`).
   """
-  @spec names_for_scope(map(), Ash.UUID.t(), atom() | Ash.UUID.t(), String.t() | nil) ::
+  @spec names_for_scope(map(), Ash.UUID.t(), atom() | Ash.UUID.t(), String.t() | :unknown | nil) ::
           [String.t()]
   def names_for_scope(actor, org_id, scope, type) do
     case Scoping.field_read_grant(actor, org_id, type) do
@@ -62,7 +62,7 @@ defmodule KilnCMS.CMS.HiddenFields do
   @spec names_among(term(), struct(), [struct()]) :: [String.t()]
   def names_among(actor, %{org_id: org_id} = document, definitions) do
     if is_map(actor) and Scoping.effective_tier(actor, org_id) == :editor do
-      type = ContentTypes.type_name_for(document)
+      type = ContentTypes.grant_key(document)
       read = Scoping.field_read_grant(actor, org_id, type)
       FieldAccess.hidden_names(definitions, read, Scoping.field_grant(actor, org_id, type))
     else
@@ -96,12 +96,11 @@ defmodule KilnCMS.CMS.HiddenFields do
   # exactly those.
   defp restricted_somewhere?(actor, tenant) do
     org_id = Accounts.org_id(tenant)
-    dynamic = Map.new(ContentTypes.dynamic_all(org_id), &{&1.definition.id, to_string(&1.type)})
 
     org_id
     |> PrivateFields.all()
     |> Enum.any?(fn {scope, names} ->
-      type = if is_atom(scope), do: to_string(scope), else: Map.get(dynamic, scope)
+      type = if is_atom(scope), do: to_string(scope), else: ContentTypes.grant_key(scope, org_id)
       read = Scoping.field_read_grant(actor, org_id, type)
       read != nil and restricted(actor, org_id, type, read, names) != []
     end)
@@ -155,8 +154,12 @@ defmodule KilnCMS.CMS.HiddenFields do
 
     if function_exported?(resource, :__kiln_dynamic_entry__, 0) do
       org_id
-      |> ContentTypes.dynamic_all()
-      |> Enum.any?(&(names_for_scope(actor, org_id, &1.definition.id, to_string(&1.type)) != []))
+      |> PrivateFields.all()
+      |> Map.keys()
+      |> Enum.filter(&is_binary/1)
+      |> Enum.any?(
+        &(names_for_scope(actor, org_id, &1, ContentTypes.grant_key(&1, org_id)) != [])
+      )
     else
       names_for_scope(
         actor,

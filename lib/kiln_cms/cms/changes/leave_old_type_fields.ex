@@ -27,6 +27,7 @@ defmodule KilnCMS.CMS.Changes.LeaveOldTypeFields do
   use Ash.Resource.Change
 
   alias KilnCMS.CMS.Changes.ApplyCustomFields
+  alias KilnCMS.CMS.Entry
   alias KilnCMS.CMS.HiddenFields
   alias KilnCMS.CMS.PrivateFields
   alias KilnCMS.CMS.WorkingCopy
@@ -59,9 +60,9 @@ defmodule KilnCMS.CMS.Changes.LeaveOldTypeFields do
         ) :: [String.t()]
   def travelling(changeset, old_id, new, actor, public_names \\ &PrivateFields.public_names/1) do
     old = declared(changeset, old_id)
-    new_id = Ash.Changeset.get_attribute(changeset, :type_definition_id)
     both = Enum.filter(PrivateFields.names(old), &(&1 in PrivateFields.names(new)))
-    shown = hidden(changeset, old_id, old, actor) -- hidden(changeset, new_id, new, actor)
+    given = struct(changeset.resource, given_type(changeset))
+    shown = hidden(changeset, old_id, old, actor) -- HiddenFields.names_among(actor, given, new)
 
     public_names.(old) ++ (both -- shown)
   end
@@ -82,12 +83,25 @@ defmodule KilnCMS.CMS.Changes.LeaveOldTypeFields do
   end
 
   defp hidden(changeset, type_id, definitions, actor) do
-    entry = struct(changeset.resource, org_id: changeset.data.org_id, type_definition_id: type_id)
+    entry = struct(Entry, org_id: changeset.data.org_id, type_definition_id: type_id)
     HiddenFields.names_among(actor, entry, definitions)
   end
 
-  defp declared(changeset, type_id),
-    do: ApplyCustomFields.declared(changeset.resource, type_id, changeset.to_tenant)
+  # A compiled type's document has no type id.
+  defp given_type(changeset) do
+    [
+      org_id: changeset.data.org_id,
+      type_definition_id: Ash.Changeset.get_attribute(changeset, :type_definition_id)
+    ]
+  end
+
+  # A dynamic type's fields, also for a document that was promoted since and is
+  # no entry any more.
+  defp declared(changeset, type_id) do
+    # `declared/3` asks for a function of it, which loads nothing.
+    Code.ensure_loaded!(Entry)
+    ApplyCustomFields.declared(Entry, type_id, changeset.to_tenant)
+  end
 
   defp leave(%{data: data} = changeset, actor) do
     new = declared(changeset, Ash.Changeset.get_attribute(changeset, :type_definition_id))

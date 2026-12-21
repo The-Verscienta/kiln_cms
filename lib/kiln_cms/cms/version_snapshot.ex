@@ -139,6 +139,23 @@ defmodule KilnCMS.CMS.VersionSnapshot do
   end
 
   @doc """
+  The type `source_id` had last, by its whole history: a dynamic type's id, or
+  `nil` for a document that never was an entry. For a promoted document
+  (`KilnCMS.CMS.Promotion`), whose row no longer names it, that is the type its
+  fields come from. Reads the one version that says so.
+  """
+  @spec last_type(module(), term(), keyword()) :: Ash.UUID.t() | nil
+  def last_type(version_module, source_id, opts) do
+    version_module
+    |> Ash.Query.filter(version_source_id == ^source_id)
+    |> Ash.Query.filter(fragment("jsonb_exists(?, 'type_definition_id')", changes))
+    |> Ash.Query.sort(version_inserted_at: :desc, id: :desc)
+    |> Ash.Query.limit(1)
+    |> Ash.read!(opts)
+    |> Enum.find_value(&changes(&1)["type_definition_id"])
+  end
+
+  @doc """
   The state at `up_to`, folding everything at or before that instant.
 
   The timestamp-cursor entry point, for a caller that has a moment rather than a

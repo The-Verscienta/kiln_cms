@@ -240,4 +240,82 @@ defmodule KilnCMS.CMS.PromotionTest do
 
     assert body["custom_fields"] == %{old => "OLD"}
   end
+
+  # The names of an earlier type's day mean what that type declared, and only
+  # history says which type that was.
+  test "a promoted document's versions of another type are judged by that type" do
+    actor = admin()
+    editor = Ash.Seed.update!(admin(), %{role: :editor})
+    [earlier, promoted] = [define_type!(actor), define_type!(actor)]
+    [code, note] = for name <- ~w(code note), do: String.replace("#{name}#{slug()}", "-", "")
+
+    for {type, name, private} <- [
+          {earlier, code, true},
+          {earlier, note, false},
+          {promoted, code, false},
+          {promoted, note, false}
+        ] do
+      CMS.create_field_definition!(
+        %{
+          type_definition_id: type.id,
+          label: "F",
+          field_type: :string,
+          name: name,
+          private: private
+        },
+        actor: actor
+      )
+    end
+
+    entry =
+      ContentTypes.create!(
+        earlier.name,
+        %{title: "First", slug: slug(), custom_fields: %{code => "PRIVATE", note => "ONE"}},
+        actor: actor
+      )
+
+    {:ok, entry} = ContentTypes.transition(earlier.name, "publish", entry, actor: actor)
+    in_earlier = DateTime.utc_now()
+    Process.sleep(5)
+
+    input = %{type_definition_id: promoted.id, custom_fields: %{code => "OWN"}}
+    entry = CMS.update_entry!(entry, input, actor: actor)
+
+    {:ok, entry} = ContentTypes.transition(promoted.name, "unpublish", entry, actor: actor)
+    {:ok, entry} = ContentTypes.transition(promoted.name, "publish", entry, actor: actor)
+    {:ok, _counts} = Promotion.promote!(promoted.name, into: :page)
+    page = CMS.get_page!(entry.id, actor: actor)
+    page = CMS.update_page!(page, %{custom_fields: %{note => "THREE"}}, actor: actor)
+
+    [first, _publish, moved | _] =
+      CMS.list_page_versions!(
+        actor: actor,
+        query: [filter: [version_source_id: entry.id], sort: [version_inserted_at: :asc]]
+      )
+
+    preview =
+      &KilnCMS.CMS.Changes.RestoreVersion.preview(page, &1.id,
+        actor: editor,
+        tenant: page.org_id
+      )
+
+    assert %{custom_fields: %{^note => "ONE"} = fields, dropped: [^code]} = preview.(first)
+    refute Map.has_key?(fields, code)
+
+    # The promoted type's own come back in full.
+    assert %{custom_fields: fields, dropped: []} = preview.(moved)
+    assert fields == %{code => "OWN", note => "ONE"}
+
+    for {as_of, shown} <- [
+          {in_earlier, %{note => "ONE"}},
+          {DateTime.utc_now(), %{code => "OWN", note => "THREE"}}
+        ] do
+      {:ok, body, _at} =
+        KilnCMS.Firing.PointInTime.read(page.org_id, KilnCMS.CMS.Page, page.id, :json, as_of)
+
+      refute inspect(body) =~ "PRIVATE"
+      assert body["custom_fields"][code] == shown[code]
+      assert body["custom_fields"][note]
+    end
+  end
 end

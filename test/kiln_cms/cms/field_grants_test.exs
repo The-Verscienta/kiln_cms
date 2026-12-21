@@ -3,6 +3,7 @@ defmodule KilnCMS.CMS.FieldGrantsTest do
   use KilnCMS.DataCase, async: true
 
   alias KilnCMS.Accounts.Organization
+  alias KilnCMS.Accounts.Scoping
   alias KilnCMS.CMS
 
   require Ash.Query
@@ -412,6 +413,61 @@ defmodule KilnCMS.CMS.FieldGrantsTest do
                KilnCMS.CMS.ContentTypes.update(other_name, entry, %{excerpt: "Fine"},
                  actor: editor
                )
+    end
+
+    # Archiving a type keeps its entries editable, so it keeps the grant too.
+    test "a grant still binds once the type is archived", %{admin: admin, name: name} = ctx do
+      field = %{type_definition_id: ctx.definition.id, label: "F", field_type: :string}
+
+      for key <- ["code", "note"],
+          do: CMS.create_field_definition!(Map.put(field, :name, key), actor: admin)
+
+      entry = entry!(admin, ctx.definition, %{custom_fields: %{"code" => "C", "note" => "N"}})
+      whole = user(:editor, %{field_grants: %{name => ["title"]}})
+      per_key = user(:editor, %{field_grants: %{name => ["title", "custom_fields.note"]}})
+      CMS.destroy_type_definition!(ctx.definition, actor: admin)
+      entry = CMS.get_entry!(entry.id, actor: admin)
+      [version | _] = CMS.list_entry_versions!(actor: admin)
+
+      assert {:ok, entry} = CMS.update_entry(entry, %{title: "Renamed"}, actor: whole)
+
+      for {input, editor} <- [
+            {%{seo_title: "Nope"}, whole},
+            {%{custom_fields: %{"note" => "Nope"}}, whole},
+            {%{custom_fields: %{"code" => "Nope"}}, per_key}
+          ] do
+        assert {:error, %Ash.Error.Invalid{} = error} =
+                 CMS.update_entry(entry, input, actor: editor)
+
+        assert Exception.message(error) =~ "field grant"
+      end
+
+      assert {:ok, _} =
+               CMS.update_entry(entry, %{custom_fields: %{"note" => "Fine"}}, actor: per_key)
+
+      assert {:error, error} =
+               CMS.restore_entry_version(entry, %{version_id: version.id}, actor: whole)
+
+      assert Exception.message(error) =~ "full field access"
+      opts = [actor: whole, tenant: entry.org_id]
+      assert KilnCMS.CMS.ContentCopy.field_grant(entry, opts) == ["title"]
+    end
+
+    test "a type nobody knows restricts an editor with any grant, and no other", ctx do
+      unknown = Ash.UUID.generate()
+      org_id = ctx.definition.org_id
+      restricted = user(:editor, %{field_grants: %{"post" => ["title"]}})
+      unread = user(:editor, %{field_read_grants: %{"post" => []}})
+      open = user(:editor)
+
+      key = KilnCMS.CMS.ContentTypes.grant_key(unknown, org_id)
+      assert key == :unknown
+      assert Scoping.field_grant(restricted, org_id, key) == []
+      assert Scoping.field_read_grant(restricted, org_id, key) == nil
+      assert Scoping.field_grant(unread, org_id, key) == nil
+      assert Scoping.field_read_grant(unread, org_id, key) == []
+      assert Scoping.field_grant(open, org_id, key) == nil
+      assert Scoping.field_read_grant(open, org_id, key) == nil
     end
 
     test "the compiled-type key still resolves", %{admin: admin} do

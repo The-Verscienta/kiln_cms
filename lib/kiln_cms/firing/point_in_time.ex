@@ -306,7 +306,7 @@ defmodule KilnCMS.Firing.PointInTime do
       {:ok, artifacts} =
         history
         |> VersionSnapshot.merge()
-        |> judge_by_type_then(history, stored_at, org_id)
+        |> judge_by_type_then(history, stored_at, {version_module, id, org_id})
         |> build_document(resource, id, org_id)
         # `:as_stored` — the replayed `custom_fields` are what this document
         # actually carried at `as_of`. Recomputing them would derive from
@@ -438,10 +438,18 @@ defmodule KilnCMS.Firing.PointInTime do
   # can be private in the first. A write that changes the type leaves such a
   # value behind (`Changes.LeaveOldTypeFields`); history from before it did can
   # hold one.
-  defp judge_by_type_then(state, history, stored_at, org_id) do
+  #
+  # A promoted document's fields are those of the type it had last
+  # (`VersionSnapshot.last_type/3`), which may be later than the replay's end.
+  defp judge_by_type_then(state, history, stored_at, {version_module, id, org_id}) do
     type_then = VersionSnapshot.value_at(history, "type_definition_id", stored_at)
 
-    if type_then == state["type_definition_id"] do
+    type_now =
+      if is_nil(state["type_definition_id"]) or version_module == KilnCMS.CMS.Entry.Version,
+        do: state["type_definition_id"],
+        else: VersionSnapshot.last_type(version_module, id, history_opts(org_id))
+
+    if type_then == type_now do
       state
     else
       Map.replace_lazy(

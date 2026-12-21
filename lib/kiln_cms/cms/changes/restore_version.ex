@@ -49,7 +49,10 @@ defmodule KilnCMS.CMS.Changes.RestoreVersion do
   has the name now was created belonged to a field deleted since, and whether that
   one was private is recorded nowhere: into a public field it comes back only on an
   admin's restore. So does a value saved before a rename beside another name of the
-  same field: one of the two was another field's.
+  same field: one of the two was another field's. A value saved under a deleted
+  field's name alone does come back into a public field **renamed** to that name
+  since, for anyone who may restore: refusing it would lose a renamed field's own
+  values too, and only an admin can give a field that name.
 
   ## References
 
@@ -211,8 +214,10 @@ defmodule KilnCMS.CMS.Changes.RestoreVersion do
   # Module.concat on a module Kiln already defines (a registered resource or its AshPaperTrail
   # Version twin): no new atom from input.
   # sobelow_skip ["DOS.ModuleConcat"]
+  defp version_module(resource), do: Module.concat(resource, Version)
+
   defp apply_version(changeset, version_id, context) do
-    version_module = Module.concat(changeset.resource, Version)
+    version_module = version_module(changeset.resource)
     source_id = changeset.data.id
     restorable = VersionFields.restorable_fields(changeset.resource)
 
@@ -234,7 +239,7 @@ defmodule KilnCMS.CMS.Changes.RestoreVersion do
          {:ok, state} <- VersionSnapshot.fold_through(history, target) do
       changeset
       |> restore_fields(state, restorable)
-      |> to_current_fields(history, restorable, context)
+      |> to_current_fields(history, restorable, context, read_opts)
       |> apply_custom_field_registry(restorable, context)
       |> revalidate(context)
       |> revalidate_alt_text(context)
@@ -270,11 +275,12 @@ defmodule KilnCMS.CMS.Changes.RestoreVersion do
   # lost-update base moves with both (`WorkingCopy.rebase/5`), as for a rename's
   # own rewrite (`Changes.SyncFieldValues`): the move is never what makes a
   # later publish report a conflict.
-  defp to_current_fields(changeset, history, restorable, context) do
+  defp to_current_fields(changeset, history, restorable, context, read_opts) do
     if :custom_fields in restorable do
       type_id = Ash.Changeset.get_attribute(changeset, :type_definition_id)
       defs = ApplyCustomFields.declared(changeset.resource, type_id, changeset.to_tenant)
-      convert = &to_current_fields(&1, &2, changeset, {type_id, defs, context.actor}, history)
+      judged = {current_type(changeset, history, read_opts), defs, context.actor}
+      convert = &convert(&1, &2, changeset, judged, history)
 
       live_before = Ash.Changeset.get_attribute(changeset, :custom_fields) || %{}
       {live_after, left} = convert.(live_before, "custom_fields")
@@ -292,9 +298,7 @@ defmodule KilnCMS.CMS.Changes.RestoreVersion do
   # field that has the name now, and so is left out:
   #
   #   * saved while the entry was of another type: what an entry leaves behind
-  #     when it changes type (`Changes.LeaveOldTypeFields`). Only an entry has
-  #     had another: a promoted document's old versions name the type its fields
-  #     come from (`KilnCMS.CMS.Promotion`);
+  #     when it changes type (`Changes.LeaveOldTypeFields`);
   #   * saved before the field was created (`younger/3`), or before it was
   #     renamed, beside another of its names (`PrivateFields.ambiguous_names/3`).
   #
@@ -302,12 +306,12 @@ defmodule KilnCMS.CMS.Changes.RestoreVersion do
   # one its value would be published. An admin's restore brings it back: they
   # decide which fields the type has, and one deleted and created again is theirs
   # to call the same.
-  defp to_current_fields(map, attribute, changeset, {type_id, defs, actor}, history) do
+  defp convert(map, attribute, changeset, {type_id, defs, actor}, history) do
     stored_at = VersionSnapshot.changed_at(history, attribute)
     type_then = stored_at && VersionSnapshot.value_at(history, "type_definition_id", stored_at)
     trusted? = is_nil(stored_at) or Scoping.effective_tier(actor, changeset) == :admin
 
-    if is_nil(stored_at) or type_then == type_id or not dynamic?(changeset.resource) do
+    if is_nil(stored_at) or type_then == type_id do
       {map, ambiguous} =
         split_out(
           map,
@@ -334,7 +338,23 @@ defmodule KilnCMS.CMS.Changes.RestoreVersion do
     end
   end
 
-  defp dynamic?(resource), do: function_exported?(resource, :__kiln_dynamic_entry__, 0)
+  # The dynamic type whose fields the record has now: its own, or for a promoted
+  # document the one that was promoted (`KilnCMS.CMS.Promotion`), which only its
+  # history names. No other document's history names a type.
+  defp current_type(changeset, history, read_opts) do
+    cond do
+      function_exported?(changeset.resource, :__kiln_dynamic_entry__, 0) ->
+        Ash.Changeset.get_attribute(changeset, :type_definition_id)
+
+      VersionSnapshot.merge(history)["type_definition_id"] ->
+        changeset.resource
+        |> version_module()
+        |> VersionSnapshot.last_type(changeset.data.id, read_opts)
+
+      true ->
+        nil
+    end
+  end
 
   # The public fields created since `stored_at`: another field had the name then.
   # Unless that is a public field renamed since.
