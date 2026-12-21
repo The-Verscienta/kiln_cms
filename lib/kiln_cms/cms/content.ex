@@ -2999,6 +2999,14 @@ defmodule KilnCMS.CMS.Content do
           # the same draft no longer silently clobber each other — the loser gets
           # a `StaleRecord` error and must reload.
           change optimistic_lock(:lock_version)
+          # The workflow writes (`:publish`, `:unpublish`, …) keep
+          # `lock_version`, so the lock alone would let a struct read before one
+          # of them through, with everything below still judged by its `state`:
+          # the takedown policies (`Checks.LiveOrScheduled`), the gates, and
+          # whether the edit re-fires and is announced. A `scheduled_at` set
+          # since the read is the lock's to catch: a save sets it, and every
+          # save bumps the lock.
+          change KilnCMS.CMS.Changes.StateUnchangedSinceRead
           # Clearing the slug regenerates it from the title — see `:create`.
           # A type's `title_template` owns the title (#2287); BEFORE the slug,
           # which follows it, and before `ApplyCustomFields`.

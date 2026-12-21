@@ -7621,8 +7621,9 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # The peer's write took the lock this session's next save would need, so say
   # so now. Not under active collaboration, where the persister writes this
   # session's text for it and a banner would stop a session that loses
-  # nothing; and not for a write that leaves `lock_version` alone, which this
-  # session's next save does not conflict with.
+  # nothing; and not for a write that leaves `lock_version` alone. This
+  # session's next save does not conflict with a move or Mark reviewed, and one
+  # that a transition does refuse raises the banner then.
   defp conflict_if_locked_out(socket, record) do
     if not collab_active?(socket) and locked_out?(socket, record),
       do: flag_conflict(socket),
