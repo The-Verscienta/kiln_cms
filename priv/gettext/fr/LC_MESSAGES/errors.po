@@ -509,6 +509,11 @@ msgstr "a un type de champ non enregistré"
 msgid "has invalid format"
 msgstr "a un format non valide"
 
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "has items that can't be matched to the stored ones — send each item with its _id"
+msgstr "contient des éléments qui ne correspondent pas à ceux enregistrés : envoyez chaque élément avec son _id"
+
 #: lib/kiln_cms/cms/field_types/key_value.ex
 #, elixir-autogen, elixir-format
 msgid "has more than %{max} pairs"
@@ -518,11 +523,6 @@ msgstr "contient plus de %{max} paires"
 #, elixir-autogen, elixir-format
 msgid "has more than %{max} values"
 msgstr "contient plus de %{max} valeurs"
-
-#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
-#, elixir-autogen, elixir-format
-msgid "has items that can't be matched to the stored ones — send each item with its _id"
-msgstr "contient des éléments qui ne correspondent pas à ceux enregistrés : envoyez chaque élément avec son _id"
 
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex
 #, elixir-autogen, elixir-format
