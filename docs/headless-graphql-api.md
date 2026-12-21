@@ -206,13 +206,19 @@ reads):
   object, or a list beside any operator other than `in`, is an error in
   `errors` naming the operator and the field (`ilike on custom field
   "subtitle" takes one value, not a list`), never a server error.
+- On a field of a plugin's type whose `graphql_kind/1` fails, `customFilter`
+  answers `null`, `contains`, `starts_with` and `ilike`, and refuses to compare
+  the value: `custom field "score" can't be compared by value: its field type
+  failed to say what kind of value it holds`. It is the plugin's fault to fix
+  ([When it fails](extending-content.md#when-graphql_kind1-or-cast2-fails)).
 - A **list of values** (`multiple` on a string, select, number, date, link, …
   field) takes the kind of its items, with the list's meaning: `eq` (contains),
   `notEq` (does not contain), `in` (contains any) and `isNull`. A list of
   integers is `int: {eq: 10}`, a list of dates `date: {in: ["2026-03-01",
   "2026-03-08"]}`; a list of URLs, emails, phone numbers, colours, slugs or
   times is `string`, and a list of a plugin's type takes the kind its
-  `graphql_kind/1` names. A plugin type with no `graphql_kind/1` is refused
+  `graphql_kind/1` names. A plugin type with no `graphql_kind/1`, or
+  one whose `graphql_kind/1` fails, is refused
   (`customWhere does not support a list of json values; use customFilter`).
   Another kind is refused (`custom field "scores" is a
   list of int values, not string; use the int condition`), as is any other
@@ -411,7 +417,7 @@ generated types [below](#generate-types-and-fragments-for-your-site).
   is not a coordinate (a legacy shape) is left out, as for any other kind.
 - `json`, `range`, `key_value`, `link`, `address`, `computed`,
   `datetime_range` and `recurrence` fields, and a plugin type that does not
-  name a GraphQL kind, are `JsonValue`. An address's `value` is its object
+  name a GraphQL kind (or fails to), are `JsonValue`. An address's `value` is its object
   (`{"country": "GB", "postal_code": "SW1A 1AA", …}`).
 - A `flexible` field is a `ListValue` of `FlexibleItemValue`s, one per item in
   the editor's order: `id`, `type` (the item type's name), `settings` (the item
