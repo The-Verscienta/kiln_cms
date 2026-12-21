@@ -18,6 +18,11 @@
 // could not open is reloaded, since a new connection would be refused the same
 // way.
 
+// A third notice, #undecided-notice, is about a line that works: the server can't
+// tell whether the person may still be here and takes nothing in until it can
+// (`KilnCMSWeb.RoleExpiry`). Shown from here because a patch would draw the page
+// over what was typed. The page that comes after has it hidden.
+
 // A browser test may shorten this through `window.__lineTiming.notice` before
 // the page scripts run, like the liveness clock (liveness.js).
 const GRACE_MS = 2500
@@ -66,6 +71,8 @@ export function watchConnectionNotices(liveSocket) {
       return
     }
 
+    // One notice at a time: the outage has its own.
+    undecided(false)
     const now = Date.now()
     if (troubleSince === null) troubleSince = now
     const kind = noticeFor(trouble, now - troubleSince, grace)
@@ -98,6 +105,13 @@ export function watchConnectionNotices(liveSocket) {
       setTimeout(() => (button.disabled = false), 1000)
     })
   }
+
+  const undecided = on => {
+    const el = document.getElementById("undecided-notice")
+    if (el) el.hidden = !on
+  }
+  window.addEventListener("phx:kiln:undecided", () => undecided(true))
+  window.addEventListener("phx:kiln:decided", () => undecided(false))
 
   document.addEventListener("click", e => {
     const button = e.target instanceof Element && e.target.closest("[data-connection-retry]")

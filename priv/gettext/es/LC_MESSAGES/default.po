@@ -33488,6 +33488,11 @@ msgstr "Estaba bloqueado"
 
 #: lib/kiln_cms_web/components/layouts.ex
 #, elixir-autogen, elixir-format
+msgid "We can't check your access right now. Nothing is being saved until we can, so keep this page open."
+msgstr "No podemos comprobar su acceso ahora mismo. No se guarda nada hasta que podamos, así que mantenga esta página abierta."
+
+#: lib/kiln_cms_web/components/layouts.ex
+#, elixir-autogen, elixir-format
 msgid "We can't find the internet"
 msgstr "No encontramos conexión a Internet"
 

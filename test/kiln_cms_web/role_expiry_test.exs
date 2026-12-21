@@ -899,6 +899,234 @@ defmodule KilnCMSWeb.RoleExpiryTest do
     end
   end
 
+  # The database does not answer when the role ends, and later it does. What the
+  # browser puts into its answer to `kiln:undecided` is
+  # `e2e/tests/editor_undecided.spec.js`.
+  describe "the content editor while nobody can say" do
+    @citation "form[blocks][0][citation]"
+
+    setup %{conn: conn} do
+      admin = user!(:admin)
+      blocks = [%{"_type" => "quote", "text" => "Words"}, %{"_type" => "rich_text"}]
+
+      page =
+        CMS.create_page!(%{title: "Theirs", slug: unique_slug(), blocks: blocks}, actor: admin)
+
+      user = user!(:editor)
+      conn = log_in(conn, user)
+
+      # Two sessions of one document are two writers, as in production.
+      on_exit(fn -> Application.put_env(:kiln_cms, :collab_prototype, true) end)
+      Application.put_env(:kiln_cms, :collab_prototype, false)
+      %{admin: admin, page: page, user: user, conn: conn}
+    end
+
+    # Open under a temporary role that has ended, on a database that is away.
+    defp undecided!(ctx, before_end \\ fn _lv -> :ok end) do
+      expires_at = grant!(ctx.user, :admin)
+      lv = open!(ctx.conn, ~p"/editor/content/page/#{ctx.page.id}")
+      before_end.(lv)
+      # Only when a test sends it.
+      %{assigns: %{autosave_timer: autosave}} = :sys.get_state(lv.pid).socket
+      if autosave, do: Process.cancel_timer(autosave)
+      database(lv, "not an id")
+      wait_past(expires_at)
+      assert_push_event(lv, "kiln:undecided", %{send_again: false})
+      lv
+    end
+
+    # The record's id decides whether the read of it is answered.
+    defp database(lv, id) do
+      :sys.replace_state(lv.pid, fn state ->
+        update_in(state.socket.assigns.record, &%{&1 | id: id})
+      end)
+    end
+
+    defp tick(lv) do
+      send(lv.pid, :kiln_role_expiry_again)
+      :sys.get_state(lv.pid)
+      lv
+    end
+
+    defp stamp(lv) do
+      %{assigns: assigns} = :sys.get_state(lv.pid).socket
+      html = render(lv)
+      [stamp] = Regex.run(~r/name="_form_version" value="([^"]*)"/, html, capture: :all_but_first)
+      assert String.starts_with?(stamp, assigns.form_nonce)
+      stamp
+    end
+
+    # The form as the page has it, typed into while nothing was taken in.
+    defp send_again(lv, ctx, typed, list \\ %{}) do
+      [quote_block, _rich] = ctx.page.blocks
+
+      form = %{
+        "title" => Map.get(typed, "form[title]", "Theirs"),
+        "slug" => ctx.page.slug,
+        "blocks" => %{
+          "0" => %{
+            "id" => quote_block.value.id,
+            "text" => "Words",
+            "citation" => Map.get(typed, @citation, "")
+          }
+        }
+      }
+
+      list = Map.merge(%{"names" => Map.keys(typed)}, list)
+
+      render_hook(lv, "recover_form", %{
+        "_form_version" => stamp(lv),
+        "_form_unsaved" => Jason.encode!(list),
+        "form" => form
+      })
+    end
+
+    defp prose(text) do
+      %{
+        "type" => "doc",
+        "content" => [
+          %{"type" => "paragraph", "content" => [%{"type" => "text", "text" => text}]}
+        ]
+      }
+    end
+
+    defp type_title(lv, title),
+      do: lv |> form("#page-editor", form: %{title: title}) |> render_change()
+
+    defp autosaved!(lv) do
+      %{assigns: %{autosave_timer: timer}} = :sys.get_state(lv.pid).socket
+      assert is_reference(timer)
+      send(lv.pid, :autosave)
+      render(lv)
+    end
+
+    test "text typed meanwhile is saved once it is decided", ctx do
+      lv = undecided!(ctx)
+      [_quote, rich] = ctx.page.blocks
+
+      refute type_title(lv, "Typed title") =~ "Typed title"
+      body = %{"id" => rich.value.id, "doc" => prose("Typed prose")}
+      render_hook(lv, "rich_text_body", body)
+      # The page counts a body as had only when it is told so.
+      assert_reply(lv, %{taken: false})
+
+      database(lv, ctx.page.id)
+      # Any other event, or the timer, would draw the old text over the new.
+      refute render_hook(lv, "switch_inspector_tab", %{"tab" => "history"}) =~ "Typed title"
+      tick(lv)
+      assert_push_event(lv, "kiln:undecided", %{send_again: true})
+      assert %{actor: %{granted_role: :admin}} = :sys.get_state(lv.pid).socket.assigns
+
+      typed = %{"form[title]" => "Typed title", @citation => "Typed too"}
+      html = send_again(lv, ctx, typed, %{"texts" => %{rich.value.id => prose("Typed prose")}})
+      assert_push_event(lv, "kiln:decided", %{})
+      assert html =~ "Typed title"
+      refute html =~ "some could not be restored"
+
+      autosaved!(lv)
+      saved = CMS.get_page!(ctx.page.id, actor: ctx.admin)
+      assert saved.title == "Typed title"
+      assert [%{value: %{citation: "Typed too"}}, %{value: rich}] = saved.blocks
+      assert inspect(rich) =~ "Typed prose"
+      assert %{granted_role: nil} = :sys.get_state(lv.pid).socket.assigns.actor
+    end
+
+    test "an autosave that came due meanwhile runs after all", ctx do
+      lv = undecided!(ctx, &type_title(&1, "Typed before"))
+      send(lv.pid, :autosave)
+      render(lv)
+      assert CMS.get_page!(ctx.page.id, actor: ctx.admin).title == "Theirs"
+
+      database(lv, ctx.page.id)
+      tick(lv)
+      render(lv)
+      assert CMS.get_page!(ctx.page.id, actor: ctx.admin).title == "Typed before"
+    end
+
+    test "text taken back meanwhile is not saved", ctx do
+      lv = undecided!(ctx, &type_title(&1, "Typed before"))
+      type_title(lv, "Theirs")
+      database(lv, ctx.page.id)
+      refute send_again(lv, ctx, %{}) =~ "Typed before"
+      send(lv.pid, :autosave)
+      render(lv)
+      assert CMS.get_page!(ctx.page.id, actor: ctx.admin).title == "Theirs"
+    end
+
+    test "someone else's save meanwhile is a conflict", ctx do
+      lv = undecided!(ctx)
+      type_title(lv, "Typed title")
+      theirs = open!(log_in(build_conn(), ctx.admin), ~p"/editor/content/page/#{ctx.page.id}")
+      theirs |> form("#page-editor", form: %{title: "Saved by them"}) |> render_submit()
+
+      database(lv, ctx.page.id)
+      send_again(lv, ctx, %{"form[title]" => "Typed title"})
+      html = render(lv)
+      assert has_element?(lv, "#edit-conflict")
+      assert html =~ "Typed title"
+
+      send(lv.pid, :autosave)
+      render(lv)
+      assert CMS.get_page!(ctx.page.id, actor: ctx.admin).title == "Saved by them"
+    end
+
+    test "text the page knows to stand over a newer save is a conflict", ctx do
+      lv = undecided!(ctx)
+      type_title(lv, "Typed title")
+      database(lv, ctx.page.id)
+
+      render_hook(lv, "recover_form", %{
+        "_form_version" => String.replace(stamp(lv), ~r/[^-]*\z/, ""),
+        "_form_unsaved" => Jason.encode!(%{"names" => ["form[title]"]}),
+        "form" => %{"title" => "Typed title", "slug" => ctx.page.slug}
+      })
+
+      assert has_element?(lv, "#edit-conflict")
+    end
+
+    test "nothing is saved for someone who may not stay", ctx do
+      lv = undecided!(ctx, &type_title(&1, "Typed before"))
+      type_title(lv, "Typed title")
+      send(lv.pid, :autosave)
+      render(lv)
+      # What they may not read is not there for them.
+      database(lv, Ash.UUID.generate())
+      send_again(lv, ctx, %{"form[title]" => "Typed title"})
+      assert_redirect(lv, "/access-denied?needs=type&type=page")
+      assert CMS.get_page!(ctx.page.id, actor: ctx.admin).title == "Theirs"
+    end
+
+    test "is given up after a minute, for a fresh page", ctx do
+      # The test's own page ends with it.
+      Process.flag(:trap_exit, true)
+      lv = undecided!(ctx)
+      type_title(lv, "Typed title")
+      {_lv, ref} = watched = watch(lv)
+      tick(lv)
+      refute_received {:DOWN, ^ref, :process, _pid, _reason}
+
+      :sys.replace_state(lv.pid, fn state ->
+        update_in(state.socket.private.kiln_role_expiry.waiting.since, &(&1 - 60_000))
+      end)
+
+      send(lv.pid, :kiln_role_expiry_again)
+      assert_judged_again(watched)
+      assert CMS.get_page!(ctx.page.id, actor: ctx.admin).title == "Theirs"
+    end
+
+    test "is asked at its own pace, whatever a component is sent", ctx do
+      lv = undecided!(ctx)
+      for _event <- 1..3, do: send(lv.pid, :kiln_role_expiry)
+      render(lv)
+      refute_push_event(lv, "kiln:undecided", _payload, 200)
+    end
+
+    test "the page has the notice, hidden until it is needed", ctx do
+      lv = undecided!(ctx)
+      assert has_element?(lv, "#undecided-notice[role=status][hidden]", "Nothing is being saved")
+    end
+  end
+
   # A component's events reach no LiveView hook (`IdleSession.ComponentActivity`).
   test "an event a component handles is not run once the role has ended" do
     socket = %Phoenix.LiveView.Socket{}
