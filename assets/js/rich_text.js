@@ -1065,7 +1065,8 @@ function buildEditor(hook, extensions, content = null, {isRemote = () => false} 
     // One the server dropped as stale is still only here. Servers before #3972
     // don't say.
     const answered = reply => {
-      if (reply?.taken === false) return
+      hook._refused = reply?.taken === false
+      if (hook._refused) return
       hook._acked = edits
       noteSaved()
     }
@@ -1077,6 +1078,9 @@ function buildEditor(hook, extensions, content = null, {isRemote = () => false} 
   hook._edits ||= 0
   hook._acked ||= 0
   hook._saved ||= 0
+  // The process here dropped it (`FormUnsaved.sendAgain`). Under collaboration
+  // the words are in the shared document, but the form lacks them.
+  hook.sendAgain = () => (hook.unsavedText() || hook._refused) && pushBody({resent: true})
   hook.unsavedText = () => !hook.collab && hook._edits !== hook._saved
   // By a form with nothing unsaved. Not while LiveView holds its patches back:
   // it would still look the way it did before the change.

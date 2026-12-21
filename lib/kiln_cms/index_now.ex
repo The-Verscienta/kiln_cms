@@ -10,7 +10,7 @@ defmodule KilnCMS.IndexNow do
   `KilnCMS.Webhooks.dispatch/4` is the funnel every content lifecycle
   notification goes through (publish, publish changes, scheduled publish,
   a live edit, unpublish, archive, trash, restore, a release go-live), and it
-  calls `handle_event/4` beside automation and federation. A notifying re-fire
+  calls `handle_event/5` beside automation and federation. A notifying re-fire
   sweep (`announce: :delivery`), taxonomy events and domain events
   (`release.published`, `form.submitted`, …) never reach this module.
 
@@ -24,7 +24,9 @@ defmodule KilnCMS.IndexNow do
       (audience `:public`, no passphrase) and not `noindex`;
     * `unpublished`, `deleted` (trash): it **was** published before the action
       (`withdraws?`) and was public and indexable, so an engine that has the
-      page learns it is gone.
+      page learns it is gone. An unpublish or an archive folds held edits into
+      the row as it goes, so its URL and its gates are the live row's, which the
+      dispatch hands over.
 
   A document whose `canonical_url` names another URL is skipped: the page says
   it is not the one to index.
@@ -41,7 +43,7 @@ defmodule KilnCMS.IndexNow do
       no `KILN_ENV_LABEL`, unless `KILN_INDEXNOW` says otherwise. A demo never
       submits. A staging clone loses the setting in the scrub.
 
-  `handle_event/4` never raises: a failure to queue a notification must not
+  `handle_event/5` never raises: a failure to queue a notification must not
   fail a publish.
   """
   require Logger
@@ -115,10 +117,12 @@ defmodule KilnCMS.IndexNow do
 
   @doc """
   Called from `KilnCMS.Webhooks.dispatch/4` for each content event: queue the
-  document's URL when it should be submitted (see the moduledoc). Never raises.
+  document's URL when it should be submitted (see the moduledoc). `live` is the
+  row a withdrawn document was live as, when the caller has it; the document is
+  re-read otherwise. Never raises.
   """
-  @spec handle_event(String.t(), map(), Ash.ToTenant.t() | nil, boolean()) :: :ok
-  def handle_event(event, payload, org, withdraws?) do
+  @spec handle_event(String.t(), map(), Ash.ToTenant.t() | nil, boolean(), struct() | nil) :: :ok
+  def handle_event(event, payload, org, withdraws?, live \\ nil) do
     with true <- submit?(),
          {type, verb} <- parse(event),
          false <- event in KilnCMS.CMS.WebhookEndpoint.domain_events(),
@@ -126,7 +130,7 @@ defmodule KilnCMS.IndexNow do
          id when is_binary(id) <- field(payload, :id),
          %{} <- settings(org_id),
          %{} = descriptor <- ContentTypes.get(type, org_id),
-         %{} = record <- fetch(descriptor, id, verb, org_id),
+         %{} = record <- live || fetch(descriptor, id, verb, org_id),
          true <- eligible?(verb, record, withdraws?),
          url = url(org_id, record, descriptor),
          true <- canonical?(record, url) do
@@ -136,7 +140,7 @@ defmodule KilnCMS.IndexNow do
     :ok
   rescue
     error ->
-      Logger.warning("IndexNow.handle_event/4 failed for #{event}: #{Exception.message(error)}")
+      Logger.warning("IndexNow.handle_event/5 failed for #{event}: #{Exception.message(error)}")
       :ok
   end
 

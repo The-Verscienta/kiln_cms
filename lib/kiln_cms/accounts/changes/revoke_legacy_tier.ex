@@ -66,22 +66,42 @@ defmodule KilnCMS.Accounts.Changes.RevokeLegacyTier do
   platform admin who may remove a member; the removal's own event, in the
   same transaction, names who acted. The events land in the removed
   membership's org.
+
+  Both drop the account's open sockets, which join again at once, so that waits
+  for the removal's commit: it is held (`KilnCMS.AfterCommit.capture/1`) and
+  replayed from the removal's own `after_transaction`.
   """
   use Ash.Resource.Change
 
   alias KilnCMS.Accounts
   alias KilnCMS.Accounts.AccountLock
   alias KilnCMS.Accounts.RoleGrant
+  alias KilnCMS.AfterCommit
   alias KilnCMS.Security.Recorder
+
+  # The metadata key the held effects ride on, from `after_action` to
+  # `after_transaction`.
+  @effects :revoked_legacy_tier_effects
 
   @impl true
   def change(changeset, _opts, _context) do
     changeset
     |> Ash.Changeset.before_action(&lock_account/1)
     |> Ash.Changeset.after_action(fn changeset, membership ->
-      with :ok <- revoke_if_last(membership, changeset), do: {:ok, membership}
+      {result, effects} = AfterCommit.capture(fn -> revoke_if_last(membership, changeset) end)
+
+      with :ok <- result,
+           do: {:ok, Ash.Resource.put_metadata(membership, @effects, effects)}
     end)
+    |> Ash.Changeset.after_transaction(&replay/2)
   end
+
+  defp replay(_changeset, {:ok, membership}) do
+    membership.__metadata__ |> Map.get(@effects, []) |> AfterCommit.replay()
+    {:ok, %{membership | __metadata__: Map.delete(membership.__metadata__, @effects)}}
+  end
+
+  defp replay(_changeset, result), do: result
 
   defp lock_account(changeset) do
     # `:not_found` is the foreign key's to refuse; an erased account is
@@ -160,5 +180,6 @@ defmodule KilnCMS.Accounts.Changes.RevokeLegacyTier do
     changeset.context
     |> Map.take([Recorder.context_key()])
     |> Map.put(Recorder.tenant_key(), org_id)
+    |> Map.merge(AfterCommit.context())
   end
 end

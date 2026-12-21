@@ -305,6 +305,17 @@ defmodule KilnCMSWeb.CustomFieldReadMaskingTest do
       assert inspect(CMS.get_post!(ctx.held.id, actor: ctx.open).working_fields) =~ "WC-"
     end
 
+    test "a load leaves the record's masked maps as they are", ctx do
+      record = CMS.get_post!(ctx.held.id, actor: ctx.restricted)
+
+      for fields <- [[:working_fields], [:custom_fields, :working_fields], [:category]] do
+        loaded = Ash.load!(record, fields, actor: ctx.restricted, tenant: record.org_id)
+        refute inspect(loaded.custom_fields) =~ @canary
+        refute inspect(loaded.working_fields) =~ @canary
+        assert loaded.working_fields == record.working_fields
+      end
+    end
+
     test "an admin and an internal read see everything", ctx do
       assert CMS.get_post!(ctx.draft.id, actor: ctx.admin).custom_fields["secret"] == @canary
 

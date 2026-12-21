@@ -168,7 +168,7 @@ defmodule KilnCMSWeb.LiveUserAuth do
         # and "sign out everyone" (#2246) are checked first, and may send the
         # page to sign-in instead.
         {:cont, socket} ->
-          attach_signed_in(socket, session)
+          attach_signed_in(hook, socket, session)
 
         halt ->
           halt
@@ -178,16 +178,25 @@ defmodule KilnCMSWeb.LiveUserAuth do
 
   # The session is judged first (idle, signed out elsewhere), then whether the
   # site holds the account for a second factor it has not set up (#2247) —
-  # a session that is no longer good goes to sign-in, not to setup.
-  defp attach_signed_in(socket, session) do
+  # a session that is no longer good goes to sign-in, not to setup. Then its
+  # sign-out from elsewhere, ahead of when the role this page needs ends: a page
+  # that waits to be judged keeps every message, and this one must not wait.
+  defp attach_signed_in(hook, socket, session) do
     with {:cont, socket} <- KilnCMSWeb.IdleSession.attach(socket, session),
-         {:cont, socket} <- KilnCMSWeb.SecondFactorGate.attach(socket, session) do
-      {:cont,
-       socket
-       |> KilnCMSWeb.NavPreset.attach()
-       |> KilnCMSWeb.SessionTracking.attach(session)}
+         {:cont, socket} <- KilnCMSWeb.SecondFactorGate.attach(socket, session),
+         socket = KilnCMSWeb.SessionTracking.attach(socket, session),
+         {:cont, socket} <- attach_role_expiry(hook, socket) do
+      {:cont, KilnCMSWeb.NavPreset.attach(socket)}
     end
   end
+
+  defp attach_role_expiry(:live_editor_required, socket),
+    do: KilnCMSWeb.RoleExpiry.attach(socket, :editor)
+
+  defp attach_role_expiry(:live_admin_required, socket),
+    do: KilnCMSWeb.RoleExpiry.attach(socket, :admin)
+
+  defp attach_role_expiry(:live_user_required, socket), do: {:cont, socket}
 
   defp require_signed_in(:live_user_required, socket) do
     if socket.assigns[:current_user] do
