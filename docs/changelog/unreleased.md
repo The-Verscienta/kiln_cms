@@ -33,3 +33,9 @@ carries the reasoning.
   - The message now goes by whether the old address answered before the save. It names the new address only if that one answers afterwards: a save that also turns the form off, with no closed message, names only the old one.
   - An inactive form with no closed message had no public address, so its save still says "Saved.".
   - Kiln still leaves no redirect behind. Update the links before you change the slug of a form you have shared ([forms guide](../forms.md)).
+
+<a id="indexnow-dropped-reasons"></a>
+
+- **The IndexNow page's Dropped count gives both reasons a URL is dropped (#3895).** The count takes in URLs that waited more than a week and URLs whose host is no longer the site's, but the page said they all "waited more than a week". After a change of domain, that sent an admin looking for an engine that refused for a week.
+  - It now reads "2 URLs were dropped: they waited more than a week, or their host is no longer this site's.", with a proper singular, in English, French and Spanish.
+  - The page can't say which reason applies to which URL: one number is stored for both. What is counted has not changed, and there is no migration.
