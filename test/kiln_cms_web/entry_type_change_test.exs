@@ -484,6 +484,28 @@ defmodule KilnCMSWeb.EntryTypeChangeTest do
     end
   end
 
+  test "a field hidden on the old type is not written with the move, right guess or not", ctx do
+    entry = entry!(ctx.admin, ctx.closed, %{"code" => @canary, "note" => "KEPT"})
+    restricted = Ash.Seed.update!(user(:editor), %{field_read_grants: %{ctx.closed.name => []}})
+    before = stored(entry.id)
+
+    messages =
+      for guess <- [@canary, "wrong"] do
+        input = %{type_definition_id: ctx.open.id, custom_fields: %{"code" => guess}}
+
+        assert {:error, error} =
+                 entry.id
+                 |> CMS.get_entry!(actor: restricted)
+                 |> CMS.update_entry(input, actor: restricted)
+
+        Enum.map(error.errors, & &1.message)
+      end
+
+    assert [[message], [message]] = messages
+    assert message =~ "custom_fields.code"
+    assert stored(entry.id) == before
+  end
+
   test "an older version of another type is judged by the names of its day", ctx do
     entry = entry!(ctx.admin, ctx.closed, %{"code" => @canary, "note" => "KEPT"})
     moved = CMS.update_entry!(entry, %{type_definition_id: ctx.open.id}, actor: ctx.admin)

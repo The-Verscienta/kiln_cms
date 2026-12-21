@@ -148,6 +148,19 @@ defmodule KilnCMS.CMS.ContentTypes do
   end
 
   @doc """
+  Has `org` a dynamic type, live or archived? Types are never deleted for good,
+  so where there is none no document was ever an entry. `true` when the registry
+  can't be read.
+  """
+  @spec any_dynamic?(KilnCMS.Accounts.Organization.t() | Ash.UUID.t() | nil) :: boolean()
+  def any_dynamic?(org) do
+    dynamic_all(org) != [] or archived_types(KilnCMS.Accounts.org_id(org)) != %{}
+  rescue
+    # Callers skip a check on `false`: an unread registry must not.
+    _error -> true
+  end
+
+  @doc """
   Whether type-registry-derived answers may be cached.
 
   Off in tests: the cache is a global Cachex key while test sandboxes are
@@ -307,6 +320,31 @@ defmodule KilnCMS.CMS.ContentTypes do
 
   def grant_key(%resource{} = record),
     do: grant_key(resource, Map.get(record, :type_definition_id), Map.get(record, :org_id))
+
+  @doc """
+  The keys of every type whose grants a write is held to: `grant_key/1`, and for
+  an update that changes an entry's type the old type's as well. An editor would
+  otherwise lift a grant by naming another type in the same write.
+  """
+  @spec grant_keys(Ash.Changeset.t()) :: [String.t() | :unknown]
+  def grant_keys(%Ash.Changeset{} = changeset) do
+    old =
+      if changes_type?(changeset) do
+        org = changeset.tenant || Ash.Changeset.get_attribute(changeset, :org_id)
+        grant_key(changeset.resource, changeset.data.type_definition_id, org)
+      end
+
+    [grant_key(changeset), old] |> Enum.reject(&is_nil/1) |> Enum.uniq()
+  end
+
+  @doc "Does `changeset` move a stored entry to another type?"
+  @spec changes_type?(Ash.Changeset.t()) :: boolean()
+  def changes_type?(%{action_type: :update, data: %{id: id}} = changeset) when not is_nil(id) do
+    Ash.Resource.Info.attribute(changeset.resource, :type_definition_id) != nil and
+      Ash.Changeset.changing_attribute?(changeset, :type_definition_id)
+  end
+
+  def changes_type?(_changeset), do: false
 
   @doc "`grant_key/1` for the dynamic type `definition_id` on `org`."
   @spec grant_key(

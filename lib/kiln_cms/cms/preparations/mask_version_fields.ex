@@ -34,7 +34,8 @@ defmodule KilnCMS.CMS.Preparations.MaskVersionFields do
   set by Elixir callers only; no API can send query context.
 
   The type of a version's document is not on the row (history is changes-only),
-  so it comes from the source: the version module's parent resource, and for
+  so it comes from the source: the version module's parent resource, but for a
+  promoted document's versions from before it had the promoted type; and for
   the shared entry tier the `type_definition_id` the entry had when the version
   was written, read from its history: an entry can change type, and a name both
   types share can be private in the first. Grants go by a type's name, so where
@@ -184,8 +185,14 @@ defmodule KilnCMS.CMS.Preparations.MaskVersionFields do
 
   defp mask([], _actor, _version_module), do: []
 
-  defp mask(versions, actor, version_module) do
-    org_id = versions |> List.first() |> Map.get(:org_id)
+  defp mask([%{org_id: org_id} | _] = versions, actor, version_module) do
+    # Most editors have no read restriction at all, and nothing to look up.
+    if Scoping.field_read_restricted?(actor, org_id),
+      do: mask_hidden(versions, actor, version_module, org_id),
+      else: versions
+  end
+
+  defp mask_hidden(versions, actor, version_module, org_id) do
     scopes = scopes(versions, version_module)
 
     {masked, _memo} =
@@ -217,22 +224,49 @@ defmodule KilnCMS.CMS.Preparations.MaskVersionFields do
   end
 
   # `{private-field scope, grant key}` per version, the grant key `:unknown` where
-  # the type then can't be named. A compiled type is one scope
-  # for every version; an entry's depends on the type it had then.
+  # the type then can't be named. An entry's depends on the type it had then.
   defp scopes(versions, version_module) do
     source = source_resource(version_module)
 
     if function_exported?(source, :__kiln_dynamic_entry__, 0) do
-      entry_scopes(versions, version_module, source)
+      entry_scopes(versions, version_module)
     else
-      fixed = {ContentTypes.type_atom(source), ContentTypes.type_name(source)}
-      Map.new(versions, &{&1.id, fixed})
+      compiled_scopes(versions, version_module, source)
     end
   end
 
-  defp entry_scopes(versions, version_module, source) do
+  # A document promoted from a dynamic type (`KilnCMS.CMS.Promotion`) brought its
+  # history along. The last type it had there is the one that became this type;
+  # versions from before that belong to another.
+  defp compiled_scopes(versions, version_module, source) do
+    org_id = versions |> List.first() |> Map.get(:org_id)
+    fixed = {ContentTypes.type_atom(source), ContentTypes.type_name(source)}
+
+    types =
+      if ContentTypes.any_dynamic?(org_id),
+        do: types_over_time(versions, version_module, org_id),
+        else: %{}
+
+    {own, earlier} =
+      Enum.split_with(versions, fn version ->
+        case types[version.version_source_id] do
+          nil -> true
+          [{_since, promoted} | _] -> type_at(types, version) == promoted
+        end
+      end)
+
+    earlier
+    |> scopes_by_type(types, org_id)
+    |> Map.merge(Map.new(own, &{&1.id, fixed}))
+  end
+
+  defp entry_scopes(versions, version_module) do
     org_id = versions |> List.first() |> Map.get(:org_id)
     types = types_over_time(versions, version_module, org_id)
+    scopes_by_type(versions, types, org_id)
+  end
+
+  defp scopes_by_type(versions, types, org_id) do
     definition_ids = Map.new(versions, &{&1.id, type_at(types, &1)})
 
     scopes =
@@ -240,7 +274,7 @@ defmodule KilnCMS.CMS.Preparations.MaskVersionFields do
       |> Map.values()
       |> Enum.uniq()
       |> Map.new(fn
-        nil -> {nil, {ContentTypes.type_atom(source), :unknown}}
+        nil -> {nil, {nil, :unknown}}
         id -> {id, {id, ContentTypes.grant_key(id, org_id)}}
       end)
 

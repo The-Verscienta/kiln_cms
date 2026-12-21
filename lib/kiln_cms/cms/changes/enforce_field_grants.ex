@@ -17,6 +17,9 @@ defmodule KilnCMS.CMS.Changes.EnforceFieldGrants do
       violation. Workflow transitions (`submit_for_review`, `publish`, …)
       accept no content attributes, so they pass untouched — a grant scopes
       *what* an editor may edit, not *which verbs* they may run.
+    * A write that gives an entry **another type** is held to the grants of the
+      old type and the new: a field must be in both, `type_definition_id`
+      included. An editor limited on either can't change the type without it.
     * The headless `block_tree` argument (#330) is the API's way to write the
       `blocks` attribute, so supplying it requires the `"blocks"` grant.
     * `restore_version` rewrites the whole document from a snapshot via
@@ -50,12 +53,13 @@ defmodule KilnCMS.CMS.Changes.EnforceFieldGrants do
       # The RECORD's type, not its module: every dynamic type shares `Entry`,
       # so asking the module returns "entry" for all of them and a per-type
       # grant reads as no grant at all (#927).
-      type = KilnCMS.CMS.ContentTypes.grant_key(changeset)
+      # A write that changes the type is held to both types' grants.
+      grants =
+        for type <- KilnCMS.CMS.ContentTypes.grant_keys(changeset),
+            allowed = Scoping.field_grant(actor, changeset, type),
+            do: allowed
 
-      case Scoping.field_grant(actor, changeset, type) do
-        nil -> changeset
-        allowed -> enforce(changeset, allowed)
-      end
+      if grants == [], do: changeset, else: enforce(changeset, grants)
     else
       changeset
     end
@@ -65,19 +69,19 @@ defmodule KilnCMS.CMS.Changes.EnforceFieldGrants do
 
   # A version restore force-changes every restorable field — no param-level
   # grant check can scope it, so a granted editor may not run it at all.
-  defp enforce(%{action: %{name: :restore_version}} = changeset, _allowed) do
+  defp enforce(%{action: %{name: :restore_version}} = changeset, _grants) do
     Ash.Changeset.add_error(changeset,
       field: :version_id,
       message: "restoring a version requires full field access for this content type"
     )
   end
 
-  defp enforce(changeset, allowed) do
+  defp enforce(changeset, grants) do
     changeset.action.accept
-    |> Enum.filter(&violation?(changeset, &1, allowed))
+    |> Enum.filter(&violation?(changeset, &1, grants))
     |> Enum.reduce(changeset, &add_violation(&2, &1))
-    |> maybe_block_tree_violation(allowed)
-    |> maybe_access_password_violation(allowed)
+    |> maybe_block_tree_violation(grants)
+    |> maybe_access_password_violation(grants)
   end
 
   @access_password "access_password"
@@ -87,11 +91,11 @@ defmodule KilnCMS.CMS.Changes.EnforceFieldGrants do
   # unjudged, an editor granted one field could remove the lock from a live
   # page, or put one on. Only a supplied passphrase or an explicit removal
   # counts: a form posts `remove_access_password: false` on every save.
-  defp maybe_access_password_violation(changeset, allowed) do
+  defp maybe_access_password_violation(changeset, grants) do
     setting? = Ash.Changeset.get_argument(changeset, :access_password) not in [nil, ""]
     removing? = Ash.Changeset.get_argument(changeset, :remove_access_password) == true
 
-    if (setting? or removing?) and @access_password not in allowed,
+    if (setting? or removing?) and not granted?(grants, @access_password),
       do: add_violation(changeset, :access_password),
       else: changeset
   end
@@ -100,12 +104,16 @@ defmodule KilnCMS.CMS.Changes.EnforceFieldGrants do
   # of `custom_fields` to `Changes.EnforceCustomFieldGrants`, which compares the
   # keys the editor supplied. Without any, the bare `custom_fields` key is the
   # all-or-nothing grant it always was.
-  defp violation?(changeset, attr, allowed) do
+  defp violation?(changeset, attr, grants) do
     supplied?(changeset.params, attr) and
       changing?(changeset, attr) and
-      grant_name(attr) not in allowed and
-      not (attr == :custom_fields and FieldAccess.per_key?(allowed))
+      not Enum.all?(grants, fn allowed ->
+        grant_name(attr) in allowed or
+          (attr == :custom_fields and FieldAccess.per_key?(allowed))
+      end)
   end
+
+  defp granted?(grants, name), do: Enum.all?(grants, &(name in &1))
 
   # The editing verbs an editor reaches from the editor UI: `:autosave` inherits
   # `:update`'s accept list, and every other update action that accepts content
@@ -190,12 +198,12 @@ defmodule KilnCMS.CMS.Changes.EnforceFieldGrants do
   # either force-changes `blocks` downstream (ApplyBlocksInput), so both are
   # gated on the "blocks" grant. Markdown is the same write in another syntax;
   # ungated it would be the way around the grant.
-  defp maybe_block_tree_violation(changeset, allowed) do
+  defp maybe_block_tree_violation(changeset, grants) do
     body_arg? =
       Ash.Changeset.get_argument(changeset, :block_tree) != nil or
         Ash.Changeset.get_argument(changeset, :body_markdown) != nil
 
-    if body_arg? and "blocks" not in allowed do
+    if body_arg? and not granted?(grants, "blocks") do
       add_violation(changeset, :blocks)
     else
       changeset

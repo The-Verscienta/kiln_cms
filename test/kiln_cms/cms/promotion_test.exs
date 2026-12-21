@@ -318,4 +318,58 @@ defmodule KilnCMS.CMS.PromotionTest do
       assert body["custom_fields"][note]
     end
   end
+
+  test "a promoted document's history is masked by the type each version had" do
+    actor = admin()
+    [earlier, promoted] = [define_type!(actor), define_type!(actor)]
+    code = String.replace("code#{slug()}", "-", "")
+
+    for {type, private} <- [{earlier, true}, {promoted, false}] do
+      CMS.create_field_definition!(
+        %{
+          type_definition_id: type.id,
+          label: "F",
+          field_type: :string,
+          name: code,
+          private: private
+        },
+        actor: actor
+      )
+    end
+
+    owner = Ash.Seed.update!(admin(), %{role: :viewer})
+    fields = %{title: "First", slug: slug(), custom_fields: %{code => "PRIVATE"}}
+    entry = ContentTypes.create!(earlier.name, fields, actor: actor)
+    moved = %{type_definition_id: promoted.id, custom_fields: %{code => "OWN"}}
+    CMS.update_entry!(entry, moved, actor: actor)
+    {:ok, _counts} = Promotion.promote!(promoted.name, into: :page)
+
+    page = CMS.get_page!(entry.id, actor: actor)
+    CMS.update_page!(page, %{custom_fields: %{code => "LATER"}}, actor: actor)
+
+    editor = &Ash.Seed.update!(admin(), %{role: :editor, field_read_grants: &1})
+
+    shown = fn reader ->
+      [actor: reader, query: [filter: [version_source_id: entry.id]]]
+      |> CMS.list_page_versions!()
+      |> Enum.flat_map(&List.wrap(&1.changes["custom_fields"][code]))
+      |> Enum.sort()
+    end
+
+    assert shown.(editor.(%{})) == ["LATER", "OWN", "PRIVATE"]
+    assert shown.(editor.(%{earlier.name => []})) == ["LATER", "OWN"]
+    # Below editor nobody but a draft-write key gets here: its reader's view.
+    context = %Ash.Resource.Preparation.Context{actor: owner, authorize?: true}
+
+    {:ok, versions} =
+      KilnCMS.CMS.Page.Version
+      |> Ash.Query.new(tenant: page.org_id)
+      |> KilnCMS.CMS.Preparations.MaskVersionFields.prepare([], context)
+      |> Ash.read(authorize?: false)
+
+    mine =
+      for v <- versions, v.version_source_id == entry.id, do: v.changes["custom_fields"][code]
+
+    assert mine |> Enum.reject(&is_nil/1) |> Enum.sort() == ["LATER", "OWN"]
+  end
 end

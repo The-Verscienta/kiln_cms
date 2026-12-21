@@ -27,6 +27,7 @@ defmodule KilnCMS.CMS.Changes.LeaveOldTypeFields do
   use Ash.Resource.Change
 
   alias KilnCMS.CMS.Changes.ApplyCustomFields
+  alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.CMS.Entry
   alias KilnCMS.CMS.HiddenFields
   alias KilnCMS.CMS.PrivateFields
@@ -34,15 +35,8 @@ defmodule KilnCMS.CMS.Changes.LeaveOldTypeFields do
 
   @impl true
   def change(changeset, _opts, context) do
-    if changes_type?(changeset), do: leave(changeset, context.actor), else: changeset
+    if ContentTypes.changes_type?(changeset), do: leave(changeset, context.actor), else: changeset
   end
-
-  defp changes_type?(%{action_type: :update, data: %{id: id}} = changeset) when not is_nil(id) do
-    Ash.Resource.Info.attribute(changeset.resource, :type_definition_id) != nil and
-      Ash.Changeset.changing_attribute?(changeset, :type_definition_id)
-  end
-
-  defp changes_type?(_changeset), do: false
 
   @doc """
   The names a stored map keeps when it goes from the type `old_id` to a type
@@ -74,7 +68,7 @@ defmodule KilnCMS.CMS.Changes.LeaveOldTypeFields do
   """
   @spec hidden(Ash.Changeset.t(), term()) :: [String.t()]
   def hidden(%{data: data} = changeset, actor) do
-    if changes_type?(changeset) do
+    if ContentTypes.changes_type?(changeset) do
       old_id = data.type_definition_id
       hidden(changeset, old_id, declared(changeset, old_id), actor)
     else

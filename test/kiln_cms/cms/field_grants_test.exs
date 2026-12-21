@@ -477,4 +477,178 @@ defmodule KilnCMS.CMS.FieldGrantsTest do
       assert {:error, _} = CMS.update_post(post, %{excerpt: "Nope"}, actor: editor)
     end
   end
+
+  describe "a write that changes the type" do
+    setup do
+      admin = user(:admin)
+
+      [old, new] =
+        for label <- ~w(Old New) do
+          name = "t#{String.downcase(label)}#{System.unique_integer([:positive])}"
+          type = CMS.create_type_definition!(%{name: name, label: label}, actor: admin)
+
+          for key <- ~w(code note) do
+            CMS.create_field_definition!(
+              %{type_definition_id: type.id, name: key, label: key, field_type: :string},
+              actor: admin
+            )
+          end
+
+          type
+        end
+
+      %{admin: admin, old: old, new: new}
+    end
+
+    defp moving!(ctx) do
+      attrs = %{custom_fields: %{"code" => "C", "note" => "N"}}
+      entry!(ctx.admin, ctx.old, attrs)
+    end
+
+    defp move(entry, ctx, input, editor, action \\ :update) do
+      entry.id
+      |> CMS.get_entry!(actor: ctx.admin)
+      |> Ash.Changeset.for_update(action, Map.put(input, :type_definition_id, ctx.new.id),
+        actor: editor
+      )
+      |> Ash.update()
+    end
+
+    defp refused_fields({:error, %Ash.Error.Invalid{errors: errors} = error}) do
+      assert Exception.message(error) =~ "field grant"
+      errors |> Enum.map(& &1.field) |> Enum.sort()
+    end
+
+    defp limited(grants), do: user(:editor, %{field_grants: grants})
+
+    test "is held to the grant on the old type", ctx do
+      entry = moving!(ctx)
+      editor = limited(%{ctx.old.name => ["title"]})
+
+      for action <- [:update, :autosave] do
+        assert [:type_definition_id] =
+                 entry |> move(ctx, %{title: "T"}, editor, action) |> refused_fields()
+
+        assert [:seo_title, :type_definition_id] =
+                 entry |> move(ctx, %{seo_title: "S"}, editor, action) |> refused_fields()
+      end
+
+      with_type = limited(%{ctx.old.name => ["title", "type_definition_id"]})
+      # What is judged from an argument, too.
+      for {input, field} <- [
+            {%{seo_title: "S"}, :seo_title},
+            {%{body_markdown: "Text"}, :blocks},
+            {%{access_password: "a shared secret"}, :access_password},
+            {%{custom_fields: %{"note" => "X"}}, :custom_fields}
+          ] do
+        assert [^field] = entry |> move(ctx, input, with_type) |> refused_fields()
+      end
+
+      assert {:ok, moved} = move(entry, ctx, %{title: "T"}, with_type)
+      assert moved.type_definition_id == ctx.new.id
+    end
+
+    test "is held to the grant on the new type", ctx do
+      entry = moving!(ctx)
+      editor = limited(%{ctx.new.name => ["title"]})
+      assert [:type_definition_id] = entry |> move(ctx, %{title: "T"}, editor) |> refused_fields()
+
+      with_type = limited(%{ctx.new.name => ["title", "type_definition_id"]})
+      assert [:seo_title] = entry |> move(ctx, %{seo_title: "S"}, with_type) |> refused_fields()
+      assert {:ok, _moved} = move(entry, ctx, %{title: "T"}, with_type)
+    end
+
+    test "needs a field in both grants", ctx do
+      entry = moving!(ctx)
+
+      editor =
+        limited(%{
+          ctx.old.name => ["type_definition_id", "title", "seo_title"],
+          ctx.new.name => ["type_definition_id", "title", "excerpt"]
+        })
+
+      assert [:excerpt, :seo_title] =
+               entry |> move(ctx, %{seo_title: "S", excerpt: "E"}, editor) |> refused_fields()
+
+      assert {:ok, _moved} = move(entry, ctx, %{title: "T"}, editor)
+    end
+
+    test "is held to it when the old type is archived, or can't be named", ctx do
+      entry = moving!(ctx)
+      editor = limited(%{ctx.old.name => ["title"]})
+      CMS.destroy_type_definition!(ctx.old, actor: ctx.admin)
+      assert [:type_definition_id] = entry |> move(ctx, %{title: "T"}, editor) |> refused_fields()
+
+      # The record as handed in decides, so an id nobody knows stands for it.
+      unknown = %{
+        CMS.get_entry!(entry.id, actor: ctx.admin)
+        | type_definition_id: Ash.UUID.generate()
+      }
+
+      elsewhere = limited(%{"post" => ["title"]})
+      input = %{type_definition_id: ctx.new.id, title: "T"}
+
+      for {editor, valid?} <- [{elsewhere, false}, {user(:editor), true}] do
+        changeset = Ash.Changeset.for_update(unknown, :update, input, actor: editor)
+        assert changeset.valid? == valid?
+      end
+    end
+
+    test "is held to it on a live entry with a held working copy", ctx do
+      entry = moving!(ctx)
+
+      {:ok, entry} =
+        KilnCMS.CMS.ContentTypes.transition(ctx.old.name, "publish", entry, actor: ctx.admin)
+
+      editor = limited(%{ctx.old.name => ["title"]})
+      held = CMS.save_entry_working_copy!(entry, %{working_title: "Held"}, actor: editor)
+      assert [:type_definition_id] = held |> move(ctx, %{title: "T"}, editor) |> refused_fields()
+
+      # The copy itself takes no type.
+      assert {:error, _refused} =
+               CMS.save_entry_working_copy(
+                 held,
+                 %{fields: %{"type_definition_id" => ctx.new.id}},
+                 actor: editor
+               )
+    end
+
+    test "is held to the custom fields either grant names", ctx do
+      entry = moving!(ctx)
+      note = ["type_definition_id", "custom_fields.note"]
+      code = ["type_definition_id", "custom_fields.code"]
+
+      for grants <- [%{ctx.old.name => note}, %{ctx.new.name => note}] do
+        editor = limited(grants)
+        refused = move(entry, ctx, %{custom_fields: %{"code" => "X"}}, editor)
+        assert [:custom_fields] = refused_fields(refused)
+        assert Exception.message(elem(refused, 1)) =~ "custom_fields.code"
+      end
+
+      both = limited(%{ctx.old.name => note, ctx.new.name => code})
+
+      for key <- ~w(code note) do
+        assert [:custom_fields] =
+                 entry |> move(ctx, %{custom_fields: %{key => "X"}}, both) |> refused_fields()
+      end
+
+      assert {:ok, moved} =
+               move(
+                 entry,
+                 ctx,
+                 %{custom_fields: %{"note" => "X"}},
+                 limited(%{ctx.old.name => note})
+               )
+
+      assert moved.custom_fields == %{"code" => "C", "note" => "X"}
+    end
+
+    test "is not limited for an editor without a grant on either", ctx do
+      entry = moving!(ctx)
+      editor = limited(%{"post" => ["title"]})
+      input = %{seo_title: "S", custom_fields: %{"code" => "X"}}
+      assert {:ok, moved} = move(entry, ctx, input, editor)
+      assert {moved.seo_title, moved.custom_fields["code"]} == {"S", "X"}
+    end
+  end
 end
