@@ -237,9 +237,11 @@ defmodule KilnCMSWeb.IndexNowLive do
           <dt :if={(@row.last_dropped_count || 0) > 0} class="text-base-content/70">
             {gettext("Dropped")}
           </dt>
-          <dd :if={(@row.last_dropped_count || 0) > 0}>
-            {gettext("%{count} URLs waited more than a week and were dropped.",
-              count: @row.last_dropped_count
+          <dd :if={(@row.last_dropped_count || 0) > 0} id="index-now-dropped">
+            {ngettext(
+              "%{count} URL was dropped: it waited more than a week, or its host is no longer this site's.",
+              "%{count} URLs were dropped: they waited more than a week, or their host is no longer this site's.",
+              @row.last_dropped_count
             )}
           </dd>
         </dl>

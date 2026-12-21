@@ -95,8 +95,10 @@ msgstr[1] "%{count} OK"
 
 #: lib/kiln_cms_web/live/index_now_live.ex
 #, elixir-autogen, elixir-format
-msgid "%{count} URLs waited more than a week and were dropped."
-msgstr "%{count} URL ont attendu plus d'une semaine et ont été abandonnées."
+msgid "%{count} URL was dropped: it waited more than a week, or its host is no longer this site's."
+msgid_plural "%{count} URLs were dropped: they waited more than a week, or their host is no longer this site's."
+msgstr[0] "%{count} URL a été abandonnée : elle a attendu plus d'une semaine, ou son hôte n'est plus celui de ce site."
+msgstr[1] "%{count} URL ont été abandonnées : elles ont attendu plus d'une semaine, ou leur hôte n'est plus celui de ce site."
 
 #: lib/kiln_cms_web/components/content_editor/chrome_components.ex
 #, elixir-autogen, elixir-format

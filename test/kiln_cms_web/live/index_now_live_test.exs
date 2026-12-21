@@ -72,8 +72,61 @@ defmodule KilnCMSWeb.IndexNowLiveTest do
     assert html =~ "2 failures in a row"
   end
 
-  defp admin_live(conn, org) do
-    conn |> org_conn(org) |> log_in(authed_user(:admin)) |> live(~p"/editor/indexnow")
+  describe "the Dropped row" do
+    test "gives both reasons for one URL and for several (#3895)", %{conn: conn, org: org} do
+      row = dropped(org, 1)
+      {:ok, lv, _html} = admin_live(conn, org)
+
+      assert has_element?(
+               lv,
+               "#index-now-dropped",
+               "1 URL was dropped: it waited more than a week, or its host is no longer this site's."
+             )
+
+      dropped(org, 2, row)
+      {:ok, lv, _html} = admin_live(conn, org)
+
+      assert has_element?(
+               lv,
+               "#index-now-dropped",
+               "2 URLs were dropped: they waited more than a week, or their host is no longer this site's."
+             )
+    end
+
+    test "is not shown when nothing was dropped", %{conn: conn, org: org} do
+      dropped(org, 0)
+      {:ok, lv, _html} = admin_live(conn, org)
+      assert has_element?(lv, "#index-now-status")
+      refute has_element?(lv, "#index-now-dropped")
+    end
+
+    test "is translated, singular and plural", %{conn: conn, org: org} do
+      row = dropped(org, 1)
+      {:ok, lv, _html} = admin_live(conn, org, "fr")
+      assert has_element?(lv, "#index-now-dropped", "1 URL a été abandonnée")
+
+      dropped(org, 2, row)
+      {:ok, lv, _html} = admin_live(conn, org, "fr")
+      assert has_element?(lv, "#index-now-dropped", "2 URL ont été abandonnées")
+    end
+  end
+
+  defp dropped(org, count, row \\ nil) do
+    row =
+      row || CMS.save_site_index_now!(%{enabled: true}, authorize?: false, tenant: org.id)
+
+    CMS.record_index_now_submission!(row, %{last_dropped_count: count},
+      authorize?: false,
+      tenant: org.id
+    )
+  end
+
+  defp admin_live(conn, org, locale \\ "en") do
+    conn
+    |> org_conn(org)
+    |> log_in(authed_user(:admin))
+    |> Plug.Conn.put_session("locale", locale)
+    |> live(~p"/editor/indexnow")
   end
 
   defp authed_user(role) do
