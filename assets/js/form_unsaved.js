@@ -119,6 +119,11 @@ export const FormUnsaved = {
     this.form.addEventListener("change", this.onChange)
     this.form.addEventListener("kiln:moved", this.onChange)
     window.addEventListener("phx:update", this.onPatch)
+    // From a rich-text block's editor that went with words typed offline in it.
+    this.onLost = () => {
+      if (this.form.isConnected) this.pushEvent("rich_text_superseded", {}).catch(() => {})
+    }
+    window.addEventListener("kiln:rich-text-lost", this.onLost)
     // A form that is dirty as it appears (a new document's first title) has
     // nothing saved to compare with, so everything in it counts.
     this.saved = new Map()
@@ -130,6 +135,7 @@ export const FormUnsaved = {
     this.form.removeEventListener("change", this.onChange)
     this.form.removeEventListener("kiln:moved", this.onChange)
     window.removeEventListener("phx:update", this.onPatch)
+    window.removeEventListener("kiln:rich-text-lost", this.onLost)
   },
   // With nothing unsaved, what the server rendered is what was saved.
   note() {
@@ -196,5 +202,6 @@ export function hasUnsaved(form) {
 export function editorPage(view) {
   const list = view?.querySelector("#form-unsaved")
   if (!list || list.value === "unknown") return {}
-  return {editor: {nonce: formStamp(list.form)?.split("-")[0]}}
+  const versions = JSON.parse(list.dataset.versions || "{}")
+  return {editor: {...versions, nonce: formStamp(list.form)?.split("-")[0]}}
 }

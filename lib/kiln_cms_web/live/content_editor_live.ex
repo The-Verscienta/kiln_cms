@@ -194,13 +194,29 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # `editorPage` in assets/js/form_unsaved.js describes it.
   defp resume_page(socket) do
     case get_connect_params(socket) do
-      %{"editor" => %{"nonce" => nonce}} when is_binary(nonce) ->
-        assign(socket, :recovered_from, nonce)
+      %{"editor" => %{"nonce" => nonce} = page} when is_binary(nonce) ->
+        dates = if is_map(page["dates"]), do: page["dates"], else: %{}
+
+        # Counted on from the page's own, so the inputs and rich-text editors
+        # LiveView does not patch keep their element ids, and what is in them:
+        # from zero, one rebuilt earlier would be mounted anew.
+        socket
+        |> assign(:recovered_from, nonce)
+        |> assign(:editor_version, version_count(page["editor"]))
+        |> assign(:markdown_generation, version_count(page["markdown"]))
+        |> assign(
+          :dates_version,
+          Map.new(@schedule_fields, &{&1, version_count(dates[Atom.to_string(&1)])})
+        )
 
       _first_visit ->
         socket
     end
   end
+
+  # Client-sent, and rendered back into element ids.
+  defp version_count(count) when is_integer(count) and count in 0..1_000_000, do: count
+  defp version_count(_other), do: 0
 
   # Whether this session passed a second factor at sign-in, for the collab
   # token (#2247): a passkey-only account past its site's deadline needs it.
@@ -2603,10 +2619,15 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # which the shared document still holds, so it goes quietly). A push with
   # no version is from a page still running older JavaScript, and counts as
   # current.
+  #
+  # After a reconnect the generation alone would let through what was typed
+  # before it, whoever saved meanwhile, so the push names its form as well
+  # (`stale_text?/2`, #3972).
   def handle_event(event, %{"doc" => doc} = params, socket)
       when event in ["rich_text_body", "rich_text_mirror"] and is_map(doc) do
     cond do
-      not stale_editor_version?(Map.get(params, "version"), socket) ->
+      not (stale_editor_version?(Map.get(params, "version"), socket) or
+               stale_text?(params, socket)) ->
         {:noreply, apply_rich_text_push(socket, doc, params)}
 
       # Only other peers' text, which the shared document still holds: nothing
@@ -8138,6 +8159,21 @@ defmodule KilnCMSWeb.ContentEditorLive do
 
   defp stale_editor_version?(_malformed, _socket), do: true
 
+  # Whether a rich-text push comes from a page this process can't go on from.
+  # Within a session the editor's own generation decides: a rebuild under
+  # collaboration moves the form's and leaves the editors be. Except from a page
+  # that knows of a conflict this process does not (`FormFocus`). No stamp is
+  # older JavaScript.
+  defp stale_text?(%{"_form_version" => stamp} = params, %{assigns: assigns} = socket) do
+    cond do
+      from_held_page?(params, socket) -> false
+      stamp_nonce(stamp) != assigns.form_nonce -> stale_form?(params, socket)
+      true -> String.ends_with?(stamp, "-") and not assigns.conflict
+    end
+  end
+
+  defp stale_text?(_params, _socket), do: false
+
   # Not `mark_dirty/1`: nothing of the edit reached the form, so there is
   # nothing to save.
   defp drop_stale_edit(socket) do
@@ -9575,6 +9611,13 @@ defmodule KilnCMSWeb.ContentEditorLive do
           phx-hook="FormUnsaved"
           phx-update="ignore"
           data-slug-typed={to_string(@slug_customized?)}
+          data-versions={
+            Jason.encode!(%{
+              editor: @editor_version,
+              markdown: @markdown_generation,
+              dates: @dates_version
+            })
+          }
         />
         <span id="form-focus" phx-hook="FormFocus" hidden></span>
         <%!-- Filled in by `FormFocus` when it puts a colleague's change into
@@ -10137,7 +10180,8 @@ defmodule KilnCMSWeb.ContentEditorLive do
                         <%!-- `data-locked` is a data-* attribute, so it stays in sync
                             inside the ignore host; the hook's updated() turns the
                             TipTap editor read-only from it, the way `readonly`
-                            does for the plain inputs. --%>
+                            does for the plain inputs. `data-record-version` is read
+                            by the JavaScript of pages opened before #3972. --%>
                         <div
                           id={"rt-#{rich_host_key(bf)}-v#{@editor_version}-m#{@markdown_generation}"}
                           phx-hook="RichText"

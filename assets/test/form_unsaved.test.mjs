@@ -213,11 +213,14 @@ test("a page whose list the hook never wrote has nothing to warn of", () => {
 })
 
 test("only a page that was live says which one it was", () => {
-  const list = {value: "unknown", form: {querySelector: () => ({value: "abc-3-d"})}}
+  const dataset = {versions: '{"editor":2,"markdown":0,"dates":{"unpublish_at":1}}'}
+  const list = {value: "unknown", dataset, form: {querySelector: () => ({value: "abc-3-d"})}}
   const view = {querySelector: () => list}
   assert.deepEqual(editorPage(view), {})
   assert.deepEqual(editorPage({querySelector: () => null}), {})
   assert.deepEqual(editorPage(undefined), {})
   list.value = "{}"
-  assert.deepEqual(editorPage(view), {editor: {nonce: "abc"}})
+  assert.deepEqual(editorPage(view), {
+    editor: {nonce: "abc", editor: 2, markdown: 0, dates: {unpublish_at: 1}},
+  })
 })

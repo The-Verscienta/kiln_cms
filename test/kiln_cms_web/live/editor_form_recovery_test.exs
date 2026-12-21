@@ -580,6 +580,119 @@ defmodule KilnCMSWeb.EditorFormRecoveryTest do
     assert [%{value: %{citation: nil}}] = saved(ctx.page, ctx.actor).blocks
   end
 
+  describe "a rich-text block" do
+    setup %{actor: actor} do
+      page =
+        quote_page(actor, %{blocks: [%{"_type" => "rich_text", "legacy_html" => "<p>Saved</p>"}]})
+
+      %{page: page}
+    end
+
+    defp push_words(lv, stamp, version, event \\ "rich_text_body") do
+      [_all, id] = Regex.run(~r/id="rt-(.{36})-v/, render(lv))
+
+      render_hook(lv, event, %{
+        "id" => id,
+        "version" => version,
+        "_form_version" => stamp,
+        "doc" => %{
+          "type" => "doc",
+          "content" => [
+            %{"type" => "paragraph", "content" => [%{"type" => "text", "text" => "Typed"}]}
+          ]
+        }
+      })
+    end
+
+    defp words(page, actor) do
+      [%{value: block}] = saved(page, actor).blocks
+      inspect(block.body) <> to_string(block.legacy_html)
+    end
+
+    defp resumed(conn, page, user, editor) do
+      {:ok, lv, _html} =
+        conn
+        |> recycle()
+        |> put_connect_params(%{"editor" => editor})
+        |> Phoenix.ConnTest.init_test_session(%{})
+        |> AshAuthentication.Plug.Helpers.store_in_session(user)
+        |> live(~p"/editor/content/page/#{page.id}")
+
+      lv
+    end
+
+    test "keeps its element, and a date its own, across a reconnect", %{conn: conn} = ctx do
+      editor = %{
+        "nonce" => "0123456789abcdef",
+        "editor" => 3,
+        "markdown" => 2,
+        "dates" => %{"unpublish_at" => 4, "other" => 5}
+      }
+
+      html = conn |> resumed(ctx.page, ctx.actor, editor) |> render()
+      assert html =~ ~r/id="rt-.{36}-v3-m2"/
+      assert html =~ ~s(data-editor-version="3")
+
+      %{dates_version: dates} =
+        :sys.get_state(resumed(conn, ctx.page, ctx.actor, editor).pid).socket.assigns
+
+      assert dates == %{scheduled_at: 0, proposed_publish_at: 0, unpublish_at: 4}
+    end
+
+    test "is not taken in by made-up counts", %{conn: conn} = ctx do
+      for bad <- [-1, 1_000_001, "3", 1.5, nil, %{"a" => 1}, "\"><script>"] do
+        editor = %{"nonce" => "x", "editor" => bad, "markdown" => bad, "dates" => bad}
+        assert conn |> resumed(ctx.page, ctx.actor, editor) |> render() =~ ~r/id="rt-.{36}-v0-m0"/
+      end
+
+      for bad <- ["x", nil, %{}, %{"nonce" => 3, "editor" => 3}] do
+        assert conn |> resumed(ctx.page, ctx.actor, bad) |> render() =~ ~r/id="rt-.{36}-v0-m0"/
+      end
+    end
+
+    test "typed on the page of the process before is saved when nobody else did",
+         %{conn: conn} = ctx do
+      stamp = ctx.page |> then(&session(conn, &1, ctx.actor)) |> stamp()
+      lv = session(conn, ctx.page, ctx.actor, stamp)
+      refute push_words(lv, stamp, "0") =~ @stale
+      autosave(lv)
+      assert words(ctx.page, ctx.actor) =~ "Typed"
+    end
+
+    test "typed there is not put over someone else's save", %{conn: conn} = ctx do
+      stamp = ctx.page |> then(&session(conn, &1, ctx.actor)) |> stamp()
+      CMS.update_page!(ctx.page, %{title: "From B"}, actor: ctx.actor)
+      lv = session(conn, ctx.page, ctx.actor, stamp)
+
+      refute push_words(lv, stamp, "0", "rich_text_mirror") =~ @stale
+      assert push_words(lv, stamp, "0") =~ @stale
+      autosave(lv)
+      refute words(ctx.page, ctx.actor) =~ "Typed"
+
+      # In conflict the form takes it, and still nothing is saved.
+      replay(lv, stamp, ["form[title]"], %{"title" => "Mine"})
+      assert conflict?(lv)
+      push_words(lv, stamp, "0")
+      push_words(lv, stamp(lv), "0")
+      assert :sys.get_state(lv.pid).socket.assigns.rich_bodies |> inspect() =~ "Typed"
+      autosave(lv)
+      refute words(ctx.page, ctx.actor) =~ "Typed"
+    end
+
+    test "is not taken from a page that knows of a conflict first", %{conn: conn} = ctx do
+      lv = session(conn, ctx.page, ctx.actor)
+      assert push_words(lv, in_conflict(stamp(lv)), "0") =~ @stale
+      assert push_words(lv, %{"a" => 1}, "0") =~ @stale
+      autosave(lv)
+      refute words(ctx.page, ctx.actor) =~ "Typed"
+
+      # Its own page as it is, and one from before the stamp.
+      push_words(lv, stamp(lv), "0")
+      autosave(lv)
+      assert words(ctx.page, ctx.actor) =~ "Typed"
+    end
+  end
+
   # The upload's own change event keeps its meaning.
   test "an image upload starting changes nothing", %{conn: conn} = ctx do
     lv = session(conn, ctx.page, ctx.actor)

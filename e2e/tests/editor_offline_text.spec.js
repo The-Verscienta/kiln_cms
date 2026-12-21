@@ -443,4 +443,131 @@ test.describe("text typed while the connection was down", () => {
     restore();
     await expect.poll(() => saved(CITATION)).toBe("Typed offline");
   });
+
+  // ── Rich-text blocks, whose words the editor sends by itself ──────────────
+
+  const RICH = '[phx-hook="RichText"] .ProseMirror';
+  const SUPERSEDED = "reloaded the saved version";
+
+  async function savedWords() {
+    await peer.page.reload();
+    await expect(peer.page.locator(RICH)).toBeVisible();
+    return peer.page.locator(RICH).innerText();
+  }
+
+  // A co-editor's save the page took in, which gave the block a new editor.
+  async function openRebuilt(page) {
+    await openPair(page, { block: "rich_text" });
+    await expect(page.locator(RICH)).toBeVisible();
+    const host = () => page.locator('[phx-hook="RichText"]').getAttribute("id");
+    const before = await host();
+    await peerSaves(TITLE, "Title by B");
+    await expect(page.locator(TITLE)).toHaveValue("Title by B");
+    await expect.poll(host).not.toBe(before);
+    await expect(page.locator(RICH)).toBeVisible();
+  }
+
+  async function typeWords(page, words) {
+    await page.locator(RICH).click();
+    await page.keyboard.type(words);
+  }
+
+  async function peerSavesWords(words) {
+    await typeWords(peer.page, words);
+    await save(peer.page);
+  }
+
+  test("a rich-text block keeps its words after an earlier rebuild", async ({ page }) => {
+    await openRebuilt(page);
+    await offline(page, () => typeWords(page, "Typed offline"));
+
+    await expect(page.locator(RICH)).toHaveText("Typed offline");
+    await expect.poll(savedWords).toBe("Typed offline");
+    await expect(page.locator(RICH)).toHaveText("Typed offline");
+    await expect(banner(page)).toHaveCount(0);
+    await expect(page.locator("#flash-error")).toHaveCount(0);
+  });
+
+  test("rich text gives way to a co-editor's save, and says so", async ({ page }) => {
+    await openRebuilt(page);
+    await offline(page, async () => {
+      await typeWords(page, "Mine");
+      await peerSavesWords("From B");
+    });
+
+    await expect(page.locator("#flash-error")).toContainText(SUPERSEDED);
+    await expect(page.locator(RICH)).toHaveText("From B");
+    expect(await savedWords()).toBe("From B");
+  });
+
+  test("rich text beside other held text stays on screen", async ({ page }) => {
+    await openRebuilt(page);
+    await offline(page, async () => {
+      await typeAndLeave(page, TITLE, "!");
+      await typeWords(page, "Mine");
+      await peerSavesWords("From B");
+    });
+
+    await expect(banner(page)).toBeVisible();
+    await holdsAcross(page, () => page.locator(RICH).innerText(), "Mine", { windowMs: 2500 });
+    await expect(page.locator(TITLE)).toHaveValue(/!/);
+    expect(await savedWords()).toBe("From B");
+  });
+
+  // The first page of the new process waits for the replay's answer, so the
+  // words go out from the old one, over a save the new process mounted from.
+  test("rich text typed while the form is being replayed does not undo a save", async ({
+    page,
+  }) => {
+    await openRebuilt(page);
+    line.hold("recover_form");
+    const restore = await line.cut();
+    await peerSavesWords("From B");
+    restore();
+    await expect.poll(() => line.held()).toBe(1);
+    await typeWords(page, "Mine");
+    await page.waitForTimeout(600);
+    line.release();
+
+    await expect(page.locator("#flash-error")).toContainText(SUPERSEDED);
+    await page.waitForTimeout(2500);
+    expect(await savedWords()).toBe("From B");
+  });
+
+  test("rich text whose editor goes before the page is back is mentioned", async ({ page }) => {
+    await openRebuilt(page);
+    line.hold("recover_form");
+    const restore = await line.cut();
+    await typeWords(page, "Mine");
+    // Past the editor's debounce, which would still send them.
+    await page.waitForTimeout(600);
+    restore();
+    await expect.poll(() => line.held()).toBe(1);
+    await peerSavesWords("From B");
+    line.release();
+
+    await expect(page.locator("#flash-error")).toContainText(SUPERSEDED);
+    await expect(page.locator(RICH)).toHaveText("From B");
+    expect(await savedWords()).toBe("From B");
+  });
+
+  // Every change to the form goes out under the page's last stamp until its
+  // patch comes through, which steady typing holds back.
+  test("rich text typed straight through a drop does not undo a save", async ({ page }) => {
+    await openRebuilt(page);
+    line.slow(150);
+    const restore = await line.cut();
+    await typeWords(page, "M");
+    await peerSavesWords("From B");
+    restore();
+    for (let i = 0; i < 40; i++) {
+      await page.keyboard.type("m");
+      await page.waitForTimeout(60);
+    }
+    line.slow(0);
+
+    await expect(page.locator("#flash-error, #edit-conflict").first()).toBeVisible();
+    await page.waitForTimeout(3000);
+    expect(await savedWords()).toContain("From B");
+  });
 });

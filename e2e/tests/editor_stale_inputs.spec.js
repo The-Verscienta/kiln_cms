@@ -756,8 +756,8 @@ test.describe("a focused input across another editor's save", () => {
   });
 
   // The other person's date remounted the input under a new id, which the new
-  // process, counting from zero, does not give it again: the digits go.
-  test("a half-typed date the new process can't keep is at least said", async ({page}) => {
+  // process gives it again (#3972).
+  test("a half-typed date outlives a reconnect after it was remounted", async ({page}) => {
     await openPair(page);
     await openDates(page);
     await peerSetsUnpublish();
@@ -766,10 +766,13 @@ test.describe("a focused input across another editor's save", () => {
     await page.keyboard.press("Delete");
     expect(await halfTyped(page, UNPUBLISH)).toBe(true);
 
+    const before = await stamp(page);
     (await line.cut())();
+    await expect.poll(() => stamp(page)).not.toBe(before);
 
-    await expect(page.locator("#edit-conflict")).toBeVisible();
-    await expect(page.locator(UNPUBLISH)).toHaveValue(DATE);
+    expect(await halfTyped(page, UNPUBLISH)).toBe(true);
+    await expect(page.locator("#edit-conflict")).toHaveCount(0);
+    expect(await savedUnpublish()).toBe(DATE);
   });
 
   test("a half-typed date outlives a save of another date", async ({page}) => {

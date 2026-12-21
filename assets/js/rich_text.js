@@ -24,7 +24,7 @@ import {Table, TableRow, TableHeader, TableCell} from "@tiptap/extension-table"
 import {markdownPaste} from "./markdown_paste"
 import {ListDetect} from "./list_detect"
 import {EmptyHeadings} from "./empty_headings"
-import {isPersister, pushEventName, rejoinEvents, updateKind} from "./rich_text_push"
+import {afterRejoin, isPersister, pushEventName, rejoinEvents, updateKind} from "./rich_text_push"
 
 // StarterKit v3 bundles Link, Underline, ListKeymap and TrailingNode. Link is
 // switched off here because LINK_EXTENSIONS registers its own, gated by
@@ -1041,7 +1041,8 @@ function buildEditor(hook, extensions, content = null, {isRemote = () => false} 
   // `version` is the editor generation this host was mounted under
   // (`data-editor-version`). The server drops a push from an older one: it was
   // typed before the form was rebuilt from the record (#3284) and would put
-  // the old body back over what was just loaded.
+  // the old body back over what was just loaded. `_form_version` says the same
+  // across a reconnect, where the new process may never have had this form.
   const pushBody = () => {
     clearTimeout(hook._debounce)
     const event = pushEventName({collab: !!hook.collab, pendingLocal: hook._pendingLocal})
@@ -1052,6 +1053,7 @@ function buildEditor(hook, extensions, content = null, {isRemote = () => false} 
       id: hook.el.dataset.blockId || null,
       idx: hook.el.dataset.blockIndex,
       version: hook.el.dataset.editorVersion,
+      _form_version: hook.el.closest("form")?.querySelector("[name=_form_version]")?.value,
       doc: hook.editor.getJSON(),
     })
   }
@@ -1205,39 +1207,42 @@ function buildEditor(hook, extensions, content = null, {isRemote = () => false} 
 
   // Back from a dropped line (liveness.js revives one; LiveView rejoins on its
   // own too). The rejoin remounted the LiveView from the database, so the
-  // server has forgotten every body push since the last save — but this host
-  // is `phx-update="ignore"`, so the words are still here. LiveView keeps an
-  // ignored host's data-* attributes current, and the RichText hook stops
-  // reading `data-record-version` while the line is down, so the version on
-  // the host now is the rejoin's and `_serverVersion` is the last one heard
-  // before the drop. Equal: nobody else wrote the record, the document goes up
-  // again and autosave takes it from there. Moved: someone saved while we
-  // were away — their words win, this block reloads them, and the server
-  // says so once. Only a block that was edited has anything to lose or to
-  // send; under collaboration the shared doc already holds the truth.
-  hook._serverVersion = hook.el.dataset.recordVersion
-  hook.onReconnected = () => {
-    if (hook.collab) return
-    const now = hook.el.dataset.recordVersion
-    const events = rejoinEvents({
-      fellBack: hook._fellBack === true,
-      versionMoved: now !== hook._serverVersion,
-      everEdited: hook._everEdited,
-    })
+  // server has forgotten every body push since the last save, but this host
+  // is `phx-update="ignore"`, so the words are still here. What becomes of them
+  // is `afterRejoin`'s (./rich_text_push): the document goes up again and
+  // autosave takes it from there, or someone saved while we were away, their
+  // words win, this block reloads them, and the server says so once. Only a
+  // block that was edited has anything to lose or to send; under collaboration
+  // the shared doc already holds the truth.
+  hook._settle = () => {
+    const form = hook.el.closest("form")?.querySelector("[name=_form_version]")
+    const next = afterRejoin(hook._leftForm, form?.value)
+    const events = rejoinEvents({fellBack: hook._reportSolo, next, everEdited: hook._everEdited})
     // A fallen-back block re-reports itself first, ahead of any body push, as
     // at mount: the rejoined LiveView starts out as a collab tab (#3387).
     if (events.includes("collab_unavailable")) hook.pushEvent("collab_unavailable", {})
-    if (now === hook._serverVersion) {
-      if (events.includes("rich_text_body")) pushBody()
-    } else {
+    hook._reportSolo = false
+    // LiveView holds the form's patches back while a change is under way, so
+    // the page can still be the old one.
+    if (next === "wait") return
+    window.removeEventListener("phx:update", hook._settle)
+    hook._leftForm = null
+    if (next === "reload") {
       // v3's setContent emits an update by default; this reload must not, or
       // onUpdate would push the server's own words back as a fresh edit.
       hook.editor.commands.setContent(hook.el.dataset.content || "", {emitUpdate: false})
       if (hook._everEdited) hook.pushEvent("rich_text_superseded", {})
+      clearTimeout(hook._debounce)
       hook._everEdited = false
       hook._pendingPush = false
     }
-    hook._serverVersion = now
+    if (events.includes("rich_text_body")) pushBody()
+  }
+  hook.onReconnected = () => {
+    if (hook.collab) return (hook._leftForm = null)
+    hook._reportSolo = hook._fellBack === true
+    window.addEventListener("phx:update", hook._settle)
+    hook._settle()
   }
   // The block editor can spawn new blocks from "/": choosing a block-insert
   // command adds it right after this block (anchored by the block's stable id —
