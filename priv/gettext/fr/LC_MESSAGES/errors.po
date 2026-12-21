@@ -228,7 +228,7 @@ msgstr "BYMONTHDAY n'est pas pris en charge avec FREQ=WEEKLY — utilisez FREQ=M
 #: lib/kiln_cms/events/recurrence.ex
 #, elixir-autogen, elixir-format
 msgid "COUNT must be a positive whole number"
-msgstr "COUNT doit être un nombre entier positif"
+msgstr "COUNT doit être un nombre entier supérieur à 0"
 
 #: lib/kiln_cms/events/recurrence.ex
 #, elixir-autogen, elixir-format
@@ -243,7 +243,7 @@ msgstr "FREQ %{value} n'est pas pris en charge — utilisez DAILY, WEEKLY, MONTH
 #: lib/kiln_cms/events/recurrence.ex
 #, elixir-autogen, elixir-format
 msgid "INTERVAL must be a positive whole number"
-msgstr "INTERVAL doit être un nombre entier positif"
+msgstr "INTERVAL doit être un nombre entier supérieur à 0"
 
 #: lib/kiln_cms/cms/validations/webhook_format_events.ex
 #, elixir-autogen, elixir-format
@@ -371,7 +371,7 @@ msgstr "au plus %{max} destinations peuvent être activées"
 #: lib/kiln_cms/cms/field_types/range.ex
 #, elixir-autogen, elixir-format
 msgid "bounds must both be numbers or both be dates (YYYY-MM-DD)"
-msgstr "les deux bornes doivent être des nombres ou des dates (AAAA-MM-JJ)"
+msgstr "les bornes doivent être deux nombres ou deux dates (AAAA-MM-JJ)"
 
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex
 #, elixir-autogen, elixir-format

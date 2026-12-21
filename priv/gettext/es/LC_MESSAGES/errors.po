@@ -371,7 +371,7 @@ msgstr "se pueden activar como máximo %{max} destinos"
 #: lib/kiln_cms/cms/field_types/range.ex
 #, elixir-autogen, elixir-format
 msgid "bounds must both be numbers or both be dates (YYYY-MM-DD)"
-msgstr "ambos límites deben ser números o fechas (AAAA-MM-DD)"
+msgstr "los límites deben ser dos números o dos fechas (AAAA-MM-DD)"
 
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex
 #, elixir-autogen, elixir-format
