@@ -5,38 +5,48 @@
 // the new process checks the person as a new page would, and sends them away
 // if they may no longer be there.
 //
-// LiveView watches for that close until the first `disconnect`, so a page that
-// was kept once is kept from then on.
+// A page that can't be joined (its mount fails, during a database outage say)
+// ends in such a close too: LiveView hangs up to load it again, and the server
+// answers with 1000. The text stays then as well, and each attempt waits longer
+// than the last, until the page has been joined.
+
+// A second at first, 20 at most, give or take half: not every page at once.
+const wait = failed => Math.min(2 ** failed, 20) * (500 + Math.random() * 1000)
+
 export function keepUnsavedLine(liveSocket, hasUnsaved) {
   const {socket} = liveSocket
+  // Closes since the page was last joined.
+  let closes = 0
   let closed = false
-  let kept = false
+  let timer = null
 
-  // `disconnect` calls LiveView's reload off.
-  const connect = () => {
-    if (!closed) return
-    closed = false
-    liveSocket.disconnect(() => {
-      // Private to Phoenix: check it on upgrades. A socket whose close counts
-      // as clean does not try again when connecting fails.
-      socket.closeWasClean = false
-      liveSocket.connect()
-    })
+  const connectIn = ms => {
+    clearTimeout(timer)
+    // Calls LiveView's reload off, which it may only set after this. Not when
+    // somebody else (./liveness.js) is connecting by then.
+    setTimeout(() => {
+      if (closed && socket.connectionState() === "closed") liveSocket.disconnect()
+    }, 0)
+    timer = setTimeout(() => {
+      timer = null
+      if (closed && socket.connectionState() !== "connecting") liveSocket.connect()
+    }, ms)
   }
 
   socket.onOpen(() => (closed = false))
+  // The socket opens for a page that can't be joined too, so not in `onOpen`.
+  socket.onMessage(() => {
+    if (liveSocket.main?.channel.state === "joined") closes = 0
+  })
   socket.onClose(event => {
     if (event?.code !== 1000) return
     closed = true
-    kept ||= hasUnsaved()
-    // Not every page at once.
-    if (kept) setTimeout(connect, 500 + Math.random() * 1000)
+    closes += 1
+    if (hasUnsaved()) connectIn(wait(closes - 1))
   })
 
   const typed = () => {
-    if (!closed || kept || !hasUnsaved()) return
-    kept = true
-    connect()
+    if (closed && !timer && hasUnsaved()) connectIn(closes > 1 ? wait(closes - 1) : 0)
   }
   for (const name of ["input", "change", "kiln:typed"]) window.addEventListener(name, typed)
 }

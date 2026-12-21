@@ -407,3 +407,57 @@ test("a panel's half-written text counts though the server has it", () => {
     assert.deepEqual(list().names, [])
   }
 })
+
+const choose = (el, value) => el.options.forEach(option => (option.selected = option.value === value))
+
+test("a choice for a new task or a release counts, a default does not", () => {
+  const due = input("task_due_on", "")
+  const who = select("task_assignee_id", null, ["", "ann"])
+  const done = select("task_auto_complete", "", ["", "true"])
+  const release = select("release_target", null, ["spring", "summer"])
+  const action = select("release_action", "publish", ["publish", "unpublish"])
+  const {form, list} = page([due, who, done, release, action])
+  assert.deepEqual(list().names, [])
+
+  due.value = "2026-12-24"
+  choose(who, "ann")
+  choose(done, "true")
+  choose(release, "summer")
+  choose(action, "unpublish")
+  const names = [
+    "task_due_on",
+    "task_assignee_id",
+    "task_auto_complete",
+    "release_target",
+    "release_action",
+  ]
+  assert.deepEqual(list().names, names)
+
+  // The server has the choice now, and marks it, but nothing saved it.
+  noteRendered(release, select("release_target", "summer", ["spring", "summer"]))
+  listeners["phx:update"]()
+  form.dataset.dirty = "false"
+  assert.deepEqual(list().names, names)
+})
+
+test("another default from the server is no choice", () => {
+  const release = select("release_target", null, ["spring", "summer"])
+  const {list} = page([release])
+  const next = select("release_target", null, ["autumn", "spring"])
+  noteRendered(release, next)
+  release.options = next.options
+  listeners["phx:update"]()
+  assert.deepEqual(list().names, [])
+})
+
+// A block's discussion has a new-task panel of its own, with a date filled in.
+test("a second panel with inputs of the same name says nothing by itself", () => {
+  const due = input("task_due_on", "")
+  const {form, list} = page([due])
+  const second = input("task_due_on", "2026-12-28")
+  form.set([due, second])
+  listeners["phx:update"]()
+  assert.deepEqual(list().names, [])
+  second.value = "2026-12-31"
+  assert.deepEqual(list().names, ["task_due_on"])
+})

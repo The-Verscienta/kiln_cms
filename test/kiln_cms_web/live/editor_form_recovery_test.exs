@@ -625,7 +625,9 @@ defmodule KilnCMSWeb.EditorFormRecoveryTest do
     end
 
     test "a half-written comment, and a replay that was never answered", %{conn: conn} = ctx do
-      for name <- ~w(comment_body assist_instruction task_note new_category_name) do
+      for name <- ~w(comment_body assist_instruction new_category_name
+                    task_assignee_id task_due_on task_note task_auto_complete
+                    release_target release_action) do
         lv = session(conn, ctx.page, ctx.actor)
         assert replay(lv, ctx.stamp, [name], ctx.typed) =~ @lost
       end

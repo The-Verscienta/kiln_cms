@@ -593,6 +593,47 @@ test.describe("text typed while the connection was down", () => {
     }
   }
 
+  // As in a database outage: the line opens, and no page can be mounted on it.
+  test("text stays while the page can't be joined, and is saved once it can", async ({ page }) => {
+    test.slow();
+    await openPair(page);
+    const before = await stamp(page);
+    await page.evaluate(() => (/** @type {any} */ (window).samePage = true));
+    line.refuse();
+    const restore = await line.cut();
+    await typeAndLeave(page, CITATION, "Typed offline");
+    restore();
+    await page.waitForTimeout(14000);
+    expect(line.refused()).toBeGreaterThan(1);
+    expect(line.refused()).toBeLessThan(7);
+    await expect(page.locator(CITATION)).toHaveValue("Typed offline");
+    line.refuse(false);
+    await expect.poll(() => stamp(page), { timeout: 31000 }).not.toBe(before);
+
+    await expect.poll(() => saved(CITATION)).toBe("Typed offline");
+    await expect(page.locator(CITATION)).toHaveValue("Typed offline");
+    expect(await page.evaluate(() => /** @type {any} */ (window).samePage)).toBe(true);
+    await expect(page.locator("#flash-error")).toHaveCount(0);
+  });
+
+  test("a new task that was begun is mentioned, one only opened is not", async ({ page }) => {
+    await openPair(page);
+    const begin = async () => {
+      await page.click('[phx-click="switch_inspector_tab"][phx-value-tab="settings"]');
+      await page.locator('[phx-click="task_assign_open"]').evaluate(el => /** @type {any} */ (el).click());
+      await expect(page.locator('[name="task_due_on"]')).toBeAttached();
+    };
+    await begin();
+    await offline(page, async () => {});
+    await expect(page.locator('[name="task_due_on"]')).toHaveCount(0);
+    await expect(page.locator("#flash-error")).toHaveCount(0);
+
+    await begin();
+    await page.locator('[name="task_auto_complete"]').selectOption("true");
+    await offline(page, async () => {});
+    await expect(page.locator("#flash-error")).toContainText("could not be restored");
+  });
+
   // LiveView loads the page again a few seconds after such a close.
   for (const { block, field, read } of [
     { block: "quote", field: CITATION, read: at => at.locator(CITATION).inputValue() },

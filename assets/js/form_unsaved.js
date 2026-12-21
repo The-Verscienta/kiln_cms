@@ -22,10 +22,14 @@ import {instant} from "./utc_datetime.js"
 // hidden input's default follows whatever a script writes to it.
 const rendered = new WeakMap()
 
+// And the ones an `OWN_STATE` input held first. By input, not by name: two open
+// panels can have the same.
+const first = new WeakMap()
+
 // Inputs of a panel with state of its own, which the form's `data-dirty` says
 // nothing about: what they first held stays what they are compared with.
 const OWN_STATE =
-  /^(_kiln_ref_new|_kiln_reverse_link)\[|^(comment_body|assist_instruction|task_note|new_category_name)$/
+  /^(_kiln_ref_new|_kiln_reverse_link)\[|^(comment_body|assist_instruction|new_category_name|task_(assignee_id|due_on|note|auto_complete)|release_(target|action))$/
 const CARD = /^_kiln_inline\[|^markdown_source$/
 const FIELD = /^(form|col_child)\[/
 
@@ -99,7 +103,10 @@ export function valuesRendered(el) {
 // From LiveSocket's `onBeforeElUpdated`, for the inputs LiveView is about to
 // leave alone too.
 export function noteRendered(from, to) {
-  if (["INPUT", "TEXTAREA", "SELECT"].includes(from.tagName)) rendered.set(from, valuesRendered(to))
+  if (!["INPUT", "TEXTAREA", "SELECT"].includes(from.tagName)) return
+  rendered.set(from, valuesRendered(to))
+  // A list that marks no choice has none made in it, whatever comes first now.
+  if (to.tagName === "SELECT" && ![...to.options].some(o => o.defaultSelected)) first.delete(from)
 }
 
 const counts = name =>
@@ -125,6 +132,12 @@ function renderedValues(el) {
   if (isDate(el)) return valuesRendered(el)
   if (!rendered.has(el)) rendered.set(el, valuesRendered(el))
   return rendered.get(el)
+}
+
+function savedValues(el) {
+  if (!OWN_STATE.test(el.name)) return renderedValues(el)
+  if (!first.has(el)) first.set(el, renderedValues(el))
+  return first.get(el)
 }
 
 // The blocks in order, each followed by its columns' children, with a "|"
@@ -227,12 +240,12 @@ export const FormUnsaved = {
   },
   // With nothing unsaved, what the server rendered is what was saved.
   note() {
-    const now = byName(this.form, renderedValues)
+    const now = byName(this.form, savedValues)
     const clean = this.form.dataset.dirty !== "true"
     const saved = new Map(clean ? [] : this.saved)
     for (const [name, values] of now) {
-      if (OWN_STATE.test(name)) saved.set(name, this.saved.get(name) || values)
-      else if (clean || (CARD.test(name) && !saved.has(name))) saved.set(name, values)
+      if (clean || OWN_STATE.test(name) || (CARD.test(name) && !saved.has(name)))
+        saved.set(name, values)
     }
     if (clean) {
       this.structure = structureOf(this.form)

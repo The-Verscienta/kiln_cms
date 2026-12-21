@@ -11,9 +11,10 @@
 // how long the server takes to notice that the line is gone. `evict` closes the
 // line as the server does to a person whose role changed
 // (`KilnCMS.Accounts.SessionEviction`): 1000, which LiveView answers with a
-// page reload instead of a rejoin.
+// page reload instead of a rejoin. `refuse` answers every join as the server does
+// for a page whose mount raises, until called with false.
 async function controlLine(page) {
-  const line = {hold: [], held: [], ws: null, down: null, received: [], longest: 0, latency: 0, linger: 0};
+  const line = {hold: [], held: [], ws: null, down: null, refuse: false, refused: 0, received: [], longest: 0, latency: 0, linger: 0};
   const later = send => (line.latency ? setTimeout(send, line.latency) : send());
   await page.routeWebSocket(/\/live\/websocket/, async ws => {
     if (line.down) await line.down;
@@ -23,7 +24,12 @@ async function controlLine(page) {
     ws.onMessage(message => {
       line.longest = Math.max(line.longest, message.length);
       const frame = typeof message === "string" ? JSON.parse(message) : null;
-      if (frame?.[3] === "event" && line.hold.includes(frame[4].event)) {
+      if (frame?.[3] === "phx_join" && line.refuse) {
+        const [joinRef, ref, topic] = frame;
+        const reply = {status: "error", response: {reason: "join crashed"}};
+        line.refused += 1;
+        ws.send(JSON.stringify([joinRef, ref, topic, "phx_reply", reply]));
+      } else if (frame?.[3] === "event" && line.hold.includes(frame[4].event)) {
         line.held.push(() => server.send(message));
       } else {
         later(() => server.send(message));
@@ -41,6 +47,8 @@ async function controlLine(page) {
     held: () => line.held.length,
     received: text => line.received.some(message => message.includes(text)),
     longest: () => line.longest,
+    refuse: (on = true) => (line.refuse = on),
+    refused: () => line.refused,
     release: () => {
       line.hold = [];
       line.held.splice(0).forEach(send => send());
