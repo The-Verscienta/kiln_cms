@@ -282,9 +282,14 @@ defmodule KilnCMS.CMS.WorkingCopy do
 
     case names do
       [] -> view
-      names -> Ash.load!(view, names, Keyword.take(opts, [:actor, :tenant, :authorize?]))
+      names -> Ash.load!(view, names, load_opts(opts))
     end
   end
+
+  # `reuse_values?`: from the view's own values, the held ids among them. A load
+  # otherwise reads the row for them, and answers with the live record.
+  defp load_opts(opts),
+    do: opts |> Keyword.take([:actor, :tenant, :authorize?]) |> Keyword.put(:reuse_values?, true)
 
   defp loaded?(record, relationship) do
     case Map.get(record, relationship) do

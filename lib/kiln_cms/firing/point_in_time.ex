@@ -24,6 +24,7 @@ defmodule KilnCMS.Firing.PointInTime do
   """
   require Ash.Query
 
+  alias KilnCMS.CMS.PrivateFields
   alias KilnCMS.CMS.VersionSnapshot
   alias KilnCMS.Firing.Engine
 
@@ -113,8 +114,8 @@ defmodule KilnCMS.Firing.PointInTime do
 
     # The dynamic-type scope reads the type off the SOURCE row, not the version
     # `changes` map: `type_definition_id` only appears in the create version's
-    # diff, so a publish/unpublish row carries no type at all. The source row is
-    # the authority anyway — a document cannot change type.
+    # diff, so a publish/unpublish row carries no type at all. An entry that has
+    # changed type since is therefore listed under the type it has now.
     #
     # The clause is omitted entirely for compiled types rather than guarded by a
     # nil bind: Postgres validates column references at parse time, so
@@ -300,10 +301,12 @@ defmodule KilnCMS.Firing.PointInTime do
     with {:ok, published_at} <- last_transition(version_module, id, as_of, org_id),
          true <- public_then?(version_module, id, as_of, org_id) || {:error, :not_public} do
       history = VersionSnapshot.history(version_module, id, published_at, history_opts(org_id))
+      stored_at = VersionSnapshot.changed_at(history, "custom_fields") || published_at
 
       {:ok, artifacts} =
         history
         |> VersionSnapshot.merge()
+        |> judge_by_type_then(history, stored_at, org_id)
         |> build_document(resource, id, org_id)
         # `:as_stored` — the replayed `custom_fields` are what this document
         # actually carried at `as_of`. Recomputing them would derive from
@@ -321,7 +324,7 @@ defmodule KilnCMS.Firing.PointInTime do
         |> Engine.fire(
           mode: :preview,
           custom_fields: :as_stored,
-          stored_at: VersionSnapshot.changed_at(history, "custom_fields") || published_at,
+          stored_at: stored_at,
           fragments: as_of
         )
 
@@ -428,6 +431,25 @@ defmodule KilnCMS.Firing.PointInTime do
     # PUBLISHED at `up_to`, so the fold can only reconstruct a state that was
     # public at that moment.
     [authorize?: false, tenant: org_id]
+  end
+
+  # Custom fields stored while the entry was of another type than it is at the
+  # end of the replay are that type's to judge as well: a name both types share
+  # can be private in the first. A write that changes the type leaves such a
+  # value behind (`Changes.LeaveOldTypeFields`); history from before it did can
+  # hold one.
+  defp judge_by_type_then(state, history, stored_at, org_id) do
+    type_then = VersionSnapshot.value_at(history, "type_definition_id", stored_at)
+
+    if type_then == state["type_definition_id"] do
+      state
+    else
+      Map.replace_lazy(
+        state,
+        "custom_fields",
+        &PrivateFields.keep_snapshot(&1, org_id, type_then, stored_at)
+      )
+    end
   end
 
   # A fireable document struct of `resource` from the replayed (string-keyed)

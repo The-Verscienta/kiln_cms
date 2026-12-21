@@ -83,7 +83,7 @@ defmodule KilnCMS.CMS.Preparations.MaskPrivateFields do
         &Ash.Resource.Info.attribute(query.resource, &1)
       )
 
-    Ash.Query.ensure_selected(query, keys)
+    query |> ReturnedRecords.only_loaded() |> Ash.Query.ensure_selected(keys)
   end
 
   # An editor's restriction is decided per record type; one that hides nothing
@@ -91,11 +91,11 @@ defmodule KilnCMS.CMS.Preparations.MaskPrivateFields do
   defp keep_loaded(query, {:editor, actor}) do
     if ReturnedRecords.load?(query) and
          HiddenFields.restricted?(actor, query.resource, query.tenant),
-       do: ReturnedRecords.keep_loaded(query, :custom_fields),
+       do: ReturnedRecords.keep_loaded(query),
        else: query
   end
 
-  defp keep_loaded(query, :private), do: ReturnedRecords.keep_loaded(query, :custom_fields)
+  defp keep_loaded(query, :private), do: ReturnedRecords.keep_loaded(query)
 
   # A filter or sort on the whole `custom_fields` map would answer questions
   # about the keys an editor's read restriction hides. Checked once the query

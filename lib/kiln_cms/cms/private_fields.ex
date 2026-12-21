@@ -30,9 +30,24 @@ defmodule KilnCMS.CMS.PrivateFields do
   as its own: a renamed public field stays readable under its old key, a
   renamed private one stays private. A name both kinds of field have carried is
   left out, and so is the value of a field deleted since, whose privacy nothing
-  records any more. A name is a field's own only from the day the field was
-  created: a map stored before that holds, under the same key, the value of an
-  earlier field that is gone, and it is left out too.
+  records any more.
+
+  A name is a field's own only from the day the field was created: a map stored
+  before that holds, under the same key, the value of an earlier field that is
+  gone, and it is left out too. The day of a rename is not recorded, so:
+
+    * a renamed field's **current** name is its own only from the definition's
+      last change (`updated_at`), which is the rename or later. Any later edit
+      of the definition, its label say, moves that day: what was saved under the
+      current name before the edit is left out of history until the document's
+      custom fields are saved again;
+    * a **former** name is its own from the day the field was created, unless
+      the map also holds a later name of the same field: a field has one name at
+      a time, so the old key is then another field's.
+
+  What this cannot tell: a private field that took a public field's former name
+  and was deleted since. A map from its day is shown under that key if the
+  public field was empty in it.
 
   Only top-level keys are judged. A group's sub-field, an item type's and a
   link field cannot be private, so the rows and items of a public field are
@@ -124,16 +139,26 @@ defmodule KilnCMS.CMS.PrivateFields do
     do: names_in(:public, org_id(document, tenant), scope(document))
 
   @doc """
-  The keys a history snapshot whose custom fields were stored at `stored_at` may
-  show a reader below editor: the names and former names of the public fields
-  that existed by then. `scope` is the key `all/1` files a type's fields under.
+  `values`, a history snapshot's custom fields stored at `stored_at`, as a
+  reader below editor may be given them: the keys that were the names of public
+  fields by then ("Declared or absent"). `scope` is the key `all/1` files a
+  type's fields under.
   """
-  @spec snapshot_names(Ash.UUID.t(), atom() | Ash.UUID.t(), DateTime.t()) :: [String.t()]
-  def snapshot_names(org_id, scope, %DateTime{} = stored_at) do
-    for {name, since} <- names_in(:snapshot, org_id, scope),
-        DateTime.compare(since, stored_at) != :gt,
-        do: name
+  @spec keep_snapshot(term(), Ash.UUID.t(), atom() | Ash.UUID.t(), DateTime.t()) :: term()
+  def keep_snapshot(values, org_id, scope, %DateTime{} = stored_at)
+      when is_map(values) and not is_struct(values) do
+    held = Enum.map(Map.keys(values), &to_string/1)
+
+    names =
+      for {name, since, later_names} <- names_in(:snapshot, org_id, scope),
+          DateTime.compare(since, stored_at) != :gt,
+          not Enum.any?(later_names, &(&1 in held)),
+          do: name
+
+    keep(values, names)
   end
+
+  def keep_snapshot(values, _org_id, _scope, _stored_at), do: values
 
   @doc "`values` with only the keys in `names`, whether they are strings or atoms."
   @spec keep(term(), [String.t()]) :: term()
@@ -159,13 +184,13 @@ defmodule KilnCMS.CMS.PrivateFields do
 
   @doc """
   `drop_for/3` for the values `document` held at some moment in the past, whose
-  keys are the field names of that day (`snapshot_names/3`). `stored_at` is when
+  keys are the field names of that day (`keep_snapshot/4`). `stored_at` is when
   that map was written, not when the state holding it was published: a later
   write that left the map alone did not make its keys any younger.
   """
   @spec drop_from_snapshot(term(), struct(), DateTime.t(), term()) :: term()
   def drop_from_snapshot(values, document, stored_at, tenant \\ nil),
-    do: keep(values, snapshot_names(org_id(document, tenant), scope(document), stored_at))
+    do: keep_snapshot(values, org_id(document, tenant), scope(document), stored_at)
 
   @doc """
   Every private field on the site, keyed by its owner: a compiled type's atom,
@@ -209,7 +234,8 @@ defmodule KilnCMS.CMS.PrivateFields do
           :private,
           :content_type,
           :type_definition_id,
-          :inserted_at
+          :inserted_at,
+          :updated_at
         ]
       ],
       actor: KilnCMS.CMS.Housekeeping.system(:cms_registry),
@@ -235,25 +261,37 @@ defmodule KilnCMS.CMS.PrivateFields do
 
     registry
     |> put_in([:public, owner], public_names -- private_names)
-    |> put_in([:snapshot, owner], Map.drop(ever_named(public), Map.keys(ever_named(private))))
+    |> put_in([:snapshot, owner], snapshot_names(public, private))
   end
 
-  # Every name the fields have carried, with the day the first of them was
-  # created. Two public fields can share one (the second took a name the first
-  # gave up), and either's value may be shown.
-  defp ever_named(definitions) do
-    for definition <- definitions,
-        name <- [definition.name | definition.former_names || []],
-        reduce: %{} do
-      names ->
-        Map.update(
-          names,
-          name,
-          definition.inserted_at,
-          &Enum.min([&1, definition.inserted_at], DateTime)
-        )
-    end
+  # Every name the public fields have carried and no private one has, as
+  # `{name, since when it is the field's, the field's later names}`: see
+  # "Declared or absent". Two public fields can share a name (the second took
+  # one the first gave up), and either's value may be shown.
+  defp snapshot_names(public, private) do
+    taken = MapSet.new(private, & &1.name) |> MapSet.union(MapSet.new(former_names(private)))
+
+    for definition <- public,
+        {name, since, later_names} <- names_over_time(definition),
+        name not in taken,
+        do: {name, since, later_names}
   end
+
+  # `former_names` is most recent first (`Changes.RecordFormerName`).
+  defp names_over_time(%{name: name} = definition) do
+    former = definition.former_names || []
+
+    since = if former == [], do: definition.inserted_at, else: definition.updated_at
+
+    {former, _later} =
+      Enum.map_reduce(former, [name], fn former_name, later ->
+        {{former_name, definition.inserted_at, later}, [former_name | later]}
+      end)
+
+    [{name, since, []} | former]
+  end
+
+  defp former_names(definitions), do: Enum.flat_map(definitions, &(&1.former_names || []))
 
   defp owner(%{type_definition_id: nil, content_type: type}), do: type
   defp owner(%{type_definition_id: id}), do: id

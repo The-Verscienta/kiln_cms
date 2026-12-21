@@ -50,7 +50,7 @@ defmodule KilnCMS.CMS.Preparations.MaskUnreadableReferences do
       grant = PreviewGrant.from_context(query.context)
 
       query
-      |> ReturnedRecords.keep_loaded(:custom_fields)
+      |> ReturnedRecords.keep_loaded()
       |> ReturnedRecords.mask(fn records, query ->
         mask(records, context.actor, query.tenant, grant)
       end)

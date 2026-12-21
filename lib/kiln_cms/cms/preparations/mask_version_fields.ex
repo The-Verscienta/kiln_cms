@@ -21,7 +21,7 @@ defmodule KilnCMS.CMS.Preparations.MaskVersionFields do
   `/mcp`). It gets what `Preparations.MaskPrivateFields` and
   `Preparations.MaskUnreadableReferences` leave it on the document itself:
   only the public fields kept in `changes`, under the names they have or once
-  had when the version was written (`PrivateFields.snapshot_names/3`), and each
+  had when the version was written (`PrivateFields.keep_snapshot/4`), and each
   `:reference` snapshot shown only when the key may read its target
   (`Checks.LinkEndsReadable.readable_labels/4`). It also does not learn
   other people's account ids: `user_id` is kept only when it is the key's own
@@ -35,7 +35,9 @@ defmodule KilnCMS.CMS.Preparations.MaskVersionFields do
 
   The type of a version's document is not on the row (history is changes-only),
   so it comes from the source: the version module's parent resource, and for
-  the shared entry tier the source row's `type_definition_id`.
+  the shared entry tier the `type_definition_id` the entry had when the version
+  was written, read from its history: an entry can change type, and a name both
+  types share can be private in the first.
   """
   use Ash.Resource.Preparation
 
@@ -47,14 +49,19 @@ defmodule KilnCMS.CMS.Preparations.MaskVersionFields do
   alias KilnCMS.CMS.PrivateFields
   alias KilnCMS.CMS.ReferenceSnapshots
 
-  require Ash.Query
+  import Ecto.Query, only: [from: 2]
 
   @impl true
   def prepare(query, _opts, context) do
     case mode(query, context) do
       {:editor, actor} ->
         query
-        |> Ash.Query.ensure_selected([:org_id, :version_source_id, :changes])
+        |> Ash.Query.ensure_selected([
+          :org_id,
+          :version_source_id,
+          :version_inserted_at,
+          :changes
+        ])
         |> Ash.Query.after_action(fn query, versions ->
           {:ok, mask(versions, actor, query.resource)}
         end)
@@ -100,16 +107,16 @@ defmodule KilnCMS.CMS.Preparations.MaskVersionFields do
 
   defp mask_private(versions, actor, version_module) do
     org_id = versions |> List.first() |> Map.get(:org_id)
-    scopes = scopes(versions, source_resource(version_module))
+    scopes = scopes(versions, version_module)
 
     versions =
       Enum.map(versions, fn version ->
-        {scope, _type} = Map.fetch!(scopes, version.version_source_id)
-        public = PrivateFields.snapshot_names(org_id, scope, version.version_inserted_at)
+        {scope, _type} = Map.fetch!(scopes, version.id)
+        keep = &PrivateFields.keep_snapshot(&1, org_id, scope, version.version_inserted_at)
 
         %{
           version
-          | changes: HiddenFields.keep_changes(version.changes, public),
+          | changes: HiddenFields.keep_changes(version.changes, keep),
             user_id: own_user_id(version.user_id, actor)
         }
       end)
@@ -176,12 +183,11 @@ defmodule KilnCMS.CMS.Preparations.MaskVersionFields do
   defp mask([], _actor, _version_module), do: []
 
   defp mask(versions, actor, version_module) do
-    source = source_resource(version_module)
-    scopes = scopes(versions, source)
+    scopes = scopes(versions, version_module)
 
     {masked, _memo} =
       Enum.map_reduce(versions, %{}, fn version, memo ->
-        {scope, type} = Map.fetch!(scopes, version.version_source_id)
+        {scope, type} = Map.fetch!(scopes, version.id)
         key = {version.org_id, scope, type}
 
         {hidden, memo} =
@@ -206,41 +212,66 @@ defmodule KilnCMS.CMS.Preparations.MaskVersionFields do
     version_module |> Module.split() |> Enum.drop(-1) |> Module.concat()
   end
 
-  # `{private-field scope, grant key}` per source document. A compiled type is
-  # one scope for every version; an entry's depends on its type definition,
-  # which only the source row knows.
-  defp scopes(versions, source) do
+  # `{private-field scope, grant key}` per version. A compiled type is one scope
+  # for every version; an entry's depends on the type it had then.
+  defp scopes(versions, version_module) do
+    source = source_resource(version_module)
+
     if function_exported?(source, :__kiln_dynamic_entry__, 0) do
-      entry_scopes(versions, source)
+      entry_scopes(versions, version_module, source)
     else
       fixed = {ContentTypes.type_atom(source), ContentTypes.type_name(source)}
-      Map.new(versions, &{&1.version_source_id, fixed})
+      Map.new(versions, &{&1.id, fixed})
     end
   end
 
-  defp entry_scopes(versions, source) do
+  defp entry_scopes(versions, version_module, source) do
     org_id = versions |> List.first() |> Map.get(:org_id)
+    types = types_over_time(versions, version_module, org_id)
+    definition_ids = Map.new(versions, &{&1.id, type_at(types, &1)})
+
+    scopes =
+      definition_ids
+      |> Map.values()
+      |> Enum.uniq()
+      |> Map.new(fn definition_id ->
+        entry = struct(source, type_definition_id: definition_id, org_id: org_id)
+
+        {definition_id,
+         {definition_id || ContentTypes.type_atom(source), ContentTypes.type_name_for(entry)}}
+      end)
+
+    Map.new(definition_ids, fn {id, definition_id} -> {id, Map.fetch!(scopes, definition_id)} end)
+  end
+
+  # Each document's types, latest first, with when it got them. Creation records
+  # the first one, so a document has as many rows as types.
+  #
+  # Read as it is, below the policies: a lookup of which type each document was,
+  # three columns that never leave this module, and the reader was already
+  # authorized to read these documents' history. A query of its own, as Ash
+  # selects `changes` whole, block trees included.
+  defp types_over_time(versions, version_module, org_id) do
     ids = versions |> Enum.map(& &1.version_source_id) |> Enum.uniq()
 
-    # authorize?: false — a lookup of which type each document is, selecting
-    # two columns; the rows never leave this function. The reader was already
-    # authorized to read these documents' history.
-    definition_ids =
-      source
-      |> Ash.Query.filter(id in ^ids)
-      |> Ash.Query.select([:id, :type_definition_id])
-      |> Ash.read!(authorize?: false, tenant: org_id)
-      |> Map.new(&{&1.id, &1.type_definition_id})
+    from(v in version_module,
+      where: v.org_id == ^org_id and v.version_source_id in ^ids,
+      where: fragment("jsonb_exists(?, 'type_definition_id')", v.changes),
+      order_by: [desc: v.version_inserted_at, desc: v.id],
+      select:
+        {v.version_source_id, v.version_inserted_at,
+         fragment("? ->> 'type_definition_id'", v.changes)}
+    )
+    |> KilnCMS.Repo.all()
+    |> Enum.group_by(&elem(&1, 0), &{elem(&1, 1), elem(&1, 2)})
+  end
 
-    Map.new(ids, fn id ->
-      definition_id = Map.get(definition_ids, id)
-
-      type =
-        ContentTypes.type_name_for(
-          struct(source, type_definition_id: definition_id, org_id: org_id)
-        )
-
-      {id, {definition_id || ContentTypes.type_atom(source), type}}
+  # `nil`, a type that declares nothing, when history does not say.
+  defp type_at(types, version) do
+    types
+    |> Map.get(version.version_source_id, [])
+    |> Enum.find_value(fn {since, definition_id} ->
+      if DateTime.compare(since, version.version_inserted_at) != :gt, do: definition_id
     end)
   end
 end

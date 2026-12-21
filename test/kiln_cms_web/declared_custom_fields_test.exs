@@ -12,7 +12,8 @@ defmodule KilnCMSWeb.DeclaredCustomFieldsTest do
   # the keys it fills live in the shared Cachex instance.
   use KilnCMSWeb.ConnCase, async: false
 
-  import KilnCMSWeb.McpHelpers, only: [user: 1, mint: 2, call: 3, text: 1, refused?: 1]
+  import KilnCMSWeb.McpHelpers,
+    only: [user: 1, mint: 2, call: 3, text: 1, decoded: 1, refused?: 1]
 
   alias KilnCMS.Cache
   alias KilnCMS.CMS
@@ -415,6 +416,42 @@ defmodule KilnCMSWeb.DeclaredCustomFieldsTest do
       assert {swept.slug, swept.title} == {entry.slug, entry.title}
     end
 
+    test "a write that keeps a value the cache does not list derives from it too", ctx do
+      type =
+        CMS.create_type_definition!(
+          %{
+            name: "kept#{uniq()}",
+            label: "Kept",
+            slug_pattern: "s-[field:one]-[field:two]",
+            title_template: "t {{ one }} {{ two }}"
+          },
+          actor: ctx.admin
+        )
+
+      of_type = &%{content_type: nil, type_definition_id: type.id, name: &1}
+      field!(ctx.admin, of_type.("one"))
+      key = mint(ctx.viewer, :draft_write)
+
+      resp =
+        call(key, "create_entry", %{
+          input: %{title: "x", type_definition_id: type.id, custom_fields: %{one: "uno"}}
+        })
+
+      refute refused?(resp), inspect(resp)
+      %{"id" => id} = decoded(resp)
+      with_stale_cache(ctx.org_id, fn -> field!(ctx.admin, of_type.("two")) end)
+      entry = CMS.get_entry!(id, actor: ctx.admin)
+      CMS.update_entry!(entry, %{custom_fields: %{"two" => "dos"}}, actor: ctx.admin)
+      assert CMS.get_entry!(id, actor: ctx.admin).title == "t uno dos"
+
+      resp = call(key, "update_entry", %{id: id, input: %{seo_title: "Edited", slug: ""}})
+      refute refused?(resp), inspect(resp)
+
+      entry = CMS.get_entry!(id, actor: ctx.admin)
+      assert entry.custom_fields == %{"one" => "uno", "two" => "dos"}
+      assert {entry.title, entry.slug} == {"t uno dos", "s-uno-dos"}
+    end
+
     test "a private field made public, and back, follows the write", ctx do
       refute json_api(ctx.post) =~ @canary
       public = CMS.update_field_definition!(ctx.secret, %{private: false}, actor: ctx.admin)
@@ -537,6 +574,107 @@ defmodule KilnCMSWeb.DeclaredCustomFieldsTest do
                %{"motto" => "SHOWN", "secret" => "PLAIN"}
 
       assert historical(post, then_at)["custom_fields"] == %{"motto" => "SHOWN"}
+    end
+
+    test "a name a public field is renamed to does not show an earlier field's value", ctx do
+      motto = Enum.find(CMS.list_field_definitions!(actor: ctx.admin), &(&1.name == "motto"))
+      other = field!(ctx.admin, %{name: "other"})
+
+      post =
+        ctx.admin
+        |> post!(%{"motto" => "SHOWN", "secret" => @canary})
+        |> CMS.publish_post!(actor: ctx.admin)
+
+      then_at = DateTime.utc_now()
+
+      # `other` is older than the map, but was not called `secret` then.
+      CMS.destroy_field_definition!(ctx.secret, actor: ctx.admin)
+      renamed = CMS.update_field_definition!(other, %{name: "secret"}, actor: ctx.admin)
+      assert historical(post, then_at)["custom_fields"] == %{"motto" => "SHOWN"}
+
+      # The renamed field's own value is served from the day it is stored, until
+      # the definition is edited again: the day of a rename is not recorded.
+      post =
+        post.id
+        |> CMS.get_post!(actor: ctx.admin)
+        |> CMS.update_post!(%{custom_fields: %{"secret" => "PLAIN"}}, actor: ctx.admin)
+        |> CMS.unpublish_post!(%{}, actor: ctx.admin)
+        |> CMS.publish_post!(%{}, actor: ctx.admin)
+
+      then_at = DateTime.utc_now()
+      own = %{"motto" => "SHOWN", "secret" => "PLAIN"}
+      assert historical(post, then_at)["custom_fields"] == own
+
+      CMS.update_field_definition!(motto, %{label: "Motto"}, actor: ctx.admin)
+      assert historical(post, then_at)["custom_fields"] == own
+
+      CMS.update_field_definition!(renamed, %{label: "Renamed"}, actor: ctx.admin)
+      assert historical(post, then_at)["custom_fields"] == %{"motto" => "SHOWN"}
+    end
+
+    test "a former name is another field's in a map that holds a later one", ctx do
+      motto = Enum.find(CMS.list_field_definitions!(actor: ctx.admin), &(&1.name == "motto"))
+      slogan = CMS.update_field_definition!(motto, %{name: "slogan"}, actor: ctx.admin)
+      taken = field!(ctx.admin, %{name: "motto", private: true})
+
+      post =
+        ctx.admin
+        |> post!(%{"slogan" => "SHOWN", "motto" => @canary})
+        |> CMS.publish_post!(actor: ctx.admin)
+
+      then_at = DateTime.utc_now()
+      CMS.destroy_field_definition!(taken, actor: ctx.admin)
+      assert historical(post, then_at)["custom_fields"] == %{"slogan" => "SHOWN"}
+
+      CMS.update_field_definition!(slogan, %{name: "claim"}, actor: ctx.admin)
+      assert historical(post, then_at)["custom_fields"] == %{"slogan" => "SHOWN"}
+    end
+
+    test "restoring a version keeps a deleted field's value out of a new public one", ctx do
+      editor = user(:editor)
+      post = post!(ctx.admin, %{"motto" => "OLD", "secret" => @canary})
+
+      CMS.destroy_field_definition!(ctx.secret, actor: ctx.admin)
+      field = field!(ctx.admin, %{name: "secret"})
+
+      post =
+        post.id
+        |> CMS.get_post!(actor: ctx.admin)
+        |> CMS.update_post!(%{custom_fields: %{"motto" => "NEW", "secret" => "PLAIN"}},
+          actor: ctx.admin
+        )
+
+      [second, first] =
+        KilnCMS.CMS.Post.Version
+        |> Ash.Query.filter(version_source_id == ^post.id)
+        |> Ash.Query.sort(version_inserted_at: :desc)
+        |> Ash.read!(authorize?: false, tenant: post.org_id)
+        |> then(&[List.first(&1), List.last(&1)])
+
+      preview = fn actor ->
+        KilnCMS.CMS.Changes.RestoreVersion.preview(post, first.id,
+          actor: actor,
+          tenant: post.org_id
+        )
+      end
+
+      assert %{custom_fields: %{"motto" => "OLD"} = fields, dropped: ["secret"]} =
+               preview.(editor)
+
+      refute Map.has_key?(fields, "secret")
+      # An admin, who decides what the type's fields are, may bring it back.
+      assert preview.(ctx.admin).custom_fields["secret"] == @canary
+
+      restored = CMS.restore_post_version!(post, %{version_id: first.id}, actor: editor)
+      assert stored(post.id) == %{"motto" => "OLD"}
+
+      # A value saved under the new field comes back for anyone.
+      CMS.restore_post_version!(restored, %{version_id: second.id}, actor: editor)
+      assert stored(post.id) == %{"motto" => "NEW", "secret" => "PLAIN"}
+
+      # And into a private field the old one may go.
+      CMS.update_field_definition!(field, %{private: true}, actor: ctx.admin)
+      assert preview.(editor).custom_fields["secret"] == @canary
     end
 
     test "a former name taken by a new public field shows no earlier field's value", ctx do

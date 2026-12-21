@@ -97,6 +97,7 @@ defmodule KilnCMS.CMS.CustomFieldSerializersTest do
       lib/kiln_cms/cms/titles.ex
       lib/kiln_cms/cms/field_value_lock.ex
       lib/kiln_cms/cms/flexible_path.ex
+      lib/kiln_cms/cms/hidden_references.ex
       lib/kiln_cms/cms/unique_values.ex
       lib/kiln_cms/cms/changes/apply_custom_fields.ex
       lib/kiln_cms/cms/changes/clear_reference_target.ex
@@ -105,6 +106,7 @@ defmodule KilnCMS.CMS.CustomFieldSerializersTest do
       lib/kiln_cms/cms/changes/enforce_field_grants.ex
       lib/kiln_cms/cms/changes/fold_working_copy.ex
       lib/kiln_cms/cms/changes/guard_new_field_values.ex
+      lib/kiln_cms/cms/changes/leave_old_type_fields.ex
       lib/kiln_cms/cms/changes/promote_working_copy.ex
       lib/kiln_cms/cms/changes/record_change_severity.ex
       lib/kiln_cms/cms/changes/refresh_custom_fields.ex

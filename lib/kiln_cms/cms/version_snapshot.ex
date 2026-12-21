@@ -168,6 +168,21 @@ defmodule KilnCMS.CMS.VersionSnapshot do
   end
 
   @doc """
+  What `attribute` held at `instant`, `nil` when nothing in `history` had written
+  it by then: for a value only another attribute of the same moment explains, as
+  an entry's type explains its custom fields.
+
+  `history` is the ascending list from `history/4`.
+  """
+  @spec value_at([struct()], String.t(), DateTime.t()) :: term()
+  def value_at(history, attribute, instant) do
+    history
+    |> Enum.filter(&at_or_before?(&1, %{version_inserted_at: instant}))
+    |> merge()
+    |> Map.get(attribute)
+  end
+
+  @doc """
   The names of the custom fields `version` changed, sorted (#2353).
 
   `custom_fields` is one JSONB map, so a write that edits one key stores the

@@ -9,8 +9,10 @@ defmodule KilnCMS.CMS.Changes.RestoreHiddenFields do
   (`Changes.ApplyCustomFields` merges the payload over `changeset.data`), and a
   held working copy is promoted or compared as a whole map — so a write built on
   the masked record would store the map **without** the hidden keys and wipe
-  them. This change runs BEFORE `ApplyCustomFields` (declared on the actions ahead of it, since
-  an action's own changes run before the resource's global ones) and puts the hidden keys'
+  them. This change runs BEFORE everything that reads the map — `ApplyCustomFields`, and
+  on `:update` and `:autosave` the title, slug and alias derived from it (declared on the
+  actions ahead of them, since an action's own changes run before the resource's global
+  ones) — and puts the hidden keys'
   stored values back into `changeset.data`, in `custom_fields` and in the
   working copy's held `custom_fields`, so the editor's save leaves them
   byte-identical in the row and in the version diff.
@@ -26,7 +28,8 @@ defmodule KilnCMS.CMS.Changes.RestoreHiddenFields do
   (`Preparations.MaskPrivateFields`), and no reference to a document they
   cannot read (`Preparations.MaskUnreadableReferences`). Their write is built on
   the stored maps themselves, from the same fresh read, so whatever the payload
-  does not name is kept.
+  does not name is kept. What it does name, as they were served it, is put back
+  together by `Changes.ApplyCustomFields` (`KilnCMS.CMS.HiddenReferences`).
 
   A write carrying no hidden keys' worth of restriction — an admin, a system
   write, an editor with no read restriction or one hiding nothing — is passed

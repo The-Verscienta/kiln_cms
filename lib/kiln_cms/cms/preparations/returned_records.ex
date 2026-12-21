@@ -12,7 +12,7 @@ defmodule KilnCMS.CMS.Preparations.ReturnedRecords do
   load only, so a read is masked once.
 
   A load named by fields (`Ash.load(record, [:custom_fields])`) builds its
-  query after those hooks would have run. `keep_loaded/2` covers it.
+  query after those hooks would have run. `keep_loaded/1` covers it.
   """
 
   @doc """
@@ -35,17 +35,33 @@ defmodule KilnCMS.CMS.Preparations.ReturnedRecords do
     end)
   end
 
+  # Where a record holds custom fields: its own, and its working copy's.
+  @masked [:custom_fields, :working_fields]
+
   @doc """
-  `query` without `field` when it is a load building its own query: the record
-  keeps the `field` it was handed, masked by the read that returned it, instead
-  of the stored one. A record that never had it stays without.
+  `query` without the attributes that hold custom fields when it is a load
+  building its own query: the record keeps the ones it was handed, masked by the
+  read that returned it, instead of the stored ones. A record that never had
+  them stays without.
   """
-  @spec keep_loaded(Ash.Query.t(), atom()) :: Ash.Query.t()
-  def keep_loaded(%Ash.Query{select: select} = query, field) when is_list(select) do
-    if load?(query), do: %{query | select: List.delete(select, field)}, else: query
+  @spec keep_loaded(Ash.Query.t()) :: Ash.Query.t()
+  def keep_loaded(%Ash.Query{select: select} = query) when is_list(select) do
+    if load?(query), do: %{query | select: select -- @masked}, else: query
   end
 
-  def keep_loaded(query, _field), do: query
+  def keep_loaded(query), do: query
+
+  @doc """
+  `query` selecting nothing yet when it is a load that names no attribute.
+  Selecting anything on it as it is would first select every attribute, and
+  write the stored row over the values of the record that was handed in: over
+  the held ones of a working copy's view (`KilnCMS.CMS.WorkingCopy.view/1`).
+  """
+  @spec only_loaded(Ash.Query.t()) :: Ash.Query.t()
+  def only_loaded(%Ash.Query{select: nil} = query),
+    do: if(load?(query), do: Ash.Query.select(query, [], replace?: true), else: query)
+
+  def only_loaded(query), do: query
 
   @doc "Is `query` run for `Ash.load/3`, on records already read?"
   @spec load?(Ash.Query.t()) :: boolean()

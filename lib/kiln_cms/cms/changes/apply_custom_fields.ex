@@ -176,12 +176,15 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   require Logger
 
   alias Ash.Error.Changes.InvalidAttribute
+  alias KilnCMS.CMS.Changes.LeaveOldTypeFields
+  alias KilnCMS.CMS.Checks.LinkEndsReadable
   alias KilnCMS.CMS.Conditions
   alias KilnCMS.CMS.DynamicDefaults
   alias KilnCMS.CMS.FieldConstraints
   alias KilnCMS.CMS.FieldDefinition
   alias KilnCMS.CMS.FieldValue
   alias KilnCMS.CMS.FieldValueLock
+  alias KilnCMS.CMS.HiddenReferences
   alias KilnCMS.CMS.PrivateFields
   alias KilnCMS.CMS.ReferenceSelection
   alias KilnCMS.CMS.ReferenceSnapshots
@@ -213,13 +216,18 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
 
       changeset.action_type == :create or
           Ash.Changeset.changing_attribute?(changeset, :custom_fields) ->
-        apply_definitions(changeset, merge_base(changeset), mode(changeset), context)
+        changeset
+        |> apply_definitions(merge_base(changeset), mode(changeset), context)
+        |> LeaveOldTypeFields.settle()
 
       # An update that never mentions `custom_fields` still has to refresh
       # computed fields: their inputs are the *document* — a retitled page
       # changes `{{ slugify(title) }}`, a reworded one changes reading time.
       true ->
-        changeset |> refresh_computed() |> unique_after_move()
+        changeset
+        |> refresh_computed()
+        |> LeaveOldTypeFields.settle()
+        |> unique_after_move(context)
     end
   end
 
@@ -236,10 +244,13 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
 
   # A locale or type change moves the record into another uniqueness scope
   # (#2276) even when `custom_fields` is untouched.
-  defp unique_after_move(changeset) do
+  defp unique_after_move(changeset, context) do
     if Ash.Changeset.changing_attribute?(changeset, :locale) or
          Ash.Changeset.changing_attribute?(changeset, :type_definition_id),
-       do: UniqueValues.register(changeset, stashed_definitions(changeset) || []),
+       do:
+         UniqueValues.register(changeset, stashed_definitions(changeset) || [],
+           blind?: below_editor?(changeset, context, nil)
+         ),
        else: changeset
   end
 
@@ -625,6 +636,7 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
         stringify_keys(Ash.Changeset.get_attribute(changeset, :custom_fields) || %{})
 
     {supplied, unseen} = unseen(supplied, all_defs ++ held, blind? && mode)
+    {supplied, unmatched} = carry_unseen(supplied, existing, defs, blind?, read_opts)
 
     # Computed fields (#429) are resolved in a second pass, after the editable
     # ones: their formulas reference sibling values, so they must see the
@@ -676,7 +688,7 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
     # `defs ++ held`, not `all_defs`: under an import's `:drop` a held list is
     # in neither, so its value is dropped WITH the warning `note_dropped/2` logs.
     {refused, dropped} = undefined(defs ++ held, supplied, existing, mode)
-    errors = Enum.map(refused, &undefined_error(&1, all_defs)) ++ unseen ++ errors
+    errors = Enum.map(refused, &undefined_error(&1, all_defs)) ++ unseen ++ unmatched ++ errors
 
     changeset
     |> Ash.Changeset.force_change_attribute(:custom_fields, cleaned)
@@ -687,7 +699,7 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
     |> stash_defaulted(defaulted)
     |> note_dropped(dropped)
     |> then(fn cs -> Enum.reduce(errors, cs, &Ash.Changeset.add_error(&2, &1)) end)
-    |> UniqueValues.register(defs)
+    |> UniqueValues.register(defs, blind?: blind?)
   end
 
   # The editor's scaffold create (`KilnCMSWeb.ContentEditor.NewDraft`) writes a
@@ -741,6 +753,36 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
         else: []
 
     {seen, refused}
+  end
+
+  # A reference to a document such a writer cannot read was served to them as
+  # absent (`Preparations.MaskUnreadableReferences`), and so is absent from the
+  # map they send back: `KilnCMS.CMS.HiddenReferences`.
+  defp carry_unseen(supplied, _existing, _defs, false, _read_opts), do: {supplied, []}
+
+  defp carry_unseen(supplied, existing, defs, true, read_opts) do
+    case existing |> Map.take(Map.keys(supplied)) |> ReferenceSnapshots.snapshots() do
+      [] ->
+        {supplied, []}
+
+      snapshots ->
+        ids = for %{"id" => id} <- snapshots, id = ReferenceSnapshots.canonical_id(id), do: id
+        org_id = KilnCMS.Accounts.org_id(read_opts[:tenant])
+        readable = LinkEndsReadable.readable_ids(read_opts[:actor], org_id, Enum.uniq(ids))
+        {supplied, unmatched} = HiddenReferences.carry(supplied, existing, defs, readable)
+
+        {supplied,
+         Enum.map(
+           unmatched,
+           &error(
+             &1,
+             dgettext(
+               "errors",
+               "has items that can't be matched to the stored ones — send each item with its _id"
+             )
+           )
+         )}
+    end
   end
 
   # Nor are they asked for a private value: the first editor's save is.
@@ -962,6 +1004,20 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   @spec definitions(module(), Ash.UUID.t() | nil, term()) :: [KilnCMS.CMS.FieldDefinition.t()]
   def definitions(resource, type_definition_id, tenant),
     do: read_definitions(resource, type_definition_id, tenant, %{})
+
+  @doc """
+  `definitions/3` with the fields of a type this release does not know (#2605):
+  everything the type declares.
+  """
+  @spec declared(module(), Ash.UUID.t() | nil, term()) :: [KilnCMS.CMS.FieldDefinition.t()]
+  def declared(resource, type_definition_id, tenant),
+    do:
+      read_definitions(
+        resource,
+        type_definition_id,
+        tenant,
+        FieldDefinition.all_types_context()
+      )
 
   defp read_definitions(resource, type_definition_id, tenant, context) do
     opts = [
@@ -1388,6 +1444,10 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
 
   # One connection's link values: per link field, the supplied value
   # (coerced), else the one this connection stored, else the default.
+  #
+  # One put back for a writer who cannot see it keeps its own as they are.
+  defp link_item(item, {:kept, _snapshot}, _links, _stored, _ctx), do: {:ok, item}
+
   defp link_item(item, input, links, stored, {read_opts, mode, check?}) do
     given = link_input(input)
     kept = Map.get(stored, ReferenceSnapshots.canonical_id(item["id"]), %{})
@@ -2524,6 +2584,11 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   # say which one it names — `%{"id", "type"}`, which a stored snapshot already
   # is. With one allowed type a bare id is enough, and a `"type"` the input
   # carries is not consulted, exactly as before R2.
+  #
+  # `{:kept, snapshot}` is a stored value put back for a writer who cannot see it
+  # (`HiddenReferences`), so there is nothing to read as them.
+  defp coerce_reference({:kept, snapshot}, _def, _read_opts), do: {:ok, snapshot}
+
   defp coerce_reference(value, def, read_opts) do
     allowed = FieldDefinition.reference_targets(def)
 
@@ -2593,13 +2658,28 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   defp coerce_reference_list(value, def, read_opts) do
     allowed = FieldDefinition.reference_targets(def)
     items = value |> List.wrap() |> Enum.reject(&blank?/1)
+    given = Enum.reject(items, &match?({:kept, _snapshot}, &1))
 
-    with {:ok, picked} <- reference_ids(items, allowed),
+    with {:ok, picked} <- reference_ids(given, allowed),
          {:ok, by_id} <- read_references(picked, read_opts),
          :ok <- no_repeats(picked, by_id),
          :ok <- all_resolved(picked, by_id) do
-      {:ok, Enum.map(picked, fn {id, type, _title} -> reference_snapshot(by_id[id], type) end)}
+      picked
+      |> Enum.map(fn {id, type, _title} -> reference_snapshot(by_id[id], type) end)
+      |> beside_kept(items)
     end
+  end
+
+  # The resolved references in `items`' order, with the ones put back for a
+  # writer who cannot see them (`coerce_reference/3`) where they stand.
+  defp beside_kept(resolved, items) do
+    {all, []} =
+      Enum.map_reduce(items, resolved, fn
+        {:kept, snapshot}, resolved -> {snapshot, resolved}
+        _given, [snapshot | resolved] -> {snapshot, resolved}
+      end)
+
+    {:ok, all}
   end
 
   # `{uuid, type, title}` per item — the title a snapshot carried, if it was one.

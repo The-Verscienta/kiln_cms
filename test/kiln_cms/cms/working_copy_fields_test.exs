@@ -128,6 +128,26 @@ defmodule KilnCMS.CMS.WorkingCopyFieldsTest do
       assert tag_ids(loaded) == [to_string(tag.id)]
     end
 
+    test "loading a relationship on the editor's view keeps the held values" do
+      admin = user(:admin)
+      [live, held] = [category!(admin), category!(admin)]
+      page = live_page(admin, %{category_id: live.id})
+
+      {:ok, saved} =
+        save_fields(page, %{"seo_title" => "Held SEO", "category_id" => held.id}, admin)
+
+      for actor <- [admin, user(:editor)] do
+        view = WorkingCopy.view(saved)
+        loaded = Ash.load!(view, [:category], actor: actor, tenant: page.org_id)
+        assert {loaded.seo_title, loaded.category_id} == {"Held SEO", held.id}
+
+        # As the editor opens it, with the live category loaded.
+        record = CMS.get_page!(page.id, actor: actor, tenant: page.org_id, load: [:category])
+        view = WorkingCopy.load_view(record, actor: actor, tenant: page.org_id)
+        assert {view.seo_title, view.category.id} == {"Held SEO", held.id}
+      end
+    end
+
     test "a field set back to its live value leaves the copy; nothing left, no copy" do
       admin = user(:admin)
       page = live_page(admin)

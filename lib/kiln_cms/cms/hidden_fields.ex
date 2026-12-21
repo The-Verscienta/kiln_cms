@@ -239,19 +239,18 @@ defmodule KilnCMS.CMS.HiddenFields do
   def drop_changes(changes, _hidden), do: changes
 
   @doc """
-  The reverse of `drop_changes/2`: a version's `changes` with only the `public`
-  names, in the same two places.
+  A version's `changes` with `keep` applied to each custom fields map in it, the
+  same two places as `drop_changes/2`. One at a time: which names a snapshot may
+  show depends on what else it holds (`PrivateFields.keep_snapshot/4`).
   """
-  @spec keep_changes(term(), [String.t()]) :: term()
-  def keep_changes(%{} = changes, public) when not is_struct(changes) do
+  @spec keep_changes(term(), (map() -> map())) :: term()
+  def keep_changes(%{} = changes, keep) when not is_struct(changes) do
     changes
-    |> map_value("custom_fields", &PrivateFields.keep(&1, public))
-    |> map_value("working_fields", fn working ->
-      map_value(working, "custom_fields", &PrivateFields.keep(&1, public))
-    end)
+    |> map_value("custom_fields", keep)
+    |> map_value("working_fields", &map_value(&1, "custom_fields", keep))
   end
 
-  def keep_changes(changes, _public), do: changes
+  def keep_changes(changes, _keep), do: changes
 
   defp map_value(map, key, fun) do
     case Map.get(map, key) do
