@@ -621,7 +621,7 @@ public object FlexPostSectionsHeroColsSerializer : KSerializer<FlexPostSectionsH
 @Serializable
 public data class PageDocument(
     public val blocks: List<Block>,
-    /** Admin-defined custom fields (`KilnCMS.CMS.FieldDefinition`). Open: a point-in-time read (`?as_of=`) serves the values stored at that instant, which may include fields since removed from the registry. */
+    /** Admin-defined custom fields (`KilnCMS.CMS.FieldDefinition`). Open: a point-in-time read (`?as_of=`) serves the values stored at that instant under the names their fields had then. A field removed since is left out. */
     @SerialName("custom_fields") public val customFields: CustomFields,
     public val id: String,
     /** Which `:fallback` fields this variant left empty and inherited along the site's locale fallback chain, and from which locale: `custom_fields` and `blocks` (by block `_id`) nest, a record attribute maps straight to a locale. Present only when something was inherited. */
@@ -658,7 +658,7 @@ public data class PageDocument(
 @Serializable
 public data class PostDocument(
     public val blocks: List<Block>,
-    /** Admin-defined custom fields (`KilnCMS.CMS.FieldDefinition`). Open: a point-in-time read (`?as_of=`) serves the values stored at that instant, which may include fields since removed from the registry. */
+    /** Admin-defined custom fields (`KilnCMS.CMS.FieldDefinition`). Open: a point-in-time read (`?as_of=`) serves the values stored at that instant under the names their fields had then. A field removed since is left out. */
     @SerialName("custom_fields") public val customFields: CustomFields,
     /** Plain-text renditions of the `:text` custom fields marked `deliver_plain`: the stored value with its HTML tags removed, entities decoded and whitespace collapsed (to one line, unless the field keeps its breaks). `null` where the record holds no value. */
     @SerialName("custom_fields_plain") public val customFieldsPlain: CustomFieldsPlain? = null,
@@ -834,7 +834,7 @@ public data class PostDocument(
 @Serializable
 public data class ReviewDocument(
     public val blocks: List<Block>,
-    /** Admin-defined custom fields (`KilnCMS.CMS.FieldDefinition`). Open: a point-in-time read (`?as_of=`) serves the values stored at that instant, which may include fields since removed from the registry. */
+    /** Admin-defined custom fields (`KilnCMS.CMS.FieldDefinition`). Open: a point-in-time read (`?as_of=`) serves the values stored at that instant under the names their fields had then. A field removed since is left out. */
     @SerialName("custom_fields") public val customFields: CustomFields,
     public val id: String,
     /** Which `:fallback` fields this variant left empty and inherited along the site's locale fallback chain, and from which locale: `custom_fields` and `blocks` (by block `_id`) nest, a record attribute maps straight to a locale. Present only when something was inherited. */

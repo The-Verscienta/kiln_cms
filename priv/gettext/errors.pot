@@ -397,6 +397,16 @@ msgstr ""
 msgid "can't be changed: its field type (%{type}) no longer takes a list of values. The stored list is kept. An admin can save the field as a single value (keeping each record's first item) or delete it"
 msgstr ""
 
+#: lib/kiln_cms/cms/unique_values.ex
+#, elixir-autogen, elixir-format
+msgid "can't be saved: another save is changing one of its values at the same time. Try again"
+msgstr ""
+
+#: lib/kiln_cms/cms/unique_values.ex
+#, elixir-autogen, elixir-format
+msgid "can't be saved: one of its values is already in use"
+msgstr ""
+
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex
 #, elixir-autogen, elixir-format
 msgid "can't link to %{type} — this field links to %{types}"
@@ -508,6 +518,11 @@ msgstr ""
 #: lib/kiln_cms/cms/field_types/json.ex
 #, elixir-autogen, elixir-format
 msgid "has more than %{max} values"
+msgstr ""
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "has items that can't be matched to the stored ones — send each item with its _id"
 msgstr ""
 
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex

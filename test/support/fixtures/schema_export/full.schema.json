@@ -1208,7 +1208,7 @@
         },
         "custom_fields": {
           "additionalProperties": true,
-          "description": "Admin-defined custom fields (`KilnCMS.CMS.FieldDefinition`). Open: a point-in-time read (`?as_of=`) serves the values stored at that instant, which may include fields since removed from the registry.",
+          "description": "Admin-defined custom fields (`KilnCMS.CMS.FieldDefinition`). Open: a point-in-time read (`?as_of=`) serves the values stored at that instant under the names their fields had then. A field removed since is left out.",
           "properties": {},
           "type": "object"
         },
@@ -1313,7 +1313,7 @@
         },
         "custom_fields": {
           "additionalProperties": true,
-          "description": "Admin-defined custom fields (`KilnCMS.CMS.FieldDefinition`). Open: a point-in-time read (`?as_of=`) serves the values stored at that instant, which may include fields since removed from the registry.",
+          "description": "Admin-defined custom fields (`KilnCMS.CMS.FieldDefinition`). Open: a point-in-time read (`?as_of=`) serves the values stored at that instant under the names their fields had then. A field removed since is left out.",
           "properties": {
             "accent": {
               "pattern": "^#[0-9a-f]{6}$",
@@ -1936,7 +1936,7 @@
         },
         "custom_fields": {
           "additionalProperties": true,
-          "description": "Admin-defined custom fields (`KilnCMS.CMS.FieldDefinition`). Open: a point-in-time read (`?as_of=`) serves the values stored at that instant, which may include fields since removed from the registry.",
+          "description": "Admin-defined custom fields (`KilnCMS.CMS.FieldDefinition`). Open: a point-in-time read (`?as_of=`) serves the values stored at that instant under the names their fields had then. A field removed since is left out.",
           "properties": {
             "score": {
               "maximum": 5,

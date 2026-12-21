@@ -82,6 +82,37 @@ defmodule KilnCMS.CMS.BustContentCacheClusterTest do
         do: assert(key in seen, "#{key} was not broadcast; heard #{inspect(seen)}")
   end
 
+  for action <- [:unpublish_page!, :archive_page!] do
+    test "#{action} from a copy that predates a rename drops the live address", %{admin: admin} do
+      stale = live_page(admin)
+      live = CMS.update_page!(stale, %{slug: stale.slug <> "-new"}, actor: admin)
+      listen()
+
+      gone = apply(CMS, unquote(action), [stale, %{}, [actor: admin]])
+
+      assert_broadcast(live)
+      assert gone.slug == live.slug
+      assert CMS.get_page!(live.id, authorize?: false).slug == live.slug
+    end
+  end
+
+  # The feeds of the language it was live in: a held change of language lands in
+  # the row as it leaves, and names other feeds.
+  test "an unpublish with a held language busts the live language's feeds", %{admin: admin} do
+    page =
+      %{title: "En direct", slug: "bccc-#{System.unique_integer([:positive])}", locale: "fr"}
+      |> CMS.create_page!(actor: admin)
+      |> CMS.publish_page!(actor: admin)
+      |> CMS.save_page_working_copy!(%{fields: %{"locale" => "es"}}, actor: admin)
+
+    key = Cache.feed_key(page.org_id, "page/locale/fr", :atom)
+
+    listen()
+    CMS.unpublish_page!(page, %{}, actor: admin)
+
+    assert key in heard([key])
+  end
+
   test "an unpublish tells every node to drop the page", %{admin: admin} do
     page = live_page(admin)
     listen()

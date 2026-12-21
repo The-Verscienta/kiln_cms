@@ -51,7 +51,7 @@ defmodule KilnCMS.CMS.TitleRegeneration do
     limit = Keyword.get(opts, :limit, @page_size)
     template = ct.title_template
     records = if template, do: page(ct, tenant, after_id, limit), else: []
-    definitions = if template, do: definitions(ct, tenant), else: []
+    definitions = if template, do: Slugs.all_definitions(ct, tenant), else: []
 
     initial = %{scanned: 0, changed: 0, skipped: 0, failed: 0, next: nil}
 
@@ -141,21 +141,5 @@ defmodule KilnCMS.CMS.TitleRegeneration do
     # authorize?: false — the pass has to see every record of the type, drafts
     # included, to retitle it; the same admin/operator gate as `step/6`.
     Ash.read!(query, authorize?: false, tenant: tenant)
-  end
-
-  defp definitions(%{source: :dynamic, definition: %{id: id}}, tenant),
-    do: KilnCMS.CMS.field_definitions_for_definition!(id, registry_opts(tenant))
-
-  defp definitions(%{type: type}, tenant),
-    do: KilnCMS.CMS.field_definitions_for!(type, registry_opts(tenant))
-
-  # The registry read runs as the system and fails closed, like the write
-  # path's: a refused read must not blank every computed field a template reads.
-  defp registry_opts(tenant) do
-    [
-      actor: KilnCMS.CMS.Housekeeping.system(:cms_registry),
-      authorize_with: :error,
-      tenant: tenant
-    ]
   end
 end
