@@ -280,8 +280,8 @@ Each problem is printed on its own line, and the task ends with
   [`assets/js/kept_line.js`](../assets/js/kept_line.js) reconnects a page with
   unsaved text when the server closes its connection, where LiveView would load
   the page again. It relies on `liveSocket.disconnect()` calling that reload
-  off, and sets `closeWasClean` on the Phoenix socket so that a failed attempt
-  is tried again. Look at both when you bump `phoenix_live_view` or `phoenix`.
+  off, and on `liveSocket.main.channel.state` to know when the page is joined.
+  Look at both when you bump `phoenix_live_view` or `phoenix`.
 
   `e2e/tests/editor_offline_text.spec.js` covers these two.
 - **heroicons** are compiled into `hero-*` utility classes via the Tailwind

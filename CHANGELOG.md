@@ -170,7 +170,7 @@ Every summary line below that was shortened links to its own entry there.
 - **In the content editor, the field you are in and the dates no longer keep an old value after a colleague saves or the connection drops, which the next keystroke then saved over the colleague's work. Typing not yet sent stays, with the conflict banner if they changed that field.**
   ([#3977](https://github.com/The-Verscienta/kiln_cms/pull/3977), closes [#3877](https://github.com/The-Verscienta/kiln_cms/issues/3877) · [long form](docs/changelog/unreleased.md#editor-stale-focused-field))
 - **Text typed in the content editor while the connection is down, in any field or rich-text block, comes back after the reconnect and is saved as usual. If someone else saved meanwhile, it stays on screen under the conflict banner and their version is not touched.**
-  What can't be put back, such as an added block or a half-written comment, is announced, except the choices for a new task or release.
+  What can't be put back, such as an added block or a half-written comment, is announced.
   ([#3972](https://github.com/The-Verscienta/kiln_cms/issues/3972) · [long form](docs/changelog/unreleased.md#editor-offline-text))
 - **Publishing, unpublishing or archiving while a custom field is being renamed or reshaped no longer puts old values back over the renamed one or drops a pending draft's fields; copying shared fields to translations no longer loses it either.**
   ([#3981](https://github.com/The-Verscienta/kiln_cms/pull/3981), closes [#3876](https://github.com/The-Verscienta/kiln_cms/issues/3876) · [long form](docs/changelog/unreleased.md#publish-during-field-change))

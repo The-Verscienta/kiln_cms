@@ -338,7 +338,8 @@ last save may have gone through just as the line dropped, and if you typed more
 after it, the page can't always tell that save from someone else's.
 
 The same holds when the server restarts, or closes your connection because your
-role changed. If you were signed out, or may no longer edit the content, the
+role changed. If the server is up but can't open the page yet, the page keeps
+your text and tries again by itself, at most about 30 seconds apart. If you were signed out, or may no longer edit the content, the
 page takes you away and the unsaved text goes with it.
 
 If you close the tab or follow a link while the page holds text that is not
@@ -353,15 +354,13 @@ text, and any blocks or related items you added, moved or removed.* Look for:
 - unsaved edits in a related record's card, in a connection's details, or in
   the form for a new record;
 - text you were editing in the Markdown view;
-- a half-written comment, AI instruction, task note or new category name.
+- a half-written comment, AI instruction or new category name;
+- the note, assignee, due date and auto-complete choice of a task you have not
+  created yet, and the release and action picked for a release you have not
+  added the page to yet.
 
 Text in the blocks that are still there is kept. A new order of related content
 is kept as well.
-
-**Known limitation: a few choices are lost without a message.** These are the
-assignee, due date and auto-complete choice of a task you have not created yet,
-and the release and action picked for a release you have not added the page to
-yet. After a drop, check them before you go on.
 
 Two other messages can appear. *This content was saved elsewhere while you were
 offline. A text block reloaded the saved version; the edits you made to it since
