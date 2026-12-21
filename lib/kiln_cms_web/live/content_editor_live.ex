@@ -71,8 +71,10 @@ defmodule KilnCMSWeb.ContentEditorLive do
   alias KilnCMSWeb.ContentEditor.NewDraft
   alias KilnCMSWeb.ContentEditor.ReferenceValues
   alias KilnCMSWeb.ContentEditor.StringParams
+  alias KilnCMSWeb.ContentEditor.UnsavedList
   alias KilnCMSWeb.ContentTrash
   alias KilnCMSWeb.EditorTelemetry
+  alias KilnCMSWeb.IdleSession
   alias KilnCMSWeb.InlineEditing
   alias KilnCMSWeb.Presence
   alias KilnCMSWeb.VersionDiffComponents
@@ -86,7 +88,10 @@ defmodule KilnCMSWeb.ContentEditorLive do
   import KilnCMSWeb.ContentEditor.BlockCanvasComponents
   import KilnCMSWeb.ContentEditor.CardNotice, only: [card_notice: 1]
   import KilnCMSWeb.ContentEditor.ChromeComponents, only: [editor_action_bar: 1]
-  import KilnCMSWeb.ContentEditor.BlockOps, only: [revalidate: 2, update_gallery_images: 3]
+
+  import KilnCMSWeb.ContentEditor.BlockOps,
+    only: [revalidate: 2, stage_nested_field: 5, update_gallery_images: 3]
+
   import KilnCMSWeb.ContentEditor.InspectorComponents
 
   import KilnCMSWeb.ContentEditor.MediaPickerComponents,
@@ -182,9 +187,37 @@ defmodule KilnCMSWeb.ContentEditorLive do
 
       kind ->
         record = fetch!(kind, id, socket.assigns.current_user, socket.assigns.current_org)
-        {:ok, mount_record(socket, kind, record, params)}
+        {:ok, socket |> mount_record(kind, record, params) |> resume_page()}
     end
   end
+
+  # The page this process takes over when a line comes back (#3972), as
+  # `editorPage` in assets/js/form_unsaved.js describes it.
+  defp resume_page(socket) do
+    case get_connect_params(socket) do
+      %{"editor" => %{"nonces" => [_one | _more] = nonces} = page} ->
+        dates = if is_map(page["dates"]), do: page["dates"], else: %{}
+
+        # Counted on from the page's own, so the inputs and rich-text editors
+        # LiveView does not patch keep their element ids, and what is in them:
+        # from zero, one rebuilt earlier would be mounted anew.
+        socket
+        |> assign(:recovered_from, nonces |> Enum.filter(&is_binary/1) |> Enum.take(5))
+        |> assign(:editor_version, version_count(page["editor"]))
+        |> assign(:markdown_generation, version_count(page["markdown"]))
+        |> assign(
+          :dates_version,
+          Map.new(@schedule_fields, &{&1, version_count(dates[Atom.to_string(&1)])})
+        )
+
+      _first_visit ->
+        socket
+    end
+  end
+
+  # Client-sent, and rendered back into element ids.
+  defp version_count(count) when is_integer(count) and count in 0..1_000_000, do: count
+  defp version_count(_other), do: 0
 
   # Whether this session passed a second factor at sign-in, for the collab
   # token (#2247): a passkey-only account past its site's deadline needs it.
@@ -500,6 +533,10 @@ defmodule KilnCMSWeb.ContentEditorLive do
     |> assign(:form_version, 0)
     # What was saved when this process took over (`own_generation/2`).
     |> assign(:mounted_from, saved_digest(record))
+    # The processes this page was on before, by their form nonces, and whether
+    # its replay came in (`resume_page/1`, `recover_form/3`).
+    |> assign(:recovered_from, [])
+    |> assign(:replayed?, false)
     # Keys each schedule input, which LiveView never patches
     # (`phx-update="ignore"`): a new value reaches it by remounting.
     |> assign(:dates_version, Map.from_keys(@schedule_fields, 0))
@@ -2533,29 +2570,36 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # A paste/drop upload starting (`BodyImageUploader` → `this.upload/2`) arrives
   # as the form's own change event with `_target` naming the file input. The
   # entries ride along on the socket; nothing in the form moved, so this must
-  # not touch the form or mark the draft dirty. LiveView's replay of the form
-  # after a reconnect looks the same; from a page that was in conflict it is
-  # dropped with a word, since the banner went with the old process and the
-  # text it stood for goes with the next patch (#3877).
-  def handle_event("validate", %{"_target" => ["body_images"]} = event, socket) do
-    if stale_conflict?(event, socket),
-      do: {:noreply, drop_stale_edit(socket)},
-      else: {:noreply, socket}
-  end
+  # not touch the form or mark the draft dirty.
+  def handle_event("validate", %{"_target" => ["body_images"]}, socket), do: {:noreply, socket}
 
   # A change posted from inputs rendered before the form was rebuilt from the
   # record (#3284): every input goes with it, the old values included, so
-  # applying it would put them back over what was just loaded. Below the
-  # `body_images` clause: LiveView replays the form after a reconnect with that
-  # input as its `_target`, so the replay is taken for an upload change and
-  # ignored. A known gap, not the aim: text typed offline in a field that has
-  # lost focus since goes with it, without a word unless the page was in
-  # conflict (#3972).
+  # applying it would put them back over what was just loaded.
   def handle_event("validate", %{"form" => params} = event, socket) when is_map(params) do
-    if stale_form?(event, socket),
+    if stale_form?(event, socket) and not from_held_page?(event, socket),
       do: {:noreply, drop_stale_edit(socket)},
       else: validate_form(params, event, socket)
   end
+
+  # LiveView replaying the form after a reconnect (`phx-auto-recover`), with
+  # what the page held then: `recover_form/3`.
+  def handle_event("recover_form", %{"form" => params} = event, socket) when is_map(params) do
+    list =
+      case UnsavedList.parse(event["_form_unsaved"]) do
+        {:ok, list} -> list
+        # A page from before the deploy that brought the list, say.
+        :unknown -> %UnsavedList{names: :all}
+      end
+
+    {:noreply, recover_form(socket, event, list)}
+  end
+
+  def handle_event("recover_form", _params, socket), do: {:noreply, socket}
+
+  # The page is back without its replay having been answered, and has shown the
+  # saved record over what it held (`FormUnsaved`).
+  def handle_event("recover_failed", _params, socket), do: {:noreply, tell_lost(socket)}
 
   # The TipTap hook pushes its document (debounced) instead of mirroring into a
   # form input: AshPhoenix only applies params for fields the rendered form
@@ -2580,19 +2624,27 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # which the shared document still holds, so it goes quietly). A push with
   # no version is from a page still running older JavaScript, and counts as
   # current.
+  #
+  # After a reconnect the generation alone would let through what was typed
+  # before it, whoever saved meanwhile, so the push names its form as well
+  # (`stale_text?/2`, #3972).
+  #
+  # The reply says whether the body was taken: the page counts one that was not
+  # as unsaved still (`noteSaved` in assets/js/rich_text.js).
   def handle_event(event, %{"doc" => doc} = params, socket)
       when event in ["rich_text_body", "rich_text_mirror"] and is_map(doc) do
     cond do
-      not stale_editor_version?(Map.get(params, "version"), socket) ->
-        {:noreply, apply_rich_text_push(socket, doc, params)}
+      not (stale_editor_version?(Map.get(params, "version"), socket) or
+               stale_text?(params, socket)) ->
+        {:reply, %{taken: true}, apply_rich_text_push(socket, doc, params)}
 
       # Only other peers' text, which the shared document still holds: nothing
       # of this person's is lost, so nothing to tell them.
       event == "rich_text_mirror" ->
-        {:noreply, socket}
+        {:reply, %{taken: false}, socket}
 
       true ->
-        {:noreply, drop_stale_edit(socket)}
+        {:reply, %{taken: false}, drop_stale_edit(socket)}
     end
   end
 
@@ -7332,7 +7384,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # patch arrived) carries the old generation, so it is dropped rather than
   # put the old values back onto the rebuilt form.
   @doc false
-  def refresh_saved_record(socket) do
+  def refresh_saved_record(socket, saved_by \\ nil) do
     reloaded =
       fetch!(
         socket.assigns.kind,
@@ -7341,7 +7393,9 @@ defmodule KilnCMSWeb.ContentEditorLive do
         socket.assigns.current_org
       )
 
-    adopt_saved(socket, reloaded)
+    if own_earlier_save?(socket, reloaded, saved_by),
+      do: adopt_earlier_save(socket, reloaded),
+      else: adopt_saved(socket, reloaded)
   rescue
     # The record went away, or this session may no longer read it. Keeping the
     # last known state is the same thing every other read failure here does, and
@@ -7359,6 +7413,66 @@ defmodule KilnCMSWeb.ContentEditorLive do
     # does not catch — and a bystander's editor must not die because of the
     # timing of someone else's save.
     :exit, _reason -> socket
+  end
+
+  # The process this page was on before a reconnect can live on for a while and
+  # save what it still had (#3972): the save is this session's own, not a
+  # co-editor's. Only the one save in between, and not with something else open:
+  # any other case goes through `adopt_saved/2`.
+  defp own_earlier_save?(%{assigns: assigns} = socket, reloaded, saved_by) do
+    is_binary(saved_by) and saved_by in assigns.recovered_from and not assigns.conflict and
+      assigns.save_state != :synced and not busy?(socket) and
+      reloaded.lock_version == assigns.record.lock_version + 1
+  end
+
+  # The save becomes the lock's basis. The page is the later state of what that
+  # process had, so no input is out of date and the form keeps its generation;
+  # edits already taken from the page go back on top. Only a block this session
+  # never had is newer: then the two can't be put together, and the save counts
+  # as anyone's.
+  defp adopt_earlier_save(
+         %{assigns: %{save_state: :saved, settings_dirty?: false}} = socket,
+         saved
+       ),
+       do: socket |> assign_record(saved) |> assign(:saved_at, saved.updated_at)
+
+  defp adopt_earlier_save(%{assigns: previous} = socket, reloaded) do
+    before = WorkingCopy.view(previous.record)
+    unedited = socket |> seed_block_children(before) |> Map.fetch!(:assigns)
+    adopted = assign_record(socket, reloaded)
+
+    if UnsavedList.structure(adopted.assigns.form, adopted.assigns.block_children) ==
+         UnsavedList.structure(previous.form, previous.block_children) do
+      children = edited_over(adopted.assigns.block_children, previous, unedited, :block_children)
+      bodies = edited_over(adopted.assigns.rich_bodies, previous, unedited, :rich_bodies)
+
+      params =
+        previous.form
+        |> form_params_with_blocks()
+        |> reconcile_blocks(adopted.assigns.form)
+        |> inject_children(children)
+        |> inject_rich_bodies(bodies)
+
+      adopted
+      |> assign(:block_children, children)
+      |> assign(:rich_bodies, bodies)
+      |> assign(:form, AshPhoenix.Form.validate(adopted.assigns.form, params))
+      |> assign(:settings_dirty?, previous.settings_dirty?)
+      |> assign(:slug_customized?, previous.slug_customized?)
+      |> refresh_featured_media()
+      |> refresh_preview()
+    else
+      adopt_saved(socket, reloaded)
+    end
+  end
+
+  defp edited_over(saved, previous, unedited, key) do
+    edited =
+      Map.reject(Map.fetch!(previous, key), fn {id, value} ->
+        Map.fetch(Map.fetch!(unedited, key), id) == {:ok, value}
+      end)
+
+    Map.merge(saved, edited)
   end
 
   # Whether someone else saved between this session's own write and the re-read
@@ -7383,7 +7497,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
     |> adopt_saved(reloaded)
   end
 
-  # The decision table above `refresh_saved_record/1`. Holding keeps `@record`
+  # The decision table above `refresh_saved_record/2`. Holding keeps `@record`
   # and only reloads the version list — read-only, so it cannot lose anything.
   defp adopt_saved(socket, record) do
     cond do
@@ -7684,18 +7798,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
       |> cancel_autosave_timer()
       |> take_change_note(all)
 
-    params =
-      params
-      |> StringParams.normalize(socket.assigns.form, socket.assigns.field_definitions)
-      |> reconcile_blocks(socket.assigns.form)
-      |> inject_children(socket.assigns.block_children)
-      |> inject_rich_bodies(socket.assigns.rich_bodies)
-      |> normalize_item_rows()
-      |> merge_tag_params(socket)
-      |> drop_blank_related(socket)
-      |> ReferenceValues.normalize(socket.assigns.field_definitions)
-      |> GroupRows.normalize(socket.assigns.field_definitions)
-      |> FlexibleItems.normalize(socket.assigns.field_definitions)
+    params = posted_form(params, socket)
 
     case begin_cascade(socket, {:save, params}) do
       {:started, socket} -> {:noreply, socket}
@@ -7703,26 +7806,30 @@ defmodule KilnCMSWeb.ContentEditorLive do
     end
   end
 
+  # What the browser posted for the form, as the form takes it.
+  #
+  # The columns children live in socket state (they aren't bound form inputs);
+  # re-inject them so a keystroke's partial params can't wipe the nested tree.
+  # GEO item rows (faq/how_to, #357) ARE bound inputs, but arrive as indexed
+  # maps — normalize them to the lists their {:array, :map} fields cast.
+  # First, a map or list posted into a string field reads as no value (#3643).
+  defp posted_form(params, socket) do
+    params
+    |> StringParams.normalize(socket.assigns.form, socket.assigns.field_definitions)
+    |> reconcile_blocks(socket.assigns.form)
+    |> inject_children(socket.assigns.block_children)
+    |> inject_rich_bodies(socket.assigns.rich_bodies)
+    |> normalize_item_rows()
+    |> merge_tag_params(socket)
+    |> drop_blank_related(socket)
+    |> ReferenceValues.normalize(socket.assigns.field_definitions)
+    |> GroupRows.normalize(socket.assigns.field_definitions)
+    |> FlexibleItems.normalize(socket.assigns.field_definitions)
+  end
+
   # A `validate` of the current editor generation.
   defp validate_form(params, event, socket) do
-    # The columns children live in socket state (they aren't bound form inputs);
-    # re-inject them so a keystroke's partial params can't wipe the nested tree.
-    # GEO item rows (faq/how_to, #357) ARE bound inputs, but arrive as indexed
-    # maps — normalize them to the lists their {:array, :map} fields cast.
-    # First, a map or list posted into a string field reads as no value (#3643).
-    params =
-      params
-      |> StringParams.normalize(socket.assigns.form, socket.assigns.field_definitions)
-      |> reconcile_blocks(socket.assigns.form)
-      |> inject_children(socket.assigns.block_children)
-      |> inject_rich_bodies(socket.assigns.rich_bodies)
-      |> normalize_item_rows()
-      |> merge_tag_params(socket)
-      |> drop_blank_related(socket)
-      |> ReferenceValues.normalize(socket.assigns.field_definitions)
-      |> GroupRows.normalize(socket.assigns.field_definitions)
-      |> FlexibleItems.normalize(socket.assigns.field_definitions)
-
+    params = posted_form(params, socket)
     {params, socket} = sync_slug(params, event["_target"], socket)
 
     socket =
@@ -7732,6 +7839,264 @@ defmodule KilnCMSWeb.ContentEditorLive do
 
     broadcast_preview(socket)
     {:noreply, mark_dirty(socket, dirty_scope(event["_target"]))}
+  end
+
+  # The form as the page held it when the line dropped, replayed to the process
+  # that answered the reconnect (#3972). That one has only the saved record, so
+  # it depends on what the page had unsaved, and on whether the record is still
+  # the one the page was based on. A page that can't say what it had unsaved
+  # counts every value that is not the record's:
+  #
+  # | The page | The replay |
+  # |---|---|
+  # | Nothing unsaved | ignored |
+  # | Unsaved, with the values the record has | ignored: they were saved |
+  # | Unsaved, same record | applied as if typed now: it saves as usual |
+  # | Unsaved only where the caret is, newer record | ignored, so the rest shows the new record |
+  # | Unsaved, newer record; or it was in conflict | applied and held under the conflict banner |
+  #
+  # Where the caret is, the browser keeps the text and sends it by itself
+  # (assets/js/form_focus.js). Held, because every input goes with the replay:
+  # saving it would undo the other person's change.
+  #
+  # Known and accepted: when the old process saved without the page hearing of
+  # it, and more was typed after that, the newer record passes for someone
+  # else's and the page gets a banner it did not need.
+  #
+  # The text of a record that no longer opens is out of reach here: the page
+  # has left the editor by then.
+  defp recover_form(socket, %{"form" => params} = event, list) do
+    names = UnsavedList.form_names(list)
+
+    socket =
+      if only?(names, []) and list.texts == %{},
+        do: socket,
+        else: replay(socket, params, event, list, names)
+
+    socket
+    |> assign(:replayed?, true)
+    |> take_change_note(event)
+    |> tell_not_replayed(params, list, names)
+  end
+
+  defp replay(socket, params, event, list, names) do
+    replayed = put_replayed(socket, params, event, list, names)
+
+    cond do
+      stale_conflict?(event, socket) and names != :all -> hold_replayed(replayed, event)
+      same_as_saved?(replayed) -> socket
+      not stale_form?(event, socket) -> mark_replayed(replayed, names)
+      only?(names, [list.focused]) and list.texts == %{} -> socket
+      true -> hold_replayed(replayed, event)
+    end
+  end
+
+  # Are the unsaved names (`UnsavedList.form_names/1`) just these?
+  defp only?(:all, _these), do: false
+  defp only?(names, these), do: MapSet.equal?(names, MapSet.new(these))
+
+  defp put_replayed(socket, params, event, list, names) do
+    socket = socket |> stage_children(event["col_child"], names) |> stage_texts(list.texts)
+    params = params |> keep_prose(socket.assigns.form) |> posted_form(socket)
+    {params, socket} = sync_slug(params, slug_change(names, socket), socket)
+
+    socket
+    |> assign(:form, AshPhoenix.Form.validate(socket.assigns.form, params))
+    # The picked featured image's row is resolved from the form's value.
+    |> refresh_featured_media()
+  end
+
+  defp stage_children(socket, posted, names) when is_map(posted) do
+    for {block_id, children} when is_map(children) <- posted,
+        {child_id, fields} when is_map(fields) <- children,
+        {field, value} <- fields,
+        names == :all or "col_child[#{block_id}][#{child_id}][#{field}]" in names,
+        reduce: socket do
+      socket -> stage_nested_field(socket, block_id, child_id, field, value)
+    end
+  end
+
+  defp stage_children(socket, _none, _names), do: socket
+
+  # The documents of the rich-text blocks with something unsaved in them.
+  defp stage_texts(socket, texts) do
+    blocks = for %{"id" => id} <- full_blocks_input(socket.assigns.form), do: id
+
+    bodies =
+      for {id, doc} <- texts, id in blocks, into: socket.assigns.rich_bodies do
+        {id, KilnCMS.Blocks.PortableText.from_tiptap(doc)}
+      end
+
+    assign(socket, :rich_bodies, bodies)
+  end
+
+  # A rich-text block's hidden HTML copy is only as new as the last save the
+  # page heard of.
+  defp keep_prose(%{"blocks" => %{} = blocks} = params, form) do
+    prose =
+      for %{"id" => id, "legacy_html" => html} <- full_blocks_input(form),
+          into: %{},
+          do: {id, html || ""}
+
+    blocks =
+      Map.new(blocks, fn
+        {index, %{"id" => id} = block} when is_map_key(prose, id) ->
+          {index, Map.put(block, "legacy_html", prose[id])}
+
+        entry ->
+          entry
+      end)
+
+    %{params | "blocks" => blocks}
+  end
+
+  defp keep_prose(params, _form), do: params
+
+  # Which change the slug follows (`sync_slug/3`): the person's own, else that
+  # of a field it is made from.
+  defp slug_change(:all, _socket), do: nil
+
+  defp slug_change(names, socket) do
+    paths = Enum.map(names, &name_path/1)
+
+    if ["form", "slug"] in paths,
+      do: ["form", "slug"],
+      else: Enum.find(paths, &(&1 in socket.assigns.slug_targets))
+  end
+
+  # `form[title]` as LiveView's `_target` has it.
+  defp name_path(name), do: String.split(name, ["[", "]"], trim: true)
+
+  # Unsaved from here on, as if typed now. Only what is not the record's: the
+  # page may list what the old process saved. A value that doesn't fit is not
+  # among those, so then the page's word counts too.
+  defp mark_replayed(%{assigns: %{form: form}} = socket, names) do
+    broadcast_preview(socket)
+    listed = if form.source.valid?, do: [], else: listed_paths(names)
+
+    socket
+    |> unsaved_fields()
+    |> Enum.map(&["form", &1])
+    |> Enum.concat(listed)
+    |> Enum.map(&dirty_scope/1)
+    |> Enum.uniq()
+    |> Enum.reduce(socket, &mark_dirty(&2, &1))
+  end
+
+  defp listed_paths(:all), do: [["form", "blocks"]]
+  defp listed_paths(names), do: Enum.map(names, &name_path/1)
+
+  # On screen and to copy from, but not saved. The page may go on posting under
+  # its old stamp for a while (`from_held_page?/2`).
+  defp hold_replayed(socket, event) do
+    broadcast_preview(socket)
+
+    socket
+    |> update(:recovered_from, &[stamp_nonce(event["_form_version"]) | &1])
+    |> flag_conflict()
+    |> refresh_preview()
+  end
+
+  # Whether the form, with the replay in it, is the record as saved.
+  defp same_as_saved?(%{assigns: %{form: form}} = socket),
+    do: form.source.valid? and unsaved_fields(socket) == []
+
+  # The fields whose value in the form is not the record's.
+  defp unsaved_fields(%{assigns: %{form: form, record: record}}) do
+    %{attributes: attributes, arguments: arguments} = form.source.source
+    view = WorkingCopy.view(record)
+    links = saved_links(record)
+
+    fields =
+      for {field, value} <- attributes,
+          not same_value?(record.__struct__, field, value, Map.get(view, field)),
+          do: field
+
+    linked =
+      for {argument, value} <- arguments,
+          not same_argument?(links, to_string(argument), value),
+          do: argument
+
+    Enum.map(fields ++ linked, &to_string/1)
+  end
+
+  # The linked ids under the argument that sets them all. Only related content
+  # has an order.
+  defp saved_links(record) do
+    for {argument, relationship} <- WorkingCopy.held_relationships(record.__struct__),
+        linked = Map.get(record, relationship),
+        is_list(linked),
+        into: %{},
+        do: {to_string(argument), Enum.map(linked, &to_string(&1.id))}
+  end
+
+  # A verb (`merge_tag_params/2`) changes nothing when all it adds is linked, or
+  # nothing it removes is.
+  defp same_argument?(links, argument, value) do
+    ids = value |> List.wrap() |> Enum.map(&to_string/1)
+
+    {verb, name} =
+      case argument do
+        "add_" <> name -> {:add, name}
+        "remove_" <> name -> {:remove, name}
+        name -> {:set, name}
+      end
+
+    case {verb, links[name]} do
+      {_verb, nil} -> value in [nil, false, "", []]
+      {:add, linked} -> ids -- linked == []
+      {:remove, linked} -> ids -- linked == ids
+      {:set, linked} when name == "tag_ids" -> Enum.sort(ids) == Enum.sort(linked)
+      {:set, linked} -> ids == linked
+    end
+  end
+
+  defp same_value?(resource, field, value, saved) do
+    key = Atom.to_string(field)
+    WorkingCopy.fingerprint(resource, key, value) == WorkingCopy.fingerprint(resource, key, saved)
+  end
+
+  # What the page had and this process can't put back, said once: an open card
+  # or view, or a half-written comment, whose state went with the old process,
+  # and blocks added, removed or moved since the last save. A field of a block
+  # that is gone from the record too.
+  defp tell_not_replayed(socket, params, list, names) do
+    %{form: form, block_children: children} = socket.assigns
+    now = UnsavedList.structure(form, children)
+
+    ids = MapSet.new(now)
+
+    if UnsavedList.closed_panel?(list) or list.structure not in [nil, now] or
+         not Enum.all?(Map.keys(list.texts), &(&1 in ids)) or
+         (names != :all and Enum.any?(names, &orphaned?(&1, params, ids))),
+       do: tell_lost(socket),
+       else: socket
+  end
+
+  defp tell_lost(socket) do
+    put_flash(
+      socket,
+      :error,
+      gettext(
+        "The connection dropped before all of your changes were saved, and some could not be restored. Check your text, and any blocks or related items you added, moved or removed."
+      )
+    )
+  end
+
+  defp orphaned?(name, params, now) do
+    case Regex.run(~r/\A(?:form\[blocks\]\[(\d+)\]|col_child\[[^\]]+\]\[([^\]]+)\])/, name) do
+      [_all, index] ->
+        case params do
+          %{"blocks" => %{^index => %{"id" => id}}} when id != "" -> id not in now
+          _removed_row -> false
+        end
+
+      [_all, "", child_id] ->
+        child_id not in now
+
+      nil ->
+        false
+    end
   end
 
   # A rich-text push (`rich_text_body`/`rich_text_mirror`) of the current
@@ -7745,6 +8110,14 @@ defmodule KilnCMSWeb.ContentEditorLive do
       end
 
     body = KilnCMS.Blocks.PortableText.from_tiptap(doc)
+
+    # Sent again after a reconnect, and the replay or a save had it already.
+    if IdleSession.resent?(params) and socket.assigns.rich_bodies[key] == body,
+      do: socket,
+      else: put_rich_body(socket, key, body)
+  end
+
+  defp put_rich_body(socket, key, body) do
     rich_bodies = Map.put(socket.assigns.rich_bodies, key, body)
 
     base = form_params_with_blocks(socket.assigns.form)
@@ -7780,6 +8153,17 @@ defmodule KilnCMSWeb.ContentEditorLive do
 
   defp stale_conflict?(_event, _socket), do: false
 
+  # Whether a change comes from the page whose replay this process holds in
+  # conflict (#3972). LiveView can hold the patch with the new stamp back for as
+  # long as the person types, and nothing here is saved, so the form takes it.
+  defp from_held_page?(event, %{assigns: assigns}) do
+    nonce = stamp_nonce(event["_form_version"])
+    assigns.conflict and is_binary(nonce) and nonce in assigns.recovered_from
+  end
+
+  defp stamp_nonce(stamp) when is_binary(stamp), do: stamp |> String.split("-") |> hd()
+  defp stamp_nonce(_none), do: nil
+
   # Which rendering of the form a page holds: the process and generation it
   # came from, and the saved content that was built from.
   #
@@ -7807,9 +8191,10 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # rebuild may not have.
   #
   # A save the old process made and the page never heard of counts as someone
-  # else's, since nothing here tells whose it was: refused, with the typing
-  # still on screen. The page can tell for the field it is in, and sends that
-  # one on under this process's stamp (`carryFocusedValue` in form_focus.js).
+  # else's here: refused, with the typing still on screen. The page can tell for
+  # the field it is in, and sends that one on under this process's stamp
+  # (`carryFocusedValue` in form_focus.js); the replay of the whole form is
+  # `recover_form/3`.
   defp own_generation(stamp, assigns) when is_binary(stamp) do
     %{form_nonce: nonce, mounted_from: mounted_from} = assigns
 
@@ -7864,6 +8249,21 @@ defmodule KilnCMSWeb.ContentEditorLive do
     do: version != socket.assigns.editor_version
 
   defp stale_editor_version?(_malformed, _socket), do: true
+
+  # Whether a rich-text push comes from a page this process can't go on from.
+  # Within a session the editor's own generation decides: a rebuild under
+  # collaboration moves the form's and leaves the editors be. Except from a page
+  # that knows of a conflict this process does not (`FormFocus`). No stamp is
+  # older JavaScript.
+  defp stale_text?(%{"_form_version" => stamp} = params, %{assigns: assigns} = socket) do
+    cond do
+      from_held_page?(params, socket) -> false
+      stamp_nonce(stamp) != assigns.form_nonce -> stale_form?(params, socket)
+      true -> String.ends_with?(stamp, "-") and not assigns.conflict
+    end
+  end
+
+  defp stale_text?(_params, _socket), do: false
 
   # Not `mark_dirty/1`: nothing of the edit reached the form, so there is
   # nothing to save.
@@ -9273,6 +9673,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
       <.form
         for={@form}
         phx-change="validate"
+        phx-auto-recover="recover_form"
         phx-submit="save"
         id={"#{@kind}-editor"}
         phx-hook="UnsavedGuard"
@@ -9290,6 +9691,29 @@ defmodule KilnCMSWeb.ContentEditorLive do
           name="_form_version"
           value={form_stamp(@form_nonce, @form_version, @record, @conflict)}
         />
+        <%!-- What the page holds that no save has (#3972), kept by the hook
+              and read when LiveView replays the form after a reconnect. The
+              value here is no list, for a page whose JavaScript never ran. --%>
+        <input
+          type="hidden"
+          id="form-unsaved"
+          name="_form_unsaved"
+          value="unknown"
+          phx-hook="FormUnsaved"
+          phx-update="ignore"
+          data-slug-typed={to_string(@slug_customized?)}
+          data-replayed={to_string(@replayed?)}
+          data-versions={
+            Jason.encode!(%{
+              editor: @editor_version,
+              markdown: @markdown_generation,
+              dates: @dates_version
+            })
+          }
+        />
+        <%!-- "true" while `FormFocus` sends again, after a reconnect, what the
+              person typed before it (`KilnCMSWeb.IdleSession.resent?/1`). --%>
+        <input type="hidden" id="form-resent" name="_resent" value="" phx-update="ignore" />
         <span id="form-focus" phx-hook="FormFocus" hidden></span>
         <%!-- Filled in by `FormFocus` when it puts a colleague's change into
               the field that has focus, which nothing else would read out. --%>
@@ -9851,7 +10275,8 @@ defmodule KilnCMSWeb.ContentEditorLive do
                         <%!-- `data-locked` is a data-* attribute, so it stays in sync
                             inside the ignore host; the hook's updated() turns the
                             TipTap editor read-only from it, the way `readonly`
-                            does for the plain inputs. --%>
+                            does for the plain inputs. `data-record-version` is read
+                            by the JavaScript of pages opened before #3972. --%>
                         <div
                           id={"rt-#{rich_host_key(bf)}-v#{@editor_version}-m#{@markdown_generation}"}
                           phx-hook="RichText"

@@ -45,8 +45,15 @@ export function fieldName(el) {
 //             the next process would know nothing of the conflict.
 const known = new WeakMap()
 
-// The input whose typing the last reconnect kept (`takeKept`).
-let kept = null
+// The inputs whose typing the last reconnect kept, with it, and, when that
+// typing stands over a value that has changed since, the generation it was
+// based on (`takeKept`).
+let kept = []
+
+// The inputs that lost focus since the last reconnect. The page may have told
+// the new process that the browser keeps the text there, and LiveView patches
+// an input that is no longer focused (#3972).
+const left = new Set()
 
 // The input LiveView leaves alone in the patch being applied: the one focused
 // as it starts. A patch that moves the form, as one that puts the banner above
@@ -147,7 +154,7 @@ export function carryFocusedValue(from, to) {
   // Not by this session's own save, which moves the rest of the stamp.
   const rebuilt = generationOf(before.stamp) !== generationOf(stamp)
   const rejoined = nonceOf(before.stamp) !== nonceOf(stamp)
-  if (from !== focused) {
+  if (from !== focused && !(rejoined && left.has(from))) {
     const base = rejoined ? stamp : settled(from, before)
     note(from, {server, sent: server, saved, stamp, base})
     return false
@@ -185,18 +192,27 @@ export function carryFocusedValue(from, to) {
     const unmoved = !rebuilt || server === basis || (rejoined && server === before.server)
     const onTop = resumed || (before.base === before.stamp && unmoved)
     note(from, {server, sent: server, saved, stamp, base: onTop ? stamp : before.base})
-    if (rejoined && onTop && from.value !== server) kept = from
+    if (rejoined && from.value !== server)
+      kept.push({el: from, value: from.value, base: onTop ? null : before.base})
   }
   return false
 }
 
-// The input whose typing the last reconnect kept over a value nobody changed,
-// once.
+// What the last reconnect kept, once.
 function takeKept(form) {
-  const el = kept
-  kept = null
-  return el?.isConnected && el.form === form ? el : null
+  const last = kept
+  kept = []
+  return last.filter(({el}) => el.isConnected && el.form === form)
 }
+
+// The change about to go out is the page's own, sent again after a reconnect,
+// and no sign that the person is there (`IdleSession.resent?/1`). Until they
+// next do something (`FormFocus`).
+export function markResent(form) {
+  const mark = form?.querySelector("[name=_resent]")
+  if (mark) mark.value = "true"
+}
+const PRESENT = ["keydown", "pointerdown", "input"]
 
 // While an element waits for the answer to a push, LiveView patches a copy of
 // it, kept in its private data, and brings that in with the answer. A rejoin
@@ -243,10 +259,18 @@ export const FormFocus = {
       this.report()
     }
     this.onInput = () => this.report()
+    this.nonce = nonceOf(formStamp(this.form))
     this.onPatch = () => {
       noteSaved(document.activeElement)
       withholdContent(this.form)
       this.report()
+      left.forEach(el => el.isConnected || left.delete(el))
+      const nonce = nonceOf(formStamp(this.form))
+      if (nonce !== this.nonce) {
+        this.nonce = nonce
+        left.clear()
+        dropUnfinishedPatches(this.form)
+      }
       // Once the patch, and a rejoin it is part of, is through: the replayed
       // form has been answered by then, and an input the patch hid still has
       // its focus.
@@ -257,7 +281,14 @@ export const FormFocus = {
     this.onLost = ({detail: {field, nonce}}) => this.push(field, `${nonce}-`).catch(() => {})
     this.onCleared = () => this.pushEvent("date_cleared", {}).catch(() => {})
     // After LiveView's own blur handling, which sends the typing first.
-    this.onFocusOut = () => setTimeout(() => this.report())
+    this.onFocusOut = ({target}) => {
+      if (fieldName(target) && !target.dataset?.caretField) left.add(target)
+      setTimeout(() => this.report())
+    }
+    this.onPresent = e => {
+      if (e.isTrusted) this.form.querySelector("[name=_resent]").value = ""
+    }
+    PRESENT.forEach(name => window.addEventListener(name, this.onPresent, true))
     this.form.addEventListener("focusin", this.onFocusIn)
     this.form.addEventListener("focusout", this.onFocusOut)
     this.form.addEventListener("input", this.onInput)
@@ -274,6 +305,7 @@ export const FormFocus = {
     this.form.removeEventListener("focusin", this.onFocusIn)
     this.form.removeEventListener("focusout", this.onFocusOut)
     this.form.removeEventListener("input", this.onInput)
+    PRESENT.forEach(name => window.removeEventListener(name, this.onPresent, true))
     window.removeEventListener("phx:update", this.onPatch)
     window.removeEventListener("kiln:unsent-lost", this.onLost)
     window.removeEventListener("kiln:date-cleared", this.onCleared)
@@ -283,9 +315,24 @@ export const FormFocus = {
   },
   // The new process never had the typing this page kept, and leaving the field
   // would send nothing, so it goes as if typed now: LiveView's debounce then
-  // sends it on a blur too.
+  // sends it on a blur too. Over a value someone else changed, the server is
+  // told of that first: it goes into conflict, saves nothing, and its form
+  // takes the text all the same, so leaving the field does not lose it (#3972).
+  //
+  // One that has been left goes at once, which LiveView's debounce does on a
+  // blur: the answer to the first would put the saved value over it again.
   resend() {
-    takeKept(this.form)?.dispatchEvent(new Event("input", {bubbles: true}))
+    const last = takeKept(this.form)
+    if (!last.length) return
+    markResent(this.form)
+    for (const {el, value, base} of last) {
+      if (el.value !== value) el.value = value
+      if (base) this.push(fieldName(el), base).catch(() => {})
+    }
+    for (const {el} of last) {
+      el.dispatchEvent(new Event("input", {bubbles: true}))
+      if (el !== document.activeElement) el.dispatchEvent(new Event("blur"))
+    }
   },
   report() {
     // Still the input after a switch to another window or tab, which blurs it.

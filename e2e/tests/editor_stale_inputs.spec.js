@@ -23,6 +23,7 @@ const {
   deleteContentById,
   holdsAcross,
 } = require("./fixtures");
+const { controlLine } = require("./connection_line");
 
 const CITATION = 'input[name="form[blocks][0][citation]"]';
 const NESTED = 'input[name^="col_child["][name$="[citation]"]';
@@ -43,61 +44,6 @@ async function setCollab(page, enabled) {
     });
     return (await res.json()).was;
   }, enabled);
-}
-
-// Hold back the LiveView events `hold` names on their way to the server, from
-// the pages loaded after this call; `release` sends them on, in order.
-// `received` is whether the server has sent a frame holding some text. `cut`
-// drops the line and keeps it down until the function it returns is called.
-// `slow` makes every frame take that many milliseconds, each way. `linger` is
-// how long the server takes to notice that the line is gone.
-async function controlLine(page) {
-  const line = {hold: [], held: [], down: null, received: [], latency: 0, linger: 0};
-  const later = send => (line.latency ? setTimeout(send, line.latency) : send());
-  await page.routeWebSocket(/\/live\/websocket/, async ws => {
-    if (line.down) await line.down;
-    const server = ws.connectToServer();
-    ws.onClose(() => setTimeout(() => server.close(), line.linger));
-    ws.onMessage(message => {
-      const frame = typeof message === "string" ? JSON.parse(message) : null;
-      if (frame?.[3] === "event" && line.hold.includes(frame[4].event)) {
-        line.held.push(() => server.send(message));
-      } else {
-        later(() => server.send(message));
-      }
-    });
-    server.onMessage(message => {
-      line.received.push(String(message));
-      later(() => ws.send(message));
-    });
-  });
-  return {
-    hold: (...events) => (line.hold = events),
-    slow: ms => (line.latency = ms),
-    linger: ms => (line.linger = ms),
-    held: () => line.held.length,
-    received: text => line.received.some(message => message.includes(text)),
-    release: () => {
-      line.hold = [];
-      line.held.splice(0).forEach(send => send());
-    },
-    cut: async () => {
-      let restore;
-      line.down = new Promise(resolve => (restore = resolve));
-      // An abnormal close, as a lost network gives: see editor_body_upload.spec.js.
-      await page.evaluate(() =>
-        /** @type {any} */ (window).liveSocket.socket.conn.onclose({
-          code: 1006,
-          reason: "abnormal",
-          wasClean: false,
-        })
-      );
-      return () => {
-        line.down = null;
-        restore();
-      };
-    },
-  };
 }
 
 // Not the End key, which on macOS may scroll the page instead.
@@ -810,8 +756,8 @@ test.describe("a focused input across another editor's save", () => {
   });
 
   // The other person's date remounted the input under a new id, which the new
-  // process, counting from zero, does not give it again: the digits go.
-  test("a half-typed date the new process can't keep is at least said", async ({page}) => {
+  // process gives it again (#3972).
+  test("a half-typed date outlives a reconnect after it was remounted", async ({page}) => {
     await openPair(page);
     await openDates(page);
     await peerSetsUnpublish();
@@ -820,10 +766,13 @@ test.describe("a focused input across another editor's save", () => {
     await page.keyboard.press("Delete");
     expect(await halfTyped(page, UNPUBLISH)).toBe(true);
 
+    const before = await stamp(page);
     (await line.cut())();
+    await expect.poll(() => stamp(page)).not.toBe(before);
 
-    await expect(page.locator("#edit-conflict")).toBeVisible();
-    await expect(page.locator(UNPUBLISH)).toHaveValue(DATE);
+    expect(await halfTyped(page, UNPUBLISH)).toBe(true);
+    await expect(page.locator("#edit-conflict")).toHaveCount(0);
+    expect(await savedUnpublish()).toBe(DATE);
   });
 
   test("a half-typed date outlives a save of another date", async ({page}) => {

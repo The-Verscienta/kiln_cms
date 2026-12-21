@@ -2758,7 +2758,7 @@ minutes without activity."
 |---|---|
 | Loading any page of this site while signed in, public pages included | A tab left open with nobody using it |
 | Clicking, typing or submitting on a console page, including inside a part of the page that handles its own clicks (the notification bell, and the content editor's reference pickers and reference fields) | A page reconnecting after a network drop or a deploy (but see below) |
-| Moving within a console page (a LiveView patch, such as a tab or filter change) | Replies a page sends on its own (`body_flushed`, `push_state`, `push_unsupported`) |
+| Moving within a console page (a LiveView patch, such as a tab or filter change) | Replies a page sends on its own (`body_flushed`, `push_state`, `push_unsupported`), and the content editor sending unsaved text again after a reconnect |
 | | Requests with an API key or a bearer token, and image transforms (`/media/:id/t/…`) |
 | | Activity on another site |
 
@@ -2771,7 +2771,8 @@ One gap: when a page reconnects, the browser re-sends the contents of its open
 forms, and that counts as activity. A tab left idle that reconnects after a
 deploy just before its deadline can therefore stay signed in for another full
 timeout. This is tracked in
-[#3474](https://github.com/The-Verscienta/kiln_cms/issues/3474).
+[#3474](https://github.com/The-Verscienta/kiln_cms/issues/3474). The content
+editor's own form is the exception: re-sending it does not count.
 
 The timeout wins over "remember me". A browser that goes idle loses its
 remember-me cookie with its session, and a remember-me cookie that sat unused

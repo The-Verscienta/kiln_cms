@@ -27,6 +27,15 @@ import topbar from "../vendor/topbar"
 import Sortable from "../vendor/sortable"
 import {FocusTrap} from "./focus_trap"
 import {FormFocus, announceReplaced, carryFocusedValue, notePatchStart} from "./form_focus"
+import {
+  FormUnsaved,
+  editorPage,
+  forgetText,
+  hasUnsaved,
+  isAway,
+  noteRendered,
+  trackText,
+} from "./form_unsaved"
 import {UtcDatetimeInput} from "./utc_datetime"
 import {initSearchShortcut} from "./search_shortcut"
 import {PasskeyEnroll, PasskeySignIn, initPasskeyStepUp} from "./passkeys"
@@ -41,6 +50,7 @@ import {TabKeys} from "./tab_keys"
 import {ReferencePicker} from "./reference_picker"
 import {FieldConditions} from "./field_conditions"
 import {BodyImageUploader} from "./body_image_uploader"
+import {keepUnsavedLine} from "./kept_line"
 import {watchLiveness} from "./liveness"
 import {watchConnectionNotices} from "./connection_notice"
 import {safeStorage} from "./safe_storage"
@@ -80,6 +90,7 @@ const Hooks = {
   // Which editor field holds typing the server hasn't had (#3877) — see
   // assets/js/form_focus.js.
   FormFocus,
+  FormUnsaved,
   // Info flashes close themselves after a few seconds — see
   // assets/js/flash_auto_dismiss.js.
   FlashAutoDismiss,
@@ -321,7 +332,7 @@ const Hooks = {
       document.removeEventListener("click", this.onClick, true)
     },
     dirty() {
-      return this.el.dataset.dirty === "true"
+      return this.el.dataset.dirty === "true" || hasUnsaved(this.el)
     },
   },
   // Bridge between a UTC-stored datetime attribute and a `datetime-local`
@@ -400,7 +411,8 @@ const Hooks = {
   // makes esbuild split ./rich_text (+ deps) into its own chunk.
   RichText: {
     mounted() {
-      this._serverVersion = this.el.dataset.recordVersion
+      trackText(this)
+      this.isAway = isAway
       import("./rich_text").then(({mount}) => {
         if (!this._destroyed) mount(this)
       })
@@ -418,30 +430,25 @@ const Hooks = {
     // otherwise fires onUpdate, which would schedule a body push and mark the
     // record dirty for a change nobody made.
     //
-    // The host is also `phx-update="ignore"`, so this and the record-version
-    // tracking below are both patches this hook only ever sees as attribute
-    // changes. The version is read while the line is up and left alone while
-    // it is down, so `onReconnected` (see rich_text.js) can tell the version
-    // the rejoin brought from the one last heard before the drop.
+    // The host is also `phx-update="ignore"`, so this is a patch the hook only
+    // ever sees as attribute changes.
     updated() {
       if (this.editor) {
         const editable = this.el.dataset.locked !== "true"
         if (this.editor.isEditable !== editable) this.editor.setEditable(editable, false)
       }
-      if (!this._offline) this._serverVersion = this.el.dataset.recordVersion
       // `data-collab-persister` may have moved to this tab (#3462).
       if (this.onAttrsUpdated) this.onAttrsUpdated()
     },
-    disconnected() {
-      this._offline = true
-    },
-    reconnected() {
-      const wasOffline = this._offline
-      this._offline = false
-      if (wasOffline && this.onReconnected) this.onReconnected()
-    },
     destroyed() {
       this._destroyed = true
+      forgetText(this)
+      // Replaced as the page came back, by a save the new process had taken in.
+      if (isAway() && this.unsavedText?.()) {
+        const detail = {id: this.el.dataset.blockId, text: this.editor.getText()}
+        window.dispatchEvent(new CustomEvent("kiln:rich-text-lost", {detail}))
+      }
+      window.removeEventListener("phx:update", this._settle)
       // A pending debounced push would otherwise fire after a remount (conflict
       // reload, version restore) and send the PRE-reload document under the
       // same block id.
@@ -549,6 +556,15 @@ const Hooks = {
     },
     updated() {
       if (this.editor) import("./rich_text").then(({updateField}) => updateField(this))
+    },
+    // The input the form is replayed from after a reconnect must not be behind
+    // the text (#3972), so it is written at once until then.
+    disconnected() {
+      this._offline = true
+      if (this.editor) import("./rich_text").then(({flushField}) => flushField(this))
+    },
+    reconnected() {
+      this._offline = false
     },
     destroyed() {
       this._destroyed = true
@@ -894,6 +910,8 @@ const Hooks = {
             .map(c => c.dataset.sortId)
             .filter(id => id !== undefined)
           const {sortEvent, sortField} = this.el.dataset
+          // For `FormUnsaved`: offline, the page is all that knows of the move.
+          this.el.dispatchEvent(new CustomEvent("kiln:moved", {bubbles: true}))
           this.pushEvent(sortEvent || "reorder", sortField ? {field: sortField, order} : {order})
         },
       })
@@ -959,6 +977,7 @@ const Hooks = {
             const cols = Array.from(this.el.querySelectorAll("[data-col-list]")).map(col =>
               Array.from(col.querySelectorAll("[data-child-id]")).map(c => c.dataset.childId),
             )
+            this.el.dispatchEvent(new CustomEvent("kiln:moved", {bubbles: true}))
             this.pushEvent("col_reorder", {id: blockId, cols})
           },
         }),
@@ -1164,7 +1183,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
   localStorage: localStore,
   sessionStorage: sessionStore,
-  params: {_csrf_token: csrfToken},
+  params: view => ({_csrf_token: csrfToken, ...editorPage(view)}),
   hooks: {...colocatedHooks, ...Hooks},
   dom: {
     onPatchStart: notePatchStart,
@@ -1198,6 +1217,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
       if (from.hasAttribute("data-nav-group-toggle")) markNavGroup(to)
       // A focused editor input takes a rebuilt form's value (#3877).
       if (carryFocusedValue(from, to)) announceReplaced(from.form)
+      noteRendered(from, to)
       if (from.tagName === "DETAILS") {
         const serverOpen = to.hasAttribute("open")
         const prevServerOpen = from.dataset.serverOpen
@@ -1326,6 +1346,11 @@ initRevealInvalidField(liveSocket)
 
 // connect if there are any LiveViews on the page
 liveSocket.connect()
+// Unsaved text in the content editor outlives the server closing the line.
+keepUnsavedLine(liveSocket, () => {
+  const form = document.querySelector("form[phx-hook=UnsavedGuard]")
+  return !!form && (form.dataset.dirty === "true" || hasUnsaved(form))
+})
 // A line that is cut without a goodbye looks exactly like a working one; this
 // asks for itself while the page is in front and rebuilds a quiet line.
 watchLiveness(liveSocket)

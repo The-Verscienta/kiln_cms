@@ -28839,6 +28839,11 @@ msgstr "Las condiciones de %{fields} comprueban %{options}, que este campo ya no
 msgid "The connection check crashed. Check the server logs."
 msgstr "La comprobación de la conexión falló. Consulte los registros del servidor."
 
+#: lib/kiln_cms_web/live/content_editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "The connection dropped before all of your changes were saved, and some could not be restored. Check your text, and any blocks or related items you added, moved or removed."
+msgstr "La conexión se interrumpió antes de que se guardaran todos los cambios y algunos no se pudieron restaurar. Revisa el texto y los bloques o elementos relacionados que hayas añadido, movido o eliminado."
+
 #: lib/kiln_cms_web/live/governance_live/readback_panel.ex
 #, elixir-autogen, elixir-format
 msgid "The connection to the page failed."

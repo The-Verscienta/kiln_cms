@@ -308,10 +308,23 @@ carries the reasoning.
   - **Typing through a short connection drop is saved when nobody changed that field.** If somebody did, it stays on screen under the banner, and it is held again if the connection drops a second time.
   - **The dates in Settings follow the saved value,** after a reconnect and with the collaborative-editing prototype on too. A save that leaves a date alone no longer resets one you are halfway through.
   - **A half-typed date that has to go is announced:** *A date you had only half typed was cleared, because this page was updated. Check the dates in Settings.*
-  - **You may see *…so that edit was not applied* in more places.** The check behind that message now covers the form's fields with collaborative editing on, and a page that reconnects after showing the banner. A **Save** that meets a colleague's save partway stops with it too, instead of writing the old settings back.
-  - **Known limitation:** text typed while the connection was down, in a field you have since left, can still be lost without a message, except on a page that was showing the banner ([#3972](https://github.com/The-Verscienta/kiln_cms/issues/3972)).
+  - **You may see *…so that edit was not applied* in more places.** The check behind that message now covers the form's fields with collaborative editing on. A **Save** that meets a colleague's save partway stops with it too, instead of writing the old settings back.
   - No migration, no setting and no API change.
   - See *When a co-editor saves while you have the document open* and *When your connection drops while you are editing* in [working-copy.md](../working-copy.md#when-your-connection-drops-while-you-are-editing).
+
+<a id="editor-offline-text"></a>
+
+- **Text typed in the content editor while the connection is down is no longer lost ([#3972](https://github.com/The-Verscienta/kiln_cms/issues/3972)).** After a reconnect the page showed the saved version again, and only the field with the cursor in it kept its text. What you had typed in any other field was gone without a message, and so was text the server had received but not saved yet. A rich-text block was replaced with a colleague's version if they had saved.
+  - **Nobody else saved:** your text comes back in every field and rich-text block and is saved as usual. Settings of a live document, and content that does not autosave, still wait for you to save. A new order of related content is kept too.
+  - **Someone else saved meanwhile:** the *Someone else saved changes to this content* banner shows, with the form and the rich text as you had them. Nothing is saved over their version until you have copied what you need and clicked **Reload latest**. If your cursor is still in the only field you changed and they changed another, both changes are kept, as before.
+  - **A page that was already showing the banner** keeps it, and your text, through another drop.
+  - **A role change or a server restart** no longer costs you unsaved text while you may still edit the content. This includes text typed in the seconds after the server closed the connection. If the server is up but can't open the page yet, the page keeps your text and tries again by itself, less and less often, at most about 30 seconds apart.
+  - **Leaving the page asks first** when it holds text typed offline, rich text included.
+  - **What can't come back is announced:** *The connection dropped before all of your changes were saved, and some could not be restored. Check your text, and any blocks or related items you added, moved or removed.* This covers blocks added, moved or removed since the last save, unsaved edits in a related record's card, text in the Markdown view, a half-written comment, AI instruction or new category name, and what you had entered for a new task or picked for a release.
+  - **Tabs opened before the upgrade:** text in form fields comes back in them too. Rich text there follows the old rule, so a colleague's save still replaces it, with a message, until the page is loaded again.
+  - A reconnecting content editor no longer counts as activity for the idle sign-out.
+  - No migration, no setting and no API change.
+  - See *When your connection drops while you are editing* in [working-copy.md](../working-copy.md#when-your-connection-drops-while-you-are-editing).
 
 <a id="publish-during-field-change"></a>
 
