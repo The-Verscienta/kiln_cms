@@ -565,7 +565,7 @@ defmodule KilnCMSWeb.FieldSyncLive do
           :if={@preview}
           id="sync-preview"
           inert={match?({:apply, _}, @job)}
-          class="space-y-4 inert:opacity-60"
+          class="space-y-4 inert:opacity-70"
         >
           <h2 class="text-lg font-medium">
             {gettext("2. Review the changes")}

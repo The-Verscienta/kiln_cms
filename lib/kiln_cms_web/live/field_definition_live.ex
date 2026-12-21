@@ -5580,7 +5580,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
                   phx-change="validate_edit"
                   phx-submit="save_edit"
                   inert={retyping?(@retype, definition.id)}
-                  class="grid gap-4 inert:opacity-60 sm:grid-cols-2"
+                  class="grid gap-4 inert:opacity-70 sm:grid-cols-2"
                 >
                   <.kind_field form={@edit.form} id={"edit-field-kind-#{@edit.id}"} />
                   <%= if reference?(@edit.form) do %>
@@ -6510,7 +6510,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
       phx-change="link_validate"
       phx-submit="link_save"
       inert={@running?}
-      class="mt-2 grid gap-3 inert:opacity-60 rounded-md border border-base-content/10 bg-base-100 p-3 sm:grid-cols-2"
+      class="mt-2 grid gap-3 inert:opacity-70 rounded-md border border-base-content/10 bg-base-100 p-3 sm:grid-cols-2"
     >
       <.input
         field={@form[:label]}
