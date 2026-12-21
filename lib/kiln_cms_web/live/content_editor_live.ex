@@ -38,6 +38,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
   alias KilnCMS.CMS.ChangeNotes
   alias KilnCMS.CMS.Changes.ApplyCustomFields
   alias KilnCMS.CMS.Changes.RestoreVersion
+  alias KilnCMS.CMS.ContentCopy
   alias KilnCMS.CMS.ContentLinks
   alias KilnCMS.CMS.ContentTree
   alias KilnCMS.CMS.ContentTypes
@@ -1664,7 +1665,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # the opposite direction. The per-card accept re-checks with this.
   defp field_granted?(record, actor, org, field) do
     if Scoping.effective_tier(actor, org) == :editor do
-      case Scoping.field_grant(actor, org, ContentTypes.type_name_for(record)) do
+      case Scoping.field_grant(actor, org, ContentTypes.grant_key(record)) do
         nil -> true
         allowed -> field in allowed
       end
@@ -4854,7 +4855,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
 
   defp restore_field_grant?(record, actor, org) do
     Scoping.effective_tier(actor, org) == :editor and
-      Scoping.field_grant(actor, org, ContentTypes.type_name_for(record)) != nil
+      Scoping.field_grant(actor, org, ContentTypes.grant_key(record)) != nil
   end
 
   # What the restore would do, as the same `RestoreVersion.plan/3` the action
@@ -6587,6 +6588,8 @@ defmodule KilnCMSWeb.ContentEditorLive do
   end
 
   defp save_params(socket, params) do
+    {params, socket} = leave_out_hidden(params, socket)
+
     if socket.assigns.record.state == :published,
       do: save_live(socket, params),
       else: save_draft(socket, params)
@@ -7299,6 +7302,8 @@ defmodule KilnCMSWeb.ContentEditorLive do
       |> inject_children(socket.assigns.block_children)
       |> inject_rich_bodies(socket.assigns.rich_bodies)
 
+    {params, socket} = leave_out_hidden(params, socket)
+
     # Autosave carried the identical defect and was never named in #638: it
     # submits the live form's params, so a debounced save detached an
     # out-of-scope tag just as an explicit one did — and did it without
@@ -7842,8 +7847,35 @@ defmodule KilnCMSWeb.ContentEditorLive do
     end
   end
 
+  # What the page posts for a custom field that was hidden from the editor since
+  # it was opened (made private, or their role's read access narrowed): the write
+  # would be refused over it. The input goes too. Judged by the field alone,
+  # never by its value.
+  defp leave_out_hidden(params, socket) do
+    record = socket.assigns.record
+    opts = [actor: socket.assigns.actor, tenant: record.org_id]
+    hidden = ContentCopy.hidden_custom_fields(record, opts)
+
+    socket =
+      if hidden -- socket.assigns.hidden_fields == [],
+        do: socket,
+        else:
+          socket
+          |> update(:hidden_fields, &Enum.uniq(&1 ++ hidden))
+          |> update(:field_definitions, fn shown -> Enum.reject(shown, &(&1.name in hidden)) end)
+
+    {drop_custom_fields(params, hidden), socket}
+  end
+
+  defp drop_custom_fields(%{"custom_fields" => %{} = custom} = params, names),
+    do: %{params | "custom_fields" => Map.drop(custom, names)}
+
+  defp drop_custom_fields(params, _names), do: params
+
   # A `validate` of the current editor generation.
   defp validate_form(params, event, socket) do
+    {params, socket} = leave_out_hidden(params, socket)
+
     # The columns children live in socket state (they aren't bound form inputs);
     # re-inject them so a keystroke's partial params can't wipe the nested tree.
     # GEO item rows (faq/how_to, #357) ARE bound inputs, but arrive as indexed

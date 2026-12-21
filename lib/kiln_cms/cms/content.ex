@@ -2931,8 +2931,8 @@ defmodule KilnCMS.CMS.Content do
           # leading indentation is a code block, not noise.
           argument :body_markdown, :string, constraints: [trim?: false, allow_empty?: true]
           change KilnCMS.CMS.Changes.ApplyBlocksInput
-          # The hidden custom fields' stored values go back under the record
-          # this write is built on (#2281). BEFORE the change that reads them.
+          # Refuses a custom field hidden from the writer (#2281). BEFORE the
+          # change that reads the payload.
           change KilnCMS.CMS.Changes.RestoreHiddenFields
           change KilnCMS.CMS.Changes.ApplyCustomFields
           # Refuses a value for a field that is being renamed, reshaped or
@@ -3007,6 +3007,14 @@ defmodule KilnCMS.CMS.Content do
           # since the read is the lock's to catch: a save sets it, and every
           # save bumps the lock.
           change KilnCMS.CMS.Changes.StateUnchangedSinceRead
+          # The hidden custom fields' stored values go back under the record
+          # this write is built on (#2281). BEFORE everything that reads them:
+          # a title, a slug and an alias are derived from them too.
+          change KilnCMS.CMS.Changes.RestoreHiddenFields
+          # A change of type leaves behind what the old type did not declare
+          # public, unless private in both. AFTER the restore, which brings the
+          # whole stored map.
+          change KilnCMS.CMS.Changes.LeaveOldTypeFields
           # Clearing the slug regenerates it from the title — see `:create`.
           # A type's `title_template` owns the title (#2287); BEFORE the slug,
           # which follows it, and before `ApplyCustomFields`.
@@ -3024,9 +3032,6 @@ defmodule KilnCMS.CMS.Content do
           argument :block_tree, {:array, :map}
           argument :body_markdown, :string, constraints: [trim?: false, allow_empty?: true]
           change KilnCMS.CMS.Changes.ApplyBlocksInput
-          # The hidden custom fields' stored values go back under the record
-          # this write is built on (#2281). BEFORE the change that reads them.
-          change KilnCMS.CMS.Changes.RestoreHiddenFields
           change KilnCMS.CMS.Changes.ApplyCustomFields
           change KilnCMS.CMS.Changes.GuardNewFieldValues
           # AFTER `ApplyCustomFields` — see `:create` (#766).
@@ -3147,6 +3152,14 @@ defmodule KilnCMS.CMS.Content do
           require_atomic? false
           change filter(expr(^ref(:state) == :draft))
           change optimistic_lock(:lock_version)
+          # The hidden custom fields' stored values go back under the record
+          # this write is built on (#2281). BEFORE everything that reads them:
+          # a title, a slug and an alias are derived from them too.
+          change KilnCMS.CMS.Changes.RestoreHiddenFields
+          # A change of type leaves behind what the old type did not declare
+          # public, unless private in both. AFTER the restore, which brings the
+          # whole stored map.
+          change KilnCMS.CMS.Changes.LeaveOldTypeFields
           # Clearing the slug regenerates it from the title — see `:create`.
           # A type's `title_template` owns the title (#2287); BEFORE the slug,
           # which follows it, and before `ApplyCustomFields`.
@@ -3164,9 +3177,6 @@ defmodule KilnCMS.CMS.Content do
           unquote_splicing(merge_changes.())
           unquote_splicing(merge_validations.())
 
-          # The hidden custom fields' stored values go back under the record
-          # this write is built on (#2281). BEFORE the change that reads them.
-          change KilnCMS.CMS.Changes.RestoreHiddenFields
           change KilnCMS.CMS.Changes.ApplyCustomFields
           change KilnCMS.CMS.Changes.GuardNewFieldValues
           # AFTER `ApplyCustomFields` — see `:create` (#766).

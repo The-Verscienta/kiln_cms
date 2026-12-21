@@ -1230,7 +1230,7 @@ public indirect enum FlexPostSectionsHeroCols: Codable, Hashable, Sendable {
 /// A published `Page` as fired to the `:json` surface.
 public struct PageDocument: Codable, Hashable, Sendable {
     public let blocks: [Block]
-    /// Admin-defined custom fields (`KilnCMS.CMS.FieldDefinition`). Open: a point-in-time read (`?as_of=`) serves the values stored at that instant, which may include fields since removed from the registry.
+    /// Admin-defined custom fields (`KilnCMS.CMS.FieldDefinition`). Open: a point-in-time read (`?as_of=`) serves the values stored at that instant under the names their fields had then. A field removed since is left out.
     public let customFields: CustomFields
     public let id: String
     /// Which `:fallback` fields this variant left empty and inherited along the site's locale fallback chain, and from which locale: `custom_fields` and `blocks` (by block `_id`) nest, a record attribute maps straight to a locale. Present only when something was inherited.
@@ -1304,7 +1304,7 @@ public struct PageDocument: Codable, Hashable, Sendable {
 /// A published `Post` as fired to the `:json` surface.
 public struct PostDocument: Codable, Hashable, Sendable {
     public let blocks: [Block]
-    /// Admin-defined custom fields (`KilnCMS.CMS.FieldDefinition`). Open: a point-in-time read (`?as_of=`) serves the values stored at that instant, which may include fields since removed from the registry.
+    /// Admin-defined custom fields (`KilnCMS.CMS.FieldDefinition`). Open: a point-in-time read (`?as_of=`) serves the values stored at that instant under the names their fields had then. A field removed since is left out.
     public let customFields: CustomFields
     /// Plain-text renditions of the `:text` custom fields marked `deliver_plain`: the stored value with its HTML tags removed, entities decoded and whitespace collapsed (to one line, unless the field keeps its breaks). `null` where the record holds no value.
     public let customFieldsPlain: CustomFieldsPlain?
@@ -1660,7 +1660,7 @@ public struct PostDocument: Codable, Hashable, Sendable {
 /// A published `Review` as fired to the `:json` surface.
 public struct ReviewDocument: Codable, Hashable, Sendable {
     public let blocks: [Block]
-    /// Admin-defined custom fields (`KilnCMS.CMS.FieldDefinition`). Open: a point-in-time read (`?as_of=`) serves the values stored at that instant, which may include fields since removed from the registry.
+    /// Admin-defined custom fields (`KilnCMS.CMS.FieldDefinition`). Open: a point-in-time read (`?as_of=`) serves the values stored at that instant under the names their fields had then. A field removed since is left out.
     public let customFields: CustomFields
     public let id: String
     /// Which `:fallback` fields this variant left empty and inherited along the site's locale fallback chain, and from which locale: `custom_fields` and `blocks` (by block `_id`) nest, a record attribute maps straight to a locale. Present only when something was inherited.
