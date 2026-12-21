@@ -259,18 +259,31 @@ Each problem is printed on its own line, and the task ends with
 - **SortableJS** powers the `Sortable` hook for drag-and-drop block reordering,
   pushing a `reorder` event with the new `data-sort-id` order.
 - **topbar** shows the live-navigation progress bar.
-- **LiveView's own client: recheck one private field on every upgrade.**
+- **LiveView's own client: recheck three private details on every upgrade.**
+  None is a public API, and if an upgrade renames one, nothing raises.
   [`assets/js/form_focus.js`](../assets/js/form_focus.js) keeps the field an
   editor is typing in correct across a co-editor's save and a reconnect. After a
   reconnect it deletes `phxPrivate["data-phx-ref-lock"]`, the patched copy
   LiveView keeps of an element that waits for an answer. A reconnect
   (`dropPendingRefs` in LiveView's `view.ts`) forgets the wait but not the copy,
-  which would later put old values back in the form. This is not a public API,
-  and it was read from client 1.2.17. If an upgrade renames it, nothing raises:
-  the cleanup just stops working. So when you bump `phoenix_live_view`, look at
+  which would later put old values back in the form. It was read from client
+  1.2.17. So when you bump `phoenix_live_view`, look at
   `dropPendingRefs` again and run `e2e/tests/editor_stale_inputs.spec.js`; its
   test "a patch the dropped line left unfinished does not come back later"
   covers this.
+
+  [`assets/js/form_unsaved.js`](../assets/js/form_unsaved.js) takes the content
+  editor's form out of `phxPrivate.view.pendingForms`. LiveView never replays a
+  form again once a replay got no answer; this lets it try up to three more
+  times. Look at `maybeRecoverForms` in `view.ts`.
+
+  [`assets/js/kept_line.js`](../assets/js/kept_line.js) reconnects a page with
+  unsaved text when the server closes its connection, where LiveView would load
+  the page again. It relies on `liveSocket.disconnect()` calling that reload
+  off, and sets `closeWasClean` on the Phoenix socket so that a failed attempt
+  is tried again. Look at both when you bump `phoenix_live_view` or `phoenix`.
+
+  `e2e/tests/editor_offline_text.spec.js` covers these two.
 - **heroicons** are compiled into `hero-*` utility classes via the Tailwind
   plugin in [`assets/css/app.css`](../assets/css/app.css).
 
