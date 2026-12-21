@@ -64,7 +64,7 @@ defmodule KilnCMSWeb.InstanceSecurityLogLiveTest do
       assert render(lv) =~ "203.0.113.7"
     end
 
-    test "events are refused once the platform grant expires mid-session", %{conn: conn} do
+    test "the page closes once the platform grant expires mid-session", %{conn: conn} do
       record!(%{actor_label: "ops@example.com"})
       # Long enough for a slow sign-in and mount on a busy host to finish first.
       expires_at = DateTime.add(DateTime.utc_now(), 5, :second)
@@ -77,14 +77,33 @@ defmodule KilnCMSWeb.InstanceSecurityLogLiveTest do
 
       {:ok, lv, _html} = conn |> log_in(user) |> live(~p"/editor/instance-security-log")
 
-      Process.sleep(max(DateTime.diff(expires_at, DateTime.utc_now(), :millisecond), 0) + 100)
+      # Nobody touches it: the trail must not stay on screen either. This
+      # person is no site admin without the grant, so the route's need is named.
+      wait_ms = max(DateTime.diff(expires_at, DateTime.utc_now(), :millisecond), 0)
+      assert_redirect(lv, "/access-denied?needs=admin", wait_ms + 2_000)
+    end
 
-      html =
-        lv
-        |> form("#instance-security-log-filters", filters: %{type: "backup_canceled"})
-        |> render_submit()
+    test "an event is refused for a user who is no platform admin" do
+      # The page's own check, which does not depend on the page being closed.
+      expired = %{
+        role: :editor,
+        granted_role: :admin,
+        granted_role_expires_at: DateTime.add(DateTime.utc_now(), -60, :second)
+      }
 
-      assert html =~ "Only platform administrators can view the instance security log."
+      socket = %Phoenix.LiveView.Socket{
+        assigns: %{__changed__: %{}, flash: %{}, current_user: expired}
+      }
+
+      assert {:noreply, socket} =
+               KilnCMSWeb.InstanceSecurityLogLive.handle_event(
+                 "filter",
+                 %{"filters" => %{"type" => "backup_canceled"}},
+                 socket
+               )
+
+      assert Phoenix.Flash.get(socket.assigns.flash, :error) =~
+               "Only platform administrators can view the instance security log."
     end
   end
 

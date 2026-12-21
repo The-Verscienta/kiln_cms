@@ -306,18 +306,26 @@ defmodule KilnCMS.CMS.HousekeepingAuthorizationTest do
       end
     end
 
-    test "a [field:…] slug token's registry read raises rather than reading no fields" do
+    test "a [field:…] slug token's registry read raises rather than reading no fields",
+         %{admin: admin} do
+      field = "hks#{uniq()}"
+
+      CMS.create_field_definition!(
+        %{content_type: :page, name: field, label: "Code", field_type: :string},
+        actor: admin
+      )
+
       changeset =
         KilnCMS.CMS.Page
         |> Ash.Changeset.new()
-        |> Ash.Changeset.force_change_attribute(:custom_fields, %{"code" => "abc"})
+        |> Ash.Changeset.force_change_attribute(:custom_fields, %{field => "abc"})
         |> Ash.Changeset.set_tenant(org_id())
 
-      assert %{custom_fields: %{"code" => "abc"}} =
-               Slugs.changeset_context(changeset, "[field:code]")
+      assert %{custom_fields: %{^field => "abc"}} =
+               Slugs.changeset_context(changeset, "[field:#{field}]")
 
       assert_raise Ash.Error.Forbidden, fn ->
-        without_grant(fn -> Slugs.changeset_context(changeset, "[field:code]") end)
+        without_grant(fn -> Slugs.changeset_context(changeset, "[field:#{field}]") end)
       end
     end
 

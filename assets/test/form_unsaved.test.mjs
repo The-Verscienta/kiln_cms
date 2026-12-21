@@ -70,10 +70,10 @@ const page = (elements, {dirty = false, slugTyped = false, structure = []} = {})
     list.forEach(el => el.name && (form.elements[el.name] ||= el))
   }
   form.set(elements)
-  const hook = {...FormUnsaved, el: hidden}
+  const hook = {...FormUnsaved, el: hidden, handleEvent: (name, fn) => (on[name] = fn)}
   hook.mounted()
   const list = () => (hook.write(), JSON.parse(hidden.value))
-  return {form, hidden, hook, list, fire: name => on[name]()}
+  return {form, hidden, hook, list, fire: (name, detail) => on[name](detail)}
 }
 
 // One patch as LiveView runs it, for the inputs named.
@@ -460,4 +460,38 @@ test("a second panel with inputs of the same name says nothing by itself", () =>
   assert.deepEqual(list().names, [])
   second.value = "2026-12-31"
   assert.deepEqual(list().names, ["task_due_on"])
+})
+
+test("asked for it, the page sends everything once, with the documents in full", () => {
+  const title = input("form[title]", "Alpha")
+  const note = input("task_note", "", {getAttribute: name => (name === "phx-change" ? "note" : null)})
+  const {form, hidden, hook, fire} = page([title, note])
+  title.getAttribute = () => null
+  const sent = []
+  hook.liveSocket = {
+    execJS: (el, js, type) => sent.push([el === hidden ? JSON.parse(hidden.value) : el.name, js, type]),
+  }
+  const text = {
+    el: {closest: () => form, dataset: {blockId: "a"}},
+    editor: {getJSON: () => ({type: "doc"})},
+    unsavedText: () => true,
+    sendAgain: () => sent.push("text"),
+  }
+  trackText(text)
+  title.value = "Typed"
+  note.value = "Typed too"
+
+  fire("kiln:undecided", {send_again: false})
+  assert.equal(sent.length, 0)
+
+  fire("kiln:undecided", {send_again: true})
+  const [[list, js, type], own, last] = sent
+  assert.deepEqual(list.names, ["form[title]", "task_note"])
+  assert.deepEqual(list.texts, {a: {type: "doc"}})
+  assert.deepEqual([js, type], ['[["push",{"event":"recover_form"}]]', "change"])
+  assert.deepEqual(own, ["task_note", '[["push",{"event":"note"}]]', "change"])
+  assert.equal(last, "text")
+  // Every document in full is not for every keystroke.
+  assert.deepEqual(JSON.parse(hidden.value).texts, {})
+  forgetText(text)
 })

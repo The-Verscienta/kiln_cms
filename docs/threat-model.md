@@ -3108,8 +3108,9 @@ The how-to is
   nothing. Rule 3 of `SiteSso.Admission` (no access on any other site) still
   holds: the pending row is on this site only, so the
   account stays affiliated and is never the legacy membership-less viewer on
-  the default site, and a pending or rejected row on *another* site counts as
-  access elsewhere and refuses the sign-in. The
+  the default site. A pending or rejected row on *another* site refuses the
+  sign-in only when it carries something an approval would grant (a tier above
+  viewer, audiences, a custom role, scopes); a bare one is no access. The
   setting is read only when an account would be provisioned, before the
   transaction, and fails closed: an unreadable row refuses the sign-in
   (`:registration_settings_unavailable`) and creates nothing.
@@ -4027,9 +4028,10 @@ the provider. See [sso.md](sso.md#per-site-providers).
   any other organization, or a membership-less account whose global
   role reaches beyond the site. A **plain viewer** membership elsewhere is not
   access ([ADR 0118](decisions/0118-a-self-registration-belongs-to-the-site-it-was-made-on.md)):
-  active, `:viewer`, with no live grant, audiences, custom role, scopes or
+  `:viewer`, with no live grant, audiences, custom role, scopes or
   field grants. It reads what an anonymous visitor reads, the same as the
-  membership-less viewer this rule always admitted. Every other column refuses,
+  membership-less viewer this rule always admitted, and a registration still
+  pending or rejected grants less than that. Every other column refuses,
   and a test fails when a membership column is added without deciding which
   side it falls on. Checked at every sign-in, in
   `KilnCMS.Accounts.SiteSso.Admission`. Since #2489 a browser session is bound

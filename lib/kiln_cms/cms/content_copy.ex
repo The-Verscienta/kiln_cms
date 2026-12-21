@@ -122,7 +122,7 @@ defmodule KilnCMS.CMS.ContentCopy do
 
     with %{} <- actor,
          :editor <- Scoping.effective_tier(actor, subject) do
-      Scoping.field_grant(actor, subject, ContentTypes.type_name_for(source))
+      Scoping.field_grant(actor, subject, ContentTypes.grant_key(source))
     else
       _ -> nil
     end

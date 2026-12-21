@@ -753,9 +753,9 @@ defmodule KilnCMS.SchemaExport do
   # **Open**, though firing's own path is closed. `Firing.CustomFields.resolve/3`
   # projects onto the current definitions with a `Map.take` — but only on its
   # `recompute?: true` branch. Point-in-time delivery fires
-  # `custom_fields: :as_stored` and returns the stored map whole, and
-  # `?as_of=` is served from the very route this schema describes. So a field
-  # deleted last month still reaches a historical read, and a closed object
+  # `custom_fields: :as_stored`, which keeps the keys of the day, and `?as_of=`
+  # is served from the very route this schema describes. So a field renamed last
+  # month reaches a historical read under its old name, and a closed object
   # would make that legitimately-published document validate against nothing.
   #
   # Nothing is `required`, including definitions marked required. A definition
@@ -772,7 +772,8 @@ defmodule KilnCMS.SchemaExport do
       "description" =>
         "Admin-defined custom fields (`KilnCMS.CMS.FieldDefinition`). Open: a " <>
           "point-in-time read (`?as_of=`) serves the values stored at that " <>
-          "instant, which may include fields since removed from the registry.",
+          "instant under the names their fields had then. A field removed " <>
+          "since is left out.",
       "properties" => Map.new(definitions, &{&1.name, custom_field_schema(&1, section_displays)}),
       "additionalProperties" => true
     }
