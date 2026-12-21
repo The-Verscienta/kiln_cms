@@ -97,13 +97,9 @@ defmodule KilnCMS.CMS.Changes.FoldWorkingCopy do
         |> PromoteWorkingCopy.promote_relationships(relationships)
         |> PromoteWorkingCopy.clear()
 
-      # Nothing held: the row's custom fields still replace the struct's, for
-      # the search text `SetSearchText` builds next, and its state the struct's:
-      # `:archive` runs from any state, and the hooks ask `data` whether there
-      # was anything live to withdraw.
+      # Nothing held, but the caller's struct may be as old as in the case above.
       {:ok, %{} = row} ->
-        data = %{changeset.data | custom_fields: row.custom_fields, state: row.state}
-        keep_live_row(%{changeset | data: data}, row)
+        changeset |> keep_live_row(row) |> adopt(row)
 
       _none ->
         changeset
@@ -148,7 +144,13 @@ defmodule KilnCMS.CMS.Changes.FoldWorkingCopy do
   #
   # The slug, locale and reader gates too: once the fold has written over them,
   # `data` is the only place that still says where the document was live and for
-  # whom, which a read-back check of the withdrawal needs (#3951).
+  # whom, which a read-back check of the withdrawal needs (#3951), and the cache
+  # bust, for the address to drop.
+  #
+  # The state: `:archive` runs from any, and the hooks ask `data` whether there
+  # was anything live to withdraw. And `published_version_id`, which
+  # `ClearPublishedVersion` clears: a struct from before the publish holds nil
+  # already, and the clear would be dropped.
   defp adopt(changeset, row) do
     data = %{
       changeset.data
@@ -162,7 +164,8 @@ defmodule KilnCMS.CMS.Changes.FoldWorkingCopy do
         working_fields: row.working_fields,
         working_base: row.working_base,
         working_copy_at: row.working_copy_at,
-        custom_fields: row.custom_fields
+        custom_fields: row.custom_fields,
+        published_version_id: row.published_version_id
     }
 
     %{changeset | data: data}
@@ -195,7 +198,8 @@ defmodule KilnCMS.CMS.Changes.FoldWorkingCopy do
         :working_blocks,
         :working_fields,
         :working_base,
-        :working_copy_at
+        :working_copy_at,
+        :published_version_id
       ] ++ WorkingCopy.held_attributes(resource)
     )
     |> Ash.Query.lock("FOR NO KEY UPDATE")

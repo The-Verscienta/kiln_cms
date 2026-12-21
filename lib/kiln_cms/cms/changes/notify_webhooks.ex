@@ -191,12 +191,16 @@ defmodule KilnCMS.CMS.Changes.NotifyWebhooks do
   # Every content column a fold can write goes back to its live value, whether
   # or not this one did: the re-read runs after COMMIT, where an edit of the new
   # draft may already have landed. The effective SEO values follow, since a
-  # type's pattern expands over those columns.
+  # type's pattern expands over those columns. The reader gates too: they say who
+  # may see the content they travel with, and the draft's may be others by now.
   defp as_live(record, nil), do: record
 
   defp as_live(%resource{} = record, live) do
-    held = [:title, :blocks | WorkingCopy.held_attributes(resource)]
-    record = record |> Map.merge(Map.take(live, held)) |> load_category()
+    live_fields =
+      [:title, :blocks, :audience, :access_password_hash] ++
+        WorkingCopy.held_attributes(resource)
+
+    record = record |> Map.merge(Map.take(live, live_fields)) |> load_category()
     descriptor = fn -> Slugs.descriptor_for_record(record) end
 
     Enum.reduce([:seo_title, :seo_description], record, fn field, acc ->

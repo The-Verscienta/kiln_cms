@@ -254,6 +254,46 @@ defmodule KilnCMS.WebhookWithdrawalPayloadTest do
     end
   end
 
+  test "the gates are those of the content it carries", %{admin: admin} do
+    endpoint(admin)
+    live = live_post(admin, %{audience: :member, access_password: "shared secret"})
+
+    # The draft is opened up, and rewritten, before the event is built.
+    open_up = fn _changeset, {:ok, draft} = result ->
+      CMS.update_post!(
+        CMS.get_post!(draft.id, authorize?: false),
+        %{title: "#{@held} title", audience: :public, remove_access_password: true},
+        actor: admin
+      )
+
+      result
+    end
+
+    live
+    |> Ash.Changeset.new()
+    |> Ash.Changeset.after_transaction(open_up, prepend?: true)
+    |> CMS.unpublish_post!(%{}, actor: admin)
+
+    assert {[payload], _} = sent(live, "unpublished")
+    assert_nothing_held(payload)
+    assert %{"title" => "Live title", "audience" => "member", "locked" => true} = payload
+  end
+
+  test "archiving from a draft copy of a row that went live withdraws it", %{admin: admin} do
+    endpoint(admin)
+    draft = live_attrs(%{}) |> CMS.create_post!(actor: admin)
+    CMS.publish_post!(draft, %{}, actor: admin)
+    assert CMS.get_post!(draft.id, authorize?: false).published_version_id
+
+    CMS.archive_post!(draft, %{}, actor: admin)
+
+    assert %{state: :archived, published_version_id: nil} =
+             CMS.get_post!(draft.id, authorize?: false)
+
+    assert {[payload], _} = sent(draft, "unpublished")
+    assert_as_live(payload, draft)
+  end
+
   test "archiving from a copy that was live, once the row is a draft, sends no text", %{
     admin: admin
   } do

@@ -17,7 +17,8 @@ defmodule KilnCMS.Automation.RuleWorker do
     * `:social_post` — announce the publish on the site's Bluesky / Mastodon
       accounts (#497; `config` `"provider"` required, `"template"` optional).
       **At most once** per {rule, account, document, publish}, and never
-      retried on an ambiguous outcome — see `KilnCMS.Social`.
+      retried on an ambiguous outcome — see `KilnCMS.Social`. A document that is
+      not published when the job runs is skipped, whatever the rule's trigger.
     * `:newsletter` — send the published document to subscribers via
       `KilnCMS.Newsletter` (#376; `config` `"segment_id"`/`"subject"`, both
       optional). Deduped per {rule, content, publish revision}.
@@ -68,6 +69,10 @@ defmodule KilnCMS.Automation.RuleWorker do
   delete the primary control. So automation makes the **computation**
   unattended — the editor no longer has to open the panel and ask — while
   accepting a value stays a click in the editor, where a human sees it first.
+
+  They read the document as it stands when the job runs. On `unpublished` that is
+  the draft, with any edits the working copy held folded in, so the findings
+  describe the draft and not the page that was taken down.
 
   For the same reason these reactions are advisory about their own failures: a
   provider outage, an exhausted budget bucket or an unconfigured generator is
@@ -294,8 +299,8 @@ defmodule KilnCMS.Automation.RuleWorker do
 
   # "On publish → announce it" (#497). Loads the live record (the payload is a
   # serialized snapshot) and hands it to `KilnCMS.Social.Announcer`, which claims
-  # a ledger row before it posts and refuses gated, locked and non-default-locale
-  # documents.
+  # a ledger row before it posts and refuses unpublished, gated, locked and
+  # non-default-locale documents.
   #
   # Every outcome that is not a transient read failure returns `:ok`. This job
   # must not retry: Oban retrying a post whose response was lost is exactly how
