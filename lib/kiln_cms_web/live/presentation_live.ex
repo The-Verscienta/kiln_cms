@@ -19,6 +19,8 @@ defmodule KilnCMSWeb.PresentationLive do
   """
   use KilnCMSWeb, :live_view
 
+  @behaviour KilnCMSWeb.RoleExpiry
+
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.CMS.TypedBlocks
   alias KilnCMS.Collab
@@ -101,6 +103,23 @@ defmodule KilnCMSWeb.PresentationLive do
   # Keyed on `:autosave`, the same action `ContentEditorLive` asks about, so the
   # consoles cannot disagree about who may edit a record.
   defp may_write?(record, actor, org), do: Ash.can?({record, :autosave}, actor, tenant: org)
+
+  # The temporary role this page was opened with has ended, and the one that is
+  # left still opens the route (`KilnCMSWeb.RoleExpiry`). It stays open rather
+  # than joining again because unsaved edits are held by this process alone
+  # (`@block_inputs`): a new one would start without them. Nothing here is drawn
+  # for an admin alone; what the role decided is who may read and write the
+  # record. A record already gone has nothing to read again.
+  @impl KilnCMSWeb.RoleExpiry
+  def role_ended(socket) do
+    %{record: record, current_org: org, current_user: actor} = socket.assigns
+    socket = assign(socket, :actor, actor)
+    readable? = socket.assigns.gone or match?({:ok, _record}, fetch(socket))
+
+    if readable? and may_write?(record, actor, org),
+      do: {:ok, socket},
+      else: {:leave, {:type, to_string(socket.assigns.kind)}}
+  end
 
   # Scope to the current site's org (epic #336) so the Presentation console on
   # one site's host only resolves that site's content.

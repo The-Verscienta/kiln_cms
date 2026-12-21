@@ -57,6 +57,74 @@ defmodule KilnCMS.Accounts.SessionEvictionTest do
     refute_receive %Phoenix.Socket.Broadcast{topic: ^topic, event: "disconnect"}, 200
   end
 
+  describe "a changed role" do
+    alias KilnCMS.AfterCommit
+
+    # A dropped page joins again at once, and must find the row as written: the
+    # broadcast waits for the commit, so `AfterCommit` can hold it back.
+    defp assert_evicts_after_commit(user_id, fun) do
+      watch(user_id)
+      {{:ok, record}, held} = AfterCommit.capture(fun)
+      refute_evicted(user_id)
+      AfterCommit.replay(held)
+      assert_evicted(user_id)
+      KilnCMSWeb.Endpoint.unsubscribe(SessionEviction.topic(user_id))
+      record
+    end
+
+    test "on the account is announced once it is committed" do
+      admin = admin!()
+      user = user!(:viewer)
+      ends = DateTime.add(DateTime.utc_now(), 1, :hour)
+
+      for fun <- [
+            fn ->
+              Accounts.grant_user_temporary_role(
+                user,
+                %{granted_role: :admin, granted_role_expires_at: ends},
+                actor: admin
+              )
+            end,
+            fn -> Accounts.revoke_user_temporary_role(user, actor: admin) end,
+            fn -> Accounts.manage_user_access(user, %{role: :editor}, actor: admin) end,
+            fn -> Accounts.expire_user_role_grant(user, authorize?: false) end,
+            fn -> Accounts.anonymize_user(user, actor: admin) end
+          ],
+          do: assert_evicts_after_commit(user.id, fun)
+    end
+
+    test "on the site's membership is announced once it is committed" do
+      admin = admin!()
+      user = user!(:viewer)
+      ends = DateTime.add(DateTime.utc_now(), 1, :hour)
+
+      membership =
+        Ash.Seed.seed!(KilnCMS.Accounts.OrgMembership, %{
+          user_id: user.id,
+          organization_id: Accounts.default_org_id(),
+          role: :viewer
+        })
+
+      for fun <- [
+            fn ->
+              Accounts.grant_membership_temporary_role(
+                membership,
+                %{granted_role: :admin, granted_role_expires_at: ends},
+                actor: admin
+              )
+            end,
+            fn -> Accounts.revoke_membership_temporary_role(membership, actor: admin) end,
+            fn -> Accounts.update_org_membership(membership, %{role: :editor}, actor: admin) end,
+            fn -> Accounts.expire_membership_role_grant(membership, authorize?: false) end,
+            fn ->
+              with :ok <- Accounts.remove_org_membership(membership, actor: admin),
+                   do: {:ok, membership}
+            end
+          ],
+          do: assert_evicts_after_commit(user.id, fun)
+    end
+  end
+
   describe "the actions that narrow a grant" do
     test "demoting a user evicts them" do
       user = user!(:editor)

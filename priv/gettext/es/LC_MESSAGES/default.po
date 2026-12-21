@@ -35243,6 +35243,11 @@ msgstr "Tu sitio todavía no tiene página de inicio."
 msgid "Your site is ready — sign in with the account you just created. A draft home page is waiting for you."
 msgstr "Tu sitio está listo: inicia sesión con la cuenta que acabas de crear. Un borrador de página de inicio te está esperando."
 
+#: lib/kiln_cms_web/role_expiry.ex
+#, elixir-autogen, elixir-format
+msgid "Your temporary access has ended."
+msgstr "Su acceso temporal ha terminado."
+
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
 msgid "Your unsaved autoresponder text now uses [field:%{new}]."
