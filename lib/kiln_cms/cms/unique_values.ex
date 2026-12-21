@@ -439,7 +439,11 @@ defmodule KilnCMS.CMS.UniqueValues do
     """
 
     %{rows: rows} =
-      KilnCMS.Repo.query!(sql, [name, Ecto.UUID.dump!(org_id)] ++ type_args)
+      KilnCMS.Repo.query!(
+        sql,
+        [name, Ecto.UUID.dump!(org_id)] ++ type_args,
+        KilnCMS.Repo.statement_options()
+      )
 
     %{
       groups: rows |> List.first() |> then(&if(&1, do: Enum.at(&1, 3), else: 0)),

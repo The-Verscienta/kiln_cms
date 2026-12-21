@@ -38,6 +38,9 @@ defmodule KilnCMS.Repo do
   statement is sent. `Repo.transaction/2`'s own `timeout:` is no substitute:
   it bounds how long the whole transaction holds its connection, while each
   statement inside it still gets the default.
+
+  `query/3` does not ask for the repository's defaults. A raw statement gets the
+  limit only where it is given `statement_options/0`.
   """
   @spec with_timeout(pos_integer(), (-> result)) :: result when result: term()
   def with_timeout(timeout, fun) when is_integer(timeout) and timeout > 0 do
@@ -51,7 +54,14 @@ defmodule KilnCMS.Repo do
   end
 
   @impl true
-  def default_options(_operation) do
+  def default_options(_operation), do: statement_options()
+
+  @doc """
+  The options that give a raw `query/3` the limit of the `with_timeout/2` it
+  runs in, and none outside one.
+  """
+  @spec statement_options() :: [timeout: pos_integer()]
+  def statement_options do
     case Process.get(@timeout_key) do
       nil -> []
       timeout -> [timeout: timeout]

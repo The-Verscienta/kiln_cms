@@ -326,8 +326,8 @@ GET /api/json/posts?filter[locale]=en&custom_filter[price][lte]=20&custom_sort=-
   `a@example.com`, `+44 20 7946 0958` finds `+442079460958`, `9:30` finds
   `09:30`, `Hello World` finds the slug `hello-world`, and an option's label
   (in any letter case) finds the option. Matching the operand as sent as
-  well means a value stored before the field's type changed (a string field
-  holding `#FFF`, since made a color field) is still found by its own
+  well means a value left by a change of type made before #3881 (a string
+  field holding `#FFF`, since made a color field) is still found by its own
   spelling. `not_eq` leaves out both spellings, so
   `custom_filter[accent][not_eq]=#FFF` drops records holding `#FFF` and
   `#ffffff`.
@@ -682,8 +682,8 @@ GET /api/json/posts?custom_filter[scores][count][gte]=2
   under **Filtering** above). An object operand
   (`custom_filter[event_dates][eq][year]=2026`) is a `400` on every list, as
   on a single field.
-- **A value stored before the field was a list** (a field retyped, or
-  switched to a list while a reshape did not finish) is read as a one-item
+- **A value stored before the field was a list** (left by a change of type
+  made before #3881, or by a switch to a list that did not finish) is read as a one-item
   list by every operator: `eq` matches it, `count` counts it as 1, and it
   never makes the query fail.
 - **Not supported yet:** comparing items (`gt`, `gte`, `lt`, `lte`) and

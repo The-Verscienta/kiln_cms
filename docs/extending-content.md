@@ -523,6 +523,170 @@ CMS.create_page!(%{title: "Habanero salsa", slug: "habanero-salsa",
   custom_fields: %{"spice_level" => "hot"}}, actor: editor)
 ```
 
+### Change the type of a field
+
+Changing a custom field's type converts the values already stored in it (#3881):
+in published pages, drafts, unpublished changes and the trash, and inside groups,
+flexible items and link fields. If some values can't be kept as they are, Kiln
+asks first and changes nothing until you confirm. You need the admin role.
+
+Don't change a type while a new release is rolling out. A server still on the
+old release changes the type without converting anything.
+
+1. Open **Fields** (`/editor/fields`) and click **Edit** on the field. For a
+   sub-field or a link field, click **Edit** on its own row.
+2. Choose the new **Field type** and click **Save** (**Save field** or **Save
+   detail** for a sub-field or a link field). The form is locked while
+   *Changing the type of Size…* shows. This can take minutes on a large site.
+3. If every value converts, you see *Saved.* and you are done. Otherwise a box
+   asks *Change the type of Size?*, and nothing has changed yet. It gives:
+   - how many values **can't be converted and will be removed**;
+   - how many **will be changed for good**: they convert, but can't be converted
+     back. Up to three examples show the value now and after the change, cut at
+     80 characters;
+   - how many documents are affected, and how many of those are in the trash.
+4. Click **Change the type** to go ahead, or **Cancel** to go back to the form.
+   Editing the form also drops the question.
+5. If the numbers changed since you were asked, the box says *The stored values
+   changed since you last looked*, shows the new ones and asks again. Otherwise
+   you see *Saved.*
+
+Once you have confirmed, you can leave the page and the change carries on. If you
+leave before Kiln has asked, a change that would lose values is not made: open
+the field again to see its type.
+
+**What the numbers count**
+
+| Change | Stored value | Becomes | Counted as |
+| --- | --- | --- | --- |
+| String to integer | `5` | `5` | not counted |
+| | `five` | nothing | removed |
+| | `02134` | `2134` | changed for good |
+| Float to integer | `5.0` | `5` | not counted |
+| | `5.5` | nothing | removed |
+| Rich text to string | `<p>Hi <strong>there</strong></p>` | `Hi there` | changed for good |
+| Date-time to date | `2026-03-01T10:30:00` | `2026-03-01` | changed for good |
+| Date to date-time | `2026-03-01` | `2026-03-01T00:00:00` | not counted |
+| String to select | text that is neither an option nor an option's label | nothing | removed |
+| A list to one value | three items | the first item | 2 removed |
+| Plain text to a list | three lines | one item per line | not counted, if each line fits |
+| To or from an image, a reference, a group or a person; to a computed field | anything | nothing | removed |
+
+- Each item of a list counts as one value. A list that doesn't keep repeats
+  drops them, and they count as removed.
+- A value that a published page and its unpublished changes both hold counts
+  once.
+- Blank values are not counted.
+- The field's other rules (**Required**, a minimum, a number of items) are not
+  applied to the converted values. They apply when the field is next written.
+- A flexible field can't change type, and no field can become one.
+
+**Text that holds JSON.** If a text field holds a list or rows written as JSON
+(`["mint","sage"]`), don't change its type to a list or a group: the values would
+be removed. Add a new field and copy them into it with
+[`mix kiln.fields.convert`](field-conversion.md). The question says so too.
+
+**Getting a removed value back.** A value that was saved on a document can still
+be looked up in its [version history](working-copy.md#comparing-and-restoring-versions).
+A value that was only in unpublished changes can't. An older version that holds
+a removed value can't be restored: copy the value out by hand.
+
+**While it runs**, saving a document that uses the field may wait or fail. That
+includes the first pass, before Kiln asks. The document can be saved again
+afterwards ([What a save meets while a field changes](#what-a-save-meets-while-a-field-changes)).
+A change may take ten minutes at most. Past that it is stopped and nothing is
+changed.
+
+**After it**, published documents are rebuilt in the background, so pages and the
+delivery API may show old values for a short time. Two stored values don't follow
+by themselves:
+
+- A computed field, or a title built from fields, that reads the changed field
+  keeps its stored answer until the document is next saved. Published output
+  works computed fields out again when it is rebuilt.
+- The next date of an event, which orders the "what's on" listing, is not
+  recalculated when a field becomes or stops being a date range or a recurrence.
+  Run `mix kiln.occurrences.backfill` (in a release,
+  `bin/kiln_cms rpc 'KilnCMS.Events.Backfill.run()'`). If the type has no date
+  range field left, add `--all-types` (`run(all_types: true)`).
+
+**What can go wrong**
+
+| You see | Meaning |
+| --- | --- |
+| *The stored values could not be checked, so nothing was changed. The server log says why.* | Kiln couldn't tell what would be lost, so it refuses, and there is no way to confirm past it. The log line contains `could not sync`. Usual causes: a plugin's field type failed on a value, the content type or parent field can't be found, or the change passed the ten-minute limit. |
+| *Someone else changed this field while you were editing it, so nothing was changed. …* | The field was changed or deleted since you opened it. Open it again. |
+| *The change stopped before it finished. Check the field's type in the list, then try again.* | The server stopped the work, for example in a restart. The change was either made in full or not at all. |
+| *A field's type is being changed. Wait until that is done, then try again.* | You used another control on the page during the change. |
+| `can't be changed: the field holds unique values, and 1 value would be shared by several records as the new type. Make them distinct first` | The field is unique, and two values become the same (`05` and `5` as integers). Edit one of them first. |
+
+<a id="change-a-type-from-code"></a>
+
+#### Change a type from code
+
+`KilnCMS.CMS.update_field_definition/3` converts the values in the same way. It
+refuses a change that would lose any, unless the call says how many may go:
+
+```elixir
+alias KilnCMS.CMS
+alias KilnCMS.CMS.Errors.FieldValuesWouldBeLost
+
+# Three records hold "5", "five" and "007".
+{:error, %Ash.Error.Invalid{errors: [%FieldValuesWouldBeLost{} = lost]}} =
+  CMS.update_field_definition(field, %{field_type: :integer}, actor: admin)
+
+{lost.removed, lost.rewritten, lost.documents, lost.trashed}
+#=> {1, 1, 2, 0}
+
+{:ok, field} =
+  CMS.update_field_definition(
+    field,
+    %{field_type: :integer, remove_at_most: 1, rewrite_at_most: 1},
+    actor: admin
+  )
+```
+
+- **`remove_at_most`** is the number of values that may be removed, and
+  **`rewrite_at_most`** the number that may be changed for good. Left out, each
+  allows none. A change that loses nothing needs neither.
+- **`FieldValuesWouldBeLost`** carries `field`, `removed`, `rewritten`,
+  `documents` (affected records, the trash included), `trashed` (how many of them
+  are in the trash) and `examples` (up to three `%{from: …, to: …}`). The
+  examples are content, so they are left out of the message and of `inspect/1`.
+  Don't log them.
+- **A seed or script that changes a type** now stops on a database where values
+  would be lost. Read the numbers, check them, then pass them as the limits. Don't
+  pass a large number to get past the error: the limit is what protects values
+  added since you looked.
+- **`FieldValuesNotSynced`** means the values couldn't be reached or converted.
+  No limit gets past it. `Ash.Error.Changes.StaleRecord` means the field changed
+  since you read it: read it again.
+- **Inside your own transaction**, the change has that transaction's time limit,
+  15 seconds by default. Give it as long as it would have by itself, and roll back
+  on an error:
+
+  ```elixir
+  alias KilnCMS.CMS.Changes.SyncFieldValues
+  alias KilnCMS.Repo
+
+  Repo.with_timeout(SyncFieldValues.retype_timeout(), fn ->
+    Repo.transaction(fn ->
+      case CMS.update_field_definition(field, %{field_type: :integer}, actor: admin) do
+        {:ok, field} -> field
+        {:error, error} -> Repo.rollback(error)
+      end
+    end)
+  end)
+  ```
+
+- **Plugin field types.** Each stored value goes through the new type's `cast/2`,
+  with the new definition. `{:error, message}` or a blank answer counts the value
+  as removed. A `cast/2` that raises, throws, exits or answers anything else
+  refuses the whole change, so a bug in a plugin can't delete content. The log
+  names the module and the kind of failure, never the value.
+- Records get a new `lock_version`, so an API client gets one `412` for the ETag
+  it holds. No version, webhook or `updated_at` change is made.
+
 ### Change the type of an entry
 
 An entry of an admin-defined type can be moved to another admin-defined type.
@@ -566,9 +730,10 @@ Without it the update is refused and nothing is written.
 
 ### What a save meets while a field changes
 
-Renaming a custom field, deleting it, or switching it between one value and a
-list rewrites every record that holds a value for it. A write that arrives while
-that runs ends in one of these ways (#3875, #3876):
+Renaming a custom field, deleting it, switching it between one value and a list,
+or [changing its type](#change-the-type-of-a-field) rewrites every record that
+holds a value for it. A write that arrives while that runs ends in one of these
+ways (#3875, #3876):
 
 | The write | What happens |
 | --- | --- |
@@ -582,7 +747,9 @@ A save that brings a value in waits at most ten seconds. That covers the whole
 wait, however many of its fields are being changed, and past it the save is
 refused the same way. A save that brings none in, such as a title edit, takes no
 such lock and runs no extra query; it can still wait for a record the field
-change is rewriting.
+change is rewriting. An editor's save waits there until the change is done, which
+can take minutes for a change of type. An API update fails after 15 seconds. Send
+either again afterwards.
 
 **In the editor** a refused save shows the *changed elsewhere* message and keeps
 your text ([working copy](working-copy.md#when-the-live-page-changes-under-a-draft)).
@@ -595,7 +762,7 @@ name ([json-api.md](json-api.md#concurrency-etag-and-if-match)).
 a create as `Ash.Error.Changes.InvalidAttribute` on `:custom_fields`. Two things
 to know:
 
-- A transaction that renames, reshapes or deletes several fields must call
+- A transaction that renames, reshapes, retypes or deletes several fields must call
   `KilnCMS.CMS.FieldValueLock.lock_fields/2` with all of them before its first
   write, or it can deadlock with a save or another field change. It returns
   `:ok`, or `{:error, message}` after ten seconds in all (`timeout:` in
@@ -990,13 +1157,10 @@ How a list behaves:
 - **Turning a list on or off.** Choosing **A list** for a field that already
   has values wraps each one in a one-item list. Going back to **One value**
   keeps the first item of each list; the form warns before you save.
-- **Retyping a list.** Changing a list's **Field type** to another type that
-  can be a list (a list of strings into a list of dates) keeps every stored
-  item as it was, not converted, and the form says so. An item the new type
-  cannot hold is reported when that record is next saved. To convert the
-  items, add a **new** list field of the type you want and copy them into it
-  with [`mix kiln.fields.convert`](field-conversion.md#into-a-list-of-values),
-  which refuses to convert a field into itself.
+- **Changing a list's type.** Changing a list's **Field type** to another type
+  that can be a list (a list of strings into a list of dates) converts each item.
+  An item the new type can't hold is removed, and the page asks before it does
+  that. See [Change the type of a field](#change-the-type-of-a-field).
 - **Formulas read every item.** `sum`, `avg`, `min`, `max` and `count`
   take each item of a list; interpolation and the text functions join the
   items with `, `. See [Read a list in a formula](#read-a-list-in-a-formula).
@@ -3534,7 +3698,9 @@ Things to know:
   field, its item types (an `"item_types"` list) and their sub-fields, to the
   depth cap ([Syncing field definitions](field-sync.md#flexible-fields)).
 - **No retyping.** `field_type` can't change to or from `:flexible`, from the
-  admin, a field-sync import or the code interface; the update is refused.
+  admin, a field-sync import or the code interface; the update is refused. A
+  sub-field of an item type can change its type, and the values in every item are
+  converted ([Change the type of a field](#change-the-type-of-a-field)).
 
 **What can go wrong**
 
@@ -4180,7 +4346,8 @@ re-published, or until `mix kiln.refire_all`.
 <a id="filters-on-a-plugin-field-type"></a>
 
 **Filters on a plugin field type follow its GraphQL kind.** On a field that
-holds one value, `cast/2` runs on writes only. A `custom_filter` or
+holds one value, `cast/2` runs on writes only, and on every stored value when a
+field is [changed to the type](#change-a-type-from-code). A `custom_filter` or
 `customWhere` operand on a plugin type's field is not passed through `cast/2`, because the `Kiln.FieldType` contract
 does not promise that `cast/2` is deterministic. Instead, the kind
 `graphql_kind/1` names decides how it compares (#2855):
@@ -4210,7 +4377,7 @@ operand was compared as text, and a jsonb string sorts below every number:
 on a numeric type `eq` and `in` never matched, `gt` and `gte` matched every
 stored number and `lt` and `lte` none. `custom_sort` compares the stored
 jsonb and always ordered numbers numerically. A stored value of another JSON
-type (text saved before the field was retyped, say) never fails a read.
+type (text left by a change of type made before #3881, say) never fails a read.
 
 The built-in format types (`email`, `color`, `telephone`, `time`, `slug`)
 go further than text: their `eq`,

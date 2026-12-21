@@ -618,6 +618,11 @@ What can go wrong:
   is redrawn with the fresh result and nothing was restored.
 - A version that cannot be restored (a category or media item since deleted)
   opens the dialog with the reason and no confirm button.
+- A version that holds a custom field value its field can no longer hold, because
+  the field's [type was changed](extending-content.md#change-the-type-of-a-field)
+  since, can't be restored: the restore is refused with the field's error (*must
+  be a whole number*, for example). Compare the versions and copy what you need
+  by hand.
 - *Couldn't restore that version.* The history read failed.
 - *Save or discard the changes to the related records first.* The version
   does not list a record whose card has unsaved edits, so restoring it would

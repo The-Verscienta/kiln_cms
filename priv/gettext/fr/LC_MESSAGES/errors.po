@@ -400,6 +400,13 @@ msgstr "ne peut pas être modifié : son type de champ (%{type}) est inconnu de 
 msgid "can't be changed: its field type (%{type}) no longer takes a list of values. The stored list is kept. An admin can save the field as a single value (keeping each record's first item) or delete it"
 msgstr "ne peut pas être modifié : son type de champ (%{type}) n'accepte plus une liste de valeurs. La liste enregistrée est conservée. Un administrateur peut enregistrer le champ comme valeur unique (en gardant le premier élément de chaque enregistrement) ou le supprimer"
 
+#: lib/kiln_cms/cms/field_retype/store.ex
+#, elixir-autogen, elixir-format
+msgid "can't be changed: the field holds unique values, and %{count} value would be shared by several records as the new type. Make them distinct first"
+msgid_plural "can't be changed: the field holds unique values, and %{count} values would be shared by several records as the new type. Make them distinct first"
+msgstr[0] "ne peut pas être modifié : le champ contient des valeurs uniques, et %{count} valeur serait partagée par plusieurs enregistrements avec le nouveau type. Rendez-les d’abord distinctes"
+msgstr[1] "ne peut pas être modifié : le champ contient des valeurs uniques, et %{count} valeurs seraient partagées par plusieurs enregistrements avec le nouveau type. Rendez-les d’abord distinctes"
+
 #: lib/kiln_cms/cms/unique_values.ex
 #, elixir-autogen, elixir-format
 msgid "can't be saved: another save is changing one of its values at the same time. Try again"

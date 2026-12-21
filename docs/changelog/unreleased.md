@@ -26,6 +26,45 @@ carries the reasoning.
   - **Migration.** One expand-only migration adds `reconcile_checked_at`, `reconcile_outcome` and `reconcile_warned_at` to `billing_memberships`, all nullable. The previous release ignores them, so a rolling deploy and a rollback are safe. Rolling back doesn't undo access already granted or canceled. No new setting.
   - See the [Fixed entry](#billing-reconcile-rotation) and [Reconciling memberships with the provider](../memberships.md#reconciling-memberships-with-the-provider).
 
+<a id="field-type-change-upgrade"></a>
+
+- **Wait until the rollout is finished before you change a custom field's type (#3881).** From this release a change of type converts the stored values.
+  - **During a rolling deploy.** A server on the old release changes the type and converts nothing, and a save through it can still store a value of the old type. Hold back changes on the fields page and field imports that change a type.
+  - **Seeds and scripts.** One that changes a type stops with an error where stored values would be lost. See the [Breaking entry](#field-type-change-refused).
+  - **Imports in CI.** `mix kiln.fields.import` no longer blocks every change of type on a field that holds values. One that loses nothing goes ahead without `--allow-data-loss`; one that can't be counted is refused even with it.
+  - **Large sites.** A change of type can take minutes, and ten at most. Saves of documents that use the field may wait or fail until it is done, and can be sent again.
+  - **Fields changed before this release are not repaired.** Their old values stay as they are until each record is saved again.
+  - **Rolling back** is safe: there is no migration and no new setting. Values already converted or removed stay that way.
+
+## Breaking
+
+<a id="field-type-change-refused"></a>
+
+- **`KilnCMS.CMS.update_field_definition` refuses a type change that would lose stored values (#3881).** It used to change the type and leave the values as they were. The next save of each record then refused them, and pages and the API served values of the wrong type.
+
+  Before, this succeeded whatever the field held:
+
+  ```elixir
+  CMS.update_field_definition!(field, %{field_type: :integer}, actor: admin)
+  ```
+
+  Now, if records hold `"five"` and `"007"`, it returns `KilnCMS.CMS.Errors.FieldValuesWouldBeLost` with `removed: 1, rewritten: 1`, and changes nothing. To go ahead, pass the numbers you accept:
+
+  ```elixir
+  CMS.update_field_definition!(
+    field,
+    %{field_type: :integer, remove_at_most: 1, rewrite_at_most: 1},
+    actor: admin
+  )
+  ```
+
+  - **Both default to none.** A change that loses nothing (`"5"` to `5`) needs neither.
+  - **Check the numbers before you pass them.** A large number passed to get past the error removes values you haven't looked at.
+  - **Inside your own transaction**, wrap it in `KilnCMS.Repo.with_timeout(SyncFieldValues.retype_timeout(), …)`, or it has the default 15 seconds.
+  - **Plugin field types.** `cast/2` now runs on every stored value when a field is changed to the type. One that raises refuses the change.
+  - **Why a minor release.** The old change left data that later saves refused, which [ADR 0084](../decisions/0084-a-minor-release-may-tighten-a-documented-write-when-the-old-input-corrupted-data-or-bypassed-review.md) allows a minor release to refuse.
+  - See [Change a type from code](../extending-content.md#change-a-type-from-code).
+
 ## Fixed
 
 <a id="presentation-only-variant"></a>
@@ -76,3 +115,16 @@ carries the reasoning.
   - **Warnings mean something new.** A row warns when its answer changes, then at most every 7 days. A membership whose account was erased, and whose provider state therefore wasn't applied, is counted as `ignored` with a warning to check that the subscription is canceled; it was counted as a repair.
   - **Still not covered:** an `incomplete` membership with no subscription id, since there is nothing to ask the provider about. [Recover a paid checkout whose event was lost](../memberships.md#recover-a-paid-checkout-whose-event-was-lost) has the steps to find and resend the event.
   - See the [upgrade note](#billing-reconcile-rotation-upgrade).
+
+<a id="field-type-change-converts"></a>
+
+- **Changing a custom field's type converts its stored values (#3881).** Before, only the definition changed. Records kept values of the old type, delivery served them, and the next save of each record refused them.
+  - **Everywhere the field is stored.** Published records, drafts, unpublished changes and the trash; groups, flexible items and link fields. Each value goes through the check a save would use, and the definition and its values change together or not at all.
+  - **Nothing is lost without a yes.** If values can't be converted (`five` as a whole number) or can't be converted back (`02134` as a number, formatted text as plain text), the fields page shows how many, on how many documents, with examples, and asks. If the numbers change before you confirm, it asks again.
+  - **What can't be counted is refused**, with no way past it: a plugin's field type that fails on a value, say.
+  - **You can leave the page** once you have confirmed. The change, or an import, carries on. Leaving the page stops an import's preview.
+  - **Imports.** The preview and the dry run give the same numbers. `--allow-data-loss` allows the numbers planned and no more. A failed check for stored values now counts as "holds values"; it used to count as none.
+  - **Removed values** that were saved on a document can still be looked up in its version history, but an older version that holds one can't be restored. Values that were only in unpublished changes are gone.
+  - **JSON in a text field** is not read. Use `mix kiln.fields.convert` to copy it into a list or a group.
+  - **Not updated by the change:** stored computed values and titles that read the field, until the next save, and the next date of events when a field becomes or stops being a date range or a recurrence (`mix kiln.occurrences.backfill`).
+  - See [Change the type of a field](../extending-content.md#change-the-type-of-a-field), [A file that changes the type of a field](../field-sync.md#a-file-that-changes-the-type-of-a-field) and the [upgrade note](#field-type-change-upgrade).

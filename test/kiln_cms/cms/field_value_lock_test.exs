@@ -131,13 +131,15 @@ defmodule KilnCMS.CMS.FieldValueLockTest do
       assert Ash.update!(save).custom_fields[box.name] == %{"width" => "1"}
     end
 
-    test "a new name, a list in place of one value, or a delete refuses it", ctx do
+    test "a new name or type, a list in place of one value, or a delete refuses it", ctx do
       terms = field!(ctx.opts, %{field_type: :select, options: ["a"]})
 
       for {field, value, change} <- [
             {ctx.subtitle, "x",
              &CMS.update_field_definition!(&1, %{name: unique("to")}, ctx.opts)},
             {terms, "a", &CMS.update_field_definition!(&1, %{multiple: true}, ctx.opts)},
+            {field!(ctx.opts), "5",
+             &CMS.update_field_definition!(&1, %{field_type: :integer}, ctx.opts)},
             {ctx.summary, "x", &CMS.destroy_field_definition!(&1, ctx.opts)}
           ] do
         save = build(post!(%{}, ctx.opts), %{field.name => value}, ctx.opts)

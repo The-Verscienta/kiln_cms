@@ -79,9 +79,13 @@ defmodule KilnCMS.CMS.FlexiblePath do
     with {:ok, owner} <- fetch(owner_id, tenant), do: climb(owner, tenant, steps, levels + 1)
   end
 
-  # Like `FlexibleField.parent/2`, but tells a row that is not there from a
-  # read that failed.
-  defp fetch(id, tenant) do
+  @doc """
+  A definition by id, telling a row that is not there (`:gone`) from a read that
+  failed (`:unreadable`).
+  """
+  @spec fetch(Ecto.UUID.t(), term()) ::
+          {:ok, FieldDefinition.t()} | {:error, :gone | :unreadable}
+  def fetch(id, tenant) do
     case KilnCMS.CMS.get_field_definition(id,
            actor: KilnCMS.CMS.Housekeeping.system(:cms_registry),
            tenant: tenant
@@ -171,7 +175,6 @@ defmodule KilnCMS.CMS.FlexiblePath do
     {op_params, jsonpath} = op_params(op, steps)
     base = 2 * n + 1
     bound = step_params(steps) ++ op_params
-    path_index = length(bound) + 1
     top = "#{m} -> #{field(0)}"
 
     new = """
@@ -180,11 +183,24 @@ defmodule KilnCMS.CMS.FlexiblePath do
        FROM (SELECT #{items(0, top, n, op, base)} AS a) AS s)
     """
 
-    carries =
-      "(jsonb_typeof(#{top}) = 'array' AND " <>
-        "jsonb_path_exists(#{m}, $#{path_index}::text::jsonpath, #{vars(n)}))"
+    {new, carries(m, n, length(bound) + 1), bound ++ [jsonpath]}
+  end
 
-    {new, carries, bound ++ [jsonpath]}
+  @doc """
+  The predicate saying the map expression `m` holds a value of the sub-field
+  `name` (a setting, or not) in an item `steps` reach, and the parameters bound
+  to its `$1…$n`: `map_sql/3`'s own for a sub-field, without the rewrite.
+  """
+  @spec carries_sql(steps(), String.t(), boolean(), String.t()) :: {String.t(), list()}
+  def carries_sql(steps, name, setting?, m) do
+    {_params, jsonpath} = op_params({:purge_field, name, setting?}, steps)
+    bound = step_params(steps) ++ [jsonpath]
+    {carries(m, length(steps), length(bound)), bound}
+  end
+
+  defp carries(m, levels, path_index) do
+    "(jsonb_typeof(#{m} -> #{field(0)}) = 'array' AND " <>
+      "jsonb_path_exists(#{m}, $#{path_index}::text::jsonpath, #{vars(levels)}))"
   end
 
   @doc """
