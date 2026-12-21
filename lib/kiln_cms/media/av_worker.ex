@@ -21,9 +21,9 @@ defmodule KilnCMS.Media.AVWorker do
   editor can always set a poster image by hand.
 
   Reading the original is the exception (#3066). An original that is
-  definitely missing (`KilnCMS.Storage.not_found?/1`) completes the job, as
+  definitely missing (`KilnCMS.Storage.missing/2`) completes the job, as
   there is nothing to probe. Any other failed read (a timeout, a `5xx`, a full
-  temp disk) returns `{:error, _}`, so Oban retries it up to `max_attempts` and
+  temp disk, a volume or bucket that isn't there) returns `{:error, _}`, so Oban retries it up to `max_attempts` and
   then discards the job.
 
   So does anything else that may go better later (#3295): a poster that could
@@ -68,6 +68,10 @@ defmodule KilnCMS.Media.AVWorker do
   @impl Oban.Worker
   def timeout(_job), do: :timer.minutes(5)
 
+  # Below `timeout/1`: Oban ends a job by killing its process, which runs no
+  # `after`, so a download still going then would leave its temp file behind.
+  @download_timeout_ms :timer.minutes(4)
+
   @impl Oban.Worker
   def perform(%Oban.Job{args: %{"media_item_id" => id} = args}) do
     # The item's site (epic #336); a job without `org_id` is cancelled with a
@@ -109,10 +113,10 @@ defmodule KilnCMS.Media.AVWorker do
 
   # Only an original that is definitely gone completes the job (#3066):
   # there is nothing to probe. Any other failed read (a timeout, a `5xx`, a
-  # full temp disk) is retried, and leaves the item's request standing for
-  # the sweep.
+  # full temp disk, a volume or bucket that isn't there) is retried, and
+  # leaves the item's request standing for the sweep.
   defp unreadable(item, reason, tenant) do
-    if Storage.not_found?(reason) do
+    if Storage.missing(reason, copy(item)) == :object do
       Logger.warning(
         "A/V processing for media #{item.id}: original unreadable (#{inspect(reason)}); nothing to probe."
       )
@@ -141,7 +145,7 @@ defmodule KilnCMS.Media.AVWorker do
     tmp = Path.join(System.tmp_dir!(), "kiln-av-#{Ecto.UUID.generate()}#{ext}")
 
     # A gated item's bytes live in private storage; the ordinary case is public.
-    case Storage.copy_to_file(key, tmp, private?: item.audience != :public, at: item) do
+    case copy_in_time(key, tmp, private?: copy(item) == :private, at: item) do
       :ok ->
         {:ok, tmp}
 
@@ -150,6 +154,33 @@ defmodule KilnCMS.Media.AVWorker do
         {:error, reason}
     end
   end
+
+  # In a linked task, so a read that hangs is cut off too, and so the copy
+  # ends with this process if that is killed.
+  defp copy_in_time(key, tmp, opts) do
+    task =
+      Task.async(fn ->
+        try do
+          Storage.copy_to_file(key, tmp, opts)
+        rescue
+          error -> {:error, error}
+        end
+      end)
+
+    case Task.yield(task, download_timeout_ms()) || Task.shutdown(task, :brutal_kill) do
+      {:ok, result} -> result
+      nil -> {:error, :download_timeout}
+    end
+  end
+
+  # Overridden by tests alone.
+  defp download_timeout_ms do
+    :kiln_cms
+    |> Application.get_env(__MODULE__, [])
+    |> Keyword.get(:download_timeout_ms, @download_timeout_ms)
+  end
+
+  defp copy(item), do: if(item.audience == :public, do: :public, else: :private)
 
   defp analyze(item, path, tenant) do
     case AVProcessor.probe(path) do

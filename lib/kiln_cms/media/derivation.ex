@@ -11,8 +11,8 @@ defmodule KilnCMS.Media.Derivation do
       for (upload, rotate, focal point, un-gating, a bulk run);
     * `finish/3` clears it when a worker's run is **complete**, together with
       whatever the run derived. "Complete" includes a file with nothing to
-      derive, one that can't be read as media, and one that is gone; it
-      excludes a read or a store that failed;
+      derive, one that can't be read as media, and one that is gone from a store
+      that is there; it excludes a read, a write or a store that failed;
     * `KilnCMS.Media.DeriveSweepWorker` asks again for what is still stamped.
 
   The timestamp is also the request's identity. A run that finishes after a
@@ -58,9 +58,24 @@ defmodule KilnCMS.Media.Derivation do
   """
   @spec request_with_job(struct(), Oban.Job.changeset(), Ash.UUID.t()) ::
           :enqueued | :duplicate | {:error, term()}
-  def request_with_job(item, job, tenant) do
+  def request_with_job(item, job, tenant), do: with_job(job, fn -> stamp(item, tenant) end)
+
+  @doc """
+  The sweep's: records an attempt and inserts its `job` as one, so an attempt
+  is never counted without a job of its own. `{:error, _}` is `stale?/1` when
+  the request was answered or replaced since the read.
+  """
+  @spec attempt_with_job(struct(), Oban.Job.changeset(), Ash.UUID.t()) ::
+          :enqueued | :duplicate | {:error, term()}
+  def attempt_with_job(item, job, tenant) do
+    with_job(job, fn ->
+      CMS.record_media_derivation_attempt(item, %{}, actor: Media.system(), tenant: tenant)
+    end)
+  end
+
+  defp with_job(job, write) do
     Repo.transaction(fn ->
-      with {:ok, _stamped} <- stamp(item, tenant),
+      with {:ok, _written} <- write.(),
            {:ok, %Oban.Job{conflict?: false}} <- Oban.insert(job) do
         :enqueued
       else

@@ -8,22 +8,36 @@ defmodule KilnCMS.Media.DeriveSweepWorker do
   (`config :kiln_cms, :media_derive_sweep_cron`,
   `KILN_MEDIA_DERIVE_SWEEP_CRON`; `false` disables), this enqueues them again:
 
-    1. **Give up** on items pending for more than 32 days: one error in the
-       log naming the item, and its request is cleared. That is the 30 days
-       an outage may last plus the longest backoff, so an item gets at least
-       one more try after a store that was away for all of them returns.
-       `mix kiln.media.reprocess_av` (A/V) and
-       `mix kiln.media.regenerate_variants` (images) still find it.
+    1. **Give up** on items whose last attempt was made 32 days or more after
+       they were asked for, and is over. Age alone is not enough: an item
+       restored from the trash or from an old backup, or one that waited while
+       the sweep was off, is tried first.
     2. **Probe** each store that has items due, all at once: one byte of one
-       of them, killed after 10 seconds. A store that doesn't answer is
-       skipped with one log line, and its items keep their place. An image
-       backend is not probed (it would mean fetching a whole image); it has
-       the backoff, and its rate limit snoozes the job.
-    3. **Enqueue** up to 50 items per site from the stores that answered,
-       those waiting longest since their last attempt first.
+       of them, killed after 10 seconds. A store that doesn't answer, or isn't
+       there (`KilnCMS.Storage.missing/2`), is skipped with one log line, and
+       its items keep their place. An image backend is not probed (it would
+       mean fetching a whole image); it has the backoff, and its rate limit
+       snoozes the job.
+    3. **Give up on a store that never came back**: items pending for 180
+       days whose store did not answer this run either. They can't be tried,
+       so step 1 never reaches them.
+    4. **Enqueue** up to 50 items per site from the stores that answered,
+       those waiting longest since their last attempt first. An item whose
+       job is still waiting is left out: it takes no place and counts no
+       attempt.
+
+  Giving up logs one error naming the item and clears its request.
+  `mix kiln.media.reprocess_av` (A/V) and
+  `mix kiln.media.regenerate_variants` (images) still find it.
 
   Items that keep failing back off from 1 hour to 24, and each attempt sends
   them behind the ones not tried since, so they can't keep the rest waiting.
+
+  ## Temporary files
+
+  A worker that is killed (a timeout, a node going down) leaves its download
+  in the temp directory. Each run deletes `kiln-av-*` and `kiln-variant-*`
+  files there that nothing has written to for a day, on the node it runs on.
 
   ## Fails closed
 
@@ -53,12 +67,18 @@ defmodule KilnCMS.Media.DeriveSweepWorker do
   # A request's own job gets this long before the sweep steps in.
   @settle_hours 1
   @give_up_days 32
+  @lost_store_days 180
   @per_site 50
   @probe_timeout_ms 10_000
   @probe_concurrency 10
   # An hourly run a few seconds early must not push an hour's backoff to the
   # next one.
   @backoff_slack_minutes 5
+  # Far past any job that writes one of these: 5 minutes for A/V, and a job
+  # cut off by a crash is rescued after 3 hours. The name is all of the
+  # prefix, a UUID and an extension, so `kiln-avstrip-*` doesn't match.
+  @stale_temp_hours 24
+  @temp_name ~r/\Akiln-(av|variant)-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}(\.[^\/]*)?\z/
 
   @impl Oban.Worker
   def timeout(_job), do: :timer.minutes(45)
@@ -80,6 +100,7 @@ defmodule KilnCMS.Media.DeriveSweepWorker do
         }
   def run(opts \\ []) do
     now = Keyword.get_lazy(opts, :now, &DateTime.utc_now/0)
+    remove_stale_temp_files()
     org_ids = KilnCMS.Accounts.list_org_ids()
 
     {given_up, failed} = each_site(org_ids, [], &give_up(&1, now))
@@ -90,17 +111,19 @@ defmodule KilnCMS.Media.DeriveSweepWorker do
       |> Enum.flat_map(fn {_org_id, samples} -> samples end)
       |> unreachable_stores(Keyword.get(opts, :probe_timeout_ms, @probe_timeout_ms))
 
-    {enqueued, failed} =
-      due
-      |> Enum.reject(fn {_org_id, samples} -> samples == [] end)
-      |> Enum.map(&elem(&1, 0))
-      |> each_site(failed, &enqueue_due(&1, now, down))
+    waiting = for {org_id, [_ | _]} <- due, do: org_id
+    {lost, failed} = each_site(waiting, failed, &give_up_lost(&1, now, down))
+    {enqueued, failed} = each_site(waiting, failed, &enqueue_due(&1, now, down))
 
     if failed != [] do
       raise "media derive sweep incomplete for sites #{inspect(failed |> Enum.uniq() |> Enum.reverse())}"
     end
 
-    %{enqueued: total(enqueued), given_up: total(given_up), stores_skipped: MapSet.size(down)}
+    %{
+      enqueued: total(enqueued),
+      given_up: total(given_up ++ lost),
+      stores_skipped: MapSet.size(down)
+    }
   end
 
   defp total(results), do: results |> Enum.map(&elem(&1, 1)) |> Enum.sum()
@@ -124,11 +147,28 @@ defmodule KilnCMS.Media.DeriveSweepWorker do
   # ── Give up ────────────────────────────────────────────────────────────────
 
   defp give_up(org_id, now) do
-    now
-    |> give_up_before()
+    @give_up_days
     |> CMS.list_media_derivation_given_up!(
+      now,
       read_opts(org_id, sort: [derive_pending_since: :asc, id: :asc], limit: @per_site)
     )
+    |> Enum.count(&abandon(&1, org_id))
+  end
+
+  # Nothing here can be tried, so age decides, far beyond the 32 days: a store
+  # that is only away for this run costs an item its request only if it has
+  # been pending for half a year.
+  defp give_up_lost(org_id, now, down) do
+    cutoff = DateTime.add(now, -@lost_store_days, :day)
+
+    down
+    |> Enum.flat_map(fn store ->
+      due(now, org_id,
+        filter: [in_store(store), Ash.Expr.expr(derive_pending_since < ^cutoff)],
+        sort: [derive_pending_since: :asc, id: :asc],
+        limit: @per_site
+      )
+    end)
     |> Enum.count(&abandon(&1, org_id))
   end
 
@@ -181,7 +221,7 @@ defmodule KilnCMS.Media.DeriveSweepWorker do
     )
     |> Enum.zip(samples)
     |> Enum.flat_map(fn {result, item} ->
-      case verdict(result) do
+      case verdict(result, copy(item)) do
         :reachable ->
           []
 
@@ -205,14 +245,22 @@ defmodule KilnCMS.Media.DeriveSweepWorker do
       else: Storage.fetch_range(item.storage_key, 0, 0, item)
   end
 
-  defp verdict({:exit, :timeout}), do: {:unreachable, "timeout"}
-  defp verdict({:exit, _reason}), do: {:unreachable, "crashed"}
-  defp verdict({:ok, :reachable}), do: :reachable
-  defp verdict({:ok, {:ok, _range}}), do: :reachable
-  defp verdict({:ok, {:error, reason}}), do: refusal(reason)
+  defp verdict({:exit, :timeout}, _copy), do: {:unreachable, "timeout"}
+  defp verdict({:exit, _reason}, _copy), do: {:unreachable, "crashed"}
+  defp verdict({:ok, :reachable}, _copy), do: :reachable
+  defp verdict({:ok, {:ok, _range}}, _copy), do: :reachable
 
-  # An answer about the one object is still an answer from the store. The
-  # status alone is logged, never the store's response body.
+  defp verdict({:ok, {:error, reason}}, copy) do
+    case Storage.missing(reason, copy) do
+      :store -> {:unreachable, "no such bucket, or an empty directory"}
+      nil -> refusal(reason)
+      _the_file -> :reachable
+    end
+  end
+
+  # An answer about the one object is still an answer from the store, a `404`
+  # that doesn't say what is missing included. The status alone is logged,
+  # never the store's response body.
   defp refusal({:http_error, status, _response}) when status >= 500 or status == 429,
     do: {:unreachable, "HTTP #{status}"}
 
@@ -221,11 +269,7 @@ defmodule KilnCMS.Media.DeriveSweepWorker do
   defp refusal({:no_content_range, _first}), do: :reachable
   defp refusal(reason) when reason in [:range_not_satisfiable, :invalid_key], do: :reachable
 
-  defp refusal(reason) do
-    if Storage.not_found?(reason),
-      do: :reachable,
-      else: {:unreachable, inspect(reason)}
-  end
+  defp refusal(reason), do: {:unreachable, inspect(reason)}
 
   defp copy(item), do: if(Media.private_original?(item), do: :private, else: :public)
 
@@ -243,28 +287,17 @@ defmodule KilnCMS.Media.DeriveSweepWorker do
     |> Enum.count(&enqueue(&1, org_id))
   end
 
-  defp not_in_store({profile_id, backend, private?}) do
+  defp not_in_store(store), do: Ash.Expr.expr(not (^in_store(store)))
+
+  defp in_store({profile_id, backend, private?}) do
     Ash.Expr.expr(
-      not (is_not_distinct_from(storage_profile_id, ^profile_id) and
-             is_not_distinct_from(image_backend, ^backend) and
-             audience != :public == ^private?)
+      is_not_distinct_from(storage_profile_id, ^profile_id) and
+        is_not_distinct_from(image_backend, ^backend) and
+        audience != :public == ^private?
     )
   end
 
-  # The attempt is recorded first, whatever Oban then makes of the job: an item
-  # whose earlier job is still waiting must give up its place too.
   defp enqueue(item, org_id) do
-    case CMS.record_media_derivation_attempt(item, %{}, actor: Media.system(), tenant: org_id) do
-      {:ok, _item} ->
-        insert(item, org_id)
-
-      # Asked for again, or finished, since the read.
-      {:error, error} ->
-        if Derivation.stale?(error), do: false, else: raise(error)
-    end
-  end
-
-  defp insert(item, org_id) do
     job =
       Ingest.processing_job(item,
         source: "sweep",
@@ -276,18 +309,48 @@ defmodule KilnCMS.Media.DeriveSweepWorker do
         ]
       )
 
-    case job && Oban.insert(job) do
+    case job && Derivation.attempt_with_job(item, job, org_id) do
       # Its type was changed to one with nothing to derive.
       nil ->
         Derivation.finish(item, %{}, org_id)
         false
 
-      {:ok, %Oban.Job{conflict?: conflict?}} ->
-        not conflict?
+      :enqueued ->
+        true
 
+      # Someone else's job got there since the read.
+      :duplicate ->
+        false
+
+      # Asked for again, or finished, since the read.
       {:error, reason} ->
-        raise "could not enqueue media #{item.id}: #{inspect(reason)}"
+        if Derivation.stale?(reason),
+          do: false,
+          else: raise("could not enqueue media #{item.id}: #{inspect(reason)}")
     end
+  end
+
+  # ── Temporary files ────────────────────────────────────────────────────────
+
+  # Never fails the sweep. `lstat`, so a symlink is not a regular file.
+  # `path` is a name listed from the temp directory that matched
+  # `@temp_name`, never user input.
+  # sobelow_skip ["Traversal.FileModule"]
+  defp remove_stale_temp_files do
+    dir = System.tmp_dir!()
+    cutoff = System.os_time(:second) - @stale_temp_hours * 3600
+
+    with {:ok, names} <- File.ls(dir) do
+      for name <- names,
+          name =~ @temp_name,
+          path = Path.join(dir, name),
+          {:ok, %File.Stat{type: :regular, mtime: mtime}} <- [File.lstat(path, time: :posix)],
+          mtime < cutoff do
+        File.rm(path)
+      end
+    end
+
+    :ok
   end
 
   # ── Reads ──────────────────────────────────────────────────────────────────
@@ -295,13 +358,11 @@ defmodule KilnCMS.Media.DeriveSweepWorker do
   defp due(now, org_id, query) do
     CMS.list_media_derivation_due!(
       DateTime.add(now, -@settle_hours, :hour),
-      give_up_before(now),
+      @give_up_days,
       DateTime.add(now, @backoff_slack_minutes, :minute),
       read_opts(org_id, query)
     )
   end
-
-  defp give_up_before(now), do: DateTime.add(now, -@give_up_days, :day)
 
   # `authorize_with: :error`: a refused read must fail the sweep, not report
   # that nothing is waiting.

@@ -672,11 +672,11 @@ defmodule KilnCMS.CMS do
 
       define :list_media_derivation_due,
         action: :derivation_due,
-        args: [:requested_before, :given_up_before, :now]
+        args: [:requested_before, :give_up_days, :now]
 
       define :list_media_derivation_given_up,
         action: :derivation_given_up,
-        args: [:given_up_before]
+        args: [:give_up_days, :now]
 
       define :release_media_quarantine, action: :release_quarantine
       define :adopt_media_item_into_image_backend, action: :adopt_into_image_backend

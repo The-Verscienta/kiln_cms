@@ -325,6 +325,17 @@ defmodule KilnCMS.Media.SystemActorAuthorizationTest do
 
     test "the A/V worker fails the job rather than skip a gated item" do
       item = item!(%{content_type: "video/mp4", audience: :member})
+      # With its file there: one that can't be found may be a volume that
+      # isn't mounted, which is retried.
+      source = Path.join(System.tmp_dir!(), "msa-#{uniq()}")
+      File.write!(source, "bytes")
+      {:ok, _key} = KilnCMS.Storage.store_private(item.storage_key, source)
+
+      on_exit(fn ->
+        File.rm(source)
+        KilnCMS.Storage.delete_private(item.storage_key)
+      end)
+
       assert :ok = perform_job(AVWorker, args(item))
 
       assert {:error, %Ash.Error.Forbidden{}} =

@@ -13,11 +13,12 @@ defmodule KilnCMS.Media.VariantWorker do
   When processing finishes it broadcasts on `"media:updated"` so an open media
   library refreshes live. A non-raster upload, a gated item (its original is
   private), a since-deleted item or an original that is definitely missing
-  (`KilnCMS.Storage.not_found?/1`) is a graceful no-op — the original is still
+  (`KilnCMS.Storage.missing/2`) is a graceful no-op — the original is still
   served. Any other failed read is
   retried, up to `max_attempts`, and the job is then discarded (#3066). So is
-  a variant that could not be stored; the ones the run had already stored are
-  deleted again.
+  a variant that could not be stored (the ones the run had already stored are
+  deleted again), and an encode cut short by a full disk or an exception. An
+  encoder that refuses the image is a result, kept in `variant_failures`.
 
   A discarded job is not the end of it (#3295): the item stays marked as
   needing derivation until a run completes (`KilnCMS.Media.Derivation`), and
@@ -87,9 +88,8 @@ defmodule KilnCMS.Media.VariantWorker do
   # original is there, the way to it is not.
   defp process(item, key, tenant) do
     with {:ok, site} <- Storage.locate(item),
-         {:ok, binary} <- Storage.fetch(key, site) do
-      tmp = write_temp(binary, Path.extname(key))
-
+         {:ok, binary} <- Storage.fetch(key, site),
+         {:ok, tmp} <- write_temp(binary, Path.extname(key)) do
       result =
         try do
           generate(item, tmp, Path.extname(key), tenant, site)
@@ -120,11 +120,11 @@ defmodule KilnCMS.Media.VariantWorker do
   end
 
   # Only an original that is definitely gone completes the job: nothing to
-  # derive from. Any other failed read (a timeout, a `5xx`) is retried,
-  # whatever holds the file (#3066), and leaves the item's request standing
-  # for the sweep.
+  # derive from. Any other failed read (a timeout, a `5xx`, a volume or bucket
+  # that isn't there) is retried, whatever holds the file (#3066), and leaves
+  # the item's request standing for the sweep.
   defp unreadable(item, reason, tenant) do
-    if Storage.not_found?(reason) do
+    if Storage.missing(reason, :public) == :object do
       Logger.warning(
         "Variant processing for media #{item.id}: original unreadable (#{inspect(reason)}); nothing to derive."
       )
@@ -177,15 +177,31 @@ defmodule KilnCMS.Media.VariantWorker do
           {:error, {:store_failed, reason}} ->
             {:error, reason}
 
-          # Not a processable raster image, or a run that produced nothing — keep
-          # what is already stored.
+          {:error, {:interrupted, reason}} ->
+            interrupted(item, reason)
+
+          # Not a processable raster image, or an encoder that refused every
+          # variant — keep what is already stored.
           _ ->
             finish(item, tenant)
         end
 
+      {:interrupted, reason} ->
+        interrupted(item, reason)
+
       :error ->
         finish(item, tenant)
     end
+  end
+
+  # A full disk, or an exception: the image itself was not judged.
+  defp interrupted(item, reason) do
+    Logger.warning(
+      "Variant processing for media #{item.id}: its variants could not be made " <>
+        "(#{inspect(reason)}); will retry."
+    )
+
+    {:error, reason}
   end
 
   # A complete run with nothing to write. Superseded is a finished job too:
@@ -226,8 +242,14 @@ defmodule KilnCMS.Media.VariantWorker do
          {:ok, variants} <- backend_variants(backend, key, {width, height}, ext, focal) do
       {:ok, %{width: width, height: height, variants: variants}}
     else
-      :unsupported -> :encode_here
-      {:error, _not_an_image} -> :error
+      :unsupported ->
+        :encode_here
+
+      {:error, {:interrupted, _reason} = interrupted} ->
+        interrupted
+
+      {:error, _not_an_image} ->
+        :error
     end
   end
 
@@ -306,8 +328,15 @@ defmodule KilnCMS.Media.VariantWorker do
   # sobelow_skip ["Traversal.FileModule"]
   defp write_temp(binary, ext) do
     tmp = Path.join(System.tmp_dir!(), "kiln-variant-#{Ecto.UUID.generate()}#{ext}")
-    File.write!(tmp, binary)
-    tmp
+
+    case File.write(tmp, binary) do
+      :ok ->
+        {:ok, tmp}
+
+      {:error, reason} ->
+        rm(tmp)
+        {:error, reason}
+    end
   end
 
   # Each variant carries its own extension and content type now that one label

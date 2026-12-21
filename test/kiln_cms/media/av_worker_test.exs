@@ -101,6 +101,8 @@ defmodule KilnCMS.Media.AVWorkerTest do
 
     test "a missing blob is a no-op, not a crash" do
       item = video!()
+      # Another item's file: an empty directory reads as a volume not mounted.
+      put(Storage.generate_key("other.mp4"), "other bytes")
       :ok = Storage.delete(item.storage_key)
 
       assert :ok = perform(item)
@@ -225,8 +227,10 @@ defmodule KilnCMS.Media.AVWorkerTest do
       end)
     end
 
-    test "an object store's 404, or a :not_found, completes the job" do
-      for reason <- [{:http_error, 404, %{status_code: 404, body: ""}}, :not_found] do
+    test "an object store's NoSuchKey, or a :not_found, completes the job" do
+      gone = {:http_error, 404, %{status_code: 404, body: "<Code>NoSuchKey</Code>"}}
+
+      for reason <- [gone, :not_found] do
         item = video!()
         HookedStorage.install(%{fetch_range: {:error, reason}})
 

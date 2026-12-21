@@ -34,6 +34,9 @@ defmodule KilnCMS.Media.DeriveSweepWorkerTest do
       base_url: "/uploads"
     )
 
+    # Another item's file: an empty directory reads as a volume not mounted.
+    for dir <- [root, private_root], do: File.write!(Path.join(dir, "other.bin"), "x")
+
     on_exit(fn ->
       File.rm_rf!(root)
       File.rm_rf!(private_root)
@@ -157,7 +160,24 @@ defmodule KilnCMS.Media.DeriveSweepWorkerTest do
   end
 
   defp later(hours), do: DateTime.add(DateTime.utc_now(), hours, :hour)
-  defp files(root), do: root |> File.ls!() |> Enum.sort()
+  defp files(root), do: Enum.sort(File.ls!(root) -- ["other.bin"])
+
+  defp s3_404(code),
+    do: {:http_error, 404, %{status_code: 404, body: "<Error><Code>#{code}</Code></Error>"}}
+
+  # The row's encoder fails every write with `message`, as libvips words it.
+  defp encoder_says(message) do
+    Application.put_env(:kiln_cms, KilnCMS.ImageProcessor,
+      writer: fn _image, path, _opts ->
+        File.write!(path, "half a file")
+        {:error, %Image.Error{message: "write #{path}: #{message}"}}
+      end
+    )
+
+    on_exit(fn -> Application.delete_env(:kiln_cms, KilnCMS.ImageProcessor) end)
+  end
+
+  @disk_full "operation build: unable to open for write\nsystem error: No space left on device"
 
   describe "after an outage longer than the job's own attempts" do
     @describetag :ffmpeg
@@ -258,13 +278,29 @@ defmodule KilnCMS.Media.DeriveSweepWorkerTest do
       assert %{derive_attempted_at: nil, derive_attempts: 0} = reload(held)
     end
 
-    test "is not recorded for a document, which has nothing to derive" do
-      item =
-        waiting!(5, %{content_type: "application/pdf", derive_pending_since: nil})
+    test "is recorded for an image, a video and audio, not for a document" do
+      asked =
+        for type <- ~w(image/png video/mp4 audio/mpeg application/pdf text/vtt) do
+          item = waiting!(5, %{content_type: type, derive_pending_since: nil})
+          :ok = Ingest.enqueue_processing(item)
+          {type, reload(item).derive_pending_since != nil, item.id in enqueued_ids()}
+        end
 
-      :ok = Ingest.enqueue_processing(item)
-      assert reload(item).derive_pending_since == nil
+      assert asked == [
+               {"image/png", true, true},
+               {"video/mp4", true, true},
+               {"audio/mpeg", true, true},
+               {"application/pdf", false, false},
+               {"text/vtt", false, false}
+             ]
+    end
+
+    test "is cleared, not asked again, for an item that is a document by now" do
+      item = waiting!(5, %{content_type: "application/pdf"})
+
+      assert %{enqueued: 0, given_up: 0} = sweep()
       assert enqueued_ids() == []
+      assert %{derive_pending_since: nil, derive_attempts: 0} = reload(item)
     end
   end
 
@@ -343,6 +379,42 @@ defmodule KilnCMS.Media.DeriveSweepWorkerTest do
     end
   end
 
+  describe "two runs of an item with no request" do
+    test "the second to finish deletes its files, and the first's stay", %{root: root} do
+      item = image!()
+
+      # Both have read the row; the inner one runs to the end first.
+      HookedStorage.install(%{
+        fetch: fn _key ->
+          unless Process.get(:raced) do
+            Process.put(:raced, true)
+            assert :ok = run(VariantWorker, item)
+            Process.put(:first, reload(item).variants)
+          end
+        end
+      })
+
+      assert :ok = run(VariantWorker, item)
+
+      done = reload(item)
+      assert done.variants == Process.get(:first)
+      kept = for {_label, %{"key" => key}} <- done.variants, do: key
+      assert files(root) == Enum.sort([item.storage_key | kept])
+    end
+
+    test "one after the other replaces the variants, and reclaims the old", %{root: root} do
+      item = image!()
+      assert :ok = run(VariantWorker, item)
+      first = reload(item).variants
+      assert :ok = run(VariantWorker, item)
+
+      done = reload(item)
+      assert done.variants != first
+      kept = for {_label, %{"key" => key}} <- done.variants, do: key
+      assert files(root) == Enum.sort([item.storage_key | kept])
+    end
+  end
+
   describe "what counts as complete" do
     test "a missing original, and a file that isn't media" do
       gone = waiting!(5)
@@ -358,6 +430,132 @@ defmodule KilnCMS.Media.DeriveSweepWorkerTest do
 
       # So neither is asked about again.
       assert %{enqueued: 0} = sweep(now: later(48))
+    end
+
+    test "a file an object store says is gone, but not a missing bucket or a bare 404" do
+      for {worker, type} <- [{AVWorker, "video/mp4"}, {VariantWorker, "image/png"}],
+          {reason, cleared?} <- [
+            {s3_404("NoSuchKey"), true},
+            {s3_404("NoSuchBucket"), false},
+            {{:http_error, 404, %{status_code: 404, body: ""}}, false},
+            {:not_found, true}
+          ] do
+        item = waiting!(5, %{content_type: type})
+        HookedStorage.install(%{fetch: {:error, reason}, fetch_range: {:error, reason}})
+
+        capture_log(fn ->
+          expected = if cleared?, do: :ok, else: {:error, reason}
+          assert {worker, reason, run(worker, item)} == {worker, reason, expected}
+        end)
+
+        assert {worker, reason, is_nil(reload(item).derive_pending_since)} ==
+                 {worker, reason, cleared?}
+      end
+    end
+
+    # The mount point is there and empty; the files are on the volume.
+    test "not a file on a volume that isn't mounted", %{root: root} do
+      image = image!()
+      audio = waiting!(5)
+      gated = waiting!(5, %{audience: :member})
+      :ok = Derivation.request(image)
+      away = root <> "_away"
+      File.rename!(root, away)
+      on_exit(fn -> File.rm_rf!(away) end)
+      File.rm!(Path.join(private_root(), "other.bin"))
+
+      for mount <- [fn -> :ok end, fn -> File.mkdir_p!(Path.join(root, "lost+found")) end] do
+        mount.()
+
+        capture_log(fn ->
+          assert {:error, :enoent} = run(VariantWorker, image)
+          assert {:error, :enoent} = run(AVWorker, audio)
+          assert {:error, :enoent} = run(AVWorker, gated)
+        end)
+
+        assert %{enqueued: 0, stores_skipped: 2} = sweep(now: later(2))
+      end
+
+      for item <- [image, audio, gated], do: assert(reload(item).derive_pending_since)
+
+      File.rm_rf!(root)
+      File.rename!(away, root)
+      assert %{enqueued: 2, stores_skipped: 1} = sweep(now: later(2))
+    end
+
+    test "not variants cut short by a full disk, whose partial files are removed" do
+      item = image!()
+      :ok = Derivation.request(item)
+      before = image_temp_files()
+      encoder_says(@disk_full)
+
+      log = capture_log(fn -> assert {:error, %Image.Error{}} = run(VariantWorker, item) end)
+
+      assert log =~ "will retry"
+      assert %{derive_pending_since: %DateTime{}, variant_failures: failures} = reload(item)
+      assert failures == %{}
+      assert image_temp_files() -- before == []
+    end
+
+    # One write in the middle: the variants written before it aren't kept.
+    test "not a set with one variant cut short", %{root: root} do
+      item = image!()
+      :ok = Derivation.request(item)
+      before = image_temp_files()
+      {:ok, count} = Agent.start_link(fn -> 0 end)
+
+      Application.put_env(:kiln_cms, KilnCMS.ImageProcessor,
+        writer: fn image, path, opts ->
+          if Agent.get_and_update(count, &{&1, &1 + 1}) == 2,
+            do: {:error, %Image.Error{message: @disk_full}},
+            else: Image.write(image, path, opts)
+        end
+      )
+
+      on_exit(fn -> Application.delete_env(:kiln_cms, KilnCMS.ImageProcessor) end)
+
+      capture_log(fn -> assert {:error, _} = run(VariantWorker, item) end)
+
+      assert %{derive_pending_since: %DateTime{}, variants: variants} = reload(item)
+      assert variants == %{}
+      assert files(root) == [item.storage_key]
+      assert image_temp_files() -- before == []
+    end
+
+    test "not an exception while encoding" do
+      item = image!()
+      :ok = Derivation.request(item)
+
+      Application.put_env(:kiln_cms, KilnCMS.ImageProcessor,
+        writer: fn _image, _path, _opts -> raise "no more threads" end
+      )
+
+      on_exit(fn -> Application.delete_env(:kiln_cms, KilnCMS.ImageProcessor) end)
+
+      capture_log(fn -> assert {:error, %RuntimeError{}} = run(VariantWorker, item) end)
+      assert reload(item).derive_pending_since
+    end
+
+    test "an encoder that refuses the image, which is remembered" do
+      item = image!()
+      :ok = Derivation.request(item)
+      encoder_says("operation build: webpsave: image too large")
+
+      capture_log(fn -> assert :ok = run(VariantWorker, item) end)
+
+      assert %{derive_pending_since: nil, variant_failures: failures} = reload(item)
+      assert Map.has_key?(failures, "thumb.webp")
+    end
+
+    test "an encoder that refuses every variant of an item that has some, which it keeps" do
+      item = image!()
+      assert :ok = run(VariantWorker, item)
+      %{variants: kept} = done = reload(item)
+      :ok = Derivation.request(done)
+      encoder_says("operation build: webpsave: image too large")
+
+      capture_log(fn -> assert :ok = run(VariantWorker, item) end)
+      assert %{derive_pending_since: nil, variants: ^kept} = reload(item)
     end
 
     test "a gated image, without reading it" do
@@ -552,12 +750,34 @@ defmodule KilnCMS.Media.DeriveSweepWorkerTest do
       assert %{derive_attempts: 1, derive_attempted_at: %DateTime{}} = reload(due)
     end
 
-    test "never a second job beside the upload's own" do
+    test "never a second job beside the upload's own, and no attempt is counted" do
       item = waiting!(2)
       {:ok, _} = item |> job() |> AVWorker.new() |> Oban.insert()
 
       assert %{enqueued: 0} = sweep()
       assert enqueued_ids() == [item.id]
+      assert %{derive_attempts: 0, derive_attempted_at: nil} = reload(item)
+    end
+
+    test "items whose job is only waiting don't take the places of the others" do
+      for n <- 1..55 do
+        item =
+          waiting!(24 * 5, %{
+            content_type: if(rem(n, 2) == 0, do: "image/png", else: "audio/mpeg")
+          })
+
+        worker = if rem(n, 2) == 0, do: VariantWorker, else: AVWorker
+        {:ok, _} = item |> job() |> worker.new() |> Oban.insert()
+      end
+
+      failed = waiting!(2)
+
+      assert %{enqueued: 1} = sweep()
+      assert reload(failed).derive_attempts == 1
+
+      # A job that is over is not in the way.
+      KilnCMS.Repo.update_all(Oban.Job, set: [state: "discarded"])
+      assert %{enqueued: 50} = sweep()
     end
 
     test "backs off from an hour to a day" do
@@ -590,9 +810,43 @@ defmodule KilnCMS.Media.DeriveSweepWorkerTest do
       assert Enum.sort(enqueued_ids()) == Enum.sort(left)
     end
 
+    # Restored from the trash or an old backup, or the sweep was off.
+    test "tries an item past the age before giving it up" do
+      never_tried = waiting!(24 * 400)
+      tried_young = waiting!(24 * 33, %{derive_attempts: 9, derive_attempted_at: hours_ago(48)})
+
+      assert %{enqueued: 2, given_up: 0} = sweep()
+      assert Enum.sort(enqueued_ids()) == Enum.sort([never_tried.id, tried_young.id])
+
+      # Not while that attempt's job is still to run.
+      assert %{enqueued: 0, given_up: 0} = sweep(now: later(48))
+
+      KilnCMS.Repo.update_all(Oban.Job, set: [state: "discarded"])
+      assert %{enqueued: 0, given_up: 2} = sweep()
+      assert reload(never_tried).derive_pending_since == nil
+      assert reload(tried_young).derive_pending_since == nil
+    end
+
+    test "gives up on an old item with no file, which nothing can try" do
+      old = waiting!(24 * 33, %{storage_key: nil})
+      young = waiting!(24 * 31, %{storage_key: nil})
+
+      assert %{enqueued: 0, given_up: 1} = sweep()
+      assert reload(old).derive_pending_since == nil
+      assert reload(young).derive_pending_since
+    end
+
+    test "an attempt whose job can't be inserted is not counted" do
+      item = waiting!(2)
+      invalid = item |> job() |> AVWorker.new(max_attempts: 0)
+
+      assert {:error, %Ecto.Changeset{}} = Derivation.attempt_with_job(item, invalid, org_id())
+      assert %{derive_attempts: 0, derive_attempted_at: nil} = reload(item)
+    end
+
     test "gives up after the 30 days and the last backoff, once, and says so" do
       last_chance = waiting!(24 * 31)
-      item = waiting!(24 * 33, %{derive_attempts: 34, derive_attempted_at: hours_ago(30)})
+      item = waiting!(24 * 33, %{derive_attempts: 34, derive_attempted_at: hours_ago(2)})
 
       {result, log} = with_log(fn -> DeriveSweepWorker.run() end)
 
@@ -610,6 +864,23 @@ defmodule KilnCMS.Media.DeriveSweepWorkerTest do
   end
 
   describe "a store that doesn't answer" do
+    test "keeps its items past the 32 days, and loses them after 180" do
+      gone = Ecto.UUID.generate()
+      kept = waiting!(24 * 179, %{storage_profile_id: gone})
+      lost = waiting!(24 * 181, %{storage_profile_id: gone})
+      # As old, but its store is there: it is tried.
+      here = waiting!(24 * 181)
+
+      {result, log} = with_log(fn -> DeriveSweepWorker.run() end)
+
+      assert result == %{enqueued: 1, given_up: 1, stores_skipped: 1}
+      assert reload(kept).derive_pending_since
+      assert reload(lost).derive_pending_since == nil
+      assert log =~ lost.id
+      refute log =~ kept.id
+      assert enqueued_ids() == [here.id]
+    end
+
     test "holds up neither another store of the site nor another site" do
       # A site's own store that can't be resolved, and more of its items than
       # one run takes, all due before the others.
@@ -646,14 +917,14 @@ defmodule KilnCMS.Media.DeriveSweepWorkerTest do
 
       for reason <-
             [:timeout, {:http_error, 503, %{}}, {:http_error, 429, %{}}] ++
-              [{:rate_limited, 1_000}, %{reason: :econnrefused}] do
+              [{:rate_limited, 1_000}, %{reason: :econnrefused}, s3_404("NoSuchBucket")] do
         HookedStorage.install(%{fetch_range: {:error, reason}})
         assert %{enqueued: 0, stores_skipped: 1} = sweep()
       end
 
       for reason <-
             [{:http_error, 403, %{}}, {:http_error, 404, %{}}, {:http_error, 416, %{}}] ++
-              [:enoent, {:range_not_satisfiable, 0}, :range_not_satisfiable] do
+              [s3_404("NoSuchKey"), :enoent, {:range_not_satisfiable, 0}, :range_not_satisfiable] do
         KilnCMS.Repo.delete_all(Oban.Job)
         :ok = Derivation.request(item)
         HookedStorage.install(%{fetch_range: {:error, reason}})
@@ -666,6 +937,82 @@ defmodule KilnCMS.Media.DeriveSweepWorkerTest do
       assert %{enqueued: 1, stores_skipped: 0} = sweep()
       assert enqueued_ids() == [item.id]
     end
+  end
+
+  describe "temporary files" do
+    defp temp_file!(name, hours) do
+      path = Path.join(System.tmp_dir!(), name)
+      File.write!(path, "x")
+      File.touch!(path, System.os_time(:second) - hours * 3600)
+      on_exit(fn -> File.rm_rf(path) end)
+      path
+    end
+
+    test "of a killed job are removed after a day; nothing else is" do
+      id = Ecto.UUID.generate()
+
+      stale = [
+        temp_file!("kiln-av-#{id}.mp4", 25),
+        temp_file!("kiln-av-#{id}", 25),
+        temp_file!("kiln-variant-#{id}.png", 25)
+      ]
+
+      kept = [
+        temp_file!("kiln-av-#{Ecto.UUID.generate()}.mp4", 23),
+        temp_file!("kiln-avstrip-#{id}.mp4", 25),
+        temp_file!("kiln-av-notes.txt", 25),
+        temp_file!("my-kiln-av-#{id}.mp4", 25),
+        temp_file!("kiln-poster-#{id}.jpg", 25)
+      ]
+
+      link = Path.join(System.tmp_dir!(), "kiln-av-#{Ecto.UUID.generate()}.mp4")
+      File.ln_s!(hd(kept), link)
+      dir = Path.join(System.tmp_dir!(), "kiln-variant-#{Ecto.UUID.generate()}")
+      File.mkdir!(dir)
+
+      for path <- [link, dir],
+          do: {_, 0} = System.cmd("touch", ["-h", "-t", "202001010000", path])
+
+      on_exit(fn -> for path <- [link, dir], do: File.rm_rf(path) end)
+
+      sweep()
+
+      assert Enum.filter(stale, &File.exists?/1) == []
+      assert Enum.reject(kept, &File.exists?/1) == []
+      assert {:ok, %{type: :symlink}} = File.lstat(link)
+      assert File.dir?(dir)
+    end
+
+    test "a download that hangs is cut off before the job is, and removed" do
+      Application.put_env(:kiln_cms, AVWorker, download_timeout_ms: 100)
+      on_exit(fn -> Application.delete_env(:kiln_cms, AVWorker) end)
+      item = waiting!(2)
+      test = self()
+
+      HookedStorage.install(%{
+        fetch_range: fn ->
+          send(test, {:downloads, av_temp_files()})
+          Process.sleep(:infinity)
+        end
+      })
+
+      before = av_temp_files()
+      capture_log(fn -> assert {:error, :download_timeout} = run(AVWorker, item) end)
+
+      assert_received {:downloads, during}
+      assert length(during -- before) == 1
+      assert av_temp_files() -- before == []
+      assert reload(item).derive_pending_since
+    end
+  end
+
+  defp av_temp_files, do: Path.wildcard(Path.join(System.tmp_dir!(), "kiln-av-*"))
+
+  # The encoder's own, named after a variant, and the worker's download.
+  defp image_temp_files do
+    for pattern <- ["kiln-variant-*", "*-{thumb,small,medium,large,card,full}*"],
+        path <- Path.wildcard(Path.join(System.tmp_dir!(), pattern)),
+        do: path
   end
 
   describe "who may" do
@@ -706,10 +1053,10 @@ defmodule KilnCMS.Media.DeriveSweepWorkerTest do
         closed = [authorize_with: :error] ++ opts
 
         assert {:error, %Ash.Error.Forbidden{}} =
-                 CMS.list_media_derivation_due(now, hours_ago(100), now, closed)
+                 CMS.list_media_derivation_due(now, 32, now, closed)
 
         assert {:error, %Ash.Error.Forbidden{}} =
-                 CMS.list_media_derivation_given_up(now, closed)
+                 CMS.list_media_derivation_given_up(32, now, closed)
       end
 
       unchanged = reload(item)

@@ -454,7 +454,7 @@ defmodule KilnCMS.CMS.MediaItem do
       change KilnCMS.CMS.Changes.AddGeneratedPoster
     end
 
-    # The sweep is about to enqueue this item again.
+    # The sweep enqueues this item again, in the same transaction.
     update :record_derivation_attempt do
       accept []
       require_atomic? false
@@ -472,37 +472,48 @@ defmodule KilnCMS.CMS.MediaItem do
     end
 
     # One site's items the sweep should ask for again: pending since before
-    # `requested_before` (a request's own job gets that long) and after
-    # `given_up_before`, and past their backoff, which is 1 hour after the
-    # first attempt and doubles to 24. A trashed item is not among them, nor
-    # one still quarantined: its strip asks once it is released.
+    # `requested_before` (a request's own job gets that long), with no job
+    # waiting, and past their backoff, which is 1 hour after the first attempt
+    # and doubles to 24. Whatever its age, an item stays among them until an
+    # attempt was made `give_up_days` or more after its request. A trashed item
+    # is not among them, nor one still quarantined: its strip asks once it is
+    # released.
     read :derivation_due do
       argument :requested_before, :utc_datetime_usec, allow_nil?: false
-      argument :given_up_before, :utc_datetime_usec, allow_nil?: false
+      argument :give_up_days, :integer, allow_nil?: false
       argument :now, :utc_datetime_usec, allow_nil?: false
 
       filter expr(
                not is_nil(derive_pending_since) and
                  derive_pending_since < ^arg(:requested_before) and
-                 derive_pending_since >= ^arg(:given_up_before) and
                  quarantined == false and not is_nil(storage_key) and
                  (is_nil(derive_attempted_at) or
-                    fragment(
-                      "? + least(interval '1 hour' * power(2, least(?, 6) - 1), interval '24 hours') <= ?",
-                      derive_attempted_at,
-                      derive_attempts,
-                      ^arg(:now)
-                    ))
+                    (derive_attempted_at <
+                       datetime_add(derive_pending_since, ^arg(:give_up_days), :day) and
+                       fragment(
+                         "? + least(interval '1 hour' * power(2, least(?, 6) - 1), interval '24 hours') <= ?",
+                         derive_attempted_at,
+                         derive_attempts,
+                         ^arg(:now)
+                       ))) and
+                 not derivation_job_waiting?
              )
     end
 
-    # One site's items pending since before `given_up_before`.
+    # One site's items whose last attempt was made `give_up_days` or more
+    # after their request, and is over. Also one that old with no file, which
+    # nothing can attempt.
     read :derivation_given_up do
-      argument :given_up_before, :utc_datetime_usec, allow_nil?: false
+      argument :give_up_days, :integer, allow_nil?: false
+      argument :now, :utc_datetime_usec, allow_nil?: false
 
       filter expr(
                not is_nil(derive_pending_since) and
-                 derive_pending_since < ^arg(:given_up_before)
+                 (derive_attempted_at >=
+                    datetime_add(derive_pending_since, ^arg(:give_up_days), :day) or
+                    (is_nil(storage_key) and
+                       datetime_add(derive_pending_since, ^arg(:give_up_days), :day) <= ^arg(:now))) and
+                 not derivation_job_waiting?
              )
     end
 
@@ -1112,6 +1123,20 @@ defmodule KilnCMS.CMS.MediaItem do
   end
 
   calculations do
+    # Whether a derivation job for the item is still waiting or running
+    # (#3295). Uncorrelated but for the id, so a scan of many rows is one hash
+    # join against the `:media` queue's unfinished jobs, which the
+    # `(state, queue, …)` index finds.
+    calculate :derivation_job_waiting?,
+              :boolean,
+              expr(
+                fragment(
+                  "EXISTS (SELECT 1 FROM oban_jobs j WHERE j.state IN ('suspended', 'available', 'scheduled', 'executing', 'retryable') AND j.queue = 'media' AND j.worker IN ('KilnCMS.Media.AVWorker', 'KilnCMS.Media.VariantWorker') AND j.args->>'media_item_id' = ?::text)",
+                  id
+                )
+              ),
+              public?: false
+
     # The `KilnCMS.MediaKind.of/1` bucket, as SQL (#1316) — the CASE mirrors
     # that function clause-for-clause (NULL is an image; a blank string falls
     # through to document; case-insensitive like its `ilike` twins in

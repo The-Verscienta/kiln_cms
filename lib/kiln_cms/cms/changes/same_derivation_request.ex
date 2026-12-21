@@ -12,7 +12,10 @@ defmodule KilnCMS.CMS.Changes.SameDerivationRequest do
   old file over the new one's.
 
   Variants are public files, so a write that sets them also needs the row to
-  be public and out of quarantine at that moment.
+  be public and out of quarantine at that moment. And it needs the variants
+  the caller read: two runs of an item with no request pending (a job from
+  before the columns existed) agree on everything else, and the second would
+  replace the first's files without either deleting them.
   """
   use Ash.Resource.Change
 
@@ -25,7 +28,7 @@ defmodule KilnCMS.CMS.Changes.SameDerivationRequest do
     changeset
     |> Ash.Changeset.filter(same_request(requested_at))
     |> Ash.Changeset.filter(same_file(key))
-    |> public_variants()
+    |> replaced_variants(changeset.data.variants)
   end
 
   defp same_request(nil), do: Ash.Expr.expr(is_nil(derive_pending_since))
@@ -34,12 +37,15 @@ defmodule KilnCMS.CMS.Changes.SameDerivationRequest do
   defp same_file(nil), do: Ash.Expr.expr(is_nil(storage_key))
   defp same_file(key) when is_binary(key), do: Ash.Expr.expr(storage_key == ^key)
 
-  defp public_variants(changeset) do
+  defp replaced_variants(changeset, read) do
     if Ash.Changeset.changing_attribute?(changeset, :variants),
       do:
         Ash.Changeset.filter(
           changeset,
-          Ash.Expr.expr(audience == :public and quarantined == false)
+          Ash.Expr.expr(
+            audience == :public and quarantined == false and
+              is_not_distinct_from(variants, ^read)
+          )
         ),
       else: changeset
   end

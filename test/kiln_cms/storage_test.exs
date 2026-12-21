@@ -267,8 +267,48 @@ defmodule KilnCMS.StorageTest do
     end
   end
 
+  describe "missing/2 (#3295)" do
+    # The media workers complete a job only on `:object`; the derive sweep
+    # skips a store on `:store`.
+    defp http_404(body), do: {:http_error, 404, %{status_code: 404, body: body}}
+
+    test "tells a missing object from a missing bucket, and says when it can't" do
+      xml = &~s(<?xml version="1.0"?>\n<Error><Code>#{&1}</Code><Key>a.png</Key></Error>)
+
+      assert Storage.missing(http_404(xml.("NoSuchKey")), :public) == :object
+      assert Storage.missing(http_404(xml.("NoSuchBucket")), :public) == :store
+      assert Storage.missing(http_404(""), :public) == :unclear
+      assert Storage.missing(http_404("<html>NoSuchKey</html>"), :public) == :unclear
+      assert Storage.missing({:http_error, 404, %{}}, :public) == :unclear
+      assert Storage.missing(:not_found, :public) == :object
+
+      for reason <- [:timeout, :eio, {:http_error, 403, %{body: xml.("NoSuchKey")}}] do
+        assert Storage.missing(reason, :public) == nil
+      end
+    end
+
+    test "a Local directory that is missing or empty is a missing store",
+         %{root: root, private_root: private_root} do
+      # As boot's probe and a volume's own file system leave them.
+      File.write!(Path.join(root, ".kiln-write-probe"), "")
+      File.mkdir_p!(Path.join(root, "lost+found"))
+      assert Storage.missing(:enoent, :public) == :store
+
+      # Each copy has its own directory.
+      File.write!(Path.join(private_root, "a.pdf"), "x")
+      assert Storage.missing(:enoent, :public) == :store
+      assert Storage.missing(:enoent, :private) == :object
+
+      File.write!(Path.join(root, "a.png"), "x")
+      assert Storage.missing(:enoent, :public) == :object
+
+      File.rm_rf!(root)
+      assert Storage.missing(:enoent, :public) == :store
+    end
+  end
+
   describe "not_found?/1 (#3066)" do
-    # The media workers complete a job only on these; everything else is
+    # The A/V strip completes its job only on these; everything else is
     # retried. A shape moving between the two lists is a behaviour change.
     test "only a definite miss is not-found" do
       for reason <- [:enoent, :not_found, {:http_error, 404, %{status_code: 404, body: ""}}] do

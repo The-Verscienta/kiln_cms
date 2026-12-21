@@ -41,7 +41,7 @@ defmodule KilnCMS.Storage do
   """
 
   alias Kiln.ImageBackend.Registry, as: ImageBackends
-  alias KilnCMS.Storage.{BackendTarget, Profile, S3, SiteProfiles}
+  alias KilnCMS.Storage.{BackendTarget, Local, Profile, S3, SiteProfiles}
 
   @doc "Persist the file at `source_path` under `key`; returns `{:ok, key}`."
   @callback store(key :: String.t(), source_path :: String.t()) ::
@@ -168,7 +168,7 @@ defmodule KilnCMS.Storage do
   def adapter do
     :kiln_cms
     |> Application.get_env(__MODULE__, [])
-    |> Keyword.get(:adapter, KilnCMS.Storage.Local)
+    |> Keyword.get(:adapter, Local)
   end
 
   @typedoc """
@@ -459,6 +459,46 @@ defmodule KilnCMS.Storage do
   def not_found?(:not_found), do: true
   def not_found?({:http_error, 404, _response}), do: true
   def not_found?(_reason), do: false
+
+  @doc """
+  What a read's `{:error, reason}` says is missing, for a caller that would
+  stop asking for the file (#3295). `copy` is the copy that was read.
+
+  `not_found?/1` answers "is the file there now"; a volume that isn't mounted
+  and a bucket that doesn't exist answer that like a deleted file, so this
+  tells them apart:
+
+    * `:object`: the store is there and doesn't have the file. S3's
+      `NoSuchKey`, `:not_found`, or `:enoent` from a Local directory that
+      holds other files;
+    * `:store`: S3's `NoSuchBucket`, or `:enoent` from a Local directory that
+      is missing or empty, as a volume's mount point is without the volume;
+    * `:unclear`: a `404` that names neither (some S3-compatible stores and
+      proxies send no body);
+    * `nil`: nothing is, the read failed in some other way.
+
+  A Local directory that was written to while its volume was away holds files,
+  and so reads as the store.
+  """
+  @spec missing(term(), :public | :private) :: :object | :store | :unclear | nil
+  def missing(:not_found, _copy), do: :object
+  def missing(:enoent, copy), do: if(Local.holds_files?(copy), do: :object, else: :store)
+
+  def missing({:http_error, 404, response}, _copy) do
+    case response do
+      %{body: body} when is_binary(body) ->
+        cond do
+          body =~ "<Code>NoSuchKey</Code>" -> :object
+          body =~ "<Code>NoSuchBucket</Code>" -> :store
+          true -> :unclear
+        end
+
+      _no_body ->
+        :unclear
+    end
+  end
+
+  def missing(_reason, _copy), do: nil
 
   # Resolve `at` once, then run the operator's, the site's or the backend's half.
   defp run(at, operator, site, backend) do
