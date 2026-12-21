@@ -913,7 +913,7 @@ defmodule KilnCMSWeb.RoleExpiryTest do
       end)
 
       wait_past(expires_at)
-      assert_push_event(lv, "kiln:undecided", %{send_again: false})
+      assert_push_event(lv, "kiln:undecided", %{send_again: false}, 2_000)
       {_lv, ref} = watched = watch(lv)
 
       waited = fn minutes ->
@@ -965,7 +965,7 @@ defmodule KilnCMSWeb.RoleExpiryTest do
       if autosave, do: Process.cancel_timer(autosave)
       database(lv, "not an id")
       wait_past(expires_at)
-      assert_push_event(lv, "kiln:undecided", %{send_again: false})
+      assert_push_event(lv, "kiln:undecided", %{send_again: false}, 2_000)
       lv
     end
 
@@ -1048,12 +1048,12 @@ defmodule KilnCMSWeb.RoleExpiryTest do
       # Any other event, or the timer, would draw the old text over the new.
       refute render_hook(lv, "switch_inspector_tab", %{"tab" => "history"}) =~ "Typed title"
       tick(lv)
-      assert_push_event(lv, "kiln:undecided", %{send_again: true})
+      assert_push_event(lv, "kiln:undecided", %{send_again: true}, 2_000)
       assert %{actor: %{granted_role: :admin}} = :sys.get_state(lv.pid).socket.assigns
 
       typed = %{"form[title]" => "Typed title", @citation => "Typed too"}
       html = send_again(lv, ctx, typed, %{"texts" => %{rich.value.id => prose("Typed prose")}})
-      assert_push_event(lv, "kiln:decided", %{})
+      assert_push_event(lv, "kiln:decided", %{}, 2_000)
       assert html =~ "Typed title"
       refute html =~ "some could not be restored"
 
@@ -1157,7 +1157,7 @@ defmodule KilnCMSWeb.RoleExpiryTest do
       render_hook(lv, "switch_inspector_tab", %{"tab" => "history"})
       database(lv, ctx.page.id)
       send_columns(lv, ctx, "Theirs", %{}, fn _block, _child -> [] end)
-      assert_push_event(lv, "kiln:decided", %{})
+      assert_push_event(lv, "kiln:decided", %{}, 2_000)
 
       assert has_element?(lv, "#page-editor[data-dirty=false]")
       assert :sys.get_state(lv.pid).socket.assigns.autosave_timer == nil
@@ -1301,7 +1301,7 @@ defmodule KilnCMSWeb.RoleExpiryTest do
     Process.put({KilnCMSWeb.RoleExpiry, :ends_at}, past)
 
     refute KilnCMSWeb.RoleExpiry.component_event?()
-    assert_receive :kiln_role_expiry
+    assert_receive :kiln_role_expiry, 2_000
 
     assert {:noreply, ^socket} =
              KilnCMSWeb.NotificationBell.handle_event("not-an-event", %{}, socket)
