@@ -26,3 +26,10 @@ carries the reasoning.
   - **A second site's own content types open.** The console looked types up without the site, so on another site's host a type defined only there was "No such content to edit."
   - **A database outage says so.** Presentation and the in-context editor now answer "Couldn't open this content just now. Please try again in a moment." instead of "No such content to edit."
   - See [Which language the console opens](../visual-editing-bridge.md#which-language-the-console-opens).
+
+<a id="closed-form-rename-warning"></a>
+
+- **Renaming an inactive form that has a closed message warns about the links it breaks (#3894).** Such a form answers at `/forms/<slug>` with its message (#2264), so changing its slug breaks links and embed code as it does for an active form. The save went only by whether the form was active, and said "Saved.".
+  - The message now goes by whether the old address answered before the save. It names the new address only if that one answers afterwards: a save that also turns the form off, with no closed message, names only the old one.
+  - An inactive form with no closed message had no public address, so its save still says "Saved.".
+  - Kiln still leaves no redirect behind. Update the links before you change the slug of a form you have shared ([forms guide](../forms.md)).

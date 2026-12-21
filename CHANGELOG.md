@@ -73,6 +73,9 @@ Every summary line below that was shortened links to its own entry there.
   Add `?locale=` to bookmarks and to links your front end builds. A database outage no longer reads as "No such content to edit."
   ([#3987](https://github.com/The-Verscienta/kiln_cms/pull/3987), closes [#3886](https://github.com/The-Verscienta/kiln_cms/issues/3886) · [long form](docs/changelog/unreleased.md#presentation-only-variant))
 
+- **Renaming an inactive form that has a closed message now warns that links and embeds using the old address no longer work, as it does for an active form; it said only "Saved.".**
+  ([#3983](https://github.com/The-Verscienta/kiln_cms/pull/3983), closes [#3894](https://github.com/The-Verscienta/kiln_cms/issues/3894) · [long form](docs/changelog/unreleased.md#closed-form-rename-warning))
+
 ## [1.18.0] - 2026-12-21
 
 Long form: [docs/changelog/v1.18.0.md](docs/changelog/v1.18.0.md) —

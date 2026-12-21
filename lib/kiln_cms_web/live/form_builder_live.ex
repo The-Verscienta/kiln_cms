@@ -613,23 +613,30 @@ defmodule KilnCMSWeb.FormBuilderLive do
     do:
       put_flash(socket, :error, gettext("The entries could not be changed. Nothing was written."))
 
-  # A slug change moves an active form's public page, its embed document and
-  # its API path, and Kiln leaves no redirect behind (#2339): `CMS.Redirect`
-  # points at content records, never at a form. So the save says which
-  # address stopped answering, at the moment it happens. A form that was
-  # inactive had no public address to break.
-  defp saved_message(%{active: true, slug: old}, %{slug: new} = form) when old != new do
-    if form.active do
-      gettext(
-        "Saved. The form's address is now /forms/%{new}. Links and embed code that use /forms/%{old} no longer work: Kiln does not redirect them.",
-        new: new,
-        old: old
-      )
-    else
-      gettext(
-        "Saved. Links and embed code that use /forms/%{old} no longer work: Kiln does not redirect them.",
-        old: old
-      )
+  # A slug change moves a form's public page, its embed document and its API
+  # path, and Kiln leaves no redirect behind (#2339): `CMS.Redirect` points at
+  # content records, never at a form. So the save says which address stopped
+  # answering, at the moment it happens. That goes by whether the form answered
+  # before the save, which an inactive one with a closed message did (#3894);
+  # any other inactive form had no public address to break. The new address is
+  # named only when it answers after the save.
+  defp saved_message(%{slug: old} = before, %{slug: new} = form) when old != new do
+    cond do
+      not answers_publicly?(before) ->
+        gettext("Saved.")
+
+      answers_publicly?(form) ->
+        gettext(
+          "Saved. The form's address is now /forms/%{new}. Links and embed code that use /forms/%{old} no longer work: Kiln does not redirect them.",
+          new: new,
+          old: old
+        )
+
+      true ->
+        gettext(
+          "Saved. Links and embed code that use /forms/%{old} no longer work: Kiln does not redirect them.",
+          old: old
+        )
     end
   end
 
