@@ -76,8 +76,8 @@ export const trackText = hook => texts.add(hook)
 export const forgetText = hook => texts.delete(hook)
 let current = null
 
-const unsavedTexts = form =>
-  [...texts].filter(hook => hook.el.closest("form") === form && hook.unsavedText?.())
+const textsOf = form => [...texts].filter(hook => hook.el.closest("form") === form)
+const unsavedTexts = form => textsOf(form).filter(hook => hook.unsavedText?.())
 
 // Whether the page is between two server processes.
 export const isAway = () => !!current?.away
@@ -185,6 +185,7 @@ export const FormUnsaved = {
           this.pushEvent("rich_text_superseded", {}).catch(() => {})
       })
     window.addEventListener("kiln:rich-text-lost", this.onLost)
+    this.handleEvent("kiln:undecided", ({send_again}) => send_again && this.sendAgain())
     // A form that is dirty as it appears (a new document's first title) has
     // nothing saved to compare with, so everything in it counts.
     this.saved = new Map()
@@ -212,6 +213,27 @@ export const FormUnsaved = {
     if (forms?.has(this.form.id) && this.tries++ < RETRIES) forms.delete(this.form.id)
     this.write()
     this.forms = forms
+  },
+  // The process here has dropped what the page sent it, waiting for an answer
+  // about the person's role (`KilnCMSWeb.RoleExpiry`), and asks for it all: what
+  // a replay brings, and what has a change event of its own beside the form's. In
+  // one go, so that LiveView holds back what the first answer draws until the
+  // last is in.
+  sendAgain() {
+    this.write(true)
+    // `execJS` takes commands only, not the bare name of an event.
+    const change = (el, event) => {
+      const js = event.startsWith("[") ? event : JSON.stringify([["push", {event}]])
+      this.liveSocket.execJS(el, js, "change")
+    }
+    const now = byName(this.form, valuesNow)
+    const own = this.names(now).flatMap(name =>
+      [...this.form.elements].filter(el => el.name === name && el.getAttribute("phx-change")),
+    )
+    change(this.el, "recover_form")
+    own.forEach(el => change(el, el.getAttribute("phx-change")))
+    textsOf(this.form).forEach(hook => hook.sendAgain?.())
+    this.write()
   },
   // On the new process's page. Without its answer the saved record is on screen
   // where the text was, except where the browser kept it.
@@ -272,7 +294,7 @@ export const FormUnsaved = {
     const slug = this.form.elements[SLUG]
     return !!slug && !same(valuesNow(slug), renderedValues(slug))
   },
-  write() {
+  write(inFull = this.away) {
     const now = byName(this.form, valuesNow)
     const names = this.names(now)
     const blocks = structureOf(this.form)
@@ -282,7 +304,7 @@ export const FormUnsaved = {
       this.held = {typed: new Map(names.map(name => [name, now.get(name)])), structure}
     const el = document.activeElement
     const focused = el?.form === this.form && names.includes(fieldName(el)) ? fieldName(el) : null
-    const docs = this.away
+    const docs = inFull
       ? unsavedTexts(this.form).map(({el, editor}) => [el.dataset.blockId, editor.getJSON()])
       : []
     const list = texts => JSON.stringify({names, focused, texts, structure})

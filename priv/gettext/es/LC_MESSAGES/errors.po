@@ -216,6 +216,16 @@ msgstr "no se puede cambiar: su tipo de campo (%{type}) no lo conoce esta versi�
 msgid "can't be changed: its field type (%{type}) no longer takes a list of values. The stored list is kept. An admin can save the field as a single value (keeping each record's first item) or delete it"
 msgstr "no se puede cambiar: su tipo de campo (%{type}) ya no admite una lista de valores. Se conserva la lista guardada. Un administrador puede guardar el campo como un solo valor (conservando el primer elemento de cada registro) o eliminarlo"
 
+#: lib/kiln_cms/cms/unique_values.ex
+#, elixir-autogen, elixir-format
+msgid "can't be saved: another save is changing one of its values at the same time. Try again"
+msgstr "no se puede guardar: otro guardado está cambiando uno de sus valores al mismo tiempo. Inténtalo de nuevo"
+
+#: lib/kiln_cms/cms/unique_values.ex
+#, elixir-autogen, elixir-format
+msgid "can't be saved: one of its values is already in use"
+msgstr "no se puede guardar: uno de sus valores ya está en uso"
+
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex
 #, elixir-autogen, elixir-format
 msgid "can't link to %{type} — this field links to %{types}"
@@ -269,6 +279,11 @@ msgstr "tiene un tipo de campo no registrado"
 
 msgid "has invalid format"
 msgstr "tiene un formato no válido"
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "has items that can't be matched to the stored ones — send each item with its _id"
+msgstr "tiene elementos que no se pueden relacionar con los guardados: envía cada elemento con su _id"
 
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex
 #, elixir-autogen, elixir-format

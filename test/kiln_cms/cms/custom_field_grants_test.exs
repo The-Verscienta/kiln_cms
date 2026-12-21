@@ -229,7 +229,7 @@ defmodule KilnCMS.CMS.CustomFieldGrantsTest do
 
       assert {:ok, _} =
                CMS.create_post(
-                 %{title: "T", slug: slug(), custom_fields: %{"notes" => "n", "secret" => ""}},
+                 %{title: "T", slug: slug(), custom_fields: %{"notes" => "n"}},
                  actor: editor
                )
     end
@@ -289,6 +289,130 @@ defmodule KilnCMS.CMS.CustomFieldGrantsTest do
 
       assert {:ok, _} =
                CMS.restore_post_version(post, %{version_id: version.id}, actor: editor())
+    end
+  end
+
+  # Whether a hidden field was sent is all that counts. Its value never is, so
+  # the answer to one value says nothing the answer to another does not.
+  describe "sending a hidden field" do
+    setup %{admin: admin} do
+      field!(admin, %{
+        name: "code",
+        private: true,
+        validation: %{"unique" => true, "min_length" => 3}
+      })
+
+      field!(admin, %{name: "preset", private: true, default: "DEFAULT"})
+
+      CMS.create_post!(
+        %{title: "Other", slug: slug(), custom_fields: %{"code" => "TAKEN"}},
+        actor: admin
+      )
+
+      post =
+        CMS.create_post!(
+          %{title: "Coded", slug: slug(), custom_fields: %{"notes" => "n", "code" => "STORED"}},
+          actor: admin
+        )
+
+      %{coded: post, editor: editor(nil, [])}
+    end
+
+    # The stored value, another one, one another record holds, one the
+    # field's own rules refuse, a value of another type, a blank and nil.
+    @sent ["STORED", "WRONG", "TAKEN", "x", %{"a" => 1}, "", nil]
+
+    defp messages({:error, %Ash.Error.Invalid{errors: errors}}),
+      do: Enum.map(errors, &{Map.get(&1, :field), Exception.message(%{&1 | bread_crumbs: []})})
+
+    defp messages({:ok, _record}), do: :accepted
+
+    defp assert_one_answer(write) do
+      for value <- @sent, others <- [%{}, %{"notes" => "n"}, %{"notes" => "changed"}] do
+        assert [{:custom_fields, message}] = messages(write.(Map.put(others, "code", value))),
+               "#{inspect(value)} with #{inspect(others)}"
+
+        assert message =~ "custom_fields.code cannot be changed: outside your field grant"
+      end
+    end
+
+    # Only the editor runs it, so it has no code interface.
+    defp autosave(record, fields, actor) do
+      record
+      |> Ash.Changeset.for_update(:autosave, %{custom_fields: fields},
+        actor: actor,
+        tenant: record.org_id
+      )
+      |> Ash.update()
+    end
+
+    test "is refused on a create", %{editor: editor} do
+      assert_one_answer(fn fields ->
+        CMS.create_post(%{title: "T", slug: slug(), custom_fields: fields}, actor: editor)
+      end)
+
+      for value <- ["DEFAULT", "WRONG", "", nil] do
+        attrs = %{title: "T", slug: slug(), custom_fields: %{"preset" => value}}
+        assert refused?(CMS.create_post(attrs, actor: editor), "custom_fields.preset")
+      end
+
+      # Not sent, it gets its default.
+      created = CMS.create_post!(%{title: "T", slug: slug()}, actor: editor)
+      stored = CMS.get_post!(created.id, authorize?: false)
+      assert stored.custom_fields["preset"] == "DEFAULT"
+    end
+
+    test "is refused on an update and an autosave", %{coded: post, editor: editor} do
+      # As served to the editor, and whole.
+      for record <- [CMS.get_post!(post.id, actor: editor), post] do
+        assert_one_answer(&CMS.update_post(record, %{custom_fields: &1}, actor: editor))
+        assert_one_answer(&autosave(record, &1, editor))
+      end
+    end
+
+    test "is answered alike under a grant without custom fields", %{coded: post} do
+      editor = editor(["title"], [])
+      send_code = &messages(put_fields(post, %{"code" => &1}, editor))
+
+      assert [{:custom_fields, _message}] = send_code.("STORED")
+      for value <- @sent, do: assert(send_code.(value) == send_code.("STORED"))
+    end
+
+    test "is refused with atom keys, and when the whole stored map is sent", ctx do
+      %{coded: post, editor: editor} = ctx
+
+      for fields <- [%{code: "STORED"}, %{code: "WRONG"}, post.custom_fields] do
+        assert refused?(put_fields(post, fields, editor), "custom_fields.code")
+      end
+    end
+
+    test "is refused in a working copy, whatever the copy holds", ctx do
+      %{coded: post, editor: editor, admin: admin} = ctx
+      live = CMS.publish_post!(post, actor: admin)
+
+      write = fn record ->
+        &CMS.save_post_working_copy(record, %{fields: %{"custom_fields" => &1}}, actor: editor)
+      end
+
+      assert_one_answer(write.(CMS.get_post!(live.id, actor: editor)))
+      assert_one_answer(write.(live))
+
+      held =
+        CMS.save_post_working_copy!(
+          live,
+          %{fields: %{"custom_fields" => %{"code" => "WRONG"}}},
+          actor: admin
+        )
+
+      assert_one_answer(write.(CMS.get_post!(held.id, actor: editor)))
+      assert_one_answer(write.(held))
+    end
+
+    test "a field that can be read but not written may be sent back as it is", ctx do
+      editor = editor(["custom_fields.notes"], ["custom_fields.code"])
+
+      assert {:ok, _} = put_fields(ctx.coded, %{"code" => "STORED"}, editor)
+      assert refused?(put_fields(ctx.coded, %{"code" => "WRONG"}, editor), "custom_fields.code")
     end
   end
 

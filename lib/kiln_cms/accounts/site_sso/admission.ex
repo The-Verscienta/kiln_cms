@@ -85,12 +85,14 @@ defmodule KilnCMS.Accounts.SiteSso.Admission do
     * is a platform admin — by its standing role or a live temporary grant
       (`KilnCMS.Accounts.RoleGrant.effective_role/1`);
     * holds an `OrgMembership` on any other organization, unless that row is a
-      **plain viewer**: active, `:viewer`, with no live
+      **plain viewer**: `:viewer`, with no live
       temporary tier, audiences, custom role, scopes or field grants. Such a
       row reads what an anonymous visitor reads, so it is no more than the
       membership-less viewer this rule always admitted (ADR 0118). A viewer
-      row carrying any of those is access, and so is a pending or rejected
-      registration, whatever it holds;
+      row carrying any of those is access, whatever its status. A registration
+      still pending or rejected is judged the same way: it grants nothing
+      while it is one, and approving it as it stands makes a plain viewer, so
+      a bare one is no access either;
     * holds no memberships at all and an `:editor` or `:admin` global role,
       when this site is not the default org — that role is a tier on the
       default org (`Scoping.effective_tier/2`'s legacy branch).
@@ -199,10 +201,10 @@ defmodule KilnCMS.Accounts.SiteSso.Admission do
 
   # A membership that gives its holder nothing an anonymous visitor lacks.
   # Every axis is named, so a row carrying any of them is access. Asked on
-  # every sign-in: a row that gains one refuses from the next.
+  # every sign-in: a row that gains one refuses from the next. `status` is not
+  # weighed: a row that is not active grants less than the same row active.
   defp plain_viewer?(
          %{
-           status: :active,
            role: :viewer,
            role_id: nil,
            audiences: [],

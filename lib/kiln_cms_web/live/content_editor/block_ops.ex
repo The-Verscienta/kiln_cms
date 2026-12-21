@@ -602,11 +602,15 @@ defmodule KilnCMSWeb.ContentEditor.BlockOps do
   end
 
   # The same for the replay of the form after a reconnect (#3972), which puts
-  # the children into the form with everything else it brings.
+  # the children into the form with everything else it brings. That is every
+  # child on the page, so one nobody touched keeps the value it has.
   def stage_nested_field(socket, id, child_id, field, value) do
-    if nested_field_locked?(socket, id, child_id, field),
-      do: socket,
-      else: assign(socket, :block_children, children_with(socket, id, child_id, field, value))
+    child = find_child(socket.assigns.block_children, id, child_id)
+
+    if is_nil(child) or nested_field_untouched?(child, field, value) or
+         nested_field_locked?(socket, id, child_id, field),
+       do: socket,
+       else: assign(socket, :block_children, children_with(socket, id, child_id, field, value))
   end
 
   defp children_with(socket, id, child_id, field, value) do

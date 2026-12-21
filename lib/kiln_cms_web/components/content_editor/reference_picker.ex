@@ -235,8 +235,13 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
   def update(%{inline_event: event}, socket), do: {:ok, inline_event(socket, event)}
 
   def update(assigns, socket) do
+    # The editor's role ended while the page was open (`KilnCMSWeb.RoleExpiry`):
+    # whatever this picker read, it read as someone who could see more.
+    reread? = Map.get(socket.assigns, :actor, assigns.actor) != assigns.actor
+
     socket =
       socket
+      |> forget_reads(reread?)
       |> assign(assigns)
       |> assign_new(:locked, fn -> false end)
       |> assign_new(:row_extra, fn -> [] end)
@@ -300,7 +305,55 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
      socket
      |> assign(:items, items(socket.assigns))
      |> assign_capacity()
+     |> read_again(reread?)
      |> assign_inline()}
+  end
+
+  # Everything `update/2` reads once, as it was before the first read, and the
+  # search's results.
+  defp forget_reads(socket, false), do: socket
+
+  defp forget_reads(socket, true) do
+    socket
+    |> assign(:known, %{})
+    |> assign(:ids, nil)
+    |> assign(:results, [])
+    |> assign(:more?, false)
+    |> assign(:creatable, nil)
+    |> assign(:summary, nil)
+    |> assign(:plans, nil)
+    |> assign(:candidates, nil)
+    |> assign(:candidates_read_at, nil)
+    |> assign(:filter, @no_filter)
+    |> assign(:filter_options, nil)
+    |> assign(:inline_ok, %{})
+    |> assign(:announcement, "")
+  end
+
+  # The rest, once the picker is up to date: an open search runs again, the
+  # "Add new" form stays only for a type that may still be created, and a record
+  # card stays only on a row that may still be written. A card reads its own
+  # record again (`ReferenceInline`).
+  defp read_again(socket, false), do: socket
+
+  defp read_again(socket, true) do
+    socket =
+      update(socket, :creating, fn
+        %{type: type} = creating -> if creatable_type(socket, type), do: creating
+        nil -> nil
+      end)
+
+    socket = decide_inline(socket)
+    writable? = fn {key, _card} -> Map.get(socket.assigns.inline_ok, key) == true end
+
+    socket =
+      socket
+      |> update(:inline_open, &Map.filter(&1, writable?))
+      |> update(:inline_dirty, &Map.filter(&1, writable?))
+
+    if socket.assigns.open?,
+      do: socket |> load_filter_options() |> search(0),
+      else: socket
   end
 
   # The rows that get a record card (`edit_inline`, #2283): the connected
@@ -308,8 +361,21 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
   # type, for the rows not yet decided). An open card of a row that left the
   # field is dropped. The server re-decides when a card opens.
   defp assign_inline(%{assigns: %{rows: true, definition: %{edit_inline: true}}} = socket) do
-    %{items: items, inline_ok: decided, inline_open: open} = socket.assigns
-    keys = Enum.map(items, & &1.id)
+    keys = Enum.map(socket.assigns.items, & &1.id)
+
+    socket
+    |> decide_inline()
+    |> update(:inline_open, &Map.take(&1, keys))
+    |> update(:inline_dirty, &Map.take(&1, keys))
+    |> expand_created(keys)
+    |> report_dirty()
+    |> report_open()
+  end
+
+  defp assign_inline(socket), do: socket
+
+  defp decide_inline(%{assigns: %{rows: true, definition: %{edit_inline: true}}} = socket) do
+    %{items: items, inline_ok: decided} = socket.assigns
 
     # The record being edited never gets a card on its own field: its write
     # would move the very row the parent's Save is built on.
@@ -337,16 +403,10 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
         )
       end
 
-    socket
-    |> assign(:inline_ok, Map.take(decided, keys))
-    |> assign(:inline_open, Map.take(open, keys))
-    |> update(:inline_dirty, &Map.take(&1, keys))
-    |> expand_created(keys)
-    |> report_dirty()
-    |> report_open()
+    assign(socket, :inline_ok, Map.take(decided, Enum.map(items, & &1.id)))
   end
 
-  defp assign_inline(socket), do: socket
+  defp decide_inline(socket), do: socket
 
   # A record just created from this field (I11) opens its card, so the
   # editor can fill the rest without leaving. Decided once, on the first

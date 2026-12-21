@@ -434,7 +434,8 @@ defmodule KilnCMS.Accounts.User do
       # Every socket authorizes once, at connect and join, and never again — so
       # a demotion or a narrowed scope left the live ones holding the grant they
       # had (#675). Dropping them makes the next message prove it again.
-      change {KilnCMS.Accounts.Changes.EvictSessions, reason: :access_changed}
+      change {KilnCMS.Accounts.Changes.EvictSessions,
+              reason: :access_changed, after_commit?: true}
 
       # Audit log (#2241), in the transaction: a raised or lowered role.
       change KilnCMS.Security.Changes.RecordRoleChange
@@ -459,7 +460,8 @@ defmodule KilnCMS.Accounts.User do
       # Both directions matter (#675). Revoking early narrows a live socket's
       # grant; granting widens it, and a socket authorized a moment ago would
       # otherwise keep the old tier until it happened to reconnect.
-      change {KilnCMS.Accounts.Changes.EvictSessions, reason: :role_grant_changed}
+      change {KilnCMS.Accounts.Changes.EvictSessions,
+              reason: :role_grant_changed, after_commit?: true}
 
       # Audit log (#2241), in the transaction: an elevation granted or revoked.
       change KilnCMS.Security.Changes.RecordElevation
@@ -478,7 +480,10 @@ defmodule KilnCMS.Accounts.User do
       validate KilnCMS.Accounts.Validations.StandingAdminOnly
       change set_attribute(:granted_role, nil)
       change set_attribute(:granted_role_expires_at, nil)
-      change {KilnCMS.Accounts.Changes.EvictSessions, reason: :role_grant_changed}
+
+      change {KilnCMS.Accounts.Changes.EvictSessions,
+              reason: :role_grant_changed, after_commit?: true}
+
       change KilnCMS.Security.Changes.RecordElevation
     end
 
@@ -492,7 +497,9 @@ defmodule KilnCMS.Accounts.User do
       require_atomic? false
       change set_attribute(:granted_role, nil)
       change set_attribute(:granted_role_expires_at, nil)
-      change {KilnCMS.Accounts.Changes.EvictSessions, reason: :role_grant_expired}
+
+      change {KilnCMS.Accounts.Changes.EvictSessions,
+              reason: :role_grant_expired, after_commit?: true}
     end
 
     # Send an account a password-reset link on an operator's behalf. Separate
@@ -556,7 +563,7 @@ defmodule KilnCMS.Accounts.User do
 
       # The erasure revokes tokens, which stops new connections; the live ones
       # had to be dropped too (#675).
-      change {KilnCMS.Accounts.Changes.EvictSessions, reason: :anonymized}
+      change {KilnCMS.Accounts.Changes.EvictSessions, reason: :anonymized, after_commit?: true}
 
       # The scrubbed name was the byline of everything this user authored (#2765).
       change KilnCMS.Accounts.Changes.BustAuthorPayloads

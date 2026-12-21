@@ -33,6 +33,7 @@ defmodule KilnCMS.Beta.Round do
   alias KilnCMS.Accounts
   alias KilnCMS.Accounts.SessionEviction
   alias KilnCMS.Accounts.User
+  alias KilnCMS.AfterCommit
   alias KilnCMS.CMS
 
   @type seat :: %{
@@ -231,15 +232,17 @@ defmodule KilnCMS.Beta.Round do
 
   defp create_seat!(email, password, role) do
     result =
-      KilnCMS.Repo.transaction(fn ->
-        User
-        |> Ash.Seed.seed!(%{
-          email: email,
-          name: name_for(email),
-          hashed_password: Bcrypt.hash_pwd_salt(password),
-          confirmed_at: DateTime.utc_now()
-        })
-        |> ensure_role(role)
+      AfterCommit.deferring(fn ->
+        KilnCMS.Repo.transaction(fn ->
+          User
+          |> Ash.Seed.seed!(%{
+            email: email,
+            name: name_for(email),
+            hashed_password: Bcrypt.hash_pwd_salt(password),
+            confirmed_at: DateTime.utc_now()
+          })
+          |> ensure_role(role)
+        end)
       end)
 
     # A failed `:manage_access` inside a transaction it did not open rolls the
@@ -271,7 +274,14 @@ defmodule KilnCMS.Beta.Round do
     # A user's role is global, so its audit event (#2241) needs an org to land
     # in: the default org's, where the operator reads it and where the security
     # alerts (#2245) look for a platform role change.
-    context = %{KilnCMS.Security.Recorder.tenant_key() => Accounts.default_org_id()}
+    # A new seat's role is set inside `create_seat!/3`'s transaction, whose
+    # `deferring/1` holds the eviction until it commits.
+    context =
+      Map.put(
+        AfterCommit.context(),
+        KilnCMS.Security.Recorder.tenant_key(),
+        Accounts.default_org_id()
+      )
 
     # authorize?: false — `:manage_access` is a platform admin's, and this
     # operator tool has no signed-in actor. The action itself still runs, so its

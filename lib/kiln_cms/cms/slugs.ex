@@ -23,6 +23,8 @@ defmodule KilnCMS.CMS.Slugs do
   @ancestor_limit KilnCMS.CMS.ContentTree.max_depth()
 
   alias KilnCMS.CMS.ContentTypes
+  alias KilnCMS.CMS.FieldDefinition
+  alias KilnCMS.CMS.PrivateFields
 
   @doc "Full public path for a type descriptor + slug (`/blog/guide-kiln`, `/about`)."
   @spec public_path(ContentTypes.t(), String.t() | nil) :: String.t()
@@ -302,16 +304,25 @@ defmodule KilnCMS.CMS.Slugs do
   Pattern-expansion context (`Pattern.context/0`) from a **stored** record
   (category loaded or absent). The date anchor is the same chain everywhere:
   publish date, else scheduled date, else the record's creation date.
+
+  `definitions` are the type's custom fields, read for this run
+  (`pattern_definitions/3`): what the pattern expands to is stored in a public
+  column. Only a field they declare, and do not mark private, is offered.
   """
-  @spec record_context(struct(), [String.t()] | nil) :: KilnCMS.Slug.Pattern.context()
-  def record_context(record, ancestor_slugs \\ nil) do
+  @spec record_context(struct(), [struct()], [String.t()] | nil) ::
+          KilnCMS.Slug.Pattern.context()
+  def record_context(record, definitions, ancestor_slugs \\ nil) do
     %{
       title: record.title,
       seo_keywords: Map.get(record, :seo_keywords),
       category_slug: record_category_slug(record),
       slug: record.slug,
       # Without its private fields (#2044): a slug or alias is public.
-      custom_fields: KilnCMS.CMS.PrivateFields.drop_for(Map.get(record, :custom_fields), record),
+      custom_fields:
+        PrivateFields.keep(
+          Map.get(record, :custom_fields),
+          PrivateFields.public_names(definitions)
+        ),
       # Supplied by the caller rather than walked here (#1597): a bulk alias
       # regeneration over a subtree can build every chain from ONE read of the
       # type's `(id, parent_id, slug)` rows, where walking per record would cost
@@ -526,22 +537,31 @@ defmodule KilnCMS.CMS.Slugs do
   # reordering the whole write pass.
   #
   # Bounded: the definitions read and evaluation happen only when the pattern
-  # actually carries a `[field:…]` token — a plain `[title]` slug pays nothing.
-  # (An editable-only `[field:…]` pattern still pays one definitions read to
-  # learn it has no computed fields; the value it reads is unchanged.)
+  # actually carries a `[field:…]` token — a plain `[title]` slug pays nothing,
+  # and is given no custom field.
   defp changeset_custom_fields(changeset, pattern) do
-    # Without its private fields (#2044), before a computed field can read
-    # them: what a pattern expands to is stored in a public column.
-    raw =
-      changeset
-      |> changeset_attribute(:custom_fields)
-      |> KilnCMS.CMS.PrivateFields.drop_for(changeset_document(changeset), changeset.to_tenant)
-
-    case KilnCMS.Slug.Pattern.field_names(pattern) do
-      [] -> raw
-      _referenced -> merge_computed_fields(changeset, raw)
+    if reads_fields?(pattern) do
+      definitions = field_definitions(changeset, FieldDefinition.all_types_context())
+      values = changeset_attribute(changeset, :custom_fields)
+      merge_computed_fields(changeset, public_values(values, definitions), definitions)
+    else
+      %{}
     end
   end
+
+  # A `[field:…]` token, or one only a field type (`c:Kiln.FieldType.tokens/1`)
+  # can know.
+  defp reads_fields?(pattern) do
+    KilnCMS.Slug.Pattern.field_names(pattern) != [] or
+      KilnCMS.Slug.Pattern.unknown_tokens(pattern, :alias) != []
+  end
+
+  # The values without the type's private fields (#2044), before a computed
+  # field can read them: what is derived from them is stored in a public column.
+  # The names come from definitions read with the write, never from the cached
+  # ones a reader's mask uses (`PrivateFields.public_names/1`).
+  defp public_values(values, definitions),
+    do: PrivateFields.keep(values, PrivateFields.public_names(definitions))
 
   @doc """
   The custom-field values a write is about to store, as a formula over the
@@ -564,12 +584,16 @@ defmodule KilnCMS.CMS.Slugs do
   """
   @spec public_custom_fields(Ash.Changeset.t(), map() | nil, boolean()) :: map()
   def public_custom_fields(changeset, values, computed? \\ true) do
-    raw =
-      values
-      |> stringify_keys()
-      |> KilnCMS.CMS.PrivateFields.drop_for(changeset_document(changeset), changeset.to_tenant)
+    case stringify_keys(values) do
+      # Nothing to drop and nothing to derive: no definitions read.
+      raw when raw == %{} and not computed? ->
+        raw
 
-    if computed?, do: merge_computed_fields(changeset, raw), else: raw
+      raw ->
+        definitions = field_definitions(changeset, FieldDefinition.all_types_context())
+        raw = public_values(raw, definitions)
+        if computed?, do: merge_computed_fields(changeset, raw, definitions), else: raw
+    end
   end
 
   defp payload_over_stored(changeset) do
@@ -589,7 +613,7 @@ defmodule KilnCMS.CMS.Slugs do
     end
   end
 
-  defp merge_computed_fields(changeset, raw) do
+  defp merge_computed_fields(changeset, raw, definitions) do
     # String keys, matching what the write pass evaluates against and what the
     # `[field:<name>]` token itself looks up — an atom-keyed payload from an
     # Elixir/MCP caller would otherwise miss its own sibling fields.
@@ -597,10 +621,7 @@ defmodule KilnCMS.CMS.Slugs do
 
     # Every computed field, not only the referenced ones: a referenced formula
     # may read another computed field, which must be derived first.
-    computed =
-      changeset
-      |> field_definitions()
-      |> Enum.filter(&(&1.field_type == :computed))
+    computed = Enum.filter(definitions, &(&1.field_type == :computed))
 
     case computed do
       [] ->
@@ -614,15 +635,6 @@ defmodule KilnCMS.CMS.Slugs do
         cleared = Map.drop(base, Enum.map(defs, & &1.name))
         context = KilnCMS.CMS.Computed.Context.from_changeset(changeset, cleared)
         KilnCMS.CMS.Computed.derive(defs, context, cleared)
-    end
-  end
-
-  # The record a changeset writes, as `PrivateFields.names_for/2` reads it: an
-  # entry being created carries its type definition on the changeset only.
-  defp changeset_document(changeset) do
-    case Ash.Changeset.get_attribute(changeset, :type_definition_id) do
-      id when is_binary(id) -> Map.put(changeset.data, :type_definition_id, id)
-      _ -> changeset.data
     end
   end
 
@@ -740,24 +752,43 @@ defmodule KilnCMS.CMS.Slugs do
       []
   end
 
-  defp descriptor_field_definitions(%{source: :dynamic, definition: %{id: id}}, tenant),
-    do: KilnCMS.CMS.field_definitions_for_definition!(id, registry_opts(tenant))
+  @doc """
+  The definitions `record_context/3` takes for expanding `pattern` on records
+  of the type `ct`: all of them when it reads a custom field, else none (and no
+  read).
+  """
+  @spec pattern_definitions(map(), String.t() | nil, term()) :: [struct()]
+  def pattern_definitions(ct, pattern, tenant),
+    do: if(reads_fields?(pattern), do: all_definitions(ct, tenant), else: [])
 
-  defp descriptor_field_definitions(%{type: type}, tenant) when not is_nil(type),
-    do: KilnCMS.CMS.field_definitions_for!(type, registry_opts(tenant))
+  @doc "Every custom field of the type `ct`, one of a field type this release does not know included."
+  @spec all_definitions(map(), term()) :: [struct()]
+  def all_definitions(ct, tenant),
+    do: descriptor_field_definitions(ct, tenant, FieldDefinition.all_types_context())
 
-  defp descriptor_field_definitions(_ct, _tenant), do: []
+  defp descriptor_field_definitions(ct, tenant, context \\ %{})
 
-  defp field_definitions(%{resource: resource} = changeset) do
-    tenant = changeset.to_tenant
+  defp descriptor_field_definitions(%{source: :dynamic, definition: %{id: id}}, tenant, context),
+    do: KilnCMS.CMS.field_definitions_for_definition!(id, definition_opts(tenant, context))
+
+  defp descriptor_field_definitions(%{type: type}, tenant, context) when not is_nil(type),
+    do: KilnCMS.CMS.field_definitions_for!(type, definition_opts(tenant, context))
+
+  defp descriptor_field_definitions(_ct, _tenant, _context), do: []
+
+  defp definition_opts(tenant, context),
+    do: tenant |> registry_opts() |> Keyword.put(:context, context)
+
+  defp field_definitions(%{resource: resource} = changeset, context \\ %{}) do
+    opts = definition_opts(changeset.to_tenant, context)
 
     if function_exported?(resource, :__kiln_dynamic_entry__, 0) do
       case changeset_attribute(changeset, :type_definition_id) do
         nil -> []
-        id -> KilnCMS.CMS.field_definitions_for_definition!(id, registry_opts(tenant))
+        id -> KilnCMS.CMS.field_definitions_for_definition!(id, opts)
       end
     else
-      KilnCMS.CMS.field_definitions_for!(resource.__kiln_content_type__(), registry_opts(tenant))
+      KilnCMS.CMS.field_definitions_for!(resource.__kiln_content_type__(), opts)
     end
   end
 
