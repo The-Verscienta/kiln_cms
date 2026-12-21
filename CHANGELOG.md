@@ -71,6 +71,16 @@ Every summary line below that was shortened links to its own entry there.
   One migration adds three nullable columns; rolling back is safe but doesn't undo changes already applied.
   ([#3878](https://github.com/The-Verscienta/kiln_cms/issues/3878) · [long form](docs/changelog/unreleased.md#billing-reconcile-rotation-upgrade))
 
+- **Don't change a custom field's type until every server runs this release: an older one changes the type without converting the values.**
+  Seeds and scripts that change a type can now be refused. No migration; rolling back is safe but doesn't undo a conversion.
+  ([#3881](https://github.com/The-Verscienta/kiln_cms/issues/3881) · [long form](docs/changelog/unreleased.md#field-type-change-upgrade))
+
+### Breaking
+
+- **`update_field_definition` refuses a type change that would remove stored values, or rewrite them for good, unless `remove_at_most` and `rewrite_at_most` allow it.**
+  This affects seeds, scripts and overlay code. A change that loses nothing needs neither argument.
+  ([#3881](https://github.com/The-Verscienta/kiln_cms/issues/3881) · [long form](docs/changelog/unreleased.md#field-type-change-refused))
+
 ### Fixed
 
 - **The Presentation console opens a slug that exists in only one language, and asks for `?locale=` when you can read several, instead of opening only the default locale's. A second site's own content types open there too.**
@@ -93,6 +103,10 @@ Every summary line below that was shortened links to its own entry there.
 
 - **Billing: memberships the provider can't help with no longer keep the rest from being reconciled, and paid memberships left `incomplete` or without a period end are now checked too.**
   ([#3878](https://github.com/The-Verscienta/kiln_cms/issues/3878) · [long form](docs/changelog/unreleased.md#billing-reconcile-rotation))
+
+- **Changing a custom field's type now converts the values already stored, at every depth, and asks before it removes any or changes them for good.**
+  Field imports do the same, and need the data-loss flag only when something would be lost.
+  ([#3881](https://github.com/The-Verscienta/kiln_cms/issues/3881) · [long form](docs/changelog/unreleased.md#field-type-change-converts))
 
 ## [1.18.0] - 2026-12-21
 
