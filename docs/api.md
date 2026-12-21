@@ -791,7 +791,7 @@ curl -s 'http://localhost:4000/api/json/posts' \
   renew itself: `POST /api/keys/rotate` with the key as the bearer returns a
   fresh key of the same account, scope and name and revokes the old one. See
   [headless-consumer-guide.md](headless-consumer-guide.md#keeping-the-key-alive-self-rotation).
-- A key can be **bound to its own networks** (#2494): the **Networks** box at
+- A key can be **bound to its own networks** (#2494): the **Allowed networks (optional)** box at
   `/editor/api-keys` takes the addresses or CIDR ranges of the server that
   will use it, one per line (`198.51.100.0/24`, `2001:db8::/48`), up to 100.
   Leave it empty and the key works from anywhere, as before. The ranges are
@@ -1269,7 +1269,10 @@ curl -s "http://localhost:4000/api/content/post/$POST_ID/revisions?limit=10" \
   revision, which the response carries:
   `{"data": {"id", "type", "state", "restored_version_id", "revision": {…}}}`.
   A restore that cannot land (a category or media item deleted since that
-  version) answers `422` `restore_failed`, naming the field.
+  version) answers `422` `restore_failed`, naming the field. A restore does not
+  bring back every custom field value: which ones it leaves out is in
+  [Comparing and restoring versions](working-copy.md#comparing-and-restoring-versions),
+  and the response doesn't list them, so compare `custom_fields` afterwards.
 - **A restore that loses a race is refused whole.** The route reads the
   document and restores onto what it read, and the restore only lands while
   the row still has that read's `lock_version` and workflow `state` (#2532).
@@ -1869,7 +1872,9 @@ Notable properties:
 - `custom_fields` is **open**, and nothing in it is `required`: a definition
   added after a document was last saved has no stored value and publishing does
   not invent one, while a point-in-time read (`?as_of=`) serves the values
-  stored at that instant — which may include fields since removed;
+  stored at that instant under the names their fields had then, so a renamed
+  field appears under its old name. A field deleted since is left out
+  ([Custom fields in a historical read](point-in-time.md#custom-fields-in-a-historical-read));
 - a `range` custom field keeps one merged object (`min` / `max`, each a
   number or a `YYYY-MM-DD` date) for generators that read only `properties`,
   and adds an `anyOf` beside it: number bounds, date bounds (each object

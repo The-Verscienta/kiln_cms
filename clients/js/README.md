@@ -67,6 +67,7 @@ const { items, included, total } = await kiln.list("posts", {
 // The rendered body of a published document: the fired artifact.
 const doc = await kiln.artifact("post", "hello-world");
 doc.blocks; // typed `_type`-discriminated blocks, ready to render
+doc.updated_at; // when it was last written (ISO 8601); absent before Kiln 1.18 and with asOf
 
 // What did this document say on March 1st, provably? (?as_of=)
 const then = await kiln.artifact("post", "hello-world", { asOf: "2026-03-01" });
@@ -79,6 +80,18 @@ const hits = await kiln.textSearch("posts", "firing schedules");
 const { token } = await kiln.mintPreview("post", draftId);
 const draft = await kiln.preview(token);
 ```
+
+To let Kiln check that your page shows the latest change, write the artifact's
+own `id` and `updated_at` into the page's `<head>`, and leave the tag out when
+`updated_at` is missing:
+
+```ts
+const revision =
+  doc.updated_at && `<meta name="kiln-revision" content="${doc.id}@${doc.updated_at}">`;
+```
+
+A Kiln admin then approves the page's address
+([Check that the page really changed](https://github.com/The-Verscienta/kiln_cms/blob/main/docs/webhooks.md#check-that-the-page-really-changed)).
 
 Every list-shaped result is the flattened JSON:API document: each resource
 becomes its `attributes` plus `id`/`type`, with relationships reduced to

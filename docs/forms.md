@@ -367,6 +367,15 @@ site?" prompt, and clicking a link within Kiln, such as **← All forms**, asks
 *You have unsaved changes. Leave without saving?* Confirm and every unsaved
 value is lost; cancel to stay and save.
 
+**It does not ask when a temporary admin role ends.** If that role was what let
+you into the builder, the page closes at that moment and unsaved values are
+lost, so save before then. If you are an admin of the site without it, the
+builder stays open with your values. While it shows *We can't check your access
+right now. Nothing is being saved until we can, so keep this page open.*,
+nothing you type or click is taken in: wait until the notice has gone, then
+check your latest changes and click **Save**. See
+[What happens to an open page when a temporary role ends](account-administration.md#what-happens-to-an-open-page-when-a-temporary-role-ends).
+
 **Renaming a field keeps your unsaved autoresponder text.** Kiln rewrites the
 field's tokens in the stored autoresponder **Subject** and **Body** (see
 [Autoresponder tokens follow a rename](#autoresponder-tokens-follow-a-rename)),
