@@ -252,6 +252,31 @@ editor whose role hides that private field from them (a read restriction,
 see [granular-rbac.md](granular-rbac.md#per-custom-field-grants-and-read-restrictions)),
 and a create or update response omits it too.
 
+A caller below editor gets only the keys the type's fields declare. A stored
+key that no field declares is left out as well.
+
+The whole map can't be a condition for these callers. `filter[custom_fields]=…`
+and `sort=custom_fields` are a `400` `invalid_argument`, *cannot be filtered or
+sorted as a whole: use custom_filter and custom_sort*, for anyone below editor,
+and for an editor from whom any type on the site hides a field. The same goes
+for the map of a related record, as in
+`/api/json/categories?filter[posts][custom_fields]=…`. Filter by field name
+instead, as below.
+
+On `/api/json/entries` without a type filter, a caller below editor gets
+matches only from entries whose own type defines that field as public. An entry
+of any other type answers as if it had no value.
+
+**When you write,** leave out what you can't see:
+
+- An editor who sends a field hidden from them gets a `400`
+  `invalid_attribute`, *custom_fields.notes cannot be changed: outside your
+  field grant for this content type*, whatever the value.
+- A `draft_write` key that sends a value for a private field gets the error an
+  unknown field gets, *"notes" is not a defined custom field (defined fields:
+  …)*. A blank value for it is ignored.
+- What you leave out keeps its stored value.
+
 Admin-defined custom fields (see
 [extending-content.md](extending-content.md)) live in one `custom_fields`
 JSONB map, so the derived `filter[...]`/`sort=` machinery above can't reach
@@ -317,6 +342,12 @@ GET /api/json/posts?filter[locale]=en&custom_filter[price][lte]=20&custom_sort=-
     and every operand on a plugin type of another kind, compares as the
     text sent, never a `400`
     ([Filters on a plugin field type](extending-content.md#filters-on-a-plugin-field-type)).
+    The exception is a plugin type whose `graphql_kind/1` fails: `eq`,
+    `not_eq`, `in` and the range operators are a `400`, `custom field "score"
+    can't be compared by value: its field type failed to say what kind of
+    value it holds`, while `null`, `ilike`, `contains`, `starts_with` and
+    `custom_sort` still work. It is a fault in the plugin, not in the request
+    ([When it fails](extending-content.md#when-graphql_kind1-or-cast2-fails)).
     A list of a plugin's type passes each operand through the type's
     `cast/2` ([Lists of values](#lists-of-values)).
   - An operand the field could never hold (`custom_filter[email]=foo` on an
@@ -357,7 +388,7 @@ GET /api/json/posts?filter[locale]=en&custom_filter[price][lte]=20&custom_sort=-
   written it. A stored id in mixed case (`AbC…`) is not matched by these
   three: lowercase it in the stored value.
 - A **list of values** (`multiple` on a string, select, number, date, link,
-  … field, or a plugin type that takes lists) reads the same way for its items and also takes `has`,
+  user, … field, or a plugin type that takes lists) reads the same way for its items and also takes `has`,
   `has_all`, `has_none` and `count`; see [Lists of values](#lists-of-values).
 - Records without the field are excluded by every comparison (they're SQL
   `NULL`), and a record whose stored value has another JSON type simply
@@ -594,6 +625,8 @@ date-times, times, URLs, emails, phone numbers, colours or slugs
 ([extending-content.md](extending-content.md#make-a-field-hold-a-list-of-values)),
 or of a plugin's field type that takes lists
 ([Let a plugin field type take a list](extending-content.md#let-a-plugin-field-type-take-a-list)).
+A `user` field with `multiple: true` holds several people the same way, as
+their account ids (below).
 Write it as an array; read it back as the array the field stored, tidied and
 in order:
 
@@ -640,7 +673,9 @@ GET /api/json/posts?custom_filter[scores][count][gte]=2
   number `10` on an integer list, and `10` finds `10.0` on a float list. On
   a plugin type's list the operand goes through the type's `cast/2`, so
   `RED` finds a tag the type stored as `red`. An operand the field could
-  never hold is a `400` (`invalid date value`).
+  never hold is a `400` (`invalid date value`). So is one a plugin type's
+  `cast/2` fails on: `custom field "tags" can't be compared with this value:
+  its field type failed to read it`.
   A single email, color, telephone, time, slug, string, URL or select field
   tidies its `eq`, `not_eq` and `in` operands too, and also matches them as
   sent (see "Equality operands also match the value as a save stores it"
@@ -667,6 +702,13 @@ GET /api/json/posts?custom_filter[scores][count][gte]=2
 - **A single field sent an array** keeps the array's first non-blank item,
   so send one value. An object item there is refused (`must be a single
   value`).
+- **A list of people** (a `user` field, #2681) takes the operators above, with
+  an account id as the operand: `custom_filter[reviewers][has]=<user id>`. A
+  person sent twice is kept once. An id that isn't one of the site's people is
+  a `400` naming its position (`item 2 must be a person on this site`), unless
+  the record already held it. The field is always private: a caller below
+  editor never gets it in a read, and filtering by it answers as for an unknown
+  field ([Let a person field hold several people](extending-content.md#let-a-person-field-hold-several-people)).
 - **A held list** is a list field whose plugin type no longer takes lists
   ([Narrow a list field whose type stopped taking lists](extending-content.md#narrow-a-list-field-whose-type-stopped-taking-lists)).
   It is read as stored, and every `custom_filter` operator on it, `null`
@@ -720,7 +762,12 @@ curl -s -X PATCH http://localhost:4000/api/json/posts/$ID \
   types; the item's settings go under `_settings`. A write replaces the whole
   list: send the items in the order you want, and an item you leave out is
   removed. Kiln gives each item an `_id`. Send an item's `_id` back to keep
-  it; an absent, malformed or repeated `_id` gets a new one. An unknown
+  it; an absent, malformed or repeated `_id` gets a new one. A `draft_write`
+  key should send every item's `_id`, and a new UUID for an item it adds: an
+  item can hold a reference to a document the key can't read, which Kiln
+  leaves out of what it serves and puts back on the write. When it can't tell
+  which item was which, the write is refused: *has items that can't be matched
+  to the stored ones — send each item with its _id*. An unknown
   `_type` is a `400` naming the item's path and the type's item types
   (`sections[2]._type`, `item types: hero, quote`). Omitting the field keeps
   the stored list; `[]` clears it. The field's item types are defined under
@@ -1204,7 +1251,9 @@ front end handle URLs without mirroring Kiln's scheme:
 ### Managing redirects
 
 An admin can add and remove redirects over the API, for example to carry a
-migrated site's old URLs:
+migrated site's old URLs. For a whole list of them, a CSV file on the
+**Redirects** page is quicker and shows a preview first
+([Export and import redirects as CSV](seo.md#export-and-import-redirects-as-csv)).
 
 ```bash
 curl -X POST https://example.com/api/json/redirects \
@@ -1352,6 +1401,16 @@ and for GraphQL and MCP writes. The format types (`email`, `color`, …) and a
 plugin's field type decide in their own `cast/2`, so a composite such as a
 geolocation still takes an object.
 
+<a id="language-of-a-refusal"></a>
+
+**The language of a refusal.** The `detail` of a refused custom field value is
+a sentence for a person, in the request's language: the site's default locale,
+which is English unless you configured another, or the locale the path starts
+with (`PATCH /fr/api/json/pages/:id`, on a site that has `fr`). A request with
+a Kiln session cookie and no such prefix takes the language chosen in that
+session. `Accept-Language` is not read. Rely on `code` and `source`, not on the text.
+The messages `custom_filter` and `custom_where` answer with are always English.
+
 `scheduled_at` takes publish rights (an admin, or an editor on a site that lets
 editors publish). Without them, write **`proposed_publish_at`** instead: a date
 you are asking for, which publishes nothing until someone with publish rights
@@ -1372,7 +1431,10 @@ editor may set them
 ### Discovering dynamic types
 
 An entry of an admin-defined type is created on `/api/json/entries` with the
-type's `type_definition_id`. The type registry is read-only over the API:
+type's `type_definition_id`. A `PATCH` with another type's id moves the entry
+to that type, which drops some custom fields
+([Change the type of an entry](extending-content.md#change-the-type-of-an-entry)). The
+type registry is read-only over the API:
 
 | Route | Answers |
 |-------|---------|
@@ -1741,6 +1803,11 @@ curl -s -X PATCH http://localhost:4000/api/json/posts/<uuid> \
   use one, because the `400` is stored and replayed.
   [What a save meets while a field changes](extending-content.md#what-a-save-meets-while-a-field-changes)
   has the other cases.
+- **A `PATCH` whose record changes state under it writes nothing**, with or
+  without `If-Match`. If someone publishes, unpublishes or archives the record
+  in the moment between the request reading it and writing it, the answer is a
+  `404` `not_found`, as when another save gets in between. Read the record
+  again: if it is still there, look at its `state` and resend.
 - The check runs inside the write's transaction, against the row locked for
   update, so a save that lands between your request arriving and the write
   cannot slip past it.

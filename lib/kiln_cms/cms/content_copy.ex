@@ -328,9 +328,11 @@ defmodule KilnCMS.CMS.ContentCopy do
   is what this option would otherwise have broken: the visual-editing consoles
   resolved a record by slug alone and then matched the clicked block by id, so
   with shared ids a click on a French page could open — and save into — the
-  English record. Both now pin the locale (`KilnCMSWeb.PresentationLive`,
-  `KilnCMSWeb.InContextEditLive`), and the presentation console additionally
-  refuses a stega payload naming a record other than the one it loaded.
+  English record. Both now find the record through `KilnCMSWeb.VariantLookup`,
+  which honours the locale a link names and, when it names none, opens a variant
+  only if the slug has exactly one the editor can read. The presentation console
+  additionally refuses a stega payload naming a record other than the one it
+  loaded.
 
   `:role` resets every block field that role may not edit to its declared
   default, and returns which ones were reset.

@@ -1187,12 +1187,20 @@ defmodule KilnCMS.CMS.Preparations.CustomFieldQuery do
   cast to the kind, and any other kind (`:datetime` included: a plugin's
   stored date-time spelling is its own), is compared as the text sent, as
   it always was, so no operand that was answered before is refused now.
+
+  A type whose `graphql_kind/1` raises is refused (#3884): its stored value may
+  be a number, which an operand compared as text would silently never match.
   """
   @spec cast_operand(term(), map(), String.t()) :: {:ok, term()} | {:error, String.t()}
   def cast_operand(raw, definition, name) do
     case {ash_type(definition), plugin_type(definition)} do
       {nil, nil} ->
         cast_value(raw, nil, name)
+
+      {nil, :raised} ->
+        {:error,
+         "custom field #{inspect(name)} can't be compared by value: its field type failed to say " <>
+           "what kind of value it holds"}
 
       {nil, type} ->
         with {:error, _not_of_kind} <- cast_value(raw, type, name),
@@ -1207,13 +1215,15 @@ defmodule KilnCMS.CMS.Preparations.CustomFieldQuery do
   # kind compared as text. Read only where `ash_type/1` is `nil`: every core
   # type it leaves untyped, and every built-in `Kiln.FieldType`, has a
   # `:string` or composite kind, so only a plugin type gets a cast here.
+  # `:raised` when the plugin's `graphql_kind/1` failed.
   defp plugin_type(%{field_type: type} = definition) when is_atom(type) do
-    case FieldKind.item_kind_for(definition) do
-      :int -> :integer
-      :float -> :float
-      :boolean -> :boolean
-      :date -> :date
-      _text_or_composite -> nil
+    case FieldKind.item_kind(definition) do
+      {:ok, :int} -> :integer
+      {:ok, :float} -> :float
+      {:ok, :boolean} -> :boolean
+      {:ok, :date} -> :date
+      {:ok, _text_or_composite} -> nil
+      {:error, :raised} -> :raised
     end
   end
 

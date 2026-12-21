@@ -1989,20 +1989,26 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
         is_integer(max) and count > max ->
           [
             {path, type.label,
-             dgettext("errors", "can have at most %{max} %{type} items (has %{count})",
-               max: max,
+             dngettext(
+               "errors",
+               "can have at most %{count} %{type} item (has %{has})",
+               "can have at most %{count} %{type} items (has %{has})",
+               max,
                type: type.name,
-               count: count
+               has: count
              )}
           ]
 
         is_integer(min) and count < min ->
           [
             {path, type.label,
-             dgettext("errors", "needs at least %{min} %{type} items (has %{count})",
-               min: min,
+             dngettext(
+               "errors",
+               "needs at least %{count} %{type} item (has %{has})",
+               "needs at least %{count} %{type} items (has %{has})",
+               min,
                type: type.name,
-               count: count
+               has: count
              )}
           ]
 
@@ -2835,13 +2841,22 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
     cond do
       is_integer(min) and count < min ->
         {:error,
-         dgettext("errors", "needs at least %{min} items (has %{count})", min: min, count: count)}
+         dngettext(
+           "errors",
+           "needs at least %{count} item (has %{has})",
+           "needs at least %{count} items (has %{has})",
+           min,
+           has: count
+         )}
 
       is_integer(max) and count > max ->
         {:error,
-         dgettext("errors", "can have at most %{max} items (has %{count})",
-           max: max,
-           count: count
+         dngettext(
+           "errors",
+           "can have at most %{count} item (has %{has})",
+           "can have at most %{count} items (has %{has})",
+           max,
+           has: count
          )}
 
       true ->
