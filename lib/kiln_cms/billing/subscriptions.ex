@@ -66,7 +66,7 @@ defmodule KilnCMS.Billing.Subscriptions do
   provider's makes an event created in the seconds after the retrieval look
   older than the stamp, and the guard ignores it; a local clock behind makes
   the reconcile look older than an event already applied, and it is ignored
-  until the next run. The docs ask for a synchronized clock.
+  until the sweep asks about the row again, about 6 hours later. The docs ask for a synchronized clock.
 
   Deliberately unhandled: `invoice.paid` / `invoice.payment_succeeded` (a renewal
   already arrives as `subscription.updated` carrying the new period) and
@@ -236,7 +236,8 @@ defmodule KilnCMS.Billing.Subscriptions do
   the trail gets no row), `{:ignored, reason}` when there is nothing to apply
   (the provider does not know the subscription, `{:unknown_status, status}`,
   the guard's verdict, or `:erased_account`, whose row erasure settled), or
-  `{:error, reason}` for a failure to retry next run.
+  `{:error, reason}` for a failure. The sweep asks again after about 6 hours,
+  or 1 hour after a failure.
 
   Logs nothing: the same row can be ignored for the same reason on every run,
   so the sweep decides what is worth a warning (#3878). A delivered event's

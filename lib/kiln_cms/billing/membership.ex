@@ -386,6 +386,11 @@ defmodule KilnCMS.Billing.Membership do
     #   * the row is still `:incomplete` (#3878): the member may have paid, and
     #     the event that said so was lost.
     #
+    # An `:incomplete` row with NO subscription id is never here, and the sweep
+    # cannot reach it: there is nothing to ask the provider about. A member who
+    # paid while its `checkout.session.completed` was lost stays `:incomplete`
+    # until an operator resends that event.
+    #
     # The age of the last two is that of the last provider event applied, or of
     # the row's last write when none was (`:record_reconcile_check` does not
     # count as one).

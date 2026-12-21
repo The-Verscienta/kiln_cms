@@ -74,9 +74,9 @@ defmodule KilnCMS.Billing.ReconcileTest do
     })
   end
 
-  defp tier do
+  defp tier(org_id) do
     Ash.Seed.seed!(Billing.MembershipTier, %{
-      org_id: org_id(),
+      org_id: org_id,
       name: "Tier #{uniq()}",
       slug: "reconcile-tier-#{uniq()}",
       audience: @gated,
@@ -86,15 +86,16 @@ defmodule KilnCMS.Billing.ReconcileTest do
 
   # A paying row whose period ended `period_ended_hours` ago with no update.
   defp stale_member(attrs \\ %{}) do
+    org_id = Map.get(attrs, :org_id, org_id())
     {period_ended_hours, attrs} = Map.pop(attrs, :period_ended_hours, 48)
 
     Ash.Seed.seed!(
       Membership,
       Map.merge(
         %{
-          org_id: org_id(),
+          org_id: org_id,
           user_id: user().id,
-          tier_id: tier().id,
+          tier_id: tier(org_id).id,
           status: :active,
           provider_subscription_id: "sub_#{uniq()}",
           provider_customer_id: "cus_stub",
@@ -106,6 +107,34 @@ defmodule KilnCMS.Billing.ReconcileTest do
         attrs
       )
     )
+  end
+
+  defp other_org do
+    Ash.Seed.seed!(Accounts.Organization, %{
+      name: "Org #{uniq()}",
+      slug: "reconcile-org-#{uniq()}"
+    }).id
+  end
+
+  # Sweep these orgs, in this order.
+  defp only(org_ids), do: fn _all -> org_ids end
+
+  # Every id the provider is asked about is sent to the test.
+  defp answer_with(fun) do
+    test = self()
+
+    StubBillingProvider.put(:subscription, fn id ->
+      send(test, {:asked, id})
+      fun.(id)
+    end)
+  end
+
+  defp asked(acc \\ []) do
+    receive do
+      {:asked, id} -> asked([id | acc])
+    after
+      0 -> Enum.reverse(acc)
+    end
   end
 
   defp erased_member do
@@ -449,6 +478,56 @@ defmodule KilnCMS.Billing.ReconcileTest do
       assert log =~ "the check of membership #{m.id} was not saved"
     end
 
+    test "a raise while sweeping one org leaves the others swept, and the run reported" do
+      configure_billing()
+      attach_telemetry()
+      m = stale_member()
+      answer("canceled")
+
+      assert_raise RuntimeError, ~r/incomplete for orgs \["not-an-org"\]/, fn ->
+        ReconcileWorker.run(order: only(["not-an-org", org_id()]))
+      end
+
+      assert reload(m).status == :canceled
+      assert_received {:reconcile, %{checked: 1, changed: 1}}
+    end
+
+    # As a pool timeout would: the write raises instead of answering an error.
+    test "a raise while marking a row leaves the other orgs swept, and the run reported" do
+      configure_billing()
+      attach_telemetry()
+      broken = stale_member()
+      m = stale_member(%{org_id: other_org()})
+      repo = KilnCMS.Repo.get_dynamic_repo()
+
+      StubBillingProvider.put(:subscription, fn id ->
+        if id == broken.provider_subscription_id do
+          KilnCMS.Repo.put_dynamic_repo(:no_such_repo)
+          {:error, {:http_status, 404, %{}}}
+        else
+          {:ok, StubBillingProvider.subscription(id, "canceled")}
+        end
+      end)
+
+      # The database is back by the time the next org's turn comes.
+      order = fn _all ->
+        Stream.each([broken.org_id, m.org_id], fn _ -> KilnCMS.Repo.put_dynamic_repo(repo) end)
+      end
+
+      log =
+        capture_log(fn ->
+          assert_raise RuntimeError, ~r/incomplete for orgs \["#{broken.org_id}"\]/, fn ->
+            ReconcileWorker.run(order: order)
+          end
+        end)
+
+      assert log =~ "the check of membership #{broken.id} was not saved"
+      assert log =~ "billing reconcile: checked 2, changed 1"
+      assert_received {:reconcile, %{checked: 2, changed: 1, ignored: 1}}
+      assert reload(m).status == :canceled
+      assert reload(broken).reconcile_checked_at == nil
+    end
+
     test "runs on its own queue, unique, hourly by default" do
       assert ReconcileWorker.__opts__()[:queue] == :billing_maintenance
       assert ReconcileWorker.__opts__()[:unique][:period] == :infinity
@@ -626,22 +705,81 @@ defmodule KilnCMS.Billing.ReconcileTest do
       assert Enum.count(rows, &reload(&1).reconcile_checked_at) == 1
     end
 
-    test "three outages in a row end the run" do
+    test "three outages in a row in one org end its turn, not the run" do
       for _ <- 1..5, do: stale_member()
 
-      for reason <- [
-            :timeout,
-            %Req.TransportError{reason: :econnrefused},
-            {:http_status, 503, %{}}
-          ] do
-        StubBillingProvider.put(:subscription, {:error, reason})
+      reasons = [
+        :timeout,
+        %Req.TransportError{reason: :econnrefused},
+        {:http_status, 503, %{}},
+        {:http_status, 403, %{}}
+      ]
 
-        {counts, warnings} =
-          run_log(now: in_hours(24 * System.unique_integer([:positive, :monotonic])))
+      for {reason, day} <- Enum.with_index(reasons) do
+        StubBillingProvider.put(:subscription, {:error, reason})
+        {counts, warnings} = run_log(now: in_hours(24 * day))
 
         assert %{checked: 3, failed: 3} = counts
-        assert Enum.count(warnings, &(&1 =~ "stopped early")) == 1
+        refute Enum.any?(warnings, &(&1 =~ "stopped early"))
       end
+    end
+
+    test "one org's failing rows do not keep another org's row from being repaired" do
+      other = other_org()
+      stuck = for _ <- 1..3, do: stale_member().provider_subscription_id
+      repairable = stale_member(%{org_id: other})
+
+      answer_with(fn id ->
+        if id in stuck,
+          do: {:error, :timeout},
+          else: {:ok, StubBillingProvider.subscription(id, "canceled")}
+      end)
+
+      assert %{checked: 4, failed: 3, changed: 1} =
+               ReconcileWorker.run(order: only([org_id(), other]))
+
+      assert reload(repairable).status == :canceled
+    end
+
+    test "an outage costs a handful of calls, however the rows are spread" do
+      orgs = for _ <- 1..5, do: other_org()
+      for org_id <- orgs, _ <- 1..4, do: stale_member(%{org_id: org_id})
+      answer_with(fn _id -> {:error, :timeout} end)
+
+      {counts, warnings} = run_log(order: &Enum.filter(&1, fn id -> id in orgs end))
+      assert %{checked: 4, failed: 4} = counts
+      assert length(asked()) == 4
+
+      # The count is of every org, the ones the test's order left out included.
+      left = length(Accounts.list_org_ids()) - 2
+      assert [stopped] = Enum.filter(warnings, &(&1 =~ "stopped early"))
+      assert stopped =~ "with #{left} more organization(s) not reached"
+
+      # One row in each org never fills one org's three.
+      single = for _ <- 1..5, do: other_org()
+      for org_id <- single, do: stale_member(%{org_id: org_id})
+      assert %{checked: 3, failed: 3} = ReconcileWorker.run(order: only(single))
+    end
+
+    # The same orgs would be left out each time a run is cut short. Seeded, so
+    # the twenty orders are the same ones every time this test runs.
+    test "the orgs are taken in a new order on every run" do
+      by_subscription =
+        Map.new(1..4, fn _ ->
+          m = stale_member(%{org_id: other_org()})
+          {m.provider_subscription_id, m.org_id}
+        end)
+
+      answer_with(fn _id -> {:error, {:http_status, 404, %{}}} end)
+
+      orders =
+        for n <- 1..20 do
+          :rand.seed(:exsss, {n, n, n})
+          assert %{checked: 4} = ReconcileWorker.run(now: in_hours(24 * n))
+          Enum.map(asked(), &by_subscription[&1])
+        end
+
+      assert length(Enum.uniq(orders)) > 1
     end
 
     test "an answer in between, or an error about the row, does not" do

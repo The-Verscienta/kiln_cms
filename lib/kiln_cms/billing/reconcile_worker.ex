@@ -51,10 +51,22 @@ defmodule KilnCMS.Billing.ReconcileWorker do
 
   ## Stopping early
 
-  A failure that says nothing about the row it met ends the run with one
-  warning: a refused or unreadable credential, or 3 timeouts, transport
-  errors, 429s or 5xx answers in a row. Asking about the other rows would only
-  spend the run's 20 minutes on timeouts. The next run goes on from there.
+  Some failures say nothing about the row they met, and asking about the other
+  rows would only spend the run's 20 minutes on timeouts:
+
+    * a refused (401) or unreadable credential ends the run at once;
+    * an outage is a timeout, a transport error, or a 403, 408, 429 or 5xx
+      answer. 3 in a row, with no other answer in between, end the run when
+      they come from more than one organization, and only their organization's
+      turn when they all come from one. So an organization whose own rows
+      always fail stops nobody else, and a real outage costs a run 4 calls at
+      most.
+
+  Ending the run logs one warning, with how many organizations it did not
+  reach. Organizations are taken in a new random order on every run, so the
+  ones left out by a stopped run, or by the time budget, are not the same ones
+  each time. Rows not reached are still due, and first in their organization's
+  order, whenever its turn comes.
 
   ## Logging
 
@@ -71,8 +83,10 @@ defmodule KilnCMS.Billing.ReconcileWorker do
   The reads run as the billing system actor with `authorize_with: :error`: a
   lost grant raises instead of finding no stale rows. A row whose check could
   not be marked fails its org too, since an unmarked row is taken first again.
-  Each org is swept even when another fails; the job then raises, naming the
-  orgs that failed, so a failing sweep is never a quiet "checked 0".
+  An org that fails, by an error or a raise, does not keep the others from
+  being swept; the summary and the telemetry event still go out, and the job
+  then raises, naming the orgs that failed, so a failing sweep is never a quiet
+  "checked 0".
 
   ## Scheduling
 
@@ -105,7 +119,7 @@ defmodule KilnCMS.Billing.ReconcileWorker do
   # the last one still finds the rows that one marked.
   @recheck_slack_minutes 5
   @per_org 100
-  # Outages (`scope/1`) in a row that end the run.
+  # Outages (`scope/1`) in a row that end an org's turn, or the run.
   @outage_limit 3
   @rewarn_after_days 7
   # A run stops starting provider calls after this long (a provider outage
@@ -115,9 +129,9 @@ defmodule KilnCMS.Billing.ReconcileWorker do
   @counts %{checked: 0, changed: 0, unchanged: 0, ignored: 0, failed: 0, backlog: 0}
 
   # What a run carries from row to row. `warned?`: a row was newly warned
-  # about. `outages`: provider-wide failures in a row. `stopped?`: the run is
-  # over, for every org.
-  @start %{counts: @counts, warned?: false, outages: 0, stopped?: false, failed_orgs: []}
+  # about. `outages`: the org of each outage since the provider last answered.
+  # `stop`: `:org` ends the org's turn, a text the run, for that reason.
+  @start %{counts: @counts, warned?: false, outages: [], stop: nil, failed_orgs: []}
 
   @impl Oban.Worker
   def timeout(_job), do: @budget_ms + :timer.minutes(5)
@@ -129,18 +143,36 @@ defmodule KilnCMS.Billing.ReconcileWorker do
   end
 
   @doc false
-  # The sweep itself, for the worker and tests. Options: `:now`, `:per_org`
-  # and `:budget_ms`. Returns the counts; raises when an org failed.
+  # The sweep itself, for the worker and tests. Options: `:now`, `:per_org`,
+  # `:budget_ms` and `:order`, a function that puts the org ids in order.
+  # Returns the counts; raises when an org failed.
   @spec run(keyword()) :: map()
   def run(opts \\ []) do
     now = Keyword.get_lazy(opts, :now, &DateTime.utc_now/0)
     deadline = System.monotonic_time(:millisecond) + Keyword.get(opts, :budget_ms, @budget_ms)
     per_org = Keyword.get(opts, :per_org, @per_org)
 
-    acc =
-      Enum.reduce_while(KilnCMS.Accounts.list_org_ids(), @start, fn org_id, acc ->
-        acc = sweep_org(org_id, now, per_org, deadline, acc)
-        if acc.stopped?, do: {:halt, acc}, else: {:cont, acc}
+    org_ids = KilnCMS.Accounts.list_org_ids()
+    # Random, so no org is always behind one that uses the run up.
+    order = Keyword.get(opts, :order, &Enum.shuffle/1)
+
+    {acc, _left} =
+      org_ids
+      |> order.()
+      |> Enum.reduce_while({@start, length(org_ids)}, fn org_id, {acc, left} ->
+        acc = sweep_org(org_id, now, per_org, deadline, %{acc | stop: nil})
+        left = left - 1
+
+        if is_binary(acc.stop) do
+          Logger.warning(
+            "billing reconcile: stopped early, with #{left} more organization(s) " <>
+              "not reached. #{acc.stop}"
+          )
+
+          {:halt, {acc, left}}
+        else
+          {:cont, {acc, left}}
+        end
       end)
 
     report(acc)
@@ -153,24 +185,22 @@ defmodule KilnCMS.Billing.ReconcileWorker do
   end
 
   defp sweep_org(org_id, now, per_org, deadline, acc) do
-    case due(org_id, now, per_org) do
-      {:ok, memberships, backlog} ->
-        acc = update_in(acc.counts.backlog, &(&1 + backlog))
-        Enum.reduce_while(memberships, acc, &step(&1, &2, now, deadline))
-
-      {:error, error} ->
-        Logger.error("billing reconcile failed for org #{org_id}: #{inspect(error)}")
-        fail_org(acc, org_id)
-    end
+    {memberships, backlog} = due(org_id, now, per_org)
+    acc = update_in(acc.counts.backlog, &(&1 + backlog))
+    Enum.reduce_while(memberships, acc, &step(&1, &2, now, deadline))
+  rescue
+    # One org must not stop the others; the job raises for it at the end.
+    error ->
+      Logger.error("billing reconcile failed for org #{org_id}: #{inspect(error)}")
+      fail_org(acc, org_id)
   end
 
   defp step(membership, acc, now, deadline) do
     if System.monotonic_time(:millisecond) > deadline do
-      Logger.warning("billing reconcile: time budget spent; the rest waits for the next run")
-      {:halt, %{acc | stopped?: true}}
+      {:halt, %{acc | stop: "The time budget is spent."}}
     else
       acc = check_row(membership, now, acc)
-      {if(acc.stopped?, do: :halt, else: :cont), acc}
+      {if(acc.stop, do: :halt, else: :cont), acc}
     end
   end
 
@@ -199,9 +229,7 @@ defmodule KilnCMS.Billing.ReconcileWorker do
           ]
       )
 
-    {:ok, memberships, backlog(length(memberships), per_org, before, filter, opts)}
-  rescue
-    error -> {:error, error}
+    {memberships, backlog(length(memberships), per_org, before, filter, opts)}
   end
 
   # A count takes no `authorize_with` and cannot tell a refusal from none; the
@@ -234,19 +262,19 @@ defmodule KilnCMS.Billing.ReconcileWorker do
 
   defp check_row(membership, now, acc) do
     answer = ask(membership)
-    acc = count_outage(acc, answer.scope)
-    stop? = answer.scope == :credentials or acc.outages >= @outage_limit
+    outages = if answer.scope == :outage, do: [membership.org_id | acc.outages], else: []
+    stop = stop(answer, outages)
 
     # The failure that ends the run gets the run's one warning, not the row's.
-    warn? = not stop? and warn?(membership, answer, now)
+    warn? = not is_binary(stop) and warn?(membership, answer, now)
     if answer.message, do: Logger.log(if(warn?, do: :warning, else: :debug), answer.message)
-    if stop?, do: Logger.warning("billing reconcile: stopped early. " <> stop_reason(answer))
 
     acc = %{
       acc
       | counts: tally(acc.counts, answer.count),
         warned?: acc.warned? or warn?,
-        stopped?: stop?
+        outages: outages,
+        stop: stop
     }
 
     case mark(membership, answer.outcome, warn?, now) do
@@ -255,8 +283,18 @@ defmodule KilnCMS.Billing.ReconcileWorker do
     end
   end
 
-  defp count_outage(acc, :outage), do: %{acc | outages: acc.outages + 1}
-  defp count_outage(acc, _scope), do: %{acc | outages: 0}
+  # Whether this answer ends the org's turn or the run ("Stopping early" in the
+  # moduledoc).
+  defp stop(%{scope: :credentials, detail: detail}, _outages),
+    do: "No membership can be checked until this is fixed: #{detail}"
+
+  defp stop(%{detail: detail}, outages) when length(outages) >= @outage_limit do
+    if outages |> Enum.uniq() |> length() > 1,
+      do: "The provider failed #{length(outages)} times in a row, the last: #{detail}",
+      else: :org
+  end
+
+  defp stop(_answer, _outages), do: nil
 
   defp warn?(_membership, %{message: nil}, _now), do: false
 
@@ -293,6 +331,16 @@ defmodule KilnCMS.Billing.ReconcileWorker do
           :error
         end
     end
+  rescue
+    # Not every database failure comes back as an error: waiting for a
+    # connection raises. The other rows, and the other orgs, still get theirs.
+    error ->
+      Logger.error(
+        "billing reconcile: the check of membership #{membership.id} was not saved: " <>
+          inspect(error)
+      )
+
+      :error
   end
 
   # The row was deleted since it was read: nothing left to mark.
@@ -368,10 +416,11 @@ defmodule KilnCMS.Billing.ReconcileWorker do
   end
 
   # Whether a failure is about the row, or about the provider as a whole: the
-  # credentials (`:credentials`), or its availability (`:outage`).
-  defp scope({:http_status, status, _body}) when status in [401, 403], do: :credentials
+  # credentials (`:credentials`), or, probably, its availability (`:outage`).
+  defp scope({:http_status, 401, _body}), do: :credentials
 
-  defp scope({:http_status, status, _body}) when status in [408, 429] or status >= 500,
+  # A 403 may be about one subscription, so it takes a few to stop anything.
+  defp scope({:http_status, status, _body}) when status in [403, 408, 429] or status >= 500,
     do: :outage
 
   defp scope({:http_status, _status, _body}), do: :row
@@ -386,14 +435,6 @@ defmodule KilnCMS.Billing.ReconcileWorker do
   # wording, which never echoes a response body.
   defp describe(%{__exception__: true} = error, :row), do: Exception.message(error)
   defp describe(reason, _scope), do: Billing.describe_error(reason)
-
-  defp stop_reason(%{scope: :credentials, detail: detail}),
-    do: "No membership can be checked until this is fixed: #{detail}"
-
-  defp stop_reason(%{detail: detail}) do
-    "#{@outage_limit} provider failures in a row; the rest waits for the next run. " <>
-      "The last one: #{detail}"
-  end
 
   # An org can fail more than once: every one of its rows may refuse its mark.
   defp fail_org(%{failed_orgs: [org_id | _]} = acc, org_id), do: acc
