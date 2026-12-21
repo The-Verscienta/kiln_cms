@@ -791,7 +791,7 @@ curl -s 'http://localhost:4000/api/json/posts' \
   renew itself: `POST /api/keys/rotate` with the key as the bearer returns a
   fresh key of the same account, scope and name and revokes the old one. See
   [headless-consumer-guide.md](headless-consumer-guide.md#keeping-the-key-alive-self-rotation).
-- A key can be **bound to its own networks** (#2494): the **Networks** box at
+- A key can be **bound to its own networks** (#2494): the **Allowed networks (optional)** box at
   `/editor/api-keys` takes the addresses or CIDR ranges of the server that
   will use it, one per line (`198.51.100.0/24`, `2001:db8::/48`), up to 100.
   Leave it empty and the key works from anywhere, as before. The ranges are
@@ -1269,7 +1269,10 @@ curl -s "http://localhost:4000/api/content/post/$POST_ID/revisions?limit=10" \
   revision, which the response carries:
   `{"data": {"id", "type", "state", "restored_version_id", "revision": {…}}}`.
   A restore that cannot land (a category or media item deleted since that
-  version) answers `422` `restore_failed`, naming the field.
+  version) answers `422` `restore_failed`, naming the field. A restore does not
+  bring back every custom field value: which ones it leaves out is in
+  [Comparing and restoring versions](working-copy.md#comparing-and-restoring-versions),
+  and the response doesn't list them, so compare `custom_fields` afterwards.
 - **A restore that loses a race is refused whole.** The route reads the
   document and restores onto what it read, and the restore only lands while
   the row still has that read's `lock_version` and workflow `state` (#2532).
@@ -1869,7 +1872,9 @@ Notable properties:
 - `custom_fields` is **open**, and nothing in it is `required`: a definition
   added after a document was last saved has no stored value and publishing does
   not invent one, while a point-in-time read (`?as_of=`) serves the values
-  stored at that instant — which may include fields since removed;
+  stored at that instant under the names their fields had then, so a renamed
+  field appears under its old name. A field deleted since is left out
+  ([Custom fields in a historical read](point-in-time.md#custom-fields-in-a-historical-read));
 - a `range` custom field keeps one merged object (`min` / `max`, each a
   number or a `YYYY-MM-DD` date) for generators that read only `properties`,
   and adds an `anyOf` beside it: number bounds, date bounds (each object
@@ -2246,9 +2251,11 @@ search, semantic search and autocomplete stay published-only, and GraphQL and
 caching. A token is read on `GET`/`HEAD` only: a write ignores it and is
 authorized as before. On the artifact and visual-editing routes the URL must
 name the token's record: its type, its slug (the live one or the one its
-working copy holds) and, when `?locale=` is given, its locale. `?locale=` is
-validated as on the published read (`400 unsupported_locale`); the fallback
-options have no chain to walk, since the token names one variant.
+working copy holds) and, when `?locale=` is given, its locale. The artifact
+route validates `?locale=` as on the published read (`400 unsupported_locale`);
+the visual-editing route answers any locale that is not the document's with
+`404 invalid_preview`. The fallback options have no chain to walk, since the
+token names one variant.
 
 JSON:API includes of held **to-many** links (tags, curated related content)
 show the live set; the artifact body shows the working copy's.
@@ -3532,7 +3539,9 @@ widget details on a sign-in's `challenge_required`
 
 You get it from the headless sign-in, fired-artifact (`not_found` /
 `artifact_compiling`), related-content, provenance, form-schema and
-form-submission, visual-editing, media-upload ([§ Upload errors](#upload-errors)),
+form-submission, visual-editing (`not_found`, `ambiguous_locale`,
+`invalid_preview`, `temporarily_unavailable`;
+[which language you get](visual-editing-bridge.md#which-language-you-get)), media-upload ([§ Upload errors](#upload-errors)),
 version-history (`unauthenticated`, `invalid_id`, `invalid_cursor`,
 `forbidden`, `not_found`, `restore_failed`, `invalid_state_transition`), schema
 (`invalid_format`, `invalid_package`, `invalid_type`), key-rotation

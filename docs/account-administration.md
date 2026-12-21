@@ -164,13 +164,16 @@ Anyone who can reach the console (editor or admin on the site) can do this.
    its grant line.
 3. If your tier will drop to viewer or no access, which ends your use of the
    console, the box also says "Your access to this console ends at
-   2026-11-14 17:00 UTC."
+   2026-11-14 17:00 UTC." Save your work before then: pages you have open
+   [close at that moment](#what-happens-to-an-open-page-when-a-temporary-role-ends).
 
 ### When the badge looks wrong
 
-- **The badge still shows a tier whose grant has expired.** The page worked it
-  out when it loaded. Reload it. The policies stopped honoring the grant the
-  moment it expired, whatever the page still says.
+- **Someone else's badge still shows a tier whose grant has expired.** The page
+  worked it out when it loaded. Reload it. The policies stopped honoring the
+  grant the moment it expired, whatever the page still says. (When your own
+  temporary role ends, the page
+  [reloads or closes by itself](#what-happens-to-an-open-page-when-a-temporary-role-ends).)
 - **A standing viewer with an admin grant doesn't appear under the *Admin*
   filter.** The **Standing role** filter matches the stored role, not the
   badge, and says so under the select: "Matches the stored role; a temporary
@@ -185,7 +188,8 @@ Anyone who can reach the console (editor or admin on the site) can do this.
 A console page someone lacks the role for sends them to `/access-denied`, a
 page answered with `403`, rather than to the home page with a passing message.
 It says which role the page needs, what their own role on this site is, and
-whom to ask:
+whom to ask. Someone whose temporary role ended while the page was open also
+sees "Your temporary access has ended.":
 
 - The heading reads "This page needs editor access", "This page needs admin
   access" or "This page needs platform admin access". Platform admin pages are
@@ -335,8 +339,9 @@ disagree. `Scoping.tier_changes/2` lists the changes ahead as live grants
 expire, as `[{expires_at, tier_after}]`, and `[]` when nothing is due to
 change. The `*_for_membership/3` twins take a membership the page has just
 read (`nil` for none on that org), so a re-read after a write shows what the
-write left rather than the policy checks' memo. They are for display only; no
-policy calls them. `KilnCMSWeb.RoleDisplay` renders all of this (`role_summary/1`,
+write left rather than the policy checks' memo. No policy calls any of these.
+An open console page uses `tier_changes/2` to know when to check its reader
+again (`KilnCMSWeb.RoleExpiry`). `KilnCMSWeb.RoleDisplay` renders all of this (`role_summary/1`,
 `role_label/1`, `platform_access/1`, `site_access/2`); use it rather than
 re-deriving a tier in a template.
 
@@ -367,6 +372,62 @@ not depend on it — see above. Both resources grant
 `AshOban.Checks.AshObanInteraction` as an **unconditional** bypass, like
 `KilnCMS.Accounts.Token`: the scheduler *reads* the rows before any worker writes,
 and a grant scoped to the write action leaves that read filtered to nothing.
+
+### What happens to an open page when a temporary role ends
+
+A console page that was opened with a temporary role is checked again at the
+moment the role ends, whether or not anyone touches it. It doesn't wait for the
+hourly sweep.
+
+| The person's own role | What the open page does |
+| --- | --- |
+| May not open the page | Goes to the access-denied page with "Your temporary access has ended." It doesn't ask about unsaved changes, and they are lost. |
+| May still open it | Reloads itself within a second or two and shows what the remaining role may see. |
+| May still open it, and the page is one that holds unsaved work (below) | Stays open with the unsaved work the remaining role may still save. If that role may not edit what is open, it goes to the access-denied page. |
+
+A page that needs a platform admin (Team, Accounts, Billing, Mail, API keys,
+Backups, System and the instance security log) closes when a temporary platform
+role ends, also for someone who is still an admin of the site.
+
+These pages stay open with unsaved work:
+
+- **The content editor.** The text stays. A value typed into a field that only
+  the ended role could change is dropped, and an open picker, version
+  comparison or restore preview closes. A related record's card keeps its edits
+  if the person may still edit that record.
+- **The SEO bulk editor.** Rows with unsaved edits stay, with the edits the
+  person may still save. With none left, the page reloads.
+- **The form builder, the in-context editor and the Presentation console.** The
+  unsaved edits stay.
+
+Work that matters should be saved before the role ends. The person finds the
+time under [Check your own access](#check-your-own-access). To give them longer,
+a standing admin ends the temporary role and grants a new one; their open pages
+then reconnect under the new role.
+
+**When Kiln can't tell whether the person may stay**, for example because the
+database is not answering, the page stays as it is and says "We can't check
+your access right now. Nothing is being saved until we can, so keep this page
+open." It asks again every few seconds. Nothing is saved or loaded meanwhile,
+and no upload starts.
+
+- In the content editor, what is typed during the wait is kept and saved once
+  access is confirmed
+  ([When the editor cannot check your access](working-copy.md#when-the-editor-cannot-check-your-access)).
+- On any other page, what is typed during the wait isn't taken in, and it may
+  disappear from the screen. Wait until the notice has gone, then check your
+  latest edits and make them again where needed.
+- With no answer after one minute in the content editor, or ten minutes on any
+  other page, the page reconnects. Unsaved work on those other pages can be
+  lost then.
+
+The server log has a line for each time a page that holds unsaved work could
+not be checked: "KilnCMSWeb.ContentEditorLive could not be judged again after a
+role ended", with the page's own module name. If it repeats, look at the
+database.
+
+For a plugin's own console pages, see *Plugin console pages when a temporary
+role ends* in [plugin-extensibility.md](plugin-extensibility.md).
 
 ## Audiences
 
@@ -519,7 +580,8 @@ but never confirmed (step 5) treats everything on that account as set up by a
 stranger, because it may have been: whoever registered the address first could
 sign in with their own password, and an admin may since have raised the
 account's role or minted it a key. A password reset finished on such an
-account, and a magic-link sign-in to one, do the same
+account, and a sign-in to one with a magic link or through the deployment's
+single sign-on, do the same
 ([Confirming an address](#confirming-an-address)). In the same write as the
 new password, the takeover:
 
@@ -550,8 +612,8 @@ admin who minted an API key for the account mints a new one under **API keys**
 if it is still wanted; the old key stays listed as revoked.
 
 The security log of the site the page was opened on records *Second factor
-removed* and *Passkey removed* (with `via` `invitation`, `password_reset` or
-`magic_link`) and *API key revoked*, each with no person
+removed* and *Passkey removed* (with `via` `invitation`, `password_reset`,
+`magic_link` or `sso`) and *API key revoked*, each with no person
 ([The security log](security-events.md)). Identity links and push devices are
 removed without an entry.
 
@@ -1493,8 +1555,9 @@ You hear about a registration once the applicant has confirmed their address,
 because that is when it can be approved. Registering alone tells nobody.
 
 1. The applicant confirms their address: by the confirmation link, by
-   resetting their password, or by accepting an invitation with a password.
-   A magic-link sign-in does not confirm an address, so it does not count.
+   resetting their password, by signing in with a magic link or through the
+   deployment's single sign-on, or by accepting an invitation with a password
+   ([Confirming an address](#confirming-an-address)).
    A new account from the site's own single sign-on arrives confirmed, so on
    a site that [holds those](#hold-new-single-sign-on-accounts-too) the
    admins are told as soon as it is created.
@@ -1766,13 +1829,15 @@ alias KilnCMS.Accounts.Registrations
 admin = Accounts.get_user_by_email!("you@example.com", authorize?: false)
 site = Accounts.default_org_id()
 
-# Turn approval on for the site.
+# Turn approval on for the site. The other switches go back to their
+# defaults if you leave them out (see `save_site_registration/2` below).
 {:ok, _row} = KilnCMS.CMS.save_site_registration(%{approval_required: true}, actor: admin, tenant: site)
 
 # The first page of the queue: 50 rows, oldest first.
 {:ok, %{entries: entries, more?: more?}} = Registrations.page(site, actor: admin)
 #=> entries: [%{membership: %OrgMembership{status: :pending}, email: "new@example.com",
-#              name: nil, confirmed?: true, erased?: false, registered_at: ~U[...]}, ...]
+#              name: nil, confirmed?: true, erased?: false, erases?: false, expired?: false,
+#              registered_at: ~U[...]}, ...]
 
 [entry | _] = entries
 Accounts.approve_registration(entry.membership, %{}, actor: admin)
@@ -1781,8 +1846,12 @@ Accounts.approve_registration(entry.membership, %{}, actor: admin)
 
 - `Registrations.page/2` takes `:status` (`:pending`, the default, or
   `:rejected`), `:confirmed` (`true` or `false` for only confirmed or only
-  unconfirmed applicants; both when omitted), `:limit` (default 50) and
-  `:after` (the last entry of the previous page). `Registrations.queue/2` returns the first page as a list,
+  unconfirmed applicants; both when omitted), `:limit` (default 50),
+  `:after` (the last entry of the previous page) and `predict_erasure: true`,
+  which sets each entry's `erases?` to whether rejecting it would erase the
+  account now (`false` without the option). An entry's `expired?` is true for
+  a registration the site's expiry rejected.
+  `Registrations.queue/2` returns the first page as a list,
   and `Registrations.pending_count/2` counts waiting rows up to 100 (it takes `:confirmed` too). A caller
   who is not an admin of the site gets `{:error, %Ash.Error.Forbidden{}}`
   from `page/2`, never an empty queue.
@@ -1813,12 +1882,24 @@ Accounts.approve_registration(entry.membership, %{}, actor: admin)
   carries `:settings_unavailable` on a refused sign-up and `:not_approved` on
   a refused paid-membership start.
 - `save_site_registration/2` also takes `approval_for_site_sso`, the
-  [single sign-on switch](#hold-new-single-sign-on-accounts-too), and
-  `rejected_accounts` (`:keep`, the default, or `:erase_unconfirmed`).
-  `KilnCMS.Accounts.RegistrationPolicy.settings/1` reads all three as
+  [single sign-on switch](#hold-new-single-sign-on-accounts-too),
+  `rejected_accounts` (`:keep`, the default, or `:erase_unconfirmed`) and
+  `expire_unconfirmed_after_days` (1 to 365, or `nil`, the default, for never;
+  [the expiry](#turn-away-unconfirmed-registrations-automatically)).
+  Leave one of the first three out and it goes back to its default; the
+  expiry stays as it was unless you name it. To change one setting and keep
+  the rest, read the row with
+  `KilnCMS.CMS.list_site_registration/1` and call
+  `KilnCMS.CMS.update_site_registration/3` on it. A temporary admin can't
+  change the expiry with either ("can only be changed by a standing admin — a
+  temporary admin cannot turn registrations away automatically"), and with
+  `save_site_registration/2` must pass the stored number to change anything
+  else.
+  `KilnCMS.Accounts.RegistrationPolicy.settings/1` reads all four as
   the system, `{:ok, %{approval_required: boolean, approval_for_site_sso:
-  boolean, rejected_accounts: :keep | :erase_unconfirmed}}` (`false`, `false`
-  and `:keep` for a site with no row) or `{:error, :unavailable}`. Rejecting
+  boolean, rejected_accounts: :keep | :erase_unconfirmed,
+  expire_unconfirmed_after_days: pos_integer | nil}}` (`false`, `false`,
+  `:keep` and `nil` for a site with no row) or `{:error, :unavailable}`. Rejecting
   reads it too, and there an unreadable row means keep.
 - A write that would attach something to an erased account (a membership, a
   paid membership `:start` or `:comp`, an API key, or one of the three
@@ -1853,7 +1934,9 @@ Accounts.approve_registration(entry.membership, %{}, actor: admin)
   ([Reject many registrations at once](#reject-many-registrations-at-once)):
   `mode` is `{:ids, membership_ids}` or `{:unconfirmed_older_than, days}`
   (1 to 365; any other mode raises `ArgumentError`). Options: `:context`,
-  and `erase?: true` to ask for the erasure of unconfirmed accounts. It
+  `erase?: true` to ask for the erasure of unconfirmed accounts, and
+  `:erase_ids`, a list of membership ids: when given, only those rows may be
+  erased, whatever `erase?` allows. It
   returns `{:ok, %{rejected: n, erased: e, kept:
   k, skipped: s, erasure_refused: r, more?: boolean}}`, or `{:error,
   %Ash.Error.Forbidden{}}` with nothing rejected for anyone but a standing
@@ -1908,6 +1991,11 @@ different (#2594):
   link before confirming therefore loses the password they chose; the
   confirmation link is the way to confirm and keep it. A magic link to a
   **confirmed** account signs in and changes nothing.
+- **A single sign-on sign-in** through the deployment's provider (`OIDC_*`)
+  takes an unconfirmed account over as a magic link does: the provider vouches
+  for the address, not for whoever registered it. A site's own provider
+  refuses the account instead
+  ([Per-site providers](sso.md#per-site-providers)).
 - **Accepting an invitation** with a password over an unconfirmed account
   takes it over as well ([Invite someone to a site](#invite-someone-to-a-site)).
 
@@ -1917,8 +2005,10 @@ these it was ([The security log](security-events.md)).
 ### Confirmation emails sent again
 
 The confirmation email goes out once, when the account is registered, and its
-link lasts 3 days. A signed-in applicant whose registration is waiting can ask
-for another from **Your account**
+link lasts 3 days. A signed-in applicant whose registration is waiting, or was
+turned away by the site's
+[expiry](#turn-away-unconfirmed-registrations-automatically), can ask for
+another from **Your account**
 ([What an applicant can do while they wait](#what-an-applicant-can-do-while-they-wait)).
 The new mail is the same as the first, branded for the site the page was
 opened on, and ends "If you didn't create this account, you can ignore this
@@ -3018,7 +3108,8 @@ The page says why, and in each case nothing has changed:
   sessions being used at that moment rather than failing, and each of those
   two steps may take up to two minutes; past that the whole sign-out is undone.
 - "You don't have permission to sign everyone out on every site." Your platform
-  admin role, or its temporary grant, ended after you opened the page.
+  admin role ended just as you confirmed. Normally the page closes by itself
+  when the role ends.
 - "Nobody was signed out. Try again." Anything else.
 
 ### From code
@@ -3056,8 +3147,11 @@ It is not on JSON:API, GraphQL or MCP.
 A site admin can limit the console and every sign-in page on the site to a
 list of IP addresses and ranges, such as an office or a VPN, at **Configure →
 Sign-in & access → Admin allowlist** (`/editor/admin-allowlist`). Members and
-apps that sign people in are restricted too while the list is on. The full
-guide, including how an operator gets admins back in after a lock-out, is
+apps that sign people in are restricted too while the list is on, unless the
+admin turns **Also restrict sign-in** off. A change that turns the list on or
+narrows it applies only once an admin confirms it from an address on the new
+list. The full guide, including how an operator gets admins back in after a
+lock-out, is
 [Restricting sign-in to your networks](admin-allowlist.md).
 
 ## Human verification at sign-in
@@ -3069,6 +3163,82 @@ attempts. It is set for the whole installation with environment variables, not
 per site, so there is no console page for it. Passkeys, sign-in links,
 password reset, two-factor codes, single sign-on and invitations never ask for
 one. See [Human verification](human-verification.md).
+
+## Give an app or service an API key
+
+An app, a build or a monitor signs in with an API key instead of a person's
+password. A key acts as the account you pick and never asks for a second
+factor, so keep it to what the app needs, including where it may be used from
+(#2494).
+
+You need the platform admin role. While the
+[console shares an origin](#while-the-console-shares-an-origin), creating keys
+is off.
+
+1. Open **API keys** under **Operations** in the sidebar (`/editor/api-keys`).
+2. Under **Create a key**, enter a **Name** you will recognize later, such as
+   `marketing-site`.
+3. In **Acts as**, pick the account whose access the key gets. It starts on
+   you; for an app that only reads public content, pick a viewer account.
+4. Pick **Expires in** (30 days, 90 days or 1 year) and **Access**:
+   *Read-only (delivery)*, *Read + write (MCP authoring)* or *Drafts only
+   (headless service)*. What each may do is in
+   [API keys](api.md#api-keys-third-party-access).
+5. In **Allowed networks (optional)**, enter the addresses the app calls from,
+   one IPv4 or IPv6 address or range per line, for example `203.0.113.7` or
+   `198.51.100.0/24`. If the server has both IPv4 and IPv6, list both. Leave
+   the box empty and the key works from anywhere.
+6. Click **Create key** and copy the key from the box at the top: "Copy this
+   key now — it won't be shown again."
+
+The key is in the table under **Keys**. One bound to networks shows how many,
+for example "1 network"; hover over it to read them. **Last used** says
+*Never* until the app calls, then the date, recorded at most once an hour.
+
+**The networks can't be changed later.** If the app moves, create a new key
+with the new networks, give it to the app, and click **Revoke** on the old
+one. A drafts-only key that rotates itself keeps its networks.
+
+**Behind a proxy, check the address first.** Kiln compares the networks with
+the address it resolves for the request. If neither `TRUSTED_PROXIES` nor
+`CLIENT_IP_HEADER` is set, every request seems to come from the proxy, and a
+bound key is refused everywhere
+([Client addresses and rate limiting](deploy-platforms.md#client-addresses-and-rate-limiting)).
+
+**What a refused caller sees.** From any other address the key gets the answer
+a made-up key gets, so nobody who stole it learns why it fails:
+
+```console
+$ curl -i https://cms.example.com/api/locales \
+    -H "accept: application/json" -H "authorization: Bearer $KILN_API_KEY"
+HTTP/1.1 401 Unauthorized
+content-type: application/json; charset=utf-8
+
+{"error":"Unauthorized"}
+```
+
+A client that doesn't ask for JSON gets the plain text `Unauthorized`.
+
+If a key that should work gets this, look for **API key refused outside its
+networks** in the [security log](security-events.md) of the one site the key's
+owner is a member of, or of the default site if they belong to none or
+several. It names the key and gives the address the request came from, at most
+once per key in 15 minutes. No such entry in that time means the key is wrong,
+revoked or expired instead.
+
+What can go wrong when you create one:
+
+| Message | Meaning |
+|---|---|
+| "`<entry>` is not an IP address or range." | A typo, or a host name. Only addresses and ranges work. |
+| "`<entry>` is too broad: use at least /8 for IPv4 or /16 for IPv6." | The range takes in a large part of the internet. |
+| "`<entry>` includes loopback (127.0.0.0/8 or ::1), which can't be listed." | Behind an undeclared proxy on the same machine every request comes from loopback, so it would let everyone in. |
+| "A key can be limited to at most 100 networks." | Use ranges. |
+| "Couldn't create that key. A drafts-only key needs a name and an owner who is not an editor or admin." | Pick a viewer account in **Acts as**. |
+
+**Operators, before rolling back** to a release without this feature: that
+release ignores the networks, and a bound key works from anywhere again.
+Revoke such keys first if the limit matters.
 
 ## Removing an account
 
@@ -3204,7 +3374,8 @@ someone on the site's roster, and an erased account is on none. So a document
 whose `:user` field names them keeps the stored value, but its next save that
 changes its custom fields is refused with "must be a person on this site", the
 same as for a member removed from the site. Pick someone else in the field, or
-clear it, and save again.
+clear it, and save again. A field that holds several people is not refused: the
+person stays in the list as *Unavailable* until an editor removes them.
 
 ## The last admin
 

@@ -60,6 +60,7 @@ defmodule KilnCMS.Accounts.Changes.AnonymizeUser do
   alias KilnCMS.Accounts.AccountLock
   alias KilnCMS.Accounts.OrgMembership
   alias KilnCMS.Accounts.User
+  alias KilnCMS.AfterCommit
   alias KilnCMS.History
 
   # The plaintext columns too: a row the backfill has
@@ -270,6 +271,9 @@ defmodule KilnCMS.Accounts.Changes.AnonymizeUser do
   # drops a forced change equal to `changeset.data`, and a caller holding a struct
   # read before the grant existed has `granted_role: nil` there — so `nil` → `nil`
   # was "no change" and the column kept its grant.
+  #
+  # Ending a grant drops the account's sockets. That is captured and let go: the
+  # erasure's own eviction does it, once this transaction has committed.
   defp clear_account_grant(user) do
     require Ash.Query
 
@@ -277,14 +281,17 @@ defmodule KilnCMS.Accounts.Changes.AnonymizeUser do
     # (or the staging scrub). The person being erased owns these rows, so no
     # admin actor would be admitted to them, and the filter pins every row to
     # this user's id.
-    KilnCMS.Accounts.User
-    |> Ash.Query.filter(id == ^user.id and not is_nil(granted_role))
-    |> Ash.bulk_update!(:expire_role_grant, %{},
-      authorize?: false,
-      strategy: [:atomic, :atomic_batches, :stream],
-      return_records?: false,
-      return_errors?: true
-    )
+    AfterCommit.capture(fn ->
+      KilnCMS.Accounts.User
+      |> Ash.Query.filter(id == ^user.id and not is_nil(granted_role))
+      |> Ash.bulk_update!(:expire_role_grant, %{},
+        authorize?: false,
+        context: AfterCommit.context(),
+        strategy: [:atomic, :atomic_batches, :stream],
+        return_records?: false,
+        return_errors?: true
+      )
+    end)
   end
 
   # The account's row `FOR UPDATE`, first of the erasure's own steps (#2774).

@@ -850,7 +850,7 @@ public indirect enum Block: Codable, Hashable, Sendable {
 /// A published `Recipe` as fired to the `:json` surface.
 public struct RecipeDocument: Codable, Hashable, Sendable {
     public let blocks: [Block]
-    /// Admin-defined custom fields (`KilnCMS.CMS.FieldDefinition`). Open: a point-in-time read (`?as_of=`) serves the values stored at that instant, which may include fields since removed from the registry.
+    /// Admin-defined custom fields (`KilnCMS.CMS.FieldDefinition`). Open: a point-in-time read (`?as_of=`) serves the values stored at that instant under the names their fields had then. A field removed since is left out.
     public let customFields: CustomFields
     /// Plain-text renditions of the `:text` custom fields marked `deliver_plain`: the stored value with its HTML tags removed, entities decoded and whitespace collapsed (to one line, unless the field keeps its breaks). `null` where the record holds no value.
     public let customFieldsPlain: CustomFieldsPlain?

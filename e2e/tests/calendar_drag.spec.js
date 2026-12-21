@@ -91,7 +91,7 @@ test.describe("calendar rescheduling", () => {
       // The announcement is the server talking, not the optimistic client move:
       // the hook drops the chip into the new cell before pushing, so asserting
       // only on position would pass even if the push never landed.
-      await expect(page.locator('[role="status"]')).toContainText(/^Moved/);
+      await expect(page.getByRole("status")).toContainText(/^Moved/);
       await expect(chipFor(page, title)).toHaveAttribute("data-event-date", isoDate(moved));
 
       // And it was written, not just re-rendered.
@@ -123,7 +123,7 @@ test.describe("calendar rescheduling", () => {
       await chip.getByRole("link").focus();
       await page.keyboard.press("ArrowRight");
 
-      await expect(page.locator('[role="status"]')).toContainText(/^Moved/);
+      await expect(page.getByRole("status")).toContainText(/^Moved/);
       await expect(chipFor(page, title)).toHaveAttribute("data-event-date", isoDate(moved));
 
       await page.reload();

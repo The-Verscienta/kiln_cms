@@ -102,6 +102,47 @@ defmodule KilnCMSWeb.ContentEditorConflictTest do
     assert CMS.get_page!(page.id, actor: editor).title == "Draft in flight"
   end
 
+  # Save on a draft goes through `:update`, whose `lock_version` a publish does
+  # not move: the row's state is what tells the held draft from the live page.
+  describe "a publish landing before an explicit Save" do
+    for {name, from} <- [draft: :draft, "record in review": :in_review] do
+      test "shows the banner on a #{name}, keeps the typed text and writes nothing",
+           %{conn: conn} do
+        editor = authed_user(:editor)
+        admin = admin()
+        page = CMS.create_page!(%{title: "Before", slug: slug()}, actor: editor)
+
+        page =
+          if unquote(from) == :in_review,
+            do: CMS.submit_page_for_review!(page, %{}, actor: editor),
+            else: page
+
+        lv = open(conn, editor, page)
+        {:ok, live} = CMS.publish_page(page, %{}, actor: admin)
+
+        type_title(lv, "My unsaved words")
+
+        lv
+        |> form("#page-editor")
+        |> render_submit(%{"form" => %{"unpublish_at" => "2099-01-01T00:00:00Z"}})
+
+        assert has_element?(lv, ~s(#edit-conflict[role="alert"]), "Someone else saved changes")
+        assert has_element?(lv, "#edit-conflict button", "Reload latest")
+        assert has_element?(lv, ~s(button[type="submit"][disabled]))
+
+        assert has_element?(
+                 lv,
+                 ~s(#page-editor input[name="form[title]"][value="My unsaved words"])
+               )
+
+        stored = reload(live)
+        assert stored.state == :published
+        assert stored.title == "Before"
+        assert is_nil(stored.unpublish_at)
+      end
+    end
+  end
+
   test "a concurrent save surfaces a conflict banner and Reload recovers", %{conn: conn} do
     editor = authed_user(:editor)
     page = CMS.create_page!(%{title: "Shared draft", slug: slug()}, actor: editor)

@@ -76,6 +76,8 @@ a trigger action the filter is the trigger's `where` copied verbatim, with
   (`KilnCMS.CMS.Changes.StateUnchangedSinceRead`, #2532). Where a lock is
   used (`:autosave`, `:restore_version`) it protects the text, and the state
   filter protects the transition. `:restore_version` carries both.
+  *Amended 2026-12-21:* so does `:update`, whose policies and publish gates are
+  judged on the held struct's `state`.
 - **`ContentRelease` has no lock to lean on.** Its state is the only thing
   that matters, and the cron and a console click are the racers.
 - **A validation reads the same struct.** `validate attribute_equals` sees
