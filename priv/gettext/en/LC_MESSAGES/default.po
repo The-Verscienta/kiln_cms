@@ -5080,7 +5080,7 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/field_sync_live.ex
 #, elixir-autogen, elixir-format
-msgid "Applying the changes. If a field's type changes, this can take minutes on a large site, and saving a document that uses the field waits. Keep this page open: leaving it stops the import."
+msgid "Applying the changes. If a field's type changes, this can take minutes on a large site. Until it is done, saving a document that uses the field may wait or fail. It can be saved again afterwards. You can leave this page: the import carries on."
 msgstr ""
 
 #: lib/kiln_cms_web/live/field_sync_live.ex
@@ -6978,7 +6978,7 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/field_sync_live.ex
 #, elixir-autogen, elixir-format
-msgid "Checking what the file would change. If it changes a field's type, this can take minutes on a large site."
+msgid "Checking what the file would change. If it changes a field's type, this can take minutes on a large site. Until it is done, saving a document that uses the field may wait or fail. It can be saved again afterwards."
 msgstr ""
 
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
@@ -24640,11 +24640,6 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
-msgid "Saving a document that uses this field waits while the change runs, which can take minutes on a large site."
-msgstr ""
-
-#: lib/kiln_cms_web/live/field_definition_live.ex
-#, elixir-autogen, elixir-format
 msgid "Saving keeps only the first image of each gallery already filled in. The others are removed from the content, not from the media library."
 msgstr ""
 
@@ -27313,7 +27308,7 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
-msgid "Stored values are being converted. This can take minutes on a large site. Keep this page open: leaving it stops the change."
+msgid "Stored values are being converted. This can take minutes on a large site. You can leave this page: the change carries on."
 msgstr ""
 
 #: lib/kiln_cms_web/live/editor_live.ex
@@ -28873,6 +28868,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/newsletter_live.ex
 #, elixir-autogen, elixir-format
 msgid "The campaign couldn't be recorded — check the details."
+msgstr ""
+
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "The change can take minutes on a large site. Until it is done, saving a document that uses this field may wait or fail. It can be saved again afterwards."
 msgstr ""
 
 #: lib/kiln_cms_web/components/core_components.ex

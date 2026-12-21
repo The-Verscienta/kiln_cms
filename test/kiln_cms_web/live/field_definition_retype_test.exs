@@ -5,6 +5,7 @@ defmodule KilnCMSWeb.FieldDefinitionRetypeTest do
   those numbers are sent back.
   """
   use KilnCMSWeb.ConnCase, async: true
+  use Oban.Testing, repo: KilnCMS.Repo
 
   import ExUnit.CaptureLog
   import Phoenix.LiveViewTest
@@ -43,9 +44,9 @@ defmodule KilnCMSWeb.FieldDefinitionRetypeTest do
     user
   end
 
-  defp log_in(conn, user) do
+  defp log_in(conn, user, session \\ %{}) do
     conn
-    |> Phoenix.ConnTest.init_test_session(%{})
+    |> Phoenix.ConnTest.init_test_session(session)
     |> AshAuthentication.Plug.Helpers.store_in_session(user)
   end
 
@@ -63,8 +64,8 @@ defmodule KilnCMSWeb.FieldDefinitionRetypeTest do
 
   defp type_of(field), do: CMS.get_field_definition!(field.id, authorize?: false).field_type
 
-  defp open(ctx, field) do
-    {:ok, lv, _html} = ctx.conn |> log_in(ctx.admin) |> live(~p"/editor/fields")
+  defp open(ctx, field, session \\ %{}) do
+    {:ok, lv, _html} = ctx.conn |> log_in(ctx.admin, session) |> live(~p"/editor/fields")
     lv |> element("#field-#{field.id}-edit") |> render_click()
     lv
   end
@@ -137,7 +138,7 @@ defmodule KilnCMSWeb.FieldDefinitionRetypeTest do
       assert has_element?(lv, "#{dialog}-examples td:first-child", "007")
       assert has_element?(lv, "#{dialog}-examples td:last-child", ~r/^\s*7\s*$/)
       assert text(lv, dialog) =~ "can't be restored"
-      assert text(lv, dialog) =~ "waits while the change runs"
+      assert text(lv, dialog) =~ "may wait or fail. It can be saved again afterwards."
       refute has_element?(lv, "#{dialog}-changed")
       refute has_element?(lv, "#{dialog}-convert")
 
@@ -167,7 +168,9 @@ defmodule KilnCMSWeb.FieldDefinitionRetypeTest do
       refute has_element?(lv, "#retype-#{rich.id}-examples strong")
       assert lv |> element("#retype-#{rich.id}-examples") |> render() =~ "&lt;strong&gt;"
       refute log =~ "sentinel"
-      refute log =~ "Unhandled error"
+      # The form knows the refusal, and does not log it as one it can't show. The
+      # log is every test's, so it is asked for this field alone.
+      refute log =~ rich.name
 
       # Nor in what a crash of the page would print of its state.
       refute inspect(:sys.get_state(lv.pid).socket.assigns.retype, limit: :infinity) =~ "sentinel"
@@ -233,7 +236,7 @@ defmodule KilnCMSWeb.FieldDefinitionRetypeTest do
       assert has_element?(ctx.lv, "#edit-field-#{ctx.field.id}")
 
       render_click(ctx.lv, "retype_confirm", %{})
-      render_async(ctx.lv)
+      render_async(ctx.lv, 2_000)
       assert type_of(ctx.field) == :string
     end
 
@@ -256,7 +259,7 @@ defmodule KilnCMSWeb.FieldDefinitionRetypeTest do
       refute has_element?(ctx.lv, ctx.dialog)
 
       render_click(ctx.lv, "retype_confirm", %{})
-      render_async(ctx.lv)
+      render_async(ctx.lv, 2_000)
       assert type_of(ctx.field) == :string
     end
 
@@ -432,7 +435,7 @@ defmodule KilnCMSWeb.FieldDefinitionRetypeTest do
       render_click(lv, "retype_confirm", %{})
       assert has_element?(lv, running)
 
-      # What writes would wait for the conversion's locks.
+      # A write would wait for the conversion's locks.
       assert render_click(lv, "delete", %{"id" => field.id}) =~ "Wait until that is done"
       assert render_click(lv, "cancel_edit", %{}) =~ "Wait until that is done"
       assert has_element?(lv, running)
@@ -443,6 +446,39 @@ defmodule KilnCMSWeb.FieldDefinitionRetypeTest do
       saved = CMS.get_field_definition!(field.id, authorize?: false)
       assert {saved.field_type, saved.label} == {:exploding, "Size"}
     end
+  end
+
+  test "leaving the page does not stop it, nor what follows it", ctx do
+    post = ctx |> post!(%{ctx.field.name => "one"}) |> CMS.publish_post!(%{}, actor: ctx.admin)
+    KilnCMS.DataCase.drain_oban()
+    refute_enqueued(worker: KilnCMS.Firing.FireWorker, args: %{"id" => post.id})
+    lv = open(ctx, ctx.field)
+    hold_casts()
+    submit(lv, ctx.field, %{field_type: "exploding"})
+    assert_receive {:casting, task}, 2_000
+    assert has_element?(lv, "#retype-#{ctx.field.id}-running", "You can leave this page")
+
+    # As when the browser goes away.
+    Process.flag(:trap_exit, true)
+    GenServer.stop(lv.pid, {:shutdown, :closed})
+    done = Process.monitor(task)
+    send(task, :go)
+    assert_receive {:DOWN, ^done, _, _, :normal}, 5_000
+
+    assert type_of(ctx.field) == :exploding
+    assert_enqueued(worker: KilnCMS.Firing.FireWorker, args: %{"id" => post.id})
+  end
+
+  test "a refusal comes back in the page's language", ctx do
+    field =
+      field!(ctx, %{content_type: :post, name: uniq("code"), validation: %{"unique" => true}})
+
+    for value <- ["5", "05"], do: post!(ctx, %{field.name => value})
+    lv = open(ctx, field, %{"locale" => "fr"})
+    save(lv, field, %{field_type: "integer"})
+
+    assert confirm(lv, field) =~ "le champ contient des valeurs uniques"
+    assert type_of(field) == :string
   end
 
   # Called by hand: killing a task that is converting takes the test's database

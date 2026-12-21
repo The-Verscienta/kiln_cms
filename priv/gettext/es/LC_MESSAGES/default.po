@@ -5080,8 +5080,8 @@ msgstr "Aplicando la retención"
 
 #: lib/kiln_cms_web/live/field_sync_live.ex
 #, elixir-autogen, elixir-format
-msgid "Applying the changes. If a field's type changes, this can take minutes on a large site, and saving a document that uses the field waits. Keep this page open: leaving it stops the import."
-msgstr "Aplicando los cambios. Si cambia el tipo de un campo, puede tardar varios minutos en un sitio grande, y guardar un documento que usa el campo tendrá que esperar. Mantén esta página abierta: si sales, la importación se detiene."
+msgid "Applying the changes. If a field's type changes, this can take minutes on a large site. Until it is done, saving a document that uses the field may wait or fail. It can be saved again afterwards. You can leave this page: the import carries on."
+msgstr "Aplicando los cambios. Si cambia el tipo de un campo, puede tardar varios minutos en un sitio grande. Hasta que termine, guardar un documento que usa el campo puede tardar o fallar. Después podrás volver a guardarlo. Puedes salir de esta página: la importación continúa."
 
 #: lib/kiln_cms_web/live/field_sync_live.ex
 #, elixir-autogen, elixir-format
@@ -6978,8 +6978,8 @@ msgstr "Comprobando el directorio de copias de seguridad de este servidor…"
 
 #: lib/kiln_cms_web/live/field_sync_live.ex
 #, elixir-autogen, elixir-format
-msgid "Checking what the file would change. If it changes a field's type, this can take minutes on a large site."
-msgstr "Comprobando qué cambiaría el archivo. Si cambia el tipo de un campo, puede tardar varios minutos en un sitio grande."
+msgid "Checking what the file would change. If it changes a field's type, this can take minutes on a large site. Until it is done, saving a document that uses the field may wait or fail. It can be saved again afterwards."
+msgstr "Comprobando qué cambiaría el archivo. Si cambia el tipo de un campo, puede tardar varios minutos en un sitio grande. Hasta que termine, guardar un documento que usa el campo puede tardar o fallar. Después podrás volver a guardarlo."
 
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
 #: lib/kiln_cms_web/live/billing_live.ex
@@ -24640,11 +24640,6 @@ msgstr "Guardado. La dirección del formulario ahora es /forms/%{new}. Los enlac
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
-msgid "Saving a document that uses this field waits while the change runs, which can take minutes on a large site."
-msgstr "Mientras dura el cambio, guardar un documento que usa este campo tendrá que esperar. En un sitio grande puede tardar varios minutos."
-
-#: lib/kiln_cms_web/live/field_definition_live.ex
-#, elixir-autogen, elixir-format
 msgid "Saving keeps only the first image of each gallery already filled in. The others are removed from the content, not from the media library."
 msgstr "Al guardar, solo se conserva la primera imagen de cada galería ya rellenada. Las demás se quitan del contenido, no de la biblioteca de medios."
 
@@ -27313,8 +27308,8 @@ msgstr "Guardado ahora"
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
-msgid "Stored values are being converted. This can take minutes on a large site. Keep this page open: leaving it stops the change."
-msgstr "Se están convirtiendo los valores guardados. Puede tardar varios minutos en un sitio grande. Mantén esta página abierta: si sales, el cambio se detiene."
+msgid "Stored values are being converted. This can take minutes on a large site. You can leave this page: the change carries on."
+msgstr "Se están convirtiendo los valores guardados. Puede tardar varios minutos en un sitio grande. Puedes salir de esta página: el cambio continúa."
 
 #: lib/kiln_cms_web/live/editor_live.ex
 #: lib/kiln_cms_web/live/overview_live.ex
@@ -28874,6 +28869,11 @@ msgstr "El rechazo masivo se detuvo antes de terminar. Los registros ya rechazad
 #, elixir-autogen, elixir-format
 msgid "The campaign couldn't be recorded — check the details."
 msgstr "No se pudo registrar la campaña: compruebe los detalles."
+
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "The change can take minutes on a large site. Until it is done, saving a document that uses this field may wait or fail. It can be saved again afterwards."
+msgstr "El cambio puede tardar varios minutos en un sitio grande. Hasta que termine, guardar un documento que usa este campo puede tardar o fallar. Después podrás volver a guardarlo."
 
 #: lib/kiln_cms_web/components/core_components.ex
 #: lib/kiln_cms_web/live/federation_live.ex

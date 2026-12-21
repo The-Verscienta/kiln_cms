@@ -12,6 +12,7 @@ defmodule KilnCMS.CMS.FieldRetypeRaceTest do
 
   alias Ash.Error.Changes.StaleRecord
   alias KilnCMS.CMS
+  alias KilnCMS.CMS.FieldSync
 
   @moduletag :capture_log
 
@@ -84,6 +85,43 @@ defmodule KilnCMS.CMS.FieldRetypeRaceTest do
     assert {:error, _would_be_lost} = Task.await(retyping, 10_000)
     assert {:ok, _post} = Task.await(saving, 10_000)
     assert {value(low, ctx), value(high, ctx)} == {"9", "six"}
+  end
+
+  test "a second change of the type waits for the first and is refused as stale", ctx do
+    [post] = posts!([%{ctx.count.name => "5"}], ctx.opts)
+
+    blocker = block(post)
+    first = hold(blocker, fn -> retype(ctx) end)
+
+    again =
+      waiting(fn -> CMS.update_field_definition(ctx.count, %{field_type: :url}, ctx.opts) end)
+
+    release(blocker)
+
+    assert {:ok, _definition} = Task.await(first, 10_000)
+    assert stale?(Task.await(again, 10_000))
+    assert value(post, ctx) == 5
+  end
+
+  test "an import, or its preview, says that the field is being changed", ctx do
+    [post] = posts!([%{ctx.count.name => "5"}], ctx.opts)
+    {:ok, doc} = unboxed(fn -> FieldSync.export(ctx.opts) end)
+    doc = put_in(doc, ["owners", Access.all(), "fields", Access.all(), "field_type"], "integer")
+
+    blocker = block(post)
+    retyping = hold(blocker, fn -> retype(ctx) end)
+
+    for apply? <- [false, true] do
+      opts = ctx.opts ++ [apply?: apply?, lock_timeout: 200]
+
+      assert {:error, %{errors: [%{messages: [message]}]}} =
+               unboxed(fn -> FieldSync.import_doc(doc, opts) end)
+
+      assert message =~ "another field change is running. Nothing was changed"
+    end
+
+    release(blocker)
+    assert {:ok, _definition} = Task.await(retyping, 10_000)
   end
 
   test "a first nested value built under the old type is refused too", ctx do

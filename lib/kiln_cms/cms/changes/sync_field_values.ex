@@ -59,11 +59,11 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
       `changeset.data` names, so a type change holds the definition's row and is
       refused as stale if another one has changed it since. So is one of a
       nested field that finds a parent renamed once it holds the locks.
-    * **Ten minutes at most.** Saves of the records wait while it runs, as they
-      do for a rename, and a large type takes minutes. `retype_timeout/0` is
-      there to end a statement that hangs: past it the change is cancelled and
-      nothing is changed. An action has no such limit of its own, and one that
-      runs inside a caller's transaction has the caller's.
+    * **Ten minutes at most.** A large type takes minutes, and holds its locks
+      for as long ("Locks for the length of the request", below).
+      `retype_timeout/0` is there to end a change that hangs: past it the change
+      is cancelled and nothing is changed. An action has no such limit of its
+      own, and one that runs inside a caller's transaction has the caller's.
     * **At every depth.** A link field, a group sub-field and a sub-field of an
       item type are converted where they are (`KilnCMS.CMS.FieldRetype.Place`),
       a link field's edges included.
@@ -187,11 +187,14 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
       and the caller rolls back whole.
     * **Locks for the length of the request.** The rewrite locks every row
       that carries the key and holds those locks, with the advisory lock,
-      until the definition commits, so saves to those records wait for a
-      large type's rename, and so does a save that stores a first value for
-      the field (ten seconds at most in all, however many fields are being
-      changed, then it is refused). No statement or lock timeout is set here
-      beyond the repository's own.
+      until the definition commits. An ordinary save of one of those records
+      waits for the commit, as Ash gives its transaction no limit, and is then
+      refused as changed elsewhere. A bulk write of one, which is what an API
+      update is, has the repository's limit (15 seconds) and fails past it. A
+      save that stores a first value for the field waits ten seconds at most in
+      all, however many fields are being changed, then it is refused. Each can
+      be made again once the change is done. No statement or lock timeout is set
+      here beyond the repository's own, but for a changed type (above).
 
   ## Writes that take no optimistic lock
 
@@ -299,7 +302,7 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
     if converts?(changeset) do
       # Two limits. Ash hands the changeset's own timeout to the transaction,
       # and `:infinity` where there is none, which `with_timeout/2` does not
-      # override: that one is for the statements inside.
+      # override: that one is for what runs outside the transaction.
       changeset
       |> Ash.Changeset.timeout(changeset.timeout, @retype_timeout)
       |> Ash.Changeset.around_transaction(&with_retype_timeout/2)
@@ -323,7 +326,8 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
     case KilnCMS.Repo.query(
            "SELECT name, field_type, multiple, format FROM field_definitions " <>
              "WHERE id = $1 FOR UPDATE",
-           [uuid(data.id)]
+           [uuid(data.id)],
+           KilnCMS.Repo.statement_options()
          ) do
       {:ok, %{rows: [^held]}} ->
         changeset
@@ -868,7 +872,8 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
 
     case KilnCMS.Repo.query(
            "SELECT pg_advisory_xact_lock(hashtextextended(key, 0)) FROM unnest($1::text[]) AS key",
-           [keys]
+           [keys],
+           KilnCMS.Repo.statement_options()
          ) do
       {:ok, _result} -> :ok
       {:error, error} -> {:error, error}
@@ -926,7 +931,7 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
       FROM u
     """
 
-    case KilnCMS.Repo.query(sql, bound ++ params) do
+    case KilnCMS.Repo.query(sql, bound ++ params, KilnCMS.Repo.statement_options()) do
       {:ok, %{num_rows: 0}} ->
         {:ok, []}
 
@@ -942,7 +947,7 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
   # sobelow_skip ["SQL.Query"]
   defp run_all(statements) do
     Enum.reduce_while(statements, :ok, fn {sql, bound, what}, :ok ->
-      case KilnCMS.Repo.query(sql, bound) do
+      case KilnCMS.Repo.query(sql, bound, KilnCMS.Repo.statement_options()) do
         {:ok, result} ->
           log_rows(result, what)
           {:cont, :ok}
@@ -987,7 +992,7 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
         FROM unnest($1::uuid[], $2::jsonb[], $3::boolean[]) AS u(id, new_base, drop_held)
        WHERE t.id = u.id
       """
-      |> KilnCMS.Repo.query([ids, bases, drops])
+      |> KilnCMS.Repo.query([ids, bases, drops], KilnCMS.Repo.statement_options())
       |> case do
         {:ok, _result} -> :ok
         {:error, error} -> {:error, error}

@@ -35,8 +35,12 @@ defmodule KilnCMSWeb.FieldSyncLive do
   Both the preview and the apply run in a task (`job`), since a file that changes
   a field's type converts every stored value of it, the preview included, before
   it rolls back (#3881). One runs at a time: a flag changed during a preview
-  starts it over, and nothing else is taken until the work is done. Leaving the
-  page stops the task, and an unfinished import with it.
+  starts it over, and nothing else is taken until the work is done.
+
+  Leaving the page stops a preview, which would write nothing and hold its locks
+  for nobody. It does not stop an import (`GuardedAsync.start_detached/4`), nor
+  the audit event after it. A preview made while one runs says that the fields
+  are being changed.
 
   Admin only: the route is in the `:admin_routes` live session, and every event
   re-checks the tier and `import_doc` authorizes again.
@@ -246,10 +250,13 @@ defmodule KilnCMSWeb.FieldSyncLive do
   # task.
   defp start_job(socket, kind, import) do
     job = {kind, make_ref()}
+    socket = assign(socket, :job, job)
+    work = fn -> answer(import.()) end
 
-    socket
-    |> assign(:job, job)
-    |> start_async(job, fn -> GuardedAsync.run("field import", fn -> answer(import.()) end) end)
+    case kind do
+      :preview -> GuardedAsync.start(socket, job, "field import preview", work)
+      :apply -> GuardedAsync.start_detached(socket, job, "field import", work)
+    end
   end
 
   defp answer({_error, reason} = answer) when is_atom(reason), do: answer
@@ -543,12 +550,12 @@ defmodule KilnCMSWeb.FieldSyncLive do
             <.icon name="hero-arrow-path" class="mt-0.5 size-4 shrink-0 motion-safe:animate-spin" />
             <span :if={match?({:preview, _}, @job)} id="sync-previewing">
               {gettext(
-                "Checking what the file would change. If it changes a field's type, this can take minutes on a large site."
+                "Checking what the file would change. If it changes a field's type, this can take minutes on a large site. Until it is done, saving a document that uses the field may wait or fail. It can be saved again afterwards."
               )}
             </span>
             <span :if={match?({:apply, _}, @job)} id="sync-applying">
               {gettext(
-                "Applying the changes. If a field's type changes, this can take minutes on a large site, and saving a document that uses the field waits. Keep this page open: leaving it stops the import."
+                "Applying the changes. If a field's type changes, this can take minutes on a large site. Until it is done, saving a document that uses the field may wait or fail. It can be saved again afterwards. You can leave this page: the import carries on."
               )}
             </span>
           </p>

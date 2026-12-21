@@ -5,6 +5,7 @@ defmodule KilnCMSWeb.FieldSyncLiveTest do
   confirmations, an apply that refuses a plan that moved, and its audit event.
   """
   use KilnCMSWeb.ConnCase, async: false
+  use Oban.Testing, repo: KilnCMS.Repo
 
   import ExUnit.CaptureLog
   import Phoenix.LiveViewTest
@@ -39,17 +40,29 @@ defmodule KilnCMSWeb.FieldSyncLiveTest do
   defp preview(lv, doc, name \\ "fields.json") do
     lv |> upload(doc, name) |> render_upload(name)
     lv |> form("#sync-upload-form") |> render_submit()
-    render_async(lv)
+    render_async(lv, 2_000)
   end
 
   defp flags(lv, flags) do
     lv |> form("#sync-flags", flags) |> render_change()
-    render_async(lv)
+    render_async(lv, 2_000)
   end
 
   defp apply!(lv) do
     lv |> element("#sync-apply") |> render_click()
-    render_async(lv)
+    render_async(lv, 2_000)
+  end
+
+  defp audited(admin, org) do
+    KilnCMS.Security.list_events!(actor: admin, tenant: org.id, page: [limit: 50])
+    |> Map.get(:results)
+    |> Enum.filter(&(&1.type == :org_setting_changed))
+  end
+
+  # As when the browser goes away.
+  defp leave(lv) do
+    Process.flag(:trap_exit, true)
+    GenServer.stop(lv.pid, {:shutdown, :closed})
   end
 
   defp names(admin),
@@ -123,11 +136,7 @@ defmodule KilnCMSWeb.FieldSyncLiveTest do
       lv |> element("#sync-ask-apply") |> render_click()
       apply!(lv)
 
-      assert [event] =
-               KilnCMS.Security.list_events!(actor: admin, tenant: org.id, page: [limit: 50])
-               |> Map.get(:results)
-               |> Enum.filter(&(&1.type == :org_setting_changed))
-
+      assert [event] = audited(admin, org)
       assert event.metadata["setting"] == "field_definitions"
       assert event.metadata["created"] == 1
       assert event.metadata["prune"] == false
@@ -251,6 +260,19 @@ defmodule KilnCMSWeb.FieldSyncLiveTest do
 
     defp type_path, do: ["owners", Access.at(0), "fields", Access.at(0), "field_type"]
 
+    # Holds a conversion, or its count, at each value until the test lets it go.
+    defp hold_casts do
+      test = self()
+
+      Process.put(Exploding.cast_key(), fn value ->
+        send(test, {:casting, self()})
+
+        receive do
+          :go -> {:ok, value}
+        end
+      end)
+    end
+
     test "applies without a flag when nothing is lost", %{lv: lv, admin: admin, field: field} do
       post = rated!(admin, "5")
       preview(lv, rating_doc())
@@ -280,7 +302,7 @@ defmodule KilnCMSWeb.FieldSyncLiveTest do
       # Counted again before it is written: more to lose is another plan.
       rated!(admin, "seven")
       assert apply!(lv) =~ "changed since this preview"
-      render_async(lv)
+      render_async(lv, 2_000)
       assert has_element?(lv, "#sync-blocked", "3 values can't be converted")
       assert type_of(field) == :string
 
@@ -308,7 +330,7 @@ defmodule KilnCMSWeb.FieldSyncLiveTest do
       render_click(lv, "ask_apply", %{})
       refute has_element?(lv, "#sync-confirm")
       render_click(lv, "apply", %{})
-      render_async(lv)
+      render_async(lv, 2_000)
       assert type_of(field) == :string
     end
 
@@ -318,16 +340,7 @@ defmodule KilnCMSWeb.FieldSyncLiveTest do
       preview(lv, retyped_to("exploding"))
       lv |> element("#sync-ask-apply") |> render_click()
 
-      test = self()
-
-      Process.put(Exploding.cast_key(), fn value ->
-        send(test, {:casting, self()})
-
-        receive do
-          :go -> {:ok, value}
-        end
-      end)
-
+      hold_casts()
       lv |> element("#sync-apply") |> render_click()
       assert_receive {:casting, task}, 2_000
       assert has_element?(lv, "#sync-applying")
@@ -347,6 +360,33 @@ defmodule KilnCMSWeb.FieldSyncLiveTest do
       refute_received {:casting, _pid}
       refute has_element?(lv, "#sync-job p")
       assert type_of(field) == :exploding
+    end
+
+    test "leaving the page does not stop an import, nor what follows it", ctx do
+      %{lv: lv, admin: admin, field: field, org: org} = ctx
+      post = admin |> rated!("5") |> CMS.publish_post!(%{}, actor: admin)
+      KilnCMS.DataCase.drain_oban()
+      preview(lv, retyped_to("exploding"))
+      lv |> element("#sync-ask-apply") |> render_click()
+      generation = KilnCMS.Cache.head_generation(org.id)
+
+      hold_casts()
+      lv |> element("#sync-apply") |> render_click()
+      assert_receive {:casting, task}, 2_000
+      assert has_element?(lv, "#sync-applying", "You can leave this page")
+      leave(lv)
+
+      done = Process.monitor(task)
+      send(task, :go)
+      assert_receive {:casting, ^task}, 2_000
+      send(task, :go)
+      assert_receive {:DOWN, ^done, _, _, :normal}, 5_000
+
+      assert type_of(field) == :exploding
+      assert_enqueued(worker: KilnCMS.Firing.FireWorker, args: %{"id" => post.id})
+      refute KilnCMS.Cache.head_generation(org.id) == generation
+      assert [%{metadata: %{"updated" => 1}, actor_id: actor}] = audited(admin, org)
+      assert actor == admin.id
     end
 
     # Called by hand, as in `KilnCMSWeb.FieldDefinitionRetypeTest`.

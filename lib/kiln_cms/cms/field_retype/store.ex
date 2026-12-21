@@ -170,7 +170,7 @@ defmodule KilnCMS.CMS.FieldRetype.Store do
      #{lock}
     """
 
-    with {:ok, %{rows: rows}} <- Repo.query(sql, bound ++ params),
+    with {:ok, %{rows: rows}} <- Repo.query(sql, bound ++ params, Repo.statement_options()),
          do: {:ok, Enum.map(rows, &hd/1)}
   end
 
@@ -219,7 +219,9 @@ defmodule KilnCMS.CMS.FieldRetype.Store do
      ORDER BY id
     """
 
-    with {:ok, %{rows: rows}} <- Repo.query(sql, [Place.key(place), ids]), do: {:ok, rows}
+    with {:ok, %{rows: rows}} <-
+           Repo.query(sql, [Place.key(place), ids], Repo.statement_options()),
+         do: {:ok, rows}
   end
 
   # Each row as `{row, {live, held}, casts}`: what becomes of the top-level key
@@ -335,7 +337,11 @@ defmodule KilnCMS.CMS.FieldRetype.Store do
     {held, held_values} = held |> Enum.map(&bound/1) |> Enum.unzip()
 
     with {:ok, %{rows: rows}} <-
-           Repo.query(sql, [Place.key(place), ids, live, live_values, held, held_values]) do
+           Repo.query(
+             sql,
+             [Place.key(place), ids, live, live_values, held, held_values],
+             Repo.statement_options()
+           ) do
       converted |> images(rows) |> SyncFieldValues.rebase(resource, table)
     end
   end
@@ -373,7 +379,8 @@ defmodule KilnCMS.CMS.FieldRetype.Store do
        FOR UPDATE
     """
 
-    with {:ok, %{rows: edges}} <- Repo.query(sql, [field, name, Map.keys(casts)]),
+    with {:ok, %{rows: edges}} <-
+           Repo.query(sql, [field, name, Map.keys(casts)], Repo.statement_options()),
          {:ok, changes} <- edge_changes(edges, casts, state) do
       update_metadata(changes, name)
     end
@@ -407,7 +414,7 @@ defmodule KilnCMS.CMS.FieldRetype.Store do
       FROM unnest($2::uuid[], $3::text[], $4::jsonb[]) AS u(id, action, value)
      WHERE l.id = u.id
     """
-    |> Repo.query([name, ids, actions, values])
+    |> Repo.query([name, ids, actions, values], Repo.statement_options())
     |> done()
   end
 
@@ -421,7 +428,7 @@ defmodule KilnCMS.CMS.FieldRetype.Store do
        AND source_id IN (SELECT id FROM #{table}
                           WHERE id <> ALL($3::uuid[])#{filter.(3)})
     """
-    |> Repo.query([field, name, ids | params])
+    |> Repo.query([field, name, ids | params], Repo.statement_options())
     |> done()
   end
 

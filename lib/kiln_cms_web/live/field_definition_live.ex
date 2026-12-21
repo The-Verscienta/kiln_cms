@@ -62,7 +62,11 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
   numbers back, and a count that moved since is refused and asked again. The
   limits are only ever the ones in the socket: `remove_at_most` and
   `rewrite_at_most` from a client are dropped. Any other event drops a pending
-  question. Leaving the page stops the task, and the change with it.
+  question.
+
+  Leaving the page does not stop the change (`GuardedAsync.start_detached/4`).
+  A page opened meanwhile lists the field as it was. A second type change of it
+  waits for the first and is refused as changed elsewhere.
   """
   use KilnCMSWeb, :live_view
 
@@ -159,7 +163,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
 
   # --- a type change under way (#3881) ----------------------------------------
 
-  # While one runs, everything that writes waits on its locks and would hold the
+  # While one runs, a write that meets its locks waits for it and would hold the
   # page up, so nothing is taken but typing in the add form. The open form is
   # inert then; an event from it is a second press or an echo.
   @impl true
@@ -868,7 +872,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
     socket
     |> clear_flash()
     |> assign(:retype, %{retype | running?: true})
-    |> start_async(:retype, fn -> GuardedAsync.run("custom_fields: a type change", save) end)
+    |> GuardedAsync.start_detached(:retype, "custom_fields: a type change", save)
   end
 
   defp retyped(socket, retype, :ok),
@@ -6362,7 +6366,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
         </p>
         <p class="text-base-content/70">
           {gettext(
-            "Stored values are being converted. This can take minutes on a large site. Keep this page open: leaving it stops the change."
+            "Stored values are being converted. This can take minutes on a large site. You can leave this page: the change carries on."
           )}
         </p>
       </div>
@@ -6452,7 +6456,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
       </p>
       <p>
         {gettext(
-          "Saving a document that uses this field waits while the change runs, which can take minutes on a large site."
+          "The change can take minutes on a large site. Until it is done, saving a document that uses this field may wait or fail. It can be saved again afterwards."
         )}
       </p>
       <div class="flex flex-wrap gap-2">

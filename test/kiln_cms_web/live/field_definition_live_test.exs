@@ -294,6 +294,7 @@ defmodule KilnCMSWeb.FieldDefinitionLiveTest do
     |> form("#edit-field-#{field.id}", field_definition: %{field_type: "string"})
     |> render_submit()
 
+    render_async(lv, 2_000)
     refute CMS.get_field_definition!(field.id, authorize?: false).deliver_plain
   end
 
@@ -444,7 +445,7 @@ defmodule KilnCMSWeb.FieldDefinitionLiveTest do
     |> form("#edit-field-#{field.id}", field_definition: %{field_type: "integer"})
     |> render_submit()
 
-    render_async(lv)
+    render_async(lv, 2_000)
 
     refute CMS.get_field_definition!(field.id, authorize?: false).deliver_llm
   end
@@ -1348,7 +1349,7 @@ defmodule KilnCMSWeb.FieldDefinitionLiveTest do
       |> form("#edit-field-#{field.id}", field_definition: %{field_type: "string"})
       |> render_submit()
 
-      render_async(lv)
+      render_async(lv, 2_000)
 
       saved = CMS.get_field_definition!(field.id, actor: admin)
       assert saved.field_type == :string
@@ -1536,7 +1537,7 @@ defmodule KilnCMSWeb.FieldDefinitionLiveTest do
       |> form("#edit-field-#{field.id}", field_definition: %{field_type: "media"})
       |> render_submit()
 
-      render_async(lv)
+      render_async(lv, 2_000)
 
       saved = CMS.get_field_definition!(field.id, actor: admin)
       assert saved.field_type == :media
@@ -2462,7 +2463,7 @@ defmodule KilnCMSWeb.FieldDefinitionLiveTest do
       )
       |> render_submit()
 
-      render_async(lv)
+      render_async(lv, 2_000)
 
       field = CMS.get_field_definition!(field.id, authorize?: false)
       assert field.field_type == :integer
@@ -2475,7 +2476,7 @@ defmodule KilnCMSWeb.FieldDefinitionLiveTest do
       |> form("#edit-field-#{field.id}", field_definition: %{field_type: "boolean"})
       |> render_submit()
 
-      render_async(lv)
+      render_async(lv, 2_000)
 
       assert CMS.get_field_definition!(field.id, authorize?: false).validation == %{}
     end
@@ -3044,6 +3045,7 @@ defmodule KilnCMSWeb.FieldDefinitionLiveTest do
         }
       })
 
+      render_async(lv, 2_000)
       saved = CMS.get_field_definition!(field.id, authorize?: false)
       assert saved.field_type == :text
       assert saved.widget == nil
@@ -3380,6 +3382,8 @@ defmodule KilnCMSWeb.FieldDefinitionLiveTest do
         lv
         |> form("#link-field-form-#{image.id}", link_field: params)
         |> render_submit()
+
+        render_async(lv, 2_000)
 
         CMS.get_field_definition!(image.id, authorize?: false)
       end
