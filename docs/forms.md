@@ -2022,12 +2022,15 @@ The builder warns you on both sides of the change:
 - Under **Slug**, the hint says *Changing the slug changes the form's public
   address, its embed code and its API path. Links and embeds that use the old
   slug stop working: Kiln does not redirect them.*
-- When you save a new slug on an active form, the message names both
-  addresses, for example *Saved. The form's address is now
+- When you save a new slug on a form whose address answers, the message names
+  both addresses, for example *Saved. The form's address is now
   /forms/contact-us. Links and embed code that use /forms/contact no longer
-  work: Kiln does not redirect them.* If the same save also turns the form
-  off, it names only the old address. A form that was inactive had no public
-  address, so its save just says *Saved.*
+  work: Kiln does not redirect them.* An address answers when the form is
+  active, or inactive with a [closed message](#say-why-a-form-is-closed). If
+  the new address doesn't answer after the same save, for example because it
+  also turns off a form with no closed message, it names only the old address.
+  An inactive form with no closed message had no public address, so its save
+  just says *Saved.*
 
 Before changing the slug of a form you have shared, update the links, QR
 codes and embed snippets that use it, or plan to: the old address answers 404
