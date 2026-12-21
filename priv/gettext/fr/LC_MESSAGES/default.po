@@ -30702,6 +30702,11 @@ msgstr "Ce contenu a été modifié ailleurs. Rechargez avant d'enregistrer."
 msgid "This content changed elsewhere. Reload to get the latest before saving."
 msgstr "Ce contenu a été modifié ailleurs. Rechargez pour obtenir la dernière version avant d'enregistrer."
 
+#: lib/kiln_cms_web/live/presentation_live.ex
+#, elixir-autogen, elixir-format
+msgid "This content exists in more than one language (%{locales}). Add the one you want to the end of the Presentation address, for example ?locale=%{example}."
+msgstr "Ce contenu existe en plusieurs langues (%{locales}). Ajoutez celle que vous voulez à la fin de l'adresse de Présentation, par exemple ?locale=%{example}."
+
 #: lib/kiln_cms_web/live/in_context_edit_live.ex
 #, elixir-autogen, elixir-format
 msgid "This content exists in more than one language. Open it from its editor and choose Visual there."

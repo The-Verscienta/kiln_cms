@@ -25,6 +25,7 @@ defmodule KilnCMSWeb.PresentationLive do
   alias KilnCMSWeb.InlineEditing
   alias KilnCMSWeb.Presentation
   alias KilnCMSWeb.PreviewLive
+  alias KilnCMSWeb.VariantLookup
 
   # Document scalars the console can edit inline (clicked when they have no block
   # in the stega payload). Whether a given scalar is actually editable for THIS
@@ -35,11 +36,18 @@ defmodule KilnCMSWeb.PresentationLive do
   @impl true
   def mount(%{"type" => type, "slug" => slug} = params, _session, socket) do
     actor = socket.assigns.current_user
-    locale = locale_param(params)
+    org = socket.assigns.current_org
+    locale = KilnCMSWeb.Params.string(params, "locale")
 
-    with ct when not is_nil(ct) <- ContentTypes.get(type),
-         record when not is_nil(record) <-
-           fetch_by_slug(ct.type, slug, locale, actor, socket.assigns.current_org),
+    with ct when not is_nil(ct) <- ContentTypes.get(type, org),
+         # Scoped to the current site's org (epic #336), so the console on one
+         # site's host only resolves that site's content.
+         {:ok, record} <-
+           VariantLookup.fetch(ct, slug, locale,
+             actor: actor,
+             tenant: org,
+             load: [:featured_image]
+           ),
          # `{false, ct, record}` rather than a bare `false`: the else-branch
          # needs the record's ID to send the reader to the read-only surface,
          # and a `with` clause that fails hands on only what it matched.
@@ -87,9 +95,22 @@ defmodule KilnCMSWeb.PresentationLive do
          |> put_flash(:info, gettext("You can view this content but not edit it."))
          |> push_navigate(to: ~p"/editor/preview/#{ct.type}/#{record.id}")}
 
+      {:ambiguous, locales} ->
+        {:ok, redirect_to_editor(socket, ambiguous_message(locales))}
+
       _ ->
         {:ok, redirect_to_editor(socket, gettext("No such content to edit."))}
     end
+  end
+
+  # Nothing in the console links here, so the address was typed, bookmarked or
+  # built by a front end: say what to add to it.
+  defp ambiguous_message(locales) do
+    gettext(
+      "This content exists in more than one language (%{locales}). Add the one you want to the end of the Presentation address, for example ?locale=%{example}.",
+      locales: Enum.join(locales, ", "),
+      example: List.last(locales)
+    )
   end
 
   # Whether the actor may WRITE this record, the concept this console never had
@@ -101,35 +122,6 @@ defmodule KilnCMSWeb.PresentationLive do
   # Keyed on `:autosave`, the same action `ContentEditorLive` asks about, so the
   # consoles cannot disagree about who may edit a record.
   defp may_write?(record, actor, org), do: Ash.can?({record, :autosave}, actor, tenant: org)
-
-  # Scope to the current site's org (epic #336) so the Presentation console on
-  # one site's host only resolves that site's content.
-  #
-  # Locale is part of the identity (`[slug, locale]`). Absent `?locale=` falls
-  # back to the default — an older bridge or a hand-typed URL (#1104).
-  defp fetch_by_slug(kind, slug, locale, actor, org) do
-    case ContentTypes.list!(kind,
-           actor: actor,
-           tenant: org,
-           query: [
-             filter: [slug: slug, locale: locale],
-             select: [:id],
-             limit: 1
-           ]
-         ) do
-      [%{id: id} | _] ->
-        ContentTypes.get_record!(kind, id, actor: actor, tenant: org, load: [:featured_image])
-
-      _ ->
-        nil
-    end
-  rescue
-    _ -> nil
-  end
-
-  defp locale_param(params) do
-    KilnCMSWeb.Params.string(params, "locale", KilnCMS.I18n.default_locale())
-  end
 
   defp do_save(socket) do
     changes =

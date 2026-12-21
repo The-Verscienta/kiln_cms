@@ -3155,7 +3155,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
   attr :slug, :string, required: true
 
   # Part of the record's identity with the slug (#1104): without it the
-  # in-context editor opens the default-locale variant (#2758).
+  # in-context editor has to guess, and refuses to when there are several (#2758).
   attr :locale, :string, required: true
 
   def preview_article(assigns) do
