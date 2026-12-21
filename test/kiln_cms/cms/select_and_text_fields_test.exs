@@ -9,6 +9,7 @@ defmodule KilnCMS.CMS.SelectAndTextFieldsTest do
   use KilnCMS.DataCase, async: true
 
   alias KilnCMS.CMS
+  alias KilnCMS.CMS.Errors.FieldValuesWouldBeLost
   alias KilnCMS.CMS.FieldDefinition
   alias KilnCMS.CMS.SelectTerms
   alias KilnCMS.CMS.TextFormat
@@ -225,16 +226,18 @@ defmodule KilnCMS.CMS.SelectAndTextFieldsTest do
       assert CMS.get_page!(two.id, actor: admin).custom_fields[field.name] == "sour"
     end
 
-    test "retyping a text field into several terms leaves its JSON strings for the converter" do
+    test "retyping a text field into several terms refuses its JSON strings" do
       admin = admin()
       field = define!(%{label: "Properties", field_type: :text, format: :plain}, admin)
       page = page!(%{field.name => ~s(["tonic"])}, admin)
 
-      CMS.update_field_definition!(
-        field,
-        %{field_type: :select, multiple: true, allow_custom: true},
-        actor: admin
-      )
+      # `mix kiln.fields.convert` is what takes such a string apart.
+      assert {:error, %{errors: [%FieldValuesWouldBeLost{removed: 1}]}} =
+               CMS.update_field_definition(
+                 field,
+                 %{field_type: :select, multiple: true, allow_custom: true},
+                 actor: admin
+               )
 
       assert CMS.get_page!(page.id, actor: admin).custom_fields[field.name] == ~s(["tonic"])
     end
@@ -348,7 +351,7 @@ defmodule KilnCMS.CMS.SelectAndTextFieldsTest do
       assert Exception.message(error) =~ "must be a list of terms"
 
       assert {:error, error} = page(%{field.name => ["a", "b"]}, admin)
-      assert Exception.message(error) =~ "at most 1 items"
+      assert Exception.message(error) =~ "at most 1 item (has 2)"
     end
 
     # #2683: a value rule names an item by its position from 1 in the list as
@@ -379,12 +382,15 @@ defmodule KilnCMS.CMS.SelectAndTextFieldsTest do
       assert CMS.get_page!(a.id, actor: admin).custom_fields[field.name] == "fatigue"
     end
 
-    test "retyping a text field into a list leaves its JSON strings for the converter" do
+    test "retyping a text field into a list refuses its JSON strings" do
       admin = admin()
       field = define!(%{label: "Old", field_type: :text, format: :plain}, admin)
       page = page!(%{field.name => ~s(["a"])}, admin)
 
-      CMS.update_field_definition!(field, %{field_type: :string, multiple: true}, actor: admin)
+      assert {:error, %{errors: [%FieldValuesWouldBeLost{removed: 1}]}} =
+               CMS.update_field_definition(field, %{field_type: :string, multiple: true},
+                 actor: admin
+               )
 
       assert CMS.get_page!(page.id, actor: admin).custom_fields[field.name] == ~s(["a"])
     end

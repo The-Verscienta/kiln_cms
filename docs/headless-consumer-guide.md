@@ -1033,6 +1033,17 @@ edit **its own drafts** and nothing else, whatever the account behind it can do
 * **Drafts cannot set tags, a category or related links.** Those links are
   separate writes the key is refused, so a human files the draft when they
   review it. Custom fields, blocks, title and the like are fine.
+* **It neither sees nor writes private custom fields.** A value sent for one is
+  refused as an unknown field is, *"notes" is not a defined custom field*; a
+  value an editor filled in, or a default, stays stored and is not in the
+  response. A required private field isn't asked of the key: the first editor's
+  save asks for it.
+* **It can send back the `custom_fields` it read.** A reference to a document
+  the key can't read is missing from what it was served, and stays stored. In a
+  field that holds a list of items, send every item with its `_id` and give a
+  new item a new UUID. Without them Kiln may not be able to tell which item was
+  which, and refuses the write: *has items that can't be matched to the stored
+  ones — send each item with its _id*.
 * **The body is checked.** Portable Text in `block_tree` that a reader would
   have to repair (a `marks` that is a string, `children` that aren't
   objects, …) is refused with a `400` naming the path, and nothing is
@@ -1158,7 +1169,10 @@ What that means for a front end:
   every publish, unpublish and live edit (not on taxonomy or schema edits,
   which age out). Static builds and ISR should still
   rebuild from [webhooks](webhooks.md); the purge only covers the CDN in front of
-  Kiln.
+  Kiln. To find out whether your rebuilt page went live, put a `kiln-revision`
+  meta tag on it and have a Kiln admin approve its address: Kiln then requests
+  the page after each change and records what it showed
+  ([Check that the page really changed](webhooks.md#check-that-the-page-really-changed)).
 * **Don't build your own ETag from fields.** On JSON:API, GraphQL, search
   and fired artifacts, Kiln's is a digest of the response body, so it already
   changes whenever anything in the body does, and only then: keying on

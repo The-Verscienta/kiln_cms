@@ -53,6 +53,20 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
   items are data with settings, not page layout. Deleting an item type, or a
   whole flexible field, first counts the stored items it removes and asks again
   if that number moved (`delete_confirm`).
+
+  **Changing a field's type** converts its stored values (#3881,
+  `KilnCMS.CMS.FieldRetype`), which can take minutes on a large site, so such a
+  save runs in a task (`retype`) and the page stays up meanwhile, refusing
+  further changes. The save names no limits. Refused because values would be
+  lost, it shows the numbers of that refusal and asks; confirming sends those
+  numbers back, and a count that moved since is refused and asked again. The
+  limits are only ever the ones in the socket: `remove_at_most` and
+  `rewrite_at_most` from a client are dropped. Any other event drops a pending
+  question.
+
+  Leaving the page does not stop the change (`GuardedAsync.start_detached/4`).
+  A page opened meanwhile lists the field as it was. A second type change of it
+  waits for the first and is refused as changed elsewhere.
   """
   use KilnCMSWeb, :live_view
 
@@ -80,6 +94,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.CMS.DynamicDefaults
   alias KilnCMS.CMS.Errors.FieldValuesNotSynced
+  alias KilnCMS.CMS.Errors.FieldValuesWouldBeLost
   alias KilnCMS.CMS.Errors.SectionLayoutNotKept
   alias KilnCMS.CMS.FieldConstraints
   alias KilnCMS.CMS.FieldDefinition
@@ -92,6 +107,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
   alias KilnCMSWeb.ComputedBuilder
   alias KilnCMSWeb.ConditionsBuilder
   alias KilnCMSWeb.CustomFieldAliases
+  alias KilnCMSWeb.GuardedAsync
 
   @impl true
   def mount(_params, _session, socket) do
@@ -113,6 +129,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
      |> assign(:link_form, nil)
      |> assign(:item_form, nil)
      |> assign(:delete_confirm, nil)
+     |> assign(:retype, nil)
      |> assign(:default_scopes, [])
      |> assign(:samples, %{})
      # The builder's static lists, built once: each is a page of gettext
@@ -144,9 +161,54 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
 
   def handle_params(_params, _uri, socket), do: {:noreply, socket}
 
+  # --- a type change under way (#3881) ----------------------------------------
+
+  # While one runs, a write that meets its locks waits for it and would hold the
+  # page up, so nothing is taken but typing in the add form. The open form is
+  # inert then; an event from it is a second press or an echo.
+  @impl true
+  def handle_event(event, _params, %{assigns: %{retype: %{running?: true}}} = socket)
+      when event in [
+             "save_edit",
+             "validate_edit",
+             "link_save",
+             "link_validate",
+             "retype_confirm",
+             "retype_cancel"
+           ],
+      do: {:noreply, socket}
+
+  def handle_event(event, _params, %{assigns: %{retype: %{running?: true}}} = socket)
+      when event != "validate" do
+    {:noreply,
+     put_flash(
+       socket,
+       :info,
+       gettext("A field's type is being changed. Wait until that is done, then try again.")
+     )}
+  end
+
+  # The numbers go back as the server gave them, from the socket: the event
+  # carries nothing.
+  def handle_event(
+        "retype_confirm",
+        _params,
+        %{assigns: %{retype: %{lost: lost} = retype}} = socket
+      ) do
+    limits = %{"remove_at_most" => lost.removed, "rewrite_at_most" => lost.rewritten}
+    {:noreply, start_retype(socket, retype, limits)}
+  end
+
+  # The question stands only for the form it was asked about: any other event
+  # than typing in the add form drops it.
+  def handle_event(event, params, %{assigns: %{retype: %{}}} = socket) when event != "validate",
+    do: handle_event(event, params, assign(socket, :retype, nil))
+
+  def handle_event(event, _params, socket) when event in ["retype_confirm", "retype_cancel"],
+    do: {:noreply, socket}
+
   # --- create ----------------------------------------------------------------
 
-  @impl true
   def handle_event("validate", %{"field_definition" => params} = event, socket)
       when is_map(params) do
     params = apply_kind(params)
@@ -303,26 +365,10 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
       # (`narrowing_warning({:held, _})`). Every other update keeps it a list.
       |> Map.put("narrow_held_list?", "true")
 
-    # Validated first so a widget the saved settings don't offer is dropped
-    # (`validate_definition/2`); the submit then writes those params.
-    form = validate_definition(old.form, submitted)
-
-    case AshPhoenix.Form.submit(form, params: nil) do
-      {:ok, _definition} ->
-        {:noreply,
-         socket
-         |> assign(:edit, nil)
-         |> load_definitions()
-         |> put_flash(:info, gettext("Saved."))}
-
-      {:error, form} ->
-        {:noreply,
-         socket
-         |> assign(:edit, %{old | form: form, builder: builder, conds: conds})
-         |> assign_edit_builder()
-         |> flash_layout_not_kept(form)
-         |> flash_values_not_synced(form)}
-    end
+    {:noreply,
+     socket
+     |> assign(:edit, %{old | builder: builder, conds: conds})
+     |> save_definition(:edit, submitted)}
   end
 
   def handle_event("delete", %{"id" => id}, socket) when is_binary(id) do
@@ -492,24 +538,10 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
       |> link_params(lf, socket.assigns)
       |> put_link_rules(lf, conds, params["field_type"])
 
-    # Validated first so a widget the saved settings don't offer is dropped
-    # (`validate_definition/2`, #2673); the submit then writes those params.
-    form = validate_definition(lf.form, submitted)
-
-    case AshPhoenix.Form.submit(form, params: nil) do
-      {:ok, _link} ->
-        {:noreply,
-         socket
-         |> assign(:link_form, nil)
-         |> load_definitions()
-         |> put_flash(:info, gettext("Saved."))}
-
-      {:error, form} ->
-        {:noreply,
-         socket
-         |> assign(:link_form, %{lf | form: form, conds: conds})
-         |> flash_values_not_synced(form)}
-    end
+    {:noreply,
+     socket
+     |> assign(:link_form, %{lf | conds: conds})
+     |> save_definition(:link_form, submitted)}
   end
 
   # A change or submit from a form no longer open (cancelled in another tab).
@@ -748,6 +780,157 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
     end
   end
 
+  @impl true
+  def handle_async(:retype, {:ok, {:done, result}}, socket),
+    do: {:noreply, retyped(socket, socket.assigns.retype, result)}
+
+  # Raised or killed: whether it got as far as saving isn't known here, so the
+  # list is read again.
+  def handle_async(:retype, _stopped_or_exited, socket) do
+    {:noreply,
+     socket
+     |> assign(:retype, nil)
+     |> load_definitions()
+     |> put_flash(
+       :error,
+       gettext(
+         "The change stopped before it finished. Check the field's type in the list, then try again."
+       )
+     )}
+  end
+
+  # --- saving a definition (#3881) ---------------------------------------------
+
+  # Saves the open form, `owner` being the assign that holds it. Validated first
+  # so a widget the saved settings don't offer is dropped (`validate_definition/2`,
+  # #2673); the submit then writes those params.
+  defp save_definition(socket, owner, submitted) do
+    %{form: base} = open = Map.fetch!(socket.assigns, owner)
+    form = validate_definition(base, submitted)
+
+    if retypes?(form) do
+      retype = %{
+        owner: owner,
+        id: open.id,
+        label: form.source.data.label,
+        base: base,
+        submitted: submitted,
+        json_text?: json_text?(form),
+        lost: nil,
+        changed?: false,
+        running?: false
+      }
+
+      socket
+      |> put_open_form(owner, form)
+      |> start_retype(retype, %{})
+    else
+      saved(socket, owner, AshPhoenix.Form.submit(form, params: nil))
+    end
+  end
+
+  defp saved(socket, owner, {:ok, _definition}) do
+    socket
+    |> assign(owner, nil)
+    |> load_definitions()
+    |> put_flash(:info, gettext("Saved."))
+  end
+
+  defp saved(socket, owner, {:error, form}) do
+    socket
+    |> put_open_form(owner, form)
+    |> flash_layout_not_kept(form)
+    |> flash_values_not_synced(form)
+  end
+
+  defp put_open_form(socket, :edit, form),
+    do: socket |> update(:edit, &%{&1 | form: form}) |> assign_edit_builder()
+
+  defp put_open_form(socket, :link_form, form),
+    do: update(socket, :link_form, &%{&1 | form: form})
+
+  # A save that would convert stored values. An invalid one writes nothing, so
+  # it is submitted at once to show its errors.
+  defp retypes?(%{source: %AshPhoenix.Form{type: :update, valid?: true, source: changeset}}),
+    do: Ash.Changeset.changing_attribute?(changeset, :field_type)
+
+  defp retypes?(_form), do: false
+
+  # Text that holds a JSON list or object converts to one that holds several
+  # values only through `mix kiln.fields.convert`.
+  defp json_text?(%{source: %{source: changeset}}) do
+    changeset.data.field_type in [:text, :string] and changeset.data.multiple != true and
+      (Ash.Changeset.get_attribute(changeset, :multiple) == true or
+         Ash.Changeset.get_attribute(changeset, :field_type) == :group)
+  end
+
+  # The policy of the update is asked in the task, with the page's actor.
+  defp start_retype(socket, retype, limits) do
+    form = validate_definition(retype.base, Map.merge(retype.submitted, limits))
+    save = fn -> with {:ok, _saved} <- AshPhoenix.Form.submit(form, params: nil), do: :ok end
+
+    socket
+    |> clear_flash()
+    |> assign(:retype, %{retype | running?: true})
+    |> GuardedAsync.start_detached(:retype, "custom_fields: a type change", save)
+  end
+
+  defp retyped(socket, retype, :ok),
+    do: socket |> assign(:retype, nil) |> saved(retype.owner, {:ok, nil})
+
+  defp retyped(socket, retype, {:error, form}) do
+    errors = save_errors(form)
+
+    cond do
+      lost = Enum.find(errors, &match?(%FieldValuesWouldBeLost{}, &1)) ->
+        assign(socket, :retype, %{
+          retype
+          | lost: lost,
+            changed?: retype.lost != nil,
+            running?: false
+        })
+
+      # The form was read from a definition that is no longer stored so, and no
+      # save of it can go through.
+      Enum.any?(errors, &match?(%Ash.Error.Changes.StaleRecord{}, &1)) ->
+        socket
+        |> assign(:retype, nil)
+        |> assign(retype.owner, nil)
+        |> load_definitions()
+        |> put_flash(
+          :error,
+          gettext(
+            "Someone else changed this field while you were editing it, so nothing was changed. Open it again to see how it is now."
+          )
+        )
+
+      values_not_synced?(errors) ->
+        socket
+        |> assign(:retype, nil)
+        |> put_flash(
+          :error,
+          gettext(
+            "The stored values could not be checked, so nothing was changed. The server log says why."
+          )
+        )
+
+      Enum.any?(errors, &match?(%{class: :forbidden}, &1)) ->
+        socket
+        |> assign(:retype, nil)
+        |> put_flash(:error, gettext("You can't change custom fields."))
+
+      true ->
+        socket |> assign(:retype, nil) |> saved(retype.owner, {:error, form})
+    end
+  end
+
+  defp save_errors(form) do
+    form
+    |> AshPhoenix.Form.raw_errors(for_path: :all)
+    |> Map.values()
+    |> List.flatten()
+  end
+
   # A forged scope, a section the type doesn't carry or a value outside the
   # closed sets writes nothing.
   defp apply_section_layout(socket, scope, name, layout) do
@@ -815,9 +998,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
   defp flash_layout_not_kept(socket, form) do
     not_kept? =
       form
-      |> AshPhoenix.Form.raw_errors(for_path: :all)
-      |> Map.values()
-      |> List.flatten()
+      |> save_errors()
       |> layout_not_kept?()
 
     if not_kept?,
@@ -831,9 +1012,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
   defp flash_values_not_synced(socket, form) do
     not_synced? =
       form
-      |> AshPhoenix.Form.raw_errors(for_path: :all)
-      |> Map.values()
-      |> List.flatten()
+      |> save_errors()
       |> values_not_synced?()
 
     if not_synced?,
@@ -2091,8 +2270,9 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
       end
 
     params
-    |> Map.delete("scopes")
-    |> Map.delete("conditions")
+    |> Map.drop(["scopes", "conditions"])
+    # What a type change may lose is confirmed here, never named by the client.
+    |> Map.drop(["remove_at_most", "rewrite_at_most"])
     |> Map.put("options", options)
     |> Map.put("option_labels", labels)
     |> Map.put("default", default)
@@ -2696,7 +2876,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
 
     holds? = type in @holds_types
 
-    {narrowing, retyped_list} = list_change(stored_type, type, holds?, multiple?)
+    narrowing = list_change(stored_type, type, holds?, multiple?)
 
     assigns =
       assigns
@@ -2713,7 +2893,6 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
           FieldWidgets.resolve(form_widget_subject(assigns.form)) == "checkboxes"
       )
       |> assign(:narrowing, narrowing)
-      |> assign(:retyped_list, retyped_list)
       |> assign(
         :formula_warning?,
         holds? and multiple? and is_nil(stored_type) and assigns.formula_readers != []
@@ -2730,7 +2909,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
         )}
       </p>
     </div>
-    <div :if={@holds? || @narrowing || @retyped_list} class="sm:col-span-2">
+    <div :if={@holds? || @narrowing} class="sm:col-span-2">
       <fieldset :if={@holds?}>
         <legend class="mb-1 block text-sm font-medium">{gettext("Holds")}</legend>
         <div class="grid gap-2 sm:grid-cols-2">
@@ -2849,17 +3028,6 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
       >
         <.icon name="hero-exclamation-triangle" class="mt-px size-3.5 shrink-0" />
         {narrowing_warning(@narrowing)}
-      </p>
-      <p
-        :if={@retyped_list}
-        id={"#{@id}-retyped"}
-        role="status"
-        class="mt-2 flex items-start gap-1.5 text-xs text-warning-ink"
-      >
-        <.icon name="hero-exclamation-triangle" class="mt-px size-3.5 shrink-0" />
-        {gettext(
-          "Lists already filled in keep their items as they are, not converted to the new type. An item the new type cannot hold is reported when that content is next saved; copy them into a new list field with mix kiln.fields.convert."
-        )}
       </p>
       <p
         :if={@formula_warning?}
@@ -3781,15 +3949,12 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
   defp item_bounds_label(same, same), do: gettext("exactly %{count}", count: same)
   defp item_bounds_label(min, max), do: gettext("%{min} to %{max}", min: min, max: max)
 
-  # What becomes of a stored list (`stored_type`, nil when the stored field
-  # holds no list) as the form now stands: `{narrowing, retyped_list}`.
-  # Retyping a list into another type that is still a list leaves the saved
-  # items as they are (`SyncFieldValues`); anything else narrows them.
-  defp list_change(nil, _type, _holds?, _multiple?), do: {nil, nil}
-  defp list_change(stored, type, true, true) when type != stored, do: {nil, stored}
-  defp list_change(stored, type, _holds?, _multiple?) when type != stored, do: {stored, nil}
-  defp list_change(stored, _type, _holds?, false), do: {stored, nil}
-  defp list_change(_stored, _type, _holds?, true), do: {nil, nil}
+  # The stored list (`stored_type`, nil when the stored field holds no list) that
+  # the form as it now stands would cut to its first item, or nil. Retyped into
+  # another type that is still a list, every item converts.
+  defp list_change(stored, stored, _holds?, true), do: nil
+  defp list_change(_stored, _type, true, true), do: nil
+  defp list_change(stored, _type, _holds?, _multiple?), do: stored
 
   # The list-capable type a form or a stored definition is, or nil. A stored
   # held list (#2680: its type no longer takes lists) is `{:held, type}`, so
@@ -4881,6 +5046,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
       :link_form,
       :item_form,
       :delete_confirm,
+      :retype,
       :target_types
     ])
   end
@@ -5341,6 +5507,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
                     </button>
                     <button
                       type="button"
+                      id={"field-#{definition.id}-edit"}
                       phx-click="edit"
                       phx-value-id={definition.id}
                       class="btn btn-sm btn-default"
@@ -5412,7 +5579,8 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
                   id={"edit-field-#{definition.id}"}
                   phx-change="validate_edit"
                   phx-submit="save_edit"
-                  class="grid gap-4 sm:grid-cols-2"
+                  inert={retyping?(@retype, definition.id)}
+                  class="grid gap-4 inert:opacity-70 sm:grid-cols-2"
                 >
                   <.kind_field form={@edit.form} id={"edit-field-kind-#{@edit.id}"} />
                   <%= if reference?(@edit.form) do %>
@@ -5551,6 +5719,12 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
                     </button>
                   </div>
                 </.form>
+                <.retype_panel
+                  :if={@retype && @retype.id == definition.id}
+                  retype={@retype}
+                  form_id={"edit-field-#{definition.id}"}
+                  row_id={"field-#{definition.id}"}
+                />
               </li>
             </ul>
             <.section_layouts
@@ -5824,6 +5998,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
               </button>
               <button
                 type="button"
+                id={"link-field-#{link.id}-edit"}
                 phx-click="link_edit"
                 phx-value-id={link.id}
                 class="btn btn-sm btn-default"
@@ -5871,6 +6046,13 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
             group?={@group?}
             open={@open}
             target_types={@target_types}
+            running?={retyping?(@ctx[:retype], link.id)}
+          />
+          <.retype_panel
+            :if={@ctx[:retype] && @ctx.retype.id == link.id}
+            retype={@ctx.retype}
+            form_id={"link-field-form-#{link.id}"}
+            row_id={"link-field-#{link.id}"}
           />
           <%!-- A flexible sub-field of an item type has item types of its own. --%>
           <div :if={link.field_type == :flexible and !(@open && @open.id == link.id)} class="mt-2">
@@ -6158,6 +6340,159 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
     """
   end
 
+  defp retyping?(%{id: id, running?: running?}, id), do: running?
+  defp retyping?(_retype, _id), do: false
+
+  attr :retype, :map, required: true
+  attr :form_id, :string, required: true
+  attr :row_id, :string, required: true
+
+  # A type change that converts stored values (#3881), under the form that asked
+  # for it: at work, or asking whether what it would lose may go.
+  defp retype_panel(%{retype: %{running?: true}} = assigns) do
+    ~H"""
+    <div
+      id={"retype-#{@retype.id}-running"}
+      role="status"
+      tabindex="-1"
+      phx-mounted={JS.focus()}
+      phx-remove={retype_done(@retype.id, @form_id, @row_id)}
+      class="mt-3 flex items-start gap-2 rounded-md border border-base-content/20 bg-base-200/40 p-3 text-sm"
+    >
+      <.icon name="hero-arrow-path" class="mt-0.5 size-4 shrink-0 motion-safe:animate-spin" />
+      <div class="space-y-1">
+        <p class="font-medium">
+          {gettext("Changing the type of %{label}…", label: @retype.label)}
+        </p>
+        <p class="text-base-content/70">
+          {gettext(
+            "Stored values are being converted. This can take minutes on a large site. You can leave this page: the change carries on."
+          )}
+        </p>
+      </div>
+    </div>
+    """
+  end
+
+  defp retype_panel(assigns) do
+    assigns =
+      assigns
+      |> assign(:root, "retype-#{assigns.retype.id}")
+      |> assign(:lost, assigns.retype.lost)
+
+    ~H"""
+    <div
+      id={@root}
+      role="alertdialog"
+      aria-labelledby={"#{@root}-title"}
+      aria-describedby={"#{@root}-counts"}
+      phx-mounted={JS.focus(to: "##{@root}-cancel")}
+      phx-window-keydown={retype_cancel(@form_id)}
+      phx-key="Escape"
+      class="mt-3 space-y-3 rounded-md border border-error/40 bg-error/5 p-3 text-sm"
+    >
+      <p id={"#{@root}-title"} class="flex items-start gap-1.5 font-medium">
+        <.icon name="hero-exclamation-triangle" class="mt-0.5 size-4 shrink-0 text-error" />
+        {gettext("Change the type of %{label}?", label: @retype.label)}
+      </p>
+      <p :if={@retype.changed?} id={"#{@root}-changed"} role="alert" class="text-warning-ink">
+        {gettext(
+          "The stored values changed since you last looked. Check the numbers and confirm again."
+        )}
+      </p>
+      <div id={"#{@root}-counts"} class="space-y-1">
+        <p :if={@lost.removed > 0} id={"#{@root}-removed"}>
+          {ngettext(
+            "1 value can't be converted and will be removed.",
+            "%{count} values can't be converted and will be removed.",
+            @lost.removed
+          )}
+        </p>
+        <p :if={@lost.rewritten > 0} id={"#{@root}-rewritten"}>
+          {ngettext(
+            "1 value will be changed for good: it can't be converted back.",
+            "%{count} values will be changed for good: they can't be converted back.",
+            @lost.rewritten
+          )}
+        </p>
+        <p id={"#{@root}-documents"}>
+          {ngettext("1 document is affected.", "%{count} documents are affected.", @lost.documents)}
+          <span :if={@lost.trashed > 0} id={"#{@root}-trashed"}>
+            {ngettext(
+              "1 of them is in the trash.",
+              "%{count} of them are in the trash.",
+              @lost.trashed
+            )}
+          </span>
+        </p>
+      </div>
+      <table :if={@lost.examples != []} id={"#{@root}-examples"} class="w-full table-fixed text-left">
+        <caption class="pb-1 text-left text-xs text-base-content/70">
+          {gettext("Examples of values that will be changed")}
+        </caption>
+        <thead class="text-xs text-base-content/70">
+          <tr>
+            <th scope="col" class="py-1 pr-3 font-medium">{gettext("Now")}</th>
+            <th scope="col" class="py-1 font-medium">{gettext("After the change")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr :for={example <- @lost.examples} class="border-t border-base-content/10 align-top">
+            <td class="py-1 pr-3 break-words">{example.from}</td>
+            <td class="py-1 break-words">{example.to}</td>
+          </tr>
+        </tbody>
+      </table>
+      <p :if={@retype.json_text?} id={"#{@root}-convert"}>
+        {gettext(
+          "If the text holds lists or rows written as JSON, cancel and copy them into a new field instead, with %{command}.",
+          command: "mix kiln.fields.convert"
+        )}
+      </p>
+      <p>
+        {gettext(
+          "Values saved on a document can still be looked up in its version history; values only in unpublished changes can't. Older versions that hold a removed value can't be restored."
+        )}
+      </p>
+      <p>
+        {gettext(
+          "The change can take minutes on a large site. Until it is done, saving a document that uses this field may wait or fail. It can be saved again afterwards."
+        )}
+      </p>
+      <div class="flex flex-wrap gap-2">
+        <button
+          type="button"
+          id={"#{@root}-confirm"}
+          phx-click="retype_confirm"
+          class="btn btn-sm btn-danger"
+        >
+          {gettext("Change the type")}
+        </button>
+        <button
+          type="button"
+          id={"#{@root}-cancel"}
+          phx-click={retype_cancel(@form_id)}
+          class="btn btn-sm btn-default"
+        >
+          {gettext("Cancel")}
+        </button>
+      </div>
+    </div>
+    """
+  end
+
+  # Where the focus goes from there, the last one found: to the field's Edit
+  # button once saved, to Save where the form is open still, and to the question
+  # where one came up.
+  defp retype_done(id, form_id, row_id) do
+    JS.focus(to: "##{row_id}-edit")
+    |> JS.focus(to: "##{form_id} button[type=submit]")
+    |> JS.focus(to: "#retype-#{id}-cancel")
+  end
+
+  defp retype_cancel(form_id),
+    do: JS.push("retype_cancel") |> JS.focus(to: "##{form_id} button[type=submit]")
+
   attr :form, :any, required: true
   attr :id, :string, required: true
   attr :group?, :boolean, default: false
@@ -6165,6 +6500,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
   # Every content type of the site, for the "Links to" choice of an item's
   # reference sub-field.
   attr :target_types, :list, default: []
+  attr :running?, :boolean, default: false
 
   defp link_field_form(assigns) do
     ~H"""
@@ -6173,7 +6509,8 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
       id={@id}
       phx-change="link_validate"
       phx-submit="link_save"
-      class="mt-2 grid gap-3 rounded-md border border-base-content/10 bg-base-100 p-3 sm:grid-cols-2"
+      inert={@running?}
+      class="mt-2 grid gap-3 inert:opacity-70 rounded-md border border-base-content/10 bg-base-100 p-3 sm:grid-cols-2"
     >
       <.input
         field={@form[:label]}
@@ -6231,7 +6568,9 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
         id={"#{@id}-setting"}
         class="flex items-start gap-2 text-sm sm:col-span-2"
       >
-        <input type="hidden" name={@form[:item_setting].name} value="false" />
+        <%!-- Not for a stored sub-field: its checkbox is disabled and posts
+              nothing, so this alone would say that a setting is one no more. --%>
+        <input :if={is_nil(@open.id)} type="hidden" name={@form[:item_setting].name} value="false" />
         <input
           type="checkbox"
           name={@form[:item_setting].name}

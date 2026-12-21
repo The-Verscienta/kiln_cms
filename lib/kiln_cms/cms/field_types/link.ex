@@ -121,7 +121,8 @@ defmodule KilnCMS.CMS.FieldTypes.Link do
     end
   end
 
-  def cast(_value, _definition), do: {:error, "must be a link with an address"}
+  def cast(_value, _definition),
+    do: {:error, dgettext("errors", "must be a link with an address")}
 
   defp put(map, _key, nil), do: map
   defp put(map, key, value), do: Map.put(map, key, value)
@@ -131,7 +132,7 @@ defmodule KilnCMS.CMS.FieldTypes.Link do
 
     if Map.keys(parts) -- @keys == [],
       do: {:ok, parts},
-      else: {:error, "may only have url, label, target and rel"}
+      else: {:error, dgettext("errors", "may only have url, label, target and rel")}
   end
 
   defp key_name(key) when is_binary(key), do: key
@@ -143,24 +144,28 @@ defmodule KilnCMS.CMS.FieldTypes.Link do
 
     cond do
       trimmed == "" ->
-        {:error, "needs an address"}
+        {:error, dgettext("errors", "needs an address")}
 
       byte_size(trimmed) > @max_url ->
-        {:error, "address is too long (at most #{@max_url} bytes)"}
+        {:error, dgettext("errors", "address is too long (at most %{max} bytes)", max: @max_url)}
 
       not plain?(trimmed) ->
-        {:error, "address must be valid single-line text"}
+        {:error, dgettext("errors", "address must be valid single-line text")}
 
       HTMLSanitizer.safe_href(trimmed) == trimmed ->
         {:ok, trimmed}
 
       true ->
-        {:error, "address must be an http(s) URL, a mailto: address, a /path or a #fragment"}
+        {:error,
+         dgettext(
+           "errors",
+           "address must be an http(s) URL, a mailto: address, a /path or a #fragment"
+         )}
     end
   end
 
-  defp url(nil), do: {:error, "needs an address"}
-  defp url(_other), do: {:error, "address must be text"}
+  defp url(nil), do: {:error, dgettext("errors", "needs an address")}
+  defp url(_other), do: {:error, dgettext("errors", "address must be text")}
 
   defp label_text(nil), do: {:ok, nil}
 
@@ -168,18 +173,25 @@ defmodule KilnCMS.CMS.FieldTypes.Link do
     trimmed = String.trim(value)
 
     cond do
-      trimmed == "" -> {:ok, nil}
-      not plain?(trimmed) -> {:error, "label must be single-line text"}
-      String.length(trimmed) > @max_label -> {:error, "label is at most #{@max_label} characters"}
-      true -> {:ok, trimmed}
+      trimmed == "" ->
+        {:ok, nil}
+
+      not plain?(trimmed) ->
+        {:error, dgettext("errors", "label must be single-line text")}
+
+      String.length(trimmed) > @max_label ->
+        {:error, dgettext("errors", "label is at most %{max} characters", max: @max_label)}
+
+      true ->
+        {:ok, trimmed}
     end
   end
 
-  defp label_text(_other), do: {:error, "label must be text"}
+  defp label_text(_other), do: {:error, dgettext("errors", "label must be text")}
 
   defp target(value) when value in [nil, ""], do: {:ok, nil}
   defp target(value) when value in @targets, do: {:ok, value}
-  defp target(_other), do: {:error, "target must be _blank or _self"}
+  defp target(_other), do: {:error, dgettext("errors", "target must be _blank or _self")}
 
   defp rel(raw, target) do
     with {:ok, tokens} <- rel_tokens(raw) do
@@ -197,22 +209,26 @@ defmodule KilnCMS.CMS.FieldTypes.Link do
   defp rel_tokens(text) when is_binary(text) do
     if byte_size(text) <= 200 and String.valid?(text),
       do: check_rels(String.split(String.downcase(text))),
-      else: {:error, "rel must be one or more of: #{Enum.join(@rels, ", ")}"}
+      else: {:error, rel_message()}
   end
 
   defp rel_tokens(list) when is_list(list) do
     if Enum.all?(list, &is_binary/1) and length(list) <= 20,
       do: rel_tokens(Enum.join(list, " ")),
-      else: {:error, "rel must be one or more of: #{Enum.join(@rels, ", ")}"}
+      else: {:error, rel_message()}
   end
 
-  defp rel_tokens(_other), do: {:error, "rel must be text"}
+  defp rel_tokens(_other), do: {:error, dgettext("errors", "rel must be text")}
 
   defp check_rels(tokens) do
     case Enum.reject(tokens, &(&1 in @rels)) do
       [] -> {:ok, tokens}
-      _ -> {:error, "rel must be one or more of: #{Enum.join(@rels, ", ")}"}
+      _ -> {:error, rel_message()}
     end
+  end
+
+  defp rel_message do
+    dgettext("errors", "rel must be one or more of: %{names}", names: Enum.join(@rels, ", "))
   end
 
   # Valid UTF-8 with no control character (a NUL, a tab or a line break inside

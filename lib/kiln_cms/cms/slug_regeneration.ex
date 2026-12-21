@@ -135,7 +135,13 @@ defmodule KilnCMS.CMS.SlugRegeneration do
         # A caller that already holds the chains — a subtree move, which read
         # only its subtree (#1903) — passes them as `ancestors:` and the read is
         # skipped.
-        context = Map.put(context, :ancestors, opts[:ancestors] || ancestor_chains(ct, context))
+        pattern = if context.field == :path_alias, do: ct.alias_pattern, else: ct.slug_pattern
+
+        context =
+          Map.merge(context, %{
+            ancestors: opts[:ancestors] || ancestor_chains(ct, context),
+            definitions: Slugs.pattern_definitions(ct, pattern, tenant)
+          })
 
         ct
         |> records(tenant, context.ids)
@@ -181,7 +187,11 @@ defmodule KilnCMS.CMS.SlugRegeneration do
 
     derive =
       &(pattern &&
-          KilnCMS.Slug.Pattern.expand_path(pattern, Slugs.record_context(record, &1), extra))
+          KilnCMS.Slug.Pattern.expand_path(
+            pattern,
+            Slugs.record_context(record, context.definitions, &1),
+            extra
+          ))
 
     derived = derive.(chain)
     # What the pattern WOULD have produced before the move. Defaults to the
@@ -219,12 +229,15 @@ defmodule KilnCMS.CMS.SlugRegeneration do
     end
   end
 
-  defp candidate(ct, record, %{tenant: tenant, include_pinned?: include_pinned?}) do
+  defp candidate(ct, record, %{tenant: tenant, include_pinned?: include_pinned?} = context) do
     # The type's own tokens (#804) must be in scope here, or `underived?/2`
     # below compares the stored slug against a derivation that never had them
     # and calls every record author-pinned.
     extra = Slugs.descriptor_token_definitions(ct, ct.slug_pattern, :slug, tenant)
-    base = Slugs.derive_base(ct.slug_pattern, Slugs.record_context(record), extra)
+
+    base =
+      Slugs.derive_base(ct.slug_pattern, Slugs.record_context(record, context.definitions), extra)
+
     pinned? = not Slugs.underived?(record.slug, base)
 
     cond do

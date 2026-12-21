@@ -1,7 +1,7 @@
 # Minimum system requirements
 
 What a machine needs to run Kiln, to build the release image, and to develop
-on it. Written against v1.16.0. The versions here restate
+on it. Written against v1.18.0. The versions here restate
 [`.tool-versions`](https://github.com/The-Verscienta/kiln_cms/blob/main/.tool-versions)
 and the [`Dockerfile`](https://github.com/The-Verscienta/kiln_cms/blob/main/Dockerfile);
 when they disagree, those files win and this page needs editing
@@ -17,9 +17,9 @@ Postgres, a reverse proxy, and somewhere for media to live.
 |---|---|---|---|
 | CPU | 1 shared vCPU | 2 vCPU | The BEAM uses every core it is given; one is enough for a small site. The Fly and DigitalOcean specs use one; the Render blueprint's `0.5c-512mb` plan gives it half of one |
 | RAM | 512 MB | 1 GB | 512 MB runs a small site (the Render blueprint's `0.5c-512mb` plan); the Fly and DigitalOcean specs use 1 GB. Image processing (libvips) and in-app backups are the spikes |
-| Disk | Image plus media | A volume or object storage for media | Uploads live on the container's local disk unless `KILN_MEDIA_ROOT` points at a mounted volume or `S3_BUCKET` is set; a redeploy discards the local disk. The Render blueprint mounts 1 GB at `/app/media`. A boot with a migration pending also writes a database dump to `BACKUP_DIR` (default `/var/backups/kiln`) and stops if it can't, so give that directory room for one dump, on a volume if the backup should survive a restart ([deploy.md](deploy.md#the-backup-before-migrations)) |
+| Disk | Image plus media | A volume or object storage for media | Uploads live on the container's local disk unless `KILN_MEDIA_ROOT` points at a mounted volume or `S3_BUCKET` is set; a redeploy discards the local disk. The Render blueprint mounts 1 GB at `/app/media`. A boot with a migration pending also writes a database dump to `BACKUP_DIR` (default `/var/backups/kiln`) and stops if it can't, so give that directory room for one dump (two with [backup encryption](backups.md#before-you-turn-encryption-on) on), on a volume if the backup should survive a restart ([deploy.md](deploy.md#the-backup-before-migrations)) |
 | Postgres | 17 with the `vector` extension | 17, `pgvector/pgvector:pg17` | The only required service. CI runs the test suite on 16 (`pgvector/pgvector:pg16`) and the compose files run 17; no other major is tested. The image's `pg_dump` must be at least the server's major version, and it is 18. Extensions created on migrate: `citext`, `pg_trgm`, `unaccent`, `vector`; a server without `vector` available fails at `mix ash.setup` with "extension vector is not available" |
-| Postgres pool | `POOL_SIZE=10` (the default) | `POOL_SIZE=25` to start, then tune by "Oban queues & pool sizing" in [performance.md](performance.md) | The pool is shared by web requests and Oban workers, whose configured queues add up to 56 concurrent jobs (each backup directory's own queue adds one more), so a busy instance wants more than the default. Each node opens its own pool: the Postgres server's `max_connections` must cover `POOL_SIZE` × nodes, plus backups and anything else connecting |
+| Postgres pool | `POOL_SIZE=10` (the default) | `POOL_SIZE=25` to start, then tune by "Oban queues & pool sizing" in [performance.md](performance.md) | The pool is shared by web requests and Oban workers, whose configured queues add up to 60 concurrent jobs (each backup directory's own queue adds one more), so a busy instance wants more than the default. Each node opens its own pool: the Postgres server's `max_connections` must cover `POOL_SIZE` × nodes, plus backups and anything else connecting |
 | Reverse proxy | TLS termination, WebSocket pass-through | | LiveView and the API sockets need WebSockets forwarded; the proxy must set `x-forwarded-for` and `x-forwarded-proto`. See [deploy.md](deploy.md) |
 | Main host reachable | The `PHX_HOST` address answers everyone who signs in | | Passkeys and the authenticator app are added and removed only on the main host or a console host (`KILN_CONSOLE_HOST`). A site that requires two-step sign-in sends a person who has no second factor yet to `/account/two-factor` there, so on a multi-site install the main host must be reachable by every site's members, readers included when a site requires it of everyone. See [Requiring two-step sign-in on a site](two-factor-auth.md#requiring-two-step-sign-in-on-a-site) |
 | Outbound network | 443, and DNS | | Webhooks, oEmbed, the update feed, the search engines' published crawler IP lists, image imports and the CDN purge all go out over HTTPS through `KilnCMS.SafeFetch`. Some calls are on by default; see [Outbound calls made by default](#outbound-calls-made-by-default) below for each, and the switch that stops it. Port 25 outbound only for `MAIL_MODE=direct` (the built-in MTA); most clouds block it, see [direct-email-delivery.md](direct-email-delivery.md) |
@@ -83,7 +83,9 @@ remote and every [backup destination](backups.md#send-backups-to-several-destina
 (Kiln calls an S3-compatible store itself, not through rclone, and an SFTP
 server over SSH, on port 22 unless the destination names another, and a WebDAV server over HTTPS, on port 443 unless its URL names another; a destination on a private or LAN address must be listed in `BACKUP_S3_PRIVATE_HOSTS`, `BACKUP_SFTP_PRIVATE_HOSTS` or `BACKUP_WEBDAV_PRIVATE_HOSTS`, see [Reach a store on your own network](backups.md#reach-a-store-on-your-own-network), [Reach an SFTP server on your own network](backups.md#reach-an-sftp-server-on-your-own-network) and [Reach a WebDAV server on your own network](backups.md#reach-a-webdav-server-on-your-own-network)),
 `KILN_CDN_PURGE_URL`, webhooks (a Slack-format endpoint posts to the chat
-tool's incoming-webhook URL, such as `hooks.slack.com`), mail, S3,
+tool's incoming-webhook URL, such as `hooks.slack.com`),
+[page checks](webhooks.md#check-that-the-page-really-changed) (Kiln requests the
+page addresses an admin approved, over HTTPS on port 443), mail, S3,
 Meilisearch, Sentry, OpenTelemetry, and the AI providers.
 
 ## Presets

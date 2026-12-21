@@ -470,6 +470,14 @@ defaults to `KilnCMS.Provenance` config, but an editor can set it per-document
 by defining an `ai_disclosure` custom field on the content type — its value is
 read from `custom_fields` (invalid values normalize to `human`).
 
+**The key can be absent.** A document that holds an `ai_disclosure` value which
+may not be shown gets a manifest without `claim.ai_disclosure`: the field is
+private, or the field has been deleted and the value is still stored. The
+manifest then says nothing, rather than the default, which the document might
+contradict. The signature covers the claim as it is, so such a manifest verifies
+like any other. Read a missing key as "not stated", never as `human`. To state it
+publicly, make the field public, which re-fires the type's published documents.
+
 ## How it works
 
 Each surface's manifest is made as it is fired (`KilnCMS.Provenance.sign_fired/4`)

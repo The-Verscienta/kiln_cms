@@ -87,7 +87,11 @@ Key points:
       expects `201` (a draft). The **same call with a `:read` key must `403`.**
       Then clean up the draft in the editor.
 - [ ] **Presentation console** — as an **admin**, open
-      `/editor/presentation/post/<some-slug>`. Without `PRESENTATION_PREVIEW_URL`
+      `/editor/presentation/post/<some-slug>`. If the post exists in more than
+      one language, add the one you want (`?locale=en`); without it you are sent
+      back to `/editor` with *This content exists in more than one language*
+      ([why](visual-editing-bridge.md#which-language-the-console-opens)).
+      Without `PRESENTATION_PREVIEW_URL`
       set it shows the "No preview URL configured" hint (expected); with it set
       (§4) it frames the front end.
 - [ ] **WebSocket passthrough** — the new `/ws/bridge` socket rides the same

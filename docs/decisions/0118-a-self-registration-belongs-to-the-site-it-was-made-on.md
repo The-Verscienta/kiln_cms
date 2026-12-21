@@ -66,8 +66,9 @@ the default site would be refused at A. So `isolated/2` ignores a row that is
 active, `:viewer`, and carries no live grant, audiences, custom role, scopes
 or field grants. Such a row reads what an anonymous visitor reads, which is
 what the rule already concedes to a membership-less viewer. A row that gains
-any of those is access from the next sign-in on. Pending and rejected rows
-keep refusing, as now.
+any of those is access from the next sign-in on. A pending or rejected row is
+judged the same way (amended 2026-12-21): a bare one grants less than an active
+viewer row, so it is not access; one that carries any of those is.
 
 **5. An existing account admitted by a site's single sign-on gets a row
 there.** Today it signs in and holds nothing on the site whose provider

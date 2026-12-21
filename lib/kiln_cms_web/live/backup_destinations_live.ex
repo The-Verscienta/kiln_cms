@@ -134,6 +134,9 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
   """
   use KilnCMSWeb, :live_view
 
+  # Closes the page when a temporary platform role ends.
+  on_mount {KilnCMSWeb.RoleExpiry, :platform}
+
   import KilnCMSWeb.BackupComponents,
     only: [tabs: 1, console_origin_flash: 0, console_origin_note: 1]
 

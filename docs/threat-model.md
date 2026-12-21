@@ -858,6 +858,20 @@ sign-in route to listed networks at `/editor/admin-allowlist`; see
   page was loaded from (and the socket's own address, when it has one) is
   refused, as is one made while a forwarding header arrives that nothing
   trusts. Loopback, and ranges wider than `/8` or `/16`, cannot be listed.
+- **A narrowing list is confirmed before it applies (#2494).** The check above
+  sees the address the admin is at now, not one a NAT pool or a VPN picks for
+  the next request. So a save that turns the list or its sign-in half on, or
+  leaves out a network it had, is stored as pending
+  (`Changes.DeferNarrowingAdminAllowlist`), and the gates never read it.
+  `POST /editor/admin-allowlist/confirm` applies it
+  (`Changes.ConfirmPendingAdminAllowlist`): an ordinary request, with a CSRF
+  token, that has passed the active list's gate and must come from an address
+  the pending list admits. It carries the `pending_at` the page showed, so a
+  list swapped in meanwhile is not confirmed unseen. After 10 minutes the
+  pending list lapses, decided on read, so no job has to run for that. Any
+  admin of the site may confirm or discard. It guards against a mistake, not
+  against a hostile admin, who can confirm their own list. The other side of
+  it: narrowing the list in an incident takes a second click.
 - **Break-glass only widens or clears.** `KilnCMS.Release.admin_allowlist/1`
   runs `operator_override` as the `:operator` system actor and records
   `admin_allowlist_overridden`; adding to a list that is off is refused. An org
@@ -900,7 +914,9 @@ sign-in route to listed networks at `/editor/admin-allowlist`; see
      surface but `GET /api/security/posture` (#2521),
      `GET /api/security/plugin-health` (#2571) and
      `POST /api/security/plugin-health/check` (#3136), which are behind the
-     allowlist whatever the credential. A per-key allowlist is a follow-up.
+     allowlist whatever the credential. An API key can be bound to networks
+     of its own when it is created (#2494,
+     [below](#api-keys-bound-to-networks-2494)); a JWT cannot.
   6. **The kill switch is not in the security log.** `KILN_ADMIN_ALLOWLIST_DISABLED`
      has no site and no person; the boot log warns and the allowlist page
      shows a banner, and the platform's environment history is the only trail.
@@ -919,6 +935,38 @@ sign-in route to listed networks at `/editor/admin-allowlist`; see
      gated. The
      setting is the site admin's, audited as `sign_in` on
      `admin_allowlist_changed`; the page recommends two-factor sign-in.
+
+### API keys bound to networks (#2494)
+
+`KilnCMS.Security.ApiKeyNetwork`. A platform admin can list, when creating a
+key, up to 100 addresses or ranges it may be used from
+([how to](account-administration.md#give-an-app-or-service-an-api-key)). It is
+opt-in: a key with no networks works from anywhere.
+
+- **What it stops.** A key that leaked from a repository, a build log or a
+  laptop, used from anywhere but the networks of the service it was made for.
+- **Checked wherever a key signs in**: `ApiKeyAuth.verify_key/3` (JSON:API,
+  GraphQL, `/mcp`, the change feed, the API docs and the rest of `/api`),
+  `POST /api/keys/rotate` and the `/ws/bridge` connect. A refused key has not
+  authenticated: no actor is set, it is not noted as used, and it cannot
+  rotate.
+- **Fails closed.** An address that can't be seen is refused, such as on a
+  bridge socket behind Fly.io or App Platform without `CLIENT_IP_HEADER`.
+- **Says nothing.** The refusal is what an unknown key gets, the same status,
+  content type and body, so whoever holds a stolen key can't tell that it is still live.
+- **Recorded, not alerted.** `api_key_network_refused` goes to the security
+  log of the owner's site, with the address and the key's name, once per key
+  per 15 minutes. It raises no alert.
+- **Can't be loosened.** No action changes the networks of a key, and a key
+  that rotates itself passes them on unchanged.
+- **Residual risks.** (1) The address is the one Kiln resolves, so the limit
+  is only as good as `TRUSTED_PROXIES` or `CLIENT_IP_HEADER`; a neighbour on
+  the platform's private network can choose the header (residual 2 of the
+  admin allowlist, above). (2) A
+  range shared with others, such as a cloud provider's egress, admits them
+  too. (3) A bridge socket is checked when it connects, not again while it
+  stays open. (4) A release before #2494 ignores the networks: rolling back
+  lets a bound key in from anywhere.
 
 ### Scanner 404 blocking (#2253)
 
@@ -3108,8 +3156,10 @@ The how-to is
   nothing. Rule 3 of `SiteSso.Admission` (no access on any other site) still
   holds: the pending row is on this site only, so the
   account stays affiliated and is never the legacy membership-less viewer on
-  the default site, and a pending or rejected row on *another* site counts as
-  access elsewhere and refuses the sign-in. The
+  the default site. A pending or rejected row on *another* site refuses the
+  sign-in only when it carries something an approval would grant (a tier above
+  viewer, audiences, a custom role, scopes or field grants); a bare one is no
+  access. The
   setting is read only when an account would be provisioned, before the
   transaction, and fails closed: an unreadable row refuses the sign-in
   (`:registration_settings_unavailable`) and creates nothing.
@@ -4027,9 +4077,10 @@ the provider. See [sso.md](sso.md#per-site-providers).
   any other organization, or a membership-less account whose global
   role reaches beyond the site. A **plain viewer** membership elsewhere is not
   access ([ADR 0118](decisions/0118-a-self-registration-belongs-to-the-site-it-was-made-on.md)):
-  active, `:viewer`, with no live grant, audiences, custom role, scopes or
+  `:viewer`, with no live grant, audiences, custom role, scopes or
   field grants. It reads what an anonymous visitor reads, the same as the
-  membership-less viewer this rule always admitted. Every other column refuses,
+  membership-less viewer this rule always admitted, and a registration still
+  pending or rejected grants less than that. Every other column refuses,
   and a test fails when a membership column is added without deciding which
   side it falls on. Checked at every sign-in, in
   `KilnCMS.Accounts.SiteSso.Admission`. Since #2489 a browser session is bound
@@ -4128,7 +4179,7 @@ was named, never to the person who named it.
 | Site SSO (`/editor/site-sso`) | An existing account, an account with access only on another site, an unconfirmed account and an invite-only refusal share one answer; an existing and a new account are both signed in with the same response. Under invite-only, an expired, revoked or other site's invitation, or an `:admin` one whose sender was demoted, is refused as `:registration_disabled`, like no invitation (#2450, `site_sso_invitation_test.exs`). | `enumeration_site_sso_test.exs` | Server logs; `register_with_sso` (below). |
 | `register_with_sso` | Covered by the site SSO test: the caller has already proved, at the provider, that they hold the address. Under invite-only, an expired or revoked invitation, an `:admin` one whose sender was demoted and a site admin's invitation get the uninvited address's error (#2450, `sso_invitation_test.exs`). | `enumeration_site_sso_test.exs` | Invite-only refusal (below). |
 | Passkey options and verify | `options` ignores any identifier and offers no credential list. `verify` answers one 401 and one sentence for an unknown credential, one that fails verification, a regressed counter, a malformed payload and a missing challenge. | `enumeration_passkey_test.exs` | An unknown credential skips signature work (below). |
-| API key sign-in | A key that never existed, an expired key and a revoked key are refused with the same status, challenge header and envelope. | `enumeration_api_key_test.exs` | None. A key is a random secret, not an address. |
+| API key sign-in | A key that never existed, an expired key and a revoked key are refused with the same status, challenge header and envelope. A key used from outside its own networks (#2494) gets the same status and body as one that never existed. | `enumeration_api_key_test.exs`; `api_key_networks_test.exs` | None. A key is a random secret, not an address. |
 | JSON:API, GraphQL, MCP reads | `User` is not a JSON:API resource, a GraphQL type or an MCP tool. A filter or sort through the content's `author` relationship (`filter[author][email]`, `sort=author.email`, an MCP `author.email` filter) answers an anonymous reader, a viewer and an editor the same for a registered and an unregistered address. An admin control proves the question is answerable, so the empty result comes from the read policy. | `enumeration_api_reads_test.exs` | None. |
 | REST and author routes | No route serves accounts by name, address or slug outside the console and the sign-in flow. WebFinger answers a registered and an unregistered `acct:` handle with the same 404. A published post by a known account carries no address on HTML, feeds or the JSON:API. | `enumeration_author_routes_test.exs` | None. |
 | Site invitation link (`/auth/invite/:invite_token`, #2135) | A made-up, expired, revoked and used token open the same page, "This invitation is no longer valid", on the dead render and the connected one. A token is mailed only to the address it names. | `enumeration_invitation_test.exs` | An admin-tier invitation whose sender lost the role gets the same page. |
@@ -4986,7 +5037,31 @@ because other files cite them by number.
     itself, and nothing set a `live_socket_id`, so `/live` was undroppable too.
     Evicting is not re-authorizing: the client reconnects and runs the full
     check again, which is the cheapest correct answer and costs nothing on the
-    CRDT hot path.
+    CRDT hot path. Every action that changes a role evicts after its commit, so
+    the reconnect is checked against the new role.
+
+    **A temporary role ends by the clock, so an open console page watches the
+    clock itself** (`KilnCMSWeb.RoleExpiry`). Nothing is written when a grant
+    ends, so there is no action to evict on, and the hourly sweep is only
+    housekeeping. Each page of the editor and admin `live_session`s, plugin
+    pages included, notes at mount when its reader's grants end, the one on the
+    account and the one on the site's membership. From that moment it takes in
+    no patch, event, message or async result until it has been judged again:
+    it leaves for the access-denied page, or mounts afresh as the remaining
+    role. Five pages that hold unsaved text (the content editor, the SEO bulk
+    editor, the form builder, the in-context editor and the Presentation
+    console) may stay open instead; they read again as the remaining role and
+    drop what only the ended one allowed. A test lists those five, so a sixth
+    is a decision to review.
+    - **Fails closed.** If the database does not answer, the page loads and
+      saves nothing until it does. After one minute in the content editor, ten
+      elsewhere, it ends and has to mount again. A sign-out from another device
+      still acts at once.
+    - **Accepted:** what was already on the screen stays there during that wait.
+    - *Watch:* an upload's progress callback and a component's `update/2` reach
+      no such hook. One that writes must ask `RoleExpiry.ended?/0` first, as the
+      content editor's uploads do. The write itself is still authorized against
+      the role held at that moment.
 
     **Periodic re-authorization is the backstop — *closed by #775.*** Eviction
     is prompt but not complete: it fires on the actions wired to it, so an

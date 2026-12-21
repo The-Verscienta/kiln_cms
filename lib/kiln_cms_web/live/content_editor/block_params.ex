@@ -861,7 +861,30 @@ defmodule KilnCMSWeb.ContentEditor.BlockParams do
     end
   end
 
+  # The level the select must show: what `KilnCMS.Blocks.Heading` will render,
+  # not what happens to be stored. Anything outside 1..6 — including a missing
+  # or unparseable value — resolves to the same default that block clamps to, so
+  # the control and the published page cannot disagree.
+  @heading_default_level 2
+
+  def nested_field_value(%{"_type" => "heading"} = child, "level") do
+    case to_int(child["level"]) do
+      n when n in 1..6 -> n
+      _out_of_range -> @heading_default_level
+    end
+  end
+
   def nested_field_value(child, field), do: child[field] || ""
+
+  @doc """
+  Whether `value` is what a page posts for `field` of a nested child nobody
+  touched. The browser takes the line breaks out of what a single-line input
+  shows, so writing `value` back would lose them, a code block's above all.
+  """
+  def nested_field_untouched?(child, field, value) do
+    shown = child |> nested_field_value(field) |> to_string()
+    value == String.replace(shown, ["\r", "\n"], "")
+  end
 
   # {field, placeholder} pairs for a nested child type's text inputs.
   def nested_fields_for("heading"), do: [{"text", gettext("Heading text")}]

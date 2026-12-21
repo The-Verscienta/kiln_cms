@@ -207,14 +207,18 @@ mix kiln.fields.convert clinic services_text --to services --lines
 Without `--lines`, such a value is reported as unparseable, as for any other
 target: prose would otherwise become a one-item list without a word.
 
-Use a **new** field, as for a group. Retyping the old `:text` field into a
-multiple select or a list in place leaves its JSON strings untouched — they are not
-wrapped as one-item lists — and the next save of each record refuses them.
-The same holds when you retype one list into another (a list of strings into
-a list of dates): the stored items stay as they were, the fields admin says
-so, and the next save of a record refuses an item the new type cannot hold.
-To convert them, run this task from that field into a new list field; the
-source and the target cannot be the same field.
+Use a **new** field, as for a group: the source and the target cannot be the
+same field. Don't change the type of the old `:text` field instead. That converts
+plain values, but it doesn't read JSON: a JSON list in a text counts as one value
+that can't be converted and is **removed**, and a text field made a group loses
+every value. The fields admin asks before it removes anything.
+
+You don't need this task to turn one list into another (a list of strings into a
+list of dates), or plain text with one item per line into a list. Change the
+field's type, and each item is converted in place
+([Change the type of a field](extending-content.md#change-the-type-of-a-field)).
+Use the task if you want to keep the old field until clients have moved, or to
+get a report that names each record that doesn't fit.
 
 ## Recipe: Verscienta's herb lists
 

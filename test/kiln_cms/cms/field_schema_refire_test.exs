@@ -71,7 +71,10 @@ defmodule KilnCMS.CMS.FieldSchemaRefireTest do
 
     CMS.destroy_field_definition!(gone, actor: admin)
 
-    CMS.update_field_definition!(count, %{field_type: :computed, compute: "[{{ kept }}]"},
+    # The formula replaces the stored value, so its loss has to be agreed to.
+    CMS.update_field_definition!(
+      count,
+      %{field_type: :computed, compute: "[{{ kept }}]", remove_at_most: 1},
       actor: admin
     )
 
@@ -81,6 +84,18 @@ defmodule KilnCMS.CMS.FieldSchemaRefireTest do
     refute Map.has_key?(fields, "gone")
     assert fields["count"] == "[here]"
     assert fields["kept"] == "here"
+  end
+
+  test "a new type is served, converted, without the entry being saved again",
+       %{admin: admin, type: type} do
+    count = field!(admin, type, %{name: "count", label: "Count"})
+    entry = entry!(admin, type, %{"count" => "5"})
+    KilnCMS.DataCase.drain_oban()
+    assert served(type, entry)["count"] == "5"
+
+    CMS.update_field_definition!(count, %{field_type: :integer}, actor: admin)
+    KilnCMS.DataCase.drain_oban()
+    assert served(type, entry)["count"] === 5
   end
 
   test "deleting an unflagged group sub-field drops its value from the artifact",

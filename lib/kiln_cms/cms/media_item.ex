@@ -847,6 +847,12 @@ defmodule KilnCMS.CMS.MediaItem do
     end
   end
 
+  preparations do
+    # The content an item features on is reachable by a public relationship,
+    # and its stored custom values include keys not every reader may learn about.
+    prepare KilnCMS.CMS.Preparations.RefuseCustomFieldsProbe
+  end
+
   # A media write can invalidate any page that embeds this item's enriched media
   # (the delivery cache stores resolved srcset/alt/dimensions), so bust the
   # published-content cache when a rendered-media attribute changes — alt text,

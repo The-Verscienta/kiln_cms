@@ -1201,8 +1201,8 @@ config :kiln_cms, :registration_expiry_cron, "20 4 * * *"
 config :kiln_cms, :billing_webhook_purge_cron, "50 3 * * *"
 
 # Billing membership reconcile (#3304, `KilnCMS.Billing.ReconcileWorker`): asks
-# the payment provider for each paid membership whose period ended a day ago
-# with no update, and applies what it reports. Hourly. `false` turns it off.
+# the payment provider about memberships whose events were probably lost, and
+# applies what it reports. Hourly. `false` turns it off.
 config :kiln_cms, :billing_reconcile_cron, "25 * * * *"
 
 # Read-back checks (#3951, `KilnCMS.Readback.SweepWorker`): picks up the ones

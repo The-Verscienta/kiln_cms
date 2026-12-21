@@ -167,7 +167,7 @@ defmodule KilnCMS.Test.FieldSyncRace do
         count("""
         SELECT count(*) FROM pg_stat_activity
          WHERE pg_blocking_pids(pid) @> ARRAY[#{backend}::int]
-           AND query LIKE '%WITH c AS%FOR UPDATE%'
+           AND query LIKE '%FOR UPDATE%'
         """)
     end)
 

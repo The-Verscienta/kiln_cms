@@ -742,9 +742,8 @@ defmodule KilnCMSWeb.PresentationLiveTest do
            |> Map.get(:value)
            |> Map.get(:text) == "EN heading"
 
-    # Default (no locale) still opens English.
     {:ok, lv_en, html_en} =
-      conn |> log_in(admin) |> live(~p"/editor/presentation/page/#{shared}")
+      conn |> log_in(admin) |> live(~p"/editor/presentation/page/#{shared}?locale=en")
 
     assert html_en =~ "English page"
 
@@ -762,5 +761,157 @@ defmodule KilnCMSWeb.PresentationLiveTest do
 
     refute html =~ ~s(data-kiln-block-id="#{block_id}")
     assert html =~ "Open the full editor"
+  end
+
+  # #3886: the in-context editor's rule (`KilnCMSWeb.VariantLookup`), here too.
+  describe "without a locale (#3886)" do
+    setup do
+      %{admin: user(:admin), slug: "pl-var-#{System.unique_integer([:positive])}"}
+    end
+
+    defp variant(ctx, locale) do
+      CMS.create_page!(
+        %{
+          title: "Page in #{locale}",
+          slug: ctx.slug,
+          locale: locale,
+          block_tree:
+            KilnCMS.TypedFixtures.typed_blocks([
+              %{"type" => "heading", "content" => "Heading in #{locale}", "order" => 1}
+            ])
+        },
+        actor: ctx.admin
+      )
+    end
+
+    defp open(ctx, user, query \\ ""),
+      do: ctx.conn |> log_in(user) |> live("/editor/presentation/page/#{ctx.slug}#{query}")
+
+    # An editor of posts only: other types read as a signed-in consumer reads
+    # them, published and no more.
+    defp posts_only_editor(admin) do
+      {:ok, editor} =
+        KilnCMS.Accounts.manage_user_access(
+          user(:editor),
+          %{editable_types: ["post"], readable_types: ["post"]},
+          actor: admin
+        )
+
+      editor
+    end
+
+    test "a slug with only a non-default variant opens it, and Save lands on it", ctx do
+      fr = variant(ctx, "fr")
+      block_id = heading_block_id(fr)
+
+      {:ok, lv, html} = open(ctx, ctx.admin)
+      assert html =~ "Page in fr"
+
+      render_hook(lv, "edit_field", %{
+        "type" => "page",
+        "id" => fr.id,
+        "block" => block_id,
+        "field" => "text"
+      })
+
+      render_hook(lv, "update_block", %{"id" => block_id, "value" => "Titre"})
+      render_hook(lv, "save", %{})
+
+      saved = CMS.get_page!(fr.id, actor: ctx.admin)
+      assert saved.locale == "fr"
+      assert hd(saved.blocks).value.text == "Titre"
+    end
+
+    test "a slug with only a default variant still opens it", ctx do
+      variant(ctx, "en")
+
+      assert {:ok, _lv, html} = open(ctx, ctx.admin)
+      assert html =~ "Page in en"
+    end
+
+    test "several variants are refused, naming them and what to add", ctx do
+      variant(ctx, "en")
+      variant(ctx, "fr")
+
+      assert {:error, {:live_redirect, %{to: "/editor", flash: flash}}} = open(ctx, ctx.admin)
+      assert flash["error"] =~ "more than one language (en, fr)"
+      assert flash["error"] =~ "?locale=fr"
+
+      # A bracketed locale names none.
+      assert {:error, {:live_redirect, %{to: "/editor", flash: ^flash}}} =
+               open(ctx, ctx.admin, "?locale[]=fr")
+    end
+
+    test "a locale the slug has no variant in finds nothing", ctx do
+      variant(ctx, "en")
+
+      assert {:error, {:live_redirect, %{to: "/editor", flash: flash}}} =
+               open(ctx, ctx.admin, "?locale=zz")
+
+      assert flash["error"] =~ "No such content"
+    end
+
+    test "a sole variant the actor may read but not write gets the read-only preview", ctx do
+      fr = variant(ctx, "fr")
+
+      {:ok, reader} =
+        KilnCMS.Accounts.manage_user_access(user(:editor), %{editable_types: ["post"]},
+          actor: ctx.admin
+        )
+
+      assert {:error, {:live_redirect, %{to: to}}} = open(ctx, reader)
+      assert to == "/editor/preview/page/#{fr.id}"
+    end
+
+    test "only the variants the actor can read are counted", ctx do
+      fr = ctx |> variant("fr") |> CMS.publish_page!(%{}, actor: ctx.admin)
+      variant(ctx, "en")
+
+      # Opens `fr`, which for this actor is the read-only preview: ambiguous
+      # would have told them an unpublished `en` exists.
+      assert {:error, {:live_redirect, %{to: to}}} = open(ctx, posts_only_editor(ctx.admin))
+      assert to == "/editor/preview/page/#{fr.id}"
+    end
+
+    test "another site's variants are not counted", ctx do
+      variant(ctx, "fr")
+
+      CMS.create_page!(%{title: "Theirs", slug: ctx.slug, locale: "en"},
+        actor: ctx.admin,
+        tenant: KilnCMS.OrgFixtures.org("plvariant")
+      )
+
+      assert {:ok, _lv, html} = open(ctx, ctx.admin)
+      assert html =~ "Page in fr"
+    end
+
+    @tag :console_host_declared
+    test "a site's own dynamic type opens on that site's host", ctx do
+      org = KilnCMS.OrgFixtures.org("pldynamic")
+      name = "recipe_#{System.unique_integer([:positive])}"
+
+      definition =
+        CMS.create_type_definition!(%{name: name, label: "Recipe"},
+          actor: ctx.admin,
+          tenant: org
+        )
+
+      CMS.create_entry!(
+        %{title: "Second site's recipe", slug: ctx.slug, type_definition_id: definition.id},
+        actor: ctx.admin,
+        tenant: org
+      )
+
+      conn = log_in(ctx.conn, ctx.admin)
+      path = "/editor/presentation/#{name}/#{ctx.slug}"
+
+      assert {:ok, _lv, html} =
+               live(%{conn | host: "#{org.slug}.#{KilnCMSWeb.Tenant.base_host()}"}, path)
+
+      assert html =~ "Second site&#39;s recipe"
+
+      # The default site has no such type.
+      assert {:error, {:live_redirect, %{to: "/editor"}}} = live(conn, path)
+    end
   end
 end

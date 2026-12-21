@@ -339,7 +339,10 @@ exactly as they did, so the engine-4 pass itself moves no stored date.
 Because a redundant pass writes nothing, this doubles as a **repair** pass: a
 value knocked out of sync by a direct database edit is corrected on the next
 boot rather than persisting until someone notices. (Restoring an event from the
-trash recomputes its date itself, since the pass reads live rows only.)
+trash recomputes its date itself, since the pass reads live rows only.) Run it by
+hand after you change a field's type to or from a date range or a recurrence,
+which converts the stored values but not the next date
+([Change the type of a field](extending-content.md#change-the-type-of-a-field)).
 
 When the pass writes anything it logs one line, for example:
 
