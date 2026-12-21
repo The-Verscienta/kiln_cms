@@ -5402,13 +5402,17 @@ msgstr "Como mucho el número que fijes: tres ponentes por mesa."
 
 #: lib/kiln_cms_web/components/content_editor/inspector_components.ex
 #, elixir-autogen, elixir-format
-msgid "At the limit of %{max} items."
-msgstr "Se alcanzó el límite de %{max} elementos."
+msgid "At the limit of %{count} item."
+msgid_plural "At the limit of %{count} items."
+msgstr[0] "Se alcanzó el límite de %{count} elemento."
+msgstr[1] "Se alcanzó el límite de %{count} elementos."
 
 #: lib/kiln_cms_web/components/content_editor/inspector_components.ex
 #, elixir-autogen, elixir-format
-msgid "At the limit of %{max} terms."
-msgstr "Se alcanzó el límite de %{max} términos."
+msgid "At the limit of %{count} term."
+msgid_plural "At the limit of %{count} terms."
+msgstr[0] "Se alcanzó el límite de %{count} término."
+msgstr[1] "Se alcanzó el límite de %{count} términos."
 
 #: lib/kiln_cms_web/components/layouts.ex
 #, elixir-autogen, elixir-format
