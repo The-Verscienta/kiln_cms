@@ -26073,11 +26073,13 @@ msgstr ""
 msgid "Sign in to edit"
 msgstr ""
 
+#: lib/kiln_cms_web/live/auth_sign_in.ex
 #: lib/kiln_cms_web/live/sign_in_live.ex
 #, elixir-autogen, elixir-format
 msgid "Sign in with %{provider}"
 msgstr ""
 
+#: lib/kiln_cms_web/live/auth_sign_in.ex
 #: lib/kiln_cms_web/live/sign_in_live.ex
 #, elixir-autogen, elixir-format
 msgid "Sign in with single sign-on"

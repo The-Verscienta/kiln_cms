@@ -152,6 +152,11 @@ defmodule KilnCMS.Accounts.User do
           client_secret KilnCMS.Accounts.SsoSecrets
           base_url KilnCMS.Accounts.SsoSecrets
           redirect_uri KilnCMS.Accounts.SsoSecrets
+          # PKCE (S256), beside the `state` and `nonce` the strategy always
+          # sends: an authorization code is worth nothing without the verifier
+          # in this browser's session. A provider that doesn't support PKCE
+          # ignores the two parameters (RFC 6749, section 3.1).
+          code_verifier true
           # Stable linking by the provider's iss/sub — after the first
           # (verified-email) link, sign-in matches the stored identity, not
           # the email claim.

@@ -85,6 +85,13 @@ carries the reasoning.
   - **Code that writes content or fields** can meet an error where it used to succeed. An update that gives a custom field its first value while that field is being changed returns `Ash.Error.Changes.StaleRecord`, and a create returns an error on `custom_fields`. A field import and `mix kiln.join.retire` can now answer *try again in a moment*. In each case nothing was written, and running it again is the answer.
   - No migration and no setting. Rolling back is safe and brings the old behaviour back.
 
+<a id="operator-sso-pkce-upgrade"></a>
+
+- **A sign-in through the operator's single sign-on that is under way during the deploy may have to be started again.** Only where `config :kiln_cms, :sso_oidc, enabled: true` is compiled in.
+  - **Why.** The sign-in now carries a PKCE verifier in the browser's session ([Security entry](#operator-sso-pkce)). One begun on the previous release has none, so finishing it on the new one is a server error; one begun on the new release and finished on a node still running the old one is refused by a provider that checks PKCE. Starting again from the sign-in page works in both cases, and only the minutes around the deploy are affected.
+  - **At the provider** there is nothing to change. If you want it to *require* PKCE for Kiln's client, turn that on after every node runs this release, and off again before rolling back.
+  - No migration, no required setting. Rolling back is safe.
+
 ## Added
 
 <a id="artifact-updated-at"></a>
@@ -222,6 +229,13 @@ carries the reasoning.
   - For developers: `OrgMembership.expired_at` (not on any API), `OrgMembership` `:requeue_expired_registration` (`Accounts.requeue_expired_registration/2`), `Registrations.requeue_expired/1`, `Registrations.requeue_own/3` and `Registrations.expired?/1`; `Registrations.page/2` entries gain `expired?`, and the account export's `site_memberships` entries gain `expired_at`. The action admits the `:registration_expiry` system actor or the applicant on their own row, nobody else, a platform admin included. It refuses with `RegistrationRefused` reason `:not_expired` (a row not rejected by the expiry), `:unconfirmed` or `:erased`.
   - See *Turn away unconfirmed registrations automatically* in [account-administration.md](../account-administration.md#turn-away-unconfirmed-registrations-automatically), and the [upgrade note](#registration-expiry-upgrade).
 
+<a id="operator-sso-label"></a>
+
+- **`OIDC_LABEL` puts the provider's name on the operator's single sign-on button.** `OIDC_LABEL="Acme ID"` reads "Sign in with Acme ID". Unset or blank, the button reads "Sign in with single sign-on".
+  - It used to read "Sign in with Sso", which the auth library builds from the strategy's internal name and has no setting for. A script or browser test that finds the button by that text must be updated.
+  - The words around the name are translated, and are the ones a site's own provider already uses. Where a site shows both buttons, set the label so they can be told apart.
+  - Read at startup, so a change needs a restart and no rebuild. See *Button label* in [sso.md](../sso.md).
+
 ## Changed
 
 <a id="formulas-read-lists-change"></a>
@@ -274,6 +288,16 @@ carries the reasoning.
 - **Publishing, unpublishing or archiving a document stamps its `updated_at` once (part of #3951).** Each of these also records, in a second write, which version is live. That write is bookkeeping, but it used to move `updated_at` again, moments after the change itself. It now leaves the value alone, as re-indexing already did.
   - `updated_at` is therefore the time of the publish, unpublish or archive itself, everywhere it is shown: the APIs, webhook payloads, the `json` artifact, `dateModified` and feeds. The same goes for a scheduled publish or expiry, and for publishing the held changes of a live document.
   - Stored values are not rewritten. Nothing to configure and no migration.
+
+<a id="sign-in-returns"></a>
+
+- **Signing in goes back to the console page you asked for.** Opening `/editor/content/page/…?focus=…` while signed out, from a notification email say, used to land on the overview after sign-in. It now opens that page with its query string.
+  - **Every way of signing in:** a password, an authenticator code, a passkey, an emailed link opened in the same browser, the operator's single sign-on and a site's own. A visitor whose "Remember me" cookie signs them in goes straight on too; they used to be left on the sign-in page, already signed in.
+  - **What is kept.** The last gated console page asked for with a `GET`, in the encrypted session cookie, until the sign-in that uses it. Not downloads, form posts, `/setup` or `/account`; never an address on another site; and an address over 512 bytes loses its query, because a session cookie holds 4096 bytes in all.
+  - **What it can't do.** The page still decides who may open it, and an account that must set up a second factor does that first.
+  - **Public pages are unchanged.** The address is written by a plug on the console's own scope (`KilnCMSWeb.Plugs.ReturnTo`), never on the pipeline that serves the public site, so those pages still set no cookie and a shared cache may store them.
+  - Signing out always goes to `/`.
+  - See *Going back to the page asked for* in [sso.md](../sso.md).
 
 ## Fixed
 
@@ -347,3 +371,11 @@ carries the reasoning.
   - **Importing field definitions** takes its locks before it writes. If saves or another field change keep it waiting for ten seconds in all, it writes nothing and says *content that uses these fields is being saved, or another field change is running. Nothing was changed; try again in a moment*. `mix kiln.join.retire` does the same. Postgres can still stop a retire, or a save that changes references, with a deadlock error when the two meet; nothing was written, so run it again.
   - **Ordinary saves cost nothing more.** A save that gives a field its first value runs two extra queries, however many fields are new.
   - No migration and no setting; for a rolling deploy see the [upgrade note](#first-value-field-change-upgrade). See *What a save meets while a field changes* in [extending-content.md](../extending-content.md#what-a-save-meets-while-a-field-changes) and [ADR 0120](../decisions/0120-a-save-that-gives-a-custom-field-its-first-value-shares-a-lock-with-that-fields-rename-and-is-refused-not-moved.md).
+
+## Security
+
+<a id="operator-sso-pkce"></a>
+
+- **The operator's OpenID Connect sign-in uses PKCE.** Each sign-in through the `OIDC_*` provider sends an `S256` code challenge and proves it at the token endpoint, so an authorization code that leaks on the way back can't be redeemed from another browser. `state` and `nonce` are sent and checked as before. A site's own provider already did this.
+  - There is nothing to configure, and a provider that doesn't support PKCE ignores it. See the [upgrade note](#operator-sso-pkce-upgrade) for sign-ins under way during the deploy.
+  - [sso.md](../sso.md) also said that a first single sign-on to an account whose email was never confirmed is refused. It isn't: the account is taken over, and its password, second factor, passkeys and API keys are removed. The guide now says so; the behavior has not changed.

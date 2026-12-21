@@ -26073,11 +26073,13 @@ msgstr "Vuelve a iniciar sesión para descargar archivos de copias de seguridad:
 msgid "Sign in to edit"
 msgstr "Inicie sesión para editar"
 
+#: lib/kiln_cms_web/live/auth_sign_in.ex
 #: lib/kiln_cms_web/live/sign_in_live.ex
 #, elixir-autogen, elixir-format
 msgid "Sign in with %{provider}"
 msgstr "Iniciar sesión con %{provider}"
 
+#: lib/kiln_cms_web/live/auth_sign_in.ex
 #: lib/kiln_cms_web/live/sign_in_live.ex
 #, elixir-autogen, elixir-format
 msgid "Sign in with single sign-on"

@@ -110,6 +110,22 @@ defmodule KilnCMSWeb.SiteSsoControllerTest do
     assert get_session(conn, :site_sso_pending) == nil
   end
 
+  test "a sign-in goes back to the console page asked for", %{
+    conn: conn,
+    org: org,
+    domain: domain,
+    key: key
+  } do
+    asked = conn |> org_conn(org) |> get("/editor/tasks?focus=mine")
+    assert redirected_to(asked) == "/sign-in"
+
+    {conn, query} = asked |> recycle() |> start(org, key)
+    conn = finish(conn, org, key, query, %{"email" => "person@#{domain}"})
+
+    assert redirected_to(conn) == "/editor/tasks?focus=mine"
+    assert get_session(conn, :return_to) == nil
+  end
+
   test "a site-B admin in site A's verified domain gets no session",
        %{conn: conn, org: org, other: other, domain: domain, key: key} do
     admin =

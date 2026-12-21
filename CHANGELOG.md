@@ -96,6 +96,9 @@ Every summary line below that was shortened links to its own entry there.
 - **During a rolling deploy, don't rename, delete or import custom fields until every node runs this release: older nodes don't take the new lock, so a first value saved meanwhile can still be lost. Code that writes content or fields can now get a "changed, try again" error.**
   No migration; rolling back is safe.
   ([#3981](https://github.com/The-Verscienta/kiln_cms/pull/3981), closes [#3875](https://github.com/The-Verscienta/kiln_cms/issues/3875), [#3876](https://github.com/The-Verscienta/kiln_cms/issues/3876) · [long form](docs/changelog/unreleased.md#first-value-field-change-upgrade))
+- **With the operator's single sign-on on, someone partway through a sign-in while you deploy may have to start it again: the sign-in now uses PKCE, and one begun on the old release can't finish on the new one, or the reverse.**
+  Nothing to set at the provider; one that doesn't support PKCE ignores it. No migration; rolling back is safe.
+  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#operator-sso-pkce-upgrade))
 
 ### Added
 
@@ -136,6 +139,8 @@ Every summary line below that was shortened links to its own entry there.
 - **A registration the expiry turned away goes back in the queue when the applicant confirms through the confirmation link, or when they click Ask to be considered again on /account after confirming another way; the site's admins are told either way.**
   The Rejected tab badges such rows "Turned away automatically", and any invitation the applicant accepts lets them in over the expiry.
   ([#2515](https://github.com/The-Verscienta/kiln_cms/issues/2515) · [long form](docs/changelog/unreleased.md#registration-requeue))
+- **`OIDC_LABEL` names the operator's single sign-on provider on the sign-in button: "Sign in with *label*". Without it the button now reads "Sign in with single sign-on", not "Sign in with Sso".**
+  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#operator-sso-label))
 
 ### Changed
 
@@ -157,6 +162,9 @@ Every summary line below that was shortened links to its own entry there.
 - **Publishing, unpublishing or archiving a document now stamps its `updated_at` once; recording which version is live used to stamp it again moments later.**
   Stored values are not rewritten, and there is nothing to do.
   ([#3973](https://github.com/The-Verscienta/kiln_cms/pull/3973), part of [#3951](https://github.com/The-Verscienta/kiln_cms/issues/3951) · [long form](docs/changelog/unreleased.md#publish-stamps-updated-at-once))
+- **Opening a console page while signed out now brings you back to that page, query string included, after you sign in, whichever way you sign in; it used to land on the overview.**
+  Used once, only for an address on the same site, and the page still decides who may open it. Public pages set no cookie for it.
+  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#sign-in-returns))
 
 ### Fixed
 
@@ -177,6 +185,12 @@ Every summary line below that was shortened links to its own entry there.
 - **A custom field's first value, saved while the field is being renamed, reshaped or deleted, is now refused as changed elsewhere instead of silently lost. The editor keeps your text; enter it again in the renamed field.**
   API updates get the usual stale-record error; a create is asked to save again. A field import or `mix kiln.join.retire` kept waiting for ten seconds in all says to try again.
   ([#3981](https://github.com/The-Verscienta/kiln_cms/pull/3981), closes [#3875](https://github.com/The-Verscienta/kiln_cms/issues/3875) · [long form](docs/changelog/unreleased.md#first-value-field-change))
+
+### Security
+
+- **The operator's OpenID Connect sign-in (`OIDC_*`) sends PKCE (`S256`) beside `state` and `nonce`, as a site's own provider already did.**
+  Nothing to configure.
+  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#operator-sso-pkce))
 
 ## [1.17.0] - 2026-12-17
 

@@ -21,8 +21,16 @@ defmodule KilnCMSWeb.AuthSignIn do
   with every setting read under upstream's name through
   `KilnCMSWeb.AuthOverrides.override_for/4`. `KilnCMSWeb.AuthOverridesTest`
   renders this against `Components.SignIn` and asserts the whole tree differs
-  by nothing but `autocomplete`, so an upstream change fails that test rather
-  than going stale here.
+  by nothing but `autocomplete` and the text below, so an upstream change fails
+  that test rather than going stale here.
+
+  ## The operator's single sign-on button
+
+  Upstream's OAuth button has no setting for its text and builds it from the
+  strategy's name, "Sign in with Sso". It does pass that text through the
+  `gettext_fn` it is given, so the `:sso` strategy's component is given
+  `sso_button_text/2`, which answers with Kiln's own words. The markup stays
+  the library's.
 
   Rendered by `KilnCMSWeb.SignInLive`.
   """
@@ -133,11 +141,34 @@ defmodule KilnCMSWeb.AuthSignIn do
           overrides={@overrides}
           current_tenant={@current_tenant}
           context={@context}
-          gettext_fn={@gettext_fn}
+          gettext_fn={gettext_fn(strategy, @gettext_fn)}
         />
       </div>
     <% end %>
     """
+  end
+
+  defp gettext_fn(%{name: :sso}, _page_wide), do: {__MODULE__, :sso_button_text}
+  defp gettext_fn(_strategy, page_wide), do: page_wide
+
+  @doc """
+  The text of the operator's single sign-on button, in the shape of a
+  `gettext_fn`: "Sign in with <label>" for the `:label` of `config :kiln_cms,
+  :sso_oidc` (`OIDC_LABEL`), and "Sign in with single sign-on" without one —
+  the words a site's own provider uses (`KilnCMSWeb.SignInLive`). Upstream's
+  text is discarded: it names the strategy, which means nothing to a visitor.
+  """
+  @spec sso_button_text(String.t(), keyword() | map()) :: String.t()
+  def sso_button_text(_upstream_text, _bindings) do
+    label = :kiln_cms |> Application.get_env(:sso_oidc, []) |> Keyword.get(:label)
+
+    case is_binary(label) and String.trim(label) do
+      provider when provider not in [false, ""] ->
+        gettext("Sign in with %{provider}", provider: provider)
+
+      _unset ->
+        gettext("Sign in with single sign-on")
+    end
   end
 
   defp components(strategies) do
