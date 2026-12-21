@@ -111,12 +111,17 @@ defmodule KilnCMSWeb.InContextEditLive do
   def role_ended(socket) do
     %{record: record, current_org: org, current_user: actor} = socket.assigns
     socket = assign(socket, :actor, actor)
-    readable? = socket.assigns.gone or match?({:ok, _record}, fetch(socket, record.id))
+    read = if socket.assigns.gone, do: {:ok, record}, else: reread(socket)
 
-    if readable? and may_write?(record, actor, org),
-      do: {:ok, socket},
-      else: {:leave, {:type, to_string(socket.assigns.kind)}}
+    cond do
+      read == :undecided -> :undecided
+      match?({:ok, _record}, read) and may_write?(record, actor, org) -> {:ok, socket}
+      true -> {:leave, {:type, to_string(socket.assigns.kind)}}
+    end
   end
+
+  defp reread(socket),
+    do: KilnCMSWeb.RoleExpiry.reread(fn -> fetch(socket, socket.assigns.record.id) end)
 
   defp mount_editor(socket, ct, record, actor, params) do
     # Trash, purge and restore of this record, from anywhere (#2529,

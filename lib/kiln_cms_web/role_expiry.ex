@@ -22,14 +22,20 @@ defmodule KilnCMSWeb.RoleExpiry do
       access-denied page a new visit would get.
     * **It still can** (a temporary admin on an editor page): the page **joins
       again**. Its process ends, and the client mounts it afresh at the same
-      URL, as it does when a changed role drops the socket. Every read, assign
-      and subscription is then the remaining role's. LiveView sends each form
+      URL, as it does when a changed role drops the socket. The client waits
+      about a second first, and until the new page arrives the old one stays on
+      screen as it was, with nothing behind it. Every read, assign and
+      subscription is then the remaining role's. LiveView sends each form
       with an `id` and a `phx-change` back to the new process as the browser
       shows it; anything typed that only the old process held is gone.
     * **It still can, but the page may hold unsaved text**: the page implements
       `c:role_ended/1` and decides. One whose process alone holds the text stays
-      open, and then has to drop by itself whatever the ended role allowed. One
-      whose reader may no longer edit what is open leaves.
+      open, and then has to drop by itself whatever the ended role allowed,
+      what its components keep included. One whose reader may no longer edit
+      what is open leaves.
+    * **Nobody can say**, because the database did not answer: the page stays
+      as it is, text included, takes nothing in and loads nothing, and is asked
+      again every few seconds and at every event.
 
   Joining again is the default, so a new page is safe without doing anything.
 
@@ -50,9 +56,12 @@ defmodule KilnCMSWeb.RoleExpiry do
   """
   use Gettext, backend: KilnCMSWeb.Gettext
 
+  require Logger
+
   alias KilnCMS.Accounts.RoleGrant
   alias KilnCMS.Accounts.Scoping
   alias KilnCMSWeb.AccessDenied
+  alias KilnCMSWeb.InlineEditing
   alias KilnCMSWeb.LiveUserAuth
   alias Phoenix.LiveView
 
@@ -61,6 +70,9 @@ defmodule KilnCMSWeb.RoleExpiry do
   # The first moment to come, for `component_event?/0`: a component sees its
   # own socket, not the LiveView's private state.
   @ends_at {__MODULE__, :ends_at}
+
+  # How soon to ask again when a page could not be judged.
+  @undecided_ms :timer.seconds(3)
 
   # A timer takes at most about 49 days; look again daily rather than arm one
   # for the whole of a long grant.
@@ -74,7 +86,12 @@ defmodule KilnCMSWeb.RoleExpiry do
   that account, whether they may still read and edit what is open, and return:
 
     * `{:ok, socket}` to stay open, for a page whose process alone holds the
-      text, with every assign the ended role decided brought up to date;
+      text, with every assign the ended role decided brought up to date. Give
+      its components the new `:current_user`: one that keeps what it read
+      compares its actor and reads again;
+    * `:undecided` when a read this needs failed twice (`reread/1`): the page
+      stays as it is and is asked again. An exception for a database that did
+      not answer counts as the same;
     * `:rejoin` to mount the page afresh, which is also what happens to a page
       without this callback;
     * `{:leave, needs}` when they may not, with what `KilnCMSWeb.AccessDenied.path/1`
@@ -84,9 +101,35 @@ defmodule KilnCMSWeb.RoleExpiry do
   @callback role_ended(LiveView.Socket.t()) ::
               {:ok, LiveView.Socket.t()}
               | :rejoin
+              | :undecided
               | {:leave, :editor | :admin | :platform | {:type, String.t()}}
 
   @optional_callbacks role_ended: 1
+
+  @doc """
+  Runs `read` for `c:role_ended/1`, a second time if it failed.
+
+  A refusal and an absent record are answers and come back as `read` gave them.
+  Any other `{:error, _}` says nothing about what the person may see, a
+  database timeout above all, so after the second one the answer is
+  `:undecided`.
+  """
+  @spec reread((-> result)) :: result | :undecided when result: term()
+  def reread(read) when is_function(read, 0) do
+    with {:error, _failure} <- answer(read.()),
+         {:error, _failure} <- answer(read.()) do
+      :undecided
+    else
+      {:answer, result} -> result
+    end
+  end
+
+  defp answer({:error, %Ash.Error.Forbidden{}} = refused), do: {:answer, refused}
+
+  defp answer({:error, error} = result),
+    do: if(InlineEditing.not_found?(error), do: {:answer, result}, else: result)
+
+  defp answer(result), do: {:answer, result}
 
   @doc """
   `on_mount {KilnCMSWeb.RoleExpiry, :platform}`, for a page that needs a
@@ -264,9 +307,12 @@ defmodule KilnCMSWeb.RoleExpiry do
 
   defp judge_again(%{view: view} = socket, ahead) do
     if function_exported?(view, :role_ended, 1) do
-      socket = Phoenix.Component.assign(socket, :current_user, standing(socket))
+      case decision(view, Phoenix.Component.assign(socket, :current_user, standing(socket))) do
+        # What had ended is still noted, so every hook asks again too.
+        :undecided ->
+          Logger.warning("#{inspect(view)} could not be judged again after a role ended")
+          {:halt, ask_again(socket)}
 
-      case view.role_ended(socket) do
         {:ok, socket} ->
           {:cont,
            rearm(LiveView.put_private(socket, @key, %{socket.private[@key] | ends: ahead}))}
@@ -282,16 +328,39 @@ defmodule KilnCMSWeb.RoleExpiry do
     end
   end
 
-  # The account as loaded, without the grant that ended. Any other change to it
-  # drops the socket, so there is nothing else to read again.
-  defp standing(%{assigns: %{current_user: user}}) do
-    if RoleGrant.live?(user),
-      do: user,
-      else: %{user | granted_role: nil, granted_role_expires_at: nil}
+  # A page that crashed here would lose the text it stayed open for, so a
+  # database that did not answer is not let through as a crash.
+  defp decision(view, socket) do
+    view.role_ended(socket)
+  rescue
+    error in [DBConnection.ConnectionError, Postgrex.Error, Ash.Error.Unknown] ->
+      Logger.error(Exception.format(:error, error, __STACKTRACE__))
+      :undecided
   end
 
-  # A channel that ends this way is joined again by the client at once, with
-  # the session it has: the route's hooks and `mount/3` run from the start.
+  defp ask_again(%{private: %{@key => state}} = socket) do
+    if state.timer, do: Process.cancel_timer(state.timer)
+    timer = Process.send_after(self(), :kiln_role_expiry, @undecided_ms)
+    LiveView.put_private(socket, @key, %{state | timer: timer})
+  end
+
+  # The account as loaded, without the grant that ended. Any other change to it
+  # drops the socket, so there is nothing else to read again. The mark tells it
+  # apart from the account before: a role granted on the site's membership is
+  # not on this struct, and a component that keeps what it read knows by its
+  # actor changing that it has to read again.
+  defp standing(%{assigns: %{current_user: user}}) do
+    user =
+      if RoleGrant.live?(user),
+        do: user,
+        else: %{user | granted_role: nil, granted_role_expires_at: nil}
+
+    Ash.Resource.put_metadata(user, :role_ended, System.unique_integer([:monotonic]))
+  end
+
+  # A channel that ends this way is joined again by the client after about a
+  # second, with the session it has: the route's hooks and `mount/3` run from
+  # the start.
   # `:shutdown`, so it is no crash to report.
   @spec rejoin() :: no_return()
   defp rejoin, do: exit({:shutdown, :role_ended})

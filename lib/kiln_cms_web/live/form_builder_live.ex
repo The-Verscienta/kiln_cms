@@ -172,8 +172,11 @@ defmodule KilnCMSWeb.FormBuilderLive do
   def role_ended(socket) do
     %{form: form, current_user: actor, current_org: org} = socket.assigns
 
-    case CMS.get_form(form.id, actor: actor, tenant: org) do
+    case KilnCMSWeb.RoleExpiry.reread(fn ->
+           CMS.get_form(form.id, actor: actor, tenant: org)
+         end) do
       {:ok, _form} -> {:ok, assign(socket, :actor, actor)}
+      :undecided -> :undecided
       {:error, _refused} -> {:leave, :admin}
     end
   end

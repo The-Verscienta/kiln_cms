@@ -228,10 +228,11 @@ defmodule KilnCMSWeb.ContentEditorLive do
 
     # A reader who could not write before either has nothing to lose, and stays.
     if may_write?(record, actor, org) or not assigns.may_write? do
-      case fetch(kind, record.id, actor, org) do
+      case reread(kind, record.id, actor, org) do
         {:ok, current} -> {:ok, take_role(socket, current)}
         # Trashed while open: the page only offers its text to copy.
         :gone when assigns.gone -> {:ok, take_role(socket, record)}
+        :undecided -> :undecided
         _unreadable -> {:leave, {:type, to_string(kind)}}
       end
     else
@@ -239,12 +240,17 @@ defmodule KilnCMSWeb.ContentEditorLive do
     end
   end
 
-  # `current` is the record as the role that is left reads it: private fields
-  # it may not see are masked. It becomes `@record` only while it is the version
-  # the form was built from, since `@record` is what the optimistic lock is
-  # judged against (`refresh_saved_record/1`).
+  defp reread(kind, id, actor, org),
+    do: KilnCMSWeb.RoleExpiry.reread(fn -> fetch(kind, id, actor, org) end)
+
+  # `current` is the record as the role that is left reads it. It becomes
+  # `@record` only while it is the version the form was built from, since
+  # `@record` is what the optimistic lock is judged against
+  # (`refresh_saved_record/1`). Otherwise the one held stays, and its private
+  # fields are masked here as a read would have.
   defp take_role(socket, current) do
     %{current_user: actor, record: held, release_draft: release_draft} = socket.assigns
+
     record = if current.lock_version == held.lock_version, do: current, else: held
 
     socket
@@ -261,12 +267,32 @@ defmodule KilnCMSWeb.ContentEditorLive do
     |> close_severity()
     |> reset_picker()
     |> assign_type_fields()
+    |> mask_record()
+    |> drop_withheld_edits()
     |> load_pick_lists()
     |> load_discussion()
     |> assign(:release_draft, release_draft)
     |> assign_permissions()
     |> refresh_tag_index()
     |> load_around_record()
+  end
+
+  defp mask_record(socket),
+    do: update(socket, :record, &HiddenFields.drop(&1, socket.assigns.hidden_fields))
+
+  # A value typed into a custom field the ended role alone could write: a save
+  # is refused whole for one such field, and its input is gone.
+  defp drop_withheld_edits(socket) do
+    withheld = socket.assigns.hidden_fields ++ socket.assigns.read_only_fields
+
+    with %{"custom_fields" => %{} = custom} = params <-
+           AshPhoenix.Form.params(socket.assigns.form),
+         kept when kept != custom <- Map.drop(custom, withheld) do
+      params = Map.put(params, "custom_fields", kept)
+      assign(socket, :form, AshPhoenix.Form.validate(socket.assigns.form, params))
+    else
+      _nothing_withheld -> socket
+    end
   end
 
   # No URL state of its own: the one patch this view makes is the unsaved
@@ -1157,6 +1183,11 @@ defmodule KilnCMSWeb.ContentEditorLive do
       {:noreply, assign(socket, :intel_loading?, false)}
     end
   end
+
+  # Stopped because the role that asked for it ended (`take_role/2`): nothing
+  # failed, and the panel offers to look again.
+  def handle_async(:content_intel, {:exit, {:shutdown, :cancel}}, socket),
+    do: {:noreply, assign(socket, :intel_loading?, false)}
 
   def handle_async(:content_intel, {:exit, reason}, socket) do
     Logger.warning("Content intelligence task exited: #{inspect(reason)}")
@@ -2269,7 +2300,17 @@ defmodule KilnCMSWeb.ContentEditorLive do
          false <- Enum.any?(resolved, &is_nil/1),
          [left, right] <- Enum.sort(resolved, &pick_before?/2),
          {:ok, old, new} <- snapshots(Module.concat(resource, Version), record, left, right, opts) do
-      diff = VersionDiff.between(old, new, resource)
+      # A read of the versions masks these already; the record held may be from
+      # before a temporary role ended.
+      hidden = socket.assigns.hidden_fields
+
+      diff =
+        VersionDiff.between(
+          HiddenFields.drop_changes(old, hidden),
+          HiddenFields.drop_changes(new, hidden),
+          resource
+        )
+
       definitions = Map.new(socket.assigns.field_definitions, &{&1.name, &1})
 
       {:ok,

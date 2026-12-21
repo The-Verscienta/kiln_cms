@@ -125,6 +125,98 @@ defmodule KilnCMS.Accounts.SessionEvictionTest do
     end
   end
 
+  describe "a write that changes a role inside a larger transaction" do
+    import ExUnit.CaptureLog
+
+    alias KilnCMS.AfterCommit
+
+    # How many times the user's sockets were told to drop, and nothing more to
+    # come: the endpoint broadcasts in the calling process, so all have arrived.
+    defp evictions(count \\ 0) do
+      receive do
+        %Phoenix.Socket.Broadcast{event: "disconnect"} -> evictions(count + 1)
+      after
+        0 -> count
+      end
+    end
+
+    # Runs `fun` holding what waits for the commit, and returns how many times
+    # the user was evicted before it and after it.
+    defp evictions_around_commit(user_id, fun) do
+      watch(user_id)
+      {_result, held} = AfterCommit.capture(fun)
+      before = evictions()
+      AfterCommit.replay(held)
+      {before, evictions()}
+    end
+
+    test "a last membership's removal announces the roles it ends once committed" do
+      user = user!(:editor)
+
+      Ash.Seed.update!(user, %{
+        granted_role: :editor,
+        granted_role_expires_at: DateTime.add(DateTime.utc_now(), 1, :hour)
+      })
+
+      membership =
+        Ash.Seed.seed!(KilnCMS.Accounts.OrgMembership, %{
+          user_id: user.id,
+          organization_id: Accounts.default_org_id(),
+          role: :editor
+        })
+
+      admin = admin!()
+
+      log =
+        capture_log(fn ->
+          # The grant revoked, the account demoted, the membership removed.
+          assert {0, 3} =
+                   evictions_around_commit(user.id, fn ->
+                     Accounts.remove_org_membership(membership, actor: admin)
+                   end)
+        end)
+
+      refute log =~ "after_transaction"
+      assert %{role: :viewer} = Accounts.get_user!(user.id, authorize?: false)
+    end
+
+    test "an erasure that ends a grant announces itself once, when committed" do
+      user = user!(:editor)
+
+      Ash.Seed.update!(user, %{
+        granted_role: :editor,
+        granted_role_expires_at: DateTime.add(DateTime.utc_now(), 1, :hour)
+      })
+
+      admin = admin!()
+
+      log =
+        capture_log(fn ->
+          assert {0, 1} =
+                   evictions_around_commit(user.id, fn ->
+                     Accounts.anonymize_user(user, actor: admin)
+                   end)
+        end)
+
+      refute log =~ "after_transaction"
+    end
+
+    test "a removal on its own evicts at once" do
+      user = user!(:editor)
+
+      membership =
+        Ash.Seed.seed!(KilnCMS.Accounts.OrgMembership, %{
+          user_id: user.id,
+          organization_id: Accounts.default_org_id(),
+          role: :editor
+        })
+
+      watch(user.id)
+      :ok = Accounts.remove_org_membership(membership, actor: admin!())
+      assert evictions() == 2
+    end
+  end
+
   describe "the actions that narrow a grant" do
     test "demoting a user evicts them" do
       user = user!(:editor)

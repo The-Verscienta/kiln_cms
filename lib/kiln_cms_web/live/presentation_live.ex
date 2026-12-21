@@ -114,12 +114,17 @@ defmodule KilnCMSWeb.PresentationLive do
   def role_ended(socket) do
     %{record: record, current_org: org, current_user: actor} = socket.assigns
     socket = assign(socket, :actor, actor)
-    readable? = socket.assigns.gone or match?({:ok, _record}, fetch(socket))
+    read = if socket.assigns.gone, do: {:ok, record}, else: reread(socket)
 
-    if readable? and may_write?(record, actor, org),
-      do: {:ok, socket},
-      else: {:leave, {:type, to_string(socket.assigns.kind)}}
+    cond do
+      read == :undecided -> :undecided
+      match?({:ok, _record}, read) and may_write?(record, actor, org) -> {:ok, socket}
+      true -> {:leave, {:type, to_string(socket.assigns.kind)}}
+    end
   end
+
+  defp reread(socket),
+    do: KilnCMSWeb.RoleExpiry.reread(fn -> fetch(socket) end)
 
   # Scope to the current site's org (epic #336) so the Presentation console on
   # one site's host only resolves that site's content.
