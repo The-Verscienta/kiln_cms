@@ -387,6 +387,10 @@ defmodule KilnCMS.CMS.MediaItem do
     update :release_quarantine do
       accept [:byte_size]
       require_atomic? false
+      # Only a row still quarantined. A second strip of the same upload that
+      # comes back after the item was released gets a `StaleRecord`, and takes
+      # back the copy it stored unless the row still names it.
+      change filter(expr(quarantined == true))
       change set_attribute(:quarantined, false)
     end
 
@@ -394,12 +398,15 @@ defmodule KilnCMS.CMS.MediaItem do
     # `KilnCMS.Media.AVWorker` derive from an upload — dimensions, duration,
     # the variant/poster map and the formats an encoder refused. Its own action
     # rather than `:update` so the pipeline's grant cannot reach `:audience`
-    # (gating relocates the blob), the tags or the editor's fields.
+    # (gating relocates the blob), the tags or the editor's fields. Derived
+    # files are recorded only while the item is public, decided under the row's
+    # lock (`Changes.RecordDerivedFiles`).
     update :record_processing do
       accept [:width, :height, :duration_seconds, :variants, :variant_failures]
       # Not atomic: `MigrateMediaStorage`'s `on: [:update]` hook applies to
       # every update-type action (see `:increment_downloads`).
       require_atomic? false
+      change KilnCMS.CMS.Changes.RecordDerivedFiles
     end
 
     # System-only (#1955): `KilnCMS.Media.Adoption` hands an image backend a
@@ -445,7 +452,9 @@ defmodule KilnCMS.CMS.MediaItem do
     end
 
     # Permanent hard delete (bypasses archival). The caller is responsible for
-    # removing the storage blobs; admin-only via the destroy policy.
+    # removing the storage blobs; admin-only via the destroy policy. The row is
+    # locked and read back first, so with `return_destroyed?: true` the caller
+    # gets the files the row named when it went, not when the trash was listed.
     destroy :purge do
       # Not atomic: the `BustMediaCache` after-commit hook runs an in-BEAM side effect.
       require_atomic? false
@@ -456,6 +465,7 @@ defmodule KilnCMS.CMS.MediaItem do
       # `:purge_quarantined` below, not a branch here: a branch would apply to
       # the admin trash too.
       change filter(expr(not is_nil(^ref(:archived_at))))
+      change KilnCMS.CMS.Changes.LockMediaRow
     end
 
     # The media pipeline's hard delete (#1659, #2610): `AVStripWorker` purges
@@ -716,6 +726,17 @@ defmodule KilnCMS.CMS.MediaItem do
     # (above) are `:destroy` actions, so `:destroy` here already covers them.
     change KilnCMS.CMS.Changes.BustMediaCache, on: [:create, :destroy]
 
+    # Not atomic: relocates the blob between public/private storage — see the
+    # module (#481).
+    #
+    # Declared before every other change of an update, because the order here is
+    # the order their `after_transaction` hooks run in, and one that raises
+    # stops the rest. This one's deletes the files the item no longer uses, which
+    # must not depend on the ones below: they look up referrers and clear caches.
+    # (`:record_processing`'s own `RecordDerivedFiles` runs before all of
+    # them: an action's changes come before the resource's.)
+    change KilnCMS.CMS.Changes.MigrateMediaStorage, on: [:update]
+
     # `where:` wraps a list of validations (AND-combined) or a plain 2-arity
     # function — there is no OR-composable `changing/1` expression, so this is
     # the function form rather than `where: changing(:a) or changing(:b)`. The
@@ -751,10 +772,6 @@ defmodule KilnCMS.CMS.MediaItem do
     # Re-fire the published documents whose artifacts embed this item's
     # delivered shape (dimensions, focal point, variants) when it changes.
     change KilnCMS.CMS.Changes.RefireMediaReferrers, on: [:update]
-
-    # Not atomic: relocates the blob between public/private storage — see the
-    # module (#481).
-    change KilnCMS.CMS.Changes.MigrateMediaStorage, on: [:update]
   end
 
   # Multi-tenancy (epic #336): media is per-site, partitioned by `org_id` (Ash

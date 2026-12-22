@@ -108,6 +108,10 @@ Every summary line below that was shortened links to its own entry there.
   Field imports do the same, and need the data-loss flag only when something would be lost.
   ([#3881](https://github.com/The-Verscienta/kiln_cms/issues/3881) · [long form](docs/changelog/unreleased.md#field-type-change-converts))
 
+- **A media item's stored files are kept in step with the item when its audience changes, or it is purged, while a background job is still working on it.**
+  An audience change on an upload that is still being processed is refused; try again once it is ready.
+  ([long form](docs/changelog/unreleased.md#media-files-follow-row))
+
 ## [1.18.0] - 2026-12-21
 
 Long form: [docs/changelog/v1.18.0.md](docs/changelog/v1.18.0.md) —

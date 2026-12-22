@@ -38,7 +38,7 @@ defmodule KilnCMS.Media.VariantWorker do
   require Logger
 
   alias KilnCMS.{CMS, ImageProcessor, Media, Storage}
-  alias KilnCMS.Media.Ingest
+  alias KilnCMS.Media.{Ingest, VariantFiles}
   alias KilnCMS.Storage.BackendTarget
 
   @topic "media:updated"
@@ -81,13 +81,13 @@ defmodule KilnCMS.Media.VariantWorker do
       tmp = write_temp(binary, Path.extname(key))
 
       try do
-        generate(item, tmp, Path.extname(key), tenant, site)
+        with :ok <- generate(item, tmp, Path.extname(key), tenant, site) do
+          broadcast(item.id)
+          :ok
+        end
       after
         rm(tmp)
       end
-
-      broadcast(item.id)
-      :ok
     else
       {:error, {:site_storage, _reason}} = error ->
         error
@@ -134,19 +134,18 @@ defmodule KilnCMS.Media.VariantWorker do
 
     case rendered_by_backend(site, item.storage_key, path, ext, focal) do
       {:ok, %{width: width, height: height, variants: variants}} ->
-        record(
+        VariantFiles.record(
           item,
           %{width: width, height: height, variants: variants, variant_failures: %{}},
-          tenant,
-          site
+          tenant
         )
 
       :encode_here ->
         with {:ok, %{width: width, height: height, variants: files} = result} <-
                ImageProcessor.process(path, ext, focal),
-             variants = store_variants(files, site),
+             variants = store_variants(files, item, site),
              :ok <- refuse_empty(variants, item) do
-          record(
+          VariantFiles.record(
             item,
             %{
               width: width,
@@ -159,8 +158,7 @@ defmodule KilnCMS.Media.VariantWorker do
               # out of the repair it just became eligible for.
               variant_failures: failure_map(result)
             },
-            tenant,
-            site
+            tenant
           )
         else
           # Not a processable raster image, or a run that produced nothing — keep
@@ -173,20 +171,11 @@ defmodule KilnCMS.Media.VariantWorker do
     end
   end
 
-  defp record(item, attrs, tenant, site) do
-    previous = item.variants || %{}
-
-    {:ok, _item} =
-      CMS.record_media_processing(item, attrs, actor: Media.system(), tenant: tenant)
-
-    reclaim(previous, attrs.variants, site)
-  end
-
   # An image backend (#1955) that renders every planned variant from a URL
   # gets those URLs — the same labels, sizes and content types the encoder
   # would have written, so the map reads the same to every client, and
   # `Regeneration.current?/1` agrees it is complete. No `"key"`: there is no
-  # blob per variant, so nothing for `reclaim/3` or a purge to delete.
+  # blob per variant, so nothing for a later run or a purge to delete.
   #
   # A backend that can't render even one of them keeps the whole run here,
   # encoded locally and stored in the backend through `Storage.store/3` — one
@@ -255,22 +244,6 @@ defmodule KilnCMS.Media.VariantWorker do
     end
   end
 
-  # Delete the blobs the replaced map named. Keys are regenerated per run, so
-  # anything not in the new map is unreachable — orphaned storage that nothing
-  # else in the system can find, since every other deletion path reads the
-  # *current* map.
-  defp reclaim(previous, current, site) do
-    kept = current |> Map.values() |> MapSet.new(& &1["key"])
-
-    for %{"key" => key} <- Map.values(previous),
-        is_binary(key),
-        not MapSet.member?(kept, key) do
-      Storage.delete(key, site)
-    end
-
-    :ok
-  end
-
   # `tmp` paths are server-built (System.tmp_dir! + a UUID), never user input —
   # so the File traversal warnings are false positives.
   # sobelow_skip ["Traversal.FileModule"]
@@ -288,27 +261,35 @@ defmodule KilnCMS.Media.VariantWorker do
   # remaining temp files: one item now writes up to nine of them, and a bulk
   # regeneration during an S3 outage would otherwise fill the disk.
   # sobelow_skip ["Traversal.FileModule"]
-  defp store_variants(files, site) do
-    Map.new(files, fn variant ->
-      %{label: label, path: tmp, width: w, height: h} = variant
-      key = Storage.generate_key("#{label}#{variant.ext}")
-      # The encoded size, for an app weighing a rendition before it downloads
-      # it (`Media.Snapshot`). Read before the store, which may move the file.
-      %File.Stat{size: bytes} = File.stat!(tmp)
-      {:ok, ^key} = Storage.store(key, tmp, site)
-
-      {label,
-       %{
-         "key" => key,
-         "url" => Storage.url(key, site),
-         "width" => w,
-         "height" => h,
-         "content_type" => variant.content_type,
-         "bytes" => bytes
-       }}
-    end)
+  defp store_variants(files, item, site) do
+    Enum.reduce(files, %{}, &store_variant(&1, &2, item, site))
   after
     Enum.each(files, &rm(&1.path))
+  end
+
+  # A failure ends the run, and the retry stores every file again under new
+  # keys, so the ones this run has `stored` go first.
+  # sobelow_skip ["Traversal.FileModule"]
+  defp store_variant(variant, stored, item, site) do
+    %{label: label, path: tmp, width: w, height: h} = variant
+    key = Storage.generate_key("#{label}#{variant.ext}")
+    # The encoded size, for an app weighing a rendition before it downloads
+    # it (`Media.Snapshot`). Read before the store, which may move the file.
+    %File.Stat{size: bytes} = File.stat!(tmp)
+    :ok = VariantFiles.store(key, tmp, item, site)
+
+    Map.put(stored, label, %{
+      "key" => key,
+      "url" => Storage.url(key, site),
+      "width" => w,
+      "height" => h,
+      "content_type" => variant.content_type,
+      "bytes" => bytes
+    })
+  catch
+    kind, reason ->
+      VariantFiles.delete_unlisted(stored, %{}, item)
+      :erlang.raise(kind, reason, __STACKTRACE__)
   end
 
   # `%{"full.webp" => reason}` for every `"<label>.<format>"` this source

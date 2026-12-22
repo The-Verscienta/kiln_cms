@@ -5,13 +5,15 @@ defmodule KilnCMS.Test.HookedStorage do
 
   Install it with `install/1`, which makes it the `KilnCMS.Storage` adapter
   for the rest of the test. The hooks are a map keyed by operation:
-  `:fetch`, `:fetch_range`, `:fetch_private_range`, `:store`, `:delete`
-  and `:delete_private`. A hook is either
+  `:fetch`, `:fetch_range`, `:fetch_private_range`, `:store`,
+  `:store_private`, `:delete` and `:delete_private`. A hook is either
 
     * `{:error, reason}`, returned in place of the call, or
     * a 0- or 1-arity function (given the key), run before the Local call.
-      For `:store` it runs **after** the store, so a test can act at the
-      moment the bytes have landed.
+      For `:store` and `:store_private` it runs **after** the store, so a test
+      can act at the moment the bytes have landed. Returning `{:error, reason}`
+      there makes that the call's result: a store that fails with the file in
+      place.
 
   An operation with no hook is the Local adapter's. The hooks live in the
   app env, which is VM-global, so a test using this must be `async: false`.
@@ -38,20 +40,11 @@ defmodule KilnCMS.Test.HookedStorage do
     end)
   end
 
-  def store(key, source_path) do
-    case hook(:store) do
-      {:error, _reason} = error ->
-        error
+  def store(key, source_path),
+    do: store_then_hook(:store, key, fn -> Local.store(key, source_path) end)
 
-      nil ->
-        Local.store(key, source_path)
-
-      fun ->
-        result = Local.store(key, source_path)
-        run(fun, key)
-        result
-    end
-  end
+  def store_private(key, source_path),
+    do: store_then_hook(:store_private, key, fn -> Local.store_private(key, source_path) end)
 
   def fetch(key), do: around(:fetch, key, fn -> Local.fetch(key) end)
 
@@ -67,9 +60,26 @@ defmodule KilnCMS.Test.HookedStorage do
     do: around(:delete_private, key, fn -> Local.delete_private(key) end)
 
   defdelegate url(key), to: Local
-  defdelegate store_private(key, source_path), to: Local
   defdelegate fetch_private(key), to: Local
   defdelegate private_available?, to: Local
+
+  defp store_then_hook(operation, key, local) do
+    case hook(operation) do
+      {:error, _reason} = error ->
+        error
+
+      nil ->
+        local.()
+
+      fun ->
+        result = local.()
+
+        case run(fun, key) do
+          {:error, _reason} = error -> error
+          _ -> result
+        end
+    end
+  end
 
   defp around(operation, key, local) do
     case hook(operation) do
