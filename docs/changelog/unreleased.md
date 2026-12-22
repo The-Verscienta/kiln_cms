@@ -36,6 +36,15 @@ carries the reasoning.
   - **Fields changed before this release are not repaired.** Their old values stay as they are until each record is saved again.
   - **Rolling back** is safe: there is no migration and no new setting. Values already converted or removed stay that way.
 
+<a id="media-outage-recovery-upgrade"></a>
+
+- **A deployment that sets its own Oban `queues:` list must add `media_maintenance: 1`, or media interrupted by a storage outage is never retried (#3295).** With the list in `config/config.exs` there is nothing to add. Without the queue one sweep job waits for ever; see *Your own Oban `queues:` list* in [deploy.md](../deploy.md).
+  - **Media from before the upgrade.** The sweep retries only items recorded as unfinished, and recording starts with this release. If storage was ever unavailable while files were uploaded, run `mix kiln.media.reprocess_av` (audio and video) and `mix kiln.media.regenerate_variants` (images) once every node runs this release. Both take `--org <uuid>` for a site other than the default one. On a release, use `bin/kiln_cms rpc 'KilnCMS.Release.reprocess_av()'`, and **Regenerate variants** on `/media` for images ([Process media again by hand](../media-pipeline.md#process-media-again-by-hand)).
+  - **Migrations.** Two, both expand-only: three columns on `media_items` (`derive_pending_since`, `derive_attempted_at`, `derive_attempts`) and one partial index, built concurrently.
+  - **New setting.** [`KILN_MEDIA_DERIVE_SWEEP_CRON`](../environment-variables.md), default `35 * * * *`. `false` turns the sweep off.
+  - **Pool size.** The default queue limits now add up to 61, one more than before.
+  - **Rollback** is safe. The previous release ignores the columns and does not run the sweep, so unfinished items wait until you upgrade again. See the [Fixed entry](#media-outage-recovery).
+
 ## Breaking
 
 <a id="field-type-change-refused"></a>
@@ -64,6 +73,15 @@ carries the reasoning.
   - **Plugin field types.** `cast/2` now runs on every stored value when a field is changed to the type. One that raises refuses the change.
   - **Why a minor release.** The old change left data that later saves refused, which [ADR 0084](../decisions/0084-a-minor-release-may-tighten-a-documented-write-when-the-old-input-corrupted-data-or-bypassed-review.md) allows a minor release to refuse.
   - See [Change a type from code](../extending-content.md#change-a-type-from-code).
+
+## Added
+
+<a id="media-reprocess-av"></a>
+
+- **`mix kiln.media.reprocess_av` processes audio and video again (#3295).** It queues every audio or video item with no duration, and every public video with no poster, at the lowest priority on the `:media` queue. Until now only images had such a command.
+  - Use it for items uploaded before this release, items the sweep gave up on, and after installing ffmpeg on a server that ran without it.
+  - `--org <uuid>` picks a site other than the default one. On a release run `bin/kiln_cms rpc 'KilnCMS.Release.reprocess_av()'`, or `reprocess_av(org: "<uuid>")`; under `eval` it refuses.
+  - A poster an item already has is kept, and an item with a job already waiting is not queued twice. A file that never yields a duration or a poster is queued again on every run.
 
 ## Fixed
 
@@ -136,3 +154,13 @@ carries the reasoning.
   - Changing the audience of an upload that is still being processed is refused with "the upload is still being processed; try again once it is ready". If the item's file moved during the change, the message asks you to try again.
   - Published pages that show the item are built again when its audience changes.
   - No migration and no setting to change. See [the media pipeline guide](../media-pipeline.md).
+
+<a id="media-outage-recovery"></a>
+
+- **Posters, durations and image variants that a storage outage interrupted are now made once storage is back (#3295).** The jobs that make them try three times in about a minute and are then discarded. Nothing asked again, so after a longer outage an image needed a bulk run, and an audio or video file had to be uploaded again.
+  - **How it recovers.** Kiln now records on the item that its processing is unfinished. An hourly sweep checks that each store answers, then queues up to 50 items per site, those waiting longest first. An item that keeps failing is tried after 1 hour, then less often, down to once a day.
+  - **When it stops.** After an attempt made 32 days or more after the item was asked for. An item whose store doesn't answer keeps waiting. One error in the log names the item, its store and the command to run ([After a storage outage](../media-pipeline.md#after-a-storage-outage)).
+  - **A missing store is no longer taken for a missing file.** A bucket that doesn't exist, or a Local media directory that is missing or empty because its volume isn't mounted, used to end the job as if the file had been deleted. It is now retried. One case still can't be told apart: a mount point that was written to while its volume was away.
+  - **A full disk no longer counts as an image that can't be encoded.** It used to be recorded as a refusal by the encoder, so later runs skipped that format. The whole run is now retried.
+  - **Interrupted runs clean up.** A run that can't store all its variants deletes the ones it had stored, and the sweep deletes downloads that a killed job left in the temp directory.
+  - **Log lines about a file to delete by hand now name the store it is in,** so a deployment with per-site buckets no longer has to check each one.

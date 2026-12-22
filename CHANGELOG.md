@@ -75,11 +75,21 @@ Every summary line below that was shortened links to its own entry there.
   Seeds and scripts that change a type can now be refused. No migration; rolling back is safe but doesn't undo a conversion.
   ([#3881](https://github.com/The-Verscienta/kiln_cms/issues/3881) · [long form](docs/changelog/unreleased.md#field-type-change-upgrade))
 
+- **A deployment that sets its own Oban `queues:` list must add `media_maintenance: 1`, or media interrupted by a storage outage is never retried. For audio and video uploaded during an outage before this upgrade, run `mix kiln.media.reprocess_av` once per site.**
+  Two expand-only migrations. New setting `KILN_MEDIA_DERIVE_SWEEP_CRON` (`35 * * * *`; `false` turns the sweep off). Rolling back is safe.
+  ([#3295](https://github.com/The-Verscienta/kiln_cms/issues/3295) · [long form](docs/changelog/unreleased.md#media-outage-recovery-upgrade))
+
 ### Breaking
 
 - **`update_field_definition` refuses a type change that would remove stored values, or rewrite them for good, unless `remove_at_most` and `rewrite_at_most` allow it.**
   This affects seeds, scripts and overlay code. A change that loses nothing needs neither argument.
   ([#3881](https://github.com/The-Verscienta/kiln_cms/issues/3881) · [long form](docs/changelog/unreleased.md#field-type-change-refused))
+
+### Added
+
+- **`mix kiln.media.reprocess_av` (on a release, `KilnCMS.Release.reprocess_av/1` through `rpc`) processes again every audio or video item with no duration and every public video with no poster.**
+  For items from before this release, and after installing ffmpeg.
+  ([#3295](https://github.com/The-Verscienta/kiln_cms/issues/3295) · [long form](docs/changelog/unreleased.md#media-reprocess-av))
 
 ### Fixed
 
@@ -111,6 +121,10 @@ Every summary line below that was shortened links to its own entry there.
 - **A media item's stored files are kept in step with the item when its audience changes, or it is purged, while a background job is still working on it.**
   An audience change on an upload that is still being processed is refused; try again once it is ready.
   ([long form](docs/changelog/unreleased.md#media-files-follow-row))
+
+- **Posters, durations and image variants that a storage outage interrupted are now made once storage is back. Before, the job gave up after about a minute, and an audio or video file had to be uploaded again.**
+  An hourly sweep retries each item for at least 32 days, then logs one error that names it.
+  ([#3295](https://github.com/The-Verscienta/kiln_cms/issues/3295) · [long form](docs/changelog/unreleased.md#media-outage-recovery))
 
 ## [1.18.0] - 2026-12-21
 

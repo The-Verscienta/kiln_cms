@@ -92,6 +92,11 @@ config :kiln_cms, Oban,
     # paced per host, and a stopped one holds its slot for up to 30 seconds.
     # Its own queue: a node of the previous release doesn't have the workers.
     readback: 3,
+    # The media derive sweep (#3295, `KilnCMS.Media.DeriveSweepWorker`), which
+    # probes each store and so can wait on one that hangs. Not `media`, whose
+    # few slots uploads need, and new because a node of the previous release
+    # doesn't have the worker.
+    media_maintenance: 1,
     default: 10
   ],
   repo: KilnCMS.Repo,
@@ -1203,6 +1208,11 @@ config :kiln_cms, :billing_reconcile_cron, "25 * * * *"
 # Read-back checks (#3951, `KilnCMS.Readback.SweepWorker`): picks up the ones
 # nobody is looking after, every 10 minutes. Makes no outbound request.
 config :kiln_cms, :readback_sweep_cron, "*/10 * * * *"
+
+# Media derivation left outstanding by a storage outage (#3295,
+# `KilnCMS.Media.DeriveSweepWorker`): hourly, asks again for the poster,
+# duration or variants of items whose job gave up. `false` turns it off.
+config :kiln_cms, :media_derive_sweep_cron, "35 * * * *"
 
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.

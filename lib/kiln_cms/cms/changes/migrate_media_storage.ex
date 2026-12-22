@@ -59,7 +59,7 @@ defmodule KilnCMS.CMS.Changes.MigrateMediaStorage do
   Which file to copy, which files to delete and whether the item is moving at
   all are read from the row inside the action, never from the caller's record
   (see `migrate/1`). A poster recorded by a job that finishes after the gate is
-  refused by the job's own write (`KilnCMS.CMS.Changes.RecordDerivedFiles`).
+  refused by the job's own write (`KilnCMS.CMS.Changes.AddGeneratedPoster`).
 
   ## Not inside a caller's transaction
 
@@ -375,7 +375,7 @@ defmodule KilnCMS.CMS.Changes.MigrateMediaStorage do
       {:error, reason} ->
         Logger.warning(
           "Media #{item.id}: changing its audience failed, and whether its row names the " <>
-            "copy #{key} in #{visibility} storage could not be checked " <>
+            "copy #{key} in #{Storage.describe(item, visibility)} could not be checked " <>
             "(#{Exception.message(reason)}). If it does not, delete that copy by hand."
         )
     end

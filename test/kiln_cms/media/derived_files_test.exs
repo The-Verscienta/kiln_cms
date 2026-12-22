@@ -402,7 +402,7 @@ defmodule KilnCMS.Media.DerivedFilesTest do
 
       for key <- [item.storage_key, poster_key] do
         assert log =~
-                 "Media #{item.id}: the file #{key} in its public storage is no longer used " <>
+                 "Media #{item.id}: the file #{key} in the operator's store, public copy is no longer used " <>
                    "but could not be deleted (:eio)"
 
         assert public?(root, key)
@@ -418,7 +418,9 @@ defmodule KilnCMS.Media.DerivedFilesTest do
 
       log = capture_log(fn -> ungate!(gated) end)
 
-      assert log =~ "Media #{gated.id}: the file #{gated.storage_key} in its private storage"
+      assert log =~
+               "Media #{gated.id}: the file #{gated.storage_key} in the operator's store, private copy"
+
       assert row(gated).audience == :public
     end
 
@@ -430,7 +432,7 @@ defmodule KilnCMS.Media.DerivedFilesTest do
 
       log = capture_log(fn -> assert {:ok, _} = record(item, %{variants: replacement}) end)
 
-      assert log =~ "Media #{item.id}: the file #{first} in its public storage"
+      assert log =~ "Media #{item.id}: the file #{first} in the operator's store, public copy"
       assert row(item).variants == replacement
     end
   end
@@ -491,10 +493,9 @@ defmodule KilnCMS.Media.DerivedFilesTest do
         :ok = CMS.purge_media_item(trashed, authorize?: false)
       end)
 
-      assert {:error, %Ash.Error.Invalid{}} = perform(AVWorker, item)
-      assert files(root) == [Path.join(root, item.storage_key)]
-      # The retry finds nothing to do.
+      # The write is refused, and there is nothing left to retry for.
       assert :ok = perform(AVWorker, item)
+      assert files(root) == [Path.join(root, item.storage_key)]
     end
 
     @tag :ffmpeg
@@ -502,8 +503,8 @@ defmodule KilnCMS.Media.DerivedFilesTest do
       item = real_video!()
       HookedStorage.install(%{store: fn -> {:error, :timeout} end})
 
-      assert capture_log(fn -> assert :ok = perform(AVWorker, item) end) =~
-               "couldn't store a poster"
+      assert capture_log(fn -> assert {:error, :timeout} = perform(AVWorker, item) end) =~
+               "could not store its poster"
 
       assert %{width: 64, variants: variants} = row(item)
       assert variants == %{}
@@ -511,21 +512,21 @@ defmodule KilnCMS.Media.DerivedFilesTest do
     end
 
     @tag :ffmpeg
-    test "a second run replaces the poster and its file; gating then leaves none", %{root: root} do
+    test "a second run keeps the poster and its file; gating then leaves none", %{root: root} do
       item = real_video!()
 
       assert :ok = perform(AVWorker, item)
       assert %{variants: %{"poster" => %{"key" => first}}} = after_first = row(item)
 
       assert :ok = perform(AVWorker, item)
-      assert %{variants: %{"poster" => %{"key" => second}}} = row(item)
-      assert first != second
-      refute public?(root, first)
-      assert public?(root, second)
+      assert %{variants: %{"poster" => %{"key" => ^first}}} = row(item)
+
+      assert Enum.sort(files(root)) ==
+               Enum.sort([Path.join(root, item.storage_key), Path.join(root, first)])
 
       gate!(after_first)
       assert row(item).variants == %{}
-      refute public?(root, second)
+      refute public?(root, first)
     end
 
     @tag :ffmpeg
@@ -570,7 +571,7 @@ defmodule KilnCMS.Media.DerivedFilesTest do
       :ok = CMS.purge_media_item(trashed, authorize?: false)
     end)
 
-    assert {:error, %Ash.Error.Invalid{}} = perform(VariantWorker, item)
+    assert :ok = perform(VariantWorker, item)
     assert files(root) == [Path.join(root, item.storage_key)]
   end
 
@@ -586,7 +587,7 @@ defmodule KilnCMS.Media.DerivedFilesTest do
       end
     })
 
-    assert_raise MatchError, fn -> perform(VariantWorker, item) end
+    assert {:error, :timeout} = perform(VariantWorker, item)
     assert :counters.get(calls, 1) == 3
     assert files(root) == [Path.join(root, item.storage_key)]
     assert row(item).variants == %{}

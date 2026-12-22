@@ -267,8 +267,83 @@ defmodule KilnCMS.StorageTest do
     end
   end
 
+  describe "missing/3 (#3295)" do
+    # The media workers complete a job only on `:object`; the derive sweep
+    # skips a store on `:store`.
+    defp http_404(body), do: {:http_error, 404, %{status_code: 404, body: body}}
+
+    test "tells a missing object from a missing bucket, and says when it can't" do
+      xml = &~s(<?xml version="1.0"?>\n<Error><Code>#{&1}</Code><Key>a.png</Key></Error>)
+
+      assert Storage.missing(http_404(xml.("NoSuchKey")), nil, :public) == :object
+      assert Storage.missing(http_404(xml.("NoSuchBucket")), nil, :public) == :store
+      assert Storage.missing(http_404(""), nil, :public) == :unclear
+      assert Storage.missing(http_404("<html>NoSuchKey</html>"), nil, :public) == :unclear
+      assert Storage.missing({:http_error, 404, %{}}, nil, :public) == :unclear
+      assert Storage.missing(:not_found, nil, :public) == :object
+
+      for reason <- [:timeout, :eio, {:http_error, 403, %{body: xml.("NoSuchKey")}}] do
+        assert Storage.missing(reason, nil, :public) == nil
+      end
+    end
+
+    test "a Local directory that is missing or empty is a missing store",
+         %{root: root, private_root: private_root} do
+      # As boot's probe and a volume's own file system leave them.
+      File.write!(Path.join(root, ".kiln-write-probe"), "")
+      File.mkdir_p!(Path.join(root, "lost+found"))
+      assert Storage.missing(:enoent, nil, :public) == :store
+
+      # Each copy has its own directory.
+      File.write!(Path.join(private_root, "a.pdf"), "x")
+      assert Storage.missing(:enoent, nil, :public) == :store
+      assert Storage.missing(:enoent, nil, :private) == :object
+
+      File.write!(Path.join(root, "a.png"), "x")
+      assert Storage.missing(:enoent, nil, :public) == :object
+
+      File.rm_rf!(root)
+      assert Storage.missing(:enoent, nil, :public) == :store
+    end
+
+    test ":enoent is about the operator's Local directory only", %{root: root} do
+      File.write!(Path.join(root, "a.png"), "x")
+      operators = %{image_backend: nil, storage_profile_id: nil}
+      sites = %{operators | storage_profile_id: Ecto.UUID.generate()}
+      backends = %{operators | image_backend: "nobody"}
+      target = %Storage.BackendTarget{name: "nobody", module: Nobody}
+
+      assert Storage.missing(:enoent, operators, :public) == :object
+      assert Storage.missing(:enoent, sites, :public) == nil
+
+      # A backend promises `:not_found` for an image that is gone, nothing else.
+      for at <- [backends, target] do
+        assert Storage.missing(:not_found, at, :public) == :object
+        assert Storage.missing(:enoent, at, :public) == nil
+        assert Storage.missing(http_404("<Code>NoSuchKey</Code>"), at, :public) == nil
+      end
+
+      # Another adapter's `:enoent` has no documented meaning.
+      bare_adapter(fn _first -> {:error, :enoent} end)
+      assert Storage.missing(:enoent, operators, :public) == :unclear
+      assert Storage.missing(:not_found, operators, :public) == :object
+    end
+  end
+
+  describe "copy_to_file/3 when the copy itself fails (#3295)" do
+    test "says so, rather than that the blob is gone" do
+      key = Storage.generate_key("a.txt")
+      {:ok, ^key} = Storage.store(key, tmp_source("bytes"))
+      dest = Path.join([System.tmp_dir!(), "no-such-#{System.unique_integer([:positive])}", "f"])
+
+      assert {:error, {:temp_file, :enoent} = reason} = Storage.copy_to_file(key, dest)
+      refute Storage.not_found?(reason)
+      assert Storage.missing(reason, nil, :public) == nil
+    end
+  end
+
   describe "not_found?/1 (#3066)" do
-    # The media workers complete a job only on these; everything else is
+    # The A/V strip completes its job only on these; everything else is
     # retried. A shape moving between the two lists is a behaviour change.
     test "only a definite miss is not-found" do
       for reason <- [:enoent, :not_found, {:http_error, 404, %{status_code: 404, body: ""}}] do
@@ -290,6 +365,23 @@ defmodule KilnCMS.StorageTest do
           ] do
         refute Storage.not_found?(reason), inspect(reason)
       end
+    end
+  end
+
+  describe "describe/2 (#3295)" do
+    test "names the store the row records and which copy is meant" do
+      id = Ecto.UUID.generate()
+      org_id = Ecto.UUID.generate()
+      item = %{image_backend: nil, storage_profile_id: nil, org_id: org_id}
+
+      assert Storage.describe(item) == "the operator's store, public copy"
+      assert Storage.describe(item, :private) == "the operator's store, private copy"
+
+      # A profile that no longer resolves is still named.
+      site = Storage.describe(%{item | storage_profile_id: id}, :private)
+      assert site =~ id
+      assert site =~ org_id
+      assert Storage.describe(%{item | image_backend: "gone"}) =~ ~s(image backend "gone")
     end
   end
 

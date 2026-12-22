@@ -805,7 +805,8 @@ defmodule KilnCMSWeb.MediaLive do
 
       {:error, reason} ->
         Logger.error(
-          "Purged media #{item.id} left its private blob #{key} behind: #{inspect(reason)}"
+          "Purged media #{item.id} left its private blob #{key} behind in " <>
+            "#{Storage.describe(item, :private)}: #{inspect(reason)}"
         )
     end
   end

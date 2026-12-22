@@ -218,7 +218,7 @@ the cron triggers (`config/config.exs`):
 queues: [firing: 5, search: 5, mail: 3, newsletter: 3, billing: 3, media: 3, webhooks: 3,
          scheduling: 5, link_check: 3, federation: 3, push: 3, backups: 1, backup_steps: 1,
          occurrence_backfill: 1, billing_sweeper: 1, billing_maintenance: 1, backup_operations: 3,
-         readback: 3, default: 10]
+         readback: 3, media_maintenance: 1, default: 10]
 ```
 
 | Queue        | Workers                                                |
@@ -226,7 +226,8 @@ queues: [firing: 5, search: 5, mail: 3, newsletter: 3, billing: 3, media: 3, web
 | `firing`     | `FireWorker`, `RefireWorker`                           |
 | `search`     | `EmbeddingWorker`, `BlockEmbeddingWorker`, `MeilisearchWorker` |
 | `mail`       | `WorkflowMailWorker`, `Backups.ReportWorker` and `Backups.ReportMailWorker` (backup reports) |
-| `media`      | `VariantWorker`                                        |
+| `media`      | `VariantWorker`, `AVWorker`, `AVStripWorker`, `QuarantineReaper`, `StagedUploadCleanup` |
+| `media_maintenance` | `Media.DeriveSweepWorker`: every hour, asks again for the poster, duration or variants of media whose job was lost to a storage outage ([media-pipeline.md](media-pipeline.md#after-a-storage-outage)). It checks each store first and can wait up to 10 seconds on one that hangs, so it is apart from `media`, whose slots uploads need |
 | `webhooks`   | `DeliveryWorker`, `Backups.PingWorker` (a backup schedule's ping URL) |
 | `newsletter` | `SendWorker`, `MailWorker` (newsletter fan-out)        |
 | `billing`    | `WebhookWorker` (inbound payment webhooks)             |
@@ -255,12 +256,12 @@ inbound payment webhook must not queue behind one — a delayed entitlement even
 member locked out of what they just bought.
 
 The `backup_steps`, `occurrence_backfill`, `billing_sweeper`, `billing_maintenance`,
-`backup_operations` and `readback` queues are isolated for the version they run under rather
+`backup_operations`, `readback` and `media_maintenance` queues are isolated for the version they run under rather
 than for load: during a rolling deploy, a node of the previous release still polls `default`, and would run a newer release's job with the older code, or
 fail a job whose worker module it does not have. A deployment that builds Oban's `queues:`
-list itself must carry all six, or their jobs are queued and never run.
+list itself must carry all seven, or their jobs are queued and never run.
 
-**Pool sizing.** Total worker concurrency above is 60, plus 1 for the backup directory queue
+**Pool sizing.** Total worker concurrency above is 61, plus 1 for the backup directory queue
 each node starts at runtime, all sharing the Ecto pool with web requests. Size `POOL_SIZE` (in `config/runtime.exs`) so jobs and web requests don't starve
 each other:
 

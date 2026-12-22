@@ -1041,8 +1041,12 @@ defmodule KilnCMSWeb.MediaLiveTest do
       log = ExUnit.CaptureLog.capture_log(fn -> click_trash_button(lv, "purge", item) end)
 
       assert {:error, _} = CMS.get_media_item(item.id, authorize?: false)
-      assert log =~ "Media #{item.id}: the file orig-#{n}.mp4 in its public storage"
-      assert log =~ "Media #{item.id}: the file poster-#{n}.jpg in its public storage"
+
+      assert log =~
+               "Media #{item.id}: the file orig-#{n}.mp4 in the operator's store, public copy"
+
+      assert log =~
+               "Media #{item.id}: the file poster-#{n}.jpg in the operator's store, public copy"
     end
 
     # #2531: the trash list was rendered before someone else restored the
@@ -1282,7 +1286,10 @@ defmodule KilnCMSWeb.MediaLiveTest do
           assert html =~ "Permanently deleted stuck.pdf."
         end)
 
-      assert log =~ "Purged media #{item.id} left its private blob #{key} behind: :eio"
+      assert log =~
+               "Purged media #{item.id} left its private blob #{key} behind in " <>
+                 "the operator's store, private copy: :eio"
+
       assert {:error, _} = CMS.get_media_item(item.id, authorize?: false)
     end
 

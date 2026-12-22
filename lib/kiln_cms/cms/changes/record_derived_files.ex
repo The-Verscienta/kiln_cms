@@ -15,6 +15,12 @@ defmodule KilnCMS.CMS.Changes.RecordDerivedFiles do
       job read when it started: nothing else in the system can find a file no
       row names.
 
+  The workers record new files through `:record_poster` and
+  `:complete_derivation`, whose conditions are part of the `UPDATE`
+  (`Changes.AddGeneratedPoster`, `Changes.SameDerivationRequest`). What this
+  does for them is take the files off an item that is gated by the time the A/V
+  worker writes its measurements.
+
   The files a job stored and this write did not record are the job's to delete.
   It can tell from the returned item
   (`KilnCMS.Media.VariantFiles.delete_unlisted/3`).

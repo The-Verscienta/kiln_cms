@@ -13,10 +13,18 @@ defmodule KilnCMS.Media.VariantWorker do
   When processing finishes it broadcasts on `"media:updated"` so an open media
   library refreshes live. A non-raster upload, a gated item (its original is
   private), a since-deleted item or an original that is definitely missing
-  (`KilnCMS.Storage.not_found?/1`) is a graceful no-op — the original is still
+  (`KilnCMS.Storage.missing/3`) is a graceful no-op — the original is still
   served. Any other failed read is
-  retried, up to `max_attempts`, and the job is then discarded (#3066);
-  `mix kiln.media.regenerate_variants` re-runs it later.
+  retried, up to `max_attempts`, and the job is then discarded (#3066). So is
+  a variant that could not be stored (the ones the run had already stored are
+  deleted again), and an encode cut short by a full disk or an exception. An
+  encoder that refuses the image is a result, kept in `variant_failures`.
+
+  A discarded job is not the end of it (#3295): the item stays marked as
+  needing derivation until a run completes (`KilnCMS.Media.Derivation`), and
+  `KilnCMS.Media.DeriveSweepWorker` asks again. A run whose item moved on
+  meanwhile (rotated, or a newer request) deletes what it stored and leaves
+  the row to the newer one.
 
   Re-running the worker for an item that already has variants is safe and is how
   bulk regeneration works (#473): each run writes a fresh set under fresh
@@ -27,9 +35,11 @@ defmodule KilnCMS.Media.VariantWorker do
   or task could ever find. Deleting only after the update commits means a failed
   write leaves the old variants intact and still referenced.
 
-  Safe because no published document points at a variant key: delivery computes
-  `srcset` live from the current map, and the fired `:web` artifact carries a
-  bare `<img src>` of the original.
+  HTML delivery computes `srcset` live from the current map, and the fired
+  `:web` artifact carries a bare `<img src>` of the original. The fired `:json`
+  artifact does list variant URLs, so recording a new map re-fires the
+  published documents that use the item
+  (`KilnCMS.CMS.Changes.RefireMediaReferrers`).
 
   The **original** itself is never touched — published snapshots point at it.
   """
@@ -38,7 +48,7 @@ defmodule KilnCMS.Media.VariantWorker do
   require Logger
 
   alias KilnCMS.{CMS, ImageProcessor, Media, Storage}
-  alias KilnCMS.Media.{Ingest, VariantFiles}
+  alias KilnCMS.Media.{Derivation, Ingest, VariantFiles}
   alias KilnCMS.Storage.BackendTarget
 
   @topic "media:updated"
@@ -70,24 +80,25 @@ defmodule KilnCMS.Media.VariantWorker do
   # re-derive, `regenerate_variants`). Checked before any read, so a public
   # GET refused for a key that isn't there (S3's 403 without ListBucket)
   # can't turn a no-op into retries.
-  defp process(%{audience: audience}, _key, _tenant) when audience != :public, do: :ok
+  defp process(%{audience: audience} = item, _key, tenant) when audience != :public,
+    do: finish(item, tenant)
 
   # Every read and write here goes to the item's own store (#1559) — the one
   # its row names — resolved once. One that can't be resolved is retried: the
   # original is there, the way to it is not.
   defp process(item, key, tenant) do
     with {:ok, site} <- Storage.locate(item),
-         {:ok, binary} <- Storage.fetch(key, site) do
-      tmp = write_temp(binary, Path.extname(key))
-
-      try do
-        with :ok <- generate(item, tmp, Path.extname(key), tenant, site) do
-          broadcast(item.id)
-          :ok
+         {:ok, binary} <- Storage.fetch(key, site),
+         {:ok, tmp} <- write_temp(binary, Path.extname(key)) do
+      result =
+        try do
+          generate(item, tmp, Path.extname(key), tenant, site)
+        after
+          rm(tmp)
         end
-      after
-        rm(tmp)
-      end
+
+      broadcast(item.id)
+      result
     else
       {:error, {:site_storage, _reason}} = error ->
         error
@@ -104,21 +115,21 @@ defmodule KilnCMS.Media.VariantWorker do
         {:snooze, max(1, ceil(retry_after_ms / 1_000))}
 
       {:error, reason} ->
-        unreadable(item, reason)
+        unreadable(item, reason, tenant)
     end
   end
 
   # Only an original that is definitely gone completes the job: nothing to
-  # derive from. Any other failed read (a timeout, a `5xx`) is retried,
-  # whatever holds the file (#3066): "nothing to do" would leave the row with
-  # no dimensions or variants, and nothing re-enqueues it.
-  defp unreadable(item, reason) do
-    if Storage.not_found?(reason) do
+  # derive from. Any other failed read (a timeout, a `5xx`, a volume or bucket
+  # that isn't there) is retried, whatever holds the file (#3066), and leaves
+  # the item's request standing for the sweep.
+  defp unreadable(item, reason, tenant) do
+    if Storage.missing(reason, item, :public) == :object do
       Logger.warning(
         "Variant processing for media #{item.id}: original unreadable (#{inspect(reason)}); nothing to derive."
       )
 
-      :ok
+      finish(item, tenant)
     else
       Logger.warning(
         "Variant processing for media #{item.id}: could not read its original " <>
@@ -134,7 +145,7 @@ defmodule KilnCMS.Media.VariantWorker do
 
     case rendered_by_backend(site, item.storage_key, path, ext, focal) do
       {:ok, %{width: width, height: height, variants: variants}} ->
-        VariantFiles.record(
+        record(
           item,
           %{width: width, height: height, variants: variants, variant_failures: %{}},
           tenant
@@ -143,9 +154,9 @@ defmodule KilnCMS.Media.VariantWorker do
       :encode_here ->
         with {:ok, %{width: width, height: height, variants: files} = result} <-
                ImageProcessor.process(path, ext, focal),
-             variants = store_variants(files, item, site),
+             {:ok, variants} <- store_variants(files, item, site),
              :ok <- refuse_empty(variants, item) do
-          VariantFiles.record(
+          record(
             item,
             %{
               width: width,
@@ -161,13 +172,53 @@ defmodule KilnCMS.Media.VariantWorker do
             tenant
           )
         else
-          # Not a processable raster image, or a run that produced nothing — keep
-          # what is already stored.
-          _ -> :ok
+          {:error, {:store_failed, reason}} ->
+            {:error, reason}
+
+          {:error, {:interrupted, reason}} ->
+            interrupted(item, reason)
+
+          # Not a processable raster image, or an encoder that refused every
+          # variant — keep what is already stored.
+          _ ->
+            finish(item, tenant)
         end
 
+      {:interrupted, reason} ->
+        interrupted(item, reason)
+
       :error ->
-        :ok
+        finish(item, tenant)
+    end
+  end
+
+  # A full disk, or an exception: the image itself was not judged.
+  defp interrupted(item, reason) do
+    Logger.warning(
+      "Variant processing for media #{item.id}: its variants could not be made " <>
+        "(#{inspect(reason)}); will retry."
+    )
+
+    {:error, reason}
+  end
+
+  # A complete run with nothing to write. Superseded is a finished job too:
+  # the row holds a newer request, which has its own job or the sweep.
+  defp finish(item, tenant) do
+    with :superseded <- Derivation.finish(item, %{}, tenant), do: :ok
+  end
+
+  # Superseded, as above: the row moved on and refused the write. Files no row
+  # names are deleted either way (`VariantFiles.record/3`).
+  defp record(item, attrs, tenant) do
+    written =
+      VariantFiles.record(item, attrs.variants, fn ->
+        Derivation.complete(item, attrs, tenant)
+      end)
+
+    case written do
+      {:ok, _item} -> :ok
+      {:error, error} -> if Derivation.stale?(error), do: :ok, else: {:error, error}
     end
   end
 
@@ -185,8 +236,14 @@ defmodule KilnCMS.Media.VariantWorker do
          {:ok, variants} <- backend_variants(backend, key, {width, height}, ext, focal) do
       {:ok, %{width: width, height: height, variants: variants}}
     else
-      :unsupported -> :encode_here
-      {:error, _not_an_image} -> :error
+      :unsupported ->
+        :encode_here
+
+      {:error, {:interrupted, _reason} = interrupted} ->
+        interrupted
+
+      {:error, _not_an_image} ->
+        :error
     end
   end
 
@@ -230,7 +287,7 @@ defmodule KilnCMS.Media.VariantWorker do
   # A run that writes *no* variants for an item that has some is a failure, not
   # a result: an encoder that rejects a misconfigured quality fails every write,
   # and persisting that would empty the library one item at a time (and, with
-  # the reclaim below, delete the blobs too). An item that legitimately has none
+  # the cleanup after it, delete the blobs too). An item that legitimately has none
   # — a source narrower than every target — is unaffected: it had none before.
   defp refuse_empty(variants, item) do
     if variants == %{} and map_size(item.variants || %{}) > 0 do
@@ -249,8 +306,15 @@ defmodule KilnCMS.Media.VariantWorker do
   # sobelow_skip ["Traversal.FileModule"]
   defp write_temp(binary, ext) do
     tmp = Path.join(System.tmp_dir!(), "kiln-variant-#{Ecto.UUID.generate()}#{ext}")
-    File.write!(tmp, binary)
-    tmp
+
+    case File.write(tmp, binary) do
+      :ok ->
+        {:ok, tmp}
+
+      {:error, reason} ->
+        rm(tmp)
+        {:error, {:temp_file, reason}}
+    end
   end
 
   # Each variant carries its own extension and content type now that one label
@@ -260,15 +324,31 @@ defmodule KilnCMS.Media.VariantWorker do
   # `try/after` so a storage failure part-way through doesn't strand the
   # remaining temp files: one item now writes up to nine of them, and a bulk
   # regeneration during an S3 outage would otherwise fill the disk.
-  # sobelow_skip ["Traversal.FileModule"]
+  #
+  # All of them or none: a run that can't store one deletes the ones it had,
+  # which no row names, and is retried whole.
   defp store_variants(files, item, site) do
-    Enum.reduce(files, %{}, &store_variant(&1, &2, item, site))
+    Enum.reduce_while(files, {:ok, %{}}, fn variant, {:ok, stored} ->
+      case store_variant(variant, stored, item, site) do
+        {:ok, stored} ->
+          {:cont, {:ok, stored}}
+
+        {:error, reason} ->
+          Logger.warning(
+            "Variant processing for media #{item.id}: could not store #{variant.label} " <>
+              "(#{inspect(reason)}); will retry."
+          )
+
+          VariantFiles.delete_unlisted(stored, %{}, item)
+          {:halt, {:error, {:store_failed, reason}}}
+      end
+    end)
   after
     Enum.each(files, &rm(&1.path))
   end
 
-  # A failure ends the run, and the retry stores every file again under new
-  # keys, so the ones this run has `stored` go first.
+  # `stored` with this variant added. A store that raises ends the run too, so
+  # the ones already `stored` go first.
   # sobelow_skip ["Traversal.FileModule"]
   defp store_variant(variant, stored, item, site) do
     %{label: label, path: tmp, width: w, height: h} = variant
@@ -276,16 +356,18 @@ defmodule KilnCMS.Media.VariantWorker do
     # The encoded size, for an app weighing a rendition before it downloads
     # it (`Media.Snapshot`). Read before the store, which may move the file.
     %File.Stat{size: bytes} = File.stat!(tmp)
-    :ok = VariantFiles.store(key, tmp, item, site)
 
-    Map.put(stored, label, %{
-      "key" => key,
-      "url" => Storage.url(key, site),
-      "width" => w,
-      "height" => h,
-      "content_type" => variant.content_type,
-      "bytes" => bytes
-    })
+    with :ok <- VariantFiles.store(key, tmp, item, site) do
+      {:ok,
+       Map.put(stored, label, %{
+         "key" => key,
+         "url" => Storage.url(key, site),
+         "width" => w,
+         "height" => h,
+         "content_type" => variant.content_type,
+         "bytes" => bytes
+       })}
+    end
   catch
     kind, reason ->
       VariantFiles.delete_unlisted(stored, %{}, item)

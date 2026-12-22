@@ -664,6 +664,20 @@ defmodule KilnCMS.CMS do
       define :increment_media_downloads, action: :increment_downloads
       # The media pipeline's own writes and scan (#1659) — `KilnCMS.Media.system/0`.
       define :record_media_processing, action: :record_processing
+      define :request_media_derivation, action: :request_derivation
+      define :complete_media_derivation, action: :complete_derivation
+      define :record_media_poster, action: :record_poster, args: [:poster]
+      define :record_media_derivation_attempt, action: :record_derivation_attempt
+      define :abandon_media_derivation, action: :abandon_derivation
+
+      define :list_media_derivation_due,
+        action: :derivation_due,
+        args: [:requested_before, :give_up_days, :now]
+
+      define :list_media_derivation_given_up,
+        action: :derivation_given_up,
+        args: [:give_up_days, :now]
+
       define :release_media_quarantine, action: :release_quarantine
       define :adopt_media_item_into_image_backend, action: :adopt_into_image_backend
       define :list_expired_quarantined_media, action: :quarantine_expired, args: [:cutoff]

@@ -15,27 +15,29 @@ defmodule KilnCMS.Media.VariantFiles do
 
   require Logger
 
-  alias KilnCMS.{CMS, Media, Storage}
   alias KilnCMS.CMS.Changes.LockMediaRow
+  alias KilnCMS.Storage
 
   @doc """
-  Writes back what a media job derived from `item` (`:record_processing`, as
-  the media pipeline), and deletes each file in `attrs.variants` that the row
-  does not list afterwards.
+  Runs `write`, the update that lists the files a media job `stored` (a
+  `variants` map) on `item`, and then deletes the ones no row names: each of
+  `stored` that the row does not list, and each `item` listed before that the
+  write replaced.
 
-  The action decides whether the item may list them
-  (`KilnCMS.CMS.Changes.RecordDerivedFiles`): one gated or purged while the job
-  ran may not. A write that fails, by returning an error or by raising, still
-  fails here, so the job is retried; its files go too, unless the row lists
-  them after all, which a connection lost at the commit can leave behind it.
+  The action behind `write` decides whether the item may list them: one gated,
+  purged or given a newer request while the job ran may not. A write that fails,
+  by returning an error or by raising, still fails here; its files go too,
+  unless the row lists them after all, which a connection lost at the commit can
+  leave behind it.
   """
-  @spec record(struct(), map(), String.t() | nil) :: :ok | {:error, term()}
-  def record(item, attrs, tenant) do
-    stored = Map.get(attrs, :variants)
-
-    case CMS.record_media_processing(item, attrs, actor: Media.system(), tenant: tenant) do
+  @spec record(struct(), map(), (-> {:ok, struct()} | {:error, term()})) ::
+          {:ok, struct()} | {:error, term()}
+  def record(item, stored, write) do
+    case write.() do
       {:ok, written} ->
         delete_unlisted(stored, written.variants, item)
+        delete_unlisted(item.variants, written.variants, item)
+        {:ok, written}
 
       {:error, error} ->
         delete_unrecorded(stored, item)
@@ -43,7 +45,7 @@ defmodule KilnCMS.Media.VariantFiles do
     end
   catch
     kind, reason ->
-      delete_unrecorded(Map.get(attrs, :variants), item)
+      delete_unrecorded(stored, item)
       :erlang.raise(kind, reason, __STACKTRACE__)
   end
 
@@ -62,7 +64,8 @@ defmodule KilnCMS.Media.VariantFiles do
           Logger.warning(
             "Media #{item.id}: recording its derived files failed, and whether its row lists " <>
               "them could not be checked (#{Exception.message(reason)}). Any it does not " <>
-              "list stays in its public storage until deleted by hand: #{Enum.join(keys, ", ")}"
+              "list stays in #{Storage.describe(item, :public)} until deleted by hand: " <>
+              Enum.join(keys, ", ")
           )
       end
     end
@@ -120,7 +123,7 @@ defmodule KilnCMS.Media.VariantFiles do
 
       {:error, reason} ->
         Logger.warning(
-          "Media #{item.id}: the file #{key} in its #{visibility} storage is no longer used " <>
+          "Media #{item.id}: the file #{key} in #{Storage.describe(item, visibility)} is no longer used " <>
             "but could not be deleted (#{inspect(reason)}). It stays there until it is " <>
             "deleted by hand."
         )

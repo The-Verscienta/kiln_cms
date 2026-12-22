@@ -21,16 +21,32 @@ defmodule KilnCMS.Media.AVWorker do
   editor can always set a poster image by hand.
 
   Reading the original is the exception (#3066). An original that is
-  definitely missing (`KilnCMS.Storage.not_found?/1`) completes the job, as
+  definitely missing (`KilnCMS.Storage.missing/3`) completes the job, as
   there is nothing to probe. Any other failed read (a timeout, a `5xx`, a full
-  temp disk) returns `{:error, _}`, so Oban retries it up to `max_attempts` and
-  then discards the job.
+  temp disk, a volume or bucket that isn't there) returns `{:error, _}`, so Oban
+  retries it up to `max_attempts` and then discards the job.
+
+  So does anything else that may go better later (#3295): a poster that could
+  not be stored, and an ffprobe or ffmpeg run that hit its time limit or a full
+  disk. What was measured is written first, so it is kept either way.
+
+  A discarded job is not the end of it. The item stays marked as needing
+  derivation until a run completes (`KilnCMS.Media.Derivation`), and
+  `KilnCMS.Media.DeriveSweepWorker` asks again. A run on a node without
+  ffprobe or ffmpeg counts as complete; `mix kiln.media.reprocess_av` is for
+  after they are installed.
+
+  ## Running twice
+
+  A poster the item already has is kept, never replaced. The write that adds
+  one checks the row itself, so of two runs at once the second deletes the
+  frame it stored.
 
   ## No poster for a gated item
 
   A poster is written to *public* storage (it renders as a plain `<img>`), so
   it is only generated for a `:public` item, and only recorded if the item is
-  still public when the job writes back (`KilnCMS.CMS.Changes.RecordDerivedFiles`);
+  still public when the job writes back (`KilnCMS.CMS.Changes.AddGeneratedPoster`);
   otherwise the stored file is deleted and the measurements are kept. Gating an
   item later deletes any poster it already has — see
   `KilnCMS.CMS.Changes.MigrateMediaStorage`.
@@ -38,7 +54,7 @@ defmodule KilnCMS.Media.AVWorker do
   use Oban.Worker, queue: :media, max_attempts: 3
 
   alias KilnCMS.{AVProcessor, CMS, Media, Storage}
-  alias KilnCMS.Media.{Ingest, VariantFiles}
+  alias KilnCMS.Media.{Derivation, Ingest, VariantFiles}
 
   require Logger
 
@@ -54,6 +70,10 @@ defmodule KilnCMS.Media.AVWorker do
   """
   @impl Oban.Worker
   def timeout(_job), do: :timer.minutes(5)
+
+  # Below `timeout/1`: Oban ends a job by killing its process, which runs no
+  # `after`, so a download still going then would leave its temp file behind.
+  @download_timeout_ms :timer.minutes(4)
 
   @impl Oban.Worker
   def perform(%Oban.Job{args: %{"media_item_id" => id} = args}) do
@@ -75,35 +95,36 @@ defmodule KilnCMS.Media.AVWorker do
   defp process(item, key, tenant) do
     case download(item, key, Path.extname(key)) do
       {:ok, tmp} ->
-        try do
-          with :ok <- analyze(item, tmp, tenant) do
-            broadcast(item.id)
-            :ok
+        result =
+          try do
+            analyze(item, tmp, tenant)
+          after
+            rm(tmp)
           end
-        after
-          rm(tmp)
-        end
+
+        broadcast(item.id)
+        result
 
       # Its store (#1559) could not be resolved — retry; the file is there.
       {:error, {:site_storage, _reason} = error} ->
         {:error, error}
 
       {:error, reason} ->
-        unreadable(item, reason)
+        unreadable(item, reason, tenant)
     end
   end
 
   # Only an original that is definitely gone completes the job (#3066):
   # there is nothing to probe. Any other failed read (a timeout, a `5xx`, a
-  # full temp disk) is retried. Completing would leave the item with no
-  # duration or poster, and an A/V item has no way to re-run this job.
-  defp unreadable(item, reason) do
-    if Storage.not_found?(reason) do
+  # full temp disk, a volume or bucket that isn't there) is retried, and
+  # leaves the item's request standing for the sweep.
+  defp unreadable(item, reason, tenant) do
+    if Storage.missing(reason, item, copy(item)) == :object do
       Logger.warning(
         "A/V processing for media #{item.id}: original unreadable (#{inspect(reason)}); nothing to probe."
       )
 
-      :ok
+      finish(item, tenant)
     else
       Logger.warning(
         "A/V processing for media #{item.id}: could not read its original " <>
@@ -127,7 +148,7 @@ defmodule KilnCMS.Media.AVWorker do
     tmp = Path.join(System.tmp_dir!(), "kiln-av-#{Ecto.UUID.generate()}#{ext}")
 
     # A gated item's bytes live in private storage; the ordinary case is public.
-    case Storage.copy_to_file(key, tmp, private?: item.audience != :public, at: item) do
+    case copy_in_time(key, tmp, private?: copy(item) == :private, at: item) do
       :ok ->
         {:ok, tmp}
 
@@ -137,24 +158,86 @@ defmodule KilnCMS.Media.AVWorker do
     end
   end
 
+  # In a linked task, so a read that hangs is cut off too, and so the copy
+  # ends with this process if that is killed.
+  defp copy_in_time(key, tmp, opts) do
+    task =
+      Task.async(fn ->
+        try do
+          Storage.copy_to_file(key, tmp, opts)
+        rescue
+          error -> {:error, error}
+        end
+      end)
+
+    case Task.yield(task, download_timeout_ms()) || Task.shutdown(task, :brutal_kill) do
+      {:ok, result} -> result
+      nil -> {:error, :download_timeout}
+    end
+  end
+
+  # Overridden by tests alone.
+  defp download_timeout_ms do
+    :kiln_cms
+    |> Application.get_env(__MODULE__, [])
+    |> Keyword.get(:download_timeout_ms, @download_timeout_ms)
+  end
+
+  defp copy(item), do: if(item.audience == :public, do: :public, else: :private)
+
   defp analyze(item, path, tenant) do
     case AVProcessor.probe(path) do
       {:ok, probed} ->
-        attrs =
-          %{}
-          |> put_duration(probed)
-          |> put_dimensions(probed)
-          |> put_poster(item, path, probed)
+        # The measurements first, on their own: a poster that then can't be
+        # made or stored doesn't cost them. A gated item loses any poster it
+        # still has, on every run.
+        with {:ok, measured} <- record_measurements(item, probed, tenant),
+             :ok <- add_poster(measured, path, probed, tenant) do
+          finish(item, tenant)
+        else
+          # In the trash, or purged. A trashed item can be restored, so its
+          # request stands, and the sweep asks again once it is.
+          :gone -> :ok
+          {:error, reason} -> {:error, reason}
+        end
 
-        # `item` was read when the job started, and extracting a poster takes
-        # long enough for someone to gate or purge it meanwhile: whether the
-        # row may list one is the write's to decide.
-        VariantFiles.record(item, attrs, tenant)
+      {:error, reason} ->
+        with :ok <- failed(item, reason, "probe"), do: finish(item, tenant)
+    end
+  end
 
-      # No ffprobe, or a container it couldn't read. Either way there is
-      # nothing to write and the upload stands on its own.
-      {:error, _reason} ->
-        :ok
+  # What a failed ffprobe or ffmpeg run means. A time limit or a full disk may
+  # pass, as may a program that couldn't be started (an exception), so those
+  # are retried. Anything else (no binary, a container it couldn't read) has
+  # nothing more to give, and the upload stands on its own.
+  defp failed(item, reason, step) do
+    if reason in [:timeout, :insufficient_space] or is_exception(reason) do
+      Logger.warning(
+        "A/V processing for media #{item.id}: #{step} failed (#{inspect(reason)}); will retry."
+      )
+
+      {:error, reason}
+    else
+      :ok
+    end
+  end
+
+  # Superseded is a finished job too: the row holds a newer request, which
+  # has its own job or the sweep.
+  defp finish(item, tenant) do
+    with :superseded <- Derivation.finish(item, %{}, tenant), do: :ok
+  end
+
+  # Written even when nothing could be measured: the action also takes the
+  # derived files off an item that is gated by now
+  # (`KilnCMS.CMS.Changes.RecordDerivedFiles`).
+  defp record_measurements(item, probed, tenant) do
+    attrs = %{} |> put_duration(probed) |> put_dimensions(probed)
+
+    case CMS.record_media_processing(item, attrs, actor: Media.system(), tenant: tenant) do
+      {:ok, written} -> {:ok, written}
+      # Purged while the probe ran: nothing left to describe.
+      {:error, error} -> if Derivation.stale?(error), do: {:ok, item}, else: {:error, error}
     end
   end
 
@@ -176,30 +259,43 @@ defmodule KilnCMS.Media.AVWorker do
 
   defp put_dimensions(attrs, _probed), do: attrs
 
-  defp put_poster(attrs, %{audience: :public} = item, path, %{video?: true} = probed) do
-    case AVProcessor.poster(path, probed.duration) do
-      {:ok, poster_path} ->
-        try do
-          Map.put(attrs, :variants, store_poster(item, poster_path, probed))
-        after
-          rm(poster_path)
-        end
+  defp add_poster(item, path, %{video?: true} = probed, tenant) do
+    if poster_wanted?(item) do
+      case AVProcessor.poster(path, probed.duration) do
+        {:ok, poster_path} ->
+          try do
+            store_poster(item, poster_path, probed, tenant)
+          after
+            rm(poster_path)
+          end
 
-      {:error, _reason} ->
-        attrs
+        {:error, reason} ->
+          failed(item, reason, "its poster")
+      end
+    else
+      :ok
     end
   end
 
-  defp put_poster(attrs, _item, _path, _probed), do: attrs
+  defp add_poster(_item, _path, _probed, _tenant), do: :ok
 
-  # Merged into the existing map rather than replacing it: `variants` is
-  # shared with the image pipeline, and a future second A/V artifact
-  # shouldn't have to know it is the only writer.
-  defp store_poster(item, poster_path, probed) do
+  defp poster_wanted?(item) do
+    item.audience == :public and not item.quarantined and
+      not Map.has_key?(item.variants || %{}, AVProcessor.poster_label())
+  end
+
+  # The one place a poster becomes a file and a row. The item is re-read just
+  # before the public store: extracting the frame takes long enough for it to
+  # be gated, and a frame of a gated video must not be made public even
+  # briefly. The write checks the same things again, in the row
+  # (`:record_poster`), and a frame it refuses is deleted.
+  defp store_poster(item, poster_path, probed, tenant) do
     key = Storage.generate_key_with_ext(".jpg")
 
-    with {:ok, site} <- Storage.locate(item),
-         :ok <- VariantFiles.store(key, poster_path, item, site) do
+    with {:ok, current} <- reread(item, tenant),
+         {:wanted, true} <- {:wanted, same_file?(item, current) and poster_wanted?(current)},
+         {:ok, site} <- Storage.locate(current),
+         :ok <- VariantFiles.store(key, poster_path, current, site) do
       poster = %{
         "key" => key,
         "url" => Storage.url(key, site),
@@ -207,11 +303,51 @@ defmodule KilnCMS.Media.AVWorker do
         "height" => probed.height
       }
 
-      Map.put(item.variants || %{}, AVProcessor.poster_label(), poster)
+      record_poster(current, poster, tenant)
     else
-      other ->
-        Logger.warning("AVWorker couldn't store a poster for #{item.id}: #{inspect(other)}")
-        item.variants || %{}
+      # Gated, on another file or given a poster meanwhile.
+      {:wanted, false} ->
+        :ok
+
+      :gone ->
+        :gone
+
+      {:error, reason} ->
+        Logger.warning(
+          "A/V processing for media #{item.id}: could not store its poster " <>
+            "(#{inspect(reason)}); will retry."
+        )
+
+        {:error, reason}
+    end
+  end
+
+  defp same_file?(item, current), do: current.storage_key == item.storage_key
+
+  # `:gone` for an item that is in the trash or purged.
+  defp reread(item, tenant) do
+    case CMS.get_media_item(item.id,
+           actor: Media.system(),
+           authorize_with: :error,
+           tenant: tenant,
+           not_found_error?: false
+         ) do
+      {:ok, nil} -> :gone
+      result -> result
+    end
+  end
+
+  # A write that is refused, because the row moved on, is a finished job. The
+  # frame no row names is deleted either way (`VariantFiles.record/3`).
+  defp record_poster(item, poster, tenant) do
+    written =
+      VariantFiles.record(item, %{AVProcessor.poster_label() => poster}, fn ->
+        CMS.record_media_poster(item, poster, actor: Media.system(), tenant: tenant)
+      end)
+
+    case written do
+      {:ok, _item} -> :ok
+      {:error, error} -> if Derivation.stale?(error), do: :ok, else: {:error, error}
     end
   end
 
