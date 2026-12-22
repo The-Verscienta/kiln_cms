@@ -10,7 +10,8 @@ defmodule KilnCMS.Media.QuarantineReaper do
   readers, unservable, and a private blob nobody will ever promote. This
   sweeps them: any quarantined item older than `max_age_hours/0` has its row
   purged (the hard delete; a soft-deleted quarantined row would still be a
-  private blob), then its private blob deleted.
+  private blob), then its private blob deleted, and with it the copy at its
+  public key that a strip which failed before the release can have stored.
 
   Row first, blob only on a successful purge (#2835), as the admin purge in
   `MediaLive` does: a purge that fails or is refused (the strip released the
@@ -39,7 +40,7 @@ defmodule KilnCMS.Media.QuarantineReaper do
   use Oban.Worker, queue: :media, max_attempts: 1, unique: [period: 3_000]
 
   alias KilnCMS.{CMS, Media, Storage}
-  alias KilnCMS.Media.AVStripWorker
+  alias KilnCMS.Media.{AVStripWorker, VariantFiles}
 
   import Ecto.Query, only: [from: 2]
 
@@ -137,10 +138,10 @@ defmodule KilnCMS.Media.QuarantineReaper do
 
     case CMS.purge_quarantined_media_item(item, actor: Media.system(), tenant: item.org_id) do
       :ok ->
-        delete_private(item, key)
+        delete_files(item, key)
 
       {:ok, _} ->
-        delete_private(item, key)
+        delete_files(item, key)
 
       {:error, reason} ->
         Logger.error(
@@ -153,7 +154,9 @@ defmodule KilnCMS.Media.QuarantineReaper do
 
   # The row is gone either way, so it counts. A failed delete leaves a private
   # blob with no row, which nothing sweeps; logged with the key.
-  defp delete_private(item, key) do
+  defp delete_files(item, key) do
+    VariantFiles.delete(key, :public, item)
+
     case Storage.delete_private(key, item) do
       :ok ->
         :ok

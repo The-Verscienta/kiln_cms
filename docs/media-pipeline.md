@@ -124,7 +124,7 @@ What the log lines mean, and what to do:
 | --- | --- |
 | "Media derive sweep: (store) did not answer (…); its items wait for the next run." (warning) | Bring the store back. The brackets hold the reason: `timeout`, `HTTP 503`, or "no such bucket, or an empty directory", which means a volume that isn't mounted or a wrong bucket name. The line repeats every run until the store answers. |
 | "Media (id) ((filename)) of site (id) has been waiting for its poster, duration or variants since (time) and is given up on after (n) more attempt(s). …" (error) | Fix the store the line names, then [ask again by hand](#process-media-again-by-hand). |
-| "Media (id): an unused variant (key) could not be deleted from (store) (…). Delete it by hand.", or "an unused poster" (error) | Delete that key from that store. No item uses the file and nothing deletes it later. |
+| "Media (id): the file (key) in its public storage is no longer used but could not be deleted (…). It stays there until it is deleted by hand." (warning; also "private storage") | Delete that key from the item's store. No item uses the file and nothing deletes it later. |
 | "Media (id): could not record that it needs deriving (…). Its job is still queued, but nothing asks again if that job fails." (warning) | Nothing, unless the item ends up without its poster, duration or variants. Then ask again by hand. |
 | "media derive sweep failed for site (id): …" (error) | The other sites were still swept. The job fails too, naming the sites, and the next run tries again. If it repeats, the message says what is wrong. |
 
@@ -822,18 +822,19 @@ of that happens on the request:
    - **The strip fails for a standing reason** (no ffmpeg, a container that
      can't be remuxed): under `REQUIRE_AV_METADATA_STRIP=true` the upload is
      **refused**: an error naming the item is logged, the row is purged, and
-     only then is the private blob deleted. If the purge fails, the blob is
-     kept with its row and the job fails, so Oban redoes the refusal. Without
-     `REQUIRE_AV_METADATA_STRIP` the upload is promoted as it arrived, with
-     the same `:warning`.
+     only then are its files deleted: the private blob, and any copy an
+     earlier attempt stored at the public key. If the purge fails, the files
+     are kept with their row and the job fails, so Oban redoes the refusal.
+     Without `REQUIRE_AV_METADATA_STRIP` the upload is promoted as it
+     arrived, with the same `:warning`.
 5. `KilnCMS.Media.QuarantineReaper` (hourly, `KILN_MEDIA_QUARANTINE_REAPER_CRON`)
    removes any item still quarantined after `KILN_MEDIA_QUARANTINE_MAX_AGE_HOURS`
    (24): a strip job that was never queued or never succeeded, retries
    included, must not leave a private blob and a permanently held row. It
-   purges the row first and deletes the private blob only when the purge
-   succeeds (#2835). A purge that fails or is refused (the strip released
-   the item after the reaper listed it) leaves the blob alone, and the item
-   is not counted as reaped.
+   purges the row first, and deletes the private blob and any copy at the
+   public key only when the purge succeeds (#2835). A purge that fails or is
+   refused (the strip released the item after the reaper listed it) leaves
+   the files alone, and the item is not counted as reaped.
 
    The reaper also leaves alone an item whose strip job is **executing right
    now and started within the last 2 hours 15 minutes** (#3068): the strip's
@@ -850,20 +851,21 @@ of that happens on the request:
    If the row is purged anyway while the strip runs (by a sweep that checked
    just before the strip started, or from the media trash), the strip has
    already stored its copy at the public key, and its release comes back
-   stale. It then checks whether
-   any row with the item's id is left, trashed included. If none is, it
-   deletes the public copy and the private upload, and logs "Media (id) was
-   purged while its strip ran; withdrew the copy at its public key (key)."
-   Before this, that copy stayed public at a URL nothing recorded. A row
-   that still exists keeps both blobs. Nothing retries a withdraw, so a
-   failure is logged with the key for you to act on:
+   stale. It then checks whether the item's row, trashed included, still
+   names that key. If it does, both files stay. If it doesn't, because the
+   row is gone or because the item was released and then moved to another key
+   (gating it does that), the strip deletes the public copy and the private
+   upload, and logs "Media (id) was purged while its strip ran; withdrew the
+   copy at its public key (key)." Nothing retries a withdraw, so a failure is
+   logged with the key for you to act on:
    - "Media (id) was purged while its strip ran, and the copy at its public
      key (key) could not be deleted (…). It stays public until it is deleted
      by hand from (store)." Delete that key from the **public** store it names.
    - "Media (id)'s release was stale, and whether its row still exists could
      not be checked (…). Its public copy (key) will not be cleaned up
      automatically; …" Check whether the item is still in the media library
-     or its trash; if it isn't, delete that key from its public store.
+     or its trash under that key; if it isn't, delete the key from its public
+     store.
    - "Purged media (id) left its private blob (key) behind in (store): …" See
      below.
 

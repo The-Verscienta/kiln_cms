@@ -342,16 +342,17 @@ defmodule KilnCMS.Media.SystemActorAuthorizationTest do
                Media.with_actor(nil, fn -> perform_job(AVWorker, args(item)) end)
     end
 
-    test "a refused poster revocation raises rather than leave a public still up" do
-      item = item!(%{audience: :member, variants: %{"poster" => %{"key" => "p-#{uniq()}.jpg"}}})
+    test "a refused write-back is an error, and the row keeps its variants" do
+      poster = %{"poster" => %{"key" => "p-#{uniq()}.jpg"}}
+      item = item!(%{content_type: "video/mp4", variants: poster})
 
-      assert_raise MatchError, fn ->
-        Media.with_actor(nil, fn -> AVWorker.revoke_poster_if_gated(item, org_id()) end)
-      end
+      assert {:error, %Ash.Error.Forbidden{}} =
+               CMS.record_media_processing(item, %{variants: %{}},
+                 actor: Media.with_actor(nil, &Media.system/0),
+                 tenant: org_id()
+               )
 
-      assert :ok = AVWorker.revoke_poster_if_gated(item, org_id())
-      assert %{variants: variants} = Ash.get!(MediaItem, item.id, authorize?: false)
-      assert variants == %{}
+      assert %{variants: ^poster} = Ash.get!(MediaItem, item.id, authorize?: false)
     end
 
     test "the regeneration scan raises rather than skip what it cannot see" do

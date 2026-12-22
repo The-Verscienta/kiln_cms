@@ -48,7 +48,7 @@ defmodule KilnCMS.Media.VariantWorker do
   require Logger
 
   alias KilnCMS.{CMS, ImageProcessor, Media, Storage}
-  alias KilnCMS.Media.{Derivation, Ingest}
+  alias KilnCMS.Media.{Derivation, Ingest, VariantFiles}
   alias KilnCMS.Storage.BackendTarget
 
   @topic "media:updated"
@@ -148,8 +148,7 @@ defmodule KilnCMS.Media.VariantWorker do
         record(
           item,
           %{width: width, height: height, variants: variants, variant_failures: %{}},
-          tenant,
-          site
+          tenant
         )
 
       :encode_here ->
@@ -170,8 +169,7 @@ defmodule KilnCMS.Media.VariantWorker do
               # out of the repair it just became eligible for.
               variant_failures: failure_map(result)
             },
-            tenant,
-            site
+            tenant
           )
         else
           {:error, {:store_failed, reason}} ->
@@ -210,21 +208,17 @@ defmodule KilnCMS.Media.VariantWorker do
     with :superseded <- Derivation.finish(item, %{}, tenant), do: :ok
   end
 
-  # The one place derived files become the row's. If the row moved on, or the
-  # write failed, it doesn't name them, so they are deleted.
-  defp record(item, attrs, tenant, site) do
-    previous = item.variants || %{}
+  # Superseded, as above: the row moved on and refused the write. Files no row
+  # names are deleted either way (`VariantFiles.record/3`).
+  defp record(item, attrs, tenant) do
+    written =
+      VariantFiles.record(item, attrs.variants, fn ->
+        Derivation.complete(item, attrs, tenant)
+      end)
 
-    case Derivation.finish(item, attrs, tenant) do
-      :ok ->
-        reclaim(previous, attrs.variants, site)
-
-      :superseded ->
-        discard(attrs.variants, item, site)
-
-      {:error, _reason} = error ->
-        discard(attrs.variants, item, site)
-        error
+    case written do
+      {:ok, _item} -> :ok
+      {:error, error} -> if Derivation.stale?(error), do: :ok, else: {:error, error}
     end
   end
 
@@ -232,7 +226,7 @@ defmodule KilnCMS.Media.VariantWorker do
   # gets those URLs — the same labels, sizes and content types the encoder
   # would have written, so the map reads the same to every client, and
   # `Regeneration.current?/1` agrees it is complete. No `"key"`: there is no
-  # blob per variant, so nothing for `reclaim/3` or a purge to delete.
+  # blob per variant, so nothing for a later run or a purge to delete.
   #
   # A backend that can't render even one of them keeps the whole run here,
   # encoded locally and stored in the backend through `Storage.store/3` — one
@@ -293,7 +287,7 @@ defmodule KilnCMS.Media.VariantWorker do
   # A run that writes *no* variants for an item that has some is a failure, not
   # a result: an encoder that rejects a misconfigured quality fails every write,
   # and persisting that would empty the library one item at a time (and, with
-  # the reclaim below, delete the blobs too). An item that legitimately has none
+  # the cleanup after it, delete the blobs too). An item that legitimately has none
   # — a source narrower than every target — is unaffected: it had none before.
   defp refuse_empty(variants, item) do
     if variants == %{} and map_size(item.variants || %{}) > 0 do
@@ -305,22 +299,6 @@ defmodule KilnCMS.Media.VariantWorker do
     else
       :ok
     end
-  end
-
-  # Delete the blobs the replaced map named. Keys are regenerated per run, so
-  # anything not in the new map is unreachable — orphaned storage that nothing
-  # else in the system can find, since every other deletion path reads the
-  # *current* map.
-  defp reclaim(previous, current, site) do
-    kept = current |> Map.values() |> MapSet.new(& &1["key"])
-
-    for %{"key" => key} <- Map.values(previous),
-        is_binary(key),
-        not MapSet.member?(kept, key) do
-      Storage.delete(key, site)
-    end
-
-    :ok
   end
 
   # `tmp` paths are server-built (System.tmp_dir! + a UUID), never user input —
@@ -351,9 +329,9 @@ defmodule KilnCMS.Media.VariantWorker do
   # which no row names, and is retried whole.
   defp store_variants(files, item, site) do
     Enum.reduce_while(files, {:ok, %{}}, fn variant, {:ok, stored} ->
-      case store_variant(variant, site) do
-        {:ok, entry} ->
-          {:cont, {:ok, Map.put(stored, variant.label, entry)}}
+      case store_variant(variant, stored, item, site) do
+        {:ok, stored} ->
+          {:cont, {:ok, stored}}
 
         {:error, reason} ->
           Logger.warning(
@@ -361,7 +339,7 @@ defmodule KilnCMS.Media.VariantWorker do
               "(#{inspect(reason)}); will retry."
           )
 
-          discard(stored, item, site)
+          VariantFiles.delete_unlisted(stored, %{}, item)
           {:halt, {:error, {:store_failed, reason}}}
       end
     end)
@@ -369,40 +347,31 @@ defmodule KilnCMS.Media.VariantWorker do
     Enum.each(files, &rm(&1.path))
   end
 
+  # `stored` with this variant added. A store that raises ends the run too, so
+  # the ones already `stored` go first.
   # sobelow_skip ["Traversal.FileModule"]
-  defp store_variant(%{label: label, path: tmp, width: w, height: h} = variant, site) do
+  defp store_variant(variant, stored, item, site) do
+    %{label: label, path: tmp, width: w, height: h} = variant
     key = Storage.generate_key("#{label}#{variant.ext}")
     # The encoded size, for an app weighing a rendition before it downloads
     # it (`Media.Snapshot`). Read before the store, which may move the file.
     %File.Stat{size: bytes} = File.stat!(tmp)
 
-    with {:ok, ^key} <- Storage.store(key, tmp, site) do
+    with :ok <- VariantFiles.store(key, tmp, item, site) do
       {:ok,
-       %{
+       Map.put(stored, label, %{
          "key" => key,
          "url" => Storage.url(key, site),
          "width" => w,
          "height" => h,
          "content_type" => variant.content_type,
          "bytes" => bytes
-       }}
+       })}
     end
-  end
-
-  # Files this run stored and no row names. Nothing else can find them, so a
-  # delete that fails (the store may just have gone away) is logged with the
-  # key.
-  defp discard(variants, item, site) do
-    for {_label, %{"key" => key}} <- variants, is_binary(key) do
-      with {:error, reason} <- Storage.delete(key, site) do
-        Logger.error(
-          "Media #{item.id}: an unused variant #{key} could not be deleted from " <>
-            "#{Storage.describe(item, :public)} (#{inspect(reason)}). Delete it by hand."
-        )
-      end
-    end
-
-    :ok
+  catch
+    kind, reason ->
+      VariantFiles.delete_unlisted(stored, %{}, item)
+      :erlang.raise(kind, reason, __STACKTRACE__)
   end
 
   # `%{"full.webp" => reason}` for every `"<label>.<format>"` this source

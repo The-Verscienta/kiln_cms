@@ -17,7 +17,7 @@ defmodule KilnCMSWeb.MediaLive do
 
   alias KilnCMS.CMS
   alias KilnCMS.Media
-  alias KilnCMS.Media.{Derivatives, Ingest}
+  alias KilnCMS.Media.{Derivatives, Ingest, VariantFiles}
   alias KilnCMS.MediaKind
   alias KilnCMS.Storage
   alias KilnCMS.Unsplash
@@ -811,10 +811,6 @@ defmodule KilnCMSWeb.MediaLive do
     end
   end
 
-  defp delete_variant_blobs(variants, item) do
-    for {_label, %{"key" => key}} <- variants || %{}, do: Storage.delete(key, item)
-  end
-
   # Soft delete: stamp `archived_at` but keep the row and blobs, so content still
   # referencing the item keeps working and an admin can restore it from trash.
   defp delete_item(socket, item, actor) do
@@ -827,22 +823,31 @@ defmodule KilnCMSWeb.MediaLive do
   # Permanent delete: drop the row and reclaim the original + variant blobs,
   # and the on-the-fly transforms cached from it. Those are listed BEFORE the
   # purge: their rows go with the item through the foreign key, and after that
-  # nothing records where the blobs are. Blobs go only on `:ok`: `:purge`
+  # nothing records where the blobs are. Blobs go only on `{:ok, _}`: `:purge`
   # refuses an item someone restored meanwhile (#2531), and its files stay.
   #
   # A gated or quarantined item's original is in private storage, and goes
   # too (#3067). Only for such an item: a public one has no private blob, and
   # a store with no private bucket (or an image backend) refuses the call.
+  #
+  # `purged` is the row as it was when it went, which may name files the trash
+  # listing did not: a job still running can record a poster after the listing.
   defp purge_item(socket, item, actor) do
     derivatives = Derivatives.blobs(item)
-    private_key = if Media.private_original?(item), do: item.storage_key
 
-    case CMS.purge_media_item(item, actor: actor, tenant: socket.assigns.current_org) do
-      :ok ->
+    case CMS.purge_media_item(item,
+           actor: actor,
+           tenant: socket.assigns.current_org,
+           return_destroyed?: true
+         ) do
+      {:ok, purged} ->
+        item = purged
+        private_key = if Media.private_original?(item), do: item.storage_key
+
         # Every blob of the item is in its own store (#1559).
-        if item.storage_key, do: Storage.delete(item.storage_key, item)
+        if item.storage_key, do: VariantFiles.delete(item.storage_key, :public, item)
         if private_key, do: delete_private(item, private_key)
-        delete_variant_blobs(item.variants, item)
+        VariantFiles.delete_unlisted(item.variants, %{}, item)
         Derivatives.delete_blobs(derivatives, item)
         put_flash(socket, :info, gettext("Permanently deleted %{name}.", name: item.filename))
 

@@ -103,11 +103,19 @@ defmodule KilnCMS.Media.Derivation do
   """
   @spec finish(struct(), map(), Ash.UUID.t()) :: :ok | :superseded | {:error, term()}
   def finish(item, attrs, tenant) do
-    case CMS.complete_media_derivation(item, attrs, actor: Media.system(), tenant: tenant) do
+    case complete(item, attrs, tenant) do
       {:ok, _item} -> :ok
       {:error, error} -> if stale?(error), do: :superseded, else: {:error, error}
     end
   end
+
+  @doc """
+  The write of `finish/3`, with its own result: a row that moved on is a
+  `StaleRecord` (`stale?/1`). For `KilnCMS.Media.VariantFiles.record/3`.
+  """
+  @spec complete(struct(), map(), Ash.UUID.t()) :: {:ok, struct()} | {:error, term()}
+  def complete(item, attrs, tenant),
+    do: CMS.complete_media_derivation(item, attrs, actor: Media.system(), tenant: tenant)
 
   @doc "Whether `error` is a write whose row had moved on (`StaleRecord`)."
   @spec stale?(term()) :: boolean()

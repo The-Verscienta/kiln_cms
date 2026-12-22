@@ -7,9 +7,8 @@ defmodule KilnCMS.Media.AVWorkerTest do
   degraded one: the job succeeds, writes nothing, and never crashes. That is
   what most of this file pins.
 
-  The exception is `revoke_poster_if_gated/2`, which is a security property
-  rather than a nice-to-have and is reachable without ffmpeg by writing the
-  poster the worker would have written.
+  Which items may list a poster, and what happens to the file when one may not,
+  is `KilnCMS.Media.DerivedFilesTest`.
 
   The `:ffmpeg` block at the end is the other half, and it needs a **real**
   file: the fixture above is a plausible-looking byte string that ffprobe
@@ -129,69 +128,6 @@ defmodule KilnCMS.Media.AVWorkerTest do
         end)
 
       assert log =~ "KilnCMS.Media.AVWorker"
-    end
-  end
-
-  describe "a poster must never outlive the gate" do
-    test "a poster written while the item was being gated is revoked, blob and all", %{
-      root: root
-    } do
-      # The race: the worker reads `audience: :public` when the job starts,
-      # then spends however long ffmpeg takes extracting a frame. An editor
-      # gating the item in that window clears a `variants` map that is still
-      # empty — and the worker then writes a PUBLIC still of a now-gated video
-      # that nothing would ever delete.
-      #
-      # Simulated by doing exactly what the worker does after a slow probe:
-      # store a poster blob and write it onto an item that has since been
-      # gated, then run the revocation.
-      item = video!()
-      {:ok, gated} = CMS.update_media_item(item, %{audience: :member}, authorize?: false)
-      assert gated.variants == %{}
-
-      poster_key = Storage.generate_key("poster.jpg")
-      put(poster_key, "a still frame")
-
-      {:ok, leaked} =
-        CMS.update_media_item(
-          gated,
-          %{
-            variants: %{
-              "poster" => %{
-                "key" => poster_key,
-                "url" => Storage.url(poster_key),
-                "width" => 640,
-                "height" => 360
-              }
-            }
-          },
-          authorize?: false
-        )
-
-      assert File.exists?(Path.join(root, poster_key))
-
-      assert :ok = AVWorker.revoke_poster_if_gated(leaked, leaked.org_id)
-
-      reloaded = CMS.get_media_item!(item.id, authorize?: false)
-      assert reloaded.variants == %{}
-      refute File.exists?(Path.join(root, poster_key))
-    end
-
-    test "a public item's poster is left alone" do
-      poster = %{"key" => "k.jpg", "url" => "/uploads/k.jpg", "width" => 1, "height" => 1}
-      item = video!(%{variants: %{"poster" => poster}})
-
-      assert :ok = AVWorker.revoke_poster_if_gated(item, item.org_id)
-
-      assert CMS.get_media_item!(item.id, authorize?: false).variants == %{"poster" => poster}
-    end
-
-    test "a gated item with no poster needs no write" do
-      item = video!()
-      {:ok, gated} = CMS.update_media_item(item, %{audience: :member}, authorize?: false)
-
-      assert :ok = AVWorker.revoke_poster_if_gated(gated, gated.org_id)
-      assert CMS.get_media_item!(item.id, authorize?: false).variants == %{}
     end
   end
 

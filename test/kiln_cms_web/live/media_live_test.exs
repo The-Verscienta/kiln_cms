@@ -992,6 +992,59 @@ defmodule KilnCMSWeb.MediaLiveTest do
       refute File.exists?(derivative)
     end
 
+    test "purge deletes the files the row names, not the ones the trash listed", %{conn: conn} do
+      root = Path.join(System.tmp_dir!(), "kiln_ui_named_#{System.unique_integer([:positive])}")
+      File.mkdir_p!(root)
+      Application.put_env(:kiln_cms, KilnCMS.Storage.Local, root: root, base_url: "/uploads")
+
+      on_exit(fn ->
+        File.rm_rf!(root)
+        Application.delete_env(:kiln_cms, KilnCMS.Storage.Local)
+      end)
+
+      admin = authed_user(:admin)
+      item = trashed_media("late.mp4", admin)
+      lv = open_trash(conn, admin)
+
+      # The job that was running when the item was trashed writes back.
+      src = Path.join(root, "src")
+      File.write!(src, "a still frame")
+      key = KilnCMS.Storage.generate_key("poster.jpg")
+      {:ok, ^key} = KilnCMS.Storage.store(key, src)
+
+      CMS.record_media_processing!(item, %{variants: %{"poster" => %{"key" => key}}},
+        actor: KilnCMS.Media.system(),
+        tenant: item.org_id
+      )
+
+      click_trash_button(lv, "purge", item)
+
+      assert {:error, _} = CMS.get_media_item(item.id, authorize?: false)
+      refute File.exists?(Path.join(root, key))
+    end
+
+    test "purge logs each public file its store would not delete", %{conn: conn} do
+      admin = authed_user(:admin)
+      item = seed_media("kept.mp4")
+      n = System.unique_integer([:positive])
+
+      item =
+        Ash.Seed.update!(item, %{
+          storage_key: "orig-#{n}.mp4",
+          variants: %{"poster" => %{"key" => "poster-#{n}.jpg"}}
+        })
+
+      :ok = CMS.destroy_media_item(item, actor: admin)
+      lv = open_trash(conn, admin)
+      KilnCMS.Test.HookedStorage.install(%{delete: {:error, :eio}})
+
+      log = ExUnit.CaptureLog.capture_log(fn -> click_trash_button(lv, "purge", item) end)
+
+      assert {:error, _} = CMS.get_media_item(item.id, authorize?: false)
+      assert log =~ "Media #{item.id}: the file orig-#{n}.mp4 in its public storage"
+      assert log =~ "Media #{item.id}: the file poster-#{n}.jpg in its public storage"
+    end
+
     # #2531: the trash list was rendered before someone else restored the
     # item. The purge is refused, so the live item and its blob both stay.
     test "purge of an item someone restored meanwhile keeps the item and its file",

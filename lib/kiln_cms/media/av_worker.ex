@@ -45,13 +45,16 @@ defmodule KilnCMS.Media.AVWorker do
   ## No poster for a gated item
 
   A poster is written to *public* storage (it renders as a plain `<img>`), so
-  it is only generated for a `:public` item. Gating an item later deletes any
-  poster it already has — see `KilnCMS.CMS.Changes.MigrateMediaStorage`.
+  it is only generated for a `:public` item, and only recorded if the item is
+  still public when the job writes back (`KilnCMS.CMS.Changes.RecordDerivedFiles`);
+  otherwise the stored file is deleted and the measurements are kept. Gating an
+  item later deletes any poster it already has — see
+  `KilnCMS.CMS.Changes.MigrateMediaStorage`.
   """
   use Oban.Worker, queue: :media, max_attempts: 3
 
   alias KilnCMS.{AVProcessor, CMS, Media, Storage}
-  alias KilnCMS.Media.{Derivation, Ingest}
+  alias KilnCMS.Media.{Derivation, Ingest, VariantFiles}
 
   require Logger
 
@@ -189,8 +192,7 @@ defmodule KilnCMS.Media.AVWorker do
         # made or stored doesn't cost them. A gated item loses any poster it
         # still has, on every run.
         with {:ok, measured} <- record_measurements(item, probed, tenant),
-             :ok <- revoke_poster_if_gated(measured, tenant),
-             :ok <- add_poster(item, path, probed, tenant) do
+             :ok <- add_poster(measured, path, probed, tenant) do
           finish(item, tenant)
         end
 
@@ -221,65 +223,16 @@ defmodule KilnCMS.Media.AVWorker do
     with :superseded <- Derivation.finish(item, %{}, tenant), do: :ok
   end
 
+  # Written even when nothing could be measured: the action also takes the
+  # derived files off an item that is gated by now
+  # (`KilnCMS.CMS.Changes.RecordDerivedFiles`).
   defp record_measurements(item, probed, tenant) do
-    case %{} |> put_duration(probed) |> put_dimensions(probed) do
-      nothing when nothing == %{} -> {:ok, item}
-      attrs -> write_measurements(item, attrs, tenant)
-    end
-  end
+    attrs = %{} |> put_duration(probed) |> put_dimensions(probed)
 
-  defp write_measurements(item, attrs, tenant) do
     case CMS.record_media_processing(item, attrs, actor: Media.system(), tenant: tenant) do
       {:ok, written} -> {:ok, written}
       # Purged while the probe ran: nothing left to describe.
       {:error, error} -> if Derivation.stale?(error), do: {:ok, item}, else: {:error, error}
-    end
-  end
-
-  @doc """
-  Revokes a poster frame that landed on an item which is (now) gated —
-  deleting its public blob and clearing `variants`.
-
-  Public only because it is a security property worth testing directly: with
-  no ffmpeg installed there is no other way to reach it, and "a still of a
-  members-only video stayed world-readable" is not a thing to leave uncovered.
-  Called by this module at the end of every successful write.
-  """
-  # Closes the race between this job and an editor gating the item.
-  #
-  # `item.audience` was read when the job started; extracting a poster from a
-  # large video takes long enough for someone to gate it in the meantime.
-  # `MigrateMediaStorage` clears `variants` from the row it sees, so a gate
-  # that lands BEFORE this write clears an empty map and then this write puts
-  # a public poster back — a still of a members-only video, world-readable at
-  # a URL nothing will ever clean up. That is precisely the leak gating is
-  # supposed to prevent.
-  #
-  # So the write is followed by a re-read: if the item is gated by the time it
-  # lands, the poster is revoked and its blob deleted. Ordering it *after* the
-  # write is what makes it total — whichever of the two operations went second
-  # is the one that fixes it up.
-  @spec revoke_poster_if_gated(struct(), String.t() | nil) :: :ok
-  def revoke_poster_if_gated(%{audience: :public}, _tenant), do: :ok
-
-  def revoke_poster_if_gated(item, tenant) do
-    case item.variants || %{} do
-      # Nothing to revoke: the gate already ran and this write added no poster.
-      empty when map_size(empty) == 0 ->
-        :ok
-
-      variants ->
-        for {_label, %{"key" => key}} <- variants, is_binary(key), do: Storage.delete(key, item)
-
-        # A refused write raises here rather than leave a public still of a
-        # gated video in place.
-        {:ok, _cleared} =
-          CMS.record_media_processing(item, %{variants: %{}},
-            actor: Media.system(),
-            tenant: tenant
-          )
-
-        :ok
     end
   end
 
@@ -337,7 +290,7 @@ defmodule KilnCMS.Media.AVWorker do
     with {:ok, current} <- reread(item, tenant),
          {:wanted, true} <- {:wanted, same_file?(item, current) and poster_wanted?(current)},
          {:ok, site} <- Storage.locate(current),
-         {:ok, ^key} <- Storage.store(key, poster_path, site) do
+         :ok <- VariantFiles.store(key, poster_path, current, site) do
       poster = %{
         "key" => key,
         "url" => Storage.url(key, site),
@@ -345,13 +298,7 @@ defmodule KilnCMS.Media.AVWorker do
         "height" => probed.height
       }
 
-      case CMS.record_media_poster(current, poster, actor: Media.system(), tenant: tenant) do
-        {:ok, written} ->
-          revoke_poster_if_gated(written, tenant)
-
-        {:error, error} ->
-          discard_poster(current, key, error)
-      end
+      record_poster(current, poster, tenant)
     else
       # Gated, purged, on another file or given a poster meanwhile.
       {:wanted, false} ->
@@ -382,17 +329,18 @@ defmodule KilnCMS.Media.AVWorker do
     end
   end
 
-  # The write was refused or failed: the frame is in public storage and no row
-  # names it. A delete that fails is logged with the key for an operator.
-  defp discard_poster(item, key, error) do
-    with {:error, reason} <- Storage.delete(key, item) do
-      Logger.error(
-        "Media #{item.id}: an unused poster #{key} could not be deleted from " <>
-          "#{Storage.describe(item, :public)} (#{inspect(reason)}). Delete it by hand."
-      )
-    end
+  # A write that is refused, because the row moved on, is a finished job. The
+  # frame no row names is deleted either way (`VariantFiles.record/3`).
+  defp record_poster(item, poster, tenant) do
+    written =
+      VariantFiles.record(item, %{AVProcessor.poster_label() => poster}, fn ->
+        CMS.record_media_poster(item, poster, actor: Media.system(), tenant: tenant)
+      end)
 
-    if Derivation.stale?(error), do: :ok, else: {:error, error}
+    case written do
+      {:ok, _item} -> :ok
+      {:error, error} -> if Derivation.stale?(error), do: :ok, else: {:error, error}
+    end
   end
 
   # sobelow_skip ["Traversal.FileModule"]
