@@ -29,13 +29,16 @@ defmodule KilnCMS.Media.AVWorker do
   ## No poster for a gated item
 
   A poster is written to *public* storage (it renders as a plain `<img>`), so
-  it is only generated for a `:public` item. Gating an item later deletes any
-  poster it already has — see `KilnCMS.CMS.Changes.MigrateMediaStorage`.
+  it is only generated for a `:public` item, and only recorded if the item is
+  still public when the job writes back (`KilnCMS.CMS.Changes.RecordDerivedFiles`);
+  otherwise the stored file is deleted and the measurements are kept. Gating an
+  item later deletes any poster it already has — see
+  `KilnCMS.CMS.Changes.MigrateMediaStorage`.
   """
   use Oban.Worker, queue: :media, max_attempts: 3
 
   alias KilnCMS.{AVProcessor, CMS, Media, Storage}
-  alias KilnCMS.Media.Ingest
+  alias KilnCMS.Media.{Ingest, VariantFiles}
 
   require Logger
 
@@ -73,13 +76,13 @@ defmodule KilnCMS.Media.AVWorker do
     case download(item, key, Path.extname(key)) do
       {:ok, tmp} ->
         try do
-          analyze(item, tmp, tenant)
+          with :ok <- analyze(item, tmp, tenant) do
+            broadcast(item.id)
+            :ok
+          end
         after
           rm(tmp)
         end
-
-        broadcast(item.id)
-        :ok
 
       # Its store (#1559) could not be resolved — retry; the file is there.
       {:error, {:site_storage, _reason} = error} ->
@@ -143,61 +146,14 @@ defmodule KilnCMS.Media.AVWorker do
           |> put_dimensions(probed)
           |> put_poster(item, path, probed)
 
-        {:ok, written} =
-          CMS.record_media_processing(item, attrs, actor: Media.system(), tenant: tenant)
-
-        revoke_poster_if_gated(written, tenant)
+        # `item` was read when the job started, and extracting a poster takes
+        # long enough for someone to gate or purge it meanwhile: whether the
+        # row may list one is the write's to decide.
+        VariantFiles.record(item, attrs, tenant)
 
       # No ffprobe, or a container it couldn't read. Either way there is
       # nothing to write and the upload stands on its own.
       {:error, _reason} ->
-        :ok
-    end
-  end
-
-  @doc """
-  Revokes a poster frame that landed on an item which is (now) gated —
-  deleting its public blob and clearing `variants`.
-
-  Public only because it is a security property worth testing directly: with
-  no ffmpeg installed there is no other way to reach it, and "a still of a
-  members-only video stayed world-readable" is not a thing to leave uncovered.
-  Called by this module at the end of every successful write.
-  """
-  # Closes the race between this job and an editor gating the item.
-  #
-  # `item.audience` was read when the job started; extracting a poster from a
-  # large video takes long enough for someone to gate it in the meantime.
-  # `MigrateMediaStorage` clears `variants` from the row it sees, so a gate
-  # that lands BEFORE this write clears an empty map and then this write puts
-  # a public poster back — a still of a members-only video, world-readable at
-  # a URL nothing will ever clean up. That is precisely the leak gating is
-  # supposed to prevent.
-  #
-  # So the write is followed by a re-read: if the item is gated by the time it
-  # lands, the poster is revoked and its blob deleted. Ordering it *after* the
-  # write is what makes it total — whichever of the two operations went second
-  # is the one that fixes it up.
-  @spec revoke_poster_if_gated(struct(), String.t() | nil) :: :ok
-  def revoke_poster_if_gated(%{audience: :public}, _tenant), do: :ok
-
-  def revoke_poster_if_gated(item, tenant) do
-    case item.variants || %{} do
-      # Nothing to revoke: the gate already ran and this write added no poster.
-      empty when map_size(empty) == 0 ->
-        :ok
-
-      variants ->
-        for {_label, %{"key" => key}} <- variants, is_binary(key), do: Storage.delete(key, item)
-
-        # A refused write raises here rather than leave a public still of a
-        # gated video in place.
-        {:ok, _cleared} =
-          CMS.record_media_processing(item, %{variants: %{}},
-            actor: Media.system(),
-            tenant: tenant
-          )
-
         :ok
     end
   end
@@ -243,7 +199,7 @@ defmodule KilnCMS.Media.AVWorker do
     key = Storage.generate_key_with_ext(".jpg")
 
     with {:ok, site} <- Storage.locate(item),
-         {:ok, ^key} <- Storage.store(key, poster_path, site) do
+         :ok <- VariantFiles.store(key, poster_path, item, site) do
       poster = %{
         "key" => key,
         "url" => Storage.url(key, site),

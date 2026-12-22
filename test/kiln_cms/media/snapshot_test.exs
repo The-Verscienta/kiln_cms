@@ -86,6 +86,40 @@ defmodule KilnCMS.Media.SnapshotTest do
     )
   end
 
+  # A video and its poster frame, both really in public storage.
+  defp stored_video!(org_id) do
+    base = Path.join(System.tmp_dir!(), "kiln_snap_#{System.unique_integer([:positive])}")
+    File.mkdir_p!(base)
+
+    Application.put_env(:kiln_cms, KilnCMS.Storage.Local,
+      root: Path.join(base, "public"),
+      private_root: Path.join(base, "private"),
+      base_url: "/uploads"
+    )
+
+    on_exit(fn ->
+      File.rm_rf!(base)
+      Application.delete_env(:kiln_cms, KilnCMS.Storage.Local)
+    end)
+
+    [key, poster] =
+      for name <- ["clip.mp4", "poster.jpg"] do
+        src = Path.join(base, "src-" <> name)
+        File.write!(src, "bytes")
+        key = KilnCMS.Storage.generate_key(name)
+        {:ok, ^key} = KilnCMS.Storage.store(key, src)
+        key
+      end
+
+    image!(org_id, %{
+      filename: "clip.mp4",
+      content_type: "video/mp4",
+      storage_key: key,
+      url: KilnCMS.Storage.url(key),
+      variants: %{"poster" => %{"key" => poster, "url" => KilnCMS.Storage.url(poster)}}
+    })
+  end
+
   # What `Media.VariantWorker` records once it has derived the variants.
   defp process!(item) do
     CMS.record_media_processing!(item, %{width: 1600, height: 900, variants: @variants},
@@ -200,6 +234,37 @@ defmodule KilnCMS.Media.SnapshotTest do
 
       # The stored value is the write-time one until a save or a resnapshot.
       assert %{"variants" => []} = reload(page).custom_fields[hero]
+    end
+
+    test "gating a video, and making it public again, re-fires with the file it has now",
+         %{org_id: org_id, hero: hero, shots: shots} = ctx do
+      item = stored_video!(org_id)
+      %{url: old_url, variants: %{"poster" => %{"url" => poster_url}}} = item
+
+      page = publish!(ctx, %{custom_fields: %{hero => item.id, shots => [item.id]}})
+      before = Jason.encode!(artifact(page))
+      assert before =~ old_url
+      assert before =~ poster_url
+
+      gated = CMS.update_media_item!(item, %{audience: :member}, actor: ctx.actor)
+      drain_oban()
+
+      after_gate = artifact(page)
+      refute Jason.encode!(after_gate) =~ old_url
+      refute Jason.encode!(after_gate) =~ poster_url
+
+      for snapshot <- [
+            after_gate["custom_fields"][hero],
+            hd(after_gate["custom_fields"][shots])
+          ] do
+        assert %{"url" => nil, "variants" => []} = snapshot
+      end
+
+      public = CMS.update_media_item!(gated, %{audience: :public}, actor: ctx.actor)
+      drain_oban()
+
+      assert is_binary(public.url) and public.url != old_url
+      assert artifact(page)["custom_fields"][hero]["url"] == public.url
     end
 
     test "moving the focal point re-fires the referrer with the new point",

@@ -1,0 +1,138 @@
+defmodule KilnCMS.Media.VariantFiles do
+  @moduledoc """
+  A `KilnCMS.CMS.MediaItem`'s stored files, kept in step with its row: records
+  the ones a job derived, and deletes the ones nothing names any more (what its
+  `variants` map listed, or an original that moved between public and private
+  storage).
+
+  These deletes follow a write that has already happened, so a store that
+  refuses one does not fail anything. No row names the file any more and
+  nothing retries the delete, so it is logged with the key and the item for an
+  operator to act on. A job that ends between storing a file and recording it
+  without the chance to clean up, because its node is killed or because it is
+  stopped by its timeout, leaves one no row names, and nothing logs that.
+  """
+
+  require Logger
+
+  alias KilnCMS.{CMS, Media, Storage}
+  alias KilnCMS.CMS.Changes.LockMediaRow
+
+  @doc """
+  Writes back what a media job derived from `item` (`:record_processing`, as
+  the media pipeline), and deletes each file in `attrs.variants` that the row
+  does not list afterwards.
+
+  The action decides whether the item may list them
+  (`KilnCMS.CMS.Changes.RecordDerivedFiles`): one gated or purged while the job
+  ran may not. A write that fails, by returning an error or by raising, still
+  fails here, so the job is retried; its files go too, unless the row lists
+  them after all, which a connection lost at the commit can leave behind it.
+  """
+  @spec record(struct(), map(), String.t() | nil) :: :ok | {:error, term()}
+  def record(item, attrs, tenant) do
+    stored = Map.get(attrs, :variants)
+
+    case CMS.record_media_processing(item, attrs, actor: Media.system(), tenant: tenant) do
+      {:ok, written} ->
+        delete_unlisted(stored, written.variants, item)
+
+      {:error, error} ->
+        delete_unrecorded(stored, item)
+        {:error, error}
+    end
+  catch
+    kind, reason ->
+      delete_unrecorded(Map.get(attrs, :variants), item)
+      :erlang.raise(kind, reason, __STACKTRACE__)
+  end
+
+  defp delete_unrecorded(stored, item) do
+    with [_ | _] = keys <- keys(stored) do
+      case LockMediaRow.current(item) do
+        {:ok, nil} ->
+          delete_unlisted(stored, %{}, item)
+
+        {:ok, row} ->
+          delete_unlisted(stored, row.variants, item)
+          # If the write landed after all, what it replaced is left to delete.
+          delete_unlisted(item.variants, row.variants, item)
+
+        {:error, reason} ->
+          Logger.warning(
+            "Media #{item.id}: recording its derived files failed, and whether its row lists " <>
+              "them could not be checked (#{Exception.message(reason)}). Any it does not " <>
+              "list stays in its public storage until deleted by hand: #{Enum.join(keys, ", ")}"
+          )
+      end
+    end
+
+    :ok
+  end
+
+  @doc """
+  Stores the derived file at `path` under the new public `key`, in `site`,
+  which is `item`'s own store.
+
+  A store that reports an error, or raises, may have the file all the same (a
+  timeout after the last byte), and no row is going to name it, so it is
+  deleted.
+  """
+  @spec store(String.t(), Path.t(), struct(), term()) :: :ok | {:error, term()}
+  def store(key, path, item, site) do
+    case Storage.store(key, path, site) do
+      {:ok, ^key} ->
+        :ok
+
+      {:error, reason} ->
+        delete(key, :public, item)
+        {:error, reason}
+    end
+  catch
+    kind, reason ->
+      delete(key, :public, item)
+      :erlang.raise(kind, reason, __STACKTRACE__)
+  end
+
+  @doc """
+  Deletes the public files `variants` names and `listed` does not, from
+  `item`'s own store.
+
+  Tolerant of a malformed or absent map: `variants` is a plain `:map`
+  attribute, and a cleanup is the wrong place to raise. An entry with no
+  `"key"` (one an image backend renders from a URL) has no file.
+  """
+  @spec delete_unlisted(term(), term(), struct()) :: :ok
+  def delete_unlisted(variants, listed, item) do
+    kept = listed |> keys() |> MapSet.new()
+
+    for key <- keys(variants), not MapSet.member?(kept, key), do: delete(key, :public, item)
+
+    :ok
+  end
+
+  @doc "Deletes the file at `key` in `item`'s public or private storage."
+  @spec delete(String.t(), :public | :private, struct()) :: :ok
+  def delete(key, visibility, item) do
+    case remove(key, visibility, item) do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        Logger.warning(
+          "Media #{item.id}: the file #{key} in its #{visibility} storage is no longer used " <>
+            "but could not be deleted (#{inspect(reason)}). It stays there until it is " <>
+            "deleted by hand."
+        )
+    end
+  end
+
+  defp remove(key, :public, item), do: Storage.delete(key, item)
+  defp remove(key, :private, item), do: Storage.delete_private(key, item)
+
+  defp keys(variants) when is_map(variants) do
+    for {_label, %{"key" => key}} <- variants, is_binary(key), do: key
+  end
+
+  defp keys(_variants), do: []
+end

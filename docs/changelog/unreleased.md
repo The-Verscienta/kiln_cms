@@ -128,3 +128,11 @@ carries the reasoning.
   - **JSON in a text field** is not read. Use `mix kiln.fields.convert` to copy it into a list or a group.
   - **Not updated by the change:** stored computed values and titles that read the field, until the next save, and the next date of events when a field becomes or stops being a date range or a recurrence (`mix kiln.occurrences.backfill`).
   - See [Change the type of a field](../extending-content.md#change-the-type-of-a-field), [A file that changes the type of a field](../field-sync.md#a-file-that-changes-the-type-of-a-field) and the [upgrade note](#field-type-change-upgrade).
+
+<a id="media-files-follow-row"></a>
+
+- **Media files stay in step with their item.** Image sizes, video posters and audience changes each write an item and its stored files. They now decide what to store and what to delete from the item as it is at the moment of the write, with its row locked, instead of from a copy read when the job or the page started.
+  - Files that a job, an audience change or a purge replaces are deleted, and so is the copy left by a change that fails partway. A file the store refuses to delete is logged with its key and the item, so you can delete it by hand.
+  - Changing the audience of an upload that is still being processed is refused with "the upload is still being processed; try again once it is ready". If the item's file moved during the change, the message asks you to try again.
+  - Published pages that show the item are built again when its audience changes.
+  - No migration and no setting to change. See [the media pipeline guide](../media-pipeline.md).
