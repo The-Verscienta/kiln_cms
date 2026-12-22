@@ -17,6 +17,7 @@ defmodule KilnCMS.Accounts.LastMembershipRemovalTest do
   import KilnCMS.OrgFixtures, only: [org: 1]
 
   alias KilnCMS.Accounts
+  alias KilnCMS.Accounts.LegacyAffiliation
   alias KilnCMS.Accounts.LegacyAudiencesWorker
   alias KilnCMS.Accounts.OrgMembership
   alias KilnCMS.Accounts.Scoping
@@ -284,6 +285,16 @@ defmodule KilnCMS.Accounts.LastMembershipRemovalTest do
       remove!(member!(reader, site.id, :viewer), user(:admin))
 
       # What the removal used to leave behind.
+      reader
+      |> reload()
+      |> Accounts.manage_user_access!(%{audiences: [:member]}, authorize?: false)
+
+      # Nor by any other caller of the carry, before that job has run.
+      assert {:ok, %{audiences: []} = carried} =
+               LegacyAffiliation.ensure_default_membership(reload(reader), authorize?: false)
+
+      assert :ok = Accounts.remove_org_membership(carried, authorize?: false)
+
       reader
       |> reload()
       |> Accounts.manage_user_access!(%{audiences: [:member]}, authorize?: false)

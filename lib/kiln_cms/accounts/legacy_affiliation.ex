@@ -71,7 +71,9 @@ defmodule KilnCMS.Accounts.LegacyAffiliation do
 
   `opts`:
 
-    * `:audiences` — the membership's audiences (default: `user.audiences`);
+    * `:audiences` — the membership's audiences (default: `user.audiences`, or
+      none for an account a site membership was ever removed from: it is not a
+      pre-1.0 account, and what the column still holds was taken away);
     * every other option (`:actor`, `:authorize?`, …) is passed to each write, so
       `OrgMembership`'s policies decide who may make them.
   """
@@ -95,7 +97,7 @@ defmodule KilnCMS.Accounts.LegacyAffiliation do
       organization_id: Accounts.default_org_id(),
       user_id: user_id,
       role: user.role,
-      audiences: list(audiences || Map.get(user, :audiences))
+      audiences: list(audiences || carried_audiences(user))
     }
 
     upsert = [upsert?: true, upsert_identity: :unique_membership, upsert_fields: []]
@@ -123,6 +125,17 @@ defmodule KilnCMS.Accounts.LegacyAffiliation do
       {:ok, membership}
     end
   end
+
+  defp carried_audiences(%{id: id, audiences: [_ | _] = audiences}) do
+    # authorize?: false — the account being carried; only decides what the
+    # row holds. Unreadable carries nothing.
+    case Accounts.get_user(id, load: [:removed_from_site?], authorize?: false) do
+      {:ok, %{removed_from_site?: false}} -> audiences
+      _removed_or_unreadable -> []
+    end
+  end
+
+  defp carried_audiences(_user), do: []
 
   defp list(value) when is_list(value), do: value
   defp list(_value), do: []
