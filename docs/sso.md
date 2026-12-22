@@ -20,13 +20,58 @@ OAuth routes.
    | `OIDC_CLIENT_SECRET` | Its secret (`client_secret_basic`) |
    | `OIDC_ISSUER` | Provider base URL — discovery at `/.well-known/openid-configuration` |
    | `OIDC_REDIRECT_URI` | This site's callback base, e.g. `https://cms.example.com/auth` |
+   | `OIDC_LABEL` | Optional. The provider's name on the sign-in button ([below](#button-label)) |
 
 3. Register the callback URL `<OIDC_REDIRECT_URI>/user/sso/callback` at the IdP.
 
-The sign-in page then offers "Sign in with Sso" alongside password/magic-link.
+The sign-in page then offers a "Sign in with single sign-on" button alongside
+password/magic-link.
+
+### Button label
+
+Set `OIDC_LABEL` to the name your staff know the provider by. With
+`OIDC_LABEL="Acme ID"` the button reads "Sign in with Acme ID". Unset or blank,
+it reads "Sign in with single sign-on". The words around the name follow the
+visitor's language; the name is shown as you wrote it. It is read at startup, so
+a change needs a restart and no rebuild.
+
+A site's own provider ([below](#per-site-providers)) uses the same wording with
+the label its admin chose. Where a site shows both buttons, set `OIDC_LABEL` so
+the two can be told apart.
+
+## Going back to the page asked for
+
+Someone who opens a console page while signed out, from a link in an email say,
+is sent to the sign-in page and, once signed in, back to the page they asked
+for, with its query string (`?focus=…`). This works for every way of signing in:
+a password, an authenticator code, a passkey, an emailed link opened in the same
+browser, "Remember me", the operator's single sign-on and a site's own.
+
+- **Console pages only.** That is the pages under `/editor`, `/media` and any
+  plugin's console pages. Downloads and form posts are not repeated after
+  sign-in, and public pages never write a cookie for this, so a shared cache can
+  still store them.
+- **Used once.** The last console page asked for is kept in the encrypted
+  session cookie until a sign-in uses it or the browser session ends. So someone
+  who opened a console page, left, and later signs in from `/account` still goes
+  to the console page. Only an address on the same site is ever kept, and one
+  longer than 512 bytes is kept without its query.
+- **Not a permission.** The page still checks who may open it. An account that
+  must [set up a second factor](two-factor-auth.md#requiring-two-step-sign-in-on-a-site)
+  does that first. On a site's own host that setup is on the main host, where
+  the page asked for isn't carried over.
+- **Not kept:** the page an already open tab was showing when its session ended
+  (an idle timeout, or a sign-out from another device), or an emailed link
+  opened in a different browser. Those sign-ins land on the default page: the
+  console overview for editors and admins, the account page for readers.
 
 ## Security posture
 
+- **Authorization code flow with `state`, `nonce` and PKCE.** Every sign-in
+  sends a fresh `S256` code challenge and proves it at the token endpoint, so an
+  intercepted code can't be redeemed from another browser. There is nothing to
+  turn on: a provider that doesn't support PKCE ignores it. If your provider can
+  *require* PKCE for a client, you can turn that on for Kiln's.
 - **Stable identity linking.** The provider's `iss`/`sub` is persisted in
   `KilnCMS.Accounts.UserIdentity` — after the first link, sign-in matches the
   stored identity, not the email claim, so an email change at the IdP can't

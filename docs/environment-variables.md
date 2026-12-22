@@ -507,7 +507,8 @@ Kiln neither reads nor checks them. The name `kiln_offsite` is reserved
 ### SSO (OpenID Connect, #331)
 
 Only read when SSO was compiled in (`config :kiln_cms, :sso_oidc, enabled:
-true` — see docs/sso.md). All four are then required for the flow to work.
+true` — see docs/sso.md). The first four are then required for the flow to
+work; `OIDC_LABEL` is optional.
 
 **Where to get them.** Register a confidential (server-side web) application at
 your identity provider — Entra ID, Okta, Keycloak, Auth0, Google Workspace, any
@@ -524,6 +525,7 @@ so there are no other endpoints to copy across.
 | `OIDC_CLIENT_SECRET` | Client secret (`client_secret_basic`) | `config/runtime.exs` |
 | `OIDC_ISSUER` | Provider base URL (OIDC discovery) | `config/runtime.exs` |
 | `OIDC_REDIRECT_URI` | This site's callback base, e.g. `https://cms.example.com/auth` | `config/runtime.exs` |
+| `OIDC_LABEL` | The provider's name on the sign-in page's button: "Sign in with *label*". Unset or blank: "Sign in with single sign-on" | `config/runtime.exs` |
 
 ### outbound email
 
