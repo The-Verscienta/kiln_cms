@@ -401,9 +401,10 @@ defmodule KilnCMS.CMS.MediaItem do
       change set_attribute(:quarantined, false)
     end
 
-    # System-only (#1659): what `KilnCMS.Media.VariantWorker` and
-    # `KilnCMS.Media.AVWorker` derive from an upload — dimensions, duration,
-    # the variant/poster map and the formats an encoder refused. Its own action
+    # System-only (#1659): what the media pipeline derives from an upload.
+    # `KilnCMS.Media.AVWorker` writes an audio or video file's duration and
+    # dimensions with it, before its poster (`:record_poster`); images are
+    # recorded by `:complete_derivation`. Its own action
     # rather than `:update` so the pipeline's grant cannot reach `:audience`
     # (gating relocates the blob), the tags or the editor's fields. Derived
     # files are recorded only while the item is public, decided under the row's

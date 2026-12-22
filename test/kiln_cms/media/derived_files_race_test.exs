@@ -16,7 +16,7 @@ defmodule KilnCMS.Media.DerivedFilesRaceTest do
   alias KilnCMS.CMS
   alias KilnCMS.CMS.MediaItem
   alias KilnCMS.Media
-  alias KilnCMS.Media.{VariantFiles, VariantWorker}
+  alias KilnCMS.Media.{Derivation, VariantFiles, VariantWorker}
   alias KilnCMS.Repo
   alias KilnCMS.Storage
   alias KilnCMS.Test.HookedStorage
@@ -82,21 +82,19 @@ defmodule KilnCMS.Media.DerivedFilesRaceTest do
     )
   end
 
-  # What both workers do with the files they stored.
-  defp write_back(item, poster) do
-    {:ok, written} =
-      CMS.record_media_processing(item, %{width: 64, variants: poster},
+  # What the A/V worker does with a frame it stored.
+  defp write_back(item, %{"poster" => entry} = poster) do
+    VariantFiles.record(item, poster, fn ->
+      CMS.record_media_poster(item, entry,
         actor: Media.system(),
         tenant: item.org_id,
         context: @in_transaction
       )
-
-    VariantFiles.delete_unlisted(poster, written.variants, item)
-    {:ok, written}
+    end)
   end
 
   defp assert_nothing_public(item, root) do
-    assert %{audience: :member, width: 64, url: nil, variants: variants} = row!(item)
+    assert %{audience: :member, url: nil, variants: variants} = row!(item)
     assert variants == %{}
     assert files(root) == []
   end
@@ -131,7 +129,9 @@ defmodule KilnCMS.Media.DerivedFilesRaceTest do
     job = waiting(fn -> write_back(item, poster) end)
 
     assert {:ok, {:ok, _}} = finish(gate)
-    assert {:ok, _} = Task.await(job, 10_000)
+    # Refused: the row it waited for is no longer public.
+    assert {:error, error} = Task.await(job, 10_000)
+    assert Derivation.stale?(error)
 
     assert_nothing_public(item, root)
   end

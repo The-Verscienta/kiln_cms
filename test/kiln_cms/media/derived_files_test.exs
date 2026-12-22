@@ -402,7 +402,7 @@ defmodule KilnCMS.Media.DerivedFilesTest do
 
       for key <- [item.storage_key, poster_key] do
         assert log =~
-                 "Media #{item.id}: the file #{key} in its public storage is no longer used " <>
+                 "Media #{item.id}: the file #{key} in the operator's store, public copy is no longer used " <>
                    "but could not be deleted (:eio)"
 
         assert public?(root, key)
@@ -418,7 +418,9 @@ defmodule KilnCMS.Media.DerivedFilesTest do
 
       log = capture_log(fn -> ungate!(gated) end)
 
-      assert log =~ "Media #{gated.id}: the file #{gated.storage_key} in its private storage"
+      assert log =~
+               "Media #{gated.id}: the file #{gated.storage_key} in the operator's store, private copy"
+
       assert row(gated).audience == :public
     end
 
@@ -430,7 +432,7 @@ defmodule KilnCMS.Media.DerivedFilesTest do
 
       log = capture_log(fn -> assert {:ok, _} = record(item, %{variants: replacement}) end)
 
-      assert log =~ "Media #{item.id}: the file #{first} in its public storage"
+      assert log =~ "Media #{item.id}: the file #{first} in the operator's store, public copy"
       assert row(item).variants == replacement
     end
   end

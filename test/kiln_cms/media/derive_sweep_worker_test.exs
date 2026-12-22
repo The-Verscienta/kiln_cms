@@ -763,6 +763,32 @@ defmodule KilnCMS.Media.DeriveSweepWorkerTest do
       refute_received {:stored, _key}
     end
 
+    # The trash hides an item from the job's second read. It can be restored, so
+    # it must not lose its request.
+    test "is still asked for after the item was in the trash while it was made" do
+      item = video!()
+      asked = DateTime.utc_now()
+      Ash.Seed.update!(item, %{derive_pending_since: asked})
+
+      HookedStorage.install(%{
+        fetch_range: fn ->
+          unless Process.put(:trashed, true),
+            do: :ok = CMS.destroy_media_item(reload(item), authorize?: false)
+        end
+      })
+
+      assert :ok = run(AVWorker, item)
+
+      [trashed] = CMS.list_trashed_media_items!(authorize?: false)
+      {:ok, _} = CMS.restore_media_item(trashed, authorize?: false)
+      assert %{derive_pending_since: ^asked, variants: variants} = reload(item)
+      assert variants == %{}
+
+      HookedStorage.install(%{})
+      assert :ok = run(AVWorker, item)
+      assert %{derive_pending_since: nil, variants: %{"poster" => _}} = reload(item)
+    end
+
     # Gated at the moment the frame lands: the write refuses it, and the frame
     # is deleted.
     test "is deleted when the item is gated as it lands", %{root: root} do
@@ -780,6 +806,21 @@ defmodule KilnCMS.Media.DeriveSweepWorkerTest do
       assert done.audience == :member
       assert done.variants == %{}
       assert files(root) == []
+    end
+
+    # The audience alone, with the file still at its key: the write asks for
+    # both.
+    test "is deleted when only the audience changed as it lands", %{root: root} do
+      item = video!()
+
+      HookedStorage.install(%{
+        store: fn _key -> Ash.Seed.update!(reload(item), %{audience: :member}) end
+      })
+
+      assert :ok = run(AVWorker, item)
+
+      assert reload(item).variants == %{}
+      assert files(root) == [item.storage_key]
     end
 
     test "is deleted when another run's poster got there first", %{root: root} do

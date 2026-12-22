@@ -64,7 +64,8 @@ defmodule KilnCMS.Media.VariantFiles do
           Logger.warning(
             "Media #{item.id}: recording its derived files failed, and whether its row lists " <>
               "them could not be checked (#{Exception.message(reason)}). Any it does not " <>
-              "list stays in its public storage until deleted by hand: #{Enum.join(keys, ", ")}"
+              "list stays in #{Storage.describe(item, :public)} until deleted by hand: " <>
+              Enum.join(keys, ", ")
           )
       end
     end
@@ -122,7 +123,7 @@ defmodule KilnCMS.Media.VariantFiles do
 
       {:error, reason} ->
         Logger.warning(
-          "Media #{item.id}: the file #{key} in its #{visibility} storage is no longer used " <>
+          "Media #{item.id}: the file #{key} in #{Storage.describe(item, visibility)} is no longer used " <>
             "but could not be deleted (#{inspect(reason)}). It stays there until it is " <>
             "deleted by hand."
         )

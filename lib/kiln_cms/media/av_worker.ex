@@ -46,7 +46,7 @@ defmodule KilnCMS.Media.AVWorker do
 
   A poster is written to *public* storage (it renders as a plain `<img>`), so
   it is only generated for a `:public` item, and only recorded if the item is
-  still public when the job writes back (`KilnCMS.CMS.Changes.RecordDerivedFiles`);
+  still public when the job writes back (`KilnCMS.CMS.Changes.AddGeneratedPoster`);
   otherwise the stored file is deleted and the measurements are kept. Gating an
   item later deletes any poster it already has — see
   `KilnCMS.CMS.Changes.MigrateMediaStorage`.
@@ -194,6 +194,11 @@ defmodule KilnCMS.Media.AVWorker do
         with {:ok, measured} <- record_measurements(item, probed, tenant),
              :ok <- add_poster(measured, path, probed, tenant) do
           finish(item, tenant)
+        else
+          # In the trash, or purged. A trashed item can be restored, so its
+          # request stands, and the sweep asks again once it is.
+          :gone -> :ok
+          {:error, reason} -> {:error, reason}
         end
 
       {:error, reason} ->
@@ -300,9 +305,12 @@ defmodule KilnCMS.Media.AVWorker do
 
       record_poster(current, poster, tenant)
     else
-      # Gated, purged, on another file or given a poster meanwhile.
+      # Gated, on another file or given a poster meanwhile.
       {:wanted, false} ->
         :ok
+
+      :gone ->
+        :gone
 
       {:error, reason} ->
         Logger.warning(
@@ -316,7 +324,7 @@ defmodule KilnCMS.Media.AVWorker do
 
   defp same_file?(item, current), do: current.storage_key == item.storage_key
 
-  # A purged item reads as one that wants no poster.
+  # `:gone` for an item that is in the trash or purged.
   defp reread(item, tenant) do
     case CMS.get_media_item(item.id,
            actor: Media.system(),
@@ -324,7 +332,7 @@ defmodule KilnCMS.Media.AVWorker do
            tenant: tenant,
            not_found_error?: false
          ) do
-      {:ok, nil} -> {:wanted, false}
+      {:ok, nil} -> :gone
       result -> result
     end
   end

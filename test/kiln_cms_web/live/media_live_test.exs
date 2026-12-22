@@ -1041,8 +1041,12 @@ defmodule KilnCMSWeb.MediaLiveTest do
       log = ExUnit.CaptureLog.capture_log(fn -> click_trash_button(lv, "purge", item) end)
 
       assert {:error, _} = CMS.get_media_item(item.id, authorize?: false)
-      assert log =~ "Media #{item.id}: the file orig-#{n}.mp4 in its public storage"
-      assert log =~ "Media #{item.id}: the file poster-#{n}.jpg in its public storage"
+
+      assert log =~
+               "Media #{item.id}: the file orig-#{n}.mp4 in the operator's store, public copy"
+
+      assert log =~
+               "Media #{item.id}: the file poster-#{n}.jpg in the operator's store, public copy"
     end
 
     # #2531: the trash list was rendered before someone else restored the
