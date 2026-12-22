@@ -72,7 +72,8 @@ defmodule KilnCMS.CMS.FieldTypes.KeyValue do
       |> String.split(["\r\n", "\n", "\r"])
       |> collect(&split_line/1)
     else
-      {:error, "must be valid text of at most #{div(@max_bytes, 1024)} KB"}
+      {:error,
+       dgettext("errors", "must be valid text of at most %{max} KB", max: div(@max_bytes, 1024))}
     end
   end
 
@@ -89,7 +90,7 @@ defmodule KilnCMS.CMS.FieldTypes.KeyValue do
   end
 
   def cast(_value, _definition),
-    do: {:error, "must be a list of key=value pairs"}
+    do: {:error, dgettext("errors", "must be a list of key=value pairs")}
 
   defp text_key(key) when is_binary(key), do: key
 
@@ -106,7 +107,7 @@ defmodule KilnCMS.CMS.FieldTypes.KeyValue do
       case fun.(item) do
         :blank -> {:cont, {:ok, acc}}
         {:ok, pair} -> {:cont, {:ok, [pair | acc]}}
-        :error -> {:halt, {:error, "each line must be key=value"}}
+        :error -> {:halt, {:error, dgettext("errors", "each line must be key=value")}}
         {:error, _} = error -> {:halt, error}
       end
     end)
@@ -126,10 +127,10 @@ defmodule KilnCMS.CMS.FieldTypes.KeyValue do
 
     cond do
       Map.keys(item) -- ["key", "value", :key, :value] != [] ->
-        {:error, "each pair may only have a key and a value"}
+        {:error, dgettext("errors", "each pair may only have a key and a value")}
 
       not text?(key) or not (text?(value) or is_nil(value)) ->
-        {:error, "keys and values must be text"}
+        {:error, dgettext("errors", "keys and values must be text")}
 
       true ->
         key = String.trim(key)
@@ -138,26 +139,26 @@ defmodule KilnCMS.CMS.FieldTypes.KeyValue do
     end
   end
 
-  defp pair(_item), do: {:error, "each pair must have a key and a value"}
+  defp pair(_item), do: {:error, dgettext("errors", "each pair must have a key and a value")}
 
   defp text?(value), do: is_binary(value)
 
   defp validated("", ""), do: :blank
-  defp validated("", _value), do: {:error, "every value needs a key"}
+  defp validated("", _value), do: {:error, dgettext("errors", "every value needs a key")}
 
   defp validated(key, value) do
     cond do
       not (clean?(key) and clean?(value)) ->
-        {:error, "keys and values must be single-line text"}
+        {:error, dgettext("errors", "keys and values must be single-line text")}
 
       String.contains?(key, "=") ->
-        {:error, "a key may not contain \"=\""}
+        {:error, dgettext("errors", "a key may not contain \"=\"")}
 
       String.length(key) > @max_key ->
-        {:error, "a key is at most #{@max_key} characters"}
+        {:error, dgettext("errors", "a key is at most %{max} characters", max: @max_key)}
 
       String.length(value) > @max_value ->
-        {:error, "a value is at most #{@max_value} characters"}
+        {:error, dgettext("errors", "a value is at most %{max} characters", max: @max_value)}
 
       true ->
         {:ok, %{"key" => key, "value" => value}}
@@ -177,16 +178,19 @@ defmodule KilnCMS.CMS.FieldTypes.KeyValue do
 
     cond do
       pairs == [] ->
-        {:error, "needs at least one key=value pair"}
+        {:error, dgettext("errors", "needs at least one key=value pair")}
 
       length(pairs) > @max_pairs ->
-        {:error, "has more than #{@max_pairs} pairs"}
+        {:error, dgettext("errors", "has more than %{max} pairs", max: @max_pairs)}
 
       length(Enum.uniq(keys)) != length(keys) ->
-        {:error, "has a repeated key (#{Enum.at(keys -- Enum.uniq(keys), 0)})"}
+        {:error,
+         dgettext("errors", "has a repeated key (%{key})",
+           key: Enum.at(keys -- Enum.uniq(keys), 0)
+         )}
 
       byte_size(Jason.encode!(pairs)) > @max_bytes ->
-        {:error, "must be at most #{div(@max_bytes, 1024)} KB"}
+        {:error, dgettext("errors", "must be at most %{max} KB", max: div(@max_bytes, 1024))}
 
       true ->
         {:ok, pairs}

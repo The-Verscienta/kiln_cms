@@ -90,15 +90,14 @@ browser, "Remember me", the operator's single sign-on and a site's own.
   accounts known by their **linked provider identity or** their email — an
   identity-linked employee whose corporate email changes stays signed in;
   unknown identities are refused.
-- **Unconfirmed password accounts are taken over, not linked.** Anyone can
-  register an address they don't own and choose its password. So the first SSO
-  sign-in to an account that never confirmed its email hands it to the person
-  the provider vouched for and removes what was set on it before: the password,
-  display name, second factor, recovery codes, passkeys and push devices are
-  gone, and its sessions and API keys are revoked. The account is then
-  confirmed. A password works again only after a reset. A confirmed account is
-  linked as it is, with its password kept. (A site's own provider refuses an unconfirmed account
-  instead, [below](#per-site-providers).)
+- **Unconfirmed password accounts** are taken over, not linked as they stand.
+  Anyone can register an address they don't own, so when the provider vouches
+  for an address whose account was never confirmed, the sign-in confirms the
+  account, replaces its password with a random one and removes every other
+  credential on it
+  ([What taking over an account removes](account-administration.md#what-taking-over-an-account-removes)).
+  Whoever registered the address first can't sign in any more. A *site's* own
+  provider refuses such an account instead ([below](#per-site-providers)).
 - **Linking, not privilege.** An existing account signs in as-is (role,
   audiences, display name untouched). A new user lands as `:viewer` with no
   audiences; an admin grants access afterwards. A site's
@@ -187,11 +186,14 @@ not trusted for everything it asserts:
   platform admin, anyone with a membership on another site, or a
   membership-less account whose global editor/admin role
   reaches beyond this site. One kind of membership elsewhere doesn't count: a
-  plain *Viewer* one, with no live temporary tier, audiences, custom role or
-  scopes, because it reads only what any visitor reads
+  plain *Viewer* one, with no live temporary tier, audiences, custom role,
+  scopes or field grants, because it reads only what any visitor reads
   ([ADR 0118](decisions/0118-a-self-registration-belongs-to-the-site-it-was-made-on.md)).
-  A registration waiting or rejected on another site does count. Those people sign in with a password, an email link,
-  a passkey, or the operator's provider instead.
+  A registration that is waiting or was rejected on another site is judged the
+  same way: with none of those it doesn't count, and with any of them, such as
+  an audience set on it in advance, it does. Anyone refused by this rule signs
+  in with a password, an email link, a passkey, or the operator's provider
+  instead.
 - **No pre-registered accounts.** An account whose address was never confirmed
   is refused rather than handed to the provider's user.
 - **New people** get an account (`:viewer`) and a `:viewer` membership on this

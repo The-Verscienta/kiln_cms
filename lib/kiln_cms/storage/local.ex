@@ -146,6 +146,23 @@ defmodule KilnCMS.Storage.Local do
   end
 
   @doc """
+  Whether the `copy` directory holds any file. `false` for one that is missing
+  or empty, which is what a volume's mount point is when the volume isn't
+  mounted: boot creates the directory (`check_writable/0`), so its existence
+  says nothing. Dotfiles and a filesystem's own `lost+found` don't count.
+  """
+  @spec holds_files?(:public | :private) :: boolean()
+  def holds_files?(copy) do
+    case File.ls(if copy == :private, do: private_root(), else: root()) do
+      {:ok, names} ->
+        Enum.any?(names, &(&1 != "lost+found" and not String.starts_with?(&1, ".")))
+
+      {:error, _reason} ->
+        false
+    end
+  end
+
+  @doc """
   Creates both storage directories if needed and proves each can be written
   to, by writing and removing a probe file.
 

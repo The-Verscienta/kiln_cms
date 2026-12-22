@@ -19,8 +19,10 @@ defmodule Mix.Tasks.Kiln.Fields.Import do
       --prune-types       also archive the admin-defined types the file does not
                           list (a type with entries needs --allow-data-loss)
       --allow-data-loss   proceed with changes that drop values records hold
-                          (a delete, a type change, a list made single), or
-                          that archive a type with entries
+                          (a delete, a list made single), that change a type
+                          and would remove or rewrite values (as many as this
+                          run counts, no more), or that archive a type with
+                          entries
       --allow-widening    (a role grants document) let the file remove a type
                           from a role's grants, lifting that restriction
       --actor EMAIL       act as this user, who must be an admin (default: the first admin)

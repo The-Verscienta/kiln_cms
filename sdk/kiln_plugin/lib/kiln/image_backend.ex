@@ -110,7 +110,19 @@ defmodule Kiln.ImageBackend do
   @doc "Keep the file at `path` under `key`. `{:ok, key}` on success."
   @callback store(key :: String.t(), path :: Path.t()) :: {:ok, String.t()} | {:error, term()}
 
-  @doc "The original's bytes — for downloads, rotation, and Kiln-side rendering."
+  @doc """
+  The original's bytes — for downloads, rotation, and Kiln-side rendering.
+
+  Kiln decides from the error whether to ask again, so answer what is true:
+
+    * `{:error, :not_found}` only when the image is definitely gone. Kiln
+      stops asking and derives nothing from it.
+    * `{:error, {:rate_limited, retry_after_ms}}` when the service's limit is
+      reached. The variant job waits that long without using up an attempt.
+    * any other `{:error, reason}` when the service could not be reached or
+      did not answer properly (a timeout, a `5xx`, refused credentials). The
+      job is retried, and asked for again later if it keeps failing.
+  """
   @callback fetch(key :: String.t()) :: {:ok, binary()} | {:error, term()}
 
   @doc "Remove the image at `key`. One that is already gone is success."

@@ -95,8 +95,10 @@ msgstr[1] "%{count} OK"
 
 #: lib/kiln_cms_web/live/index_now_live.ex
 #, elixir-autogen, elixir-format
-msgid "%{count} URLs waited more than a week and were dropped."
-msgstr "%{count} URL ont attendu plus d'une semaine et ont été abandonnées."
+msgid "%{count} URL was dropped: it waited more than a week, or its host is no longer this site's."
+msgid_plural "%{count} URLs were dropped: they waited more than a week, or their host is no longer this site's."
+msgstr[0] "%{count} URL a été abandonnée : elle a attendu plus d'une semaine, ou son hôte n'est plus celui de ce site."
+msgstr[1] "%{count} URL ont été abandonnées : elles ont attendu plus d'une semaine, ou leur hôte n'est plus celui de ce site."
 
 #: lib/kiln_cms_web/components/content_editor/chrome_components.ex
 #, elixir-autogen, elixir-format
@@ -1941,6 +1943,14 @@ msgid_plural "%{count} devices are subscribed with it."
 msgstr[0] "1 appareil est abonné avec elle."
 msgstr[1] "%{count} appareils sont abonnés avec elle."
 
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#: lib/kiln_cms_web/live/field_sync_live.ex
+#, elixir-autogen, elixir-format
+msgid "1 document is affected."
+msgid_plural "%{count} documents are affected."
+msgstr[0] "1 document est concerné."
+msgstr[1] "%{count} documents sont concernés."
+
 #: lib/kiln_cms_web/live/release_live.ex
 #, elixir-autogen, elixir-format
 msgid "1 draft in this release has a scheduled unpublish date, shown in the item list."
@@ -2032,6 +2042,14 @@ msgid_plural "%{count} minutes"
 msgstr[0] "1 minute"
 msgstr[1] "%{count} minutes"
 
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#: lib/kiln_cms_web/live/field_sync_live.ex
+#, elixir-autogen, elixir-format
+msgid "1 of them is in the trash."
+msgid_plural "%{count} of them are in the trash."
+msgstr[0] "1 d'entre eux est dans la corbeille."
+msgstr[1] "%{count} d'entre eux sont dans la corbeille."
+
 #: lib/kiln_cms_web/live/editor_live.ex
 #, elixir-autogen, elixir-format
 msgid "1 of these has a scheduled unpublish date:"
@@ -2085,6 +2103,22 @@ msgid "1 stored item is removed from your content permanently. This can't be und
 msgid_plural "%{count} stored items are removed from your content permanently. This can't be undone."
 msgstr[0] "1 élément enregistré est supprimé définitivement de votre contenu. Cette action est irréversible."
 msgstr[1] "%{count} éléments enregistrés sont supprimés définitivement de votre contenu. Cette action est irréversible."
+
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#: lib/kiln_cms_web/live/field_sync_live.ex
+#, elixir-autogen, elixir-format
+msgid "1 value can't be converted and will be removed."
+msgid_plural "%{count} values can't be converted and will be removed."
+msgstr[0] "1 valeur ne peut pas être convertie et sera supprimée."
+msgstr[1] "%{count} valeurs ne peuvent pas être converties et seront supprimées."
+
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#: lib/kiln_cms_web/live/field_sync_live.ex
+#, elixir-autogen, elixir-format
+msgid "1 value will be changed for good: it can't be converted back."
+msgid_plural "%{count} values will be changed for good: they can't be converted back."
+msgstr[0] "1 valeur sera modifiée définitivement : la conversion ne peut pas être annulée."
+msgstr[1] "%{count} valeurs seront modifiées définitivement : la conversion ne peut pas être annulée."
 
 #: lib/kiln_cms_web/components/accessibility_components.ex
 #, elixir-autogen, elixir-format
@@ -2387,6 +2421,11 @@ msgstr "Certaines choses restent du ressort de l'opérateur"
 #, elixir-autogen, elixir-format
 msgid "A field its condition hid leaves its token blank. The confirmation goes to the first email field that was shown and filled in."
 msgstr "Un champ masqué par sa condition laisse son jeton vide. La confirmation part vers le premier champ e-mail affiché et rempli."
+
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "A field's type is being changed. Wait until that is done, then try again."
+msgstr "Le type d'un champ est en cours de modification. Attendez la fin, puis réessayez."
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
@@ -4219,6 +4258,11 @@ msgstr "Une fois que le point de terminaison a répondu au webhook, Kiln demande
 msgid "After changing slug conventions, every existing slug looks hand-picked — check the box to migrate them all."
 msgstr "Après un changement de convention de slug, chaque slug existant semble défini manuellement — cochez la case pour tous les migrer."
 
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "After the change"
+msgstr "Après le changement"
+
 #: lib/kiln_cms_web/live/webhook_live/readback_targets.ex
 #, elixir-autogen, elixir-format
 msgid "After this endpoint answers a webhook, Kiln can request the page it feeds and check that the change is there. Saving an address allows those requests. Results are on the item's governance page."
@@ -5038,6 +5082,11 @@ msgstr "Application de la rétention"
 
 #: lib/kiln_cms_web/live/field_sync_live.ex
 #, elixir-autogen, elixir-format
+msgid "Applying the changes. If a field's type changes, this can take minutes on a large site. Until it is done, saving a document that uses the field may wait or fail. It can be saved again afterwards. You can leave this page: the import carries on."
+msgstr "Application des changements. Si le type d'un champ change, cela peut prendre plusieurs minutes sur un grand site. Jusque-là, l'enregistrement d'un document qui utilise le champ peut attendre ou échouer. Vous pourrez l'enregistrer à nouveau ensuite. Vous pouvez quitter cette page : l'importation continue."
+
+#: lib/kiln_cms_web/live/field_sync_live.ex
+#, elixir-autogen, elixir-format
 msgid "Apply…"
 msgstr "Appliquer…"
 
@@ -5402,13 +5451,17 @@ msgstr "Au plus le nombre que vous fixez — trois intervenants par table ronde.
 
 #: lib/kiln_cms_web/components/content_editor/inspector_components.ex
 #, elixir-autogen, elixir-format
-msgid "At the limit of %{max} items."
-msgstr "Limite de %{max} éléments atteinte."
+msgid "At the limit of %{count} item."
+msgid_plural "At the limit of %{count} items."
+msgstr[0] "Limite de %{count} élément atteinte."
+msgstr[1] "Limite de %{count} éléments atteinte."
 
 #: lib/kiln_cms_web/components/content_editor/inspector_components.ex
 #, elixir-autogen, elixir-format
-msgid "At the limit of %{max} terms."
-msgstr "Limite de %{max} termes atteinte."
+msgid "At the limit of %{count} term."
+msgid_plural "At the limit of %{count} terms."
+msgstr[0] "Limite de %{count} terme atteinte."
+msgstr[1] "Limite de %{count} termes atteinte."
 
 #: lib/kiln_cms_web/components/layouts.ex
 #, elixir-autogen, elixir-format
@@ -6661,6 +6714,16 @@ msgstr "Changer l'image d'aperçu"
 msgid "Change seen"
 msgstr "Changement constaté"
 
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "Change the type"
+msgstr "Changer le type"
+
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "Change the type of %{label}?"
+msgstr "Changer le type de %{label} ?"
+
 #: lib/kiln_cms_web/live/release_live.ex
 #, elixir-autogen, elixir-format
 msgid "Change updated."
@@ -6713,6 +6776,11 @@ msgstr "Modifier le niveau ou le rôle personnalisé d'un membre, ou le retirer,
 #, elixir-autogen, elixir-format
 msgid "Changing the slug changes the form's public address, its embed code and its API path. Links and embeds that use the old slug stop working: Kiln does not redirect them."
 msgstr "Modifier le slug change l'adresse publique du formulaire, son code d'intégration et son chemin d'API. Les liens et intégrations qui utilisent l'ancien slug cessent de fonctionner : Kiln ne les redirige pas."
+
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "Changing the type of %{label}…"
+msgstr "Changement du type de %{label}…"
 
 #: lib/kiln_cms_web/live/site_storage_live.ex
 #, elixir-autogen, elixir-format
@@ -6913,6 +6981,11 @@ msgstr "Vérification des parties de médias"
 #, elixir-autogen, elixir-format
 msgid "Checking this server's backup directory…"
 msgstr "Vérification du répertoire de sauvegarde de ce serveur…"
+
+#: lib/kiln_cms_web/live/field_sync_live.ex
+#, elixir-autogen, elixir-format
+msgid "Checking what the file would change. If it changes a field's type, this can take minutes on a large site. Until it is done, saving a document that uses the field may wait or fail. It can be saved again afterwards."
+msgstr "Vérification de ce que le fichier changerait. S'il change le type d'un champ, cela peut prendre plusieurs minutes sur un grand site. Jusque-là, l'enregistrement d'un document qui utilise le champ peut attendre ou échouer. Vous pourrez l'enregistrer à nouveau ensuite."
 
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
 #: lib/kiln_cms_web/live/billing_live.ex
@@ -8586,6 +8659,12 @@ msgstr "Impossible de déplacer cette tâche."
 #, elixir-autogen, elixir-format
 msgid "Couldn't move that to trash. It may already be gone."
 msgstr "Impossible de le placer dans la corbeille. Il a peut-être déjà été supprimé."
+
+#: lib/kiln_cms_web/live/in_context_edit_live.ex
+#: lib/kiln_cms_web/live/presentation_live.ex
+#, elixir-autogen, elixir-format
+msgid "Couldn't open this content just now. Please try again in a moment."
+msgstr "Impossible d'ouvrir ce contenu pour le moment. Veuillez réessayer dans un instant."
 
 #: lib/kiln_cms_web/live/webhook_live.ex
 #, elixir-autogen, elixir-format
@@ -12255,6 +12334,11 @@ msgid_plural "Exactly %{count} rows."
 msgstr[0] "Exactement une ligne."
 msgstr[1] "Exactement %{count} lignes."
 
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "Examples of values that will be changed"
+msgstr "Exemples de valeurs qui seront modifiées"
+
 #: lib/kiln_cms_web/components/version_diff_components.ex
 #: lib/kiln_cms_web/live/content_editor/markdown_import.ex
 #: lib/kiln_cms_web/live/content_editor/shared.ex
@@ -14503,6 +14587,11 @@ msgstr "Si le lien ne s'ouvre pas, copiez cette adresse dans votre navigateur :"
 msgid "If the operator asks this endpoint for a human-verification check, sign-in can answer 401 challenge_required with the widget's details in meta: draw it and send the request again with challenge_token."
 msgstr "Si l'opérateur demande une vérification humaine sur cet appel, la connexion peut répondre 401 challenge_required avec les détails du widget dans meta : affichez-le puis renvoyez la requête avec challenge_token."
 
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "If the text holds lists or rows written as JSON, cancel and copy them into a new field instead, with %{command}."
+msgstr "Si le texte contient des listes ou des lignes écrites en JSON, annulez et copiez-les plutôt dans un nouveau champ avec %{command}."
+
 #: lib/kiln_cms_web/controllers/auth_controller.ex
 #, elixir-autogen, elixir-format
 msgid "If this user exists in our database, you will be contacted with a sign-in link shortly."
@@ -16271,11 +16360,6 @@ msgstr "N'ajoutez que des sites de confiance. Chaque site de la liste décide de
 #, elixir-autogen, elixir-format
 msgid "Listed with pg_restore after writing, so it is a real backup"
 msgstr "Vérifié avec pg_restore après écriture — c'est donc une vraie sauvegarde"
-
-#: lib/kiln_cms_web/live/field_definition_live.ex
-#, elixir-autogen, elixir-format
-msgid "Lists already filled in keep their items as they are, not converted to the new type. An item the new type cannot hold is reported when that content is next saved; copy them into a new list field with mix kiln.fields.convert."
-msgstr "Les listes déjà remplies gardent leurs éléments tels quels, sans conversion vers le nouveau type. Un élément que le nouveau type ne peut pas contenir est signalé au prochain enregistrement de ce contenu ; copiez-les dans un nouveau champ liste avec mix kiln.fields.convert."
 
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
@@ -19374,6 +19458,11 @@ msgstr "Prévenir les administrateurs de ce site par la cloche et par e-mail"
 msgid "November"
 msgstr "novembre"
 
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "Now"
+msgstr "Actuellement"
+
 #: lib/kiln_cms/cms/computed/recipes.ex
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
@@ -19490,8 +19579,8 @@ msgstr "Hors site inconnu"
 
 #: lib/kiln_cms_web/live/field_sync_live.ex
 #, elixir-autogen, elixir-format
-msgid "Off: a delete, a type change or a list made single is refused while records hold a value."
-msgstr "Désactivé : une suppression, un changement de type ou une liste devenue simple est refusé tant que des enregistrements contiennent une valeur."
+msgid "Off: a delete, a list made single or a type change that can't keep every value is refused while records hold a value."
+msgstr "Désactivé : une suppression, une liste devenue simple ou un changement de type qui ne peut pas conserver toutes les valeurs est refusé tant que des enregistrements contiennent une valeur."
 
 #: lib/kiln_cms_web/live/field_sync_live.ex
 #, elixir-autogen, elixir-format
@@ -26755,6 +26844,11 @@ msgstr "Quelqu’un d’autre a modifié le champ où vous vous trouvez. Il affi
 msgid "Someone else changed this document since the page loaded. Its latest version is shown, with your edits kept on top: check them and save again."
 msgstr "Quelqu'un d'autre a modifié ce document depuis le chargement de la page. Sa dernière version est affichée, avec vos modifications par-dessus : vérifiez-les et enregistrez à nouveau."
 
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "Someone else changed this field while you were editing it, so nothing was changed. Open it again to see how it is now."
+msgstr "Quelqu'un d'autre a modifié ce champ pendant que vous le modifiiez, donc rien n'a été changé. Rouvrez-le pour voir son état actuel."
+
 #: lib/kiln_cms_web/workflow_messages.ex
 #, elixir-autogen, elixir-format
 msgid "Someone else changed this item's status first — reload to see where it stands."
@@ -27225,6 +27319,11 @@ msgstr "Enregistrés pour ce type, mais ce ne sont pas des champs privés ici : 
 #, elixir-autogen, elixir-format
 msgid "Stored now"
 msgstr "Enregistré actuellement"
+
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "Stored values are being converted. This can take minutes on a large site. You can leave this page: the change carries on."
+msgstr "Les valeurs enregistrées sont en cours de conversion. Cela peut prendre plusieurs minutes sur un grand site. Vous pouvez quitter cette page : le changement continue."
 
 #: lib/kiln_cms_web/live/editor_live.ex
 #: lib/kiln_cms_web/live/overview_live.ex
@@ -28785,11 +28884,21 @@ msgstr "Le refus groupé s'est arrêté avant la fin. Les inscriptions déjà re
 msgid "The campaign couldn't be recorded — check the details."
 msgstr "La campagne n'a pas pu être enregistrée — vérifiez les détails."
 
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "The change can take minutes on a large site. Until it is done, saving a document that uses this field may wait or fail. It can be saved again afterwards."
+msgstr "Le changement peut prendre plusieurs minutes sur un grand site. Jusque-là, l'enregistrement d'un document qui utilise ce champ peut attendre ou échouer. Vous pourrez l'enregistrer à nouveau ensuite."
+
 #: lib/kiln_cms_web/components/core_components.ex
 #: lib/kiln_cms_web/live/federation_live.ex
 #, elixir-autogen, elixir-format
 msgid "The change could not be saved."
 msgstr "La modification n'a pas pu être enregistrée."
+
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "The change stopped before it finished. Check the field's type in the list, then try again."
+msgstr "Le changement s'est arrêté avant la fin. Vérifiez le type du champ dans la liste, puis réessayez."
 
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
 #, elixir-autogen, elixir-format
@@ -29264,6 +29373,11 @@ msgstr "L'icône de l'application d'édition installée sur l'écran d'accueil d
 msgid "The iframe sizes itself to the form."
 msgstr "L'iframe s'ajuste à la taille du formulaire."
 
+#: lib/kiln_cms_web/live/field_sync_live.ex
+#, elixir-autogen, elixir-format
+msgid "The import stopped before it finished. The preview shows what is still to be done."
+msgstr "L'importation s'est arrêtée avant la fin. L'aperçu montre ce qu'il reste à faire."
+
 #: lib/kiln_cms_web/components/backup_components.ex
 #, elixir-autogen, elixir-format
 msgid "The in-app schedule isn't running here"
@@ -29694,6 +29808,11 @@ msgstr "L'URL préférée, si ce contenu est accessible à plusieurs adresses."
 msgid "The preflight check failed unexpectedly."
 msgstr "La vérification préalable a échoué de manière inattendue."
 
+#: lib/kiln_cms_web/live/field_sync_live.ex
+#, elixir-autogen, elixir-format
+msgid "The preview stopped before it finished. Nothing was changed. Choose the file again."
+msgstr "L'aperçu s'est arrêté avant la fin. Rien n'a été changé. Choisissez à nouveau le fichier."
+
 #: lib/kiln_cms_web/live/organize_live.ex
 #, elixir-autogen, elixir-format
 msgid "The proposal run stopped unexpectedly. Try again."
@@ -30067,6 +30186,16 @@ msgstr "Le début d’un texte, coupé à une longueur donnée."
 #, elixir-autogen, elixir-format
 msgid "The stored items couldn't be counted. Any that exist are removed permanently, and this can't be undone."
 msgstr "Les éléments enregistrés n'ont pas pu être comptés. Ceux qui existent sont supprimés définitivement, de façon irréversible."
+
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "The stored values changed since you last looked. Check the numbers and confirm again."
+msgstr "Les valeurs enregistrées ont changé depuis votre dernière consultation. Vérifiez les nombres et confirmez à nouveau."
+
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "The stored values could not be checked, so nothing was changed. The server log says why."
+msgstr "Les valeurs enregistrées n'ont pas pu être vérifiées, donc rien n'a été changé. Le journal du serveur en donne la raison."
 
 #: lib/kiln_cms_web/redirect_csv.ex
 #, elixir-autogen, elixir-format
@@ -30703,6 +30832,11 @@ msgstr "Ce contenu a été modifié ailleurs. Rechargez avant d'enregistrer."
 #, elixir-autogen, elixir-format
 msgid "This content changed elsewhere. Reload to get the latest before saving."
 msgstr "Ce contenu a été modifié ailleurs. Rechargez pour obtenir la dernière version avant d'enregistrer."
+
+#: lib/kiln_cms_web/live/presentation_live.ex
+#, elixir-autogen, elixir-format
+msgid "This content exists in more than one language (%{locales}). Add the one you want to the end of the Presentation address, for example ?locale=%{example}."
+msgstr "Ce contenu existe en plusieurs langues (%{locales}). Ajoutez celle que vous voulez à la fin de l'adresse de Présentation, par exemple ?locale=%{example}."
 
 #: lib/kiln_cms_web/live/in_context_edit_live.ex
 #, elixir-autogen, elixir-format
@@ -33138,6 +33272,11 @@ msgstr "Valeur"
 msgid "Value with a label"
 msgstr "Valeur avec une étiquette"
 
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "Values saved on a document can still be looked up in its version history; values only in unpublished changes can't. Older versions that hold a removed value can't be restored."
+msgstr "Les valeurs enregistrées dans un document restent consultables dans son historique des versions ; celles qui ne figurent que dans des modifications non publiées ne le sont pas. Les anciennes versions qui contiennent une valeur supprimée ne peuvent pas être restaurées."
+
 #: lib/kiln_cms_web/live/experiment_live.ex
 #, elixir-autogen, elixir-format
 msgid "Variant"
@@ -33487,6 +33626,11 @@ msgstr "Avertissements et erreurs"
 #, elixir-autogen, elixir-format
 msgid "Was locked"
 msgstr "Était verrouillé"
+
+#: lib/kiln_cms_web/components/layouts.ex
+#, elixir-autogen, elixir-format
+msgid "We can't check your access right now. Nothing is being saved until we can, so keep this page open."
+msgstr "Nous ne pouvons pas vérifier votre accès pour le moment. Rien n’est enregistré d’ici là : gardez cette page ouverte."
 
 #: lib/kiln_cms_web/components/layouts.ex
 #, elixir-autogen, elixir-format
@@ -35250,6 +35394,11 @@ msgstr "Votre site n'a pas encore de page d'accueil."
 msgid "Your site is ready — sign in with the account you just created. A draft home page is waiting for you."
 msgstr "Votre site est prêt — connectez-vous avec le compte que vous venez de créer. Un brouillon de page d'accueil vous attend."
 
+#: lib/kiln_cms_web/role_expiry.ex
+#, elixir-autogen, elixir-format
+msgid "Your temporary access has ended."
+msgstr "Votre accès temporaire a pris fin."
+
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
 msgid "Your unsaved autoresponder text now uses [field:%{new}]."
@@ -35854,6 +36003,11 @@ msgstr "catégorie"
 #, elixir-autogen, elixir-format
 msgid "category must be one category id"
 msgstr "category doit être l'identifiant d'une catégorie"
+
+#: lib/kiln_cms_web/live/field_sync_live.ex
+#, elixir-autogen, elixir-format
+msgid "changes the field's type."
+msgstr "change le type du champ."
 
 #: lib/kiln_cms_web/live/mail_settings_live.ex
 #, elixir-autogen, elixir-format

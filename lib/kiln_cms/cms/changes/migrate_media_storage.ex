@@ -44,31 +44,65 @@ defmodule KilnCMS.CMS.Changes.MigrateMediaStorage do
   (`after_transaction`, not `after_action` — `after_action` still runs
   *inside* the transaction, before commit, so deleting there could drop the
   old blob and then have the surrounding write roll back for an unrelated
-  reason, orphaning the row on a since-deleted key). If the transaction
-  rolls back, the copy is simply orphaned (cheap, and nothing referenced it
-  yet) rather than the row ending up pointing at a key that was already
-  deleted. Ash re-runs `before_action` on retry, so a transient copy failure
-  never leaves the record half-migrated.
+  reason, orphaning the row on a since-deleted key).
+
+  A change that fails after the copy, for whatever reason, deletes the copy
+  (`discard_copy/2`): an un-gate's is the original, in public storage. That is
+  why the copy's key is chosen up front, in `change/3`, and kept in the
+  changeset's context: an `after_transaction` hook of a failed action is given
+  the changeset as it was before its `before_action` hooks ran. A retry of the
+  same changeset copies to the same key, so there is one to delete. What this
+  cannot cover is the process ending between the copy and the commit, because
+  its node is killed or because it runs in a job stopped by its timeout: that
+  leaves a file under a random key that no row names.
+
+  Which file to copy, which files to delete and whether the item is moving at
+  all are read from the row inside the action, never from the caller's record
+  (see `migrate/1`). A poster recorded by a job that finishes after the gate is
+  refused by the job's own write (`KilnCMS.CMS.Changes.AddGeneratedPoster`).
+
+  ## Not inside a caller's transaction
+
+  Both cleanups take the end of this action's transaction for the end of the
+  matter, which it is only when the action opened it. Inside a caller's
+  transaction, a `Repo.rollback/1` thrown through the action skips the hooks,
+  so the copy stays; and an outer rollback after the action has succeeded puts
+  back a row whose old file is already deleted. No caller changes an audience
+  inside a transaction of its own, and a new one must not.
   """
   use Ash.Resource.Change
 
+  alias KilnCMS.CMS.Changes.LockMediaRow
+  alias KilnCMS.Media.VariantFiles
   alias KilnCMS.Storage
+
+  require Logger
+
+  # What says where the item's file is.
+  @moved_by [:audience, :storage_key, :quarantined]
+
+  # Where in the changeset's context the copy's key is.
+  @copy_key :media_copy_key
 
   @impl true
   def change(changeset, _opts, _context) do
     if Ash.Changeset.changing_attribute?(changeset, :audience) do
       changeset
+      |> Ash.Changeset.put_context(@copy_key, copy_key(changeset.data))
       |> Ash.Changeset.before_action(&migrate/1)
       |> Ash.Changeset.after_transaction(&cleanup_old_blob/2)
+      |> Ash.Changeset.after_transaction(&discard_copy/2)
       |> Ash.Changeset.after_transaction(&requeue_poster_if_ungated/2)
     else
       changeset
     end
   end
 
+  defp copy_key(item), do: Storage.generate_key(item.filename || item.storage_key || "")
+
   # Gating a video deletes its poster — row and blob — because a poster renders
   # as a plain `<img>` from PUBLIC storage, and a still of a members-only video
-  # must not stay world-readable (`AVWorker.revoke_poster_if_gated/2`).
+  # must not stay world-readable.
   #
   # Nothing brought it back on the way out, so a video that was gated and then
   # made public again had no poster for the rest of its life and opened on a
@@ -116,15 +150,78 @@ defmodule KilnCMS.CMS.Changes.MigrateMediaStorage do
 
   defp generated_poster?(_record), do: false
 
+  # Decided from the row, not from the caller's copy of it, which may be older
+  # than the file's last move or the poster's write. The row is read twice:
+  #
+  #   1. without a lock, for the copy. That can be a 500 MB video, and holding
+  #      the row for it would hold up every other write of the item;
+  #   2. locked (`Changes.LockMediaRow`) once the copy is there. If the file
+  #      moved or the item was trashed in between, the change is refused, and
+  #      `discard_copy/2` drops the copy. If not, nothing can move it, or
+  #      record a new poster, before this commits.
+  #
+  # `variants` is cleared after step 2, so it is compared with, and the files
+  # deleted afterwards are named by, the locked row.
   defp migrate(changeset) do
-    from = changeset.data.audience
-    to = Ash.Changeset.get_attribute(changeset, :audience)
-
-    case gate_check(changeset, from, to) do
-      :ok -> relocate_for_transition(changeset, from, to)
+    with {:ok, changeset} <- LockMediaRow.reload(changeset),
+         %{data: %{archived_at: nil, audience: from}} <- changeset,
+         to = Ash.Changeset.get_attribute(changeset, :audience),
+         :ok <- gate_check(changeset, from, to),
+         {:ok, copy} <- relocate_for_transition(changeset, from, to) do
+      settle(changeset, copy)
+    else
       {:error, message} -> gate_error(changeset, message)
+      # Gone, or in the trash: what the action's own filter answers, before
+      # any file is copied.
+      _gone -> stale(changeset)
     end
   end
+
+  defp settle(%{data: before} = changeset, copy) do
+    case LockMediaRow.lock(changeset) do
+      {:ok, %{data: %{archived_at: nil} = data} = locked} ->
+        if Map.take(data, @moved_by) == Map.take(before, @moved_by) do
+          put_copy(locked, copy)
+        else
+          gate_error(changeset, "the item's file was moved meanwhile; try again")
+        end
+
+      # Purged, or in the trash by now.
+      _gone ->
+        stale(changeset)
+    end
+  end
+
+  defp put_copy(changeset, nil), do: changeset
+
+  defp put_copy(changeset, copy) do
+    changeset
+    |> Ash.Changeset.force_change_attribute(:storage_key, copy.key)
+    |> Ash.Changeset.force_change_attribute(:url, copy.url)
+    |> clear_variants(copy)
+  end
+
+  # public -> gated: no public poster frame either (see the moduledoc).
+  defp clear_variants(changeset, %{private?: true}),
+    do: Ash.Changeset.force_change_attribute(changeset, :variants, %{})
+
+  defp clear_variants(changeset, _copy), do: changeset
+
+  defp stale(changeset) do
+    Ash.Changeset.add_error(
+      changeset,
+      Ash.Error.Changes.StaleRecord.exception(
+        resource: changeset.resource,
+        filter: changeset.filter
+      )
+    )
+  end
+
+  # A quarantined upload (#1122) is in private storage under a key the strip
+  # is about to publish, whatever its audience says: neither direction can be
+  # carried out until it is released.
+  defp gate_check(%{data: %{quarantined: true}}, from, to) when from != to,
+    do: {:error, "the upload is still being processed; try again once it is ready"}
 
   # Un-gating (-> :public) is always allowed — only the *gating* direction
   # needs to prove it's safe.
@@ -145,17 +242,15 @@ defmodule KilnCMS.CMS.Changes.MigrateMediaStorage do
     end
   end
 
+  # `{:ok, copy}`, or `{:ok, nil}` when the file stays where it is.
   defp relocate_for_transition(changeset, from, to) do
     cond do
       from == to ->
-        changeset
+        {:ok, nil}
 
       from == :public ->
-        # public -> gated: no public URL to hand out once it's gated, and no
-        # public poster frame either (see the moduledoc).
-        changeset
-        |> Ash.Changeset.force_change_attribute(:variants, %{})
-        |> relocate(false, &Storage.store_private/3, nil)
+        # public -> gated: no public URL to hand out once it's gated.
+        relocate(changeset, false, &Storage.store_private/3, nil)
 
       to == :public ->
         # gated -> public: restore the ordinary public URL.
@@ -163,7 +258,7 @@ defmodule KilnCMS.CMS.Changes.MigrateMediaStorage do
 
       true ->
         # gated -> a different gated audience: already in private storage.
-        changeset
+        {:ok, nil}
     end
   end
 
@@ -179,8 +274,9 @@ defmodule KilnCMS.CMS.Changes.MigrateMediaStorage do
   # traversal warning is a false positive (same reasoning as ImageProcessor's
   # temp-file writes).
   # sobelow_skip ["Traversal.FileModule"]
-  defp relocate(changeset, private_source?, store, url_fn) do
-    old_key = changeset.data.storage_key
+  defp relocate(%{data: item} = changeset, private_source?, store, url_fn) do
+    new_key = Map.fetch!(changeset.context, @copy_key)
+    old_key = item.storage_key
     tmp = Path.join(System.tmp_dir!(), "#{Ecto.UUID.generate()}-media-migrate")
 
     try do
@@ -191,26 +287,38 @@ defmodule KilnCMS.CMS.Changes.MigrateMediaStorage do
       #
       # Both ends are the item's own store (#1559): moving between its public
       # and private buckets never moves it to another site's or the operator's.
-      with {:ok, site} <- Storage.locate(changeset.data),
+      with {:ok, site} <- Storage.locate(item),
            :ok <- Storage.copy_to_file(old_key, tmp, private?: private_source?, at: site),
-           new_key = Storage.generate_key(changeset.data.filename || old_key),
+           :ok <- copying(new_key, if(private_source?, do: :public, else: :private)),
            {:ok, ^new_key} <- store.(new_key, tmp, site) do
-        changeset
-        |> Ash.Changeset.force_change_attribute(:storage_key, new_key)
-        |> Ash.Changeset.force_change_attribute(:url, url_fn && url_fn.(new_key, site))
+        {:ok,
+         %{key: new_key, url: url_fn && url_fn.(new_key, site), private?: not private_source?}}
       else
-        {:error, reason} -> gate_error(changeset, "couldn't relocate storage: #{inspect(reason)}")
+        {:error, reason} -> {:error, "couldn't relocate storage: #{inspect(reason)}"}
       end
     after
       File.rm(tmp)
     end
   end
 
+  # Notes that the store is about to be given a copy under `key`, from when on
+  # there may be one, whatever the store answers. In the process, which runs
+  # the whole action, because an `after_transaction` hook of a failed action
+  # sees nothing its `before_action` hooks put on the changeset. The key is this
+  # changeset's own, so no other change reads the note; `discard_copy/2` takes
+  # it away, and a retry of the changeset makes a new one.
+  defp copying(key, visibility) do
+    Process.put({__MODULE__, key}, visibility)
+    :ok
+  end
+
   # `after_transaction`, not `after_action` — this delete is irreversible
   # external state, and must only happen once the DB write it depends on has
   # actually committed (see the moduledoc). A failed/rolled-back result
-  # passes straight through: nothing to clean up if the audience change
-  # itself never landed.
+  # passes straight through, to `discard_copy/2`.
+  #
+  # `changeset.data` is the row as `settle/2` locked it, so what is deleted is
+  # what the row named when this write replaced it.
   defp cleanup_old_blob(changeset, {:ok, record} = result) do
     old_key = changeset.data.storage_key
 
@@ -222,14 +330,14 @@ defmodule KilnCMS.CMS.Changes.MigrateMediaStorage do
       # The blob's OLD location is public exactly when its NEW audience is
       # gated (it came FROM public); otherwise it came from private storage.
       if record.audience == :public do
-        Storage.delete_private(old_key, changeset.data)
+        VariantFiles.delete(old_key, :private, changeset.data)
       else
-        Storage.delete(old_key, changeset.data)
+        VariantFiles.delete(old_key, :public, changeset.data)
         # The row's `variants` were cleared on the way in (#494); the blobs
         # they named are public objects that outlive the map unless something
         # deletes them, and this is the same post-commit point the original
         # is deleted at.
-        delete_variant_blobs(changeset.data.variants, changeset.data)
+        VariantFiles.delete_unlisted(changeset.data.variants, record.variants, record)
       end
     end
 
@@ -238,13 +346,38 @@ defmodule KilnCMS.CMS.Changes.MigrateMediaStorage do
 
   defp cleanup_old_blob(_changeset, result), do: result
 
-  # Tolerant of a malformed/absent map: `variants` is a plain `:map`
-  # attribute, so a hand-edited row could hold anything, and a cleanup pass
-  # is the wrong place to raise.
-  defp delete_variant_blobs(variants, item) when is_map(variants) do
-    for {_label, %{"key" => key}} <- variants, is_binary(key), do: Storage.delete(key, item)
-    :ok
+  # The action failed: the copy goes, unless the row names it after all. A
+  # connection lost at the commit reports an error for a write that landed, and
+  # then it is the file the write replaced that has to go. `changeset.data` is
+  # the caller's record here, which may be older than the row, so that is a best
+  # effort: a file it does not name is not known to anybody.
+  #
+  # A change refused before its copy was begun (forbidden, invalid, an image)
+  # left no note of one (`copying/2`), and asks nothing of the row or the store.
+  defp discard_copy(changeset, result) do
+    key = Map.fetch!(changeset.context, @copy_key)
+    visibility = Process.delete({__MODULE__, key})
+
+    if visibility && match?({:error, _error}, result),
+      do: discard_unnamed(changeset, key, visibility)
+
+    result
   end
 
-  defp delete_variant_blobs(_variants, _item), do: :ok
+  defp discard_unnamed(%{data: item} = changeset, key, visibility) do
+    case LockMediaRow.current(item) do
+      {:ok, %{storage_key: ^key} = row} ->
+        cleanup_old_blob(changeset, {:ok, row})
+
+      {:ok, _row} ->
+        VariantFiles.delete(key, visibility, item)
+
+      {:error, reason} ->
+        Logger.warning(
+          "Media #{item.id}: changing its audience failed, and whether its row names the " <>
+            "copy #{key} in #{Storage.describe(item, visibility)} could not be checked " <>
+            "(#{Exception.message(reason)}). If it does not, delete that copy by hand."
+        )
+    end
+  end
 end

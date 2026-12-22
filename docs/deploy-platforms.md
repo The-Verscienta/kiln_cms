@@ -86,7 +86,7 @@ Deploy on Railway button for it can go in the README.
    `pg_dump` 18 can back it up ([Backups](#backups)). The plain Railway Postgres template has
    no pgvector and will fail the first migration.
 2. **App service.** Add a service from the Docker image
-   `ghcr.io/the-verscienta/kiln_cms:1.17.0` with these variables:
+   `ghcr.io/the-verscienta/kiln_cms:1.18.0` with these variables:
 
    | Variable | Value |
    |----------|-------|
@@ -272,6 +272,12 @@ How the header is used:
   See "On Fly.io and DigitalOcean App Platform" in
   [Restricting sign-in to your networks](admin-allowlist.md).
 
+- **An API key bound to its own networks is judged on this address too.**
+  Where Kiln sees only the proxy's address (Render, or Fly, Railway and
+  DigitalOcean with `CLIENT_IP_HEADER` unset or refused), such a key is
+  refused from everywhere, with the answer an invalid key gets. Get the
+  client address right before you bind a key.
+
 **Render** documents neither a proxy range nor a header of its own, so a
 Render deployment keeps one shared bucket per deployment, and Kiln logs a
 warning about it on the first proxied request. Render sits behind Cloudflare,
@@ -343,12 +349,15 @@ its own time to the boot, before the health check can pass.
 an image older than #3530 on Railway stops the boot before migrating. Set
 `BACKUP_BEFORE_MIGRATE=false` there if you pin such an image.
 
-The platform's database backups cover the database. Two things they don't
-cover:
+The platform's database backups cover the database. What they don't cover:
 
 - **`SECRET_KEY_BASE`.** Encrypted columns (DKIM keys and other secrets) can't
   be read without the same value, so keep it wherever you keep the database
   backups. See [backups.md](backups.md#what-must-be-backed-up).
+- **The backup encryption key**, if you
+  [encrypt Kiln's own backups](backups.md#encrypting-backups). On a platform
+  with no secret files, set `BACKUP_ENCRYPTION_RECIPIENT` alone: it is a
+  public key, and the private one never reaches the platform.
 - **Media on a volume.** The in-app backup (**Backups** in the console,
   platform admins only) archives
   `KILN_MEDIA_ROOT`, but it writes the archive to `BACKUP_DIR` on the

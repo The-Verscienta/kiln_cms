@@ -176,12 +176,15 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   require Logger
 
   alias Ash.Error.Changes.InvalidAttribute
+  alias KilnCMS.CMS.Changes.LeaveOldTypeFields
+  alias KilnCMS.CMS.Checks.LinkEndsReadable
   alias KilnCMS.CMS.Conditions
   alias KilnCMS.CMS.DynamicDefaults
   alias KilnCMS.CMS.FieldConstraints
   alias KilnCMS.CMS.FieldDefinition
   alias KilnCMS.CMS.FieldValue
   alias KilnCMS.CMS.FieldValueLock
+  alias KilnCMS.CMS.HiddenReferences
   alias KilnCMS.CMS.PrivateFields
   alias KilnCMS.CMS.ReferenceSelection
   alias KilnCMS.CMS.ReferenceSnapshots
@@ -213,13 +216,18 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
 
       changeset.action_type == :create or
           Ash.Changeset.changing_attribute?(changeset, :custom_fields) ->
-        apply_definitions(changeset, merge_base(changeset), mode(changeset), context)
+        changeset
+        |> apply_definitions(merge_base(changeset), mode(changeset), context)
+        |> LeaveOldTypeFields.settle()
 
       # An update that never mentions `custom_fields` still has to refresh
       # computed fields: their inputs are the *document* — a retitled page
       # changes `{{ slugify(title) }}`, a reworded one changes reading time.
       true ->
-        changeset |> refresh_computed() |> unique_after_move()
+        changeset
+        |> refresh_computed()
+        |> LeaveOldTypeFields.settle()
+        |> unique_after_move(context)
     end
   end
 
@@ -236,10 +244,13 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
 
   # A locale or type change moves the record into another uniqueness scope
   # (#2276) even when `custom_fields` is untouched.
-  defp unique_after_move(changeset) do
+  defp unique_after_move(changeset, context) do
     if Ash.Changeset.changing_attribute?(changeset, :locale) or
          Ash.Changeset.changing_attribute?(changeset, :type_definition_id),
-       do: UniqueValues.register(changeset, stashed_definitions(changeset) || []),
+       do:
+         UniqueValues.register(changeset, stashed_definitions(changeset) || [],
+           blind?: below_editor?(changeset, context, nil)
+         ),
        else: changeset
   end
 
@@ -617,9 +628,15 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
     # and the media/convert passes (which hand their own `supplied`) skip it.
     required_when? = mode == :strict and is_nil(supplied)
 
+    # What a writer below editor cannot see they cannot write: `unseen/3`.
+    blind? = below_editor?(changeset, context, supplied)
+
     supplied =
       supplied ||
         stringify_keys(Ash.Changeset.get_attribute(changeset, :custom_fields) || %{})
+
+    {supplied, unseen} = unseen(supplied, all_defs ++ held, blind? && mode)
+    {supplied, unmatched} = carry_unseen(supplied, existing, defs, blind?, read_opts)
 
     # Computed fields (#429) are resolved in a second pass, after the editable
     # ones: their formulas reference sibling values, so they must see the
@@ -653,6 +670,7 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
       editable
       |> Conditions.apply_to(Map.merge(existing, supplied), required_when: required_when?)
       |> defer_required(changeset)
+      |> defer_private(blind?)
 
     {cleaned, errors} =
       Enum.reduce(
@@ -661,7 +679,8 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
         &accumulate(&1, supplied, existing, {read_opts, mode, check?}, &2, refs)
       )
 
-    {cleaned, errors} = apply_computed(computed, changeset, cleaned, errors)
+    {cleaned, errors} =
+      apply_computed(computed, changeset, cleaned, errors, PrivateFields.names(defs))
 
     # After the formulas, so none of them reads a held value (#2605).
     {cleaned, errors} = hold(held, changeset, supplied, mode, {cleaned, errors})
@@ -669,7 +688,7 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
     # `defs ++ held`, not `all_defs`: under an import's `:drop` a held list is
     # in neither, so its value is dropped WITH the warning `note_dropped/2` logs.
     {refused, dropped} = undefined(defs ++ held, supplied, existing, mode)
-    errors = Enum.map(refused, &undefined_error(&1, all_defs)) ++ errors
+    errors = Enum.map(refused, &undefined_error(&1, all_defs)) ++ unseen ++ unmatched ++ errors
 
     changeset
     |> Ash.Changeset.force_change_attribute(:custom_fields, cleaned)
@@ -680,7 +699,7 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
     |> stash_defaulted(defaulted)
     |> note_dropped(dropped)
     |> then(fn cs -> Enum.reduce(errors, cs, &Ash.Changeset.add_error(&2, &1)) end)
-    |> UniqueValues.register(defs)
+    |> UniqueValues.register(defs, blind?: blind?)
   end
 
   # The editor's scaffold create (`KilnCMSWeb.ContentEditor.NewDraft`) writes a
@@ -699,6 +718,78 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
        do: Enum.map(editable, &%{&1 | required: false})
 
   defp defer_required(editable, _changeset), do: editable
+
+  # An actor whose reads are masked (`Preparations.MaskPrivateFields`) and who
+  # writes all the same: a `:draft_write` API key, on its owner's drafts.
+  #
+  # `supplied` is set by the passes that hand their own values (a restore, the
+  # media and convert passes), which are not a writer's payload.
+  #
+  # authorize?: false — a match on the write's own flag, not a bypass: such a
+  # write is internal plumbing.
+  defp below_editor?(_changeset, %{authorize?: false}, _supplied), do: false
+  defp below_editor?(_changeset, %{actor: %KilnCMS.SystemActor{}}, _supplied), do: false
+
+  defp below_editor?(changeset, %{actor: %{} = actor}, nil),
+    do: KilnCMS.Accounts.Scoping.effective_tier(actor, changeset) not in [:admin, :editor]
+
+  defp below_editor?(_changeset, _context, _supplied), do: false
+
+  # Takes the keys such a writer cannot see out of the payload: a private
+  # field's, and one no definition declares. The two are answered alike, and
+  # neither answer depends on the stored value: a value is refused as an
+  # undefined field (left out, in `:drop` mode), a blank is ignored. The stored
+  # value stays (`Changes.RestoreHiddenFields`), and a create gets the default.
+  defp unseen(supplied, _defs, false), do: {supplied, []}
+
+  defp unseen(supplied, defs, mode) do
+    visible = Enum.reject(defs, & &1.private)
+    names = Enum.map(visible, & &1.name)
+    {seen, unseen} = Map.split(supplied, names)
+
+    refused =
+      if mode == :strict,
+        do: for({key, value} <- unseen, not blank?(value), do: undefined_error(key, visible)),
+        else: []
+
+    {seen, refused}
+  end
+
+  # A reference to a document such a writer cannot read was served to them as
+  # absent (`Preparations.MaskUnreadableReferences`), and so is absent from the
+  # map they send back: `KilnCMS.CMS.HiddenReferences`.
+  defp carry_unseen(supplied, _existing, _defs, false, _read_opts), do: {supplied, []}
+
+  defp carry_unseen(supplied, existing, defs, true, read_opts) do
+    case existing |> Map.take(Map.keys(supplied)) |> ReferenceSnapshots.snapshots() do
+      [] ->
+        {supplied, []}
+
+      snapshots ->
+        ids = for %{"id" => id} <- snapshots, id = ReferenceSnapshots.canonical_id(id), do: id
+        org_id = KilnCMS.Accounts.org_id(read_opts[:tenant])
+        readable = LinkEndsReadable.readable_ids(read_opts[:actor], org_id, Enum.uniq(ids))
+        {supplied, unmatched} = HiddenReferences.carry(supplied, existing, defs, readable)
+
+        {supplied,
+         Enum.map(
+           unmatched,
+           &error(
+             &1,
+             dgettext(
+               "errors",
+               "has items that can't be matched to the stored ones — send each item with its _id"
+             )
+           )
+         )}
+    end
+  end
+
+  # Nor are they asked for a private value: the first editor's save is.
+  defp defer_private(editable, false), do: editable
+
+  defp defer_private(editable, true),
+    do: Enum.map(editable, &if(&1.private, do: %{&1 | required: false}, else: &1))
 
   # Split the keys no definition declares into the ones this write refuses and
   # the ones it drops. Neither is ever stored — the cleaned map is folded out of
@@ -823,7 +914,10 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
     {held_values, defined} = Map.split(defined, Enum.map(held, & &1.name))
 
     editable = Map.drop(defined, Enum.map(computed, & &1.name))
-    {cleaned, errors} = apply_computed(computed, changeset, editable, [])
+
+    {cleaned, errors} =
+      apply_computed(computed, changeset, editable, [], PrivateFields.names(defs))
+
     cleaned = Map.merge(cleaned, held_values)
 
     if cleaned == stored and errors == [] do
@@ -848,7 +942,7 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   # type, bricking it until an admin edits the definition.
   # `Validations.ComputeExpression` refuses `required` on a computed definition
   # up front so the option can't be set in the first place.
-  defp apply_computed([], _changeset, cleaned, errors), do: {cleaned, errors}
+  defp apply_computed([], _changeset, cleaned, errors, _private), do: {cleaned, errors}
 
   #
   # In dependency order (`Computed.derive/3`), so a formula over another
@@ -856,24 +950,14 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   #
   # A private field (#2044) is out of the formulas' sight: a computed value is
   # delivered, so one derived from a private value would publish it. The
-  # private values are put back for storage, untouched.
-  defp apply_computed(defs, changeset, cleaned, errors) do
-    private =
-      Map.take(cleaned, PrivateFields.names_for(written_document(changeset), changeset.to_tenant))
-
-    visible = Map.drop(cleaned, Map.keys(private))
+  # private values are put back for storage, untouched. `private` comes from the
+  # definitions this write read, not the cached names: what a formula derives is
+  # stored, so a cache that is behind would outlive its bust here.
+  defp apply_computed(defs, changeset, cleaned, errors, private) do
+    {private, visible} = Map.split(cleaned, private)
     context = KilnCMS.CMS.Computed.Context.from_changeset(changeset, visible)
 
     {defs |> KilnCMS.CMS.Computed.derive(context, visible) |> Map.merge(private), errors}
-  end
-
-  # The record a changeset writes, as `PrivateFields.names_for/2` reads it: an
-  # entry being created carries its type definition on the changeset only.
-  defp written_document(changeset) do
-    case Ash.Changeset.get_attribute(changeset, :type_definition_id) do
-      id when is_binary(id) -> Map.put(changeset.data, :type_definition_id, id)
-      _ -> changeset.data
-    end
   end
 
   # The definitions in scope: a compiled content type's (by its type atom) or,
@@ -921,6 +1005,20 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   def definitions(resource, type_definition_id, tenant),
     do: read_definitions(resource, type_definition_id, tenant, %{})
 
+  @doc """
+  `definitions/3` with the fields of a type this release does not know (#2605):
+  everything the type declares.
+  """
+  @spec declared(module(), Ash.UUID.t() | nil, term()) :: [KilnCMS.CMS.FieldDefinition.t()]
+  def declared(resource, type_definition_id, tenant),
+    do:
+      read_definitions(
+        resource,
+        type_definition_id,
+        tenant,
+        FieldDefinition.all_types_context()
+      )
+
   defp read_definitions(resource, type_definition_id, tenant, context) do
     opts = [
       actor: KilnCMS.CMS.Bookkeeping.system(),
@@ -938,6 +1036,11 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
       KilnCMS.CMS.field_definitions_for!(resource.__kiln_content_type__(), opts)
     end
   end
+
+  @doc "The most items a `:flexible` field takes: its own `max_items`, or the default cap."
+  @spec flexible_max_items(map()) :: pos_integer()
+  def flexible_max_items(definition),
+    do: Map.get(definition, :max_items) || @flexible_max_items
 
   @doc """
   The definitions this change read for `changeset`, if it ran — stashed in
@@ -1346,6 +1449,10 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
 
   # One connection's link values: per link field, the supplied value
   # (coerced), else the one this connection stored, else the default.
+  #
+  # One put back for a writer who cannot see it keeps its own as they are.
+  defp link_item(item, {:kept, _snapshot}, _links, _stored, _ctx), do: {:ok, item}
+
   defp link_item(item, input, links, stored, {read_opts, mode, check?}) do
     given = link_input(input)
     kept = Map.get(stored, ReferenceSnapshots.canonical_id(item["id"]), %{})
@@ -1866,10 +1973,8 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
 
   # The field's own bounds, with the default cap standing in for a missing
   # `max_items`.
-  defp flexible_bounds(items, def) do
-    max = Map.get(def, :max_items) || @flexible_max_items
-    within_bounds(items, Map.put(def, :max_items, max))
-  end
+  defp flexible_bounds(items, def),
+    do: within_bounds(items, Map.put(def, :max_items, flexible_max_items(def)))
 
   # Per item type: `max_items` (and `min_items`, once the field holds items).
   defp type_bounds(items, types, path) do
@@ -1884,20 +1989,26 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
         is_integer(max) and count > max ->
           [
             {path, type.label,
-             dgettext("errors", "can have at most %{max} %{type} items (has %{count})",
-               max: max,
+             dngettext(
+               "errors",
+               "can have at most %{count} %{type} item (has %{has})",
+               "can have at most %{count} %{type} items (has %{has})",
+               max,
                type: type.name,
-               count: count
+               has: count
              )}
           ]
 
         is_integer(min) and count < min ->
           [
             {path, type.label,
-             dgettext("errors", "needs at least %{min} %{type} items (has %{count})",
-               min: min,
+             dngettext(
+               "errors",
+               "needs at least %{count} %{type} item (has %{has})",
+               "needs at least %{count} %{type} items (has %{has})",
+               min,
                type: type.name,
-               count: count
+               has: count
              )}
           ]
 
@@ -2482,6 +2593,11 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   # say which one it names — `%{"id", "type"}`, which a stored snapshot already
   # is. With one allowed type a bare id is enough, and a `"type"` the input
   # carries is not consulted, exactly as before R2.
+  #
+  # `{:kept, snapshot}` is a stored value put back for a writer who cannot see it
+  # (`HiddenReferences`), so there is nothing to read as them.
+  defp coerce_reference({:kept, snapshot}, _def, _read_opts), do: {:ok, snapshot}
+
   defp coerce_reference(value, def, read_opts) do
     allowed = FieldDefinition.reference_targets(def)
 
@@ -2551,13 +2667,28 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   defp coerce_reference_list(value, def, read_opts) do
     allowed = FieldDefinition.reference_targets(def)
     items = value |> List.wrap() |> Enum.reject(&blank?/1)
+    given = Enum.reject(items, &match?({:kept, _snapshot}, &1))
 
-    with {:ok, picked} <- reference_ids(items, allowed),
+    with {:ok, picked} <- reference_ids(given, allowed),
          {:ok, by_id} <- read_references(picked, read_opts),
          :ok <- no_repeats(picked, by_id),
          :ok <- all_resolved(picked, by_id) do
-      {:ok, Enum.map(picked, fn {id, type, _title} -> reference_snapshot(by_id[id], type) end)}
+      picked
+      |> Enum.map(fn {id, type, _title} -> reference_snapshot(by_id[id], type) end)
+      |> beside_kept(items)
     end
+  end
+
+  # The resolved references in `items`' order, with the ones put back for a
+  # writer who cannot see them (`coerce_reference/3`) where they stand.
+  defp beside_kept(resolved, items) do
+    {all, []} =
+      Enum.map_reduce(items, resolved, fn
+        {:kept, snapshot}, resolved -> {snapshot, resolved}
+        _given, [snapshot | resolved] -> {snapshot, resolved}
+      end)
+
+    {:ok, all}
   end
 
   # `{uuid, type, title}` per item — the title a snapshot carried, if it was one.
@@ -2710,13 +2841,22 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
     cond do
       is_integer(min) and count < min ->
         {:error,
-         dgettext("errors", "needs at least %{min} items (has %{count})", min: min, count: count)}
+         dngettext(
+           "errors",
+           "needs at least %{count} item (has %{has})",
+           "needs at least %{count} items (has %{has})",
+           min,
+           has: count
+         )}
 
       is_integer(max) and count > max ->
         {:error,
-         dgettext("errors", "can have at most %{max} items (has %{count})",
-           max: max,
-           count: count
+         dngettext(
+           "errors",
+           "can have at most %{count} item (has %{has})",
+           "can have at most %{count} items (has %{has})",
+           max,
+           has: count
          )}
 
       true ->

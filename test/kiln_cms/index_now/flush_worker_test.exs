@@ -235,6 +235,16 @@ defmodule KilnCMS.IndexNow.FlushWorkerTest do
     assert settings().last_dropped_count == 2
   end
 
+  test "a URL on another host is counted as dropped however briefly it waited, unsent" do
+    enable()
+    queue("https://old-domain.example/a")
+    no_request()
+
+    assert :ok = flush()
+    assert queued() == []
+    assert settings().last_dropped_count == 1
+  end
+
   test "at most max_urls go in one request, oldest first; the rest wait" do
     Application.put_env(
       :kiln_cms,

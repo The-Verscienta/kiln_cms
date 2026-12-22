@@ -96,6 +96,8 @@ defmodule KilnCMS.Events.Recurrence do
       as an extra instance.
   """
 
+  use Gettext, backend: KilnCMSWeb.Gettext
+
   @default_max 200
   @hard_max 1_000
 
@@ -156,7 +158,7 @@ defmodule KilnCMS.Events.Recurrence do
       "FREQ=WEEKLY;INTERVAL=2;BYDAY=TU;UNTIL=20260301"
 
   `{:ok, rule}` or `{:error, message}`. The message is shown to an editor, so it
-  names what was wrong rather than saying "invalid".
+  names what was wrong rather than saying "invalid", in the caller's locale.
   """
   @spec parse(String.t()) :: {:ok, t()} | {:error, String.t()}
   def parse(rrule) when is_binary(rrule) do
@@ -167,13 +169,18 @@ defmodule KilnCMS.Events.Recurrence do
     |> String.split(";", trim: true)
     |> Enum.reduce_while({:ok, %__MODULE__{}, false}, &apply_part/2)
     |> case do
-      {:ok, _rule, false} -> {:error, "needs a FREQ (DAILY, WEEKLY, MONTHLY or YEARLY)"}
-      {:ok, rule, true} -> validate(rule)
-      {:error, message} -> {:error, message}
+      {:ok, _rule, false} ->
+        {:error, dgettext("errors", "needs a FREQ (DAILY, WEEKLY, MONTHLY or YEARLY)")}
+
+      {:ok, rule, true} ->
+        validate(rule)
+
+      {:error, message} ->
+        {:error, message}
     end
   end
 
-  def parse(_rrule), do: {:error, "must be a string"}
+  def parse(_rrule), do: {:error, dgettext("errors", "must be a string")}
 
   @doc """
   Render a rule back to an RRULE string — what ICS and storage carry.
@@ -392,8 +399,11 @@ defmodule KilnCMS.Events.Recurrence do
 
   defp apply_part(part, {:ok, rule, seen_freq?}) do
     case String.split(part, "=", parts: 2) do
-      [key, value] -> put_part(rule, seen_freq?, key, value)
-      _other -> {:halt, {:error, "couldn't read #{inspect(part)}"}}
+      [key, value] ->
+        put_part(rule, seen_freq?, key, value)
+
+      _other ->
+        {:halt, {:error, dgettext("errors", "couldn't read %{part}", part: inspect(part))}}
     end
   end
 
@@ -403,26 +413,31 @@ defmodule KilnCMS.Events.Recurrence do
        {:ok, %{rule | freq: value |> String.downcase() |> String.to_existing_atom()}, true}}
 
   defp put_part(_rule, _seen, "FREQ", value),
-    do: {:halt, {:error, "FREQ #{value} isn't supported — use DAILY, WEEKLY, MONTHLY or YEARLY"}}
+    do:
+      {:halt,
+       {:error,
+        dgettext("errors", "FREQ %{value} isn't supported — use DAILY, WEEKLY, MONTHLY or YEARLY",
+          value: value
+        )}}
 
   defp put_part(rule, seen, "INTERVAL", value) do
     case Integer.parse(value) do
       {n, ""} when n > 0 -> {:cont, {:ok, %{rule | interval: n}, seen}}
-      _other -> {:halt, {:error, "INTERVAL must be a positive whole number"}}
+      _other -> {:halt, {:error, dgettext("errors", "INTERVAL must be a positive whole number")}}
     end
   end
 
   defp put_part(rule, seen, "COUNT", value) do
     case Integer.parse(value) do
       {n, ""} when n > 0 -> {:cont, {:ok, %{rule | count: n}, seen}}
-      _other -> {:halt, {:error, "COUNT must be a positive whole number"}}
+      _other -> {:halt, {:error, dgettext("errors", "COUNT must be a positive whole number")}}
     end
   end
 
   defp put_part(rule, seen, "UNTIL", value) do
     case parse_until(value) do
       {:ok, until} -> {:cont, {:ok, %{rule | until: until}, seen}}
-      :error -> {:halt, {:error, "UNTIL must be a date like 20260301"}}
+      :error -> {:halt, {:error, dgettext("errors", "UNTIL must be a date like 20260301")}}
     end
   end
 
@@ -435,7 +450,9 @@ defmodule KilnCMS.Events.Recurrence do
           {:cont, {:ok, [parsed | acc]}}
 
         :error ->
-          {:halt, {:error, "BYDAY #{day} isn't a weekday like TU or 2TU"}}
+          {:halt,
+           {:error,
+            dgettext("errors", "BYDAY %{value} isn't a weekday like TU or 2TU", value: day)}}
       end
     end)
     |> case do
@@ -449,8 +466,13 @@ defmodule KilnCMS.Events.Recurrence do
     |> String.split(",", trim: true)
     |> Enum.reduce_while({:ok, []}, fn day, {:ok, acc} ->
       case Integer.parse(day) do
-        {n, ""} when n in -31..31 and n != 0 -> {:cont, {:ok, [n | acc]}}
-        _other -> {:halt, {:error, "BYMONTHDAY #{day} must be 1..31 or -1..-31"}}
+        {n, ""} when n in -31..31 and n != 0 ->
+          {:cont, {:ok, [n | acc]}}
+
+        _other ->
+          {:halt,
+           {:error,
+            dgettext("errors", "BYMONTHDAY %{value} must be 1..31 or -1..-31", value: day)}}
       end
     end)
     |> case do
@@ -464,8 +486,11 @@ defmodule KilnCMS.Events.Recurrence do
     |> String.split(",", trim: true)
     |> Enum.reduce_while({:ok, []}, fn month, {:ok, acc} ->
       case Integer.parse(month) do
-        {n, ""} when n in 1..12 -> {:cont, {:ok, [n | acc]}}
-        _other -> {:halt, {:error, "BYMONTH #{month} must be 1..12"}}
+        {n, ""} when n in 1..12 ->
+          {:cont, {:ok, [n | acc]}}
+
+        _other ->
+          {:halt, {:error, dgettext("errors", "BYMONTH %{value} must be 1..12", value: month)}}
       end
     end)
     |> case do
@@ -479,8 +504,13 @@ defmodule KilnCMS.Events.Recurrence do
     |> String.split(",", trim: true)
     |> Enum.reduce_while({:ok, []}, fn date, {:ok, acc} ->
       case parse_date(date) do
-        {:ok, parsed} -> {:cont, {:ok, [parsed | acc]}}
-        :error -> {:halt, {:error, "EXDATE #{date} must be a date like 20260301"}}
+        {:ok, parsed} ->
+          {:cont, {:ok, [parsed | acc]}}
+
+        :error ->
+          {:halt,
+           {:error,
+            dgettext("errors", "EXDATE %{value} must be a date like 20260301", value: date)}}
       end
     end)
     |> case do
@@ -494,7 +524,7 @@ defmodule KilnCMS.Events.Recurrence do
   # error at the moment they typed it.
   defp put_part(_rule, _seen, key, _value)
        when key in ~w(BYSETPOS BYWEEKNO BYYEARDAY BYHOUR BYMINUTE BYSECOND),
-       do: {:halt, {:error, "#{key} isn't supported"}}
+       do: {:halt, {:error, dgettext("errors", "%{part} isn't supported", part: key)}}
 
   # Expansion walks Monday-start weeks (`Date.day_of_week/1`'s default), so MO is
   # the only week start this module actually honours. Any other value changes
@@ -504,13 +534,16 @@ defmodule KilnCMS.Events.Recurrence do
   defp put_part(rule, seen, "WKST", "MO"), do: {:cont, {:ok, rule, seen}}
 
   defp put_part(_rule, _seen, "WKST", value),
-    do: {:halt, {:error, "WKST=#{value} isn't supported — weeks start on Monday"}}
+    do:
+      {:halt,
+       {:error,
+        dgettext("errors", "WKST=%{value} isn't supported — weeks start on Monday", value: value)}}
 
   defp put_part(_rule, _seen, key, _value),
-    do: {:halt, {:error, "#{key} isn't a known rule part"}}
+    do: {:halt, {:error, dgettext("errors", "%{part} isn't a known rule part", part: key)}}
 
   defp validate(%{count: count, until: until}) when not is_nil(count) and not is_nil(until),
-    do: {:error, "use COUNT or UNTIL, not both"}
+    do: {:error, dgettext("errors", "use COUNT or UNTIL, not both")}
 
   # `Enum.any?` over the whole list, not a match on its head: `BYDAY=MO,2TU`
   # slipped through a head-only check, then expanded as "every Tuesday" while
@@ -518,7 +551,7 @@ defmodule KilnCMS.Events.Recurrence do
   defp validate(%{freq: freq, by_day: by_day} = rule)
        when freq not in [:monthly, :yearly] do
     if Enum.any?(by_day, fn {ordinal, _weekday} -> not is_nil(ordinal) end) do
-      {:error, "an ordinal BYDAY like 2TU only works with MONTHLY or YEARLY"}
+      {:error, dgettext("errors", "an ordinal BYDAY like 2TU only works with MONTHLY or YEARLY")}
     else
       validate_ignored(rule)
     end
@@ -538,37 +571,62 @@ defmodule KilnCMS.Events.Recurrence do
   # back past it turns that event into a one-off (`FieldTypes.Recurrence.rule/1`
   # answers nil on a parse failure).
   defp validate_ordinals(%{by_day: by_day} = rule) do
-    {bound, scope} = ordinal_bound(rule)
+    scope = ordinal_scope(rule)
+    bound = if scope == :year, do: 53, else: 5
 
     case Enum.find(by_day, fn {n, _weekday} -> not is_nil(n) and (n == 0 or abs(n) > bound) end) do
       nil ->
         :ok
 
       day ->
-        {:error,
-         "BYDAY #{render_day(day)}: the number before the weekday must be " <>
-           "1..#{bound} or -1..-#{bound} #{scope}"}
+        {:error, ordinal_message(scope, render_day(day))}
     end
   end
 
-  defp ordinal_bound(%{freq: :yearly, by_month: []}),
-    do: {53, "in a yearly rule without BYMONTH"}
+  defp ordinal_scope(%{freq: :yearly, by_month: []}), do: :year
+  defp ordinal_scope(%{freq: :yearly}), do: :year_month
+  defp ordinal_scope(_rule), do: :month
 
-  defp ordinal_bound(%{freq: :yearly}), do: {5, "in a yearly rule with BYMONTH"}
-  defp ordinal_bound(_rule), do: {5, "in a monthly rule"}
+  defp ordinal_message(:year, day) do
+    dgettext(
+      "errors",
+      "BYDAY %{value}: the number before the weekday must be 1..53 or -1..-53 in a yearly rule without BYMONTH",
+      value: day
+    )
+  end
+
+  defp ordinal_message(:year_month, day) do
+    dgettext(
+      "errors",
+      "BYDAY %{value}: the number before the weekday must be 1..5 or -1..-5 in a yearly rule with BYMONTH",
+      value: day
+    )
+  end
+
+  defp ordinal_message(:month, day) do
+    dgettext(
+      "errors",
+      "BYDAY %{value}: the number before the weekday must be 1..5 or -1..-5 in a monthly rule",
+      value: day
+    )
+  end
 
   # A part the chosen frequency does not read is a part that would be *silently
   # reinterpreted*: `FREQ=DAILY;BYDAY=MO,WE,FR` expanded to every day here while
   # `to_rrule/1` handed the subscriber's client Mon/Wed/Fri. Two different
   # calendars from one saved rule, with nothing to tell an editor.
   defp validate_ignored(%{freq: :daily, by_day: [_ | _]}),
-    do: {:error, "BYDAY isn't supported with FREQ=DAILY — use FREQ=WEEKLY"}
+    do: {:error, dgettext("errors", "BYDAY isn't supported with FREQ=DAILY — use FREQ=WEEKLY")}
 
   defp validate_ignored(%{freq: :daily, by_month_day: [_ | _]}),
-    do: {:error, "BYMONTHDAY isn't supported with FREQ=DAILY — use FREQ=MONTHLY"}
+    do:
+      {:error,
+       dgettext("errors", "BYMONTHDAY isn't supported with FREQ=DAILY — use FREQ=MONTHLY")}
 
   defp validate_ignored(%{freq: :weekly, by_month_day: [_ | _]}),
-    do: {:error, "BYMONTHDAY isn't supported with FREQ=WEEKLY — use FREQ=MONTHLY"}
+    do:
+      {:error,
+       dgettext("errors", "BYMONTHDAY isn't supported with FREQ=WEEKLY — use FREQ=MONTHLY")}
 
   defp validate_ignored(rule), do: {:ok, rule}
 

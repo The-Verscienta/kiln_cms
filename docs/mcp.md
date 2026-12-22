@@ -413,7 +413,11 @@ written.
 > ```
 >
 > answers `isError: true` with `Subtitle (subtitle) must be a single value,
-> not an object or a list`. A reference field that accepts only some records
+> not an object or a list`. A `draft_write` key that names a private field, and
+> an editor who sends one hidden from them, get an error too: leave out what
+> you weren't shown, and send every item of a flexible field with its `_id`
+> ([json-api.md](json-api.md) → "Custom fields").
+> A reference field that accepts only some records
 > ([Limit what can be picked](extending-content.md#limit-what-can-be-picked))
 > refuses another the same way: `“Title” isn't one of the records this field
 > accepts.` The tools never create a record from a title; create it first
@@ -673,8 +677,9 @@ Who reads what:
   type it may read, with a read key or a write key. An editor limited to some
   content types gets `[]` for the others.
 - **A `draft_write` key** reads the history of its own drafts only, and gets
-  `[]` for anyone else's. In what it gets, private custom fields are removed
-  from `changes`, a reference field's snapshot is shown only when the key may
+  `[]` for anyone else's. In what it gets, `changes` has only the public custom
+  fields: a private field is removed under any name it has had, and so is the
+  value of a field deleted since. A reference field's snapshot is shown only when the key may
   read its target, and `user_id` is left out except where it is the key
   owner's own.
 - **A viewer's key** is offered the three tools but reads no version, of a

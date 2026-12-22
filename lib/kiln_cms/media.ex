@@ -5,7 +5,9 @@ defmodule KilnCMS.Media do
   derive its variants, poster and dimensions, `KilnCMS.Media.AVStripWorker`
   strips an A/V upload's metadata and releases its quarantine,
   `KilnCMS.Media.QuarantineReaper` removes a quarantine that never cleared, and
-  `KilnCMS.Media.Regeneration` re-enqueues variant work over a library.
+  `KilnCMS.Media.Regeneration` re-enqueues that work over a library. What is
+  still owed to an item is recorded on it (`KilnCMS.Media.Derivation`), and
+  `KilnCMS.Media.DeriveSweepWorker` asks again after a storage outage.
 
   This module holds the one thing they share: the actor that pipeline runs as
   (#1659).
@@ -17,7 +19,8 @@ defmodule KilnCMS.Media do
   @doc """
   The actor the media pipeline runs as: the workers' re-read of the item they
   were enqueued for, their `:record_processing` and `:release_quarantine`
-  writes, the regeneration scan, and the strip's and the reaper's
+  writes, the record of outstanding derivation and its sweep (#3295), the
+  regeneration scan, and the strip's and the reaper's
   `:purge_quarantined`.
 
   A `KilnCMS.SystemActor`, admitted by action name on `CMS.MediaItem` (see

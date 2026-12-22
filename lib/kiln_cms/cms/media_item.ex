@@ -162,6 +162,13 @@ defmodule KilnCMS.CMS.MediaItem do
         name: "media_items_uploaded_by_id_account_ref_index",
         all_tenants?: true,
         concurrently: true
+
+      # The derive sweep's per-site read (`:derivation_due`, #3295): the few
+      # rows with derivation outstanding, least recently attempted first.
+      index [:derive_attempted_at],
+        name: "media_items_derive_pending_index",
+        where: "derive_pending_since IS NOT NULL",
+        concurrently: true
     end
   end
 
@@ -387,19 +394,135 @@ defmodule KilnCMS.CMS.MediaItem do
     update :release_quarantine do
       accept [:byte_size]
       require_atomic? false
+      # Only a row still quarantined. A second strip of the same upload that
+      # comes back after the item was released gets a `StaleRecord`, and takes
+      # back the copy it stored unless the row still names it.
+      change filter(expr(quarantined == true))
       change set_attribute(:quarantined, false)
     end
 
-    # System-only (#1659): what `KilnCMS.Media.VariantWorker` and
-    # `KilnCMS.Media.AVWorker` derive from an upload — dimensions, duration,
-    # the variant/poster map and the formats an encoder refused. Its own action
+    # System-only (#1659): what the media pipeline derives from an upload.
+    # `KilnCMS.Media.AVWorker` writes an audio or video file's duration and
+    # dimensions with it, before its poster (`:record_poster`); images are
+    # recorded by `:complete_derivation`. Its own action
     # rather than `:update` so the pipeline's grant cannot reach `:audience`
-    # (gating relocates the blob), the tags or the editor's fields.
+    # (gating relocates the blob), the tags or the editor's fields. Derived
+    # files are recorded only while the item is public, decided under the row's
+    # lock (`Changes.RecordDerivedFiles`).
     update :record_processing do
       accept [:width, :height, :duration_seconds, :variants, :variant_failures]
       # Not atomic: `MigrateMediaStorage`'s `on: [:update]` hook applies to
       # every update-type action (see `:increment_downloads`).
       require_atomic? false
+      change KilnCMS.CMS.Changes.RecordDerivedFiles
+    end
+
+    # ## Outstanding derivation (#3295)
+    #
+    # `derive_pending_since` says derivation was asked for and has not
+    # completed. The four writes below keep it, all through
+    # `KilnCMS.Media.Derivation` or `KilnCMS.Media.DeriveSweepWorker`, and all
+    # are admitted to `KilnCMS.Media.system/0` alone by a policy above the
+    # admin bypass. The counters are set with `atomic_update`: the struct a
+    # caller holds is often older than the sweep's last write, and a plain
+    # change equal to the struct's own value is dropped.
+
+    # Something asked for derivation: a new request, so a new timestamp, and
+    # the sweep's backoff starts over.
+    update :request_derivation do
+      accept []
+      require_atomic? false
+      change set_attribute(:derive_pending_since, &DateTime.utc_now/0)
+      change atomic_update(:derive_attempted_at, expr(nil))
+      change atomic_update(:derive_attempts, expr(0))
+    end
+
+    # A worker's run is complete: what it derived, and the request it answers
+    # cleared, in one statement. Only while the row still holds the request
+    # and the file the worker read (`Changes.SameDerivationRequest`); a newer
+    # request stays pending, and an older run's output never replaces its
+    # result. Either is a `StaleRecord`.
+    update :complete_derivation do
+      accept [:width, :height, :duration_seconds, :variants, :variant_failures]
+      require_atomic? false
+      change KilnCMS.CMS.Changes.SameDerivationRequest
+      change set_attribute(:derive_pending_since, nil)
+      change atomic_update(:derive_attempted_at, expr(nil))
+      change atomic_update(:derive_attempts, expr(0))
+    end
+
+    # A video's generated poster, added to `variants`. The row is checked by
+    # the write itself: an item gated, quarantined, moved to another file or
+    # given a poster since the worker read it is a `StaleRecord`, and the
+    # worker deletes the frame it stored.
+    update :record_poster do
+      accept []
+      require_atomic? false
+      argument :poster, :map, allow_nil?: false
+      change KilnCMS.CMS.Changes.AddGeneratedPoster
+    end
+
+    # The sweep enqueues this item again, in the same transaction.
+    update :record_derivation_attempt do
+      accept []
+      require_atomic? false
+      change KilnCMS.CMS.Changes.SameDerivationRequest
+      change set_attribute(:derive_attempted_at, &DateTime.utc_now/0)
+      change atomic_update(:derive_attempts, expr(derive_attempts + 1))
+    end
+
+    # The sweep gives the item up: no longer pending, nothing derived.
+    update :abandon_derivation do
+      accept []
+      require_atomic? false
+      change KilnCMS.CMS.Changes.SameDerivationRequest
+      change set_attribute(:derive_pending_since, nil)
+    end
+
+    # One site's items the sweep should ask for again: pending since before
+    # `requested_before` (a request's own job gets that long), with no job
+    # waiting, and past their backoff, which is 1 hour after the first attempt
+    # and doubles to 24. Whatever its age, an item stays among them until an
+    # attempt was made `give_up_days` or more after its request. A trashed item
+    # is not among them, nor one still quarantined: its strip asks once it is
+    # released.
+    read :derivation_due do
+      argument :requested_before, :utc_datetime_usec, allow_nil?: false
+      argument :give_up_days, :integer, allow_nil?: false
+      argument :now, :utc_datetime_usec, allow_nil?: false
+
+      filter expr(
+               not is_nil(derive_pending_since) and
+                 derive_pending_since < ^arg(:requested_before) and
+                 quarantined == false and not is_nil(storage_key) and
+                 (is_nil(derive_attempted_at) or
+                    (derive_attempted_at <
+                       datetime_add(derive_pending_since, ^arg(:give_up_days), :day) and
+                       fragment(
+                         "? + least(interval '1 hour' * power(2, least(?, 6) - 1), interval '24 hours') <= ?",
+                         derive_attempted_at,
+                         derive_attempts,
+                         ^arg(:now)
+                       ))) and
+                 not derivation_job_waiting?
+             )
+    end
+
+    # One site's items whose last attempt was made `give_up_days` or more
+    # after their request, and is over. Also one that old with no file, which
+    # nothing can attempt.
+    read :derivation_given_up do
+      argument :give_up_days, :integer, allow_nil?: false
+      argument :now, :utc_datetime_usec, allow_nil?: false
+
+      filter expr(
+               not is_nil(derive_pending_since) and
+                 (derive_attempted_at >=
+                    datetime_add(derive_pending_since, ^arg(:give_up_days), :day) or
+                    (is_nil(storage_key) and
+                       datetime_add(derive_pending_since, ^arg(:give_up_days), :day) <= ^arg(:now))) and
+                 not derivation_job_waiting?
+             )
     end
 
     # System-only (#1955): `KilnCMS.Media.Adoption` hands an image backend a
@@ -445,7 +568,9 @@ defmodule KilnCMS.CMS.MediaItem do
     end
 
     # Permanent hard delete (bypasses archival). The caller is responsible for
-    # removing the storage blobs; admin-only via the destroy policy.
+    # removing the storage blobs; admin-only via the destroy policy. The row is
+    # locked and read back first, so with `return_destroyed?: true` the caller
+    # gets the files the row named when it went, not when the trash was listed.
     destroy :purge do
       # Not atomic: the `BustMediaCache` after-commit hook runs an in-BEAM side effect.
       require_atomic? false
@@ -456,6 +581,7 @@ defmodule KilnCMS.CMS.MediaItem do
       # `:purge_quarantined` below, not a branch here: a branch would apply to
       # the admin trash too.
       change filter(expr(not is_nil(^ref(:archived_at))))
+      change KilnCMS.CMS.Changes.LockMediaRow
     end
 
     # The media pipeline's hard delete (#1659, #2610): `AVStripWorker` purges
@@ -595,6 +721,22 @@ defmodule KilnCMS.CMS.MediaItem do
       authorize_if expr(quarantined == true)
     end
 
+    # Outstanding derivation (#3295) is the media pipeline's alone, reads and
+    # writes. Above the admin bypass on purpose: the marker decides what the
+    # sweep downloads and when it stops, and the two completing writes put
+    # derived files on the row.
+    policy action([
+             :request_derivation,
+             :complete_derivation,
+             :record_poster,
+             :record_derivation_attempt,
+             :abandon_derivation,
+             :derivation_due,
+             :derivation_given_up
+           ]) do
+      authorize_if {KilnCMS.Checks.SystemActor, subsystem: :media}
+    end
+
     # Read-scoped API keys can never write media, and no key may delete it —
     # before the admin bypass so a key on an admin account can't skip it
     # (mirrors the content policy; see Checks.ApiKeyWithoutWriteAccess).
@@ -629,8 +771,8 @@ defmodule KilnCMS.CMS.MediaItem do
     # private blob before it did. Written into the policy, not a UI filter,
     # because the JSON:API and GraphQL surfaces read through this too.
     #
-    # The system actor reads `read` and `quarantine_expired`, nothing else
-    # (#1659). The media pipeline (`KilnCMS.Media.system/0`) re-reads the item
+    # The system actor reads `read`, `quarantine_expired` and the derive
+    # sweep's two reads, nothing else (#1659, #3295). The media pipeline (`KilnCMS.Media.system/0`) re-reads the item
     # a worker was enqueued for, quarantined or gated included, and the reaper
     # scans for stale quarantines. The publish gate `Validations.MediaAltText`
     # asks which of a document's media ids are marked decorative, and it also
@@ -643,16 +785,34 @@ defmodule KilnCMS.CMS.MediaItem do
       authorize_if KilnCMS.CMS.Checks.OrgEditor
       authorize_if expr(^ref(:audience) == :public and ^ref(:quarantined) == false)
       authorize_if KilnCMS.CMS.Checks.MediaInAudience
-      forbid_unless action([:read, :quarantine_expired])
+
+      forbid_unless action([
+                      :read,
+                      :quarantine_expired,
+                      :derivation_due,
+                      :derivation_given_up
+                    ])
+
       authorize_if {KilnCMS.Checks.SystemActor, subsystem: [:media, :publish_gate]}
     end
 
     # Uploading and editing media metadata is reserved for editors (and admins
-    # via the bypass above). The media pipeline writes only its two own
+    # via the bypass above). The media pipeline writes only its own
     # actions, never `:update` (which can gate an item) or `:update_metadata`.
     policy action_type([:create, :update]) do
       authorize_if KilnCMS.CMS.Checks.OrgEditor
-      forbid_unless action([:record_processing, :release_quarantine, :adopt_into_image_backend])
+
+      forbid_unless action([
+                      :record_processing,
+                      :release_quarantine,
+                      :adopt_into_image_backend,
+                      :request_derivation,
+                      :complete_derivation,
+                      :record_poster,
+                      :record_derivation_attempt,
+                      :abandon_derivation
+                    ])
+
       authorize_if {KilnCMS.Checks.SystemActor, subsystem: :media}
     end
 
@@ -698,6 +858,12 @@ defmodule KilnCMS.CMS.MediaItem do
     end
   end
 
+  preparations do
+    # The content an item features on is reachable by a public relationship,
+    # and its stored custom values include keys not every reader may learn about.
+    prepare KilnCMS.CMS.Preparations.RefuseCustomFieldsProbe
+  end
+
   # A media write can invalidate any page that embeds this item's enriched media
   # (the delivery cache stores resolved srcset/alt/dimensions), so bust the
   # published-content cache when a rendered-media attribute changes — alt text,
@@ -709,6 +875,17 @@ defmodule KilnCMS.CMS.MediaItem do
     # `on:` filters by action TYPE, not name — `:purge` and `:purge_quarantined`
     # (above) are `:destroy` actions, so `:destroy` here already covers them.
     change KilnCMS.CMS.Changes.BustMediaCache, on: [:create, :destroy]
+
+    # Not atomic: relocates the blob between public/private storage — see the
+    # module (#481).
+    #
+    # Declared before every other change of an update, because the order here is
+    # the order their `after_transaction` hooks run in, and one that raises
+    # stops the rest. This one's deletes the files the item no longer uses, which
+    # must not depend on the ones below: they look up referrers and clear caches.
+    # (`:record_processing`'s own `RecordDerivedFiles` runs before all of
+    # them: an action's changes come before the resource's.)
+    change KilnCMS.CMS.Changes.MigrateMediaStorage, on: [:update]
 
     # `where:` wraps a list of validations (AND-combined) or a plain 2-arity
     # function — there is no OR-composable `changing/1` expression, so this is
@@ -745,10 +922,6 @@ defmodule KilnCMS.CMS.MediaItem do
     # Re-fire the published documents whose artifacts embed this item's
     # delivered shape (dimensions, focal point, variants) when it changes.
     change KilnCMS.CMS.Changes.RefireMediaReferrers, on: [:update]
-
-    # Not atomic: relocates the blob between public/private storage — see the
-    # module (#481).
-    change KilnCMS.CMS.Changes.MigrateMediaStorage, on: [:update]
   end
 
   # Multi-tenancy (epic #336): media is per-site, partitioned by `org_id` (Ash
@@ -873,6 +1046,22 @@ defmodule KilnCMS.CMS.MediaItem do
       public? false
     end
 
+    # Derivation asked for and not completed (#3295): when it was last asked
+    # for, or `nil` for nothing outstanding, which is also every row from
+    # before the columns existed. `derive_attempted_at` and `derive_attempts`
+    # are the sweep's backoff since that request. Written only by the
+    # system actions above; the timestamp doubles as the request's identity,
+    # so a run that finishes late can't clear a newer one.
+    attribute :derive_pending_since, :utc_datetime_usec, public?: false, writable?: false
+    attribute :derive_attempted_at, :utc_datetime_usec, public?: false, writable?: false
+
+    attribute :derive_attempts, :integer do
+      default 0
+      allow_nil? false
+      public? false
+      writable? false
+    end
+
     # Focal point (0.0–1.0) for smart cropping. Constrained since the upload
     # API made it client-writable; the library's own writes already clamp
     # (`Media.Transform`).
@@ -958,6 +1147,20 @@ defmodule KilnCMS.CMS.MediaItem do
   end
 
   calculations do
+    # Whether a derivation job for the item is still waiting or running
+    # (#3295). Uncorrelated but for the id, so a scan of many rows is one hash
+    # join against the `:media` queue's unfinished jobs, which the
+    # `(state, queue, …)` index finds.
+    calculate :derivation_job_waiting?,
+              :boolean,
+              expr(
+                fragment(
+                  "EXISTS (SELECT 1 FROM oban_jobs j WHERE j.state IN ('suspended', 'available', 'scheduled', 'executing', 'retryable') AND j.queue = 'media' AND j.worker IN ('KilnCMS.Media.AVWorker', 'KilnCMS.Media.VariantWorker') AND j.args->>'media_item_id' = ?::text)",
+                  id
+                )
+              ),
+              public?: false
+
     # The `KilnCMS.MediaKind.of/1` bucket, as SQL (#1316) — the CASE mirrors
     # that function clause-for-clause (NULL is an image; a blank string falls
     # through to document; case-insensitive like its `ilike` twins in

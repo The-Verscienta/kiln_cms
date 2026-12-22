@@ -297,6 +297,11 @@ defmodule KilnCMS.ImageProcessor do
   focal-aware crops (see `@cropped`), cropped around `focal` (fractions of
   the source dimensions, default center). Returns the dimensions and variant
   temp files.
+
+  A file system or memory error that may pass (`may_pass?/1`), and an
+  exception, is `{:error, {:interrupted, reason}}` with nothing written, and is
+  worth a retry. `failed` holds the keys whose encoder refused the image,
+  which would happen again.
   """
   @spec process(Path.t(), String.t(), focal()) ::
           {:ok,
@@ -321,6 +326,7 @@ defmodule KilnCMS.ImageProcessor do
       {crops, failed_crops} = build_crops(image, width, height, focal, ext)
 
       variants = responsive ++ crops ++ full
+      failed = failed_full ++ failed_responsive ++ failed_crops
 
       # Every entry is a `"<label>.<format>"` key (#1036) — `build_full`'s own
       # `alternates/2` and `encodings/3` (shared by `thumb/4` and
@@ -332,16 +338,71 @@ defmodule KilnCMS.ImageProcessor do
       # to "format X failed" would excuse a label whose own write actually
       # succeeds, or would fail to re-attempt one whose failure was really
       # size-specific to a different label.
-      failed = failed_full ++ failed_responsive ++ failed_crops
-
-      {:ok, %{width: width, height: height, variants: variants, failed: failed}}
+      with :ok <- uninterrupted(variants, failed) do
+        {:ok, %{width: width, height: height, variants: variants, failed: failed}}
+      end
     else
-      {:error, reason} -> {:error, reason}
+      {:error, reason} -> {:error, interrupted(reason)}
     end
   rescue
     e ->
       Logger.warning("ImageProcessor failed for #{path}: #{inspect(e)}")
-      {:error, e}
+      {:error, {:interrupted, e}}
+  end
+
+  # All of the set or none: one interrupted write drops the others' files.
+  defp uninterrupted(variants, failed) do
+    case List.keyfind(failed, :interrupted, 0) do
+      nil ->
+        :ok
+
+      interrupted ->
+        Enum.each(variants, &remove_written/1)
+        {:error, interrupted}
+    end
+  end
+
+  # The path is the one `write/4` built, never user input.
+  # sobelow_skip ["Traversal.FileModule"]
+  defp remove_written(%{path: path}), do: File.rm(path)
+
+  # The operating system's words for a full disk or quota, a disk error, and
+  # running out of file handles or memory, as libvips quotes them; libvips'
+  # own words for a refused allocation; and no words at all.
+  @passing [
+    ~r/system error: (No space left on device|Disk quota exceeded|Input\/output error|I\/O error|Too many open files|Cannot allocate memory|Out of memory)/,
+    ~r/vips_tracked: out of memory/,
+    ~r/(\A|operation build:)\s*\z/
+  ]
+
+  @doc """
+  Whether a libvips error is the machine's (a full disk) rather than a verdict
+  on the image.
+
+  libvips has no error codes: the message is the only signal, and only the few
+  in `@passing` count. An empty one does too: libvips keeps one error buffer
+  for the whole process, so another job can take the text, and nothing then
+  says it was a refusal. Any other message is taken as the encoder's refusal.
+  """
+  @spec may_pass?(term()) :: boolean()
+  def may_pass?(%Image.Error{reason: reason}) when is_binary(reason), do: may_pass?(reason)
+  def may_pass?(%{message: message}) when is_binary(message), do: may_pass?(message)
+  def may_pass?(message) when is_binary(message), do: Enum.any?(@passing, &(message =~ &1))
+  def may_pass?(_reason), do: false
+
+  defp interrupted(reason), do: if(may_pass?(reason), do: {:interrupted, reason}, else: reason)
+
+  # A step before the encoder failed. Reported only when it may pass: any
+  # other failure keeps the variants that could be made, and names none as
+  # refused, so a later bulk run tries again.
+  defp step_failed({:error, reason}),
+    do: {[], if(may_pass?(reason), do: [{:interrupted, reason}], else: [])}
+
+  # A target that raised, before or between its writes (`write_to/5` handles
+  # its own), so that `process/3` still learns what the others wrote.
+  defp step_raised(error) do
+    Logger.warning("ImageProcessor could not make a variant: #{inspect(error)}")
+    {[], [{:interrupted, error}]}
   end
 
   @typedoc """
@@ -409,9 +470,11 @@ defmodule KilnCMS.ImageProcessor do
     with {:ok, image} <- Image.open(path),
          :ok <- within_pixel_limit(image) do
       {:ok, {Image.width(image), Image.height(image)}}
+    else
+      {:error, reason} -> {:error, interrupted(reason)}
     end
   rescue
-    e -> {:error, e}
+    e -> {:error, {:interrupted, e}}
   end
 
   defp plan_alternates(:gif), do: []
@@ -624,8 +687,10 @@ defmodule KilnCMS.ImageProcessor do
       # which is `encodings/3`'s per-format concern. Reporting nothing here
       # keeps the item repairable by a later run instead of freezing it on a
       # transient failure.
-      _ -> {[], []}
+      {:error, _reason} = error -> step_failed(error)
     end
+  rescue
+    error -> step_raised(error)
   end
 
   # A full-size re-encode, in the ALTERNATE formats only (#473).
@@ -655,8 +720,10 @@ defmodule KilnCMS.ImageProcessor do
       {:ok, stripped} -> alternates(stripped, source)
       # Unreadable is not "will never encode" — it is this run failing. Report no
       # failures so the item stays repairable by a later run.
-      _unreadable -> {[], []}
+      {:error, _reason} = error -> step_failed(error)
     end
+  rescue
+    error -> step_raised(error)
   end
 
   defp alternates(_image, :gif), do: {[], []}
@@ -674,13 +741,18 @@ defmodule KilnCMS.ImageProcessor do
 
   # Shared by `alternates/2` and `encodings/3`: pair each write's own key with
   # its result, then split into the written variants and the keys that
-  # weren't (#1036) — a `nil` from `write/4` is a real per-format encode
-  # failure, not a hole to silently drop.
+  # weren't (#1036) — a `:refused` from `write/4` is a real per-format encode
+  # failure, not a hole to silently drop. `{:interrupted, reason}` takes the
+  # place of a key: `process/3` then fails the whole run.
   defp split_written(keyed) do
     keyed
-    |> Enum.split_with(fn {_key, written} -> written end)
+    |> Enum.split_with(fn {_key, written} -> is_map(written) end)
     |> then(fn {ok, failed} ->
-      {Enum.map(ok, &elem(&1, 1)), Enum.map(failed, &elem(&1, 0))}
+      {Enum.map(ok, &elem(&1, 1)),
+       Enum.map(failed, fn
+         {key, :refused} -> key
+         {_key, {:interrupted, _reason} = interrupted} -> interrupted
+       end)}
     end)
   end
 
@@ -695,8 +767,10 @@ defmodule KilnCMS.ImageProcessor do
     else
       # Same reasoning as `focal_crop/7`'s else clause: a resize/strip failure
       # is this run failing, not a permanent per-format verdict.
-      _ -> {[], []}
+      {:error, _reason} = error -> step_failed(error)
     end
+  rescue
+    error -> step_raised(error)
   end
 
   # Write one already-resized image in the source format and in every configured
@@ -732,13 +806,18 @@ defmodule KilnCMS.ImageProcessor do
     {format, "#{label}.#{format}", extension}
   end
 
+  # The name is one `KilnCMS.Media.DeriveSweepWorker` cleans up after a killed
+  # job.
+  defp write(image, key, format, ext) do
+    tmp = Path.join(System.tmp_dir!(), "kiln-encode-#{Ecto.UUID.generate()}#{ext}")
+    write_to(tmp, image, key, format, ext)
+  end
+
   # `tmp` is server-built (System.tmp_dir! + a UUID), never user input — the
   # File.rm traversal warning is a false positive (as in strip_metadata/2).
   # sobelow_skip ["Traversal.FileModule"]
-  defp write(image, key, format, ext) do
-    tmp = Path.join(System.tmp_dir!(), "#{Ecto.UUID.generate()}-#{key}#{ext}")
-
-    case Image.write(image, tmp, quality: quality(format)) do
+  defp write_to(tmp, image, key, format, ext) do
+    case writer().(image, tmp, quality: quality(format)) do
       {:ok, _} ->
         %{
           label: key,
@@ -757,8 +836,20 @@ defmodule KilnCMS.ImageProcessor do
         # and nobody knows why".
         Logger.warning("ImageProcessor could not write #{key} as #{format}: #{inspect(reason)}")
         File.rm(tmp)
-        nil
+        if may_pass?(reason), do: {:interrupted, reason}, else: :refused
     end
+  rescue
+    error ->
+      Logger.warning("ImageProcessor could not write #{key} as #{format}: #{inspect(error)}")
+      File.rm(tmp)
+      {:interrupted, error}
+  end
+
+  # Replaced in tests: a full disk can't be arranged portably.
+  defp writer do
+    :kiln_cms
+    |> Application.get_env(__MODULE__, [])
+    |> Keyword.get(:writer, &Image.write/3)
   end
 
   defp content_type(format) do

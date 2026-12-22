@@ -44,7 +44,7 @@ defmodule KilnCMS.Media.AVStripWorker do
     * `{:error, :unavailable}` (no ffmpeg) or another remux failure — a
       standing property of the host or the file, so retrying is pointless.
       Under `require_av_metadata_strip: true` the upload is **refused**: row
-      purged, then its private blob deleted, an error logged naming the item —
+      purged, then its files deleted, an error logged naming the item —
       the same answer the sync path gives at upload time, delivered late. If
       the purge fails the blob is kept and the job fails, so Oban redoes the
       refusal (#2835). Otherwise the upload is promoted **as it arrived**,
@@ -55,12 +55,14 @@ defmodule KilnCMS.Media.AVStripWorker do
       duplicate job ran — nothing to do.
     * The row is purged **while** the strip runs, after the copy reached the
       public key (#3068): the release comes back stale, and once the table
-      holds no row with its id, live or trashed, the job deletes that public
-      copy and the private upload, logs that it withdrew them, and completes.
-      A check or delete that fails is logged with the key; nothing retries it.
-      The
-      key is never put in the job's args for a retry to clean up: a job that
-      names a key to delete is a delete primitive.
+      holds no row with its id and key, live or trashed, the job deletes
+      that public copy and the private upload, logs that it withdrew them, and
+      completes. The same goes for a row that is there but names another file:
+      a second run of this job, finishing after the first released the item and
+      an editor gated it, leaves no public copy behind. A check or delete that
+      fails is logged with the key; nothing retries it. The key is never put
+      in the job's args for a retry to clean up: a job that names a key to
+      delete is a delete primitive.
 
   Everything an Oban retry could double is idempotent: promotion is a `store`
   to a key that either has the stripped copy or nothing; release is a flag;
@@ -69,7 +71,7 @@ defmodule KilnCMS.Media.AVStripWorker do
   use Oban.Worker, queue: :media, max_attempts: 5
 
   alias KilnCMS.{AVProcessor, CMS, Media, Storage}
-  alias KilnCMS.Media.Ingest
+  alias KilnCMS.Media.{Ingest, VariantFiles}
 
   import Ecto.Query, only: [from: 2]
 
@@ -314,6 +316,9 @@ defmodule KilnCMS.Media.AVStripWorker do
 
     case CMS.purge_quarantined_media_item(item, actor: Media.system(), tenant: tenant) do
       :ok ->
+        # An earlier attempt can have stored its copy and failed before the
+        # release.
+        VariantFiles.delete(key, :public, item)
         delete_private(item, key)
         broadcast(item.id)
         :ok
@@ -336,16 +341,19 @@ defmodule KilnCMS.Media.AVStripWorker do
 
       {:error, reason} ->
         Logger.error(
-          "Purged media #{item.id} left its private blob #{key} behind: #{inspect(reason)}"
+          "Purged media #{item.id} left its private blob #{key} behind in " <>
+            "#{Storage.describe(item, :private)}: #{inspect(reason)}"
         )
     end
   end
 
   # The release, unless the row went while the strip ran (#3068). The public
   # copy is already stored by then, so a row the reaper or an admin purged
-  # meanwhile would leave that copy served at a URL nothing records. A purge
-  # shows up as a `StaleRecord` on the release, and the copy is withdrawn
-  # only if no row of any kind is left. Anything else fails the job as before.
+  # meanwhile would leave that copy served at a URL nothing records. So would
+  # one another run of this job released and an editor then gated, which moved
+  # its file to a new private key. Both show up as a `StaleRecord` on the
+  # release (it takes only a row still quarantined), and the copy is withdrawn
+  # only if no row of any kind names it. Anything else fails the job as before.
   #
   # `{:ok, released}` continues the promotion; `:ok` means there is nothing
   # left for this job to do.
@@ -361,19 +369,18 @@ defmodule KilnCMS.Media.AVStripWorker do
 
   @doc false
   # After a stale release: withdraw the copy this job promoted to `key`, but
-  # only when no row with this id is left, live or trashed. A live row is
-  # someone else's to finish (a duplicate job released it). A trashed row
-  # keeps its blobs too: it can be restored, and today a trashed row is
-  # simply released, so a stale release on one would mean a filter added to
-  # `:release_quarantine` later. Public only so a test can drive those
-  # branches, which no release reaches today.
+  # only when no row with this id, live or trashed, names `key`. A live row
+  # that does is someone else's to finish (a duplicate job released it). A
+  # trashed one keeps its blobs too: it can be restored. Every move of an
+  # item's file goes to a new key, so a row naming another one is done with
+  # this one. Public only so a test can drive each branch.
   #
   # Decided here or never: a retry re-reads the item, finds no row and
   # completes, so it has no key to clean up. That is why a failed check is
   # logged as a leak, not as something a retry will fix.
   @spec withdraw_if_gone(struct(), String.t()) :: :ok | {:error, term()}
   def withdraw_if_gone(item, key) do
-    case row_exists?(item) do
+    case key_in_use?(item, key) do
       {:ok, true} ->
         :ok
 
@@ -384,25 +391,28 @@ defmodule KilnCMS.Media.AVStripWorker do
         Logger.error(
           "Media #{item.id}'s release was stale, and whether its row still exists could not " <>
             "be checked (#{inspect(reason)}). Its public copy #{key} will not be cleaned up " <>
-            "automatically; if the item is gone, delete that key from its store by hand."
+            "automatically; if the item is gone, delete that key by hand from " <>
+            "#{Storage.describe(item, :public)}."
         )
 
         {:error, reason}
     end
   end
 
-  # Any row with this id, trashed included. `:read` hides a trashed row, and
-  # `:trashed` is admin-only (the pipeline's actor may not read it), so this
-  # asks the table directly. It answers only "is there a row", for an id this
-  # job already read under its own org.
+  # Any row with this id that names `key`, trashed included. `:read` hides a
+  # trashed row, and `:trashed` is admin-only (the pipeline's actor may not
+  # read it), so this asks the table directly. It answers only "is it in use",
+  # for an id this job already read under its own org.
   #
   # The rescue is the boundary: a database error here must be logged with
   # the key before the job fails, or the leak goes unrecorded.
-  defp row_exists?(item) do
+  defp key_in_use?(item, key) do
     {:ok,
      KilnCMS.Repo.exists?(
        from(m in "media_items",
-         where: m.id == type(^item.id, :binary_id) and m.org_id == type(^item.org_id, :binary_id)
+         where:
+           m.id == type(^item.id, :binary_id) and m.org_id == type(^item.org_id, :binary_id) and
+             m.storage_key == ^key
        )
      )}
   rescue
@@ -411,7 +421,7 @@ defmodule KilnCMS.Media.AVStripWorker do
 
   # Both copies go: the public one this job stored, and the private upload,
   # in case the purger's own delete of it failed. The key is a write-once
-  # UUID whose row is gone, so nothing else can be using it. A failed delete
+  # UUID no row names, so nothing else can be using it. A failed delete
   # is logged with the key for an operator, as the purge paths do; nothing
   # retries it.
   defp withdraw(item, key) do
@@ -425,7 +435,7 @@ defmodule KilnCMS.Media.AVStripWorker do
         Logger.error(
           "Media #{item.id} was purged while its strip ran, and the copy at its public key " <>
             "#{key} could not be deleted (#{inspect(reason)}). It stays public until it is " <>
-            "deleted by hand."
+            "deleted by hand from #{Storage.describe(item, :public)}."
         )
     end
 
@@ -435,7 +445,8 @@ defmodule KilnCMS.Media.AVStripWorker do
 
       {:error, reason} ->
         Logger.error(
-          "Purged media #{item.id} left its private blob #{key} behind: #{inspect(reason)}"
+          "Purged media #{item.id} left its private blob #{key} behind in " <>
+            "#{Storage.describe(item, :private)}: #{inspect(reason)}"
         )
     end
 

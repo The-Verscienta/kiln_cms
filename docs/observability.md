@@ -782,6 +782,16 @@ tells you which limits real clients run into.
 
 Useful Grafana panel: `sum(rate(kiln_cms_security_api_key_trip_count[5m])) by (result, bucket)`.
 
+`[:kiln_cms, :security, :api_key_network_refused]` (#2494, measurement
+`count`) fires when a key bound to its own networks is used from outside
+them, with `surface` (`api`, `rotate` or `bridge`) and `result`: `noted`, or
+`debounced` for a key already noted in this window on this server. It carries
+no key, user or address, and is not in `KilnCMSWeb.Telemetry.metrics/0`:
+attach a handler to count it. The key's name is in the site's security log,
+under `api_key_network_refused`. If every bound key is refused, the server is
+probably seeing its proxy's address
+([Client addresses](deploy-platforms.md#client-addresses-and-rate-limiting)).
+
 ### Refused API credentials
 
 Two events count user tokens the API refused. Neither writes a security event
@@ -955,15 +965,26 @@ billing is configured. Not in `KilnCMSWeb.Telemetry.metrics/0` either.
 
 | Event | Emitted when | Measurements | Metadata |
 |-------|--------------|--------------|----------|
-| `[:kiln_cms, :billing, :reconcile]` | A reconcile run finished (also one that found nothing to check, or whose org failed before it raised) | `checked`, `changed` (state applied), `unchanged` (the provider reports what the row holds), `ignored` (the provider does not know the subscription, or its status is unknown), `failed` (a provider or transport error, or a write that raced a webhook; retried next run) | none |
+| `[:kiln_cms, :billing, :reconcile]` | A reconcile run finished (also one that found nothing to check, or whose org failed before it raised) | `checked`, `changed` (state applied), `unchanged` (the provider reports what the row holds), `ignored` (not applied: the provider does not know the subscription, its status is unknown, a newer event was already applied, or the account was erased), `failed` (a provider or transport error, or a write that raced a webhook; tried again after about an hour), `backlog` (due rows the 100-per-site limit left for a later run) | none |
 
 The same counts are logged once per run that checked anything,
-`billing reconcile: checked 3, changed 1, unchanged 1, ignored 1, failed 0`,
-at `warning` when anything was ignored or failed and at `info` otherwise. A
-subscription the provider does not know logs its own warning,
-`billing reconcile: the provider does not know subscription "sub_…" of membership …`.
-A steady `ignored` or `failed` count is worth a look: those rows are retried
-every run and, oldest first, can crowd out others past the 100-per-site bound.
+`billing reconcile: checked 3, changed 1, unchanged 1, ignored 1, failed 0, backlog 0`,
+at `warning` when a row failed or was newly warned about and at `info`
+otherwise.
+
+A row that could not be brought up to date logs its own warning, for example
+`billing reconcile: the provider does not know subscription "sub_…" of membership …`,
+when its answer differs from the last one, and then at most every 7 days while
+it stays the same; in between it is logged at `debug` (#3878). Don't alert on
+those lines repeating every hour. What to watch instead:
+
+| Signal | What it means |
+|---|---|
+| `failed` above 0 in several runs in a row | The provider is failing, or refuses the credentials. On a single-site install an outage shows as `failed` 3, since that site's turn ends there |
+| The warning `billing reconcile: stopped early, with 4 more organization(s) not reached. …` | The run ended before every site was swept: refused credentials, an outage across sites, or the 20-minute limit. The rest of the line says which |
+| `ignored` staying above 0 | Rows only an operator can settle. A settled answer stands for about 6 hours, so each such row counts in about one run in six ([how to list them](memberships.md#see-what-the-reconcile-found)) |
+| `backlog` staying above 0 | A site has more due rows than its runs get through. Rows an early stop left out are not counted in it |
+| The job fails with `billing reconcile incomplete for orgs […]` | A site's rows could not be read, or a check could not be saved. The error gives the sites' ids, and a log line at `error` gives the cause |
 
 ## Read-back checks
 
@@ -1454,7 +1475,10 @@ Wiring (all gated on the DSN):
   must not send out: a mail job's message (#1843), and the submitted form
   data, autoresponder address or automation payload of the workers
   `KilnCMS.Jobs.PrivateArgs` registers (#2992). For those workers it also
-  drops every stack frame's variables, which can quote the same data. See
+  drops every stack frame's variables, which can quote the same data. A
+  backup step (`KilnCMS.Backups.StepWorker`) loses its frames' variables
+  too, since they can hold the plaintext of a backup it is encrypting; its
+  args stay. See
   [Job args retention](data-flows.md#job-args-retention). Since #3668 it
   also drops the recipient (`to`) and `subject` of every job's
   `extra.args`, the same keys `KilnCMS.Mail` forgets of a skipped mail job,

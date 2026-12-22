@@ -9,7 +9,8 @@ defmodule KilnCMS.Accounts.Changes.EvictSessions do
   invisible — the socket simply stays connected, doing what it was allowed to do
   before.
 
-  Runs `after_action`, so an action that fails evicts nobody. Failures inside
+  Runs `after_action` (or later, see below), so an action that fails evicts
+  nobody. Failures inside
   the eviction are swallowed by `KilnCMS.Accounts.SessionEviction` itself: a
   broadcast that could roll back the change would leave the grant narrowed and
   the socket still holding the old one, which is the worst of both.
@@ -21,10 +22,11 @@ defmodule KilnCMS.Accounts.Changes.EvictSessions do
   broadcast leaves before the COMMIT, so when the same transaction also revokes
   the tokens the reconnect would be checked against (the password actions,
   #734/#1637), a fast enough reconnect reads the old, still-live row and mounts
-  again — on a token that is revoked a moment later. `after_commit?: true` moves
-  the broadcast into `after_transaction`, on success only. It is opt-in rather
-  than the default only because the other declared uses include a `destroy`,
-  whose `after_transaction` hand-off has not been exercised here.
+  again — on a token that is revoked a moment later. A changed role is the same:
+  the page would open under the old role, and note the old end of a temporary
+  one (`KilnCMSWeb.RoleExpiry`). `after_commit?: true` moves the broadcast into
+  `after_transaction`, on success only. Every action that changes a role passes
+  it, the membership's `destroy` included.
 
   The broadcast goes through `KilnCMS.AfterCommit.run/1`. Called on its own,
   the action's `after_transaction` runs after its own COMMIT and the broadcast

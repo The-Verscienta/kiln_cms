@@ -111,6 +111,19 @@ the document are told about the save, as they are about each other's.
   shares the field across languages (edit it on the original), or when you
   can't edit the document at all (*Read-only for you*).
 
+### If your temporary role ends while you are editing
+
+The table stays open if it has unsaved edits and your own role may still edit
+this content type. Your edits stay in the rows and fields you may still change;
+the others go. A row someone saved meanwhile is marked as changed. Check the
+rows that are left and click **Save changes**. If your own role can't edit the
+type, the page closes and the unsaved edits are lost.
+
+If you see *We can't check your access right now. Nothing is being saved until
+we can, so keep this page open.*, wait until it has gone before you type or
+save: what you type meanwhile is not taken in. See
+[What happens to an open page when a temporary role ends](account-administration.md#what-happens-to-an-open-page-when-a-temporary-role-ends).
+
 ### Suggest with AI
 
 When [drafting](#drafting-optional) is configured for the site, each row has
@@ -167,7 +180,7 @@ save the type, not discovered in a search result:
 | `[category]` | The category's **name** (not its slug) |
 | `[site-name]` | Your site name, from white-label branding |
 | `[yyyy]` `[mm]` `[dd]` | Publish date, else scheduled date, else created |
-| `[field:<name>]` | A custom field's value, as written |
+| `[field:<name>]` | A custom field's value, as written: text or a number. A list field expands to nothing here |
 
 Unlike a slug, nothing is slugified: this is prose, and the separators are
 whatever you typed between the brackets. A token that expands to nothing takes
@@ -799,7 +812,8 @@ straight onto the site, and when a live page is **unpublished**, **archived**
 or **trashed**, so the engines learn it is gone. Scheduled publishes and
 content releases count the same way. The URL is the one `/sitemap.xml` lists:
 the page's path alias when it has one, under `/<locale>` for a non-default
-locale.
+locale. For a page taken down it is the address the page was live at, even when
+a saved draft had moved it elsewhere.
 
 These are never submitted:
 
@@ -1052,7 +1066,8 @@ mutation, with an admin's `:read_write` key
 The **Import and export** panel on the **Redirects** tab moves redirects in
 and out as a spreadsheet. You need to be an **admin**, for both directions.
 
-The file has four columns, with this header row:
+The file has these four columns. The header row must name all of them, in any
+order:
 
 ```csv
 path,locale,target_type,target_slug
@@ -1072,8 +1087,10 @@ path,locale,target_type,target_slug
 
 To export, click **Export CSV**. The download lists every redirect of the
 site, the ones Kiln added when a slug was renamed as well as the manual ones,
-sorted by path. A redirect whose target record no longer exists is listed
-with an empty `target_slug`, which an import of that file reports as refused.
+sorted by path. One file holds at most 100,000 redirects; past that the
+download is refused rather than cut short. A redirect whose target record no
+longer exists is listed with an empty `target_slug`, which an import of that
+file reports as refused.
 A redirect added over the API whose target is in another locale than the
 redirect itself is refused on import too, because the import looks the slug
 up in the row's locale. Either way the existing redirect stays as it is.
@@ -1084,9 +1101,10 @@ To import:
    rows. Split a larger list into several files.
 2. Click **Preview import**. Nothing is written yet. The preview counts the
    rows that are **New**, would **Repoint** an existing redirect, are
-   **Unchanged**, or are **Refused**, and lists every new, repointed and
-   refused row with its row number (the header is row 1, as in a
-   spreadsheet) and, for a refused row, the reason.
+   **Unchanged**, or are **Refused**, and lists the new, repointed and
+   refused rows, refused ones first, each with its row number (the header is
+   row 1, as in a spreadsheet) and, for a refused row, the reason. It shows
+   the first 200 and says how many more there are; the counts cover them all.
 3. Click **Import N redirects** to write them, or **Cancel**. The rows are
    checked again against the site as it is at that moment, then written one by
    one. Refused rows are skipped and the others are written; the flash says
@@ -1107,8 +1125,8 @@ Problems with a whole file stop it before any row is looked at: "The first row
 must name the columns path, locale, target_type, target_slug." (the header is
 missing or misspelled), "The file is not UTF-8 text." (save it as **CSV
 UTF-8**), "The file is not valid CSV: a quoted cell is never closed." (a cut-off
-or hand-edited file), and "The file has more than 2000 redirects." A refused
-row gives one of these reasons, besides the path problems listed under *What
+or hand-edited file), and "The file has more than 2000 redirects. Split it into
+smaller files." A refused row gives one of these reasons, besides the path problems listed under *What
 can go wrong* below:
 
 - **"Expected 4 cells, found 3."**: the row has a missing or extra comma.
@@ -1117,6 +1135,8 @@ can go wrong* below:
 - **"“recipe” is not a content type of this site."**
 - **"No post with the slug “new-post” in locale en."**: check the slug and
   the locale. The record must belong to this site.
+- **"The target slug is empty."**: often a row Kiln exported for a redirect
+  whose record is gone. Name another record, or delete the row.
 - **"Same path and locale as row 4."**: the file lists that redirect twice.
   The first row is used.
 - **"You don't have permission to add redirects."**: your account stopped
@@ -1126,9 +1146,10 @@ can go wrong* below:
 
 For reference, what Kiln's redirects cover, and what they don't yet:
 
-- **Automatic redirects on rename.** Renaming the slug of a published record
-  adds a redirect from its old address. Renaming an unpublished record adds
-  none: nothing public lived there.
+- **Automatic redirects on rename.** Changing the address of a published record
+  (its slug, or a `path_alias` added, changed or removed) adds a redirect from
+  the old address. Changing an unpublished record adds none: nothing public
+  lived there.
 - **Redirects follow the record.** A redirect stores the record, not a
   destination URL, and delivery looks up the record's current address on each
   request (its `path_alias` when it has one). Renaming a record again never

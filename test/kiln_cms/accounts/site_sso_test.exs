@@ -312,8 +312,10 @@ defmodule KilnCMS.Accounts.SiteSsoTest do
         readable_types: %{readable_types: ["post"]},
         field_grants: %{field_grants: %{"post" => ["title"]}},
         field_read_grants: %{field_read_grants: %{"post" => []}},
-        pending: %{status: :pending},
-        rejected: %{status: :rejected}
+        # What an approval would grant counts before it is given.
+        pending_with_audiences: %{status: :pending, audiences: [:member]},
+        rejected_with_audiences: %{status: :rejected, audiences: [:member]},
+        pending_with_role: %{status: :pending, role_id: custom_role.id}
       ]
 
       for {what, attrs} <- carried do
@@ -325,13 +327,61 @@ defmodule KilnCMS.Accounts.SiteSsoTest do
       end
     end
 
+    test "a registration on another site that carries nothing doesn't refuse, at any stage", %{
+      org: org,
+      other: other,
+      domain: domain
+    } do
+      Ash.Seed.seed!(CMS.SiteRegistration, %{org_id: other.id, approval_required: true})
+      other_admin = user!("other-admin@example.com")
+      member!(other_admin, other, :admin)
+      email = "applicant@#{domain}"
+      password = "applicant-pass-123"
+
+      {:ok, applicant} =
+        AshAuthentication.Strategy.action(
+          AshAuthentication.Info.strategy!(User, :password),
+          :register,
+          %{"email" => email, "password" => password, "password_confirmation" => password},
+          tenant: other.id
+        )
+
+      row = fn -> Accounts.get_org_membership!(applicant.id, other.id, authorize?: false) end
+      assert row.().status == :pending
+
+      # Until the address is confirmed the account is nobody's to sign in to.
+      assert {:error, :unconfirmed_account} = Admission.admit(org.id, claims(email))
+
+      magic_link = AshAuthentication.Info.strategy!(User, :magic_link)
+      {:ok, token} = AshAuthentication.Strategy.MagicLink.request_token_for(magic_link, applicant)
+      {:ok, _} = AshAuthentication.Strategy.action(magic_link, :sign_in, %{"token" => token}, [])
+
+      admitted_with_nothing = fn status ->
+        assert row.().status == status
+        assert {:ok, signed_in} = Admission.admit(org.id, claims(email))
+        assert signed_in.id == applicant.id
+        assert Scoping.effective_tier(signed_in, org.id) == :none
+        # Signing in here decides nothing there.
+        assert row.().status == status
+        signed_in
+      end
+
+      assert Scoping.effective_tier(admitted_with_nothing.(:pending), other.id) == :none
+
+      {:ok, _} = Accounts.reject_registration(row.(), actor: other_admin)
+      assert Scoping.effective_tier(admitted_with_nothing.(:rejected), other.id) == :none
+
+      {:ok, _} = Accounts.approve_registration(row.(), actor: other_admin)
+      admitted_with_nothing.(:active)
+    end
+
     test "every membership column is either weighed by the rule or known not to grant anything" do
       weighed =
         ~w(role role_id granted_role granted_role_expires_at audiences editable_types
-           readable_types field_grants field_read_grants status)a
+           readable_types field_grants field_read_grants)a
 
       grants_nothing =
-        ~w(id organization_id user_id decided_at expired_at created_account inserted_at updated_at)a
+        ~w(id organization_id user_id status decided_at expired_at created_account inserted_at updated_at)a
 
       columns = Accounts.OrgMembership |> Ash.Resource.Info.attributes() |> Enum.map(& &1.name)
 

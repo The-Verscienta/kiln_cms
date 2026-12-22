@@ -103,6 +103,7 @@ defmodule KilnCMS.Staging.Scrub do
           vapid_keys_purged: non_neg_integer(),
           social_accounts_deactivated: non_neg_integer(),
           automation_rules_disabled: non_neg_integer(),
+          media_derivations_cleared: non_neg_integer(),
           storage_credentials_scrubbed: non_neg_integer(),
           site_storages_disabled: non_neg_integer(),
           provenance_key_removed: non_neg_integer(),
@@ -257,7 +258,8 @@ defmodule KilnCMS.Staging.Scrub do
     {:tiers_deactivated, :deactivated, KilnCMS.Billing.MembershipTier},
     {:form_notify_emails_cleared, :scrubbed, KilnCMS.CMS.Form},
     {:social_accounts_deactivated, :deactivated, KilnCMS.Social.Account},
-    {:automation_rules_disabled, :deactivated, KilnCMS.Automation.Rule}
+    {:automation_rules_disabled, :deactivated, KilnCMS.Automation.Rule},
+    {:media_derivations_cleared, :scrubbed, KilnCMS.CMS.MediaItem}
   ]
 
   # What a scrubbed storage profile's access key id reads (#2973). The column
@@ -564,6 +566,23 @@ defmodule KilnCMS.Staging.Scrub do
           ]
         ),
         []
+      )
+
+    count
+  end
+
+  # Media files stay, but a poster or variants production still owes one of
+  # them (#3295) is production's work, like a queued job: the clone's hourly
+  # sweep would fetch each original and derive it again. Trashed rows too.
+  defp rewrite(:media_derivations_cleared) do
+    {count, _} =
+      Repo.update_all(
+        from(m in KilnCMS.CMS.MediaItem,
+          where:
+            not is_nil(m.derive_pending_since) or not is_nil(m.derive_attempted_at) or
+              m.derive_attempts != 0
+        ),
+        set: [derive_pending_since: nil, derive_attempted_at: nil, derive_attempts: 0]
       )
 
     count

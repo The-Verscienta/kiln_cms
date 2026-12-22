@@ -52,7 +52,10 @@ defmodule KilnCMS.CMS.UniqueValues do
 
   The lookup reads every record in scope, whatever the writer may see, so the
   error says only that the value is in use. It never names the other record —
-  that would let a writer who cannot read it learn that it exists.
+  that would let a writer who cannot read it learn that it exists. A writer
+  below editor does not know the site's private fields either: a write of
+  theirs can still put a stored private value in play (it moves the record to
+  another locale), and then the error names no field.
   """
   use Gettext, backend: KilnCMSWeb.Gettext
 
@@ -63,7 +66,7 @@ defmodule KilnCMS.CMS.UniqueValues do
   alias KilnCMS.CMS.FieldDefinition
   alias KilnCMS.CMS.Preparations.CustomFieldQuery
 
-  @type claim :: %{name: String.t(), label: String.t(), value: term()}
+  @type claim :: %{name: String.t(), label: String.t(), value: term(), named?: boolean()}
 
   @doc """
   Register the unique checks for the `unique` fields among `defs` on
@@ -72,7 +75,8 @@ defmodule KilnCMS.CMS.UniqueValues do
   Options: `all?: true` checks every unique field with a value, not only the
   ones that changed (the trash restore, whose value is unchanged but whose
   record is coming back); `kind: :restored` words the error for a value that
-  was valid when it was written (a restore, a promote, a copy).
+  was valid when it was written (a restore, a promote, a copy); `blind?: true`
+  marks a writer below editor, who is not told which private field conflicts.
   """
   @spec register(Ash.Changeset.t(), [map()], keyword()) :: Ash.Changeset.t()
   def register(changeset, defs, opts \\ []) do
@@ -226,7 +230,12 @@ defmodule KilnCMS.CMS.UniqueValues do
         value <- [Map.get(fields, def.name)],
         not blank?(value),
         all? or value != Map.get(stored, def.name) do
-      %{name: def.name, label: def.label, value: value}
+      %{
+        name: def.name,
+        label: def.label,
+        value: value,
+        named?: not (opts[:blind?] == true and Map.get(def, :private) == true)
+      }
     end
   end
 
@@ -343,6 +352,10 @@ defmodule KilnCMS.CMS.UniqueValues do
 
   # --- errors --------------------------------------------------------------------------
 
+  defp conflict(%{named?: false}, _kind) do
+    unnamed(dgettext("errors", "can't be saved: one of its values is already in use"))
+  end
+
   defp conflict(claim, :restored) do
     error(
       claim,
@@ -356,6 +369,15 @@ defmodule KilnCMS.CMS.UniqueValues do
 
   defp conflict(claim, _kind) do
     error(claim, dgettext("errors", "%{field} is already in use", field: field(claim)))
+  end
+
+  defp retry(%{named?: false}, _kind) do
+    unnamed(
+      dgettext(
+        "errors",
+        "can't be saved: another save is changing one of its values at the same time. Try again"
+      )
+    )
   end
 
   defp retry(claim, _kind) do
@@ -373,6 +395,9 @@ defmodule KilnCMS.CMS.UniqueValues do
 
   defp error(claim, message),
     do: InvalidAttribute.exception(field: :custom_fields, message: message, value: claim.name)
+
+  defp unnamed(message),
+    do: InvalidAttribute.exception(field: :custom_fields, message: message)
 
   # --- audit ----------------------------------------------------------------------------
 
@@ -414,7 +439,11 @@ defmodule KilnCMS.CMS.UniqueValues do
     """
 
     %{rows: rows} =
-      KilnCMS.Repo.query!(sql, [name, Ecto.UUID.dump!(org_id)] ++ type_args)
+      KilnCMS.Repo.query!(
+        sql,
+        [name, Ecto.UUID.dump!(org_id)] ++ type_args,
+        KilnCMS.Repo.statement_options()
+      )
 
     %{
       groups: rows |> List.first() |> then(&if(&1, do: Enum.at(&1, 3), else: 0)),

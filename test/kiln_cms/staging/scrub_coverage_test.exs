@@ -69,7 +69,6 @@ defmodule KilnCMS.Staging.ScrubCoverageTest do
     "ip_block_rules" =>
       "operator-entered block rules; the cidr column is listed in @kept_personal",
     "media_derivatives" => "content assets",
-    "media_items" => "content assets",
     "menu_items" => "site navigation",
     "menus" => "site navigation",
     "newsletter_segments" => "segment definitions; the subscribers in them are purged",

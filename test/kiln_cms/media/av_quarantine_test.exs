@@ -621,6 +621,34 @@ defmodule KilnCMS.Media.AVQuarantineTest do
       assert {:ok, _} = Storage.fetch(item.storage_key)
     end
 
+    # A strip that stored its public copy and then failed, timed out or was
+    # killed before the release left that copy behind.
+    test "reaping an upload deletes a copy an earlier strip left at its public key" do
+      editor = user(%{role: :editor})
+      item = quarantined_upload!(editor)
+      promote_by_hand(item)
+
+      capture_log(fn -> assert QuarantineReaper.reap(item) end)
+
+      assert {:error, _} = Storage.fetch(item.storage_key)
+      assert {:error, _} = Storage.fetch_private(item.storage_key)
+    end
+
+    test "refusing an upload deletes a copy an earlier strip left at its public key" do
+      editor = user(%{role: :editor})
+      item = quarantined_upload!(editor)
+      promote_by_hand(item)
+      Application.put_env(:kiln_cms, :require_av_metadata_strip, true)
+
+      capture_log(fn ->
+        assert :ok = AVStripWorker.perform(%Oban.Job{args: strip_job_args(item)})
+      end)
+
+      assert {:error, _} = CMS.get_media_item(item.id, actor: editor)
+      assert {:error, _} = Storage.fetch(item.storage_key)
+      assert {:error, _} = Storage.fetch_private(item.storage_key)
+    end
+
     # The branch a stale release on a trashed row would take, if a filter on
     # `:release_quarantine` ever made one: `:read` no longer finds the row,
     # but the trash still holds it, so nothing may be withdrawn.
@@ -655,8 +683,8 @@ defmodule KilnCMS.Media.AVQuarantineTest do
       editor = user(%{role: :editor})
       item = quarantined_upload!(editor)
       promote_by_hand(item)
-      capture_log(fn -> assert QuarantineReaper.reap(item) end)
       HookedStorage.install(%{delete: {:error, :eio}})
+      capture_log(fn -> assert QuarantineReaper.reap(item) end)
 
       log =
         capture_log(fn ->

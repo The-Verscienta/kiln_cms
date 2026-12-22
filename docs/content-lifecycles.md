@@ -455,8 +455,10 @@ rights who sends a different value gets a forbidden error, and nothing in the
 update is saved. On a draft nobody has scheduled, or on a create, they do
 nothing until someone publishes or schedules the record, so any editor may set,
 move or clear them there. Resending the value the record already has is not a
-change and is allowed. In the editor, **Scheduled unpublish at** is locked on a
-live or scheduled page for someone who may not publish. The
+change and is allowed. Which rule applies is settled when the update is written:
+if the record was published, unpublished or scheduled after it was read, the
+update is refused and nothing is saved, for admins too. In the editor,
+**Scheduled unpublish at** is locked on a live or scheduled page for someone who may not publish. The
 [policy matrix](policy-matrix.md) has the rows.
 
 ### Proposed publish dates

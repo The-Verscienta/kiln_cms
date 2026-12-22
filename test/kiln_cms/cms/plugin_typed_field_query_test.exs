@@ -46,6 +46,14 @@ defmodule KilnCMS.CMS.PluginTypedFieldQueryTest do
     )
   end
 
+  # A value written past the content actions, as an older release left it.
+  defp store!(page, name, value) do
+    KilnCMS.Repo.query!(
+      "UPDATE pages SET custom_fields = jsonb_set(custom_fields, ARRAY[$1::text], $2) WHERE id = $3",
+      [name, value, Ecto.UUID.dump!(page.id)]
+    )
+  end
+
   defp ids!(inputs, actor),
     do: inputs |> CMS.list_pages!(actor: actor) |> Enum.map(& &1.id) |> Enum.sort()
 
@@ -200,7 +208,14 @@ defmodule KilnCMS.CMS.PluginTypedFieldQueryTest do
           )
 
         word = page!(%{name => "lots"}, admin)
-        CMS.update_field_definition!(definition, %{field_type: type}, actor: admin)
+
+        CMS.update_field_definition!(definition, %{field_type: type, remove_at_most: 1},
+          actor: admin
+        )
+
+        # A retype removes the word (#3881). One that ran before it did not.
+        store!(word, name, "lots")
+
         nine = page!(%{name => 9}, admin)
         ten = page!(%{name => 10}, admin)
 

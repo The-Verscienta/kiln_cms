@@ -560,6 +560,14 @@ defmodule KilnCMS.CMS.FieldDefinition do
       # it after warning that only each record's first item is kept
       # (`Changes.ClearMultiple`).
       argument :narrow_held_list?, :boolean, default: false, allow_nil?: false
+
+      # Changing a field's type converts its stored values (#3881,
+      # `FieldRetype`). One that would lose any is refused with exact numbers
+      # (`Errors.FieldValuesWouldBeLost`) unless these allow as many: values
+      # the new type cannot hold, and values that cannot be converted back.
+      # Left out, they allow none.
+      argument :remove_at_most, :integer, constraints: [min: 0]
+      argument :rewrite_at_most, :integer, constraints: [min: 0]
     end
 
     # Moves computed fields whose formula calls `today()` to the site's new

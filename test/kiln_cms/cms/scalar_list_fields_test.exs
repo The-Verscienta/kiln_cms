@@ -436,13 +436,13 @@ defmodule KilnCMS.CMS.ScalarListFieldsTest do
       assert stored(page, field, admin) == ["2026-03-01"]
     end
 
-    test "retyping a string into a list of dates leaves its values for the converter" do
+    test "retyping a string into a list of dates makes each value a list" do
       admin = admin()
       field = define!(%{field_type: :string}, admin)
       page = page!(%{field.name => "2026-03-01"}, admin)
 
       CMS.update_field_definition!(field, %{field_type: :date, multiple: true}, actor: admin)
-      assert stored(page, field, admin) == "2026-03-01"
+      assert stored(page, field, admin) == ["2026-03-01"]
     end
   end
 

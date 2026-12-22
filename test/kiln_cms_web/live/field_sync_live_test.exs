@@ -5,13 +5,16 @@ defmodule KilnCMSWeb.FieldSyncLiveTest do
   confirmations, an apply that refuses a plan that moved, and its audit event.
   """
   use KilnCMSWeb.ConnCase, async: false
+  use Oban.Testing, repo: KilnCMS.Repo
 
+  import ExUnit.CaptureLog
   import Phoenix.LiveViewTest
 
   alias KilnCMS.Accounts
   alias KilnCMS.Accounts.User
   alias KilnCMS.CMS
   alias KilnCMS.CMS.FieldSync
+  alias KilnCMS.FixturePlugin.FieldTypes.Exploding
 
   @password "password1234!"
 
@@ -37,6 +40,29 @@ defmodule KilnCMSWeb.FieldSyncLiveTest do
   defp preview(lv, doc, name \\ "fields.json") do
     lv |> upload(doc, name) |> render_upload(name)
     lv |> form("#sync-upload-form") |> render_submit()
+    render_async(lv, 2_000)
+  end
+
+  defp flags(lv, flags) do
+    lv |> form("#sync-flags", flags) |> render_change()
+    render_async(lv, 2_000)
+  end
+
+  defp apply!(lv) do
+    lv |> element("#sync-apply") |> render_click()
+    render_async(lv, 2_000)
+  end
+
+  defp audited(admin, org) do
+    KilnCMS.Security.list_events!(actor: admin, tenant: org.id, page: [limit: 50])
+    |> Map.get(:results)
+    |> Enum.filter(&(&1.type == :org_setting_changed))
+  end
+
+  # As when the browser goes away.
+  defp leave(lv) do
+    Process.flag(:trap_exit, true)
+    GenServer.stop(lv.pid, {:shutdown, :closed})
   end
 
   defp names(admin),
@@ -100,7 +126,7 @@ defmodule KilnCMSWeb.FieldSyncLiveTest do
       assert has_element?(lv, "#sync-confirm")
       refute "rating" in names(admin)
 
-      html = lv |> element("#sync-apply") |> render_click()
+      html = apply!(lv)
       assert html =~ "Field definitions applied."
       assert "rating" in names(admin)
     end
@@ -108,13 +134,9 @@ defmodule KilnCMSWeb.FieldSyncLiveTest do
     test "a successful apply is audited with its counts", %{lv: lv, admin: admin, org: org} do
       preview(lv, rating_doc())
       lv |> element("#sync-ask-apply") |> render_click()
-      lv |> element("#sync-apply") |> render_click()
+      apply!(lv)
 
-      assert [event] =
-               KilnCMS.Security.list_events!(actor: admin, tenant: org.id, page: [limit: 50])
-               |> Map.get(:results)
-               |> Enum.filter(&(&1.type == :org_setting_changed))
-
+      assert [event] = audited(admin, org)
       assert event.metadata["setting"] == "field_definitions"
       assert event.metadata["created"] == 1
       assert event.metadata["prune"] == false
@@ -131,7 +153,7 @@ defmodule KilnCMSWeb.FieldSyncLiveTest do
         actor: admin
       )
 
-      html = lv |> element("#sync-apply") |> render_click()
+      html = apply!(lv)
       assert html =~ "changed since this preview"
       refute has_element?(lv, "#sync-confirm")
       refute html =~ "Field definitions applied."
@@ -163,22 +185,20 @@ defmodule KilnCMSWeb.FieldSyncLiveTest do
       assert html =~ "Not in the file (kept)"
       refute html =~ "Delete</span>"
 
-      lv |> form("#sync-flags", %{"prune" => "true"}) |> render_change()
+      flags(lv, %{"prune" => "true"})
       # Holding data, so deleting it is refused until data loss is allowed too.
       assert has_element?(lv, "#sync-blocked", "post.old")
       assert has_element?(lv, "#sync-ask-apply[disabled]")
       assert "old" in names(admin)
 
-      lv
-      |> form("#sync-flags", %{"prune" => "true", "allow_data_loss" => "true"})
-      |> render_change()
+      flags(lv, %{"prune" => "true", "allow_data_loss" => "true"})
 
       refute has_element?(lv, "#sync-ask-apply[disabled]")
 
       lv |> element("#sync-ask-apply") |> render_click()
       assert render(lv) =~ "You confirmed deleting fields"
       assert render(lv) =~ "You confirmed changes that drop stored values"
-      lv |> element("#sync-apply") |> render_click()
+      apply!(lv)
 
       refute "old" in names(admin)
       assert "rating" in names(admin)
@@ -192,25 +212,202 @@ defmodule KilnCMSWeb.FieldSyncLiveTest do
       lv |> element("#sync-ask-apply") |> render_click()
       assert has_element?(lv, "#sync-confirm")
 
-      lv |> form("#sync-flags", %{"allow_data_loss" => "true"}) |> render_change()
+      flags(lv, %{"allow_data_loss" => "true"})
       refute has_element?(lv, "#sync-confirm")
 
       lv |> element("#sync-ask-apply") |> render_click()
-      lv |> element("#sync-apply") |> render_click()
+      apply!(lv)
       assert "old" in names(admin)
     end
 
     test "a new file starts with both confirmations off", %{lv: lv} do
       preview(lv, rating_doc())
 
-      lv
-      |> form("#sync-flags", %{"prune" => "true", "allow_data_loss" => "true"})
-      |> render_change()
+      flags(lv, %{"prune" => "true", "allow_data_loss" => "true"})
 
       preview(lv, rating_doc())
 
       refute has_element?(lv, "#sync-flags input[name=prune][checked]")
       refute has_element?(lv, "#sync-flags input[name=allow_data_loss][checked]")
+    end
+  end
+
+  describe "a file that changes a field's type (#3881)" do
+    setup %{admin: admin} do
+      field =
+        CMS.create_field_definition!(
+          %{content_type: :post, name: "rating", label: "Rating", field_type: :string},
+          actor: admin
+        )
+
+      %{field: field}
+    end
+
+    defp rated!(admin, value) do
+      CMS.create_post!(
+        %{
+          title: "T",
+          slug: "fs-#{System.unique_integer([:positive])}",
+          custom_fields: %{"rating" => value}
+        },
+        actor: admin
+      )
+    end
+
+    defp type_of(field), do: CMS.get_field_definition!(field.id, authorize?: false).field_type
+
+    defp retyped_to(type), do: put_in(rating_doc(), type_path(), type)
+
+    defp type_path, do: ["owners", Access.at(0), "fields", Access.at(0), "field_type"]
+
+    # Holds a conversion, or its count, at each value until the test lets it go.
+    defp hold_casts do
+      test = self()
+
+      Process.put(Exploding.cast_key(), fn value ->
+        send(test, {:casting, self()})
+
+        receive do
+          :go -> {:ok, value}
+        end
+      end)
+    end
+
+    test "applies without a flag when nothing is lost", %{lv: lv, admin: admin, field: field} do
+      post = rated!(admin, "5")
+      preview(lv, rating_doc())
+      refute has_element?(lv, "#sync-blocked")
+      assert type_of(field) == :string
+
+      lv |> element("#sync-ask-apply") |> render_click()
+      assert apply!(lv) =~ "Field definitions applied."
+      assert type_of(field) == :integer
+      assert CMS.get_post!(post.id, authorize?: false).custom_fields == %{"rating" => 5}
+    end
+
+    test "shows what it would lose, and applies once that is allowed", ctx do
+      %{lv: lv, admin: admin, field: field} = ctx
+      for value <- ["five", "six", "007"], do: rated!(admin, value)
+      preview(lv, rating_doc())
+
+      assert has_element?(lv, "#sync-blocked", "2 values can't be converted and will be removed.")
+      assert has_element?(lv, "#sync-blocked", "1 value will be changed for good")
+      assert has_element?(lv, "#sync-blocked", "3 documents are affected.")
+      assert has_element?(lv, "#sync-ask-apply[disabled]")
+
+      flags(lv, %{"allow_data_loss" => "true"})
+      assert type_of(field) == :string
+      lv |> element("#sync-ask-apply") |> render_click()
+
+      # Counted again before it is written: more to lose is another plan.
+      rated!(admin, "seven")
+      assert apply!(lv) =~ "changed since this preview"
+      render_async(lv, 2_000)
+      assert has_element?(lv, "#sync-blocked", "3 values can't be converted")
+      assert type_of(field) == :string
+
+      lv |> element("#sync-ask-apply") |> render_click()
+      assert apply!(lv) =~ "Field definitions applied."
+      assert type_of(field) == :integer
+    end
+
+    test "one that can't be counted says why, and has no apply", ctx do
+      %{lv: lv, admin: admin, field: field} = ctx
+      rated!(admin, "sentinel")
+      Process.put(Exploding.cast_key(), fn value -> raise ArgumentError, "bad #{value}" end)
+
+      log =
+        capture_log(fn ->
+          preview(lv, retyped_to("exploding"))
+          flags(lv, %{"allow_data_loss" => "true"})
+        end)
+
+      assert has_element?(lv, "#sync-errors", "can't be told")
+      assert has_element?(lv, "#sync-ask-apply[disabled]")
+      refute render(lv) =~ "sentinel"
+      refute log =~ "sentinel"
+
+      render_click(lv, "ask_apply", %{})
+      refute has_element?(lv, "#sync-confirm")
+      render_click(lv, "apply", %{})
+      render_async(lv, 2_000)
+      assert type_of(field) == :string
+    end
+
+    test "says it is at work, and takes no second press meanwhile", ctx do
+      %{lv: lv, admin: admin, field: field} = ctx
+      rated!(admin, "5")
+      preview(lv, retyped_to("exploding"))
+      lv |> element("#sync-ask-apply") |> render_click()
+
+      hold_casts()
+      lv |> element("#sync-apply") |> render_click()
+      assert_receive {:casting, task}, 2_000
+      assert has_element?(lv, "#sync-applying")
+      assert has_element?(lv, "#sync-preview[inert]")
+      refute has_element?(lv, "#sync-confirm")
+
+      render_click(lv, "apply", %{})
+      render_change(lv, "flags", %{"prune" => "true"})
+      render_click(lv, "ask_apply", %{})
+      refute has_element?(lv, "#sync-confirm")
+
+      # Once for the count, once for the conversion, and no more.
+      send(task, :go)
+      assert_receive {:casting, ^task}, 2_000
+      send(task, :go)
+      assert render_async(lv, 2_000) =~ "Field definitions applied."
+      refute_received {:casting, _pid}
+      refute has_element?(lv, "#sync-job p")
+      assert type_of(field) == :exploding
+    end
+
+    test "leaving the page does not stop an import, nor what follows it", ctx do
+      %{lv: lv, admin: admin, field: field, org: org} = ctx
+      post = admin |> rated!("5") |> CMS.publish_post!(%{}, actor: admin)
+      KilnCMS.DataCase.drain_oban()
+      preview(lv, retyped_to("exploding"))
+      lv |> element("#sync-ask-apply") |> render_click()
+      generation = KilnCMS.Cache.head_generation(org.id)
+
+      hold_casts()
+      lv |> element("#sync-apply") |> render_click()
+      assert_receive {:casting, task}, 2_000
+      assert has_element?(lv, "#sync-applying", "You can leave this page")
+      leave(lv)
+
+      done = Process.monitor(task)
+      send(task, :go)
+      assert_receive {:casting, ^task}, 2_000
+      send(task, :go)
+      assert_receive {:DOWN, ^done, _, _, :normal}, 5_000
+
+      assert type_of(field) == :exploding
+      assert_enqueued(worker: KilnCMS.Firing.FireWorker, args: %{"id" => post.id})
+      refute KilnCMS.Cache.head_generation(org.id) == generation
+      assert [%{metadata: %{"updated" => 1}, actor_id: actor}] = audited(admin, org)
+      assert actor == admin.id
+    end
+
+    # Called by hand, as in `KilnCMSWeb.FieldDefinitionRetypeTest`.
+    test "a task that stops is reported", %{lv: lv} do
+      preview(lv, rating_doc())
+      %{socket: socket} = :sys.get_state(lv.pid)
+
+      for stopped <- [{:exit, :killed}, {:ok, :stopped}] do
+        job = {:preview, make_ref()}
+        asked = Phoenix.Component.assign(socket, :job, job)
+
+        assert {:noreply, %{assigns: assigns}} =
+                 KilnCMSWeb.FieldSyncLive.handle_async(job, stopped, asked)
+
+        assert {assigns.job, assigns.preview} == {nil, nil}
+        assert assigns.file_error =~ "The preview stopped before it finished."
+
+        # An answer to a preview that was replaced.
+        assert {:noreply, ^asked} =
+                 KilnCMSWeb.FieldSyncLive.handle_async({:preview, make_ref()}, stopped, asked)
+      end
     end
   end
 

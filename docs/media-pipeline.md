@@ -47,36 +47,151 @@ Variants are made by `KilnCMS.Media.VariantWorker`, and a video's or audio
 file's duration and poster by `KilnCMS.Media.AVWorker` (see "Duration and
 poster frames" under [Video and audio](#video-and-audio-494)). Both run on
 the `:media` Oban queue after upload and read the original back from
-storage. What they do when that read fails depends on why (#3066):
+storage. What they do when that read fails depends on why (#3066, #3295):
 
-- **The original is definitely gone** (`KilnCMS.Storage.not_found?/1`: the
-  Local adapter's `:enoent`, an S3 `404`, a `:not_found` from an image backend
-  or plugin store). There is nothing to derive from, so the job completes and
-  logs a warning: "Variant processing for media (id): original unreadable
-  (…); nothing to derive." or "A/V processing for media (id): original
-  unreadable (…); nothing to probe."
-- **Any other failure** (an object-store timeout or `5xx`, an S3 `403`, a
-  full temp disk). The job logs "… could not read its original (…); will
-  retry." and fails, so Oban retries it. Both workers allow 3 attempts,
-  spread over about a minute by Oban's default backoff; after the third, Oban
-  discards the job. Each failed attempt is an Oban job error, so error
-  tracking (Sentry, when configured) records it.
+- **The file is gone, and the store is there.** There is nothing to derive
+  from, so the job completes and logs a warning: "Variant processing for media
+  (id): original unreadable (…); nothing to derive." or "A/V processing for
+  media (id): original unreadable (…); nothing to probe." A store says so with
+  an S3 `404` whose code is `NoSuchKey`, a `:not_found` from an image backend
+  or a storage adapter of your own, or, on the Local adapter, a missing file
+  in a directory that holds other files.
+- **Anything else.** An object-store timeout or `5xx`, an S3 `403`, a full
+  temp disk, a bucket that doesn't exist, a `404` that doesn't say what is
+  missing, or a Local media directory that is missing or empty, as a mount
+  point is when its volume isn't mounted. The job logs "… could not read its
+  original (…); will retry." and fails, so Oban retries it.
 
-Until this release, a failed read from the operator's or a site's store
-completed the job silently, and the item was left with no dimensions and no variants, or
-no duration and no poster.
+A result that can't be stored, a full disk while encoding and an ffmpeg run
+that hits its time limit are retried the same way. Each logs its own warning
+that ends in "will retry." An image the encoder refuses, or a file ffprobe
+can't read, is finished: trying again would give the same answer.
 
-A discarded job is not re-run automatically. For an image, run
-`mix kiln.media.regenerate_variants` (or **Regenerate variants** on `/media`)
-once storage is healthy: an image with no variants and no recorded width
-counts as missing, so the default run picks it up. An A/V item has no such
-command; its probe runs again only when it is un-gated (see "Gating A/V"
-under [Video and audio](#video-and-audio-494)), so pick a poster by hand on
-the block or upload the file again.
+Both workers allow 3 attempts, spread over about a minute by Oban's default
+backoff. After the third, Oban discards the job, and the
+[sweep](#after-a-storage-outage) takes over. Each failed attempt is an Oban
+job error, so error tracking (Sentry, when configured) records it.
+
+Kiln can't recognize one case: a mount point that was written to while its
+volume was away. The directory then holds files, so an original that is only
+on the missing volume reads as gone, and the item is finished without its
+poster or variants. Mount the volume, then [ask again by
+hand](#process-media-again-by-hand).
 
 `VariantWorker` reads nothing for an item whose audience is not `:public`: its
 original is in private storage, so there is nothing at its public key, and a
 public variant would publish what the gate withholds. The job completes.
+
+### After a storage outage
+
+Kiln records on the item itself that it still needs its poster, duration or
+variants: at upload, after a rotate, a flip or a moved focal point, when a
+video is made public again, and for a bulk run. The record is cleared only
+when a job finishes, so an outage that outlasts the job's attempts doesn't
+lose the work (#3295). Nobody has to do anything once storage is back.
+
+`KilnCMS.Media.DeriveSweepWorker` runs at 35 minutes past each hour
+([`KILN_MEDIA_DERIVE_SWEEP_CRON`](environment-variables.md)) on the
+`media_maintenance` queue. Each run:
+
+1. **Checks each store that has items waiting**, with a one-byte read and 10
+   seconds to answer. The items of a store that doesn't answer wait for the
+   next run, and no attempt is counted. An image backend is not checked; its
+   items go straight to step 2.
+2. **Queues up to 50 items per site** on the `:media` queue, at the lowest
+   priority, those waiting longest since their last attempt first. An item is
+   left to its own job for the first hour, and skipped while a job for it is
+   waiting or running.
+
+An item that keeps failing is tried again after 1 hour, then 2, 4, 8, 16 and
+from then on every 24. A trashed item is not tried until it is restored, and a
+[quarantined upload](#the-deferred-strip-behind-a-quarantine-1122) not until
+its metadata strip releases it.
+
+**When it gives up.** An item is given up on once an attempt made 32 days or
+more after it was asked for has also failed. One error in the log then names the
+item, and Kiln stops asking until something asks again. An item whose store
+doesn't answer can't be attempted, so it is never given up on: it waits for as
+long as the store is away, and the sweep's warning repeats on every run.
+
+Each run also deletes what a killed job left in the temp directory of the node
+it runs on: `kiln-av-<uuid>`, `kiln-variant-<uuid>`, `kiln-encode-<uuid>` and
+`kiln-poster-<uuid>` files that nothing has written to for a day.
+
+What the log lines mean, and what to do:
+
+| Log line | What to do |
+| --- | --- |
+| "Media derive sweep: (store) did not answer (…); its items wait for the next run." (warning) | Bring the store back. The brackets hold the reason: `timeout`, `HTTP 503`, or "no such bucket, or an empty directory", which means a volume that isn't mounted or a wrong bucket name. The line repeats every run until the store answers. |
+| "Media (id) ((filename)) of site (id) has been waiting for its poster, duration or variants since (time) and is given up on after (n) more attempt(s). …" (error) | Fix the store the line names, then [ask again by hand](#process-media-again-by-hand). |
+| "Media (id): the file (key) in (store) is no longer used but could not be deleted (…). It stays there until it is deleted by hand." (warning) | Delete that key from that store. No item uses the file and nothing deletes it later. |
+| "Media (id): recording its derived files failed, and whether its row lists them could not be checked (…). …", or "changing its audience failed, and whether its row names the copy (key) in (store) could not be checked (…). …" (warning) | The database went away during the write. Once it is back, check whether the item still uses each key the line names, and delete the ones it doesn't from that store. |
+| "Media (id): could not record that it needs deriving (…). Its job is still queued, but nothing asks again if that job fails." (warning) | Nothing, unless the item ends up without its poster, duration or variants. Then ask again by hand. |
+| "media derive sweep failed for site (id): …" (error) | The other sites were still swept. The job fails too, naming the sites, and the next run tries again. If it repeats, the message says what is wrong. |
+
+The store is named as "the operator's store", "the site's own store (storage
+profile (id), site (id))" or "the image backend (name)", followed by "public
+copy" or "private copy". On the operator's S3 storage those are `S3_BUCKET`
+and `S3_PRIVATE_BUCKET`; on the Local adapter, the public and private
+directories.
+
+The recovered poster and duration show in the media library. A video or audio
+block takes the duration when the item is chosen, so a block placed before the
+recovery has none until the item is chosen again.
+
+### Process media again by hand
+
+The sweep knows only the items that asked since the upgrade that added it
+(#3295). Ask by hand for the rest: items uploaded before that upgrade, items
+the sweep gave up on, and audio and video processed while ffmpeg wasn't
+installed (a run without ffmpeg counts as finished).
+
+**Audio and video.**
+
+1. Check that storage answers and that the nodes that run the `:media` queue
+   have ffmpeg.
+2. Run the command for the default site:
+
+   ```bash
+   mix kiln.media.reprocess_av
+   ```
+
+   On a release, which has no `mix`:
+
+   ```bash
+   bin/kiln_cms rpc 'KilnCMS.Release.reprocess_av()'
+   ```
+
+   It prints what it did:
+
+   ```
+   Enqueued 3 of 3 audio/video item(s) missing a duration or a poster (41 scanned) in org 00000000-0000-0000-0000-000000000001. Watch the :media queue.
+   ```
+
+3. With several sites, run it for each one, with `--org <uuid>`, or on a
+   release for all of them at once:
+
+   ```bash
+   bin/kiln_cms rpc 'Enum.each(KilnCMS.Accounts.list_org_ids(), &KilnCMS.Release.reprocess_av(org: &1))'
+   ```
+
+It picks every audio or video item with no duration, and every public video
+with no poster. An item that has both is left alone, and a poster an item
+already has is never replaced. The second number in the report can be higher
+than the first: an item with a job already waiting is not queued twice.
+
+- "ffprobe or ffmpeg is not installed on this node. …" is a warning. The jobs
+  are queued anyway, and add nothing unless the node that runs them has both.
+- "This needs the running application …": you used `eval`. Use `rpc`.
+- A file that never yields a duration or a poster is queued again on every
+  run, so don't put the command on a schedule.
+
+**Images.** Run `mix kiln.media.regenerate_variants`
+([Bulk regeneration](#bulk-regeneration)), which picks up an image that never
+got its variants. Two kinds need `--all`: a GIF, and an image that was rotated,
+flipped or given a new focal point, because it still has its earlier variants
+and so counts as done. **Regenerate variants** on `/media` always does all of
+the site's images, and is the way to do it on a release.
 
 ## Modern formats (#473)
 
@@ -708,18 +823,19 @@ of that happens on the request:
    - **The strip fails for a standing reason** (no ffmpeg, a container that
      can't be remuxed): under `REQUIRE_AV_METADATA_STRIP=true` the upload is
      **refused**: an error naming the item is logged, the row is purged, and
-     only then is the private blob deleted. If the purge fails, the blob is
-     kept with its row and the job fails, so Oban redoes the refusal. Without
-     `REQUIRE_AV_METADATA_STRIP` the upload is promoted as it arrived, with
-     the same `:warning`.
+     only then are its files deleted: the private blob, and any copy an
+     earlier attempt stored at the public key. If the purge fails, the files
+     are kept with their row and the job fails, so Oban redoes the refusal.
+     Without `REQUIRE_AV_METADATA_STRIP` the upload is promoted as it
+     arrived, with the same `:warning`.
 5. `KilnCMS.Media.QuarantineReaper` (hourly, `KILN_MEDIA_QUARANTINE_REAPER_CRON`)
    removes any item still quarantined after `KILN_MEDIA_QUARANTINE_MAX_AGE_HOURS`
    (24): a strip job that was never queued or never succeeded, retries
    included, must not leave a private blob and a permanently held row. It
-   purges the row first and deletes the private blob only when the purge
-   succeeds (#2835). A purge that fails or is refused (the strip released
-   the item after the reaper listed it) leaves the blob alone, and the item
-   is not counted as reaped.
+   purges the row first, and deletes the private blob and any copy at the
+   public key only when the purge succeeds (#2835). A purge that fails or is
+   refused (the strip released the item after the reaper listed it) leaves
+   the files alone, and the item is not counted as reaped.
 
    The reaper also leaves alone an item whose strip job is **executing right
    now and started within the last 2 hours 15 minutes** (#3068): the strip's
@@ -736,21 +852,23 @@ of that happens on the request:
    If the row is purged anyway while the strip runs (by a sweep that checked
    just before the strip started, or from the media trash), the strip has
    already stored its copy at the public key, and its release comes back
-   stale. It then checks whether
-   any row with the item's id is left, trashed included. If none is, it
-   deletes the public copy and the private upload, and logs "Media (id) was
-   purged while its strip ran; withdrew the copy at its public key (key)."
-   Before this, that copy stayed public at a URL nothing recorded. A row
-   that still exists keeps both blobs. Nothing retries a withdraw, so a
-   failure is logged with the key for you to act on:
+   stale. It then checks whether the item's row, trashed included, still
+   names that key. If it does, both files stay. If it doesn't, because the
+   row is gone or because the item was released and then moved to another key
+   (gating it does that), the strip deletes the public copy and the private
+   upload, and logs "Media (id) was purged while its strip ran; withdrew the
+   copy at its public key (key)." Nothing retries a withdraw, so a failure is
+   logged with the key for you to act on:
    - "Media (id) was purged while its strip ran, and the copy at its public
      key (key) could not be deleted (…). It stays public until it is deleted
-     by hand." Delete that key from the item's **public** store.
+     by hand from (store)." Delete that key from the **public** store it names.
    - "Media (id)'s release was stale, and whether its row still exists could
      not be checked (…). Its public copy (key) will not be cleaned up
      automatically; …" Check whether the item is still in the media library
-     or its trash; if it isn't, delete that key from its public store.
-   - "Purged media (id) left its private blob (key) behind: …" See below.
+     or its trash under that key; if it isn't, delete the key from its public
+     store.
+   - "Purged media (id) left its private blob (key) behind in (store): …" See
+     below.
 
 If a private blob delete fails *after* a successful purge, the blob has no
 row and nothing deletes it later: see
@@ -874,7 +992,8 @@ that raised or timed out could, so a `TMPDIR` that filled up over time on
 an older release may hold such files. A stripped copy can still be in use
 while a deferred strip stores it, for up to that job's 2-hour limit, so
 delete only `kiln-poster-*` and `kiln-avstrip-*` files more than three hours
-old.
+old. The hourly [sweep](#after-a-storage-outage) deletes `kiln-poster-*` files
+after a day by itself, on the node it runs on, but never `kiln-avstrip-*`.
 
 ### Gated documents
 
@@ -927,12 +1046,12 @@ the key: see
 A private blob whose row is gone is an orphan: it is never served (private
 storage has no URL), but it takes space and holds a file someone deleted.
 Kiln deletes a private blob when the row that recorded it goes, on three
-paths, and each logs the key when that delete fails:
+paths, and each logs the key and the store when that delete fails:
 
 | Log line (`:error`) | Written by |
 | --- | --- |
-| "Reaped media (id) left its private blob (key) behind: …" | the quarantine reaper (step 5 of the deferred strip) |
-| "Purged media (id) left its private blob (key) behind: …" | the strip's refusal (step 4), **Delete permanently** in the media trash, and a strip that withdrew its copy (step 5) |
+| "Reaped media (id) left its private blob (key) behind in (store): …" | the quarantine reaper (step 5 of the deferred strip) |
+| "Purged media (id) left its private blob (key) behind in (store): …" | the strip's refusal (step 4), **Delete permanently** in the media trash, and a strip that withdrew its copy (step 5) |
 
 A quarantined item that is moved to the trash is hidden from both the strip
 job and the reaper, which read only rows outside the trash. **Delete
@@ -974,11 +1093,14 @@ releases before these paths deleted them, and the copy a gating change
 leaves when its transaction rolls back. Nothing logs the last two.
 
 **To remove an orphan**, search the error log for the two lines above, take
-the key, and delete it from that item's private store: `priv/private_uploads`
-on the Local adapter, the `S3_PRIVATE_BUCKET` bucket, or, for an item kept in
-a site's bucket, that site's private bucket. The line names the key but not
-the store, so on a deployment with per-site buckets check each in turn. The
-key is a fresh UUID and its row is gone, so nothing else uses it.
+the key, and delete it from the store the line names. "The operator's store,
+private copy" is the private directory on the Local adapter
+(`priv/private_uploads`, or `private` under `KILN_MEDIA_ROOT`), or the
+`S3_PRIVATE_BUCKET` bucket. "The site's own store (storage profile (id), site
+(id)), private copy" is the private bucket of that storage profile. The key is
+a fresh UUID and its row is gone, so nothing else uses it. Lines logged before
+the store was named (#3295) give only the key: with per-site buckets, check
+each in turn.
 
 If a need is ever measured, the safer design is record-based: when a delete
 fails, record the key in a table, and let a job retry it after checking that
@@ -1073,7 +1195,9 @@ video's intrinsic dimensions, and a poster frame taken one second in.
 your image (`apk add ffmpeg` / `apt-get install -y ffmpeg`) to get those
 three things. Without it every step no-ops: the upload still stores and still
 plays, it simply has no duration and no generated poster, and an editor picks
-a poster image by hand — which the `video` block supports either way.
+a poster image by hand — which the `video` block supports either way. After
+installing ffmpeg, run `mix kiln.media.reprocess_av` for the items uploaded
+without it ([Process media again by hand](#process-media-again-by-hand)).
 
 Note that ffprobe writes `width`/`height` for a video exactly as libvips does
 for an image, so **`width` alone does not mean "this is an image"** anywhere

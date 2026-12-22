@@ -65,5 +65,9 @@ defmodule KilnCMS.CMS.FieldTypes.Slug do
 
   defp message,
     do:
-      "must contain letters or digits, and be at most #{@max_length} characters once made URL-safe"
+      dgettext(
+        "errors",
+        "must contain letters or digits, and be at most %{max} characters once made URL-safe",
+        max: @max_length
+      )
 end

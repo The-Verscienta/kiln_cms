@@ -20,13 +20,17 @@ defmodule KilnCMS.CMS.Errors.FieldValuesNotSynced do
     "could not sync (#{operation} records): #{describe(reason)}; nothing was changed"
   end
 
-  defp describe(:unresolved), do: "the content type no longer resolves"
-  defp describe(:unreadable), do: "the field registry could not be read"
+  @doc false
+  # Why the values could not be reached or rewritten, as a sentence. Shared with
+  # a plan of the change (`Changes.SyncFieldValues.loss/2`).
+  def describe(:unresolved), do: "the content type no longer resolves"
+  def describe(:gone), do: "the field it belongs to is gone"
+  def describe(:unreadable), do: "the field registry could not be read"
 
-  defp describe(:too_deep),
+  def describe(:too_deep),
     do: "the item path is deeper than flexible fields nest, so no statement can address its items"
 
-  defp describe(reason) when is_binary(reason), do: reason
-  defp describe(%{__exception__: true} = reason), do: Exception.message(reason)
-  defp describe(reason), do: inspect(reason)
+  def describe(reason) when is_binary(reason), do: reason
+  def describe(%{__exception__: true} = reason), do: Exception.message(reason)
+  def describe(reason), do: inspect(reason)
 end

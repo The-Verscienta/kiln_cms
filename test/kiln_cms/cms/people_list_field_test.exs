@@ -131,7 +131,7 @@ defmodule KilnCMS.CMS.PeopleListFieldTest do
       assert Exception.message(error) =~ "item 2 must be a person on this site"
     end
 
-    test "text left by a retype from a text field is checked, not held over", ctx do
+    test "text is removed by a retype to people, and checked when it is sent again", ctx do
       field =
         CMS.create_field_definition!(
           %{content_type: :post, name: "reviewers", label: "Reviewers", field_type: :string},
@@ -144,8 +144,14 @@ defmodule KilnCMS.CMS.PeopleListFieldTest do
           actor: ctx.admin
         )
 
-      CMS.update_field_definition!(field, %{field_type: :user, multiple: true}, actor: ctx.admin)
+      CMS.update_field_definition!(
+        field,
+        %{field_type: :user, multiple: true, remove_at_most: 1},
+        actor: ctx.admin
+      )
+
       post = CMS.get_post!(post.id, actor: ctx.admin)
+      refute Map.has_key?(post.custom_fields, "reviewers")
 
       assert {:error, error} =
                CMS.update_post(

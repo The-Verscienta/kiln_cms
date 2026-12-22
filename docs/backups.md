@@ -40,7 +40,7 @@ data or capability:
 |---|---|---|
 | **Database** | Postgres (`DATABASE_URL`) — all content, versions, the event log, fired artifacts, Oban jobs, orgs/users, form submissions, webhook config, mail settings incl. the **encrypted DKIM private key** | `backup.sh db` → verified `pg_dump -Fc` |
 | **Media** | Local adapter: the uploads root (originals + variants). S3 adapter (`S3_BUCKET` set): the bucket | Local: `backup.sh media` and the in-app **Back up now** both → one `tar.gz`, or several independent `tar.gz` parts for a library bigger than 400 MB ([below](#media-backups-in-parts-2218)). S3/R2: provider-side (below) |
-| **Secrets/env** | Coolify environment variables — above all **`SECRET_KEY_BASE`**, plus `DATABASE_URL`, S3 creds, OIDC/SMTP config, rclone's configuration, and where each [backup destination](#send-backups-to-several-destinations) writes with its credentials | Manual: keep a copy in your password manager, refreshed whenever an env var or a destination changes |
+| **Secrets/env** | Coolify environment variables — above all **`SECRET_KEY_BASE`**, plus `DATABASE_URL`, S3 creds, OIDC/SMTP config, rclone's configuration, the [backup encryption key](#encrypting-backups) when one is set (a key file, or a key kept offline, isn't in the environment: copy it separately), and where each [backup destination](#send-backups-to-several-destinations) writes with its credentials | Manual: keep a copy in your password manager, refreshed whenever an env var or a destination changes |
 
 > **`SECRET_KEY_BASE` is part of the backup.** `KilnCMS.Keys.Vault` encrypts
 > database-stored key material (e.g. the DKIM private key) with a key **derived
@@ -55,6 +55,12 @@ data or capability:
 > and the held accounts need approving before you reopen. Replacing
 > it deliberately is its own procedure, with its own losses — the
 > `SECRET_KEY_BASE` section of [`secrets-rotation.md`](secrets-rotation.md).
+
+> **So is the backup encryption key, once you set one.** An
+> [encrypted backup](#encrypting-backups) opens only with a key it was
+> encrypted to, and the backup doesn't contain it. A key kept only on the
+> server is lost with the server, and every backup encrypted to it alone
+> goes too.
 
 Not needed in backups: fired artifacts and search indexes are *derived* state —
 they restore with the DB anyway, and can always be rebuilt (`mix kiln.refire_all`,
@@ -1471,8 +1477,8 @@ elements are `#backup-headline-freshness-<id>` on the Backups page and
 ### The app path and the shell path share one format
 
 The in-app backup (`KilnCMS.Backups.Steps`) runs the same `pg_dump --format=custom --no-owner
---no-privileges`, writes to the same `db/kiln-db-<stamp>.dump` under the same
-`$BACKUP_DIR`, uses the same `.partial`-then-rename discipline (the app's
+--no-privileges`, writes to the same `db/kiln-db-<stamp>.dump` (`.dump.age` when
+[backups are encrypted](#encrypting-backups)) under the same `$BACKUP_DIR`, uses the same `.partial`-then-rename discipline (the app's
 temporary names also carry its step's job and attempt,
 [below](#temporary-files-and-the-trash-directories)), and verifies with
 the same `pg_restore --list` / `tar -tzf`. `backup.sh verify` and `restore.sh`
@@ -3300,9 +3306,10 @@ the form instead. The scheduler's own writes on the schedule, such as
 claiming a window, don't count as a change.
 
 **If your platform admin role ends while the tab is open** (you were demoted,
-or a time-limited grant expired), your next click on either Backups tab, or
-the Schedule tab's minute refresh, takes you to the access-denied page;
-nothing is read or changed first.
+or a time-limited grant expired), the page goes to the access-denied page by
+itself, without waiting for a click. Nothing more is read or changed first, and
+a schedule you were editing is not saved. See
+[What happens to an open page when a temporary role ends](account-administration.md#what-happens-to-an-open-page-when-a-temporary-role-ends).
 
 **What can go wrong:**
 
@@ -3953,7 +3960,8 @@ optional, see [environment-variables.md](environment-variables.md)):
 
 **Names.** A set of two or more parts is `kiln-media-<stamp>.part01.tar.gz`,
 `.part02.tar.gz`, and so on: two digits, widening to three past 99. A set that
-needs only one part keeps the legacy `kiln-media-<stamp>.tar.gz`.
+needs only one part keeps the legacy `kiln-media-<stamp>.tar.gz`. With
+[backup encryption](#encrypting-backups) on, each name ends in `.age`.
 
 **What is and is not in the set**
 
@@ -4056,6 +4064,10 @@ What can go wrong when you click **Resume**:
 | "That backup can't be resumed: the files it had written are gone." | Its `.work/<stamp>/` is not on this server (swept, deleted, or on another host). |
 | "That backup can't be resumed." | Anything else, for example a malformed stamp. |
 
+A resume is also refused, on the row rather than at the click, when backup
+encryption is set differently from when the backup started
+([When encryption stops a backup](#when-encryption-stops-a-backup)).
+
 A resume reuses a part only if its recorded SHA-256 still matches the file on
 disk; anything else is rebuilt. The file list is the one frozen by the first
 attempt. A resumed set can therefore mix times (some parts from the first
@@ -4081,7 +4093,10 @@ the free space where they are about to write (`df -Pk` on `BACKUP_DIR/db` or
 `BACKUP_DIR/media`; the app also checks `.work/`, where its lists are)
 against an estimate plus 10% plus a 256 MB margin. The dump's estimate is the
 size of the newest earlier dump (0 for a first backup); the media's is the
-uncompressed input size of the parts still to archive. Too little room fails
+uncompressed input size of the parts still to archive. With
+[backup encryption](#encrypting-backups) on, the dump's estimate is doubled
+and the media's grows by its largest part, since a file and its encrypted
+copy are on disk together for a while. Too little room fails
 the run at once, with no retries, naming the free space and what was needed:
 free up space, or point `BACKUP_DIR` at a larger disk. If `df` can't be read,
 the run warns and goes ahead.
@@ -7052,7 +7067,9 @@ server's `BACKUP_DIR`.
    **Incomplete set**.
 3. Click a file. The page says "Your download is starting. The link works for
    one minute.", and the browser saves the file under its own name, for
-   example `kiln-db-20261107-031700.dump`. The Backups page stays open.
+   example `kiln-db-20261107-031700.dump`. The Backups page stays open. An
+   [encrypted backup](#encrypted-backup-files)'s files download still
+   encrypted, with `.age` at the end of the name: opening one needs its key.
 4. Repeat for each file you need. **Take the checksum file with the parts of a
    media set**: `restore.sh` stops on a `.partNN` set without its sidecar, and
    checks that the sidecar lists exactly the parts present
@@ -7381,6 +7398,8 @@ A backup goes to at most 16 keys: the recipients given, each counted once,
 plus the server key's own in key mode. More stops the boot (and
 `scripts/backup.sh`), since a backup records at most 16 key ids.
 
+<a id="before-you-turn-encryption-on"></a>
+
 #### Before you turn encryption on
 
 - **Every node runs this release.** A node on an older release ignores the
@@ -7390,6 +7409,9 @@ plus the server key's own in key mode. More stops the boot (and
   end cancels them, writing nothing), so an encrypted backup is never
   finished in plaintext. Upgrade every node, then set the variables, and
   don't resume an encrypted backup from an older node.
+  If you may have to go back, read
+  [Roll back to a release that writes plaintext backups](#roll-back-to-a-release-that-writes-plaintext-backups)
+  first.
 - **Every host that runs `scripts/backup.sh` has `age` 1.3 or later and
   `age-keygen` on `PATH`**, installed as in step 1 of
   [Restoring an encrypted backup](#restoring-an-encrypted-backup). With a
@@ -7410,6 +7432,8 @@ plus the server key's own in key mode. More stops the boot (and
   ran at about 344 MiB/s for a 1 GiB file; measure on your own hardware
   with a **Back up now**. Before migrations, encrypting counts against the
   same `BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES` as the dump.
+
+<a id="turn-encryption-on"></a>
 
 #### Turn encryption on
 
@@ -7466,6 +7490,97 @@ with shell access to each server.
 A backup that is already running when you change the setting keeps what it
 started with. One that stopped part way and is resumed after the change is
 refused (below): start a fresh backup instead.
+
+<a id="change-a-backup-encryption-key"></a>
+
+#### Change a backup encryption key
+
+Change the server's key when someone who could read it leaves, when it may
+have leaked, or on whatever schedule your policy sets. Kiln never re-encrypts
+a backup, so **each old backup still needs the key it was encrypted to**.
+
+Starting point: encryption is on, no backup is running, and none is waiting
+to be resumed (a resume after the change is refused).
+
+1. On a machine you trust, make the new key:
+
+   ```bash
+   age-keygen -pq -o backup-key-2027.txt
+   ```
+
+2. Store the old key with your recovery secrets if it isn't there already,
+   labeled with the dates it was in use. Keep it until the last backup
+   encrypted to it is gone, off-site copies included.
+3. Put the new key on every node **as a new file** beside the old one,
+   readable only by the user Kiln runs as, and point
+   `BACKUP_ENCRYPTION_KEY_FILE` at it. Don't overwrite the old file: the app
+   reads its key at boot, so until the restart it would go on encrypting to
+   the old key while the file already held the new one.
+4. Change cron's line the same way. `scripts/backup.sh` reads the variable on
+   every run, so its next backup uses the new key.
+5. Restart every node, then open **Backups → Settings**. **Encryption key
+   (can restore)** shows a new short id.
+6. Click **Back up now**, then check the new backup:
+
+   ```bash
+   bin/backup verify <new stamp>
+   ```
+
+   Its `decrypt` line names the new short id. An older backup now fails with
+   `wrong_key` unless you name the key it needs:
+
+   ```bash
+   bin/backup verify <old stamp> --identity-file /root/backup-key-2026.txt
+   ```
+
+7. Remove the old key file from the server. To restore an older backup, give
+   the old key in `RESTORE_IDENTITY_FILE`
+   ([Restoring an encrypted backup](#restoring-an-encrypted-backup)).
+
+**To change an offline key,** make a new one the same way, put its
+`age1pq1…` recipient in `BACKUP_ENCRYPTION_RECIPIENT` in place of the old one
+(or beside it, for a while) on every node and in cron's line, and restart.
+The old offline key still opens the backups made while it was listed.
+
+**If a key leaked,** changing it protects new backups only. Whoever has the
+old key can read every copy they can reach of a backup encrypted to it. Take
+a new backup, check it, then delete the old backups everywhere they were
+sent, and change the credentials of the places that held them
+([Backup destination keys](secrets-rotation.md#backup-destination-keys)).
+
+**To turn encryption off,** unset the variables on every node and on cron's
+line, and restart. New backups are plaintext; keep the keys while any
+encrypted backup is left.
+
+<a id="roll-back-to-a-release-that-writes-plaintext-backups"></a>
+
+#### Roll back to a release that writes plaintext backups
+
+No migration is involved, but 1.17 and earlier **ignore the setting**: with
+the variables still set, the older app writes plaintext backups and sends
+them to your destinations. No warning or email says so; on 1.17, only
+**Backups → Settings** does ("Not applied to backups yet").
+
+1. Before you roll back, let a running backup finish, or
+   [cancel it](#cancel-a-running-backup). The older release refuses to run
+   the rest of one left running: other backups wait about an hour for it, and
+   its History row then reads `Failed` in the end. Nothing is written in
+   plaintext for it.
+2. If a plaintext copy must not leave the server, pause the
+   [in-app schedules](#schedule-backups-in-the-app) and back up with cron
+   until you are on this release again. The host's `scripts/backup.sh` is its
+   own copy: this release's keeps encrypting whichever release the app runs,
+   as long as its line has the variables.
+3. Don't click **Resume** on an encrypted backup from the older release: it
+   would rebuild the dump and media in plaintext beside the `.age` files.
+   Start a fresh backup, or resume after you upgrade again.
+
+The encrypted backups you have stay restorable: `scripts/restore.sh` and
+`bin/backup verify` of 1.17 decrypt them as this release's do. 1.16 only
+recognises them, so there use this release's `restore.sh`, or
+[decrypt by hand](#restoring-an-encrypted-backup).
+
+<a id="when-encryption-stops-a-backup"></a>
 
 #### When encryption stops a backup
 
@@ -8439,7 +8554,7 @@ change anything
 and `scripts/restore.sh`, which restores it. Neither can be started from the
 page.
 
-**Secrets.** `SECRET_KEY_BASE` and friends are not in these files and never
+**Secrets.** `SECRET_KEY_BASE`, the backup encryption key and friends are not in these files and never
 will be — see the table above. Rotating them is
 [`secrets-rotation.md`](secrets-rotation.md), which is the companion to this
 document: this one keeps the data, that one keeps the keys that make some of
@@ -8511,7 +8626,9 @@ application's own database, in order:
    `db/kiln-db-<stamp>.dump`, `pg_restore --list` checks it, and a
    `db/kiln-db-<stamp>.sha256` sidecar and `manifest.json` (trigger
    `pre-migrate`) are written beside it. The dump is `0600`, and a directory
-   this step creates is `0700`.
+   this step creates is `0700`. With [backup encryption](#encrypting-backups)
+   on, the checked dump is then encrypted, and only
+   `db/kiln-db-<stamp>.dump.age` is kept.
 7. **Pin it** with `db/kiln-<stamp>.keep`, so no prune deletes it while the
    migrations run
    ([whose marker it is](#the-recovery-point-marker-and-the-status-file)),
@@ -8555,7 +8672,7 @@ not on a console):
 |---|---|---|
 | `BACKUP_BEFORE_MIGRATE` | `true` | `false` (also `0`, `no`, `off`) takes no backup before the migrations. An unrecognized value keeps it on and warns. |
 | `BACKUP_BEFORE_MIGRATE_REUSE_MINUTES` | `10` | A verified dump that finished at most this many minutes ago is used instead of a new one. `0` to `1440`; `0` always takes a new one. |
-| `BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES` | `60` | How long the dump and its `pg_restore --list` check may take together, and, separately, how long a boot waits for another server's backup. `1` to `1440`. A dump still running at the limit is stopped, and that is a failure. |
+| `BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES` | `60` | How long the dump, its `pg_restore --list` check and, with [backup encryption](#encrypting-backups) on, its encryption may take together, and, separately, how long a boot waits for another server's backup. `1` to `1440`. A dump still running at the limit is stopped, and that is a failure. |
 | `BACKUP_BEFORE_ALLOW_FAILURE` | unset | Comma-separated operations whose failed backup does not stop them: `migrate`, `empty_trash`, `delete_form`, or `all`. |
 | `BACKUP_BEFORE_EMPTY_TRASH` | `true` | `false` empties the trash at once, with no backup ([below](#backups-before-an-editor-operation)). |
 | `BACKUP_BEFORE_EMPTY_TRASH_REUSE_MINUTES` | `10` | A verified in-app backup this recent is held instead of a new one. `0` to `1440`. |
@@ -8580,8 +8697,10 @@ to its dump as to any other.
 **failure**: no `pg_dump`, `pg_restore` or (with `BACKUP_DATABASE_URL`)
 `psql` in the image, no database URL to dump, a `BACKUP_DIR` it can't write,
 too little free space, `pg_dump` or `pg_restore --list` failing, the time
-limit or the lock wait passed, a `.keep` that can't be made or read back, or
-`BACKUP_DATABASE_URL` reaching another database. A failure prints one line naming the cause, and the tool's own
+limit or the lock wait passed, a `.keep` that can't be made or read back,
+a dump that [backup encryption](#when-encryption-stops-a-backup) is on for
+and that can't be encrypted, or `BACKUP_DATABASE_URL` reaching another
+database. A failure prints one line naming the cause, and the tool's own
 output on the next line when there is any, then exits with status 1:
 
 ```text
@@ -8656,6 +8775,9 @@ It is reused only when `BACKUP_DIR/manifest.json`, which names the newest
 backup, says that backup succeeded and holds one verified dump, and that
 dump and its `.sha256` sidecar are on disk at the size recorded. So a backup
 written after yours (a media-only one, a cron run) means a new dump at boot.
+The backup must also match the new release's encryption setting: plaintext
+with encryption off, or encrypted to exactly the keys it names. So the
+deploy that turns encryption on, or changes a key, always takes a new dump.
 Nothing is re-hashed at boot.
 
 ### Reuse instead of a second dump
@@ -8942,6 +9064,9 @@ prints first: until you do, a prune can delete the backup.
    its **Backup** section: the command exits `1` whenever it couldn't read
    the database, even for a good dump
    ([Without the database](backup-cli.md#without-the-database)).
+   For an [encrypted backup](#encrypted-backup-files) (the `Migrations
+   FAILED.` line names a `.dump.age` file) a server in recipient mode holds
+   no key: add `--identity-file <absolute path to the offline key>`.
 3. **Choose a direction.** A release that fixes the migration rolls forward
    from where the database is, and its boot reuses the backup (case (a)) if
    it comes within the timeout. To go back instead, restore the dump and
@@ -8955,6 +9080,12 @@ prints first: until you do, a prune can delete the backup.
    RESTORE_KEEP_ACCOUNTS=1 \
      ./scripts/restore.sh db /var/backups/kiln/db/kiln-db-20261128-091500.dump
    ```
+
+   For an encrypted dump, name the `.dump.age` file and add
+   `RESTORE_IDENTITY_FILE=<your key file>`
+   ([Restoring an encrypted backup](#restoring-an-encrypted-backup)). In
+   recipient mode that is the offline key, so have it within reach before
+   you deploy a release with migrations.
 
    Like every database restore, it ends the sessions, sign-in links, API
    keys and invitations stored in the target, so everyone signs in again
@@ -8985,6 +9116,7 @@ prints first: until you do, a prune can delete the backup.
 | `Could not write db/ in BACKUP_DIR (read-only file system).` | `BACKUP_DIR` can't be written: a read-only root file system (Kubernetes `readOnlyRootFilesystem: true`) with no volume at `BACKUP_DIR`. Mount a writable volume there, or set `BACKUP_BEFORE_MIGRATE=false`. `permission denied` instead: the directory isn't writable by `nobody`. |
 | `Not enough free space in BACKUP_DIR for the database dump: … free, about … needed.` | Free space, point `BACKUP_DIR` at a larger disk, or set `BACKUP_FREE_SPACE_CHECK=false` (the estimate overstates a first dump, [above](#when-backup_dir-does-not-survive-a-restart)). |
 | `pg_dump did not finish within BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES (60 min) and was stopped.` | Raise the limit, or [take the backup before the deploy](#take-the-backup-yourself-right-before-a-deploy). |
+| `Encrypting the dump did not finish within BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES …`, `Could not encrypt kiln-db-<stamp>.dump …`, or a sentence that names a `BACKUP_ENCRYPTION_…` variable | Backup encryption is on and the dump could not be encrypted, so none was kept ([When encryption stops a backup](#when-encryption-stops-a-backup)). |
 | `Another server's pre-migrate backup held the lock for longer than BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES (60 min).` | Another booting server is still taking its backup. Once it has finished, restart or deploy again: this boot then finds the migrations applied, or reuses that backup. |
 | `pg_dump waited longer than BACKUP_LOCK_WAIT_SECONDS for a table lock and gave up: another session held a conflicting lock.` | A long transaction or `VACUUM FULL` held a table ([lock waits](#when-pg_dump-waits-for-a-table-lock-2844)). |
 | `pg_dump is not installed here (or not on PATH).` (or `pg_restore`, `psql`) | A custom image without the client tools. The `psql` line appears only with `BACKUP_DATABASE_URL` set. |
@@ -10275,7 +10407,7 @@ The app reads them in production only.
 | `BACKUP_DATABASE_URL` | app | connection string the in-app backup dumps, for a connection the app cannot derive from `DATABASE_URL` or the Repo config (a unix-socket repo). Unset, it uses `DATABASE_URL` when that names the connected database, else a URL rebuilt from the Repo. Any of them may be `ecto://`; `ssl=false` becomes `sslmode=disable` and Ecto's pool options are dropped ([connection URLs](#which-database-url-the-backup-tools-accept-2719)). The tools' TLS follows the app's unless this URL sets `sslmode` ([TLS](#how-the-backup-tools-choose-tls-2830)). The [pre-migrate backup](#which-database-the-pre-migrate-backup-dumps) dumps through it only after checking, with `psql`, that it reaches the database being migrated |
 | `BACKUP_BEFORE_MIGRATE` | app | `false` takes no database backup before the release migrations at boot (default true) ([details](#backups-before-risky-operations-2228)) |
 | `BACKUP_BEFORE_MIGRATE_REUSE_MINUTES` | app | a verified dump that finished at most this many minutes ago is reused instead of a new pre-migrate dump, 0 to 1440 (default 10; 0 never reuses) ([details](#take-the-backup-yourself-right-before-a-deploy)) |
-| `BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES` | app | how long the pre-migrate dump and its check may take, and how long a boot waits for another server's, 1 to 1440 (default 60) |
+| `BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES` | app | how long the pre-migrate dump, its check and its encryption may take, and how long a boot waits for another server's, 1 to 1440 (default 60) |
 | `BACKUP_BEFORE_ALLOW_FAILURE` | app | comma-separated operations whose failed backup does not stop them: `migrate`, `empty_trash`, `delete_form` or `all` (default unset: a failed backup blocks). One unknown name refuses the whole value ([details](#skipped-failed-or-let-through)) |
 | `BACKUP_BEFORE_EMPTY_TRASH` | app | `false` (also `0`, `no`, `off`) lets **Empty trash** delete at once, with no backup first (default true) ([details](#backups-before-an-editor-operation)) |
 | `BACKUP_BEFORE_EMPTY_TRASH_REUSE_MINUTES` | app | a verified in-app backup this recent is held for Empty trash instead of a new one, 0 to 1440 (default 10) |
