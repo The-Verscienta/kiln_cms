@@ -61,109 +61,162 @@ Long form: [docs/changelog/unreleased.md](docs/changelog/unreleased.md) —
 the Unreleased entries as they were written when each change merged.
 Every summary line below that was shortened links to its own entry there.
 
+## [1.18.1] - 2026-12-23
+
+Long form: [docs/changelog/v1.18.1.md](docs/changelog/v1.18.1.md) —
+the 1.18.1 entries as they were written when each change merged.
+Every summary line below that was shortened links to its own entry there.
+
+Fixes eight of the 1.18.0 known issues and two security advisories. It is not a fixes-only patch: it adds settings, four expand-only migrations and one breaking change, so read the next two sections before you upgrade. What's new in 1.18, and which known issues are now fixed: [docs/whats-new/v1.18.md](docs/whats-new/v1.18.md).
+
 ### Upgrade notes
 
 - **`GET /api/visual-editing/:type/:slug` without `?locale=` now answers `200` when a slug's only readable variant is in another language than the default; it was a `404`. Send `?locale=`, or compare the response's `locale` with the page's language.**
   Several variants and no default is `404` `ambiguous_locale` (was `not_found`); a database outage is `503` (was `404`). No migration.
-  ([#3987](https://github.com/The-Verscienta/kiln_cms/pull/3987), closes [#3886](https://github.com/The-Verscienta/kiln_cms/issues/3886) · [long form](docs/changelog/unreleased.md#visual-editing-locale-answers))
+  ([#3987](https://github.com/The-Verscienta/kiln_cms/pull/3987), closes [#3886](https://github.com/The-Verscienta/kiln_cms/issues/3886) · [long form](docs/changelog/v1.18.1.md#visual-editing-locale-answers))
 
 - **Billing: the first reconcile runs after the upgrade can grant access to members who paid but whose event was lost, and cancel checkouts that expired; alerts that rely on an hourly 404 warning go quiet.**
   One migration adds three nullable columns; rolling back is safe but doesn't undo changes already applied.
-  ([#3878](https://github.com/The-Verscienta/kiln_cms/issues/3878) · [long form](docs/changelog/unreleased.md#billing-reconcile-rotation-upgrade))
+  ([#3878](https://github.com/The-Verscienta/kiln_cms/issues/3878) · [long form](docs/changelog/v1.18.1.md#billing-reconcile-rotation-upgrade))
 
 - **Don't change a custom field's type until every server runs this release: an older one changes the type without converting the values.**
   Seeds and scripts that change a type can now be refused. No migration; rolling back is safe but doesn't undo a conversion.
-  ([#3881](https://github.com/The-Verscienta/kiln_cms/issues/3881) · [long form](docs/changelog/unreleased.md#field-type-change-upgrade))
+  ([#3881](https://github.com/The-Verscienta/kiln_cms/issues/3881) · [long form](docs/changelog/v1.18.1.md#field-type-change-upgrade))
 
 - **A deployment that sets its own Oban `queues:` list must add `media_maintenance: 1`, or media interrupted by a storage outage is never retried. For audio and video uploaded during an outage before this upgrade, run `mix kiln.media.reprocess_av` once per site.**
   Two expand-only migrations. New setting `KILN_MEDIA_DERIVE_SWEEP_CRON` (`35 * * * *`; `false` turns the sweep off). Rolling back is safe.
-  ([#3295](https://github.com/The-Verscienta/kiln_cms/issues/3295) · [long form](docs/changelog/unreleased.md#media-outage-recovery-upgrade))
+  ([#3295](https://github.com/The-Verscienta/kiln_cms/issues/3295) · [long form](docs/changelog/v1.18.1.md#media-outage-recovery-upgrade))
 
-- **Sign-ups on a site are now viewers of that site only, and the default site's approval no longer covers them: turn approval on for each site that wants it before you upgrade. Go through 1.18 first, or don't roll.**
+- **Sign-ups on a site are now viewers of that site only, and the default site's approval no longer covers them: turn approval on for each site that wants it before you upgrade. Go through 1.18.0 first, or don't roll.**
   To make a sign-up an editor, use Team: the Editor platform role does nothing for them. Removed people can return through a site's own single sign-on. One expand-only migration.
-  ([long form](docs/changelog/unreleased.md#sign-up-site-upgrade))
+  ([long form](docs/changelog/v1.18.1.md#sign-up-site-upgrade))
 
 - **With the operator's single sign-on on, someone partway through a sign-in while you deploy may have to start it again: the sign-in now uses PKCE, and one begun on the old release can't finish on the new one, or the reverse.**
   Nothing to set at the provider; one that doesn't support PKCE ignores it. No migration; rolling back is safe.
-  ([#3988](https://github.com/The-Verscienta/kiln_cms/pull/3988) · [long form](docs/changelog/unreleased.md#operator-sso-pkce-upgrade))
+  ([#3988](https://github.com/The-Verscienta/kiln_cms/pull/3988) · [long form](docs/changelog/v1.18.1.md#operator-sso-pkce-upgrade))
+
+- **At the first start after the upgrade, accounts that were removed from every site lose the audiences still stored on them. Default-site memberships an earlier release gave such accounts are not undone: check for them.**
+  In the security log they are a `role_granted` with `via: legacy_carry` after a `role_revoked`. No migration.
+  ([long form](docs/changelog/v1.18.1.md#leftover-audiences-upgrade))
 
 ### Breaking
 
 - **`update_field_definition` refuses a type change that would remove stored values, or rewrite them for good, unless `remove_at_most` and `rewrite_at_most` allow it.**
   This affects seeds, scripts and overlay code. A change that loses nothing needs neither argument.
-  ([#3881](https://github.com/The-Verscienta/kiln_cms/issues/3881) · [long form](docs/changelog/unreleased.md#field-type-change-refused))
+  ([#3881](https://github.com/The-Verscienta/kiln_cms/issues/3881) · [long form](docs/changelog/v1.18.1.md#field-type-change-refused))
+
+### Known issues
+
+- **An audio or video upload can be deleted when storage is away while its metadata is being stripped.**
+  Keep the original until the item is ready, and upload it again if it disappears.
+  ([#3990](https://github.com/The-Verscienta/kiln_cms/issues/3990) · [long form](docs/changelog/v1.18.1.md#av-upload-deleted-in-outage))
+
+- **Erasing an account can report success although ending its paid memberships failed.**
+  Check the person's memberships after an erasure on a site that sells them.
+  ([#3991](https://github.com/The-Verscienta/kiln_cms/issues/3991) · [long form](docs/changelog/v1.18.1.md#erasure-memberships-failure))
+
+- **The hourly billing check does nothing, and doesn't say so, when the stored billing key can't be read.**
+  After changing `SECRET_KEY_BASE` or a key file, check that billing still works.
+  ([#3992](https://github.com/The-Verscienta/kiln_cms/issues/3992) · [long form](docs/changelog/v1.18.1.md#billing-sweep-unreadable-key))
+
+- **For an inactive form with a closed message, the form builder's Embed tab says the embed shows "Form not found"; it shows the closed message.**
+  Only the tab's text is wrong.
+  ([#3984](https://github.com/The-Verscienta/kiln_cms/issues/3984) · [long form](docs/changelog/v1.18.1.md#embed-tab-closed-form))
+
+- **When IndexNow refuses a batch of URLs for good, its page shows Failed but not that the URLs were dropped.**
+  They are not sent again until their pages change.
+  ([#3986](https://github.com/The-Verscienta/kiln_cms/issues/3986) · [long form](docs/changelog/v1.18.1.md#indexnow-refused-batch))
+
+- **In the content editor, a connection drop of a second or so can leave the field you were typing in read-only.**
+  ([#3978](https://github.com/The-Verscienta/kiln_cms/issues/3978) · [long form](docs/changelog/v1.18.0.md#in-the-content-editor-a-connection-drop-of-a-second-or-so-can-leave-the-field))
+
+- **In the content editor, a message can cover the conflict banner's Reload latest button.**
+  ([#3979](https://github.com/The-Verscienta/kiln_cms/issues/3979) · [long form](docs/changelog/v1.18.0.md#in-the-content-editor-a-message-can-cover-the-conflict-banners-reload-latest))
+
+- **Restoring an earlier version in the content editor drops unsaved Settings and unsaved text without a warning.**
+  ([#3969](https://github.com/The-Verscienta/kiln_cms/issues/3969) · [long form](docs/changelog/v1.18.0.md#restoring-an-earlier-version-in-the-content-editor-drops-unsaved-settings-and))
 
 ### Added
 
 - **`mix kiln.media.reprocess_av` (on a release, `KilnCMS.Release.reprocess_av/1` through `rpc`) processes again every audio or video item with no duration and every public video with no poster.**
   For items from before this release, and after installing ffmpeg.
-  ([#3295](https://github.com/The-Verscienta/kiln_cms/issues/3295) · [long form](docs/changelog/unreleased.md#media-reprocess-av))
+  ([#3295](https://github.com/The-Verscienta/kiln_cms/issues/3295) · [long form](docs/changelog/v1.18.1.md#media-reprocess-av))
 
 - **`OIDC_LABEL` names the operator's single sign-on provider on the sign-in button: "Sign in with *label*". Without it the button now reads "Sign in with single sign-on", not "Sign in with Sso".**
-  ([#3988](https://github.com/The-Verscienta/kiln_cms/pull/3988) · [long form](docs/changelog/unreleased.md#operator-sso-label))
+  ([#3988](https://github.com/The-Verscienta/kiln_cms/pull/3988) · [long form](docs/changelog/v1.18.1.md#operator-sso-label))
 
 - **`OIDC_ID_TOKEN_ALG=ML-DSA-65` makes the operator's single sign-on expect ID tokens signed with the post-quantum ML-DSA-65 (RFC 9964) instead of `RS256`, which stays the default.**
   One algorithm at a time, so switch Kiln and the provider together, and switch both back before rolling back. No migration.
-  ([#4003](https://github.com/The-Verscienta/kiln_cms/pull/4003) · [long form](docs/changelog/unreleased.md#operator-sso-ml-dsa-65))
+  ([#4003](https://github.com/The-Verscienta/kiln_cms/pull/4003) · [long form](docs/changelog/v1.18.1.md#operator-sso-ml-dsa-65))
 
 ### Changed
 
 - **Everyone who signs up with a password gets a membership on the site they signed up on, and an existing account that a site's own single sign-on admits joins that site.**
   A site admin's invitation can raise someone who signed up by themselves; the security log has a new event, *Signed up on this site*.
-  ([#2515](https://github.com/The-Verscienta/kiln_cms/issues/2515) · [long form](docs/changelog/unreleased.md#sign-up-site))
+  ([#2515](https://github.com/The-Verscienta/kiln_cms/issues/2515) · [long form](docs/changelog/v1.18.1.md#sign-up-site))
 
 - **Opening a console page while signed out now brings you back to that page, query string included, after you sign in, whichever way you sign in; it used to land on the overview.**
   Used once, only for an address on the same site, and the page still decides who may open it. Public pages set no cookie for it.
-  ([#3988](https://github.com/The-Verscienta/kiln_cms/pull/3988) · [long form](docs/changelog/unreleased.md#sign-in-returns))
+  ([#3988](https://github.com/The-Verscienta/kiln_cms/pull/3988) · [long form](docs/changelog/v1.18.1.md#sign-in-returns))
 
 ### Fixed
 
 - **The Presentation console opens a slug that exists in only one language, and asks for `?locale=` when you can read several, instead of opening only the default locale's. A second site's own content types open there too.**
   Add `?locale=` to bookmarks and to links your front end builds. A database outage no longer reads as "No such content to edit."
-  ([#3987](https://github.com/The-Verscienta/kiln_cms/pull/3987), closes [#3886](https://github.com/The-Verscienta/kiln_cms/issues/3886) · [long form](docs/changelog/unreleased.md#presentation-only-variant))
+  ([#3987](https://github.com/The-Verscienta/kiln_cms/pull/3987), closes [#3886](https://github.com/The-Verscienta/kiln_cms/issues/3886) · [long form](docs/changelog/v1.18.1.md#presentation-only-variant))
 
 - **Renaming an inactive form that has a closed message now warns that links and embeds using the old address no longer work, as it does for an active form; it said only "Saved.".**
-  ([#3983](https://github.com/The-Verscienta/kiln_cms/pull/3983), closes [#3894](https://github.com/The-Verscienta/kiln_cms/issues/3894) · [long form](docs/changelog/unreleased.md#closed-form-rename-warning))
+  ([#3983](https://github.com/The-Verscienta/kiln_cms/pull/3983), closes [#3894](https://github.com/The-Verscienta/kiln_cms/issues/3894) · [long form](docs/changelog/v1.18.1.md#closed-form-rename-warning))
 
 - **The IndexNow page's Dropped count now gives both reasons a URL is dropped: it waited more than a week, or its host is no longer the site's.**
-  ([#3985](https://github.com/The-Verscienta/kiln_cms/pull/3985), closes [#3895](https://github.com/The-Verscienta/kiln_cms/issues/3895) · [long form](docs/changelog/unreleased.md#indexnow-dropped-reasons))
+  ([#3985](https://github.com/The-Verscienta/kiln_cms/pull/3985), closes [#3895](https://github.com/The-Verscienta/kiln_cms/issues/3895) · [long form](docs/changelog/v1.18.1.md#indexnow-dropped-reasons))
 
 - **An API filter on a plugin field whose type's `graphql_kind/1` or `cast/2` raises is refused with a message naming the field, instead of failing with a server error.**
   `null`, `contains`, `starts_with`, `ilike` and sorting still work; the log names a plugin whose `graphql_kind/1` fails.
-  ([#3884](https://github.com/The-Verscienta/kiln_cms/issues/3884) · [long form](docs/changelog/unreleased.md#plugin-field-kind-fails))
+  ([#3884](https://github.com/The-Verscienta/kiln_cms/issues/3884) · [long form](docs/changelog/v1.18.1.md#plugin-field-kind-fails))
 
 - **What a built-in custom field type says about a value it refuses is now in French or Spanish for editors who use the console in that language, and a limit of 1 reads "at most 1 item".**
   An API whose request locale is not English gets the translated text too; match on `code`, not on `detail`.
-  ([#3882](https://github.com/The-Verscienta/kiln_cms/issues/3882) · [long form](docs/changelog/unreleased.md#field-refusals-translated))
+  ([#3882](https://github.com/The-Verscienta/kiln_cms/issues/3882) · [long form](docs/changelog/v1.18.1.md#field-refusals-translated))
 
 - **Billing: memberships the provider can't help with no longer keep the rest from being reconciled, and paid memberships left `incomplete` or without a period end are now checked too.**
-  ([#3878](https://github.com/The-Verscienta/kiln_cms/issues/3878) · [long form](docs/changelog/unreleased.md#billing-reconcile-rotation))
+  ([#3878](https://github.com/The-Verscienta/kiln_cms/issues/3878) · [long form](docs/changelog/v1.18.1.md#billing-reconcile-rotation))
 
 - **Changing a custom field's type now converts the values already stored, at every depth, and asks before it removes any or changes them for good.**
   Field imports do the same, and need the data-loss flag only when something would be lost.
-  ([#3881](https://github.com/The-Verscienta/kiln_cms/issues/3881) · [long form](docs/changelog/unreleased.md#field-type-change-converts))
+  ([#3881](https://github.com/The-Verscienta/kiln_cms/issues/3881) · [long form](docs/changelog/v1.18.1.md#field-type-change-converts))
 
 - **A media item's stored files are kept in step with the item when its audience changes, or it is purged, while a background job is still working on it.**
   An audience change on an upload that is still being processed is refused; try again once it is ready.
-  ([long form](docs/changelog/unreleased.md#media-files-follow-row))
+  ([long form](docs/changelog/v1.18.1.md#media-files-follow-row))
 
 - **Posters, durations and image variants that a storage outage interrupted are now made once storage is back. Before, the job gave up after about a minute, and an audio or video file had to be uploaded again.**
   An hourly sweep retries each item for at least 32 days, then logs one error that names it.
-  ([#3295](https://github.com/The-Verscienta/kiln_cms/issues/3295) · [long form](docs/changelog/unreleased.md#media-outage-recovery))
+  ([#3295](https://github.com/The-Verscienta/kiln_cms/issues/3295) · [long form](docs/changelog/v1.18.1.md#media-outage-recovery))
 
 ### Security
 
-- **`plug` moves to 1.21.0, which keeps uploaded files in a private temporary directory: before, another user account on the same machine could read an upload while the request ran (EEF-CVE-2026-155471, low). The release image, where Kiln is alone in its container, was not exposed.**
-  The 8 MB request cap now counts a multipart body's files and form fields separately; on `POST /api/media` the fields are capped at 1 MB. No migration.
-  ([#4005](https://github.com/The-Verscienta/kiln_cms/pull/4005) · [advisory](https://github.com/elixir-plug/plug/security/advisories/GHSA-98gh-x2cw-f3v8))
+- **A still image from a video could stay public after the video was limited to an audience, when that happened while the video was still being processed.**
+  Affects 1.18.0 and earlier. Check videos you limited before the upgrade.
+  ([GHSA-5jwh-j265-xrf8](https://github.com/The-Verscienta/kiln_cms/security/advisories/GHSA-5jwh-j265-xrf8) · [#4000](https://github.com/The-Verscienta/kiln_cms/pull/4000) · [long form](docs/changelog/v1.18.1.md#video-still-stayed-public))
+
+- **Removing a reader's last site membership could give them gated content on the default site after the next start.**
+  Affects 1.0.0 up to 1.18.0.
+  ([GHSA-h454-j724-5vf7](https://github.com/The-Verscienta/kiln_cms/security/advisories/GHSA-h454-j724-5vf7) · [long form](docs/changelog/v1.18.1.md#last-removal-audiences))
+
+- **`plug` moves to 1.21.0, which keeps uploaded files in a private temporary
+  directory: before, another user account on the same machine could read an
+  upload while the request ran (EEF-CVE-2026-155471, low). The release image,
+  where Kiln is alone in its container, was not exposed.**
+  ([#4005](https://github.com/The-Verscienta/kiln_cms/issues/4005) · [long form](docs/changelog/v1.18.1.md#plug-moves-to-1210-which-keeps-uploaded-files-in-a-private-temporary-directory))
 
 - **The operator's OpenID Connect sign-in (`OIDC_*`) sends PKCE (`S256`) beside `state` and `nonce`, as a site's own provider already did.**
   Nothing to configure.
-  ([#3988](https://github.com/The-Verscienta/kiln_cms/pull/3988) · [long form](docs/changelog/unreleased.md#operator-sso-pkce))
+  ([#3988](https://github.com/The-Verscienta/kiln_cms/pull/3988) · [long form](docs/changelog/v1.18.1.md#operator-sso-pkce))
 
-- **The astro-blog example forces `domutils` 4.1 for six advisories, two of them high: slowdowns and crashes on deeply nested documents.**
-  An npm override; only the optional example is affected, not the CMS.
-  ([#4006](https://github.com/The-Verscienta/kiln_cms/pull/4006))
+- **The astro-blog example forces `domutils` 4.1 for six advisories, two of them
+  high: slowdowns and crashes on deeply nested documents.**
+  ([#4006](https://github.com/The-Verscienta/kiln_cms/issues/4006) · [long form](docs/changelog/v1.18.1.md#the-astro-blog-example-forces-domutils-41-for-six-advisories-two-of-them-high))
 
 ## [1.18.0] - 2026-12-21
 
