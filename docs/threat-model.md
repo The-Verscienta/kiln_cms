@@ -3409,8 +3409,8 @@ The how-to is
   confirm an account, so an applicant who only ever signs in that way is
   never announced
   ([#2516](https://github.com/The-Verscienta/kiln_cms/issues/2516)).
-  (5) Holding single sign-on accounts covers new accounts only: an existing
-  account the site's provider admits for the first time is not queued
+  (5) Closed by ADR 0118: an existing account with no membership on the site
+  is held like a new one when its provider first admits it
   ([#2515](https://github.com/The-Verscienta/kiln_cms/issues/2515)).
   (6) Sending, resending or re-inviting an address whose registration was
   rejected does not tell the platform admin about the rejection; if the

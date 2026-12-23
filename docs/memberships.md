@@ -1067,6 +1067,9 @@ console's audience checkboxes take (below), and `mix kiln.deprecations
 there is no gap at all. `mix kiln.deprecations` lists any account left.
 An erased account is neither listed nor moved, whatever its row still holds
 (#3010): it reads nothing gated, and a membership for it would be refused.
+From 1.18.1 neither is an account that an admin removed from a site: it is not
+one from before 1.0. Removing its last membership empties the column, and the
+job empties what an earlier release left there.
 
 The column itself is kept. No access decision reads it, but it is the only
 record of what a legacy account held, and billing still writes the

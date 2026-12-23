@@ -14686,6 +14686,11 @@ msgstr "Si l'opérateur demande une vérification humaine sur cet appel, la conn
 msgid "If the text holds lists or rows written as JSON, cancel and copy them into a new field instead, with %{command}."
 msgstr "Si le texte contient des listes ou des lignes écrites en JSON, annulez et copiez-les plutôt dans un nouveau champ avec %{command}."
 
+#: lib/kiln_cms_web/live/team_live.ex
+#, elixir-autogen, elixir-format
+msgid "If they belong to no other site, they may stay listed under Rejected on the Registrations page. Approving them there lets them back in."
+msgstr "Si cette personne n'appartient à aucun autre site, elle peut rester affichée sous Refusées, sur la page Inscriptions. L'y approuver la fait revenir."
+
 #: lib/kiln_cms_web/controllers/auth_controller.ex
 #, elixir-autogen, elixir-format
 msgid "If this user exists in our database, you will be contacted with a sign-in link shortly."

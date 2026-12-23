@@ -1,9 +1,9 @@
 defmodule KilnCMS.Accounts.Changes.RevokeLegacyTier do
   @moduledoc """
   On `KilnCMS.Accounts.OrgMembership`'s `:destroy`: when the row removed was
-  the account's last membership, its standing `User.role` drops to `:viewer`
-  and a live temporary role on the account ends, in the removal's
-  transaction.
+  the account's last membership, its standing `User.role` drops to `:viewer`,
+  a live temporary role on the account ends and its `User.audiences` are
+  cleared, in the removal's transaction.
 
   An account with no memberships at all is *unaffiliated*, and
   `KilnCMS.Accounts.Scoping` gives it its standing `User.role` on the default
@@ -33,6 +33,13 @@ defmodule KilnCMS.Accounts.Changes.RevokeLegacyTier do
   removing one of them neither takes that away nor gives it back, and a site's
   administration has no say over it: that is `User.:manage_access` and
   `User.:revoke_temporary_role`.
+
+  `User.audiences` grants nothing by itself, but it is what
+  `LegacyAffiliation` copies onto an unaffiliated account's first membership,
+  and billing keeps every site's paid audiences in it. An account whose last
+  row was just removed is not a pre-1.0 account to be carried. A paid
+  membership that still entitles the person puts the column back at billing's
+  next recompute. Cleared for a platform admin too: it takes no tier away.
 
   ## Locks
 
@@ -160,10 +167,13 @@ defmodule KilnCMS.Accounts.Changes.RevokeLegacyTier do
   # platform admin is not the site's to demote (see the moduledoc).
   defp revoke(%{anonymized_at: %DateTime{}}, _context), do: :ok
 
-  defp revoke(%{role: :admin}, _context), do: :ok
+  defp revoke(%{role: :admin} = user, context) do
+    with {:ok, _user} <- clear_audiences(user, context), do: :ok
+  end
 
   defp revoke(user, context) do
-    with {:ok, user} <- end_grant(user, context),
+    with {:ok, user} <- clear_audiences(user, context),
+         {:ok, user} <- end_grant(user, context),
          {:ok, _user} <- demote(user, context),
          do: :ok
   end
@@ -184,6 +194,14 @@ defmodule KilnCMS.Accounts.Changes.RevokeLegacyTier do
       :ok
     end
   end
+
+  defp clear_audiences(%{audiences: [_ | _]} = user, context) do
+    # authorize?: false — as `end_grant/2`: authorized once as the
+    # membership's `:destroy`, and it can only empty the column.
+    Accounts.manage_user_access(user, %{audiences: []}, authorize?: false, context: context)
+  end
+
+  defp clear_audiences(user, _context), do: {:ok, user}
 
   # A live grant below admin only. An expired one already grants nothing, and
   # the expiry sweep clears it. A temporary platform admin keeps that grant, as

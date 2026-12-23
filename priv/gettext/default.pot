@@ -14686,6 +14686,11 @@ msgstr ""
 msgid "If the text holds lists or rows written as JSON, cancel and copy them into a new field instead, with %{command}."
 msgstr ""
 
+#: lib/kiln_cms_web/live/team_live.ex
+#, elixir-autogen, elixir-format
+msgid "If they belong to no other site, they may stay listed under Rejected on the Registrations page. Approving them there lets them back in."
+msgstr ""
+
 #: lib/kiln_cms_web/controllers/auth_controller.ex
 #, elixir-autogen, elixir-format
 msgid "If this user exists in our database, you will be contacted with a sign-in link shortly."
