@@ -40,7 +40,8 @@ No backfills required; no locks beyond ordinary DDL.
   `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` / `OIDC_ISSUER` /
   `OIDC_REDIRECT_URI` (see docs/sso.md — note `assume_email_verified` for
   claim-omitting IdPs like Entra, and register the
-  `<redirect>/user/sso/callback` URL at the IdP).
+  `<redirect>/user/sso/callback` URL at the IdP). `OIDC_LABEL` and
+  `OIDC_ID_TOKEN_ALG` (`RS256` or `ML-DSA-65`) are optional.
 - **History anchors default ON** (`:audit_anchors_enabled`) — anchors mint at
   each publish; signing activates automatically when the provenance signing
   key (#340) is configured. Verify fleet-wide with `mix kiln.audit.verify`.

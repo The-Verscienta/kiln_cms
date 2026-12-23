@@ -97,6 +97,17 @@ carries the reasoning.
   - The words around the name are translated, and are the ones a site's own provider already uses. Where a site shows both buttons, set the label so they can be told apart.
   - Read at startup, so a change needs a restart and no rebuild. See *Button label* in [sso.md](../sso.md).
 
+<a id="operator-sso-ml-dsa-65"></a>
+
+- **The operator's single sign-on can expect ID tokens signed with ML-DSA-65, the post-quantum signature standard (RFC 9964).** Set `OIDC_ID_TOKEN_ALG=ML-DSA-65` when your provider signs with it. Unset or blank is `RS256`, and sign-in then works exactly as before.
+  - **Who it is for.** An organisation whose policy allows no new signature that is classical only. `RS256` is not broken today, and nobody else needs to change anything.
+  - **One algorithm at a time.** Kiln expects the one you set and refuses a token signed with any other, so there is no overlap: change the provider and Kiln together, and expect single sign-on to refuse people in between. The setting is read at startup, so it needs a restart and no rebuild.
+  - **It never falls back.** A value other than the two exact names stops the boot and `bin/kiln_cms eval` commands. `ML-DSA-65` on a runtime that can't verify it stops the application from starting; that needs Erlang/OTP compiled against OpenSSL 3.5 or later, as the official image is. The image build now fails without it.
+  - **Rolling back.** An older release ignores the variable and expects `RS256`, so set the provider back to `RS256` first. No migration.
+  - **Not covered.** A site's own provider (`/editor/site-sso`) stays `RS256` only. The setting does nothing unless SSO is compiled in.
+  - **Not yet tried:** a sign-in against a real provider, or from the release image. The tests run the whole sign-in against a stub provider. Try it with your provider before you depend on it, and keep another way for an admin to sign in.
+  - Steps, the key your provider must publish and what each log line means: [Accept ID tokens signed with ML-DSA-65](../sso.md#accept-id-tokens-signed-with-ml-dsa-65). Why ML-DSA-65 alone is acceptable here: [ADR 0109](../decisions/0109-key-exchange-goes-hybrid-post-quantum-first-on-otps-own-crypto-and-refusing-classical-is-opt-in.md), amendment of 2026-12-22.
+
 ## Changed
 
 <a id="sign-in-returns"></a>

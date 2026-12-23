@@ -98,6 +98,10 @@ Every summary line below that was shortened links to its own entry there.
 - **`OIDC_LABEL` names the operator's single sign-on provider on the sign-in button: "Sign in with *label*". Without it the button now reads "Sign in with single sign-on", not "Sign in with Sso".**
   ([#3988](https://github.com/The-Verscienta/kiln_cms/pull/3988) · [long form](docs/changelog/unreleased.md#operator-sso-label))
 
+- **`OIDC_ID_TOKEN_ALG=ML-DSA-65` makes the operator's single sign-on expect ID tokens signed with the post-quantum ML-DSA-65 (RFC 9964) instead of `RS256`, which stays the default.**
+  One algorithm at a time, so switch Kiln and the provider together, and switch both back before rolling back. No migration.
+  ([long form](docs/changelog/unreleased.md#operator-sso-ml-dsa-65))
+
 ### Changed
 
 - **Opening a console page while signed out now brings you back to that page, query string included, after you sign in, whichever way you sign in; it used to land on the overview.**
