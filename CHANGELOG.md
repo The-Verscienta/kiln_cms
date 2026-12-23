@@ -100,7 +100,7 @@ Every summary line below that was shortened links to its own entry there.
 
 - **`OIDC_ID_TOKEN_ALG=ML-DSA-65` makes the operator's single sign-on expect ID tokens signed with the post-quantum ML-DSA-65 (RFC 9964) instead of `RS256`, which stays the default.**
   One algorithm at a time, so switch Kiln and the provider together, and switch both back before rolling back. No migration.
-  ([long form](docs/changelog/unreleased.md#operator-sso-ml-dsa-65))
+  ([#4003](https://github.com/The-Verscienta/kiln_cms/pull/4003) · [long form](docs/changelog/unreleased.md#operator-sso-ml-dsa-65))
 
 ### Changed
 
