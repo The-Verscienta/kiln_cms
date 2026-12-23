@@ -667,6 +667,15 @@ defmodule KilnCMSWeb.BackupSetupLiveTest do
 
     defp assigns(lv), do: :sys.get_state(lv.pid).socket.assigns
 
+    # config/test.exs logs warnings and up, and `capture_log`'s level can't
+    # lower that. This module is `async: false`.
+    defp debug_log(fun) do
+      Logger.configure(level: :debug)
+      ExUnit.CaptureLog.capture_log(fun)
+    after
+      Logger.configure(level: :warning)
+    end
+
     test "off is recommended, never the current step, and explains itself", %{conn: conn} do
       lv = encryption_lv(conn)
 
@@ -696,7 +705,10 @@ defmodule KilnCMSWeb.BackupSetupLiveTest do
       refute has_element?(lv, "form textarea#setup-key-text")
       refute has_element?(lv, "#setup-key-text[name]")
       # Redacted wherever the assigns are inspected.
-      refute inspect(assigns(lv)) =~ @secret
+      assert assigns(lv).key_reveal.identity_file =~ @secret
+      everything = [limit: :infinity, printable_limit: :infinity]
+      refute inspect(assigns(lv).key_reveal, everything) =~ @secret
+      refute inspect(assigns(lv), everything) =~ @secret
     end
 
     test "a second Generate gives a different key", %{conn: conn} do
@@ -708,18 +720,43 @@ defmodule KilnCMSWeb.BackupSetupLiveTest do
       assert first_recipient != second_recipient
     end
 
+    # The admin saved the first key only: confirming the second with the
+    # first one's tick would lose it, with every backup encrypted to it.
+    test "a tick for an earlier key never confirms the one that replaced it", %{conn: conn} do
+      lv = encryption_lv(conn)
+      generate(lv)
+      first_id = assigns(lv).key_reveal.key_id
+      first_box = "#setup-key-saved-#{Crypt.short_key_id(first_id)}"
+      assert has_element?(lv, first_box)
+
+      generate(lv)
+      second_id = assigns(lv).key_reveal.key_id
+      # A new element, so the browser can't keep the old tick.
+      refute has_element?(lv, first_box)
+      assert has_element?(lv, "#setup-key-saved-#{Crypt.short_key_id(second_id)}")
+
+      for params <- [%{"saved" => "true", "key_id" => first_id}, %{"saved" => "true"}] do
+        assert render_submit(lv, "key_saved", params) =~ "Tick the box once the key is saved"
+        assert assigns(lv).key_reveal.key_id == second_id
+      end
+
+      lv |> form("#setup-key-reveal form", %{"saved" => "true"}) |> render_submit()
+      assert assigns(lv).key_reveal == nil
+      assert assigns(lv).new_recipient.key_id == second_id
+    end
+
     test "Continue without the box ticked is refused, and the key stays shown", %{conn: conn} do
       lv = encryption_lv(conn)
       generate(lv)
 
-      html = lv |> form("#setup-key-confirm") |> render_submit()
+      html = lv |> form("#setup-key-reveal form") |> render_submit()
 
       assert html =~ "Tick the box once the key is saved"
       assert has_element?(lv, "#setup-key-text")
       refute has_element?(lv, "#setup-encryption-next")
     end
 
-    test "Continue carries only the checkbox, and drops the key from the page and the assigns",
+    test "Continue carries no secret, and drops the key from the page and the assigns",
          %{conn: conn} do
       lv = encryption_lv(conn)
       test = self()
@@ -737,7 +774,7 @@ defmodule KilnCMSWeb.BackupSetupLiveTest do
       on_exit(fn -> :telemetry.detach(handler) end)
 
       log =
-        ExUnit.CaptureLog.capture_log([level: :debug], fn ->
+        debug_log(fn ->
           {_identity_file, recipient} = generate(lv)
 
           short =
@@ -747,10 +784,10 @@ defmodule KilnCMSWeb.BackupSetupLiveTest do
             |> Crypt.key_id()
             |> Crypt.short_key_id()
 
-          html = lv |> form("#setup-key-confirm", %{"saved" => "true"}) |> render_submit()
+          html = lv |> form("#setup-key-reveal form", %{"saved" => "true"}) |> render_submit()
 
           assert_receive {:event, "key_saved", params}
-          assert params == %{"saved" => "true"}
+          assert Map.keys(params) == ["key_id", "saved"]
           refute inspect(params) =~ @secret
 
           refute html =~ @secret
@@ -769,6 +806,8 @@ defmodule KilnCMSWeb.BackupSetupLiveTest do
           refute :erlang.term_to_binary(assigns) =~ @secret
         end)
 
+      # LiveView's own event log was captured, so its silence means something.
+      assert log =~ ~s(HANDLE EVENT "key_saved")
       refute log =~ @secret
     end
 
@@ -792,8 +831,18 @@ defmodule KilnCMSWeb.BackupSetupLiveTest do
 
       assert render_click(lv, "generate_key", %{}) =~ "doesn&#39;t generate keys"
       refute has_element?(lv, "#setup-key-text")
-      # Checking a recipient needs no ML-KEM.
-      assert has_element?(lv, "#setup-recipient-check")
+      # Checking a recipient needs no ML-KEM, but setting it would stop the
+      # boot: no instructions to follow.
+      {:ok, identity} = Crypt.generate_identity()
+      recipient = to_string(Crypt.to_recipient(identity))
+
+      lv
+      |> form("#setup-recipient-check", %{"recipient_or_secret" => recipient})
+      |> render_change()
+
+      assert has_element?(lv, "#setup-encryption-next", "Don't set it yet")
+      refute has_element?(lv, "#setup-env-file")
+      refute has_element?(lv, "#setup-env-inline")
     end
 
     test "Check a recipient shows its key id and the lines to set, and refuses a truncated one",
@@ -804,7 +853,7 @@ defmodule KilnCMSWeb.BackupSetupLiveTest do
       lv = encryption_lv(conn)
 
       lv
-      |> form("#setup-recipient-check", %{"recipient" => "  #{recipient}\n"})
+      |> form("#setup-recipient-check", %{"recipient_or_secret" => "  #{recipient}\n"})
       |> render_change()
 
       refute has_element?(lv, "#setup-recipient-error")
@@ -813,7 +862,9 @@ defmodule KilnCMSWeb.BackupSetupLiveTest do
       assert has_element?(lv, "#setup-env-inline", "BACKUP_ENCRYPTION_RECIPIENT=" <> recipient)
 
       lv
-      |> form("#setup-recipient-check", %{"recipient" => String.slice(recipient, 0, 200)})
+      |> form("#setup-recipient-check", %{
+        "recipient_or_secret" => String.slice(recipient, 0, 200)
+      })
       |> render_change()
 
       assert has_element?(lv, "#setup-recipient-error")
@@ -824,11 +875,21 @@ defmodule KilnCMSWeb.BackupSetupLiveTest do
       {:ok, identity} = Crypt.generate_identity()
       lv = encryption_lv(conn)
 
-      html =
-        lv
-        |> form("#setup-recipient-check", %{"recipient" => Crypt.encode_identity(identity)})
-        |> render_change()
+      log =
+        debug_log(fn ->
+          html =
+            lv
+            |> form("#setup-recipient-check", %{
+              "recipient_or_secret" => Crypt.encode_identity(identity)
+            })
+            |> render_change()
 
+          send(self(), {:html, html})
+        end)
+
+      assert_receive {:html, html}
+      assert log =~ ~s(HANDLE EVENT "check_recipient")
+      refute log =~ @secret
       assert has_element?(lv, "#setup-recipient-error", "That is a secret key")
       refute html =~ Crypt.encode_identity(identity)
       refute has_element?(lv, "#setup-encryption-next")
@@ -857,6 +918,7 @@ defmodule KilnCMSWeb.BackupSetupLiveTest do
                  "a node without it still writes plaintext"
                )
 
+        assert has_element?(lv, "#setup-encryption-on [data-role=cron-note]", "backup.sh")
         assert has_element?(lv, "#setup-generate-key", "Generate a new key (rotation)")
       end
 
@@ -873,13 +935,23 @@ defmodule KilnCMSWeb.BackupSetupLiveTest do
             key: "the old key still gets every new backup"
           ] do
         lv = encryption_lv(build_conn(), %{mode: mode, key_ids: ["sha256:00"]})
-        lv |> form("#setup-recipient-check", %{"recipient" => recipient}) |> render_change()
+
+        lv
+        |> form("#setup-recipient-check", %{"recipient_or_secret" => recipient})
+        |> render_change()
 
         assert has_element?(lv, "#setup-encryption-next[data-mode=#{mode}]", text)
 
+        assert has_element?(lv, "#setup-encryption-next [data-role=one-of-pair]", "never both")
+        assert has_element?(lv, "#setup-encryption-next [data-role=cron-note]", "backup.sh")
+
+        if mode == :key,
+          do: assert(has_element?(lv, "#setup-encryption-next", "Don't overwrite the old file"))
+
         if mode == :off,
           do: assert(has_element?(lv, "#setup-encryption-next", "BACKUP_ENCRYPTION_KEY_FILE")),
-          else: assert(has_element?(lv, "#setup-encryption-next", "--identity-file old.key"))
+          else:
+            assert(has_element?(lv, "#setup-encryption-next", "--identity-file /path/to/old.key"))
       end
 
       _ = conn

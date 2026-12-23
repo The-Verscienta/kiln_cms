@@ -12,6 +12,7 @@
 // schedule step is done: config/e2e.exs turns the in-app scheduler off
 // (backup_scheduler_cron: false), so a schedule can't fire there and the step
 // rightly stays open.
+const fs = require("fs");
 const {test, expect, signInAsAdmin} = require("./fixtures");
 
 const SETUP = "/editor/backups/setup";
@@ -39,8 +40,8 @@ test("an admin walks through backup setup up to the first backup", async ({page}
   try {
     await openSetup(page);
 
-    // The stepper: four steps, one of them current.
-    await expect(page.locator("#setup-steps > li")).toHaveCount(4);
+    // The stepper: five steps, one of them current.
+    await expect(page.locator("#setup-steps > li")).toHaveCount(5);
     await expect(page.locator("#setup-steps a[aria-current='step']")).toHaveCount(1);
 
     // Schedule: a preset, only while nothing is scheduled.
@@ -127,4 +128,40 @@ test("an admin walks through backup setup up to the first backup", async ({page}
       await expect(page.locator(`#${id}`)).toHaveCount(0);
     }
   }
+});
+
+// The backup key is shown once (#3824), so the two things only a browser can
+// break are checked here: what Download saves, and that a tick for one key
+// doesn't carry over to the next. config/e2e.exs says this node can encrypt,
+// whatever OpenSSL it has: making a key doesn't need ML-KEM. Nothing is kept.
+test("a generated backup key downloads whole, and each key needs its own tick", async ({page}) => {
+  await signInAsAdmin(page);
+  await openSetup(page, "?step=encryption");
+
+  const text = page.locator("#setup-key-text");
+  const box = page.locator("#setup-key-reveal input[type=checkbox]");
+
+  await page.locator("#setup-generate-key").click();
+  await expect(text).toBeVisible();
+  const first = await text.inputValue();
+  await box.check();
+
+  await page.locator("#setup-generate-key").click();
+  await expect(text).not.toHaveValue(first);
+  await expect(box).not.toBeChecked();
+
+  const second = await text.inputValue();
+  expect(second).toContain("AGE-SECRET-KEY-PQ-1");
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.locator("#setup-key-download").click(),
+  ]);
+  const keyId = await page.locator("#setup-key-reveal [data-role=key-id]").innerText();
+  expect(download.suggestedFilename()).toBe(`kiln-backup-${keyId.trim()}.key`);
+  expect(fs.readFileSync(await download.path(), "utf8")).toBe(second);
+
+  await box.check();
+  await page.locator("#setup-key-continue").click();
+  await expect(text).toHaveCount(0);
+  await expect(page.locator("#setup-encryption-next [data-role=key-id]")).toHaveText(keyId.trim());
 });

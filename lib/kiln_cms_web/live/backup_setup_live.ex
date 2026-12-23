@@ -76,7 +76,7 @@ defmodule KilnCMSWeb.BackupSetupLive do
   has no `name` and sits outside every form, so no event carries it back),
   never in the URL, a flash, a log or a message. Download builds the file in
   the browser from the element's own text (a colocated hook, a `Blob` and
-  an object URL revoked straight after): no route can serve the key again.
+  an object URL revoked a minute later): no route can serve the key again.
   A reload, leaving the page or a lost connection loses an unconfirmed key,
   and the page says so.
 
@@ -304,10 +304,16 @@ defmodule KilnCMSWeb.BackupSetupLive do
     end
   end
 
-  # Carries only the checkbox. The secret leaves the assigns here; only its
-  # public recipient stays, for the next step.
-  defp event("key_saved", %{"saved" => "true"}, %{assigns: %{key_reveal: %KeyReveal{}}} = socket) do
-    %KeyReveal{recipient: recipient, key_id: key_id} = socket.assigns.key_reveal
+  # Carries the checkbox and the public key id it was ticked for: a tick for
+  # an earlier key must not confirm the one that replaced it, which nobody
+  # saved. The secret leaves the assigns here; only its public recipient
+  # stays, for the next step.
+  defp event(
+         "key_saved",
+         %{"saved" => "true", "key_id" => key_id},
+         %{assigns: %{key_reveal: %KeyReveal{key_id: key_id}}} = socket
+       ) do
+    %KeyReveal{recipient: recipient} = socket.assigns.key_reveal
 
     {:noreply,
      socket
@@ -328,7 +334,9 @@ defmodule KilnCMSWeb.BackupSetupLive do
 
   # A public recipient, parsed and shown back; nothing is stored. A secret
   # key pasted here by mistake is called out, never echoed.
-  defp event("check_recipient", %{"recipient" => text}, socket) when is_binary(text) do
+  # The param's name holds "secret" so the log filter masks it
+  # (`:filter_parameters`): LiveView logs event params at debug level.
+  defp event("check_recipient", %{"recipient_or_secret" => text}, socket) when is_binary(text) do
     text = String.trim(text)
 
     cond do
@@ -1255,7 +1263,7 @@ defmodule KilnCMSWeb.BackupSetupLive do
             "Every node needs the same setting: a node without it still writes plaintext backups."
           )}
           <a
-            href={docs_url("secrets-rotation.md")}
+            href={docs_url("backups.md#change-a-backup-encryption-key")}
             target="_blank"
             rel="noopener"
             class="link ml-1 inline-flex items-center gap-1"
@@ -1265,6 +1273,7 @@ defmodule KilnCMSWeb.BackupSetupLive do
             <span class="sr-only">{gettext("(opens in a new tab)")}</span>
           </a>
         </p>
+        <.cron_encryption_note />
       </div>
 
       <div :if={not @done?} data-role="reason" class="space-y-2 text-base-content/70">
@@ -1316,11 +1325,12 @@ defmodule KilnCMSWeb.BackupSetupLive do
           id="setup-recipient-check"
           phx-change="check_recipient"
           phx-submit="check_recipient"
+          phx-auto-recover="ignore"
           class="space-y-2"
         >
           <.input
             type="textarea"
-            name="recipient"
+            name="recipient_or_secret"
             id="setup-recipient-input"
             value=""
             rows="3"
@@ -1366,7 +1376,12 @@ defmodule KilnCMSWeb.BackupSetupLive do
 
       <.key_reveal :if={@key_reveal} reveal={@key_reveal} />
 
-      <.encryption_next :if={@new_recipient} next={@new_recipient} mode={@mode} />
+      <.encryption_next
+        :if={@new_recipient}
+        next={@new_recipient}
+        mode={@mode}
+        ml_kem?={@ml_kem?}
+      />
     </div>
     """
   end
@@ -1426,16 +1441,18 @@ defmodule KilnCMSWeb.BackupSetupLive do
           "Reloading, leaving this page, or a lost connection (sleep, a deploy) loses this key before you continue."
         )}
       </p>
+      <%!-- Ids carry the key id, so a second Generate gets a fresh, unticked box. --%>
       <form
-        id="setup-key-confirm"
+        id={"setup-key-confirm-#{@short}"}
         phx-submit="key_saved"
         phx-auto-recover="ignore"
         class="flex flex-wrap items-center gap-3"
       >
+        <input type="hidden" name="key_id" value={@reveal.key_id} />
         <.input
           type="checkbox"
           name="saved"
-          id="setup-key-saved"
+          id={"setup-key-saved-#{@short}"}
           value={false}
           label={gettext("I saved the key somewhere other than this server")}
         />
@@ -1446,7 +1463,9 @@ defmodule KilnCMSWeb.BackupSetupLive do
     </section>
     <script :type={ColocatedHook} name=".DownloadKey">
       // Builds the key file in the browser from the reveal's own text: no
-      // route serves it, and the object URL is revoked straight after.
+      // route serves it. The object URL is revoked after a minute, not at
+      // once: a browser may read the blob after the click, and the key is
+      // shown only once.
       export default {
         mounted() {
           this.el.addEventListener("click", (e) => {
@@ -1463,7 +1482,7 @@ defmodule KilnCMSWeb.BackupSetupLive do
               document.body.appendChild(link)
               link.click()
               link.remove()
-              setTimeout(() => URL.revokeObjectURL(url), 0)
+              setTimeout(() => URL.revokeObjectURL(url), 60_000)
             } else if (button.dataset.action === "copy") {
               const selectIt = () => {
                 field.focus()
@@ -1483,8 +1502,45 @@ defmodule KilnCMSWeb.BackupSetupLive do
     """
   end
 
+  # `scripts/backup.sh` reads the variables from cron's environment, not the
+  # app's, so the app's setting alone leaves those backups in plaintext.
+  defp cron_encryption_note(assigns) do
+    ~H"""
+    <p data-role="cron-note" class="text-base-content/70">
+      {gettext(
+        "Backups from host cron (scripts/backup.sh) are separate: set the same variable in cron's own environment, and install age 1.3 or later with age-keygen on that host. Without the variable they stay in plaintext."
+      )}
+    </p>
+    """
+  end
+
   attr :next, :map, required: true
   attr :mode, :atom, required: true
+  attr :ml_kem?, :boolean, required: true
+
+  # A valid recipient on a node that can't encrypt: following the steps below
+  # would stop its boot, so they aren't shown.
+  defp encryption_next(%{ml_kem?: false} = assigns) do
+    assigns = assign(assigns, :short, Crypt.short_key_id(assigns.next.key_id))
+
+    ~H"""
+    <section
+      id="setup-encryption-next"
+      data-mode="unsupported"
+      class="space-y-2 rounded-lg border border-base-content/10 bg-base-200/40 p-3"
+    >
+      <p>
+        {gettext("That recipient is valid. Key id:")}
+        <code data-role="key-id" class="font-mono text-xs">{@short}</code>
+      </p>
+      <p data-role="instructions">
+        {gettext(
+          "Don't set it yet: this server can't encrypt, and wouldn't start. Give it OpenSSL 3.5 or later first."
+        )}
+      </p>
+    </section>
+    """
+  end
 
   # What to set, by this node's current mode. The recipient is public.
   defp encryption_next(assigns) do
@@ -1519,7 +1575,7 @@ defmodule KilnCMSWeb.BackupSetupLive do
       </p>
       <p :if={@mode == :key} data-role="instructions">
         {gettext(
-          "Replace BACKUP_ENCRYPTION_KEY_FILE with the new key file on every node, or switch to recipient mode: unset BACKUP_ENCRYPTION_KEY and BACKUP_ENCRYPTION_KEY_FILE and set the recipient below. Then restart each node. Until you do, the old key still gets every new backup."
+          "On every node, save the new key as a new file beside the old one, readable only by the user Kiln runs as, and point BACKUP_ENCRYPTION_KEY_FILE at it. Don't overwrite the old file: older backups need it. Or switch to recipient mode: unset BACKUP_ENCRYPTION_KEY and BACKUP_ENCRYPTION_KEY_FILE and set the recipient below, beside any offline one already listed. Then restart each node. Until you do, the old key still gets every new backup."
         )}
       </p>
 
@@ -1559,14 +1615,21 @@ defmodule KilnCMSWeb.BackupSetupLive do
         ><code>{@inline}</code></pre>
       </div>
 
+      <p data-role="one-of-pair" class="font-medium">
+        {gettext(
+          "Set a variable or its _FILE twin, never both: with both set, the server doesn't start."
+        )}
+      </p>
+      <.cron_encryption_note />
+
       <p :if={@mode == :off} class="text-base-content/70">
         {gettext(
-          "To keep the key on this server instead, set BACKUP_ENCRYPTION_KEY_FILE to the saved key file (mode 0600): the server can then check backups on its own, but a compromised server can read every one."
+          "To let this server check backups on its own, set BACKUP_ENCRYPTION_KEY_FILE to a key file (mode 0600, owned by the user Kiln runs as). A compromised server can then read every backup encrypted to that key. Set the recipient of a second key, kept offline, beside it: you can then still restore if the server is lost."
         )}
       </p>
       <p :if={@mode != :off} class="text-base-content/70">
         {gettext(
-          "Older backups still need the old key until they age out: check them with bin/backup verify --identity-file old.key, and don't delete the old key before then."
+          "Older backups still need the old key until they age out: check them with bin/backup verify --identity-file /path/to/old.key, and don't delete the old key before then."
         )}
       </p>
       <p class="text-base-content/70">
@@ -1589,12 +1652,15 @@ defmodule KilnCMSWeb.BackupSetupLive do
   end
 
   defp encryption_mode_text(:key),
-    do: gettext("This server encrypts new backups, and holds the key (key mode). Key ids:")
+    do:
+      gettext(
+        "New backups this app makes are encrypted, and this server holds the key (key mode). Key ids:"
+      )
 
   defp encryption_mode_text(_recipient),
     do:
       gettext(
-        "This server encrypts new backups to a recipient, without the key (recipient mode). Key ids:"
+        "New backups this app makes are encrypted to a recipient, without the key on this server (recipient mode). Key ids:"
       )
 
   defp recipient_error_text(:secret),
