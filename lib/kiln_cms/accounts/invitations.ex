@@ -355,21 +355,31 @@ defmodule KilnCMS.Accounts.Invitations do
   # again for the tier it holds, under the lock the action took (inside the
   # caller's transaction).
   #
-  # Only an invitation a standing platform admin sent raises anyone (#2451).
-  # Any other (a site admin's, or one whose sender is gone) leaves the
-  # membership as it is and reads as `:already_member`: membership tiers are
-  # a platform admin's to change, and a site admin's link must not undo a
-  # platform admin's demotion of the person it names.
+  # An invitation a standing platform admin sent raises anyone (#2451). Any
+  # other (a site admin's, or one whose sender is gone) raises only a row that
+  # is still the person's own sign-up, which no admin has decided about
+  # (`self_registered`, ADR 0118): without that sign-up the same invitation
+  # would have created the membership at this tier. Every other row it leaves
+  # as it is and reads as `:already_member`: membership tiers are a platform
+  # admin's to change, and a site admin's link must not undo a platform
+  # admin's demotion of the person it names. The action judges that again on
+  # the row as locked.
   defp raise_role(membership, invitation, context) do
-    if sent_by_platform_admin?(invitation),
-      do: write_raise(membership, invitation, context),
-      else: already_member(membership)
+    cond do
+      sent_by_platform_admin?(invitation) -> write_raise(membership, invitation, false, context)
+      membership.self_registered -> write_raise(membership, invitation, true, context)
+      true -> already_member(membership)
+    end
   end
 
-  defp write_raise(membership, invitation, context) do
+  defp write_raise(membership, invitation, self_registered_only?, context) do
     case Accounts.raise_membership_role_by_invitation(
            membership,
-           %{role: invitation.role, role_id: invitation.role_id},
+           %{
+             role: invitation.role,
+             role_id: invitation.role_id,
+             self_registered_only?: self_registered_only?
+           },
            system_write_opts(context)
          ) do
       {:ok, raised} ->

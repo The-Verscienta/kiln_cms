@@ -1,7 +1,9 @@
 # 0118. A self-registration belongs to the site it was made on
 
-- **Status**: accepted (2026-12-19). Not built yet: until the release that
-  ships it, Kiln behaves as the Today column below says.
+- **Status**: accepted (2026-12-19), built. Steps 1 and 2 of the build order
+  shipped in 1.18.0; steps 3 and 4 ship in the release after it. Amended
+  2026-12-22 while building them: see
+  [As built](#as-built). "Today" below means before steps 3 and 4.
 - **References**: [#2515](https://github.com/The-Verscienta/kiln_cms/issues/2515)
   item 4; [ADR 0024](0024-a-registration-awaiting-approval-is-a-membership-that-grants-nothing.md)
   (the approval queue, which left this open); #336 (memberships), #419
@@ -123,13 +125,14 @@ site without an admin there.
   separate question, left out here.
 - **Adding someone who signed up answers "already on this site".** An admin
   changes their tier on Team instead. An accepted invitation at a higher tier
-  still raises it.
+  still raises it, a site admin's only while no admin has decided about the
+  row ([As built](#as-built)).
 - **Removing someone's last membership makes them a default-site viewer**
   (`Changes.RevokeLegacyTier`). That is so today, but more accounts will have
   a last membership to remove. On a default site that requires approval,
-  removing a reader from B therefore lets them in on the default site without
-  review. The build should close this; the simplest way is a rejected row
-  instead of no row.
+  removing a reader from B would therefore let them in on the default site
+  without review. In that case the removal leaves a rejected row on B instead
+  of no row ([As built](#as-built)).
 
 ## Considered
 
@@ -159,11 +162,14 @@ site without an admin there.
   those sites stop waiting in the default site's queue. Turn approval on for
   each site that wants it, before upgrading. Rows already waiting stay and are
   decided as before.
-- No schema change is needed for the row itself. During a rolling deploy an
+- One additive migration, for `org_memberships.self_registered`; the row itself
+  needs no schema change. During a rolling deploy an
   older node still creates membership-less accounts, which keep working as
   existing accounts do. A rollback reads the new rows as ordinary viewers,
-  but an older node's single sign-on refuses accounts that hold one on
-  another site.
+  but on a node older than 1.18 a site's single sign-on refuses accounts that
+  hold one on another site. So go through 1.18 first, or don't roll.
+- During a rolling deploy, a tier edit made on an older node doesn't clear
+  `self_registered`. Change members' tiers once every node is upgraded.
 - The new security event type must be tolerated by a rollback, as ADR 0024
   notes for its own.
 
@@ -173,8 +179,69 @@ site without an admin there.
 2. The single sign-on rule (part 4), on its own: it changes nothing until rows
    exist, and must be on every node before they do.
 3. The row, the action and event, and removing the fallback queue (parts 1 to
-   3), with the last-membership case closed.
+   3), with the last-membership case settled.
 4. The row for existing single sign-on accounts (part 5).
+
+## As built
+
+Steps 3 and 4 follow the decision, with these amendments (2026-12-22). Where
+the text above differs, this section is right.
+
+**A site admin's invitation may raise an untouched self-registration.** An
+invitation from anyone but a standing platform admin raises no existing member,
+so that a site admin's link can't undo a platform admin's demotion. With part
+1, that would have made a site admin's *Editor* invitation do nothing for
+anyone who had signed up first, though the same invitation creates an editor
+otherwise. So `org_memberships.self_registered` marks a row `:register_member`
+wrote, and such a row may be raised. The mark goes when an admin changes the
+tier, custom role, type scopes or field grants, gives a temporary tier, or when
+an invitation raises the row; an edit of the audiences alone, which billing
+also makes, keeps it. The action checks it on the locked row. A row that came
+through the approval queue never has it: an admin decided there.
+
+**The row a last removal leaves is conditional.** Removing an account's last
+membership leaves a `:rejected` viewer row on the site it was removed from
+(`OrgMembership.:keep_removed`, system-only) only when the **default site**
+requires approval, whichever site the removal was on. A setting that can't be
+read counts as "requires approval", which grants less. On a default site that
+needs no approval the account becomes a viewer there, as anyone could by
+signing up, and no row is kept. A platform admin, standing or temporary, and
+an erased account get none. The removal's `role_revoked` is the only event. An
+admin of that site lets the person back in by approving them, which takes a
+confirmed address, or with a newer invitation.
+
+**An account with account-wide audiences gets no row from another site's
+single sign-on.** It signs in and holds nothing there, as before. Its audiences
+belong to the default site, and it joins that one first. On the default site
+it is carried like an account with a tier above viewer: part 5's first case
+covers both.
+
+**A default-site row that replaces a legacy tier starts when the account did.**
+A site's second-factor grace period counts from the membership's creation, so a
+row dated now would hand a fresh grace period to someone past theirs.
+`Changes.KeepMemberSince` dates the row from the account, both when the legacy
+tier is carried and when a membership-less viewer joins the default site by its
+single sign-on. A row that waits for approval is dated when it was queued.
+
+**Part 5 is decided under the account's lock**, on the account and its rows as
+re-read there, and the single sign-on rules are asked again. A setting that
+can't be read refuses the sign-in, for an existing account with no row as for a
+new one. `approval_for_site_sso` therefore holds existing accounts too, though
+its label in the console says "New accounts".
+
+**A removed person can come back.** Someone removed from site A with no row
+left there, because they belong elsewhere or the default site needs no
+approval, becomes a viewer of A again when they sign in with A's provider, or
+waits when `approval_for_site_sso` is on. This is accepted: the site chose the
+provider. A rejected row stays rejected.
+
+**Consequences elsewhere.** The *Editor* and *Viewer* platform roles do nothing
+for an account with a membership, which is now every new sign-up; the Accounts
+page says so and points to Team. `mix kiln.beta.round` sets an adopted
+tester's default-site membership as well as the account's role. While the
+console shares an origin, a last membership may be removed when the account has
+no more than a plain viewer role to fall back to
+([ADR 0093](0093-platform-admin-power-writes-only-what-reduces-power-and-reads-no-personal-data-while-the-console-shares-an-origin.md)).
 
 ## Settled with the owner
 

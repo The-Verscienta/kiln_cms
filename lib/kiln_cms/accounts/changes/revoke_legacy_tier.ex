@@ -13,11 +13,19 @@ defmodule KilnCMS.Accounts.Changes.RevokeLegacyTier do
   `KilnCMS.Accounts.LegacyAffiliation`, was an editor on the default site again
   the moment an admin removed them from it. Lowering the role here leaves the
   account a `:viewer` on the default site, with no write tier anywhere.
-  That is not quite what a new sign-up gets: a default site that requires
-  approval for registrations holds a new account at no tier until an admin
-  approves it, and the removed account is not put back in that queue. That
-  limit predates this change and is not changed by it. Erasure lowers the
-  same two columns on its own path (`Changes.AnonymizeUser`).
+  Erasure lowers the same two columns on its own path
+  (`Changes.AnonymizeUser`).
+
+  ## When the default site requires approval
+
+  Even `:viewer` there is a decision its admins make, and the removal would
+  hand it out unreviewed. So then, whichever site the row was on, the removal
+  also leaves a `:rejected` row on that site
+  (`OrgMembership.:keep_removed`, ADR 0118): the account stays affiliated and
+  holds nothing anywhere until an admin of that site approves it or a newer
+  invitation lets it in. The setting is read before the transaction; one that
+  cannot be read counts as "requires approval", which grants less. Not for a
+  platform admin or an erased account.
 
   A **platform admin** is left alone: a standing one (`User.role == :admin`)
   entirely, and a temporary one keeps its grant while the standing role under
@@ -75,17 +83,23 @@ defmodule KilnCMS.Accounts.Changes.RevokeLegacyTier do
 
   alias KilnCMS.Accounts
   alias KilnCMS.Accounts.AccountLock
+  alias KilnCMS.Accounts.RegistrationPolicy
   alias KilnCMS.Accounts.RoleGrant
   alias KilnCMS.AfterCommit
   alias KilnCMS.Security.Recorder
+  alias KilnCMS.SystemActor
 
   # The metadata key the held effects ride on, from `after_action` to
   # `after_transaction`.
   @effects :revoked_legacy_tier_effects
 
+  # The context key saying whether a last row is kept as a rejected one.
+  @keep_removed :keep_removed_membership?
+
   @impl true
   def change(changeset, _opts, _context) do
     changeset
+    |> Ash.Changeset.before_transaction(&read_default_setting/1)
     |> Ash.Changeset.before_action(&lock_account/1)
     |> Ash.Changeset.after_action(fn changeset, membership ->
       {result, effects} = AfterCommit.capture(fn -> revoke_if_last(membership, changeset) end)
@@ -94,6 +108,11 @@ defmodule KilnCMS.Accounts.Changes.RevokeLegacyTier do
            do: {:ok, Ash.Resource.put_metadata(membership, @effects, effects)}
     end)
     |> Ash.Changeset.after_transaction(&replay/2)
+  end
+
+  defp read_default_setting(changeset) do
+    keep? = RegistrationPolicy.approval_required(Accounts.default_org_id()) != {:ok, false}
+    Ash.Changeset.set_context(changeset, %{@keep_removed => keep?})
   end
 
   defp replay(_changeset, {:ok, membership}) do
@@ -115,7 +134,8 @@ defmodule KilnCMS.Accounts.Changes.RevokeLegacyTier do
   defp revoke_if_last(%{user_id: user_id, organization_id: org_id}, changeset) do
     with {:ok, []} <- remaining(user_id),
          {:ok, %Accounts.User{} = user} <- account(user_id) do
-      revoke(user, context(changeset, org_id))
+      with :ok <- revoke(user, context(changeset, org_id)),
+           do: keep_removed(user, org_id, changeset)
     else
       {:ok, _rows_or_no_account} -> :ok
       {:error, error} -> {:error, error}
@@ -146,6 +166,23 @@ defmodule KilnCMS.Accounts.Changes.RevokeLegacyTier do
     with {:ok, user} <- end_grant(user, context),
          {:ok, _user} <- demote(user, context),
          do: :ok
+  end
+
+  # After the demotion, so a failure undoes both. A platform admin, standing or
+  # temporary, is not this removal's to hold back, and an erased account
+  # cannot be given a row.
+  defp keep_removed(user, org_id, changeset) do
+    if changeset.context[@keep_removed] == true and is_nil(user.anonymized_at) and
+         RoleGrant.effective_role(user) != :admin do
+      with {:ok, _row} <-
+             Accounts.keep_removed_membership(
+               %{organization_id: org_id, user_id: user.id},
+               actor: SystemActor.new(:registrations)
+             ),
+           do: :ok
+    else
+      :ok
+    end
   end
 
   # A live grant below admin only. An expired one already grants nothing, and

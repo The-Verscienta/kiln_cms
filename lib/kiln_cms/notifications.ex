@@ -749,9 +749,19 @@ defmodule KilnCMS.Notifications do
     # read of the deployment's whole account graph — wider than this roster.
     # `custom_role` is loaded for the read scope: a role's `readable_types`
     # is part of who reads the type (`EditorialReadScope.readers/5` raises
-    # without it).
+    # without it). Only rows that can hold a staff tier: a reader is on no
+    # roster, and an open site has a row per reader (ADR 0118).
+    staff =
+      Ash.Query.filter(
+        KilnCMS.Accounts.OrgMembership,
+        role != :viewer or not is_nil(granted_role) or user.role == :admin or
+          not is_nil(user.granted_role)
+      )
+
+    # authorize?: false — the roster read described above
     members =
       KilnCMS.Accounts.list_memberships_for_org!(org_id,
+        query: staff,
         authorize?: false,
         load: [:custom_role]
       )
@@ -855,6 +865,7 @@ defmodule KilnCMS.Notifications do
     # authorize?: false — a membership read for the mention roster: its policy
     # is self-only, and a system grant would read the whole account graph.
     KilnCMS.Accounts.OrgMembership
+    |> Ash.Query.select([:id, :user_id])
     |> Ash.read!(authorize?: false)
     |> MapSet.new(& &1.user_id)
   end

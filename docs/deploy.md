@@ -450,7 +450,11 @@ registered user with authorization bypassed — once, and only for the first one
    repo started, so don't use it for this. Use straight ASCII quotes.
 
 3. Sign in; promote everyone else through the editor UI as that admin — no
-   `authorize?: false` needed again.
+   `authorize?: false` needed again. Make editors on the site's **Team** page
+   (`/editor/team`), not by a platform role: everyone who signs up belongs to
+   the site they signed up on, so `role: :editor` on the account does nothing
+   for them, here or on **Accounts**. Only `:admin` works that way
+   ([Change the platform role of an account](account-administration.md#change-the-platform-role-of-an-account)).
 
 The same section in the
 [README](https://github.com/The-Verscienta/kiln_cms/blob/main/README.md#creating-an-admin-user)

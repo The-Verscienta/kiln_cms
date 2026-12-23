@@ -55,7 +55,8 @@ The sign-in page then offers "Sign in with Sso" alongside password/magic-link.
   provider refuses such an account instead ([below](#per-site-providers)).
 - **Linking, not privilege.** An existing account signs in as-is (role,
   audiences, display name untouched). A new user lands as `:viewer` with no
-  audiences; an admin grants access afterwards. A site's
+  audiences and no membership, which makes it a viewer on the default site; an
+  admin grants access afterwards. A site's
   [registration approval](account-administration.md#approving-registrations)
   does not hold accounts created through this provider: only password sign-ups
   and, with its own switch, a site's own provider ([below](#per-site-providers))
@@ -151,6 +152,20 @@ not trusted for everything it asserts:
   instead.
 - **No pre-registered accounts.** An account whose address was never confirmed
   is refused rather than handed to the provider's user.
+- **An existing account joins the site.** Someone the rules above admit who has
+  no membership here gets one at their first sign-in: a *Viewer*, or waiting
+  for approval if the switch below is on
+  ([ADR 0118](decisions/0118-a-self-registration-belongs-to-the-site-it-was-made-on.md)).
+  It holds with open registration off too. Someone who has a membership or a
+  registration here, in any state, keeps it as it is, so a rejected person
+  stays rejected. Two cases differ, both for accounts from before site
+  memberships. On the default site, an editor or an account with account-wide
+  audiences keeps what it holds, written to a membership. On any other site,
+  an account with account-wide audiences signs in but gets no membership.
+- **Someone you removed can come back this way.** With no membership left here,
+  their next sign-in through the provider makes them a *Viewer* again. To
+  prevent it, see
+  [Remove someone and keep them out](account-administration.md#remove-someone-and-keep-them-out).
 - **New people** get an account (`:viewer`) and a `:viewer` membership on this
   site only — unless open registration is off, in which case only existing
   accounts can sign in. On an invite-only site, invite new people instead,
@@ -170,11 +185,13 @@ not trusted for everything it asserts:
   **Registrations** (`/editor/registrations`; off by default, separate from
   the password sign-up setting). A new account is then created and signed in
   with no access on any site, and its registration waits for an admin to
-  approve it; existing accounts sign in as before. An address invited to the
+  approve it. An existing account with no membership here waits the same way;
+  one that already belongs to the site signs in as before. An address invited to the
   site does not wait (above). Someone who signed in before they were invited
   and is waiting this way gets the invited tier when they accept the
-  invitation. If the setting can't be read, a first sign-in is refused with
-  the "unavailable" message below and creates nothing. Details:
+  invitation. If the setting can't be read, a sign-in by anyone with no
+  membership here is refused with the "unavailable" message below and creates
+  nothing. Details:
   [Hold new single sign-on accounts too](account-administration.md#hold-new-single-sign-on-accounts-too).
 - **Never a held account.** An account held after a database restore is
   refused until a platform admin approves it. Once the provider has vouched
@@ -190,7 +207,7 @@ not trusted for everything it asserts:
 
 If the settings can't be read, or the client secret can't be decrypted (after
 a `SECRET_KEY_BASE` rotation — see [secrets-rotation.md](secrets-rotation.md)),
-or a new account would be created and the site's registration setting can't be
+or a membership would be created and the site's registration setting can't be
 read, the sign-in page says "Single sign-on isn't available on this site right
 now. Sign in another way." It never sends
 people to the operator's provider instead.

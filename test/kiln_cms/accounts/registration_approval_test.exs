@@ -203,12 +203,15 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
   end
 
   describe "registering with a password" do
-    test "with approval off, nothing is queued and the account is what it always was" do
+    test "with approval off, nothing is queued and the account is a viewer of the site" do
       {email, result} = register()
       assert {:ok, user} = result
 
-      assert memberships(user.id) == []
-      # Membership-less: a viewer on the default org, as before #2251.
+      default_id = Accounts.default_org_id()
+
+      assert [%{organization_id: ^default_id, status: :active, role: :viewer}] =
+               memberships(user.id)
+
       assert Scoping.effective_tier(user, nil) == :viewer
       assert [_] = users_with(email)
     end
@@ -253,7 +256,7 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
       assert Scoping.effective_tier(user, nil) == :none
     end
 
-    test "an open site's host cannot route around the default org's approval: queued there" do
+    test "an open site's sign-up gets that site only, not a way past the default org's approval" do
       default_id = Accounts.default_org_id()
       require_approval!(default_id)
       site = org("open-site")
@@ -261,21 +264,23 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
       {_email, result} = register(tenant: site)
       assert {:ok, user} = result
 
-      assert [%{organization_id: ^default_id, status: :pending}] = memberships(user.id)
-      # Not the legacy viewer a membership-less account would be.
+      site_id = site.id
+      assert [%{organization_id: ^site_id, status: :active}] = memberships(user.id)
+      # Affiliated, so not the legacy viewer a membership-less account would be.
       assert Scoping.effective_tier(user, nil) == :none
       assert Scoping.audiences(user, default_id) == []
-      assert Scoping.effective_tier(user, site) == :none
+      assert Scoping.effective_tier(user, site) == :viewer
     end
 
-    test "default off and site off: nothing is queued, the legacy viewer as before" do
+    test "default off and site off: nothing is queued, a viewer of the site alone" do
       require_approval!(Accounts.default_org_id(), false)
       site = org("both-off")
 
       {_email, result} = register(tenant: site)
       assert {:ok, user} = result
-      assert memberships(user.id) == []
-      assert Scoping.effective_tier(user, nil) == :viewer
+      site_id = site.id
+      assert [%{organization_id: ^site_id, status: :active}] = memberships(user.id)
+      assert Scoping.effective_tier(user, nil) == :none
     end
 
     test "a site that requires approval queues on itself, whatever the default org says" do

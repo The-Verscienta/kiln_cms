@@ -5025,8 +5025,8 @@ msgstr "Se aplica cuando un registro nuevo deja este campo vacío, nunca en edic
 
 #: lib/kiln_cms_web/live/registrations_live.ex
 #, elixir-autogen, elixir-format
-msgid "Applies only if this site has its own single sign-on. Someone signing in that way for the first time gets an account that waits here; people who already have an account are not affected."
-msgstr "Solo se aplica si este sitio tiene su propio inicio de sesión único. Quien inicie sesión así por primera vez obtiene una cuenta que espera aquí; las personas que ya tienen una cuenta no se ven afectadas."
+msgid "Applies only if this site has its own single sign-on. Anyone who signs in that way and doesn't belong to this site yet waits here, whether or not they already have an account. People who already belong to this site are not affected."
+msgstr "Solo se aplica si este sitio tiene su propio inicio de sesión único. Quien inicie sesión así y aún no pertenezca a este sitio espera aquí, tenga o no ya una cuenta. Las personas que ya pertenecen a este sitio no se ven afectadas."
 
 #: lib/kiln_cms_web/live/settings_live.ex
 #, elixir-autogen, elixir-format
@@ -17596,11 +17596,6 @@ msgstr "Nombre de la nueva %{kind}"
 msgid "New %{type}"
 msgstr "Crear %{type}"
 
-#: lib/kiln_cms_web/live/registrations_live.ex
-#, elixir-autogen, elixir-format
-msgid "New accounts from this site's single sign-on wait for approval too"
-msgstr "Las cuentas nuevas del inicio de sesión único de este sitio también esperan aprobación"
-
 #: lib/kiln_cms/security/alert_text.ex
 #, elixir-autogen, elixir-format
 msgid "New admin"
@@ -20995,6 +20990,11 @@ msgstr "Personas viendo"
 #, elixir-autogen, elixir-format
 msgid "People who can change this site's settings."
 msgstr "Quienes pueden cambiar los ajustes de este sitio."
+
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "People who join through this site's single sign-on wait for approval too"
+msgstr "Las personas que se unen con el inicio de sesión único de este sitio también esperan aprobación"
 
 #: lib/kiln_cms_web/live/registrations_live.ex
 #, elixir-autogen, elixir-format
@@ -26407,6 +26407,11 @@ msgstr "Se cerró esa sesión."
 
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
+msgid "Signed up on this site"
+msgstr "Se registró en este sitio"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
 msgid "Signed-out socket closed"
 msgstr "Conexión cerrada tras cierre de sesión"
 
@@ -30575,6 +30580,16 @@ msgstr "Esta cuenta ya tiene el rol más alto — no hay nada que conceder por e
 #, elixir-autogen, elixir-format
 msgid "This account authored:"
 msgstr "Esta cuenta escribió:"
+
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "This account belongs to a site, so only Admin changes what it can do here. To make it an editor or a viewer, change its tier on that site's Team page."
+msgstr "Esta cuenta pertenece a un sitio, así que aquí solo Administrador cambia lo que puede hacer. Para convertirla en editor o lector, cambia su nivel en la página Equipo de ese sitio."
+
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "This account belongs to a site, so only a temporary Admin role changes what it can do here. For a temporary editor, use that site's Team page."
+msgstr "Esta cuenta pertenece a un sitio, así que aquí solo un rol temporal de Administrador cambia lo que puede hacer. Para un editor temporal, usa la página Equipo de ese sitio."
 
 #: lib/kiln_cms_web/live/accounts_live.ex
 #, elixir-autogen, elixir-format

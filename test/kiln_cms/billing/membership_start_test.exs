@@ -194,24 +194,28 @@ defmodule KilnCMS.Billing.MembershipStartTest do
       assert Map.take(stored, Map.keys(@old_subscription)) == @old_subscription
     end
 
-    test "for an account whose registration awaits approval" do
-      u = user()
-      t = tier()
-      row = seed(u, t, :canceled, @old_subscription)
+    # Rejected is also what a removed last membership is kept as while the
+    # default site requires approval (ADR 0118).
+    test "for an account whose registration awaits approval or was rejected" do
+      for status <- [:pending, :rejected] do
+        u = user()
+        t = tier()
+        row = seed(u, t, :canceled, @old_subscription)
 
-      Ash.Seed.seed!(OrgMembership, %{
-        user_id: u.id,
-        organization_id: org_id(),
-        role: :viewer,
-        status: :pending
-      })
+        Ash.Seed.seed!(OrgMembership, %{
+          user_id: u.id,
+          organization_id: org_id(),
+          role: :viewer,
+          status: status
+        })
 
-      assert {:error, error} = start(u, t)
-      assert RegistrationRefused.reason(error) == :not_approved
+        assert {:error, error} = start(u, t)
+        assert RegistrationRefused.reason(error) == :not_approved
 
-      stored = reload(row)
-      assert stored.status == :canceled
-      assert Map.take(stored, Map.keys(@old_subscription)) == @old_subscription
+        stored = reload(row)
+        assert stored.status == :canceled
+        assert Map.take(stored, Map.keys(@old_subscription)) == @old_subscription
+      end
     end
   end
 end

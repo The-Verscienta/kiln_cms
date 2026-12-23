@@ -410,6 +410,19 @@ re-issue a lost credential. See `KilnCMS.Beta`.
 its role moves to the seat's tier and the handout says so. That's the right
 behaviour for an internal tester who already signs in, but it means an operator
 round can hand somebody `:admin`; put the role back when the round ends.
+In an authoring round, an adopted tester who belongs to a site also has their
+tier on the default site moved to *Editor* (or a membership there created),
+because that membership decides what they can do, not the account's own role.
+Everyone who signed up belongs to a site, so put that tier back on **Team**
+too.
+
+**A tester whose registration isn't approved can't take an editor seat.** If
+their registration on the default site is waiting or was rejected, the task
+stops before it changes any seat, with "registration on the default site not
+approved: *address* — approve these accounts under Registrations before giving
+them a seat". Approve them
+([Approve or reject someone](account-administration.md#approve-or-reject-someone)),
+then run the task again.
 
 **An account held after a database restore can't take a seat.** If any
 address you pass belongs to an account

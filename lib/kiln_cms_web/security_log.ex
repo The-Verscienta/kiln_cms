@@ -231,6 +231,7 @@ defmodule KilnCMSWeb.SecurityLog do
   def type_label(:registration_approved), do: gettext("Registration approved")
   def type_label(:registration_rejected), do: gettext("Registration rejected")
   def type_label(:registration_confirmed), do: gettext("Registration waiting: address confirmed")
+  def type_label(:member_registered), do: gettext("Signed up on this site")
   def type_label(:backup_canceled), do: gettext("Backup canceled")
   def type_label(:backup_downloaded), do: gettext("Backup downloaded")
   def type_label(:backup_hold_released), do: gettext("Backup hold released")

@@ -40,10 +40,11 @@ is set:
   resending an invitation, and the custom roles.
 - **Still on:** on the team page, removing a member, revoking an invitation
   and ending a member's temporary tier on this site; signing everyone out on
-  every site. Removing a member is refused when it is the account's last
-  membership, or one that is pending or rejected: with no membership left, an
-  account holds its account-wide role on the default site (lowered to viewer
-  by the removal, unless it is a platform admin).
+  every site. Removing a member is refused when the membership is pending or
+  rejected, or when it is the account's last one and the account itself is
+  more than a plain viewer: with no membership left, an account holds its
+  account-wide role on the default site. Someone who only signed up to read
+  can be removed.
 - **Not affected:** a standing admin of a site inviting, resending and
   revoking on that site's **Registrations** page
   ([Invite someone as a site admin](#invite-someone-as-a-site-admin)). That
@@ -212,8 +213,12 @@ sees "Your temporary access has ended.":
   them)** choice, which covers every custom type. A link to this page for a
   type the editor can already create shows the generic copy instead.
 
-To let them in, raise their tier on **Team** or their platform role on
-**Accounts** ([See which role applies now](#see-which-role-applies-now)); for a
+To let them in, raise their tier on that site's **Team** page
+([See which role applies now](#see-which-role-applies-now)). For a page that
+needs platform admin access, give them the *Admin* platform role on
+**Accounts**. *Editor* there does nothing for someone who belongs to a site,
+and everyone who signs up does
+([Change the platform role of an account](#change-the-platform-role-of-an-account)). For a
 missing content type, tick it under **Content types they may edit** on
 **Team**. They reload the page they wanted; nothing else needs clearing.
 
@@ -230,7 +235,7 @@ Paging is `limit`/`offset` with one extra row read to decide whether "Next"
 exists — the authentication resource's primary read carries no `pagination`, and
 an account register is not worth teaching it to count.
 
-## Change an account's platform role
+## Change the platform role of an account
 
 You need the platform admin role as your **standing** role: a temporary
 platform admin is refused here, for the reason in
@@ -241,7 +246,8 @@ platform admin is refused here, for the reason in
 2. To change the standing role: under **Platform access**, pick **Admin**,
    **Editor** or **Viewer** in **Platform role** and click **Save access**.
    The page says "Access updated." and the header's **Platform:** badge
-   shows the new role.
+   shows the new role. For an account that belongs to a site, only **Admin**
+   changes what it can do: see below.
 3. To grant a higher role for a while instead: under **Temporary role**, pick
    the **Grant role** and a duration in **For** (6 hours to 30 days), or a
    time in **Or until (UTC)**, and click **Grant**. The page says, for
@@ -250,6 +256,27 @@ platform admin is refused here, for the reason in
    doesn't repeat it, and says instead "The temporary role under the
    platform role above ends on its own. To extend it or change the role, end
    it now and grant a new one." **End it now** ends it early.
+
+**Editor and Viewer do nothing for an account that belongs to a site.** Such
+an account takes its tier on each site from its membership there, and only
+the *Admin* platform role overrides that. Everyone who signs up belongs to the
+site they signed up on
+([Which site a sign-up belongs to](#which-site-a-sign-up-belongs-to)), so this
+is the usual case. The page says so under **Platform role**: "This account
+belongs to a site, so only Admin changes what it can do here. To make it an
+editor or a viewer, change its tier on that site's Team page." Under
+**Temporary role** it says the same of a temporary editor. To make someone an
+editor:
+
+1. Open **Team** (`/editor/team`) on the host of the site they should edit.
+2. Find them under **Readers** (**Search readers by email** finds anyone),
+   click **Edit**, pick *Editor* and click **Save**. They move up to the
+   members, and **On this site:** reads *Editor*.
+
+If they aren't on that site's Team page, add them with **Add or invite**
+([Invite someone to a site](#invite-someone-to-a-site)). *Editor* as a platform
+role still applies to an account with no membership at all, on the default site
+only.
 
 **An erased account can't be given a platform role** (#3010). On an erased
 account's page, **Save access** and **Grant** fail with "belongs to an
@@ -275,6 +302,12 @@ to add an authenticator app or a passkey first
 ## Temporary roles
 
 A grant is "admin until Friday": a higher role that expires on its own.
+
+For a temporary **editor**, use the site's **Team** page. A temporary platform
+role of *Editor* on **Accounts** does nothing for an account that belongs to a
+site, for the reason in
+[Change the platform role of an account](#change-the-platform-role-of-an-account); a
+temporary *Admin* there works for anyone.
 
 ```elixir
 KilnCMS.Accounts.grant_user_temporary_role(
@@ -661,9 +694,11 @@ Three things differ from a platform admin's **Add or invite**:
   whatever the address holds, so it can't be used to find out who has an
   account. Approving a waiting registration is done in the list above, with
   **Approve**.
-- **It never raises anyone.** If the invitee is already a member here at a
-  lower tier, accepting leaves their tier as it is and the page says "You're
-  already a member of (site) as (tier); nothing changed."
+- **It raises only someone who joined by themselves.** If the invitee signed
+  up here, or came in through the site's own single sign-on, and no admin has
+  changed their tier since, accepting raises them to the tier you picked. Any
+  other member keeps their tier and the page says "You're already a member of
+  (site) as (tier); nothing changed."
   ([If the invitee is already a member](#if-the-invitee-is-already-a-member)).
 - **A suppressed address is not named as one.** You see "Couldn't send an
   invitation to that address.": the suppression list is instance-wide and
@@ -676,7 +711,7 @@ temporary site admin sees no **Invite someone** at all.
 
 If you stop being an admin of the site, the invitations you sent stay pending
 until someone revokes them or they expire (7 days), as a platform admin's do.
-They are at most *Editor*, they never raise anyone who is already a member,
+They are at most *Editor*, they raise nobody whose tier an admin has decided,
 and Team lists them with you as the sender. On Registrations another site
 admin sees the row without the "Invited by" line, since they can't read your
 account, and can still resend or revoke it.
@@ -724,18 +759,31 @@ single sign-on, or by registering and being approved. Accepting then compares
 the invited tier with the one they hold:
 
 - **Lower than the invited tier, and a standing platform admin sent it:** the
-  membership is raised to it. If the
+  membership is raised to it. So is it when anyone else sent the invitation
+  and the member is still an **untouched self-registration** (below). If the
   invitation names a custom role, the membership takes that too; if not, it
   keeps its own. Everything else on the row stays: audiences, content type
   scopes, field grants. The member's sessions are signed out once the accept
   commits, so their next request runs with the new tier. The security log
   records *Role granted*, with the previous role and no person.
-- **The invited tier or higher, or anyone else sent it:** nothing changes,
-  and the invitation is used up. An invitation never lowers anyone, and one a
-  site admin sent never raises anyone (#2451): membership tiers are a platform
-  admin's to change, so a site admin's link can't undo a platform admin's
-  demotion. The same holds for an invitation whose sender's account was
-  deleted. Before this, such an invitation raised the member.
+- **The invited tier or higher, or anyone else sent it to a member an admin
+  has decided about:** nothing changes, and the invitation is used up. An
+  invitation never lowers anyone, and a site admin's link can't undo a
+  platform admin's demotion (#2451): membership tiers are a platform admin's to
+  change. The same holds for an invitation whose sender's account was deleted.
+
+**An untouched self-registration** is a member who signed up on a site that
+needs no approval, or came in through its own single sign-on, and whom no admin
+has decided anything about
+([ADR 0118](decisions/0118-a-self-registration-belongs-to-the-site-it-was-made-on.md)).
+Had they not signed up first, the same invitation would have created their
+membership at the invited tier, so it raises them to it. This ends for good
+once an admin changes their tier, custom role, content type scopes or field
+grants on **Team**, or gives them a temporary tier there, and once an
+invitation has raised them. Changing only their audiences, or their paying for
+a membership, doesn't end it. Someone let in from the approval queue was
+decided about already, so only a platform admin's invitation raises them.
+Memberships made before the release that added this count as decided.
 
 An account that has **no membership at all** but still carries a legacy
 editor or admin role (the account was created before site memberships and
@@ -755,11 +803,12 @@ than the default one already carried the legacy tier first. An admin's own
 an account keeps its legacy tier and says so (step 3 of
 [Invite someone](#invite-someone-to-a-site)); use **Edit** on Team afterwards
 to lower it on purpose. Approving a registration never lowers such an account
-either (#3179): only a brand-new account is ever queued for approval, as a
-viewer. An existing account that signs in through the default site's own
-single sign-on is let in at its standing tier with nothing queued, even with
-**New accounts from this site's single sign-on wait for approval too** on, and another site's single
-sign-on refuses it, because its legacy tier is access on the default site. The
+either (#3179): such an account is never queued for approval. When it signs in
+through the default site's own single sign-on it is let in at its standing
+tier, which is written to a membership, even with
+**People who join through this site's single sign-on wait for approval too** on.
+Another site's single sign-on refuses it, because its legacy tier is access on
+the default site. The
 custom role dropped from a lower-tier invitation is
 [#3180](https://github.com/The-Verscienta/kiln_cms/issues/3180).
 
@@ -794,6 +843,47 @@ account, in the same write. An account with no memberships at all holds its
 account-wide role on the default site, so without this a removed editor
 would be an editor there again. The security log records each as *Role
 revoked* at the platform level. A platform admin keeps the platform role.
+
+### Remove someone and keep them out
+
+Removing a member on **Team** ends their access to that site. What they hold
+afterwards, and whether they can come back by themselves, depends on two
+settings.
+
+**If it was their last membership**, an account with none is a viewer on the
+default site. When the default site
+[requires approval](#approving-registrations), that would let them in there
+unreviewed. So then, whichever site you removed them from, a **rejected**
+registration is left on that site: they hold nothing anywhere, and they are
+listed under **Rejected** on its **Registrations** page. The same happens when
+the default site's setting can't be read at that moment. No rejected
+registration is left for a platform admin or an erased account, or when the
+default site doesn't require approval.
+
+To let someone back in who was left rejected:
+
+1. On the site you removed them from, open **Registrations** and click the
+   **Rejected** tab.
+2. Click **Approve** on their row. They are a *Viewer* there again. An
+   invitation sent after the removal, or **Add or invite** on Team, lets them
+   in too.
+
+**Approve** isn't offered while their email address is unconfirmed. Ask them to
+[reset their password](#password-resets), which confirms it. Until they are
+approved they can't buy a paid membership on that site, and `/account` tells
+them "Your registration on (site) wasn't approved."
+
+**They can come back through the site's own single sign-on.** If the site has
+its own provider, a person you removed who signs in through it is a *Viewer*
+there again, unless a rejected registration was left. Only a waiting
+registration can be rejected, not a member. So to keep someone out:
+
+1. Best, take them off at the provider, so it no longer signs them in.
+2. Otherwise, on **Registrations**, tick **New accounts from this site's single
+   sign-on wait for approval too** and click **Save**, then remove them on
+   **Team**. If they sign in through the provider again they appear under
+   **Waiting for approval** and can read nothing gated. Click **Reject**: a
+   rejected registration stays rejected however often they sign in.
 
 ### Invite from code
 
@@ -1018,8 +1108,8 @@ an account here.
    and submits the form.
 2. Whatever address they used, they are sent to `/sign-in` with "Check your
    email - we have sent instructions for what to do next."
-3. **A new address** gets its account and a confirmation email. The person
-   signs in at `/sign-in` with their password (confirming first is not
+3. **A new address** gets its account, a *Viewer* membership on the site it
+   signed up on, and a confirmation email. The person signs in at `/sign-in` with their password (confirming first is not
    required to sign in), or waits for approval on a site that
    [holds sign-ups](#approving-registrations).
 4. **An address that already has an account** gets no new account and no
@@ -1073,7 +1163,9 @@ New accounts from the site's own single sign-on have a switch of their own
   (accepting one approves a waiting registration instead:
   [Invitations and registrations](#invitations-and-registrations));
 - a sign-in through the deployment's single sign-on (`OIDC_*`);
-- an account that already exists, and the first admin created in `/setup`.
+- an account that already exists (the single sign-on switch below can hold
+  one that has no membership on the site), and the first admin created in
+  `/setup`.
 
 Turning approval off again approves nobody: everyone already waiting keeps
 waiting until an admin decides. If the deployment has switched open
@@ -1093,7 +1185,7 @@ without the other.
 You need the admin tier on the site: a site admin, or a platform admin.
 
 1. Open **Registrations** (`/editor/registrations`).
-2. Under **Settings**, tick **New accounts from this site's single sign-on
+2. Under **Settings**, tick **People who join through this site's single sign-on
    wait for approval too**.
 3. Click **Save**. You see "Registration settings saved."
 
@@ -1104,8 +1196,8 @@ sign-on** link to `/editor/site-sso`. A switch stored as on stays on, and
 shows ticked, while the provider is off: saving the other settings doesn't
 clear it.
 
-The next person who signs in through the site's provider for the first time
-gets an account and a session, but no access on any site, and appears under
+The next person who signs in through the site's provider and has no membership
+here gets a session (and an account, if they had none), but no access on any site, and appears under
 **Waiting for approval** on **Registrations**. The provider has already
 verified their address, so they are approvable at once, and the site's
 admins are told straight away
@@ -1113,8 +1205,13 @@ admins are told straight away
 Approve or reject them as for any other registration. The security log
 records *Registration awaiting approval* with `method` `site_sso`.
 
-- **Only new accounts.** Someone who already has an account signs in through
-  the provider as before, whatever this switch says.
+- **Existing accounts wait too, if they don't belong to this site.** Despite
+  the label, the switch covers anyone the provider signs in who has no
+  membership here. With it on, a person with an account from elsewhere waits;
+  with it off, they become a *Viewer* here. Someone who already belongs to the
+  site signs in as before, whatever the switch says. An account from before
+  site memberships that is an editor on the default site, or has account-wide
+  audiences, never waits.
 - **Someone still waiting** who signs in through the provider again is
   signed in and is still waiting.
 - **Someone invited to the site** is not held (#2450). An address with no
@@ -1124,10 +1221,11 @@ records *Registration awaiting approval* with `method` `site_sso`.
 - **Open registration off** (`:registration_enabled` false): the provider
   creates no accounts except for invited addresses, so this switch has
   nothing to act on.
-- **The setting can't be read**: a first sign-in through the provider is
-  refused with "Single sign-on isn't available on this site right now. Sign
-  in another way." and no account is created. Sign-ins of existing accounts
-  and of invited addresses don't read the setting and are unaffected.
+- **The setting can't be read**: a sign-in through the provider by someone with
+  no membership here is refused with "Single sign-on isn't available on this
+  site right now. Sign in another way." and nothing is created. Members of
+  the site, and invited addresses with no account, sign in without the setting
+  being read.
 
 Operators: turn this on only once every node runs the release that has it.
 An older node ignores the switch and makes new single sign-on accounts
@@ -1186,7 +1284,7 @@ account is waiting. While their registration waits:
   whatever audiences the waiting row holds.
 - **They have no access on any other site either**, the default site
   included. An account that registered on site A and waits there is not a
-  viewer anywhere.
+  viewer anywhere, unless it is a member of another site too.
 - **The console turns them away**, as it does any reader.
   `POST /api/auth/sign_in` succeeds and reports `"role": "none"`.
 - **They cannot comment** where viewers may.
@@ -1251,8 +1349,8 @@ remove the account itself, a platform admin uses
 
 Approving gives exactly the *Viewer* tier on this site, plus any audiences
 set on the registration while it waited, and nothing on other sites. Without
-approval, a password sign-up is a viewer on the **default site** only,
-whichever host it signed up on.
+approval, a password sign-up is a *Viewer* on the site it signed up on, at
+once, and nothing on other sites.
 
 **Erased applicants.** If a platform admin erased an applicant's account
 while it waited, its row shows an **Account erased** badge and has no
@@ -1727,27 +1825,36 @@ Each of these records *Registration approved* in the security log, with
 honors it) or `added` (Add or invite; the person is the platform admin).
 Neither writes a separate *Role granted*.
 
-### Sign-ups on another site's host
+### Which site a sign-up belongs to
 
-Every site's setting applies to sign-ups on its own host, with one exception
-for the **default site**. An account with no membership anywhere is a viewer on
-the default site. So a sign-up on site B, where approval is off, would
-otherwise be a default-site viewer that no one reviewed:
+A password sign-up belongs to the site it was made on, and only that site's
+setting decides whether it waits:
 
-| Site signed up on requires approval | Default site requires approval | The registration |
-|---|---|---|
-| yes | either | waits on the site signed up on |
-| no (a site other than the default) | yes | waits on the **default site**, in its admins' queue |
-| no | no | is not queued: a viewer on the default site, as before |
+| Site signed up on requires approval | The person is |
+|---|---|
+| no | a *Viewer* on that site at once, listed under **Readers** on its **Team** page |
+| yes | waiting on that site, in its admins' queue |
 
-While it waits on the default site, the account has no access on site B either
-(it never had any there). `/account` lists every site where the account waits
-or was rejected, on any host, so the applicant sees "Waiting for approval on
-(default site name)" on B's host too.
+Either way they hold nothing on any other site, the default site included. The
+default site's setting does not cover the others: **turn approval on for each
+site that wants it.** The site's security log records *Signed up on this site*
+or *Registration awaiting approval*.
 
-A later release changes this: every sign-up will belong to the site it was made
-on, and the default site's setting will stop covering the others
-([ADR 0118](decisions/0118-a-self-registration-belongs-to-the-site-it-was-made-on.md)).
+An address has one account for the whole deployment, so someone who signed up
+on site B can't register again on the default site. If the default site
+requires approval they can't apply there with that account: an admin
+[invites them](#invite-someone-to-a-site) instead.
+
+Two kinds of account still have no membership. One made by the deployment's
+own single sign-on (`OIDC_*`) signs in to the whole installation, not to a
+site. One from before the release that made this change keeps what it had. Both
+are viewers on the default site until something gives them a membership.
+Registrations already waiting on the default site when you upgraded stay there
+until an admin decides them.
+
+`/account` lists every site where the account waits or was rejected, on any
+host. The reasoning is in
+[ADR 0118](decisions/0118-a-self-registration-belongs-to-the-site-it-was-made-on.md).
 
 ### Paying is not a way in
 
@@ -1761,9 +1868,9 @@ queue, so there:
   sees "Your registration on this site hasn't been approved, so you can't join
   yet.";
 - "let in" means any access on the site: a membership an admin approved or
-  made, or, on the default site, the membership-less viewer every account was
-  before approval existed. Turning approval on does not stop existing readers
-  paying;
+  made, one a sign-up got while approval was off, or, on the default site, the
+  viewer access an account with no membership has there. Turning approval on
+  does not stop existing readers paying;
 - a paid membership reached another way (an admin's comp, one that predates
   the setting) creates no membership for such an account. Once an admin
   approves or adds it, the next billing update puts its audiences on that
@@ -1771,11 +1878,13 @@ queue, so there:
 
 On a site that does not require approval, nothing changes: an account waiting
 on another site can pay here, and becomes a viewer member of this site only.
+One with a waiting or rejected registration on this very site can't pay here
+even then, until an admin approves it.
 
 ### When the setting cannot be read
 
-If the site's setting (or the default site's, when it applies) cannot be read
-from the database, the sign-up is refused rather than let in unreviewed, even
+If the setting of the site signed up on cannot be read from the database, the
+sign-up is refused rather than let in unreviewed, even
 on a site with approval off, since it can't be known to be off. The person sees
 "registration is unavailable for a moment — try again shortly" on the form, and
 nothing is created, so trying again is safe.
@@ -1914,6 +2023,13 @@ Accounts.approve_registration(entry.membership, %{}, actor: admin)
   the `registration_queued` event, and `new_account?` (default `false`) is
   stored on the row as `created_account`: whether this registration created
   the account. Rows written before the column existed read `false`.
+- `Accounts.register_member/2` is the same write on a site that needs no
+  approval, and is system-only too. It takes `organization_id`, `user_id`,
+  `method` (`:password` or `:site_sso`, required) and `new_account?`, creates
+  an `:active` `:viewer` row with no audiences, and records `member_registered`.
+- `Accounts.keep_removed_membership/2` (`:keep_removed`), system-only, writes
+  the rejected row a last removal can leave
+  ([Remove someone and keep them out](#remove-someone-and-keep-them-out)).
 - `Accounts.approve_registration_by_invitation/3` is how an invitation
   decides a registration ([Invitations and registrations](#invitations-and-registrations)).
   It takes `role` (default `:viewer`), `role_id` (a custom role of the row's

@@ -98,7 +98,10 @@ Removing a membership can also raise a tier: an account with no membership
 left gets its `User.role` on the default organization
 (`Scoping`'s legacy branch). So under the refusal a removal is refused when
 the row isn't `:active` or is the account's last
-(`Validations.RemovalReducesPower`).
+(`Validations.RemovalReducesPower`). Since
+[ADR 0118](0118-a-self-registration-belongs-to-the-site-it-was-made-on.md) a
+last `:active` row may go when that role is a plain viewer's, as it is for
+everyone who only signed up.
 
 ### Reads stay, except personal data
 

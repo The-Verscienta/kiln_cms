@@ -2705,14 +2705,14 @@ creates an account and grants a site tier.
   before a platform admin re-invited the address at `:admin` does not carry
   the site admin past it. A resend makes its actor the sender
   (`invited_by` is re-stamped): once a site admin resends a platform admin's
-  invitation, it no longer raises an existing member and the operator's
+  invitation, it no longer raises a member an admin has decided about and the operator's
   provider no longer admits on it. An `:admin` invitation is honored at accept time only while
   its sender is still a standing platform admin, not erased and not deleted.
   A `:viewer` or `:editor` invitation is honored whatever has happened to its
   sender since: a removed site admin's pending invitations stay (at most
   `:editor`, 7 days, listed with the sender) until revoked or expired, as a
   platform admin's do. But only one a standing platform admin sent can raise
-  an existing membership (below).
+  an existing membership, apart from an untouched self-registration (below).
 - **A site admin's invite reveals nothing about accounts (#2451).** For anyone
   the platform-admin bypass does not admit, `Invitation.:add_or_invite` goes
   straight to the invitation (`Invitations.AddOrInvite`): no account or
@@ -2731,11 +2731,19 @@ creates an account and grants a site tier.
   it (`OrgMembership.:raise_role_by_invitation`, admitted only for the
   `:invitations` system actor and a platform admin), but only when the
   invitation's sender is still a standing platform admin
-  (`Invitations.sent_by_platform_admin?/1`, #2451). A site admin's invitation,
+  (`Invitations.sent_by_platform_admin?/1`, #2451), or the row is still an
+  untouched self-registration (`self_registered`,
+  [ADR 0118](decisions/0118-a-self-registration-belongs-to-the-site-it-was-made-on.md)).
+  Otherwise a site admin's invitation,
   or one whose sender's account is gone, leaves the member's tier as it is and
   reports `:already_member`, so a site admin can't undo a platform admin's
   demotion with a link (membership tiers stay a platform admin's), and a
-  deleted sender fails closed. The comparison is made on
+  deleted sender fails closed. The exception grants a site admin nothing new:
+  without the sign-up, the same invitation would have created the membership at
+  that tier, still capped at `:editor`. Any admin edit of the tier, custom role,
+  scopes or field grants, a temporary tier or an earlier raise ends it, and the
+  action checks it on the locked row. Residual: during a rolling deploy, an
+  edit made on an older node doesn't end it. The comparison is made on
   the membership row locked `FOR UPDATE`, against its standing tier, so a site
   admin's edit between the page load and the click is what is judged; an equal
   or higher tier is refused before any write and the invitation is simply
@@ -2756,10 +2764,12 @@ creates an account and grants a site tier.
   `:kept_legacy_tier` with the carried row instead of writing the pick (the
   admin lowers it with an explicit Edit afterwards). Approving a registration
   cannot demote one either (#3179, ruled out by test): `:queue_registration`
-  runs only for an account the same transaction creates (a password sign-up's
+  runs for an account the same transaction creates (a password sign-up's
   `Changes.QueueRegistration`, or `SiteSso.Admission` provisioning an unknown
-  address), always at `:viewer`; an existing legacy account is admitted by
-  the default site's provider at its standing tier with no pending row, and
+  address), and for an existing one `SiteSso.Admission` admits with no row on
+  the site, always at `:viewer`. An existing legacy account above viewer is
+  carried by the default site's provider onto a membership at its standing
+  tier, never queued, judged on the account as re-read under its lock, and
   refused `:access_elsewhere` by any other site's. Left open, tracked as
   #3180: a custom role on a swallowed invitation or a kept add is silently not
   applied. Because accepting can now raise, a pending
@@ -3103,9 +3113,26 @@ The how-to is
   let in there (`Scoping.effective_tier/2` is not `:none`, which includes the
   legacy membership-less viewer on the default site), and the recompute
   creates no viewer row for an account that is not. A waiting or rejected row
-  on the site is always refused. Residual: on a site that does **not** require
+  on the site is always refused, the one a last removal leaves included. Residual: on a site that does **not** require
   approval, an account waiting on another site can still pay and becomes a
   viewer member of that site; that site chose open sign-up.
+- **Each site decides for itself
+  ([ADR 0118](decisions/0118-a-self-registration-belongs-to-the-site-it-was-made-on.md)).**
+  A password sign-up gets a row on the site it was made on: `:pending` there,
+  or an active `:viewer` one if that site needs no approval. Either way it is
+  affiliated and holds nothing on the default site, so an open site B is not a
+  way past the default site's queue. **Accepted:** the default site's
+  setting no longer covers sign-ups on other sites, so an operator who relied
+  on that must turn approval on for each.
+- **Removing someone is not a way in.** An account with no membership is a
+  viewer on the default site, so removing a last membership would let the person
+  in there without review. When the default site requires approval, or its
+  setting can't be read, the removal leaves a `:rejected` row on the site it
+  was made on (`OrgMembership.:keep_removed`), in the same transaction: they
+  hold nothing anywhere until an admin of that site approves them or a newer
+  invitation lets them in. Platform admins and erased accounts get no such row.
+  On a default site that needs no approval nothing is kept, and they are the
+  viewer anyone could become there.
 - **Fails closed.** The setting is read before the sign-up's transaction as
   a system actor admitted to `read` only, `authorize_with: :error`. An
   unreadable row refuses the sign-up and creates nothing, and an unreadable
@@ -3119,7 +3146,8 @@ The how-to is
 - **Who may queue.** `OrgMembership` `:queue_registration` admits only the
   `:registrations` system actor (the password sign-up and the site single
   sign-on admission); the platform-admin bypass forbids it, so no person can
-  create a waiting row, for themselves or anyone.
+  create a waiting row, for themselves or anyone. `:register_member` and
+  `:keep_removed` are closed the same way.
 - **Mixed-version nodes.** A node on the previous release has no `status` and
   reads a waiting (or rejected) row as an active viewer membership: no
   audiences, but comments and checkout where viewers may. Operators turn
@@ -3150,8 +3178,8 @@ The how-to is
   committed, and a rolled-back accept evicts nothing.
 - **A site's own single sign-on can be held for approval (#2514).**
   `SiteRegistration.approval_for_site_sso`, off by default and independent of
-  `approval_required`, makes a **new** account the site's provider
-  provisions a `:pending` row (`queue_registration`, `method: site_sso`)
+  `approval_required`, gives an account the site's provider brings in, a
+  **new** one or an existing one with no row there, a `:pending` row (`queue_registration`, `method: site_sso`)
   instead of a `:viewer` membership. The account gets a session that grants
   nothing. Rule 3 of `SiteSso.Admission` (no access on any other site) still
   holds: the pending row is on this site only, so the
@@ -3160,7 +3188,7 @@ The how-to is
   sign-in only when it carries something an approval would grant (a tier above
   viewer, audiences, a custom role, scopes or field grants); a bare one is no
   access. The
-  setting is read only when an account would be provisioned, before the
+  setting is read only when a row would be written, before the
   transaction, and fails closed: an unreadable row refuses the sign-in
   (`:registration_settings_unavailable`) and creates nothing.
 - **Erasing a rejected account is a site's opt-in, limited to unconfirmed
@@ -4090,6 +4118,16 @@ the provider. See [sso.md](sso.md#per-site-providers).
   guarantee is still made at admission. **Accepted:** a session such a provider
   minted before the account later gained access elsewhere keeps working until
   it ends — no wider than the mail-control concession above.
+- **Joining the site** — an existing account the rules admit gets a row on this
+  site and no other: a plain viewer, or a pending one where
+  `approval_for_site_sso` is on
+  ([ADR 0118](decisions/0118-a-self-registration-belongs-to-the-site-it-was-made-on.md)).
+  The rules are asked again on the account and rows as re-read under the
+  account's lock. A row already there, in any status, is left as it is, so the
+  provider can't undo a rejection. **Accepted:** someone an admin removed from
+  the site, with no rejected row left, becomes a viewer again by signing in
+  through the provider the site itself chose; with the switch on they wait
+  instead, and can be rejected.
 - **Pre-registered accounts** — an unconfirmed account is never handed to a
   provider's user (it may have been registered in advance by someone else).
 - **Identity collisions with the operator's provider** — none possible: the
@@ -5315,8 +5353,8 @@ because other files cite them by number.
     subscriptions, suppressed addresses, billing webhook events, the instance
     log), except the memberships and invitations of the site the request
     came from, which that site's admin already manages. A removal that would
-    hand an account its global role back (its last membership, or a pending
-    one) is refused. The gate
+    hand an account its global role back (its last membership, unless that role
+    is a plain viewer's, or a pending one) is refused. The gate
     is structural: it sits in `KilnCMS.Accounts.Checks.PlatformAdmin` and in
     the platform branch of the tier where a check decides on an org a row
     names (`AdminOfMembershipOrg`, the registration queue), so a

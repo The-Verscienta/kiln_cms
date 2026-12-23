@@ -147,7 +147,12 @@ defmodule KilnCMS.Security.Event do
     # after the confirmation commits, one per site where they wait. The
     # person and the target are the applicant. Raises the site's
     # `registration_pending` alert.
-    :registration_confirmed
+    :registration_confirmed,
+    # Someone signed up on a site that needs no approval, or an account with
+    # no membership there came in through the site's own single sign-on (ADR
+    # 0118, `OrgMembership.:register_member`). They are a viewer on the site.
+    # Not a `role_granted`: nobody granted anything. Raises no alert.
+    :member_registered
   ]
 
   # The only metadata keys each type may carry. None names a person: who is in
@@ -218,6 +223,8 @@ defmodule KilnCMS.Security.Event do
     # away (#2515, `OrgMembership.:expire_registration`); absent otherwise.
     registration_rejected: ~w(outcome bulk expired),
     registration_confirmed: [],
+    # `method`: "password" or "site_sso".
+    member_registered: ~w(method),
     # `revoked`: how many keys of the lineage the detection revoked.
     api_key_reuse_detected: ~w(name revoked),
     # `rule`: the block rule that matched, as stored (full; an alert masks it,

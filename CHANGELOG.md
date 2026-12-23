@@ -79,6 +79,10 @@ Every summary line below that was shortened links to its own entry there.
   Two expand-only migrations. New setting `KILN_MEDIA_DERIVE_SWEEP_CRON` (`35 * * * *`; `false` turns the sweep off). Rolling back is safe.
   ([#3295](https://github.com/The-Verscienta/kiln_cms/issues/3295) · [long form](docs/changelog/unreleased.md#media-outage-recovery-upgrade))
 
+- **Sign-ups on a site are now viewers of that site only, and the default site's approval no longer covers them: turn approval on for each site that wants it before you upgrade. Go through 1.18 first, or don't roll.**
+  To make a sign-up an editor, use Team: the Editor platform role does nothing for them. Removed people can return through a site's own single sign-on. One expand-only migration.
+  ([long form](docs/changelog/unreleased.md#sign-up-site-upgrade))
+
 ### Breaking
 
 - **`update_field_definition` refuses a type change that would remove stored values, or rewrite them for good, unless `remove_at_most` and `rewrite_at_most` allow it.**
@@ -90,6 +94,12 @@ Every summary line below that was shortened links to its own entry there.
 - **`mix kiln.media.reprocess_av` (on a release, `KilnCMS.Release.reprocess_av/1` through `rpc`) processes again every audio or video item with no duration and every public video with no poster.**
   For items from before this release, and after installing ffmpeg.
   ([#3295](https://github.com/The-Verscienta/kiln_cms/issues/3295) · [long form](docs/changelog/unreleased.md#media-reprocess-av))
+
+### Changed
+
+- **Everyone who signs up with a password gets a membership on the site they signed up on, and an existing account that a site's own single sign-on admits joins that site.**
+  A site admin's invitation can raise someone who signed up by themselves; the security log has a new event, *Signed up on this site*.
+  ([#2515](https://github.com/The-Verscienta/kiln_cms/issues/2515) · [long form](docs/changelog/unreleased.md#sign-up-site))
 
 ### Fixed
 
