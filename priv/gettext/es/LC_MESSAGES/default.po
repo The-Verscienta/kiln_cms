@@ -14592,6 +14592,11 @@ msgstr "Si el operador exige una verificación humana en este endpoint, el inici
 msgid "If the text holds lists or rows written as JSON, cancel and copy them into a new field instead, with %{command}."
 msgstr "Si el texto contiene listas o filas escritas en JSON, cancela y cópialas a un campo nuevo con %{command}."
 
+#: lib/kiln_cms_web/live/team_live.ex
+#, elixir-autogen, elixir-format
+msgid "If they belong to no other site, they may stay listed under Rejected on the Registrations page. Approving them there lets them back in."
+msgstr "Si no pertenece a ningún otro sitio, puede seguir apareciendo en Rechazados, en la página Registros. Si lo apruebas allí, vuelve a entrar."
+
 #: lib/kiln_cms_web/controllers/auth_controller.ex
 #, elixir-autogen, elixir-format
 msgid "If this user exists in our database, you will be contacted with a sign-in link shortly."

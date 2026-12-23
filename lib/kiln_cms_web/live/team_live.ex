@@ -745,6 +745,24 @@ defmodule KilnCMSWeb.TeamLive do
   defp erased?(%{anonymized_at: %DateTime{}}), do: true
   defp erased?(_user), do: false
 
+  # Removing a last membership can leave a rejected registration on this site
+  # (`Changes.RevokeLegacyTier`, ADR 0118). Said for every member rather than
+  # worked out per row: whether they belong to another site is not this site's
+  # admin to know. An erased account never leaves one.
+  defp remove_confirm(user) do
+    question = gettext("Remove this member from the site?")
+
+    if erased?(user) do
+      question
+    else
+      question <>
+        " " <>
+        gettext(
+          "If they belong to no other site, they may stay listed under Rejected on the Registrations page. Approving them there lets them back in."
+        )
+    end
+  end
+
   # An account with no membership kept its higher legacy tier rather than take
   # the one picked (#3178). Only a tier above the pick is kept, so never a
   # viewer.
@@ -1068,7 +1086,7 @@ defmodule KilnCMSWeb.TeamLive do
             type="button"
             phx-click="remove_member"
             phx-value-id={@membership.id}
-            data-confirm={gettext("Remove this member from the site?")}
+            data-confirm={remove_confirm(@membership.user)}
             aria-label={gettext("Remove %{email}", email: @membership.user.email)}
             class="btn btn-sm btn-ghost text-base-content/60 hover:text-error"
           >

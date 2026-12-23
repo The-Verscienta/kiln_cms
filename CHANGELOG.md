@@ -61,6 +61,12 @@ Long form: [docs/changelog/unreleased.md](docs/changelog/unreleased.md) —
 the Unreleased entries as they were written when each change merged.
 Every summary line below that was shortened links to its own entry there.
 
+### Fixed
+
+- **Removing a member on Team now warns that they may stay listed under Rejected on the Registrations page.**
+  That happens when it was their last membership and the default site requires approval. The guides also use the single sign-on approval switch's current label.
+  ([#4008](https://github.com/The-Verscienta/kiln_cms/pull/4008))
+
 ## [1.18.1] - 2026-12-23
 
 Long form: [docs/changelog/v1.18.1.md](docs/changelog/v1.18.1.md) —
@@ -89,7 +95,7 @@ Fixes eight of the 1.18.0 known issues and two security advisories. It is not a 
 
 - **Sign-ups on a site are now viewers of that site only, and the default site's approval no longer covers them: turn approval on for each site that wants it before you upgrade. Go through 1.18.0 first, or don't roll.**
   To make a sign-up an editor, use Team: the Editor platform role does nothing for them. Removed people can return through a site's own single sign-on. One expand-only migration.
-  ([long form](docs/changelog/v1.18.1.md#sign-up-site-upgrade))
+  ([#4004](https://github.com/The-Verscienta/kiln_cms/pull/4004) · [long form](docs/changelog/v1.18.1.md#sign-up-site-upgrade))
 
 - **With the operator's single sign-on on, someone partway through a sign-in while you deploy may have to start it again: the sign-in now uses PKCE, and one begun on the old release can't finish on the new one, or the reverse.**
   Nothing to set at the provider; one that doesn't support PKCE ignores it. No migration; rolling back is safe.
@@ -153,7 +159,7 @@ Fixes eight of the 1.18.0 known issues and two security advisories. It is not a 
 
 - **Everyone who signs up with a password gets a membership on the site they signed up on, and an existing account that a site's own single sign-on admits joins that site.**
   A site admin's invitation can raise someone who signed up by themselves; the security log has a new event, *Signed up on this site*.
-  ([#2515](https://github.com/The-Verscienta/kiln_cms/issues/2515) · [long form](docs/changelog/v1.18.1.md#sign-up-site))
+  ([#2515](https://github.com/The-Verscienta/kiln_cms/issues/2515) · [#4004](https://github.com/The-Verscienta/kiln_cms/pull/4004) · [long form](docs/changelog/v1.18.1.md#sign-up-site))
 
 - **Opening a console page while signed out now brings you back to that page, query string included, after you sign in, whichever way you sign in; it used to land on the overview.**
   Used once, only for an address on the same site, and the page still decides who may open it. Public pages set no cookie for it.
