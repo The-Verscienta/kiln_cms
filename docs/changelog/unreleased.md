@@ -59,6 +59,13 @@ carries the reasoning.
   - **Migration.** One, expand-only: `org_memberships.self_registered`, `false` for every existing row. No new setting. Existing accounts are not changed.
   - **Rollback** to 1.18 is safe. It reads the new memberships as ordinary viewers, and shows the new `member_registered` events as "Unrecognized event". Sign-ups made after the upgrade keep their membership.
 
+<a id="operator-sso-pkce-upgrade"></a>
+
+- **A sign-in through the operator's single sign-on that is under way during the deploy may have to be started again.** Only where `config :kiln_cms, :sso_oidc, enabled: true` is compiled in.
+  - **Why.** The sign-in now carries a PKCE verifier in the browser's session ([Security entry](#operator-sso-pkce)). One begun on the previous release has none, so finishing it on the new one is a server error; one begun on the new release and finished on a node still running the old one is refused by a provider that checks PKCE. Starting again from the sign-in page works in both cases, and only the minutes around the deploy are affected.
+  - **At the provider** there is nothing to change. If you want it to *require* PKCE for Kiln's client, turn that on after every node runs this release, and off again before rolling back.
+  - No migration, no required setting. Rolling back is safe.
+
 ## Breaking
 
 <a id="field-type-change-refused"></a>
@@ -97,6 +104,13 @@ carries the reasoning.
   - `--org <uuid>` picks a site other than the default one. On a release run `bin/kiln_cms rpc 'KilnCMS.Release.reprocess_av()'`, or `reprocess_av(org: "<uuid>")`; under `eval` it refuses.
   - A poster an item already has is kept, and an item with a job already waiting is not queued twice. A file that never yields a duration or a poster is queued again on every run.
 
+<a id="operator-sso-label"></a>
+
+- **`OIDC_LABEL` puts the provider's name on the operator's single sign-on button.** `OIDC_LABEL="Acme ID"` reads "Sign in with Acme ID". Unset or blank, the button reads "Sign in with single sign-on".
+  - It used to read "Sign in with Sso", which the auth library builds from the strategy's internal name and has no setting for. A script or browser test that finds the button by that text must be updated.
+  - The words around the name are translated, and are the ones a site's own provider already uses. Where a site shows both buttons, set the label so they can be told apart.
+  - Read at startup, so a change needs a restart and no rebuild. See *Button label* in [sso.md](../sso.md).
+
 ## Changed
 
 <a id="sign-up-site"></a>
@@ -113,6 +127,16 @@ carries the reasoning.
   - **Accounts page.** It says when an *Editor* or *Viewer* platform role would do nothing. `mix kiln.beta.round` gives an adopted tester their tier on the default site too, and stops if their registration there isn't approved.
   - **From code.** `Accounts.register_member/2` and `Accounts.keep_removed_membership/2` are system-only.
   - See the [upgrade note](#sign-up-site-upgrade) and [Which site a sign-up belongs to](../account-administration.md#which-site-a-sign-up-belongs-to).
+
+<a id="sign-in-returns"></a>
+
+- **Signing in goes back to the console page you asked for.** Opening `/editor/content/page/…?focus=…` while signed out, from a notification email say, used to land on the overview after sign-in. It now opens that page with its query string.
+  - **Every way of signing in:** a password, an authenticator code, a passkey, an emailed link opened in the same browser, the operator's single sign-on and a site's own. A visitor whose "Remember me" cookie signs them in goes straight on too; they used to be left on the sign-in page, already signed in.
+  - **What is kept.** The last gated console page asked for with a `GET`, in the encrypted session cookie, until the sign-in that uses it. Not downloads, form posts, `/setup` or `/account`; never an address on another site; and an address over 512 bytes loses its query, because a session cookie holds 4096 bytes in all.
+  - **What it can't do.** The page still decides who may open it, and an account that must set up a second factor does that first.
+  - **Public pages are unchanged.** The address is written by a plug on the console's own scope (`KilnCMSWeb.Plugs.ReturnTo`), never on the pipeline that serves the public site, so those pages still set no cookie and a shared cache may store them.
+  - Signing out always goes to `/`.
+  - See *Going back to the page asked for* in [sso.md](../sso.md).
 
 ## Fixed
 
@@ -195,3 +219,10 @@ carries the reasoning.
   - **A full disk no longer counts as an image that can't be encoded.** It used to be recorded as a refusal by the encoder, so later runs skipped that format. The whole run is now retried.
   - **Interrupted runs clean up.** A run that can't store all its variants deletes the ones it had stored, and the sweep deletes downloads that a killed job left in the temp directory.
   - **Log lines about a file to delete by hand now name the store it is in,** so a deployment with per-site buckets no longer has to check each one.
+
+## Security
+
+<a id="operator-sso-pkce"></a>
+
+- **The operator's OpenID Connect sign-in uses PKCE.** Each sign-in through the `OIDC_*` provider sends an `S256` code challenge and proves it at the token endpoint, so an authorization code that leaks on the way back can't be redeemed from another browser. `state` and `nonce` are sent and checked as before. A site's own provider already did this.
+  - There is nothing to configure, and a provider that doesn't support PKCE ignores it. See the [upgrade note](#operator-sso-pkce-upgrade) for sign-ins under way during the deploy.

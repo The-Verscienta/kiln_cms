@@ -752,7 +752,7 @@ config :kiln_cms, :stranded_release_item_sweep_on_boot, true
 # no SSO strategy is compiled — no sign-in button, no OAuth routes, zero
 # surface. To enable: set `enabled: true` here (or in a deploy overlay),
 # recompile, and provide OIDC_CLIENT_ID / OIDC_CLIENT_SECRET / OIDC_ISSUER /
-# OIDC_REDIRECT_URI at runtime (read in runtime.exs). See docs/sso.md.
+# OIDC_REDIRECT_URI (OIDC_LABEL is optional) at runtime. See docs/sso.md.
 config :kiln_cms, :sso_oidc, enabled: false
 
 # Content locales. Content is modelled per-locale (unique [slug, locale]); the

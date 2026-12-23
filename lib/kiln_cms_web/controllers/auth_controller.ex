@@ -317,8 +317,9 @@ defmodule KilnCMSWeb.AuthController do
 
   @doc """
   Where this user lands after signing in (#157): editors/admins default to the
-  console overview, viewers to the site root, and an explicit `return_to`
-  session value (safe-listed to local paths) wins. Shared by every sign-in
+  console overview, viewers to their account page, and the console page they
+  were sent to sign in from (`KilnCMSWeb.Plugs.ReturnTo`, the session's
+  `:return_to`, safe-listed to local paths) wins. Shared by every sign-in
   completion — the redirecting flows here and the JSON passkey ceremony
   (`PasskeyController`) — so the landing rules can't drift per method.
   """
@@ -596,7 +597,6 @@ defmodule KilnCMSWeb.AuthController do
 
   @impl true
   def sign_out(conn, _params) do
-    return_to = SafeRedirect.local_path(get_session(conn, :return_to), ~p"/")
     # Read before `clear_session/2` empties the session (#2490).
     jti = KilnCMS.Accounts.Token.peeked_jti(get_session(conn, "user_token"))
 
@@ -613,7 +613,9 @@ defmodule KilnCMSWeb.AuthController do
     # `load_from_session`.
     |> delete_remember_me_cookie(to_string(@remember_me_cookie))
     |> put_flash(:info, gettext("You are now signed out"))
-    |> redirect(to: return_to)
+    # Never the session's `:return_to`: that is a console page to go to after
+    # signing IN, which would only send this visitor back to `/sign-in`.
+    |> redirect(to: ~p"/")
   end
 
   # `clear_session/2` revokes the session's token but tells nobody, so this

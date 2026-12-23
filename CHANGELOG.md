@@ -83,6 +83,10 @@ Every summary line below that was shortened links to its own entry there.
   To make a sign-up an editor, use Team: the Editor platform role does nothing for them. Removed people can return through a site's own single sign-on. One expand-only migration.
   ([long form](docs/changelog/unreleased.md#sign-up-site-upgrade))
 
+- **With the operator's single sign-on on, someone partway through a sign-in while you deploy may have to start it again: the sign-in now uses PKCE, and one begun on the old release can't finish on the new one, or the reverse.**
+  Nothing to set at the provider; one that doesn't support PKCE ignores it. No migration; rolling back is safe.
+  ([#3988](https://github.com/The-Verscienta/kiln_cms/pull/3988) · [long form](docs/changelog/unreleased.md#operator-sso-pkce-upgrade))
+
 ### Breaking
 
 - **`update_field_definition` refuses a type change that would remove stored values, or rewrite them for good, unless `remove_at_most` and `rewrite_at_most` allow it.**
@@ -95,11 +99,18 @@ Every summary line below that was shortened links to its own entry there.
   For items from before this release, and after installing ffmpeg.
   ([#3295](https://github.com/The-Verscienta/kiln_cms/issues/3295) · [long form](docs/changelog/unreleased.md#media-reprocess-av))
 
+- **`OIDC_LABEL` names the operator's single sign-on provider on the sign-in button: "Sign in with *label*". Without it the button now reads "Sign in with single sign-on", not "Sign in with Sso".**
+  ([#3988](https://github.com/The-Verscienta/kiln_cms/pull/3988) · [long form](docs/changelog/unreleased.md#operator-sso-label))
+
 ### Changed
 
 - **Everyone who signs up with a password gets a membership on the site they signed up on, and an existing account that a site's own single sign-on admits joins that site.**
   A site admin's invitation can raise someone who signed up by themselves; the security log has a new event, *Signed up on this site*.
   ([#2515](https://github.com/The-Verscienta/kiln_cms/issues/2515) · [long form](docs/changelog/unreleased.md#sign-up-site))
+
+- **Opening a console page while signed out now brings you back to that page, query string included, after you sign in, whichever way you sign in; it used to land on the overview.**
+  Used once, only for an address on the same site, and the page still decides who may open it. Public pages set no cookie for it.
+  ([#3988](https://github.com/The-Verscienta/kiln_cms/pull/3988) · [long form](docs/changelog/unreleased.md#sign-in-returns))
 
 ### Fixed
 
@@ -135,6 +146,12 @@ Every summary line below that was shortened links to its own entry there.
 - **Posters, durations and image variants that a storage outage interrupted are now made once storage is back. Before, the job gave up after about a minute, and an audio or video file had to be uploaded again.**
   An hourly sweep retries each item for at least 32 days, then logs one error that names it.
   ([#3295](https://github.com/The-Verscienta/kiln_cms/issues/3295) · [long form](docs/changelog/unreleased.md#media-outage-recovery))
+
+### Security
+
+- **The operator's OpenID Connect sign-in (`OIDC_*`) sends PKCE (`S256`) beside `state` and `nonce`, as a site's own provider already did.**
+  Nothing to configure.
+  ([#3988](https://github.com/The-Verscienta/kiln_cms/pull/3988) · [long form](docs/changelog/unreleased.md#operator-sso-pkce))
 
 ## [1.18.0] - 2026-12-21
 
