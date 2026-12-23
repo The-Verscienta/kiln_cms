@@ -106,6 +106,18 @@ defmodule KilnCMS.Staging.ScrubTest do
       refute reloaded.active
     end
 
+    test "switches read-back targets off, so a clone never fetches production's pages" do
+      admin = KilnCMS.ReadbackFixtures.user(:admin)
+
+      target =
+        admin |> KilnCMS.ReadbackFixtures.endpoint!() |> KilnCMS.ReadbackFixtures.target!(admin)
+
+      summary = Scrub.run([])
+
+      assert summary.readback_targets_deactivated >= 1
+      refute CMS.get_readback_target!(target.id, authorize?: false).active
+    end
+
     test "purges the mail settings row (with its encrypted DKIM private key)" do
       _settings = KilnCMS.Mail.ensure_settings!()
       assert Repo.aggregate(KilnCMS.Mail.Settings, :count) >= 1
@@ -450,6 +462,38 @@ defmodule KilnCMS.Staging.ScrubTest do
       # is left as it was.
       assert %{enabled: false, config: %{"to" => "not-a-recipient"}} =
                Repo.get!(KilnCMS.Automation.Rule, other.id)
+    end
+
+    test "clears derivation production still owes a media item, trashed ones too" do
+      due = %{
+        org_id: org_id(),
+        derive_pending_since: DateTime.utc_now(),
+        derive_attempted_at: DateTime.utc_now(),
+        derive_attempts: 3
+      }
+
+      items =
+        for attrs <- [%{}, %{archived_at: DateTime.utc_now()}] do
+          n = uniq()
+
+          seed!(
+            KilnCMS.CMS.MediaItem,
+            Map.merge(due, Map.merge(%{filename: "#{n}.mp4", storage_key: "#{n}.mp4"}, attrs))
+          )
+        end
+
+      summary = Scrub.run([])
+
+      assert summary.media_derivations_cleared == 2
+
+      for item <- items do
+        kept = Repo.get!(KilnCMS.CMS.MediaItem, item.id)
+        assert kept.storage_key == item.storage_key
+
+        assert %{derive_pending_since: nil, derive_attempted_at: nil, derive_attempts: 0} = kept
+      end
+
+      assert Scrub.run([]).media_derivations_cleared == 0
     end
 
     test "purges the webhook delivery log (payloads carry form submissions)" do

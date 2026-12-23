@@ -14,7 +14,7 @@ defmodule KilnCMS.Media.Transform do
   """
 
   alias KilnCMS.{CMS, ImageProcessor, Storage}
-  alias KilnCMS.Media.VariantWorker
+  alias KilnCMS.Media.{Derivation, VariantWorker}
 
   @type op :: :rotate_left | :rotate_right | :flip_horizontal | :flip_vertical
 
@@ -103,6 +103,8 @@ defmodule KilnCMS.Media.Transform do
   end
 
   defp enqueue_variants(item) do
+    Derivation.request(item)
+
     # Carry the item's org like every other enqueue site (#1658): the worker
     # re-fetches under that tenant.
     %{media_item_id: item.id, org_id: item.org_id} |> VariantWorker.new() |> Oban.insert!()

@@ -95,8 +95,10 @@ msgstr[1] "%{count} correctas"
 
 #: lib/kiln_cms_web/live/index_now_live.ex
 #, elixir-autogen, elixir-format
-msgid "%{count} URLs waited more than a week and were dropped."
-msgstr "%{count} URL esperaron más de una semana y se descartaron."
+msgid "%{count} URL was dropped: it waited more than a week, or its host is no longer this site's."
+msgid_plural "%{count} URLs were dropped: they waited more than a week, or their host is no longer this site's."
+msgstr[0] "%{count} URL se descartó: esperó más de una semana o su host ya no es el de este sitio."
+msgstr[1] "%{count} URL se descartaron: esperaron más de una semana o su host ya no es el de este sitio."
 
 #: lib/kiln_cms_web/components/content_editor/chrome_components.ex
 #, elixir-autogen, elixir-format
@@ -104,6 +106,13 @@ msgid "%{count} a11y issue"
 msgid_plural "%{count} a11y issues"
 msgstr[0] "%{count} problema de accesibilidad"
 msgstr[1] "%{count} problemas de accesibilidad"
+
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} account is erased and %{kept} kept. Erasing can't be undone."
+msgid_plural "%{count} accounts are erased and %{kept} kept. Erasing can't be undone."
+msgstr[0] "Se borra %{count} cuenta y se conservan %{kept}. El borrado no se puede deshacer."
+msgstr[1] "Se borran %{count} cuentas y se conservan %{kept}. El borrado no se puede deshacer."
 
 #: lib/kiln_cms/security/posture/checks/second_factor.ex
 #, elixir-autogen, elixir-format
@@ -415,6 +424,13 @@ msgid_plural "%{count} later requests folded into it"
 msgstr[0] "%{count} solicitud posterior se incorporó a ella"
 msgstr[1] "%{count} solicitudes posteriores se incorporaron a ella"
 
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} look"
+msgid_plural "%{count} looks"
+msgstr[0] "%{count} consulta"
+msgstr[1] "%{count} consultas"
+
 #: lib/kiln_cms_web/live/overview_live.ex
 #: lib/kiln_cms_web/live/taxonomy_live.ex
 #, elixir-autogen, elixir-format
@@ -449,10 +465,17 @@ msgid_plural "%{count} more on %{date} — show the week"
 msgstr[0] "%{count} más el %{date} — ver la semana"
 msgstr[1] "%{count} más el %{date} — ver la semana"
 
-#: lib/kiln_cms_web/live/governance_live.ex
+#: lib/kiln_cms_web/live/governance_live/times.ex
 #, elixir-autogen, elixir-format
 msgid "%{count} ms"
 msgstr "%{count} ms"
+
+#: lib/kiln_cms_web/live/api_key_live.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} network"
+msgid_plural "%{count} networks"
+msgstr[0] "%{count} red"
+msgstr[1] "%{count} redes"
 
 #: lib/kiln_cms_web/live/editor_live.ex
 #, elixir-autogen, elixir-format
@@ -718,7 +741,7 @@ msgid_plural "%{count} running experiments are not producing usable results."
 msgstr[0] "%{count} experimento en curso no está produciendo resultados utilizables."
 msgstr[1] "%{count} experimentos en curso no están produciendo resultados utilizables."
 
-#: lib/kiln_cms_web/live/governance_live.ex
+#: lib/kiln_cms_web/live/governance_live/times.ex
 #, elixir-autogen, elixir-format
 msgid "%{count} s"
 msgstr "%{count} s"
@@ -950,6 +973,11 @@ msgstr "%{created} creados, %{updated} actualizados, %{deleted} eliminados."
 msgid "%{create} created, %{update} updated, %{delete} deleted."
 msgstr "%{create} creados, %{update} actualizados, %{delete} eliminados."
 
+#: lib/kiln_cms_web/live/redirect_live.ex
+#, elixir-autogen, elixir-format
+msgid "%{create} new, %{update} repointed, %{unchanged} unchanged, %{error} refused."
+msgstr "%{create} nuevas, %{update} redirigidas de nuevo, %{unchanged} sin cambios, %{error} rechazadas."
+
 #: lib/kiln_cms_web/live/field_sync_live.ex
 #, elixir-autogen, elixir-format
 msgid "%{create} to create, %{update} to update, %{delete} to delete, %{unchanged} unchanged."
@@ -976,16 +1004,19 @@ msgid "%{email} (%{role}) — you"
 msgstr "%{email} (%{role}) — tú"
 
 #: lib/kiln_cms_web/live/admin_allowlist_live.ex
+#: lib/kiln_cms_web/live/api_key_live.ex
 #, elixir-autogen, elixir-format
 msgid "%{entry} includes loopback (127.0.0.0/8 or ::1), which can't be listed."
 msgstr "%{entry} incluye loopback (127.0.0.0/8 o ::1), que no se puede incluir."
 
 #: lib/kiln_cms_web/live/admin_allowlist_live.ex
+#: lib/kiln_cms_web/live/api_key_live.ex
 #, elixir-autogen, elixir-format
 msgid "%{entry} is not an IP address or range."
 msgstr "%{entry} no es una dirección ni un rango IP."
 
 #: lib/kiln_cms_web/live/admin_allowlist_live.ex
+#: lib/kiln_cms_web/live/api_key_live.ex
 #, elixir-autogen, elixir-format
 msgid "%{entry} is too broad: use at least /8 for IPv4 or /16 for IPv6."
 msgstr "%{entry} es demasiado amplio: usa al menos /8 para IPv4 o /16 para IPv6."
@@ -1107,7 +1138,7 @@ msgctxt "list"
 msgid "%{head}, %{item}"
 msgstr "%{head}, %{item}"
 
-#: lib/kiln_cms_web/live/governance_live.ex
+#: lib/kiln_cms_web/live/governance_live/times.ex
 #, elixir-autogen, elixir-format
 msgid "%{hours} h %{min} min"
 msgstr "%{hours} h %{min} min"
@@ -1212,7 +1243,7 @@ msgstr "%{locale} no es una configuración regional configurada"
 msgid "%{meaning} Review date: %{date}."
 msgstr "%{meaning} Fecha de revisión: %{date}."
 
-#: lib/kiln_cms_web/live/governance_live.ex
+#: lib/kiln_cms_web/live/governance_live/times.ex
 #, elixir-autogen, elixir-format
 msgid "%{min} min %{sec} s"
 msgstr "%{min} min %{sec} s"
@@ -1912,6 +1943,14 @@ msgid_plural "%{count} devices are subscribed with it."
 msgstr[0] "1 dispositivo está suscrito con ella."
 msgstr[1] "%{count} dispositivos están suscritos con ella."
 
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#: lib/kiln_cms_web/live/field_sync_live.ex
+#, elixir-autogen, elixir-format
+msgid "1 document is affected."
+msgid_plural "%{count} documents are affected."
+msgstr[0] "Afecta a 1 documento."
+msgstr[1] "Afecta a %{count} documentos."
+
 #: lib/kiln_cms_web/live/release_live.ex
 #, elixir-autogen, elixir-format
 msgid "1 draft in this release has a scheduled unpublish date, shown in the item list."
@@ -2003,6 +2042,14 @@ msgid_plural "%{count} minutes"
 msgstr[0] "1 minuto"
 msgstr[1] "%{count} minutos"
 
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#: lib/kiln_cms_web/live/field_sync_live.ex
+#, elixir-autogen, elixir-format
+msgid "1 of them is in the trash."
+msgid_plural "%{count} of them are in the trash."
+msgstr[0] "1 de ellos está en la papelera."
+msgstr[1] "%{count} de ellos están en la papelera."
+
 #: lib/kiln_cms_web/live/editor_live.ex
 #, elixir-autogen, elixir-format
 msgid "1 of these has a scheduled unpublish date:"
@@ -2056,6 +2103,22 @@ msgid "1 stored item is removed from your content permanently. This can't be und
 msgid_plural "%{count} stored items are removed from your content permanently. This can't be undone."
 msgstr[0] "Se elimina permanentemente 1 elemento almacenado de tu contenido. No se puede deshacer."
 msgstr[1] "Se eliminan permanentemente %{count} elementos almacenados de tu contenido. No se puede deshacer."
+
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#: lib/kiln_cms_web/live/field_sync_live.ex
+#, elixir-autogen, elixir-format
+msgid "1 value can't be converted and will be removed."
+msgid_plural "%{count} values can't be converted and will be removed."
+msgstr[0] "1 valor no se puede convertir y se eliminará."
+msgstr[1] "%{count} valores no se pueden convertir y se eliminarán."
+
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#: lib/kiln_cms_web/live/field_sync_live.ex
+#, elixir-autogen, elixir-format
+msgid "1 value will be changed for good: it can't be converted back."
+msgid_plural "%{count} values will be changed for good: they can't be converted back."
+msgstr[0] "1 valor cambiará de forma definitiva: no se podrá recuperar convirtiéndolo de nuevo."
+msgstr[1] "%{count} valores cambiarán de forma definitiva: no se podrán recuperar convirtiéndolos de nuevo."
 
 #: lib/kiln_cms_web/components/accessibility_components.ex
 #, elixir-autogen, elixir-format
@@ -2118,6 +2181,11 @@ msgstr "Una hora en formato de 24 horas, como 14:30, para rellenarla de antemano
 #, elixir-autogen, elixir-format
 msgid "A CMS for content that has to be right"
 msgstr "Un CMS para contenido que tiene que ser correcto"
+
+#: lib/kiln_cms_web/live/redirect_live.ex
+#, elixir-autogen, elixir-format
+msgid "A CSV with the columns path, locale, target_type and target_slug. Importing adds or repoints redirects and never deletes one; you see what it would do before anything is written."
+msgstr "Un CSV con las columnas path, locale, target_type y target_slug. La importación añade o redirige de nuevo redirecciones y nunca elimina ninguna; verá lo que haría antes de que se escriba nada."
 
 #: lib/kiln_cms/cms/field_types/json.ex
 #, elixir-autogen, elixir-format
@@ -2309,6 +2377,11 @@ msgstr "Una fecha y una hora en formato de 24 horas, como 2026-12-01T14:30, para
 msgid "A date and a time of day. For when something opens, happened or expires."
 msgstr "Una fecha con su hora. Para cuándo algo abre, ocurrió o caduca."
 
+#: lib/kiln_cms_web/live/content_editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "A date you had only half typed was cleared, because this page was updated. Check the dates in Settings."
+msgstr "Se borró una fecha que habías escrito solo a medias, porque esta página se actualizó. Revisa las fechas en Configuración."
+
 #: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "A destination passed its test."
@@ -2353,6 +2426,11 @@ msgstr "Algunas cosas quedan en manos del operador"
 #, elixir-autogen, elixir-format
 msgid "A field its condition hid leaves its token blank. The confirmation goes to the first email field that was shown and filled in."
 msgstr "Un campo oculto por su condición deja su token vacío. La confirmación se envía al primer campo de correo que se mostró y se rellenó."
+
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "A field's type is being changed. Wait until that is done, then try again."
+msgstr "Se está cambiando el tipo de un campo. Espera a que termine y vuelve a intentarlo."
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
@@ -2439,6 +2517,11 @@ msgstr "Se indica un proveedor de verificación humana, pero no se puede usar (r
 msgid "A human-verification provider is set up, but switched off for both sign-in and registration."
 msgstr "Hay un proveedor de verificación humana configurado, pero desactivado tanto para el inicio de sesión como para el registro."
 
+#: lib/kiln_cms_web/live/api_key_live.ex
+#, elixir-autogen, elixir-format
+msgid "A key can be limited to at most %{max} networks."
+msgstr "Una clave se puede limitar a %{max} redes como máximo."
+
 #: lib/kiln_cms_web/live/site_push_live.ex
 #, elixir-autogen, elixir-format
 msgid "A key pair for this site alone. The private half is stored encrypted and never shown. Nothing to copy or paste."
@@ -2522,6 +2605,16 @@ msgstr "Una migración que sale mal sin una copia de seguridad hecha justo antes
 #, elixir-autogen, elixir-format
 msgid "A new administrator"
 msgstr "Un nuevo administrador"
+
+#: lib/kiln_cms_web/live/admin_allowlist_live.ex
+#, elixir-autogen, elixir-format
+msgid "A new list is waiting for confirmation"
+msgstr "Una lista nueva espera confirmación"
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "A newer change took its place, or the address was changed, switched off or removed."
+msgstr "Un cambio más reciente ocupó su lugar, o la dirección se cambió, se desactivó o se quitó."
 
 #: lib/kiln_cms_web/live/backup_schedule_live.ex
 #, elixir-autogen, elixir-format
@@ -2662,6 +2755,11 @@ msgstr "Una expresión regular con la que debe coincidir todo el valor."
 #, elixir-autogen, elixir-format
 msgid "A related record was moved to the trash or deleted, so this record was not saved. Copy anything you need from it, close it, then save again."
 msgstr "Un registro relacionado se movió a la papelera o se eliminó, así que este registro no se guardó. Copia lo que necesites de él, ciérralo y vuelve a guardar."
+
+#: lib/kiln_cms_web/live/content_editor/card_notice.ex
+#, elixir-autogen, elixir-format
+msgid "A related record with unsaved changes couldn't be saved. It is in %{fields}, which is hidden right now. Show that field to fix it, or discard those changes, then try again."
+msgstr "No se pudo guardar un registro relacionado con cambios sin guardar. Está en %{fields}, que ahora está oculto. Muestre ese campo para corregirlo o descarte esos cambios, y vuelva a intentarlo."
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
@@ -3118,6 +3216,11 @@ msgstr "Clave de API alcanzó un límite de frecuencia"
 
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
+msgid "API key refused outside its networks"
+msgstr "Clave de API rechazada fuera de sus redes"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
 msgid "API key revoked"
 msgstr "Clave de API revocada"
 
@@ -3224,6 +3327,16 @@ msgstr "Acerca de las programaciones de más de una vez al día"
 #, elixir-autogen, elixir-format
 msgid "About task anchoring"
 msgstr "Acerca del anclaje de tareas"
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "About the address, not this result: when it last answered clearly, Kiln did not see this document there."
+msgstr "Sobre la dirección, no sobre este resultado: la última vez que respondió con claridad, Kiln no vio este documento allí."
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "About the address, not this result: when it last answered clearly, Kiln saw this document there."
+msgstr "Sobre la dirección, no sobre este resultado: la última vez que respondió con claridad, Kiln vio este documento allí."
 
 #: lib/kiln_cms_web/components/backup_components.ex
 #: lib/kiln_cms_web/live/backup_schedule_live.ex
@@ -3407,6 +3520,7 @@ msgstr "Entre idiomas"
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #: lib/kiln_cms_web/live/governance_live.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Action"
 msgstr "Acción"
@@ -3561,6 +3675,16 @@ msgstr "Añadir un enlace"
 #, elixir-autogen, elixir-format
 msgid "Add a manual redirect"
 msgstr "Añadir una redirección manual"
+
+#: lib/kiln_cms_web/live/webhook_live/readback_targets.ex
+#, elixir-autogen, elixir-format
+msgid "Add a page address"
+msgstr "Añadir una dirección de página"
+
+#: lib/kiln_cms_web/live/webhook_live/readback_targets.ex
+#, elixir-autogen, elixir-format
+msgid "Add a page address for %{url}"
+msgstr "Añadir una dirección de página para %{url}"
 
 #: lib/kiln_cms_web/live/settings_live.ex
 #: lib/kiln_cms_web/live/two_factor_setup_live.ex
@@ -3874,6 +3998,7 @@ msgid "Add:"
 msgstr "Añadir:"
 
 #: lib/kiln_cms_web/components/version_diff_components.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Added"
 msgstr "Añadido"
@@ -4042,6 +4167,11 @@ msgstr "Lista de redes permitidas modificada"
 msgid "Admin allowlist changed from the server"
 msgstr "Lista de redes permitidas modificada desde el servidor"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Admin allowlist confirmed"
+msgstr "Lista de direcciones de administración confirmada"
+
 #: lib/kiln_cms_web/live/admin_allowlist_live.ex
 #, elixir-autogen, elixir-format
 msgid "Admin allowlist saved."
@@ -4098,6 +4228,11 @@ msgstr "Esto lo gestionan los administradores. Pide a uno si necesitas un cambio
 msgid "Admins, editors and viewers, enforced by policies on every read and write — in the editor and the APIs alike."
 msgstr "Administradores, editores y lectores, aplicados mediante políticas en cada lectura y escritura — tanto en el editor como en las API."
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Adopted"
+msgstr "Adoptados"
+
 #: lib/kiln_cms_web/live/image_backend_live.ex
 #, elixir-autogen, elixir-format
 msgid "Adopting needs the backend's settings in place first."
@@ -4118,10 +4253,25 @@ msgstr "Avisos"
 msgid "Advisory %{id}"
 msgstr "Aviso %{id}"
 
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "After a webhook is answered, Kiln requests the page you approved and compares the revision it carries. Each look is one anonymous request from this server: another CDN region, a browser cache or an open tab may differ. Times are UTC."
+msgstr "Cuando se responde a un webhook, Kiln solicita la página que aprobaste y compara la revisión que lleva. Cada consulta es una petición anónima desde este servidor: otra región de la CDN, la caché de un navegador o una pestaña abierta pueden mostrar otra cosa. Horas en UTC."
+
 #: lib/kiln_cms_web/live/slug_regen_live.ex
 #, elixir-autogen, elixir-format
 msgid "After changing slug conventions, every existing slug looks hand-picked — check the box to migrate them all."
 msgstr "Tras cambiar las convenciones de slug, todos los slugs existentes parecen definidos manualmente: marque la casilla para migrarlos todos."
+
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "After the change"
+msgstr "Después del cambio"
+
+#: lib/kiln_cms_web/live/webhook_live/readback_targets.ex
+#, elixir-autogen, elixir-format
+msgid "After this endpoint answers a webhook, Kiln can request the page it feeds and check that the change is there. Saving an address allows those requests. Results are on the item's governance page."
+msgstr "Cuando este endpoint responde a un webhook, Kiln puede solicitar la página que alimenta y comprobar que el cambio está allí. Guardar una dirección autoriza esas peticiones. Los resultados están en la página de gobernanza del elemento."
 
 #: lib/kiln_cms/cms/computed/recipes.ex
 #, elixir-autogen, elixir-format
@@ -4158,6 +4308,11 @@ msgstr "Umbrales de alerta"
 #, elixir-autogen, elixir-format
 msgid "Alerts"
 msgstr "Alertas"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Algorithm"
+msgstr "Algoritmo"
 
 #: lib/kiln_cms_web/live/backup_log_live.ex
 #: lib/kiln_cms_web/live/editor_live.ex
@@ -4306,6 +4461,11 @@ msgstr "Permitir enviar el texto de la página a un proveedor de IA externo"
 #, elixir-autogen, elixir-format
 msgid "Allowed addresses and ranges"
 msgstr "Direcciones y rangos permitidos"
+
+#: lib/kiln_cms_web/live/api_key_live.ex
+#, elixir-autogen, elixir-format
+msgid "Allowed networks (optional)"
+msgstr "Redes permitidas (opcional)"
 
 #: lib/kiln_cms_web/live/code_injection_live.ex
 #, elixir-autogen, elixir-format
@@ -4870,8 +5030,8 @@ msgstr "Se aplica cuando un registro nuevo deja este campo vacío, nunca en edic
 
 #: lib/kiln_cms_web/live/registrations_live.ex
 #, elixir-autogen, elixir-format
-msgid "Applies only if this site has its own single sign-on. Someone signing in that way for the first time gets an account that waits here; people who already have an account are not affected."
-msgstr "Solo se aplica si este sitio tiene su propio inicio de sesión único. Quien inicie sesión así por primera vez obtiene una cuenta que espera aquí; las personas que ya tienen una cuenta no se ven afectadas."
+msgid "Applies only if this site has its own single sign-on. Anyone who signs in that way and doesn't belong to this site yet waits here, whether or not they already have an account. People who already belong to this site are not affected."
+msgstr "Solo se aplica si este sitio tiene su propio inicio de sesión único. Quien inicie sesión así y aún no pertenezca a este sitio espera aquí, tenga o no ya una cuenta. Las personas que ya pertenecen a este sitio no se ven afectadas."
 
 #: lib/kiln_cms_web/live/settings_live.ex
 #, elixir-autogen, elixir-format
@@ -4924,6 +5084,11 @@ msgstr "Aplicando cambios de nombre…"
 #, elixir-autogen, elixir-format
 msgid "Applying retention"
 msgstr "Aplicando la retención"
+
+#: lib/kiln_cms_web/live/field_sync_live.ex
+#, elixir-autogen, elixir-format
+msgid "Applying the changes. If a field's type changes, this can take minutes on a large site. Until it is done, saving a document that uses the field may wait or fail. It can be saved again afterwards. You can leave this page: the import carries on."
+msgstr "Aplicando los cambios. Si cambia el tipo de un campo, puede tardar varios minutos en un sitio grande. Hasta que termine, guardar un documento que usa el campo puede tardar o fallar. Después podrás volver a guardarlo. Puedes salir de esta página: la importación continúa."
 
 #: lib/kiln_cms_web/live/field_sync_live.ex
 #, elixir-autogen, elixir-format
@@ -5148,6 +5313,11 @@ msgstr "Pedir a un administrador que despublique al lanzarse"
 msgid "Ask on the site you sign in to; the link only works there."
 msgstr "Pídelo en el sitio en el que inicias sesión; el enlace solo funciona allí."
 
+#: lib/kiln_cms_web/live/account_live.ex
+#, elixir-autogen, elixir-format
+msgid "Ask to be considered again"
+msgstr "Pedir que se vuelva a considerar"
+
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
 msgid "Ask visitors to complete a human-verification check"
@@ -5157,6 +5327,11 @@ msgstr "Pedir a los visitantes que completen una comprobación de verificación 
 #, elixir-autogen, elixir-format
 msgid "Ask why on every change"
 msgstr "Preguntar el motivo de cada cambio"
+
+#: lib/kiln_cms_web/live/account_live.ex
+#, elixir-autogen, elixir-format
+msgid "Asking…"
+msgstr "Pidiendo…"
 
 #: lib/kiln_cms_web/components/block_discussion_components.ex
 #: lib/kiln_cms_web/components/content_editor/inspector_components.ex
@@ -5281,13 +5456,17 @@ msgstr "Como mucho el número que fijes: tres ponentes por mesa."
 
 #: lib/kiln_cms_web/components/content_editor/inspector_components.ex
 #, elixir-autogen, elixir-format
-msgid "At the limit of %{max} items."
-msgstr "Se alcanzó el límite de %{max} elementos."
+msgid "At the limit of %{count} item."
+msgid_plural "At the limit of %{count} items."
+msgstr[0] "Se alcanzó el límite de %{count} elemento."
+msgstr[1] "Se alcanzó el límite de %{count} elementos."
 
 #: lib/kiln_cms_web/components/content_editor/inspector_components.ex
 #, elixir-autogen, elixir-format
-msgid "At the limit of %{max} terms."
-msgstr "Se alcanzó el límite de %{max} términos."
+msgid "At the limit of %{count} term."
+msgid_plural "At the limit of %{count} terms."
+msgstr[0] "Se alcanzó el límite de %{count} término."
+msgstr[1] "Se alcanzó el límite de %{count} términos."
 
 #: lib/kiln_cms_web/components/layouts.ex
 #, elixir-autogen, elixir-format
@@ -5324,6 +5503,7 @@ msgid "Audience granted"
 msgstr "Audiencia concedida"
 
 #: lib/kiln_cms_web/live/accounts_live.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Audiences"
 msgstr "Audiencias"
@@ -5572,6 +5752,7 @@ msgid "Background queues"
 msgstr "Colas en segundo plano"
 
 #: lib/kiln_cms_web/live/backup_log_live.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Backup"
 msgstr "Copia de seguridad"
@@ -5783,6 +5964,11 @@ msgstr "Las copias de seguridad aún no están configuradas — actívalas antes
 msgid "Backups before risky operations"
 msgstr "Copias de seguridad antes de operaciones de riesgo"
 
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Backups from host cron (scripts/backup.sh) are separate: set the same variable in cron's own environment, and install age 1.3 or later with age-keygen on that host. Without the variable they stay in plaintext."
+msgstr "Las copias del cron del host (scripts/backup.sh) van aparte: define la misma variable en el entorno del propio cron e instala age 1.3 o posterior, con age-keygen, en ese host. Sin la variable, quedan en texto sin cifrar."
+
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
 #, elixir-autogen, elixir-format
 msgid "Backups from other backup directories (%{count})"
@@ -5933,6 +6119,11 @@ msgstr "Dirección bloqueada rechazada"
 #, elixir-autogen, elixir-format
 msgid "Blocked addresses"
 msgstr "Direcciones bloqueadas"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Blocked for (minutes)"
+msgstr "Bloqueada durante (minutos)"
 
 #: lib/kiln_cms_web/live/ip_block_live.ex
 #, elixir-autogen, elixir-format
@@ -6173,6 +6364,11 @@ msgstr "Construido con"
 msgid "Built-in"
 msgstr "Integrado"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Bulk"
+msgstr "En bloque"
+
 #: lib/kiln_cms_web/live/organize_live.ex
 #, elixir-autogen, elixir-format
 msgid "Bulk review is switched off: background embedding is disabled on this site. The per-document panel in the editor still works."
@@ -6212,6 +6408,11 @@ msgstr "Por %{author}"
 #, elixir-autogen, elixir-format
 msgid "By title"
 msgstr "Por título"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Bytes"
+msgstr "Bytes"
 
 #: lib/kiln_cms_web/live/governance_live.ex
 #, elixir-autogen, elixir-format
@@ -6296,6 +6497,11 @@ msgstr "¿No puedes completar la comprobación? Usa el inicio de sesión único 
 msgid "Can't reschedule into the past."
 msgstr "No se puede reprogramar al pasado."
 
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "Can't tell"
+msgstr "No se puede saber"
+
 #: lib/kiln_cms_web/live/system_live.ex
 #, elixir-autogen, elixir-format
 msgid "Can't verify"
@@ -6322,6 +6528,7 @@ msgstr "No se puede verificar"
 #: lib/kiln_cms_web/live/field_sync_live.ex
 #: lib/kiln_cms_web/live/ip_block_live.ex
 #: lib/kiln_cms_web/live/menu_live.ex
+#: lib/kiln_cms_web/live/redirect_live.ex
 #: lib/kiln_cms_web/live/search_synonym_live.ex
 #: lib/kiln_cms_web/live/settings_live.ex
 #: lib/kiln_cms_web/live/social_live.ex
@@ -6332,6 +6539,7 @@ msgstr "No se puede verificar"
 #: lib/kiln_cms_web/live/two_factor_setup_live.ex
 #: lib/kiln_cms_web/live/type_definition_live.ex
 #: lib/kiln_cms_web/live/webhook_live.ex
+#: lib/kiln_cms_web/live/webhook_live/readback_targets.ex
 #, elixir-autogen, elixir-format
 msgid "Cancel"
 msgstr "Cancelar"
@@ -6479,7 +6687,19 @@ msgstr "Categoría: una categoría eliminada"
 msgid "Chain"
 msgstr "Cadena"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Challenge"
+msgstr "Verificación"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Challenge everywhere"
+msgstr "Verificación en todas partes"
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
 #: lib/kiln_cms_web/live/release_live.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Change"
 msgstr "Cambio"
@@ -6494,6 +6714,11 @@ msgstr "Cambiar los subtítulos"
 msgid "Change it in your settings"
 msgstr "Cámbialo en tus ajustes"
 
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "Change not seen"
+msgstr "Cambio no visto"
+
 #: lib/kiln_cms_web/live/settings_live.ex
 #, elixir-autogen, elixir-format
 msgid "Change password"
@@ -6504,6 +6729,21 @@ msgstr "Cambiar contraseña"
 msgid "Change poster"
 msgstr "Cambiar la imagen de portada"
 
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "Change seen"
+msgstr "Cambio visto"
+
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "Change the type"
+msgstr "Cambiar el tipo"
+
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "Change the type of %{label}?"
+msgstr "¿Cambiar el tipo de %{label}?"
+
 #: lib/kiln_cms_web/live/release_live.ex
 #, elixir-autogen, elixir-format
 msgid "Change updated."
@@ -6511,6 +6751,7 @@ msgstr "Cambio actualizado."
 
 #: lib/kiln_cms_web/components/version_diff_components.ex
 #: lib/kiln_cms_web/live/governance_live.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Changed"
 msgstr "Modificado"
@@ -6555,6 +6796,11 @@ msgstr "Cambiar el nivel o el rol personalizado de un miembro, o quitarlo, elimi
 #, elixir-autogen, elixir-format
 msgid "Changing the slug changes the form's public address, its embed code and its API path. Links and embeds that use the old slug stop working: Kiln does not redirect them."
 msgstr "Cambiar el slug cambia la dirección pública del formulario, su código de inserción y su ruta de API. Los enlaces e inserciones que usan el slug anterior dejan de funcionar: Kiln no los redirige."
+
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "Changing the type of %{label}…"
+msgstr "Cambiando el tipo de %{label}…"
 
 #: lib/kiln_cms_web/live/site_storage_live.ex
 #, elixir-autogen, elixir-format
@@ -6654,6 +6900,11 @@ msgstr "Revisa esa dirección"
 #, elixir-autogen, elixir-format
 msgid "Check the contacts are still read, then move the date forward and save."
 msgstr "Compruebe que los contactos se siguen leyendo, luego adelante la fecha y guarde."
+
+#: lib/kiln_cms_web/live/api_key_live.ex
+#, elixir-autogen, elixir-format
+msgid "Check the key's networks."
+msgstr "Revisa las redes de la clave."
 
 #: lib/kiln_cms_web/controllers/auth_controller.ex
 #: lib/kiln_cms_web/live/auth_register_form.ex
@@ -6756,6 +7007,11 @@ msgstr "Comprobando las partes de medios"
 msgid "Checking this server's backup directory…"
 msgstr "Comprobando el directorio de copias de seguridad de este servidor…"
 
+#: lib/kiln_cms_web/live/field_sync_live.ex
+#, elixir-autogen, elixir-format
+msgid "Checking what the file would change. If it changes a field's type, this can take minutes on a large site. Until it is done, saving a document that uses the field may wait or fail. It can be saved again afterwards."
+msgstr "Comprobando qué cambiaría el archivo. Si cambia el tipo de un campo, puede tardar varios minutos en un sitio grande. Hasta que termine, guardar un documento que usa el campo puede tardar o fallar. Después podrás volver a guardarlo."
+
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
 #: lib/kiln_cms_web/live/billing_live.ex
 #: lib/kiln_cms_web/live/image_backend_live.ex
@@ -6784,6 +7040,11 @@ msgstr "Archivo de sumas de verificación"
 #, elixir-autogen, elixir-format
 msgid "Choose %{label} for item %{position} in %{field}"
 msgstr "Elegir %{label} para el elemento %{position} de %{field}"
+
+#: lib/kiln_cms_web/live/redirect_live.ex
+#, elixir-autogen, elixir-format
+msgid "Choose a CSV file to preview."
+msgstr "Elija un archivo CSV para previsualizarlo."
 
 #: lib/kiln_cms_web/components/content_editor/media_picker_components.ex
 #, elixir-autogen, elixir-format
@@ -6982,6 +7243,7 @@ msgid "Choose how much this change matters before publishing."
 msgstr "Elige la importancia de este cambio antes de publicar."
 
 #: lib/kiln_cms_web/live/field_sync_live.ex
+#: lib/kiln_cms_web/live/redirect_live.ex
 #, elixir-autogen, elixir-format
 msgid "Choose one file."
 msgstr "Elija un solo archivo."
@@ -7293,7 +7555,13 @@ msgstr "Paneles plegables sin datos estructurados: usa Preguntas frecuentes para
 msgid "Column %{n}"
 msgstr "Columna %{n}"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Column count"
+msgstr "Número de columnas"
+
 #: lib/kiln_cms_web/live/editor_live.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Columns"
 msgstr "Columnas"
@@ -7430,6 +7698,11 @@ msgstr "Informes de cumplimiento"
 msgid "Complimentary"
 msgstr "De cortesía"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Components"
+msgstr "Componentes"
+
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
 msgid "Computed fields"
@@ -7541,6 +7814,11 @@ msgstr "Confirma que eres tú para restablecer el inicio de sesión en dos pasos
 #, elixir-autogen, elixir-format
 msgid "Confirm it's you with your passkey."
 msgstr "Confirma que eres tú con tu clave de acceso."
+
+#: lib/kiln_cms_web/live/admin_allowlist_live.ex
+#, elixir-autogen, elixir-format
+msgid "Confirm new list"
+msgstr "Confirmar la lista nueva"
 
 #: lib/kiln_cms_web/live/settings_live.ex
 #, elixir-autogen, elixir-format
@@ -7836,6 +8114,7 @@ msgstr "Contenido etiquetado %{tag}"
 #: lib/kiln_cms_web/live/menu_live.ex
 #: lib/kiln_cms_web/live/seo_bulk_live.ex
 #: lib/kiln_cms_web/live/slug_regen_live.ex
+#: lib/kiln_cms_web/live/webhook_live/readback_targets.ex
 #, elixir-autogen, elixir-format
 msgid "Content type"
 msgstr "Tipo de contenido"
@@ -8428,6 +8707,12 @@ msgstr "No se pudo mover esa tarea."
 msgid "Couldn't move that to trash. It may already be gone."
 msgstr "No se pudo mover a la papelera. Puede que ya no exista."
 
+#: lib/kiln_cms_web/live/in_context_edit_live.ex
+#: lib/kiln_cms_web/live/presentation_live.ex
+#, elixir-autogen, elixir-format
+msgid "Couldn't open this content just now. Please try again in a moment."
+msgstr "No se puede abrir este contenido en este momento. Inténtelo de nuevo en unos instantes."
+
 #: lib/kiln_cms_web/live/webhook_live.ex
 #, elixir-autogen, elixir-format
 msgid "Couldn't ping that webhook."
@@ -8489,6 +8774,16 @@ msgstr "No se pudo volver a leer el registro de esta copia de seguridad. La pág
 msgid "Couldn't read this server's backup status. Reload the page to try again."
 msgstr "No se pudo leer el estado de las copias de seguridad de este servidor. Recarga la página para intentarlo de nuevo."
 
+#: lib/kiln_cms_web/live/redirect_live.ex
+#, elixir-autogen, elixir-format
+msgid "Couldn't read this site's redirects. Nothing was written; try again."
+msgstr "No se pudieron leer las redirecciones de este sitio. No se escribió nada; inténtelo de nuevo."
+
+#: lib/kiln_cms_web/controllers/redirect_export_controller.ex
+#, elixir-autogen, elixir-format
+msgid "Couldn't read this site's redirects. Try again."
+msgstr "No se pudieron leer las redirecciones de este sitio. Inténtelo de nuevo."
+
 #: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Couldn't read where backups stand. Reload the page to try again."
@@ -8540,6 +8835,11 @@ msgstr "No se pudo quitar ese elemento."
 #, elixir-autogen, elixir-format
 msgid "Couldn't remove that member."
 msgstr "No se pudo quitar a ese miembro."
+
+#: lib/kiln_cms_web/live/webhook_live.ex
+#, elixir-autogen, elixir-format
+msgid "Couldn't remove that page address."
+msgstr "No se pudo quitar esa dirección de página."
 
 #: lib/kiln_cms_web/live/totp_enrolment.ex
 #, elixir-autogen, elixir-format
@@ -8603,6 +8903,11 @@ msgstr "No se pudo rotar ese secreto de firma."
 
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format
+msgid "Couldn't save a related record in “%{field}”, which is hidden right now, so this record was not saved."
+msgstr "No se pudo guardar un registro relacionado en «%{field}», que ahora está oculto, así que este registro no se guardó."
+
+#: lib/kiln_cms_web/live/content_editor_live.ex
+#, elixir-autogen, elixir-format
 msgid "Couldn't save a related record, so this record was not saved. Fix it below, then save again."
 msgstr "No se pudo guardar un registro relacionado, así que este registro no se guardó. Corríjalo abajo y vuelva a guardar."
 
@@ -8610,6 +8915,11 @@ msgstr "No se pudo guardar un registro relacionado, así que este registro no se
 #, elixir-autogen, elixir-format
 msgid "Couldn't save that item."
 msgstr "No se pudo guardar ese elemento."
+
+#: lib/kiln_cms_web/live/webhook_live.ex
+#, elixir-autogen, elixir-format
+msgid "Couldn't save that page address."
+msgstr "No se pudo guardar esa dirección de página."
 
 #: lib/kiln_cms_web/live/search_synonym_live.ex
 #, elixir-autogen, elixir-format
@@ -8651,6 +8961,11 @@ msgstr "No se pudo guardar el nuevo orden, así que no se movió nada: %{reason}
 #, elixir-autogen, elixir-format
 msgid "Couldn't save the new order."
 msgstr "No se pudo guardar el nuevo orden."
+
+#: lib/kiln_cms_web/live/content_editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "Couldn't save the related record “%{title}” in “%{field}”, which is hidden right now, so this record was not saved."
+msgstr "No se pudo guardar el registro relacionado «%{title}» en «%{field}», que ahora está oculto, así que este registro no se guardó."
 
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format
@@ -8787,6 +9102,7 @@ msgid "Couldn't verify that passkey — try again."
 msgstr "No se pudo verificar esa clave de acceso: inténtelo de nuevo."
 
 #: lib/kiln_cms_web/components/chart_components.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Count"
 msgstr "Recuento"
@@ -9021,6 +9337,11 @@ msgstr "Cree su primera página o entrada para comenzar."
 #, elixir-autogen, elixir-format
 msgid "Create “%{title}” as a new %{type}"
 msgstr "Crear «%{title}» como nuevo %{type}"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Created"
+msgstr "Creados"
 
 #: lib/kiln_cms_web/components/content_editor/reference_picker.ex
 #, elixir-autogen, elixir-format
@@ -9283,6 +9604,11 @@ msgstr "Oscuro"
 msgid "Dark mode"
 msgstr "Modo oscuro"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Data loss confirmed"
+msgstr "Pérdida de datos confirmada"
+
 #: lib/kiln_cms_web/components/backup_components.ex
 #: lib/kiln_cms_web/live/backup_schedule_live.ex
 #, elixir-autogen, elixir-format
@@ -9321,6 +9647,11 @@ msgstr "Fechas"
 msgid "Day"
 msgstr "Día"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Days"
+msgstr "Días"
+
 #: lib/kiln_cms/cms/computed/recipes.ex
 #, elixir-autogen, elixir-format
 msgid "Days between dates"
@@ -9330,6 +9661,11 @@ msgstr "Días entre fechas"
 #, elixir-autogen, elixir-format
 msgid "Days from the start date to the end date."
 msgstr "Días desde la fecha de inicio hasta la fecha de fin."
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Days in effect"
+msgstr "Días en vigor"
 
 #: lib/kiln_cms/cms/computed/recipes.ex
 #, elixir-autogen, elixir-format
@@ -9795,6 +10131,11 @@ msgstr "Eliminar y conservar el contenido"
 msgid "Delete, trash content"
 msgstr "Eliminar y enviar el contenido a la papelera"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Deleted"
+msgstr "Eliminados"
+
 #: lib/kiln_cms_web/live/form_settings_live.ex
 #, elixir-autogen, elixir-format
 msgid "Deleted %{count} entry that held that address."
@@ -10136,6 +10477,11 @@ msgstr "Disallow (una ruta por línea)"
 msgid "Disallow the crawlers that collect pages to train AI models:"
 msgstr "Prohibir los rastreadores que recopilan páginas para entrenar modelos de IA:"
 
+#: lib/kiln_cms_web/live/admin_allowlist_live.ex
+#, elixir-autogen, elixir-format
+msgid "Discard"
+msgstr "Descartar"
+
 #: lib/kiln_cms_web/components/content_editor/reference_inline.ex
 #: lib/kiln_cms_web/live/seo_bulk_live.ex
 #, elixir-autogen, elixir-format
@@ -10151,6 +10497,16 @@ msgstr "Descartar los cambios"
 #, elixir-autogen, elixir-format
 msgid "Discard the changes? The published text comes back in the editor; what you wrote is kept as a version."
 msgstr "¿Descartar los cambios? El texto publicado vuelve al editor; lo que escribiste se conserva como una versión."
+
+#: lib/kiln_cms_web/live/content_editor/card_notice.ex
+#, elixir-autogen, elixir-format
+msgid "Discard the unsaved changes to those related records?"
+msgstr "¿Descartar los cambios sin guardar de esos registros relacionados?"
+
+#: lib/kiln_cms_web/live/content_editor/card_notice.ex
+#, elixir-autogen, elixir-format
+msgid "Discard those changes"
+msgstr "Descartar esos cambios"
 
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format
@@ -10196,6 +10552,7 @@ msgstr "Debates sobre bloques eliminados"
 #: lib/kiln_cms_web/components/content_editor/media_picker_components.ex
 #: lib/kiln_cms_web/live/api_key_live.ex
 #: lib/kiln_cms_web/live/branding_live.ex
+#: lib/kiln_cms_web/live/content_editor/card_notice.ex
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #: lib/kiln_cms_web/live/seo_bulk_live.ex
 #: lib/kiln_cms_web/live/translations_live.ex
@@ -10215,6 +10572,11 @@ msgstr "Nombre para mostrar"
 #, elixir-autogen, elixir-format
 msgid "Display name (optional)"
 msgstr "Nombre para mostrar (opcional)"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Distinct addresses"
+msgstr "Direcciones distintas"
 
 #: lib/kiln_cms/cms/address_formats.ex
 #, elixir-autogen, elixir-format
@@ -10298,6 +10660,11 @@ msgstr "Dominios"
 #, elixir-autogen, elixir-format
 msgid "Don't allow it"
 msgstr "No permitirlo"
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Don't set it yet: this server can't encrypt, and wouldn't start. Give it OpenSSL 3.5 or later first."
+msgstr "No lo configures todavía: este servidor no puede cifrar y no arrancaría. Primero instala OpenSSL 3.5 o posterior."
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
@@ -10748,6 +11115,7 @@ msgstr "Primera hora"
 #: lib/kiln_cms_web/live/team_live.ex
 #: lib/kiln_cms_web/live/type_definition_live.ex
 #: lib/kiln_cms_web/live/webhook_live.ex
+#: lib/kiln_cms_web/live/webhook_live/readback_targets.ex
 #, elixir-autogen, elixir-format
 msgid "Edit"
 msgstr "Editar"
@@ -10846,6 +11214,11 @@ msgstr "Editar regla"
 #, elixir-autogen, elixir-format
 msgid "Edit schedule"
 msgstr "Editar programación"
+
+#: lib/kiln_cms_web/live/webhook_live/readback_targets.ex
+#, elixir-autogen, elixir-format
+msgid "Edit the page address for %{type} at %{url}"
+msgstr "Editar la dirección de página de %{type} en %{url}"
 
 #: lib/kiln_cms_web/components/content_editor/reference_inline.ex
 #, elixir-autogen, elixir-format
@@ -11300,6 +11673,7 @@ msgstr "Activar la autenticación de doble factor"
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
 #: lib/kiln_cms_web/live/backup_schedule_live.ex
 #: lib/kiln_cms_web/live/social_live.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Enabled"
 msgstr "Activado"
@@ -11350,6 +11724,11 @@ msgstr "¿Finalizar este rol temporal ahora?"
 #, elixir-autogen, elixir-format
 msgid "End this temporary tier now?"
 msgstr "¿Finalizar este nivel temporal ahora?"
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "Ended without an answer"
+msgstr "Terminó sin respuesta"
 
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
 #: lib/kiln_cms_web/live/site_storage_live.ex
@@ -12023,6 +12402,11 @@ msgid_plural "Exactly %{count} rows."
 msgstr[0] "Exactamente una fila."
 msgstr[1] "Exactamente %{count} filas."
 
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "Examples of values that will be changed"
+msgstr "Ejemplos de valores que cambiarán"
+
 #: lib/kiln_cms_web/components/version_diff_components.ex
 #: lib/kiln_cms_web/live/content_editor/markdown_import.ex
 #: lib/kiln_cms_web/live/content_editor/shared.ex
@@ -12050,6 +12434,16 @@ msgstr "Expandir todo"
 #, elixir-autogen, elixir-format
 msgid "Expand sidebar"
 msgstr "Expandir la barra lateral"
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "Expected"
+msgstr "Esperado"
+
+#: lib/kiln_cms_web/redirect_csv.ex
+#, elixir-autogen, elixir-format
+msgid "Expected %{expected} cells, found %{found}."
+msgstr "Se esperaban %{expected} celdas y se encontraron %{found}."
 
 #: lib/kiln_cms_web/live/experiment_live.ex
 #, elixir-autogen, elixir-format
@@ -12174,6 +12568,7 @@ msgstr "Exportar (JSON)"
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #: lib/kiln_cms_web/live/governance_live.ex
+#: lib/kiln_cms_web/live/redirect_live.ex
 #, elixir-autogen, elixir-format
 msgid "Export CSV"
 msgstr "Exportar CSV"
@@ -12277,6 +12672,7 @@ msgid "Failed: %{error}"
 msgstr "Falló: %{error}"
 
 #: lib/kiln_cms_web/live/federation_live.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Failures"
 msgstr "Fallos"
@@ -12370,6 +12766,11 @@ msgstr "Configuración de feeds guardada."
 #, elixir-autogen, elixir-format
 msgid "Feeds"
 msgstr "Feeds"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Fetch Metadata sent"
+msgstr "Fetch Metadata enviado"
 
 #: lib/kiln_cms_web/components/conditions_builder_components.ex
 #: lib/kiln_cms_web/live/backup_schedule_live.ex
@@ -12496,6 +12897,7 @@ msgstr "Conjunto de campos: siempre abierto, bajo su encabezado"
 
 #: lib/kiln_cms_web/live/billing_live.ex
 #: lib/kiln_cms_web/live/mail_settings_live.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "File"
 msgstr "Archivo"
@@ -12630,6 +13032,11 @@ msgstr "Encuentre páginas, entradas, medios y pantallas de configuración — p
 #, elixir-autogen, elixir-format
 msgid "Find related pages"
 msgstr "Buscar páginas relacionadas"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Fingerprint"
+msgstr "Huella"
 
 #: lib/kiln_cms_web/live/setup_live.ex
 #, elixir-autogen, elixir-format
@@ -12867,6 +13274,16 @@ msgstr "Para alguien que perdió su aplicación de autenticación y todos sus c�
 msgid "Forever"
 msgstr "Siempre"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Form"
+msgstr "Formulario"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Form ID"
+msgstr "ID del formulario"
+
 #: lib/kiln_cms_web/live/form_live.ex
 #, elixir-autogen, elixir-format
 msgid "Form created — add its fields."
@@ -12935,6 +13352,7 @@ msgid "Form submission"
 msgstr "Envío de formulario"
 
 #: lib/kiln_cms_web/live/webhook_live.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Format"
 msgstr "Formato"
@@ -13364,6 +13782,11 @@ msgstr "Googlebot, Bingbot, DuckDuckBot, Baiduspider, YandexBot, Applebot, Sezna
 msgid "Governance"
 msgstr "Gobernanza"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Grace days"
+msgstr "Días de gracia"
+
 #: lib/kiln_cms_web/live/two_factor_policy_live.ex
 #, elixir-autogen, elixir-format
 msgid "Grace period"
@@ -13652,6 +14075,11 @@ msgstr "Guardadas en el servicio"
 msgid "Held for two-step sign-in setup"
 msgstr "Retenido hasta configurar el inicio de sesión en dos pasos"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Held since"
+msgstr "Retenida desde"
+
 #: lib/kiln_cms_web/live/accounts_live.ex
 #, elixir-autogen, elixir-format
 msgid "Held since %{when}."
@@ -13878,6 +14306,11 @@ msgstr "Formulario alojado"
 #, elixir-autogen, elixir-format
 msgid "Hover a block and click Edit, or Tab to it, to change it on the page."
 msgstr "Pase el cursor sobre un bloque y haga clic en Editar, o llegue con Tab, para cambiarlo en la página."
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "How"
+msgstr "Cómo"
 
 #: lib/kiln_cms_web/components/field_selection_components.ex
 #, elixir-autogen, elixir-format
@@ -14243,6 +14676,11 @@ msgstr "Si el enlace no se abre, copia esta dirección en tu navegador:"
 msgid "If the operator asks this endpoint for a human-verification check, sign-in can answer 401 challenge_required with the widget's details in meta: draw it and send the request again with challenge_token."
 msgstr "Si el operador exige una verificación humana en este endpoint, el inicio de sesión puede responder 401 challenge_required con los datos del widget en meta: muéstralo y repite la solicitud con challenge_token."
 
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "If the text holds lists or rows written as JSON, cancel and copy them into a new field instead, with %{command}."
+msgstr "Si el texto contiene listas o filas escritas en JSON, cancela y cópialas a un campo nuevo con %{command}."
+
 #: lib/kiln_cms_web/controllers/auth_controller.ex
 #, elixir-autogen, elixir-format
 msgid "If this user exists in our database, you will be contacted with a sign-in link shortly."
@@ -14337,6 +14775,13 @@ msgstr "Importar"
 msgid "Import %{name}"
 msgstr "Importar %{name}"
 
+#: lib/kiln_cms_web/live/redirect_live.ex
+#, elixir-autogen, elixir-format
+msgid "Import 1 redirect"
+msgid_plural "Import %{count} redirects"
+msgstr[0] "Importar 1 redirección"
+msgstr[1] "Importar %{count} redirecciones"
+
 #: lib/kiln_cms_web/live/content_editor/markdown_import.ex
 #, elixir-autogen, elixir-format
 msgid "Import Markdown"
@@ -14346,6 +14791,16 @@ msgstr "Importar Markdown"
 #, elixir-autogen, elixir-format
 msgid "Import XLIFF"
 msgstr "Importar XLIFF"
+
+#: lib/kiln_cms_web/live/redirect_live.ex
+#, elixir-autogen, elixir-format
+msgid "Import and export"
+msgstr "Importar y exportar"
+
+#: lib/kiln_cms_web/live/redirect_live.ex
+#, elixir-autogen, elixir-format
+msgid "Import finished: %{created} added, %{updated} repointed, %{failed} refused."
+msgstr "Importación terminada: %{created} añadidas, %{updated} redirigidas de nuevo, %{failed} rechazadas."
 
 #: lib/kiln_cms_web/live/translations_live.ex
 #, elixir-autogen, elixir-format
@@ -14386,6 +14841,7 @@ msgstr "Enlaces importados que guarda, aún sin adoptar"
 
 #: lib/kiln_cms_web/components/content_editor/media_picker_components.ex
 #: lib/kiln_cms_web/live/media_live.ex
+#: lib/kiln_cms_web/live/redirect_live.ex
 #, elixir-autogen, elixir-format
 msgid "Importing…"
 msgstr "Importando…"
@@ -14419,6 +14875,11 @@ msgstr "En los feeds"
 #, elixir-autogen, elixir-format
 msgid "In one sentence:"
 msgstr "En una frase:"
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "In progress"
+msgstr "En curso"
 
 #: lib/kiln_cms_web/components/content_editor/reference_picker.ex
 #: lib/kiln_cms_web/components/core_components.ex
@@ -14790,6 +15251,11 @@ msgstr "Interno"
 msgid "Internal links"
 msgstr "Enlaces internos"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Interval"
+msgstr "Intervalo"
+
 #: lib/kiln_cms_web/controllers/api_auth_controller.ex
 #, elixir-autogen, elixir-format
 msgid "Invalid email or password"
@@ -14860,6 +15326,20 @@ msgstr "Isla"
 msgid "Issuer URL"
 msgstr "URL del emisor"
 
+#: lib/kiln_cms_web/live/admin_allowlist_live.ex
+#, elixir-autogen, elixir-format
+msgid "It allows %{count} network to open the console and sign in."
+msgid_plural "It allows %{count} networks to open the console and sign in."
+msgstr[0] "Permite que %{count} red abra la consola e inicie sesión."
+msgstr[1] "Permite que %{count} redes abran la consola e inicien sesión."
+
+#: lib/kiln_cms_web/live/admin_allowlist_live.ex
+#, elixir-autogen, elixir-format
+msgid "It allows %{count} network to open the console; anyone can sign in."
+msgid_plural "It allows %{count} networks to open the console; anyone can sign in."
+msgstr[0] "Permite que %{count} red abra la consola; cualquiera puede iniciar sesión."
+msgstr[1] "Permite que %{count} redes abran la consola; cualquiera puede iniciar sesión."
+
 #: lib/kiln_cms_web/live/security_txt_live.ex
 #, elixir-autogen, elixir-format
 msgid "It answers 404 until a contact is set below. Add at least one contact and an expiry date to publish it."
@@ -14899,6 +15379,11 @@ msgstr "Gestiona ajustes que afectan a toda la instalación, así que solo un ad
 #, elixir-autogen, elixir-format
 msgid "It may belong to a different site, or your registration here may still be waiting for approval. If you meant to use another account, sign out and sign in with that one."
 msgstr "Puede que pertenezca a otro sitio, o que tu registro aquí siga pendiente de aprobación. Si querías usar otra cuenta, cierra sesión e inicia sesión con esa."
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "It was never known whether the endpoint answered the webhook, so the page was not looked at."
+msgstr "Nunca se supo si el endpoint respondió al webhook, así que no se consultó la página."
 
 #: lib/kiln_cms_web/live/backup_schedule_live.ex
 #, elixir-autogen, elixir-format
@@ -15052,6 +15537,36 @@ msgstr "KILN_SECURITY_NOTICES_URL no es una URL http(s) absoluta, así que no se
 msgid "Keep all live versions"
 msgstr "Conservar todas las versiones publicadas"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Keep count"
+msgstr "Copias a conservar"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Keep count after"
+msgstr "Copias a conservar después"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Keep count before"
+msgstr "Copias a conservar antes"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Keep days"
+msgstr "Días a conservar"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Keep days after"
+msgstr "Días a conservar después"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Keep days before"
+msgstr "Días a conservar antes"
+
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
 msgid "Keep entries"
@@ -15186,8 +15701,14 @@ msgstr "Se conserva fuera de la retención hasta que un administrador de la plat
 msgid "Kept from retention until a platform admin releases it: the operation started, and nothing has reported how it ended for 24 hours. It may have finished or may still be running. Check whether it ran before you release this backup."
 msgstr "Se conserva fuera de la retención hasta que un administrador de la plataforma la libere: la operación empezó y en 24 horas nada ha informado de cómo terminó. Puede que haya terminado o que siga en curso. Comprueba si se ejecutó antes de liberar esta copia de seguridad."
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Kept own session"
+msgstr "Mantuvo su propia sesión"
+
 #: lib/kiln_cms_web/live/index_now_live.ex
 #: lib/kiln_cms_web/live/menu_live.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Key"
 msgstr "Clave"
@@ -15196,6 +15717,11 @@ msgstr "Clave"
 #, elixir-autogen, elixir-format
 msgid "Key %{key} · locale %{locale} · served at %{path}"
 msgstr "Clave %{key} · idioma %{locale} · servido en %{path}"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Key ID"
+msgstr "ID de la clave"
 
 #: lib/kiln_cms_web/live/site_push_live.ex
 #, elixir-autogen, elixir-format
@@ -15284,6 +15810,11 @@ msgstr "Kiln no puede ver tu dirección real."
 msgid "Kiln doesn't keep this key. It won't be shown again."
 msgstr "Kiln no guarda esta clave. No se volverá a mostrar."
 
+#: lib/kiln_cms_web/controllers/admin_allowlist_controller.ex
+#, elixir-autogen, elixir-format
+msgid "Kiln is seeing a proxy's address, not yours, so it can't tell whether the new list admits you. Fix the proxy setup, then save the list again."
+msgstr "Kiln ve la dirección de un proxy, no la tuya, así que no puede saber si la lista nueva te admite. Corrige la configuración del proxy y vuelve a guardar la lista."
+
 #: lib/kiln_cms_web/live/admin_allowlist_live.ex
 #, elixir-autogen, elixir-format
 msgid "Kiln is seeing a proxy's address, not yours: a forwarding header arrived that nothing is configured to trust. Either Kiln runs behind a proxy that TRUSTED_PROXIES (or CLIENT_IP_HEADER) does not name, or a proxy on your side added the header. Fix that before turning on the admin allowlist."
@@ -15313,6 +15844,7 @@ msgstr "Correo de prueba de KilnCMS"
 #: lib/kiln_cms_web/live/federation_live.ex
 #: lib/kiln_cms_web/live/governance_live.ex
 #: lib/kiln_cms_web/live/search_synonym_live.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Kind"
 msgstr "Tipo"
@@ -15414,6 +15946,11 @@ msgstr "Último error"
 #, elixir-autogen, elixir-format
 msgid "Last good: %{component}"
 msgstr "Última buena: %{component}"
+
+#: lib/kiln_cms_web/live/redirect_live.ex
+#, elixir-autogen, elixir-format
+msgid "Last import"
+msgstr "Última importación"
 
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format
@@ -15652,6 +16189,11 @@ msgstr "Déjelo en blanco para conservar el actual."
 msgid "Leave blank to keep the stored value."
 msgstr "Déjelo en blanco para conservar el valor guardado."
 
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "Leave blank to never turn anyone away automatically. Once a day, registrations whose email address is still unconfirmed after this many days are rejected. Their accounts are kept, whatever you chose above, and nobody is emailed. Turning this on also turns away everyone already waiting longer than that, at the next daily run. An applicant turned away who confirms their address later goes back on the waiting list."
+msgstr "Déjelo en blanco para no rechazar nunca a nadie automáticamente. Una vez al día se rechazan los registros cuya dirección de correo sigue sin confirmar después de este número de días. Sus cuentas se conservan, elija lo que elija arriba, y no se envía ningún correo. Al activarlo también se rechaza, en la siguiente ejecución diaria, a todos los que ya llevan esperando más tiempo. Quien haya sido rechazado así y confirme su dirección más tarde vuelve a la lista de espera."
+
 #: lib/kiln_cms_web/live/automation_live/config_fields.ex
 #, elixir-autogen, elixir-format
 msgid "Leave blank to post the title, summary and link"
@@ -15748,6 +16290,11 @@ msgstr "Permite a un editor crear un borrador nuevo y conectarlo en un solo paso
 msgid "Letters, digits, hyphens and underscores."
 msgstr "Letras, dígitos, guiones y guiones bajos."
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Level"
+msgstr "Nivel"
+
 #: lib/kiln_cms_web/components/content_editor/media_picker_components.ex
 #: lib/kiln_cms_web/live/media_live.ex
 #, elixir-autogen, elixir-format
@@ -15802,6 +16349,11 @@ msgstr "Claro"
 #, elixir-autogen, elixir-format
 msgid "Light mode"
 msgstr "Modo claro"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Limit"
+msgstr "Límite"
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
@@ -15909,11 +16461,6 @@ msgstr "Incluye solo sitios en los que confíes. Cada sitio de la lista decide l
 msgid "Listed with pg_restore after writing, so it is a real backup"
 msgstr "Comprobado con pg_restore tras escribirlo, así que es una copia real"
 
-#: lib/kiln_cms_web/live/field_definition_live.ex
-#, elixir-autogen, elixir-format
-msgid "Lists already filled in keep their items as they are, not converted to the new type. An item the new type cannot hold is reported when that content is next saved; copy them into a new list field with mix kiln.fields.convert."
-msgstr "Las listas ya rellenadas conservan sus elementos tal como están, sin convertirlos al nuevo tipo. Un elemento que el nuevo tipo no admite se indica la próxima vez que se guarde ese contenido; cópialos a un nuevo campo de lista con mix kiln.fields.convert."
-
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Live change made with an API key"
@@ -15928,6 +16475,11 @@ msgstr "Afirmaciones publicadas"
 #, elixir-autogen, elixir-format
 msgid "Live collaboration is unavailable, so others won't see your edits until you save. Reload to try again."
 msgstr "La colaboración en directo no está disponible: los demás no verán sus cambios hasta que guarde. Recargue la página para volver a intentarlo."
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "Live edit"
+msgstr "Edición en vivo"
 
 #: lib/kiln_cms_web/live/billing_live.ex
 #, elixir-autogen, elixir-format
@@ -15950,6 +16502,7 @@ msgid "Live published"
 msgstr "Publicado en vivo"
 
 #: lib/kiln_cms_web/live/api_key_live.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Live writes"
 msgstr "Escrituras en vivo"
@@ -15986,6 +16539,7 @@ msgstr "En directo: las líneas nuevas aparecen al terminar cada paso."
 #: lib/kiln_cms_web/live/newsletter_live.ex
 #: lib/kiln_cms_web/live/registrations_live.ex
 #: lib/kiln_cms_web/live/security_log_live.ex
+#: lib/kiln_cms_web/live/team_live.ex
 #: lib/kiln_cms_web/live/trash_live.ex
 #, elixir-autogen, elixir-format
 msgid "Load more"
@@ -16001,6 +16555,7 @@ msgstr "Cargando la comprobación de verificación humana…"
 #: lib/kiln_cms_web/live/instance_security_log_live.ex
 #: lib/kiln_cms_web/live/media_live.ex
 #: lib/kiln_cms_web/live/security_log_live.ex
+#: lib/kiln_cms_web/live/team_live.ex
 #: lib/kiln_cms_web/live/trash_live.ex
 #, elixir-autogen, elixir-format
 msgid "Loading…"
@@ -16489,6 +17044,11 @@ msgstr "Mensaje mientras está cerrado"
 msgid "Meta description"
 msgstr "Metadescripción"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Method"
+msgstr "Método"
+
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
 msgid "Min"
@@ -16513,6 +17073,11 @@ msgstr "Valor mínimo"
 #, elixir-autogen, elixir-format
 msgid "Mint a key above to grant headless or MCP access."
 msgstr "Genere una clave arriba para conceder acceso headless o MCP."
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Minutes"
+msgstr "Minutos"
 
 #: lib/kiln_cms/cms/computed/recipes.ex
 #, elixir-autogen, elixir-format
@@ -16947,6 +17512,7 @@ msgstr "Mis tareas"
 #: lib/kiln_cms_web/live/taxonomy_live.ex
 #: lib/kiln_cms_web/live/team_live.ex
 #: lib/kiln_cms_web/live/type_definition_live.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Name"
 msgstr "Nombre"
@@ -17076,6 +17642,11 @@ msgstr "Red"
 msgid "Network not allowed"
 msgstr "Red no permitida"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Networks"
+msgstr "Redes"
+
 #: lib/kiln_cms_web/console_nav.ex
 #, elixir-autogen, elixir-format
 msgid "Networks that can open the console and sign in."
@@ -17083,6 +17654,7 @@ msgstr "Redes desde las que se puede abrir la consola e iniciar sesión."
 
 #: lib/kiln_cms_web/live/api_key_live.ex
 #: lib/kiln_cms_web/live/backup_settings_live.ex
+#: lib/kiln_cms_web/live/registrations_live.ex
 #: lib/kiln_cms_web/live/session_policy_live.ex
 #, elixir-autogen, elixir-format
 msgid "Never"
@@ -17106,6 +17678,7 @@ msgstr "Nunca — no mostrar nada"
 
 #: lib/kiln_cms_web/live/editor_live.ex
 #: lib/kiln_cms_web/live/form_builder_live.ex
+#: lib/kiln_cms_web/live/redirect_live.ex
 #: lib/kiln_cms_web/live/slug_regen_live.ex
 #, elixir-autogen, elixir-format
 msgid "New"
@@ -17123,15 +17696,20 @@ msgstr "Nombre de la nueva %{kind}"
 msgid "New %{type}"
 msgstr "Crear %{type}"
 
-#: lib/kiln_cms_web/live/registrations_live.ex
-#, elixir-autogen, elixir-format
-msgid "New accounts from this site's single sign-on wait for approval too"
-msgstr "Las cuentas nuevas del inicio de sesión único de este sitio también esperan aprobación"
-
 #: lib/kiln_cms/security/alert_text.ex
 #, elixir-autogen, elixir-format
 msgid "New admin"
 msgstr "Nuevo administrador"
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "New backups this app makes are encrypted to a recipient, without the key on this server (recipient mode). Key ids:"
+msgstr "Las nuevas copias que hace esta aplicación se cifran para un destinatario, sin la clave en este servidor (modo destinatario). Id. de clave:"
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "New backups this app makes are encrypted, and this server holds the key (key mode). Key ids:"
+msgstr "Las nuevas copias que hace esta aplicación se cifran, y este servidor guarda la clave (modo clave). Id. de clave:"
 
 #: lib/kiln_cms_web/components/content_editor/inspector_components.ex
 #, elixir-autogen, elixir-format
@@ -17188,12 +17766,18 @@ msgstr "Las nuevas imágenes subidas van a él una vez eliminados sus metadatos.
 msgid "New key generated. The key file now serves it."
 msgstr "Clave nueva generada. El archivo de clave ya la sirve."
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "New label"
+msgstr "Nueva etiqueta"
+
 #: lib/kiln_cms_web/live/menu_live.ex
 #, elixir-autogen, elixir-format
 msgid "New menu"
 msgstr "Nuevo menú"
 
 #: lib/kiln_cms_web/live/editor_live.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "New name"
 msgstr "Nuevo nombre"
@@ -17237,6 +17821,11 @@ msgstr "Nuevos registros — enviarme un correo cuando alguien espere aprobació
 #, elixir-autogen, elixir-format
 msgid "New release"
 msgstr "Nuevo lanzamiento"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "New slug"
+msgstr "Nuevo slug"
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
@@ -17367,6 +17956,7 @@ msgstr "Siguiente: configúrala en cada nodo"
 #: lib/kiln_cms_web/live/accounts_live.ex
 #: lib/kiln_cms_web/live/editor_live.ex
 #: lib/kiln_cms_web/live/editor_live/field_cells.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "No"
 msgstr "No"
@@ -17405,6 +17995,11 @@ msgstr "No hay origen en %{locale} desde el que traducir"
 #, elixir-autogen, elixir-format
 msgid "No %{type} with that slug and locale exists — check the target."
 msgstr "No existe ningún %{type} con ese slug e idioma: compruebe el destino."
+
+#: lib/kiln_cms_web/redirect_csv.ex
+#, elixir-autogen, elixir-format
+msgid "No %{type} with the slug “%{slug}” in locale %{locale}."
+msgstr "No hay ningún %{type} con el slug «%{slug}» en el idioma %{locale}."
 
 #: lib/kiln_cms_web/live/redirect_live.ex
 #, elixir-autogen, elixir-format
@@ -17448,6 +18043,11 @@ msgstr[1] "No se han encontrado problemas de accesibilidad en %{count} comprobac
 #, elixir-autogen, elixir-format
 msgid "No accessibility issues found. Opens the Accessibility panel."
 msgstr "No se han encontrado problemas de accesibilidad. Abre el panel de accesibilidad."
+
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "No account is erased; every one is kept."
+msgstr "No se borra ninguna cuenta; se conservan todas."
 
 #: lib/kiln_cms_web/live/team_live.ex
 #, elixir-autogen, elixir-format
@@ -17577,6 +18177,11 @@ msgstr "Sin cambios."
 #, elixir-autogen, elixir-format
 msgid "No checkpoint has been minted yet."
 msgstr "Todavía no se ha emitido ningún punto de control."
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "No checks for this item. A check is made once a page address is approved for its content type."
+msgstr "No hay comprobaciones de este elemento. Se hacen cuando se aprueba una dirección de página para su tipo de contenido."
 
 #: lib/kiln_cms_web/live/content_editor/inspector_settings_component.ex
 #, elixir-autogen, elixir-format
@@ -18083,6 +18688,11 @@ msgstr "Ningún aviso de seguridad publicado afecta a Kiln %{version} ni al SDK 
 msgid "No published, public posts available to send."
 msgstr "No hay entradas publicadas y públicas disponibles para enviar."
 
+#: lib/kiln_cms_web/live/team_live.ex
+#, elixir-autogen, elixir-format
+msgid "No reader matches that search."
+msgstr "Ningún lector coincide con esa búsqueda."
+
 #: lib/kiln_cms_web/live/mail_settings_live.ex
 #: lib/kiln_cms_web/live/site_mail_live.ex
 #, elixir-autogen, elixir-format
@@ -18294,6 +18904,11 @@ msgstr "Aún no hay niveles"
 msgid "No two documents of this type and language may hold the same value."
 msgstr "Dos documentos de este tipo e idioma no pueden tener el mismo valor."
 
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "No usable answer"
+msgstr "Sin respuesta utilizable"
+
 #: lib/kiln_cms_web/live/experiment_live.ex
 #, elixir-autogen, elixir-format
 msgid "No usable result"
@@ -18421,6 +19036,11 @@ msgstr "No se cerró la sesión de nadie: escribe exactamente el nombre de host 
 #, elixir-autogen, elixir-format
 msgid "Nobody would receive this — the audience has no confirmed subscribers. Add subscribers below and confirm them first."
 msgstr "Nadie lo recibiría: la audiencia no tiene suscriptores confirmados. Añade suscriptores abajo y confírmalos primero."
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Node"
+msgstr "Nodo"
 
 #: lib/kiln_cms_web/components/content_editor/inspector_components.ex
 #: lib/kiln_cms_web/live/branding_live.ex
@@ -18948,6 +19568,11 @@ msgstr "Avisar a los administradores de este sitio por la campana y por correo"
 msgid "November"
 msgstr "noviembre"
 
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "Now"
+msgstr "Ahora"
+
 #: lib/kiln_cms/cms/computed/recipes.ex
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
@@ -19017,6 +19642,7 @@ msgstr "octubre"
 #: lib/kiln_cms_web/live/settings_live.ex
 #: lib/kiln_cms_web/live/site_ai_live.ex
 #: lib/kiln_cms_web/live/two_factor_policy_live.ex
+#: lib/kiln_cms_web/live/webhook_live/readback_targets.ex
 #, elixir-autogen, elixir-format
 msgid "Off"
 msgstr "Desactivado"
@@ -19063,8 +19689,8 @@ msgstr "Fuera del servidor: desconocido"
 
 #: lib/kiln_cms_web/live/field_sync_live.ex
 #, elixir-autogen, elixir-format
-msgid "Off: a delete, a type change or a list made single is refused while records hold a value."
-msgstr "Desactivado: se rechaza una eliminación, un cambio de tipo o una lista que pasa a ser simple mientras los registros contengan un valor."
+msgid "Off: a delete, a list made single or a type change that can't keep every value is refused while records hold a value."
+msgstr "Desactivado: se rechaza una eliminación, una lista que pasa a ser simple o un cambio de tipo que no puede conservar todos los valores mientras los registros contengan un valor."
 
 #: lib/kiln_cms_web/live/field_sync_live.ex
 #, elixir-autogen, elixir-format
@@ -19086,6 +19712,11 @@ msgstr "Ofrecer este proveedor en la página de inicio de sesión"
 msgid "Offer “Add new” in the picker"
 msgstr "Ofrecer «Añadir nuevo» en el selector"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Offered fingerprint"
+msgstr "Huella ofrecida"
+
 #: lib/kiln_cms_web/controllers/offline_controller.ex
 #, elixir-autogen, elixir-format
 msgid "Offline"
@@ -19098,8 +19729,8 @@ msgstr "Sin conexión — no se está guardando"
 
 #: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
-msgid "Older backups still need the old key until they age out: check them with bin/backup verify --identity-file old.key, and don't delete the old key before then."
-msgstr "Las copias de seguridad anteriores siguen necesitando la clave antigua hasta que caduquen: compruébalas con bin/backup verify --identity-file old.key y no borres la clave antigua antes."
+msgid "Older backups still need the old key until they age out: check them with bin/backup verify --identity-file /path/to/old.key, and don't delete the old key before then."
+msgstr "Las copias de seguridad anteriores siguen necesitando la clave antigua hasta que caduquen: compruébalas con bin/backup verify --identity-file /path/to/old.key y no borres la clave antigua antes."
 
 #: lib/kiln_cms_web/controllers/content_html/blog_index.html.heex
 #, elixir-autogen, elixir-format
@@ -19112,6 +19743,7 @@ msgid "Older than (days)"
 msgstr "Más antiguos que (días)"
 
 #: lib/kiln_cms_web/live/backup_settings_live.ex
+#: lib/kiln_cms_web/live/webhook_live/readback_targets.ex
 #, elixir-autogen, elixir-format
 msgid "On"
 msgstr "Activado"
@@ -19137,6 +19769,11 @@ msgstr "En un Mac, usa ⌘ (Comando) donde Windows y Linux usan Ctrl."
 #, elixir-autogen, elixir-format
 msgid "On a machine that never touches this server, with age 1.3 or later, run the command below. Keep backup.key there, and paste only the age1pq1… public key it prints. The secret never reaches this server."
 msgstr "En una máquina que nunca toque este servidor, con age 1.3 o posterior, ejecuta el comando siguiente. Deja backup.key allí y pega solo la clave pública age1pq1… que muestra. El secreto nunca llega a este servidor."
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "On every node, save the new key as a new file beside the old one, readable only by the user Kiln runs as, and point BACKUP_ENCRYPTION_KEY_FILE at it. Don't overwrite the old file: older backups need it. Or switch to recipient mode: unset BACKUP_ENCRYPTION_KEY and BACKUP_ENCRYPTION_KEY_FILE and set the recipient below, beside any offline one already listed. Then restart each node. Until you do, the old key still gets every new backup."
+msgstr "En cada nodo, guarda la clave nueva como un archivo nuevo junto al antiguo, legible solo para el usuario con el que se ejecuta Kiln, y haz que BACKUP_ENCRYPTION_KEY_FILE apunte a él. No sobrescribas el archivo antiguo: las copias anteriores lo necesitan. O pasa al modo destinatario: elimina BACKUP_ENCRYPTION_KEY y BACKUP_ENCRYPTION_KEY_FILE y configura el destinatario de abajo, junto a cualquier destinatario sin conexión que ya esté en la lista. Después reinicia cada nodo. Hasta entonces, la clave antigua sigue recibiendo cada copia nueva."
 
 #: lib/kiln_cms_web/components/version_diff_components.ex
 #, elixir-autogen, elixir-format
@@ -19239,6 +19876,11 @@ msgstr "Cuando el campo esté guardado, añade debajo, en la lista, los tipos de
 #, elixir-autogen, elixir-format
 msgid "One %{type}"
 msgstr "Un %{type}"
+
+#: lib/kiln_cms_web/live/api_key_live.ex
+#, elixir-autogen, elixir-format
+msgid "One IPv4 or IPv6 address or range per line, such as the server that will call the API. From anywhere else the key is refused as if it were invalid. Leave empty to allow any network. It can't be changed later: mint a new key instead."
+msgstr "Una dirección o rango IPv4 o IPv6 por línea, como el servidor que llamará a la API. Desde cualquier otro lugar la clave se rechaza como si no fuera válida. Déjalo vacío para permitir cualquier red. No se puede cambiar después: crea una clave nueva."
 
 #: lib/kiln_cms_web/live/backup_schedule_live.ex
 #, elixir-autogen, elixir-format
@@ -19419,6 +20061,11 @@ msgstr "Solo los registros de %{type} que coinciden"
 msgid "Only .xlf, .xliff and .xml files can be imported."
 msgstr "Solo se pueden importar archivos .xlf, .xliff y .xml."
 
+#: lib/kiln_cms_web/live/redirect_live.ex
+#, elixir-autogen, elixir-format
+msgid "Only a .csv file can be imported."
+msgstr "Solo se puede importar un archivo .csv."
+
 #: lib/kiln_cms_web/live/field_sync_live.ex
 #, elixir-autogen, elixir-format
 msgid "Only a .json file can be imported."
@@ -19456,6 +20103,11 @@ msgstr "Solo un administrador de la plataforma puede descargar los registros de 
 msgid "Only a platform admin can re-send a backup."
 msgstr "Solo un administrador de la plataforma puede reenviar una copia de seguridad."
 
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "Only a standing admin of this site, or a standing platform admin, can change this. A temporary admin role doesn't include it."
+msgstr "Solo un administrador permanente de este sitio, o un administrador permanente de la plataforma, puede cambiar esto. Un rol de administrador temporal no lo incluye."
+
 #: lib/kiln_cms_web/live/accounts_live.ex
 #, elixir-autogen, elixir-format
 msgid "Only a standing platform admin can approve a held account."
@@ -19490,6 +20142,11 @@ msgstr "En este sitio, solo un administrador puede archivar contenido."
 #, elixir-autogen, elixir-format
 msgid "Only an admin can import field definitions."
 msgstr "Solo un administrador puede importar definiciones de campos."
+
+#: lib/kiln_cms_web/live/redirect_live.ex
+#, elixir-autogen, elixir-format
+msgid "Only an admin can import redirects."
+msgstr "Solo un administrador puede importar redirecciones."
 
 #: lib/kiln_cms_web/live/calendar_live.ex
 #, elixir-autogen, elixir-format
@@ -19788,6 +20445,7 @@ msgid "Open them in the default site's console"
 msgstr "Ábrelas en la consola del sitio predeterminado"
 
 #: lib/kiln_cms_web/live/governance_live.ex
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
 #, elixir-autogen, elixir-format
 msgid "Open webhooks"
 msgstr "Abrir webhooks"
@@ -19821,6 +20479,11 @@ msgstr "Se abre en"
 #, elixir-autogen, elixir-format
 msgid "Opens the Accessibility panel."
 msgstr "Abre el panel de accesibilidad."
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Operation"
+msgstr "Operación"
 
 #: lib/kiln_cms_web/console_nav.ex
 #, elixir-autogen, elixir-format
@@ -20016,6 +20679,7 @@ msgid "Outbound links in published content that no longer answer. Links inside t
 msgstr "Enlaces externos del contenido publicado que ya no responden. Los enlaces internos se comprueban mientras editas, en el panel de avisos del editor."
 
 #: lib/kiln_cms_web/live/index_now_live.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Outcome"
 msgstr "Resultado"
@@ -20079,6 +20743,7 @@ msgstr "Código PIN"
 msgid "POST a signed payload to external services when content is published, updated, or unpublished."
 msgstr "Envía una carga firmada (POST) a servicios externos cuando se publica, actualiza o despublica contenido."
 
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
 #: lib/kiln_cms_web/live/search_palette_live.ex
 #, elixir-autogen, elixir-format
 msgid "Page"
@@ -20101,6 +20766,21 @@ msgstr "Página %{page} de %{last}"
 msgid "Page actions"
 msgstr "Acciones de la página"
 
+#: lib/kiln_cms_web/live/webhook_live/readback_targets.ex
+#, elixir-autogen, elixir-format
+msgid "Page address"
+msgstr "Dirección de la página"
+
+#: lib/kiln_cms_web/live/webhook_live.ex
+#, elixir-autogen, elixir-format
+msgid "Page address removed."
+msgstr "Dirección de página quitada."
+
+#: lib/kiln_cms_web/live/webhook_live.ex
+#, elixir-autogen, elixir-format
+msgid "Page address saved."
+msgstr "Dirección de página guardada."
+
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
 msgid "Page break"
@@ -20110,6 +20790,11 @@ msgstr "Salto de página"
 #, elixir-autogen, elixir-format
 msgid "Page break:"
 msgstr "Salto de página:"
+
+#: lib/kiln_cms_web/live/webhook_live/readback_targets.ex
+#, elixir-autogen, elixir-format
+msgid "Page checks"
+msgstr "Comprobaciones de página"
 
 #: lib/kiln_cms_web/controllers/content_controller.ex
 #: lib/kiln_cms_web/controllers/error_html/404.html.heex
@@ -20262,6 +20947,7 @@ msgstr "No se pudo iniciar sesión con la clave de acceso. Use otro método."
 #: lib/kiln_cms_web/live/accounts_live.ex
 #: lib/kiln_cms_web/live/settings_live.ex
 #: lib/kiln_cms_web/live/two_factor_setup_live.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Passkeys"
 msgstr "Claves de acceso"
@@ -20449,6 +21135,11 @@ msgstr "Personas viendo"
 #, elixir-autogen, elixir-format
 msgid "People who can change this site's settings."
 msgstr "Quienes pueden cambiar los ajustes de este sitio."
+
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "People who join through this site's single sign-on wait for approval too"
+msgstr "Las personas que se unen con el inicio de sesión único de este sitio también esperan aprobación"
 
 #: lib/kiln_cms_web/live/registrations_live.ex
 #, elixir-autogen, elixir-format
@@ -20937,6 +21628,7 @@ msgstr "Pulsa Prueba en ambos destinos para que puedan depurar."
 #: lib/kiln_cms_web/live/branding_live.ex
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #: lib/kiln_cms_web/live/form_builder_live.ex
+#: lib/kiln_cms_web/live/redirect_live.ex
 #: lib/kiln_cms_web/live/release_live.ex
 #: lib/kiln_cms_web/live/token_preview_live.ex
 #, elixir-autogen, elixir-format
@@ -20952,6 +21644,11 @@ msgstr "La URL de vista previa coincide con el origen de esta consola, así que 
 #, elixir-autogen, elixir-format
 msgid "Preview changes"
 msgstr "Previsualizar los cambios"
+
+#: lib/kiln_cms_web/live/redirect_live.ex
+#, elixir-autogen, elixir-format
+msgid "Preview import"
+msgstr "Previsualizar la importación"
 
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format
@@ -20992,15 +21689,60 @@ msgstr "Vista previa de cambios sin publicar: los lectores siguen viendo el text
 msgid "Previous"
 msgstr "Anterior"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Previous audiences"
+msgstr "Audiencias anteriores"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Previous days"
+msgstr "Días anteriores"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Previous days in effect"
+msgstr "Días en vigor anteriores"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Previous fingerprint"
+msgstr "Huella anterior"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Previous label"
+msgstr "Etiqueta anterior"
+
 #: lib/kiln_cms_web/live/calendar_live.ex
 #, elixir-autogen, elixir-format
 msgid "Previous month"
 msgstr "Mes anterior"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Previous name"
+msgstr "Nombre anterior"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Previous role"
+msgstr "Rol anterior"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Previous slug"
+msgstr "Slug anterior"
+
 #: lib/kiln_cms_web/live/calendar_live.ex
 #, elixir-autogen, elixir-format
 msgid "Previous week"
 msgstr "Semana anterior"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Previously required for"
+msgstr "Antes obligatorio para"
 
 #: lib/kiln_cms_web/live/billing_live.ex
 #, elixir-autogen, elixir-format
@@ -21032,6 +21774,11 @@ msgstr "Privado"
 #, elixir-autogen, elixir-format
 msgid "Private bucket"
 msgstr "Bucket privado"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Private fields"
+msgstr "Campos privados"
 
 #: lib/kiln_cms_web/components/scope_pickers.ex
 #, elixir-autogen, elixir-format
@@ -21085,6 +21832,11 @@ msgstr "Perfil actualizado."
 #, elixir-autogen, elixir-format
 msgid "Promote winner into document"
 msgstr "Promover la ganadora al documento"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Proof"
+msgstr "Prueba"
 
 #: lib/kiln_cms_web/live/governance_live.ex
 #, elixir-autogen, elixir-format
@@ -21150,6 +21902,7 @@ msgstr "Protegida"
 #: lib/kiln_cms_web/live/billing_live.ex
 #: lib/kiln_cms_web/live/site_ai_live.ex
 #: lib/kiln_cms_web/live/site_sso_live.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Provider"
 msgstr "Proveedor"
@@ -21168,6 +21921,11 @@ msgstr "Provincia"
 #, elixir-autogen, elixir-format
 msgid "Provisioning URI"
 msgstr "URI de aprovisionamiento"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Prune"
+msgstr "Depurar"
 
 #: lib/kiln_cms_web/live/backup_settings_live.ex
 #, elixir-autogen, elixir-format
@@ -21256,6 +22014,7 @@ msgstr "¿Publicar este lanzamiento ahora? Todos los elementos se publican junto
 #: lib/kiln_cms_web/field_selection.ex
 #: lib/kiln_cms_web/live/editor_live.ex
 #: lib/kiln_cms_web/live/editor_live/filters.ex
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
 #: lib/kiln_cms_web/live/organize_live.ex
 #: lib/kiln_cms_web/live/release_live.ex
 #: lib/kiln_cms_web/live/seo_bulk_live.ex
@@ -21487,6 +22246,7 @@ msgid "Re-keyed. Followers are being sent the new key; some servers may keep the
 msgstr "Clave cambiada. Se está enviando la nueva clave a los seguidores; algunos servidores pueden conservar la anterior hasta que vuelvan a obtener este actor."
 
 #: lib/kiln_cms_web/live/backup_live.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Re-send"
 msgstr "Reenviar"
@@ -21556,6 +22316,11 @@ msgstr "Lo lee una fórmula en %{fields}. Cuando este campo contiene una lista, 
 msgid "Read the API docs"
 msgstr "Leer la documentación de la API"
 
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "Read-back checks"
+msgstr "Comprobaciones de las páginas"
+
 #: lib/kiln_cms_web/live/api_key_live.ex
 #, elixir-autogen, elixir-format
 msgid "Read-only"
@@ -21570,6 +22335,11 @@ msgstr "Solo lectura (entrega)"
 #, elixir-autogen, elixir-format
 msgid "Read-only for you."
 msgstr "Solo lectura para ti."
+
+#: lib/kiln_cms_web/live/team_live.ex
+#, elixir-autogen, elixir-format
+msgid "Readers"
+msgstr "Lectores"
 
 #: lib/kiln_cms_web/components/seo_components.ex
 #, elixir-autogen, elixir-format
@@ -21612,6 +22382,7 @@ msgid "Ready to finish"
 msgstr "Listo para finalizar"
 
 #: lib/kiln_cms_web/live/federation_live.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Reason"
 msgstr "Motivo"
@@ -21745,6 +22516,11 @@ msgstr "Código de recuperación"
 msgid "Recovery code used"
 msgstr "Código de recuperación usado"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Recovery codes"
+msgstr "Códigos de recuperación"
+
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Recovery point"
@@ -21805,6 +22581,11 @@ msgstr "Sitios de redirección guardados."
 msgid "Redirects"
 msgstr "Redirecciones"
 
+#: lib/kiln_cms_web/live/redirect_live.ex
+#, elixir-autogen, elixir-format
+msgid "Redirects file (.csv, up to 1 MB and %{max} rows)"
+msgstr "Archivo de redirecciones (.csv, hasta 1 MB y %{max} filas)"
+
 #: lib/kiln_cms_web/live/content_editor/inspector_settings_component.ex
 #, elixir-autogen, elixir-format
 msgid "Redirects to this address"
@@ -21856,10 +22637,20 @@ msgstr "Rechaza solicitudes de una dirección o rango IP. Solo se aplica a este 
 msgid "Refuse to publish a document containing a blocking claim"
 msgstr "Rechazar la publicación de un documento que contenga una afirmación bloqueante"
 
+#: lib/kiln_cms_web/live/redirect_live.ex
+#, elixir-autogen, elixir-format
+msgid "Refused"
+msgstr "Rechazada"
+
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Refused outside the admin allowlist"
 msgstr "Rechazado fuera de la lista de redes permitidas"
+
+#: lib/kiln_cms_web/live/redirect_live.ex
+#, elixir-autogen, elixir-format
+msgid "Refused rows are skipped; the others are written."
+msgstr "Las filas rechazadas se omiten; las demás se escriben."
 
 #: lib/kiln_cms_web/live/field_sync_live.ex
 #, elixir-autogen, elixir-format
@@ -21959,6 +22750,13 @@ msgstr "Registros"
 msgid "Registrations waiting for approval"
 msgstr "Registros pendientes de aprobación"
 
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "Registrations whose email address is still unconfirmed after %{count} day are turned away automatically. Their accounts are kept."
+msgid_plural "Registrations whose email address is still unconfirmed after %{count} days are turned away automatically. Their accounts are kept."
+msgstr[0] "Los registros cuya dirección de correo sigue sin confirmar después de %{count} día se rechazan automáticamente. Sus cuentas se conservan."
+msgstr[1] "Los registros cuya dirección de correo sigue sin confirmar después de %{count} días se rechazan automáticamente. Sus cuentas se conservan."
+
 #: lib/kiln_cms_web/live/site_search_live.ex
 #, elixir-autogen, elixir-format
 msgid "Reindex now"
@@ -21976,6 +22774,11 @@ msgstr "Rechazar"
 
 #: lib/kiln_cms_web/live/registrations_live.ex
 #, elixir-autogen, elixir-format
+msgid "Reject %{email}? The account is erased: its address was never confirmed and it's used for nothing besides this registration. Erasing can't be undone, and an erased address can register again."
+msgstr "¿Rechazar a %{email}? La cuenta se borra: su dirección nunca se confirmó y no se usa para nada más que este registro. El borrado no se puede deshacer, y una dirección borrada puede registrarse de nuevo."
+
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
 msgid "Reject %{email}? The account is kept but gets no access to this site, and they can't register here again with this address."
 msgstr "¿Rechazar a %{email}? La cuenta se conserva pero no tiene acceso a este sitio, y no podrá volver a registrarse aquí con esta dirección."
 
@@ -21986,8 +22789,8 @@ msgstr "¿Rechazar a %{email}? La cuenta se conserva pero no tiene acceso a este
 
 #: lib/kiln_cms_web/live/registrations_live.ex
 #, elixir-autogen, elixir-format
-msgid "Reject %{email}? This address was never confirmed, so the account is erased if it's used for nothing besides this registration, and kept otherwise; you'll see which. Erasing can't be undone, and an erased address can register again."
-msgstr "¿Rechazar %{email}? Esta dirección nunca se confirmó, así que la cuenta se borra si no se usa para nada más que este registro, y se conserva si no; verás cuál. El borrado no se puede deshacer, y una dirección borrada puede registrarse de nuevo."
+msgid "Reject %{email}? The account is kept, since it's used for more than this registration, but gets no access to this site, and they can't register here again with this address."
+msgstr "¿Rechazar a %{email}? La cuenta se conserva, porque se usa para algo más que este registro, pero no tiene acceso a este sitio y no podrá volver a registrarse aquí con esta dirección."
 
 #: lib/kiln_cms_web/live/registrations_live.ex
 #, elixir-autogen, elixir-format
@@ -22190,6 +22993,7 @@ msgid "Reload this record"
 msgstr "Recargar este registro"
 
 #: lib/kiln_cms_web/components/content_editor/chrome_components.ex
+#: lib/kiln_cms_web/live/content_editor_live.ex
 #: lib/kiln_cms_web/live/in_context_edit_live.ex
 #: lib/kiln_cms_web/live/presentation_live.ex
 #, elixir-autogen, elixir-format
@@ -22217,6 +23021,11 @@ msgstr "Se recargó la última versión."
 msgid "Reloading, leaving this page, or a lost connection (sleep, a deploy) loses this key before you continue."
 msgstr "Recargar, salir de esta página o perder la conexión (suspensión, un despliegue) pierde esta clave antes de continuar."
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Remaining"
+msgstr "Restantes"
+
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
 #, elixir-autogen, elixir-format
 msgid "Remote name"
@@ -22237,6 +23046,7 @@ msgstr "Eliminación pendiente"
 #: lib/kiln_cms_web/live/field_sync_live.ex
 #: lib/kiln_cms_web/live/ip_block_live.ex
 #: lib/kiln_cms_web/live/mail_settings_live.ex
+#: lib/kiln_cms_web/live/redirect_live.ex
 #: lib/kiln_cms_web/live/settings_live.ex
 #: lib/kiln_cms_web/live/site_ai_live.ex
 #: lib/kiln_cms_web/live/site_mail_live.ex
@@ -22245,6 +23055,7 @@ msgstr "Eliminación pendiente"
 #: lib/kiln_cms_web/live/site_storage_live.ex
 #: lib/kiln_cms_web/live/social_live.ex
 #: lib/kiln_cms_web/live/translations_live.ex
+#: lib/kiln_cms_web/live/webhook_live/readback_targets.ex
 #, elixir-autogen, elixir-format
 msgid "Remove"
 msgstr "Quitar"
@@ -22395,6 +23206,11 @@ msgstr "Quitar la etiqueta %{name}"
 msgid "Remove the date"
 msgstr "Quitar la fecha"
 
+#: lib/kiln_cms_web/live/webhook_live/readback_targets.ex
+#, elixir-autogen, elixir-format
+msgid "Remove the page address for %{type} at %{url}"
+msgstr "Quitar la dirección de página de %{type} en %{url}"
+
 #: lib/kiln_cms_web/live/content_editor/inspector_settings_component.ex
 #, elixir-autogen, elixir-format
 msgid "Remove the passphrase"
@@ -22444,6 +23260,11 @@ msgstr "Quitar este bloque nuevo"
 #, elixir-autogen, elixir-format
 msgid "Remove this opt-out record? This address could then be added and mailed again. To keep them from being mailed, leave them unsubscribed."
 msgstr "¿Quitar este registro de baja? Esta dirección podría volver a añadirse y recibir correo. Para que no reciba correo, déjala dada de baja."
+
+#: lib/kiln_cms_web/live/webhook_live/readback_targets.ex
+#, elixir-autogen, elixir-format
+msgid "Remove this page address? Kiln stops requesting it, and checks still running end. Past results are kept."
+msgstr "¿Quitar esta dirección de página? Kiln deja de solicitarla y las comprobaciones en curso terminan. Los resultados anteriores se conservan."
 
 #: lib/kiln_cms_web/live/settings_live.ex
 #: lib/kiln_cms_web/live/two_factor_setup_live.ex
@@ -22523,6 +23344,7 @@ msgstr "¿Quitar esta variante?"
 
 #: lib/kiln_cms_web/components/version_diff_components.ex
 #: lib/kiln_cms_web/live/release_live.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Removed"
 msgstr "Eliminado"
@@ -22680,11 +23502,6 @@ msgstr "Reemplazar"
 msgid "Replace %{label} of item %{position} in %{field}"
 msgstr "Reemplazar %{label} del elemento %{position} de %{field}"
 
-#: lib/kiln_cms_web/live/backup_setup_live.ex
-#, elixir-autogen, elixir-format
-msgid "Replace BACKUP_ENCRYPTION_KEY_FILE with the new key file on every node, or switch to recipient mode: unset BACKUP_ENCRYPTION_KEY and BACKUP_ENCRYPTION_KEY_FILE and set the recipient below. Then restart each node. Until you do, the old key still gets every new backup."
-msgstr "Sustituye BACKUP_ENCRYPTION_KEY_FILE por el nuevo archivo de clave en cada nodo, o pasa al modo destinatario: elimina BACKUP_ENCRYPTION_KEY y BACKUP_ENCRYPTION_KEY_FILE y configura el destinatario de abajo. Después reinicia cada nodo. Hasta entonces, la clave antigua sigue recibiendo cada copia nueva."
-
 #: lib/kiln_cms_web/live/social_live.ex
 #, elixir-autogen, elixir-format
 msgid "Replace app password or token"
@@ -22720,10 +23537,20 @@ msgstr "Sustituir la frase de contraseña"
 msgid "Replace the current recipient with this one, on every node, then restart each. In a routine rotation the old one may stay listed beside it for a while; after a compromise, remove it now."
 msgstr "Sustituye el destinatario actual por este en cada nodo y reinicia cada uno. En una rotación rutinaria el antiguo puede seguir en la lista junto a él un tiempo; tras un compromiso, quítalo ya."
 
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "Replaced"
+msgstr "Reemplazada"
+
 #: lib/kiln_cms_web/live/site_push_live.ex
 #, elixir-autogen, elixir-format
 msgid "Replaces the key pair. Every device subscribed with the current key is removed, and has to turn notifications on again."
 msgstr "Sustituye el par de claves. Se elimina cada dispositivo suscrito con la clave actual, que tendrá que volver a activar las notificaciones."
+
+#: lib/kiln_cms_web/live/redirect_live.ex
+#, elixir-autogen, elixir-format
+msgid "Repoint"
+msgstr "Redirigir de nuevo"
 
 #: lib/kiln_cms_web/live/organize_live.ex
 #, elixir-autogen, elixir-format
@@ -22813,6 +23640,11 @@ msgstr "Obligatorio"
 msgid "Required disclaimer"
 msgstr "Aviso legal obligatorio"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Required for"
+msgstr "Obligatorio para"
+
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
 #, elixir-autogen, elixir-format
 msgid "Required for a private host unless <bucket>.<host> is listed in BACKUP_S3_PRIVATE_HOSTS."
@@ -22864,6 +23696,11 @@ msgstr "Reenviar"
 #, elixir-autogen, elixir-format
 msgid "Resend the invitation to %{email}"
 msgstr "Reenviar la invitación a %{email}"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Resent"
+msgstr "Reenviada"
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
@@ -22990,6 +23827,12 @@ msgstr "Restaurar una versión revierte el contenido editorial. El estado del fl
 msgid "Restoring this version would not change anything."
 msgstr "Restaurar esta versión no cambiaría nada."
 
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#: lib/kiln_cms_web/live/redirect_live.ex
+#, elixir-autogen, elixir-format
+msgid "Result"
+msgstr "Resultado"
+
 #: lib/kiln_cms_web/live/experiment_live.ex
 #, elixir-autogen, elixir-format
 msgid "Results"
@@ -22997,6 +23840,7 @@ msgstr "Resultados"
 
 #: lib/kiln_cms_web/live/backup_live.ex
 #: lib/kiln_cms_web/live/backup_schedule_live.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Resume"
 msgstr "Reanudar"
@@ -23232,6 +24076,7 @@ msgid "Revoke this key? Clients using it will stop working."
 msgstr "¿Revocar esta clave? Los clientes que la usen dejarán de funcionar."
 
 #: lib/kiln_cms_web/live/api_key_live.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Revoked"
 msgstr "Revocado"
@@ -23257,6 +24102,7 @@ msgid "Right now editors submit their work for review and only an admin can publ
 msgstr "Ahora mismo los editores envían su trabajo a revisión y solo un administrador puede publicar. Elige lo que encaje con este sitio."
 
 #: lib/kiln_cms_web/live/two_factor_policy_live.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Role"
 msgstr "Rol"
@@ -23410,12 +24256,23 @@ msgstr "Rotando…"
 msgid "Routine"
 msgstr "Rutinario"
 
+#: lib/kiln_cms_web/live/redirect_live.ex
+#, elixir-autogen, elixir-format
+msgid "Row"
+msgstr "Fila"
+
 #: lib/kiln_cms_web/components/content_editor/inspector_components.ex
 #, elixir-autogen, elixir-format
 msgid "Row %{position}"
 msgstr "Fila %{position}"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Rows"
+msgstr "Filas"
+
 #: lib/kiln_cms_web/live/search_synonym_live.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Rule"
 msgstr "Regla"
@@ -23614,6 +24471,11 @@ msgstr "Campos de seguridad guardados."
 msgid "Same as everyone"
 msgstr "Igual que para todos"
 
+#: lib/kiln_cms_web/redirect_csv.ex
+#, elixir-autogen, elixir-format
+msgid "Same path and locale as row %{row}."
+msgstr "Misma ruta e idioma que la fila %{row}."
+
 #: lib/kiln_cms/cms/field_types/link.ex
 #: lib/kiln_cms_web/live/menu_live.ex
 #, elixir-autogen, elixir-format
@@ -23675,6 +24537,7 @@ msgstr "sábado"
 #: lib/kiln_cms_web/live/two_factor_policy_live.ex
 #: lib/kiln_cms_web/live/type_definition_live.ex
 #: lib/kiln_cms_web/live/webhook_live.ex
+#: lib/kiln_cms_web/live/webhook_live/readback_targets.ex
 #, elixir-autogen, elixir-format
 msgid "Save"
 msgstr "Guardar"
@@ -23698,6 +24561,11 @@ msgstr "Guardar IP"
 #, elixir-autogen, elixir-format
 msgid "Save access"
 msgstr "Guardar el acceso"
+
+#: lib/kiln_cms_web/live/webhook_live/readback_targets.ex
+#, elixir-autogen, elixir-format
+msgid "Save and allow checks"
+msgstr "Guardar y permitir comprobaciones"
 
 #: lib/kiln_cms_web/live/accounts_live.ex
 #, elixir-autogen, elixir-format
@@ -23914,6 +24782,11 @@ msgstr "Guardado en la copia de trabajo de «%{title}». Se publicará cuando se
 msgid "Saved to the working copy. Publish the changes from the editor."
 msgstr "Guardado en la copia de trabajo. Publica los cambios desde el editor."
 
+#: lib/kiln_cms_web/live/admin_allowlist_live.ex
+#, elixir-autogen, elixir-format
+msgid "Saved, but not applied yet: the new list leaves out networks the current one allows. Confirm it within 10 minutes from a network on the new list, or it lapses and the current list stays."
+msgstr "Guardada, pero aún no aplicada: la lista nueva deja fuera redes que la actual permite. Confírmala en 10 minutos desde una red de la lista nueva, o caducará y se mantendrá la actual."
+
 #: lib/kiln_cms_web/live/site_sso_live.ex
 #, elixir-autogen, elixir-format
 msgid "Saved, but not offered yet: verify at least one email domain below first."
@@ -24029,6 +24902,7 @@ msgstr "Al guardar esto, el contenido de este sitio se envía a la URL de abajo.
 #: lib/kiln_cms_web/live/site_sso_live.ex
 #: lib/kiln_cms_web/live/site_storage_live.ex
 #: lib/kiln_cms_web/live/two_factor_policy_live.ex
+#: lib/kiln_cms_web/live/webhook_live/readback_targets.ex
 #, elixir-autogen, elixir-format
 msgid "Saving…"
 msgstr "Guardando…"
@@ -24185,6 +25059,11 @@ msgstr "Programaciones"
 msgid "Scheduling and publishing a release need admin access."
 msgstr "Programar y publicar un lanzamiento requiere acceso de administrador."
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Scope"
+msgstr "Alcance"
+
 #: lib/kiln_cms_web/live/code_injection_live.ex
 #, elixir-autogen, elixir-format
 msgid "Scripts"
@@ -24299,6 +25178,11 @@ msgstr "Buscar contenido publicado"
 msgid "Search published content…"
 msgstr "Buscar contenido publicado…"
 
+#: lib/kiln_cms_web/live/team_live.ex
+#, elixir-autogen, elixir-format
+msgid "Search readers by email"
+msgstr "Buscar lectores por correo electrónico"
+
 #: lib/kiln_cms_web/live/newsletter_live.ex
 #, elixir-autogen, elixir-format
 msgid "Search subscribers by email"
@@ -24343,6 +25227,11 @@ msgstr "Buscando…"
 
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
+msgid "Second factor"
+msgstr "Segundo factor"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
 msgid "Second factor added"
 msgstr "Segundo factor añadido"
 
@@ -24372,6 +25261,11 @@ msgstr "Clave de acceso secreta"
 #, elixir-autogen, elixir-format
 msgid "Secret saved."
 msgstr "Secreto guardado."
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Secrets changed"
+msgstr "Secretos cambiados"
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
@@ -24697,6 +25591,11 @@ msgstr "Seleccionar este envío"
 msgid "Select two to see what changed between them."
 msgstr "Selecciona dos para ver qué cambió entre ellas."
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Selected"
+msgstr "Seleccionados"
+
 #: lib/kiln_cms_web/live/system_live.ex
 #, elixir-autogen, elixir-format
 msgid "Selected (CHALLENGE_PROVIDER=%{id}), but a site key or secret is missing"
@@ -24965,6 +25864,11 @@ msgstr "Defina PRESENTATION_PREVIEW_URL con la URL de su front-end (p. ej. https
 msgid "Set a value"
 msgstr "Establecer un valor"
 
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Set a variable or its _FILE twin, never both: with both set, the server doesn't start."
+msgstr "Define una variable o su equivalente _FILE, nunca ambas: con las dos definidas, el servidor no arranca."
+
 #: lib/kiln_cms_web/live/locale_settings_live.ex
 #, elixir-autogen, elixir-format
 msgid "Set by the operator in configuration, and used by any site that has not saved its own chains above."
@@ -25071,6 +25975,7 @@ msgid "Set up your site"
 msgstr "Configura tu sitio"
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Setting"
 msgstr "Ajuste"
@@ -25447,11 +26352,13 @@ msgstr "Vuelve a iniciar sesión para descargar archivos de copias de seguridad:
 msgid "Sign in to edit"
 msgstr "Inicie sesión para editar"
 
+#: lib/kiln_cms_web/live/auth_sign_in.ex
 #: lib/kiln_cms_web/live/sign_in_live.ex
 #, elixir-autogen, elixir-format
 msgid "Sign in with %{provider}"
 msgstr "Iniciar sesión con %{provider}"
 
+#: lib/kiln_cms_web/live/auth_sign_in.ex
 #: lib/kiln_cms_web/live/sign_in_live.ex
 #, elixir-autogen, elixir-format
 msgid "Sign in with single sign-on"
@@ -25689,6 +26596,11 @@ msgstr "Sesión cerrada en todas partes."
 #, elixir-autogen, elixir-format
 msgid "Signed out of that session."
 msgstr "Se cerró esa sesión."
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Signed up on this site"
+msgstr "Se registró en este sitio"
 
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
@@ -25984,6 +26896,11 @@ msgstr "La regeneración de slugs se canceló antes de renombrar nada: la cuenta
 msgid "Slugs"
 msgstr "Slugs"
 
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "So far: %{result} Next look: %{at}."
+msgstr "Hasta ahora: %{result} Próxima consulta: %{at}."
+
 #: lib/kiln_cms_web/console_nav.ex
 #: lib/kiln_cms_web/live/analytics_live.ex
 #, elixir-autogen, elixir-format
@@ -26112,10 +27029,20 @@ msgstr "Otra persona ya movió esto a la papelera o lo eliminó."
 msgid "Someone else already restored that item."
 msgstr "Otra persona ya restauró ese elemento."
 
+#: lib/kiln_cms_web/live/content_editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "Someone else changed the field you are in. It now shows their version."
+msgstr "Otra persona cambió el campo en el que estás. Ahora muestra su versión."
+
 #: lib/kiln_cms_web/live/seo_bulk_live.ex
 #, elixir-autogen, elixir-format
 msgid "Someone else changed this document since the page loaded. Its latest version is shown, with your edits kept on top: check them and save again."
 msgstr "Otra persona cambió este documento después de que se cargara la página. Se muestra su última versión con tus cambios encima: revísalos y vuelve a guardar."
+
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "Someone else changed this field while you were editing it, so nothing was changed. Open it again to see how it is now."
+msgstr "Otra persona modificó este campo mientras lo editabas, así que no se ha cambiado nada. Ábrelo de nuevo para ver cómo está ahora."
 
 #: lib/kiln_cms_web/workflow_messages.ex
 #, elixir-autogen, elixir-format
@@ -26216,6 +27143,7 @@ msgid "Sort by"
 msgstr "Ordenar por"
 
 #: lib/kiln_cms_web/components/chart_components.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Source"
 msgstr "Origen"
@@ -26224,6 +27152,11 @@ msgstr "Origen"
 #, elixir-autogen, elixir-format
 msgid "Source on GitHub"
 msgstr "Código fuente en GitHub"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Source state"
+msgstr "Estado del origen"
 
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format
@@ -26356,12 +27289,18 @@ msgstr "Iniciando…"
 msgid "Starts"
 msgstr "Empieza"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Starts on"
+msgstr "Empieza el"
+
 #: lib/kiln_cms/cms/address_formats.ex
 #: lib/kiln_cms_web/components/version_diff_components.ex
 #: lib/kiln_cms_web/live/federation_live.ex
 #: lib/kiln_cms_web/live/organize_live.ex
 #: lib/kiln_cms_web/live/release_live.ex
 #: lib/kiln_cms_web/live/slug_regen_live.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "State"
 msgstr "Estado"
@@ -26419,6 +27358,7 @@ msgstr "Sigue abierta al publicarse"
 #: lib/kiln_cms_web/live/analytics_live.ex
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #: lib/kiln_cms_web/live/form_builder_live.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Step"
 msgstr "Paso"
@@ -26478,6 +27418,16 @@ msgstr "Aún en periodo de gracia"
 #, elixir-autogen, elixir-format
 msgid "Still saving the related records. Try again when they are done."
 msgstr "Aún se están guardando los registros relacionados. Inténtalo de nuevo cuando terminen."
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "Still shown"
+msgstr "Sigue mostrándose"
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "Still the old version"
+msgstr "Sigue la versión anterior"
 
 #: lib/kiln_cms_web/live/branding_live.ex
 #, elixir-autogen, elixir-format
@@ -26564,6 +27514,11 @@ msgstr "Guardados para este tipo, pero no son un campo privado aquí, así que n
 #, elixir-autogen, elixir-format
 msgid "Stored now"
 msgstr "Guardado ahora"
+
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "Stored values are being converted. This can take minutes on a large site. You can leave this page: the change carries on."
+msgstr "Se están convirtiendo los valores guardados. Puede tardar varios minutos en un sitio grande. Puedes salir de esta página: el cambio continúa."
 
 #: lib/kiln_cms_web/live/editor_live.ex
 #: lib/kiln_cms_web/live/overview_live.ex
@@ -26689,6 +27644,7 @@ msgid "Suburb"
 msgstr "Suburbio"
 
 #: lib/kiln_cms_web/components/backup_components.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Succeeded"
 msgstr "Correcta"
@@ -26787,6 +27743,11 @@ msgstr "Apoya este sitio y accede a los textos exclusivos para miembros."
 msgid "Suppressed addresses"
 msgstr "Direcciones bloqueadas"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Surface"
+msgstr "Superficie"
+
 #: lib/kiln_cms/security/posture/checks/human_verification.ex
 #, elixir-autogen, elixir-format
 msgid "Suspicious sign-ins and registrations are asked to prove they're human."
@@ -26796,6 +27757,26 @@ msgstr "A los inicios de sesión y registros sospechosos se les pide demostrar q
 #, elixir-autogen, elixir-format
 msgid "Suspicious sign-ins in the browser are asked to prove they're human, but sign-ins through the API aren't (CHALLENGE_API_SIGN_IN=false). Setting it to true asks them too, per account, address and network; the installation-wide check stays on the browser sign-in."
 msgstr "A los inicios de sesión sospechosos en el navegador se les pide demostrar que son humanos, pero no a los inicios de sesión a través de la API (CHALLENGE_API_SIGN_IN=false). Ponerlo en true también se lo pide a estos, por cuenta, dirección y red; la comprobación de toda la instalación se queda en el inicio de sesión del navegador."
+
+#: lib/kiln_cms_web/live/webhook_live/readback_targets.ex
+#, elixir-autogen, elixir-format
+msgid "Switch off"
+msgstr "Desactivar"
+
+#: lib/kiln_cms_web/live/webhook_live/readback_targets.ex
+#, elixir-autogen, elixir-format
+msgid "Switch off page checks for %{type} at %{url}"
+msgstr "Desactivar las comprobaciones de página de %{type} en %{url}"
+
+#: lib/kiln_cms_web/live/webhook_live/readback_targets.ex
+#, elixir-autogen, elixir-format
+msgid "Switch on"
+msgstr "Activar"
+
+#: lib/kiln_cms_web/live/webhook_live/readback_targets.ex
+#, elixir-autogen, elixir-format
+msgid "Switch on page checks for %{type} at %{url}"
+msgstr "Activar las comprobaciones de página de %{type} en %{url}"
 
 #: lib/kiln_cms_web/live/release_live.ex
 #, elixir-autogen, elixir-format
@@ -26985,6 +27966,7 @@ msgid "Takes the site out of AI search answers too, and asks the fetchers an ass
 msgstr "También saca el sitio de las respuestas de búsqueda de IA y pide a los rastreadores que un asistente envía por una persona que no entren. Algunos dicen que pueden no seguir robots.txt:"
 
 #: lib/kiln_cms_web/live/instance_security_log_live.ex
+#: lib/kiln_cms_web/live/redirect_live.ex
 #: lib/kiln_cms_web/live/security_log_live.ex
 #, elixir-autogen, elixir-format
 msgid "Target"
@@ -27534,7 +28516,13 @@ msgstr "Ese filtro de campo no es válido aquí."
 msgid "That file can't be used here. Choose a PNG, JPEG, WebP or GIF image."
 msgstr "Ese archivo no se puede usar aquí. Elige una imagen PNG, JPEG, WebP o GIF."
 
+#: lib/kiln_cms_web/live/redirect_live.ex
+#, elixir-autogen, elixir-format
+msgid "That file could not be read."
+msgstr "No se pudo leer ese archivo."
+
 #: lib/kiln_cms_web/live/field_sync_live.ex
+#: lib/kiln_cms_web/live/redirect_live.ex
 #: lib/kiln_cms_web/live/translations_live.ex
 #, elixir-autogen, elixir-format
 msgid "That file could not be uploaded."
@@ -27544,6 +28532,11 @@ msgstr "No se pudo subir ese archivo."
 #, elixir-autogen, elixir-format
 msgid "That file has nothing in it to import."
 msgstr "Ese archivo no tiene nada que importar."
+
+#: lib/kiln_cms_web/live/redirect_live.ex
+#, elixir-autogen, elixir-format
+msgid "That file is larger than 1 MB."
+msgstr "Ese archivo supera 1 MB."
 
 #: lib/kiln_cms_web/live/field_sync_live.ex
 #, elixir-autogen, elixir-format
@@ -27671,6 +28664,21 @@ msgstr "Ese elemento ya no existe."
 msgid "That menu no longer exists."
 msgstr "Ese menú ya no existe."
 
+#: lib/kiln_cms_web/live/webhook_live.ex
+#, elixir-autogen, elixir-format
+msgid "That page address changed since this page was loaded, so nothing was switched. Check it, then try again."
+msgstr "Esa dirección de página cambió desde que se cargó esta página, así que no se activó ni desactivó nada. Compruébala e inténtalo de nuevo."
+
+#: lib/kiln_cms_web/live/webhook_live.ex
+#, elixir-autogen, elixir-format
+msgid "That page address changed since you opened it, so nothing was saved. The form now shows the current values: check them, then save again."
+msgstr "Esa dirección de página cambió desde que la abriste, así que no se guardó nada. El formulario muestra ahora los valores actuales: compruébalos y guarda de nuevo."
+
+#: lib/kiln_cms_web/live/webhook_live.ex
+#, elixir-autogen, elixir-format
+msgid "That page address no longer exists."
+msgstr "Esa dirección de página ya no existe."
+
 #: lib/kiln_cms_web/controllers/two_factor_controller.ex
 #: lib/kiln_cms_web/controllers/two_factor_html/new.html.heex
 #, elixir-autogen, elixir-format
@@ -27688,6 +28696,7 @@ msgid "That password appears in a public data breach. It was accepted, but consi
 msgstr "Esa contraseña aparece en una filtración de datos pública. Se aceptó, pero considera elegir otra."
 
 #: lib/kiln_cms_web/live/redirect_live.ex
+#: lib/kiln_cms_web/redirect_csv.ex
 #, elixir-autogen, elixir-format
 msgid "That path is already the target's own URL."
 msgstr "Esa ruta ya es la URL propia del destino."
@@ -27745,8 +28754,18 @@ msgstr "Ese destinatario tiene una longitud incorrecta: puede estar cortado."
 
 #: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
+msgid "That recipient is valid. Key id:"
+msgstr "Ese destinatario es válido. Id. de clave:"
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
 msgid "That recipient isn't a usable key."
 msgstr "Ese destinatario no es una clave utilizable."
+
+#: lib/kiln_cms_web/live/account_live.ex
+#, elixir-autogen, elixir-format
+msgid "That registration can't go back on the waiting list."
+msgstr "Ese registro no puede volver a la lista de espera."
 
 #: lib/kiln_cms_web/live/registrations_live.ex
 #, elixir-autogen, elixir-format
@@ -27812,6 +28831,11 @@ msgstr "Esa versión ha cambiado desde la vista previa. Revísala de nuevo."
 #, elixir-autogen, elixir-format
 msgid "That version stored a value for each of these, but no field definition declares it any more."
 msgstr "Esa versión guardaba un valor para cada uno de ellos, pero ninguna definición de campo los declara ya."
+
+#: lib/kiln_cms_web/live/content_editor/card_notice.ex
+#, elixir-autogen, elixir-format
+msgid "That version wasn't restored. It would remove a related record with unsaved changes from %{fields}. Save or discard those changes, then restore again."
+msgstr "Esa versión no se restauró. Quitaría de %{fields} un registro relacionado con cambios sin guardar. Guarde o descarte esos cambios y vuelva a restaurar."
 
 #: lib/kiln_cms_web/live/organize_live.ex
 #, elixir-autogen, elixir-format
@@ -27960,6 +28984,16 @@ msgstr "La cuenta se borra: el correo se sustituye por una dirección ficticia, 
 msgid "The account's email address changed, or the account was erased, after the link was sent."
 msgstr "La dirección de correo de la cuenta cambió, o la cuenta se borró, después de enviar el enlace."
 
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "The address of this document's page could not be worked out."
+msgstr "No se pudo determinar la dirección de la página de este documento."
+
+#: lib/kiln_cms_web/controllers/admin_allowlist_controller.ex
+#, elixir-autogen, elixir-format
+msgid "The admin allowlist could not be confirmed."
+msgstr "No se pudo confirmar la lista de direcciones de administración."
+
 #: lib/kiln_cms_web/live/admin_allowlist_live.ex
 #, elixir-autogen, elixir-format
 msgid "The admin allowlist could not be saved."
@@ -28080,11 +29114,21 @@ msgstr "El rechazo masivo se detuvo antes de terminar. Los registros ya rechazad
 msgid "The campaign couldn't be recorded — check the details."
 msgstr "No se pudo registrar la campaña: compruebe los detalles."
 
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "The change can take minutes on a large site. Until it is done, saving a document that uses this field may wait or fail. It can be saved again afterwards."
+msgstr "El cambio puede tardar varios minutos en un sitio grande. Hasta que termine, guardar un documento que usa este campo puede tardar o fallar. Después podrás volver a guardarlo."
+
 #: lib/kiln_cms_web/components/core_components.ex
 #: lib/kiln_cms_web/live/federation_live.ex
 #, elixir-autogen, elixir-format
 msgid "The change could not be saved."
 msgstr "No se pudo guardar el cambio."
+
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "The change stopped before it finished. Check the field's type in the list, then try again."
+msgstr "El cambio se detuvo antes de terminar. Comprueba el tipo del campo en la lista y vuelve a intentarlo."
 
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
 #, elixir-autogen, elixir-format
@@ -28136,6 +29180,16 @@ msgstr "Las condiciones de %{fields} comprueban %{options}, que este campo ya no
 msgid "The connection check crashed. Check the server logs."
 msgstr "La comprobación de la conexión falló. Consulte los registros del servidor."
 
+#: lib/kiln_cms_web/live/content_editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "The connection dropped before all of your changes were saved, and some could not be restored. Check your text, and any blocks or related items you added, moved or removed."
+msgstr "La conexión se interrumpió antes de que se guardaran todos los cambios y algunos no se pudieron restaurar. Revisa el texto y los bloques o elementos relacionados que hayas añadido, movido o eliminado."
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "The connection to the page failed."
+msgstr "Falló la conexión con la página."
+
 #: lib/kiln_cms_web/live/system_live.ex
 #, elixir-autogen, elixir-format
 msgid "The console shares an origin with every organization's site"
@@ -28165,6 +29219,11 @@ msgstr "La respuesta automática de la copia sigue desactivada: su plantilla nom
 #, elixir-autogen, elixir-format
 msgid "The current date and time"
 msgstr "La fecha y hora actuales"
+
+#: lib/kiln_cms_web/live/admin_allowlist_live.ex
+#, elixir-autogen, elixir-format
+msgid "The current list applies until someone confirms the new one from a network on it. If nobody does by %{time} UTC, it lapses."
+msgstr "La lista actual se aplica hasta que alguien confirme la nueva desde una red incluida en ella. Si nadie lo hace antes de las %{time} UTC, caduca."
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #: lib/kiln_cms_web/live/form_settings_live.ex
@@ -28332,6 +29391,11 @@ msgstr "La excepción es quien también administra otro sitio: su contraseña se
 msgid "The expiry is not a valid date and time."
 msgstr "La caducidad no es una fecha y hora válidas."
 
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "The expiry job is turned off on this server, so nobody is turned away automatically until your host turns it back on."
+msgstr "La tarea de caducidad está desactivada en este servidor, así que no se rechaza a nadie automáticamente hasta que su proveedor la vuelva a activar."
+
 #: lib/kiln_cms_web/live/ip_block_live.ex
 #, elixir-autogen, elixir-format
 msgid "The expiry must be in the future."
@@ -28384,6 +29448,31 @@ msgid_plural "The file converts to %{count} blocks."
 msgstr[0] "El archivo se convierte en %{count} bloque."
 msgstr[1] "El archivo se convierte en %{count} bloques."
 
+#: lib/kiln_cms_web/redirect_csv.ex
+#, elixir-autogen, elixir-format
+msgid "The file has a header but no redirects."
+msgstr "El archivo tiene encabezado pero ninguna redirección."
+
+#: lib/kiln_cms_web/redirect_csv.ex
+#, elixir-autogen, elixir-format
+msgid "The file has more than %{max} redirects. Split it into smaller files."
+msgstr "El archivo tiene más de %{max} redirecciones. Divídalo en archivos más pequeños."
+
+#: lib/kiln_cms_web/redirect_csv.ex
+#, elixir-autogen, elixir-format
+msgid "The file is empty."
+msgstr "El archivo está vacío."
+
+#: lib/kiln_cms_web/redirect_csv.ex
+#, elixir-autogen, elixir-format
+msgid "The file is not UTF-8 text. Save it as CSV (UTF-8) and try again."
+msgstr "El archivo no es texto UTF-8. Guárdelo como CSV (UTF-8) e inténtelo de nuevo."
+
+#: lib/kiln_cms_web/redirect_csv.ex
+#, elixir-autogen, elixir-format
+msgid "The file is not valid CSV: a quoted cell is never closed."
+msgstr "El archivo no es un CSV válido: una celda entre comillas nunca se cierra."
+
 #: lib/kiln_cms_web/live/organize_live.ex
 #, elixir-autogen, elixir-format
 msgid "The filter changed during the run, so its proposals were set aside. Propose again for this selection."
@@ -28403,6 +29492,11 @@ msgstr "El primer encabezado es H%{level}, pero el título de la página es el H
 #, elixir-autogen, elixir-format
 msgid "The first one is the focus keyphrase."
 msgstr "La primera es la frase clave principal."
+
+#: lib/kiln_cms_web/redirect_csv.ex
+#, elixir-autogen, elixir-format
+msgid "The first row must name the columns %{columns}."
+msgstr "La primera fila debe nombrar las columnas %{columns}."
 
 #: lib/kiln_cms_web/components/seo_components.ex
 #, elixir-autogen, elixir-format
@@ -28459,6 +29553,11 @@ msgstr "El contenido restringido asignado a esta cuenta en este sitio. Cada siti
 msgid "The home page could not be created."
 msgstr "No se pudo crear la página de inicio."
 
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "The host pointed to a private address, which Kiln does not request."
+msgstr "El host apuntaba a una dirección privada, que Kiln no solicita."
+
 #: lib/kiln_cms_web/components/backup_components.ex
 #, elixir-autogen, elixir-format
 msgid "The host's backup.sh prune on %{date} kept what it couldn't check or delete: %{reason}. Those backups stay until this is fixed."
@@ -28503,6 +29602,11 @@ msgstr "El icono de la aplicación de edición instalada en la pantalla de inici
 #, elixir-autogen, elixir-format
 msgid "The iframe sizes itself to the form."
 msgstr "El iframe se ajusta al tamaño del formulario."
+
+#: lib/kiln_cms_web/live/field_sync_live.ex
+#, elixir-autogen, elixir-format
+msgid "The import stopped before it finished. The preview shows what is still to be done."
+msgstr "La importación se detuvo antes de terminar. La vista previa muestra lo que queda por hacer."
 
 #: lib/kiln_cms_web/components/backup_components.ex
 #, elixir-autogen, elixir-format
@@ -28606,6 +29710,11 @@ msgstr "La última copia de seguridad no se copió fuera del servidor: %{reasons
 msgid "The last save was at %{time}."
 msgstr "El último guardado fue a las %{time}."
 
+#: lib/kiln_cms_web/live/content_editor/card_notice.ex
+#, elixir-autogen, elixir-format
+msgid "The latest version no longer has a related record with unsaved changes in %{fields}. Save or discard those changes, then reload."
+msgstr "La última versión ya no tiene un registro relacionado con cambios sin guardar en %{fields}. Guarde o descarte esos cambios y vuelva a cargar."
+
 #: lib/kiln_cms_web/live/setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "The light and dark variants, and the text colour on buttons, are derived from this so they always meet WCAG AA."
@@ -28702,10 +29811,35 @@ msgstr "El nombre y el color que ven los visitantes en la cabecera de tu sitio."
 msgid "The networks this site's console and sign-in can be reached from, such as your office or VPN. Applies to this site only."
 msgstr "Las redes desde las que se puede acceder a la consola y al inicio de sesión de este sitio, como tu oficina o tu VPN. Se aplica solo a este sitio."
 
+#: lib/kiln_cms_web/controllers/admin_allowlist_controller.ex
+#, elixir-autogen, elixir-format
+msgid "The new admin allowlist is confirmed and now applies."
+msgstr "La nueva lista de direcciones de administración está confirmada y ya se aplica."
+
 #: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "The new backup key"
 msgstr "La nueva clave de las copias de seguridad"
+
+#: lib/kiln_cms_web/live/admin_allowlist_live.ex
+#, elixir-autogen, elixir-format
+msgid "The new list doesn't include your address %{ip}, so you can't confirm it from here."
+msgstr "La lista nueva no incluye tu dirección %{ip}, así que no puedes confirmarla desde aquí."
+
+#: lib/kiln_cms_web/controllers/admin_allowlist_controller.ex
+#, elixir-autogen, elixir-format
+msgid "The new list doesn't include your current address, %{ip}, so it can't be confirmed from here. Confirm it from a network on the list, or discard it."
+msgstr "La lista nueva no incluye tu dirección actual, %{ip}, así que no se puede confirmar desde aquí. Confírmala desde una red de la lista o descártala."
+
+#: lib/kiln_cms_web/live/admin_allowlist_live.ex
+#, elixir-autogen, elixir-format
+msgid "The new list was discarded. The current list still applies."
+msgstr "Se descartó la lista nueva. La lista actual sigue aplicándose."
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "The newest %{shown} of %{total} checks. The JSON export has them all."
+msgstr "Las %{shown} comprobaciones más recientes de %{total}. La exportación JSON las contiene todas."
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
@@ -28738,10 +29872,100 @@ msgstr "El operador de este despliegue ha limitado qué sitios pueden incrustar 
 msgid "The opposite of the condition."
 msgstr "Lo contrario de la condición."
 
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "The page answered 404 or 410, but Kiln had not last seen this document there, so that proves nothing."
+msgstr "La página respondió 404 o 410, pero la última vez Kiln no había visto este documento allí, así que eso no prueba nada."
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "The page answered 404 or 410."
+msgstr "La página respondió 404 o 410."
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "The page answered 404 or 410. That counts only when seen twice, at least %{seconds} seconds apart."
+msgstr "La página respondió 404 o 410. Eso solo cuenta si se ve dos veces, con al menos %{seconds} segundos de diferencia."
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "The page answered as if the document was withdrawn, but not in the way agreed for this address."
+msgstr "La página respondió como si el documento estuviera retirado, pero no de la forma acordada para esta dirección."
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "The page answered with a status that is not a page."
+msgstr "La página respondió con un estado que no corresponde a una página."
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "The page answers 404 or 410"
+msgstr "La página responde 404 o 410"
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "The page carried no revision marker."
+msgstr "La página no llevaba marcador de revisión."
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "The page carried the marker of another document."
+msgstr "La página llevaba el marcador de otro documento."
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "The page carries the withdrawn marker"
+msgstr "La página lleva el marcador de retirada"
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "The page did not answer in time."
+msgstr "La página no respondió a tiempo."
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "The page redirected, and Kiln does not follow."
+msgstr "La página redirigió, y Kiln no sigue las redirecciones."
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "The page said the document was withdrawn, and it was not."
+msgstr "La página decía que el documento estaba retirado, y no lo estaba."
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "The page showed a revision that can't be told apart from an earlier one."
+msgstr "La página mostró una revisión que no se puede distinguir de una anterior."
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "The page showed an older revision."
+msgstr "La página mostró una revisión anterior."
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "The page showed what was expected."
+msgstr "La página mostró lo esperado."
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "The page still showed the withdrawn document."
+msgstr "La página seguía mostrando el documento retirado."
+
 #: lib/kiln_cms_web/components/accessibility_components.ex
 #, elixir-autogen, elixir-format
 msgid "The page title is the H1, but the first heading is H%{level} — to a screen-reader user, the gap reads as a missing section. Start at H2."
 msgstr "El título de la página es el H1, pero el primer encabezado es H%{level}: para quienes usan lector de pantalla, el salto se percibe como una sección que falta. Empiece en H2."
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "The page's host name could not be looked up."
+msgstr "No se pudo resolver el nombre de host de la página."
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "The page's revision marker was unreadable, or not one Kiln issued."
+msgstr "El marcador de revisión de la página era ilegible, o no lo emitió Kiln."
 
 #: lib/kiln_cms_web/live/password_policy_live.ex
 #, elixir-autogen, elixir-format
@@ -28763,7 +29987,28 @@ msgstr "No se pudo guardar la política de contraseñas."
 msgid "The passwords don't match."
 msgstr "Las contraseñas no coinciden."
 
+#: lib/kiln_cms_web/redirect_csv.ex
+#, elixir-autogen, elixir-format
+msgid "The path can't be the site root."
+msgstr "La ruta no puede ser la raíz del sitio."
+
+#: lib/kiln_cms_web/redirect_csv.ex
+#, elixir-autogen, elixir-format
+msgid "The path can't carry a query string or fragment."
+msgstr "La ruta no puede llevar una cadena de consulta ni un fragmento."
+
+#: lib/kiln_cms_web/redirect_csv.ex
+#, elixir-autogen, elixir-format
+msgid "The path is empty."
+msgstr "La ruta está vacía."
+
+#: lib/kiln_cms_web/redirect_csv.ex
+#, elixir-autogen, elixir-format
+msgid "The path is too long."
+msgstr "La ruta es demasiado larga."
+
 #: lib/kiln_cms_web/live/redirect_live.ex
+#: lib/kiln_cms_web/redirect_csv.ex
 #, elixir-autogen, elixir-format
 msgid "The path must start with /."
 msgstr "La ruta debe empezar por /."
@@ -28772,6 +30017,11 @@ msgstr "La ruta debe empezar por /."
 #, elixir-autogen, elixir-format
 msgid "The payment provider, and the tiers readers can buy."
 msgstr "El proveedor de pagos, y los niveles que los lectores pueden comprar."
+
+#: lib/kiln_cms_web/controllers/admin_allowlist_controller.ex
+#, elixir-autogen, elixir-format
+msgid "The pending list changed after you loaded the page. Review the new one, then confirm it."
+msgstr "La lista pendiente cambió después de que cargaras la página. Revisa la nueva y luego confírmala."
 
 #: lib/kiln_cms_web/live/security_alerts_live.ex
 #, elixir-autogen, elixir-format
@@ -28793,6 +30043,11 @@ msgstr "La URL preferida, si este contenido es accesible en más de una direcci�
 msgid "The preflight check failed unexpectedly."
 msgstr "La comprobación previa falló inesperadamente."
 
+#: lib/kiln_cms_web/live/field_sync_live.ex
+#, elixir-autogen, elixir-format
+msgid "The preview stopped before it finished. Nothing was changed. Choose the file again."
+msgstr "La vista previa se detuvo antes de terminar. No se ha cambiado nada. Elige el archivo de nuevo."
+
 #: lib/kiln_cms_web/live/organize_live.ex
 #, elixir-autogen, elixir-format
 msgid "The proposal run stopped unexpectedly. Try again."
@@ -28812,6 +30067,11 @@ msgstr "El emisor OpenID Connect del proveedor, exactamente como lo indica su do
 #, elixir-autogen, elixir-format
 msgid "The public URL is not https."
 msgstr "La URL pública no es https."
+
+#: lib/kiln_cms_web/live/webhook_live/readback_targets.ex
+#, elixir-autogen, elixir-format
+msgid "The public address of one item, with {slug}, {locale} or {id} where they go. It must start with https:// and answer without a sign-in or a redirect."
+msgstr "La dirección pública de un elemento, con {slug}, {locale} o {id} en su sitio. Debe empezar por https:// y responder sin inicio de sesión ni redirección."
 
 #: lib/kiln_cms_web/live/compliance_live.ex
 #, elixir-autogen, elixir-format
@@ -28882,6 +30142,11 @@ msgstr "La reanudación empezó mientras tanto. Cancélela de nuevo para detener
 #, elixir-autogen, elixir-format
 msgid "The retention window could not be saved."
 msgstr "No se pudo guardar el plazo de retención."
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "The revision of %{at}, or a newer one"
+msgstr "La revisión del %{at}, o una más reciente"
 
 #: lib/kiln_cms/cms/field_types/range.ex
 #, elixir-autogen, elixir-format
@@ -29162,6 +30427,26 @@ msgstr "El principio de un texto, cortado a una longitud."
 msgid "The stored items couldn't be counted. Any that exist are removed permanently, and this can't be undone."
 msgstr "No se pudieron contar los elementos almacenados. Los que existan se eliminan permanentemente y no se puede deshacer."
 
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "The stored values changed since you last looked. Check the numbers and confirm again."
+msgstr "Los valores guardados han cambiado desde la última vez que los viste. Revisa los números y confirma de nuevo."
+
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "The stored values could not be checked, so nothing was changed. The server log says why."
+msgstr "No se pudieron comprobar los valores guardados, así que no se ha cambiado nada. El registro del servidor indica el motivo."
+
+#: lib/kiln_cms_web/redirect_csv.ex
+#, elixir-autogen, elixir-format
+msgid "The target slug is empty."
+msgstr "El slug de destino está vacío."
+
+#: lib/kiln_cms_web/redirect_csv.ex
+#, elixir-autogen, elixir-format
+msgid "The target type is empty."
+msgstr "El tipo de destino está vacío."
+
 #: lib/kiln_cms_web/components/field_selection_components.ex
 #, elixir-autogen, elixir-format
 msgid "The target types name more than %{count} tags between them, so the picker will not show the tag select."
@@ -29323,6 +30608,21 @@ msgstr "La vista «%{name}» nombraba un campo que ya no existe, así que se omi
 msgid "The view “%{name}” named something that no longer exists, so it was left out."
 msgstr "La vista «%{name}» nombraba algo que ya no existe, así que se omitió."
 
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "The webhook was answered, but no look at the page was finished in time to mean anything."
+msgstr "Se respondió al webhook, pero ninguna consulta de la página terminó a tiempo para significar algo."
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "The webhook was answered. The page has not been looked at yet."
+msgstr "Se respondió al webhook. Todavía no se ha consultado la página."
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "The webhook was given up on, so the page was not looked at."
+msgstr "Se abandonó el webhook, así que no se consultó la página."
+
 #: lib/kiln_cms_web/live/task_live.ex
 #, elixir-autogen, elixir-format
 msgid "The whole document"
@@ -29376,6 +30676,11 @@ msgstr "Todavía no hay otros campos que probar. Una condición puede leer un ca
 #, elixir-autogen, elixir-format
 msgid "There is a problem with your submission"
 msgstr "Hay un problema con tu envío"
+
+#: lib/kiln_cms_web/controllers/admin_allowlist_controller.ex
+#, elixir-autogen, elixir-format
+msgid "There is no pending list to confirm. It may have lapsed after 10 minutes: save it again."
+msgstr "No hay ninguna lista pendiente de confirmar. Puede que haya caducado a los 10 minutos: guárdala de nuevo."
 
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #: lib/kiln_cms_web/live/seo_bulk_live.ex
@@ -29517,6 +30822,16 @@ msgstr "Esta cuenta ya tiene el rol más alto — no hay nada que conceder por e
 #, elixir-autogen, elixir-format
 msgid "This account authored:"
 msgstr "Esta cuenta escribió:"
+
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "This account belongs to a site, so only Admin changes what it can do here. To make it an editor or a viewer, change its tier on that site's Team page."
+msgstr "Esta cuenta pertenece a un sitio, así que aquí solo Administrador cambia lo que puede hacer. Para convertirla en editor o lector, cambia su nivel en la página Equipo de ese sitio."
+
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "This account belongs to a site, so only a temporary Admin role changes what it can do here. For a temporary editor, use that site's Team page."
+msgstr "Esta cuenta pertenece a un sitio, así que aquí solo un rol temporal de Administrador cambia lo que puede hacer. Para un editor temporal, usa la página Equipo de ese sitio."
 
 #: lib/kiln_cms_web/live/accounts_live.ex
 #, elixir-autogen, elixir-format
@@ -29773,6 +31088,11 @@ msgstr "Este contenido cambió en otro lugar. Recargue antes de guardar."
 msgid "This content changed elsewhere. Reload to get the latest before saving."
 msgstr "Este contenido cambió en otro lugar. Recargue para obtener la última versión antes de guardar."
 
+#: lib/kiln_cms_web/live/presentation_live.ex
+#, elixir-autogen, elixir-format
+msgid "This content exists in more than one language (%{locales}). Add the one you want to the end of the Presentation address, for example ?locale=%{example}."
+msgstr "Este contenido existe en más de un idioma (%{locales}). Añade el que quieras al final de la dirección de Presentación, por ejemplo ?locale=%{example}."
+
 #: lib/kiln_cms_web/live/in_context_edit_live.ex
 #, elixir-autogen, elixir-format
 msgid "This content exists in more than one language. Open it from its editor and choose Visual there."
@@ -29897,6 +31217,11 @@ msgstr "Esta edición toca un campo que tu sitio marca como relevante para la se
 #, elixir-autogen, elixir-format
 msgid "This email address has already been used to send this form."
 msgstr "Esta dirección de correo ya se ha usado para enviar este formulario."
+
+#: lib/kiln_cms_web/live/webhook_live/readback_targets.ex
+#, elixir-autogen, elixir-format
+msgid "This endpoint isn't sent %{events}, so those changes are not checked."
+msgstr "Este endpoint no recibe %{events}, así que esos cambios no se comprueban."
 
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
 #, elixir-autogen, elixir-format
@@ -30428,16 +31753,6 @@ msgstr "Este servidor no puede leer ese archivo."
 msgid "This server does not check search-engine claims, so any client naming one gets this budget."
 msgstr "Este servidor no comprueba si un cliente es realmente el buscador que dice ser, así que cualquiera que nombre uno recibe este presupuesto."
 
-#: lib/kiln_cms_web/live/backup_setup_live.ex
-#, elixir-autogen, elixir-format
-msgid "This server encrypts new backups to a recipient, without the key (recipient mode). Key ids:"
-msgstr "Este servidor cifra las nuevas copias de seguridad para un destinatario, sin la clave (modo destinatario). Id. de clave:"
-
-#: lib/kiln_cms_web/live/backup_setup_live.ex
-#, elixir-autogen, elixir-format
-msgid "This server encrypts new backups, and holds the key (key mode). Key ids:"
-msgstr "Este servidor cifra las nuevas copias de seguridad y guarda la clave (modo clave). Id. de clave:"
-
 #: lib/kiln_cms_web/live/admin_allowlist_live.ex
 #, elixir-autogen, elixir-format
 msgid "This server isn't enforcing the admin allowlist (KILN_ADMIN_ALLOWLIST_DISABLED is set). The list is saved but not applied."
@@ -30452,6 +31767,11 @@ msgstr "Este servidor ya no elimina allí las copias de ese directorio de copias
 #, elixir-autogen, elixir-format
 msgid "This server now prunes that backup directory's backups there."
 msgstr "Este servidor ahora elimina allí las copias antiguas de ese directorio de copias."
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "This server was too busy to make the request."
+msgstr "Este servidor estaba demasiado ocupado para hacer la petición."
 
 #: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
@@ -30558,6 +31878,11 @@ msgstr "Este sitio tiene más de %{count} categorías, así que el selector no m
 #, elixir-autogen, elixir-format
 msgid "This site has more than %{count} tags, so the picker will not show the tag select."
 msgstr "Este sitio tiene más de %{count} etiquetas, así que el selector no mostrará la lista de etiquetas."
+
+#: lib/kiln_cms_web/controllers/redirect_export_controller.ex
+#, elixir-autogen, elixir-format
+msgid "This site has more than %{max} redirects, too many for one export."
+msgstr "Este sitio tiene más de %{max} redirecciones, demasiadas para una sola exportación."
 
 #: lib/kiln_cms/security/posture/checks/second_factor.ex
 #, elixir-autogen, elixir-format
@@ -30882,6 +32207,11 @@ msgstr "Marcado"
 msgid "Ticked by default"
 msgstr "Marcado por defecto"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Tier"
+msgstr "Nivel de acceso"
+
 #: lib/kiln_cms_web/live/billing_live.ex
 #, elixir-autogen, elixir-format
 msgid "Tier deleted."
@@ -30904,11 +32234,32 @@ msgstr "Hora"
 msgid "Time limit for the backup before migrations"
 msgstr "Límite de tiempo de la copia previa a las migraciones"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Time of day"
+msgstr "Hora del día"
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "Time taken"
+msgstr "Tiempo transcurrido"
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "Time taken is a range: the page changed some time between two looks. Checks are kept for %{days} days."
+msgstr "El tiempo transcurrido es un intervalo: la página cambió en algún momento entre dos consultas. Las comprobaciones se conservan %{days} días."
+
 #: lib/kiln_cms_web/live/backup_schedule_live.ex
 #: lib/kiln_cms_web/live/form_builder_live.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Time zone"
 msgstr "Zona horaria"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Timeout (minutes)"
+msgstr "Tiempo de espera (minutos)"
 
 #: lib/kiln_cms/cms/computed/recipes.ex
 #, elixir-autogen, elixir-format
@@ -31017,8 +32368,8 @@ msgstr "Para obtener acceso, consulta a la persona que administra esta instalaci
 
 #: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
-msgid "To keep the key on this server instead, set BACKUP_ENCRYPTION_KEY_FILE to the saved key file (mode 0600): the server can then check backups on its own, but a compromised server can read every one."
-msgstr "Para guardar la clave en este servidor, asigna a BACKUP_ENCRYPTION_KEY_FILE el archivo de clave guardado (modo 0600): el servidor podrá comprobar las copias por sí solo, pero un servidor comprometido puede leerlas todas."
+msgid "To let this server check backups on its own, set BACKUP_ENCRYPTION_KEY_FILE to a key file (mode 0600, owned by the user Kiln runs as). A compromised server can then read every backup encrypted to that key. Set the recipient of a second key, kept offline, beside it: you can then still restore if the server is lost."
+msgstr "Para que este servidor pueda comprobar las copias por sí solo, asigna a BACKUP_ENCRYPTION_KEY_FILE un archivo de clave (modo 0600, propiedad del usuario con el que se ejecuta Kiln). Un servidor comprometido podrá entonces leer cada copia cifrada para esa clave. Añade también el destinatario de una segunda clave, guardada sin conexión: así podrás restaurar aunque pierdas el servidor."
 
 #: lib/kiln_cms_web/live/content_editor/inspector_settings_component.ex
 #, elixir-autogen, elixir-format
@@ -31241,6 +32592,11 @@ msgstr "Confiar en esta clave"
 msgid "Trusted %{algorithm} key %{fingerprint}, since %{at}"
 msgstr "Clave %{algorithm} aprobada %{fingerprint}, desde %{at}"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Trusted fingerprint"
+msgstr "Huella de confianza"
+
 #: lib/kiln_cms_web/live/search_synonym_live.ex
 #, elixir-autogen, elixir-format
 msgid "Try a query"
@@ -31293,6 +32649,11 @@ msgstr "mar"
 msgid "Tuesday"
 msgstr "martes"
 
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "Turn away unconfirmed registrations after (days)"
+msgstr "Rechazar los registros sin confirmar después de (días)"
+
 #: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Turn it on only once every node runs this release: an older node writes plaintext backups."
@@ -31336,6 +32697,16 @@ msgstr "Activar la comprobación de enlaces externos"
 #, elixir-autogen, elixir-format
 msgid "Turn the admin allowlist off? Anyone will be able to sign in from any network."
 msgstr "¿Desactivar la lista de redes permitidas? Cualquiera podrá iniciar sesión desde cualquier red."
+
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "Turned away automatically"
+msgstr "Rechazado automáticamente"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Turned off"
+msgstr "Desactivadas"
 
 #: lib/kiln_cms_web/components/field_selection_components.ex
 #, elixir-autogen, elixir-format
@@ -31461,6 +32832,7 @@ msgstr "Ajustes del inicio de sesión en dos pasos guardados."
 #: lib/kiln_cms_web/live/organize_live.ex
 #: lib/kiln_cms_web/live/slug_regen_live.ex
 #: lib/kiln_cms_web/live/translations_live.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Type"
 msgstr "Tipo"
@@ -31593,6 +32965,7 @@ msgid "Unblocked."
 msgstr "Desbloqueado."
 
 #: lib/kiln_cms_web/components/version_diff_components.ex
+#: lib/kiln_cms_web/live/redirect_live.ex
 #, elixir-autogen, elixir-format
 msgid "Unchanged"
 msgstr "Sin cambios"
@@ -31831,6 +33204,7 @@ msgid "Update your receiver now: deliveries already use this secret."
 msgstr "Actualice su receptor ahora: los envíos ya usan este secreto."
 
 #: lib/kiln_cms_web/live/redirect_live.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Updated"
 msgstr "Actualizado"
@@ -32178,6 +33552,11 @@ msgstr "Valor"
 msgid "Value with a label"
 msgstr "Valor con una etiqueta"
 
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "Values saved on a document can still be looked up in its version history; values only in unpublished changes can't. Older versions that hold a removed value can't be restored."
+msgstr "Los valores guardados en un documento se pueden seguir consultando en su historial de versiones; los que solo están en cambios sin publicar, no. Las versiones anteriores que contienen un valor eliminado no se pueden restaurar."
+
 #: lib/kiln_cms_web/live/experiment_live.ex
 #, elixir-autogen, elixir-format
 msgid "Variant"
@@ -32250,6 +33629,11 @@ msgstr "Historial de versiones (%{count})"
 #, elixir-autogen, elixir-format
 msgid "Version timeline"
 msgstr "Cronología de versiones"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Via"
+msgstr "Mediante"
 
 #: lib/kiln_cms_web/live/media_live.ex
 #, elixir-autogen, elixir-format
@@ -32342,6 +33726,11 @@ msgstr "Lector"
 msgid "Viewers"
 msgstr "Lectores"
 
+#: lib/kiln_cms_web/live/team_live.ex
+#, elixir-autogen, elixir-format
+msgid "Viewers with no custom role, newest first. Give someone a higher tier or a custom role and they move to Members."
+msgstr "Lectores sin rol personalizado, primero los más recientes. Si asignas a alguien un nivel superior o un rol personalizado, pasa a Miembros."
+
 #: lib/kiln_cms_web/components/chart_components.ex
 #: lib/kiln_cms_web/live/editor_live.ex
 #, elixir-autogen, elixir-format
@@ -32405,6 +33794,11 @@ msgstr "Separador visual entre secciones"
 msgid "Wait for a table lock"
 msgstr "Espera por un bloqueo de tabla"
 
+#: lib/kiln_cms_web/live/redirect_live.ex
+#, elixir-autogen, elixir-format
+msgid "Wait for the file to finish uploading, or choose another file."
+msgstr "Espere a que termine de subirse el archivo o elija otro."
+
 #: lib/kiln_cms_web/live/index_now_live.ex
 #: lib/kiln_cms_web/live/registrations_live.ex
 #, elixir-autogen, elixir-format
@@ -32435,6 +33829,11 @@ msgstr "En espera de revisión: un contenido de tipo %{kind}."
 #, elixir-autogen, elixir-format
 msgid "Waiting for the canceled backup's step to stop"
 msgstr "Esperando a que se detenga el paso de la copia cancelada"
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "Waiting for the endpoint to answer the webhook."
+msgstr "A la espera de que el endpoint responda al webhook."
 
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format
@@ -32502,6 +33901,16 @@ msgstr "Advertencia"
 #, elixir-autogen, elixir-format
 msgid "Warnings and errors"
 msgstr "Avisos y errores"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Was locked"
+msgstr "Estaba bloqueado"
+
+#: lib/kiln_cms_web/components/layouts.ex
+#, elixir-autogen, elixir-format
+msgid "We can't check your access right now. Nothing is being saved until we can, so keep this page open."
+msgstr "No podemos comprobar su acceso ahora mismo. No se guarda nada hasta que podamos, así que mantenga esta página abierta."
 
 #: lib/kiln_cms_web/components/layouts.ex
 #, elixir-autogen, elixir-format
@@ -32574,6 +33983,11 @@ msgstr "Dirección web"
 msgid "Webhook added. Copy its signing secret into your receiver."
 msgstr "Webhook añadido. Copia su secreto de firma en tu receptor."
 
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "Webhook answered"
+msgstr "Webhook respondido"
+
 #: lib/kiln_cms_web/live/webhook_live.ex
 #, elixir-autogen, elixir-format
 msgid "Webhook deleted."
@@ -32588,6 +34002,11 @@ msgstr "Endpoints de webhook"
 #, elixir-autogen, elixir-format
 msgid "Webhook failures — email me when a webhook on a site I administer stops delivering, or is switched off"
 msgstr "Fallos de webhooks — enviarme un correo cuando un webhook de un sitio que administro deje de entregar o se desactive"
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "Webhook not delivered"
+msgstr "Webhook no entregado"
 
 #: lib/kiln_cms_web/live/billing_live.ex
 #, elixir-autogen, elixir-format
@@ -32678,6 +34097,11 @@ msgstr "Lo que un editor rellena para cada %{type} que conecta este campo: una c
 msgid "What an editor fills in on every row — an amount, a unit, a note. Plain values only: a row can't hold an image, a link to a record or another group."
 msgstr "Lo que un editor rellena en cada fila: una cantidad, una unidad, una nota. Solo valores simples: una fila no puede contener una imagen, un enlace a un registro ni otro grupo."
 
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "What consumer pages showed"
+msgstr "Lo que mostraron las páginas consumidoras"
+
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
 msgid "What each side calls it"
@@ -32763,6 +34187,11 @@ msgstr "Con qué hace este servidor sus copias de seguridad. Son variables de en
 msgid "What to back up"
 msgstr "Qué copiar"
 
+#: lib/kiln_cms_web/live/webhook_live/readback_targets.ex
+#, elixir-autogen, elixir-format
+msgid "What your site agreed to do. A page that only drops its marker never counts as withdrawn."
+msgstr "Lo que tu sitio se comprometió a hacer. Una página que solo pierde su marcador nunca cuenta como retirada."
+
 #: lib/kiln_cms_web/live/system_live.ex
 #, elixir-autogen, elixir-format
 msgid "What's new in this release:"
@@ -32777,6 +34206,7 @@ msgstr "Qué hay, lo más próximo primero."
 #: lib/kiln_cms_web/live/federation_live.ex
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #: lib/kiln_cms_web/live/governance_live.ex
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
 #: lib/kiln_cms_web/live/index_now_live.ex
 #: lib/kiln_cms_web/live/newsletter_live.ex
 #: lib/kiln_cms_web/live/webhook_live.ex
@@ -32829,6 +34259,11 @@ msgstr "Cuándo se genera una alerta"
 msgid "When an editor types a name that is not found, offer to create it as a new draft and connect it. Only possible when a new draft would pass the filter above."
 msgstr "Cuando un editor escribe un nombre que no se encuentra, ofrece crearlo como nuevo borrador y conectarlo. Solo es posible si un borrador nuevo pasa el filtro de arriba."
 
+#: lib/kiln_cms_web/live/webhook_live/readback_targets.ex
+#, elixir-autogen, elixir-format
+msgid "When an item is withdrawn"
+msgstr "Cuando se retira un elemento"
+
 #: lib/kiln_cms/cms/computed/recipes.ex
 #, elixir-autogen, elixir-format
 msgid "When it's empty, use"
@@ -32853,6 +34288,11 @@ msgstr "Cuándo se hace copia de seguridad de este despliegue. Las programacione
 #, elixir-autogen, elixir-format
 msgid "When this happens"
 msgstr "Cuando esto ocurra"
+
+#: lib/kiln_cms_web/live/webhook_live/readback_targets.ex
+#, elixir-autogen, elixir-format
+msgid "When withdrawn: %{condition}"
+msgstr "Al retirarse: %{condition}"
 
 #: lib/kiln_cms_web/controllers/page_html/home.html.heex
 #, elixir-autogen, elixir-format
@@ -33168,6 +34608,11 @@ msgstr "Se publicará cuando se lance el lanzamiento."
 msgid "Will be unpublished when the release goes live."
 msgstr "Se despublicará cuando se lance el lanzamiento."
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Window (minutes)"
+msgstr "Ventana (minutos)"
+
 #: lib/kiln_cms_web/live/experiment_live.ex
 #, elixir-autogen, elixir-format
 msgid "Winner promoted — the document now carries the winning copy."
@@ -33187,6 +34632,11 @@ msgstr "Con ella activada, el editor muestra un panel Cumplimiento que cita las 
 #, elixir-autogen, elixir-format
 msgid "With only the recipient on this server, a compromised server can't read its old backups. Restoring, and checking what a backup holds, then need the key on the machine that restores (restore.sh, bin/backup verify --identity-file)."
 msgstr "Con solo el destinatario en este servidor, un servidor comprometido no puede leer sus copias antiguas. Restaurar, y comprobar lo que contiene una copia, necesitan entonces la clave en la máquina que restaura (restore.sh, bin/backup verify --identity-file)."
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "Withdrawn"
+msgstr "Retirado"
 
 #: lib/kiln_cms/security/posture/checks/transport.ex
 #, elixir-autogen, elixir-format
@@ -33298,6 +34748,7 @@ msgstr "Archivo XLIFF para importar"
 #: lib/kiln_cms_web/components/content_editor/reverse_field.ex
 #: lib/kiln_cms_web/live/editor_live.ex
 #: lib/kiln_cms_web/live/editor_live/field_cells.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Yes"
 msgstr "Sí"
@@ -33490,6 +34941,7 @@ msgid "You don't have permission to add images here."
 msgstr "No tiene permiso para añadir imágenes aquí."
 
 #: lib/kiln_cms_web/live/redirect_live.ex
+#: lib/kiln_cms_web/redirect_csv.ex
 #, elixir-autogen, elixir-format
 msgid "You don't have permission to add redirects."
 msgstr "No tiene permiso para añadir redirecciones."
@@ -33535,6 +34987,7 @@ msgstr "No tienes permiso para cambiar el proveedor de IA de este sitio."
 msgid "You don't have permission to change this site's IndexNow setting."
 msgstr "No tiene permiso para cambiar el ajuste de IndexNow de este sitio."
 
+#: lib/kiln_cms_web/controllers/admin_allowlist_controller.ex
 #: lib/kiln_cms_web/live/admin_allowlist_live.ex
 #, elixir-autogen, elixir-format
 msgid "You don't have permission to change this site's admin allowlist."
@@ -33839,6 +35292,11 @@ msgstr "También tendrás un borrador de página de inicio para escribir. Cuando
 msgid "You're already a member of %{site} as %{tier}; nothing changed."
 msgstr "Ya eres miembro de %{site} como %{tier}; no ha cambiado nada."
 
+#: lib/kiln_cms_web/live/account_live.ex
+#, elixir-autogen, elixir-format
+msgid "You're back on the waiting list. An administrator will decide your registration."
+msgstr "Ha vuelto a la lista de espera. Un administrador decidirá sobre su registro."
+
 #: lib/kiln_cms_web/controllers/form_html.ex
 #, elixir-autogen, elixir-format
 msgid "You're being taken to another page. If it doesn't open, use this link:"
@@ -33995,6 +35453,11 @@ msgstr "Tu dirección aparece como %{ip}."
 #, elixir-autogen, elixir-format
 msgid "Your address could not be determined yet."
 msgstr "Todavía no se ha podido determinar tu dirección."
+
+#: lib/kiln_cms_web/controllers/admin_allowlist_controller.ex
+#, elixir-autogen, elixir-format
+msgid "Your address could not be determined, so the new list can't be checked against it."
+msgstr "No se pudo determinar tu dirección, así que no se puede comprobar la lista nueva con ella."
 
 #: lib/kiln_cms_web/live/admin_allowlist_live.ex
 #, elixir-autogen, elixir-format
@@ -34161,6 +35624,16 @@ msgstr "Sus códigos de recuperación: guárdelos ahora, no se volverán a mostr
 
 #: lib/kiln_cms_web/live/account_live.ex
 #, elixir-autogen, elixir-format
+msgid "Your registration on %{site} expired because your email address wasn't confirmed. Confirm it to be considered again."
+msgstr "Su registro en %{site} caducó porque su dirección de correo no se confirmó. Confírmela para que se vuelva a considerar."
+
+#: lib/kiln_cms_web/live/account_live.ex
+#, elixir-autogen, elixir-format
+msgid "Your registration on %{site} expired before your address was confirmed."
+msgstr "Su registro en %{site} caducó antes de que se confirmara su dirección."
+
+#: lib/kiln_cms_web/live/account_live.ex
+#, elixir-autogen, elixir-format
 msgid "Your registration on %{site} wasn't approved."
 msgstr "Tu registro en %{site} no fue aprobado."
 
@@ -34205,6 +35678,11 @@ msgstr "Tu sitio todavía no tiene página de inicio."
 #, elixir-autogen, elixir-format
 msgid "Your site is ready — sign in with the account you just created. A draft home page is waiting for you."
 msgstr "Tu sitio está listo: inicia sesión con la cuenta que acabas de crear. Un borrador de página de inicio te está esperando."
+
+#: lib/kiln_cms_web/role_expiry.ex
+#, elixir-autogen, elixir-format
+msgid "Your temporary access has ended."
+msgstr "Su acceso temporal ha terminado."
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
@@ -34422,6 +35900,11 @@ msgstr "se añade justo antes de </body>"
 msgid "added just before </head>"
 msgstr "se añade justo antes de </head>"
 
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "address not known"
+msgstr "dirección desconocida"
+
 #: lib/kiln_cms_web/controllers/page_html.ex
 #, elixir-autogen, elixir-format
 msgid "admin"
@@ -34463,6 +35946,7 @@ msgid "an SFTP destination can't be compared with it"
 msgstr "un destino SFTP no se puede comparar con él"
 
 #: lib/kiln_cms_web/live/invite_live.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "an admin"
 msgstr "un administrador"
@@ -34592,12 +36076,27 @@ msgstr "como contenido relacionado"
 msgid "at least %{min}"
 msgstr "al menos %{min}"
 
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "at most %{time}"
+msgstr "como máximo %{time}"
+
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
 msgid "at most one"
 msgid_plural "at most %{count}"
 msgstr[0] "como máximo uno"
 msgstr[1] "como máximo %{count}"
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "at the page for the change of %{at}"
+msgstr "de la página para el cambio del %{at}"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "audiences panel"
+msgstr "panel de audiencias"
 
 #: lib/kiln_cms_web/live/governance_live.ex
 #, elixir-autogen, elixir-format
@@ -34608,6 +36107,16 @@ msgstr "recuperado de la papelera, publicado de nuevo"
 #, elixir-autogen, elixir-format
 msgid "backup failed"
 msgstr "la copia falló"
+
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
+#, elixir-autogen, elixir-format
+msgid "between %{from} and %{to}"
+msgstr "entre %{from} y %{to}"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "billing"
+msgstr "facturación"
 
 #: lib/kiln_cms_web/live/link_report_live.ex
 #, elixir-autogen, elixir-format
@@ -34779,6 +36288,11 @@ msgstr "categoría"
 #, elixir-autogen, elixir-format
 msgid "category must be one category id"
 msgstr "category debe ser el id de una categoría"
+
+#: lib/kiln_cms_web/live/field_sync_live.ex
+#, elixir-autogen, elixir-format
+msgid "changes the field's type."
+msgstr "cambia el tipo del campo."
 
 #: lib/kiln_cms_web/live/mail_settings_live.ex
 #, elixir-autogen, elixir-format
@@ -35031,6 +36545,7 @@ msgid "deleted"
 msgstr "eliminado"
 
 #: lib/kiln_cms_web/live/governance_live.ex
+#: lib/kiln_cms_web/live/governance_live/readback_panel.ex
 #: lib/kiln_cms_web/live/webhook_live.ex
 #, elixir-autogen, elixir-format
 msgid "deleted endpoint"
@@ -35211,6 +36726,11 @@ msgstr "enviar un correo a %{to}"
 msgid "email must be a non-empty string"
 msgstr "el correo debe ser una cadena no vacía"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "emailed link"
+msgstr "enlace enviado por correo"
+
 #: lib/kiln_cms_web/live/automation_live/wording.ex
 #, elixir-autogen, elixir-format
 msgid "emailed to %{to}"
@@ -35330,6 +36850,11 @@ msgstr "primer plazo: %{date}"
 #, elixir-autogen, elixir-format
 msgid "flag near-duplicates"
 msgstr "señalar casi duplicados"
+
+#: lib/kiln_cms_web/live/webhook_live/readback_targets.ex
+#, elixir-autogen, elixir-format
+msgid "for %{url}"
+msgstr "para %{url}"
 
 #: lib/kiln_cms_web/live/editor_live.ex
 #, elixir-autogen, elixir-format
@@ -35506,6 +37031,11 @@ msgstr "intacto (sin firma)"
 #, elixir-autogen, elixir-format
 msgid "invalid"
 msgstr "no válido"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "invitation"
+msgstr "invitación"
 
 #: lib/kiln_cms/cms/computed/recipes.ex
 #: lib/kiln_cms_web/components/conditions_builder_components.ex
@@ -35834,6 +37364,11 @@ msgstr "su formulario de objetivo ya no acepta envíos"
 msgid "its goal is one this version cannot check"
 msgstr "su objetivo es uno que esta versión no puede comprobar"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "key rotation"
+msgstr "rotación de clave"
+
 #: lib/kiln_cms_web/components/content_editor/inspector_components.ex
 #, elixir-autogen, elixir-format
 msgid "key=value, one per line"
@@ -35880,6 +37415,11 @@ msgstr "en cabeza"
 msgid "left as a comment"
 msgstr "dejado como comentario"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "legacy account carried over"
+msgstr "cuenta antigua trasladada"
+
 #: lib/kiln_cms_web/components/core_components.ex
 #, elixir-autogen, elixir-format
 msgid "less than a minute"
@@ -35911,6 +37451,11 @@ msgstr "descubrimiento de idiomas para construir selectores de idioma."
 msgid "low"
 msgstr "baja"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "lowered"
+msgstr "reducido"
+
 #: lib/kiln_cms/cms/field_schema.ex
 #, elixir-autogen, elixir-format
 msgid "may only reference itself (a \"$ref\" starting with \"#\")"
@@ -35932,6 +37477,16 @@ msgstr "biblioteca de medios"
 #, elixir-autogen, elixir-format
 msgid "medium"
 msgstr "media"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "membership edit"
+msgstr "edición de membresía"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "membership removed"
+msgstr "membresía eliminada"
 
 #: lib/kiln_cms/cms/computed/recipes.ex
 #, elixir-autogen, elixir-format
@@ -36048,6 +37603,11 @@ msgstr "nunca"
 #, elixir-autogen, elixir-format
 msgid "never enabled"
 msgstr "nunca activada"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "new membership"
+msgstr "nueva membresía"
 
 #: lib/kiln_cms_web/field_selection.ex
 #, elixir-autogen, elixir-format
@@ -36349,6 +37909,11 @@ msgstr "por dirección. Es el límite de entrega, fijado por el servidor."
 msgid "plain"
 msgstr "texto plano"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "platform"
+msgstr "plataforma"
+
 #: lib/kiln_cms_web/controllers/page_html.ex
 #: lib/kiln_cms_web/live/settings_live.ex
 #, elixir-autogen, elixir-format
@@ -36426,6 +37991,11 @@ msgstr "en cola"
 #, elixir-autogen, elixir-format
 msgid "queued %{at}"
 msgstr "en cola desde %{at}"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "raised"
+msgstr "aumentado"
 
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format
@@ -36579,6 +38149,11 @@ msgstr "robots.txt restablecido. Todos los rastreadores vuelven a estar permitid
 msgid "robots.txt saved."
 msgstr "robots.txt guardado."
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "role lowered"
+msgstr "rol rebajado"
+
 #: lib/kiln_cms_web/live/governance_live.ex
 #, elixir-autogen, elixir-format
 msgid "run by the scheduler"
@@ -36588,6 +38163,11 @@ msgstr "ejecutado por el programador"
 #, elixir-autogen, elixir-format
 msgid "saved %{time}"
 msgstr "guardado %{time}"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "scanner guard"
+msgstr "protección contra escáneres"
 
 #: lib/kiln_cms_web/components/core_components.ex
 #, elixir-autogen, elixir-format
@@ -36674,6 +38254,11 @@ msgstr "enviar el boletín a un segmento"
 msgid "sent by email"
 msgstr "enviado por correo"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "server console"
+msgstr "consola del servidor"
+
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
 msgid "setting"
@@ -36710,6 +38295,11 @@ msgstr "desde el"
 #, elixir-autogen, elixir-format
 msgid "since %{date}"
 msgstr "desde el %{date}"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "single sign-on"
+msgstr "inicio de sesión único"
 
 #: lib/kiln_cms_web/live/overview_live.ex
 #, elixir-autogen, elixir-format
@@ -36782,6 +38372,11 @@ msgstr "detenido en el límite de tiempo"
 msgid "stopped by an error"
 msgstr "detenido por un error"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "strengthened"
+msgstr "reforzado"
+
 #: lib/kiln_cms_web/live/code_injection_live.ex
 #, elixir-autogen, elixir-format
 msgid "styles for the public site"
@@ -36851,6 +38446,11 @@ msgstr "tarea vencida"
 #, elixir-autogen, elixir-format
 msgid "taxonomy"
 msgstr "taxonomía"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "temporary role cleared early"
+msgstr "rol temporal retirado antes de tiempo"
 
 #: lib/kiln_cms_web/components/computed_builder_components.ex
 #, elixir-autogen, elixir-format
@@ -36952,6 +38552,16 @@ msgstr "el registro enlazado"
 msgid "the not_eq condition on %{name} takes one plain value"
 msgstr "la condición not_eq sobre %{name} admite un único valor simple"
 
+#: lib/kiln_cms_web/live/webhook_live/readback_targets.ex
+#, elixir-autogen, elixir-format
+msgid "the page answers 404 or 410"
+msgstr "la página responde 404 o 410"
+
+#: lib/kiln_cms_web/live/webhook_live/readback_targets.ex
+#, elixir-autogen, elixir-format
+msgid "the page stays and carries the withdrawn marker"
+msgstr "la página permanece y lleva el marcador de retirada"
+
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
 msgid "the record"
@@ -36971,6 +38581,11 @@ msgstr "la selección no puede estar vacía"
 #, elixir-autogen, elixir-format
 msgid "the selection has an unknown key, %{key}"
 msgstr "la selección tiene una clave desconocida, %{key}"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "the server"
+msgstr "el servidor"
 
 #: lib/kiln_cms_web/live/two_factor_policy_live.ex
 #, elixir-autogen, elixir-format
@@ -37011,6 +38626,11 @@ msgstr "esta es tu cuenta"
 #, elixir-autogen, elixir-format
 msgid "this passkey"
 msgstr "esta clave de acceso"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "this site"
+msgstr "este sitio"
 
 #: lib/kiln_cms_web/live/calendar_live.ex
 #, elixir-autogen, elixir-format
@@ -37065,6 +38685,11 @@ msgstr "huecos de traducción"
 #, elixir-autogen, elixir-format
 msgid "type"
 msgstr "tipo"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "unchanged"
+msgstr "sin cambios"
 
 #: lib/kiln_cms_web/live/content_editor/shared.ex
 #, elixir-autogen, elixir-format
@@ -37208,6 +38833,11 @@ msgstr "esperando su copia"
 msgid "wasn't stored — this site's own object storage can't be used right now. An admin can check it under Integrations → Object storage."
 msgstr "no se guardó: el almacenamiento de objetos propio de este sitio no se puede usar ahora mismo. Un administrador puede revisarlo en Integraciones → Almacenamiento de objetos."
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "weakened"
+msgstr "debilitado"
+
 #: lib/kiln_cms_web/live/experiment_live.ex
 #, elixir-autogen, elixir-format
 msgid "weight %{weight}"
@@ -37304,6 +38934,11 @@ msgid_plural "%{count} headings link with a number added — “%{example}” li
 msgstr[0] "“%{example}” enlaza como #%{anchor}, no como #%{slug}: un encabezado anterior o la propia página ya usa #%{slug}."
 msgstr[1] "%{count} encabezados enlazan con un número añadido: “%{example}” enlaza como #%{anchor}, no como #%{slug}, porque un encabezado anterior o la propia página ya lo usa."
 
+#: lib/kiln_cms_web/redirect_csv.ex
+#, elixir-autogen, elixir-format
+msgid "“%{locale}” is not a locale of this site."
+msgstr "«%{locale}» no es un idioma de este sitio."
+
 #: lib/kiln_cms_web/live/taxonomy_live.ex
 #, elixir-autogen, elixir-format
 msgid "“%{name}” holds %{count} tag(s). Delete the group anyway? The tags are kept and become ungrouped."
@@ -37346,6 +38981,11 @@ msgstr[1] "“%{title}” no se puede eliminar definitivamente: %{count} registr
 msgid "“%{title}” no longer connects to this record."
 msgstr "«%{title}» ya no está conectado a este registro."
 
+#: lib/kiln_cms_web/redirect_csv.ex
+#, elixir-autogen, elixir-format
+msgid "“%{type}” is not a content type of this site."
+msgstr "«%{type}» no es un tipo de contenido de este sitio."
+
 #: lib/kiln_cms/cms/computed/recipes.ex
 #, elixir-autogen, elixir-format
 msgid "“%{value}” isn't a value a formula can use."
@@ -37360,6 +39000,11 @@ msgstr "«En cabeza» significa la tasa más alta hasta ahora con al menos %{flo
 #, elixir-autogen, elixir-format
 msgid "“Sign out everywhere” also closes the collaborative-editing rooms this account has open on any device."
 msgstr "«Cerrar sesión en todas partes» también cierra las salas de edición colaborativa que esta cuenta tenga abiertas en cualquier dispositivo."
+
+#: lib/kiln_cms_web/live/redirect_live.ex
+#, elixir-autogen, elixir-format
+msgid "…and %{count} more rows not shown."
+msgstr "…y %{count} filas más que no se muestran."
 
 #: lib/kiln_cms_web/components/content_editor/block_canvas_components.ex
 #, elixir-autogen, elixir-format

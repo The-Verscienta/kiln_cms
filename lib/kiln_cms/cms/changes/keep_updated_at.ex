@@ -2,7 +2,7 @@ defmodule KilnCMS.CMS.Changes.KeepUpdatedAt do
   @moduledoc """
   Leaves a content record's `updated_at` where it was, on an update action
   that writes only a column *derived* from the content — `:reindex_search_text`
-  and `:set_embedding`.
+  and `:set_embedding` — or bookkeeping beside it, `:set_published_version_id`.
 
   `updated_at` is what a reader is told is the date the content last
   changed: the "Last updated" line, JSON-LD `dateModified`, a feed's

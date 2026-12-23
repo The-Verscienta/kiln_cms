@@ -307,8 +307,9 @@ defmodule KilnCMSWeb.Router do
     #
     # Nothing is lost: a remembered visitor who opens an authoring URL is
     # redirected here by `:live_user_required`, is signed in by this plug, and
-    # `:live_no_user` sends them straight on. One extra redirect, and the
-    # credential is only read on the surface that exists to establish sessions.
+    # `Plugs.ReturnTo` below sends them straight back. Two extra redirects, and
+    # the credential is only read on the surface that exists to establish
+    # sessions.
     #
     # Ahead of `load_from_session` so the sign-in is resolved within the same
     # request. Safe there because the plug is a no-op when the session already
@@ -340,6 +341,16 @@ defmodule KilnCMSWeb.Router do
     # cookie, on the response that establishes it (#1823) — for the session
     # list in settings, and so signing that session out retires the cookie too.
     plug KilnCMSWeb.Plugs.SessionTracking
+    # A visitor the remember-me cookie just signed in goes on to the console
+    # page that sent them here. Last, so the session is judged and marked first.
+    plug KilnCMSWeb.Plugs.ReturnTo, :resume
+  end
+
+  # The console page a signed-out visitor asked for, kept so that signing in
+  # goes back to it. Its own pipeline, for the console's scope only: it writes
+  # the session, which `:browser` must not (#699, public pages are cacheable).
+  pipeline :console_return_to do
+    plug KilnCMSWeb.Plugs.ReturnTo, :remember
   end
 
   # Preview endpoint — authorized by a signed token, not a session/bearer.
@@ -547,7 +558,7 @@ defmodule KilnCMSWeb.Router do
   # below this one holds the signed-in routes that are not the console
   # (`/account`, the billing handoffs), which the allowlist leaves alone.
   scope "/", KilnCMSWeb do
-    pipe_through [:admin_allowlist, :browser]
+    pipe_through [:admin_allowlist, :browser, :console_return_to]
 
     # First-run setup wizard (#1317). Anonymous by necessity — it exists to
     # create the account everything else authenticates as. The route-level gate
@@ -846,6 +857,11 @@ defmodule KilnCMSWeb.Router do
       plugin_admin_routes()
     end
 
+    # Confirm a pending admin allowlist (#2494): a plain POST, so the address
+    # checked against the new list is the HTTP request's. Behind the active
+    # list (this scope's `:admin_allowlist`); admin-gated by the action's policy.
+    post "/editor/admin-allowlist/confirm", AdminAllowlistController, :confirm
+
     # Self-service data export (#212). Controller route (file download), gated by
     # the signed-in user loaded in `:browser`; the controller scopes the payload
     # to `current_user`.
@@ -901,6 +917,11 @@ defmodule KilnCMSWeb.Router do
     # The field definitions as a config-sync document (#2288). Admin-gated in
     # the controller and again by `FieldSync.export/1`.
     get "/editor/fields/export.json", FieldSyncController, :export
+
+    # The site's redirects as CSV (part of #2260), the file `/editor/redirects`
+    # imports back. Admin-gated in the controller, like the page, and charged
+    # to the `:export` budget.
+    get "/editor/redirects/export.csv", RedirectExportController, :export_csv
 
     # XLIFF export for translation vendors (#502) — a file download, so a
     # controller route; editor-gated in the controller for the same reason as

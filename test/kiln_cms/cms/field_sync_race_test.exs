@@ -226,13 +226,10 @@ defmodule KilnCMS.CMS.FieldSyncRaceTest do
     refute Map.has_key?(reload(low, opts).custom_fields, subtitle.name)
   end
 
-  # The window that remains (moduledoc of `Changes.SyncFieldValues`, "When,
-  # and what a failure does"): a save built from the old definitions that
-  # stores a value under the old key on a row that held none when the sync's
-  # statement started. The sync neither locked nor rewrote that row, so the
-  # value commits under a key no definition declares. Pinned here so a fix
-  # for it shows up as this test changing.
-  test "known limit: a first value under the old key, saved meanwhile, stays there", ctx do
+  # The sync cannot see this row: it holds nothing under the key. The save
+  # shares a lock with it instead (`KilnCMS.CMS.FieldValueLock`, #3875), so it
+  # waits and is refused as changed elsewhere; the editor keeps its text.
+  test "a first value under the old key, saved meanwhile, is refused", ctx do
     %{opts: opts, subtitle: subtitle} = ctx
     to = unique("tagline")
     {low, high} = posts!(%{subtitle.name => "Low"}, %{}, opts)
@@ -240,14 +237,19 @@ defmodule KilnCMS.CMS.FieldSyncRaceTest do
     blocker = block(low)
     rename = start(blocker, fn -> CMS.update_field_definition(subtitle, %{name: to}, opts) end)
 
-    assert {:ok, _saved} = save(high, %{subtitle.name => "Late"}, opts)
+    save = Task.async(fn -> save(high, %{subtitle.name => "Late"}, opts) end)
+    # It waits for the rename rather than storing the value.
+    refute Task.yield(save, 500)
 
     release(blocker)
     assert {:ok, _renamed} = Task.await(rename, 10_000)
 
-    stranded = reload(high, opts).custom_fields
-    assert stranded[subtitle.name] == "Late"
-    refute Map.has_key?(stranded, to)
+    assert {:error, %Ash.Error.Invalid{errors: [%Ash.Error.Changes.StaleRecord{}]}} =
+             Task.await(save, 10_000)
+
+    assert reload(high, opts).custom_fields == %{}
+    assert {:ok, _saved} = save(high, %{to => "Late"}, opts)
+    assert reload(high, opts).custom_fields == %{to => "Late"}
   end
 
   # Everything the tests committed lives in their own organization: delete it

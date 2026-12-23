@@ -10,6 +10,7 @@ defmodule KilnCMS.Security.SiteAdminAllowlistTest do
   use KilnCMS.DataCase, async: true
 
   import KilnCMS.OrgFixtures, only: [org: 1]
+  import KilnCMS.AdminAllowlistFixtures
 
   alias KilnCMS.Accounts
   alias KilnCMS.CMS
@@ -43,8 +44,10 @@ defmodule KilnCMS.Security.SiteAdminAllowlistTest do
     user
   end
 
+  # Saved and, when the save went pending (#2494), confirmed from the same
+  # address: the list is in force afterwards. `hold/3` stops at pending.
   defp save(cidrs, actor, site, context \\ %{client_ip: @me}) do
-    CMS.save_site_admin_allowlist(%{cidrs: cidrs},
+    apply_admin_allowlist(%{cidrs: cidrs},
       actor: actor,
       tenant: site.id,
       context: context
@@ -283,11 +286,24 @@ defmodule KilnCMS.Security.SiteAdminAllowlistTest do
         |> events(:admin_allowlist_changed)
         |> Enum.sort_by(& &1.metadata["count"], :desc)
 
+      # Turning it on and removing an entry both narrow: each save is held,
+      # then confirmed (#2494); turning it off applies at once.
       assert [
-               %{"state" => "on", "count" => 3, "added" => 2, "removed" => 1},
-               %{"state" => "on", "count" => 2, "added" => 2, "removed" => 0},
+               %{"state" => "pending", "count" => 3, "added" => 2, "removed" => 1},
+               %{"state" => "pending", "count" => 2, "added" => 2, "removed" => 0},
                %{"state" => "off", "count" => 0, "added" => 0, "removed" => 3}
              ] = Enum.map(events, &normalise_metadata/1)
+
+      confirmed =
+        site
+        |> events(:admin_allowlist_confirmed)
+        |> Enum.map(&normalise_metadata/1)
+        |> Enum.sort_by(& &1["count"], :desc)
+
+      assert [
+               %{"state" => "on", "count" => 3, "added" => 2, "removed" => 1},
+               %{"state" => "on", "count" => 2, "added" => 2, "removed" => 0}
+             ] = confirmed
 
       assert Enum.all?(events, &(&1.actor_id == admin.id))
       refute inspect(Enum.map(events, & &1.metadata)) =~ "203.0.113"
@@ -304,7 +320,7 @@ defmodule KilnCMS.Security.SiteAdminAllowlistTest do
 
   describe "Also restrict sign-in (#2493)" do
     defp save_with(attrs, actor, site) do
-      CMS.save_site_admin_allowlist(attrs,
+      apply_admin_allowlist(attrs,
         actor: actor,
         tenant: site.id,
         context: %{client_ip: @me}
@@ -367,7 +383,9 @@ defmodule KilnCMS.Security.SiteAdminAllowlistTest do
 
       assert [event] = events(site, :admin_allowlist_changed)
       assert event.metadata["sign_in"] == "open"
-      assert event.metadata["state"] == "on"
+      assert event.metadata["state"] == "pending"
+      assert [confirmed] = events(site, :admin_allowlist_confirmed)
+      assert confirmed.metadata["sign_in"] == "open"
     end
   end
 
@@ -446,6 +464,320 @@ defmodule KilnCMS.Security.SiteAdminAllowlistTest do
       assert {:error, error} = override(row, site, %{add: "0.0.0.0/0"})
       assert messages(error) =~ "too broad"
       assert stored(site) == ["203.0.113.0/24"]
+    end
+  end
+
+  describe "a narrowing save waits for a confirmation (#2494)" do
+    @a "203.0.113.0/24"
+    @b "198.51.100.0/24"
+
+    # Saved only: a narrowing save stops at pending.
+    defp hold(attrs, actor, site, context \\ %{client_ip: @me}) do
+      CMS.save_site_admin_allowlist(attrs, actor: actor, tenant: site.id, context: context)
+    end
+
+    defp row!(site) do
+      {:ok, [row]} =
+        CMS.list_site_admin_allowlist(
+          actor: KilnCMS.SystemActor.new(:operator),
+          tenant: site.id,
+          authorize_with: :error
+        )
+
+      row
+    end
+
+    defp confirm(site, actor, context, pending_at \\ :row) do
+      row = row!(site)
+      at = if pending_at == :row, do: row.pending_at || DateTime.utc_now(), else: pending_at
+
+      CMS.confirm_site_admin_allowlist(row, %{pending_at: at},
+        actor: actor,
+        tenant: site.id,
+        context: context
+      )
+    end
+
+    defp discard(site, actor),
+      do: CMS.discard_site_admin_allowlist_pending(row!(site), actor: actor, tenant: site.id)
+
+    defp lapse!(site) do
+      past = DateTime.add(DateTime.utc_now(), -SiteAdminAllowlist.pending_window_seconds() - 1)
+
+      KilnCMS.Repo.query!(
+        "UPDATE site_admin_allowlist SET pending_at = $1 WHERE org_id = $2",
+        [past, Ecto.UUID.dump!(site.id)]
+      )
+    end
+
+    defp confirm_errors(%{errors: errors}),
+      do: for(%{field: :pending_cidrs} = error <- errors, do: error.message)
+
+    test "turning the list on is held: the gates keep the list off", %{site: site, admin: admin} do
+      assert {:ok, row} = hold(%{cidrs: [@a]}, admin, site)
+
+      assert row.cidrs == []
+      assert row.pending_cidrs == [@a]
+      assert row.pending_restrict_sign_in == true
+      assert %{cidrs: [@a], expires_at: expires_at} = SiteAdminAllowlist.pending(row)
+      assert DateTime.diff(expires_at, row.pending_at) == 600
+
+      assert stored(site) == []
+      assert AdminAllowlist.policy(site.id) == :off
+      assert AdminAllowlist.check(site.id, {192, 0, 2, 1}) == :allowed
+    end
+
+    test "removing a network is held; a mixed add-and-remove is held whole", %{
+      site: site,
+      admin: admin
+    } do
+      {:ok, _} = save([@a, @b], admin, site)
+
+      assert {:ok, row} = hold(%{cidrs: [@a, "192.0.2.0/24"]}, admin, site)
+      assert row.cidrs == [@a, @b]
+      assert row.pending_cidrs == [@a, "192.0.2.0/24"]
+      assert {:on, [_, _]} = AdminAllowlist.policy(site.id)
+      assert AdminAllowlist.check(site.id, {198, 51, 100, 1}) == :allowed
+      assert AdminAllowlist.check(site.id, {192, 0, 2, 1}) == :not_listed
+    end
+
+    test "widening applies at once, judged by containment, and drops a pending list", %{
+      site: site,
+      admin: admin
+    } do
+      {:ok, _} = save([@a], admin, site)
+      {:ok, _} = hold(%{cidrs: [@a, @b]}, admin, site)
+      assert row!(site).pending_at == nil
+      assert stored(site) == [@a, @b]
+
+      # Narrow, then widen: the widening save applies and the pending list goes.
+      {:ok, held} = hold(%{cidrs: [@a]}, admin, site)
+      assert held.pending_at
+      assert {:ok, row} = hold(%{cidrs: ["203.0.0.0/16", @b]}, admin, site)
+      assert row.cidrs == ["203.0.0.0/16", @b]
+      assert is_nil(row.pending_at) and is_nil(row.pending_cidrs)
+    end
+
+    test "splitting a range into its halves counts as narrowing (each entry needs one cover)",
+         %{site: site, admin: admin} do
+      {:ok, _} = save(["203.0.112.0/23"], admin, site)
+      assert {:ok, row} = hold(%{cidrs: ["203.0.112.0/24", @a]}, admin, site)
+      assert row.pending_at
+      assert row.cidrs == ["203.0.112.0/23"]
+    end
+
+    test "turning \"Also restrict sign-in\" on is held; turning it off is not", %{
+      site: site,
+      admin: admin
+    } do
+      {:ok, _} = save_with(%{cidrs: [@a], restrict_sign_in: false}, admin, site)
+
+      assert {:ok, row} = hold(%{cidrs: [@a], restrict_sign_in: true}, admin, site)
+      assert row.restrict_sign_in == false
+      assert row.pending_restrict_sign_in == true
+      assert AdminAllowlist.policy(site.id, :sign_in) == :off
+
+      assert {:ok, row} = hold(%{cidrs: [@a], restrict_sign_in: false}, admin, site)
+      assert is_nil(row.pending_at)
+    end
+
+    test "turning the list off applies at once and drops a pending list", %{
+      site: site,
+      admin: admin
+    } do
+      {:ok, _} = save([@a], admin, site)
+      {:ok, _} = hold(%{cidrs: ["203.0.113.7/32"]}, admin, site)
+
+      assert {:ok, row} = hold(%{cidrs: []}, admin, site)
+      assert row.cidrs == [] and is_nil(row.pending_at)
+      assert AdminAllowlist.policy(site.id) == :off
+    end
+
+    test "a new narrowing save replaces the pending one and restarts the window", %{
+      site: site,
+      admin: admin
+    } do
+      {:ok, first} = hold(%{cidrs: [@a]}, admin, site)
+      {:ok, second} = hold(%{cidrs: ["203.0.113.0/25"]}, admin, site)
+
+      assert second.pending_cidrs == ["203.0.113.0/25"]
+      assert DateTime.compare(second.pending_at, first.pending_at) == :gt
+    end
+
+    test "the lock-out check still runs first: nothing is held", %{site: site, admin: admin} do
+      assert {:error, _} = hold(%{cidrs: [@b]}, admin, site)
+      assert stored(site) == nil
+    end
+
+    test "a pending list lapses after 10 minutes, on read", %{site: site, admin: admin} do
+      {:ok, row} = hold(%{cidrs: [@a]}, admin, site)
+
+      assert SiteAdminAllowlist.pending(row, DateTime.add(row.pending_at, 599)) != nil
+      assert SiteAdminAllowlist.pending(row, DateTime.add(row.pending_at, 600)) == nil
+
+      lapse!(site)
+      assert SiteAdminAllowlist.pending(row!(site)) == nil
+      assert {:error, error} = confirm(site, admin, %{client_ip: @me}, row.pending_at)
+      assert [msg] = confirm_errors(error)
+      assert msg =~ "no pending list"
+      assert stored(site) == []
+      # No event for a lapse.
+      assert events(site, :admin_allowlist_confirmed) == []
+    end
+
+    test "any org admin may confirm from an admitted address; it applies and is recorded", %{
+      site: site,
+      admin: admin
+    } do
+      {:ok, _} = hold(%{cidrs: [@a]}, admin, site)
+      # Warm the cache with the active "off".
+      assert AdminAllowlist.policy(site.id) == :off
+
+      other = member!(user(:viewer), site, :admin)
+      assert {:ok, row} = confirm(site, other, %{client_ip: {203, 0, 113, 99}})
+
+      assert row.cidrs == [@a]
+      assert is_nil(row.pending_at) and is_nil(row.pending_cidrs)
+      _ = :sys.get_state(KilnCMS.Cache.ClusterBust)
+      assert {:on, [_]} = AdminAllowlist.policy(site.id)
+
+      assert [event] = events(site, :admin_allowlist_confirmed)
+      assert event.actor_id == other.id
+
+      assert normalise_metadata(event) == %{
+               "state" => "on",
+               "count" => 1,
+               "added" => 1,
+               "removed" => 0,
+               "sign_in" => "restricted"
+             }
+
+      refute inspect(event.metadata) =~ "203.0.113"
+    end
+
+    test "confirming is refused to an editor, a viewer and the system", %{
+      site: site,
+      admin: admin
+    } do
+      {:ok, _} = hold(%{cidrs: [@a]}, admin, site)
+
+      for actor <- [
+            member!(user(:viewer), site, :editor),
+            member!(user(:viewer), site, :viewer),
+            KilnCMS.SystemActor.new(:admin_allowlist)
+          ] do
+        assert {:error, %Ash.Error.Forbidden{}} = confirm(site, actor, %{client_ip: @me})
+      end
+
+      assert stored(site) == []
+      assert row!(site).pending_cidrs == [@a]
+    end
+
+    test "confirming from an address the new list leaves out is refused, naming it", %{
+      site: site,
+      admin: admin
+    } do
+      {:ok, _} = hold(%{cidrs: [@a]}, admin, site)
+
+      assert {:error, error} = confirm(site, admin, %{client_ip: {198, 51, 100, 7}})
+      assert [msg] = confirm_errors(error)
+      assert msg =~ "doesn't include your current address"
+      assert stored(site) == []
+      assert events(site, :admin_allowlist_confirmed) == []
+    end
+
+    test "an unknown address or untrusted forwarding is refused", %{site: site, admin: admin} do
+      {:ok, _} = hold(%{cidrs: [@a]}, admin, site)
+
+      assert {:error, error} = confirm(site, admin, %{})
+      assert [msg] = confirm_errors(error)
+      assert msg =~ "could not be determined"
+
+      assert {:error, error} =
+               confirm(site, admin, %{client_ip: @me, untrusted_forwarding?: true})
+
+      assert [msg] = confirm_errors(error)
+      assert msg =~ "proxy"
+      assert stored(site) == []
+    end
+
+    test "a list replaced since the page loaded is not confirmed unseen", %{
+      site: site,
+      admin: admin
+    } do
+      {:ok, shown} = hold(%{cidrs: [@a]}, admin, site)
+      {:ok, _replaced} = hold(%{cidrs: ["203.0.113.0/25"]}, admin, site)
+
+      assert {:error, error} = confirm(site, admin, %{client_ip: @me}, shown.pending_at)
+      assert [msg] = confirm_errors(error)
+      assert msg =~ "changed after this page loaded"
+      assert stored(site) == []
+    end
+
+    test "with nothing pending, confirm is refused", %{site: site, admin: admin} do
+      {:ok, _} = save([@a], admin, site)
+      assert {:error, error} = confirm(site, admin, %{client_ip: @me})
+      assert [msg] = confirm_errors(error)
+      assert msg =~ "no pending list"
+    end
+
+    test "discard keeps the active list, is recorded, and is idempotent", %{
+      site: site,
+      admin: admin
+    } do
+      {:ok, _} = save([@a], admin, site)
+      {:ok, _} = hold(%{cidrs: ["203.0.113.0/25"]}, admin, site)
+
+      assert {:ok, row} = discard(site, admin)
+      assert row.cidrs == [@a]
+      assert is_nil(row.pending_at) and is_nil(row.pending_cidrs)
+
+      assert [event] =
+               site
+               |> events(:admin_allowlist_changed)
+               |> Enum.filter(&(&1.metadata["state"] == "discarded"))
+
+      assert normalise_metadata(event)["count"] == 1
+
+      assert {:ok, _} = discard(site, admin)
+
+      assert [_] =
+               site
+               |> events(:admin_allowlist_changed)
+               |> Enum.filter(&(&1.metadata["state"] == "discarded"))
+    end
+
+    test "discard is refused to an editor", %{site: site, admin: admin} do
+      {:ok, _} = hold(%{cidrs: [@a]}, admin, site)
+
+      assert {:error, %Ash.Error.Forbidden{}} =
+               discard(site, member!(user(:viewer), site, :editor))
+
+      assert row!(site).pending_cidrs == [@a]
+    end
+
+    test "the operator's override drops a pending list", %{site: site, admin: admin} do
+      {:ok, _} = save([@a], admin, site)
+      {:ok, _} = hold(%{cidrs: ["203.0.113.0/25"]}, admin, site)
+
+      assert {:ok, row} =
+               CMS.override_site_admin_allowlist(row!(site), %{add: @b},
+                 actor: KilnCMS.SystemActor.new(:operator),
+                 tenant: site.id
+               )
+
+      assert row.cidrs == [@a, @b]
+      assert is_nil(row.pending_at) and is_nil(row.pending_cidrs)
+
+      {:ok, _} = hold(%{cidrs: ["203.0.113.0/25"]}, admin, site)
+
+      assert {:ok, row} =
+               CMS.override_site_admin_allowlist(row!(site), %{clear: true},
+                 actor: KilnCMS.SystemActor.new(:operator),
+                 tenant: site.id
+               )
+
+      assert row.cidrs == [] and is_nil(row.pending_at)
     end
   end
 

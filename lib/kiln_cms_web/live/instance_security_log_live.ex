@@ -32,6 +32,9 @@ defmodule KilnCMSWeb.InstanceSecurityLogLive do
   """
   use KilnCMSWeb, :live_view
 
+  # Closes the page when a temporary platform role ends.
+  on_mount {KilnCMSWeb.RoleExpiry, :platform}
+
   alias KilnCMS.Security
   alias KilnCMSWeb.SecurityLog
 
@@ -279,6 +282,11 @@ defmodule KilnCMSWeb.InstanceSecurityLogLive do
               </td>
               <td class="py-2 pr-3">
                 <.badge variant="neutral">{SecurityLog.event_label(event)}</.badge>
+                <SecurityLog.event_metadata
+                  event={event}
+                  scope={:instance}
+                  id={"instance-security-event-#{event.id}-metadata"}
+                />
               </td>
               <td class="py-2 pr-3 break-all">{event.actor_label || "-"}</td>
               <td class="py-2 pr-3 break-all text-base-content/70">{target_text(event) || "-"}</td>

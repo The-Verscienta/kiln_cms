@@ -69,7 +69,6 @@ defmodule KilnCMS.Staging.ScrubCoverageTest do
     "ip_block_rules" =>
       "operator-entered block rules; the cidr column is listed in @kept_personal",
     "media_derivatives" => "content assets",
-    "media_items" => "content assets",
     "menu_items" => "site navigation",
     "menus" => "site navigation",
     "newsletter_segments" => "segment definitions; the subscribers in them are purged",
@@ -84,6 +83,8 @@ defmodule KilnCMS.Staging.ScrubCoverageTest do
     "posts_versions" => "content history",
     "propagations" => "content propagation records",
     "published_artifacts" => "published content",
+    "readback_checks" =>
+      "what consumers' pages showed after a publish; no personal data, and the clone's targets are deactivated",
     "redirects" => "site configuration",
     "reference_edges" => "reference graph between content",
     "release_items" => "scheduled content releases",
@@ -92,7 +93,8 @@ defmodule KilnCMS.Staging.ScrubCoverageTest do
     "saved_views" => "editor filter presets; owners are anonymized accounts",
     "schema_migrations" => "Ecto migration bookkeeping",
     "search_synonyms" => "site configuration",
-    "site_admin_allowlist" => "admin access rule; the cidrs column is listed in @kept_personal",
+    "site_admin_allowlist" =>
+      "admin access rule; the cidrs and pending_cidrs columns are listed in @kept_personal",
     "site_bot_budgets" => "site configuration",
     "site_branding" => "site configuration",
     "site_code_injection" => "site content (snippets the site serves)",
@@ -135,6 +137,8 @@ defmodule KilnCMS.Staging.ScrubCoverageTest do
       "operator-entered abuse blocks, not visitor logs; the clone should refuse the same sources",
     {"site_admin_allowlist", "cidrs"} =>
       "the operator's own admin networks; dropping them would widen admin access on the clone",
+    {"site_admin_allowlist", "pending_cidrs"} =>
+      "the operator's own proposed admin networks awaiting confirmation; never enforced (#2494)",
     {"site_security_txt", "contacts"} => "published in the site's security.txt, public by design"
   }
 

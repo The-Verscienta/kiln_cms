@@ -26,6 +26,17 @@ import {hooks as colocatedHooks} from "phoenix-colocated/kiln_cms"
 import topbar from "../vendor/topbar"
 import Sortable from "../vendor/sortable"
 import {FocusTrap} from "./focus_trap"
+import {FormFocus, announceReplaced, carryFocusedValue, notePatchStart} from "./form_focus"
+import {
+  FormUnsaved,
+  editorPage,
+  forgetText,
+  hasUnsaved,
+  isAway,
+  noteRendered,
+  trackText,
+} from "./form_unsaved"
+import {UtcDatetimeInput} from "./utc_datetime"
 import {initSearchShortcut} from "./search_shortcut"
 import {PasskeyEnroll, PasskeySignIn, initPasskeyStepUp} from "./passkeys"
 import {Challenge, mountAllWhenReady as mountFormChallenges} from "./challenge"
@@ -39,6 +50,7 @@ import {TabKeys} from "./tab_keys"
 import {ReferencePicker} from "./reference_picker"
 import {FieldConditions} from "./field_conditions"
 import {BodyImageUploader} from "./body_image_uploader"
+import {keepUnsavedLine} from "./kept_line"
 import {watchLiveness} from "./liveness"
 import {watchConnectionNotices} from "./connection_notice"
 import {safeStorage} from "./safe_storage"
@@ -75,6 +87,10 @@ const Hooks = {
   FieldConditions,
   BodyImageUploader,
   FocusTrap,
+  // Which editor field holds typing the server hasn't had (#3877) — see
+  // assets/js/form_focus.js.
+  FormFocus,
+  FormUnsaved,
   // Info flashes close themselves after a few seconds — see
   // assets/js/flash_auto_dismiss.js.
   FlashAutoDismiss,
@@ -316,44 +332,12 @@ const Hooks = {
       document.removeEventListener("click", this.onClick, true)
     },
     dirty() {
-      return this.el.dataset.dirty === "true"
+      return this.el.dataset.dirty === "true" || hasUnsaved(this.el)
     },
   },
   // Bridge between a UTC-stored datetime attribute and a `datetime-local`
-  // input: the visible input shows/edits the editor's local wall-clock time, a
-  // hidden form input carries the ISO-8601 UTC instant the server stores.
-  // Without this, a non-UTC editor's entry was silently stored as UTC and
-  // published hours off.
-  UtcDatetimeInput: {
-    mounted() {
-      this.local = this.el.querySelector("[data-local-input]")
-      this.hidden = this.el.querySelector("[data-utc-input]")
-
-      if (this.hidden.value) {
-        const d = new Date(this.hidden.value.replace(" ", "T"))
-        if (!isNaN(d)) this.local.value = this.toLocalValue(d)
-      }
-
-      this.local.addEventListener("input", () => {
-        this.hidden.value = this.local.value ? new Date(this.local.value).toISOString() : ""
-        this.hidden.dispatchEvent(new Event("input", {bubbles: true}))
-      })
-
-      // Set from elsewhere on the page (#1812: "Use this date" copies a
-      // proposed publish date in). Through the same input event, so the
-      // form sees a change and Save writes it.
-      this.el.addEventListener("kiln:set-utc", e => {
-        const d = new Date(e.detail.value)
-        if (isNaN(d) || this.local.disabled) return
-        this.local.value = this.toLocalValue(d)
-        this.local.dispatchEvent(new Event("input", {bubbles: true}))
-      })
-    },
-    toLocalValue(d) {
-      const pad = n => String(n).padStart(2, "0")
-      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
-    },
-  },
+  // input — see assets/js/utc_datetime.js.
+  UtcDatetimeInput,
   // Set the focal point on a media preview. Pointer: click position as
   // fractions of the rendered image (the <img> is display:block and unpadded,
   // so its element box equals the rendered image — no letterbox math needed).
@@ -427,7 +411,8 @@ const Hooks = {
   // makes esbuild split ./rich_text (+ deps) into its own chunk.
   RichText: {
     mounted() {
-      this._serverVersion = this.el.dataset.recordVersion
+      trackText(this)
+      this.isAway = isAway
       import("./rich_text").then(({mount}) => {
         if (!this._destroyed) mount(this)
       })
@@ -445,30 +430,25 @@ const Hooks = {
     // otherwise fires onUpdate, which would schedule a body push and mark the
     // record dirty for a change nobody made.
     //
-    // The host is also `phx-update="ignore"`, so this and the record-version
-    // tracking below are both patches this hook only ever sees as attribute
-    // changes. The version is read while the line is up and left alone while
-    // it is down, so `onReconnected` (see rich_text.js) can tell the version
-    // the rejoin brought from the one last heard before the drop.
+    // The host is also `phx-update="ignore"`, so this is a patch the hook only
+    // ever sees as attribute changes.
     updated() {
       if (this.editor) {
         const editable = this.el.dataset.locked !== "true"
         if (this.editor.isEditable !== editable) this.editor.setEditable(editable, false)
       }
-      if (!this._offline) this._serverVersion = this.el.dataset.recordVersion
       // `data-collab-persister` may have moved to this tab (#3462).
       if (this.onAttrsUpdated) this.onAttrsUpdated()
     },
-    disconnected() {
-      this._offline = true
-    },
-    reconnected() {
-      const wasOffline = this._offline
-      this._offline = false
-      if (wasOffline && this.onReconnected) this.onReconnected()
-    },
     destroyed() {
       this._destroyed = true
+      forgetText(this)
+      // Replaced as the page came back, by a save the new process had taken in.
+      if (isAway() && this.unsavedText?.()) {
+        const detail = {id: this.el.dataset.blockId, text: this.editor.getText()}
+        window.dispatchEvent(new CustomEvent("kiln:rich-text-lost", {detail}))
+      }
+      window.removeEventListener("phx:update", this._settle)
       // A pending debounced push would otherwise fire after a remount (conflict
       // reload, version restore) and send the PRE-reload document under the
       // same block id.
@@ -576,6 +556,15 @@ const Hooks = {
     },
     updated() {
       if (this.editor) import("./rich_text").then(({updateField}) => updateField(this))
+    },
+    // The input the form is replayed from after a reconnect must not be behind
+    // the text (#3972), so it is written at once until then.
+    disconnected() {
+      this._offline = true
+      if (this.editor) import("./rich_text").then(({flushField}) => flushField(this))
+    },
+    reconnected() {
+      this._offline = false
     },
     destroyed() {
       this._destroyed = true
@@ -921,6 +910,8 @@ const Hooks = {
             .map(c => c.dataset.sortId)
             .filter(id => id !== undefined)
           const {sortEvent, sortField} = this.el.dataset
+          // For `FormUnsaved`: offline, the page is all that knows of the move.
+          this.el.dispatchEvent(new CustomEvent("kiln:moved", {bubbles: true}))
           this.pushEvent(sortEvent || "reorder", sortField ? {field: sortField, order} : {order})
         },
       })
@@ -986,6 +977,7 @@ const Hooks = {
             const cols = Array.from(this.el.querySelectorAll("[data-col-list]")).map(col =>
               Array.from(col.querySelectorAll("[data-child-id]")).map(c => c.dataset.childId),
             )
+            this.el.dispatchEvent(new CustomEvent("kiln:moved", {bubbles: true}))
             this.pushEvent("col_reorder", {id: blockId, cols})
           },
         }),
@@ -1191,9 +1183,10 @@ const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
   localStorage: localStore,
   sessionStorage: sessionStore,
-  params: {_csrf_token: csrfToken},
+  params: view => ({_csrf_token: csrfToken, ...editorPage(view)}),
   hooks: {...colocatedHooks, ...Hooks},
   dom: {
+    onPatchStart: notePatchStart,
     // <details> open/closed is client-side state the server template doesn't
     // track, so a patch (e.g. the editor's per-keystroke validate) would reset
     // every accordion to its rendered default. Keep the user's toggle unless
@@ -1222,6 +1215,9 @@ const liveSocket = new LiveSocket("/live", Socket, {
       // while it is drawn shut. `onNodeAdded` below covers the other half: a
       // live redirect rebuilds the sidebar rather than updating it.
       if (from.hasAttribute("data-nav-group-toggle")) markNavGroup(to)
+      // A focused editor input takes a rebuilt form's value (#3877).
+      if (carryFocusedValue(from, to)) announceReplaced(from.form)
+      noteRendered(from, to)
       if (from.tagName === "DETAILS") {
         const serverOpen = to.hasAttribute("open")
         const prevServerOpen = from.dataset.serverOpen
@@ -1350,6 +1346,11 @@ initRevealInvalidField(liveSocket)
 
 // connect if there are any LiveViews on the page
 liveSocket.connect()
+// Unsaved text in the content editor outlives the server closing the line.
+keepUnsavedLine(liveSocket, () => {
+  const form = document.querySelector("form[phx-hook=UnsavedGuard]")
+  return !!form && (form.dataset.dirty === "true" || hasUnsaved(form))
+})
 // A line that is cut without a goodbye looks exactly like a working one; this
 // asks for itself while the page is in front and rebuilds a quiet line.
 watchLiveness(liveSocket)

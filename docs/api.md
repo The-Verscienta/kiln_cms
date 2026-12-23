@@ -791,6 +791,27 @@ curl -s 'http://localhost:4000/api/json/posts' \
   renew itself: `POST /api/keys/rotate` with the key as the bearer returns a
   fresh key of the same account, scope and name and revokes the old one. See
   [headless-consumer-guide.md](headless-consumer-guide.md#keeping-the-key-alive-self-rotation).
+- A key can be **bound to its own networks** (#2494): the **Allowed networks (optional)** box at
+  `/editor/api-keys` takes the addresses or CIDR ranges of the server that
+  will use it, one per line (`198.51.100.0/24`, `2001:db8::/48`), up to 100.
+  Leave it empty and the key works from anywhere, as before. The ranges are
+  fixed when the key is minted (mint a new key to change them), any scope can
+  have them, and a self-rotated key's successor keeps them. The same entry
+  rules as the [admin allowlist](admin-allowlist.md) apply: no loopback, no
+  range broader than `/8` (IPv4) or `/16` (IPv6). From any other address the
+  key gets **exactly the `401` an unknown key gets**, on JSON:API, GraphQL,
+  `/mcp`, the change feed, `GET /api/graphql/schema.graphql`,
+  `POST /api/keys/rotate` and the `/ws/bridge` handshake; it is not counted as
+  used, and the site's security log records `api_key_network_refused` once per
+  key per alert window
+  ([security-events.md](security-events.md)). The address checked is the one
+  the server resolves for the request, so behind a proxy set
+  `TRUSTED_PROXIES` or `CLIENT_IP_HEADER` first
+  ([deploy-platforms.md](deploy-platforms.md#client-addresses-and-rate-limiting)).
+  The bridge socket checks the address it can see: on Fly.io or DigitalOcean
+  App Platform without `CLIENT_IP_HEADER` set and honoured it cannot see the
+  client, and a bound key is refused there. A release older than this one
+  ignores the ranges, so rolling back lets a bound key in from anywhere.
 - Works on JSON:API (`/api/json`), GraphQL (`POST /gql`) and MCP (`/mcp`).
   The GraphQL subscription WebSocket (`/ws/gql`) takes a user JWT only and
   refuses a `kiln_` key
@@ -1248,7 +1269,10 @@ curl -s "http://localhost:4000/api/content/post/$POST_ID/revisions?limit=10" \
   revision, which the response carries:
   `{"data": {"id", "type", "state", "restored_version_id", "revision": {…}}}`.
   A restore that cannot land (a category or media item deleted since that
-  version) answers `422` `restore_failed`, naming the field.
+  version) answers `422` `restore_failed`, naming the field. A restore does not
+  bring back every custom field value: which ones it leaves out is in
+  [Comparing and restoring versions](working-copy.md#comparing-and-restoring-versions),
+  and the response doesn't list them, so compare `custom_fields` afterwards.
 - **A restore that loses a race is refused whole.** The route reads the
   document and restores onto what it read, and the restore only lands while
   the row still has that read's `lock_version` and workflow `state` (#2532).
@@ -1392,6 +1416,10 @@ Every response is `{"items": […], "cursor": "…", "has_more": bool,
 ```
 
 `artifact` is exactly what `GET /api/content/:type/:slug?surface=…` serves.
+The `json` artifact carries an `updated_at` of its own, and it can differ from
+the one beside it: the outer value is the document's now, the inner one is the
+document's when that body was fired. To say which version you render, use the
+inner one ([Tell how recent an artifact is](headless-consumer-guide.md#tell-how-recent-an-artifact-is)).
 `latest_edit_severity` (`critical` / `notable` / `routine`) and `latest_edit_at`
 say how much the document's latest edit to a safety-relevant field mattered and
 when it was made; both are `null` when it has none. They sit beside the
@@ -1844,7 +1872,9 @@ Notable properties:
 - `custom_fields` is **open**, and nothing in it is `required`: a definition
   added after a document was last saved has no stored value and publishing does
   not invent one, while a point-in-time read (`?as_of=`) serves the values
-  stored at that instant — which may include fields since removed;
+  stored at that instant under the names their fields had then, so a renamed
+  field appears under its old name. A field deleted since is left out
+  ([Custom fields in a historical read](point-in-time.md#custom-fields-in-a-historical-read));
 - a `range` custom field keeps one merged object (`min` / `max`, each a
   number or a `YYYY-MM-DD` date) for generators that read only `properties`,
   and adds an `anyOf` beside it: number bounds, date bounds (each object
@@ -1882,6 +1912,11 @@ Notable properties:
   is optional: an artifact fired before `format_version` 4 lacks it until it
   is re-fired. Inside it, `title` is required (a string or `null`) and
   `description` and `image` are present only when set;
+- `updated_at`, when the document was last written
+  ([Tell how recent an artifact is](headless-consumer-guide.md#tell-how-recent-an-artifact-is)),
+  is an optional `date-time` string, never `null`: an artifact fired before
+  `format_version` 5 lacks it until it is re-fired, and a point-in-time read
+  (`?as_of=`) never has it;
 - a `required: true` block field is listed in `required` (the key is always
   present) **and** is non-nullable — a container child now runs through the
   same Ash cast a top-level block does (#935), so a nested block cannot carry
@@ -2216,9 +2251,11 @@ search, semantic search and autocomplete stay published-only, and GraphQL and
 caching. A token is read on `GET`/`HEAD` only: a write ignores it and is
 authorized as before. On the artifact and visual-editing routes the URL must
 name the token's record: its type, its slug (the live one or the one its
-working copy holds) and, when `?locale=` is given, its locale. `?locale=` is
-validated as on the published read (`400 unsupported_locale`); the fallback
-options have no chain to walk, since the token names one variant.
+working copy holds) and, when `?locale=` is given, its locale. The artifact
+route validates `?locale=` as on the published read (`400 unsupported_locale`);
+the visual-editing route answers any locale that is not the document's with
+`404 invalid_preview`. The fallback options have no chain to walk, since the
+token names one variant.
 
 JSON:API includes of held **to-many** links (tags, curated related content)
 show the live set; the artifact body shows the working copy's.
@@ -3502,7 +3539,9 @@ widget details on a sign-in's `challenge_required`
 
 You get it from the headless sign-in, fired-artifact (`not_found` /
 `artifact_compiling`), related-content, provenance, form-schema and
-form-submission, visual-editing, media-upload ([§ Upload errors](#upload-errors)),
+form-submission, visual-editing (`not_found`, `ambiguous_locale`,
+`invalid_preview`, `temporarily_unavailable`;
+[which language you get](visual-editing-bridge.md#which-language-you-get)), media-upload ([§ Upload errors](#upload-errors)),
 version-history (`unauthenticated`, `invalid_id`, `invalid_cursor`,
 `forbidden`, `not_found`, `restore_failed`, `invalid_state_transition`), schema
 (`invalid_format`, `invalid_package`, `invalid_type`), key-rotation

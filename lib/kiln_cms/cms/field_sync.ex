@@ -65,7 +65,10 @@ defmodule KilnCMS.CMS.FieldSync do
   before; `"edit_inline"` (#2283) is left out the same way unless it is `true`, and so is `"deliver_llm"` (#2282); a file with it cannot be imported by a release that predates it): every field carries
   `"width"`, a key such a release refuses as unknown. The same holds, from
   #2432, for `"step"`, `"prefix"` and `"suffix"` (a number's editor options,
-  `null` when unset); a file without them still imports unchanged.
+  `null` when unset); a file without them still imports unchanged. A file
+  with a group or item-type sub-field's `"widget"` set (#2673) cannot be
+  imported by a release that predates it: such a release offers a sub-field no
+  editor input and refuses the widget.
 
   ## Import
 
@@ -79,10 +82,25 @@ defmodule KilnCMS.CMS.FieldSync do
   Importing the same file twice changes nothing the second time.
 
   **Dropping data needs a flag.** A field that is deleted (a rename in the
-  file is a delete plus a create), whose type changes, or that stops being a
-  list while records hold a value under its name is *blocked*: nothing is
-  written unless `allow_data_loss?: true`. The check is one existence query
-  per such field; a link or group sub-field is judged by its parent's key.
+  file is a delete plus a create) or that stops being a list while records hold
+  a value under its name is *blocked*: nothing is written unless
+  `allow_data_loss?: true`. The check is one existence query per such field; a
+  link or group sub-field is judged by its parent's key. A check that fails, or
+  a field whose records can't be found, counts as holding values.
+
+  **A changed type converts the values** (`KilnCMS.CMS.FieldRetype`, #3881). The
+  plan converts them all without storing any, and counts what would be lost:
+
+    * nothing: the change goes ahead without the flag;
+    * something: it is blocked, with the numbers. With `allow_data_loss?: true`
+      the change may lose that much and no more, so an import is refused if
+      there is more to lose by the time it runs. The numbers are part of the
+      `digest/1`: a plan shown with others is stale;
+    * it can't be told (the records can't be reached, or a plugin type's cast
+      fails): an error of the plan, which no flag overrides.
+
+  An import with such a change may hold its transaction as long as the change
+  itself may (`Changes.SyncFieldValues.retype_timeout/0`).
 
   Without `prune?` a field absent from the file is left alone (and listed).
   An admin-defined type the file does not list is archived only with
@@ -97,11 +115,13 @@ defmodule KilnCMS.CMS.FieldSync do
 
   alias KilnCMS.AfterCommit
   alias KilnCMS.CMS
+  alias KilnCMS.CMS.Changes.ClearWidget
   alias KilnCMS.CMS.Changes.SyncFieldValues
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.CMS.FieldDefinition
   alias KilnCMS.CMS.FieldGrantSync
   alias KilnCMS.CMS.FieldSection
+  alias KilnCMS.CMS.FieldValueLock
   alias KilnCMS.CMS.FlexiblePath
   alias KilnCMS.CMS.SectionLayouts
   alias KilnCMS.CMS.TypeDefinition
@@ -125,6 +145,9 @@ defmodule KilnCMS.CMS.FieldSync do
     {"item_types", :flexible}
   ]
   @section_owner_keys ~w(content_type type_definition_id)a
+  # The keys of one entry of `"owners"`: what `export/1` writes and
+  # `parse_owner/2` reads.
+  @document_owner_keys ~w(kind type definition fields sections)
 
   @type report :: map()
 
@@ -163,6 +186,20 @@ defmodule KilnCMS.CMS.FieldSync do
     |> Enum.map(&Atom.to_string/1)
     |> Enum.sort()
   end
+
+  @doc false
+  # The keys of a field that hold its child rows (link fields, sub-fields,
+  # item types), sorted: pinned by `FieldSyncVersionTest` (#2882), since a
+  # reader refuses a field carrying a list it does not know.
+  @spec child_list_keys() :: [String.t()]
+  def child_list_keys, do: @child_lists |> Enum.map(&elem(&1, 0)) |> Enum.sort()
+
+  @doc false
+  # The keys of one owner entry in `"owners"`, sorted: pinned by
+  # `FieldSyncVersionTest` (#2882). Not `@owner_keys`, which names a field's
+  # owner attributes. `parse_owner/2` reads these and ignores any other.
+  @spec document_owner_keys() :: [String.t()]
+  def document_owner_keys, do: Enum.sort(@document_owner_keys)
 
   @doc "The dynamic-type attributes a document carries (strings)."
   @spec type_keys() :: [String.t()]
@@ -319,7 +356,9 @@ defmodule KilnCMS.CMS.FieldSync do
   (archive the admin-defined types the file does not list), `allow_data_loss?:`,
   `expect_digest:` (a `digest/1` of the plan the caller showed; when the plan
   computed now differs, nothing runs and the result is `{:error, :stale}` —
-  how the console screen applies exactly the diff the admin confirmed).
+  how the console screen applies exactly the diff the admin confirmed),
+  `lock_timeout:` (how long to wait for saves and other field changes to finish,
+  in milliseconds; past it the import is an `:error` that says to try again).
   """
   @spec import_doc(map(), keyword()) ::
           {:ok, report()} | {:error, :forbidden | :stale | report()}
@@ -329,11 +368,15 @@ defmodule KilnCMS.CMS.FieldSync do
     prune = {Keyword.get(opts, :prune?, false), Keyword.get(opts, :prune_types?, false)}
     allow? = Keyword.get(opts, :allow_data_loss?, false)
     expect = Keyword.get(opts, :expect_digest)
+    lock_timeout = Keyword.get(opts, :lock_timeout)
 
     with :ok <- authorize(scope) do
       case parse(doc) do
-        {:error, problems} -> {:error, invalid_report(problems, apply?)}
-        {:ok, owners} -> plan_and_run(owners, scope, {apply?, prune, allow?, expect})
+        {:error, problems} ->
+          {:error, invalid_report(problems, apply?)}
+
+        {:ok, owners} ->
+          plan_and_run(owners, scope, {apply?, prune, allow?, expect, lock_timeout})
       end
     end
   end
@@ -343,15 +386,16 @@ defmodule KilnCMS.CMS.FieldSync do
     %{empty_report(apply?) | errors: errors}
   end
 
-  defp plan_and_run(owners, scope, {apply?, prune, allow?, expect}) do
+  defp plan_and_run(owners, scope, {apply?, prune, allow?, expect, lock_timeout}) do
     {ops, errors} = plan(owners, scope, prune)
-    report = %{build_report(ops, apply?) | errors: errors}
+    report = build_report(ops, scope, apply?)
+    report = %{report | errors: errors ++ report.errors}
 
     cond do
       expect != nil and digest(report) != expect -> {:error, :stale}
       report.errors != [] -> {:error, report}
       report.blocked != [] and not allow? -> {:error, report}
-      true -> execute(report, scope, apply?)
+      true -> execute(report, Keyword.put(scope, :lock_timeout, lock_timeout), apply?)
     end
   end
 
@@ -992,14 +1036,17 @@ defmodule KilnCMS.CMS.FieldSync do
 
   # --- report ----------------------------------------------------------------
 
-  defp build_report(ops, apply?) do
-    ops = Enum.map(ops, &guard/1)
+  defp build_report(ops, scope, apply?) do
+    ops = Enum.map(ops, &guard(&1, scope))
     counts = Enum.frequencies_by(ops, & &1.op)
 
     # A deleted parent takes its children along; their own rows are not
     # reported as separate deletions of data.
     blocked =
-      for %{blocked: reason} = op <- ops, reason, do: %{path: op.path, reason: reason}
+      for %{blocked: reason} = op <- ops, reason do
+        # What a type change would lose, for a screen that words it itself.
+        Map.merge(%{path: op.path, reason: reason}, Map.take(op, [:loss]))
+      end
 
     %{
       dry_run?: not apply?,
@@ -1007,13 +1054,60 @@ defmodule KilnCMS.CMS.FieldSync do
       ops: ops,
       counts: counts,
       blocked: blocked,
-      errors: [],
+      errors: for(%{uncounted: reason, path: path} <- ops, do: %{path: path, messages: [reason]}),
       untouched: for(op <- ops, op.op == :untouched, do: op.path)
     }
   end
 
-  # Does this op drop values a record holds?
-  defp guard(op), do: Map.put(op, :blocked, data_loss(op))
+  # Does this op drop values a record holds? A change of type is counted by the
+  # conversion it would run, and carries the numbers as its limits.
+  defp guard(%{kind: :field, op: :update, changes: %{"field_type" => _change}} = op, scope) do
+    from = op.existing
+    to = updated(op, scope)
+
+    # A type the field can't have is refused by the update itself.
+    if to.field_type == from.field_type do
+      Map.put(op, :blocked, data_loss(op))
+    else
+      case SyncFieldValues.loss(from, to) do
+        {:ok, lost} ->
+          limits = %{"remove_at_most" => lost.removed, "rewrite_at_most" => lost.rewritten}
+          loss = Map.take(lost, [:removed, :rewritten, :documents, :trashed])
+          Map.merge(op, %{blocked: retype_loss(lost), limits: limits, loss: loss})
+
+        {:error, reason} ->
+          Map.merge(op, %{
+            blocked: nil,
+            uncounted:
+              "what changing its type does to the stored values can't be told: " <> reason
+          })
+      end
+    end
+  end
+
+  defp guard(op, _scope), do: Map.put(op, :blocked, data_loss(op))
+
+  # The definition the update would store, with everything its changes settle.
+  defp updated(op, scope) do
+    op.existing
+    |> Ash.Changeset.for_update(:update, update_params(op), scope)
+    |> ClearWidget.definition()
+  end
+
+  defp retype_loss(%{removed: 0, rewritten: 0}), do: nil
+
+  defp retype_loss(lost) do
+    losses =
+      [
+        lost.removed > 0 && "remove #{lost.removed} stored value(s) the new type can't hold",
+        lost.rewritten > 0 && "rewrite #{lost.rewritten} that can't be converted back"
+      ]
+      |> Enum.filter(& &1)
+      |> Enum.join(" and ")
+
+    "changing its type would #{losses}, on #{lost.documents} record(s) " <>
+      "(#{lost.trashed} in the trash)"
+  end
 
   # A layout holds no values.
   defp data_loss(%{kind: :section}), do: nil
@@ -1034,9 +1128,6 @@ defmodule KilnCMS.CMS.FieldSync do
 
   defp data_loss(%{op: :update, existing: record, changes: changes}) do
     cond do
-      Map.has_key?(changes, "field_type") and holds_data?(record) ->
-        "changing its type leaves the stored values in the wrong shape"
-
       match?({true, false}, changes["multiple"]) and holds_data?(record) ->
         "it stops being a list, so each record keeps only its first item"
 
@@ -1055,8 +1146,9 @@ defmodule KilnCMS.CMS.FieldSync do
   # Records hold a value under the field's key (a sub-field: under its
   # parent's). An item type, or a sub-field of one (#2282), has no key of its
   # own: its values are inside the items of its flexible field, so it holds
-  # data when an item of the type exists (`FlexiblePath`). An orphaned or
-  # unresolvable owner holds none we can reach.
+  # data when an item of the type exists (`FlexiblePath`). An orphaned owner has
+  # no records. Any other we can't reach or read counts as holding data: "don't
+  # know" must not let a blocked import through as "no data".
   defp holds_data?(record) do
     case item_scope(record) do
       %{} = item_type -> items_stored?(item_type)
@@ -1078,24 +1170,14 @@ defmodule KilnCMS.CMS.FieldSync do
 
   defp item_scope(_record), do: nil
 
-  # Fails closed on a read that failed, like `FlexiblePath.items_exist?/3`: an
-  # unreadable answer must not let a blocked import through as "no data".
   defp items_stored?(item_type) do
-    case FlexiblePath.item_path_detailed(item_type, item_type.org_id) do
-      {:ok, top, steps} ->
-        case SyncFieldValues.target(top) do
-          {:ok, table, filter, params} ->
-            FlexiblePath.items_exist?(table, steps, {filter, params})
-
-          :error ->
-            false
-        end
-
-      {:error, :gone} ->
-        false
-
-      {:error, _unreadable_or_too_deep} ->
-        true
+    with {:ok, top, steps} <- FlexiblePath.item_path(item_type, item_type.org_id),
+         {:orphaned, false} <- {:orphaned, FieldDefinition.orphaned?(top)},
+         {:ok, table, filter, params} <- SyncFieldValues.target(top) do
+      FlexiblePath.items_exist?(table, steps, {filter, params})
+    else
+      {:orphaned, true} -> false
+      :error -> true
     end
   end
 
@@ -1113,12 +1195,12 @@ defmodule KilnCMS.CMS.FieldSync do
             "(working_fields -> 'custom_fields') -> $1 <> 'null'::jsonb))#{filter.(1)})"
 
         case Repo.query(sql, [record.name | params]) do
-          {:ok, %{rows: [[true]]}} -> true
-          _none -> false
+          {:ok, %{rows: [[false]]}} -> false
+          _some_or_unreadable -> true
         end
 
       :error ->
-        false
+        not FieldDefinition.orphaned?(record)
     end
   end
 
@@ -1152,12 +1234,9 @@ defmodule KilnCMS.CMS.FieldSync do
   # --- applying --------------------------------------------------------------
 
   defp execute(report, scope, apply?) do
-    result =
-      AfterCommit.deferring(fn ->
-        Repo.transaction(fn -> in_transaction(report, scope, apply?) end)
-      end)
+    run = fn -> Repo.transaction(fn -> in_transaction(report, scope, apply?) end) end
 
-    case result do
+    case AfterCommit.deferring(fn -> with_time_for(report.ops, run) end) do
       {:ok, _ids} ->
         {:ok, %{report | applied?: true}}
 
@@ -1175,13 +1254,46 @@ defmodule KilnCMS.CMS.FieldSync do
     end
   end
 
+  # The limit of a transaction is that of the outermost one: a type change has
+  # as long in here as on its own.
+  defp with_time_for(ops, fun) do
+    if Enum.any?(ops, &Map.has_key?(&1, :limits)),
+      do: Repo.with_timeout(SyncFieldValues.retype_timeout(), fun),
+      else: fun.()
+  end
+
   defp in_transaction(report, scope, apply?) do
-    case run_ops(report.ops, scope) do
-      {:ok, ids} when apply? -> ids
-      {:ok, _ids} -> Repo.rollback(:dry_run)
+    with :ok <- lock_fields(report.ops, scope),
+         {:ok, ids} <- run_ops(report.ops, scope) do
+      if apply?, do: ids, else: Repo.rollback(:dry_run)
+    else
       {:error, errors} -> Repo.rollback({:errors, errors})
     end
   end
+
+  # Every stored definition this import writes, and the lock of each field whose
+  # values it rewrites, up front and in one order: taken one by one in the
+  # file's order, after rows an earlier field rewrote, they could wait for a
+  # content save or another field change that waits for this import
+  # (`KilnCMS.CMS.FieldValueLock`, "The lock order").
+  defp lock_fields(ops, scope) do
+    written = Enum.filter(ops, &(&1.kind == :field and &1.op in [:update, :delete]))
+    {rewriting, others} = Enum.split_with(written, &rewrites_values?/1)
+
+    opts = [also: Enum.map(others, & &1.existing), timeout: scope[:lock_timeout]]
+
+    case rewriting |> Enum.map(& &1.existing) |> FieldValueLock.lock_fields(opts) do
+      :ok -> :ok
+      {:error, message} -> {:error, [%{path: "document", messages: [message]}]}
+    end
+  end
+
+  # `multiple` may change without the file naming it (`Changes.ClearMultiple`
+  # on a type change).
+  defp rewrites_values?(%{op: :delete}), do: true
+
+  defp rewrites_values?(%{changes: changes}),
+    do: Enum.any?(["name", "field_type", "multiple"], &Map.has_key?(changes, &1))
 
   defp run_ops(ops, scope) do
     # `section_layouts: :deferred`: a field write leaves the layouts alone
@@ -1325,18 +1437,13 @@ defmodule KilnCMS.CMS.FieldSync do
     end
   end
 
-  defp run_op(
-         %{kind: :field, op: :update, existing: record, changes: changes} = op,
-         :fields,
-         ids,
-         opts
-       ) do
-    case changes |> Map.drop(@rules) |> wanted() do
+  defp run_op(%{kind: :field, op: :update, existing: record} = op, :fields, ids, opts) do
+    case Map.drop(op.changes, @rules) do
       empty when empty == %{} ->
         {:ok, Map.put(ids, op.path, record)}
 
-      params ->
-        params = params |> with_widget(op.attrs) |> narrow_held(record, changes)
+      _changes ->
+        params = op |> update_params() |> Map.merge(Map.get(op, :limits, %{}))
 
         with {:ok, field} <- CMS.update_field_definition(record, params, opts) do
           {:ok, Map.put(ids, op.path, field)}
@@ -1394,6 +1501,15 @@ defmodule KilnCMS.CMS.FieldSync do
       _gone ->
         {:ok, ids}
     end
+  end
+
+  # What an update of a field writes in the `:fields` phase; its rules follow.
+  defp update_params(%{existing: record, changes: changes, attrs: attrs}) do
+    changes
+    |> Map.drop(@rules)
+    |> wanted()
+    |> with_widget(attrs)
+    |> narrow_held(record, changes)
   end
 
   defp wanted(changes), do: Map.new(changes, fn {key, {_from, to}} -> {key, to} end)

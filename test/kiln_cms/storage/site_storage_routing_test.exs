@@ -212,9 +212,9 @@ defmodule KilnCMS.Storage.SiteStorageRoutingTest do
   end
 
   # #3066: the variant job retries a site store's failed read and completes
-  # only on its 404. A 403 is what S3 answers for a missing key when the
+  # only on its NoSuchKey. A 403 is what S3 answers for a missing key when the
   # credentials lack ListBucket, so it is not proof the file is gone.
-  test "the variant job retries a site store's refused read and completes on its 404",
+  test "the variant job retries a site store's refused read and completes on its NoSuchKey",
        %{org: org, bucket: bucket} = ctx do
     save!(org)
     {:ok, item} = upload(org, ctx.actor)
@@ -228,7 +228,22 @@ defmodule KilnCMS.Storage.SiteStorageRoutingTest do
     end)
 
     Agent.update(bucket, fn _ -> %{} end)
-    Req.Test.stub(KilnCMS.Storage.S3, fn conn -> Plug.Conn.send_resp(conn, 404, "") end)
+
+    answer = fn body ->
+      Req.Test.stub(KilnCMS.Storage.S3, &Plug.Conn.send_resp(&1, 404, body))
+    end
+
+    # Its bucket is what is missing, or the store doesn't say (#3295).
+    for body <- ["<Error><Code>NoSuchBucket</Code></Error>", ""] do
+      answer.(body)
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert {:error, {:http_error, 404, _}} =
+                 KilnCMS.Media.VariantWorker.perform(%Oban.Job{args: args})
+      end)
+    end
+
+    answer.("<Error><Code>NoSuchKey</Code></Error>")
 
     ExUnit.CaptureLog.capture_log(fn ->
       assert :ok = KilnCMS.Media.VariantWorker.perform(%Oban.Job{args: args})

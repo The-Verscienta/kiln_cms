@@ -260,6 +260,102 @@ defmodule KilnCMS.CMS.TakedownPolicyTest do
     end
   end
 
+  # The policies above judge the record the caller holds, and the workflow
+  # writes keep `lock_version`, so `:update` also writes only a row still in the
+  # state that record was read in (`Changes.StateUnchangedSinceRead`).
+  describe "a record read before someone else changed its state" do
+    @dates [unpublish_at: :in_two_days, expiry_action: :archive]
+
+    for {field, value} <- @dates do
+      test "#{field}: refused as stale once it is published", ctx do
+        held = CMS.create_post!(post_attrs(), opts(ctx, ctx.editor))
+        live = CMS.publish_post!(held, %{}, opts(ctx, ctx.admin))
+        attrs = %{unquote(field) => value(unquote(value))}
+
+        assert {:error, %Ash.Error.Forbidden{}} =
+                 CMS.update_post(reload(ctx, live), attrs, opts(ctx, ctx.editor))
+
+        assert_stale(CMS.update_post(held, attrs, opts(ctx, ctx.editor)))
+        assert Map.get(reload(ctx, live), unquote(field)) == Map.get(live, unquote(field))
+      end
+
+      test "#{field}: refused as stale once it is scheduled", ctx do
+        held = CMS.create_post!(post_attrs(), opts(ctx, ctx.editor))
+        scheduled = CMS.update_post!(held, %{scheduled_at: in_days(1)}, opts(ctx, ctx.admin))
+        attrs = %{unquote(field) => value(unquote(value))}
+
+        assert {:error, %Ash.Error.Forbidden{}} =
+                 CMS.update_post(reload(ctx, scheduled), attrs, opts(ctx, ctx.editor))
+
+        assert_stale(CMS.update_post(held, attrs, opts(ctx, ctx.editor)))
+        assert Map.get(reload(ctx, held), unquote(field)) == Map.get(held, unquote(field))
+      end
+
+      test "#{field}: a bulk update refuses it too", ctx do
+        held = CMS.create_post!(post_attrs(), opts(ctx, ctx.editor))
+        live = CMS.publish_post!(held, %{}, opts(ctx, ctx.admin))
+        attrs = %{unquote(field) => value(unquote(value))}
+
+        assert %Ash.BulkResult{status: :error, errors: [%Ash.Error.Forbidden{} | _]} =
+                 bulk_update([live], attrs, ctx)
+
+        # A bulk update leaves out a row its filter misses, which the APIs
+        # answer as not found.
+        assert %Ash.BulkResult{status: :success, records: []} =
+                 bulk_update([held], attrs, ctx)
+
+        assert Map.get(reload(ctx, live), unquote(field)) == Map.get(live, unquote(field))
+      end
+
+      test "#{field}: refused as stale on an entry of an admin-defined type", ctx do
+        held = entry!(ctx)
+        live = CMS.publish_entry!(held, %{}, opts(ctx, ctx.admin))
+        attrs = %{unquote(field) => value(unquote(value))}
+
+        assert_stale(CMS.update_entry(held, attrs, opts(ctx, ctx.editor)))
+
+        stored = CMS.get_entry!(held.id, opts(ctx, ctx.admin))
+        assert Map.get(stored, unquote(field)) == Map.get(live, unquote(field))
+      end
+    end
+
+    # The rule is about the row, not the date: the same write judged the state
+    # to re-fire a live page, announce it and leave a redirect.
+    test "any edit is refused, an admin's included, and goes through on a fresh read", ctx do
+      held = post!(ctx)
+      live = CMS.publish_post!(held, %{}, opts(ctx, ctx.admin))
+
+      for actor <- [ctx.editor, ctx.admin] do
+        assert_stale(CMS.update_post(held, %{title: "From the old copy"}, opts(ctx, actor)))
+      end
+
+      assert reload(ctx, live).title == held.title
+
+      assert {:ok, %{unpublish_at: %DateTime{}}} =
+               CMS.update_post(
+                 reload(ctx, live),
+                 %{unpublish_at: in_days(2)},
+                 opts(ctx, ctx.admin)
+               )
+    end
+
+    test "a live copy is refused once the record is unpublished", ctx do
+      held = published!(ctx)
+      CMS.unpublish_post!(held, %{}, opts(ctx, ctx.admin))
+
+      assert_stale(CMS.update_post(held, %{title: "Late"}, opts(ctx, ctx.editor)))
+    end
+
+    test "an edit in the state it was read in is unaffected", ctx do
+      in_review = ctx |> post!() |> CMS.submit_post_for_review!(%{}, opts(ctx, ctx.admin))
+
+      for record <- [post!(ctx), in_review, published!(ctx), scheduled!(ctx)] do
+        assert {:ok, %{title: "Edited"}} =
+                 CMS.update_post(record, %{title: "Edited"}, opts(ctx, ctx.editor))
+      end
+    end
+  end
+
   # API keys run on the default org, where they are minted.
   describe "API keys" do
     @tag :console_host_declared
@@ -311,6 +407,46 @@ defmodule KilnCMS.CMS.TakedownPolicyTest do
   # publish permission).
   defp scheduled!(ctx, attrs \\ %{}),
     do: post!(ctx, Map.put(attrs, :scheduled_at, in_days(1)))
+
+  defp entry!(ctx) do
+    type =
+      CMS.create_type_definition!(
+        %{
+          name: "notice_#{System.unique_integer([:positive])}",
+          label: "Notice",
+          icon: "hero-bell"
+        },
+        opts(ctx, ctx.admin)
+      )
+
+    CMS.create_entry!(
+      %{type_definition_id: type.id, title: "Notice", slug: "notice"},
+      opts(ctx, ctx.admin)
+    )
+  end
+
+  # The path an API update takes.
+  defp bulk_update(records, attrs, ctx) do
+    Ash.bulk_update(
+      records,
+      :update,
+      attrs,
+      opts(ctx, ctx.editor) ++
+        [strategy: [:atomic, :stream], return_errors?: true, return_records?: true]
+    )
+  end
+
+  defp value(:in_two_days), do: in_days(2)
+  defp value(value), do: value
+
+  defp assert_stale(result) do
+    assert {:error, error} = result
+
+    assert Enum.any?(
+             Ash.Error.to_error_class(error).errors,
+             &match?(%Ash.Error.Changes.StaleRecord{}, &1)
+           )
+  end
 
   defp reload(ctx, record), do: CMS.get_post!(record.id, opts(ctx, ctx.admin))
 

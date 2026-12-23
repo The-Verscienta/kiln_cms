@@ -111,6 +111,19 @@ the document are told about the save, as they are about each other's.
   shares the field across languages (edit it on the original), or when you
   can't edit the document at all (*Read-only for you*).
 
+### If your temporary role ends while you are editing
+
+The table stays open if it has unsaved edits and your own role may still edit
+this content type. Your edits stay in the rows and fields you may still change;
+the others go. A row someone saved meanwhile is marked as changed. Check the
+rows that are left and click **Save changes**. If your own role can't edit the
+type, the page closes and the unsaved edits are lost.
+
+If you see *We can't check your access right now. Nothing is being saved until
+we can, so keep this page open.*, wait until it has gone before you type or
+save: what you type meanwhile is not taken in. See
+[What happens to an open page when a temporary role ends](account-administration.md#what-happens-to-an-open-page-when-a-temporary-role-ends).
+
 ### Suggest with AI
 
 When [drafting](#drafting-optional) is configured for the site, each row has
@@ -167,7 +180,7 @@ save the type, not discovered in a search result:
 | `[category]` | The category's **name** (not its slug) |
 | `[site-name]` | Your site name, from white-label branding |
 | `[yyyy]` `[mm]` `[dd]` | Publish date, else scheduled date, else created |
-| `[field:<name>]` | A custom field's value, as written |
+| `[field:<name>]` | A custom field's value, as written: text or a number. A list field expands to nothing here |
 
 Unlike a slug, nothing is slugified: this is prose, and the separators are
 whatever you typed between the brackets. A token that expands to nothing takes
@@ -799,7 +812,8 @@ straight onto the site, and when a live page is **unpublished**, **archived**
 or **trashed**, so the engines learn it is gone. Scheduled publishes and
 content releases count the same way. The URL is the one `/sitemap.xml` lists:
 the page's path alias when it has one, under `/<locale>` for a non-default
-locale.
+locale. For a page taken down it is the address the page was live at, even when
+a saved draft had moved it elsewhere.
 
 These are never submitted:
 
@@ -1042,10 +1056,135 @@ redirect? The old URL will 404." An editor who may edit the target record can
 also delete its redirects from the content editor, under **Redirects to this
 address**.
 
-To add many at once, for example after a migration, use the API:
-`POST /api/json/redirects` or the GraphQL `createRedirect` mutation, with an
-admin's `:read_write` key
+To add many at once, for example after a migration, import a CSV file (below)
+or use the API: `POST /api/json/redirects` or the GraphQL `createRedirect`
+mutation, with an admin's `:read_write` key
 ([json-api.md → Managing redirects](json-api.md#managing-redirects)).
+
+### Export and import redirects as CSV
+
+The **Import and export** panel on the **Redirects** tab moves redirects in
+and out as a spreadsheet. You need to be an **admin**, for both directions.
+
+The file has these four columns. The header row must name all of them, in any
+order:
+
+```csv
+path,locale,target_type,target_slug
+/2019/05/old-post,en,post,new-post
+/about-us,en,page,about
+```
+
+- `path` is the old address, starting with `/`.
+- `locale` is the locale the old address was served in. Left empty, it is the
+  site's default locale.
+- `target_type` is the content type's name (`page`, `post`, or one of your own
+  types), and `target_slug` the slug of the record to send visitors to. The
+  record is looked up by that slug **in the row's locale**, in any state: a
+  draft is accepted and starts redirecting once it is published. The file
+  names records by slug, not by id, so a file exported from staging imports
+  into production.
+
+To export, click **Export CSV**. The download lists every redirect of the
+site, the ones Kiln added when a slug was renamed as well as the manual ones,
+sorted by path. One file holds at most 100,000 redirects; past that the
+download is refused rather than cut short. A redirect whose target record no
+longer exists is listed with an empty `target_slug`, which an import of that
+file reports as refused.
+A redirect added over the API whose target is in another locale than the
+redirect itself is refused on import too, because the import looks the slug
+up in the row's locale. Either way the existing redirect stays as it is.
+
+To import:
+
+1. Under **Redirects file**, choose a `.csv` file of at most 1 MB and 2,000
+   rows. Split a larger list into several files.
+2. Click **Preview import**. Nothing is written yet. The preview counts the
+   rows that are **New**, would **Repoint** an existing redirect, are
+   **Unchanged**, or are **Refused**, and lists the new, repointed and
+   refused rows, refused ones first, each with its row number (the header is
+   row 1, as in a spreadsheet) and, for a refused row, the reason. It shows
+   the first 200 and says how many more there are; the counts cover them all.
+3. Click **Import N redirects** to write them, or **Cancel**. The rows are
+   checked again against the site as it is at that moment, then written one by
+   one. Refused rows are skipped and the others are written; the flash says
+   "Import finished: 12 added, 3 repointed, 1 refused." and the **Last import**
+   list keeps the refused rows' reasons on screen.
+
+An import only adds or repoints. A row whose path and locale already redirect
+replaces that redirect's target, the same as **Add redirect** and the API.
+Nothing is deleted: a redirect the file doesn't list stays. Paths that the
+import makes work leave the **404s** list.
+
+A cell that starts with `=`, `+`, `-` or `@` is written with a leading `'` in
+the export, so a spreadsheet application never runs it as a formula; the
+import removes that `'` again. Exporting and importing records no security
+event: redirects are public, served to anyone who requests the old URL.
+
+Problems with a whole file stop it before any row is looked at: "The first row
+must name the columns path, locale, target_type, target_slug." (the header is
+missing or misspelled), "The file is not UTF-8 text." (save it as **CSV
+UTF-8**), "The file is not valid CSV: a quoted cell is never closed." (a cut-off
+or hand-edited file), and "The file has more than 2000 redirects. Split it into
+smaller files." A refused row gives one of these reasons, besides the path problems listed under *What
+can go wrong* below:
+
+- **"Expected 4 cells, found 3."**: the row has a missing or extra comma.
+- **"“fr” is not a locale of this site."**: the locale isn't one the site
+  serves.
+- **"“recipe” is not a content type of this site."**
+- **"No post with the slug “new-post” in locale en."**: check the slug and
+  the locale. The record must belong to this site.
+- **"The target slug is empty."**: often a row Kiln exported for a redirect
+  whose record is gone. Name another record, or delete the row.
+- **"Same path and locale as row 4."**: the file lists that redirect twice.
+  The first row is used.
+- **"You don't have permission to add redirects."**: your account stopped
+  being an admin after you opened the page.
+
+### What redirects do today
+
+For reference, what Kiln's redirects cover, and what they don't yet:
+
+- **Automatic redirects on rename.** Changing the address of a published record
+  (its slug, or a `path_alias` added, changed or removed) adds a redirect from
+  the old address. Changing an unpublished record adds none: nothing public
+  lived there.
+- **Redirects follow the record.** A redirect stores the record, not a
+  destination URL, and delivery looks up the record's current address on each
+  request (its `path_alias` when it has one). Renaming a record again never
+  produces a chain of redirects, and a redirect at an unpublished or deleted
+  record stops answering: the old address returns 404. The **Redirects** tab
+  badges those rows **unpublished** or **target missing** so you can prune
+  them.
+- **One redirect per path and locale.** Writing a second one for the same
+  path, by any route, replaces the first.
+- **Where they are managed.** The **Redirects** tab, CSV import and export,
+  the content editor (an editor who may edit a record can delete the redirects
+  to it), the JSON:API (`/api/json/redirects`) and GraphQL. Static-site
+  builders can read the list from the JSON:API; a live frontend asks
+  `GET /api/resolve`.
+- **The 404 list** (the **404s** tab) counts the addresses nothing on the site
+  could serve, most-requested first, with a **Create redirect** shortcut on
+  each row. It stores the path, the locale and the counts only, never an IP
+  address or user agent. Rows are dropped after a retention period, the list
+  is capped per site, and paths that look like vulnerability probing are left
+  out.
+- **The 404 list and scanner blocking share one funnel.** The same delivery
+  404 that is counted on the **404s** tab also feeds scanner blocking
+  ([`KILN_SCANNER_BLOCKING`](ip-blocking.md), off by default), and only
+  after the redirect table has missed, so an address with a redirect is never
+  counted by either.
+
+Not available yet:
+
+- **Hit counts.** A redirect doesn't record how often it is used or when it
+  was last hit, so you can't yet tell which ones are safe to delete.
+- **Pattern redirects.** Every redirect matches one exact path. A rule for a
+  whole old section (`/2019/*`) or a regular expression isn't supported; list
+  each address, for example with a CSV import.
+- **Redirects to a URL.** A redirect always lands on a record of this site,
+  never on an arbitrary path or another domain.
 
 What can go wrong:
 

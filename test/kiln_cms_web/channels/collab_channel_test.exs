@@ -9,6 +9,8 @@ defmodule KilnCMSWeb.CollabChannelTest do
   # server runs in its own process (shared sandbox).
   use KilnCMS.DataCase, async: false
 
+  import KilnCMS.AdminAllowlistFixtures
+
   import Phoenix.ChannelTest
   import KilnCMS.OrgFixtures
 
@@ -441,7 +443,7 @@ defmodule KilnCMSWeb.CollabChannelTest do
       channel = joined.channel_pid
 
       # Saved by an admin elsewhere; the room's address is not on it.
-      CMS.save_site_admin_allowlist!(%{cidrs: ["198.51.100.0/24"]},
+      apply_admin_allowlist!(%{cidrs: ["198.51.100.0/24"]},
         actor: actor,
         tenant: KilnCMS.Accounts.default_org_id(),
         context: %{client_ip: {198, 51, 100, 1}}

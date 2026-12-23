@@ -12,7 +12,14 @@ defmodule KilnCMS.Accounts.User do
     # `SecondFactorHoldExtension` carries no DSL of its own: it is the
     # compile-time pin on the `tokens` settings below that the two-factor hold
     # (#742) depends on. See `KilnCMS.Accounts.Verifiers.SecondFactorHoldContract`.
-    extensions: [AshAuthentication, AshOban, KilnCMS.Accounts.SecondFactorHoldExtension]
+    # `OperatorSso.Extension` has none either: it points the `:sso` strategy
+    # below at `KilnCMS.Accounts.OperatorSso.Strategy` (#4002).
+    extensions: [
+      AshAuthentication,
+      AshOban,
+      KilnCMS.Accounts.SecondFactorHoldExtension,
+      KilnCMS.Accounts.OperatorSso.Extension
+    ]
 
   # The remember-me cookie's name, which is `__Host-`-prefixed exactly when the
   # session cookie is (#699). Resolved here rather than written as a literal
@@ -145,13 +152,19 @@ defmodule KilnCMS.Accounts.User do
       # button and exposes no OAuth routes; flip `config :kiln_cms, :sso_oidc,
       # enabled: true` (+ the OIDC_* env in runtime.exs) and recompile to
       # enable. Settings resolve at request time via SsoSecrets, so
-      # credentials stay out of the build. See docs/sso.md.
+      # credentials stay out of the build. See docs/sso.md. The algorithm its
+      # ID tokens must be signed with is `KilnCMS.Accounts.OperatorSso`'s.
       if Application.compile_env(:kiln_cms, [:sso_oidc, :enabled], false) do
         oidc :sso do
           client_id KilnCMS.Accounts.SsoSecrets
           client_secret KilnCMS.Accounts.SsoSecrets
           base_url KilnCMS.Accounts.SsoSecrets
           redirect_uri KilnCMS.Accounts.SsoSecrets
+          # PKCE (S256), beside the `state` and `nonce` the strategy always
+          # sends: an authorization code is worth nothing without the verifier
+          # in this browser's session. A provider that doesn't support PKCE
+          # ignores the two parameters (RFC 6749, section 3.1).
+          code_verifier true
           # Stable linking by the provider's iss/sub — after the first
           # (verified-email) link, sign-in matches the stored identity, not
           # the email claim.
@@ -434,7 +447,8 @@ defmodule KilnCMS.Accounts.User do
       # Every socket authorizes once, at connect and join, and never again — so
       # a demotion or a narrowed scope left the live ones holding the grant they
       # had (#675). Dropping them makes the next message prove it again.
-      change {KilnCMS.Accounts.Changes.EvictSessions, reason: :access_changed}
+      change {KilnCMS.Accounts.Changes.EvictSessions,
+              reason: :access_changed, after_commit?: true}
 
       # Audit log (#2241), in the transaction: a raised or lowered role.
       change KilnCMS.Security.Changes.RecordRoleChange
@@ -459,7 +473,8 @@ defmodule KilnCMS.Accounts.User do
       # Both directions matter (#675). Revoking early narrows a live socket's
       # grant; granting widens it, and a socket authorized a moment ago would
       # otherwise keep the old tier until it happened to reconnect.
-      change {KilnCMS.Accounts.Changes.EvictSessions, reason: :role_grant_changed}
+      change {KilnCMS.Accounts.Changes.EvictSessions,
+              reason: :role_grant_changed, after_commit?: true}
 
       # Audit log (#2241), in the transaction: an elevation granted or revoked.
       change KilnCMS.Security.Changes.RecordElevation
@@ -478,7 +493,10 @@ defmodule KilnCMS.Accounts.User do
       validate KilnCMS.Accounts.Validations.StandingAdminOnly
       change set_attribute(:granted_role, nil)
       change set_attribute(:granted_role_expires_at, nil)
-      change {KilnCMS.Accounts.Changes.EvictSessions, reason: :role_grant_changed}
+
+      change {KilnCMS.Accounts.Changes.EvictSessions,
+              reason: :role_grant_changed, after_commit?: true}
+
       change KilnCMS.Security.Changes.RecordElevation
     end
 
@@ -492,7 +510,9 @@ defmodule KilnCMS.Accounts.User do
       require_atomic? false
       change set_attribute(:granted_role, nil)
       change set_attribute(:granted_role_expires_at, nil)
-      change {KilnCMS.Accounts.Changes.EvictSessions, reason: :role_grant_expired}
+
+      change {KilnCMS.Accounts.Changes.EvictSessions,
+              reason: :role_grant_expired, after_commit?: true}
     end
 
     # Send an account a password-reset link on an operator's behalf. Separate
@@ -556,7 +576,7 @@ defmodule KilnCMS.Accounts.User do
 
       # The erasure revokes tokens, which stops new connections; the live ones
       # had to be dropped too (#675).
-      change {KilnCMS.Accounts.Changes.EvictSessions, reason: :anonymized}
+      change {KilnCMS.Accounts.Changes.EvictSessions, reason: :anonymized, after_commit?: true}
 
       # The scrubbed name was the byline of everything this user authored (#2765).
       change KilnCMS.Accounts.Changes.BustAuthorPayloads
@@ -873,9 +893,10 @@ defmodule KilnCMS.Accounts.User do
       # mailed (#2255). AFTER the hash, so a known address pays for bcrypt too.
       change KilnCMS.Accounts.Changes.RefuseExistingAddress
 
-      # On a site that requires approval (#2251), a `:pending` membership on the
-      # site registered on, in this transaction. Its setting is read before the
-      # transaction and an unreadable one refuses the registration.
+      # The membership on the site registered on, in this transaction (ADR
+      # 0118): `:pending` when the site requires approval (#2251), a viewer
+      # otherwise. The setting is read before the transaction and an unreadable
+      # one refuses the registration.
       change KilnCMS.Accounts.Changes.QueueRegistration
 
       # Generates an authentication token for the user

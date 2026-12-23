@@ -28,7 +28,7 @@ config :kiln_cms, Oban,
   # can't starve transactional :mail.
   # Inbound payment webhooks get :billing so a provider redelivery backfill can't
   # starve anything else, and so an entitlement grant is never queued behind a
-  # newsletter blast (total worker concurrency is now ~40 — size POOL_SIZE
+  # newsletter blast (total worker concurrency is now 60 — size POOL_SIZE
   # accordingly).
   queues: [
     firing: 5,
@@ -87,6 +87,16 @@ config :kiln_cms, Oban,
     # instance-wide. Its own queue: a node of the previous release doesn't
     # have the worker.
     backup_operations: 3,
+    # Read-back checks of consumers' pages (#3951, `KilnCMS.Readback`). Narrow
+    # like `link_check`: every job is a request to somebody else's server,
+    # paced per host, and a stopped one holds its slot for up to 30 seconds.
+    # Its own queue: a node of the previous release doesn't have the workers.
+    readback: 3,
+    # The media derive sweep (#3295, `KilnCMS.Media.DeriveSweepWorker`), which
+    # probes each store and so can wait on one that hangs. Not `media`, whose
+    # few slots uploads need, and new because a node of the previous release
+    # doesn't have the worker.
+    media_maintenance: 1,
     default: 10
   ],
   repo: KilnCMS.Repo,
@@ -742,7 +752,7 @@ config :kiln_cms, :stranded_release_item_sweep_on_boot, true
 # no SSO strategy is compiled — no sign-in button, no OAuth routes, zero
 # surface. To enable: set `enabled: true` here (or in a deploy overlay),
 # recompile, and provide OIDC_CLIENT_ID / OIDC_CLIENT_SECRET / OIDC_ISSUER /
-# OIDC_REDIRECT_URI at runtime (read in runtime.exs). See docs/sso.md.
+# OIDC_REDIRECT_URI at runtime. OIDC_LABEL and OIDC_ID_TOKEN_ALG: docs/sso.md.
 config :kiln_cms, :sso_oidc, enabled: false
 
 # Content locales. Content is modelled per-locale (unique [slug, locale]); the
@@ -1177,6 +1187,12 @@ config :kiln_cms, :private_args_scrub_cron, "50 4 * * *"
 # turns it off. Down here for the same line-anchor reason as the entry above.
 config :kiln_cms, :form_retention_cron, "40 3 * * *"
 
+# Registration expiry (#2515, `KilnCMS.Accounts.Registrations.ExpiryWorker`):
+# turns away registrations still unconfirmed after a site's
+# `expire_unconfirmed_after_days`, daily. `false` turns it off. Down here for
+# the same line-anchor reason as the entry above.
+config :kiln_cms, :registration_expiry_cron, "20 4 * * *"
+
 # Billing webhook event retention (#3303, `KilnCMS.Billing.WebhookEventPurgeWorker`):
 # deletes settled provider webhook events past their retention
 # (`KILN_BILLING_WEBHOOK_EVENT_RETENTION_DAYS`, 30 by default) daily, off-peak.
@@ -1185,9 +1201,18 @@ config :kiln_cms, :form_retention_cron, "40 3 * * *"
 config :kiln_cms, :billing_webhook_purge_cron, "50 3 * * *"
 
 # Billing membership reconcile (#3304, `KilnCMS.Billing.ReconcileWorker`): asks
-# the payment provider for each paid membership whose period ended a day ago
-# with no update, and applies what it reports. Hourly. `false` turns it off.
+# the payment provider about memberships whose events were probably lost, and
+# applies what it reports. Hourly. `false` turns it off.
 config :kiln_cms, :billing_reconcile_cron, "25 * * * *"
+
+# Read-back checks (#3951, `KilnCMS.Readback.SweepWorker`): picks up the ones
+# nobody is looking after, every 10 minutes. Makes no outbound request.
+config :kiln_cms, :readback_sweep_cron, "*/10 * * * *"
+
+# Media derivation left outstanding by a storage outage (#3295,
+# `KilnCMS.Media.DeriveSweepWorker`): hourly, asks again for the poster,
+# duration or variants of items whose job gave up. `false` turns it off.
+config :kiln_cms, :media_derive_sweep_cron, "35 * * * *"
 
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.

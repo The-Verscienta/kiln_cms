@@ -275,10 +275,29 @@ defmodule KilnCMS.Reporting.ViewsTest do
   end
 
   describe "off-type values after a retype" do
+    # A retype converts or removes the values (#3881), so one of the wrong type
+    # is left only by a retype that ran before it did.
+    defp retype_leaving_value!(definition, %{admin: admin}) do
+      %{rows: rows} =
+        KilnCMS.Repo.query!(
+          "SELECT id, custom_fields -> $1::text FROM pages WHERE custom_fields ? $1::text",
+          [definition.name]
+        )
+
+      CMS.update_field_definition!(
+        definition,
+        %{field_type: :integer, remove_at_most: length(rows)},
+        actor: admin
+      )
+
+      for [id, value] <- rows,
+          do: inject!("pages", Ecto.UUID.load!(id), %{definition.name => value})
+    end
+
     test "a numeric cast over the long view errors without naming a private value", ctx do
       %{admin: admin, role: role, needles: needles} = ctx
       motto = ctx.defs["motto"]
-      CMS.update_field_definition!(motto, %{field_type: :integer}, actor: admin)
+      retype_leaving_value!(motto, ctx)
 
       # The old string stays in the record; the cast of it is the analyst's
       # error, and the private strings (also not numbers) must not be reachable
@@ -301,7 +320,7 @@ defmodule KilnCMS.Reporting.ViewsTest do
     test "the wide view still lists the retyped field's stored value", ctx do
       %{admin: admin, role: role} = ctx
       motto = ctx.defs["motto"]
-      CMS.update_field_definition!(motto, %{field_type: :integer}, actor: admin)
+      retype_leaving_value!(motto, ctx)
 
       assert ReportingRole.dump(role)["pages"] =~ @motto
     end
@@ -553,7 +572,19 @@ defmodule KilnCMS.Reporting.ViewsTest do
       ref = field!(admin, %{name: "see", field_type: :reference, target_type: "page"})
       page!(admin, %{"see" => target.id})
 
-      CMS.update_field_definition!(ref, %{field_type: :string, target_type: nil}, actor: admin)
+      # Removed by the retype itself (#3881), so put back as an older one left it.
+      %{rows: [[id, snapshot]]} =
+        KilnCMS.Repo.query!(
+          "SELECT id, custom_fields -> 'see' FROM pages WHERE custom_fields ? 'see'"
+        )
+
+      CMS.update_field_definition!(
+        ref,
+        %{field_type: :string, target_type: nil, remove_at_most: 1},
+        actor: admin
+      )
+
+      inject!("pages", Ecto.UUID.load!(id), %{"see" => snapshot})
 
       assert [] == ReportingRole.leaks(role, [@draft_title, @draft_slug])
     end

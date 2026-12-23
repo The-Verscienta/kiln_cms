@@ -1821,6 +1821,27 @@ defmodule KilnCMSWeb.EditorLiveTest do
       refute render(lv) =~ "ring-warning"
     end
 
+    # What the page sends again after a reconnect is not the person typing.
+    test "a change takes a lapsed lock again, one sent again by the page does not",
+         %{conn: conn} do
+      page = draft_page()
+      user = authed_user(:editor)
+      {:ok, lv, _html} = conn |> log_in(user) |> live(~p"/editor/content/page/#{page.id}")
+      lv |> element(~s(input[name="form[title]"])) |> render_focus()
+
+      topic = Presence.topic("page", page.id)
+      KilnCMS.Collab.FieldLock.release(topic, "title", lv.pid)
+      change = %{"_target" => ["form", "title"], "form" => %{"title" => "Typed"}}
+      held = fn -> Map.has_key?(:sys.get_state(lv.pid).socket.assigns.field_locks, "title") end
+
+      KilnCMS.Test.Eventually.eventually(fn -> not held.() end)
+      render_hook(lv, "validate", Map.put(change, "_resent", "true"))
+      refute Map.has_key?(KilnCMS.Collab.FieldLock.locks(topic), "title")
+
+      render_hook(lv, "validate", change)
+      KilnCMS.Test.Eventually.eventually(held)
+    end
+
     test "clicking a locked field opens the takeover dialog with the activity line",
          %{conn: conn} do
       page = draft_page()
@@ -3925,8 +3946,8 @@ defmodule KilnCMSWeb.EditorLiveTest do
     end
 
     # The select is named outside the `form[...]` namespace so it stays out of
-    # the content changeset, the way the nameless sibling inputs do. If it ever
-    # lands inside it, the level would be cast as a content attribute.
+    # the content changeset, the way its sibling inputs are. If it ever lands
+    # inside it, the level would be cast as a content attribute.
     test "the level select does not enter the content form's params", %{conn: conn} do
       page = draft_page(%{blocks: []})
 

@@ -48,7 +48,10 @@ defmodule KilnCMSWeb.InboxLive do
     {:ok,
      socket
      |> assign(:page_title, gettext("Inbox"))
-     |> assign(:filter, :all)}
+     |> assign(:filter, :all)
+     # The console this page is read on, which a row's link is compared
+     # against (`Link.destination/2`): the same URI the bell compares.
+     |> assign(:host_uri, socket.host_uri)}
   end
 
   @impl true
@@ -225,7 +228,11 @@ defmodule KilnCMSWeb.InboxLive do
           </:action>
         </.empty_state>
         <div :if={@notifications != []} class="card divide-y divide-base-content/10">
-          <.row :for={notification <- @notifications} notification={notification} />
+          <.row
+            :for={notification <- @notifications}
+            notification={notification}
+            host_uri={@host_uri}
+          />
         </div>
       </div>
     </Layouts.console>
@@ -234,10 +241,22 @@ defmodule KilnCMSWeb.InboxLive do
 
   attr :notification, :map, required: true
 
+  attr :host_uri, :any,
+    required: true,
+    doc: "the page's `socket.host_uri`, for `Link.destination/2`"
+
   # The whole row is the link, with the read toggle beside it rather than
   # inside it: a button nested in an anchor is not a control any assistive
   # technology can describe, and clicking "mark unread" must not also navigate.
   defp row(assigns) do
+    # A row on this same console navigates live; one on another console (a
+    # registration notice read on another site's host) is a full page load.
+    assigns =
+      case Link.destination(assigns.notification, assigns.host_uri) do
+        {:navigate, path} -> assign(assigns, navigate: path, href: nil)
+        {:external, url} -> assign(assigns, navigate: nil, href: url)
+      end
+
     ~H"""
     <div class={[
       "flex items-start gap-3 p-4",
@@ -252,8 +271,8 @@ defmodule KilnCMSWeb.InboxLive do
       ></span>
 
       <.link
-        navigate={!Link.external_url(@notification) && Link.editor_path(@notification)}
-        href={Link.external_url(@notification)}
+        navigate={@navigate}
+        href={@href}
         class="min-w-0 flex-1 space-y-0.5"
       >
         <p class="flex flex-wrap items-baseline gap-x-2">

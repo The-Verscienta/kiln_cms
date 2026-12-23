@@ -24,6 +24,8 @@ defmodule KilnCMS.Firing.PointInTime do
   """
   require Ash.Query
 
+  alias KilnCMS.CMS.PrivateFields
+  alias KilnCMS.CMS.VersionSnapshot
   alias KilnCMS.Firing.Engine
 
   @publish_actions [:publish, :publish_scheduled]
@@ -112,8 +114,8 @@ defmodule KilnCMS.Firing.PointInTime do
 
     # The dynamic-type scope reads the type off the SOURCE row, not the version
     # `changes` map: `type_definition_id` only appears in the create version's
-    # diff, so a publish/unpublish row carries no type at all. The source row is
-    # the authority anyway — a document cannot change type.
+    # diff, so a publish/unpublish row carries no type at all. An entry that has
+    # changed type since is therefore listed under the type it has now.
     #
     # The clause is omitted entirely for compiled types rather than guarded by a
     # nil bind: Postgres validates column references at parse time, so
@@ -298,22 +300,33 @@ defmodule KilnCMS.Firing.PointInTime do
     # the in-memory re-fire stays in the right tenant.
     with {:ok, published_at} <- last_transition(version_module, id, as_of, org_id),
          true <- public_then?(version_module, id, as_of, org_id) || {:error, :not_public} do
+      history = VersionSnapshot.history(version_module, id, published_at, history_opts(org_id))
+      stored_at = VersionSnapshot.changed_at(history, "custom_fields") || published_at
+
       {:ok, artifacts} =
-        version_module
-        |> replay(id, published_at, org_id)
+        history
+        |> VersionSnapshot.merge()
+        |> judge_by_type_then(history, stored_at, {version_module, id, org_id})
         |> build_document(resource, id, org_id)
         # `:as_stored` — the replayed `custom_fields` are what this document
         # actually carried at `as_of`. Recomputing them would derive from
         # today's formulas, and projecting onto today's field definitions
-        # would add fields defined since and drop fields since deleted, making
-        # the historical artifact assert values that were never live then.
+        # would lose a field renamed since, making the historical artifact
+        # assert values that were never live then. Today's definitions decide
+        # only what an anonymous reader may be shown of them
+        # (`KilnCMS.CMS.PrivateFields.drop_from_snapshot/4`).
         # `fragments: as_of` for the same reason (#917). `Fragments.expand/3`
         # otherwise reads the target's *current* published blocks, so a
         # historical read returned the fragment as edited today — or an empty
         # `blocks` array where the content was, if the target has since been
         # unpublished or gated. Both are silent wrong answers on the one
         # endpoint whose entire promise is "what did this say on…".
-        |> Engine.fire(mode: :preview, custom_fields: :as_stored, fragments: as_of)
+        |> Engine.fire(
+          mode: :preview,
+          custom_fields: :as_stored,
+          stored_at: stored_at,
+          fragments: as_of
+        )
 
       {:ok, Map.fetch!(artifacts, surface), published_at}
     end
@@ -387,7 +400,7 @@ defmodule KilnCMS.Firing.PointInTime do
 
     with true <- still_exists?(resource, id, org_id),
          {:ok, published_at} <- last_transition(version_module, id, as_of, org_id) do
-      {:ok, replay(version_module, id, published_at, org_id)}
+      {:ok, VersionSnapshot.at_time(version_module, id, published_at, history_opts(org_id))}
     else
       _absent -> :absent
     end
@@ -397,7 +410,7 @@ defmodule KilnCMS.Firing.PointInTime do
     _error -> :absent
   end
 
-  # Reconstruct the full attribute state at `up_to` by merging every version's
+  # Reconstructing the full attribute state at a moment merges every version's
   # `changes` in chronological order (`:changes_only` tracking).
   #
   # `KilnCMS.CMS.VersionSnapshot` owns that fold, and this used to carry its own
@@ -411,16 +424,40 @@ defmodule KilnCMS.Firing.PointInTime do
   # The file already knew timestamps aren't unique: `last_transition/4` tiebreaks
   # on `id`, and `title_slug_at/3`'s raw SQL orders `version_inserted_at ASC, id
   # ASC`. Only the Elixir fold missed it.
-  defp replay(version_module, id, up_to, org_id) do
+  defp history_opts(org_id) do
     # authorize?: false — a version-table read, as in `last_transition/4` (a
     # system grant there would hand every system caller the whole editorial
     # history), and the caller has already established that the document was
     # PUBLISHED at `up_to`, so the fold can only reconstruct a state that was
     # public at that moment.
-    KilnCMS.CMS.VersionSnapshot.at_time(version_module, id, up_to,
-      authorize?: false,
-      tenant: org_id
-    )
+    [authorize?: false, tenant: org_id]
+  end
+
+  # Custom fields stored while the entry was of another type than it is at the
+  # end of the replay are that type's to judge as well: a name both types share
+  # can be private in the first. A write that changes the type leaves such a
+  # value behind (`Changes.LeaveOldTypeFields`); history from before it did can
+  # hold one.
+  #
+  # A promoted document's fields are those of the type it had last
+  # (`VersionSnapshot.last_type/3`), which may be later than the replay's end.
+  defp judge_by_type_then(state, history, stored_at, {version_module, id, org_id}) do
+    type_then = VersionSnapshot.value_at(history, "type_definition_id", stored_at)
+
+    type_now =
+      if is_nil(state["type_definition_id"]) or version_module == KilnCMS.CMS.Entry.Version,
+        do: state["type_definition_id"],
+        else: VersionSnapshot.last_type(version_module, id, history_opts(org_id))
+
+    if type_then == type_now do
+      state
+    else
+      Map.replace_lazy(
+        state,
+        "custom_fields",
+        &PrivateFields.keep_snapshot(&1, org_id, type_then, stored_at)
+      )
+    end
   end
 
   # A fireable document struct of `resource` from the replayed (string-keyed)

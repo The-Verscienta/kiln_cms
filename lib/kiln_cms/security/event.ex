@@ -58,6 +58,10 @@ defmodule KilnCMS.Security.Event do
     :admin_access_refused,
     :admin_allowlist_changed,
     :admin_allowlist_overridden,
+    # A pending admin allowlist applied (#2494): an org admin confirmed it from
+    # an address the new list admits. The actor is the confirming admin, the
+    # target the settings row. Counts only, never entries.
+    :admin_allowlist_confirmed,
     :sign_in_unlock_requested,
     :sign_in_unlocked,
     :sign_in_unlock_refused,
@@ -78,6 +82,11 @@ defmodule KilnCMS.Security.Event do
     # A verified API key over a rate limit (#2245). Sampled: one per key and
     # bucket per alert window.
     :api_key_rate_limited,
+    # A key bound to its own networks used from outside them (#2494), and
+    # refused as an invalid key. Sampled: once per key per alert window.
+    # No actor (the presenter is not known to be the owner); the target is
+    # the key.
+    :api_key_network_refused,
     # A site's two-step sign-in requirement saved by an admin, or turned off
     # from the server (#2247).
     :second_factor_policy_changed,
@@ -138,7 +147,12 @@ defmodule KilnCMS.Security.Event do
     # after the confirmation commits, one per site where they wait. The
     # person and the target are the applicant. Raises the site's
     # `registration_pending` alert.
-    :registration_confirmed
+    :registration_confirmed,
+    # Someone signed up on a site that needs no approval, or an account with
+    # no membership there came in through the site's own single sign-on (ADR
+    # 0118, `OrgMembership.:register_member`). They are a viewer on the site.
+    # Not a `role_granted`: nobody granted anything. Raises no alert.
+    :member_registered
   ]
 
   # The only metadata keys each type may carry. None names a person: who is in
@@ -172,7 +186,8 @@ defmodule KilnCMS.Security.Event do
     elevation_granted: ~w(role minutes level via),
     # `via` is "rotate" for a key minted by rotating the previous one.
     # `live_writes`: whether the key may make MCP writes that go live at once.
-    api_key_created: ~w(name scope via live_writes),
+    # `cidrs` (#2494): how many networks the key is bound to, never which.
+    api_key_created: ~w(name scope via live_writes cidrs),
     api_key_revoked: ~w(name),
     sso_config_changed: ~w(provider change),
     # `created` / `updated` / `deleted` / `prune` / `data_loss` only for the
@@ -189,17 +204,27 @@ defmodule KilnCMS.Security.Event do
     admin_access_refused: ~w(surface),
     admin_allowlist_changed: ~w(state count added removed sign_in),
     admin_allowlist_overridden: ~w(change count),
+    # `state` is "on" (#2494): the confirmed list is the active one now.
+    admin_allowlist_confirmed: ~w(state count added removed sign_in),
     sign_in_unlock_requested: ~w(surface),
     sign_in_unlocked: ~w(was_locked),
     # `reason`: "invalid", "expired", "used", "wrong_site", "account_changed"
     # or "unavailable" (#2511: the counters could not be cleared; not spent).
     sign_in_unlock_refused: ~w(reason),
     sign_in_pause_lifted: ~w(was_locked),
-    registration_queued: ~w(method),
+    # `requeued`: true when a registration the expiry turned away waits again
+    # because the applicant confirmed their address (#2515,
+    # `OrgMembership.:requeue_expired_registration`); such an event carries
+    # no `method`, so it raises no `registration_pending` alert of its own.
+    registration_queued: ~w(method requeued),
     registration_approved: ~w(role via),
     # `bulk`: true on each row of a bulk rejection (#2515); absent otherwise.
-    registration_rejected: ~w(outcome bulk),
+    # `expired`: true when the site's expiry turned an unconfirmed applicant
+    # away (#2515, `OrgMembership.:expire_registration`); absent otherwise.
+    registration_rejected: ~w(outcome bulk expired),
     registration_confirmed: [],
+    # `method`: "password" or "site_sso".
+    member_registered: ~w(method),
     # `revoked`: how many keys of the lineage the detection revoked.
     api_key_reuse_detected: ~w(name revoked),
     # `rule`: the block rule that matched, as stored (full; an alert masks it,
@@ -210,6 +235,9 @@ defmodule KilnCMS.Security.Event do
     ip_block_refused: ~w(rule surface source),
     # `name`: the key's name. `bucket`: the rate limit it went over.
     api_key_rate_limited: ~w(name bucket),
+    # `surface` (#2494): "api" (any HTTP key surface: /api, /gql, the feed,
+    # the API docs, /mcp), "rotate" or "bridge".
+    api_key_network_refused: ~w(name surface),
     # `change`: "strengthened", "weakened" or "unchanged". `via`: "admin" (a
     # person's save) or "console" (`KilnCMS.Release.second_factor_requirement_off/1`).
     second_factor_policy_changed: ~w(required_for grace_days previous_required_for change via),

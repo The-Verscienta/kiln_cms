@@ -24,8 +24,9 @@ defmodule KilnCMSWeb.ContentEditor.Session do
   pending draft autosave (the version snapshot), and answers `flushed/2` — or
   the `:flush_fallback` timer answers for a client that does not. Then the
   lock transfers: the holder gets `{:lock_taken, _, field, by}` and a note,
-  the taker gets `{:lock_granted, _, field}`, and a taker with nothing of its
-  own in flight reloads the record so the flushed text is what it edits.
+  the taker gets `{:lock_granted, _, field}`, and a taker with no unsaved
+  text reloads the record so the flushed text is what it edits. Its unsaved
+  Settings and record cards are kept, or the reload is held back for them.
 
   ## Trash, purge and restore
 
@@ -46,7 +47,7 @@ defmodule KilnCMSWeb.ContentEditor.Session do
   and taking in a peer's save — a rebuild for an idle session, a hold (and a
   conflict, for unsaved text) otherwise — re-enter it through
   `ContentEditorLive.do_autosave/1` and
-  `ContentEditorLive.refresh_saved_record/1`.
+  `ContentEditorLive.refresh_saved_record/2`.
 
   Function bodies are moved verbatim from `KilnCMSWeb.ContentEditorLive`.
   """
@@ -62,6 +63,7 @@ defmodule KilnCMSWeb.ContentEditor.Session do
 
   alias KilnCMS.Collab.FieldLock
   alias KilnCMSWeb.ContentEditorLive
+  alias KilnCMSWeb.IdleSession
   alias KilnCMSWeb.Presence
 
   # Idle delay before a draft is autosaved after the last edit. Configurable so
@@ -83,6 +85,9 @@ defmodule KilnCMSWeb.ContentEditor.Session do
   # first; well inside the lock's own 3 s flush timeout, so the lock never has
   # to give up on a healthy session.
   @flush_fallback_ms Application.compile_env(:kiln_cms, [:editor, :flush_fallback_ms], 700)
+
+  # Longer than any field's name in the form: a reported name is kept.
+  @max_field_name 500
 
   def on_mount(:default, _params, _session, socket) do
     {:cont,
@@ -205,17 +210,19 @@ defmodule KilnCMSWeb.ContentEditor.Session do
   end
 
   # The takeover this session asked for went through. The displaced holder's
-  # flush persisted whatever it had (a draft autosaves), so a session with
-  # nothing of its own in flight reloads the record and edits the flushed
-  # text. A session with unsaved edits keeps its form — reloading would throw
-  # them away — and its next save meets the optimistic lock as any stale
-  # writer does. Either way the client is told to put the caret in the field.
+  # flush persisted whatever it had (a draft autosaves), so a session with no
+  # unsaved text of its own reloads the record and edits the flushed text,
+  # unless that would drop unsaved Settings or a record card's edits
+  # (`ContentEditorLive.reload_taken_over/1`, #3771). A session with unsaved
+  # text keeps its form, since reloading would throw it away, and its next
+  # save meets the optimistic lock as any stale writer does. Either way the
+  # client is told to put the caret in the field.
   # A live document autosaves into its working copy the way a draft does into
   # its row, so it reloads the same way (#2786).
   defp info({:lock_granted, _topic, field}, socket) do
     socket =
       if autosaves?(socket) and socket.assigns.save_state == :saved,
-        do: ContentEditorLive.reload_latest(socket),
+        do: ContentEditorLive.reload_taken_over(socket),
         else: socket
 
     {:halt, push_event(socket, "lock_granted", %{field: field})}
@@ -237,9 +244,13 @@ defmodule KilnCMSWeb.ContentEditor.Session do
   # the form built from it: an idle session is rebuilt from the save, and a
   # session with edits of its own keeps both, so nothing it is typing is
   # thrown away and its next save still meets the optimistic lock (#2775).
-  # The full rule is `ContentEditorLive.refresh_saved_record/1`'s.
+  # The full rule is `ContentEditorLive.refresh_saved_record/2`'s.
   defp info({:record_saved, from}, socket) do
-    if from == self() do
+    # `{pid, nonce}` since #3972; a bare pid from a node still on the release
+    # before, or from the SEO table, which has no form.
+    {pid, nonce} = if is_tuple(from), do: from, else: {from, nil}
+
+    if pid == self() do
       # Our own echo; `assign_record/2` already ran. Keyed on the PID, not the
       # actor id: one person with the document open in two tabs is two sessions
       # with two stale views, and an actor-id guard silently excluded exactly
@@ -247,7 +258,7 @@ defmodule KilnCMSWeb.ContentEditor.Session do
       # windows.
       {:halt, socket}
     else
-      {:halt, ContentEditorLive.refresh_saved_record(socket)}
+      {:halt, ContentEditorLive.refresh_saved_record(socket, nonce)}
     end
   end
 
@@ -321,6 +332,16 @@ defmodule KilnCMSWeb.ContentEditor.Session do
     {:halt, blur_field(socket)}
   end
 
+  # Which field holds typing the browser has not sent (`FormFocus`, #3877).
+  # A note for the next rebuild and nothing else: it takes and moves no field
+  # lock, so a name no field has costs its sender a needless banner at most.
+  defp event("unsent_field", %{"field" => field, "stamp" => stamp}, socket)
+       when (is_nil(field) or (is_binary(field) and byte_size(field) <= @max_field_name)) and
+              is_binary(stamp),
+       do: {:halt, ContentEditorLive.note_unsent_field(socket, field, stamp)}
+
+  defp event("unsent_field", _params, socket), do: {:halt, socket}
+
   # A click on a locked field (or its badge): open the takeover dialog for it,
   # with the holder as it stands. Nothing to ask about a field nobody else
   # holds — a stale click after the holder blurred is just a click.
@@ -362,9 +383,10 @@ defmodule KilnCMSWeb.ContentEditor.Session do
   end
 
   # A keystroke: activity for the idle rule and the takeover dialog's
-  # "is typing right now" — then on to the LiveView's own handler.
-  defp event(event, _params, socket) when event in ["validate", "rich_text_body"] do
-    {:cont, touch_lock(socket)}
+  # "is typing right now" — then on to the LiveView's own handler. Not one the
+  # page sends again by itself after a reconnect (#3972).
+  defp event(event, params, socket) when event in ["validate", "rich_text_body"] do
+    if IdleSession.resent?(params), do: {:cont, socket}, else: {:cont, touch_lock(socket)}
   end
 
   # Block-scoped presence (advisory only — nothing here locks a block). The
@@ -404,12 +426,12 @@ defmodule KilnCMSWeb.ContentEditor.Session do
     socket = refresh_preview(socket)
 
     cond do
-      # The record is gone (#2332): nothing here can be saved, so no autosave
-      # is scheduled to be refused again. The edit stays in the form. Nor
-      # once it is restored (#2529), until "Reload latest": the restore may
-      # not have moved the lock version, and an autosave of this form would
-      # then overwrite what came back.
-      socket.assigns.gone or socket.assigns.restored ->
+      # Saving is paused until "Reload latest" (#3877), so no autosave is
+      # scheduled and the edit stays in the form. The lock would not always
+      # refuse it: a hold can leave this session on the current lock version,
+      # and so can a restore from the trash (#2529). Nor for a gone record
+      # (#2332): there is nothing to save to.
+      socket.assigns.conflict or socket.assigns.gone ->
         assign(socket, :save_state, :unsaved)
 
       published?(socket) and scope == :settings ->
@@ -437,7 +459,7 @@ defmodule KilnCMSWeb.ContentEditor.Session do
 
   # More than one editor present with the CRDT prototype on — text edits flow
   # through the shared Y.Doc rather than each session's form. Public for
-  # `ContentEditorLive.refresh_saved_record/1`, which must not raise a conflict
+  # `ContentEditorLive.refresh_saved_record/2`, which must not raise a conflict
   # on a session whose text another editor persists for it. Not for a tab whose
   # blocks fell back to single-user editors (#2772): its text never reached the
   # room, so nobody else can persist it. Nor when every other editor present is
@@ -488,8 +510,8 @@ defmodule KilnCMSWeb.ContentEditor.Session do
   defp perform_autosave(%{assigns: %{gone: true}} = socket),
     do: assign(socket, :autosave_timer, nil)
 
-  # Nor to a restored one before "Reload latest" (#2529, see `mark_dirty/2`).
-  defp perform_autosave(%{assigns: %{restored: true}} = socket),
+  # Nor while saving is paused, before "Reload latest" (see `mark_dirty/2`).
+  defp perform_autosave(%{assigns: %{conflict: true}} = socket),
     do: assign(socket, :autosave_timer, nil)
 
   # Nor while a Save cascade (#2283) is saving the record cards (#3248): the
@@ -562,7 +584,7 @@ defmodule KilnCMSWeb.ContentEditor.Session do
   # A gone record came back from the trash while this session had it open
   # (#2529). Out of the gone state, but still in conflict: the form holds what
   # was on screen when it went, which may not be what was restored, so saving
-  # stays paused until the person takes "Reload latest" (`reload_latest/1`
+  # stays paused until the person takes "Reload latest" (`reload_conflict`
   # clears both flags). Their unsaved text stays to copy until then.
   def flag_restored(socket) do
     socket
@@ -740,7 +762,9 @@ defmodule KilnCMSWeb.ContentEditor.Session do
   # Reuses the Presence editing topic every session already subscribes to, so
   # this costs no new subscription and no new fan-out.
   #
-  # Carries the writing session's PID and nothing else. The payload is
+  # Carries the writing session's PID and form nonce (#3972: a page's new
+  # process knows the old one's save by it) and nothing else. In one element,
+  # which a node on the release before still matches. The payload is
   # deliberately not the record: a broadcast body would have to be authorized per
   # recipient, and each session re-reads through `fetch!/4` with its OWN actor
   # and tenant anyway — so a session that may no longer read the record simply
@@ -749,7 +773,7 @@ defmodule KilnCMSWeb.ContentEditor.Session do
     Phoenix.PubSub.broadcast(
       KilnCMS.PubSub,
       Presence.topic(socket.assigns.kind, socket.assigns.record.id),
-      {:record_saved, self()}
+      {:record_saved, {self(), socket.assigns.form_nonce}}
     )
 
     socket

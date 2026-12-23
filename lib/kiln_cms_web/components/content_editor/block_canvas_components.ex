@@ -16,8 +16,7 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
       block_type_string: 1,
       item_row_maps: 1,
       nested_field_value: 2,
-      nested_fields_for: 1,
-      to_int: 1
+      nested_fields_for: 1
     ]
 
   import KilnCMSWeb.ContentEditor.Shared
@@ -1306,8 +1305,8 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
     """
   end
 
-  # Simple per-type field editors for a nested child block. Inputs are nameless
-  # (they never enter the form's params) and commit to socket state via
+  # Simple per-type field editors for a nested child block. Inputs are named
+  # outside the form's params (`nested_name/3`) and commit to socket state via
   # `col_update_child` on blur/change — see the columns handlers.
   #
   # A field the child's block declares `localized: :shared` is read-only on a
@@ -1339,6 +1338,7 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
           <span class="text-xs font-medium text-base-content/70">{label}</span>
           <input
             type="text"
+            name={nested_name(@block_id, @child, field)}
             value={nested_field_value(@child, field)}
             placeholder={nested_placeholder(@localization, @module, field, @child, label)}
             readonly={nested_locked?(@localization, @module, field)}
@@ -1362,23 +1362,25 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
           }
         />
       </div>
-      <%!-- Named, unlike its nameless siblings above, and the name carries the
-      identifiers (#893). A `<select>` inside a form routes its own `phx-change`
-      through LiveView's `pushInput`, which serializes the form filtered to the
-      changed input's `name` and scrapes `phx-value-*` off the FORM, not the
-      element — so a nameless select sends neither its value nor its ids, and
-      the handler head could not match. The text inputs beside it work because
+      <%!-- Here the name carries the identifiers to the server (#893).
+      A `<select>` inside a form routes its own `phx-change` through LiveView's
+      `pushInput`, which serializes the form filtered to the changed input's
+      `name` and scrapes `phx-value-*` off the FORM, not the element — so a
+      select without a name sends neither its value nor its ids, and the
+      handler head could not match. The text inputs beside it work because
       `phx-blur` is not a form binding and goes through `pushEvent`, which does
       carry `phx-value-*`; that asymmetry is what hid this.
 
       Named outside the `form[...]` namespace on purpose, so it stays out of the
-      content changeset exactly as the nameless inputs do: `validate` matches
-      `%{"form" => params}` and never sees this key, and the nested tree is
-      re-injected from socket state by `inject_children/2` regardless. --%>
+      content changeset: `validate` matches `%{"form" => params}` and never
+      reads this key, and the nested tree is re-injected from socket state by
+      `inject_children/2` regardless. The text inputs are named the same way so
+      that typing not sent yet can be told apart from a peer's change to another
+      child (`FormFocus`, #3877). --%>
       <label :if={@child["_type"] == "heading"} class="block space-y-1">
         <span class="text-xs font-medium text-base-content/70">{gettext("Heading level")}</span>
         <select
-          name={"col_child[#{@block_id}][#{@child["id"]}][level]"}
+          name={nested_name(@block_id, @child, "level")}
           phx-change="col_update_child"
           class="field-select text-sm"
         >
@@ -1387,12 +1389,16 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
           was `selected` and the browser showed the first — H1 — while delivery
           renders `h2`, because `Blocks.Heading.clamp/1` falls back to its default.
           Harmless while the control was inert; a lie now that it works. --%>
-          <option :for={n <- 1..6} value={n} selected={child_heading_level(@child) == n}>H{n}</option>
+          <option :for={n <- 1..6} value={n} selected={nested_field_value(@child, "level") == n}>
+            H{n}
+          </option>
         </select>
       </label>
     </div>
     """
   end
+
+  defp nested_name(block_id, child, field), do: "col_child[#{block_id}][#{child["id"]}][#{field}]"
 
   # The declared block field behind a nested input, or `nil` for one that is
   # not a field of its own (rich text's `"html"` edits `body`).
@@ -1416,19 +1422,6 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
       text
     else
       _none -> label
-    end
-  end
-
-  # The level the select must show: what `KilnCMS.Blocks.Heading` will render,
-  # not what happens to be stored. Anything outside 1..6 — including a missing
-  # or unparseable value — resolves to the same default that block clamps to, so
-  # the control and the published page cannot disagree.
-  @heading_default_level 2
-
-  defp child_heading_level(child) do
-    case to_int(child["level"]) do
-      n when n in 1..6 -> n
-      _out_of_range -> @heading_default_level
     end
   end
 end

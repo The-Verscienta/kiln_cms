@@ -148,6 +148,9 @@ its visibility follows the credential, which is why viewer-minted keys matter.
 # Rendered content (fired artifact; retries once on a cold cache)
 {:ok, artifact} = KilnClient.artifact("posts", "hello-world", surface: "json")
 
+# When it was last written (ISO 8601); nil before Kiln 1.18 and with :as_of
+artifact["updated_at"]
+
 # The same document as it was on a date, and the collection as it was then
 {:ok, then} = KilnClient.artifact("posts", "hello-world", as_of: ~D[2026-01-01])
 {:ok, %{"entries" => entries}} = KilnClient.content_as_of("post", ~D[2026-01-01])
@@ -176,6 +179,21 @@ tags = KilnClient.resolve(post, "tags", included)
 
 Results are flattened JSON:API resources: the `attributes` map (string keys)
 plus `"id"`/`"type"`, with relationships reduced to `{type, id}` ref maps.
+
+To let Kiln check that your page shows the latest change, put the artifact's
+own `id` and `updated_at` in the page's `<head>`, and leave the tag out when
+`updated_at` is missing:
+
+```heex
+<meta
+  :if={@page["updated_at"]}
+  name="kiln-revision"
+  content={"#{@page["id"]}@#{@page["updated_at"]}"}
+/>
+```
+
+A Kiln admin then approves the page's address
+([Check that the page really changed](https://github.com/The-Verscienta/kiln_cms/blob/main/docs/webhooks.md#check-that-the-page-really-changed)).
 
 ## Routing, navigation and forms
 

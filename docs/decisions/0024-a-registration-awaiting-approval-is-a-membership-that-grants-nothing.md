@@ -2,7 +2,11 @@
 
 - **Status** — accepted (2026-11-09). Part one of three, extended by part two
   (who is told, below) and part three (invitations, a site's own single
-  sign-on, and erasing unconfirmed rejected accounts).
+  sign-on, and erasing unconfirmed rejected accounts). Amended by
+  [ADR 0118](0118-a-self-registration-belongs-to-the-site-it-was-made-on.md)
+  (2026-12-22): the default-site fallback queue under "Mode semantics" is gone,
+  every password sign-up now gets a membership on its own site, and a site's
+  own single sign-on may queue an existing account that has none there.
 - **References** — [#2251](https://github.com/The-Verscienta/kiln_cms/issues/2251),
   building on #336 (memberships), #419 (per-site tiers) and
   [ADR 0018](0018-a-site-may-only-lower-a-deployment-ceiling-refused-on-write-clamped-on-read.md)

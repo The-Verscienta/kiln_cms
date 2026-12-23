@@ -20,6 +20,24 @@ if System.get_env("KILN_REQUIRE_ML_KEM") in ~w(1 true yes on) and
           "(#{inspect(:crypto.info_lib())}): the ML-KEM tests would skip"
 end
 
+# The same for ML-DSA-65, which operator SSO verifies ID tokens with (#4002):
+# tests that sign or check a real signature are tagged `:ml_dsa` and excluded
+# where `:crypto` can't, and the `ml_kem` job sets KILN_REQUIRE_ML_DSA=1. What
+# needs no signature (the boot check, a refused key or header) is untagged.
+ml_dsa_exclusion =
+  cond do
+    KilnCMS.Crypto.Capabilities.ml_dsa_65?(KilnCMS.Crypto.Capabilities.report()) ->
+      []
+
+    System.get_env("KILN_REQUIRE_ML_DSA") in ~w(1 true yes on) ->
+      raise "KILN_REQUIRE_ML_DSA is set, but this OTP's :crypto has no ML-DSA-65 " <>
+              "(#{inspect(:crypto.info_lib())}): the :ml_dsa tests would be excluded"
+
+    true ->
+      IO.puts(:stderr, "note: excluding :ml_dsa tests — this OTP's :crypto has no ML-DSA-65")
+      [:ml_dsa]
+  end
+
 # In-app backups (#484) really shell out to pg_dump/pg_restore — a mocked
 # backup proves nothing, since the whole premise is that the file it writes is
 # one `scripts/restore.sh` can restore. Where the client tools are missing (or
@@ -224,6 +242,7 @@ else
   ExUnit.start(
     exclude:
       [strict_tenancy: true] ++
+        ml_dsa_exclusion ++
         pg_tools_exclusion ++
         libpq_exclusion ++
         qpdf_exclusion ++

@@ -57,6 +57,9 @@ defmodule KilnCMSWeb.BackupSettingsLive do
   """
   use KilnCMSWeb, :live_view
 
+  # Closes the page when a temporary platform role ends.
+  on_mount {KilnCMSWeb.RoleExpiry, :platform}
+
   alias KilnCMS.Backups.Before
   alias KilnCMS.Backups.Settings
   alias KilnCMSWeb.ConsoleOriginComponents

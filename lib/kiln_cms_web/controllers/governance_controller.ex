@@ -79,6 +79,9 @@ defmodule KilnCMSWeb.GovernanceController do
       # One row per publish or withdrawal with its propagation record (#1928):
       # the same columns as the dashboard's "What readers saw" table.
       transitions: Enum.map(trail.transitions, &transition_payload/1),
+      # What the approved consumer pages showed (#3951), every look included:
+      # the dashboard's "What consumer pages showed". JSON only.
+      readback_checks: trail.readback_checks,
       timeline:
         Enum.map(trail.timeline, fn event ->
           %{

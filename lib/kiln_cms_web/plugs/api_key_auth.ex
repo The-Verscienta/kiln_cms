@@ -56,6 +56,13 @@ defmodule KilnCMSWeb.Plugs.ApiKeyAuth do
   `reason`: `read?` is exported as `read`, because a `?` is not valid in a
   Prometheus label name. The event's metadata keeps `read?`.
 
+  ## A key bound to its own networks (#2494)
+
+  `verify_key/3` also refuses a key minted with `allowed_cidrs` when
+  `conn.remote_ip` is outside them (`KilnCMS.Security.ApiKeyNetwork`), with the
+  same `401` an invalid key gets, and records `api_key_network_refused`. A
+  refused key is neither remembered nor noted as used.
+
   Keeping the two apart matters: the API-key plug treats a present-but-unrecognised
   `Bearer` value as an *invalid key* (401), so it must never see a JWT.
   """
@@ -122,6 +129,31 @@ defmodule KilnCMSWeb.Plugs.ApiKeyAuth do
     |> Plug.Conn.put_req_header("authorization", "Bearer " <> key)
     |> AshAuthentication.Strategy.ApiKey.Plug.call(key_opts)
     |> Map.put(:req_headers, original)
+    |> check_network(conn, key_opts)
+  end
+
+  # A key bound to its own networks (#2494, `KilnCMS.Security.ApiKeyNetwork`),
+  # presented from elsewhere: refused with exactly what an invalid key gets
+  # (the strategy's own `on_error`, on the request as it arrived, before any
+  # actor was set), and recorded. Before the caller remembers or notes the key.
+  defp check_network(%Plug.Conn{halted: true} = verified, _conn, _key_opts), do: verified
+
+  defp check_network(verified, conn, key_opts) do
+    actor = Ash.PlugHelpers.get_actor(verified)
+
+    case KilnCMS.Security.ApiKeyNetwork.check(actor, conn.remote_ip) do
+      :ok ->
+        verified
+
+      :refused ->
+        KilnCMS.Security.ApiKeyNetwork.refuse(
+          actor,
+          :api,
+          KilnCMS.Security.Recorder.request_context(conn)
+        )
+
+        key_opts.on_error.(conn, :invalid_api_key)
+    end
   end
 
   defp stale_bearer(conn) do

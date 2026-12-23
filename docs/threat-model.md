@@ -410,7 +410,7 @@ build if a resource is ever registered without that authorizer.
   never sees. `KilnCMS.SafeFetch` packages that plus a streaming byte cap, since
   an attacker-influenced response has an attacker-influenced *length* too.
   Since #753 there is exactly one implementation: every caller that fetches a
-  URL the *content* chose — webhook delivery, oEmbed, link checking, federation,
+  URL the *content* chose — webhook delivery, read-back checks, oEmbed, link checking, federation,
   social posting, portability import, Unsplash import (#1653) — goes through
   `SafeFetch`. A new caller
   reaching for `Req` directly, or copying its `connect_options`, is the bug that
@@ -858,6 +858,20 @@ sign-in route to listed networks at `/editor/admin-allowlist`; see
   page was loaded from (and the socket's own address, when it has one) is
   refused, as is one made while a forwarding header arrives that nothing
   trusts. Loopback, and ranges wider than `/8` or `/16`, cannot be listed.
+- **A narrowing list is confirmed before it applies (#2494).** The check above
+  sees the address the admin is at now, not one a NAT pool or a VPN picks for
+  the next request. So a save that turns the list or its sign-in half on, or
+  leaves out a network it had, is stored as pending
+  (`Changes.DeferNarrowingAdminAllowlist`), and the gates never read it.
+  `POST /editor/admin-allowlist/confirm` applies it
+  (`Changes.ConfirmPendingAdminAllowlist`): an ordinary request, with a CSRF
+  token, that has passed the active list's gate and must come from an address
+  the pending list admits. It carries the `pending_at` the page showed, so a
+  list swapped in meanwhile is not confirmed unseen. After 10 minutes the
+  pending list lapses, decided on read, so no job has to run for that. Any
+  admin of the site may confirm or discard. It guards against a mistake, not
+  against a hostile admin, who can confirm their own list. The other side of
+  it: narrowing the list in an incident takes a second click.
 - **Break-glass only widens or clears.** `KilnCMS.Release.admin_allowlist/1`
   runs `operator_override` as the `:operator` system actor and records
   `admin_allowlist_overridden`; adding to a list that is off is refused. An org
@@ -900,7 +914,9 @@ sign-in route to listed networks at `/editor/admin-allowlist`; see
      surface but `GET /api/security/posture` (#2521),
      `GET /api/security/plugin-health` (#2571) and
      `POST /api/security/plugin-health/check` (#3136), which are behind the
-     allowlist whatever the credential. A per-key allowlist is a follow-up.
+     allowlist whatever the credential. An API key can be bound to networks
+     of its own when it is created (#2494,
+     [below](#api-keys-bound-to-networks-2494)); a JWT cannot.
   6. **The kill switch is not in the security log.** `KILN_ADMIN_ALLOWLIST_DISABLED`
      has no site and no person; the boot log warns and the allowlist page
      shows a banner, and the platform's environment history is the only trail.
@@ -919,6 +935,38 @@ sign-in route to listed networks at `/editor/admin-allowlist`; see
      gated. The
      setting is the site admin's, audited as `sign_in` on
      `admin_allowlist_changed`; the page recommends two-factor sign-in.
+
+### API keys bound to networks (#2494)
+
+`KilnCMS.Security.ApiKeyNetwork`. A platform admin can list, when creating a
+key, up to 100 addresses or ranges it may be used from
+([how to](account-administration.md#give-an-app-or-service-an-api-key)). It is
+opt-in: a key with no networks works from anywhere.
+
+- **What it stops.** A key that leaked from a repository, a build log or a
+  laptop, used from anywhere but the networks of the service it was made for.
+- **Checked wherever a key signs in**: `ApiKeyAuth.verify_key/3` (JSON:API,
+  GraphQL, `/mcp`, the change feed, the API docs and the rest of `/api`),
+  `POST /api/keys/rotate` and the `/ws/bridge` connect. A refused key has not
+  authenticated: no actor is set, it is not noted as used, and it cannot
+  rotate.
+- **Fails closed.** An address that can't be seen is refused, such as on a
+  bridge socket behind Fly.io or App Platform without `CLIENT_IP_HEADER`.
+- **Says nothing.** The refusal is what an unknown key gets, the same status,
+  content type and body, so whoever holds a stolen key can't tell that it is still live.
+- **Recorded, not alerted.** `api_key_network_refused` goes to the security
+  log of the owner's site, with the address and the key's name, once per key
+  per 15 minutes. It raises no alert.
+- **Can't be loosened.** No action changes the networks of a key, and a key
+  that rotates itself passes them on unchanged.
+- **Residual risks.** (1) The address is the one Kiln resolves, so the limit
+  is only as good as `TRUSTED_PROXIES` or `CLIENT_IP_HEADER`; a neighbour on
+  the platform's private network can choose the header (residual 2 of the
+  admin allowlist, above). (2) A
+  range shared with others, such as a cloud provider's egress, admits them
+  too. (3) A bridge socket is checked when it connects, not again while it
+  stays open. (4) A release before #2494 ignores the networks: rolling back
+  lets a bound key in from anywhere.
 
 ### Scanner 404 blocking (#2253)
 
@@ -1478,6 +1526,50 @@ see [bot-budgets.md](bot-budgets.md).
   validation errors carry no full URL either. The URL is still stored in the
   clear, in the endpoint and in each delivery row, so a database dump or
   backup holds it.
+
+### Read-back checks (#3951)
+
+After an endpoint acknowledges a change, Kiln requests the consumer's page and
+records what it showed (`KilnCMS.Readback`,
+[guide](webhooks.md#check-that-the-page-really-changed)). This is one more
+address the server dials because someone typed it.
+
+- **Who chooses it.** An admin of the site, per endpoint and content type
+  (`KilnCMS.CMS.ReadbackTarget`). It is on no API or MCP tool, and with no
+  target no request is made. The pipeline's system actor can only read a target.
+  A save or a **Switch on** is refused when the stored address, condition or
+  switch is not the one the admin was shown, so nobody approves an address
+  another admin swapped in. **Switch off** is never refused for that.
+- **What content can add.** Only the document's slug, locale and id, into the
+  path, percent-encoded; `.` and `..` are refused. The host is literal, and
+  user info, a port other than 443, a query string and a fragment are refused
+  on save. The address is never taken from a payload or from anything the page
+  says.
+- **SSRF.** `SafeUrl` checks the host on save, and `SafeFetch` checks it again
+  on every request and connects to the address it checked. Private, loopback,
+  link-local and metadata addresses are refused, no setting opens a private
+  host, and no redirect is followed.
+- **What is sent.** An anonymous `GET` with the user agent `KilnCMS-ReadBack`:
+  no cookie, credential, signature or query string.
+- **What comes back.** At most 256 KB is read, for the `kiln-revision` meta
+  tags only. What is stored is the HTTP status, one of a fixed list of reasons
+  and, when the page named this document at a revision Kiln could have issued,
+  that revision. Never the body, a header, a redirect's target, another
+  document's id or an error's text.
+- **Bounded.** At most 11 looks per check over about two hours, 30 seconds for
+  each whole request, one request per host every two seconds per node, and a
+  queue of three workers. The target and the document are read again before
+  every look, so removing an address or switching it off stops the requests.
+- **Who sees it.** Admins of the site, on the governance page and in its JSON
+  export. No person can write or delete a result.
+- **A page can claim what it likes.** The marker is the consumer's own
+  statement. A site that puts the current revision on an old page is recorded
+  as verified. The check catches stale caches, failed builds and forgotten
+  pages, not a consumer that lies.
+- **Residual.** A site admin can have the server request any public `https`
+  page on the default port and learn its status. Anyone with a browser can do
+  the same, except where the other site trusts Kiln's outbound address.
+  Don't let a firewall allow list stand in for a sign-in there.
 
 ### oEmbed resolution (`OEMBED_ENABLED`, #489)
 - **Content choosing the destination** — prevented by design. Kiln does **not**
@@ -2367,7 +2459,8 @@ Configured at `/editor/sessions`.
   replays each recoverable form's `phx-change`, to the page or to the
   component it targets, and the first replayed event counts as activity, so a
   tab that reconnects just before its deadline can keep an idle session awake
-  ([#3474](https://github.com/The-Verscienta/kiln_cms/issues/3474)). Only the
+  ([#3474](https://github.com/The-Verscienta/kiln_cms/issues/3474)). The
+  content editor's own form no longer counts (#3972). Only the
   cookie's holder can send it. Since #2491, events a LiveComponent handles
   itself (`phx-target={@myself}`) count as activity like a page's own
   (`KilnCMSWeb.IdleSession.ComponentActivity`), which widens this to component
@@ -2612,14 +2705,14 @@ creates an account and grants a site tier.
   before a platform admin re-invited the address at `:admin` does not carry
   the site admin past it. A resend makes its actor the sender
   (`invited_by` is re-stamped): once a site admin resends a platform admin's
-  invitation, it no longer raises an existing member and the operator's
+  invitation, it no longer raises a member an admin has decided about and the operator's
   provider no longer admits on it. An `:admin` invitation is honored at accept time only while
   its sender is still a standing platform admin, not erased and not deleted.
   A `:viewer` or `:editor` invitation is honored whatever has happened to its
   sender since: a removed site admin's pending invitations stay (at most
   `:editor`, 7 days, listed with the sender) until revoked or expired, as a
   platform admin's do. But only one a standing platform admin sent can raise
-  an existing membership (below).
+  an existing membership, apart from an untouched self-registration (below).
 - **A site admin's invite reveals nothing about accounts (#2451).** For anyone
   the platform-admin bypass does not admit, `Invitation.:add_or_invite` goes
   straight to the invitation (`Invitations.AddOrInvite`): no account or
@@ -2638,11 +2731,19 @@ creates an account and grants a site tier.
   it (`OrgMembership.:raise_role_by_invitation`, admitted only for the
   `:invitations` system actor and a platform admin), but only when the
   invitation's sender is still a standing platform admin
-  (`Invitations.sent_by_platform_admin?/1`, #2451). A site admin's invitation,
+  (`Invitations.sent_by_platform_admin?/1`, #2451), or the row is still an
+  untouched self-registration (`self_registered`,
+  [ADR 0118](decisions/0118-a-self-registration-belongs-to-the-site-it-was-made-on.md)).
+  Otherwise a site admin's invitation,
   or one whose sender's account is gone, leaves the member's tier as it is and
   reports `:already_member`, so a site admin can't undo a platform admin's
   demotion with a link (membership tiers stay a platform admin's), and a
-  deleted sender fails closed. The comparison is made on
+  deleted sender fails closed. The exception grants a site admin nothing new:
+  without the sign-up, the same invitation would have created the membership at
+  that tier, still capped at `:editor`. Any admin edit of the tier, custom role,
+  scopes or field grants, a temporary tier or an earlier raise ends it, and the
+  action checks it on the locked row. Residual: during a rolling deploy, an
+  edit made on an older node doesn't end it. The comparison is made on
   the membership row locked `FOR UPDATE`, against its standing tier, so a site
   admin's edit between the page load and the click is what is judged; an equal
   or higher tier is refused before any write and the invitation is simply
@@ -2663,10 +2764,12 @@ creates an account and grants a site tier.
   `:kept_legacy_tier` with the carried row instead of writing the pick (the
   admin lowers it with an explicit Edit afterwards). Approving a registration
   cannot demote one either (#3179, ruled out by test): `:queue_registration`
-  runs only for an account the same transaction creates (a password sign-up's
+  runs for an account the same transaction creates (a password sign-up's
   `Changes.QueueRegistration`, or `SiteSso.Admission` provisioning an unknown
-  address), always at `:viewer`; an existing legacy account is admitted by
-  the default site's provider at its standing tier with no pending row, and
+  address), and for an existing one `SiteSso.Admission` admits with no row on
+  the site, always at `:viewer`. An existing legacy account above viewer is
+  carried by the default site's provider onto a membership at its standing
+  tier, never queued, judged on the account as re-read under its lock, and
   refused `:access_elsewhere` by any other site's. Left open, tracked as
   #3180: a custom role on a swallowed invitation or a kept add is silently not
   applied. Because accepting can now raise, a pending
@@ -2949,9 +3052,8 @@ The how-to is
   A site that erases unconfirmed applicants it rejects (#2514, below) also
   removes the wave's accounts as it rejects them, rather than keeping a pile
   of accounts for addresses nobody proved they own.
-  Residual: there is no bulk reject, and waiting rows never expire (a
-  follow-up), so a wave stays in the unconfirmed list until rejected one by
-  one.
+  A standing admin can reject a wave in bulk (#2515), and a site can have
+  unconfirmed rows turned away daily after a number of days it sets (below).
 - **Notifying admins can't be turned into a mail flood.** Admins are told
   only when an applicant confirms an address (a link mailed to it, a password
   reset, or accepting an invitation), not on sign-up, so an unconfirmed wave
@@ -3011,9 +3113,26 @@ The how-to is
   let in there (`Scoping.effective_tier/2` is not `:none`, which includes the
   legacy membership-less viewer on the default site), and the recompute
   creates no viewer row for an account that is not. A waiting or rejected row
-  on the site is always refused. Residual: on a site that does **not** require
+  on the site is always refused, the one a last removal leaves included. Residual: on a site that does **not** require
   approval, an account waiting on another site can still pay and becomes a
   viewer member of that site; that site chose open sign-up.
+- **Each site decides for itself
+  ([ADR 0118](decisions/0118-a-self-registration-belongs-to-the-site-it-was-made-on.md)).**
+  A password sign-up gets a row on the site it was made on: `:pending` there,
+  or an active `:viewer` one if that site needs no approval. Either way it is
+  affiliated and holds nothing on the default site, so an open site B is not a
+  way past the default site's queue. **Accepted:** the default site's
+  setting no longer covers sign-ups on other sites, so an operator who relied
+  on that must turn approval on for each.
+- **Removing someone is not a way in.** An account with no membership is a
+  viewer on the default site, so removing a last membership would let the person
+  in there without review. When the default site requires approval, or its
+  setting can't be read, the removal leaves a `:rejected` row on the site it
+  was made on (`OrgMembership.:keep_removed`), in the same transaction: they
+  hold nothing anywhere until an admin of that site approves them or a newer
+  invitation lets them in. Platform admins and erased accounts get no such row.
+  On a default site that needs no approval nothing is kept, and they are the
+  viewer anyone could become there.
 - **Fails closed.** The setting is read before the sign-up's transaction as
   a system actor admitted to `read` only, `authorize_with: :error`. An
   unreadable row refuses the sign-up and creates nothing, and an unreadable
@@ -3027,7 +3146,8 @@ The how-to is
 - **Who may queue.** `OrgMembership` `:queue_registration` admits only the
   `:registrations` system actor (the password sign-up and the site single
   sign-on admission); the platform-admin bypass forbids it, so no person can
-  create a waiting row, for themselves or anyone.
+  create a waiting row, for themselves or anyone. `:register_member` and
+  `:keep_removed` are closed the same way.
 - **Mixed-version nodes.** A node on the previous release has no `status` and
   reads a waiting (or rejected) row as an active viewer membership: no
   audiences, but comments and checkout where viewers may. Operators turn
@@ -3058,15 +3178,17 @@ The how-to is
   committed, and a rolled-back accept evicts nothing.
 - **A site's own single sign-on can be held for approval (#2514).**
   `SiteRegistration.approval_for_site_sso`, off by default and independent of
-  `approval_required`, makes a **new** account the site's provider
-  provisions a `:pending` row (`queue_registration`, `method: site_sso`)
+  `approval_required`, gives an account the site's provider brings in, a
+  **new** one or an existing one with no row there, a `:pending` row (`queue_registration`, `method: site_sso`)
   instead of a `:viewer` membership. The account gets a session that grants
-  nothing. Rule 3 of `SiteSso.Admission` (no access on any other site) is
-  unchanged and still sound: the pending row is on this site only, so the
+  nothing. Rule 3 of `SiteSso.Admission` (no access on any other site) still
+  holds: the pending row is on this site only, so the
   account stays affiliated and is never the legacy membership-less viewer on
-  the default site, and a pending or rejected row on *another* site counts as
-  access elsewhere and refuses the sign-in, as any membership does. The
-  setting is read only when an account would be provisioned, before the
+  the default site. A pending or rejected row on *another* site refuses the
+  sign-in only when it carries something an approval would grant (a tier above
+  viewer, audiences, a custom role, scopes or field grants); a bare one is no
+  access. The
+  setting is read only when a row would be written, before the
   transaction, and fails closed: an unreadable row refuses the sign-in
   (`:registration_settings_unavailable`) and creates nothing.
 - **Erasing a rejected account is a site's opt-in, limited to unconfirmed
@@ -3140,6 +3262,115 @@ The how-to is
   notifications addressed to the account are deleted, and stored audiences
   are cleared in their own statement, which a stale copy of the account
   could previously skip ([data flows](data-flows.md#subject-rights-workflows)).
+- **Unconfirmed registrations expire without an admin (#2515).**
+  `SiteRegistration.expire_unconfirmed_after_days` (`nil`, off, by default;
+  1 to 365) has `Registrations.ExpiryWorker` reject, once a day, the waiting
+  rows whose applicant is still unconfirmed that many days after
+  registering. The automated path is held narrower than an admin's:
+  - **A scoped system actor.** It runs as `Registrations.system/0`
+    (`SystemActor.resolve(:registration_expiry)`), a label no other code uses,
+    which the policies admit to three actions only: `OrgMembership`
+    `:registration_queue` (to list one site's waiting rows),
+    `:expire_registration` and `:requeue_expired_registration` (below). The
+    platform-admin bypass forbids `:expire_registration`, so no person can
+    call it, a platform admin included, and its policy admits no other
+    subsystem.
+  - **Never an erasure, never a mail.** `:expire_registration` has no
+    `EraseRejectedAccount` and no `MailRegistrationDecision`: the account is
+    kept whatever `rejected_accounts` says, because an erasure takes a
+    standing admin who saw a confirmation
+    ([ADR 0024](decisions/0024-a-registration-awaiting-approval-is-a-membership-that-grants-nothing.md),
+    part three (c2)), and an
+    unconfirmed applicant is never mailed anyway.
+  - **Re-checked under the account's lock.** `RequireUnconfirmedApplicant`
+    runs with `always?: true`, so whatever the context says it takes the
+    account's row before the membership's and refuses an applicant who
+    confirmed after the worker read the row (`:confirmed`). A confirmation
+    racing the run either commits first and is skipped, or waits and lands
+    on a rejected row.
+  - **Rejects, never deletes.** Deleting the pending row would leave an
+    account with no membership at all, which the legacy affiliation reads as
+    a viewer on the default site: an expiry would hand a bot the access a
+    rejection withholds. A rejected row grants nothing and keeps the address
+    from registering on the site again.
+  - **Only a standing admin sets it.** The setting decides future
+    registrations every day, long after a temporary grant ends, so
+    `CMS.Validations.RegistrationExpiryStandingAdmin` refuses a temporary
+    site admin or temporary platform admin any change to it (on `:save`,
+    `:update` and `:destroy`), as deciding a registration already takes a
+    standing admin. If the stored value can't be read to compare, the write
+    is refused. Every other actor falls through to the policies.
+  - **Bounded.** At most `Registrations.expiry_cap/0` (1,000) rows per site
+    per run, one transaction each, and a site whose setting can't be read is
+    skipped, never treated as on. Each row records `registration_rejected`
+    with no person, `outcome: kept` and `expired: true`.
+  - **The re-queue undoes the expiry and nothing else.** A row the expiry
+    rejected carries `expired_at` (set with `decided_at`, cleared by an
+    approval), and `:requeue_expired_registration` puts back to `:pending`
+    only a `:rejected` row with it set, whose applicant is confirmed and not
+    erased (`Changes.RequeueExpiredRegistration`, refusing `:not_expired`,
+    `:unconfirmed`, `:erased`). An admin's rejection has no `expired_at`, so
+    it is never undone here; only an admin approving it does. The checks run
+    under `LockAccount` (account row first, `refuse_erased?: false` so the
+    change refuses `:erased` itself) and `get_and_lock_for_update()`, on the
+    row as locked, so an approval that commits first is seen and the
+    re-queue refused. Rows rejected before the upgrade have `expired_at`
+    `NULL` and read as an admin's.
+  - **Who may re-queue: the applicant's own row, or the system.** The policy
+    admits the `:registration_expiry` system actor scoped to this action, or
+    an actor whose id is the row's `user_id`. The platform-admin bypass
+    forbids the action, so no admin can push another person's row back into a queue;
+    an admin approves instead. The `/account` button re-reads the
+    applicant's own memberships as the applicant before calling it, so a
+    forged or replayed id finds nothing or is refused.
+  - **Only the confirmation link re-queues automatically.**
+    `Changes.AnnouncePendingRegistration` calls `Registrations.requeue_expired/1`
+    on `:confirm_new_user` only: that link asks for the sign-up password, so
+    it proves the registrant as well as the mailbox. A password reset, a
+    magic-link or single sign-on takeover, or an invitation accepted with a
+    password proves only the mailbox, whose holder may not be the person who
+    registered, so the row stays rejected until they click **Ask to be
+    considered again** on `/account` as a signed-in, confirmed account. An
+    invitation is the one exception the other way: it is an admin's decision,
+    so `DecideRegistration.superseded_invitation?/2` lets any invitation,
+    older or newer, approve over an expiry, while an admin's rejection is
+    still overruled only by a newer one.
+  - **Best effort, failing closed.** The automatic re-queue runs after the
+    confirmation commits, before the admins are told, as the system actor;
+    a refused or failed row is logged and stays rejected, and the
+    confirmation stands. Each re-queue records `registration_queued` with
+    `requeued: true` and no `method`, so it raises no `registration_pending`
+    alert of its own; the confirmation's `registration_confirmed` does (the
+    button records one too). A wave cannot turn this into a flood: the admins
+    hear through the per-site notice, which a wave collapses into one.
+  - **Resending the link to an expired-only applicant.** `ConfirmationResend`
+    now treats a row the expiry rejected as waiting on the confirmation, so
+    such an applicant can get a fresh link; never for a row an admin
+    rejected. The usual hourly per-address budget applies.
+- **The reject dialog predicts erasure, one bit per row (#2515).** On a site
+  that erases unconfirmed rejections, the console asks
+  `Erasure.advisory_erasable_ids/2` (one unlocked query for the page's
+  unconfirmed rows) whether each account is erasable, so the dialog can say
+  "erased" or "kept" before the click. That is a cross-site signal: a site
+  admin learns, before rejecting, whether an unconfirmed applicant has
+  anything beyond this registration (a membership or content elsewhere),
+  never what. Only a boolean reaches the page, never `Erasure.check/1`'s
+  reason. It is the same bit the "erased" or "kept" outcome below already
+  gives after the click, about an account their own site's registration
+  created. The prediction never decides anything: the rejection checks again
+  under the account's lock, and a row predicted kept is sent without
+  `erase: true`, so it is never erased.
+- **Notification links follow live on their own console (#2515).** A
+  registration notice or retention notice links to a site's own console
+  host (`Notifications.Link.external_url/1`). `Link.destination/2` follows it
+  with a live navigation when its scheme, host and port are the console's
+  the bell or inbox is read on, and with a full page load otherwise. The
+  comparison uses `socket.host_uri`, which the client supplies at join, but
+  it only chooses how that client's own click is followed: a forged value
+  can at most turn a full page load into a live navigation to the same path
+  on the host it is already connected to, where the router, the console host
+  checks and the policies apply as for any navigation. A URI that isn't one
+  keeps the full page load.
 - **Enumeration.** The sign-up page says nothing about waiting, and a
   registration for an existing address answers as before. Single sign-on
   answers a new and an existing account the same way whether or not the new
@@ -3795,7 +4026,7 @@ SEO drafting, and the breached-password check (`api.pwnedpasswords.com`, a
 fixed host, 5-character hash prefix only, through `SafeFetch`; below),
 all make outbound requests to *operator-configured or fixed*
 endpoints, not user-supplied ones — so they are not SSRF vectors in the way
-webhooks are. The exceptions are a site's own SMTP relay (#1322) and AI
+webhooks and read-back checks are. The exceptions are a site's own SMTP relay (#1322) and AI
 endpoint (above), which are tenant-chosen and SSRF-checked, and
 `KilnCMS.Unsplash`: its API host is fixed, but the image URL an import downloads
 comes from Unsplash's response, so every Unsplash request goes through
@@ -3871,8 +4102,15 @@ the provider. See [sso.md](sso.md#per-site-providers).
   email to that domain already would.
 - **Reaching another site** — a site's provider never signs in an account with
   access anywhere else: a platform admin (standing or temporary), a member of
-  any other organization at any tier, or a membership-less account whose global
-  role reaches beyond the site. Checked at every sign-in, in
+  any other organization, or a membership-less account whose global
+  role reaches beyond the site. A **plain viewer** membership elsewhere is not
+  access ([ADR 0118](decisions/0118-a-self-registration-belongs-to-the-site-it-was-made-on.md)):
+  `:viewer`, with no live grant, audiences, custom role, scopes or
+  field grants. It reads what an anonymous visitor reads, the same as the
+  membership-less viewer this rule always admitted, and a registration still
+  pending or rejected grants less than that. Every other column refuses,
+  and a test fails when a membership column is added without deciding which
+  side it falls on. Checked at every sign-in, in
   `KilnCMS.Accounts.SiteSso.Admission`. Since #2489 a browser session is bound
   to the site it signed in on and is signed out on another site's host
   ([ADR 0090](decisions/0090-a-browser-session-is-bound-to-the-site-it-signed-in-on-and-is-signed-out-on-another-sites-host.md)), but the binding stops a cookie replayed on
@@ -3880,6 +4118,16 @@ the provider. See [sso.md](sso.md#per-site-providers).
   guarantee is still made at admission. **Accepted:** a session such a provider
   minted before the account later gained access elsewhere keeps working until
   it ends — no wider than the mail-control concession above.
+- **Joining the site** — an existing account the rules admit gets a row on this
+  site and no other: a plain viewer, or a pending one where
+  `approval_for_site_sso` is on
+  ([ADR 0118](decisions/0118-a-self-registration-belongs-to-the-site-it-was-made-on.md)).
+  The rules are asked again on the account and rows as re-read under the
+  account's lock. A row already there, in any status, is left as it is, so the
+  provider can't undo a rejection. **Accepted:** someone an admin removed from
+  the site, with no rejected row left, becomes a viewer again by signing in
+  through the provider the site itself chose; with the switch on they wait
+  instead, and can be rejected.
 - **Pre-registered accounts** — an unconfirmed account is never handed to a
   provider's user (it may have been registered in advance by someone else).
 - **Identity collisions with the operator's provider** — none possible: the
@@ -3889,7 +4137,9 @@ the provider. See [sso.md](sso.md#per-site-providers).
 - **Token forgery** — Assent's OIDC callback with state, nonce and PKCE, the ID
   token checked for `iss`/`aud`/`azp`/`exp`, and `RS256` only: `alg: none` and
   `HS*` (verifiable with the client secret, which this server also holds) are
-  refused. The flow's parked parameters are bound to the org that started it,
+  refused. (The operator's provider is held to one algorithm in the same way:
+  the one `OIDC_ID_TOKEN_ALG` names, `RS256` or `ML-DSA-65`.) The flow's parked
+  parameters are bound to the org that started it,
   single-use, and expire after ten minutes.
 - **SSRF** — the issuer must be `https://` and pass `SafeUrl` at save; every
   request the flow makes — discovery, the token endpoint (which is sent the
@@ -3969,7 +4219,7 @@ was named, never to the person who named it.
 | Site SSO (`/editor/site-sso`) | An existing account, an account with access only on another site, an unconfirmed account and an invite-only refusal share one answer; an existing and a new account are both signed in with the same response. Under invite-only, an expired, revoked or other site's invitation, or an `:admin` one whose sender was demoted, is refused as `:registration_disabled`, like no invitation (#2450, `site_sso_invitation_test.exs`). | `enumeration_site_sso_test.exs` | Server logs; `register_with_sso` (below). |
 | `register_with_sso` | Covered by the site SSO test: the caller has already proved, at the provider, that they hold the address. Under invite-only, an expired or revoked invitation, an `:admin` one whose sender was demoted and a site admin's invitation get the uninvited address's error (#2450, `sso_invitation_test.exs`). | `enumeration_site_sso_test.exs` | Invite-only refusal (below). |
 | Passkey options and verify | `options` ignores any identifier and offers no credential list. `verify` answers one 401 and one sentence for an unknown credential, one that fails verification, a regressed counter, a malformed payload and a missing challenge. | `enumeration_passkey_test.exs` | An unknown credential skips signature work (below). |
-| API key sign-in | A key that never existed, an expired key and a revoked key are refused with the same status, challenge header and envelope. | `enumeration_api_key_test.exs` | None. A key is a random secret, not an address. |
+| API key sign-in | A key that never existed, an expired key and a revoked key are refused with the same status, challenge header and envelope. A key used from outside its own networks (#2494) gets the same status and body as one that never existed. | `enumeration_api_key_test.exs`; `api_key_networks_test.exs` | None. A key is a random secret, not an address. |
 | JSON:API, GraphQL, MCP reads | `User` is not a JSON:API resource, a GraphQL type or an MCP tool. A filter or sort through the content's `author` relationship (`filter[author][email]`, `sort=author.email`, an MCP `author.email` filter) answers an anonymous reader, a viewer and an editor the same for a registered and an unregistered address. An admin control proves the question is answerable, so the empty result comes from the read policy. | `enumeration_api_reads_test.exs` | None. |
 | REST and author routes | No route serves accounts by name, address or slug outside the console and the sign-in flow. WebFinger answers a registered and an unregistered `acct:` handle with the same 404. A published post by a known account carries no address on HTML, feeds or the JSON:API. | `enumeration_author_routes_test.exs` | None. |
 | Site invitation link (`/auth/invite/:invite_token`, #2135) | A made-up, expired, revoked and used token open the same page, "This invitation is no longer valid", on the dead render and the connected one. A token is mailed only to the address it names. | `enumeration_invitation_test.exs` | An admin-tier invitation whose sender lost the role gets the same page. |
@@ -4316,7 +4566,7 @@ because other files cite them by number.
 
    **1.0 verdict (decided, #1535): still accepted at 1.0 (correct the
    arithmetic).** Detection is in `KilnCMSWeb.Plugs.ClientIp`
-   (`lib/kiln_cms_web/plugs/client_ip.ex:226-232`, a once-per-node warning that
+   (`warn_once_if_forwarded/1` in `lib/kiln_cms_web/plugs/client_ip.ex`, a once-per-node warning that
    names the fix). Honouring forwarding headers without a trusted list would be
    the worse bug. The arithmetic had drifted: #747 doubled `:auth` to 40/min
    (`lib/kiln_cms_web/rate_limit.ex:28`), so a successful browser sign-in
@@ -4827,7 +5077,31 @@ because other files cite them by number.
     itself, and nothing set a `live_socket_id`, so `/live` was undroppable too.
     Evicting is not re-authorizing: the client reconnects and runs the full
     check again, which is the cheapest correct answer and costs nothing on the
-    CRDT hot path.
+    CRDT hot path. Every action that changes a role evicts after its commit, so
+    the reconnect is checked against the new role.
+
+    **A temporary role ends by the clock, so an open console page watches the
+    clock itself** (`KilnCMSWeb.RoleExpiry`). Nothing is written when a grant
+    ends, so there is no action to evict on, and the hourly sweep is only
+    housekeeping. Each page of the editor and admin `live_session`s, plugin
+    pages included, notes at mount when its reader's grants end, the one on the
+    account and the one on the site's membership. From that moment it takes in
+    no patch, event, message or async result until it has been judged again:
+    it leaves for the access-denied page, or mounts afresh as the remaining
+    role. Five pages that hold unsaved text (the content editor, the SEO bulk
+    editor, the form builder, the in-context editor and the Presentation
+    console) may stay open instead; they read again as the remaining role and
+    drop what only the ended one allowed. A test lists those five, so a sixth
+    is a decision to review.
+    - **Fails closed.** If the database does not answer, the page loads and
+      saves nothing until it does. After one minute in the content editor, ten
+      elsewhere, it ends and has to mount again. A sign-out from another device
+      still acts at once.
+    - **Accepted:** what was already on the screen stays there during that wait.
+    - *Watch:* an upload's progress callback and a component's `update/2` reach
+      no such hook. One that writes must ask `RoleExpiry.ended?/0` first, as the
+      content editor's uploads do. The write itself is still authorized against
+      the role held at that moment.
 
     **Periodic re-authorization is the backstop — *closed by #775.*** Eviction
     is prompt but not complete: it fires on the actions wired to it, so an
@@ -5081,8 +5355,8 @@ because other files cite them by number.
     subscriptions, suppressed addresses, billing webhook events, the instance
     log), except the memberships and invitations of the site the request
     came from, which that site's admin already manages. A removal that would
-    hand an account its global role back (its last membership, or a pending
-    one) is refused. The gate
+    hand an account its global role back (its last membership, unless that role
+    is a plain viewer's, or a pending one) is refused. The gate
     is structural: it sits in `KilnCMS.Accounts.Checks.PlatformAdmin` and in
     the platform branch of the tier where a check decides on an org a row
     names (`AdminOfMembershipOrg`, the registration queue), so a

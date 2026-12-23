@@ -401,7 +401,7 @@ defmodule KilnCMS.CMS.FlexibleWriteTest do
 
       msg = message!(fn -> post!(admin, %{"fw_sections" => [q.(1), q.(2)]}) end)
       assert msg =~ "fw_sections"
-      assert msg =~ "at most 1 quote items (has 2)"
+      assert msg =~ "at most 1 quote item (has 2)"
 
       assert post!(admin, %{"fw_sections" => [q.(1), %{"_type" => "hero", "headline" => "h"}]})
     end

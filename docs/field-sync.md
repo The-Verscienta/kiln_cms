@@ -66,6 +66,21 @@ refused, **nothing** is written. That includes the stored values a delete or
 a narrowing rewrites: if they can't be rewritten, the import fails with a
 `could not sync (…)` error naming the field, and nothing is written.
 
+An import waits for people who are saving. Before it writes, it locks every
+existing field it updates or deletes, and waits up to ten seconds in all for
+saves that are giving those fields a first value and for other field changes. A
+dry run takes the same locks, so it can wait too. Past the limit nothing is
+written and the report says (#3875):
+
+```text
+ERROR document: content that uses these fields is being saved, or another field change is running. Nothing was changed; try again in a moment
+```
+
+Run the import again. It is not a problem with the file. While the import runs,
+saves wait or are refused as
+[What a save meets while a field changes](extending-content.md#what-a-save-meets-while-a-field-changes)
+describes.
+
 Importing the same file again changes nothing (`14 unchanged`).
 
 On a release:
@@ -85,7 +100,7 @@ must fail on a refused import.
 | `--apply` | Write. Without it the run is a dry run. |
 | `--prune` | Also delete fields the file does not list (in the owners it does list), and section layouts the file does not list (in the owners that carry a `"sections"` key). |
 | `--prune-types` | Also archive the admin-defined types the file does not list ([below](#archiving-types-the-file-does-not-list)). |
-| `--allow-data-loss` | Proceed with a change that would drop stored values (below), or archive a type that has entries. |
+| `--allow-data-loss` | Proceed with a change that would drop or rewrite stored values (below), or archive a type that has entries. |
 | `--allow-widening` | A [role grants](#role-field-grants) document only: let it remove a type from a role's grants. |
 | `--actor EMAIL` | Act as this admin (default: the first admin). |
 | `--org SLUG` | The organization (default: the default one). |
@@ -112,8 +127,10 @@ must fail on a refused import.
   changes. One the file does not list is kept, even with `--prune`; see
   [Archiving types the file does not list](#archiving-types-the-file-does-not-list).
 - **Dropping stored values is blocked.** A field is *blocked* when records hold
-  a value under its name and the import would delete it, change its type, or
-  turn a list (`multiple`) into a single value. Nothing is written until you
+  a value under its name and the import would delete it or turn a list
+  (`multiple`) into a single value. If Kiln can't tell whether records hold one,
+  it counts as if they do. A change of type is blocked only if it would lose
+  something ([below](#a-file-that-changes-the-type-of-a-field)). Nothing is written until you
   pass `--allow-data-loss`, which then behaves exactly as the same edit in the
   console (a delete purges the key from every record). A value held only in a
   live record's pending draft counts, since the delete removes it from the
@@ -131,6 +148,45 @@ must fail on a refused import.
   environments, so a file that renames `dosage` to `dose` blocks on the old
   field if it holds data. Rename it in the target's console first (that moves
   the values), then export again.
+
+### A file that changes the type of a field
+
+An import that changes a field's type converts the stored values, as
+[the same change in the console](extending-content.md#change-the-type-of-a-field)
+does. The dry run converts them all without storing any, and says what would be
+lost:
+
+- **Nothing would be lost.** The change goes ahead without a flag.
+- **Something would be lost.** The field is blocked, with the numbers:
+
+  ```text
+  BLOCKED post.size: changing its type would remove 1 stored value(s) the new type can't hold and rewrite 1 that can't be converted back, on 2 record(s) (0 in the trash)
+  ```
+
+  To accept that, pass `--allow-data-loss`, or tick *Allow changes that drop
+  values records already hold* in the console. The flag allows only the numbers
+  planned. If there is more to lose by the time the import writes, it is refused
+  and nothing is written.
+- **It can't be told.** A plugin's field type failed on a value, say, or the
+  records can't be found. The import is refused, with or without the flag:
+
+  ```text
+  ERROR post.size: what changing its type does to the stored values can't be told: the field type star_rating (Ratings.FieldTypes.StarRating) raised ArgumentError
+  ```
+
+The console holds you to the numbers in the preview you saw: if they changed, it
+shows the new ones and applies nothing. The command line does not remember an
+earlier dry run. `--apply --allow-data-loss` counts again and accepts what it
+finds, so run the dry run right before it and read the numbers.
+
+Before you import such a file:
+
+- **Allow time.** It can take minutes on a large site, and the whole import has
+  ten minutes at most. Past that nothing is written.
+- **Expect some saves to wait or fail** until it is done, in a dry run too. They
+  can be sent again afterwards.
+- **Not during a rolling deploy.** A server still on the old release changes the
+  type without converting the values.
 
 ### Archiving types the file does not list
 
@@ -189,8 +245,11 @@ screen itself.
 2. **Review the changes.** *Preview changes* runs a dry run: the `+` create,
    `~` update, `-` delete and `?` kept lines (also spelled out as words, not
    only signs), the counts, any write the real run would refuse, and the
-   changes that are **refused because records hold values** (a delete, a type
-   change, a list made single). Nothing is written.
+   changes that are **refused because records hold values** (a delete, a list
+   made single, or a type change that can't keep every value, with how many
+   values would be removed or changed for good). Nothing is written. A file that
+   changes a field's type can take minutes to check. Leaving the page stops the
+   preview.
 3. **Confirmations.** Two separate checkboxes, both off for every new file:
    *Delete fields this file does not list* (`--prune`) and *Allow changes that
    drop values records already hold* (`--allow-data-loss`). Changing either
@@ -202,7 +261,9 @@ screen itself.
    meantime so that the plan differs, nothing is written, the page says so and
    shows the updated changes. The import is still one transaction. The window
    between that check and the write is milliseconds, and the check does not
-   lock another admin's edit of the same field in that instant.
+   lock another admin's edit of the same field in that instant. Once you have
+   confirmed, you can leave the page: the import carries on and is recorded in
+   the security log.
 
 Only an admin reaches the screen, and each step re-checks it. A successful
 apply is recorded in the security log as **Site setting changed**
@@ -418,6 +479,15 @@ default. See
   to the default. See
   [Moving a file to an older build](#moving-a-file-to-an-older-build) and
   [ADR 0047](decisions/0047-the-field-sync-file-stays-version-1-and-a-new-attribute-does-not-bump-it.md).
+- **A sub-field's widget needs a release that offers it.** A group's
+  sub-field, or a flexible item type's, may carry a widget (issue 2673; see
+  [Editor inputs on sub-fields](extending-content.md#editor-inputs-on-sub-fields)). 1.17.x
+  and older offer a sub-field no input, so they refuse such a file with
+  `this field has no choice of editor input` on that sub-field's path, and
+  write nothing. A site that never picks one exports `"widget": null` on every
+  sub-field, which every release reads. To move a file to an older build, set
+  the sub-fields' `"widget"` to `null` first:
+  `jq '(.. | .group_fields? // empty | .[] | .widget) = null'`.
 
 ### Flexible fields
 

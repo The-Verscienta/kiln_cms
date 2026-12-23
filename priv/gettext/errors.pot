@@ -142,9 +142,24 @@ msgstr ""
 msgid "%{name} must be text"
 msgstr ""
 
+#: lib/kiln_cms/events/recurrence.ex
+#, elixir-autogen, elixir-format
+msgid "%{part} isn't a known rule part"
+msgstr ""
+
+#: lib/kiln_cms/events/recurrence.ex
+#, elixir-autogen, elixir-format
+msgid "%{part} isn't supported"
+msgstr ""
+
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex
 #, elixir-autogen, elixir-format
 msgid "%{type} is not an item type of this field (item types: %{names})"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/datetime_range.ex
+#, elixir-autogen, elixir-format
+msgid "%{zone} isn't a known timezone name (e.g. Europe/London)"
 msgstr ""
 
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex
@@ -152,14 +167,184 @@ msgstr ""
 msgid "(working copy) %{message}"
 msgstr ""
 
+#: lib/kiln_cms/events/recurrence.ex
+#, elixir-autogen, elixir-format
+msgid "BYDAY %{value} isn't a weekday like TU or 2TU"
+msgstr ""
+
+#: lib/kiln_cms/events/recurrence.ex
+#, elixir-autogen, elixir-format
+msgid "BYDAY %{value}: the number before the weekday must be 1..5 or -1..-5 in a monthly rule"
+msgstr ""
+
+#: lib/kiln_cms/events/recurrence.ex
+#, elixir-autogen, elixir-format
+msgid "BYDAY %{value}: the number before the weekday must be 1..5 or -1..-5 in a yearly rule with BYMONTH"
+msgstr ""
+
+#: lib/kiln_cms/events/recurrence.ex
+#, elixir-autogen, elixir-format
+msgid "BYDAY %{value}: the number before the weekday must be 1..53 or -1..-53 in a yearly rule without BYMONTH"
+msgstr ""
+
+#: lib/kiln_cms/events/recurrence.ex
+#, elixir-autogen, elixir-format
+msgid "BYDAY isn't supported with FREQ=DAILY — use FREQ=WEEKLY"
+msgstr ""
+
+#: lib/kiln_cms/events/recurrence.ex
+#, elixir-autogen, elixir-format
+msgid "BYMONTH %{value} must be 1..12"
+msgstr ""
+
+#: lib/kiln_cms/events/recurrence.ex
+#, elixir-autogen, elixir-format
+msgid "BYMONTHDAY %{value} must be 1..31 or -1..-31"
+msgstr ""
+
+#: lib/kiln_cms/events/recurrence.ex
+#, elixir-autogen, elixir-format
+msgid "BYMONTHDAY isn't supported with FREQ=DAILY — use FREQ=MONTHLY"
+msgstr ""
+
+#: lib/kiln_cms/events/recurrence.ex
+#, elixir-autogen, elixir-format
+msgid "BYMONTHDAY isn't supported with FREQ=WEEKLY — use FREQ=MONTHLY"
+msgstr ""
+
+#: lib/kiln_cms/events/recurrence.ex
+#, elixir-autogen, elixir-format
+msgid "COUNT must be a positive whole number"
+msgstr ""
+
+#: lib/kiln_cms/events/recurrence.ex
+#, elixir-autogen, elixir-format
+msgid "EXDATE %{value} must be a date like 20260301"
+msgstr ""
+
+#: lib/kiln_cms/events/recurrence.ex
+#, elixir-autogen, elixir-format
+msgid "FREQ %{value} isn't supported — use DAILY, WEEKLY, MONTHLY or YEARLY"
+msgstr ""
+
+#: lib/kiln_cms/events/recurrence.ex
+#, elixir-autogen, elixir-format
+msgid "INTERVAL must be a positive whole number"
+msgstr ""
+
 #: lib/kiln_cms/cms/validations/webhook_format_events.ex
 #, elixir-autogen, elixir-format
 msgid "Slack endpoints can only receive security events"
 msgstr ""
 
+#: lib/kiln_cms/cms/field_value_lock.ex
+#, elixir-autogen, elixir-format
+msgid "The fields of this content type were changed while you were saving. Save again."
+msgstr ""
+
+#: lib/kiln_cms/events/recurrence.ex
+#, elixir-autogen, elixir-format
+msgid "UNTIL must be a date like 20260301"
+msgstr ""
+
+#: lib/kiln_cms/events/recurrence.ex
+#, elixir-autogen, elixir-format
+msgid "WKST=%{value} isn't supported — weeks start on Monday"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/key_value.ex
+#, elixir-autogen, elixir-format
+msgid "a key is at most %{max} characters"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/key_value.ex
+#, elixir-autogen, elixir-format
+msgid "a key may not contain \"=\""
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/key_value.ex
+#, elixir-autogen, elixir-format
+msgid "a value is at most %{max} characters"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/link.ex
+#, elixir-autogen, elixir-format
+msgid "address is too long (at most %{max} bytes)"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/address.ex
+#, elixir-autogen, elixir-format
+msgid "address line1 is too long (at most %{max})"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/address.ex
+#, elixir-autogen, elixir-format
+msgid "address line1 must be a single line"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/address.ex
+#, elixir-autogen, elixir-format
+msgid "address line1 must be text"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/address.ex
+#, elixir-autogen, elixir-format
+msgid "address line2 is too long (at most %{max})"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/address.ex
+#, elixir-autogen, elixir-format
+msgid "address line2 must be a single line"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/address.ex
+#, elixir-autogen, elixir-format
+msgid "address line2 must be text"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/link.ex
+#, elixir-autogen, elixir-format
+msgid "address must be an http(s) URL, a mailto: address, a /path or a #fragment"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/link.ex
+#, elixir-autogen, elixir-format
+msgid "address must be text"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/link.ex
+#, elixir-autogen, elixir-format
+msgid "address must be valid single-line text"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/address.ex
+#, elixir-autogen, elixir-format
+msgid "administrative area is too long (at most %{max})"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/address.ex
+#, elixir-autogen, elixir-format
+msgid "administrative area must be a single line"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/address.ex
+#, elixir-autogen, elixir-format
+msgid "administrative area must be text"
+msgstr ""
+
+#: lib/kiln_cms/cms/readback_target.ex
+#, elixir-autogen, elixir-format
+msgid "already has a page address for this endpoint"
+msgstr ""
+
 #: lib/kiln_cms/backups/destination_config/validations/adapter_settings.ex
 #, elixir-autogen, elixir-format
 msgid "an SFTP destination stays disabled until its host key is confirmed"
+msgstr ""
+
+#: lib/kiln_cms/events/recurrence.ex
+#, elixir-autogen, elixir-format
+msgid "an ordinal BYDAY like 2TU only works with MONTHLY or YEARLY"
 msgstr ""
 
 msgid "are still associated with this entry"
@@ -170,15 +355,24 @@ msgstr ""
 msgid "at most %{max} destinations can be enabled"
 msgstr ""
 
-#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#: lib/kiln_cms/cms/field_types/range.ex
 #, elixir-autogen, elixir-format
-msgid "can have at most %{max} %{type} items (has %{count})"
+msgid "bounds must both be numbers or both be dates (YYYY-MM-DD)"
 msgstr ""
 
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex
 #, elixir-autogen, elixir-format
-msgid "can have at most %{max} items (has %{count})"
-msgstr ""
+msgid "can have at most %{count} %{type} item (has %{has})"
+msgid_plural "can have at most %{count} %{type} items (has %{has})"
+msgstr[0] ""
+msgstr[1] ""
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "can have at most %{count} item (has %{has})"
+msgid_plural "can have at most %{count} items (has %{has})"
+msgstr[0] ""
+msgstr[1] ""
 
 ## This is a PO Template file.
 ##
@@ -201,6 +395,23 @@ msgstr ""
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex
 #, elixir-autogen, elixir-format
 msgid "can't be changed: its field type (%{type}) no longer takes a list of values. The stored list is kept. An admin can save the field as a single value (keeping each record's first item) or delete it"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_retype/store.ex
+#, elixir-autogen, elixir-format
+msgid "can't be changed: the field holds unique values, and %{count} value would be shared by several records as the new type. Make them distinct first"
+msgid_plural "can't be changed: the field holds unique values, and %{count} values would be shared by several records as the new type. Make them distinct first"
+msgstr[0] ""
+msgstr[1] ""
+
+#: lib/kiln_cms/cms/unique_values.ex
+#, elixir-autogen, elixir-format
+msgid "can't be saved: another save is changing one of its values at the same time. Try again"
+msgstr ""
+
+#: lib/kiln_cms/cms/unique_values.ex
+#, elixir-autogen, elixir-format
+msgid "can't be saved: one of its values is already in use"
 msgstr ""
 
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex
@@ -230,6 +441,21 @@ msgstr ""
 msgid "could not be checked — try saving again"
 msgstr ""
 
+#: lib/kiln_cms/events/recurrence.ex
+#, elixir-autogen, elixir-format
+msgid "couldn't read %{part}"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/address.ex
+#, elixir-autogen, elixir-format
+msgid "country must be an ISO 3166-1 alpha-2 code"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/address.ex
+#, elixir-autogen, elixir-format
+msgid "country must be an ISO 3166-1 alpha-2 code (like GB or US)"
+msgstr ""
+
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex
 #, elixir-autogen, elixir-format
 msgid "defined fields: %{names}"
@@ -237,6 +463,36 @@ msgstr ""
 
 ## From Ecto.Changeset.validate_confirmation/3
 msgid "does not match confirmation"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/key_value.ex
+#, elixir-autogen, elixir-format
+msgid "each line must be key=value"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/key_value.ex
+#, elixir-autogen, elixir-format
+msgid "each pair may only have a key and a value"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/key_value.ex
+#, elixir-autogen, elixir-format
+msgid "each pair must have a key and a value"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/datetime_range.ex
+#, elixir-autogen, elixir-format
+msgid "end must be a date and time like 2026-03-15T19:00"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/key_value.ex
+#, elixir-autogen, elixir-format
+msgid "every value needs a key"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/key_value.ex
+#, elixir-autogen, elixir-format
+msgid "has a repeated key (%{key})"
 msgstr ""
 
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex
@@ -263,6 +519,21 @@ msgstr ""
 
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex
 #, elixir-autogen, elixir-format
+msgid "has items that can't be matched to the stored ones — send each item with its _id"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/key_value.ex
+#, elixir-autogen, elixir-format
+msgid "has more than %{max} pairs"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/json.ex
+#, elixir-autogen, elixir-format
+msgid "has more than %{max} values"
+msgstr ""
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
 msgid "has terms that are not allowed options: %{terms}"
 msgstr ""
 
@@ -276,6 +547,16 @@ msgstr ""
 msgid "holds a JSON-encoded list — send the terms as a list instead"
 msgstr ""
 
+#: lib/kiln_cms/webhooks/safe_url.ex
+#, elixir-autogen, elixir-format
+msgid "hostname could not be resolved"
+msgstr ""
+
+#: lib/kiln_cms/webhooks/safe_url.ex
+#, elixir-autogen, elixir-format
+msgid "hostname resolution timed out"
+msgstr ""
+
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex
 #, elixir-autogen, elixir-format
 msgid "image %{position} (%{id}) is not an existing media item — remove it from the gallery"
@@ -286,10 +567,25 @@ msgstr ""
 msgid "image %{position} is not an existing media item — remove it from the gallery"
 msgstr ""
 
+#: lib/kiln_cms/cms/field_types/computed.ex
+#, elixir-autogen, elixir-format
+msgid "is computed and can't be set directly"
+msgstr ""
+
 ## From Ecto.Changeset.put_change/3
 #: lib/kiln_cms_web/live/setup_live.ex
 #, elixir-autogen
 msgid "is invalid"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/json.ex
+#, elixir-autogen, elixir-format
+msgid "is nested more than %{max} levels deep"
+msgstr ""
+
+#: lib/kiln_cms/cms/validations/readback_document_type.ex
+#, elixir-autogen, elixir-format
+msgid "is not a content type of this site"
 msgstr ""
 
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex
@@ -302,9 +598,19 @@ msgstr ""
 msgid "is not a known time zone"
 msgstr ""
 
+#: lib/kiln_cms/cms/validations/readback_target_in_request_org.ex
+#, elixir-autogen, elixir-format
+msgid "is not a read-back target of this site"
+msgstr ""
+
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex
 #, elixir-autogen, elixir-format
 msgid "is not a sub-field of this group (sub-fields: %{names})"
+msgstr ""
+
+#: lib/kiln_cms/cms/validations/readback_target_in_request_org.ex
+#, elixir-autogen, elixir-format
+msgid "is not a webhook endpoint of this site"
 msgstr ""
 
 #: lib/kiln_cms/cms/field_value.ex
@@ -350,6 +656,36 @@ msgstr ""
 msgid "item %{position} %{label}"
 msgstr ""
 
+#: lib/kiln_cms/cms/field_types/key_value.ex
+#, elixir-autogen, elixir-format
+msgid "keys and values must be single-line text"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/key_value.ex
+#, elixir-autogen, elixir-format
+msgid "keys and values must be text"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/link.ex
+#, elixir-autogen, elixir-format
+msgid "label is at most %{max} characters"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/link.ex
+#, elixir-autogen, elixir-format
+msgid "label must be single-line text"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/link.ex
+#, elixir-autogen, elixir-format
+msgid "label must be text"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/geolocation.ex
+#, elixir-autogen, elixir-format
+msgid "latitude must be between -90 and 90"
+msgstr ""
+
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex
 #, elixir-autogen, elixir-format
 msgid "links to a content type that no longer exists"
@@ -360,9 +696,49 @@ msgstr ""
 msgid "lists %{item} twice — each item can only be added once"
 msgstr ""
 
+#: lib/kiln_cms/cms/field_types/address.ex
+#, elixir-autogen, elixir-format
+msgid "locality is too long (at most %{max})"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/address.ex
+#, elixir-autogen, elixir-format
+msgid "locality must be a single line"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/address.ex
+#, elixir-autogen, elixir-format
+msgid "locality must be text"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/geolocation.ex
+#, elixir-autogen, elixir-format
+msgid "longitude must be between -180 and 180"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/geolocation.ex
+#, elixir-autogen, elixir-format
+msgid "map zoom must be a whole number from 0 to 24"
+msgstr ""
+
 #: lib/kiln_cms/cms/validations/bot_budget_ceiling.ex
 #, elixir-autogen, elixir-format
 msgid "may not be more than %{ceiling}%: this server's operator caps it there. Ask them to raise it, or choose a lower value."
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/range.ex
+#, elixir-autogen, elixir-format
+msgid "may only have \"min\" and \"max\""
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/address.ex
+#, elixir-autogen, elixir-format
+msgid "may only have country, address_line1, address_line2, locality, administrative_area and postal_code"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/link.ex
+#, elixir-autogen, elixir-format
+msgid "may only have url, label, target and rel"
 msgstr ""
 
 #: lib/kiln_cms/backups/schedule/validations/media_available.ex
@@ -372,6 +748,11 @@ msgstr ""
 
 ## From KilnCMS.Accounts.OrgSlug.message/1 (#1710)
 msgid "must be 1 to 63 lowercase letters, digits or hyphens, and cannot start or end with a hyphen"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/json.ex
+#, elixir-autogen, elixir-format
+msgid "must be a JSON object or array"
 msgstr ""
 
 #: lib/kiln_cms/cms/field_value.ex
@@ -389,9 +770,34 @@ msgstr ""
 msgid "must be a date and time"
 msgstr ""
 
+#: lib/kiln_cms/cms/field_types/datetime_range.ex
+#, elixir-autogen, elixir-format
+msgid "must be a date and time, or a start/end pair"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/color.ex
+#, elixir-autogen, elixir-format
+msgid "must be a hex colour such as #ff8800"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/geolocation.ex
+#, elixir-autogen, elixir-format
+msgid "must be a latitude and longitude (e.g. 51.5074, -0.1278)"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/link.ex
+#, elixir-autogen, elixir-format
+msgid "must be a link with an address"
+msgstr ""
+
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex
 #, elixir-autogen, elixir-format
 msgid "must be a list of items"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/key_value.ex
+#, elixir-autogen, elixir-format
+msgid "must be a list of key=value pairs"
 msgstr ""
 
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex
@@ -419,6 +825,16 @@ msgstr ""
 msgid "must be a person on this site"
 msgstr ""
 
+#: lib/kiln_cms/cms/field_types/range.ex
+#, elixir-autogen, elixir-format
+msgid "must be a range with a \"min\" and/or a \"max\""
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/recurrence.ex
+#, elixir-autogen, elixir-format
+msgid "must be a recurrence rule like FREQ=WEEKLY;BYDAY=TU"
+msgstr ""
+
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex
 #, elixir-autogen, elixir-format
 msgid "must be a single value (got %{value})"
@@ -429,6 +845,26 @@ msgstr ""
 msgid "must be a single value, not an object or a list"
 msgstr ""
 
+#: lib/kiln_cms/events/recurrence.ex
+#, elixir-autogen, elixir-format
+msgid "must be a string"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/time_field.ex
+#, elixir-autogen, elixir-format
+msgid "must be a time of day such as 09:30"
+msgstr ""
+
+#: lib/kiln_cms/webhooks/safe_url.ex
+#, elixir-autogen, elixir-format
+msgid "must be a valid URL with a host"
+msgstr ""
+
+#: lib/kiln_cms/readback/template.ex
+#, elixir-autogen, elixir-format
+msgid "must be a valid web address"
+msgstr ""
+
 #: lib/kiln_cms/cms/field_value.ex
 #, elixir-autogen, elixir-format
 msgid "must be a whole number"
@@ -436,6 +872,16 @@ msgstr ""
 
 ## From Ecto.Changeset.validate_acceptance/3
 msgid "must be accepted"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/address.ex
+#, elixir-autogen, elixir-format
+msgid "must be an address with a country"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/email.ex
+#, elixir-autogen, elixir-format
+msgid "must be an email address (e.g. name@example.com)"
 msgstr ""
 
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex
@@ -448,6 +894,11 @@ msgstr ""
 msgid "must be an existing media item"
 msgstr ""
 
+#: lib/kiln_cms/cms/field_types/telephone.ex
+#, elixir-autogen, elixir-format
+msgid "must be an international phone number including the country code (e.g. +44 20 7946 0958)"
+msgstr ""
+
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex
 #, elixir-autogen, elixir-format
 msgid "must be an object"
@@ -456,6 +907,12 @@ msgstr ""
 #: lib/kiln_cms/backups/schedule/validations/keep_covers_interval.ex
 #, elixir-autogen, elixir-format
 msgid "must be at least as long as the schedule's interval, unless a number of backups to keep is set"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/json.ex
+#: lib/kiln_cms/cms/field_types/key_value.ex
+#, elixir-autogen, elixir-format
+msgid "must be at most %{max} KB"
 msgstr ""
 
 msgid "must be equal to %{number}"
@@ -479,9 +936,89 @@ msgstr ""
 msgid "must be one value: the field type returned %{value}"
 msgstr ""
 
+#: lib/kiln_cms/cms/field_types/json.ex
+#, elixir-autogen, elixir-format
+msgid "must be valid JSON"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/json.ex
+#, elixir-autogen, elixir-format
+msgid "must be valid JSON of at most %{max} KB"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/key_value.ex
+#, elixir-autogen, elixir-format
+msgid "must be valid text of at most %{max} KB"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/slug.ex
+#, elixir-autogen, elixir-format
+msgid "must contain letters or digits, and be at most %{max} characters once made URL-safe"
+msgstr ""
+
+#: lib/kiln_cms/readback/template.ex
+#, elixir-autogen, elixir-format
+msgid "must contain {slug} or {id}"
+msgstr ""
+
+#: lib/kiln_cms/readback/template.ex
+#, elixir-autogen, elixir-format
+msgid "must have a host name"
+msgstr ""
+
+#: lib/kiln_cms/readback/template.ex
+#, elixir-autogen, elixir-format
+msgid "must not contain a user name or password"
+msgstr ""
+
+#: lib/kiln_cms/readback/template.ex
+#, elixir-autogen, elixir-format
+msgid "must not have a fragment"
+msgstr ""
+
+#: lib/kiln_cms/readback/template.ex
+#, elixir-autogen, elixir-format
+msgid "must not have a placeholder in the host name"
+msgstr ""
+
+#: lib/kiln_cms/readback/template.ex
+#, elixir-autogen, elixir-format
+msgid "must not have a query string"
+msgstr ""
+
 #: lib/kiln_cms/backups/schedule/validations/ping_url.ex
 #, elixir-autogen, elixir-format
 msgid "must not include a user name or password"
+msgstr ""
+
+#: lib/kiln_cms/readback/template.ex
+#, elixir-autogen, elixir-format
+msgid "must not name a port"
+msgstr ""
+
+#: lib/kiln_cms/webhooks/safe_url.ex
+#, elixir-autogen, elixir-format
+msgid "must not resolve to a private or link-local address"
+msgstr ""
+
+#: lib/kiln_cms/webhooks/safe_url.ex
+#, elixir-autogen, elixir-format
+msgid "must not target .internal hostnames"
+msgstr ""
+
+#: lib/kiln_cms/webhooks/safe_url.ex
+#, elixir-autogen, elixir-format
+msgid "must not target .local hostnames"
+msgstr ""
+
+#: lib/kiln_cms/webhooks/safe_url.ex
+#, elixir-autogen, elixir-format
+msgid "must not target loopback or internal hostnames"
+msgstr ""
+
+#: lib/kiln_cms/webhooks/safe_url.ex
+#, elixir-autogen, elixir-format
+msgid "must not target private or link-local addresses"
 msgstr ""
 
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex
@@ -494,14 +1031,68 @@ msgstr ""
 msgid "must say which type of content it links to (one of: %{types})"
 msgstr ""
 
-#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#: lib/kiln_cms/cms/validations/readback_target_in_request_org.ex
 #, elixir-autogen, elixir-format
-msgid "needs at least %{min} %{type} items (has %{count})"
+msgid "must send Kiln's own webhook format"
+msgstr ""
+
+#: lib/kiln_cms/readback/template.ex
+#, elixir-autogen, elixir-format
+msgid "must start with https://"
+msgstr ""
+
+#: lib/kiln_cms/webhooks/safe_url.ex
+#, elixir-autogen, elixir-format
+msgid "must use HTTP or HTTPS"
+msgstr ""
+
+#: lib/kiln_cms/webhooks/safe_url.ex
+#, elixir-autogen, elixir-format
+msgid "must use HTTPS"
+msgstr ""
+
+#: lib/kiln_cms/events/recurrence.ex
+#, elixir-autogen, elixir-format
+msgid "needs a FREQ (DAILY, WEEKLY, MONTHLY or YEARLY)"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/address.ex
+#, elixir-autogen, elixir-format
+msgid "needs a country"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/range.ex
+#, elixir-autogen, elixir-format
+msgid "needs a minimum, a maximum, or both"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/recurrence.ex
+#, elixir-autogen, elixir-format
+msgid "needs a repeat rule like FREQ=WEEKLY;BYDAY=TU"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/link.ex
+#, elixir-autogen, elixir-format
+msgid "needs an address"
 msgstr ""
 
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex
 #, elixir-autogen, elixir-format
-msgid "needs at least %{min} items (has %{count})"
+msgid "needs at least %{count} %{type} item (has %{has})"
+msgid_plural "needs at least %{count} %{type} items (has %{has})"
+msgstr[0] ""
+msgstr[1] ""
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "needs at least %{count} item (has %{has})"
+msgid_plural "needs at least %{count} items (has %{has})"
+msgstr[0] ""
+msgstr[1] ""
+
+#: lib/kiln_cms/cms/field_types/key_value.ex
+#, elixir-autogen, elixir-format
+msgid "needs at least one key=value pair"
 msgstr ""
 
 #: lib/kiln_cms/backups/destination_config/validations/adapter_settings.ex
@@ -509,9 +1100,54 @@ msgstr ""
 msgid "no installed backup destination has this kind (was its plugin removed?)"
 msgstr ""
 
+#: lib/kiln_cms/cms/field_types/recurrence.ex
+#, elixir-autogen, elixir-format
+msgid "no more than %{max} skipped dates"
+msgstr ""
+
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex
 #, elixir-autogen, elixir-format
 msgid "or"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/geolocation.ex
+#, elixir-autogen, elixir-format
+msgid "place name is too long"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/geolocation.ex
+#, elixir-autogen, elixir-format
+msgid "place name must be text"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/address.ex
+#, elixir-autogen, elixir-format
+msgid "postal code is not a valid %{country} postal code"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/address.ex
+#, elixir-autogen, elixir-format
+msgid "postal code is too long (at most %{max})"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/address.ex
+#, elixir-autogen, elixir-format
+msgid "postal code must be a single line"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/address.ex
+#, elixir-autogen, elixir-format
+msgid "postal code must be text"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/link.ex
+#, elixir-autogen, elixir-format
+msgid "rel must be one or more of: %{names}"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/link.ex
+#, elixir-autogen, elixir-format
+msgid "rel must be text"
 msgstr ""
 
 msgid "should be %{count} byte(s)"
@@ -560,9 +1196,44 @@ msgid_plural "should have at most %{count} item(s)"
 msgstr[0] ""
 msgstr[1] ""
 
+#: lib/kiln_cms/cms/field_types/recurrence.ex
+#, elixir-autogen, elixir-format
+msgid "skipped dates must look like 2026-04-07"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/datetime_range.ex
+#, elixir-autogen, elixir-format
+msgid "start is required — give a date and time"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/datetime_range.ex
+#, elixir-autogen, elixir-format
+msgid "start must be a date and time like 2026-03-15T19:00"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/link.ex
+#, elixir-autogen, elixir-format
+msgid "target must be _blank or _self"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/datetime_range.ex
+#, elixir-autogen, elixir-format
+msgid "the end must not be before the start"
+msgstr ""
+
 #: lib/kiln_cms/backups/destination_config/validations/adapter_settings.ex
 #, elixir-autogen, elixir-format
 msgid "the endpoint names a bucket (%{bucket}): use the service endpoint (https://%{service}) and put the bucket in the bucket field"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/range.ex
+#, elixir-autogen, elixir-format
+msgid "the from bound is too large"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/range.ex
+#, elixir-autogen, elixir-format
+msgid "the minimum must not be greater than the maximum"
 msgstr ""
 
 #: lib/kiln_cms/backups/destination_config/changes/enabled_cap.ex
@@ -576,6 +1247,11 @@ msgstr ""
 msgid "the stored credentials can't be decrypted (was SECRET_KEY_BASE changed?); enter them again"
 msgstr ""
 
+#: lib/kiln_cms/cms/field_types/range.ex
+#, elixir-autogen, elixir-format
+msgid "the to bound is too large"
+msgstr ""
+
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex
 #, elixir-autogen, elixir-format
 msgid "this content type defines no custom fields"
@@ -584,6 +1260,11 @@ msgstr ""
 #: lib/kiln_cms/backups/destination_config/validations/adapter_settings.ex
 #, elixir-autogen, elixir-format
 msgid "this is, contains or is inside another destination; choose a place of its own"
+msgstr ""
+
+#: lib/kiln_cms/events/recurrence.ex
+#, elixir-autogen, elixir-format
+msgid "use COUNT or UNTIL, not both"
 msgstr ""
 
 #: lib/kiln_cms/backups/destination_config/validations/adapter_settings.ex

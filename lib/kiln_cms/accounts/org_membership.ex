@@ -72,6 +72,8 @@ defmodule KilnCMS.Accounts.OrgMembership do
     create :create do
       primary? true
       change KilnCMS.Security.Changes.RecordRoleChange
+      # A legacy account's carried row starts when the account did (ADR 0118).
+      change KilnCMS.Accounts.Changes.KeepMemberSince
       # A membership created with audiences (#3395).
       change KilnCMS.Security.Changes.RecordAudienceChange
     end
@@ -100,7 +102,7 @@ defmodule KilnCMS.Accounts.OrgMembership do
       change KilnCMS.Accounts.Changes.RevokeLegacyTier
 
       change {KilnCMS.Accounts.Changes.EvictSessions,
-              reason: :membership_removed, user_id: :user_id}
+              reason: :membership_removed, user_id: :user_id, after_commit?: true}
 
       # Audit log (#2241), in the transaction: the role the person no longer has.
       change KilnCMS.Security.Changes.RecordRoleChange
@@ -129,10 +131,14 @@ defmodule KilnCMS.Accounts.OrgMembership do
       # meaningless. Mirrors `User.:manage_access` — see the change module.
       change KilnCMS.Accounts.Changes.ClearRedundantRoleGrant
 
+      # An admin decided this tier or scope: from here on a site admin's
+      # invitation no longer raises the row (ADR 0118).
+      change KilnCMS.Accounts.Changes.ClearSelfRegistered
+
       # The per-org role, audiences and type scopes all live here, so an edit
       # narrows a live socket's grant the same way `manage_access` does (#675).
       change {KilnCMS.Accounts.Changes.EvictSessions,
-              reason: :membership_changed, user_id: :user_id}
+              reason: :membership_changed, user_id: :user_id, after_commit?: true}
 
       # Audit log (#2241), in the transaction: a raised or lowered role (an edit
       # that leaves the role alone records nothing).
@@ -194,8 +200,11 @@ defmodule KilnCMS.Accounts.OrgMembership do
       # As `:update`: the account's row first, refusing an erased one (#2774).
       change KilnCMS.Accounts.Changes.LockAccount
 
+      # An admin's decision about this row, as an edit of its tier is.
+      change set_attribute(:self_registered, false)
+
       change {KilnCMS.Accounts.Changes.EvictSessions,
-              reason: :role_grant_changed, user_id: :user_id}
+              reason: :role_grant_changed, user_id: :user_id, after_commit?: true}
 
       # Audit log (#2241), in the transaction: an elevation granted or revoked.
       change KilnCMS.Security.Changes.RecordElevation
@@ -213,7 +222,7 @@ defmodule KilnCMS.Accounts.OrgMembership do
       change set_attribute(:granted_role_expires_at, nil)
 
       change {KilnCMS.Accounts.Changes.EvictSessions,
-              reason: :role_grant_changed, user_id: :user_id}
+              reason: :role_grant_changed, user_id: :user_id, after_commit?: true}
 
       change KilnCMS.Security.Changes.RecordElevation
     end
@@ -228,7 +237,7 @@ defmodule KilnCMS.Accounts.OrgMembership do
       change set_attribute(:granted_role_expires_at, nil)
 
       change {KilnCMS.Accounts.Changes.EvictSessions,
-              reason: :role_grant_expired, user_id: :user_id}
+              reason: :role_grant_expired, user_id: :user_id, after_commit?: true}
     end
 
     # Erasure's write (#2774, `KilnCMS.Accounts.Changes.AnonymizeUser`, and
@@ -318,6 +327,53 @@ defmodule KilnCMS.Accounts.OrgMembership do
       change set_attribute(:audiences, [])
       change set_attribute(:created_account, arg(:new_account?))
       change KilnCMS.Security.Changes.RecordRegistration
+    end
+
+    # The same write on a site that does not require approval (ADR 0118): the
+    # account belongs to the site it signed up on from the start, as an active
+    # `:viewer`. From `Changes.QueueRegistration` inside the user's create, or
+    # from `SiteSso.Admission`, for a new account or an existing one with no
+    # row on the site. Its own action, not `:create`, so that no person can
+    # reach it and the log says `member_registered`: nobody granted anything.
+    # System-only (see the policies).
+    create :register_member do
+      description "Record a self-registration on a site that needs no approval (system-only)."
+      accept [:organization_id, :user_id]
+
+      # As on `:queue_registration`: whether this registration created the
+      # account.
+      argument :new_account?, :boolean, default: false, allow_nil?: false
+
+      # How the account registered, for the audit event.
+      argument :method, :atom do
+        constraints one_of: [:password, :site_sso]
+        allow_nil? false
+      end
+
+      change set_attribute(:status, :active)
+      change set_attribute(:role, :viewer)
+      change set_attribute(:audiences, [])
+      change set_attribute(:self_registered, true)
+      change set_attribute(:created_account, arg(:new_account?))
+      change KilnCMS.Accounts.Changes.KeepMemberSince
+      change KilnCMS.Security.Changes.RecordRegistration
+    end
+
+    # What is left of an account's last membership when the default site
+    # requires approval (ADR 0118), written by `Changes.RevokeLegacyTier` in
+    # the removal's transaction. With no row at all the account would be a
+    # viewer on the default site, let in there unreviewed; a `:rejected` row
+    # keeps it affiliated and grants nothing. An admin of the site it was
+    # removed from lets it back in by approving it under Registrations, or by
+    # a newer invitation. No event of its own: the removal's `role_revoked`
+    # says what happened. System-only (see the policies).
+    create :keep_removed do
+      description "Keep a removed last membership as a rejected row that grants nothing (system-only)."
+      accept [:organization_id, :user_id]
+      change set_attribute(:status, :rejected)
+      change set_attribute(:role, :viewer)
+      change set_attribute(:audiences, [])
+      change set_attribute(:decided_at, &DateTime.utc_now/0)
     end
 
     # A site admin lets the applicant in: the row becomes an ordinary `:viewer`
@@ -423,6 +479,11 @@ defmodule KilnCMS.Accounts.OrgMembership do
 
       argument :role_id, :uuid
 
+      # Set for an invitation a standing platform admin did not send (ADR
+      # 0118): raise the row only while it is still an untouched
+      # self-registration, judged on the row as locked.
+      argument :self_registered_only?, :boolean, default: false, allow_nil?: false
+
       # The role_id the row may take is the argument, not the row's own
       # (validations run before the hook that writes it).
       validate {KilnCMS.Accounts.Validations.RoleBelongsToOrg, argument: :role_id}
@@ -484,6 +545,64 @@ defmodule KilnCMS.Accounts.OrgMembership do
       change KilnCMS.Security.Changes.RecordRegistration
     end
 
+    # A registration whose address is still unconfirmed after the site's
+    # `SiteRegistration.expire_unconfirmed_after_days` is turned away (#2515),
+    # by `Registrations.ExpiryWorker` and nobody else: system-only, the
+    # platform admin included (the policies). The row becomes `:rejected` as
+    # `:reject_registration` would make it, with three differences:
+    #
+    #   * the account is always KEPT, whatever `rejected_accounts` says (no
+    #     `EraseRejectedAccount`): an erasure takes a standing admin who saw a
+    #     confirmation (ADR 0024);
+    #   * the applicant must still be unconfirmed, checked under the account's
+    #     lock whatever the context says (`always?: true`), so one who
+    #     confirmed since the worker read the row is refused (`:confirmed`);
+    #   * nobody is mailed (no `MailRegistrationDecision`; an unconfirmed
+    #     applicant never is anyway).
+    #
+    # `RecordRegistration` records it as `registration_rejected`, `expired: true`.
+    # The row's `expired_at` is set with `decided_at`, which is what lets
+    # `:requeue_expired_registration` below undo it, and nothing else.
+    update :expire_registration do
+      description "Turn away a registration still unconfirmed after the site's expiry (system-only)."
+      accept []
+      require_atomic? false
+
+      change {KilnCMS.Accounts.Changes.RequireUnconfirmedApplicant, always?: true}
+      change get_and_lock_for_update()
+      change {KilnCMS.Accounts.Changes.DecideRegistration, outcome: :reject, expired?: true}
+
+      change {KilnCMS.Accounts.Changes.EvictSessions,
+              reason: :registration_rejected, user_id: :user_id, after_commit?: true}
+
+      change KilnCMS.Security.Changes.RecordRegistration
+    end
+
+    # A registration the expiry turned away goes back to `:pending` once the
+    # applicant has confirmed their address (#2515): automatically when they
+    # confirm through the confirmation link (`Changes.AnnouncePendingRegistration`,
+    # as the `:registration_expiry` system actor), or when they ask on
+    # `/account` (as themselves, on their own row; the policies). Only a row
+    # with `expired_at` set: an admin's rejection is never undone here.
+    #
+    # The account's row first (`AccountLock`'s order), not refused here when
+    # erased: `RequeueExpiredRegistration` refuses that as `:erased`, and an
+    # unconfirmed applicant or a row the expiry did not reject, on the row as
+    # locked. Nothing to evict (neither status grants anything) and nobody to
+    # mail: the admins hear through the announcement that follows a
+    # confirmation. Recorded as `registration_queued`, `requeued: true`.
+    update :requeue_expired_registration do
+      description "Put a registration the expiry turned away back in the queue once its address is confirmed."
+      accept []
+      require_atomic? false
+
+      change {KilnCMS.Accounts.Changes.LockAccount, refuse_erased?: false}
+      change get_and_lock_for_update()
+      change KilnCMS.Accounts.Changes.RequeueExpiredRegistration
+
+      change KilnCMS.Security.Changes.RecordRegistration
+    end
+
     # The queue a site admin works through: one org's `:pending` rows, or its
     # `:rejected` ones. Admitted to an admin of the org the argument names (the
     # policies); `KilnCMS.Accounts.Registrations.queue/2` adds the applicant's
@@ -510,9 +629,21 @@ defmodule KilnCMS.Accounts.OrgMembership do
     # system-only policy below decides it for an admin too.
     bypass KilnCMS.Accounts.Checks.PlatformAdmin do
       forbid_if action(:queue_registration)
+      # Nor the same write on an open site, nor the row a last removal
+      # leaves (ADR 0118): both are system writes.
+      forbid_if action(:register_member)
+      forbid_if action(:keep_removed)
       # Erasure's own write (#2774), which no person makes: the erasure and
       # its backfill call it `authorize?: false`.
       forbid_if action(:erase)
+      # The registration expiry's own write (#2515), which no person makes:
+      # `Registrations.ExpiryWorker` only, as the `:registration_expiry` system actor
+      # (`Registrations.system/0`).
+      forbid_if action(:expire_registration)
+      # Putting an expired registration back in the queue (#2515) is the
+      # applicant's, or the system's on their confirmation: an admin approves
+      # instead.
+      forbid_if action(:requeue_expired_registration)
       authorize_if always()
     end
 
@@ -561,6 +692,17 @@ defmodule KilnCMS.Accounts.OrgMembership do
                     subsystem: :registrations, action: :queue_registration}
     end
 
+    # The same write on a site that needs no approval, and the row a last
+    # removal leaves (ADR 0118) — system code only.
+    policy action(:register_member) do
+      authorize_if {KilnCMS.Checks.SystemActor,
+                    subsystem: :registrations, action: :register_member}
+    end
+
+    policy action(:keep_removed) do
+      authorize_if {KilnCMS.Checks.SystemActor, subsystem: :registrations, action: :keep_removed}
+    end
+
     # Honouring an invitation over a registration (#2514) — system code only,
     # from `Invitations.grant_membership/4`. A platform admin's direct add
     # passes the bypass above (a temporary one is refused by
@@ -584,8 +726,34 @@ defmodule KilnCMS.Accounts.OrgMembership do
     # the queue, the argument) names — never the request's host, so another
     # site's admin is refused whichever host they ask from. A temporary platform
     # admin passes the bypass and is refused by `StandingAdminOnly` below.
+    #
+    # And the registration expiry (#2515), which lists one site's waiting rows
+    # to turn the unconfirmed ones away, with no admin to read them as.
     policy action(:registration_queue) do
       authorize_if KilnCMS.Accounts.Checks.AdminOfMembershipOrg
+
+      authorize_if {KilnCMS.Checks.SystemActor,
+                    subsystem: :registration_expiry, action: :registration_queue}
+    end
+
+    # The registration expiry's write (#2515) — system code only, from
+    # `Registrations.ExpiryWorker`. No person, the platform admin included
+    # (the bypass forbids it above).
+    policy action(:expire_registration) do
+      authorize_if {KilnCMS.Checks.SystemActor,
+                    subsystem: :registration_expiry, action: :expire_registration}
+    end
+
+    # Putting a registration the expiry turned away back in the queue
+    # (#2515): the system, on the applicant's confirmation
+    # (`Changes.AnnouncePendingRegistration`), or the applicant themselves on
+    # their own row, from `/account`. No admin, the platform admin included
+    # (the bypass forbids it above): an admin approves the row instead.
+    policy action(:requeue_expired_registration) do
+      authorize_if {KilnCMS.Checks.SystemActor,
+                    subsystem: :registration_expiry, action: :requeue_expired_registration}
+
+      authorize_if expr(user_id == ^actor(:id))
     end
 
     # Deciding takes a STANDING admin of the row's org (#2515): an admin by a
@@ -633,9 +801,24 @@ defmodule KilnCMS.Accounts.OrgMembership do
     # included — that would outlast the grant that let it act. Covers create,
     # `:update` and `:grant_temporary_role`; the actorless sweep and billing sync
     # pass. See the validation module.
+    #
+    # Nor on `:expire_registration` (#2515): system-only, so no person reaches
+    # it, and it confers no tier (it only rejects). Nor on
+    # `:requeue_expired_registration`: the system's or the applicant's own,
+    # never an admin's, and it confers no tier either (the row waits again).
     validate KilnCMS.Accounts.Validations.StandingAdminOnly,
       on: [:create, :update],
-      where: [negate(action_is([:erase, :approve_registration, :reject_registration]))]
+      where: [
+        negate(
+          action_is([
+            :erase,
+            :approve_registration,
+            :reject_registration,
+            :expire_registration,
+            :requeue_expired_registration
+          ])
+        )
+      ]
 
     # Deciding a registration (#2515): the same refusal, except for an actor
     # who is a standing admin of the row's site, whom the `standing?: true`
@@ -732,14 +915,38 @@ defmodule KilnCMS.Accounts.OrgMembership do
       public? true
     end
 
+    # When the site's expiry turned this registration away (#2515,
+    # `:expire_registration`); nil on every other row. Set only on a
+    # `:rejected` row, with `decided_at`, and cleared by any later decision on
+    # it (an approval, or `:requeue_expired_registration` putting it back in
+    # the queue once the applicant confirms). It tells a rejection by the
+    # expiry, which a confirmation may undo, from an admin's, which nothing
+    # undoes but an admin. Private to the queue: not on any API.
+    attribute :expired_at, :utc_datetime_usec do
+      public? false
+    end
+
     # Whether this row's registration created the account (#2514): true for a
-    # password sign-up queued here and for an account a site's own single
-    # sign-on provisioned into the queue; false for every other row, including
+    # password sign-up here and for an account a site's own single sign-on
+    # provisioned, queued or not; false for every other row, including
     # every row written before the column existed.
     attribute :created_account, :boolean do
       default false
       allow_nil? false
       public? true
+    end
+
+    # Whether this active row is a self-registration no admin has decided
+    # anything about (ADR 0118): set by `:register_member`, cleared by an edit
+    # of the tier or scopes, a temporary tier or an accepted invitation. While
+    # it is set, a site admin's invitation may raise the row, as it would have
+    # created one; afterwards only a platform admin's may (#2451), so a site
+    # admin's link never undoes a platform admin's decision. False on every
+    # row written before the column existed.
+    attribute :self_registered, :boolean do
+      default false
+      allow_nil? false
+      public? false
     end
 
     timestamps()

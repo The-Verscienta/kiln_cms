@@ -196,7 +196,7 @@ defmodule KilnCMS.Accounts.SiteSsoInvitationTest do
          %{org: org, other: other, domain: domain, platform_admin: platform_admin} do
       email = "holder@#{domain}"
       holder = user!(:viewer, %{email: email})
-      member!(holder, other, :viewer)
+      member!(holder, other, :editor)
       invitation = invitation!(org, email, platform_admin)
 
       assert {:error, :access_elsewhere} = Admission.admit(org.id, claims(email))

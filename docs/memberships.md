@@ -19,8 +19,8 @@ the consumer read axis that already exists (`KilnCMS.CMS.Audiences`, see
 - Content carries one `audience`. `:public` is world-readable; anything else is gated.
 - A reader carries a set of `audiences`, and may read a published record whose
   audience is `:public` or is in their set.
-- Self-registration lands a user as `:viewer` with **no** audiences — i.e. exactly
-  a not-yet-paying member. (On a site that holds sign-ups for approval, the
+- Self-registration lands a user as `:viewer` with **no** audiences, on the site
+  they signed up on only — i.e. exactly a not-yet-paying member. (On a site that holds sign-ups for approval, the
   account holds nothing there until an admin approves it.)
 
 So a membership tier is a product that grants an audience, and billing is the
@@ -480,37 +480,59 @@ Rolling back is safe; the previous release reads neither column.
 Webhooks can be lost: the endpoint was disabled, the sweeper gave up on an
 event, or the event is past the provider's retry window. A membership then
 keeps its last state, for example `active` long after its period ended
-because the renewal or cancellation never arrived. An hourly sweep repairs
-that from the provider (#3304, `KilnCMS.Billing.ReconcileWorker`):
+because the renewal or cancellation never arrived, or `incomplete` although
+the member paid. An hourly sweep repairs that from the provider (#3304,
+#3878, `KilnCMS.Billing.ReconcileWorker`):
 
-- **Which memberships:** `active` or `past_due`, with a provider
-  subscription, whose current period ended more than a day ago. A row a
-  provider event (or an earlier reconcile) touched within the last hour is
-  left for the next run. At most 100 per site per run, oldest period end
-  first.
+- **Which memberships:** those that hold a provider subscription id and are
+  one of:
+  - `active` or `past_due`, with a current period that ended more than a day
+    ago;
+  - `active` or `past_due` with no stored period end, or `incomplete`, when
+    nothing has happened to the row for a day. That is counted from the last
+    provider event or reconcile applied or, when there was none, from the
+    row's last write.
 - **What it does:** asks the provider for the subscription
   (`retrieve_subscription`) and applies its status through the same path as a
   `customer.subscription.updated` event: the same status mapping, the same
-  ordering checks, the same entitlement recompute and trail row. The trail
-  row has no provider event id; its `metadata` says
+  ordering checks, the same entitlement recompute and trail row. So an
+  `incomplete` membership whose subscription is paid becomes `active` and
+  grants its audience, and one whose checkout expired becomes `canceled`. The
+  trail row has no provider event id; its `metadata` says
   `{"source": "reconcile"}`. When the provider reports exactly what the row
-  holds, nothing is written.
+  holds, the membership is left as it is and the trail gets no row.
 - **What it never does:** invent a state. A period that ended does not cancel
   anything by itself; only what the provider reports does
   ([Revocation timing](#revocation-timing)).
-- **When the provider does not answer:** a subscription the provider does
-  not know (`404`, for example after switching from test to live keys) is
-  logged at warning and left as it is. A timeout or provider error is logged
-  and the row is tried again next run. A run spends at most 20 minutes
-  calling the provider and leaves the rest for the next.
+- **How often a row is checked:** an answer stands for about 6 hours, and a
+  failed check (a provider error, or a write that lost a race with a webhook)
+  for about 1. A row a provider event or a reconcile updated within the last
+  hour is left for a later run.
+- **In what order:** at most 100 rows per site per run, never-checked ones
+  first, then the one checked longest ago. Every row that was asked about goes
+  to the back of its site's queue, whatever the answer, so rows the provider
+  can't help with don't keep the others waiting. Sites are taken in a new
+  random order each run.
+- **When the provider can't help with a row:** a subscription it does not know
+  (`404`, for example after switching from test to live keys) or a status Kiln
+  does not map is logged at warning, and the row is left as it is. The warning
+  comes when the answer changes, then at most every 7 days while it stays the
+  same.
+- **When the provider does not answer at all:** the sweep stops early instead
+  of spending the run on timeouts ([below](#when-a-reconcile-run-stops-early)).
 - **When:** at minute 25 of every hour, `KILN_BILLING_RECONCILE_CRON`;
-  `false` turns it off. It does nothing until billing is configured. Runs
-  never overlap, and each logs one summary line and emits
-  `[:kiln_cms, :billing, :reconcile]` ([observability.md](observability.md#billing-webhooks)).
+  `false` turns it off. It does nothing until billing is configured, or while
+  a stored credential can't be read, and logs nothing then. Runs never
+  overlap. Each run that checked a row logs one summary line, and every
+  run with billing configured emits `[:kiln_cms, :billing, :reconcile]`
+  ([observability.md](observability.md#billing-webhooks)).
 
 It reads as the billing system actor and fails closed: if that actor lost
 its grant on memberships, the job fails, naming the sites it could not
-sweep, instead of reporting that it found nothing.
+sweep, instead of reporting that it found nothing. It also fails when it could
+not save that a row was checked, since that row would be taken first again.
+The other sites are still swept. The error gives the sites' ids:
+`billing reconcile incomplete for orgs ["…"]`.
 
 **The stamp is the retrieval time.** The state is ordered like an event
 created at the moment Kiln asked the provider (its own clock, to the second,
@@ -528,21 +550,102 @@ after the retrieval looks older than the stamp and is ignored. If that event
 was a cancellation, the member keeps access until the reconcile catches it, a
 day after the new period ends. If Kiln's clock runs behind, the reconcile
 looks older than an event applied just before it and is ignored until the
-next run. Keep the server's clock synchronized (NTP).
+row is checked again, about 6 hours later. Keep the server's clock
+synchronized (NTP).
 
 Not covered:
 
-- A row whose period end was never stored, or that is `incomplete` with no
-  subscription id (a paid checkout whose `checkout.session.completed` was
-  given up on), is not stale by this definition and is not reconciled.
-  Resend the checkout event from the provider's dashboard.
-- Rows the provider keeps answering the same way for (not found, an unknown
-  status, a persistent error) are retried every run, oldest first; more than
-  100 of them on one site would keep the rest waiting.
+- **An `incomplete` membership with no subscription id.** There is nothing to
+  ask the provider about. It is usually an abandoned checkout, but it is also
+  what a paid one looks like when its `checkout.session.completed` was lost:
+  [find and resend that event](#recover-a-paid-checkout-whose-event-was-lost).
+- **The subscription of an erased member.** Erasure drops the subscription id,
+  so the sweep no longer sees the row, and Kiln does not cancel at the
+  provider ([When the member was erased](#when-the-member-was-erased)).
 
-> **Upgrading.** The first run after the upgrade checks every membership that
-> is already stale, 100 per site per hour, and may cancel memberships whose
-> cancellation was lost. It runs on the new `billing_maintenance` Oban queue.
+> **Upgrading.** The sweep now also checks paying memberships with no stored
+> period end and `incomplete` ones that hold a subscription id (#3878). The
+> first runs after the upgrade can grant access to members who paid but whose
+> event was lost, and cancel checkouts that expired; each change adds a trail
+> row with `{"source": "reconcile"}`. The upgrade adds three nullable columns
+> to `billing_memberships` (`reconcile_checked_at`, `reconcile_outcome` and
+> `reconcile_warned_at`). Rolling back is safe: the previous release does not
+> read them. It does not undo changes already applied.
+
+### When a reconcile run stops early
+
+| What happened | What stops |
+|---|---|
+| The provider refused the credentials (`401`), or they became unreadable during the run | the run, at once |
+| 3 outages in a row, all from one site's rows | that site's turn; the run goes on with the next site |
+| 3 or more outages in a row, from more than one site | the run |
+| The run has spent 20 minutes | the run |
+
+An outage is a timeout, a connection error, or a `403`, `408`, `429` or `5xx`
+answer. Any other answer in between starts the count again.
+
+A run that stops logs one warning with the reason and how many sites it did
+not reach:
+
+```text
+billing reconcile: stopped early, with 4 more organization(s) not reached. No membership can be checked until this is fixed: The payment provider rejected these credentials (401). Check the secret key.
+```
+
+When only one site's turn ends there is no such line, only the warnings about
+its rows. So on a single-site install an outage shows as `failed 3` in the
+summary line, not as a stopped run. Rows that were not reached stay due, and
+come first when their site's turn comes.
+
+### See what the reconcile found
+
+Each checked row keeps the time and the answer of its last check, in columns
+that are not in the API. To list the memberships it could not bring up to
+date, on a database you can read:
+
+```sql
+SELECT id, org_id, status, provider_subscription_id, reconcile_outcome, reconcile_checked_at
+FROM billing_memberships
+WHERE reconcile_outcome NOT IN ('changed', 'unchanged', 'out_of_order')
+ORDER BY reconcile_checked_at DESC;
+```
+
+The columns hold the last check, which a webhook applied since may have
+overtaken.
+
+| `reconcile_outcome` | Meaning | What to do |
+|---|---|---|
+| `changed`, `unchanged` | The provider's state was applied, or was already what the row holds. | Nothing. |
+| `subscription_not_found` | The provider answered `404`. | Look the subscription up in the provider's dashboard. Check that the key is for the account, and the mode (test or live), it was sold in. |
+| `unknown_status` | The provider reports a status Kiln does not map. The warning names it. | Check the subscription in the provider's dashboard. |
+| `erased_account` | The member's account was erased, so the state was not applied. | Make sure the subscription is canceled in the provider's dashboard ([When the member was erased](#when-the-member-was-erased)). |
+| `out_of_order` | A newer event was already applied. | Nothing. |
+| `other_subscription`, `comped_not_provider_managed` | The row changed while the provider was being asked: it holds another subscription now, or was comped. | Check in the provider's dashboard that the old subscription is not still billing. |
+| `failed` | A provider error, or a write that failed. | Nothing if it clears within a few hours; otherwise read the warning in the server log. |
+
+### Recover a paid checkout whose event was lost
+
+You need read access to the database and access to the provider's dashboard.
+
+1. List the checkout events the webhook sweeper gave up on:
+
+   ```sql
+   SELECT provider_event_id, status, error, inserted_at, gave_up_at
+   FROM billing_webhook_events
+   WHERE type = 'checkout.session.completed' AND gave_up_at IS NOT NULL
+   ORDER BY gave_up_at DESC;
+   ```
+
+   You see one row per checkout Kiln recorded and never applied. A checkout
+   whose event never reached Kiln (the endpoint was disabled, say) has no row:
+   look for it among the failed deliveries in the provider's dashboard.
+2. Fix the cause the `error` column names, if there is one.
+3. Open the event (`evt_…`) in the provider's dashboard and resend it. Kiln
+   then asks the provider for the subscription's current state and applies
+   that, so a member who paid becomes `active` and one who has canceled since
+   does not.
+4. Run the query again. The event is no longer listed, because the new job
+   clears `gave_up_at`. If it comes back, `error` says what failed
+   ([The webhook sweeper](#the-webhook-sweeper)).
 
 ### Retention of recorded events
 
@@ -673,6 +776,9 @@ Details worth knowing:
 - `invoice.payment_failed` carries its subscription id at
   `parent.subscription_details.subscription` on the newer Stripe API shape, and
   at `subscription` on the older one. Both are read.
+- An event that carries no period end keeps the stored one while it is about
+  the stored subscription (#3878). Before, it cleared the date, and the
+  reconcile then no longer found the row.
 - The check runs again inside the write transaction, under the row lock, so two
   workers racing on one membership cannot both pass. If the row moved and the
   event is now superseded, it settles as `ignored` as above. If the row moved but

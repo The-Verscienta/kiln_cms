@@ -73,6 +73,7 @@ so that nothing on the clone does so later on production's behalf.
 | **API keys** | purged (`api_keys_purged`) | Live `kiln_*` credentials would otherwise grant API access to the staging copy (and are secrets in their own right). |
 | **Auth tokens** | purged (`tokens_purged`) | Session / reset / magic-link tokens are stale in a clone and are pseudonymous PII. |
 | **Webhook endpoints** | de-activated (`webhooks_deactivated`) | A clone must **never** fire deliveries at production consumers' URLs on the next publish. De-activation is data-only (no SSRF DNS re-check). |
+| **Read-back targets** (the addresses under **Webhooks → Page checks**) | de-activated (`readback_targets_deactivated`) | They name production's own pages. A clone must not fetch those, nor judge them by what it publishes. |
 | **Mail settings** | purged, singleton row (`mail_settings_purged`) | Drops the **encrypted DKIM private key** and server IP so staging can't sign mail as your production domain. Recreated blank on next read (`KilnCMS.Mail.ensure_settings!/0`). |
 | **Site invitations** | purged (`invitations_purged`) | Each names a production address, and its link would set up an account on the clone for whoever holds the mail. |
 | **Recorded search queries** | purged (`search_queries_purged`) | Query text can contain names, emails, or confidential titles ([#213/#220](data-flows.md)). |
@@ -102,6 +103,7 @@ so that nothing on the clone does so later on production's behalf.
 | **Web Push (VAPID) keys** | purged (`vapid_keys_purged`) | Each site's push identity, production's. |
 | **Social accounts** | deactivated (`social_accounts_deactivated`) | Switched off and their stored credential removed, so the clone cannot post as production. Not deleted, because deleting an account deletes its post history with it. |
 | **Automation rules** | deactivated (`automation_rules_disabled`) | Every rule is switched off, and a `send_email` rule loses its `to` address, a production inbox. The rules stay so you can see them. |
+| **Unfinished media processing** | cleared (`media_derivations_cleared`) | A media item still waiting for its poster, duration or variants no longer asks for them, so the clone doesn't redo production's work. The items and their files stay. |
 | **Storage profiles** (a site's own object storage) | scrubbed (`storage_credentials_scrubbed`) | Each profile's access key id becomes `scrubbed` and its encrypted secret is emptied, so nothing on the clone can write to, read through or delete from production's buckets, even with production's `SECRET_KEY_BASE`. The endpoint, bucket and public URL stay: the files production uploaded keep loading from there (#2973, [Media on a scrubbed clone](#media-on-a-scrubbed-clone)). |
 | **Site storage settings** | deactivated (`site_storages_disabled`) | Each site's own object storage is switched off, so new uploads go to the staging host's storage until you give staging a bucket of its own (#2973). |
 | **Content-signing key** | purged (`provenance_key_removed`) | The generated provenance key is production's signing identity. The scrub deletes it and queues a job that generates the clone's own once the staging application runs it, under staging's own `SECRET_KEY_BASE`, with no one having to press anything. Staging then signs versions, anchors and manifests as itself: nothing it signs verifies against production's public key (#2974). A key **mounted** in the environment (`KILN_PROVENANCE_PRIVATE_KEY`, `KILN_PROVENANCE_KEY_FILE`) wins over the database and is out of the scrub's reach: never give the staging application production's ([Serving the clone](#serving-the-clone)). The scrub prints a warning when one resolves where it runs. |
@@ -144,6 +146,9 @@ from production:
   removed. Leave them unset (staging generates a key of its own, below) or mount a
   staging key. The scrub prints "Warning: a provenance signing key is mounted in this
   environment" when one resolves where it runs.
+- **`BACKUP_ENCRYPTION_KEY` / `BACKUP_ENCRYPTION_KEY_FILE`**: whoever holds production's
+  key can read every production backup encrypted to it. Give staging a key of its own, or
+  none ([Encrypting backups](backups.md#encrypting-backups)).
 - **`KILN_GOVERNANCE_WITNESS*`**: the witness publishes each governance checkpoint
   outside the database. Staging's would land in production's bucket, directory or
   endpoint, beside production's own. Leave `KILN_GOVERNANCE_WITNESS` unset (or `none`)
@@ -195,7 +200,8 @@ A scrubbed clone still holds a few things to know about before you share it:
 - **Your environment.** The scrub can't see the staging application's variables. See
   [Serving the clone](#serving-the-clone).
 - **Webhook endpoints** are de-activated, not deleted: their URLs and encrypted signing
-  secrets stay.
+  secrets stay. So do the page addresses approved under **Page checks**, switched off,
+  and the results production's checks recorded.
 - **Form redirects (#2264).** The clone keeps each form's redirect and each
   site's list of allowed sites. A redirect to a listed site still goes to the
   **live** site, so tell testers not to enter real data there. A full address

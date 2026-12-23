@@ -48,6 +48,7 @@ defmodule KilnCMS.Media.Ingest do
   alias KilnCMS.CMS
   alias KilnCMS.DocumentProcessor
   alias KilnCMS.ImageProcessor
+  alias KilnCMS.Media.Derivation
   alias KilnCMS.MediaKind
   alias KilnCMS.SafeFetch
   alias KilnCMS.Storage
@@ -199,28 +200,46 @@ defmodule KilnCMS.Media.Ingest do
   for A/V, nothing for a document or caption track (neither has anything to
   derive).
 
+  The request is recorded on the row first (`KilnCMS.Media.Derivation`), so
+  one whose job never completes, or was never queued, is asked for again by
+  `KilnCMS.Media.DeriveSweepWorker` (#3295).
+
   Public because a caller that creates a `MediaItem` by some other route still
   owes it this call.
   """
   @spec enqueue_processing(struct()) :: :ok
   def enqueue_processing(item) do
-    # Carry the item's org so the worker re-fetches/updates under its tenant
-    # (epic #336) — future-proof for the strict `global?: false` flip.
-    args = %{media_item_id: item.id, org_id: item.org_id}
-
     # `insert/1`, not `insert!/1`. A bulk import calls this thousands of times
     # from a mix task; one Oban/DB hiccup raising here would abort the run
     # before its report is printed, losing the record of everything already
-    # created. A missing derivation job costs variants, which are re-derivable.
-    cond do
-      MediaKind.playable?(item.content_type) ->
-        insert_job(KilnCMS.Media.AVWorker.new(args), item)
-
-      MediaKind.of(item.content_type) == :image ->
-        insert_job(KilnCMS.Media.VariantWorker.new(args), item)
-
-      true ->
+    # created. A missing derivation job is the sweep's to redo.
+    case processing_job(item) do
+      nil ->
         :ok
+
+      job ->
+        Derivation.request(item)
+        insert_job(job, item)
+    end
+  end
+
+  @doc """
+  The derivation job for `item`, not inserted, or `nil` for a kind with
+  nothing to derive. `opts` are `Oban.Worker` job options, plus `:source`, a
+  label recorded in the args.
+  """
+  @spec processing_job(struct(), keyword()) :: Oban.Job.changeset() | nil
+  def processing_job(item, opts \\ []) do
+    {source, opts} = Keyword.pop(opts, :source)
+
+    # Carry the item's org so the worker re-fetches/updates under its tenant
+    # (epic #336) — future-proof for the strict `global?: false` flip.
+    args = put_present(%{media_item_id: item.id, org_id: item.org_id}, :source, source)
+
+    cond do
+      MediaKind.playable?(item.content_type) -> KilnCMS.Media.AVWorker.new(args, opts)
+      MediaKind.of(item.content_type) == :image -> KilnCMS.Media.VariantWorker.new(args, opts)
+      true -> nil
     end
   end
 
@@ -232,8 +251,7 @@ defmodule KilnCMS.Media.Ingest do
       {:error, reason} ->
         Logger.warning(
           "Media #{item.id} stored but derivation was not queued: #{inspect(reason)}. " <>
-            "Re-queue images with mix kiln.media.regenerate_variants; an A/V item " <>
-            "has no bulk recovery path and must be re-uploaded."
+            "The hourly derive sweep asks for it again."
         )
 
         :ok

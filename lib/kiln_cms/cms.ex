@@ -664,6 +664,20 @@ defmodule KilnCMS.CMS do
       define :increment_media_downloads, action: :increment_downloads
       # The media pipeline's own writes and scan (#1659) — `KilnCMS.Media.system/0`.
       define :record_media_processing, action: :record_processing
+      define :request_media_derivation, action: :request_derivation
+      define :complete_media_derivation, action: :complete_derivation
+      define :record_media_poster, action: :record_poster, args: [:poster]
+      define :record_media_derivation_attempt, action: :record_derivation_attempt
+      define :abandon_media_derivation, action: :abandon_derivation
+
+      define :list_media_derivation_due,
+        action: :derivation_due,
+        args: [:requested_before, :give_up_days, :now]
+
+      define :list_media_derivation_given_up,
+        action: :derivation_given_up,
+        args: [:give_up_days, :now]
+
       define :release_media_quarantine, action: :release_quarantine
       define :adopt_media_item_into_image_backend, action: :adopt_into_image_backend
       define :list_expired_quarantined_media, action: :quarantine_expired, args: [:cutoff]
@@ -699,6 +713,29 @@ defmodule KilnCMS.CMS do
       define :complete_propagation, action: :complete
       define :completed_propagations_since, action: :completed_since, args: [:kind, :since]
       define :open_propagations_since, action: :open_since, args: [:kind, :since]
+    end
+
+    # Read-back checks (#3951): the approval an admin gives per endpoint and
+    # content type, and what the consumer's pages then showed. The results are
+    # written by `KilnCMS.Readback` alone.
+    resource KilnCMS.CMS.ReadbackTarget do
+      define :list_readback_targets, action: :read
+      define :get_readback_target, action: :read, get_by: [:id]
+      define :create_readback_target, action: :create
+      define :update_readback_target, action: :update
+      define :destroy_readback_target, action: :destroy
+    end
+
+    resource KilnCMS.CMS.ReadbackCheck do
+      define :list_readback_checks, action: :read
+      define :get_readback_check, action: :read, get_by: [:id]
+      define :open_readback_check, action: :open
+      define :acknowledge_readback_check, action: :acknowledge
+      define :record_readback_look, action: :record_look
+      define :supersede_readback_check, action: :supersede
+      define :mark_readback_check_not_delivered, action: :mark_not_delivered
+      define :requeue_readback_check, action: :requeue
+      define :expire_readback_check, action: :expire
     end
 
     # The delivery ledger — written by the pipeline, read by /editor/webhooks.
@@ -1220,6 +1257,7 @@ defmodule KilnCMS.CMS do
     resource KilnCMS.CMS.SiteRegistration do
       define :list_site_registration, action: :read
       define :save_site_registration, action: :save
+      define :update_site_registration, action: :update
       define :reset_site_registration, action: :destroy
     end
 
@@ -1251,6 +1289,9 @@ defmodule KilnCMS.CMS do
       define :list_site_admin_allowlist, action: :read
       define :save_site_admin_allowlist, action: :save
       define :override_site_admin_allowlist, action: :operator_override
+      # #2494: a narrowing save waits for one of these.
+      define :confirm_site_admin_allowlist, action: :confirm_pending
+      define :discard_site_admin_allowlist_pending, action: :discard_pending
     end
 
     # Per-class delivery ceilings by user agent (#2243). Delivery reads the row

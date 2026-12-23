@@ -101,6 +101,31 @@ defmodule KilnCMS.Security.CidrTest do
     end
   end
 
+  describe "covers?/2 (#2494)" do
+    test "a range covers itself, its sub-ranges and its addresses, nothing wider" do
+      assert Cidr.covers?("10.0.0.0/8", "10.0.0.0/8")
+      assert Cidr.covers?("10.0.0.0/8", "10.200.3.0/24")
+      assert Cidr.covers?("10.0.0.0/8", "10.1.2.3/32")
+      refute Cidr.covers?("10.0.0.0/24", "10.0.0.0/23")
+      refute Cidr.covers?("10.0.0.0/24", "10.0.1.0/24")
+    end
+
+    test "IPv6 by prefix; never across families" do
+      assert Cidr.covers?("2001:db8::/32", "2001:db8:1:2::/64")
+      refute Cidr.covers?("2001:db8:1::/48", "2001:db8::/32")
+      refute Cidr.covers?("::/16", "10.0.0.0/8")
+      # A mapped range is its IPv4 range.
+      assert Cidr.covers?("10.0.0.0/8", "::ffff:10.0.0.0/120")
+    end
+
+    test "parsed and text forms mix; garbage covers nothing" do
+      {:ok, outer} = Cidr.parse("192.0.2.0/24")
+      assert Cidr.covers?(outer, "192.0.2.128/25")
+      refute Cidr.covers?("office", "192.0.2.0/24")
+      refute Cidr.covers?("192.0.2.0/24", "office")
+    end
+  end
+
   describe "loopback?/1" do
     test "v4, v6 and mapped" do
       assert Cidr.loopback?({127, 0, 0, 1})

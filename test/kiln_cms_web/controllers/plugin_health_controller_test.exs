@@ -13,6 +13,8 @@ defmodule KilnCMSWeb.PluginHealthControllerTest do
   """
   use KilnCMSWeb.ConnCase, async: false
 
+  import KilnCMS.AdminAllowlistFixtures
+
   import KilnCMS.OrgFixtures, only: [org: 1]
   import KilnCMS.PostureFixtures
   import KilnCMS.RateLimitHelpers, only: [client_conn: 1, put_limit: 3, restore_limits_on_exit: 0]
@@ -136,7 +138,7 @@ defmodule KilnCMSWeb.PluginHealthControllerTest do
   end
 
   defp allow!(site, cidrs, saving_from) do
-    CMS.save_site_admin_allowlist!(%{cidrs: cidrs},
+    apply_admin_allowlist!(%{cidrs: cidrs},
       actor: signed_in(site_admin(site)),
       tenant: site.id,
       context: %{client_ip: saving_from}

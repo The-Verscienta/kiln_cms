@@ -74,6 +74,12 @@ once — so a release found nothing left to publish.
     relationships*) say *Save your changes first.*
     Text still waiting for autosave does not stop them: it is saved first, as
     before a workflow button.
+
+  Two things that also rebuild the form are not refused, because they keep the
+  settings: [a co-editor's save](#when-a-co-editor-saves-while-you-have-the-document-open)
+  and [taking over a field](#when-you-take-over-a-field). Restoring a version
+  is not refused either, and it does replace them
+  ([Comparing and restoring versions](#comparing-and-restoring-versions)).
 - **Discard the changes** discards unsaved settings too. It is the one
   button that means to throw edits away, so it does not ask for a Save.
   If the discard is refused, text still waiting for autosave stays in the
@@ -211,13 +217,27 @@ the draft's value over it without a word. It no longer does (#1815):
   draft's value. The rewrite is part of the rename itself (#3372): if any
   record's values can't be rewritten, the rename, delete or reshape is
   refused and nothing changes, and while it runs, saves to the records it
-  rewrites wait for it. Versions keep the old key: restoring one saved before a
+  rewrites wait for it. A save that gives the field its **first** value while
+  it is being changed is refused too (#3875), with the same message. Your text
+  stays in the form, but it is not moved to the new name: copy it, click
+  **Reload latest**, and enter it again in the renamed field. Publishing,
+  unpublishing or archiving during the change is not refused for it and keeps
+  the renamed values, a pending draft's included (#3876);
+  [What a save meets while a field changes](extending-content.md#what-a-save-meets-while-a-field-changes)
+  lists every case. Versions keep the old key: restoring one saved before a
   rename drops that value (`KilnCMS.CMS.Changes.SyncFieldValues`, "Working
   copies"). A draft saved before a rename on 1.12.1 or earlier still holds
   the old key, and nothing records which renames happened, so it is not
   repaired: re-enter the value under the new field, or discard the draft.
 
 ## When a co-editor saves while you have the document open
+
+One rule holds here, when you [take over a field](#when-you-take-over-a-field)
+and when [your connection drops](#when-your-connection-drops-while-you-are-editing):
+text you typed is not saved over someone else's version. Where both can stand,
+you keep both. Where they can't, your text stays on screen, a banner says that
+saving is paused, and **Reload latest** is the way on. The few things a dropped
+connection does lose are listed at the end.
 
 Two people can have the same document open in the editor. When one of them
 saves from the editor (an autosave, **Save draft**, a workflow button,
@@ -233,16 +253,32 @@ on screen that is not saved yet (#2775):
 | An unsaved edit: on a draft, any edit still waiting for autosave or refused by validation; on a live document, the title or body in the same way; on an in-review or archived document, which does not autosave, any edit | The *Someone else saved changes to this content* banner at once. Your text stays in the form, and saving is paused. |
 | On a live document, unsaved settings, and they changed only the text | Their text, in place, with your settings still on screen and unsaved. **Save draft** then saves your settings over their text, not instead of it. |
 | On a live document, unsaved settings, and they changed a setting too (setting, changing or removing the access passphrase counts) | The banner at once, with your settings still on screen. |
-| Nothing unsaved, but the last field you clicked or tabbed into (the title, the slug, an SEO field, a block's text, …) is one they changed, even if you have since switched to another window or tab | The banner at once. The browser doesn't redraw the field you are typing in, so redrawing the rest around it would leave your old value there for the next keystroke to save over theirs. |
+| Something you have just typed that your browser has not sent yet, in a field they changed. A date field they changed counts as soon as the cursor is in it, half-typed or not | The banner at once, with your typing still in the field (#3877). |
 | Something open that was worked out from the saved document: the Markdown view, the *Publish changes* or change-severity question, an AI proposal (asked for or on screen), the internal-links or content-intelligence panel, an inline record card with unsaved edits or still saving, or a version-restore preview | Nothing yet, so what you are reading is not closed under you. Your next save meets the banner instead. |
 
 The banner reads *Someone else saved changes to this content. Saving is
 paused so you don't overwrite their work.* Copy anything you want to keep,
 then click **Reload latest**. It asks *Reload and discard your unsaved
-changes?* and loads their version. While a record card under a reference
-field has unsaved edits, **Reload latest** instead says *Save or discard the
-changes to the related records first.* and leaves the page as it is (#3254):
-save or discard each card, then click it again.
+changes?* and loads their version. Until then **Save** is disabled, and a save
+that is sent anyway is refused with *This content changed elsewhere. Reload to
+get the latest before saving.*
+
+**Record cards keep their unsaved edits through the reload** (#3770), as long
+as their version still lists the card's record in the same field. If it
+doesn't, the reload would take the card away with the edits in it, so the page
+stays as it is. You see *Save or discard the changes to the related records
+first.* and a strip that names the fields:
+
+1. Read the strip: *The latest version no longer has a related record with
+   unsaved changes in “Venue”. Save or discard those changes, then reload.*
+2. To keep the edits, save the card. To drop them, click **Discard those
+   changes** in the strip and confirm. Only the cards the strip is about are
+   discarded; it works even when their field is hidden. The strip goes away
+   once none of them has unsaved edits.
+3. Click **Reload latest** again.
+
+**Dismiss** only hides the strip. The edits stay, and the next **Reload
+latest** brings it back.
 
 A few writes leave the version your next save is checked against alone: a
 workflow transition, a change of parent and **Mark reviewed**. After one of
@@ -250,25 +286,138 @@ those nobody gets the banner, because nothing you save next can overwrite
 them. They still tell the other open editors (#3285), so an idle editor
 redraws its health pill, parent and versions from the new save.
 
-A cursor resting in a field they did not change gets no banner: the rest is
-redrawn as usual. An edit you made just before the redraw, still on its way to
-the server (a keystroke in a field, or text in a rich-text block), is not
-applied to the redrawn form, because it would bring your old values back with
-it. The same goes for a **Save** clicked in that moment. You see *This content
-was reloaded while your last edit was on its way, so that edit was not
-applied.* once; check the field or block you were editing (#3284). With the
-collaborative-editing prototype on, the redraw keeps the rich-text editors as
-they are and this check does not apply.
+**The field your cursor is in is brought up to date too** (#3877). If
+everything in it has been saved, it takes their text like the rest of the form,
+the cursor stays in it, and your next keystroke adds to their version. A screen
+reader hears *Someone else changed the field you are in. It now shows their
+version.* If you are typing in a field they did not change, your typing stays
+and the rest is redrawn around it.
+
+**An edit that was on its way during the redraw is not applied**, because it was
+made on the old form and would bring the old values back with it. The same goes
+for a **Save** clicked in that moment. You see *This content was reloaded while
+your last edit was on its way, so that edit was not applied. Check the field or
+text block you were editing.* (#3284). Text in the field your cursor is in is
+still on screen, and your next keystroke there sends all of it. An edit in a
+field you have already left has to be made again.
+
+**A half-typed date can't be sent or saved.** It stays through a save that
+leaves that date alone. If its input has to go, for example because someone
+published the page and you may not change the unpublish date of a live one, you
+see *A date you had only half typed was cleared, because this page was updated.
+Check the dates in Settings.* **Reload latest** clears it without that message,
+since it has already asked.
 
 With the collaborative-editing prototype on (`:collab_prototype`, off in
 production builds), the rich-text editors share one live document, so text
 typed by any editor is persisted by one of them. A redraw keeps the
 rich-text editors as they are (no remount), and an editor whose text another
-editor saves for it gets no banner.
+editor saves for it gets no banner. The other fields and the dates follow the
+rules above, so the *was not applied* message can appear here as well.
+
+### When you take over a field
+
+Clicking a field someone else is editing opens *Take over “…” from …?*. On a
+draft or a live document, what they had typed is saved first, and if you have
+no unsaved text of your own your editor then loads it. Your other unsaved work
+stays (#3771):
+
+| You have | What you see after **Take over** |
+| --- | --- |
+| On a live document, unsaved settings, and the saved settings have not changed | Their text, with your settings still on screen and unsaved. |
+| On a live document, unsaved settings, and a saved setting changed too | The banner, with your settings still on screen. |
+| A record card with unsaved edits, and its record is still in the field | Their text, with the card and its edits still open. |
+| A record card with unsaved edits, and its record is no longer in the field | The banner, and the strip that names the field (above). The page and the card stay as they are. |
+
+### When your connection drops while you are editing
+
+The page reconnects by itself, and says *Attempting to reconnect* only if the
+connection stays down for a few seconds. Leave the tab open and carry on: text
+you type meanwhile, in a field, a date or a rich-text block, is still there
+afterwards (#3877, #3972).
+
+| While the connection was down | What you see once it is back |
+| --- | --- |
+| You typed nothing new | The saved version, with anything a co-editor saved meanwhile, also in the field your cursor is in. |
+| You typed, and nobody else saved | Your text, in every field and rich-text block, saved as usual. Settings of a live document, and content that does not autosave, still wait for you to save. |
+| You typed in one field, your cursor is still in it, and someone changed another field | Your typing stays, with their change around it, and is normally saved. If you typed straight through the drop, the banner can appear instead. |
+| You typed in one field, your cursor is still in it, and someone changed that field | The banner, with your typing still in the field, also after you leave it. Nothing is saved over theirs. |
+| You typed in a rich-text block, in several fields or in a field you have since left, or changed a choice or a checkbox, and someone saved a change anywhere in the document | The banner, with the form and the rich text as you had them. Nothing is saved over theirs, and you see their changes after **Reload latest**. |
+| The banner was already showing | It comes back, with your text. |
+
+When the banner shows, copy what you typed, click **Reload latest**, and put
+back whatever is missing. It can also appear when nobody else saved: your own
+last save may have gone through just as the line dropped, and if you typed more
+after it, the page can't always tell that save from someone else's.
+
+The same holds when the server restarts, or closes your connection because your
+role changed. If the server is up but can't open the page yet, the page keeps
+your text and tries again by itself, at most about 30 seconds apart. If you
+were signed out, or may no longer edit the content, the page takes you away and
+the unsaved text goes with it.
+
+If you close the tab or follow a link while the page holds text that is not
+saved, typed offline or not, you are asked first: *You have unsaved changes.
+Leave without saving?* (closing the tab shows the browser's own question).
+
+**Some things can't be put back.** You then see *The connection dropped before
+all of your changes were saved, and some could not be restored. Check your
+text, and any blocks or related items you added, moved or removed.* Look for:
+
+- blocks you added, moved or removed since the last save, inside columns too;
+- unsaved edits in a related record's card, in a connection's details, or in
+  the form for a new record;
+- text you were editing in the Markdown view;
+- a half-written comment, AI instruction or new category name;
+- the note, assignee, due date and auto-complete choice of a task you have not
+  created yet, and the release and action picked for a release you have not
+  added the page to yet.
+
+Text in the blocks that are still there is kept. A new order of related content
+is kept as well.
+
+Two other messages can appear. *This content was saved elsewhere while you were
+offline. A text block reloaded the saved version; the edits you made to it since
+were not applied.* means a rich-text block could not keep your words. *This
+content was reloaded while your last edit was on its way, so that edit was not
+applied.* can follow typing straight through the drop.
+
+### When the editor cannot check your access
+
+If you opened the document with a [temporary role](account-administration.md#temporary-roles),
+Kiln checks the page again at the moment that role ends. Usually you notice
+little: if your own role may still edit the document, the page stays open with
+your text. If it may not, you see *Your temporary access has ended.* on the
+access-denied page, without being asked about unsaved changes, and anything not
+yet saved is lost.
+[What happens to an open page](account-administration.md#what-happens-to-an-open-page-when-a-temporary-role-ends)
+has the details.
+
+If the check gets no answer, for example because the database is not
+responding, the page waits and shows a notice:
+
+> We can't check your access right now. Nothing is being saved until we can, so
+> keep this page open.
+
+1. Keep the tab open. You can go on typing: your text stays on screen, in the
+   fields, the rich-text blocks and the open panels.
+2. Don't add files yet. Choosing, dropping or pasting a picture does nothing
+   while the notice is up, except show the notice again.
+3. Wait for the notice to go. Kiln asks again every few seconds. Once it knows
+   you may stay, the page sends everything you typed, and it is saved as usual.
+   If someone else saved the document meanwhile, you get the *Someone else
+   saved changes to this content* banner instead, with your text still on
+   screen.
+
+After a minute without an answer the page reconnects. From then on it behaves
+as [when your connection drops](#when-your-connection-drops-while-you-are-editing):
+your text is kept, except for the few things listed there. If you turn out not
+to have access any more, the page takes you away and nothing typed during the
+wait is saved.
 
 ## Data model
 
-Four columns on the published row itself — no shadow row, no `draft_of`:
+Five columns on the published row itself — no shadow row, no `draft_of`:
 
 | Column | Type | Meaning |
 | --- | --- | --- |
@@ -278,7 +427,7 @@ Four columns on the published row itself — no shadow row, no `draft_of`:
 | `working_base` | map, `{}` default | for each held key (`title`, `blocks`, a held field), a fingerprint of the live value the draft was based on — the lost-update guard |
 | `working_copy_at` | timestamp | **the sentinel**: set exactly while a copy is pending |
 
-Why a pair of typed columns rather than one JSONB map: the block union's cast
+Why typed columns for the title and body rather than one JSONB map: the block union's cast
 sanitizes the working body on write exactly as it does the live one, and the
 signed-in preview renders it. Why not a shadow row: every delivery read — the
 JSON:API, the public site, search, feeds, sitemaps, the artifacts — already
@@ -319,8 +468,8 @@ history panel's *Live published* mark follows.
 | --- | --- | --- |
 | `save_working_copy` | published | accepts `working_title` / `working_blocks`, and a `fields` map of held params in `:update`'s shape. `StageWorkingFields` judges `fields` with an unsubmitted `:update` changeset on the working view (custom-field coercion, slug derivation and the slug / alias / URL checks, field grants, tag merge verbs all run) plus a slug-uniqueness probe, and stores what differs from the live row; an absent key keeps what the copy held. `StampWorkingCopy` stamps `working_copy_at`, **or clears the copy when nothing in it differs from the live row** — a copy exists only while it runs ahead. Operational keys are refused. Coalesced with the draft autosave (`CoalesceAutosaveVersions`), `optimistic_lock`. |
 | `publish_changes` | published + pending | `PromoteWorkingCopy` moves the whole copy into the live columns and links at changeset-build time (so the alt-text and claim gates judge it, as on `:update`; held custom fields go back through the field registry), then the slug redirect, the slug / alias / URL checks again, search text, embedding, oEmbed, `RecordPublishedVersion`, artifacts, `updated` webhook. No `published_at` change, no workflow email. `optimistic_lock` first: a stale struct fails rather than publishing yesterday's draft. A document trashed since the struct was loaded is refused too (`Changes.RefuseTrashed`, #2332): nothing goes live, nothing is fired, no `updated` follows the `deleted`. |
-| `discard_changes` | published + pending | clears the four columns; its own version row marks the discard. |
-| `unpublish`, `unpublish_scheduled`, `archive`, `archive_scheduled` | published | `FoldWorkingCopy` folds a pending copy — text, fields, links — into the row under a row lock, then `SetSearchText`. The author's latest version becomes the draft; what was live is still the version `published_version_id` pointed at. A held slug or alias claimed since is left at the live value rather than failing the transition. |
+| `discard_changes` | published + pending | clears the five columns; its own version row marks the discard. |
+| `unpublish`, `unpublish_scheduled`, `archive`, `archive_scheduled` | published | `FoldWorkingCopy` folds a pending copy — text, fields, links — into the row under a row lock, then `SetSearchText`. The author's latest version becomes the draft; what was live is still the version `published_version_id` pointed at. The `unpublished` webhook and the `archived` tombstone describe the live page, not the draft ([webhooks.md](webhooks.md)). A held slug or alias claimed since is left at the live value rather than failing the transition. |
 
 Permissions: `publish_changes` and `discard_changes` fall under the ordinary
 editor write policy. Editing a live document's text was already an editor's to
@@ -337,12 +486,12 @@ that way; the admin-only gate stays on the first publish.
   tree too, against the previous copy or the published tree, so
   `publish_changes` (possibly under an admin's actor) never promotes a tree
   nobody checked.
-- `RestoreVersion` restores the four columns — that is how a discarded copy
+- `RestoreVersion` restores the five columns — that is how a discarded copy
   comes back — but only onto a published record; onto a draft they restore as
   empty.
 - `VersionFields` reports `working_title` as a diff row, hides
-  `working_blocks`, `working_fields` and the stamp from the field rows, and
-  restores all four.
+  `working_blocks`, `working_fields`, `working_base` and the stamp from the
+  field rows, and restores all five.
 - `BustContentCache` skips `save_working_copy` and `discard_changes`: they
   write nothing a delivery read serves.
 - The release console's batched readiness read selects `working_copy_at`; it
@@ -385,8 +534,9 @@ published text back over it.
   (`keep_settings_edits/3`: the previous form's params minus `title` and
   `blocks`, re-validated, flag set again). The working-copy autosave and an
   idle session's rebuild after a peer's save are the second kind.
-- A peer's save arrives as `{:record_saved, pid}` on the document's presence
-  topic and lands in `refresh_saved_record/1`, which implements the table in
+- A peer's save arrives as `{:record_saved, {pid, form_nonce}}` on the
+  document's presence topic (a bare pid from a node on an older release) and
+  lands in `refresh_saved_record/2`, which implements the table in
   [When a co-editor saves](#when-a-co-editor-saves-while-you-have-the-document-open).
   `@record` is the optimistic lock's basis, so it moves only together with
   the form built from it: a session that holds anything of its own keeps
@@ -396,6 +546,17 @@ published text back over it.
   related content, plus the access passphrase's `password_fingerprint` (the
   passphrase is an argument, not an accepted field). A read failure there is logged at warning and leaves the
   session as it was.
+- After a reconnect LiveView replays the form to the new server process, through
+  `phx-auto-recover`, as `recover_form` (#3972). That process knows only the
+  saved record, so the page says what it holds unsaved in the hidden
+  `_form_unsaved` input (`assets/js/form_unsaved.js`, read by
+  `KilnCMSWeb.ContentEditor.UnsavedList`), and the hidden `_form_version`
+  stamp says which saved content that was typed over. `recover_form/3` then
+  ignores the replay, applies it as if typed now, or holds it in conflict;
+  the table above it in the source has the cases. A `record_saved` whose nonce
+  is that of the page's previous process is the session's own late save, not a
+  peer's. All of this is client-sent and goes through the same checks as any
+  change to the form.
 - *Publish changes* flushes first too, so what goes live is what is on screen.
 - *Publish changes* is also where the **change severity** is asked
   ([Say how much a published change matters](#say-how-much-a-published-change-matters)): saving
@@ -427,10 +588,23 @@ keys a version changed in `changed_custom_fields` (see [api.md](api.md)).
 4. If the version stored custom keys that no definition declares any more, the
    dialog lists them under *These custom fields will be discarded*. A restore
    re-validates against today's definitions, so those values are dropped, not
-   brought back. Blank values are not listed.
+   brought back. Blank values are not listed. The list can also name a field
+   the type does have, when the stored value isn't that field's:
+
+   - It was saved while the entry had another type, and a
+     [change of type](extending-content.md#change-the-type-of-an-entry) would have
+     dropped it.
+   - It was saved before the field that has the name now was created or
+     renamed, so it may be the value of a field deleted since. Into a public
+     field only an admin's restore brings it back.
 5. Choose *Restore this version* to apply it, or *Cancel*. If the restore
    would change nothing the dialog says *Restoring this version would not
    change anything.*
+
+   A restore replaces the whole form, so settings you have not saved and text
+   autosave has not saved yet are lost, and the dialog doesn't say so. Click
+   **Save draft** first if you want them in the history. Unsaved edits in a
+   related record's card are the exception (below).
 
 What can go wrong:
 
@@ -444,12 +618,25 @@ What can go wrong:
   is redrawn with the fresh result and nothing was restored.
 - A version that cannot be restored (a category or media item since deleted)
   opens the dialog with the reason and no confirm button.
+- A version that holds a custom field value its field can no longer hold, because
+  the field's [type was changed](extending-content.md#change-the-type-of-a-field)
+  since, can't be restored: the restore is refused with the field's error (*must
+  be a whole number*, for example). Compare the versions and copy what you need
+  by hand.
 - *Couldn't restore that version.* The history read failed.
-- *Save or discard the changes to the related records first.* A record card
-  under one of the document's reference fields has unsaved edits. A restore
-  replaces the form, so it would take those edits with it; save or discard
-  each card, then choose *Restore* again. The *Restore* buttons stay enabled;
-  the message comes on the click.
+- *Save or discard the changes to the related records first.* The version
+  does not list a record whose card has unsaved edits, so restoring it would
+  take the card away with the edits in it (#3770). Nothing was restored. A
+  strip above the form names the fields: *That version wasn't restored. It
+  would remove a related record with unsaved changes from “Venue”. Save or
+  discard those changes, then restore again.* Save the card, or click **Discard those
+  changes** in the strip, then choose *Restore* again. The *Restore* buttons
+  stay enabled, because the answer depends on the version you pick. A card
+  whose record the version does list doesn't stop the restore and keeps its
+  unsaved edits.
+- *Still saving the related records. Try again when they are done.* You chose
+  *Restore* while a save was still working through the record cards. Wait,
+  then choose it again.
 - *Someone changed this content after you opened it, so the version wasn't
   restored. Reload latest, then restore again.* Someone saved, published,
   unpublished or archived the document after you opened it, so the restore
@@ -462,9 +649,11 @@ What can go wrong:
   gets the same message. Either way the banner offers **Back to content**
   instead ([trash.md](trash.md#if-someone-is-still-editing-it)).
 
-A restore also counts as a save for every other open editor: a tab that
-loaded the document before the restore gets the same banner on its next save
-instead of writing the old text back over it.
+A restore also counts as a save for every other open editor. An editor with
+nothing unsaved shows the restored text in place; one with unsaved work follows
+the table in
+[When a co-editor saves](#when-a-co-editor-saves-while-you-have-the-document-open).
+None of them can write the old text back over it.
 
 The preview and the restore run the same `KilnCMS.CMS.Changes.RestoreVersion.plan/3`,
 so the preview cannot promise something the restore does not do. The preview

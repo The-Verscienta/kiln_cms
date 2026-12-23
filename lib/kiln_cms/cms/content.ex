@@ -2931,10 +2931,14 @@ defmodule KilnCMS.CMS.Content do
           # leading indentation is a code block, not noise.
           argument :body_markdown, :string, constraints: [trim?: false, allow_empty?: true]
           change KilnCMS.CMS.Changes.ApplyBlocksInput
-          # The hidden custom fields' stored values go back under the record
-          # this write is built on (#2281). BEFORE the change that reads them.
+          # Refuses a custom field hidden from the writer (#2281). BEFORE the
+          # change that reads the payload.
           change KilnCMS.CMS.Changes.RestoreHiddenFields
           change KilnCMS.CMS.Changes.ApplyCustomFields
+          # Refuses a value for a field that is being renamed, reshaped or
+          # deleted right now (#3875). Here and on every action below that
+          # builds the custom fields; AFTER the change that does.
+          change KilnCMS.CMS.Changes.GuardNewFieldValues
           # AFTER `ApplyCustomFields`: the schedule this reads is the coerced
           # value that changeset writes, not the editor's raw parts (#766).
           change KilnCMS.CMS.Changes.SetNextOccurrence
@@ -2995,6 +2999,22 @@ defmodule KilnCMS.CMS.Content do
           # the same draft no longer silently clobber each other — the loser gets
           # a `StaleRecord` error and must reload.
           change optimistic_lock(:lock_version)
+          # The workflow writes (`:publish`, `:unpublish`, …) keep
+          # `lock_version`, so the lock alone would let a struct read before one
+          # of them through, with everything below still judged by its `state`:
+          # the takedown policies (`Checks.LiveOrScheduled`), the gates, and
+          # whether the edit re-fires and is announced. A `scheduled_at` set
+          # since the read is the lock's to catch: a save sets it, and every
+          # save bumps the lock.
+          change KilnCMS.CMS.Changes.StateUnchangedSinceRead
+          # The hidden custom fields' stored values go back under the record
+          # this write is built on (#2281). BEFORE everything that reads them:
+          # a title, a slug and an alias are derived from them too.
+          change KilnCMS.CMS.Changes.RestoreHiddenFields
+          # A change of type leaves behind what the old type did not declare
+          # public, unless private in both. AFTER the restore, which brings the
+          # whole stored map.
+          change KilnCMS.CMS.Changes.LeaveOldTypeFields
           # Clearing the slug regenerates it from the title — see `:create`.
           # A type's `title_template` owns the title (#2287); BEFORE the slug,
           # which follows it, and before `ApplyCustomFields`.
@@ -3012,10 +3032,8 @@ defmodule KilnCMS.CMS.Content do
           argument :block_tree, {:array, :map}
           argument :body_markdown, :string, constraints: [trim?: false, allow_empty?: true]
           change KilnCMS.CMS.Changes.ApplyBlocksInput
-          # The hidden custom fields' stored values go back under the record
-          # this write is built on (#2281). BEFORE the change that reads them.
-          change KilnCMS.CMS.Changes.RestoreHiddenFields
           change KilnCMS.CMS.Changes.ApplyCustomFields
+          change KilnCMS.CMS.Changes.GuardNewFieldValues
           # AFTER `ApplyCustomFields` — see `:create` (#766).
           change KilnCMS.CMS.Changes.SetNextOccurrence
           change KilnCMS.CMS.Changes.SetSearchText
@@ -3134,6 +3152,14 @@ defmodule KilnCMS.CMS.Content do
           require_atomic? false
           change filter(expr(^ref(:state) == :draft))
           change optimistic_lock(:lock_version)
+          # The hidden custom fields' stored values go back under the record
+          # this write is built on (#2281). BEFORE everything that reads them:
+          # a title, a slug and an alias are derived from them too.
+          change KilnCMS.CMS.Changes.RestoreHiddenFields
+          # A change of type leaves behind what the old type did not declare
+          # public, unless private in both. AFTER the restore, which brings the
+          # whole stored map.
+          change KilnCMS.CMS.Changes.LeaveOldTypeFields
           # Clearing the slug regenerates it from the title — see `:create`.
           # A type's `title_template` owns the title (#2287); BEFORE the slug,
           # which follows it, and before `ApplyCustomFields`.
@@ -3151,10 +3177,8 @@ defmodule KilnCMS.CMS.Content do
           unquote_splicing(merge_changes.())
           unquote_splicing(merge_validations.())
 
-          # The hidden custom fields' stored values go back under the record
-          # this write is built on (#2281). BEFORE the change that reads them.
-          change KilnCMS.CMS.Changes.RestoreHiddenFields
           change KilnCMS.CMS.Changes.ApplyCustomFields
+          change KilnCMS.CMS.Changes.GuardNewFieldValues
           # AFTER `ApplyCustomFields` — see `:create` (#766).
           change KilnCMS.CMS.Changes.SetNextOccurrence
           change KilnCMS.CMS.Changes.SetSearchText
@@ -3252,6 +3276,7 @@ defmodule KilnCMS.CMS.Content do
           # this write is built on (#2281). BEFORE the change that reads them.
           change KilnCMS.CMS.Changes.RestoreHiddenFields
           change KilnCMS.CMS.Changes.StageWorkingFields
+          change KilnCMS.CMS.Changes.GuardNewFieldValues
           # The held title follows the held fields (#2287); BEFORE the stamp,
           # which compares it with the live title.
           change {KilnCMS.CMS.Changes.DeriveTitle, target: :working_title}
@@ -3304,6 +3329,7 @@ defmodule KilnCMS.CMS.Content do
           # this write is built on (#2281). BEFORE the change that reads them.
           change KilnCMS.CMS.Changes.RestoreHiddenFields
           change KilnCMS.CMS.Changes.PromoteWorkingCopy
+          change KilnCMS.CMS.Changes.GuardNewFieldValues
           # A held rename leaves its 301 now, when the new address goes live.
           change KilnCMS.CMS.Changes.RecordSlugRedirect
           # AFTER `PromoteWorkingCopy`: held custom fields move the schedule.
@@ -3435,6 +3461,10 @@ defmodule KilnCMS.CMS.Content do
           # read. A no-op without either.
           argument :expected_lock_version, :integer
           change KilnCMS.CMS.Changes.CheckExpectedVersion
+          # The row's own custom fields and the current definitions, under the
+          # row's lock (#3876): this action takes no optimistic lock, so the
+          # struct may predate a field rename. BEFORE the gates that read them.
+          change KilnCMS.CMS.Changes.RefreshCustomFields
           # No content input, and a compare-and-swap on state (#879) — see
           # `:return_to_draft`. Without the filter a publish landing after a
           # concurrent transition would stamp `published_at` + artifacts onto a
@@ -3493,11 +3523,16 @@ defmodule KilnCMS.CMS.Content do
         update :publish_scheduled do
           # Run by the AshOban scheduler once `scheduled_at` has passed.
           require_atomic? false
+          # No content input, as on `:publish`. Without this it inherits
+          # `default_accept`; the same on the two scheduled takedowns below.
+          accept []
           # Same room checkpoint as `:publish`, and for the same reason (#1061).
           # "A scheduled publish is never under an open room" is false: schedule
           # for 09:00, keep editing collaboratively, and the cron fires at 09:00
           # into a live room. FIRST, so the gates below see the merged tree.
           change KilnCMS.CMS.Changes.CheckpointCollabRoom
+          # The row's own custom fields, as on `:publish` (#3876).
+          change KilnCMS.CMS.Changes.RefreshCustomFields
           # Same compliance gate as `:publish` (#356) — a scheduled publish must
           # also satisfy any required consent.
           validate KilnCMS.CMS.Validations.RequiredConsent
@@ -3651,6 +3686,7 @@ defmodule KilnCMS.CMS.Content do
           # record whose `expiry_action` is `:unpublish` — the scheduled mirror
           # of `:unpublish`, clearing the schedule so the trigger can't re-fire.
           require_atomic? false
+          accept []
           # A compare-and-swap on the trigger's `where` (#2746), as on
           # `:publish_scheduled`: an archive, an unpublish, an extended
           # `unpublish_at` or a switched `expiry_action` since the worker's
@@ -3695,6 +3731,7 @@ defmodule KilnCMS.CMS.Content do
         # published again, by a deadline nobody re-set.
         update :archive_scheduled do
           require_atomic? false
+          accept []
           # The same compare-and-swap as `:unpublish_scheduled` (#2746), on
           # this trigger's `where`.
           change filter(
@@ -3940,6 +3977,8 @@ defmodule KilnCMS.CMS.Content do
           # jobs, which then commit or roll back with the purge.
           change set_context(%{warn_on_transaction_hooks?: false})
           change optimistic_lock(:lock_version)
+          # No `Changes.GuardNewFieldValues` (#3875): this only takes items out of
+          # values the row already holds, which the lock above covers.
           change KilnCMS.CMS.Changes.ClearReferenceTarget
           change KilnCMS.CMS.Changes.SetSearchText
           # Exempt from `Changes.RefuseTrashed`: a trashed referrer is cleared
@@ -3967,6 +4006,10 @@ defmodule KilnCMS.CMS.Content do
         # through document-level semantic search.
         update :set_embedding do
           require_atomic? false
+          # Its argument only: `default_accept` would let a caller write content
+          # past every check `:update` runs. The same on `:reindex_search_text`
+          # and `:set_next_occurrence`.
+          accept []
           argument :embedding, KilnCMS.Search.Vector, allow_nil?: true
           change set_attribute(:embedding, arg(:embedding))
           change set_attribute(:embedded_at, &DateTime.utc_now/0), where: present(:embedding)
@@ -3981,6 +4024,9 @@ defmodule KilnCMS.CMS.Content do
         update :set_published_version_id do
           require_atomic? false
           accept [:published_version_id]
+          # The publish stamped `updated_at` already. A second time, moments
+          # later, gave the row a revision the publish never announced (#3951).
+          change KilnCMS.CMS.Changes.KeepUpdatedAt
         end
 
         # Internal: restore a publication date an importer carried over (#487).
@@ -4098,6 +4144,7 @@ defmodule KilnCMS.CMS.Content do
         # document's own stored content, only the search text summarizing it.
         update :reindex_search_text do
           require_atomic? false
+          accept []
           argument :search_text, :string, allow_nil?: false
           # Optional so a caller that predates it still reindexes; the
           # trigger then falls back to the unweighted vector.
@@ -4129,6 +4176,7 @@ defmodule KilnCMS.CMS.Content do
           accept []
           change optimistic_lock(:lock_version)
           change KilnCMS.I18n.Changes.ApplySharedFields
+          change KilnCMS.CMS.Changes.GuardNewFieldValues
           change KilnCMS.CMS.Changes.SetSearchText
           change {KilnCMS.CMS.Changes.FireArtifacts, only_when: :published}
           change {KilnCMS.CMS.Changes.NotifyWebhooks, event: "updated", only_when: :published}
@@ -4165,6 +4213,7 @@ defmodule KilnCMS.CMS.Content do
           # this write is built on (#2281). BEFORE the change that reads them.
           change KilnCMS.CMS.Changes.RestoreHiddenFields
           change KilnCMS.CMS.Changes.ApplyCustomFields
+          change KilnCMS.CMS.Changes.GuardNewFieldValues
           change KilnCMS.CMS.Changes.KeepUpdatedAt
           # The fire carries the pinned date (`Changes.FireArtifacts`), so the
           # artifact derives exactly what this write stored.
@@ -4191,6 +4240,7 @@ defmodule KilnCMS.CMS.Content do
           accept []
           change KilnCMS.CMS.Changes.UnchangedSinceRead
           change {KilnCMS.CMS.Changes.ApplyCustomFields, resnapshot: :media}
+          change KilnCMS.CMS.Changes.GuardNewFieldValues
           change KilnCMS.CMS.Changes.KeepUpdatedAt
           # Exempt from `Changes.RefuseTrashed` (#2533): a contract step must
           # reach trashed rows too. Fired only when the row the write returned
@@ -4219,6 +4269,7 @@ defmodule KilnCMS.CMS.Content do
           accept []
           change KilnCMS.CMS.Changes.UnchangedSinceRead
           change {KilnCMS.CMS.Changes.ApplyCustomFields, convert: true}
+          change KilnCMS.CMS.Changes.GuardNewFieldValues
           change KilnCMS.CMS.Changes.KeepUpdatedAt
           # Exempt from `Changes.RefuseTrashed` (#2533): a contract step must
           # reach trashed rows too. Fired only when the row the write returned
@@ -4243,6 +4294,7 @@ defmodule KilnCMS.CMS.Content do
         # window is shorter than the sweep's period.
         update :set_next_occurrence do
           require_atomic? false
+          accept []
           # Nullable on purpose — an event whose series has ended advances to
           # "nothing coming up", and that is a write of `nil`, not a skip.
           argument :next_occurrence_at, :utc_datetime_usec, allow_nil?: true
@@ -4521,7 +4573,7 @@ defmodule KilnCMS.CMS.Content do
           # because a bypass would also skip every policy declared below it —
           # including ones a later PR adds, which is the whole thing the system
           # actor is supposed to stop happening. `forbid_unless` narrows this
-          # policy's remaining grant to exactly those two actions before
+          # policy's remaining grant to exactly the actions below before
           # offering it, so nothing else on the resource is affected: for a
           # person the first clause has already decided, and for a system actor
           # every other action forbids here.
@@ -4553,9 +4605,10 @@ defmodule KilnCMS.CMS.Content do
           #     `:group` field (`mix kiln.fields.convert`), as the
           #     `:field_conversion` actor.
           #
-          # None accepts input, and none has a caller that is a person. Keep
-          # the list that way: an action anyone else calls does not belong in
-          # it. Each is admitted to the one subsystem that calls it (#1747).
+          # None accepts a content field, only the value it stores where it
+          # takes one at all, and none has a caller that is a person. Keep the
+          # list that way: an action anyone else calls does not belong in it.
+          # Each is admitted to the one subsystem that calls it (#1747).
           forbid_unless action([
                           :clear_reference_target,
                           :convert_custom_field,
@@ -4588,6 +4641,15 @@ defmodule KilnCMS.CMS.Content do
 
           authorize_if {KilnCMS.Checks.SystemActor,
                         subsystem: :cms_bookkeeping, action: :clear_reference_target}
+        end
+
+        # The derived columns are the system's to write. The policy above admits
+        # an editor to every update action, so these say no to one here. It only
+        # narrows: who else may call them is still decided above. The occurrence
+        # index has no actor (`KilnCMS.Events.Index` runs `authorize?: false`).
+        policy action([:reindex_search_text, :set_embedding, :set_next_occurrence]) do
+          forbid_if KilnCMS.CMS.Checks.EditableContentType
+          authorize_if always()
         end
 
         # Publishing is an admin approval step — editors submit for review

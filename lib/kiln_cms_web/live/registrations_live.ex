@@ -25,6 +25,13 @@ defmodule KilnCMSWeb.RegistrationsLive do
   for the erasure (`erase: true`): an admin is never surprised by an erasure
   the dialog did not warn of.
 
+  A fourth, `expire_unconfirmed_after_days` (#2515), turns away a
+  registration still unconfirmed after that many days
+  (`KilnCMS.Accounts.Registrations.ExpiryWorker`, daily). Only a standing admin
+  may change it: for anyone else the field is disabled and a save keeps the
+  stored value. When the job is off on this server
+  (`ExpiryWorker.enabled?/0`) the page says so beside the field.
+
   Deciding takes a **standing** admin of this site (#2515): an admin by a
   temporary grant sees the queue without **Approve** or **Reject**, and a note
   saying why (`@can_decide?`, the reject policy's own answer). The actions
@@ -68,6 +75,7 @@ defmodule KilnCMSWeb.RegistrationsLive do
   alias KilnCMS.Accounts.OrgMembership
   alias KilnCMS.Accounts.Registrations
   alias KilnCMS.Accounts.Registrations.Erasure
+  alias KilnCMS.Accounts.Registrations.ExpiryWorker
   alias KilnCMS.Accounts.SiteSso
   alias KilnCMS.CMS
   alias KilnCMS.Notifications
@@ -181,17 +189,24 @@ defmodule KilnCMSWeb.RegistrationsLive do
            %{
              approval_required: params["approval_required"] == "true",
              approval_for_site_sso: site_sso_approval(socket, params),
-             rejected_accounts: rejected_accounts(params["rejected_accounts"])
+             rejected_accounts: rejected_accounts(params["rejected_accounts"]),
+             expire_unconfirmed_after_days: expiry_days(socket, params)
            },
            actor: socket.assigns.current_user,
            tenant: socket.assigns.current_org,
            context: socket.assigns.security_context
          ) do
       {:ok, _row} ->
-        {:noreply,
-         socket
-         |> put_flash(:info, gettext("Registration settings saved."))
-         |> load_settings()}
+        erase_before? = socket.assigns.erase_unconfirmed?
+
+        socket =
+          socket |> put_flash(:info, gettext("Registration settings saved.")) |> load_settings()
+
+        # The reject dialogs predict erasures only while the site erases, so
+        # a switch of that setting re-reads the lists with (or without) them.
+        if socket.assigns.erase_unconfirmed? == erase_before?,
+          do: {:noreply, socket},
+          else: {:noreply, load_queue(socket)}
 
       {:error, error} ->
         {:noreply,
@@ -309,13 +324,32 @@ defmodule KilnCMSWeb.RegistrationsLive do
 
   defp start_bulk(socket, mode) do
     %{current_user: actor, current_org: org, security_context: context} = socket.assigns
-    erase? = socket.assigns.erase_unconfirmed?
+    opts = [actor: actor, context: context, erase?: socket.assigns.erase_unconfirmed?]
+
+    # A selection's confirmation said which rows are erased (#2515), so only
+    # those may be; the "older than" one names no rows, so it doesn't narrow.
+    opts =
+      case mode do
+        {:ids, _ids} ->
+          Keyword.put(opts, :erase_ids, erasing_selected(socket.assigns, opts[:erase?]))
+
+        _older ->
+          opts
+      end
 
     socket
     |> assign(:bulk_running?, true)
-    |> start_async(:bulk_reject, fn ->
-      Registrations.bulk_reject(org, mode, actor: actor, context: context, erase?: erase?)
-    end)
+    |> start_async(:bulk_reject, fn -> Registrations.bulk_reject(org, mode, opts) end)
+  end
+
+  # The selected rows predicted to be erased (`Registrations.page/2`'s
+  # `erases?`), when the site erases at all.
+  defp erasing_selected(_assigns, false), do: []
+
+  defp erasing_selected(%{lists: lists, selected: selected}, true) do
+    for %{erases?: true, membership: %{id: id}} <- entries(lists, :unconfirmed),
+        MapSet.member?(selected, id),
+        do: id
   end
 
   defp bulk_days_refused(socket),
@@ -384,6 +418,25 @@ defmodule KilnCMSWeb.RegistrationsLive do
       do: params["approval_for_site_sso"] == "true",
       else: (current_row(socket) || %{approval_for_site_sso: false}).approval_for_site_sso
   end
+
+  # Always sent, so the `:save` upsert never resets a stored expiry (#2515).
+  # From the form only for a standing admin of this site, asked again here;
+  # for anyone else the field is disabled and posts nothing, so the stored
+  # value is kept (the action refuses them a change anyway), as it is when
+  # the field is missing from the post. Blank is "never"; anything else goes
+  # to the action as typed, whose constraints decide.
+  defp expiry_days(socket, params) do
+    %{current_user: actor, current_org: org} = socket.assigns
+
+    with days when is_binary(days) <- params["expire_unconfirmed_after_days"],
+         true <- Registrations.standing_admin?(actor, org && org.id) do
+      if String.trim(days) == "", do: nil, else: String.trim(days)
+    else
+      _absent_or_not_standing -> stored_expiry_days(socket)
+    end
+  end
+
+  defp stored_expiry_days(socket), do: socket |> current_row() |> stored_days()
 
   defp invite_tier("editor"), do: :editor
   defp invite_tier(_viewer_or_anything_else), do: :viewer
@@ -707,7 +760,13 @@ defmodule KilnCMSWeb.RegistrationsLive do
   defp load_page(socket, key) do
     %{current_user: actor, current_org: org, lists: lists} = socket.assigns
     list = Map.get(lists, key, %{entries: [], more?: false})
-    opts = [actor: actor, after: List.last(list.entries)] ++ list_filter(key)
+    # The prediction behind the reject dialogs (#2515): only where a
+    # rejection may erase, so only unconfirmed rows on a site that erases.
+    predict? = key == :unconfirmed and socket.assigns.erase_unconfirmed?
+
+    opts =
+      [actor: actor, after: List.last(list.entries), predict_erasure: predict?] ++
+        list_filter(key)
 
     list =
       case Registrations.page(org, opts) do
@@ -769,11 +828,13 @@ defmodule KilnCMSWeb.RegistrationsLive do
     required? = (row && row.approval_required) || false
     site_sso? = (row && row.approval_for_site_sso) || false
     rejected_accounts = (row && row.rejected_accounts) || :keep
+    expiry_days = stored_days(row)
     %{current_user: actor, current_org: org} = socket.assigns
 
     socket
     |> assign(:approval_required?, required?)
     |> assign(:site_sso?, SiteSso.configured?(org))
+    |> assign_expiry(expiry_days)
     # Whether a rejection here erases an unconfirmed account: the site's
     # setting, and a standing admin to do it (a temporary one only rejects).
     |> assign(
@@ -787,12 +848,28 @@ defmodule KilnCMSWeb.RegistrationsLive do
         %{
           "approval_required" => to_string(required?),
           "approval_for_site_sso" => to_string(site_sso?),
-          "rejected_accounts" => to_string(rejected_accounts)
+          "rejected_accounts" => to_string(rejected_accounts),
+          "expire_unconfirmed_after_days" => expiry_days |> to_string() |> blank_to_nil()
         },
         as: :registration
       )
     )
   end
+
+  # The expiry (#2515): its stored days, whether this server runs the job,
+  # and whether this actor may change it (a standing admin only).
+  defp assign_expiry(%{assigns: %{current_user: actor, current_org: org}} = socket, days) do
+    socket
+    |> assign(:expiry_days, days)
+    |> assign(:expiry_job_enabled?, ExpiryWorker.enabled?())
+    |> assign(:can_set_expiry?, Registrations.standing_admin?(actor, org && org.id))
+  end
+
+  defp stored_days(%{expire_unconfirmed_after_days: days}), do: days
+  defp stored_days(_no_row), do: nil
+
+  defp blank_to_nil(""), do: nil
+  defp blank_to_nil(value), do: value
 
   defp current_row(socket) do
     case CMS.list_site_registration(
@@ -826,7 +903,11 @@ defmodule KilnCMSWeb.RegistrationsLive do
         email: invitation.email
       )
 
-  defp bulk_selected_confirm(count, erase?) do
+  # On a site that erases, it says how many of the selected accounts are
+  # erased and how many kept (#2515), from the rows' predictions.
+  defp bulk_selected_confirm(selected, lists, erase?) do
+    count = MapSet.size(selected)
+
     base =
       ngettext(
         "Reject the selected registration? If the applicant confirmed their address, they're emailed that it wasn't approved.",
@@ -834,14 +915,25 @@ defmodule KilnCMSWeb.RegistrationsLive do
         count
       )
 
-    if erase?,
-      do:
+    erased = length(erasing_selected(%{lists: lists, selected: selected}, erase?))
+
+    cond do
+      not erase? ->
+        base
+
+      erased == 0 ->
+        base <> " " <> gettext("No account is erased; every one is kept.")
+
+      true ->
         base <>
           " " <>
-          gettext(
-            "An account whose address was never confirmed is erased if nothing else uses it; erasing can't be undone."
-          ),
-      else: base
+          ngettext(
+            "%{count} account is erased and %{kept} kept. Erasing can't be undone.",
+            "%{count} accounts are erased and %{kept} kept. Erasing can't be undone.",
+            erased,
+            kept: count - erased
+          )
+    end
   end
 
   defp bulk_older_confirm(erase?) do
@@ -978,6 +1070,11 @@ defmodule KilnCMSWeb.RegistrationsLive do
           <p :if={@entry.erased?} id={"registration-erased-#{@entry.membership.id}"} class="mt-1">
             <.badge variant="warning">{gettext("Account erased")}</.badge>
           </p>
+          <%!-- Rejected by the site's expiry, not by an admin (#2515): it goes
+                back to waiting if the applicant confirms their address. --%>
+          <p :if={@entry.expired?} id={"registration-expired-#{@entry.membership.id}"} class="mt-1">
+            <.badge variant="neutral">{gettext("Turned away automatically")}</.badge>
+          </p>
           <p class="mt-0.5 text-xs text-base-content/70">
             {gettext("Registered %{at}", at: format_time(@entry.registered_at))}
             <span :if={@entry.membership.decided_at}>
@@ -1007,7 +1104,7 @@ defmodule KilnCMSWeb.RegistrationsLive do
           phx-click="reject"
           phx-value-id={@entry.membership.id}
           phx-value-erase={to_string(erases?(@entry, @erase?))}
-          data-confirm={reject_confirm(@entry, erases?(@entry, @erase?))}
+          data-confirm={reject_confirm(@entry, erasure(@entry, @erase?))}
         >
           <.icon name="hero-x-mark" class="size-4" /> {gettext("Reject")}
         </.button>
@@ -1025,22 +1122,38 @@ defmodule KilnCMSWeb.RegistrationsLive do
   defp granted_audiences(_membership), do: []
 
   # Whether rejecting this entry asks for an erasure: the site erases
-  # unconfirmed rejections, and this address was never confirmed (#2514).
-  defp erases?(%{confirmed?: false, erased?: false}, true), do: true
+  # unconfirmed rejections (#2514), and the page predicted this account is
+  # nothing but the registration (#2515). Predicted kept, the click does not
+  # ask, so a confirmation that said "kept" never erases.
+  defp erases?(%{erases?: true, confirmed?: false, erased?: false}, true), do: true
   defp erases?(_entry, _erase?), do: false
+
+  # What the confirmation says of the account: erased, kept although the site
+  # erases, or nothing about erasing (a site that keeps every account).
+  defp erasure(entry, true), do: if(erases?(entry, true), do: :erases, else: :kept)
+  defp erasure(_entry, false), do: :keeps
 
   # A confirmed applicant is mailed the rejection (#2251); an unconfirmed one is
   # not, since the address was never proven theirs, and nor is an erased one.
-  # No promise of an erasure (#2515): whether it happens is decided under the
-  # lock, and the message afterwards (`decided_message/3`) says which.
-  defp reject_confirm(%{email: email}, true),
+  # On a site that erases, the confirmation says which happens (#2515), from a
+  # prediction: the rejection decides again under the lock, and the message
+  # afterwards (`decided_message/3`) says what it did. It never says why an
+  # account is kept, which may be a membership or content on another site.
+  defp reject_confirm(%{email: email}, :erases),
     do:
       gettext(
-        "Reject %{email}? This address was never confirmed, so the account is erased if it's used for nothing besides this registration, and kept otherwise; you'll see which. Erasing can't be undone, and an erased address can register again.",
+        "Reject %{email}? The account is erased: its address was never confirmed and it's used for nothing besides this registration. Erasing can't be undone, and an erased address can register again.",
         email: email
       )
 
-  defp reject_confirm(entry, false), do: reject_confirm(entry)
+  defp reject_confirm(%{confirmed?: false, erased?: false, email: email}, :kept),
+    do:
+      gettext(
+        "Reject %{email}? The account is kept, since it's used for more than this registration, but gets no access to this site, and they can't register here again with this address.",
+        email: email
+      )
+
+  defp reject_confirm(entry, _no_erasure), do: reject_confirm(entry)
 
   defp reject_confirm(%{confirmed?: true, erased?: false, email: email}),
     do:
@@ -1078,6 +1191,18 @@ defmodule KilnCMSWeb.RegistrationsLive do
       <p id="registrations-notice-help" class="mt-2 max-w-2xl text-sm text-base-content/70">
         {gettext(
           "Standing admins of this site get a notice and an email when someone who confirmed their address is waiting. Opening this page marks yours read."
+        )}
+      </p>
+
+      <p
+        :if={@expiry_days && @expiry_job_enabled?}
+        id="registrations-expiry-on"
+        class="mt-2 max-w-2xl text-sm text-base-content/70"
+      >
+        {ngettext(
+          "Registrations whose email address is still unconfirmed after %{count} day are turned away automatically. Their accounts are kept.",
+          "Registrations whose email address is still unconfirmed after %{count} days are turned away automatically. Their accounts are kept.",
+          @expiry_days
         )}
       </p>
 
@@ -1143,7 +1268,7 @@ defmodule KilnCMSWeb.RegistrationsLive do
             size="sm"
             phx-click="bulk_reject_selected"
             disabled={@bulk_running?}
-            data-confirm={bulk_selected_confirm(MapSet.size(@selected), @erase_unconfirmed?)}
+            data-confirm={bulk_selected_confirm(@selected, @lists, @erase_unconfirmed?)}
           >
             <.icon name="hero-x-mark" class="size-4" />
             {gettext("Reject selected")}
@@ -1423,11 +1548,13 @@ defmodule KilnCMSWeb.RegistrationsLive do
             field={@settings_form[:approval_for_site_sso]}
             type="checkbox"
             disabled={!@site_sso?}
-            label={gettext("New accounts from this site's single sign-on wait for approval too")}
+            label={
+              gettext("People who join through this site's single sign-on wait for approval too")
+            }
           />
           <p class="text-xs text-base-content/70">
             {gettext(
-              "Applies only if this site has its own single sign-on. Someone signing in that way for the first time gets an account that waits here; people who already have an account are not affected."
+              "Applies only if this site has its own single sign-on. Anyone who signs in that way and doesn't belong to this site yet waits here, whether or not they already have an account. People who already belong to this site are not affected."
             )}
           </p>
           <p
@@ -1457,6 +1584,44 @@ defmodule KilnCMSWeb.RegistrationsLive do
             {gettext(
               "Erasing can't be undone. Only accounts whose address was never confirmed and that are used for nothing besides this registration are erased; a rejected applicant who confirmed their address is always kept. An erased address can register again, while a kept one can't register here again."
             )}
+          </p>
+          <.input
+            field={@settings_form[:expire_unconfirmed_after_days]}
+            type="number"
+            min="1"
+            max={Registrations.bulk_max_days()}
+            disabled={!@can_set_expiry?}
+            label={gettext("Turn away unconfirmed registrations after (days)")}
+            placeholder={gettext("Never")}
+          />
+          <p id="registration-expiry-hint" class="text-xs text-base-content/70">
+            {gettext(
+              "Leave blank to never turn anyone away automatically. Once a day, registrations whose email address is still unconfirmed after this many days are rejected. Their accounts are kept, whatever you chose above, and nobody is emailed. Turning this on also turns away everyone already waiting longer than that, at the next daily run. An applicant turned away who confirms their address later goes back on the waiting list."
+            )}
+          </p>
+          <p
+            :if={!@can_set_expiry?}
+            id="registration-expiry-standing-only"
+            class="flex items-start gap-2 text-xs text-base-content/70"
+          >
+            <.icon name="hero-lock-closed" class="mt-0.5 size-4 shrink-0" />
+            <span>
+              {gettext(
+                "Only a standing admin of this site, or a standing platform admin, can change this. A temporary admin role doesn't include it."
+              )}
+            </span>
+          </p>
+          <p
+            :if={!@expiry_job_enabled?}
+            id="registration-expiry-job-off"
+            class="flex items-start gap-2 text-xs text-warning-ink"
+          >
+            <.icon name="hero-exclamation-triangle" class="mt-0.5 size-4 shrink-0" />
+            <span>
+              {gettext(
+                "The expiry job is turned off on this server, so nobody is turned away automatically until your host turns it back on."
+              )}
+            </span>
           </p>
           <.button phx-disable-with={gettext("Saving…")}>{gettext("Save")}</.button>
         </.form>

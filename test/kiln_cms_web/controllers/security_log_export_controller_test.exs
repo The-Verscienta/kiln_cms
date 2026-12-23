@@ -153,6 +153,52 @@ defmodule KilnCMSWeb.SecurityLogExportControllerTest do
       refute body =~ ~r/(^|,)\+cmd/m
     end
 
+    test "the last column is the event's metadata as JSON (#2843)", %{conn: conn, org: org} do
+      event =
+        record!(org, %{
+          type: :second_factor_policy_changed,
+          actor_label: "policy@example.com",
+          metadata: %{"change" => "weakened", "via" => "console", "required_for" => "none"}
+        })
+
+      # A key no longer allowed, a nested value and a formula-looking value,
+      # written past the sanitizer.
+      KilnCMS.Repo.query!("UPDATE security_events SET metadata = $1 WHERE id = $2", [
+        %{
+          "change" => "weakened",
+          "via" => "=cmd|' /C calc'!A0",
+          "required_for" => "none",
+          "token" => "leaked-secret",
+          "grace_days" => %{"nested" => 1}
+        },
+        Ecto.UUID.dump!(event.id)
+      ])
+
+      record!(org, %{type: :sign_in, actor_label: "bare@example.com"})
+
+      body = admin_conn(conn, org) |> get(~p"/editor/security-log/export.csv") |> response(200)
+      [header | rows] = body |> String.trim_leading("\uFEFF") |> String.split("\r\n", trim: true)
+
+      assert header == "time,type,actor,target_type,target_id,ip,user_agent,metadata"
+
+      policy = Enum.find(rows, &(&1 =~ "policy@example.com"))
+      assert [_csv, json] = Regex.run(~r/,"(\{.*\})"$/, policy)
+
+      assert json |> String.replace("\"\"", "\"") |> Jason.decode!() == %{
+               "change" => "weakened",
+               "via" => "=cmd|' /C calc'!A0",
+               "required_for" => "none"
+             }
+
+      refute body =~ "leaked-secret"
+      refute body =~ "nested"
+      # The cell starts with `{`, which no spreadsheet reads as a formula.
+      refute policy =~ ",\"'{"
+
+      bare = Enum.find(rows, &(&1 =~ "bare@example.com"))
+      assert String.ends_with?(bare, ",{}")
+    end
+
     test "pages through more than one keyset page", %{conn: conn, org: org} do
       for n <- 1..520, do: record!(org, %{actor_label: "row#{n}@example.com"})
 

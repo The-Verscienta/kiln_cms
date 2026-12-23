@@ -115,7 +115,7 @@ defmodule KilnCMSWeb.ContentEditorHealthTest do
     lv |> element("button[phx-click='mark_reviewed']") |> render_click()
 
     pid = lv.pid
-    assert_receive {:record_saved, ^pid}
+    assert_receive {:record_saved, {^pid, _nonce}}
 
     KilnCMS.Test.Eventually.eventually(fn -> not (render(other) =~ "Overdue") end,
       message: fn -> "the other editor kept the Overdue pill" end

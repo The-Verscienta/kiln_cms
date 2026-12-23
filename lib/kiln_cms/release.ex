@@ -247,8 +247,8 @@ defmodule KilnCMS.Release do
   Against the running node (`rpc`, not `eval`): it writes through the field
   definition's actions, which bust the running node's caches. Takes the
   options `KilnCMS.CMS.JoinGraduation.resolve/2` and `retire/2` take
-  (`:module`, `:org_id`, `:dry_run`), and refuses while any connection is not
-  in the join table. See `Mix.Tasks.Kiln.Join.Retire`.
+  (`:module`, `:org_id`, `:dry_run`, `:lock_timeout`), and refuses while any
+  connection is not in the join table. See `Mix.Tasks.Kiln.Join.Retire`.
   """
   @spec retire_join_field(String.t(), keyword()) :: term()
   def retire_join_field(field, opts \\ []) do
@@ -739,6 +739,40 @@ defmodule KilnCMS.Release do
   end
 
   @doc """
+  `mix kiln.media.reprocess_av` for a release (#3295): ask again for the
+  duration and poster of every audio or video item that lacks one, in the
+  **running** node.
+
+      bin/kiln_cms rpc 'KilnCMS.Release.reprocess_av()'
+      bin/kiln_cms rpc 'KilnCMS.Release.reprocess_av(org: "<uuid>")'
+
+  `org:` names a site other than the default one. Prints the task's report and
+  returns `KilnCMS.Media.Regeneration.run_av/1`'s, or `{:error, message}`.
+
+  Through `rpc`, not `eval`: it enqueues jobs, which need the running
+  application's queue.
+  """
+  @spec reprocess_av(keyword()) :: {:ok, map()} | {:error, String.t()}
+  def reprocess_av(opts \\ []), do: run_reprocess_av(opts, serving?())
+
+  # `serving?` is an argument only so the test can take the `eval` branch.
+  @doc false
+  def run_reprocess_av(opts, serving?) do
+    result = if serving?, do: reprocess(opts), else: {:error, @needs_running_node}
+    with {:error, message} <- result, do: IO.puts(message)
+    result
+  end
+
+  defp reprocess(opts) do
+    org_id = opts[:org] || KilnCMS.Accounts.default_org_id()
+    if warning = KilnCMS.Media.Regeneration.av_tools_warning(), do: IO.puts(warning)
+
+    report = KilnCMS.Media.Regeneration.run_av(org_id)
+    IO.puts(KilnCMS.Media.Regeneration.describe_av(report, org_id))
+    {:ok, report}
+  end
+
+  @doc """
   `mix kiln.fields.convert` for a release: move a JSON-in-text custom field's
   values into a `:group` field, in the **running** node
   (docs/field-conversion.md).
@@ -952,6 +986,14 @@ defmodule KilnCMS.Release do
   end
 
   defp list_admin_allowlist(row) do
+    with %{} = pending <- KilnCMS.CMS.SiteAdminAllowlist.pending(row) do
+      IO.puts(
+        "A new list of #{length(pending.cidrs)} entr(y/ies) is waiting for an admin to " <>
+          "confirm it, until #{DateTime.to_iso8601(pending.expires_at)}. It does not apply " <>
+          "until then; clear: true drops it."
+      )
+    end
+
     case admin_allowlist_entries(row) do
       [] ->
         IO.puts("The admin allowlist is off on this site: sign-in is open to every network.")
@@ -969,7 +1011,11 @@ defmodule KilnCMS.Release do
     end
   end
 
-  defp clear_admin_allowlist(_org_id, row) when is_nil(row) or row.cidrs == [] do
+  # A list that is off can still hold a pending one (#2494): an admin turned it
+  # on and has not confirmed yet. Clearing drops that too, so the operator's
+  # "off" is not one confirmation away from on.
+  defp clear_admin_allowlist(_org_id, row)
+       when is_nil(row) or (row.cidrs == [] and is_nil(row.pending_at)) do
     IO.puts("The admin allowlist is already off on this site; nothing to clear.")
     {:ok, []}
   end

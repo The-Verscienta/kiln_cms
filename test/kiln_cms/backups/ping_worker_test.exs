@@ -397,7 +397,8 @@ defmodule KilnCMS.Backups.PingWorkerTest do
       log = capture_log([level: :warning], fn -> assert [:ok] = run_job(run) end)
 
       assert_received {:pinged, "/0b8e5c4a-secret-token/fail", _query}
-      refute log =~ "not recorded"
+      # capture_log also sees warnings from other async backup tests (#3860).
+      refute log =~ "Backup ping of schedule #{s.id} not recorded"
       s = reload(s)
       assert %{last_ping_at: nil, last_ping_kind: nil} = s
       assert DateTime.compare(s.last_ping_run_finished_at, newer) == :eq

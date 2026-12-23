@@ -45,9 +45,20 @@ defmodule KilnCMS.CMS.SiteAdminAllowlist do
   use KilnCMS.CMS.OrgSettings,
     table: "site_admin_allowlist",
     accept: [:cidrs, :restrict_sign_in],
+    # The pending columns are never input, but a conflicting `:save` must
+    # overwrite them: `DeferNarrowingAdminAllowlist` sets them on every save,
+    # to the new list (narrowing) or to nil (applied at once).
+    upsert_fields: [
+      :cidrs,
+      :restrict_sign_in,
+      :pending_cidrs,
+      :pending_restrict_sign_in,
+      :pending_at
+    ],
     save_changes: [
       KilnCMS.CMS.Changes.NormalizeAdminAllowlist,
-      KilnCMS.CMS.Changes.RefuseAdminLockout
+      KilnCMS.CMS.Changes.RefuseAdminLockout,
+      KilnCMS.CMS.Changes.DeferNarrowingAdminAllowlist
     ],
     read: :admin,
     audit: {:change, KilnCMS.CMS.Changes.RecordAdminAllowlistChange},
@@ -55,10 +66,40 @@ defmodule KilnCMS.CMS.SiteAdminAllowlist do
     system_actions: [read: [:admin_allowlist, :operator], operator_override: :operator]
 
   @max_entries 100
+  @pending_window_seconds 600
 
   @doc "The most entries a list may hold."
   @spec max_entries() :: pos_integer()
   def max_entries, do: @max_entries
+
+  @doc "How long a pending list waits for a confirmation, in seconds (#2494): 10 minutes, fixed."
+  @spec pending_window_seconds() :: pos_integer()
+  def pending_window_seconds, do: @pending_window_seconds
+
+  @doc """
+  The row's pending list (#2494) while it can still be confirmed at `now`:
+  `%{cidrs: [...], restrict_sign_in: boolean, expires_at: DateTime}`, or `nil`
+  when there is none or it has lapsed. Lapsing is decided here, on read: no
+  job reverts anything, because nothing was ever applied.
+  """
+  @spec pending(struct() | nil, DateTime.t()) ::
+          %{cidrs: [String.t()], restrict_sign_in: boolean(), expires_at: DateTime.t()} | nil
+  def pending(row, now \\ DateTime.utc_now())
+
+  def pending(%{pending_at: %DateTime{} = at, pending_cidrs: cidrs} = row, now)
+      when is_list(cidrs) do
+    expires_at = DateTime.add(at, @pending_window_seconds, :second)
+
+    if DateTime.compare(now, expires_at) == :lt do
+      %{
+        cidrs: cidrs,
+        restrict_sign_in: Map.get(row, :pending_restrict_sign_in) != false,
+        expires_at: expires_at
+      }
+    end
+  end
+
+  def pending(_row, _now), do: nil
 
   actions do
     update :operator_override do
@@ -74,6 +115,35 @@ defmodule KilnCMS.CMS.SiteAdminAllowlist do
       # read the row is not overwritten.
       change get_and_lock_for_update()
       change KilnCMS.CMS.Changes.OperatorOverrideAdminAllowlist
+    end
+
+    # #2494: apply the pending list. A controller action
+    # (`POST /editor/admin-allowlist/confirm`), so the address checked is the
+    # HTTP request's, which has already passed the active list's gate.
+    update :confirm_pending do
+      description "Apply the pending list, from an address it admits, before it lapses."
+      accept []
+      require_atomic? false
+
+      # The `pending_at` of the list the confirmer was shown. Another save in
+      # between replaces the pending list; confirming must not apply one
+      # nobody here looked at.
+      argument :pending_at, :utc_datetime_usec, allow_nil?: false
+
+      # Locked, so a save, a discard or the operator's override that commits
+      # first is what this confirms (or finds nothing to confirm).
+      change get_and_lock_for_update()
+      change KilnCMS.CMS.Changes.ConfirmPendingAdminAllowlist
+    end
+
+    # #2494: drop the pending list; the active one stays.
+    update :discard_pending do
+      description "Drop the pending list and keep the active one."
+      accept []
+      require_atomic? false
+
+      change get_and_lock_for_update()
+      change KilnCMS.CMS.Changes.DiscardPendingAdminAllowlist
     end
   end
 
@@ -117,6 +187,29 @@ defmodule KilnCMS.CMS.SiteAdminAllowlist do
       allow_nil? false
       default true
       public? true
+    end
+
+    # A narrowing save waiting for its confirmation (#2494): the list and the
+    # sign-in setting it would apply, and when it was saved. The gates never
+    # read these; `pending/2` says whether they are still live (10 minutes).
+    # Written only by the changes: `DeferNarrowingAdminAllowlist` on a save,
+    # cleared by a confirm, a discard, an applied save or the operator's
+    # override. A release that does not know them enforces the active list,
+    # which is what this one enforces too.
+    attribute :pending_cidrs, {:array, :string} do
+      public? true
+      writable? false
+      constraints max_length: @max_entries * 10, items: [max_length: 64]
+    end
+
+    attribute :pending_restrict_sign_in, :boolean do
+      public? true
+      writable? false
+    end
+
+    attribute :pending_at, :utc_datetime_usec do
+      public? true
+      writable? false
     end
   end
 end

@@ -20,13 +20,159 @@ OAuth routes.
    | `OIDC_CLIENT_SECRET` | Its secret (`client_secret_basic`) |
    | `OIDC_ISSUER` | Provider base URL — discovery at `/.well-known/openid-configuration` |
    | `OIDC_REDIRECT_URI` | This site's callback base, e.g. `https://cms.example.com/auth` |
+   | `OIDC_LABEL` | Optional. The provider's name on the sign-in button ([below](#button-label)) |
+   | `OIDC_ID_TOKEN_ALG` | Optional. The algorithm the provider signs ID tokens with: `RS256` (the default) or `ML-DSA-65` ([below](#accept-id-tokens-signed-with-ml-dsa-65)) |
 
 3. Register the callback URL `<OIDC_REDIRECT_URI>/user/sso/callback` at the IdP.
 
-The sign-in page then offers "Sign in with Sso" alongside password/magic-link.
+The sign-in page then offers a "Sign in with single sign-on" button alongside
+password/magic-link.
+
+### Button label
+
+Set `OIDC_LABEL` to the name your staff know the provider by. With
+`OIDC_LABEL="Acme ID"` the button reads "Sign in with Acme ID". Unset or blank,
+it reads "Sign in with single sign-on". The words around the name follow the
+visitor's language; the name is shown as you wrote it. It is read at startup, so
+a change needs a restart and no rebuild.
+
+A site's own provider ([below](#per-site-providers)) uses the same wording with
+the label its admin chose. Where a site shows both buttons, set `OIDC_LABEL` so
+the two can be told apart.
+
+## Accept ID tokens signed with ML-DSA-65
+
+Kiln expects the operator's provider to sign its ID tokens with `RS256`. If
+your provider can sign them with **ML-DSA-65**, the post-quantum signature
+standard ([RFC 9964](https://www.rfc-editor.org/rfc/rfc9964.txt)), you can tell
+Kiln to expect that instead. Leave the setting out unless your provider does
+this: with nothing set, sign-in works as it always has.
+
+Kiln accepts **one algorithm at a time**, and it is always the one you set, never
+the one a token names. There is no period in which both work, so changing it is
+a cutover: from the moment one side has changed until the other has, single
+sign-on refuses everyone. People already signed in stay signed in.
+
+You need SSO [compiled in](#enabling-it), access to the server's environment, and
+someone who can change the provider's client.
+
+1. **Upgrade every node** to a release that has this setting. An older one
+   ignores the variable and goes on expecting `RS256`.
+2. **Make sure an admin can sign in another way** (a password, an email link or a
+   passkey), in case the cutover goes wrong.
+3. **Check that the provider publishes an ML-DSA-65 key.** Use the `jwks_uri` from
+   `<OIDC_ISSUER>/.well-known/openid-configuration`:
+
+   ```bash
+   curl -s https://idp.example.com/jwks | jq '.keys[] | {kid, kty, alg, use, key_ops, pub_chars: (.pub // "" | length), has_priv: has("priv")}'
+   ```
+
+   A key Kiln can use looks like this:
+
+   ```json
+   {
+     "kid": "2026-ml-dsa",
+     "kty": "AKP",
+     "alg": "ML-DSA-65",
+     "use": "sig",
+     "key_ops": null,
+     "pub_chars": 2603,
+     "has_priv": false
+   }
+   ```
+
+   `kty` and `alg` must be exactly these. `pub` must be base64url and
+   decode to 1952 bytes, which is 2603 characters without padding. `use` may be missing, or
+   `sig`; `key_ops` may be missing, or a list that includes `verify`. A key that
+   carries `priv`, the private half, is refused.
+
+   A provider may publish its `RS256` key beside this one. Each key then needs
+   its own `kid`, and the ID token must name the right one in its header.
+4. **Switch both sides together.** Set the provider's client to sign ID tokens
+   with ML-DSA-65, set this on every node, and restart them. No rebuild is
+   needed:
+
+   ```bash
+   OIDC_ID_TOKEN_ALG=ML-DSA-65
+   ```
+
+5. **Sign in through the provider** in a private window. You should land in Kiln
+   signed in to the same account as before.
+
+To go back, set the provider's client to `RS256`, remove the variable and
+restart. **Do the same before you roll back to a release without this setting**,
+or single sign-on refuses every sign-in there.
+
+This covers the signature on the ID token, for the operator's provider only. A
+[site's own provider](#per-site-providers) is `RS256` whatever you set here, and
+the client secret, PKCE and every other check work as they do with `RS256`.
+
+### When ML-DSA-65 sign-in fails
+
+**Kiln doesn't start:**
+
+| Message | What to do |
+| --- | --- |
+| `OIDC_ID_TOKEN_ALG="…" is not an ID token algorithm Kiln accepts` | Write `RS256` or `ML-DSA-65` exactly: capitals, no spaces around it. A blank value means `RS256`. Commands run with `bin/kiln_cms eval`, migrations included, stop with the same message until it is corrected |
+| `OIDC_ID_TOKEN_ALG=ML-DSA-65, but this runtime can't verify ML-DSA-65 signatures` | Erlang/OTP was compiled against an OpenSSL older than 3.5. Run the official image, or build on Debian trixie or later ([Deploying](deploy.md)). `eval` commands still work on such a node |
+
+Kiln never falls back to `RS256` in either case. Neither is checked when SSO isn't
+compiled in: the variable then does nothing.
+
+**The sign-in page says "Single sign-on failed — the identity couldn't be verified
+or linked. Try again, or contact an administrator."** The page never says more
+than that; the server log does. Look for a warning starting `SSO sign-in failed:`
+and, when the token's signature or key was the problem, one just before it
+starting `Operator SSO refused an ID token:`.
+
+| In the log | What it means |
+| --- | --- |
+| ``expected `alg` in JWT header to be "ML-DSA-65", got: "RS256"`` (the quotes may be escaped) | The provider still signs with `RS256`. With the two names the other way round, the provider has switched and Kiln hasn't |
+| `expected provider key IDs to include …` | The token's `kid` isn't among the published keys |
+| ``expected `kid` in JWT header because provider returned multiple keys`` | The provider publishes several keys and the token doesn't say which it used |
+| `JWK kty is not AKP`, `JWK alg is not ML-DSA-65` | The key with the token's `kid` is of another type. Check that no two keys share a `kid` |
+| `JWK pub is missing or not base64url`, `JWK pub is not 1952 bytes` | The published key is malformed, or for another ML-DSA size |
+| `JWK use is not sig`, `JWK key_ops does not include verify` | The key is marked for something other than checking signatures |
+| `the JWK contains a private key` | The provider is publishing its private key. Replace that key at the provider: anyone could have copied it |
+| `the signature does not match` | The token was altered, or signed with a different key from the one published under its `kid` |
+
+## Going back to the page asked for
+
+Someone who opens a console page while signed out, from a link in an email say,
+is sent to the sign-in page and, once signed in, back to the page they asked
+for, with its query string (`?focus=…`). This works for every way of signing in:
+a password, an authenticator code, a passkey, an emailed link opened in the same
+browser, "Remember me", the operator's single sign-on and a site's own.
+
+- **Console pages only.** That is the pages under `/editor`, `/media` and any
+  plugin's console pages. Downloads and form posts are not repeated after
+  sign-in, and public pages never write a cookie for this, so a shared cache can
+  still store them.
+- **Used once.** The last console page asked for is kept in the encrypted
+  session cookie until a sign-in uses it or the browser session ends. So someone
+  who opened a console page, left, and later signs in from `/account` still goes
+  to the console page. Only an address on the same site is ever kept, and one
+  longer than 512 bytes is kept without its query.
+- **Not a permission.** The page still checks who may open it. An account that
+  must [set up a second factor](two-factor-auth.md#requiring-two-step-sign-in-on-a-site)
+  does that first. On a site's own host that setup is on the main host, where
+  the page asked for isn't carried over.
+- **Not kept:** the page an already open tab was showing when its session ended
+  (an idle timeout, or a sign-out from another device), or an emailed link
+  opened in a different browser. Those sign-ins land on the default page: the
+  console overview for editors and admins, the account page for readers.
 
 ## Security posture
 
+- **Authorization code flow with `state`, `nonce` and PKCE.** Every sign-in
+  sends a fresh `S256` code challenge and proves it at the token endpoint, so an
+  intercepted code can't be redeemed from another browser. There is nothing to
+  turn on: a provider that doesn't support PKCE ignores it. If your provider can
+  *require* PKCE for a client, you can turn that on for Kiln's.
+- **One signature algorithm, chosen by you.** An ID token must be signed with the
+  algorithm `OIDC_ID_TOKEN_ALG` names, `RS256` unless you change it, by a key at
+  the provider's `jwks_uri`. A token naming any other is refused before a key is
+  looked up, `none` and the `HS*` family included.
 - **Stable identity linking.** The provider's `iss`/`sub` is persisted in
   `KilnCMS.Accounts.UserIdentity` — after the first link, sign-in matches the
   stored identity, not the email claim, so an email change at the IdP can't
@@ -45,13 +191,18 @@ The sign-in page then offers "Sign in with Sso" alongside password/magic-link.
   accounts known by their **linked provider identity or** their email — an
   identity-linked employee whose corporate email changes stays signed in;
   unknown identities are refused.
-- **Unconfirmed password accounts:** an account that self-registered with a
-  password but never confirmed its email cannot be silently taken over via
-  SSO — the sign-in is refused with guidance to confirm or reset first (the
-  library's hijack prevention).
+- **Unconfirmed password accounts** are taken over, not linked as they stand.
+  Anyone can register an address they don't own, so when the provider vouches
+  for an address whose account was never confirmed, the sign-in confirms the
+  account, replaces its password with a random one and removes every other
+  credential on it
+  ([What taking over an account removes](account-administration.md#what-taking-over-an-account-removes)).
+  Whoever registered the address first can't sign in any more. A *site's* own
+  provider refuses such an account instead ([below](#per-site-providers)).
 - **Linking, not privilege.** An existing account signs in as-is (role,
   audiences, display name untouched). A new user lands as `:viewer` with no
-  audiences; an admin grants access afterwards. A site's
+  audiences and no membership, which makes it a viewer on the default site; an
+  admin grants access afterwards. A site's
   [registration approval](account-administration.md#approving-registrations)
   does not hold accounts created through this provider: only password sign-ups
   and, with its own switch, a site's own provider ([below](#per-site-providers))
@@ -134,12 +285,33 @@ not trusted for everything it asserts:
   record is looked up again on **every** sign-in — keep it in place; taking it
   down stops the provider signing anyone in.
 - **Never an account with access elsewhere.** The provider cannot sign in a
-  platform admin, anyone with a membership on another site (at any tier), or a
+  platform admin, anyone with a membership on another site, or a
   membership-less account whose global editor/admin role
-  reaches beyond this site. Those people sign in with a password, an email link,
-  a passkey, or the operator's provider instead.
+  reaches beyond this site. One kind of membership elsewhere doesn't count: a
+  plain *Viewer* one, with no live temporary tier, audiences, custom role,
+  scopes or field grants, because it reads only what any visitor reads
+  ([ADR 0118](decisions/0118-a-self-registration-belongs-to-the-site-it-was-made-on.md)).
+  A registration that is waiting or was rejected on another site is judged the
+  same way: with none of those it doesn't count, and with any of them, such as
+  an audience set on it in advance, it does. Anyone refused by this rule signs
+  in with a password, an email link, a passkey, or the operator's provider
+  instead.
 - **No pre-registered accounts.** An account whose address was never confirmed
   is refused rather than handed to the provider's user.
+- **An existing account joins the site.** Someone the rules above admit who has
+  no membership here gets one at their first sign-in: a *Viewer*, or waiting
+  for approval if the switch below is on
+  ([ADR 0118](decisions/0118-a-self-registration-belongs-to-the-site-it-was-made-on.md)).
+  It holds with open registration off too. Someone who has a membership or a
+  registration here, in any state, keeps it as it is, so a rejected person
+  stays rejected. Two cases differ, both for accounts from before site
+  memberships. On the default site, an editor or an account with account-wide
+  audiences keeps what it holds, written to a membership. On any other site,
+  an account with account-wide audiences signs in but gets no membership.
+- **Someone you removed can come back this way.** With no membership left here,
+  their next sign-in through the provider makes them a *Viewer* again. To
+  prevent it, see
+  [Remove someone and keep them out](account-administration.md#remove-someone-and-keep-them-out).
 - **New people** get an account (`:viewer`) and a `:viewer` membership on this
   site only — unless open registration is off, in which case only existing
   accounts can sign in. On an invite-only site, invite new people instead,
@@ -159,11 +331,13 @@ not trusted for everything it asserts:
   **Registrations** (`/editor/registrations`; off by default, separate from
   the password sign-up setting). A new account is then created and signed in
   with no access on any site, and its registration waits for an admin to
-  approve it; existing accounts sign in as before. An address invited to the
+  approve it. An existing account with no membership here waits the same way;
+  one that already belongs to the site signs in as before. An address invited to the
   site does not wait (above). Someone who signed in before they were invited
   and is waiting this way gets the invited tier when they accept the
-  invitation. If the setting can't be read, a first sign-in is refused with
-  the "unavailable" message below and creates nothing. Details:
+  invitation. If the setting can't be read, a sign-in by anyone with no
+  membership here is refused with the "unavailable" message below and creates
+  nothing. Details:
   [Hold new single sign-on accounts too](account-administration.md#hold-new-single-sign-on-accounts-too).
 - **Never a held account.** An account held after a database restore is
   refused until a platform admin approves it. Once the provider has vouched
@@ -173,13 +347,14 @@ not trusted for everything it asserts:
 - **A second factor still applies**, as for the operator's provider above,
   including the site's
   [two-step sign-in requirement](two-factor-auth.md#requiring-two-step-sign-in-on-a-site).
-- **`RS256` ID tokens only**, from the keys at the provider's `jwks_uri`. Every
+- **`RS256` ID tokens only**, from the keys at the provider's `jwks_uri`; the
+  operator's `OIDC_ID_TOKEN_ALG` doesn't apply here. Every
   request Kiln makes to the provider goes through the same SSRF guard as
   webhooks: `https://`, no private or metadata addresses, no redirects.
 
 If the settings can't be read, or the client secret can't be decrypted (after
 a `SECRET_KEY_BASE` rotation — see [secrets-rotation.md](secrets-rotation.md)),
-or a new account would be created and the site's registration setting can't be
+or a membership would be created and the site's registration setting can't be
 read, the sign-in page says "Single sign-on isn't available on this site right
 now. Sign in another way." It never sends
 people to the operator's provider instead.

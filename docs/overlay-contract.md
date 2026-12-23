@@ -142,6 +142,21 @@ that counting as a major.
     a `staging_scrub/0` entry on its plugin and has none: any table but a
     content type's, and a content type's whose columns look personal.
     Declare each one ([Staging scrub](plugin-extensibility.md#staging-scrub)).
+  - Since 1.18, `:update` (`CMS.update_page` and the like, your own types
+    included) writes only a record still in the `state` it was read in. After
+    `publish_page`, `unpublish_page`, `archive_page` or `unarchive_page`, use
+    the record that call returned, or read it again: an update from the older
+    struct fails with a `StaleRecord` and changes nothing. In an
+    `Ash.bulk_update` such a row is left out of the result instead, with no
+    error.
+  - Since 1.18, `:publish_scheduled`, `:unpublish_scheduled`,
+    `:archive_scheduled`, `:reindex_search_text`, `:set_embedding` and
+    `:set_next_occurrence` accept no content field, and the last three refuse an
+    editor (`Forbidden`). Write content through `:update`.
+  - Since 1.18, a read by an actor below editor returns `custom_fields` with
+    only the fields the type defines as public, and refuses a filter or sort on
+    the whole map. Code that needs the stored map reads as an editor, or with
+    `authorize?: false` where no person's rights apply.
 - **Which image the built-in logo and the home page screenshots are served
   as.** Core renders the stock logo through `KilnCMSWeb.Layouts.brand_mark/1`
   as a right-sized WebP/PNG pair, and the home page screenshots as WebP

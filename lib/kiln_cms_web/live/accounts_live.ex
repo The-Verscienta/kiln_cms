@@ -74,6 +74,9 @@ defmodule KilnCMSWeb.AccountsLive do
   """
   use KilnCMSWeb, :live_view
 
+  # Closes the page when a temporary platform role ends.
+  on_mount {KilnCMSWeb.RoleExpiry, :platform}
+
   require Ash.Expr
 
   alias KilnCMS.Accounts
@@ -1163,6 +1166,11 @@ defmodule KilnCMSWeb.AccountsLive do
             "The standing role, which applies instance-wide. A per-site tier overrides it on that site."
           )}
         </p>
+        <p :if={@memberships != []} class="mt-2 text-sm text-warning-ink" id="access-has-memberships">
+          {gettext(
+            "This account belongs to a site, so only Admin changes what it can do here. To make it an editor or a viewer, change its tier on that site's Team page."
+          )}
+        </p>
       </div>
 
       <form phx-submit="save_access" id="access-form" class="space-y-4">
@@ -1267,6 +1275,15 @@ defmodule KilnCMSWeb.AccountsLive do
         <p class="text-sm text-base-content/70">
           {gettext(
             "A higher role that expires on its own. The standing role above is untouched, so nothing has to run on time for the elevation to end."
+          )}
+        </p>
+        <p
+          :if={@memberships != []}
+          class="mt-2 text-sm text-warning-ink"
+          id="temporary-role-has-memberships"
+        >
+          {gettext(
+            "This account belongs to a site, so only a temporary Admin role changes what it can do here. For a temporary editor, use that site's Team page."
           )}
         </p>
       </div>

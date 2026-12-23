@@ -50,6 +50,9 @@ defmodule KilnCMSWeb.BackupLogLive do
   """
   use KilnCMSWeb, :live_view
 
+  # Closes the page when a temporary platform role ends.
+  on_mount {KilnCMSWeb.RoleExpiry, :platform}
+
   alias KilnCMS.Backups
   alias KilnCMS.Backups.{Chain, Log, LogText, Progress, Run}
   alias KilnCMSWeb.Params

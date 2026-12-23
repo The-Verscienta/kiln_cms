@@ -199,12 +199,30 @@ defmodule KilnCMS.Accounts.Scoping do
   @spec field_grant(
           map(),
           Ash.Query.t() | Ash.Changeset.t() | struct() | String.t() | nil,
-          String.t() | nil
+          String.t() | :unknown | nil
         ) :: [String.t()] | nil
   def field_grant(_actor, _subject, nil), do: nil
 
   def field_grant(actor, subject, type_name),
     do: resolve_grant(actor, subject, type_name, :field_grants)
+
+  # A type that can't be named (`ContentTypes.grant_key/1`) may be one the actor
+  # has a grant for: none of its fields then, rather than all.
+  defp resolve_grant(actor, subject, :unknown, attribute) do
+    restricted? =
+      case affiliation(actor, subject_org_id(subject)) do
+        {:member, %{status: :active} = membership} ->
+          Enum.any?([membership, role_of(membership), actor], &any_grant?(&1, attribute))
+
+        :unaffiliated ->
+          any_grant?(actor, attribute)
+
+        _none ->
+          true
+      end
+
+    if restricted?, do: []
+  end
 
   # Membership → role → user, per type key, for either grant map.
   defp resolve_grant(actor, subject, type_name, attribute) do
@@ -233,12 +251,30 @@ defmodule KilnCMS.Accounts.Scoping do
   @spec field_read_grant(
           map(),
           Ash.Query.t() | Ash.Changeset.t() | struct() | String.t() | nil,
-          String.t() | nil
+          String.t() | :unknown | nil
         ) :: [String.t()] | nil
   def field_read_grant(_actor, _subject, nil), do: nil
 
   def field_read_grant(actor, subject, type_name),
     do: resolve_grant(actor, subject, type_name, :field_read_grants)
+
+  @doc """
+  Is the actor under a READ restriction (`field_read_grant/3`) for any type at
+  all on the subject's org? For a document whose type is not known by name.
+  """
+  @spec field_read_restricted?(
+          map(),
+          Ash.Query.t() | Ash.Changeset.t() | struct() | String.t() | nil
+        ) :: boolean()
+  def field_read_restricted?(actor, subject),
+    do: field_read_grant(actor, subject, :unknown) != nil
+
+  defp any_grant?(source, attribute) do
+    case source && Map.get(source, attribute) do
+      grants when is_map(grants) -> Enum.any?(grants, fn {_type, fields} -> is_list(fields) end)
+      _none -> false
+    end
+  end
 
   @doc """
   The consumer **audiences** the actor holds on the org the subject runs under
@@ -444,12 +480,17 @@ defmodule KilnCMS.Accounts.Scoping do
   actually differs from the one before it. So a temporary platform admin whose
   membership here is standing admin has no change ahead, and one whose live
   membership grant outlasts the platform grant steps down through it.
-  Display only — no decision consults it.
+  Each entry is this module's own decision, asked for a later moment, so a
+  console page also uses it to know when to close (`KilnCMSWeb.RoleExpiry`).
   """
   @spec tier_changes(
           map() | nil,
           Ash.Query.t() | Ash.Changeset.t() | struct() | String.t() | nil
         ) :: [tier_change()]
+  # A standing platform admin is one on every site whatever a membership says,
+  # so nothing is ahead and no membership need be read.
+  def tier_changes(%{role: :admin, granted_role: nil}, _subject), do: []
+
   def tier_changes(%{} = actor, subject) do
     org = subject_org_id(subject)
     changes(actor, org, affiliation(actor, org))

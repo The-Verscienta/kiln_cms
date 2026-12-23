@@ -2019,6 +2019,9 @@ jobs:
   # ARGs, so the job tests what the release runs and can't drift from it.
   # KILN_REQUIRE_ML_KEM makes test_helper.exs fail the run when the image has
   # no ML-KEM, rather than skip every test this job exists for.
+  #
+  # The `:ml_dsa` tests (operator SSO's ML-DSA-65 ID tokens, #4002) need the
+  # same OpenSSL and run here too, with KILN_REQUIRE_ML_DSA doing the same.
   ml_kem_image:
     name: ML-KEM builder image (from the Dockerfile)
     runs-on: ubuntu-24.04
@@ -2077,6 +2080,7 @@ jobs:
       # Inside a `container:`, a service is reached by its name.
       POSTGRES_HOST: postgres
       KILN_REQUIRE_ML_KEM: "1"
+      KILN_REQUIRE_ML_DSA: "1"
 
     steps:
       # The slim builder has no git (checkout), no C toolchain (NIF deps) and
@@ -2098,16 +2102,17 @@ jobs:
 
       # Before anything is compiled: the image's own OTP says what it offers.
       # The same check test_helper.exs makes, here so a builder without
-      # ML-KEM fails in seconds and says so plainly.
-      - name: Check this OTP offers ML-KEM-768
+      # ML-KEM or ML-DSA fails in seconds and says so plainly.
+      - name: Check this OTP offers ML-KEM-768 and ML-DSA-65
         run: |
           erl -noshell -eval '
             Info = crypto:info_lib(),
             Kems = proplists:get_value(kems, crypto:supports(), []),
-            io:format("~p~nKEMs: ~p~n", [Info, Kems]),
-            case lists:member(mlkem768, Kems) of
-              true -> halt(0);
-              false -> io:format("no mlkem768 in crypto:supports(kems)~n"), halt(1)
+            Keys = proplists:get_value(public_keys, crypto:supports(), []),
+            io:format("~p~nKEMs: ~p~nPublic keys: ~p~n", [Info, Kems, Keys]),
+            case {lists:member(mlkem768, Kems), lists:member(mldsa65, Keys)} of
+              {true, true} -> halt(0);
+              Has -> io:format("missing in crypto:supports(): {mlkem768, mldsa65} = ~p~n", [Has]), halt(1)
             end.'
 
       # Same lift as the other jobs and the Dockerfile (OTP 29.1.1's httpc
@@ -2139,7 +2144,8 @@ jobs:
       # Every test file that gates on `Crypt.available?/0`, plus the crypto
       # capability checks. A test skipped here for another reason (a real
       # `age` binary, running as root) still skips; one gated on ML-KEM can't.
-      - name: Run the ML-KEM tests
+      # And every file with `:ml_dsa` tests.
+      - name: Run the ML-KEM and ML-DSA tests
         run: |
           mix test \
             test/kiln_cms/backups/crypt_test.exs \
@@ -2151,7 +2157,9 @@ jobs:
             test/kiln_cms/backups/verify_test.exs \
             test/kiln_cms/backups/restore/decrypt_test.exs \
             test/kiln_cms/crypto \
-            test/kiln_cms/security/posture/checks/post_quantum_test.exs
+            test/kiln_cms/security/posture/checks/post_quantum_test.exs \
+            test/kiln_cms/accounts/operator_sso \
+            test/kiln_cms_web/operator_sso_ml_dsa_test.exs
 
   # scripts/optimize_home_images.sh resizes with sips on macOS and with
   # ImageMagick everywhere else, and until #2461 the ImageMagick branch had

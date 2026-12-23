@@ -116,6 +116,8 @@ defmodule KilnCMS.Application do
       # host, so the table grows with the number of distinct hosts a sweep
       # touches — cleaned on the same schedule as the rest.
       {KilnCMS.Links.Throttle, clean_period: :timer.minutes(5)},
+      # The same for read-back checks of consumers' pages (#3951).
+      {KilnCMS.Readback.Throttle, clean_period: :timer.minutes(5)},
       # Caps concurrent on-the-fly image renders (`/media/:id/t/…`).
       KilnCMS.Media.TransformGate,
       # Bounded LRW content cache (see `KilnCMS.Cache.child_spec/1`).
@@ -637,6 +639,10 @@ defmodule KilnCMS.Application do
     {:form_retention_cron, KilnCMS.Forms.RetentionWorker, "KILN_FORM_RETENTION_CRON",
      "form entries will NOT be deleted at the end of their retention, so they are kept " <>
        "forever. See #2265."},
+    {:registration_expiry_cron, KilnCMS.Accounts.Registrations.ExpiryWorker,
+     "KILN_REGISTRATION_EXPIRY_CRON",
+     "registrations still unconfirmed after a site's expiry will NOT be turned away, " <>
+       "so they wait until an admin rejects them. See #2515."},
     {:crawler_ranges_cron, KilnCMS.CrawlerVerification.RangesWorker, "KILN_CRAWLER_RANGES_CRON",
      "search engines' published crawler IP ranges will NOT be fetched at all (no " <>
        "boot or stale-list fetch either): once a list is stale, DuckDuckBot stays " <>
@@ -644,6 +650,9 @@ defmodule KilnCMS.Application do
     {:index_now_sweep_cron, KilnCMS.IndexNow.SweepWorker, "KILN_INDEXNOW_SWEEP_CRON",
      "IndexNow URLs left by a failed or capped submission will wait for the next " <>
        "publish instead of being retried. See docs/seo.md."},
+    {:readback_sweep_cron, KilnCMS.Readback.SweepWorker, "KILN_READBACK_SWEEP_CRON",
+     "read-back checks whose webhook or job was lost will stay open instead of being " <>
+       "picked up again. See #3951."},
     {:billing_webhook_purge_cron, KilnCMS.Billing.WebhookEventPurgeWorker,
      "KILN_BILLING_WEBHOOK_PURGE_CRON",
      "recorded payment-provider webhook events (customer emails and names) will NOT be " <>
@@ -651,6 +660,9 @@ defmodule KilnCMS.Application do
     {:billing_reconcile_cron, KilnCMS.Billing.ReconcileWorker, "KILN_BILLING_RECONCILE_CRON",
      "paid memberships whose provider events were lost will NOT be repaired from the " <>
        "provider, so a lapsed subscription can keep granting access. See #3304."},
+    {:media_derive_sweep_cron, KilnCMS.Media.DeriveSweepWorker, "KILN_MEDIA_DERIVE_SWEEP_CRON",
+     "media whose poster, duration or variants could not be derived during a storage " <>
+       "outage will NOT be asked for again once the store is back. See #3295."},
     # Only ever set when KILN_DEMO_RESET=confirm (config/runtime.exs).
     {:demo_reset_cron, KilnCMS.Demo.ResetWorker, "KILN_DEMO_RESET_CRON",
      "the demo will NOT reset on a schedule. See docs/demo-mode.md."}
@@ -837,6 +849,9 @@ defmodule KilnCMS.Application do
   # refuses to boot instead: a strict profile that silently ran classical would
   # be worse than none. Links it leaves unencrypted or unrestricted are named
   # at boot (`KilnCMS.Crypto.Strict.gaps/0`).
+  #
+  # So does a runtime that can't verify the ID tokens OIDC_ID_TOKEN_ALG says the
+  # operator's provider signs (#4002).
   defp log_crypto_capabilities do
     caps = KilnCMS.Crypto.Capabilities.report()
     summary = KilnCMS.Crypto.Capabilities.summary(caps)
@@ -845,6 +860,8 @@ defmodule KilnCMS.Application do
       KilnCMS.Crypto.Strict.check_boot!(caps)
       Enum.each(KilnCMS.Crypto.Strict.gaps(), &KilnCMS.Config.Report.warn("crypto", &1))
     end
+
+    KilnCMS.Accounts.OperatorSso.check_boot!(caps)
 
     if Application.get_env(:kiln_cms, :compile_env) == :prod and
          not KilnCMS.Crypto.Capabilities.post_quantum_key_exchange?(caps) do

@@ -49,7 +49,11 @@ UI" workflow, scoped to fields.
   is derived from it either: a computed field cannot read it, and a slug or
   SEO pattern's `[field:<name>]` reads it as empty. Below editor,
   `custom_filter` and `custom_sort` treat it as an unknown field, so a value
-  cannot be probed, and the schema export does not describe it. Only the
+  cannot be probed, and the schema export does not describe it. Those readers
+  get only the keys the type defines and does not mark private, so a stored
+  key that no field declares is left out for them too, and they can't filter
+  or sort by the whole `custom_fields` map
+  ([json-api.md](json-api.md) → "Custom fields"). Only the
   plain top-level types can be private (`KilnCMS.CMS.PrivateFields.types/0`),
   and a private field cannot also be `searchable`, `names_record`,
   `deliver_plain`, `deliver_portable`, `deliver_llm` or `:fallback`-localized: each of those copies the value
@@ -102,7 +106,9 @@ UI" workflow, scoped to fields.
   field's `widget` names the admin's choice, `nil` being the type's default
   (the input every field had before). Editor-only: what is stored, validated
   and delivered is the same whichever input is chosen, and the schema export
-  reports a chosen one as `x-kiln-widget`. See
+  reports a chosen one as `x-kiln-widget`. A group's sub-field, or a flexible
+  item type's, has the same choice where its row can draw it (a select, plain
+  text); a link field has none. See
   [Choose how editors fill in a field](#choose-how-editors-fill-in-a-field).
 - **Number options (`step`, `prefix`, `suffix`)**: an `:integer` or `:float`
   field can set how far the editor's arrows and slider move at a time
@@ -173,7 +179,9 @@ UI" workflow, scoped to fields.
   [Make a field hold a list of values](#make-a-field-hold-a-list-of-values).
   Record-level fields only. A plugin field type can be a list too when it
   opts in ([Let a plugin field type take a list](#let-a-plugin-field-type-take-a-list)).
-  `:boolean`, `:text`, `:json`, `:user`, `:computed`, `:recurrence`, the
+  A `:user` field can hold several people, with rules of its own
+  ([Let a person field hold several people](#let-a-person-field-hold-several-people)).
+  `:boolean`, `:text`, `:json`, `:computed`, `:recurrence`, the
   composite types and plugin types that don't opt in cannot be lists; for a
   list of composite values use a repeating `:group`.
 - **Rich or plain text**: a `:text` field's `format` is `:rich` by default —
@@ -440,16 +448,19 @@ UI" workflow, scoped to fields.
   next, which is how an unrelated title edit came to be what destroyed an
   editor's prose. (A destroy really does mean the values go: `custom_fields` is
   public, and a deleted definition must stop publishing what was under it. It
-  just happens where the admin asked for it.) A live record's pending
+  just happens where the admin asked for it. Version history is not rewritten:
+  what a later read or restore shows of it is in
+  [point-in-time.md](point-in-time.md#custom-fields-in-a-historical-read) and
+  [working-copy.md](working-copy.md#comparing-and-restoring-versions).) A live record's pending
   [working copy](working-copy.md) is rewritten in the same statement, so its
   draft value follows the rename too (#2744). The values are rewritten in the
-  definition's own transaction (#3372): an editor's save made meanwhile is
-  checked against the old definitions and keeps the key for the rewrite to
-  move (the known limits are in `KilnCMS.CMS.Changes.SyncFieldValues`, "When,
-  and what a failure does"), and if the values can't be rewritten (a malformed stored
-  draft, a lock that fails), the rename or delete is refused and nothing
-  changes. The rewrite holds a lock on each record it rewrites until the
-  definition commits, so on a large type, saves to those records wait for it. A rename
+  definition's own transaction (#3372): if they can't be rewritten (a
+  malformed stored draft, a lock that fails), the rename or delete is refused
+  and nothing changes. The rewrite holds a lock on each record it rewrites until
+  the definition commits, so on a large type, saves to those records wait for
+  it, and so does any save that gives the field its first value.
+  [What a save meets while a field changes](#what-a-save-meets-while-a-field-changes)
+  has the outcomes. A rename
   also moves what names the field by its key, in the same transaction (#3374):
   the per-field write and read grants of the site's roles and memberships
   (and, on the default site, the user-level grants of accounts with no other
@@ -482,7 +493,7 @@ UI" workflow, scoped to fields.
 - **History**: the editor's version compare shows each custom key on its own
   with its label, a typed value (`KilnCMS.CMS.FieldDisplay`) and an
   added / removed / changed pill, and a restore previews itself first, listing
-  stored keys whose definition is gone as discarded. The stored history is
+  the stored values it will not bring back as discarded. The stored history is
   unchanged: a version's `changes` still carry `custom_fields` as one whole map.
   The single-revision API read adds `changed_custom_fields`, the sorted keys
   that write added, removed or edited (see [api.md](api.md)).
@@ -511,6 +522,258 @@ CMS.create_field_definition!(%{
 CMS.create_page!(%{title: "Habanero salsa", slug: "habanero-salsa",
   custom_fields: %{"spice_level" => "hot"}}, actor: editor)
 ```
+
+### Change the type of a field
+
+Changing a custom field's type converts the values already stored in it (#3881):
+in published pages, drafts, unpublished changes and the trash, and inside groups,
+flexible items and link fields. If some values can't be kept as they are, Kiln
+asks first and changes nothing until you confirm. You need the admin role.
+
+Don't change a type while a new release is rolling out. A server still on the
+old release changes the type without converting anything.
+
+1. Open **Fields** (`/editor/fields`) and click **Edit** on the field. For a
+   sub-field or a link field, click **Edit** on its own row.
+2. Choose the new **Field type** and click **Save** (**Save field** or **Save
+   detail** for a sub-field or a link field). The form is locked while
+   *Changing the type of Size…* shows. This can take minutes on a large site.
+3. If every value converts, you see *Saved.* and you are done. Otherwise a box
+   asks *Change the type of Size?*, and nothing has changed yet. It gives:
+   - how many values **can't be converted and will be removed**;
+   - how many **will be changed for good**: they convert, but can't be converted
+     back. Up to three examples show the value now and after the change, cut at
+     80 characters;
+   - how many documents are affected, and how many of those are in the trash.
+4. Click **Change the type** to go ahead, or **Cancel** to go back to the form.
+   Editing the form also drops the question.
+5. If the numbers changed since you were asked, the box says *The stored values
+   changed since you last looked*, shows the new ones and asks again. Otherwise
+   you see *Saved.*
+
+Once you have confirmed, you can leave the page and the change carries on. If you
+leave before Kiln has asked, a change that would lose values is not made: open
+the field again to see its type.
+
+**What the numbers count**
+
+| Change | Stored value | Becomes | Counted as |
+| --- | --- | --- | --- |
+| String to integer | `5` | `5` | not counted |
+| | `five` | nothing | removed |
+| | `02134` | `2134` | changed for good |
+| Float to integer | `5.0` | `5` | not counted |
+| | `5.5` | nothing | removed |
+| Rich text to string | `<p>Hi <strong>there</strong></p>` | `Hi there` | changed for good |
+| Date-time to date | `2026-03-01T10:30:00` | `2026-03-01` | changed for good |
+| Date to date-time | `2026-03-01` | `2026-03-01T00:00:00` | not counted |
+| String to select | text that is neither an option nor an option's label | nothing | removed |
+| A list to one value | three items | the first item | 2 removed |
+| Plain text to a list | three lines | one item per line | not counted, if each line fits |
+| To or from an image, a reference, a group or a person; to a computed field | anything | nothing | removed |
+
+- Each item of a list counts as one value. A list that doesn't keep repeats
+  drops them, and they count as removed.
+- A value that a published page and its unpublished changes both hold counts
+  once.
+- Blank values are not counted.
+- The field's other rules (**Required**, a minimum, a number of items) are not
+  applied to the converted values. They apply when the field is next written.
+- A flexible field can't change type, and no field can become one.
+
+**Text that holds JSON.** If a text field holds a list or rows written as JSON
+(`["mint","sage"]`), don't change its type to a list or a group: the values would
+be removed. Add a new field and copy them into it with
+[`mix kiln.fields.convert`](field-conversion.md). The question says so too.
+
+**Getting a removed value back.** A value that was saved on a document can still
+be looked up in its [version history](working-copy.md#comparing-and-restoring-versions).
+A value that was only in unpublished changes can't. An older version that holds
+a removed value can't be restored: copy the value out by hand.
+
+**While it runs**, saving a document that uses the field may wait or fail. That
+includes the first pass, before Kiln asks. The document can be saved again
+afterwards ([What a save meets while a field changes](#what-a-save-meets-while-a-field-changes)).
+A change may take ten minutes at most. Past that it is stopped and nothing is
+changed.
+
+**After it**, published documents are rebuilt in the background, so pages and the
+delivery API may show old values for a short time. Two stored values don't follow
+by themselves:
+
+- A computed field, or a title built from fields, that reads the changed field
+  keeps its stored answer until the document is next saved. Published output
+  works computed fields out again when it is rebuilt.
+- The next date of an event, which orders the "what's on" listing, is not
+  recalculated when a field becomes or stops being a date range or a recurrence.
+  Run `mix kiln.occurrences.backfill` (in a release,
+  `bin/kiln_cms rpc 'KilnCMS.Events.Backfill.run()'`). If the type has no date
+  range field left, add `--all-types` (`run(all_types: true)`).
+
+**What can go wrong**
+
+| You see | Meaning |
+| --- | --- |
+| *The stored values could not be checked, so nothing was changed. The server log says why.* | Kiln couldn't tell what would be lost, so it refuses, and there is no way to confirm past it. The log line contains `could not sync`. Usual causes: a plugin's field type failed on a value, the content type or parent field can't be found, or the change passed the ten-minute limit. |
+| *Someone else changed this field while you were editing it, so nothing was changed. …* | The field was changed or deleted since you opened it. Open it again. |
+| *The change stopped before it finished. Check the field's type in the list, then try again.* | The server stopped the work, for example in a restart. The change was either made in full or not at all. |
+| *A field's type is being changed. Wait until that is done, then try again.* | You used another control on the page during the change. |
+| `can't be changed: the field holds unique values, and 1 value would be shared by several records as the new type. Make them distinct first` | The field is unique, and two values become the same (`05` and `5` as integers). Edit one of them first. |
+
+<a id="change-a-type-from-code"></a>
+
+#### Change a type from code
+
+`KilnCMS.CMS.update_field_definition/3` converts the values in the same way. It
+refuses a change that would lose any, unless the call says how many may go:
+
+```elixir
+alias KilnCMS.CMS
+alias KilnCMS.CMS.Errors.FieldValuesWouldBeLost
+
+# Three records hold "5", "five" and "007".
+{:error, %Ash.Error.Invalid{errors: [%FieldValuesWouldBeLost{} = lost]}} =
+  CMS.update_field_definition(field, %{field_type: :integer}, actor: admin)
+
+{lost.removed, lost.rewritten, lost.documents, lost.trashed}
+#=> {1, 1, 2, 0}
+
+{:ok, field} =
+  CMS.update_field_definition(
+    field,
+    %{field_type: :integer, remove_at_most: 1, rewrite_at_most: 1},
+    actor: admin
+  )
+```
+
+- **`remove_at_most`** is the number of values that may be removed, and
+  **`rewrite_at_most`** the number that may be changed for good. Left out, each
+  allows none. A change that loses nothing needs neither.
+- **`FieldValuesWouldBeLost`** carries `field`, `removed`, `rewritten`,
+  `documents` (affected records, the trash included), `trashed` (how many of them
+  are in the trash) and `examples` (up to three `%{from: …, to: …}`). The
+  examples are content, so they are left out of the message and of `inspect/1`.
+  Don't log them.
+- **A seed or script that changes a type** now stops on a database where values
+  would be lost. Read the numbers, check them, then pass them as the limits. Don't
+  pass a large number to get past the error: the limit is what protects values
+  added since you looked.
+- **`FieldValuesNotSynced`** means the values couldn't be reached or converted.
+  No limit gets past it. `Ash.Error.Changes.StaleRecord` means the field changed
+  since you read it: read it again.
+- **Inside your own transaction**, the change has that transaction's time limit,
+  15 seconds by default. Give it as long as it would have by itself, and roll back
+  on an error:
+
+  ```elixir
+  alias KilnCMS.CMS.Changes.SyncFieldValues
+  alias KilnCMS.Repo
+
+  Repo.with_timeout(SyncFieldValues.retype_timeout(), fn ->
+    Repo.transaction(fn ->
+      case CMS.update_field_definition(field, %{field_type: :integer}, actor: admin) do
+        {:ok, field} -> field
+        {:error, error} -> Repo.rollback(error)
+      end
+    end)
+  end)
+  ```
+
+- **Plugin field types.** Each stored value goes through the new type's `cast/2`,
+  with the new definition. `{:error, message}` or a blank answer counts the value
+  as removed. A `cast/2` that raises, throws, exits or answers anything else
+  refuses the whole change, so a bug in a plugin can't delete content. The log
+  names the module and the kind of failure, never the value.
+- Records get a new `lock_version`, so an API client gets one `412` for the ETag
+  it holds. No version, webhook or `updated_at` change is made.
+
+### Change the type of an entry
+
+An entry of an admin-defined type can be moved to another admin-defined type.
+The content editor has no control for it: send the new type's id as
+`type_definition_id` on an update. Anyone who may edit the entry may move it,
+within their field grants.
+
+1. Look up the new type's id with
+   `GET /api/json/type-definitions/by-name/recipe`.
+2. Send it, with any custom fields of the new type you want to set:
+
+   ```bash
+   curl -s -X PATCH http://localhost:4000/api/json/entries/$ID \
+     -H 'accept: application/vnd.api+json' \
+     -H 'content-type: application/vnd.api+json' \
+     -H "authorization: Bearer $KILN_API_KEY" \
+     -d '{"data": {"type": "entry", "id": "'$ID'", "attributes": {
+           "type_definition_id": "'$NEW_TYPE_ID'",
+           "custom_fields": {"serves": "4"}}}}'
+   ```
+
+3. Read the entry back: `type_definition_id` is the new type's, and
+   `custom_fields` holds what the move kept. It does not carry everything:
+
+| The stored value belongs to | After the move |
+| --- | --- |
+| A field that is public in the old type, and that the new type also defines | Kept |
+| A field that is private in both types | Kept. If the editor making the move may not read it in the old type but could in the new one, it is dropped |
+| A field that is private in the old type and public in the new one | Dropped |
+| A public field the new type doesn't define | Dropped if the move, or a later save, sends `custom_fields`. Until then it stays stored, and is not served below editor |
+| A private field the new type doesn't define, or a key neither type defines | Dropped |
+
+A value sent in the same request is stored under the new type. A held working
+copy is treated the same way. The dropped values stay in version history, and
+restoring a version from before the move leaves them out again.
+
+An editor with a `field_grants` list for either type needs
+`type_definition_id`, and every other field the request changes, in both
+types' lists ([granular-rbac.md](granular-rbac.md) → "per-field write grants").
+Without it the update is refused and nothing is written.
+
+### What a save meets while a field changes
+
+Renaming a custom field, deleting it, switching it between one value and a list,
+or [changing its type](#change-the-type-of-a-field) rewrites every record that
+holds a value for it. A write that arrives while that runs ends in one of these
+ways (#3875, #3876):
+
+| The write | What happens |
+| --- | --- |
+| Changes a record that already has a value for the field | It waits for the field change if that has reached the record, and is then refused as changed elsewhere. If it got there first, its value is moved with the rest. |
+| Gives the field its **first** value on a record, or changes a group, a flexible field or a reference with link fields | It waits for the field change, and is then refused as changed elsewhere. The value is not carried over to the new name. If it got there first, its value is moved with the rest. |
+| Creates a record with a value for the field | The same, but the error is on `custom_fields`: *The fields of this content type were changed while you were saving. Save again.* |
+| Publishes, unpublishes or archives | The field change does not refuse it. It goes through, with the record's values as the field change left them. A computed value or a default the record didn't have yet may be left out; the next save fills it in. |
+| Restores a version that brings a value back, writes several records at once, or runs inside a transaction its caller opened | If it introduces a value for the field, it is refused at once, without waiting. |
+
+A save that brings a value in waits at most ten seconds. That covers the whole
+wait, however many of its fields are being changed, and past it the save is
+refused the same way. A save that brings none in, such as a title edit, takes no
+such lock and runs no extra query; it can still wait for a record the field
+change is rewriting. An editor's save waits there until the change is done, which
+can take minutes for a change of type. An API update fails after 15 seconds. Send
+either again afterwards.
+
+**In the editor** a refused save shows the *changed elsewhere* message and keeps
+your text ([working copy](working-copy.md#when-the-live-page-changes-under-a-draft)).
+A new draft that can't be created, because its type has a default for that
+field, shows *Couldn't create the draft. Try again.*
+**Over the API** read the record and the fields again, then resend under the new
+name ([json-api.md](json-api.md#concurrency-etag-and-if-match)).
+
+**In overlay code**, an update comes back as `Ash.Error.Changes.StaleRecord` and
+a create as `Ash.Error.Changes.InvalidAttribute` on `:custom_fields`. Two things
+to know:
+
+- A transaction that renames, reshapes, retypes or deletes several fields must call
+  `KilnCMS.CMS.FieldValueLock.lock_fields/2` with all of them before its first
+  write, or it can deadlock with a save or another field change. It returns
+  `:ok`, or `{:error, message}` after ten seconds in all (`timeout:` in
+  milliseconds changes that). The transaction can't be used after an error, so
+  roll it back. `KilnCMS.CMS.JoinGraduation.retire/2` is an example.
+- An action of your own that builds `custom_fields` with
+  `KilnCMS.CMS.Changes.ApplyCustomFields` needs
+  `change KilnCMS.CMS.Changes.GuardNewFieldValues` after it.
+
+Why it refuses instead of moving the value is in
+[ADR 0120](decisions/0120-a-save-that-gives-a-custom-field-its-first-value-shares-a-lock-with-that-fields-rename-and-is-refused-not-moved.md).
 
 ### Name a field like a built-in column
 
@@ -631,6 +894,16 @@ import all run the same check, and the stored value is the tidied one.
 In the API, `:email`, `:telephone`, `:color`, `:slug` and `:time` are strings;
 `:json` is the generic JSON value. The schema export describes the formats
 (`format: "email"` or a `pattern`).
+
+**The refusal is in the editor's language.** In the console, what a built-in
+type says about a value it refuses follows the console language (English,
+Spanish or French): *must be a hex colour such as #ff8800* reads *doit être une
+couleur hexadécimale comme #ff8800* in French. That covers all 14 built-in
+`Kiln.FieldType`s: the six above, geolocation, computed, date range,
+recurrence, range, key/value, link and address. This guide quotes the English.
+The APIs answer in the request's language, which is English by default
+([json-api.md](json-api.md#language-of-a-refusal)). A plugin type's message is
+shown as its `cast/2` returned it.
 
 **JSON fields.** The value must be an object or an array (a bare number or
 string is refused). Limits: 256 KB of input text, 64 KB once re-encoded, 32
@@ -884,13 +1157,10 @@ How a list behaves:
 - **Turning a list on or off.** Choosing **A list** for a field that already
   has values wraps each one in a one-item list. Going back to **One value**
   keeps the first item of each list; the form warns before you save.
-- **Retyping a list.** Changing a list's **Field type** to another type that
-  can be a list (a list of strings into a list of dates) keeps every stored
-  item as it was, not converted, and the form says so. An item the new type
-  cannot hold is reported when that record is next saved. To convert the
-  items, add a **new** list field of the type you want and copy them into it
-  with [`mix kiln.fields.convert`](field-conversion.md#into-a-list-of-values),
-  which refuses to convert a field into itself.
+- **Changing a list's type.** Changing a list's **Field type** to another type
+  that can be a list (a list of strings into a list of dates) converts each item.
+  An item the new type can't hold is removed, and the page asks before it does
+  that. See [Change the type of a field](#change-the-type-of-a-field).
 - **Formulas read every item.** `sum`, `avg`, `min`, `max` and `count`
   take each item of a list; interpolation and the text functions join the
   items with `, `. See [Read a list in a formula](#read-a-list-in-a-formula).
@@ -1069,7 +1339,8 @@ A `:datetime` plugin field is matched as text, because its spelling is the
 plugin's own, so "Contains" `2026-03` finds a value in March 2026. The value
 you type is checked as that core type (an `:int` field refuses `ten`); the
 comparison itself is the API's `custom_filter`, so `9` is below `10`. A plugin
-type with no `graphql_kind/1`, or one that answers `:json`, is not offered.
+type with no `graphql_kind/1`, one that answers `:json`, or one whose
+`graphql_kind/1` raises, is not offered.
 
 On a list, **Has** keeps the rows whose list holds the value, **Doesn't
 have** the rows whose list does not hold it (a row with no list included),
@@ -1097,8 +1368,8 @@ saved in the field, so a list sorted by a media field may not look
 alphabetical.
 Fields the Columns picker does not offer
 (groups, flexible content, geolocation, JSON, ranges, key/value pairs, links,
-addresses, date ranges, recurrence, computed and multi-valued fields) cannot
-be filtered either. A value typed into a condition on an email,
+addresses, date ranges, recurrence, computed fields, galleries and lists of
+references) cannot be filtered either. A value typed into a condition on an email,
 telephone, color, slug or time field is cleaned the way the field cleans what
 an editor saves (a colour's case, a time's padding), so `#FF8800` finds
 `#ff8800`; "Contains" is matched as typed.
@@ -1192,7 +1463,8 @@ type=product&cf=color:eq:red;price:gte:10&sort=-field:price
 Inside a field name or value a `:` or `;` is itself percent-encoded, so the
 separators are unambiguous.) The ops are `eq`, `contains`,
 `gt`, `gte`, `lt`, `lte` and `null` (value `true` for empty, `false` for has a
-value); `datetime` takes a date (`2026-11-01`). `cf` is stored in saved views
+value), and on a list `has`, `has_none`, `count` and `null`
+(`cf=herbs:has:sage;herbs:count:2`); `datetime` takes a date (`2026-11-01`). `cf` is stored in saved views
 too, with a 600-character limit instead of 200. **This format is a URL and
 saved-view contract**: stored views hold it, so changing it later has to keep
 reading the old form. Anything that is not valid for the single
@@ -1295,8 +1567,9 @@ characters.
   HTTP 413 with *This export has more than 10,000 rows. Narrow the list with a
   filter and try again.* Nothing is truncated.
 - **60 seconds.** A download that runs longer is stopped.
-- **10 downloads a minute per account.** Over it the answer is 429 with a
-  `Retry-After` header. A refused request (not an editor, an unknown type, a
+- **10 downloads a minute per account.** The console's other downloads
+  (redirects, security log, backups) count toward the same ten. Over it the
+  answer is 429 with a `Retry-After` header. A refused request (not an editor, an unknown type, a
   too-large export) spends one of the ten as well. The count is kept per
   server node, so a cluster admits ten a minute on each node. A `HEAD` request
   is answered with headers only and is not counted.
@@ -1687,9 +1960,11 @@ CMS.create_field_definition!(%{
 
 ### Read a list in a formula
 
-A list field (a list of numbers, dates, phrases, terms or people; see
+A list field (a list of numbers, dates, phrases or terms; see
 [Make a field hold a list of values](#make-a-field-hold-a-list-of-values))
-is read item by item:
+is read item by item. A list of people is the exception: a person field is
+always private, so a formula reads it as empty, as it does any private field,
+and a title template that names it is refused.
 
 | Formula | Over `scores = [3, 4, 3]`, `tags = ["mint", "sage"]`, `harvests = ["2026-05-01", "2026-09-14"]` |
 | --- | --- |
@@ -1714,7 +1989,9 @@ is read item by item:
 - A template that is only `{{ tags }}` still yields the list itself, as any
   single expression keeps its native value. A title template renders it as
   its items joined (`{{ field.herbs }}` → `Mint, Sage`), and a slug or alias
-  pattern's `[field:herbs]` as their slug (`mint-sage`).
+  pattern's `[field:herbs]` as their slug (`mint-sage`). An
+  [SEO pattern](seo.md#per-type-default-patterns) is the
+  exception: there `[field:herbs]` on a list is empty.
 - **Stored values are recomputed on the next save.** A computed value
   stored before formulas read lists keeps its old answer until that record
   is saved again (or re-fired: the fired artifact always derives afresh).
@@ -2310,8 +2587,9 @@ content editor shows for it. You need the admin role.
    | A plugin field type that offers inputs | the plugin's own labels | the plugin's names |
 
    A list of numbers (**multiple**) has no choice: every item is a number box.
-   Formatted (rich) text, a list of references, every other type, a
-   relationship's link fields and a group's sub-fields have no choice.
+   Formatted (rich) text, a list of references, every other type and a
+   relationship's link fields have no choice. A group's sub-fields have a
+   narrower one, below.
 4. Save (**Add field** or **Save**). In the list of fields, the field's row
    now carries a badge naming its input (for example *Radio buttons*). The
    default input has no badge.
@@ -2386,10 +2664,63 @@ What to know before relying on it:
 | Message | Meaning |
 |---|---|
 | `<name> is not an editor input for this field (use one of: …)` | The field's type and settings don't offer that input. |
-| `this field has no choice of editor input` | The field takes no widget at all (rich text, a list of references, a link field or group sub-field, most types). Send `nil`. |
+| `this field has no choice of editor input` | The field takes no widget at all (rich text, a list of references, a link field, a sub-field that isn't a select or plain text, most types). Send `nil`. |
 | `checkboxes can't take terms of their own: use tags, or turn off new terms` | `checkboxes` on a select with `allow_custom: true`. |
 
 Why the input is an editor-only setting apart from **Editing**, and why a named input is refused rather than reset: [ADR 0048](decisions/0048-a-fields-editor-input-is-an-editor-only-string-separate-from-its-text-format.md) and [ADR 0049](decisions/0049-a-write-that-names-an-editor-input-the-field-does-not-offer-is-refused.md).
+
+### Editor inputs on sub-fields
+
+A sub-field of a group (**Fields in each row**), or of a flexible field's item
+type (**Fields in each item**), picks its input the same way: **Edit** the
+sub-field (or add one), set its type, and an **Editor input** group appears
+in its form when there is a choice. Each row (or item) in the content editor
+then draws that sub-field with the chosen input, with inputs of its own per
+row. A sub-field offers only what a row can draw:
+
+| Sub-field | Cards (default first) | Stored `widget` |
+|---|---|---|
+| Select | **Dropdown**, **Radio buttons**, **Buttons** | `dropdown`, `radios`, `buttons` |
+| Text, `format: :plain` | **Several lines**, **One line** | `textarea`, `single_line` |
+| Anything else | none | `nil` |
+
+- **No slider in a row.** A number sub-field keeps the number box, even with
+  a minimum and a maximum: the slider's *Set a value* and *Clear* buttons work
+  on a field of the record, not on a cell of a row.
+- **No tags or checkboxes.** A sub-field holds one value, never a list
+  (`multiple` is cleared on every sub-field), so a select sub-field is always
+  **One choice**.
+- **One line needs a plain-text sub-field.** The sub-field form has no
+  **Editing** choice, so a text sub-field you add there is formatted text and
+  has no cards. A sub-field made plain through field sync
+  ([field-sync.md](field-sync.md)) or a code interface call
+  (`format: :plain`) shows the **Several lines** and **One line** cards in its
+  form, and takes `widget: "single_line"` in the same write.
+- **An item's relationship sub-field keeps its search.** A reference sub-field
+  of an item type is the record picker, not a row input, so it has no cards.
+- **Plugin inputs don't arise.** A sub-field is one of the plain types (or,
+  in an item type, a flexible field, a media field or a relationship); a
+  plugin field type can't be one.
+- **No badge in the list.** The sub-field's row under its group doesn't name
+  its input; open its form to see it.
+- **The schema export reports it on the row.** A chosen input is the
+  `x-kiln-widget` of the sub-field's property inside the group's row (or the
+  item type's member) object.
+- **Older releases refuse it on import.** A field sync file that carries a
+  sub-field's `widget` can't be imported by a release before this one: it
+  refuses the write with *this field has no choice of editor input*. Clear
+  the input (choose the default card) before exporting for such a release.
+  A release before this one reading a stored sub-field input draws the
+  default and clears the input the next time the sub-field is saved.
+
+The sub-field as a code interface call:
+
+```elixir
+CMS.create_field_definition!(%{
+  group_of_id: dosages.id, name: "unit", label: "Unit",
+  field_type: :select, options: ~w(g mg), widget: "buttons"
+}, actor: admin)
+```
 
 ### Show a number as a slider or with a unit
 
@@ -2850,7 +3181,9 @@ What to know before relying on it:
   with unsaved edits first**, one at a time, each as its own write; the first
   one that fails stops the run and the parent is not saved (it keeps what you
   typed, and the cards already saved stay saved). Fix the card, then save
-  again. Everything else that acts on the parent does the same first: the
+  again. If the card is in a field a condition hides right now, the message
+  names that field, and a strip above the form offers **Discard those
+  changes** (#3770). Everything else that acts on the parent does the same first: the
   workflow buttons (**Publish**, **Publish changes**, …), the change-severity
   question's **Publish**, the lost-update panel's **Publish**, and **Move to
   trash**. A card's own Save never saves the parent.
@@ -2869,10 +3202,19 @@ What to know before relying on it:
   or discarded. The parent's save indicator does not change, nothing is
   autosaved for the parent, and the parent's own autosave never saves a card.
   A row with unsaved card edits cannot be removed or replaced until you save
-  or discard them, and neither **Restore** on one of the parent's versions nor
-  **Reload latest** (after someone else saved the page) runs while any card
-  has unsaved edits. An open card with no unsaved edits stays open through
-  both, as long as the restored or reloaded page still links its record.
+  or discard them.
+- **A restore, a reload or a takeover keeps the card** (#3770, #3771).
+  **Restore** on one of the parent's versions, **Reload latest** (after
+  someone else saved the page) and taking over a field someone else is
+  editing all leave a card open, unsaved edits included, as long as the page
+  they bring still lists its record in the same field. If it doesn't and the
+  card has unsaved edits, the page is left as it is, and a strip above the
+  form names the fields and offers **Discard those changes**, which drops
+  those cards' edits and nothing else. The steps are in
+  [When a co-editor saves](working-copy.md#when-a-co-editor-saves-while-you-have-the-document-open).
+- **A dropped connection closes the card** (#3972). Its unsaved edits can't be
+  put back, and the page says so once it has reconnected; see
+  [When your connection drops](working-copy.md#when-your-connection-drops-while-you-are-editing).
 - **Draft or working copy.** A draft is updated in place. A published record
   gets `save_working_copy` with the title as `working_title`; its live text
   does not change until that record's own **Publish changes**.
@@ -2916,14 +3258,22 @@ What the editor can see go wrong:
 - *Close a record before opening another.* Ten cards are already open on the
   page.
 - *Still saving the related records. Try again when they are done.* You
-  clicked something other than **Save** while the cards were being saved
+  clicked something other than **Save** (a workflow button, **Restore**,
+  **Reload latest**) while the cards were being saved
   before the parent. Wait, then click again.
 - *Save or discard the changes to this record before closing it.* The card
   has unsaved edits.
 - *Save or discard the changes to the related records first.* You chose
   **Restore** or **Restore this version** on one of the parent's versions, or
-  **Reload latest**, while a card had unsaved edits. Save or discard each such
-  card, then try again.
+  **Reload latest**, and the page it would bring no longer lists a record
+  whose card has unsaved edits. The strip above the form names the fields.
+  Save the card or click **Discard those changes**, then try again.
+- *Couldn't save the related record “…” in “…”, which is hidden right now, so
+  this record was not saved.* The card that stopped the save is in a field
+  its condition hides. Change the value the condition depends on to show the
+  field and fix the card, or click **Discard those changes** in the strip,
+  then save again. If someone else changed that record meanwhile, discarding
+  also loads their version into the card.
 - *N problems on this record. Nothing was saved.* with messages under the
   inputs: the record's own validation refused the save. *Give it a title.*
   means the title was blank, which a card refuses because a blank working
@@ -3338,6 +3688,9 @@ Things to know:
   transaction, so the type and its items go together or not at all. Deleting
   the whole flexible field removes its item types, their
   sub-fields and every item, without the guard, as deleting a group does.
+  An item saved while the removal runs is refused as changed elsewhere, not
+  left behind without a type
+  ([What a save meets while a field changes](#what-a-save-meets-while-a-field-changes)).
 - **Copies, restores and imports.** A copy or a version restore drops an item
   whose `_type` the field no longer has, with a warning in the log. A JSON
   import fails that row instead, naming the path (`sections[2]._type`).
@@ -3345,7 +3698,9 @@ Things to know:
   field, its item types (an `"item_types"` list) and their sub-fields, to the
   depth cap ([Syncing field definitions](field-sync.md#flexible-fields)).
 - **No retyping.** `field_type` can't change to or from `:flexible`, from the
-  admin, a field-sync import or the code interface; the update is refused.
+  admin, a field-sync import or the code interface; the update is refused. A
+  sub-field of an item type can change its type, and the values in every item are
+  converted ([Change the type of a field](#change-the-type-of-a-field)).
 
 **What can go wrong**
 
@@ -3355,7 +3710,7 @@ Things to know:
 | `"teaser" is not an item type of this field (item types: hero, quote)` at `sections[1]._type` | The type name is not one of the field's item types. |
 | `is not a field of the hero item type (fields: background, headline)` | A key the item type does not declare. Settings go in `_settings`. |
 | `must be a list of items` | The value was not a list (an object, a string). |
-| `can have at most 3 hero items (has 4)` / `needs at least 1 hero items (has 0)` | The item type's `max_items` / `min_items`. |
+| `can have at most 3 hero items (has 4)` / `needs at least 1 hero item (has 0)` | The item type's `max_items` / `min_items`. |
 | `can have at most 100 items (has 101)` | The field's own `max_items`, or the default. |
 | `flexible fields nest at most 3 levels deep` | Creating a flexible sub-field or an item type one level past the cap. |
 | `item types can only be added to a flexible field` / `an item type must be a group` | `flex_of_id` points at another type of field, or the item type isn't a `:group`. |
@@ -3798,6 +4153,17 @@ still, so a connection made in between waits rather than being lost. On a
 release, run it against the live node:
 `bin/kiln_cms rpc 'KilnCMS.Release.retire_join_field("recipe.ingredients")'`.
 
+Two errors mean that someone was saving at the same moment. Nothing was deleted,
+and the answer to both is to run the command again:
+
+- *content that uses these fields is being saved, or another field change is
+  running. Nothing was changed; try again in a moment*: the retire waits up to
+  ten seconds in all for the field, then gives up.
+- A Postgres `deadlock_detected` error: a save that changed a record's
+  references and the retire were waiting for each other, and Postgres stopped
+  the retire. It can stop the save instead, which then stores nothing and has to
+  be sent again.
+
 Before you start, know what graduation changes:
 
 - **Readers move too.** Retiring deletes the field's value from
@@ -3979,9 +4345,10 @@ re-published, or until `mix kiln.refire_all`.
 
 <a id="filters-on-a-plugin-field-type"></a>
 
-**Filters on a plugin field type follow its GraphQL kind.** `cast/2` runs on
-writes only. A `custom_filter` or `customWhere` operand on a plugin type's
-field is not passed through `cast/2`, because the `Kiln.FieldType` contract
+**Filters on a plugin field type follow its GraphQL kind.** On a field that
+holds one value, `cast/2` runs on writes only, and on every stored value when a
+field is [changed to the type](#change-a-type-from-code). A `custom_filter` or
+`customWhere` operand on a plugin type's field is not passed through `cast/2`, because the `Kiln.FieldType` contract
 does not promise that `cast/2` is deterministic. Instead, the kind
 `graphql_kind/1` names decides how it compares (#2855):
 
@@ -4002,12 +4369,15 @@ with one of these kinds is offered under **Columns**, as a field filter and as
 a field sort, as the core type it maps to (see "Filter and sort the content
 list by custom fields").
 
+A type whose `graphql_kind/1` fails is the exception: comparing its value is
+refused ([below](#when-graphql_kind1-or-cast2-fails)).
+
 No operand that was answered before is refused now. Before #2855 every
 operand was compared as text, and a jsonb string sorts below every number:
 on a numeric type `eq` and `in` never matched, `gt` and `gte` matched every
 stored number and `lt` and `lte` none. `custom_sort` compares the stored
 jsonb and always ordered numbers numerically. A stored value of another JSON
-type (text saved before the field was retyped, say) never fails a read.
+type (text left by a change of type made before #3881, say) never fails a read.
 
 The built-in format types (`email`, `color`, `telephone`, `time`, `slug`)
 go further than text: their `eq`,
@@ -4037,7 +4407,57 @@ its own `GeolocationValue`). Leave it out for a map, a list or any mixed shape: 
 `graphql_kind/1` (or compiled against an older SDK) is served as a
 `JsonValue`, and a `multiple` field is always a `ListValue` of its kind. An
 unrecognised answer is also treated as `:json`. The kinds are fixed in the
-core, so this is a choice among them, not a way to add a GraphQL type.
+core, so this is a choice among them, not a way to add a GraphQL type. One
+that raises is a fault in the plugin, handled as below.
+
+<a id="when-graphql_kind1-or-cast2-fails"></a>
+
+**When `graphql_kind/1` or `cast/2` fails on a read.** Kiln runs both on reads,
+so a callback that raises, throws or exits does not fail the read (#3884). Fix
+the plugin; until then this is what a client gets.
+
+If `graphql_kind/1` fails for a field, Kiln can't tell whether the stored value
+is a number or text, so it refuses to compare it rather than answer with the
+wrong records:
+
+- `eq` (a bare value included), `not_eq`, `in`, `gt`, `gte`, `lt` and `lte` in
+  `custom_filter` are a `400` over JSON:API, and an entry in `errors` for
+  GraphQL's `customFilter`:
+
+  ```
+  GET /api/json/posts?custom_filter[score][gt]=9
+  ```
+
+  ```
+  custom field "score" can't be compared by value: its field type failed to say what kind of value it holds
+  ```
+
+- `null`, `contains`, `starts_with`, `ilike` and `custom_sort` work as before:
+  none of them needs the kind.
+- `customWhere` refuses the field, as it does a type of kind `:json`: *custom
+  field "score" has kind json, which customWhere does not support; use
+  customFilter*.
+- On a **list** field, an operand your `cast/2` accepts still matches, because it
+  is compared as the item was stored. One your `cast/2` refuses gets the message
+  above. `count` and `null` work.
+- GraphQL serves the value (or each item of a list) as a `JsonValue`, the
+  schema export gives it the GraphQL kind `json`, and the console's content list doesn't offer the field
+  as a column, a filter or a sort.
+- The log has one warning per module on each node, until the node restarts:
+  `Ratings.FieldTypes.Stars.graphql_kind/1 raised RuntimeError; its fields have
+  no kind: …`. It names the exception, never its message.
+
+If `cast/2` fails on a filter operand of a **list** field, or returns something
+other than `{:ok, value}` or `{:error, message}`, that filter is refused the
+same way, and nothing is logged:
+
+```
+custom field "tags" can't be compared with this value: its field type failed to read it
+```
+
+A **write** is not protected: the exception is not caught, so the save fails
+and nothing is stored. Return `{:error, message}` from `cast/2` for a value you
+refuse; the message is what the editor or the API client sees.
 
 **Offering a choice of editor input.** A plugin `Kiln.FieldType` that can be
 edited in more than one way lists those ways with the optional `widgets/1`
@@ -4224,7 +4644,9 @@ The rules a list of a plugin type follows:
   values; use customFilter`).
 - **Filtering** takes the list operators (`eq`, `not_eq`, `in`, `has`,
   `has_all`, `has_none`, `count`, `null`), each operand passed through
-  `cast/2`, so `custom_filter[tags]=RED` finds `red`. Comparing items and
+  `cast/2`, so `custom_filter[tags]=RED` finds `red`. An operand your `cast/2`
+  raises on is refused
+  ([When it fails](#when-graphql_kind1-or-cast2-fails)). Comparing items and
   sorting are refused, as on any list
   ([Lists of values](json-api.md#lists-of-values)).
 - **The editor** doesn't attach `input_hook/1` to a list field's item
@@ -4232,8 +4654,10 @@ The rules a list of a plugin type follows:
   Kiln's own. A `date`, `datetime-local`, `time`, `color`, `month` or `week`
   `input_type/0` adds an item by Enter or **Add** and doesn't split pasted
   lines.
-- **The content list** doesn't offer a plugin type's field under
-  **Columns**, list or not.
+- **The content list** offers the field under **Columns** and in the **Field
+  conditions**, single or list, when the type's `graphql_kind/1` is a scalar it
+  can filter; see
+  [Show custom fields on the content list](#show-custom-fields-on-the-content-list).
 - **A single field of the type** sent a list keeps its first non-blank item,
   as a core scalar does, and is refused an empty list (`must be a single
   value, not an object or a list`).
@@ -4255,7 +4679,9 @@ update that asks for `multiple: true` on one is cleared.
 | `item 2 must be at most 40 characters` | Your `cast/2` refused the second item, counted as the list is stored: from 1, blanks left out, and repeats too when `unique_items?/0` is `true`. The rest of the message is yours. |
 | `must be a list of values (got …)` | An item sent was an object, a boolean or a list. |
 | `custom field "tags" (a list) is not sortable` | A `custom_sort` named a list field. |
-| `custom field "scores": customWhere does not support a list of json values; use customFilter` | The type has no `graphql_kind/1`. Filter the list with `customFilter`. |
+| `custom field "scores": customWhere does not support a list of json values; use customFilter` | The type has no `graphql_kind/1`, or it raises. Filter the list with `customFilter`. |
+| `custom field "tags" can't be compared with this value: its field type failed to read it` | Your `cast/2` raised, threw or returned neither `{:ok, value}` nor `{:error, message}` for a filter operand. |
+| `custom field "tags" can't be compared by value: its field type failed to say what kind of value it holds` | Your `graphql_kind/1` raised or threw, and your `cast/2` did not accept the operand. |
 
 ## 6. Nested layout: columns (#335)
 

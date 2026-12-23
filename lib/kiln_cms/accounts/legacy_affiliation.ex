@@ -53,6 +53,7 @@ defmodule KilnCMS.Accounts.LegacyAffiliation do
   """
 
   alias KilnCMS.Accounts
+  alias KilnCMS.Accounts.Changes.KeepMemberSince
   alias KilnCMS.Accounts.OrgMembership
   alias KilnCMS.Accounts.RoleGrant
 
@@ -83,13 +84,10 @@ defmodule KilnCMS.Accounts.LegacyAffiliation do
     # Marks both writes as a carry, not a grant: the audit events say
     # `via: "legacy_carry"`, and the security alerts (#2245) do not report an
     # account keeping the tier it already held as a new admin.
-    write_opts =
-      Keyword.update(
-        write_opts,
-        :context,
-        %{kiln_legacy_carry: true},
-        &Map.put(&1, :kiln_legacy_carry, true)
-      )
+    # The account held this tier on the default site since it was created, so
+    # the row starts then (`Changes.KeepMemberSince`).
+    carry = %{:kiln_legacy_carry => true, KeepMemberSince.context_key() => user.inserted_at}
+    write_opts = Keyword.update(write_opts, :context, carry, &Map.merge(&1, carry))
 
     attrs = %{
       organization_id: Accounts.default_org_id(),

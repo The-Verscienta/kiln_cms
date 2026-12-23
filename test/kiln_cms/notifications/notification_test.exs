@@ -309,6 +309,63 @@ defmodule KilnCMS.Notifications.NotificationTest do
       assert Link.editor_path(mine) == "/editor/content/recipe/#{mine.content_id}"
     end
 
+    test "a row on another console is followed live only when it is this console" do
+      notice = fn url ->
+        %{
+          event: :registration_pending,
+          content_type: "registration_queue",
+          content_id: Ecto.UUID.generate(),
+          details: %{"console_url" => url}
+        }
+      end
+
+      here = URI.parse("https://site-a.example.test/editor/inbox")
+
+      # Same scheme, host and port: its path and query, live. The host is
+      # compared as `ConsoleHost` normalizes it, and 443 is https's own port.
+      for url <- [
+            "https://site-a.example.test/editor/registrations?page=2",
+            "https://SITE-A.example.test./editor/registrations?page=2",
+            "https://site-a.example.test:443/editor/registrations?page=2"
+          ] do
+        assert Link.destination(notice.(url), here) ==
+                 {:navigate, "/editor/registrations?page=2"}
+      end
+
+      # Another host, another scheme, or the same host on another port: a
+      # full page load to the URL as stored.
+      for url <- [
+            "https://site-b.example.test/editor/registrations",
+            "http://site-a.example.test/editor/registrations",
+            "https://site-a.example.test:8443/editor/registrations"
+          ] do
+        assert Link.destination(notice.(url), here) == {:external, url}
+      end
+
+      # A LiveView not mounted at the router has no URI to compare against.
+      url = "https://site-a.example.test/editor/registrations"
+      assert Link.destination(notice.(url), :not_mounted_at_router) == {:external, url}
+    end
+
+    test "a row with no other console's URL navigates to its own path" do
+      me = user()
+      mine = record(me, %{content_type: "post"})
+      here = URI.parse("https://site-a.example.test/editor/inbox")
+
+      assert Link.destination(mine, here) == {:navigate, Link.editor_path(mine)}
+      assert Link.destination(mine, :not_mounted_at_router) == {:navigate, Link.editor_path(mine)}
+
+      # A registration notice written before #2515 carries no URL.
+      pre_2515 = %{
+        event: :registration_pending,
+        content_type: "registration_queue",
+        content_id: Ecto.UUID.generate(),
+        details: nil
+      }
+
+      assert Link.destination(pre_2515, here) == {:navigate, "/editor/registrations"}
+    end
+
     test "the email's absolute URL is the same link" do
       assert Link.editor_url("post", "abc", "b1") ==
                KilnCMSWeb.Endpoint.url() <> Link.editor_path("post", "abc", "b1")

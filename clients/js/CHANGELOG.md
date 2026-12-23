@@ -191,6 +191,16 @@ invocation`, so every request failed as a `KilnNetworkError` unless a
 
 ### Added
 
+- **`ArtifactDocument.updated_at` (part of kiln_cms#3951).** The `json`
+  artifact `artifact()` returns now says when its document was last written,
+  as an ISO 8601 string. It is optional: an `asOf` read never has it, and
+  neither does an artifact fired before format version 5 (an older server, or
+  a document not re-fired since the upgrade). It can be later than the last
+  webhook's `updated_at`, so compare with "at or after", never equality. The
+  body can change without it moving, so use the `ETag` to detect a changed
+  body. Types only, no runtime change. Types you generated with `kiln-types`
+  need regenerating to include it.
+
 - **`FormSchema.steps` and the `FormStep` type (kiln_cms#2266).** A form an
   admin splits with page breaks is answered in steps. `form()` now types the
   schema's top-level `steps`: one `{ title, description, fields }` per step,

@@ -286,6 +286,38 @@ defmodule KilnCMS.Accounts.RegistrationErasureTest do
       assert check(row) == :erasable
     end
 
+    # The batched, unlocked prediction the reject dialog shows (#2515).
+    test "the advisory batch agrees with check/1, row by row, and stays on its site", %{
+      site: site
+    } do
+      other_site = org("erase-batch-other")
+      {_erasable, erasable_row} = applicant(site.id)
+
+      {elsewhere, elsewhere_row} = applicant(site.id)
+      member!(elsewhere, other_site.id, :viewer)
+
+      {referenced, referenced_row} = applicant(site.id)
+      expires = DateTime.add(DateTime.utc_now(), 86_400)
+      {:ok, _key} = Accounts.mint_api_key(referenced.id, "ci", expires, authorize?: false)
+
+      {_confirmed, confirmed_row} = applicant(site.id, %{confirmed_at: DateTime.utc_now()})
+      {_second, second_row} = applicant(site.id)
+      # Erasable, but on another site: never in this site's answer.
+      {_foreign, foreign_row} = applicant(other_site.id)
+
+      rows = [erasable_row, elsewhere_row, referenced_row, confirmed_row, second_row, foreign_row]
+      erasable = Erasure.advisory_erasable_ids(site.id, Enum.map(rows, & &1.id))
+
+      assert Enum.sort(erasable) == Enum.sort([erasable_row.id, second_row.id])
+
+      for row <- rows -- [foreign_row] do
+        assert row.id in erasable == (check(row) == :erasable), inspect(check(row))
+      end
+
+      assert check(foreign_row) == :erasable
+      assert Erasure.advisory_erasable_ids(site.id, []) == []
+    end
+
     test "each blocker keeps it, and the rejection keeps it", %{
       site: site,
       site_admin: site_admin,
@@ -381,6 +413,8 @@ defmodule KilnCMS.Accounts.RegistrationErasureTest do
         {applicant, row} = build.()
 
         assert check(row) == {:keep, reason}, "expected #{inspect(reason)}"
+        # The console's advisory prediction agrees on every blocker (#2515).
+        assert Erasure.advisory_erasable_ids(site.id, [row.id]) == [], inspect(reason)
         assert {:ok, rejected} = reject(row, site_admin)
         assert rejected.__metadata__[:registration_outcome] == :kept, inspect(reason)
         assert reload_user(applicant).anonymized_at == applicant.anonymized_at

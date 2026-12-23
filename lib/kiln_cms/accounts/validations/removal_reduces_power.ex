@@ -10,13 +10,17 @@ defmodule KilnCMS.Accounts.Validations.RemovalReducesPower do
   nothing while it exists), can leave them with a tier they didn't have. Of a
   platform admin the refusal is withholding power from
   (`ConsoleOrigin.withholds?/1`), this refuses those two removals: a row that
-  isn't `:active`, and an account's last membership. Every other actor, and
-  every removal while the refusal is off, passes.
+  isn't `:active`, and an account's last membership. A last membership passes
+  when the account has nothing of its own to fall back to: a plain `:viewer`,
+  with no live temporary role and nothing else set on the account. That is
+  every self-registered reader (ADR 0118). Every other actor, and every
+  removal while the refusal is off, passes.
   """
   use Ash.Resource.Validation
 
   alias KilnCMS.Accounts
   alias KilnCMS.Accounts.ConsoleOrigin
+  alias KilnCMS.Accounts.RoleGrant
 
   @impl true
   def validate(changeset, _opts, %{actor: actor}) do
@@ -34,9 +38,23 @@ defmodule KilnCMS.Accounts.Validations.RemovalReducesPower do
     # see only the actor's own rows and miscount.
     case Accounts.list_memberships_for_user(user_id, authorize?: false, query: [limit: 2]) do
       {:ok, [_, _ | _]} -> :ok
-      _last_or_unreadable -> {:error, field: :user_id, message: refusal()}
+      {:ok, _last} -> check_fallback(user_id)
+      _unreadable -> refuse_user()
     end
   end
+
+  defp check_fallback(user_id) do
+    # authorize?: false — the account as stored, only to decide the refusal
+    case Accounts.get_user(user_id, authorize?: false, not_found_error?: false) do
+      {:ok, %{role: :viewer, audiences: []} = user} ->
+        if RoleGrant.live?(user), do: refuse_user(), else: :ok
+
+      _other ->
+        refuse_user()
+    end
+  end
+
+  defp refuse_user, do: {:error, field: :user_id, message: refusal()}
 
   defp refusal,
     do:

@@ -729,6 +729,20 @@ defmodule KilnCMS.SchemaExport do
           },
           "required" => ["title"],
           "additionalProperties" => false
+        },
+        # Optional (#3951): an artifact fired before format_version 5 lacks it
+        # until it is re-fired, and a point-in-time read never has it.
+        "updated_at" => %{
+          "type" => "string",
+          "format" => "date-time",
+          "description" =>
+            "When the document was last written, in the webhook payload's `updated_at` " <>
+              "format. It can be later than the last webhook's value, so compare with " <>
+              "\"at or after\", never equality. Not a content revision: it can move " <>
+              "without the content changing, and the body can change without it moving " <>
+              "(an embedded fragment, a computed field, a setting); use the ETag to " <>
+              "detect a changed body. Absent on a point-in-time read (`?as_of=`) and on " <>
+              "an artifact fired before format version 5."
         }
       },
       "required" => ["blocks", "custom_fields", "id", "locale", "slug", "title", "type"],
@@ -739,9 +753,9 @@ defmodule KilnCMS.SchemaExport do
   # **Open**, though firing's own path is closed. `Firing.CustomFields.resolve/3`
   # projects onto the current definitions with a `Map.take` — but only on its
   # `recompute?: true` branch. Point-in-time delivery fires
-  # `custom_fields: :as_stored` and returns the stored map whole, and
-  # `?as_of=` is served from the very route this schema describes. So a field
-  # deleted last month still reaches a historical read, and a closed object
+  # `custom_fields: :as_stored`, which keeps the keys of the day, and `?as_of=`
+  # is served from the very route this schema describes. So a field renamed last
+  # month reaches a historical read under its old name, and a closed object
   # would make that legitimately-published document validate against nothing.
   #
   # Nothing is `required`, including definitions marked required. A definition
@@ -758,7 +772,8 @@ defmodule KilnCMS.SchemaExport do
       "description" =>
         "Admin-defined custom fields (`KilnCMS.CMS.FieldDefinition`). Open: a " <>
           "point-in-time read (`?as_of=`) serves the values stored at that " <>
-          "instant, which may include fields since removed from the registry.",
+          "instant under the names their fields had then. A field removed " <>
+          "since is left out.",
       "properties" => Map.new(definitions, &{&1.name, custom_field_schema(&1, section_displays)}),
       "additionalProperties" => true
     }

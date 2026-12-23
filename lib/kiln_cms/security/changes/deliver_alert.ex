@@ -177,19 +177,22 @@ defmodule KilnCMS.Security.Changes.DeliverAlert do
           admins = Alerts.site_recipients(org)
           {admins, admins}
 
-        # Webhooks only (#2515): every standing admin of the site already
-        # got the registration notice's bell row and, unless muted, its
-        # email (`KilnCMS.Notifications.Registrations`), so a second of each
-        # would only repeat it. On both phases, so no summary mails either.
-        :site when kind == :registration_pending ->
-          {[], []}
-
         :site ->
-          if settings.notify_admins do
-            admins = Alerts.site_recipients(org)
-            {admins, Enum.filter(admins, & &1.notify_on_security_alert)}
-          else
-            {[], []}
+          cond do
+            # Webhooks only (#2515, `Alerts.webhook_only_kinds/0`): every
+            # standing admin of the site already got the registration
+            # notice's bell row and, unless muted, its email
+            # (`KilnCMS.Notifications.Registrations`), so a second of each
+            # would only repeat it. On both phases, so no summary mails either.
+            kind in Alerts.webhook_only_kinds() ->
+              {[], []}
+
+            settings.notify_admins ->
+              admins = Alerts.site_recipients(org)
+              {admins, Enum.filter(admins, & &1.notify_on_security_alert)}
+
+            true ->
+              {[], []}
           end
       end
 

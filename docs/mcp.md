@@ -27,6 +27,9 @@ the first decides (`KilnCMSWeb.Plugs.RequireApiKey`, #2632). Mint keys at `/edit
 user, bounded by its `access` scope. A site's
 [two-step sign-in requirement](two-factor-auth.md#requiring-two-step-sign-in-on-a-site)
 never applies to a key: it keeps working for an owner the site holds.
+A key [bound to its own networks](api.md#api-keys-third-party-access) is
+answered with the same `401` from any other address (#2494), so mint an LLM
+client's key with the networks of the machine it runs on when you know them.
 
 | Key `access`  | Owner role | What the LLM can do over `/mcp`                          |
 | ------------- | ---------- | -------------------------------------------------------- |
@@ -410,7 +413,11 @@ written.
 > ```
 >
 > answers `isError: true` with `Subtitle (subtitle) must be a single value,
-> not an object or a list`. A reference field that accepts only some records
+> not an object or a list`. A `draft_write` key that names a private field, and
+> an editor who sends one hidden from them, get an error too: leave out what
+> you weren't shown, and send every item of a flexible field with its `_id`
+> ([json-api.md](json-api.md) → "Custom fields").
+> A reference field that accepts only some records
 > ([Limit what can be picked](extending-content.md#limit-what-can-be-picked))
 > refuses another the same way: `“Title” isn't one of the records this field
 > accepts.` The tools never create a record from a title; create it first
@@ -670,8 +677,9 @@ Who reads what:
   type it may read, with a read key or a write key. An editor limited to some
   content types gets `[]` for the others.
 - **A `draft_write` key** reads the history of its own drafts only, and gets
-  `[]` for anyone else's. In what it gets, private custom fields are removed
-  from `changes`, a reference field's snapshot is shown only when the key may
+  `[]` for anyone else's. In what it gets, `changes` has only the public custom
+  fields: a private field is removed under any name it has had, and so is the
+  value of a field deleted since. A reference field's snapshot is shown only when the key may
   read its target, and `user_id` is left out except where it is the key
   owner's own.
 - **A viewer's key** is offered the three tools but reads no version, of a

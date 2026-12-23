@@ -70,19 +70,22 @@ your deployment.
 | Account creation time | `users.inserted_at` | Pseudonymous | When the account was created (#2247), the earliest a required second factor's grace period can start. Accounts that existed before the column was added carry the time of that migration. Also decides whether a workflow or task mail job queued by a release before #3019 may reach the account holding its address: only one that existed when the job was queued. Not shown anywhere and not exposed by any API. |
 | Verified API keys | **memory only**, on each node | Pseudonymous (transient) | The SHA-256 of each API key that authenticated on the node recently, with the key's id and when the entry was written (an entry lasts 5 minutes and is rewritten at most every 2.5 minutes while the key is in use) (#2245, `KilnCMS.Security.ApiKeyTrip`), so a rate-limit refusal can tell a real key from a forged one without a database read. Never the key itself, a user or an address. At most 10,000 entries; swept every minute, gone on restart, never shared between nodes or written to disk. |
 | API key last use | `api_keys.last_used_at` | Pseudonymous | When each API key last authenticated a request (#2523), written at most once an hour per key. Shown to admins in the **Last used** column and read by the security posture's API keys check. No address, user agent or surface. Kept with the key: erasure revokes the owner's keys but keeps the rows, this time included. Not exposed by any API. |
+| API key networks | `api_keys.allowed_cidrs` | Possibly | The addresses and ranges a key may be used from (#2494), typed by the platform admin who created it; empty for a key that works from anywhere. Usually a server's, but one can be a person's home address. Shown to platform admins on `/editor/api-keys`. Kept with the key, revoked or not. Not exposed by any API; the security log records only how many there are. |
+| Admin allowlist | `site_admin_allowlist` | Possibly | Per site (#2248): the addresses and ranges the console and sign-in may be reached from, typed by an admin, and for up to 10 minutes a changed list waiting for confirmation (#2494; one that lapses stays in the row, unused, until the next save, discard or server override). Often the admins' own office or home addresses. Read by the site's admins at `/editor/admin-allowlist`. Not exposed by any API; the security log records counts, never the entries. |
 | API key last-use gate | **memory only**, on each node | Pseudonymous (transient) | Each recently used API key's id and when its last use was written on this node (#2523, `KilnCMS.Accounts.ApiKeyUse`), so the database is written at most once an hour per key. Never the key, a user or an address. At most 10,000 entries; swept every 10 minutes, gone on restart, never shared between nodes or written to disk. |
 | Site invitations | `invitations` | Yes | One row per address an admin invited to a site (#2135; a site admin to their own site since #2451): the **email address**, the site, the tier and custom role, who sent it, when it expires and how often it was sent, and the SHA-256 of the link's token (never the token). The person may have no account. Removed when the invitation is accepted or revoked; otherwise usable for 7 days and deleted by the daily prune 30 days after that, so an address is kept at most about 37 days. Not touched by erasure (see below); deleted by the staging scrub. |
 | Recorded search queries | `search_queries` | Possibly | Query text only — **no** actor/IP. See *Search query retention (#213) + disclosure (#220)* below. |
 | Web Push subscriptions | `push_subscriptions` | Yes | One row per browser a user turned push notifications on in: the push service endpoint and its keys, a coarse browser label, and which VAPID key it was made against. Deleted on erasure (#2514) and by the staging scrub. |
 | Saved views | `saved_views` | Pseudonymous | A named content-list filter and its owner's id. A private view is deleted on erasure (#2514); a shared one is the team's and stays, pointing at the anonymized account. |
 | Consumer audiences | `users.audiences`, `org_memberships.audiences` | No | Which gated content a reader may see. Granted by an admin or by an active paid membership. Cleared on erasure, on the account and on each site membership row that still held any (#2774). The membership rows themselves are kept and demoted in place, not deleted; see [ADR 0076](decisions/0076-an-erased-accounts-site-memberships-are-kept-and-demoted-in-place-not-deleted.md). |
-| Paid memberships | `billing_memberships` | Pseudonymous | Status, period end, and the payment provider's customer/subscription ids. See [Paid memberships](memberships.md). |
+| Paid memberships | `billing_memberships` | Pseudonymous | Status, period end, the payment provider's customer/subscription ids, and when the hourly reconcile last checked the row and with what result (#3878). See [Paid memberships](memberships.md). |
 | Newsletter subscribers | `newsletter_subscribers`, `newsletter_segment_memberships` | Yes | One row per address on a site's list: the **email address**, an optional name, the opt-in status and when it was confirmed or unsubscribed, the tokens behind the confirm and unsubscribe links, and the segments it is on. A paying member's row is linked to their account (`user_id`) by the billing sync. Linked rows are in the account's self-export (without the tokens) and are deleted, with their segment memberships, when the account is erased (#2991). A row at the same address that was never linked is not the account's and stays. No retention purge: an unsubscribed row is kept, with its status, so the address is not mailed again, and a pending row that was never confirmed is kept too. A site admin deletes a row on **Newsletter** (`/editor/newsletter`). Purged by the staging scrub. See [Newsletter](newsletter.md#when-a-member-account-is-erased). |
 | Form submissions | `form_submissions` | Yes | One row per accepted submission: what the visitor typed (`data`, keyed by field name, so whatever the form asked for, names and addresses included), the page's locale, the moderation status and spam score, the human-verification outcome and when it arrived. Since #3843 each row also keeps `limit_email`, the **email address** its first filled email field held, trimmed and lowercased, which **Maximum entries per email address** counts by; it is stored whether or not the form has that limit, is not shown on the **Entries** tab, in the CSV export or in the API, and goes with the row. No IP address or user agent: rate limiting uses the IP in memory only. A submission with status spam is deleted 30 days after it arrived (nightly, see the retention table below). Every submission, spam included, is also deleted once its form's retention has passed (#2265): the form's own setting, else the site's default on **Forms → Form settings**, else never; by default neither is set, so new and reviewed submissions are kept until an admin deletes them (**Delete submission** on the form's **Entries** tab) or deletes the form, which deletes its submissions. An admin can also delete every submission on the site that holds an email address, for an erasure request (**Erase a visitor's entries** on **Form settings**); that doesn't reach mail already sent, webhook deliveries already made or exports already downloaded. Both record a `form_entries_deleted` security event with a count, never the data or the address. Copies leave in the staff notification and the autoresponder mail, and in the webhook delivery log of an endpoint subscribed to `form.submitted`. Not touched by account erasure: a submission is not linked to an account. Purged by the staging scrub. See [Forms](forms.md#spam-moderation-477). |
 | Mail suppression lists | `suppressed_recipients`, `site_suppressed_recipients` | Yes | One row per address a relay hard-bounced: the **email address**, the bounce reason with addresses redacted, and when it last failed; a site's list also names the site. The instance list (the operator's relay) stops the address for every site and for account mail; a site's list (its own relay) stops only that site's mail. Consulted when mail is queued through the mail pipeline (account mail and site mail), and when it is sent by the newsletter worker, by workflow and task mail (#3036), and by form notifications, form autoresponders and automation email (#3051). A job whose recipient is listed completes without sending. No retention: a row stays until an admin removes it, on `/editor/mail` for the instance list or on the site's `/editor/site-mail`. Erasing an account deletes the rows for the address it held, on both lists and every site, matched case-insensitively (#3036; step 17 of erasure under [Subject-rights workflows](#subject-rights-workflows)). An account erased before that release keeps its rows, which an admin removes by hand. Purged by the staging scrub. |
 | Fediverse followers | `federation_followers` | Yes | One row per remote account following a site (#491): its actor URI, its inbox and shared inbox URIs, when it followed and its delivery counters. An actor URI names a person on another server. Removed when that account sends `Undo{Follow}`, when an admin blocks it or its instance, and after 12 deliveries to it fail in a row; at most 50,000 per site. Published only as a count (`GET /actor/followers`). Not touched by erasure: a follower is not an account here. Purged by the staging scrub. The block list (`federation_blocks`: an actor URI or a host, and a reason) is moderation data and is kept by the scrub. See [ActivityPub federation](federation.md#delivery). |
 | Fediverse delivery log | `federation_deliveries` | Pseudonymous | One row per activity per distinct inbox (#2753; followers on an instance with a shared inbox share one row): the inbox URI, the follower it was for when only one follower used that inbox, the activity as sent (published content), the document's id, the state, the attempts and the last error. Deleted 30 days after it was written (fixed). Not touched by erasure. Purged by the staging scrub. |
 | Webhook delivery log | `webhook_deliveries` | Yes | One row per delivery: the event, a snapshot of the endpoint URL, and the **payload as sent**, which for `form.submitted` is the submission, for `membership.*` the member's email address and user id, and for `security.*` user ids and an IP network or address (see [Webhooks](#webhooks-opt-in-per-endpoint)). Deleted 30 days after it was written; the window is `config :kiln_cms, :webhooks, delivery_retention_days:`, read at compile time, so changing it needs a rebuild. A failed retraction (#1926) is kept, and its payload is cut to the document's identity at the same age. No row can be deleted before then ([#2994](https://github.com/The-Verscienta/kiln_cms/issues/2994)), and erasure does not rewrite the log. Purged by the staging scrub. |
+| Read-back checks | `readback_checks`, `readback_targets` | No | What a consumer's page showed Kiln after a webhook (#3951). A target is the page address template an admin approved. A check has the document's id and type, the page's address (with its slug), the revision expected, and for each look the time, the HTTP status, a reason from a fixed list and the revision shown. Never the page's content, a header or a visitor. Admin-only; no person can write a check. See [Read-back checks](#read-back-checks-opt-in-per-page-address). |
 | Queued jobs | `oban_jobs` | Yes (transient) | A background job's args, mostly ids. Account mail (sign-in links, password resets, second-factor and security notices, registration mail) carries the recipient's address in the clear, the id of the account it is for, and the message sealed until the job finishes. Form mail and workflow and task mail queued by this release carry ids only; jobs queued by an earlier release can carry the form data (no longer read: cancelled, #3445), or the address, title, actor name and excerpt or note. Automation jobs carry the event's document, sealed. Oban's Pruner deletes a row 7 days after the job finishes. Private keys are dropped when the job finishes and by a daily scrub, and erasure withholds the account's mail still waiting to run (its address and message removed) and strips the address from finished mail jobs. Purged by the staging scrub. See [Job args retention](#job-args-retention). |
 | Entitlement audit trail | `billing_membership_events` | Pseudonymous | Status transitions and the audience delta, with the causing provider event id (none for a transition the hourly reconcile applied, whose `metadata` says `{"source": "reconcile"}`, #3304). `actor_id` nulled on erasure. |
 | Recorded payment webhooks | `billing_webhook_events` | Yes (transient) | The provider's full event payload, which can carry a customer email, name and amounts. A settled event (`processed` or `ignored`) is deleted 30 days after it was received (`KILN_BILLING_WEBHOOK_EVENT_RETENTION_DAYS`, at least 7; daily, `KILN_BILLING_WEBHOOK_PURGE_CRON`, #3303). An unsettled or given-up event is kept until an operator resolves it. Also deleted by the staging scrub. |
@@ -150,6 +153,25 @@ trail and its exports, notices and logs show them masked
 
 - **Disable:** delete the webhook endpoint(s) in `/editor/webhooks` (admin only).
   No endpoints configured ⇒ nothing is sent.
+
+### Read-back checks (opt-in, per page address)
+
+When an admin approves a page address under an endpoint's **Page checks**, Kiln
+requests that public page after each webhook the endpoint answers, to see
+whether the change is there
+([how it works](webhooks.md#check-that-the-page-really-changed)). The host sees
+the server's IP address, the user agent `KilnCMS-ReadBack` and the page's
+address, which holds the document's slug or id and its locale. **No content, personal
+data, cookie or credential is sent.** The request is a plain `GET`, made for up
+to 11 looks per change over about two hours, through the same SSRF guard as webhooks.
+
+Kiln keeps the result, never the page's content: see *Read-back checks* under
+[What personal data we store](#what-personal-data-we-store) and
+*Retention & automated purge*. Members-only and passphrase-locked
+documents are not checked.
+
+- **Disable:** press **Switch off** or **Remove** on the address in
+  `/editor/webhooks` (admin only). No address approved ⇒ nothing is requested.
 
 ### Form redirects (opt-in, per form)
 
@@ -296,10 +318,11 @@ Each event re-checks its own rule and no other. Being removed from a site
 stops a review request, but not a comment notice to someone still on the
 thread, a notice to the content's author, or task mail to the assignee
 ([#3048](https://github.com/The-Verscienta/kiln_cms/issues/3048)). Someone
-removed from the only site they belonged to has no membership left. The
+removed from the only site they belonged to has no membership left, or a
+rejected one that grants nothing when the default site requires approval. The
 mention roster reads such an account the way every other permission does
-(`KilnCMS.Accounts.Scoping.effective_tier/2`): it counts on the default site
-only, so on any other site a queued mention to them is not sent, unless they
+(`KilnCMS.Accounts.Scoping.effective_tier/2`): one with no membership counts
+on the default site only, so on any other site a queued mention to them is not sent, unless they
 wrote the content or are on its thread
 ([#3047](https://github.com/The-Verscienta/kiln_cms/issues/3047)). A platform
 admin with no membership is on every site's roster.
@@ -377,6 +400,7 @@ default and run `:prune_expired` ([policy matrix](policy-matrix.md)).
 | Spam form submissions | 30 days since the submission arrived | `FormSubmission` `:prune_spam` (`35 3 * * *`) | `config :kiln_cms, :forms, spam_retention_days: 30` (compile-time) |
 | Form submissions, every status (#2265) | kept forever unless set: the form's own `retention_days`, else the site default (`FormRetentionSettings`), counted from when the submission arrived | `KilnCMS.Forms.RetentionWorker`, an Oban worker running `FormSubmission` `:prune_expired` for each form of each site (`40 3 * * *`), 1,000 rows per transaction (#3813) | per form on its **General** tab and per site on **Forms → Form settings**; the schedule is `KILN_FORM_RETENTION_CRON` (`false` turns it off) |
 | Webhook delivery log | 30 days since the delivery was written; a failed retraction is kept | `WebhookDelivery` `:prune_deliveries` (`20 3 * * *`) | `config :kiln_cms, :webhooks, delivery_retention_days: 30` (compile-time) |
+| Read-back checks | 90 days since the change; kept longer: the newest check that saw each document at its address, and what later contradicts it | `ReadbackCheck` `:prune_readback_checks` (`40 3 * * *`) | `config :kiln_cms, :readback, retention_days: 90` (compile-time) |
 | Payload of a kept failed retraction | cut to the document's identity 30 days after the delivery was written | `WebhookDelivery` `:scrub_retraction_payloads` (`25 3 * * *`) | the same `delivery_retention_days` |
 | Fediverse delivery log | 30 days since the delivery was written | `Federation.Delivery` `:prune_deliveries` (`40 3 * * *`) | — (fixed) |
 | Rate-limit and sign-in counters | the counter's window (one minute to six hours); a failed-sign-in tally one hour longer | `ThrottleCounter` `:prune` (`*/5 * * * *`) | — (fixed by each budget's window) |
@@ -701,8 +725,11 @@ any status (`active`, `pending` or `rejected`): a registration waiting for
 approval, or a rejected one that was kept, is data about the person too. Each
 entry has `org_id`, `site` (the site's name), `status`, `role`,
 `granted_role`, `granted_role_expires_at`, `audiences`, `editable_types`,
-`readable_types`, `field_grants`, `field_read_grants`, `inserted_at` and
-`decided_at`, oldest first. A membership's custom role is not in the export
+`readable_types`, `field_grants`, `field_read_grants`, `inserted_at`,
+`decided_at` and `expired_at`, oldest first. `expired_at` is when the site's
+[registration expiry](account-administration.md#turn-away-unconfirmed-registrations-automatically)
+turned the registration away (#2515), and `null` on every other row,
+including once the registration is re-queued or approved. A membership's custom role is not in the export
 yet. The memberships are read as the account itself, since its own rows are
 the only ones it may read; if that read fails, the section is `[]` and the
 failure is logged as an error. If the site names can't be read, the rows
@@ -836,7 +863,8 @@ platform role (`User.:grant_temporary_role`, #3010); removing the membership
 still works. A document whose `:user` custom field names the erased person is
 refused with "must be a person on this site" on its next save that changes
 its custom fields, as for someone removed from the site; pick another person
-or clear the field.
+or clear the field. A field that holds several people keeps the erased person
+in the list, shown as *Unavailable*, and is not refused.
 
 Erasure works on an account, and an invitation is not one: an invitation to
 the person's address is left as it is. To remove one, revoke it on **Team**
@@ -844,7 +872,8 @@ the person's address is left as it is. To remove one, revoke it on **Team**
 site, or let it expire and be pruned. An invitation the erased user *sent*
 keeps pointing at their (now anonymous) account: an admin-tier one can no
 longer be accepted, and none of them raises a member who already holds a lower
-tier (#2451).
+tier (#2451), unless that member signed up by themselves and no admin has
+changed their tier since.
 
 Newsletter subscriptions follow the same rule: erasure deletes the rows linked
 to the account (step 14), and a row at the same address that was never linked
@@ -1105,6 +1134,8 @@ the origin. For a funnel goal the goal page is the funnel's *final step*.
 
 - [ ] Reviewed configured webhook endpoints (`/editor/webhooks`), Slack-format
       ones included: their messages live in the chat workspace.
+- [ ] Reviewed the page addresses approved for read-back checks (**Page checks**,
+      `/editor/webhooks`).
 - [ ] Reviewed the other sites forms may redirect to
       (`/editor/forms/settings`) and checked what those sites collect
       ([Form redirects](#form-redirects-opt-in-per-form)).

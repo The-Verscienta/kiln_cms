@@ -294,6 +294,7 @@ defmodule KilnCMSWeb.FieldDefinitionLiveTest do
     |> form("#edit-field-#{field.id}", field_definition: %{field_type: "string"})
     |> render_submit()
 
+    render_async(lv, 2_000)
     refute CMS.get_field_definition!(field.id, authorize?: false).deliver_plain
   end
 
@@ -443,6 +444,8 @@ defmodule KilnCMSWeb.FieldDefinitionLiveTest do
     lv
     |> form("#edit-field-#{field.id}", field_definition: %{field_type: "integer"})
     |> render_submit()
+
+    render_async(lv, 2_000)
 
     refute CMS.get_field_definition!(field.id, authorize?: false).deliver_llm
   end
@@ -1346,6 +1349,8 @@ defmodule KilnCMSWeb.FieldDefinitionLiveTest do
       |> form("#edit-field-#{field.id}", field_definition: %{field_type: "string"})
       |> render_submit()
 
+      render_async(lv, 2_000)
+
       saved = CMS.get_field_definition!(field.id, actor: admin)
       assert saved.field_type == :string
       assert saved.options == []
@@ -1531,6 +1536,8 @@ defmodule KilnCMSWeb.FieldDefinitionLiveTest do
       lv
       |> form("#edit-field-#{field.id}", field_definition: %{field_type: "media"})
       |> render_submit()
+
+      render_async(lv, 2_000)
 
       saved = CMS.get_field_definition!(field.id, actor: admin)
       assert saved.field_type == :media
@@ -2456,6 +2463,8 @@ defmodule KilnCMSWeb.FieldDefinitionLiveTest do
       )
       |> render_submit()
 
+      render_async(lv, 2_000)
+
       field = CMS.get_field_definition!(field.id, authorize?: false)
       assert field.field_type == :integer
       assert field.validation == %{"unique" => true}
@@ -2466,6 +2475,8 @@ defmodule KilnCMSWeb.FieldDefinitionLiveTest do
       lv
       |> form("#edit-field-#{field.id}", field_definition: %{field_type: "boolean"})
       |> render_submit()
+
+      render_async(lv, 2_000)
 
       assert CMS.get_field_definition!(field.id, authorize?: false).validation == %{}
     end
@@ -3034,6 +3045,7 @@ defmodule KilnCMSWeb.FieldDefinitionLiveTest do
         }
       })
 
+      render_async(lv, 2_000)
       saved = CMS.get_field_definition!(field.id, authorize?: false)
       assert saved.field_type == :text
       assert saved.widget == nil
@@ -3143,7 +3155,7 @@ defmodule KilnCMSWeb.FieldDefinitionLiveTest do
                "Saving keeps only the first item of each list already filled in."
     end
 
-    test "retyping a list into another list says the items are kept, not narrowed", %{
+    test "retyping a list into another list does not warn that it narrows", %{
       conn: conn
     } do
       admin = authed_user(:admin)
@@ -3167,7 +3179,6 @@ defmodule KilnCMSWeb.FieldDefinitionLiveTest do
       |> form("#edit-field-#{field.id}", field_definition: %{field_type: "date"})
       |> render_change()
 
-      assert has_element?(lv, "#edit-field-multiple-#{field.id}-retyped")
       refute has_element?(lv, "#edit-field-multiple-#{field.id}-narrowing")
 
       # Retyped to a type that holds no list, the list narrows.
@@ -3176,7 +3187,6 @@ defmodule KilnCMSWeb.FieldDefinitionLiveTest do
       |> render_change()
 
       assert has_element?(lv, "#edit-field-multiple-#{field.id}-narrowing")
-      refute has_element?(lv, "#edit-field-multiple-#{field.id}-retyped")
     end
 
     test "making a field a list warns when a formula reads it", %{conn: conn} do
@@ -3372,6 +3382,8 @@ defmodule KilnCMSWeb.FieldDefinitionLiveTest do
         lv
         |> form("#link-field-form-#{image.id}", link_field: params)
         |> render_submit()
+
+        render_async(lv, 2_000)
 
         CMS.get_field_definition!(image.id, authorize?: false)
       end

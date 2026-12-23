@@ -196,6 +196,19 @@ defmodule KilnCMS.CMS.FieldSyncTest do
       assert {:ok, _json} = Jason.encode(doc)
     end
 
+    # `FieldSyncVersionTest` pins `document_owner_keys/0` (#2882); this keeps
+    # that list honest about what the export writes.
+    test "an owner entry carries only the document's owner keys", %{admin: admin} do
+      model!(admin)
+
+      for owner <- export!(admin)["owners"] do
+        assert Map.keys(owner) -- FieldSync.document_owner_keys() == [], inspect(owner["type"])
+      end
+
+      dynamic = Enum.find(export!(admin)["owners"], &(&1["kind"] == "dynamic"))
+      assert Enum.sort(Map.keys(dynamic)) == FieldSync.document_owner_keys()
+    end
+
     test "leaves out a layout no field of its owner carries", %{admin: admin} do
       model!(admin)
       # Left behind by a renamed section, on a type with fields and on one
@@ -538,6 +551,67 @@ defmodule KilnCMS.CMS.FieldSyncTest do
     end
   end
 
+  # A group sub-field's widget (#2673) travels with its group like any other
+  # attribute of the row.
+  describe "a sub-field's editor widget (#2673)" do
+    defp group_with_widget!(admin) do
+      group = field!(admin, %{name: "doses", label: "Doses", field_type: :group, multiple: true})
+
+      field!(admin, %{
+        content_type: nil,
+        group_of_id: group.id,
+        name: "unit",
+        label: "Unit",
+        field_type: :select,
+        options: ["g", "mg"],
+        widget: "buttons"
+      })
+    end
+
+    defp with_unit(doc, fun),
+      do:
+        update_in(
+          doc,
+          ["owners", Access.all(), "fields", Access.filter(&(&1["name"] == "doses"))],
+          fn doses -> Map.update!(doses, "group_fields", &Enum.map(&1, fun)) end
+        )
+
+    test "round-trips into an empty site, then is idempotent", %{admin: admin} do
+      group_with_widget!(admin)
+      doc = export!(admin)
+      post = owner(doc, "compiled", "post")
+      doses = Enum.find(post["fields"], &(&1["name"] == "doses"))
+      assert [%{"name" => "unit", "widget" => "buttons"}] = doses["group_fields"]
+
+      wipe!(admin)
+      assert {:ok, %{applied?: true}} = apply!(doc, admin)
+      assert export!(admin) == doc
+
+      assert {:ok, again} = apply!(doc, admin)
+      assert Map.keys(again.counts) == [:unchanged]
+    end
+
+    test "a changed sub-field widget imports as an update", %{admin: admin} do
+      group_with_widget!(admin)
+      doc = export!(admin) |> with_unit(&Map.put(&1, "widget", "radios"))
+
+      assert {:ok, report} = apply!(doc, admin)
+
+      assert [%{changes: %{"widget" => {"buttons", "radios"}}}] =
+               Enum.filter(report.ops, &(&1.op == :update))
+    end
+
+    test "a widget the sub-field's row can't draw is refused", %{admin: admin} do
+      group_with_widget!(admin)
+      doc = export!(admin) |> with_unit(&Map.put(&1, "widget", "checkboxes"))
+
+      assert {:error, %{errors: [%{messages: messages}]}} =
+               FieldSync.import_doc(doc, actor: admin)
+
+      assert Enum.any?(messages, &(&1 =~ "checkboxes"))
+    end
+  end
+
   describe "number options (#2432)" do
     defp options_field!(admin) do
       field!(admin, %{
@@ -673,7 +747,7 @@ defmodule KilnCMS.CMS.FieldSyncTest do
       refute Enum.any?(CMS.field_definitions_for!(:post, actor: admin), &(&1.name == "rating"))
     end
 
-    test "a type change over stored values is blocked; an empty field retypes freely", %{
+    test "a type change that loses stored values is blocked; an empty field retypes freely", %{
       admin: admin
     } do
       model!(admin)
@@ -684,7 +758,7 @@ defmodule KilnCMS.CMS.FieldSyncTest do
         update_in(doc, ["owners", Access.all(), "fields", Access.all()], fn f ->
           cond do
             f["name"] == "rating" ->
-              %{f | "field_type" => "string", "validation" => %{}}
+              %{f | "field_type" => "date", "validation" => %{}}
 
             f["name"] == "fs_secret" ->
               %{f | "field_type" => "text", "private" => false, "localization" => "localized"}

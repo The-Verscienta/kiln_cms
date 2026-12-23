@@ -309,10 +309,16 @@ defmodule KilnCMS.Webhooks do
       the whole published corpus re-rendered is not an edit for automation
       or federation, and a CDN purge per document would empty the cache for
       the length of the sweep.
+    * `:transition` (default `nil`) — what the action did to the document
+      (`KilnCMS.Readback.transition/3`), for the read-back checks of the
+      endpoints that have an approved target (#3951). Nil opens none.
+    * `:live` (default `nil`) — on a withdrawal, the row the document was live
+      as (`KilnCMS.CMS.Changes.FoldWorkingCopy.live_row/1`), for IndexNow: the
+      row it left behind may name an address that was never served.
   """
   @spec dispatch(String.t(), map(), Ash.ToTenant.t() | nil, keyword()) :: :ok
   def dispatch(event, payload, org \\ KilnCMS.Accounts.default_org_id(), opts \\ []) do
-    fan_out(event, payload, org, Keyword.get(opts, :withdraws, true))
+    fan_out(event, payload, org, Keyword.get(opts, :withdraws, true), opts[:transition])
     full? = Keyword.get(opts, :announce, :full) == :full
 
     # A taxonomy event (#1965) is for webhook receivers and the CDN only: its
@@ -324,7 +330,13 @@ defmodule KilnCMS.Webhooks do
       # IndexNow (#2257): tell search engines a public URL changed. Not for a
       # re-fire sweep (`:delivery`), which would submit the whole site.
       # Enqueue-only and non-raising, like the consumers above.
-      KilnCMS.IndexNow.handle_event(event, payload, org, Keyword.get(opts, :withdraws, true))
+      KilnCMS.IndexNow.handle_event(
+        event,
+        payload,
+        org,
+        Keyword.get(opts, :withdraws, true),
+        opts[:live]
+      )
     end
 
     # The optional CDN purge (`KILN_CDN_PURGE_URL`) is the fourth consumer: a
@@ -447,7 +459,7 @@ defmodule KilnCMS.Webhooks do
   # the publish committed (`NotifyWebhooks` is an `after_transaction` hook),
   # where a raise would report a publish that happened as one that failed, and
   # would skip automation, federation and the CDN purge as well.
-  defp fan_out(event, payload, org, withdraws?) do
+  defp fan_out(event, payload, org, withdraws?, transition) do
     retraction? = withdraws? and retraction?(event)
 
     # The query narrows to the candidates; `receives?/3` decides, the same
@@ -476,7 +488,12 @@ defmodule KilnCMS.Webhooks do
       propagation = KilnCMS.Propagation.open(event, payload, org, withdraws?, length(endpoints))
       propagation_id = propagation && propagation.id
 
-      Enum.each(endpoints, &enqueue(&1, event, payload, org, withdraws?, propagation_id))
+      deliveries =
+        Enum.map(endpoints, &enqueue(&1, event, payload, org, withdraws?, propagation_id))
+
+      # The read-back checks (#3951), after every delivery is enqueued: they
+      # hold nothing up, and a failure in them is logged, never raised.
+      KilnCMS.Readback.open(event, transition, org, deliveries, propagation_id)
     end)
   rescue
     error in Ash.Error.Forbidden ->

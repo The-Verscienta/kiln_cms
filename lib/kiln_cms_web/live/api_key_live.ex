@@ -22,12 +22,22 @@ defmodule KilnCMSWeb.ApiKeyLive do
   /api/keys/rotate`). The list shows each key's window and where it came from,
   and a key retired by rotation reads "Rotated", not "Revoked".
 
+  Any key may be bound to its own **networks** at mint (#2494): the IPv4 and
+  IPv6 addresses and ranges it may be used from, one per line, with the admin
+  allowlist's rules. Empty (the default) means anywhere; never changed after.
+  From elsewhere the key is refused as an invalid key
+  (`KilnCMS.Security.ApiKeyNetwork`). The list marks a bound key with how many
+  networks it has.
+
   A key whose scope this release does not know (minted by a newer release,
   #2604) lists as "Unrecognized scope" and "Not accepted": it does not sign in
   here, would sign in again on a release that knows the scope, and can be
   revoked like any other.
   """
   use KilnCMSWeb, :live_view
+
+  # Closes the page when a temporary platform role ends.
+  on_mount {KilnCMSWeb.RoleExpiry, :platform}
 
   alias KilnCMS.Accounts
   alias KilnCMS.Types.UnknownAtom
@@ -80,7 +90,8 @@ defmodule KilnCMSWeb.ApiKeyLive do
     attrs = %{
       access: access,
       rotatable_until: rotatable_until(params["rotate_days"], access),
-      live_writes: live_writes(params["live_writes"], access)
+      live_writes: live_writes(params["live_writes"], access),
+      allowed_cidrs: networks(params["allowed_cidrs"])
     }
 
     case Accounts.mint_api_key(user_id, String.trim(name), expires_at, attrs,
@@ -95,19 +106,8 @@ defmodule KilnCMSWeb.ApiKeyLive do
          |> load_keys()
          |> put_flash(:info, gettext("API key created — copy it now, it won't be shown again."))}
 
-      {:error, _error} when access == :draft_write ->
-        {:noreply,
-         put_flash(
-           socket,
-           :error,
-           gettext(
-             "Couldn't create that key. A drafts-only key needs a name and an owner who is not an editor or admin."
-           )
-         )}
-
-      {:error, _error} ->
-        {:noreply,
-         put_flash(socket, :error, gettext("Couldn't create that key. Give it a name."))}
+      {:error, error} ->
+        {:noreply, put_flash(socket, :error, mint_error(error, access))}
     end
   end
 
@@ -143,6 +143,57 @@ defmodule KilnCMSWeb.ApiKeyLive do
 
     {:noreply, socket}
   end
+
+  # The key's networks (#2494), as typed: one per line (commas and spaces
+  # separate too). The mint normalises and checks each entry.
+  defp networks(text) when is_binary(text),
+    do: text |> String.split(["\n", "\r", ",", " ", "\t"], trim: true) |> Enum.reject(&(&1 == ""))
+
+  defp networks(_none), do: []
+
+  # A refused entry is named (the resource's fixed templates, matched here to
+  # translated sentences); anything else is the generic message for the scope.
+  defp mint_error(error, access) do
+    errors = error |> Ash.Error.to_error_class() |> Map.get(:errors, [])
+
+    case for(%{field: :allowed_cidrs} = e <- errors, do: network_error(e)) do
+      [] -> generic_mint_error(access)
+      messages -> messages |> Enum.uniq() |> Enum.join(" ")
+    end
+  end
+
+  defp network_error(error) do
+    vars = Map.new(Map.get(error, :vars) || [])
+
+    case Map.get(error, :message) do
+      "%{entry} is not an IP address or range" ->
+        gettext("%{entry} is not an IP address or range.", entry: vars[:entry])
+
+      "%{entry} is too broad" ->
+        gettext("%{entry} is too broad: use at least /8 for IPv4 or /16 for IPv6.",
+          entry: vars[:entry]
+        )
+
+      "%{entry} includes loopback" ->
+        gettext("%{entry} includes loopback (127.0.0.0/8 or ::1), which can't be listed.",
+          entry: vars[:entry]
+        )
+
+      "at most %{max} entries" ->
+        gettext("A key can be limited to at most %{max} networks.", max: vars[:max])
+
+      _other ->
+        gettext("Check the key's networks.")
+    end
+  end
+
+  defp generic_mint_error(:draft_write),
+    do:
+      gettext(
+        "Couldn't create that key. A drafts-only key needs a name and an owner who is not an editor or admin."
+      )
+
+  defp generic_mint_error(_access), do: gettext("Couldn't create that key. Give it a name.")
 
   defp assign_users(socket, actor) do
     users = Accounts.list_users!(actor: actor)
@@ -413,6 +464,22 @@ defmodule KilnCMSWeb.ApiKeyLive do
                 )}
               </span>
             </label>
+            <label class="text-sm sm:col-span-2">
+              <span class="mb-1 block font-medium">{gettext("Allowed networks (optional)")}</span>
+              <textarea
+                id="new-api-key-networks"
+                name="allowed_cidrs"
+                rows="3"
+                placeholder="203.0.113.7&#10;198.51.100.0/24"
+                aria-describedby="new-api-key-networks-hint"
+                class="w-full rounded border border-base-content/30 px-2 py-1.5 font-mono text-sm"
+              ></textarea>
+              <span id="new-api-key-networks-hint" class="mt-1 block text-xs text-base-content/70">
+                {gettext(
+                  "One IPv4 or IPv6 address or range per line, such as the server that will call the API. From anywhere else the key is refused as if it were invalid. Leave empty to allow any network. It can't be changed later: mint a new key instead."
+                )}
+              </span>
+            </label>
             <div class="flex items-end">
               <.button type="submit" variant="primary" disabled={@origin_refusal != nil}>
                 {gettext("Create key")}
@@ -480,6 +547,13 @@ defmodule KilnCMSWeb.ApiKeyLive do
                       class="ml-1 rounded bg-warning/15 px-1.5 py-0.5 text-xs font-medium text-warning-ink"
                     >
                       {gettext("Live writes")}
+                    </span>
+                    <span
+                      :if={key.allowed_cidrs != []}
+                      title={Enum.join(key.allowed_cidrs, ", ")}
+                      class="ml-1 rounded bg-base-200 px-1.5 py-0.5 text-xs font-medium text-base-content/70"
+                    >
+                      {ngettext("%{count} network", "%{count} networks", length(key.allowed_cidrs))}
                     </span>
                   </td>
                   <td class="py-2 pr-3">

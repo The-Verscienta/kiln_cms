@@ -702,7 +702,79 @@ defmodule KilnCMSWeb.FormBuilderLiveTest do
       refute html =~ "address is now"
     end
 
-    test "on an inactive form, or without a slug change, the save just says Saved.",
+    # An inactive form with a closed message answers at its address (#2264),
+    # so its rename breaks links as an active form's does (#3894).
+    test "on an inactive form with a closed message, the save names both addresses",
+         %{conn: conn} do
+      {form, [], lv, _html} =
+        builder(conn, authed_user(:admin), %{active: false, closed_message: "Back in May."})
+
+      new = form.slug <> "-new"
+      assert conn |> get("/forms/#{form.slug}") |> html_response(200) =~ "Back in May."
+
+      html = save_general(lv, %{slug: new, active: "false"})
+
+      assert html =~ "Saved. The form&#39;s address is now /forms/#{new}."
+      assert html =~ "use /forms/#{form.slug} no longer work"
+      assert conn |> get("/forms/#{new}") |> html_response(200) =~ "Back in May."
+      assert conn |> get("/forms/#{form.slug}") |> response(404)
+    end
+
+    test "clearing the closed message in the same save names only the old address",
+         %{conn: conn} do
+      # Blank is no message: the save stores nil, and the new address is a 404.
+      for blank <- ["", "  \n "] do
+        {form, [], lv, _html} =
+          builder(conn, authed_user(:admin), %{active: false, closed_message: "Back in May."})
+
+        new = form.slug <> "-new"
+        html = save_general(lv, %{slug: new, active: "false", closed_message: blank})
+
+        assert html =~ "Saved. Links and embed code that use /forms/#{form.slug} no longer work"
+        refute html =~ "address is now"
+        assert conn |> get("/forms/#{new}") |> response(404)
+      end
+    end
+
+    test "activating a form with a closed message in the same save names both addresses",
+         %{conn: conn} do
+      {form, [], lv, _html} =
+        builder(conn, authed_user(:admin), %{active: false, closed_message: "Back in May."})
+
+      new = form.slug <> "-new"
+      html = save_general(lv, %{slug: new, active: "true"})
+
+      assert html =~ "Saved. The form&#39;s address is now /forms/#{new}."
+      assert html =~ "use /forms/#{form.slug} no longer work"
+    end
+
+    test "deactivating a form with a closed message in the same save names both addresses",
+         %{conn: conn} do
+      {form, [], lv, _html} =
+        builder(conn, authed_user(:admin), %{closed_message: "Back in May."})
+
+      new = form.slug <> "-off"
+      html = save_general(lv, %{slug: new, active: "false"})
+
+      assert html =~ "Saved. The form&#39;s address is now /forms/#{new}."
+      assert html =~ "use /forms/#{form.slug} no longer work"
+    end
+
+    test "a form that did not answer before the save breaks no links by gaining an address",
+         %{conn: conn} do
+      # A whitespace-only message is stored as none, so the form had no page.
+      {form, [], lv, _html} =
+        builder(conn, authed_user(:admin), %{active: false, closed_message: "   "})
+
+      assert form.closed_message == nil
+      assert conn |> get("/forms/#{form.slug}") |> response(404)
+
+      html = save_general(lv, %{slug: form.slug <> "-on", active: "true"})
+      assert html =~ "Saved."
+      refute html =~ "no longer work"
+    end
+
+    test "on an inactive form without a closed message, or without a slug change, the save just says Saved.",
          %{conn: conn} do
       {form, [], lv, _html} = builder(conn, authed_user(:admin), %{active: false})
 
@@ -712,6 +784,13 @@ defmodule KilnCMSWeb.FormBuilderLiveTest do
 
       {form, [], lv, _html} = builder(conn, authed_user(:admin))
       html = save_general(lv, %{name: "Renamed", slug: form.slug, active: "true"})
+      assert html =~ "Saved."
+      refute html =~ "no longer work"
+
+      {form, [], lv, _html} =
+        builder(conn, authed_user(:admin), %{active: false, closed_message: "Back in May."})
+
+      html = save_general(lv, %{name: "Renamed", slug: form.slug, active: "false"})
       assert html =~ "Saved."
       refute html =~ "no longer work"
     end

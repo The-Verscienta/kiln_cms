@@ -69,6 +69,8 @@ defmodule KilnCMS.CMS.CustomFieldSerializersTest do
       lib/kiln_cms/cms/preparations/mask_private_fields.ex
       lib/kiln_cms/cms/preparations/mask_unreadable_references.ex
       lib/kiln_cms/cms/preparations/mask_version_fields.ex
+      lib/kiln_cms/cms/preparations/refuse_custom_fields_probe.ex
+      lib/kiln_cms/cms/preparations/returned_records.ex
     ),
     masked_read: ~w(
       lib/kiln_cms/cms/calculations/custom_fields_plain.ex
@@ -93,15 +95,23 @@ defmodule KilnCMS.CMS.CustomFieldSerializersTest do
     write_path: ~w(
       lib/kiln_cms/cms/dynamic_defaults.ex
       lib/kiln_cms/cms/titles.ex
+      lib/kiln_cms/cms/field_retype/place.ex
+      lib/kiln_cms/cms/field_retype/store.ex
+      lib/kiln_cms/cms/field_value_lock.ex
       lib/kiln_cms/cms/flexible_path.ex
+      lib/kiln_cms/cms/hidden_references.ex
       lib/kiln_cms/cms/unique_values.ex
       lib/kiln_cms/cms/changes/apply_custom_fields.ex
       lib/kiln_cms/cms/changes/clear_reference_target.ex
       lib/kiln_cms/cms/changes/derive_title.ex
       lib/kiln_cms/cms/changes/enforce_custom_field_grants.ex
       lib/kiln_cms/cms/changes/enforce_field_grants.ex
+      lib/kiln_cms/cms/changes/fold_working_copy.ex
+      lib/kiln_cms/cms/changes/guard_new_field_values.ex
+      lib/kiln_cms/cms/changes/leave_old_type_fields.ex
       lib/kiln_cms/cms/changes/promote_working_copy.ex
       lib/kiln_cms/cms/changes/record_change_severity.ex
+      lib/kiln_cms/cms/changes/refresh_custom_fields.ex
       lib/kiln_cms/cms/changes/restore_hidden_fields.ex
       lib/kiln_cms/cms/changes/set_next_occurrence.ex
       lib/kiln_cms/cms/changes/set_search_text.ex
@@ -166,6 +176,7 @@ defmodule KilnCMS.CMS.CustomFieldSerializersTest do
       lib/kiln_cms_web/components/content_editor/inspector_components.ex
       lib/kiln_cms_web/components/content_editor/reference_inline.ex
       lib/kiln_cms_web/components/content_editor/reference_picker.ex
+      lib/kiln_cms_web/live/content_editor/card_notice.ex
       lib/kiln_cms_web/live/content_editor/flexible_items.ex
       lib/kiln_cms_web/live/content_editor/group_rows.ex
       lib/kiln_cms_web/live/content_editor/localization.ex

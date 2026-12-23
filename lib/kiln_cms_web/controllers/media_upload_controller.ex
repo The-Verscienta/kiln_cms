@@ -27,8 +27,9 @@ defmodule KilnCMSWeb.MediaUploadController do
     3. `authorize/2` below refuses anyone the create policy would — before a
        single body byte is read, so a read-only key or an anonymous caller
        cannot spool 500 MB to disk only to be told no;
-    4. `parse_upload_body/2` parses the multipart body under the upload
-       limit (`Ingest.max_upload_size/0` plus room for the form fields);
+    4. `parse_upload_body/2` parses the multipart body: files up to the upload
+       limit (`Ingest.max_upload_size/0` and a little over), spooled to disk,
+       and form fields up to 1 MB, which are kept in memory;
     5. `Ingest` applies the tighter per-kind cap once it has sniffed the kind.
 
   The create at the end of the pipeline re-runs the policy — step 3 is an
@@ -40,13 +41,16 @@ defmodule KilnCMSWeb.MediaUploadController do
   alias KilnCMSWeb.{ApiError, MediaUploadJSON, Params}
 
   # Form fields ride in the same body as the file; a megabyte is far more room
-  # than alt text, a caption and a tag list can take.
+  # than alt text, a caption and a tag list can take. The parser keeps them in
+  # memory, so their cap is separate from the file's. The file's has the same
+  # amount of slack, so `Ingest` is what refuses one just over the limit.
   @form_overhead 1_000_000
 
   @upload_parsers Plug.Parsers.init(
                     parsers: [:multipart],
                     pass: ["*/*"],
-                    length: Ingest.max_upload_size() + @form_overhead
+                    length: @form_overhead,
+                    file_length: Ingest.max_upload_size() + @form_overhead
                   )
 
   plug :authorize

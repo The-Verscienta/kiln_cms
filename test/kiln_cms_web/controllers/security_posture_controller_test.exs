@@ -12,6 +12,8 @@ defmodule KilnCMSWeb.SecurityPostureControllerTest do
   """
   use KilnCMSWeb.ConnCase, async: false
 
+  import KilnCMS.AdminAllowlistFixtures
+
   import KilnCMS.OrgFixtures, only: [org: 1]
   import KilnCMS.PostureFixtures
   import KilnCMS.RateLimitHelpers, only: [client_conn: 1, put_limit: 3, restore_limits_on_exit: 0]
@@ -172,7 +174,7 @@ defmodule KilnCMSWeb.SecurityPostureControllerTest do
   end
 
   defp allow!(site, cidrs, saving_from) do
-    CMS.save_site_admin_allowlist!(%{cidrs: cidrs},
+    apply_admin_allowlist!(%{cidrs: cidrs},
       actor: signed_in(site_admin(site)),
       tenant: site.id,
       context: %{client_ip: saving_from}
@@ -431,7 +433,13 @@ defmodule KilnCMSWeb.SecurityPostureControllerTest do
                "bell_recipients" => 2,
                "email_recipients" => 1,
                "subscribed_endpoints" => 0,
-               "uncovered_kinds" => length(KilnCMS.Security.Alerts.site_kinds()) - 1
+               # `registration_pending` is webhook-only (#2515): the bell and
+               # email do not carry it, so it is not among their uncovered
+               # kinds; the registration notice reaches the two standing admins.
+               "uncovered_kinds" => length(KilnCMS.Security.Alerts.site_kinds()) - 2,
+               "webhook_only_kinds" => 1,
+               "registration_notice_recipients" => 2,
+               "unheard_webhook_only_kinds" => 0
              }
 
       for user <- [admin, muted] do

@@ -6,8 +6,13 @@ defmodule KilnCMSWeb.ReferenceInlineGuardsTest do
     * the draft autosave writes the parent only and leaves the cards dirty,
       and a stopped cascade gives a parent with text waiting its autosave
       back (#3251);
-    * a version restore and the lost-update "Reload latest" are refused while
-      a card is dirty (#3254);
+    * a version restore and the lost-update "Reload latest" go ahead when
+      every dirty card's row survives them, and are refused, naming the
+      fields, when one would go (#3254, #3770);
+    * a Save stopped by a card in a hidden field names the field and offers
+      to discard that card's edits (#3770);
+    * a lock takeover, a publish by a peer, and this session's own writes that
+      do not take the lock keep a dirty card too (#3771);
     * the cap of `ReferenceInline.max_open/0` open cards is per form, across
       every `edit_inline` field (#3252);
     * around a running Save cascade: a parent conflict still says how many
@@ -145,6 +150,27 @@ defmodule KilnCMSWeb.ReferenceInlineGuardsTest do
   end
 
   defp assigns(lv), do: :sys.get_state(lv.pid).socket.assigns
+
+  defp refs(pages), do: Enum.map(pages, &%{"id" => &1.id, "type" => "page"})
+
+  # A peer's save of the reference field, over the row as it is now.
+  defp set_refs!(post, field, pages, admin) do
+    CMS.update_post!(
+      CMS.get_post!(post.id, actor: admin),
+      %{custom_fields: %{field => refs(pages)}},
+      actor: admin
+    )
+  end
+
+  defp ref_ids(post, field, admin),
+    do: Enum.map(CMS.get_post!(post.id, actor: admin).custom_fields[field], & &1["id"])
+
+  # The cards answer through their picker, so the strip follows a message or
+  # two later.
+  defp discard_notice(lv) do
+    lv |> element("#card-notice button", "Discard those changes") |> render_click()
+    render(lv)
+  end
 
   defp title_of(page, admin), do: CMS.get_page!(page.id, actor: admin).title
 
@@ -299,7 +325,14 @@ defmodule KilnCMSWeb.ReferenceInlineGuardsTest do
       {post, first}
     end
 
-    test "is refused, and the card keeps its edits", ctx do
+    # A post whose first version lists only `b`, and which lists both now.
+    defp post_gaining_row!(admin, field, a, b) do
+      post = post_with!(admin, %{field => [b]})
+      first = first_version(post, admin)
+      {set_refs!(post, field, [b, a], admin), first}
+    end
+
+    test "goes ahead when the card's row survives, and the card keeps its edits", ctx do
       field!(ctx.admin, "rgd_rst")
       a = page!(ctx.admin)
       {post, first} = post_with_history!(ctx.admin, "rgd_rst", [a])
@@ -308,19 +341,78 @@ defmodule KilnCMSWeb.ReferenceInlineGuardsTest do
       toggle(lv, "rgd_rst", a)
       edit(lv, "rgd_rst", a, %{"title" => "Typed in the card"})
 
+      lv |> element(restore_button(first.id)) |> render_click()
+      html = lv |> element("#confirm-restore") |> render_click()
+
+      assert html =~ "Restored that version."
+      refute has_element?(lv, "#card-notice")
+      assert CMS.get_post!(post.id, actor: ctx.admin).title == "Host"
+      assert card_title(lv, "rgd_rst", a) == ["Typed in the card"]
+      assert Map.has_key?(assigns(lv).inline_dirty, "rgd_rst")
+    end
+
+    test "is refused when the row would go, and goes ahead after Discard", ctx do
+      field!(ctx.admin, "rgd_rst_gone")
+      {a, b} = {page!(ctx.admin), page!(ctx.admin)}
+      {post, first} = post_gaining_row!(ctx.admin, "rgd_rst_gone", a, b)
+      lv = open_editor(build_conn(), ctx.admin, post)
+
+      for page <- [a, b] do
+        toggle(lv, "rgd_rst_gone", page)
+        edit(lv, "rgd_rst_gone", page, %{"title" => "Typed in #{page.id}"})
+      end
+
       html = lv |> element(restore_button(first.id)) |> render_click()
 
       assert html =~ @cards_first
       refute has_element?(lv, "#restore-preview-dialog")
+      assert has_element?(lv, ~s(#card-notice[role="alert"]), "Linked rgd_rst_gone")
+      assert card_title(lv, "rgd_rst_gone", a) == ["Typed in #{a.id}"]
 
-      # A confirm sent anyway (a preview drawn before the card was edited, or a
-      # forged event) is refused the same way.
+      discard_notice(lv)
+
+      # Only the card that would have gone is discarded.
+      refute has_element?(lv, "#card-notice")
+      assert card_title(lv, "rgd_rst_gone", a) == [a.title]
+      assert card_title(lv, "rgd_rst_gone", b) == ["Typed in #{b.id}"]
+
+      lv |> element(restore_button(first.id)) |> render_click()
+      assert lv |> element("#confirm-restore") |> render_click() =~ "Restored that version."
+      refute has_element?(lv, "#cf-ref-rgd_rst_gone-#{a.id}")
+      assert card_title(lv, "rgd_rst_gone", b) == ["Typed in #{b.id}"]
+    end
+
+    test "a card edited after the preview stops the confirm", ctx do
+      field!(ctx.admin, "rgd_rst_late")
+      {a, b} = {page!(ctx.admin), page!(ctx.admin)}
+      {post, first} = post_gaining_row!(ctx.admin, "rgd_rst_late", a, b)
+      lv = open_editor(build_conn(), ctx.admin, post)
+      toggle(lv, "rgd_rst_late", a)
+
+      lv |> element(restore_button(first.id)) |> render_click()
+      assert has_element?(lv, "#restore-preview-dialog")
+      edit(lv, "rgd_rst_late", a, %{"title" => "Typed late"})
+
       html = render_click(lv, "confirm_restore", %{"version_id" => first.id})
-      assert html =~ @cards_first
 
-      assert CMS.get_post!(post.id, actor: ctx.admin).title == "Host revised"
-      assert card_title(lv, "rgd_rst", a) == ["Typed in the card"]
-      assert Map.has_key?(assigns(lv).inline_dirty, "rgd_rst")
+      assert html =~ @cards_first
+      refute has_element?(lv, "#restore-preview-dialog")
+      assert has_element?(lv, "#card-notice", "Linked rgd_rst_late")
+      assert ref_ids(post, "rgd_rst_late", ctx.admin) == [b.id, a.id]
+      assert card_title(lv, "rgd_rst_late", a) == ["Typed late"]
+    end
+
+    test "is refused while a Save cascade runs", ctx do
+      field!(ctx.admin, "rgd_rst_casc")
+      a = page!(ctx.admin)
+      {post, first} = post_with_history!(ctx.admin, "rgd_rst_casc", [a])
+      lv = open_editor(build_conn(), ctx.admin, post)
+      running_cascade!(lv, {:save, %{}})
+
+      html = render_click(lv, "restore", %{"version_id" => first.id})
+
+      assert html =~ "Still saving the related records."
+      refute has_element?(lv, "#restore-preview-dialog")
     end
 
     test "goes ahead once the card is discarded; a clean open card stays open", ctx do
@@ -362,7 +454,7 @@ defmodule KilnCMSWeb.ReferenceInlineGuardsTest do
     defp reload_latest(lv),
       do: lv |> element("#edit-conflict button", "Reload latest") |> render_click()
 
-    test "is refused, and the card keeps its edits", ctx do
+    test "goes ahead when the card's row survives, and the card keeps its edits", ctx do
       field!(ctx.admin, "rgd_rl")
       a = page!(ctx.admin)
       {_post, lv} = conflicted!(ctx, "rgd_rl", [a])
@@ -370,9 +462,41 @@ defmodule KilnCMSWeb.ReferenceInlineGuardsTest do
       toggle(lv, "rgd_rl", a)
       edit(lv, "rgd_rl", a, %{"title" => "Typed in the card"})
 
+      assert reload_latest(lv) =~ "Reloaded the latest version."
+      refute assigns(lv).conflict
+      assert has_element?(lv, ~s(input[name="form[title]"][value="Theirs"]))
+      assert card_title(lv, "rgd_rl", a) == ["Typed in the card"]
+      assert Map.has_key?(assigns(lv).inline_dirty, "rgd_rl")
+    end
+
+    test "is refused when the row went, and goes ahead after Discard", ctx do
+      field!(ctx.admin, "rgd_rl_gone")
+      a = page!(ctx.admin)
+      {post, lv} = conflicted!(ctx, "rgd_rl_gone", [a])
+      set_refs!(post, "rgd_rl_gone", [], ctx.admin)
+
+      toggle(lv, "rgd_rl_gone", a)
+      edit(lv, "rgd_rl_gone", a, %{"title" => "Typed in the card"})
+
       assert reload_latest(lv) =~ @cards_first
       assert assigns(lv).conflict
-      assert card_title(lv, "rgd_rl", a) == ["Typed in the card"]
+      assert has_element?(lv, "#card-notice", "Linked rgd_rl_gone")
+      assert card_title(lv, "rgd_rl_gone", a) == ["Typed in the card"]
+
+      discard_notice(lv)
+      assert reload_latest(lv) =~ "Reloaded the latest version."
+      refute has_element?(lv, "#cf-ref-rgd_rl_gone-#{a.id}")
+      assert title_of(a, ctx.admin) == a.title
+    end
+
+    test "is refused while a Save cascade runs", ctx do
+      field!(ctx.admin, "rgd_rl_casc")
+      a = page!(ctx.admin)
+      {_post, lv} = conflicted!(ctx, "rgd_rl_casc", [a])
+      running_cascade!(lv, {:save, %{}})
+
+      assert reload_latest(lv) =~ "Still saving the related records."
+      assert assigns(lv).conflict
     end
 
     test "goes ahead once the card is saved; a clean open card stays open", ctx do
@@ -391,6 +515,544 @@ defmodule KilnCMSWeb.ReferenceInlineGuardsTest do
       refute assigns(lv).conflict
       assert open?(lv, "rgd_rl_ok", a)
       assert card_title(lv, "rgd_rl_ok", a) == ["Card saved"]
+    end
+  end
+
+  # ── #3770: a card nobody can see ───────────────────────────────────────────
+
+  describe "a dirty card in a field its condition hides (#3770)" do
+    # `field` shows only while `switch` is "on".
+    defp hideable!(admin, field) do
+      switch = "#{field}_sw"
+
+      CMS.create_field_definition!(
+        %{content_type: :post, name: switch, label: "Switch", field_type: :string},
+        actor: admin
+      )
+
+      field!(admin, field, %{
+        visible_when: %{"field" => switch, "op" => "eq", "value" => "on"}
+      })
+
+      switch
+    end
+
+    defp hideable_post!(admin, field, pages) do
+      switch = hideable!(admin, field)
+
+      post =
+        CMS.create_post!(
+          %{
+            title: "Host",
+            slug: "rgd-#{uniq()}",
+            custom_fields: %{field => refs(pages), switch => "on"}
+          },
+          actor: admin
+        )
+
+      {post, switch}
+    end
+
+    defp hide(lv, switch) do
+      lv
+      |> form("#post-editor")
+      |> render_change(%{"form" => %{"custom_fields" => %{switch => "off"}}})
+    end
+
+    defp hidden?(lv, field), do: has_element?(lv, ~s(#cf-cond-#{field}[aria-hidden="true"]))
+
+    test "does not stop a restore that keeps its row", ctx do
+      a = page!(ctx.admin)
+      {post, switch} = hideable_post!(ctx.admin, "rgd_hid", [a])
+      first = first_version(post, ctx.admin)
+      post = CMS.update_post!(post, %{title: "Host revised"}, actor: ctx.admin)
+      lv = open_editor(build_conn(), ctx.admin, post)
+
+      toggle(lv, "rgd_hid", a)
+      edit(lv, "rgd_hid", a, %{"title" => "Typed, then hidden"})
+      hide(lv, switch)
+      assert hidden?(lv, "rgd_hid")
+
+      lv |> element(restore_button(first.id)) |> render_click()
+      assert lv |> element("#confirm-restore") |> render_click() =~ "Restored that version."
+
+      refute hidden?(lv, "rgd_hid")
+      assert card_title(lv, "rgd_hid", a) == ["Typed, then hidden"]
+    end
+
+    test "stops a restore that drops its row, by the field's name", ctx do
+      a = page!(ctx.admin)
+      {post, switch} = hideable_post!(ctx.admin, "rgd_hid_gone", [])
+      first = first_version(post, ctx.admin)
+      post = set_refs!(post, "rgd_hid_gone", [a], ctx.admin)
+      lv = open_editor(build_conn(), ctx.admin, post)
+
+      toggle(lv, "rgd_hid_gone", a)
+      edit(lv, "rgd_hid_gone", a, %{"title" => "Typed, then hidden"})
+      hide(lv, switch)
+      assert hidden?(lv, "rgd_hid_gone")
+
+      lv |> element(restore_button(first.id)) |> render_click()
+      assert has_element?(lv, "#card-notice", "Linked rgd_hid_gone")
+
+      discard_notice(lv)
+      lv |> element(restore_button(first.id)) |> render_click()
+      assert lv |> element("#confirm-restore") |> render_click() =~ "Restored that version."
+    end
+
+    test "an invalid one: Save names the field, and Discard lets it through", ctx do
+      a = page!(ctx.admin, %{title: "Child before"})
+      {post, switch} = hideable_post!(ctx.admin, "rgd_hid_bad", [a])
+      lv = open_editor(build_conn(), ctx.admin, post)
+
+      toggle(lv, "rgd_hid_bad", a)
+      edit(lv, "rgd_hid_bad", a, %{"title" => ""})
+      hide(lv, switch)
+
+      lv |> form("#post-editor", form: %{title: "Host saved"}) |> render_submit()
+      settle(lv)
+
+      assert error_flash(lv) =~ "“Linked rgd_hid_bad”, which is hidden right now"
+      refute error_flash(lv) =~ "below"
+      assert has_element?(lv, "#card-notice", "Linked rgd_hid_bad")
+      assert CMS.get_post!(post.id, actor: ctx.admin).title == "Host"
+
+      discard_notice(lv)
+      refute has_element?(lv, "#card-notice")
+
+      lv |> form("#post-editor", form: %{title: "Host saved"}) |> render_submit()
+      settle(lv)
+      assert CMS.get_post!(post.id, actor: ctx.admin).title == "Host saved"
+      assert title_of(a, ctx.admin) == "Child before"
+    end
+
+    test "one changed elsewhere is read again by Discard", ctx do
+      a = page!(ctx.admin)
+      {post, switch} = hideable_post!(ctx.admin, "rgd_hid_old", [a])
+      lv = open_editor(build_conn(), ctx.admin, post)
+
+      toggle(lv, "rgd_hid_old", a)
+      edit(lv, "rgd_hid_old", a, %{"title" => "Mine"})
+      CMS.update_page!(a, %{title: "Theirs"}, actor: ctx.admin)
+      hide(lv, switch)
+
+      render_click(lv, "workflow", %{"action" => "publish"})
+      settle(lv)
+      assert error_flash(lv) =~ "couldn't save" or error_flash(lv) =~ "Couldn't save"
+      assert has_element?(lv, "#card-notice", "Linked rgd_hid_old")
+
+      discard_notice(lv)
+      refute has_element?(lv, "#card-notice")
+      assert card_title(lv, "rgd_hid_old", a) == ["Theirs"]
+      assert assigns(lv).inline_dirty == %{}
+    end
+
+    test "a card in sight still says to fix it below, with no strip", ctx do
+      a = page!(ctx.admin)
+      {post, _switch} = hideable_post!(ctx.admin, "rgd_hid_seen", [a])
+      lv = open_editor(build_conn(), ctx.admin, post)
+
+      toggle(lv, "rgd_hid_seen", a)
+      edit(lv, "rgd_hid_seen", a, %{"title" => ""})
+      lv |> form("#post-editor", form: %{title: "Mine"}) |> render_submit()
+      settle(lv)
+
+      assert error_flash(lv) =~ "Fix it below"
+      refute has_element?(lv, "#card-notice")
+    end
+  end
+
+  describe "the card notice (#3770)" do
+    test "forged discard and dismiss events with no notice do nothing", ctx do
+      field!(ctx.admin, "rgd_forge")
+      a = page!(ctx.admin)
+      post = post_with!(ctx.admin, %{"rgd_forge" => [a]})
+      lv = open_editor(build_conn(), ctx.admin, post)
+
+      toggle(lv, "rgd_forge", a)
+      edit(lv, "rgd_forge", a, %{"title" => "Kept"})
+
+      render_click(lv, "discard_notice_cards", %{
+        "id" => "reference-picker-rgd_forge",
+        "key" => a.id
+      })
+
+      render_click(lv, "dismiss_card_notice", %{})
+      render(lv)
+
+      assert card_title(lv, "rgd_forge", a) == ["Kept"]
+      assert Map.has_key?(assigns(lv).inline_dirty, "rgd_forge")
+    end
+
+    test "goes when its card is saved, and can be dismissed", ctx do
+      field!(ctx.admin, "rgd_strip")
+      a = page!(ctx.admin)
+      {post, lv} = conflicted!(ctx, "rgd_strip", [a])
+      set_refs!(post, "rgd_strip", [], ctx.admin)
+      toggle(lv, "rgd_strip", a)
+      edit(lv, "rgd_strip", a, %{"title" => "Card saved"})
+
+      reload_latest(lv)
+      lv |> element("#card-notice button", "Dismiss") |> render_click()
+      refute has_element?(lv, "#card-notice")
+      assert card_title(lv, "rgd_strip", a) == ["Card saved"]
+
+      reload_latest(lv)
+      assert has_element?(lv, "#card-notice")
+      lv |> element("#cf-ref-rgd_strip-#{a.id}-inline-save") |> render_click()
+      render(lv)
+      refute has_element?(lv, "#card-notice")
+      assert title_of(a, ctx.admin) == "Card saved"
+    end
+  end
+
+  # ── #3771: data this session did not ask for ───────────────────────────────
+
+  describe "a lock takeover with a dirty card (#3771)" do
+    defp grant(lv, post) do
+      send(lv.pid, {:lock_granted, "editing:post:#{post.id}", "title"})
+      render(lv)
+      assert_push_event(lv, "lock_granted", %{field: "title"}, 0)
+    end
+
+    defp carded!(ctx, field) do
+      field!(ctx.admin, field)
+      a = page!(ctx.admin)
+      post = post_with!(ctx.admin, %{field => [a]})
+      lv = open_editor(build_conn(), ctx.admin, post)
+      toggle(lv, field, a)
+      edit(lv, field, a, %{"title" => "Typed in the card"})
+      {post, a, lv}
+    end
+
+    test "reloads when the row survives, and the card keeps its edits", ctx do
+      {post, a, lv} = carded!(ctx, "rgd_tk")
+
+      CMS.update_post!(CMS.get_post!(post.id, actor: ctx.admin), %{title: "Flushed"},
+        actor: ctx.admin
+      )
+
+      grant(lv, post)
+
+      assert has_element?(lv, ~s(input[name="form[title]"][value="Flushed"]))
+      refute assigns(lv).conflict
+      assert card_title(lv, "rgd_tk", a) == ["Typed in the card"]
+    end
+
+    test "keeps the form and says so when the row went; Reload works after", ctx do
+      {post, a, lv} = carded!(ctx, "rgd_tk_gone")
+      set_refs!(post, "rgd_tk_gone", [], ctx.admin)
+
+      grant(lv, post)
+
+      assert card_title(lv, "rgd_tk_gone", a) == ["Typed in the card"]
+      assert has_element?(lv, "#edit-conflict")
+      assert has_element?(lv, "#card-notice", "Linked rgd_tk_gone")
+
+      discard_notice(lv)
+      assert reload_latest(lv) =~ "Reloaded the latest version."
+      refute has_element?(lv, "#edit-conflict")
+      refute has_element?(lv, "#cf-ref-rgd_tk_gone-#{a.id}")
+    end
+
+    test "during a cascade the record is not reloaded, and its write is refused", ctx do
+      {post, a, lv} = carded!(ctx, "rgd_tk_casc")
+      ref = running_cascade!(lv, {:save, %{"title" => "Clicked"}})
+
+      CMS.update_post!(CMS.get_post!(post.id, actor: ctx.admin), %{title: "Flushed"},
+        actor: ctx.admin
+      )
+
+      grant(lv, post)
+      assert has_element?(lv, "#edit-conflict")
+
+      answer(lv, ref, a)
+      assert CMS.get_post!(post.id, actor: ctx.admin).title == "Flushed"
+      assert has_element?(lv, "#edit-conflict")
+    end
+
+    test "a live document keeps a row only its unsaved Settings list", ctx do
+      field!(ctx.admin, "rgd_tk_own")
+      a = page!(ctx.admin)
+
+      post =
+        ctx.admin
+        |> post_with!(%{"rgd_tk_own" => []})
+        |> then(&CMS.publish_post!(&1, %{}, actor: ctx.admin))
+
+      lv = open_editor(build_conn(), ctx.admin, post)
+      send(lv.pid, {KilnCMSWeb.ContentEditor.ReferencePicker, {:add, "rgd_tk_own", a.id}})
+      render(lv)
+      toggle(lv, "rgd_tk_own", a)
+      edit(lv, "rgd_tk_own", a, %{"title" => "Typed in the card"})
+      assert assigns(lv).settings_dirty?
+
+      CMS.save_post_working_copy!(
+        CMS.get_post!(post.id, actor: ctx.admin),
+        %{working_title: "Flushed"},
+        actor: ctx.admin
+      )
+
+      grant(lv, post)
+
+      refute has_element?(lv, "#edit-conflict")
+      assert has_element?(lv, ~s(input[name="form[title]"][value="Flushed"]))
+      assert card_title(lv, "rgd_tk_own", a) == ["Typed in the card"]
+      assert assigns(lv).settings_dirty?
+    end
+  end
+
+  describe "a publish by a collaborator with a dirty card (#3771)" do
+    test "keeps the form and the card when the row went", ctx do
+      {post, a, lv} = carded!(ctx, "rgd_pub")
+      post = set_refs!(post, "rgd_pub", [], ctx.admin)
+      CMS.publish_post!(post, %{}, actor: ctx.admin)
+
+      # Once per rich-text block.
+      for _ <- 1..2, do: render_hook(lv, "collab_published", %{})
+
+      assert card_title(lv, "rgd_pub", a) == ["Typed in the card"]
+      assert has_element?(lv, "#edit-conflict")
+      assert has_element?(lv, "#card-notice", "Linked rgd_pub")
+
+      discard_notice(lv)
+      assert reload_latest(lv) =~ "Reloaded the latest version."
+      assert assigns(lv).record.state == :published
+    end
+
+    test "takes the published record in when the row survives", ctx do
+      {post, a, lv} = carded!(ctx, "rgd_pub_ok")
+      CMS.publish_post!(post, %{}, actor: ctx.admin)
+
+      assert render_hook(lv, "collab_published", %{}) =~ "This was published."
+      refute has_element?(lv, "#edit-conflict")
+      assert card_title(lv, "rgd_pub_ok", a) == ["Typed in the card"]
+    end
+
+    test "a Save sent while the form is held writes nothing", ctx do
+      field!(ctx.admin, "rgd_pub_sv")
+      a = page!(ctx.admin)
+      post = post_with!(ctx.admin, %{"rgd_pub_sv" => []})
+      lv = open_editor(build_conn(), ctx.admin, post)
+
+      # The row is this session's own and unsaved, so the publish does not have
+      # it.
+      send(lv.pid, {KilnCMSWeb.ContentEditor.ReferencePicker, {:add, "rgd_pub_sv", a.id}})
+      render(lv)
+      toggle(lv, "rgd_pub_sv", a)
+      edit(lv, "rgd_pub_sv", a, %{"title" => "Typed in the card"})
+      CMS.publish_post!(post, %{}, actor: ctx.admin)
+      render_hook(lv, "collab_published", %{})
+      assert has_element?(lv, "#card-notice", "Linked rgd_pub_sv")
+      discard_notice(lv)
+
+      lv |> form("#post-editor", form: %{title: "Typed while held"}) |> render_submit()
+      settle(lv)
+
+      assert error_flash(lv) =~ "This content changed elsewhere."
+      row = CMS.get_post!(post.id, actor: ctx.admin)
+      assert {row.title, row.working_title} == {"Host", nil}
+
+      assert reload_latest(lv) =~ "Reloaded the latest version."
+      lv |> form("#post-editor", form: %{title: "Next"}) |> render_change()
+      lv |> form("#post-editor", form: %{title: "Next"}) |> render_submit()
+      assert CMS.get_post!(post.id, actor: ctx.admin).working_title == "Next"
+    end
+
+    test "during a Save cascade the form is held, and the cascade is let go", ctx do
+      {post, a, lv} = carded!(ctx, "rgd_pub_cs")
+      lv |> form("#post-editor", form: %{title: "Clicked"}) |> render_change()
+      ref = running_cascade!(lv, {:save, %{"title" => "Clicked"}})
+      CMS.publish_post!(post, %{}, actor: ctx.admin)
+
+      # Once per rich-text block.
+      for _ <- 1..2, do: render_hook(lv, "collab_published", %{})
+
+      assert assigns(lv).cascade == nil
+      assert has_element?(lv, "#edit-conflict")
+      # What the Save was about to write is still on screen.
+      assert has_element?(lv, ~s(input[name="form[title]"][value="Clicked"]))
+
+      answer(lv, ref, a)
+      row = CMS.get_post!(post.id, actor: ctx.admin)
+      assert {row.title, row.working_title} == {"Host", nil}
+    end
+  end
+
+  describe "this session's own write over a peer's save (#3771)" do
+    test "Mark reviewed keeps a dirty card whose row the peer removed", ctx do
+      {post, a, lv} = carded!(ctx, "rgd_rev")
+      set_refs!(post, "rgd_rev", [], ctx.admin)
+
+      html = render_click(lv, "mark_reviewed", %{})
+
+      assert html =~ "Marked reviewed"
+      assert CMS.get_post!(post.id, actor: ctx.admin).last_reviewed_at
+      assert card_title(lv, "rgd_rev", a) == ["Typed in the card"]
+      assert has_element?(lv, "#edit-conflict")
+      assert has_element?(lv, "#card-notice", "Linked rgd_rev")
+    end
+
+    test "so does a move", ctx do
+      {post, a, lv} = carded!(ctx, "rgd_mv")
+      set_refs!(post, "rgd_mv", [], ctx.admin)
+
+      html = render_click(lv, "move_parent", %{"parent_id" => ""})
+
+      assert html =~ "Moved."
+      assert card_title(lv, "rgd_mv", a) == ["Typed in the card"]
+      assert has_element?(lv, "#card-notice", "Linked rgd_mv")
+    end
+
+    # Unpublish folds the working copy as it is on the row into the text.
+    test "and Unpublish, under a card edited again during the cascade", ctx do
+      field!(ctx.admin, "rgd_tr")
+      a = page!(ctx.admin)
+
+      post =
+        ctx.admin
+        |> post_with!(%{"rgd_tr" => [a]})
+        |> then(&CMS.publish_post!(&1, %{}, actor: ctx.admin))
+
+      lv = open_editor(build_conn(), ctx.admin, post)
+      toggle(lv, "rgd_tr", a)
+      edit(lv, "rgd_tr", a, %{"title" => "Typed in the card"})
+      ref = running_cascade!(lv, {:workflow, "unpublish"})
+
+      CMS.save_post_working_copy!(
+        CMS.get_post!(post.id, actor: ctx.admin),
+        %{fields: %{"custom_fields" => %{"rgd_tr" => []}}},
+        actor: ctx.admin
+      )
+
+      answer(lv, ref, a)
+
+      assert CMS.get_post!(post.id, actor: ctx.admin).state == :draft
+      assert card_title(lv, "rgd_tr", a) == ["Typed in the card"]
+      assert has_element?(lv, "#card-notice", "Linked rgd_tr")
+    end
+  end
+
+  # A card the cascade just saved is not at risk any more, though its picker's
+  # report that it is clean arrives only after the step it held has run.
+  describe "a step that drops the row of a card its cascade just saved (#3771)" do
+    # A live post whose rows are only in its working copy.
+    defp held_rows!(ctx, field, pages) do
+      field!(ctx.admin, field)
+
+      post =
+        ctx.admin
+        |> post_with!(%{field => []})
+        |> then(&CMS.publish_post!(&1, %{}, actor: ctx.admin))
+
+      hold_refs!(post, field, pages, ctx.admin)
+      lv = open_editor(build_conn(), ctx.admin, post)
+
+      for page <- pages do
+        toggle(lv, field, page)
+        edit(lv, field, page, %{"title" => "Saved #{page.id}"})
+      end
+
+      {post, lv}
+    end
+
+    defp hold_refs!(post, field, pages, admin) do
+      CMS.save_post_working_copy!(
+        CMS.get_post!(post.id, actor: admin),
+        %{fields: %{"custom_fields" => %{field => refs(pages)}}},
+        actor: admin
+      )
+    end
+
+    defp assert_no_conflict(lv) do
+      refute has_element?(lv, "#card-notice")
+      refute has_element?(lv, "#edit-conflict")
+      assert assigns(lv).inline_dirty == %{}
+    end
+
+    test "Discard the changes goes ahead, and the next save is no conflict", ctx do
+      pages = pages!(ctx.admin, 2)
+      {post, lv} = held_rows!(ctx, "rgd_dsc", pages)
+
+      render_click(lv, "workflow", %{"action" => "discard_changes"})
+      html = settle(lv)
+
+      assert html =~ "Discarded the changes"
+      assert_no_conflict(lv)
+      for page <- pages, do: assert(title_of(page, ctx.admin) == "Saved #{page.id}")
+      refute has_element?(lv, "#cf-ref-rgd_dsc-#{hd(pages).id}")
+
+      lv |> form("#post-editor", form: %{title: "Typed next"}) |> render_change()
+      lv |> form("#post-editor", form: %{title: "Typed next"}) |> render_submit()
+      assert_no_conflict(lv)
+      assert CMS.get_post!(post.id, actor: ctx.admin).working_title == "Typed next"
+    end
+
+    test "another card of the field, edited again meanwhile, still holds the form", ctx do
+      [a, b] = pages!(ctx.admin, 2)
+      {_post, lv} = held_rows!(ctx, "rgd_two", [a, b])
+      ref = running_cascade!(lv, {:workflow, "discard_changes"})
+
+      # `b` is the card that answers; `a` has edits its save did not take.
+      :sys.replace_state(lv.pid, fn state ->
+        put_in(
+          state,
+          [Access.key(:socket), Access.key(:assigns), :cascade, :card],
+          {"rgd_two", "reference-picker-rgd_two", b.id}
+        )
+      end)
+
+      answer(lv, ref, b)
+
+      assert has_element?(lv, "#edit-conflict")
+      assert [{"rgd_two", _picker, [held]}] = assigns(lv).card_notice.cards
+      assert held == a.id
+      assert card_title(lv, "rgd_two", a) == ["Saved #{a.id}"]
+    end
+
+    test "so does the lost-update panel's Publish that keeps the live fields", ctx do
+      [a] = pages!(ctx.admin, 1)
+      {post, lv} = held_rows!(ctx, "rgd_cpt", [a])
+
+      CMS.create_field_definition!(
+        %{content_type: :post, name: "rgd_live", label: "Live", field_type: :string},
+        actor: ctx.admin
+      )
+
+      CMS.update_post!(
+        CMS.get_post!(post.id, actor: ctx.admin),
+        %{custom_fields: %{"rgd_live" => "moved"}},
+        actor: ctx.admin
+      )
+
+      discard(lv, "rgd_cpt", a)
+      # The session is on the row as it is now; the panel is what is left.
+      send(lv.pid, {:record_saved, self()})
+      render(lv)
+      render_click(lv, "workflow", %{"action" => "publish_changes"})
+      assert assigns(lv).publish_conflicts == ["custom_fields"]
+
+      edit(lv, "rgd_cpt", a, %{"title" => "Saved in the panel"})
+      render_click(lv, "conflict_choose", %{"key" => "custom_fields", "choice" => "theirs"})
+      render_click(lv, "conflict_publish", %{})
+      html = settle(lv)
+
+      assert html =~ "Published your changes."
+      assert_no_conflict(lv)
+      assert title_of(a, ctx.admin) == "Saved in the panel"
+    end
+
+    test "so does Unpublish over a peer's removal of the row", ctx do
+      [a] = pages!(ctx.admin, 1)
+      {post, lv} = held_rows!(ctx, "rgd_unp", [a])
+      hold_refs!(post, "rgd_unp", [], ctx.admin)
+
+      render_click(lv, "workflow", %{"action" => "unpublish"})
+      settle(lv)
+
+      assert CMS.get_post!(post.id, actor: ctx.admin).state == :draft
+      assert_no_conflict(lv)
+      assert title_of(a, ctx.admin) == "Saved #{a.id}"
     end
   end
 

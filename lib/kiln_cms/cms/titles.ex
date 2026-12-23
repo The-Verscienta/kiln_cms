@@ -162,7 +162,8 @@ defmodule KilnCMS.CMS.Titles do
   @doc """
   The evaluation context for a stored `record` (the sweep, `mix
   kiln.titles.regenerate`): its own `custom_fields`, private ones dropped,
-  computed ones re-derived from `definitions`.
+  computed ones re-derived. `definitions` are the type's, read for this run
+  (`Slugs.all_definitions/2`): the title is stored.
   """
   @spec record_context(struct(), [struct()]) :: map()
   def record_context(record, definitions) do
@@ -171,7 +172,7 @@ defmodule KilnCMS.CMS.Titles do
       |> Map.get(:custom_fields)
       |> Kernel.||(%{})
       |> Map.new(fn {key, value} -> {to_string(key), value} end)
-      |> KilnCMS.CMS.PrivateFields.drop_for(record)
+      |> KilnCMS.CMS.PrivateFields.keep(KilnCMS.CMS.PrivateFields.public_names(definitions))
 
     computed = Enum.filter(definitions, &(&1.field_type == :computed))
     today = Context.today()

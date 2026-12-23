@@ -232,9 +232,11 @@ test.describe("connection notices", () => {
       socket.ping = () => false;
     });
 
+    // The mark is gone within about a second, so look often.
     await expect
       .poll(() => page.evaluate(() => document.documentElement.classList.contains("phx-late")), {
         timeout: 20_000,
+        intervals: [100],
       })
       .toBe(true);
 

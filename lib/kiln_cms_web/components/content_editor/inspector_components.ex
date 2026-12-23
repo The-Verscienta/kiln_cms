@@ -858,7 +858,11 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
           {gettext("Press Enter to add.")}
         </span>
         <span :if={@full?}>
-          {gettext("At the limit of %{max} items.", max: @definition.max_items)}
+          {ngettext(
+            "At the limit of %{count} item.",
+            "At the limit of %{count} items.",
+            @definition.max_items
+          )}
         </span>
       </p>
       <.custom_field_errors_list definition={@definition} errors={@errors} />
@@ -987,7 +991,11 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
       <p class="mt-1 text-xs text-base-content/70">
         <span :if={@definition.help_text}>{@definition.help_text}</span>
         <span :if={@full?}>
-          {gettext("At the limit of %{max} items.", max: @definition.max_items)}
+          {ngettext(
+            "At the limit of %{count} item.",
+            "At the limit of %{count} items.",
+            @definition.max_items
+          )}
         </span>
       </p>
       <.custom_field_errors_list definition={@definition} errors={@errors} />
@@ -1388,7 +1396,11 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
           )}
         </span>
         <span :if={@full?}>
-          {gettext("At the limit of %{max} terms.", max: @definition.max_items)}
+          {ngettext(
+            "At the limit of %{count} term.",
+            "At the limit of %{count} terms.",
+            @definition.max_items
+          )}
         </span>
       </p>
       <.custom_field_errors_list definition={@definition} errors={@errors} />
@@ -1570,7 +1582,11 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
       <p class="mt-1 text-xs text-base-content/70">
         <span :if={@definition.help_text}>{@definition.help_text}</span>
         <span :if={@full?}>
-          {gettext("At the limit of %{max} terms.", max: @definition.max_items)}
+          {ngettext(
+            "At the limit of %{count} term.",
+            "At the limit of %{count} terms.",
+            @definition.max_items
+          )}
         </span>
       </p>
       <.custom_field_errors_list definition={@definition} errors={@errors} />
@@ -2873,7 +2889,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
     |> Enum.filter(&is_nil(&1.block_id))
     |> Enum.group_by(&(&1.thread_id || &1.id))
     |> Map.values()
-    |> Enum.sort_by(&(&1 |> List.first() |> Map.get(:inserted_at)))
+    |> Enum.sort_by(&hd(&1).inserted_at, DateTime)
   end
 
   attr :form, :any, required: true
@@ -3155,7 +3171,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
   attr :slug, :string, required: true
 
   # Part of the record's identity with the slug (#1104): without it the
-  # in-context editor opens the default-locale variant (#2758).
+  # in-context editor has to guess, and refuses to when there are several (#2758).
   attr :locale, :string, required: true
 
   def preview_article(assigns) do
