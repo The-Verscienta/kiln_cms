@@ -85,8 +85,28 @@ Two constraints come from the owner and the issues:
    - **Key mode**: `BACKUP_ENCRYPTION_KEY` or `_FILE` holds an identity. The
      node derives its recipient, so it can encrypt, verify and restore.
      Recipients set beside it get every backup too: one stanza each, any one
-     identity decrypts. That is the recommended setup: an offline key keeps
-     the backups readable if the node and its key are lost.
+     identity decrypts. An offline key set this way keeps the backups
+     readable if the node and its key are lost.
+
+   *Amended (2026-12-23):* this record first recommended key mode with an
+   offline recipient. The recommendation is now by priority, and the setup
+   page and the guide lead with the first. This is Kiln's own architectural
+   decision: security is its first design priority, and a backup holds
+   everything the site does.
+   - **Maximum security (recommended): recipient mode**, with the key kept
+     offline and a second copy of it. A compromised node can't read old
+     backups, which is the property #3824 asked for.
+   - **Operational simplicity: key mode with an offline recipient.** The node
+     checks and restores its own backups, and a compromised node can read
+     them.
+
+   *The trade-off accepted is verification.* In recipient mode the node
+   checks a dump with `pg_restore --list` before encrypting it, and the
+   encrypted files' checksums afterwards. It can't show that a finished
+   backup decrypts, or that the operator still holds the right key. That
+   takes a regular check with the offline key on a separate machine, which
+   Kiln can neither run nor confirm. A site that won't do it is better
+   served by key mode than by backups nobody has opened.
 
    Both write the same stanza, so a backup does not record which mode wrote
    it. Key mode gives up #3824's property that a compromised node can't read
@@ -346,8 +366,9 @@ in-app ones.
    *Amended (2026-12-23): landed*, as the **Encryption** step of the backup
    setup page (`KilnCMSWeb.BackupSetupLive`), before First backup. What was
    built, where it adds to the text above:
-   - **Offline first.** The step leads with `age-keygen -pq` on another
-     machine and checks the pasted recipient. Generating on the page is the
+   - **Offline first, public key only.** The step leads with `age-keygen -pq` on another
+     machine, checks the pasted recipient, and shows how to set that recipient
+     alone (decision 3, as amended). Generating on the page is the
      second choice, because that key crosses the server's memory and the
      admin's browser (the threat model records it as a residual). It is
      refused while the console shares an origin, and not offered on a node
@@ -385,7 +406,8 @@ in-app ones.
 - A node can't start with a broken encryption setting, at the cost of a boot
   failure for a setting that, in the first slice, protects nothing yet.
 - Losing the only copy of the key makes every backup encrypted to it
-  unrecoverable. Key mode with an offline recipient is the recommended
-  setup.
+  unrecoverable, so keep a second copy of an offline key. (This first
+  recommended key mode with an offline recipient; decision 3's amendment
+  replaces that.)
 - Kiln carries one piece of its own cryptographic code until OTP imports
   ML-KEM seeds.

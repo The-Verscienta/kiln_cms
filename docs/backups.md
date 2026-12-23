@@ -7408,9 +7408,41 @@ There are two modes:
   `bin/backup preflight` blocks. Give them the key for one run with
   `--identity-file` ([below](#check-an-encrypted-backup-before-you-restore-it)).
 
-The recommended setup combines them: a key on the server, plus a recipient
-whose key you keep offline. Every backup goes to both, and either key
-restores it.
+Which to choose depends on what matters most:
+
+| Priority | Set on the server | What you give up |
+|---|---|---|
+| **Maximum security (recommended)** | Only the public recipient of a key you keep offline (recipient mode) | The server can't check what is inside its own backups, or restore them, without the offline key. |
+| **Operational simplicity** | A key, plus the public recipient of a second, offline key (key mode). Every backup goes to both, and either key restores it. | Whoever takes over the server can read every backup encrypted to its key, old ones included. |
+
+Kiln recommends the first, and the setup page leads with it. That is Kiln's
+own design decision, security before convenience
+([ADR 0112](decisions/0112-backups-are-encrypted-as-age-files-to-post-quantum-recipients-and-only-the-ml-kem-key-expansion-is-kilns-own-code.md),
+decision 3).
+
+**What it costs is verification.** With only the public recipient, the server
+still checks a dump with `pg_restore --list` before it encrypts it, and
+`bin/backup verify` still checks the encrypted files' checksums. Neither
+shows that a finished backup decrypts, or that you hold the right key. Only
+a check with the offline key does, and nothing on the server reminds you to
+run one. If you won't do that regularly, a key on the server may suit you
+better.
+
+With the public recipient only, also:
+
+- **Keep a second copy of the offline key,** in another secure place. It is
+  the only key that opens these backups.
+- **Keep an off-site copy the server can't delete.** Encryption hides a
+  backup's contents; it doesn't stop a compromised server deleting the
+  copies it can reach. Use storage with versioning or a retention lock, and
+  control who can delete there separately from the server.
+- **Check backups on a separate machine** that has the offline key, not on
+  the server: `scripts/restore.sh` with `RESTORE_IDENTITY_FILE` restores one
+  there ([Restoring an encrypted backup](#restoring-an-encrypted-backup)).
+  Do it regularly, as the [restore drill](#restore-drill-quarterly).
+
+Neither choice protects live data on a compromised server, or the backups it
+makes from then on: it could write them wrongly, or not at all.
 
 A backup goes to at most 16 keys: the recipients given, each counted once,
 plus the server key's own in key mode. More stops the boot (and
@@ -7539,15 +7571,17 @@ with shell access to each server.
    ```
 
    Store `offline-backup-key.txt` the way you store other recovery secrets.
-2. For key mode, make the server's key the same way, put the file on the
-   server readable only by the user Kiln runs as, and point
-   `BACKUP_ENCRYPTION_KEY_FILE` at it, on every node. Prefer the `_FILE`
-   form to `BACKUP_ENCRYPTION_KEY`, so the key stays out of the process
-   environment.
-3. Set `BACKUP_ENCRYPTION_RECIPIENT` to the offline key's `age1pq1…`
-   recipient, on every node: in recipient mode alone, or beside the key.
+   Keep a second copy in another secure place.
+2. Save its `age1pq1…` recipient in a file on every node, and point
+   `BACKUP_ENCRYPTION_RECIPIENT_FILE` at it. For recipient mode, the
+   recommended choice, that is all the server needs.
+3. Only for key mode: make a second key the same way for the server, put the
+   file on the server readable only by the user Kiln runs as, and point
+   `BACKUP_ENCRYPTION_KEY_FILE` at it, on every node, beside the recipient.
+   Prefer the `_FILE` form to `BACKUP_ENCRYPTION_KEY`, so the key stays out
+   of the process environment.
 4. If cron runs `scripts/backup.sh`, set the same variables on its line,
-   and check that the user it runs as can read the key file. Cron's
+   and check that the user it runs as can read the files. Cron's
    backups stay plaintext without them, while the app's are encrypted:
 
    ```cron
@@ -7555,27 +7589,30 @@ with shell access to each server.
      MEDIA_DIR=/data/kiln/uploads \
      BACKUP_DIR=/var/backups/kiln \
      BACKUP_RCLONE_REMOTE=r2:kiln-backups \
-     BACKUP_ENCRYPTION_KEY_FILE=/etc/kiln/backup-key.txt \
-     BACKUP_ENCRYPTION_RECIPIENT=age1pq1… \
+     BACKUP_ENCRYPTION_RECIPIENT_FILE=/etc/kiln/backup.recipient \
      /opt/kiln_cms/scripts/backup.sh all >> /var/log/kiln-backup.log 2>&1
    ```
 
-   Its next run logs `==> Encrypting this backup with age to 2 recipient(s)`
-   before the dump.
-5. Restart every node, then open **Backups → Settings**. **Encryption key
-   (can restore)** and **Encryption recipients (encrypt only)** read
-   **Set**, with each key's short id (a public fingerprint) and the note
-   **Applied to new backups**. The page never shows a key.
+   For key mode, add `BACKUP_ENCRYPTION_KEY_FILE=…` too. Its next run logs
+   `==> Encrypting this backup with age to 1 recipient(s)` before the dump
+   (2 in key mode with an offline recipient).
+5. Restart every node, then open **Backups → Settings**. **Encryption
+   recipients (encrypt only)** reads **Set**, and in key mode **Encryption
+   key (can restore)** does too, with each key's short id (a public
+   fingerprint) and the note **Applied to new backups**. The page never
+   shows a key.
 6. On **Backups**, click **Back up now**, then **View log** on its row. The
    log's first lines include
-   `Encrypting this backup's files to 2 key(s): 3f1c0a9e5b7d2c44, 9a0b…`,
-   the short ids **Settings** shows. When it has finished, `BACKUP_DIR/db`
+   `Encrypting this backup's files to 1 key(s): 3f1c0a9e5b7d2c44`, the
+   short id **Settings** shows (two in key mode with an offline recipient). When it has finished, `BACKUP_DIR/db`
    holds `kiln-db-<stamp>.dump.age` beside `kiln-db-<stamp>.sha256`.
-7. Check that the backup decrypts:
-   `bin/backup verify <stamp>` in key mode, or with
-   `--identity-file` and the offline key
+7. Check that the backup decrypts. In recipient mode, copy it to a separate
+   machine that has the offline key and restore it there, so the key never
+   reaches the server
+   ([Restoring an encrypted backup](#restoring-an-encrypted-backup)). In key
+   mode, run `bin/backup verify <stamp>`
    ([Check an encrypted backup before you restore it](#check-an-encrypted-backup-before-you-restore-it)).
-   Each encrypted file gets an `ok decrypt` line.
+   Each encrypted file gets an `ok decrypt` line there.
 
 A backup that is already running when you change the setting keeps what it
 started with. One that stopped part way and is resumed after the change is
