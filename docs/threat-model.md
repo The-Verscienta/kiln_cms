@@ -3778,15 +3778,23 @@ With a key or recipient set, every new backup (in-app, pre-migrate and
 (#3824). With none set, backups are plaintext at rest (see Backup download
 above), and so are backups taken before encryption was set.
 
-- **The key never sits in application config, a log or the page.** In key
-  mode the app keeps only where the key is and its public key id, and reads
-  the key again at use. The Settings tab shows "Set" and the short key id.
+- **A configured key never sits in application config, a log or the page.**
+  In key mode the app keeps only where the key is and its public key id, and
+  reads the key again at use. The Settings tab shows "Set" and the short key id.
   A refused value stops the boot with an error that names the variable, not
   the value; these variables are never read through the config readers whose
   warnings carry raw values. `Crypt.Identity` and the expanded key redact
   themselves in `inspect/2`. Failures inside `:crypto` are rescued and
   replaced rather than re-raised, so the key is not in a stacktrace's
   arguments.
+- **A key generated on the setup page is shown once** (#3824). It is held
+  only by that page's own process, in a struct that redacts itself in
+  `inspect/2`, until the admin confirms they saved it or the page closes.
+  It is stored nowhere. No form field or event carries it back, and the
+  browser builds the download from the text on the page, so no route serves
+  it. Generating is refused while the console shares an origin (residual 16).
+  The box that checks a public recipient refuses a secret pasted by mistake
+  without showing it, and its parameter is one the log filter masks.
 - **Fail closed.** A node without ML-KEM-768 refuses to boot with a key set,
   and refuses every encrypt and decrypt. There is no classical fallback.
   A backup asked to be encrypted that can't be (no ML-KEM-768, a recipient
@@ -3817,7 +3825,13 @@ above), and so are backups taken before encryption was set.
   started encrypted: those are queued as `sealed:<step>`
   (`KilnCMS.Backups.JobStep`), which an older release's unknown-step guard
   (#2225) snoozes and then cancels, writing nothing. Its own resume of an
-  encrypted backup still rebuilds it in plaintext.
+  encrypted backup still rebuilds it in plaintext. (5) *A key generated on
+  the setup page crosses the server's memory, the LiveView connection and
+  the admin's browser.* A server or browser already compromised at that
+  moment can keep it, and a copy may stay in a synced Downloads folder or
+  the clipboard history. A key made offline with `age-keygen -pq` avoids
+  this: only its public recipient reaches the server. The page offers that
+  way first and says why.
 
 ### Accounts held after a database restore
 
@@ -5408,12 +5422,16 @@ because other files cite them by number.
     never paths, and stay. The server's paths are no longer part of this
     residual ([Hidden while the console shares its address](backups.md#paths-hidden-while-the-console-shares-its-address)).
 
-    **Backup setup (part of #2231).** The setup page adds no write of its
-    own: its schedule presets, Test and **Back up now** call the same
-    actions as the Schedule, Destinations and Backups tabs, refused under
-    the same rule at the click and in the action. Its hand-off to the
-    Destinations tab (`?new=<kind>&return=setup`) opens only a kind that
-    tab offers, through the same refusal, and compares `return` with the
+    **Backup setup (part of #2231, #3824).** The setup page adds no stored
+    write of its own: its schedule presets, Test and **Back up now** call the
+    same actions as the Schedule, Destinations and Backups tabs, refused under
+    the same rule at the click and in the action. Its Encryption step can
+    generate a backup key, which it shows once and never stores. A script on
+    the same origin could read the key off the page, so generating is refused
+    under the same rule, at the click
+    ([Backup encryption keys](#backup-encryption-keys-part-of-2224)). Its
+    hand-off to the Destinations tab (`?new=<kind>&return=setup`) opens only
+    a kind that tab offers, through the same refusal, and compares `return` with the
     literal `setup`, never using it as an address, so it is no open
     redirect ([Set up backups](backups.md#set-up-backups)).
 

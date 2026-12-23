@@ -1320,7 +1320,12 @@ defmodule KilnCMSWeb.BackupSetupLive do
             "On a machine that never touches this server, with age 1.3 or later, run the command below. Keep backup.key there, and paste only the age1pq1… public key it prints. The secret never reaches this server."
           )}
         </p>
-        <pre class="overflow-x-auto rounded-lg bg-base-200 px-3 py-2 font-mono text-xs"><code>age-keygen -pq -o backup.key</code></pre>
+        <pre
+          tabindex="0"
+          role="group"
+          aria-label={gettext("The command that makes the key")}
+          class="overflow-x-auto rounded-lg bg-base-200 px-3 py-2 font-mono text-xs"
+        ><code>age-keygen -pq -o backup.key</code></pre>
         <form
           id="setup-recipient-check"
           phx-change="check_recipient"
@@ -1583,6 +1588,9 @@ defmodule KilnCMSWeb.BackupSetupLive do
         <p class="text-xs font-medium">{gettext("Recommended: a file holding the recipient")}</p>
         <pre
           id="setup-env-file"
+          tabindex="0"
+          role="group"
+          aria-label={gettext("The variable for a recipient file")}
           class="overflow-x-auto rounded-lg bg-base-200 px-3 py-2 font-mono text-xs"
         ><code>BACKUP_ENCRYPTION_RECIPIENT_FILE=/etc/kiln/backup.recipient</code></pre>
         <textarea
@@ -1633,9 +1641,7 @@ defmodule KilnCMSWeb.BackupSetupLive do
         )}
       </p>
       <p class="text-base-content/70">
-        {gettext(
-          "Turn it on only once every node runs this release: an older node writes plaintext backups."
-        )}
+        {gettext("Every node needs Kiln 1.18 or later first: an older one writes plaintext backups.")}
         <a
           href={docs_url("backups.md#encrypting-backups")}
           target="_blank"

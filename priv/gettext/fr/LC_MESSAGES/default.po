@@ -12197,6 +12197,11 @@ msgstr "Tous les mois le %{day} à %{time} (%{zone})"
 
 #: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
+msgid "Every node needs Kiln 1.18 or later first: an older one writes plaintext backups."
+msgstr "Chaque nœud doit d'abord exécuter Kiln 1.18 ou ultérieur : un nœud plus ancien écrit des sauvegardes en clair."
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
 msgid "Every node needs the same setting: a node without it still writes plaintext backups."
 msgstr "Chaque nœud a besoin du même réglage : un nœud qui ne l'a pas écrit toujours des sauvegardes en clair."
 
@@ -29170,6 +29175,11 @@ msgstr "Le vocabulaire d'affirmations auquel se réfère le panneau de l'éditeu
 msgid "The command reports new migrations and any required upgrade steps before it changes the pin. It does not deploy."
 msgstr "La commande signale les nouvelles migrations et les étapes de mise à niveau requises avant de modifier la référence. Elle ne déploie pas."
 
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "The command that makes the key"
+msgstr "La commande qui crée la clé"
+
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
 msgid "The conditions of %{fields} test %{options}, which this field no longer offers."
@@ -30592,6 +30602,11 @@ msgstr "Les valeurs non vides, chaque élément d’une liste à part, jointes p
 #, elixir-autogen, elixir-format
 msgid "The values this group holds together — a width, a height, a weight. Plain values only: a group can't hold an image, a link to a record or another group."
 msgstr "Les valeurs que ce groupe réunit — une largeur, une hauteur, un poids. Valeurs simples uniquement : un groupe ne peut contenir ni image, ni lien vers un enregistrement, ni autre groupe."
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "The variable for a recipient file"
+msgstr "La variable pour un fichier de destinataire"
 
 #: lib/kiln_cms_web/live/editor_live.ex
 #, elixir-autogen, elixir-format
@@ -32653,11 +32668,6 @@ msgstr "mardi"
 #, elixir-autogen, elixir-format
 msgid "Turn away unconfirmed registrations after (days)"
 msgstr "Refuser les inscriptions non confirmées après (jours)"
-
-#: lib/kiln_cms_web/live/backup_setup_live.ex
-#, elixir-autogen, elixir-format
-msgid "Turn it on only once every node runs this release: an older node writes plaintext backups."
-msgstr "Ne l'activez qu'une fois que chaque nœud exécute cette version : un nœud plus ancien écrit des sauvegardes en clair."
 
 #: lib/kiln_cms_web/live/admin_allowlist_live.ex
 #: lib/kiln_cms_web/live/link_report_live.ex

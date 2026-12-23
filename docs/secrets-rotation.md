@@ -866,6 +866,33 @@ destination and delete the old one.
 An **Rclone remote** destination stores no credential in Kiln: rotate it in
 rclone's configuration, as the off-site row of the next table says.
 
+### Backup encryption keys
+
+The key new backups are encrypted to
+([Encrypting backups](backups.md#encrypting-backups)). Rotating it changes
+new backups only: Kiln never re-encrypts one, so **each old backup still
+needs the key it was encrypted to**. The steps are in
+[Change a backup encryption key](backups.md#change-a-backup-encryption-key);
+the change needs a restart of every node, and of nothing else.
+
+- **Routine rotation.** Make a new key and put it in place of the old one on
+  every node and on cron's line. In recipient mode the old recipient may
+  stay listed beside the new one for a while (at most 16 keys in all). In
+  key mode, replace the key itself: a recipient added beside the old key
+  rotates nothing. Keep the old key, off the server, until every backup
+  encrypted to it has aged out, off-site copies included.
+- **After a compromise.** Remove the old key or recipient at once, with no
+  overlap. The backups already encrypted to it stay readable to whoever has
+  the key, so take and check a new backup, then delete the old ones
+  everywhere they were sent, and change the credentials of those places
+  ([Backup destination keys](#backup-destination-keys)).
+- **Which key a backup needs.** `bin/backup verify <stamp> --identity-file
+  /path/to/old.key` checks an older backup with the key you give it. With
+  the wrong one it answers `wrong_key` and names the short ids of the keys
+  that open it (`--json` has the full ids, in `key_ids`).
+- **A lost key can't be recovered.** The backups encrypted to it alone are
+  gone; one that also went to an offline key opens with that.
+
 ---
 
 ## Every other secret `runtime.exs` reads
@@ -886,7 +913,7 @@ verify the feature.
 | `UNSPLASH_ACCESS_KEY` | Set and restart | None needed — read-only, no stored state | The Unsplash tab in the media library returns results |
 | `CHALLENGE_SECRET_KEY` (or the file `CHALLENGE_SECRET_KEY_FILE` names) | Create the new secret at the provider, then set it. The variable needs a restart on every node; the file is read at each verification, so replacing its contents takes effect with no restart. Rotate `CHALLENGE_SITE_KEY` with it if the provider issued a new pair (that one needs a restart) | Provider-dependent. While a node holds a secret the provider no longer accepts, Turnstile verifications count as the provider being unavailable (sign-ins are let through within [the outage bounds](human-verification.md#when-the-provider-is-down)), and reCAPTCHA refuses every challenged sign-in, registration and form | Trigger a challenge (a few failed sign-ins on one address) and complete it |
 | Off-site backup credentials (`RCLONE_CONFIG_<NAME>_*`, a mounted `rclone.conf`, or a connection-string `BACKUP_RCLONE_REMOTE`; also what **Rclone remote** destinations read) | Create the new key at the storage provider, set it in the app's environment (and in the cron entry, for `backup.sh`), restart, then revoke the old key. A mounted `rclone.conf` is read each time a backup starts `rclone`, so replacing it needs no restart. An S3-compatible storage destination's key is rotated in the app instead ([Backup destination keys](#backup-destination-keys)) | Yes, while both provider keys are valid | Click **Test** on each affected row of Backups → **Destinations**, then take a backup from **Backups** (`/editor/backups`): it ends `Succeeded` with no **Partly off-site** badge, and **Last in-app backup off-site** under **Where backups go** lists each destination as `ok`. A rejected key fails that destination with the rclone error beside it; it fails the run, in the **Last run failed** box, only when no destination was reached |
-| Backup encryption key (`BACKUP_ENCRYPTION_KEY` or `BACKUP_ENCRYPTION_KEY_FILE`; an offline key in `BACKUP_ENCRYPTION_RECIPIENT`) | Make a new key, put it on every node and on cron's line as a new file, restart, and keep the old key as long as a backup encrypted to it is left ([Change a backup encryption key](backups.md#change-a-backup-encryption-key)) | Yes: old backups open with the old key, new ones with the new key | **Backups → Settings** shows the new short id, and `bin/backup verify` on a new backup prints an `ok decrypt` line |
+| Backup encryption key (`BACKUP_ENCRYPTION_KEY` or `BACKUP_ENCRYPTION_KEY_FILE`; an offline key in `BACKUP_ENCRYPTION_RECIPIENT`) | Make a new key, put it on every node and on cron's line as a new file, restart, and keep the old key as long as a backup encrypted to it is left ([Backup encryption keys](#backup-encryption-keys)) | Yes: old backups open with the old key, new ones with the new key | **Backups → Settings** shows the new short id, and `bin/backup verify` on a new backup prints an `ok decrypt` line |
 | `ADMIN_PASSWORD` / `EDITOR_PASSWORD` | Seed-only; change the password in the app, not the variable | — | — |
 | Webhook endpoint secrets (`KilnCMS.CMS.WebhookEndpoint`) | Per-endpoint, in the database, vault-encrypted — so they move with the rest of the vault when you re-encrypt (*Data at rest*, under `SECRET_KEY_BASE` above). *Rotate secret* at `/editor/webhooks` only to mint a *new* secret; it takes effect at once, with no overlap | Consumer-dependent — a consumer verifying signatures will reject deliveries until it has the new secret | A delivery succeeds; `consecutive_failures` stays at 0 |
 | API keys (`kiln_…`) | Create a new key at `/editor/api-keys`, hand it to the consumer, then click **Revoke** on the old one once its **Last used** date stops moving. If the old key was limited to networks, enter the same ones on the new key: they are not copied. A drafts-only (`draft_write`) key minted with a **Self-rotation** window at `/editor/api-keys` rotates itself: the service calls `POST /api/keys/rotate` with it and gets a new key limited to the same networks, and the old one is revoked in the same step | Overlap is under your control — both keys work until you revoke one. A self-rotated key has none: the old key stops working when the new one is issued | The consumer's requests still succeed |
@@ -980,8 +1007,8 @@ to be exercised.
 | Coolify (this project's production) | Application → Environment variables | *Redeploy* |
 | `docker-compose.prod.yml` reference stack | `.env.prod` | `docker compose -f docker-compose.prod.yml --env-file .env.prod up -d` |
 | Kubernetes / other orchestrator | Secret → env | Roll the deployment; instances restart one at a time |
-| Backup cron | `/etc/cron.d/kiln-backup` (`DATABASE_URL`, `BACKUP_RCLONE_REMOTE`) | Next scheduled run — test it by hand first |
-| In-app backups and backup schedules | The app's own environment (`DATABASE_URL` or `BACKUP_DATABASE_URL`, `BACKUP_RCLONE_REMOTE`, `RCLONE_CONFIG*`) | Restart the app; test with **Back up now** on `/editor/backups` |
+| Backup cron | `/etc/cron.d/kiln-backup` (`DATABASE_URL`, `BACKUP_RCLONE_REMOTE`, `BACKUP_ENCRYPTION_*`) | Next scheduled run — test it by hand first |
+| In-app backups and backup schedules | The app's own environment (`DATABASE_URL` or `BACKUP_DATABASE_URL`, `BACKUP_RCLONE_REMOTE`, `RCLONE_CONFIG*`, `BACKUP_ENCRYPTION_*`) | Restart the app; test with **Back up now** on `/editor/backups` |
 | Backup destinations' secret fields (an S3-compatible storage destination's keys, an SFTP server destination's password or private key, a WebDAV server destination's password) | The database, entered on Backups → **Destinations** | **Save destination**, no restart; test with the row's **Test** ([Backup destination keys](#backup-destination-keys)) |
 | rclone off-site remote | `rclone.conf` on the host | Next run — test with `./scripts/backup.sh all` |
 

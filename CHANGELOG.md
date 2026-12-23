@@ -106,6 +106,10 @@ Every summary line below that was shortened links to its own entry there.
   One algorithm at a time, so switch Kiln and the provider together, and switch both back before rolling back. No migration.
   ([#4003](https://github.com/The-Verscienta/kiln_cms/pull/4003) · [long form](docs/changelog/unreleased.md#operator-sso-ml-dsa-65))
 
+- **Backup setup has an Encryption step: it checks a key you made offline, or makes one and shows it once, then says what to set on each server.**
+  Recommended, not required; encryption is still turned on by the `BACKUP_ENCRYPTION_*` variables and a restart. No migration.
+  ([#3824](https://github.com/The-Verscienta/kiln_cms/issues/3824) · [long form](docs/changelog/unreleased.md#backup-setup-encryption-step))
+
 ### Changed
 
 - **Everyone who signs up with a password gets a membership on the site they signed up on, and an existing account that a site's own single sign-on admits joins that site.**

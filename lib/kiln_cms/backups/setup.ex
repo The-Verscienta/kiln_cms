@@ -8,7 +8,7 @@ defmodule KilnCMS.Backups.Setup do
   Nothing here is stored: every answer is worked out from what the caller
   read (`KilnCMS.Backups.status/0` above all), so it survives a reload or a
   restart and every platform admin sees the same thing. Pure, but for
-  `read_input/2`, the one read: what the setup page and the Overview's
+  `read_input/3`, the one read: what the setup page and the Overview's
   backup line (#3847) both work from.
 
   ## The steps

@@ -12197,6 +12197,11 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
+msgid "Every node needs Kiln 1.18 or later first: an older one writes plaintext backups."
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
 msgid "Every node needs the same setting: a node without it still writes plaintext backups."
 msgstr ""
 
@@ -29170,6 +29175,11 @@ msgstr ""
 msgid "The command reports new migrations and any required upgrade steps before it changes the pin. It does not deploy."
 msgstr ""
 
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "The command that makes the key"
+msgstr ""
+
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
 msgid "The conditions of %{fields} test %{options}, which this field no longer offers."
@@ -30591,6 +30601,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
 msgid "The values this group holds together — a width, a height, a weight. Plain values only: a group can't hold an image, a link to a record or another group."
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "The variable for a recipient file"
 msgstr ""
 
 #: lib/kiln_cms_web/live/editor_live.ex
@@ -32652,11 +32667,6 @@ msgstr ""
 #: lib/kiln_cms_web/live/registrations_live.ex
 #, elixir-autogen, elixir-format
 msgid "Turn away unconfirmed registrations after (days)"
-msgstr ""
-
-#: lib/kiln_cms_web/live/backup_setup_live.ex
-#, elixir-autogen, elixir-format
-msgid "Turn it on only once every node runs this release: an older node writes plaintext backups."
 msgstr ""
 
 #: lib/kiln_cms_web/live/admin_allowlist_live.ex

@@ -342,6 +342,29 @@ in-app ones.
    to confirm they saved it, and explains recipient mode with an offline key.
    Also `docs/secrets-rotation.md`: rotating means a new recipient for new
    backups, and old backups keep needing the old key.
+
+   *Amended (2026-12-23): landed*, as the **Encryption** step of the backup
+   setup page (`KilnCMSWeb.BackupSetupLive`), before First backup. What was
+   built, where it adds to the text above:
+   - **Offline first.** The step leads with `age-keygen -pq` on another
+     machine and checks the pasted recipient. Generating on the page is the
+     second choice, because that key crosses the server's memory and the
+     admin's browser (the threat model records it as a residual). It is
+     refused while the console shares an origin, and not offered on a node
+     without ML-KEM-768.
+   - **Shown once, stored nowhere.** The page drops the key when the admin
+     confirms they saved it, and the confirmation is tied to that key's id,
+     so a tick for one key can't confirm the one that replaced it. The
+     browser builds the download itself; no route serves it.
+   - **Recommended, never required.** Encryption off doesn't hold setup up,
+     and the overview doesn't ask about it. The step is done when the node
+     serving the page runs with a key or a recipient; it doesn't check the
+     other nodes.
+   - **Still configured only by environment variables.** The page says what to
+     set, by the node's current mode, and stores no recipient.
+   - **No key generator on Kiln's command line.** `age-keygen -pq` is the
+     offline path, and restoring with `scripts/restore.sh` needs `age`
+     anyway.
 4. **CI with ML-KEM.** CI's OTP is built against OpenSSL 3.0, so the
    post-quantum tests skip there with that reason. A job on an OTP built
    against OpenSSL 3.5 or later (the release image's base) has to run them,
