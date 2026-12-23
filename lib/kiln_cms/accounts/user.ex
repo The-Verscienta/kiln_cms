@@ -299,7 +299,22 @@ defmodule KilnCMS.Accounts.User do
 
       filter expr(
                is_nil(anonymized_at) and fragment("cardinality(?) > 0", audiences) and
-                 not exists(org_memberships, true)
+                 not exists(org_memberships, true) and not removed_from_site?
+             )
+
+      prepare build(sort: [email: :asc])
+    end
+
+    # Accounts in the same shape that are not pre-1.0 accounts: a membership of
+    # theirs was removed (its `role_revoked` event is on record) by a release
+    # that left `User.audiences` behind. `migrate_legacy_audiences/0` empties
+    # the column rather than carrying it onto the default site.
+    read :removed_audience_accounts do
+      description "Accounts removed from every site that still hold User.audiences (operator repair)."
+
+      filter expr(
+               is_nil(anonymized_at) and fragment("cardinality(?) > 0", audiences) and
+                 not exists(org_memberships, true) and removed_from_site?
              )
 
       prepare build(sort: [email: :asc])
@@ -2009,6 +2024,11 @@ defmodule KilnCMS.Accounts.User do
     end
 
     # The same operator report shape as `:legacy_audience_accounts`.
+    policy action(:removed_audience_accounts) do
+      forbid_if always()
+    end
+
+    # And again.
     policy action(:account_wide_audience_accounts) do
       forbid_if always()
     end
@@ -2442,6 +2462,19 @@ defmodule KilnCMS.Accounts.User do
   end
 
   calculations do
+    # Whether a site membership of this account was ever removed, going by the
+    # security log (`role_revoked`, `change: removed`, from the membership's
+    # `:destroy`). Every site's log is asked, through each one's
+    # `(org_id, target_id)` index. Only the two operator reads above use it.
+    calculate :removed_from_site?,
+              :boolean,
+              expr(
+                fragment(
+                  "EXISTS (SELECT 1 FROM organizations o JOIN security_events e ON e.org_id = o.id AND e.target_id = ? WHERE e.type = 'role_revoked' AND e.metadata->>'change' = 'removed')",
+                  id
+                )
+              )
+
     # Held after a database restore, until a platform admin approves the
     # account (`KilnCMS.Accounts.RestoreHold`): restore.sh writes a sentinel
     # into `hashed_password`. Not public, like the hash itself.
