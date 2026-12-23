@@ -2,7 +2,7 @@ defmodule KilnCMS.Backups.Setup do
   @moduledoc """
   Where backup setup stands (part of #2231): the steps the setup page
   (`KilnCMSWeb.BackupSetupLive`) walks through, each `:done`, `:current`,
-  `:todo` or `:skipped`, and whether the Backups tab shows its "Set up
+  `:todo`, `:skipped` or `:recommended`, and whether the Backups tab shows its "Set up
   backups" banner.
 
   Nothing here is stored: every answer is worked out from what the caller
@@ -28,16 +28,24 @@ defmodule KilnCMS.Backups.Setup do
        Destinations tab), a stored one by its recorded `last_test_ok`.
        There is no "tested before its last edit" rule. `:skipped` with the
        destination step.
-    4. `:backup` — every expected component has a good backup (a succeeded
+    4. `:encryption` — this node encrypts new backups (#3824): a key or a
+       recipient is configured (`KilnCMS.Backups.Crypt.Config.mode/0`).
+       Before the first backup, so it is already encrypted. Recommended,
+       never required: while off it is `:recommended`, never `:current`,
+       and `protected/2` doesn't ask about it, so setup is never held up and
+       the Overview never nags about it. The input says only what *this*
+       node read; every node needs the same setting, which nothing here
+       checks.
+    5. `:backup` — every expected component has a good backup (a succeeded
        run with a verified file of it, or an ok manifest: `last_good`).
 
-  The current step is the first one neither done nor skipped; the steps
-  after it that aren't done are `:todo`.
+  The current step is the first one neither done, skipped nor recommended;
+  the steps after it that aren't done are `:todo`.
 
   ## Protected
 
-  `protected/2` is `:yes` only when every step is done (`:local_only` when
-  the off-site steps were skipped) **and** `alarm?/2` is false. `alarm?/2`
+  `protected/2` is `:yes` only when every step but `:encryption` is done
+  (`:local_only` when the off-site steps were skipped) **and** `alarm?/2` is false. `alarm?/2`
   is the one predicate behind the Backups tab's red headline too: a
   component stale or failed (`status.stale?`, `status.failed?`), an
   off-site alarm (`offsite_alarm?`, the caller's
@@ -54,14 +62,15 @@ defmodule KilnCMS.Backups.Setup do
   """
 
   alias KilnCMS.Backups
+  alias KilnCMS.Backups.Crypt
   alias KilnCMS.Backups.Destination
 
-  @steps [:schedule, :destination, :test, :backup]
+  @steps [:schedule, :destination, :test, :encryption, :backup]
 
   @recent_days 8
 
-  @type key :: :schedule | :destination | :test | :backup
-  @type state :: :done | :current | :todo | :skipped
+  @type key :: :schedule | :destination | :test | :encryption | :backup
+  @type state :: :done | :current | :todo | :skipped | :recommended
   @type step :: %{key: key(), state: state(), reason: term()}
 
   @typedoc """
@@ -73,7 +82,9 @@ defmodule KilnCMS.Backups.Setup do
     * `destinations` — the stored destinations, or `:unreadable`;
     * `env_remote?` — whether `BACKUP_RCLONE_REMOTE` is set;
     * `offsite_later?` — the admin chose "Not now" for off-site copies;
-    * `offsite_alarm?` — the last backup's off-site outcome raises the alarm.
+    * `offsite_alarm?` — the last backup's off-site outcome raises the alarm;
+    * `encryption` — `t:encryption/0`. Optional: absent, encryption counts
+      as off, which decides nothing but the `:encryption` step.
   """
   @type input :: %{
           required(:status) => map(),
@@ -81,12 +92,26 @@ defmodule KilnCMS.Backups.Setup do
           required(:destinations) => [map()] | :unreadable,
           required(:env_remote?) => boolean(),
           required(:offsite_later?) => boolean(),
-          required(:offsite_alarm?) => boolean()
+          required(:offsite_alarm?) => boolean(),
+          optional(:encryption) => encryption()
         }
 
   @typedoc """
-  What `read_input/2` reads: `status`, `cron`, `destinations` and
-  `env_remote?` as in `t:input/0`, and `in_flight`
+  This node's backup encryption, as `encryption/0` reads it: the mode
+  (`KilnCMS.Backups.Crypt.Config.mode/0`), the key ids backups are encrypted
+  to (the key's own first in key mode; public fingerprints, never a key),
+  and whether this node's `:crypto` offers ML-KEM-768
+  (`KilnCMS.Backups.Crypt.available?/0`).
+  """
+  @type encryption :: %{
+          required(:mode) => :off | :key | :recipient,
+          required(:key_ids) => [String.t()],
+          required(:ml_kem?) => boolean()
+        }
+
+  @typedoc """
+  What `read_input/3` reads: `status`, `cron`, `destinations`,
+  `env_remote?` and `encryption` as in `t:input/0`, and `in_flight`
   (`KilnCMS.Backups.in_flight/0`). The caller adds `offsite_later?` and
   `offsite_alarm?`, which are its own to decide.
   """
@@ -95,20 +120,22 @@ defmodule KilnCMS.Backups.Setup do
           required(:cron) => %{optional(atom()) => {:ok, boolean()} | {:error, term()}},
           required(:destinations) => [map()] | :unreadable,
           required(:env_remote?) => boolean(),
+          required(:encryption) => encryption(),
           required(:in_flight) => term()
         }
 
   @doc """
   Reads what `steps/1` works from: `status_reader` (`Backups.status/0`
   unless a test replaces it), whether host cron backed each expected
-  component up lately, and the stored destinations, read **as `user`** so
+  component up lately, the stored destinations, read **as `user`** so
   the destination policies decide (a refused read is `:unreadable`, never a
-  system-actor read). Blocking: `Backups.status/0` reads `manifest.json`,
+  system-actor read), and `encryption_reader` (`encryption/0` unless a test
+  replaces it). Blocking: `Backups.status/0` reads `manifest.json`,
   which may sit on a network mount, so callers run it in a task with a
   timeout.
   """
-  @spec read_input(term(), (-> map())) :: read()
-  def read_input(user, status_reader \\ &Backups.status/0) do
+  @spec read_input(term(), (-> map()), (-> encryption())) :: read()
+  def read_input(user, status_reader \\ &Backups.status/0, encryption_reader \\ &encryption/0) do
     status = status_reader.()
 
     %{
@@ -116,7 +143,21 @@ defmodule KilnCMS.Backups.Setup do
       cron: Map.new(status.expected, &{&1, Backups.cron_backup_seen(&1)}),
       destinations: read_destinations(user),
       env_remote?: Destination.env_destination() != nil,
+      encryption: encryption_reader.(),
       in_flight: Backups.in_flight()
+    }
+  end
+
+  @doc """
+  This node's backup encryption (`t:encryption/0`), from what
+  `KilnCMS.Backups.Crypt.Config` read at boot. Key ids only: never a key.
+  """
+  @spec encryption() :: encryption()
+  def encryption do
+    %{
+      mode: Crypt.Config.mode(),
+      key_ids: List.wrap(Crypt.Config.key_id()) ++ Crypt.Config.recipient_key_ids(),
+      ml_kem?: Crypt.available?()
     }
   end
 
@@ -150,6 +191,9 @@ defmodule KilnCMS.Backups.Setup do
       `:none`;
     * `:test` — done: `:env` or `:passed`; skipped: `:later`; otherwise
       `:no_destination`, `:failed` or `:untested`;
+    * `:encryption` — done: `:key` or `:recipient` (the mode); otherwise
+      `:recommended`, with `:off`, or `:no_ml_kem` when this node's
+      `:crypto` lacks ML-KEM-768 (setting a key here would stop the boot);
     * `:backup` — done: `:verified`; otherwise `:failed`,
       `{:unavailable, reason}` or `:none`.
   """
@@ -159,6 +203,7 @@ defmodule KilnCMS.Backups.Setup do
       {:schedule, schedule(input)},
       {:destination, destination(input)},
       {:test, test(input)},
+      {:encryption, encryption(input)},
       {:backup, backup(input)}
     ]
     |> number()
@@ -172,11 +217,12 @@ defmodule KilnCMS.Backups.Setup do
 
   @doc """
   `:yes`, `:local_only` or `:no` (see the moduledoc), from `steps/1`'s
-  result and the same input.
+  result and the same input. The `:encryption` step is not asked about.
   """
   @spec protected([step()], input()) :: :yes | :local_only | :no
   def protected(steps, %{status: status, offsite_alarm?: offsite_alarm?}) do
-    states = Map.new(steps, &{&1.key, &1.state})
+    states =
+      for %{key: key, state: state} <- steps, key != :encryption, into: %{}, do: {key, state}
 
     cond do
       Enum.any?(states, fn {_key, state} -> state not in [:done, :skipped] end) -> :no
@@ -226,8 +272,8 @@ defmodule KilnCMS.Backups.Setup do
     end)
   end
 
-  # `{key, {:done | :skipped | :open, reason}}` → steps with the first open
-  # one current.
+  # `{key, {:done | :skipped | :recommended | :open, reason}}` → steps with
+  # the first open one current. `:recommended` is never made current.
   defp number(results) do
     {steps, _seen_current?} =
       Enum.map_reduce(results, false, fn {key, {outcome, reason}}, seen? ->
@@ -310,6 +356,17 @@ defmodule KilnCMS.Backups.Setup do
           Enum.any?(enabled, &(&1.last_test_ok == false)) -> {:open, :failed}
           true -> {:open, :untested}
         end
+    end
+  end
+
+  ## Encryption
+
+  # Absent (the Overview's hand-built input) is off.
+  defp encryption(input) do
+    case Map.get(input, :encryption) do
+      %{mode: mode} when mode in [:key, :recipient] -> {:done, mode}
+      %{ml_kem?: false} -> {:recommended, :no_ml_kem}
+      _off -> {:recommended, :off}
     end
   end
 
