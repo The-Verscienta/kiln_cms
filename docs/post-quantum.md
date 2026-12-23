@@ -128,6 +128,23 @@ That **FAIL** is expected here. Keep the output anyway, and write down why
 the link is private beside it. The same goes for an SMTP relay on a private
 network with `SMTP_TLS=false`.
 
+## Single sign-on signatures
+
+Signatures are the less urgent half. A forged signature needs a quantum
+computer at the moment of the forgery, so nothing recorded today is at risk, and
+an ID token is checked within moments of being issued. Some policies still
+allow no new signature that is classical only.
+
+For that case, the operator's own OpenID Connect provider can sign its ID tokens
+with ML-DSA-65 (FIPS 204, RFC 9964): set `OIDC_ID_TOKEN_ALG=ML-DSA-65` and
+follow
+[Accept ID tokens signed with ML-DSA-65](sso.md#accept-id-tokens-signed-with-ml-dsa-65).
+The default is `RS256`, and a site's own provider is `RS256` only.
+
+It is a separate switch from `KILN_CRYPTO_PROFILE`, which is about key exchange:
+neither turns the other on. The connection to the provider still offers the
+hybrid and accepts classical key exchange.
+
 ## Running Kiln for health data
 
 A checklist for a site that collects health information, in the order to do
@@ -199,6 +216,10 @@ Postgres, the mail relays, backup destinations on S3, WebDAV or SFTP, and
 webhooks ([the links it leaves on the default](security-posture.md#require-post-quantum-key-exchange)).
 It is not a compliance guarantee.
 
+- **It is about key exchange, not signatures.** The one post-quantum signature
+  Kiln checks today is the operator's single sign-on ID token, and only if you
+  [turn it on](#single-sign-on-signatures). It is ML-DSA-65 alone, not paired
+  with a classical signature.
 - **HIPAA's Security Rule doesn't require post-quantum cryptography.**
   Transmission security (§164.312(e)) and encryption are judged as
   reasonable and appropriate against current guidance. HHS's proposed

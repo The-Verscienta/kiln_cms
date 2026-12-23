@@ -99,7 +99,7 @@ Found with `grep` for `:crypto.*`, `:public_key.*` and algorithm names in `lib/`
 | DKIM (`KilnCMS.Keys`, RSA-2048) | RSA | Email ecosystem | Forge (short-lived) | P4 |
 | ActivityPub HTTP signatures (`lib/kiln_cms/federation/http_signature.ex`) | RSA-SHA256 | Fediverse | Forge | P4 |
 | WebAuthn / passkeys (`wax`) | ES256/RS256 COSE | Authenticators | Forge (live attack only) | P4 |
-| Site SSO (OIDC via Assent) | IdP's JWKS (RS256…) | IdP | Forge | P4 |
+| SSO (OIDC via Assent) | RS256; the operator's provider may use ML-DSA-65 instead ([#4002](https://github.com/The-Verscienta/kiln_cms/issues/4002)) | IdP | Forge | P4 |
 | SFTP host-key pinning (`…/sftp/host_key.ex`) | Ed25519/ECDSA/RSA | Server | Forge (live MITM only) | P4 |
 | Release image / Hex packages | Hex package signing, container digests | Hex / registry | Forge | P4 |
 
@@ -296,10 +296,18 @@ to build until then; host-key pinning only needs to resist a live attacker.
 Check these each release during `release-docs`. Act when the dependency
 ships support, not before.
 
+Updated 2026-12-22: single sign-on is the first row to move, for the operator's
+provider only. ML-DSA in signed tokens is a published standard (RFC 9964), and
+Assent takes a JWT adapter, so support in Assent itself wasn't needed. Accepting
+"what the JWKS offers" wouldn't have been enough: Assent compares each token with
+one expected algorithm, so the operator has to name it.
+
 | Surface | Waiting on | Kiln action when it lands |
 |---|---|---|
 | WebAuthn | ML-DSA COSE algorithms (IANA/IETF COSE) in authenticators and `wax` | Add the algorithms to the allowed list in `KilnCMS.Accounts.WebAuthn` |
-| Site SSO | IdPs publishing ML-DSA JWKs (JOSE drafts), Assent support | Nothing: accept what the JWKS offers |
+| Operator SSO (`OIDC_*`) | IdPs that sign with ML-DSA-65; a full sign-in against one from the release image ([#4002](https://github.com/The-Verscienta/kiln_cms/issues/4002)) | Built: `OIDC_ID_TOKEN_ALG=ML-DSA-65` ([sso.md](../sso.md#accept-id-tokens-signed-with-ml-dsa-65)). Next, drop the `KilnCMS.Accounts.OperatorSso` transformer once ash_authentication accepts the algorithm's name |
+| Site SSO (`/editor/site-sso`) | A site that needs it | Offer the same choice per site. `KilnCMS.Accounts.SiteSso` calls Assent directly and is `RS256` only today |
+| Hybrid ID token signatures | The IETF JOSE composite signature draft becoming final | Accept it beside ML-DSA-65 ([ADR 0109](../decisions/0109-key-exchange-goes-hybrid-post-quantum-first-on-otps-own-crypto-and-refusing-classical-is-opt-in.md), amendment of 2026-12-22) |
 | DKIM | An IETF post-quantum DKIM algorithm | A new `KilnCMS.Keys` type + DNS record helper |
 | ActivityPub | RFC 9421 adoption, then PQ algorithms in the fediverse | Medical sites will usually leave federation off. Document that |
 | Web Push / VAPID | A new RFC 8291 successor | Swap in `push/encryption.ex` |
