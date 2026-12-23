@@ -130,6 +130,13 @@ defmodule KilnCMSWeb.TeamLiveTest do
 
       assert has_element?(view, "#member-#{membership.id} button", "Edit")
       assert has_element?(view, "#member-#{membership.id} button[phx-click='remove_member']")
+
+      # The removal may leave a rejected registration behind (ADR 0118).
+      assert has_element?(
+               view,
+               "#member-#{membership.id} button[phx-click='remove_member'][data-confirm*='listed under Rejected']"
+             )
+
       refute has_element?(view, "#member-#{membership.id}", "Site admin")
       refute has_element?(view, "#site-admin-#{colleague.id}")
     end
@@ -149,6 +156,13 @@ defmodule KilnCMSWeb.TeamLiveTest do
       {:ok, view, _html} = live(conn, ~p"/editor/team")
 
       assert has_element?(view, "#member-#{membership.id}-erased", "Erased")
+
+      # An erased account never leaves one, so its dialog doesn't say so.
+      assert has_element?(
+               view,
+               "#member-#{membership.id} button[phx-click='remove_member'][data-confirm='Remove this member from the site?']"
+             )
+
       refute has_element?(view, "#member-#{membership.id} button", "Edit")
       # A pushed edit opens no form for it.
       render_click(view, "edit_member", %{"id" => membership.id})

@@ -850,7 +850,9 @@ Removing a member on **Team** ends their access to that site. What they hold
 afterwards, and whether they can come back by themselves, depends on two
 settings.
 
-**If it was their last membership**, an account with none is a viewer on the
+**If it was their last membership**, a rejected registration can stay behind;
+the confirmation on **Team** mentions it for everyone, because it can't tell
+you who belongs to another site. An account with none is a viewer on the
 default site. When the default site
 [requires approval](#approving-registrations), that would let them in there
 unreviewed. So then, whichever site you removed them from, a **rejected**
@@ -879,8 +881,8 @@ there again, unless a rejected registration was left. Only a waiting
 registration can be rejected, not a member. So to keep someone out:
 
 1. Best, take them off at the provider, so it no longer signs them in.
-2. Otherwise, on **Registrations**, tick **New accounts from this site's single
-   sign-on wait for approval too** and click **Save**, then remove them on
+2. Otherwise, on **Registrations**, tick **People who join through this site's
+   single sign-on wait for approval too** and click **Save**, then remove them on
    **Team**. If they sign in through the provider again they appear under
    **Waiting for approval** and can read nothing gated. Click **Reject**: a
    rejected registration stays rejected however often they sign in.
@@ -1156,7 +1158,7 @@ recorded in the [security log](security-events.md) as *Site setting changed*
 (`setting` `site_registration`).
 
 This setting holds password sign-ups at `/register` on this site's host.
-New accounts from the site's own single sign-on have a switch of their own
+People who join through the site's own single sign-on have a switch of their own
 ([below](#hold-new-single-sign-on-accounts-too)). These are never queued:
 
 - an accepted [invitation](#invite-someone-to-a-site), which an admin chose
@@ -1177,8 +1179,8 @@ through invitations."
 
 If the site has its own single sign-on provider
 ([Per-site providers](sso.md#per-site-providers)), the first sign-in through
-it creates an account and, by default, makes it a *Viewer* on the site
-straight away. A second switch makes those new accounts wait for approval
+it makes the person a *Viewer* on the site straight away by default, creating
+their account if they had none. A second switch makes them wait for approval
 like a password sign-up. It is independent of the first: either can be on
 without the other.
 
@@ -1205,8 +1207,8 @@ admins are told straight away
 Approve or reject them as for any other registration. The security log
 records *Registration awaiting approval* with `method` `site_sso`.
 
-- **Existing accounts wait too, if they don't belong to this site.** Despite
-  the label, the switch covers anyone the provider signs in who has no
+- **Existing accounts wait too, if they don't belong to this site.** The
+  switch covers anyone the provider signs in who has no
   membership here. With it on, a person with an account from elsewhere waits;
   with it off, they become a *Viewer* here. Someone who already belongs to the
   site signs in as before, whatever the switch says. An account from before

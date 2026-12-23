@@ -226,8 +226,8 @@ single sign-on. A row that waits for approval is dated when it was queued.
 **Part 5 is decided under the account's lock**, on the account and its rows as
 re-read there, and the single sign-on rules are asked again. A setting that
 can't be read refuses the sign-in, for an existing account with no row as for a
-new one. `approval_for_site_sso` therefore holds existing accounts too, though
-its label in the console says "New accounts".
+new one. `approval_for_site_sso` therefore holds existing accounts too, and
+its label in the console speaks of people who join, not of new accounts.
 
 **A removed person can come back.** Someone removed from site A with no row
 left there, because they belong elsewhere or the default site needs no
