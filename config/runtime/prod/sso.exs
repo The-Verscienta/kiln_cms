@@ -11,6 +11,10 @@ import Config
 # OIDC_REDIRECT_URI is this site's callback base, e.g.
 # "https://cms.example.com/auth". OIDC_LABEL (optional) is the provider's name
 # on the sign-in page's button: "Sign in with <label>".
+# OIDC_ID_TOKEN_ALG (optional, #4002) is the one algorithm its ID tokens must be
+# signed with: RS256 (the default) or ML-DSA-65. Any other value raises; a
+# runtime that can't verify ML-DSA-65 is refused when the application starts
+# (`KilnCMS.Accounts.OperatorSso.check_boot!/2`).
 if Application.get_env(:kiln_cms, :sso_oidc, [])[:enabled] do
   config :kiln_cms, :sso_oidc,
     enabled: true,
@@ -18,5 +22,7 @@ if Application.get_env(:kiln_cms, :sso_oidc, [])[:enabled] do
     client_secret: System.get_env("OIDC_CLIENT_SECRET"),
     base_url: System.get_env("OIDC_ISSUER"),
     redirect_uri: System.get_env("OIDC_REDIRECT_URI"),
-    label: System.get_env("OIDC_LABEL")
+    label: System.get_env("OIDC_LABEL"),
+    id_token_alg:
+      KilnCMS.Accounts.OperatorSso.env_id_token_alg!(System.get_env("OIDC_ID_TOKEN_ALG"))
 end

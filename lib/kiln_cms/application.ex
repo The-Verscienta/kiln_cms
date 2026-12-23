@@ -849,6 +849,9 @@ defmodule KilnCMS.Application do
   # refuses to boot instead: a strict profile that silently ran classical would
   # be worse than none. Links it leaves unencrypted or unrestricted are named
   # at boot (`KilnCMS.Crypto.Strict.gaps/0`).
+  #
+  # So does a runtime that can't verify the ID tokens OIDC_ID_TOKEN_ALG says the
+  # operator's provider signs (#4002).
   defp log_crypto_capabilities do
     caps = KilnCMS.Crypto.Capabilities.report()
     summary = KilnCMS.Crypto.Capabilities.summary(caps)
@@ -857,6 +860,8 @@ defmodule KilnCMS.Application do
       KilnCMS.Crypto.Strict.check_boot!(caps)
       Enum.each(KilnCMS.Crypto.Strict.gaps(), &KilnCMS.Config.Report.warn("crypto", &1))
     end
+
+    KilnCMS.Accounts.OperatorSso.check_boot!(caps)
 
     if Application.get_env(:kiln_cms, :compile_env) == :prod and
          not KilnCMS.Crypto.Capabilities.post_quantum_key_exchange?(caps) do
