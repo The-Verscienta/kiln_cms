@@ -185,10 +185,14 @@ defmodule KilnCMSWeb.Endpoint do
       KilnCMSWeb.Plugs.PluginRawBody
     ],
     pass: ["*/*"],
-    # Explicit request-body cap (Plug's default is 8MB). Bounds the memory a
-    # single request can force us to buffer. The one route that needs more
+    # Explicit request-body cap (Plug's own default is 1 MB). Bounds the memory
+    # a single request can force us to buffer. The one route that needs more
     # (`POST /api/media`) is exempted above and applies its own.
     length: 8_000_000,
+    # The same cap for the files in a multipart body, which `:length` does not
+    # count (it covers form fields and part headers there). Set for all parsers,
+    # not on `MultipartParser`: `AshJsonApi.Plug.Parser` parses multipart too.
+    file_length: 8_000_000,
     # Preserves the raw bytes for the inbound payment-webhook and ActivityPub
     # inbox paths only, so their signatures can be verified over exactly what
     # was sent. Every other request reads exactly as before — see the module.

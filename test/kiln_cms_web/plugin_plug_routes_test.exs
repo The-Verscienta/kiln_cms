@@ -149,7 +149,7 @@ defmodule KilnCMSWeb.PluginPlugRoutesTest do
           conn |> put_req_header("content-type", "text/plain") |> post("/fixture-hooks/echo", big)
         end)
 
-      assert html =~ "Request Entity Too Large"
+      assert html =~ "Content Too Large"
 
       {413, _headers, json} =
         assert_error_sent(413, fn ->
