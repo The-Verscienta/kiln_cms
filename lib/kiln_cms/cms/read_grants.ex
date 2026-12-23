@@ -20,7 +20,10 @@ defmodule KilnCMS.CMS.ReadGrants do
   (`FieldAccess.hidden_names/3`), so the worst a stale one does is nothing.
   """
 
+  require Ash.Query
+
   alias KilnCMS.Accounts
+  alias KilnCMS.Accounts.OrgMembership
   alias KilnCMS.CMS
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.CMS.FieldAccess
@@ -58,8 +61,12 @@ defmodule KilnCMS.CMS.ReadGrants do
     # only a yes/no leaves this module.
     # authorize?: false — bounded to one site, only a boolean leaves
     roles = Accounts.list_roles_for_org!(org_id, authorize?: false)
+    # Only rows that hold a grant: an open site has a row per reader (ADR 0118).
+    granting = Ash.Query.filter(OrgMembership, fragment("? <> '{}'::jsonb", field_read_grants))
+
     # authorize?: false — bounded to one site, only a boolean leaves
-    memberships = Accounts.list_memberships_for_org!(org_id, authorize?: false)
+    memberships =
+      Accounts.list_memberships_for_org!(org_id, query: granting, authorize?: false)
 
     Enum.any?(roles ++ memberships, fn holder ->
       case Map.get(holder.field_read_grants || %{}, type) do

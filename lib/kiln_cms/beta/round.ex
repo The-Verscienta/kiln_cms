@@ -140,6 +140,8 @@ defmodule KilnCMS.Beta.Round do
       if(shape == :authoring, do: [facilitator_email], else: []) ++ tester_emails
     )
 
+    if shape == :authoring, do: refuse_undecided_seats!(tester_emails)
+
     facilitator =
       if shape == :authoring do
         [seat(facilitator_email, :admin, true, reset?)]
@@ -177,6 +179,37 @@ defmodule KilnCMS.Beta.Round do
       raise ArgumentError,
             "held after a restore: #{Enum.join(held, ", ")} — approve these accounts " <>
               "in the console (Accounts) before giving them a seat"
+    end
+  end
+
+  # A registration on the default site that waits or was rejected is a site
+  # admin's to decide, and until then the account holds nothing there whatever
+  # its own role says (ADR 0118). Checked up front, like the hold above, so a
+  # refusal leaves nothing half-done. Not for admin seats: a platform admin is
+  # an admin on every site.
+  defp refuse_undecided_seats!(emails) do
+    undecided =
+      Enum.filter(emails, fn email ->
+        # authorize?: false — as `refuse_held_seats!/1`: only the status is
+        # read, and only the operator's own address leaves here.
+        with {:ok, %User{id: id}} <-
+               Accounts.get_user_by_email(email, not_found_error?: false, authorize?: false),
+             # authorize?: false — operator tooling, the same existence check
+             {:ok, %{status: status}} <-
+               Accounts.get_org_membership(id, Accounts.default_org_id(),
+                 not_found_error?: false,
+                 authorize?: false
+               ) do
+          status != :active
+        else
+          _none -> false
+        end
+      end)
+
+    if undecided != [] do
+      raise ArgumentError,
+            "registration on the default site not approved: #{Enum.join(undecided, ", ")} — " <>
+              "approve these accounts under Registrations before giving them a seat"
     end
   end
 
@@ -268,8 +301,6 @@ defmodule KilnCMS.Beta.Round do
   # A seat sitting at the wrong tier silently produces spurious S1 findings, so
   # the role is corrected — but through the real action, so the demotion case
   # drops the live sockets that authorized under the old role.
-  defp ensure_role(%{role: role} = user, role), do: user
-
   defp ensure_role(user, role) do
     # A user's role is global, so its audit event (#2241) needs an org to land
     # in: the default org's, where the operator reads it and where the security
@@ -283,10 +314,62 @@ defmodule KilnCMS.Beta.Round do
         Accounts.default_org_id()
       )
 
+    user = ensure_standing_role(user, role, context)
+    ensure_membership_tier(user, role, context)
+    user
+  end
+
+  defp ensure_standing_role(%{role: role} = user, role, _context), do: user
+
+  defp ensure_standing_role(user, role, context) do
     # authorize?: false — `:manage_access` is a platform admin's, and this
     # operator tool has no signed-in actor. The action itself still runs, so its
     # `EvictSessions` change drops the demoted account's live sockets.
     Accounts.manage_user_access!(user, %{role: role}, authorize?: false, context: context)
+  end
+
+  # An adopted account that belongs to a site takes its tier from that
+  # membership, not from the account's own role, and everyone who signed up
+  # belongs to one (ADR 0118). So its default-site membership takes the seat's
+  # role too, whether or not the account's own role had to change. An admin is
+  # one on every site already.
+  defp ensure_membership_tier(_user, :admin, _context), do: :ok
+
+  defp ensure_membership_tier(user, role, context) do
+    default_id = Accounts.default_org_id()
+    # authorize?: false — operator tooling with no signed-in actor
+    memberships = Accounts.list_memberships_for_user!(user.id, authorize?: false)
+
+    case {memberships, Enum.find(memberships, &(&1.organization_id == default_id))} do
+      {[], nil} ->
+        :ok
+
+      {_elsewhere, nil} ->
+        # authorize?: false — operator tooling with no signed-in actor
+        Accounts.create_org_membership!(
+          %{user_id: user.id, organization_id: default_id, role: role},
+          authorize?: false,
+          context: context
+        )
+
+        :ok
+
+      {_memberships, %{status: :active, role: ^role}} ->
+        :ok
+
+      {_memberships, %{status: :active} = membership} ->
+        # authorize?: false — operator tooling with no signed-in actor
+        Accounts.update_org_membership!(membership, %{role: role},
+          authorize?: false,
+          context: context
+        )
+
+        :ok
+
+      {_memberships, _undecided} ->
+        # Decided since `refuse_undecided_seats!/1` looked.
+        raise ArgumentError, "registration on the default site not approved: #{user.email}"
+    end
   end
 
   # A seat that exists otherwise keeps its password — the point of the default

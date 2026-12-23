@@ -1548,11 +1548,13 @@ defmodule KilnCMSWeb.RegistrationsLive do
             field={@settings_form[:approval_for_site_sso]}
             type="checkbox"
             disabled={!@site_sso?}
-            label={gettext("New accounts from this site's single sign-on wait for approval too")}
+            label={
+              gettext("People who join through this site's single sign-on wait for approval too")
+            }
           />
           <p class="text-xs text-base-content/70">
             {gettext(
-              "Applies only if this site has its own single sign-on. Someone signing in that way for the first time gets an account that waits here; people who already have an account are not affected."
+              "Applies only if this site has its own single sign-on. Anyone who signs in that way and doesn't belong to this site yet waits here, whether or not they already have an account. People who already belong to this site are not affected."
             )}
           </p>
           <p

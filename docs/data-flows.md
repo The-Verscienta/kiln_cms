@@ -318,10 +318,11 @@ Each event re-checks its own rule and no other. Being removed from a site
 stops a review request, but not a comment notice to someone still on the
 thread, a notice to the content's author, or task mail to the assignee
 ([#3048](https://github.com/The-Verscienta/kiln_cms/issues/3048)). Someone
-removed from the only site they belonged to has no membership left. The
+removed from the only site they belonged to has no membership left, or a
+rejected one that grants nothing when the default site requires approval. The
 mention roster reads such an account the way every other permission does
-(`KilnCMS.Accounts.Scoping.effective_tier/2`): it counts on the default site
-only, so on any other site a queued mention to them is not sent, unless they
+(`KilnCMS.Accounts.Scoping.effective_tier/2`): one with no membership counts
+on the default site only, so on any other site a queued mention to them is not sent, unless they
 wrote the content or are on its thread
 ([#3047](https://github.com/The-Verscienta/kiln_cms/issues/3047)). A platform
 admin with no membership is on every site's roster.
@@ -871,7 +872,8 @@ the person's address is left as it is. To remove one, revoke it on **Team**
 site, or let it expire and be pruned. An invitation the erased user *sent*
 keeps pointing at their (now anonymous) account: an admin-tier one can no
 longer be accepted, and none of them raises a member who already holds a lower
-tier (#2451).
+tier (#2451), unless that member signed up by themselves and no admin has
+changed their tier since.
 
 Newsletter subscriptions follow the same rule: erasure deletes the rows linked
 to the account (step 14), and a row at the same address that was never linked

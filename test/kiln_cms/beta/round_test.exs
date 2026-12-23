@@ -339,6 +339,62 @@ defmodule KilnCMS.Beta.RoundTest do
       assert user(tester.email).role == :admin
     end
 
+    test "an adopted account that belongs to the site gets the seat's tier there (ADR 0118)" do
+      round = label()
+      email = "signed-up-#{round}@example.test"
+
+      account =
+        Ash.Seed.seed!(Accounts.User, %{
+          email: email,
+          hashed_password: Bcrypt.hash_pwd_salt("password123456"),
+          confirmed_at: DateTime.utc_now()
+        })
+
+      Ash.Seed.seed!(Accounts.OrgMembership, %{
+        user_id: account.id,
+        organization_id: tenant(),
+        role: :viewer
+      })
+
+      Round.run(round: round, testers: 1, emails: [email], seed?: false)
+      assert Accounts.Scoping.effective_tier(user(email), tenant()) == :editor
+
+      # The account's own role is right already; the membership is still set.
+      account.id
+      |> Accounts.get_org_membership!(tenant(), authorize?: false)
+      |> Ash.Seed.update!(%{role: :viewer})
+
+      Round.run(round: round, testers: 1, emails: [email], seed?: false)
+      assert Accounts.Scoping.effective_tier(user(email), tenant()) == :editor
+    end
+
+    test "an account whose registration is not approved is refused before any seat changes" do
+      round = label()
+      first = "first-#{round}@example.test"
+      waiting = "waiting-#{round}@example.test"
+
+      account =
+        Ash.Seed.seed!(Accounts.User, %{
+          email: waiting,
+          hashed_password: Bcrypt.hash_pwd_salt("password123456"),
+          confirmed_at: DateTime.utc_now()
+        })
+
+      Ash.Seed.seed!(Accounts.OrgMembership, %{
+        user_id: account.id,
+        organization_id: tenant(),
+        role: :viewer,
+        status: :pending
+      })
+
+      assert_raise ArgumentError, ~r/not approved: #{Regex.escape(waiting)}/, fn ->
+        Round.run(round: round, emails: [first, waiting], seed?: false)
+      end
+
+      assert user(waiting).role == :viewer
+      assert {:error, _} = Accounts.get_user_by_email(first, authorize?: false)
+    end
+
     test "an adopted account's role change goes through :manage_access, not a raw seed" do
       # `Ash.Seed.update!` writes the row without running the action, so it
       # skips `EvictSessions` — and a socket authorizes once, at connect (#675).

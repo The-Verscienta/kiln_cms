@@ -39,7 +39,7 @@ Site alerts (each one can be turned off on the site's
 | `sso_config_changed` | Single sign-on changed | The site's identity provider or a single sign-on domain is saved, verified or removed | Yes |
 | `blocked_ip` | Requests from blocked addresses | A request or socket connect from an address on the site's [block list](ip-blocking.md) is refused by a rule an admin added (see [Blocked addresses](#blocked-addresses-raise-one-alert-per-window)). A temporary rule the scanner guard added raises nothing | Yes |
 | `form_held_wrong_host` | Form entries held for another host | A form's first entry is held in Spam because its human-verification check was completed on a host this deployment does not serve (#2503): almost always a headless site missing from `CHALLENGE_HOSTNAMES`. Once per form, not per entry; the alert names the form, and its email names the fix (see [Review held submissions](human-verification.md#review-held-submissions)). Another form's first hold in the same 15-minute window is only counted in that window's summary: the security log's `form_entry_held_wrong_host` events name every form. A form held while the kind was off does not alert when it is turned back on | Yes |
-| `registration_pending` | Registration waiting | Someone whose registration waits for [approval](account-administration.md#approving-registrations) on the site confirms their address, or the site's own single sign-on queues a new account (whose address the provider verified). Not a sign-up alone: anyone can sign up with an address they don't own. **Sent by webhook only**: the site's standing admins already get the registration notice in the bell and by email, so this alert adds no bell row and no email (#2515) | Yes |
+| `registration_pending` | Registration waiting | Someone whose registration waits for [approval](account-administration.md#approving-registrations) on the site confirms their address, or the site's own single sign-on queues an account, new or not (whose address the provider verified). Not a sign-up alone: anyone can sign up with an address they don't own. **Sent by webhook only**: the site's standing admins already get the registration notice in the bell and by email, so this alert adds no bell row and no email (#2515) | Yes |
 
 Platform alerts:
 
@@ -820,7 +820,7 @@ address, or put a registration the site's expiry turned away back in the
 queue from `/account`, #2515; the applicant is the target, and the metadata
 is empty) or
 `registration_queued` with `metadata.method` `"site_sso"` (the site's own
-single sign-on queued a new account). Neither names the applicant's address:
+single sign-on queued an account, new or not). Neither names the applicant's address:
 look them up on **Registrations**.
 
 A **summary** adds `window` and `count` (the window's total) and has no

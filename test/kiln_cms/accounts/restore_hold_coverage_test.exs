@@ -95,6 +95,8 @@ defmodule KilnCMS.Accounts.RestoreHoldCoverageTest do
       # Marks a rejection the expiry made (#2515); grants nothing.
       expired_at: :no_access,
       created_account: :no_access,
+      # Lets a site admin's invitation raise the row; grants nothing itself.
+      self_registered: :no_access,
       inserted_at: :no_access,
       updated_at: :no_access
     },

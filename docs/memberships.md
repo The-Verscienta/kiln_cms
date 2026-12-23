@@ -19,8 +19,8 @@ the consumer read axis that already exists (`KilnCMS.CMS.Audiences`, see
 - Content carries one `audience`. `:public` is world-readable; anything else is gated.
 - A reader carries a set of `audiences`, and may read a published record whose
   audience is `:public` or is in their set.
-- Self-registration lands a user as `:viewer` with **no** audiences — i.e. exactly
-  a not-yet-paying member. (On a site that holds sign-ups for approval, the
+- Self-registration lands a user as `:viewer` with **no** audiences, on the site
+  they signed up on only — i.e. exactly a not-yet-paying member. (On a site that holds sign-ups for approval, the
   account holds nothing there until an admin approves it.)
 
 So a membership tier is a product that grants an audience, and billing is the

@@ -79,6 +79,10 @@ Every summary line below that was shortened links to its own entry there.
   Two expand-only migrations. New setting `KILN_MEDIA_DERIVE_SWEEP_CRON` (`35 * * * *`; `false` turns the sweep off). Rolling back is safe.
   ([#3295](https://github.com/The-Verscienta/kiln_cms/issues/3295) · [long form](docs/changelog/unreleased.md#media-outage-recovery-upgrade))
 
+- **Sign-ups on a site are now viewers of that site only, and the default site's approval no longer covers them: turn approval on for each site that wants it before you upgrade. Go through 1.18 first, or don't roll.**
+  To make a sign-up an editor, use Team: the Editor platform role does nothing for them. Removed people can return through a site's own single sign-on. One expand-only migration.
+  ([long form](docs/changelog/unreleased.md#sign-up-site-upgrade))
+
 - **With the operator's single sign-on on, someone partway through a sign-in while you deploy may have to start it again: the sign-in now uses PKCE, and one begun on the old release can't finish on the new one, or the reverse.**
   Nothing to set at the provider; one that doesn't support PKCE ignores it. No migration; rolling back is safe.
   ([#3988](https://github.com/The-Verscienta/kiln_cms/pull/3988) · [long form](docs/changelog/unreleased.md#operator-sso-pkce-upgrade))
@@ -103,6 +107,10 @@ Every summary line below that was shortened links to its own entry there.
   ([#4003](https://github.com/The-Verscienta/kiln_cms/pull/4003) · [long form](docs/changelog/unreleased.md#operator-sso-ml-dsa-65))
 
 ### Changed
+
+- **Everyone who signs up with a password gets a membership on the site they signed up on, and an existing account that a site's own single sign-on admits joins that site.**
+  A site admin's invitation can raise someone who signed up by themselves; the security log has a new event, *Signed up on this site*.
+  ([#2515](https://github.com/The-Verscienta/kiln_cms/issues/2515) · [long form](docs/changelog/unreleased.md#sign-up-site))
 
 - **Opening a console page while signed out now brings you back to that page, query string included, after you sign in, whichever way you sign in; it used to land on the overview.**
   Used once, only for an address on the same site, and the page still decides who may open it. Public pages set no cookie for it.

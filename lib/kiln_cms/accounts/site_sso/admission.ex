@@ -53,19 +53,37 @@ defmodule KilnCMS.Accounts.SiteSso.Admission do
 
   When the site has `approval_for_site_sso` on (`KilnCMS.CMS.SiteRegistration`,
   #2514), a provisioned account's membership is a **pending** registration
-  (`OrgMembership.:queue_registration`, `method: :site_sso`) instead of a
-  `:viewer` one. The account signs in, holds nothing on any site until a site
-  admin approves it under `/editor/registrations`, and the site's admins are
-  told it is waiting once the account commits. The switch is independent of
-  `approval_required` (password sign-ups), and it applies to new accounts
-  only: an existing account is admitted by the rules above as it always was.
-  So a pending row is never written for an account that already holds a
-  tier, and approving one never lowers anyone (#3179): a membership-less
-  legacy editor signs in to the default site at its standing tier, with
-  nothing queued, and rule 3 refuses it on any other site.
+  (`OrgMembership.:queue_registration`, `method: :site_sso`) instead of an
+  active `:viewer` one (`:register_member`). The account signs in, holds
+  nothing on any site until a site admin approves it under
+  `/editor/registrations`, and the site's admins are told it is waiting once
+  the account commits. The switch is independent of `approval_required`
+  (password sign-ups).
 
-  The setting is read before the transaction, and only when an account would
-  be provisioned. An unreadable setting refuses the sign-in
+  ## An existing account joins the site
+
+  An existing account the rules admit, with no membership on this site, gets
+  one the same way (ADR 0118): pending when `approval_for_site_sso` is on, an
+  active `:viewer` otherwise. One that has a row here, in any status, keeps it
+  as it is, so a rejected person stays rejected. Two cases come first, for an
+  account with no memberships at all:
+
+    * on the default site, one that holds more there than a new viewer would (a
+      standing or temporary tier above `:viewer`, or account-wide audiences)
+      is carried by `LegacyAffiliation.ensure_default_membership/2` and never
+      queued, so approving a registration never lowers anyone (#3179). Rule 3
+      refuses such a tier on any other site;
+    * on another site, one with account-wide audiences gets no row: it would
+      make the account affiliated, and `LegacyAudiencesWorker` would then no
+      longer move its audiences to the default site.
+
+  It is decided and written under the account's lock
+  (`AccountLock.no_key_update/1`) on the account and rows as re-read there, so
+  a demotion or a new membership elsewhere that lands during the sign-in is
+  seen, and the rules are asked again.
+
+  The setting is read before the transaction, and only when a membership
+  would be written. An unreadable setting refuses the sign-in
   (`:registration_settings_unavailable`) and creates nothing: letting the
   account in as a `:viewer` is the direction a site that turned approval on
   meant to prevent.
@@ -112,8 +130,11 @@ defmodule KilnCMS.Accounts.SiteSso.Admission do
   require Logger
 
   alias KilnCMS.Accounts
+  alias KilnCMS.Accounts.AccountLock
+  alias KilnCMS.Accounts.Changes.KeepMemberSince
   alias KilnCMS.Accounts.Invitation
   alias KilnCMS.Accounts.Invitations
+  alias KilnCMS.Accounts.LegacyAffiliation
   alias KilnCMS.Accounts.RegistrationPolicy
   alias KilnCMS.Accounts.RestoreHold
   alias KilnCMS.Accounts.RoleGrant
@@ -287,7 +308,7 @@ defmodule KilnCMS.Accounts.SiteSso.Admission do
         with :ok <- isolated(user, org_id),
              :ok <- confirmed(user),
              :ok <- not_held(user) do
-          {:ok, user}
+          join(org_id, user, write_context)
         end
 
       _no_account ->
@@ -304,6 +325,128 @@ defmodule KilnCMS.Accounts.SiteSso.Admission do
   # sign-in page can say why.
   defp not_held(user),
     do: if(RestoreHold.held?(user), do: {:error, :restore_held}, else: :ok)
+
+  # An existing account on a site it has no membership on — see the moduledoc.
+  defp join(org_id, user, write_context) do
+    if member_here?(user.id, org_id) do
+      {:ok, user}
+    else
+      with {:ok, queue?} <- queue_registrations?(org_id),
+           do: join_in_transaction(org_id, user, queue?, write_context)
+    end
+  end
+
+  # `deferring/1`: the writes' after-commit effects wait for this commit.
+  defp join_in_transaction(org_id, user, queue?, write_context) do
+    result =
+      AfterCommit.deferring(fn ->
+        KilnCMS.Repo.transaction(fn ->
+          org_id |> join_locked(user.id, queue?, write_context) |> or_rollback()
+        end)
+      end)
+
+    case result do
+      {:ok, outcome} ->
+        announce(org_id, outcome == :queued)
+        {:ok, user}
+
+      {:error, refusal}
+      when refusal in [:access_elsewhere, :unconfirmed_account, :restore_held] ->
+        {:error, refusal}
+
+      {:error, error} ->
+        settle_join(org_id, user, error)
+    end
+  end
+
+  defp or_rollback({:ok, outcome}), do: outcome
+  defp or_rollback({:error, reason}), do: KilnCMS.Repo.rollback(reason)
+
+  # Asked after the transaction has ended: a membership another writer
+  # created meanwhile (a second sign-in, an invitation accepted) is the row
+  # this one wanted, and anything else fails the sign-in.
+  defp settle_join(org_id, user, error) do
+    if member_here?(user.id, org_id) do
+      {:ok, user}
+    else
+      # The error's kind only: an Ash error can carry the address.
+      Logger.warning(
+        "Site single sign-on could not give an account its membership: " <>
+          inspect(error_kind(error))
+      )
+
+      {:error, :sign_in_failed}
+    end
+  end
+
+  defp join_locked(org_id, user_id, queue?, write_context) do
+    with {:ok, %{erased?: false}} <- AccountLock.no_key_update(user_id),
+         # authorize?: false — the account being signed in, as stored now
+         # that its row is locked; there is no actor yet.
+         {:ok, user} <- Accounts.get_user(user_id, authorize?: false),
+         :ok <- isolated(user, org_id),
+         :ok <- confirmed(user),
+         :ok <- not_held(user) do
+      # authorize?: false — every row the account holds decides which one is
+      # written; nothing is returned.
+      memberships = Accounts.list_memberships_for_user!(user_id, authorize?: false)
+      write_membership(placement(user, memberships, org_id), org_id, user, queue?, write_context)
+    else
+      {:ok, %{erased?: true}} -> {:error, :sign_in_failed}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp placement(user, [], org_id) do
+    default? = org_id == Accounts.default_org_id()
+    carries? = RoleGrant.effective_role(user) != :viewer or user.audiences != []
+
+    cond do
+      default? and carries? -> :carry
+      # A viewer there already: the row starts when the account did.
+      default? -> {:join, user.inserted_at}
+      carries? -> :none
+      true -> {:join, nil}
+    end
+  end
+
+  defp placement(_user, memberships, org_id) do
+    if Enum.any?(memberships, &(&1.organization_id == org_id)), do: :none, else: {:join, nil}
+  end
+
+  defp write_membership(:none, _org_id, _user, _queue?, _context), do: {:ok, :kept}
+
+  defp write_membership(:carry, _org_id, user, _queue?, write_context) do
+    # authorize?: false — the system carrying the account's own standing tier
+    # onto the default site's membership; it grants nothing it did not hold.
+    with {:ok, _membership} <-
+           LegacyAffiliation.ensure_default_membership(user,
+             authorize?: false,
+             context: Map.merge(write_context, AfterCommit.context())
+           ),
+         do: {:ok, :joined}
+  end
+
+  defp write_membership({:join, _since}, org_id, user, true, write_context) do
+    with {:ok, _membership} <- membership(org_id, user, false, true, write_context),
+         do: {:ok, :queued}
+  end
+
+  defp write_membership({:join, since}, org_id, user, false, write_context) do
+    context = Map.put(write_context, KeepMemberSince.context_key(), since)
+
+    with {:ok, _membership} <- membership(org_id, user, false, false, context),
+         do: {:ok, :joined}
+  end
+
+  defp member_here?(user_id, org_id) do
+    # authorize?: false — whether the account being signed in has a row on this
+    # site, in any status; only decides.
+    match?(
+      {:ok, %{}},
+      Accounts.get_org_membership(user_id, org_id, authorize?: false, not_found_error?: false)
+    )
+  end
 
   # An invited address first (#2450); without a live invitation, or when it
   # is gone by the time it is locked, the rules as for anyone else.
@@ -331,7 +474,7 @@ defmodule KilnCMS.Accounts.SiteSso.Admission do
   # than on this site. The approval setting is read before it opens, so no
   # connection is held for the read.
   defp provision_member(org_id, email, claims, write_context) do
-    with {:ok, queue?} <- queue_new_accounts?(org_id),
+    with {:ok, queue?} <- queue_registrations?(org_id),
          {:ok, user} <- provision_in_transaction(org_id, email, claims, queue?, write_context) do
       announce(org_id, queue?)
       {:ok, user}
@@ -420,7 +563,7 @@ defmodule KilnCMS.Accounts.SiteSso.Admission do
     end
   end
 
-  defp queue_new_accounts?(org_id) do
+  defp queue_registrations?(org_id) do
     case RegistrationPolicy.settings(org_id) do
       {:ok, settings} -> {:ok, settings.approval_for_site_sso}
       {:error, :unavailable} -> {:error, :registration_settings_unavailable}
@@ -429,7 +572,7 @@ defmodule KilnCMS.Accounts.SiteSso.Admission do
 
   defp create_member(org_id, email, claims, queue?, write_context) do
     with {:ok, user} <- register(email, claims, false),
-         {:ok, _membership} <- membership(org_id, user, queue?, write_context) do
+         {:ok, _membership} <- membership(org_id, user, true, queue?, write_context) do
       user
     else
       {:error, error} -> KilnCMS.Repo.rollback(error)
@@ -449,25 +592,22 @@ defmodule KilnCMS.Accounts.SiteSso.Admission do
     )
   end
 
-  # The site requires approval for its provider's new accounts: a pending
-  # registration, written by the one actor that action admits.
-  defp membership(org_id, user, true, write_context) do
-    Accounts.queue_registration(
-      %{organization_id: org_id, user_id: user.id, method: :site_sso, new_account?: true},
-      actor: SystemActor.new(:registrations),
-      context: write_context
-    )
-  end
+  # The account's registration on this site, written by the one actor both
+  # actions admit: pending when the site requires approval for its provider's
+  # accounts, an active viewer otherwise.
+  defp membership(org_id, user, new_account?, queue?, write_context) do
+    attrs = %{
+      organization_id: org_id,
+      user_id: user.id,
+      method: :site_sso,
+      new_account?: new_account?
+    }
 
-  defp membership(org_id, user, false, write_context) do
-    # authorize?: false — membership creation is an admin action; this is
-    # the system granting the new account `:viewer` on the one site whose
-    # provider vouched for it, and nothing more.
-    Accounts.create_org_membership(
-      %{user_id: user.id, organization_id: org_id, role: :viewer},
-      authorize?: false,
-      context: write_context
-    )
+    opts = [actor: SystemActor.new(:registrations), context: write_context]
+
+    if queue?,
+      do: Accounts.queue_registration(attrs, opts),
+      else: Accounts.register_member(attrs, opts)
   end
 
   defp mint(user) do

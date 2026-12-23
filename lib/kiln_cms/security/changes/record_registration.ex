@@ -7,6 +7,8 @@ defmodule KilnCMS.Security.Changes.RecordRegistration do
 
     * `:queue_registration` — `:registration_queued` (`method`: how the account
       was registered, `password` or `site_sso`, from the action's argument);
+    * `:register_member` (ADR 0118) — `:member_registered`, with the same
+      `method`: a site that needs no approval;
     * `:approve_registration` — `:registration_approved` (`role`: the tier the
       membership now grants, `via`: `queue`, the console's decision);
     * `:approve_registration_by_invitation` — `:registration_approved` too
@@ -68,6 +70,8 @@ defmodule KilnCMS.Security.Changes.RecordRegistration do
     if record.__metadata__[:registration_outcome] == :erased, do: :erased, else: :kept
   end
 
+  defp type(_record, %{action: %{name: :register_member}}), do: :member_registered
+
   defp type(_record, %{action: %{name: name}})
        when name in [:queue_registration, :requeue_expired_registration],
        do: :registration_queued
@@ -82,8 +86,9 @@ defmodule KilnCMS.Security.Changes.RecordRegistration do
 
   defp type(_record, _changeset), do: nil
 
-  defp metadata(_record, %{action: %{name: :queue_registration}} = changeset),
-    do: %{"method" => to_string(Ash.Changeset.get_argument(changeset, :method))}
+  defp metadata(_record, %{action: %{name: name}} = changeset)
+       when name in [:queue_registration, :register_member],
+       do: %{"method" => to_string(Ash.Changeset.get_argument(changeset, :method))}
 
   defp metadata(record, %{action: %{name: :approve_registration}}),
     do: %{"role" => record.role, "via" => "queue"}

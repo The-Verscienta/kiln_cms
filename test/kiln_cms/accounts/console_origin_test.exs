@@ -428,6 +428,25 @@ defmodule KilnCMS.Accounts.ConsoleOriginTest do
       assert :ok = Accounts.remove_org_membership(last, actor: admin)
     end
 
+    test "removing a reader's last membership is allowed: there is nothing to fall back to",
+         %{admin: admin} do
+      reader = user(:viewer)
+      last = member!(reader, org("co-reader").id, :viewer)
+      assert :ok = Accounts.remove_org_membership(last, actor: admin)
+
+      for attrs <- [
+            %{audiences: [:member]},
+            %{
+              granted_role: :editor,
+              granted_role_expires_at: DateTime.add(DateTime.utc_now(), 3600)
+            }
+          ] do
+        person = Ash.Seed.update!(user(:viewer), attrs)
+        last = member!(person, org("co-reader").id, :viewer)
+        assert {:error, %Ash.Error.Invalid{}} = Accounts.remove_org_membership(last, actor: admin)
+      end
+    end
+
     test "removing a pending or rejected membership is refused", %{admin: admin} do
       person = user(:editor)
       member!(person, org("co-keep").id, :viewer)

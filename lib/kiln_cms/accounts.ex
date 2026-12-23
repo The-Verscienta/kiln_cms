@@ -158,6 +158,11 @@ defmodule KilnCMS.Accounts do
       # `queue_registration` is system-only (`Changes.QueueRegistration`); the
       # queue and the two decisions are an admin of the membership's own org.
       define :queue_registration, action: :queue_registration
+
+      # The same write on a site that needs no approval, and the row a last
+      # removal leaves (ADR 0118): both system-only.
+      define :register_member, action: :register_member
+      define :keep_removed_membership, action: :keep_removed
       define :approve_registration, action: :approve_registration
       define :reject_registration, action: :reject_registration
 

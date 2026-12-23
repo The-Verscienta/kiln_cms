@@ -274,12 +274,12 @@ defmodule KilnCMS.Accounts.SiteSsoTest do
       assert {:ok, %{id: id}} = Admission.admit(org.id, claims("reader@#{domain}"))
       assert id == member.id
 
-      # Nor does it need a row here: it signs in and holds nothing on this site.
+      # With no row here, it becomes a viewer of this site by signing in.
       stranger = user!("stranger@#{domain}")
       member!(stranger, other, :viewer)
 
       assert {:ok, _user} = Admission.admit(org.id, claims("stranger@#{domain}"))
-      assert Scoping.effective_tier(stranger, org.id) == :none
+      assert Scoping.effective_tier(stranger, org.id) == :viewer
 
       # A temporary tier that has run out no longer counts.
       lapsed = user!("lapsed@#{domain}")
@@ -356,23 +356,23 @@ defmodule KilnCMS.Accounts.SiteSsoTest do
       {:ok, token} = AshAuthentication.Strategy.MagicLink.request_token_for(magic_link, applicant)
       {:ok, _} = AshAuthentication.Strategy.action(magic_link, :sign_in, %{"token" => token}, [])
 
-      admitted_with_nothing = fn status ->
+      admitted_as_reader = fn status ->
         assert row.().status == status
         assert {:ok, signed_in} = Admission.admit(org.id, claims(email))
         assert signed_in.id == applicant.id
-        assert Scoping.effective_tier(signed_in, org.id) == :none
+        assert Scoping.effective_tier(signed_in, org.id) == :viewer
         # Signing in here decides nothing there.
         assert row.().status == status
         signed_in
       end
 
-      assert Scoping.effective_tier(admitted_with_nothing.(:pending), other.id) == :none
+      assert Scoping.effective_tier(admitted_as_reader.(:pending), other.id) == :none
 
       {:ok, _} = Accounts.reject_registration(row.(), actor: other_admin)
-      assert Scoping.effective_tier(admitted_with_nothing.(:rejected), other.id) == :none
+      assert Scoping.effective_tier(admitted_as_reader.(:rejected), other.id) == :none
 
       {:ok, _} = Accounts.approve_registration(row.(), actor: other_admin)
-      admitted_with_nothing.(:active)
+      admitted_as_reader.(:active)
     end
 
     test "every membership column is either weighed by the rule or known not to grant anything" do
@@ -381,7 +381,8 @@ defmodule KilnCMS.Accounts.SiteSsoTest do
            readable_types field_grants field_read_grants)a
 
       grants_nothing =
-        ~w(id organization_id user_id status decided_at expired_at created_account inserted_at updated_at)a
+        ~w(id organization_id user_id status decided_at expired_at created_account
+           self_registered inserted_at updated_at)a
 
       columns = Accounts.OrgMembership |> Ash.Resource.Info.attributes() |> Enum.map(& &1.name)
 
@@ -475,7 +476,7 @@ defmodule KilnCMS.Accounts.SiteSsoTest do
          %{org: org, domain: domain} do
       assert {:ok, user} = Admission.admit(org.id, claims("plain@#{domain}"))
 
-      assert [%{status: :active, role: :viewer, created_account: false}] =
+      assert [%{status: :active, role: :viewer, created_account: true}] =
                Accounts.list_memberships_for_user!(user.id, authorize?: false)
 
       assert queued_events(org, user) == []
@@ -606,9 +607,9 @@ defmodule KilnCMS.Accounts.SiteSsoTest do
   end
 
   describe "a legacy account and the approval queue (#3179)" do
-    # Only a brand-new account is ever queued, as a `:viewer`: an existing
-    # account is admitted by the rules or refused, never given a pending row,
-    # so approving a registration has no legacy tier to lower.
+    # An account that holds more than a new viewer would is carried or refused,
+    # never given a pending row, so approving a registration has no legacy
+    # tier to lower.
     setup do
       default = Accounts.default_org()
       default_domain = F.unique_domain("legacy-default")
@@ -629,7 +630,10 @@ defmodule KilnCMS.Accounts.SiteSsoTest do
       assert {:ok, signed_in} = Admission.admit(default.id, claims(to_string(legacy.email)))
       assert signed_in.id == legacy.id
 
-      assert Accounts.list_memberships_for_user!(legacy.id, authorize?: false) == []
+      # Its tier is carried onto a membership of its own (ADR 0118).
+      assert [%{status: :active, role: :editor}] =
+               Accounts.list_memberships_for_user!(legacy.id, authorize?: false)
+
       assert queued_events(default, legacy) == []
 
       assert KilnCMS.Accounts.Scoping.effective_tier(
