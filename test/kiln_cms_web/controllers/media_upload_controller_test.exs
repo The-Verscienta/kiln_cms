@@ -351,6 +351,32 @@ defmodule KilnCMSWeb.MediaUploadControllerTest do
       assert attrs["alt"] == "raw"
     end
 
+    test "form fields over 1 MB are refused, though the file limit is far larger", ctx do
+      {content_type, body} =
+        multipart([{"alt", String.duplicate("a", 1_000_001)}], unique_name(".png"), @png)
+
+      assert_error_sent 413, fn ->
+        ctx.conn
+        |> bearer(ctx.key)
+        |> put_req_header("content-type", content_type)
+        |> post("/api/media", body)
+      end
+    end
+
+    test "a file larger than the form-field limit is parsed", ctx do
+      # Padding after the image data: over 1 MB, under the image cap.
+      bytes = @png <> :binary.copy(<<0>>, 1_500_000)
+      {content_type, body} = multipart([], unique_name(".png"), bytes)
+
+      conn =
+        ctx.conn
+        |> bearer(ctx.key)
+        |> put_req_header("content-type", content_type)
+        |> post("/api/media", body)
+
+      assert json_response(conn, 201)
+    end
+
     test "an anonymous raw multipart request is refused without its body being parsed", ctx do
       {content_type, body} = multipart([], unique_name(".png"), @png)
 

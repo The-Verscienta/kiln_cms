@@ -102,6 +102,10 @@ Every summary line below that was shortened links to its own entry there.
 - **`OIDC_LABEL` names the operator's single sign-on provider on the sign-in button: "Sign in with *label*". Without it the button now reads "Sign in with single sign-on", not "Sign in with Sso".**
   ([#3988](https://github.com/The-Verscienta/kiln_cms/pull/3988) · [long form](docs/changelog/unreleased.md#operator-sso-label))
 
+- **`OIDC_ID_TOKEN_ALG=ML-DSA-65` makes the operator's single sign-on expect ID tokens signed with the post-quantum ML-DSA-65 (RFC 9964) instead of `RS256`, which stays the default.**
+  One algorithm at a time, so switch Kiln and the provider together, and switch both back before rolling back. No migration.
+  ([#4003](https://github.com/The-Verscienta/kiln_cms/pull/4003) · [long form](docs/changelog/unreleased.md#operator-sso-ml-dsa-65))
+
 ### Changed
 
 - **Everyone who signs up with a password gets a membership on the site they signed up on, and an existing account that a site's own single sign-on admits joins that site.**
@@ -148,6 +152,10 @@ Every summary line below that was shortened links to its own entry there.
   ([#3295](https://github.com/The-Verscienta/kiln_cms/issues/3295) · [long form](docs/changelog/unreleased.md#media-outage-recovery))
 
 ### Security
+
+- **`plug` moves to 1.21.0, which keeps uploaded files in a private temporary directory: before, another user account on the same machine could read an upload while the request ran (EEF-CVE-2026-155471, low). The release image, where Kiln is alone in its container, was not exposed.**
+  The 8 MB request cap now counts a multipart body's files and form fields separately; on `POST /api/media` the fields are capped at 1 MB. No migration.
+  ([#4005](https://github.com/The-Verscienta/kiln_cms/pull/4005) · [advisory](https://github.com/elixir-plug/plug/security/advisories/GHSA-98gh-x2cw-f3v8))
 
 - **The operator's OpenID Connect sign-in (`OIDC_*`) sends PKCE (`S256`) beside `state` and `nonce`, as a site's own provider already did.**
   Nothing to configure.

@@ -4137,7 +4137,9 @@ the provider. See [sso.md](sso.md#per-site-providers).
 - **Token forgery** — Assent's OIDC callback with state, nonce and PKCE, the ID
   token checked for `iss`/`aud`/`azp`/`exp`, and `RS256` only: `alg: none` and
   `HS*` (verifiable with the client secret, which this server also holds) are
-  refused. The flow's parked parameters are bound to the org that started it,
+  refused. (The operator's provider is held to one algorithm in the same way:
+  the one `OIDC_ID_TOKEN_ALG` names, `RS256` or `ML-DSA-65`.) The flow's parked
+  parameters are bound to the org that started it,
   single-use, and expire after ten minutes.
 - **SSRF** — the issuer must be `https://` and pass `SafeUrl` at save; every
   request the flow makes — discovery, the token endpoint (which is sent the

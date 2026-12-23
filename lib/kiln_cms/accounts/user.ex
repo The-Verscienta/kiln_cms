@@ -12,7 +12,14 @@ defmodule KilnCMS.Accounts.User do
     # `SecondFactorHoldExtension` carries no DSL of its own: it is the
     # compile-time pin on the `tokens` settings below that the two-factor hold
     # (#742) depends on. See `KilnCMS.Accounts.Verifiers.SecondFactorHoldContract`.
-    extensions: [AshAuthentication, AshOban, KilnCMS.Accounts.SecondFactorHoldExtension]
+    # `OperatorSso.Extension` has none either: it points the `:sso` strategy
+    # below at `KilnCMS.Accounts.OperatorSso.Strategy` (#4002).
+    extensions: [
+      AshAuthentication,
+      AshOban,
+      KilnCMS.Accounts.SecondFactorHoldExtension,
+      KilnCMS.Accounts.OperatorSso.Extension
+    ]
 
   # The remember-me cookie's name, which is `__Host-`-prefixed exactly when the
   # session cookie is (#699). Resolved here rather than written as a literal
@@ -145,7 +152,8 @@ defmodule KilnCMS.Accounts.User do
       # button and exposes no OAuth routes; flip `config :kiln_cms, :sso_oidc,
       # enabled: true` (+ the OIDC_* env in runtime.exs) and recompile to
       # enable. Settings resolve at request time via SsoSecrets, so
-      # credentials stay out of the build. See docs/sso.md.
+      # credentials stay out of the build. See docs/sso.md. The algorithm its
+      # ID tokens must be signed with is `KilnCMS.Accounts.OperatorSso`'s.
       if Application.compile_env(:kiln_cms, [:sso_oidc, :enabled], false) do
         oidc :sso do
           client_id KilnCMS.Accounts.SsoSecrets

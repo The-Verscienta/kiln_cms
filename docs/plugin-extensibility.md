@@ -253,7 +253,7 @@ What the core does with it:
   returns `""`, and `conn.params` holds only the query and path params. A
   request that sends a body with no `content-type` is treated as
   `application/octet-stream`. The cap is 1 MB; over it the request is refused
-  with `413` before it reaches the plugin (`Request Entity Too Large`, as plain
+  with `413` before it reaches the plugin (`Content Too Large`, as plain
   text, or the JSON error envelope for a client that accepts JSON). Two
   exceptions: `multipart/*` is parsed into `conn.params` and has no raw bytes
   (and is spooled to disk under the endpoint's 8 MB limit before the plugin

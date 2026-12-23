@@ -47,7 +47,7 @@ defmodule KilnCMS.Config.RuntimeEnvFlagsTest do
   # docs/environment-variables.md instructs to set KILN_UPDATE_REPO, would
   # otherwise get a red suite for a reason unrelated to what is asserted.
   @vars ~w(
-            KILN_CRYPTO_PROFILE
+            KILN_CRYPTO_PROFILE OIDC_ID_TOKEN_ALG
             DATABASE_SSL DATABASE_SSL_CACERTFILE ECTO_IPV6 PHX_SERVER
             VISUAL_EDITING_ENABLED KILN_UPDATE_CHECK KILN_ANALYTICS_REFERRERS
             KILN_ANALYTICS_LOW_COUNT_THRESHOLD
@@ -185,6 +185,34 @@ defmodule KilnCMS.Config.RuntimeEnvFlagsTest do
 
       assert config[:allow_unsigned] == false
       assert config[:auto_avif] == true
+    end
+  end
+
+  # The test config compiles SSO in, so the fragment reads the variable.
+  describe "OIDC_ID_TOKEN_ALG (#4002)" do
+    defp id_token_alg(value) do
+      %{"OIDC_ID_TOKEN_ALG" => value} |> eval() |> get_in([:kiln_cms, :sso_oidc, :id_token_alg])
+    end
+
+    test "unset or blank is RS256, and either exact name is kept" do
+      for value <- [nil, "", "  ", "RS256"], do: assert(id_token_alg(value) == "RS256")
+      assert id_token_alg("ML-DSA-65") == "ML-DSA-65"
+    end
+
+    test "anything else stops the boot, naming the variable" do
+      for value <- ["ML-DSA-66", "ml-dsa-65", " ML-DSA-65", "HS256", "none"] do
+        assert_raise ArgumentError, ~r/OIDC_ID_TOKEN_ALG=.*RS256.*ML-DSA-65/, fn ->
+          id_token_alg(value)
+        end
+      end
+    end
+
+    test "is not read when SSO isn't compiled in" do
+      previous = Application.fetch_env!(:kiln_cms, :sso_oidc)
+      on_exit(fn -> Application.put_env(:kiln_cms, :sso_oidc, previous) end)
+      Application.put_env(:kiln_cms, :sso_oidc, enabled: false)
+
+      assert id_token_alg("nonsense") == nil
     end
   end
 

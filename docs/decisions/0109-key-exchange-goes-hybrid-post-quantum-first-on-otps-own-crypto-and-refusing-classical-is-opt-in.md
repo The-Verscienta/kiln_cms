@@ -1,6 +1,9 @@
 # 0109. Key exchange goes hybrid post-quantum first, on OTP's own crypto, and refusing classical is opt-in
 
-- **Status** — accepted (2026-12-12).
+- **Status** — accepted (2026-12-12); amended 2026-12-22 by
+  [#4002](https://github.com/The-Verscienta/kiln_cms/issues/4002) (operator
+  single sign-on may accept ID tokens signed with ML-DSA-65, see "Amendment
+  (2026-12-22, #4002)").
 - **References** — [#3819](https://github.com/The-Verscienta/kiln_cms/issues/3819),
   which asked for this record; the plan behind it,
   [docs/plans/2026-12-11-post-quantum-cryptography.md](https://github.com/The-Verscienta/kiln_cms/blob/main/docs/plans/2026-12-11-post-quantum-cryptography.md)
@@ -146,3 +149,32 @@ Kiln.
 - FIPS 140-3 validated cryptography is a separate requirement, met by a
   build with OpenSSL's FIPS provider. Nothing in this record provides or
   rules it out.
+
+## Amendment (2026-12-22, #4002): operator single sign-on may expect ML-DSA-65
+
+Decision 2 leaves single sign-on tokens until their outside standard moves. It
+has: RFC 9964 defines ML-DSA keys and signatures for signed tokens. Assent, the
+sign-in library, doesn't know the algorithm but accepts a JWT adapter, and OTP's
+`:crypto` verifies the signature, so nothing here breaks decision 3. An operator
+whose policy allows no new classical-only signature can now set
+`OIDC_ID_TOKEN_ALG=ML-DSA-65`. `RS256` stays the default. The rest of decision
+2's list still waits.
+
+- **One algorithm, named by the operator.** Not a list, and never the token's own
+  choice. If both were accepted, a forger who can break RSA would use RSA, and
+  the setting would protect nothing. The cost is a cutover with no overlap.
+- **ML-DSA-65 alone, though decision 1 says "never post-quantum alone".** That
+  rule is about key exchange, where a later break exposes sessions recorded
+  today. An ID token lives for minutes, is checked live, reaches Kiln over TLS
+  from the provider's token endpoint, and is used only where an operator opted
+  in. If ML-DSA is broken, the operator changes the setting, and no past sign-in
+  is exposed.
+- **Not hybrid yet.** The format for a composite signature in signed tokens is
+  still an IETF draft. Revisit this when it is final.
+- **No fallback, and checked as part of the build (decision 4).** The image build
+  fails without ML-DSA-65. A node told to expect it that can't verify it refuses
+  to start rather than going back to `RS256`. That check runs when the
+  application starts and not in the runtime config, so migrations and a restore
+  still run on such a node.
+- **Per-site providers are not included.** They stay `RS256` only. Nothing in the
+  reasoning rules them out; no site has asked.

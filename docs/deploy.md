@@ -172,8 +172,10 @@ Four things about the build worth knowing before you size a build host:
   SFTP) falls back to classical key exchange with no error. The runner stage
   checks the shipped release and fails the build when ML-KEM, the TLS group
   `x25519mlkem768` or the SSH key exchange `mlkem768x25519-sha256` is
-  missing; the step prints `post-quantum key exchange verified on <OpenSSL
-  version>` when it passes. If you move `DEBIAN_VERSION` or build from your
+  missing. It also fails without ML-DSA-65, which operator single sign-on needs
+  for [`OIDC_ID_TOKEN_ALG=ML-DSA-65`](sso.md#accept-id-tokens-signed-with-ml-dsa-65).
+  The step prints `post-quantum key exchange verified on <OpenSSL version>;
+  ML-DSA-65 available` when it passes. If you move `DEBIAN_VERSION` or build from your
   own base image, keep it on trixie or later. The runner was trixie before
   the builder was, because bookworm's `qpdf` predates the options PDF
   stripping needs. What the release then offers, and how to check the other

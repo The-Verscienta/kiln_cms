@@ -21,6 +21,7 @@ OAuth routes.
    | `OIDC_ISSUER` | Provider base URL — discovery at `/.well-known/openid-configuration` |
    | `OIDC_REDIRECT_URI` | This site's callback base, e.g. `https://cms.example.com/auth` |
    | `OIDC_LABEL` | Optional. The provider's name on the sign-in button ([below](#button-label)) |
+   | `OIDC_ID_TOKEN_ALG` | Optional. The algorithm the provider signs ID tokens with: `RS256` (the default) or `ML-DSA-65` ([below](#accept-id-tokens-signed-with-ml-dsa-65)) |
 
 3. Register the callback URL `<OIDC_REDIRECT_URI>/user/sso/callback` at the IdP.
 
@@ -38,6 +39,102 @@ a change needs a restart and no rebuild.
 A site's own provider ([below](#per-site-providers)) uses the same wording with
 the label its admin chose. Where a site shows both buttons, set `OIDC_LABEL` so
 the two can be told apart.
+
+## Accept ID tokens signed with ML-DSA-65
+
+Kiln expects the operator's provider to sign its ID tokens with `RS256`. If
+your provider can sign them with **ML-DSA-65**, the post-quantum signature
+standard ([RFC 9964](https://www.rfc-editor.org/rfc/rfc9964.txt)), you can tell
+Kiln to expect that instead. Leave the setting out unless your provider does
+this: with nothing set, sign-in works as it always has.
+
+Kiln accepts **one algorithm at a time**, and it is always the one you set, never
+the one a token names. There is no period in which both work, so changing it is
+a cutover: from the moment one side has changed until the other has, single
+sign-on refuses everyone. People already signed in stay signed in.
+
+You need SSO [compiled in](#enabling-it), access to the server's environment, and
+someone who can change the provider's client.
+
+1. **Upgrade every node** to a release that has this setting. An older one
+   ignores the variable and goes on expecting `RS256`.
+2. **Make sure an admin can sign in another way** (a password, an email link or a
+   passkey), in case the cutover goes wrong.
+3. **Check that the provider publishes an ML-DSA-65 key.** Use the `jwks_uri` from
+   `<OIDC_ISSUER>/.well-known/openid-configuration`:
+
+   ```bash
+   curl -s https://idp.example.com/jwks | jq '.keys[] | {kid, kty, alg, use, key_ops, pub_chars: (.pub // "" | length), has_priv: has("priv")}'
+   ```
+
+   A key Kiln can use looks like this:
+
+   ```json
+   {
+     "kid": "2026-ml-dsa",
+     "kty": "AKP",
+     "alg": "ML-DSA-65",
+     "use": "sig",
+     "key_ops": null,
+     "pub_chars": 2603,
+     "has_priv": false
+   }
+   ```
+
+   `kty` and `alg` must be exactly these. `pub` must be base64url and
+   decode to 1952 bytes, which is 2603 characters without padding. `use` may be missing, or
+   `sig`; `key_ops` may be missing, or a list that includes `verify`. A key that
+   carries `priv`, the private half, is refused.
+
+   A provider may publish its `RS256` key beside this one. Each key then needs
+   its own `kid`, and the ID token must name the right one in its header.
+4. **Switch both sides together.** Set the provider's client to sign ID tokens
+   with ML-DSA-65, set this on every node, and restart them. No rebuild is
+   needed:
+
+   ```bash
+   OIDC_ID_TOKEN_ALG=ML-DSA-65
+   ```
+
+5. **Sign in through the provider** in a private window. You should land in Kiln
+   signed in to the same account as before.
+
+To go back, set the provider's client to `RS256`, remove the variable and
+restart. **Do the same before you roll back to a release without this setting**,
+or single sign-on refuses every sign-in there.
+
+This covers the signature on the ID token, for the operator's provider only. A
+[site's own provider](#per-site-providers) is `RS256` whatever you set here, and
+the client secret, PKCE and every other check work as they do with `RS256`.
+
+### When ML-DSA-65 sign-in fails
+
+**Kiln doesn't start:**
+
+| Message | What to do |
+| --- | --- |
+| `OIDC_ID_TOKEN_ALG="…" is not an ID token algorithm Kiln accepts` | Write `RS256` or `ML-DSA-65` exactly: capitals, no spaces around it. A blank value means `RS256`. Commands run with `bin/kiln_cms eval`, migrations included, stop with the same message until it is corrected |
+| `OIDC_ID_TOKEN_ALG=ML-DSA-65, but this runtime can't verify ML-DSA-65 signatures` | Erlang/OTP was compiled against an OpenSSL older than 3.5. Run the official image, or build on Debian trixie or later ([Deploying](deploy.md)). `eval` commands still work on such a node |
+
+Kiln never falls back to `RS256` in either case. Neither is checked when SSO isn't
+compiled in: the variable then does nothing.
+
+**The sign-in page says "Single sign-on failed — the identity couldn't be verified
+or linked. Try again, or contact an administrator."** The page never says more
+than that; the server log does. Look for a warning starting `SSO sign-in failed:`
+and, when the token's signature or key was the problem, one just before it
+starting `Operator SSO refused an ID token:`.
+
+| In the log | What it means |
+| --- | --- |
+| ``expected `alg` in JWT header to be "ML-DSA-65", got: "RS256"`` (the quotes may be escaped) | The provider still signs with `RS256`. With the two names the other way round, the provider has switched and Kiln hasn't |
+| `expected provider key IDs to include …` | The token's `kid` isn't among the published keys |
+| ``expected `kid` in JWT header because provider returned multiple keys`` | The provider publishes several keys and the token doesn't say which it used |
+| `JWK kty is not AKP`, `JWK alg is not ML-DSA-65` | The key with the token's `kid` is of another type. Check that no two keys share a `kid` |
+| `JWK pub is missing or not base64url`, `JWK pub is not 1952 bytes` | The published key is malformed, or for another ML-DSA size |
+| `JWK use is not sig`, `JWK key_ops does not include verify` | The key is marked for something other than checking signatures |
+| `the JWK contains a private key` | The provider is publishing its private key. Replace that key at the provider: anyone could have copied it |
+| `the signature does not match` | The token was altered, or signed with a different key from the one published under its `kid` |
 
 ## Going back to the page asked for
 
@@ -72,6 +169,10 @@ browser, "Remember me", the operator's single sign-on and a site's own.
   intercepted code can't be redeemed from another browser. There is nothing to
   turn on: a provider that doesn't support PKCE ignores it. If your provider can
   *require* PKCE for a client, you can turn that on for Kiln's.
+- **One signature algorithm, chosen by you.** An ID token must be signed with the
+  algorithm `OIDC_ID_TOKEN_ALG` names, `RS256` unless you change it, by a key at
+  the provider's `jwks_uri`. A token naming any other is refused before a key is
+  looked up, `none` and the `HS*` family included.
 - **Stable identity linking.** The provider's `iss`/`sub` is persisted in
   `KilnCMS.Accounts.UserIdentity` — after the first link, sign-in matches the
   stored identity, not the email claim, so an email change at the IdP can't
@@ -246,7 +347,8 @@ not trusted for everything it asserts:
 - **A second factor still applies**, as for the operator's provider above,
   including the site's
   [two-step sign-in requirement](two-factor-auth.md#requiring-two-step-sign-in-on-a-site).
-- **`RS256` ID tokens only**, from the keys at the provider's `jwks_uri`. Every
+- **`RS256` ID tokens only**, from the keys at the provider's `jwks_uri`; the
+  operator's `OIDC_ID_TOKEN_ALG` doesn't apply here. Every
   request Kiln makes to the provider goes through the same SSRF guard as
   webhooks: `https://`, no private or metadata addresses, no redirects.
 
