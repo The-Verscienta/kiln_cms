@@ -161,6 +161,10 @@ Every summary line below that was shortened links to its own entry there.
   Nothing to configure.
   ([#3988](https://github.com/The-Verscienta/kiln_cms/pull/3988) · [long form](docs/changelog/unreleased.md#operator-sso-pkce))
 
+- **The astro-blog example forces `domutils` 4.1 for six advisories, two of them high: slowdowns and crashes on deeply nested documents.**
+  An npm override; only the optional example is affected, not the CMS.
+  ([#4006](https://github.com/The-Verscienta/kiln_cms/pull/4006))
+
 ## [1.18.0] - 2026-12-21
 
 Long form: [docs/changelog/v1.18.0.md](docs/changelog/v1.18.0.md) —
