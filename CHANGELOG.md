@@ -144,6 +144,9 @@ Every summary line below that was shortened links to its own entry there.
 - **A direct upload keeps its token when storage fails during the copy.**
   Completing it answers `503 storage_unavailable`; repeat the same call without uploading again.
   ([#4019](https://github.com/The-Verscienta/kiln_cms/issues/4019) · [long form](docs/changelog/unreleased.md#direct-upload-copy-failure))
+- **Nothing tags or edits a trashed media item any more.**
+  API writes that carry only tags, and bulk tagging in the media library, refuse an item someone trashed meanwhile. A refused rotate or flip leaves no stray file.
+  ([#3900](https://github.com/The-Verscienta/kiln_cms/issues/3900) · [long form](docs/changelog/unreleased.md#trashed-media-remaining-writes))
 
 ## [1.18.1] - 2026-12-23
 

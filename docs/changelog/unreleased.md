@@ -145,3 +145,11 @@ carries the reasoning.
 <a id="direct-upload-copy-failure"></a>
 
 - **A storage failure while a direct upload is copied is retryable (#4019).** `POST /api/media/uploads/complete` now answers `503 storage_unavailable` with `retry-after`, keeps the staged file, and leaves the token usable, so the same call can be repeated without uploading again. A server that runs out of temp disk during the copy answers `502 storage_failed` instead of `415 unsupported_media_type`.
+
+<a id="trashed-media-remaining-writes"></a>
+
+- **Nothing tags or edits a trashed media item any more (#3900).** 1.16.1 made a trashed media item refuse edits (#2891) but left three gaps.
+  - **APIs.** A JSON:API `PATCH /api/json/media-items/:id` or GraphQL `updateMediaItem` that carried only tag arguments, and raced someone trashing the item, still changed its tags. It now answers not-found and writes nothing. A write that supplies a tag argument also moves the item's `updated_at`, which a tag-only write did not do before.
+  - **Bulk tagging in the media library.** It tagged and untagged items someone had trashed since the page loaded. Those now keep the tags they had and are counted as failed (*Tagged 2; 1 couldn't be updated.*). The library then reloads without them, and the details panel closes if it showed one.
+  - **Rotate and flip.** The edited file is stored before the item is written, so a refused edit left a file nothing used. It is now deleted. If the store refuses the delete, a warning in the log names the file.
+  - **Overlays.** An update action of your own that manages a relationship from an argument needs `optimistic_lock` or `KilnCMS.CMS.Changes.TouchOnManagedArguments`, or an API write that changes only the relationship can still reach a trashed record. See [the overlay contract](../overlay-contract.md).
