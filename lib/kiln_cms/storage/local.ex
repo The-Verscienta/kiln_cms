@@ -133,16 +133,113 @@ defmodule KilnCMS.Storage.Local do
   end
 
   @doc "Absolute directory public blobs are written to."
-  def root do
-    config() |> Keyword.get_lazy(:root, fn -> Application.app_dir(:kiln_cms, "priv/uploads") end)
-  end
+  def root, do: Keyword.get_lazy(config(), :root, fn -> default_dir(:public) end)
 
   @doc "Absolute directory private blobs are written to — no Plug.Static mount serves it."
-  def private_root do
-    config()
-    |> Keyword.get_lazy(:private_root, fn ->
-      Application.app_dir(:kiln_cms, "priv/private_uploads")
-    end)
+  def private_root, do: Keyword.get_lazy(config(), :private_root, fn -> default_dir(:private) end)
+
+  @doc "`root/0` or `private_root/0`."
+  @spec dir(:public | :private) :: Path.t()
+  def dir(:public), do: root()
+  def dir(:private), do: private_root()
+
+  @doc """
+  Whether an operator chose the `copy` directory, rather than leaving it at the
+  release's own `priv/`, which moves with every version.
+  """
+  @spec own_dir?(:public | :private) :: boolean()
+  def own_dir?(copy), do: Path.expand(dir(copy)) != Path.expand(default_dir(copy))
+
+  defp default_dir(:public), do: Application.app_dir(:kiln_cms, "priv/uploads")
+  defp default_dir(:private), do: Application.app_dir(:kiln_cms, "priv/private_uploads")
+
+  @doc """
+  Whether the `copy` directory is on a volume of its own: on another file system
+  than the release and `/`. `false` for a volume's mount point while the volume
+  isn't mounted, unless that is on a third one.
+  """
+  @spec on_volume?(:public | :private) :: boolean()
+  def on_volume?(copy), do: on_volume_dir?(dir(copy), config()[:on_volume?])
+
+  # A test can't mount a volume, so it says which directories are on one.
+  defp on_volume_dir?(dir, says) when is_function(says, 1), do: says.(dir)
+
+  defp on_volume_dir?(dir, _nothing) do
+    case File.stat(dir) do
+      {:ok, %{major_device: device}} ->
+        Enum.all?([Application.app_dir(:kiln_cms), "/"], fn other ->
+          match?({:ok, %{major_device: theirs}} when theirs != device, File.stat(other))
+        end)
+
+      {:error, _reason} ->
+        false
+    end
+  end
+
+  @doc "Whether the `copy` directory holds the blob `key`."
+  @spec holds?(:public | :private, String.t()) :: boolean()
+  def holds?(copy, key) do
+    case safe_path(dir(copy), key) do
+      {:ok, path} -> File.regular?(path)
+      {:error, :invalid_key} -> false
+    end
+  end
+
+  # Never a storage key: keys are UUIDs.
+  @marker ".kiln-volume"
+
+  @doc "The id in the `copy` directory's marker file (`KilnCMS.Storage.LocalVolume`)."
+  @spec read_marker(:public | :private) :: {:ok, Ecto.UUID.t()} | :error
+  # sobelow_skip ["Traversal.FileModule"]
+  def read_marker(copy) do
+    case File.read(Path.join(dir(copy), @marker)) do
+      {:ok, text} -> text |> String.trim() |> Ecto.UUID.cast()
+      {:error, _reason} -> :error
+    end
+  end
+
+  @doc """
+  The id in the `copy` directory's marker file, which is created if it isn't
+  there. Two nodes doing so at once get the same id.
+  """
+  @spec ensure_marker(:public | :private) :: {:ok, Ecto.UUID.t()} | {:error, term()}
+  # sobelow_skip ["Traversal.FileModule"]
+  def ensure_marker(copy) do
+    path = Path.join(dir(copy), @marker)
+    new = Path.join(dir(copy), "#{@marker}-#{Ecto.UUID.generate()}")
+
+    with :error <- read_marker(copy) do
+      # Written whole under another name and then linked, so that no reader
+      # finds half of it. `ln` refuses a name that is taken.
+      try do
+        with :ok <- File.mkdir_p(dir(copy)),
+             :ok <- File.write(new, Ecto.UUID.generate()),
+             :ok <- link_marker(new, path) do
+          with :error <- read_marker(copy), do: {:error, :unreadable_marker}
+        end
+      after
+        File.rm(new)
+      end
+    end
+  end
+
+  # sobelow_skip ["Traversal.FileModule"]
+  defp link_marker(new, path) do
+    case File.ln(new, path) do
+      :ok -> :ok
+      # Another node's, or a file that holds no id: that one is replaced.
+      {:error, :eexist} -> if valid_marker?(path), do: :ok, else: File.rename(new, path)
+      # A file system without hard links.
+      {:error, _reason} -> File.rename(new, path)
+    end
+  end
+
+  # sobelow_skip ["Traversal.FileModule"]
+  defp valid_marker?(path) do
+    match?(
+      {:ok, _id},
+      with({:ok, text} <- File.read(path), do: Ecto.UUID.cast(String.trim(text)))
+    )
   end
 
   @doc """
@@ -153,7 +250,7 @@ defmodule KilnCMS.Storage.Local do
   """
   @spec holds_files?(:public | :private) :: boolean()
   def holds_files?(copy) do
-    case File.ls(if copy == :private, do: private_root(), else: root()) do
+    case File.ls(dir(copy)) do
       {:ok, names} ->
         Enum.any?(names, &(&1 != "lost+found" and not String.starts_with?(&1, ".")))
 
@@ -169,11 +266,12 @@ defmodule KilnCMS.Storage.Local do
   volume was away. Those files are newer than an upload from before the
   outage, so this isn't, for a caller about to delete that upload's row
   (`KilnCMS.Media.QuarantineReaper`). Older files under the mount point do
-  fool it: an operator has to keep that directory empty.
+  fool it, so it is only asked of a directory with no marker yet
+  (`KilnCMS.Storage.LocalVolume`).
   """
   @spec holds_file_from_before?(:public | :private, DateTime.t()) :: boolean()
   def holds_file_from_before?(copy, time) do
-    dir = if copy == :private, do: private_root(), else: root()
+    dir = dir(copy)
     before = DateTime.to_unix(time)
 
     case File.ls(dir) do
