@@ -171,11 +171,15 @@ defmodule KilnCMSWeb.SecurityLog do
   @doc """
   The label for one event's row: its type's (`type_label/1`), except a
   two-step sign-in reset done on the server (#3844, `via: "release"`), which
-  says so rather than "by an admin".
+  says so rather than "by an admin", and a content health download (#3816),
+  which is no trail.
   """
   @spec event_label(%{type: atom() | UnknownAtom.t()}) :: String.t()
   def event_label(%{type: :second_factor_reset, metadata: %{"via" => "release"}}),
     do: gettext("Two-step sign-in reset on the server")
+
+  def event_label(%{type: :governance_exported, metadata: %{"kind" => "health"}}),
+    do: gettext("Content health list exported")
 
   def event_label(%{type: type}), do: type_label(type)
 
@@ -275,6 +279,8 @@ defmodule KilnCMSWeb.SecurityLog do
   def type_label(:webhook_endpoint_changed), do: gettext("Webhook endpoint changed")
   def type_label(:role_field_grants_changed), do: gettext("Role field grants changed")
   def type_label(:member_field_grants_changed), do: gettext("Member field grants changed")
+  def type_label(:form_entries_exported), do: gettext("Form entries exported")
+  def type_label(:governance_exported), do: gettext("Governance trail exported")
   def type_label(:content_exported), do: gettext("Content exported")
   def type_label(:form_entries_deleted), do: gettext("Form entries deleted")
   def type_label(:api_key_live_write), do: gettext("Live change made with an API key")

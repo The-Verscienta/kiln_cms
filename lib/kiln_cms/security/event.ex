@@ -120,6 +120,13 @@ defmodule KilnCMS.Security.Event do
     # written when the stream ends, finished or not. What was asked for and
     # how far it got; never a cell value or the filter text.
     :content_exported,
+    # A form's entries downloaded as CSV (#3816): written when the download
+    # ends, finished or not. The target is the form; never an entry's data.
+    :form_entries_exported,
+    # A content item's governance trail downloaded, or the site's content
+    # health list (#3816). The target is the item for a trail, none for the
+    # list.
+    :governance_exported,
     # Form entries deleted in bulk (#2265): by the daily retention prune, one
     # per form that lost any (no person), or by an admin's erasure request,
     # one per request even when nothing matched. Never the address asked
@@ -292,6 +299,13 @@ defmodule KilnCMS.Security.Event do
     # "time_limit", "row_limit" or "failed". `selected`: how many ids an
     # `ids=` selection named; absent for a filtered export.
     content_exported: ~w(type format rows columns column_count include_private outcome selected),
+    # `rows`: entries written. `outcome`: "complete" or "disconnected".
+    # `state`: the status the download was filtered by; absent for all.
+    form_entries_exported: ~w(form_id form_slug rows outcome state),
+    # `kind`: "trail" (one content item) or "health" (the site's unhealthy
+    # content). `format`: "csv" or "json". `type`: the item's content type, for
+    # a trail. `rows`: items listed, for the health list.
+    governance_exported: ~w(kind format type rows),
     # `reason`: "retention" or "erasure". `form_id`/`form_slug`: the form a
     # retention prune deleted from; absent for an erasure, which spans the
     # site's forms.
