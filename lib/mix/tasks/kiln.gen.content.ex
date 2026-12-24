@@ -259,7 +259,9 @@ if Code.ensure_loaded?(Igniter) do
         {:"destroy_#{type}", "define :destroy_#{type}, action: :destroy"},
         {:"list_trashed_#{plural}", "define :list_trashed_#{plural}, action: :trashed"},
         {:"restore_#{type}", "define :restore_#{type}, action: :restore"},
-        {:"purge_#{type}", "define :purge_#{type}, action: :purge"}
+        {:"purge_#{type}", "define :purge_#{type}, action: :purge"},
+        {:"purge_expired_#{type}", "define :purge_expired_#{type}, action: :purge_expired"},
+        {:"sweep_untitled_#{type}", "define :sweep_untitled_#{type}, action: :sweep_untitled"}
       ]
 
       if opts[:published] do

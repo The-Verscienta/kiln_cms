@@ -801,10 +801,8 @@ audiences and a live temporary role come along, the temporary role with its
 original expiry), and the accept then reports "You're already a member of
 (site) as (tier); nothing changed." and uses the invitation up. Before this, such
 an accept joined the account at the lower tier. An invitation at the **same
-or a higher** tier is an ordinary join at the invited tier, with no carry. A
-custom role on a lower-tier invitation is not applied in this case; edit the
-member's row on Team afterwards if you want it. Invitations to a site other
-than the default one already carried the legacy tier first. An admin's own
+or a higher** tier is an ordinary join at the invited tier, with no carry.
+Invitations to a site other than the default one already carried the legacy tier first. An admin's own
 **Add or invite** follows the same rule (#3178): picking a lower tier for such
 an account keeps its legacy tier and says so (step 3 of
 [Invite someone](#invite-someone-to-a-site)); use **Edit** on Team afterwards
@@ -814,9 +812,23 @@ through the default site's own single sign-on it is let in at its standing
 tier, which is written to a membership, even with
 **People who join through this site's single sign-on wait for approval too** on.
 Another site's single sign-on refuses it, because its legacy tier is access on
-the default site. The
-custom role dropped from a lower-tier invitation is
-[#3180](https://github.com/The-Verscienta/kiln_cms/issues/3180).
+the default site.
+
+**An invitation that changes nothing doesn't apply its custom role either**
+(#3180). A custom role can narrow what someone may do, and an invitation never
+lowers anyone. So when an accept changes nothing (the person already holds the
+invited tier or a higher one, or the invitation may not raise them), and it
+named a custom role they don't have:
+
+- the page they accept on says a custom role was not applied, and to ask the
+  administrator who invited them;
+- the *Invitation accepted* entry in the site's [security log](security-events.md)
+  shows **Custom role: not applied**. That entry is where you find out: nothing
+  is sent to you.
+
+To give them the role, edit their row on Team. If the custom role was deleted
+before they accepted, nothing is reported. **Add or invite** says "The custom
+role you picked was not applied." when it keeps an account's higher legacy tier.
 
 The comparison is with the member's **standing** tier. A
 [temporary role](#temporary-roles) above it is not counted, because it
@@ -839,7 +851,8 @@ revoked* with you as the person.
 
 Every accept is recorded as *Invitation accepted*, with the invitee as the
 person and whether they joined, were raised, or already held the tier
-(`outcome` `joined`, `raised` or `already_member`), so an invitation that drops
+(`outcome` `joined`, `raised` or `already_member`), and `custom_role`
+`not_applied` when a custom role was dropped, so an invitation that drops
 off **Pending invitations** without changing anything is still on the record
 ([security-events.md](security-events.md)).
 
@@ -916,7 +929,8 @@ Accounts.add_or_invite_member(
 registration on the site approved with the chosen tier, with `membership:`),
 `:kept_legacy_tier` (an account with no membership whose legacy tier is
 above the one picked for the default site, kept rather than lowered, with
-`membership:`, the carried row at the legacy tier, #3178),
+`membership:`, the carried row at the legacy tier, #3178, and
+`custom_role_dropped?:`, whether you passed a `role_id` that was not applied),
 `:invited` or `:reinvited` (an expired invitation sent again, with
 `invitation:`). A refusal is
 `{:error, %Ash.Error.Invalid{}}` carrying a

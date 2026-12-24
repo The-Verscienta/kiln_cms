@@ -7,6 +7,15 @@ carries the reasoning.
 
 ## Upgrade notes
 
+<a id="form-mail-link-upgrade"></a>
+
+- **With `KILN_CRYPTO_PROFILE=pq_required`, form notification mail stops holding the submitted answers after this upgrade (#3826).** Each form now has a setting for what its notification contains. Every existing form starts on "This installation's default", and under `pq_required` that is only a link to the form's entries. Under `pq_preferred`, the default profile, nothing changes: forms go on mailing the answers.
+  - **Before you upgrade, check who receives each form's mail.** Only an administrator of the site can open the entries. Someone who isn't one, such as whoever reads a shared front-desk inbox, gets a link they can't open. Change **Notify email** to an administrator's address, or decide who will check the **Entries** tab. To list the forms on every site: `SELECT o.slug, f.name, f.notify_email FROM forms f JOIN organizations o ON o.id = f.org_id WHERE f.notify_email <> '';`
+  - **To go on mailing the answers of one form,** open it after the upgrade, go to **Notifications**, set **What the email contains** to **The submitted answers**, and click **Save**.
+  - **Rolling deploy.** A node on the previous release ignores the setting and mails the answers. Don't rely on the link until every node runs this release.
+  - **Rolling back.** The previous release mails the answers for every form with a **Notify email**, queued and retrying mail included. First clear that address on the forms whose answers must not be mailed. Letting the `mail` queue drain covers only the mail already waiting. See [Rolling back past form mail without the answers](../releasing.md#rolling-back-past-form-mail-without-the-answers).
+  - One expand-only migration, `add_form_notify_contents`, adds a column with a default. No new environment variable.
+
 <a id="site-own-human-verification-keys-upgrade"></a>
 
 - **Decide whether site admins may add a human-verification provider to their forms (#2505).** After the upgrade a site admin can add a provider's script (Cloudflare's or Google's) to their own public pages, even where you configured no provider, unless you set `CHALLENGE_FORMS=false`. It also makes your servers call that provider. `CHALLENGE_FORMS=false` also stops every form that asks for a check today. Otherwise allow outbound HTTPS to `challenges.cloudflare.com` and `www.recaptcha.net`. The migration only adds a table, `site_challenge_settings`. Ask site admins to save keys only once every node runs the new release. Rolling back is safe: the older release ignores the table, and every site's forms use your provider again, or ask for nothing if you have none.
@@ -51,6 +60,17 @@ carries the reasoning.
   - No migration and no new setting. Rolling back removes the step and leaves your encryption settings as they are.
   - Steps: [Make a backup key on the setup page](../backups.md#make-a-backup-key-on-the-setup-page). Changing a key, routinely or after a leak: [Backup encryption keys](../secrets-rotation.md#backup-encryption-keys).
 
+<a id="form-mail-without-answers"></a>
+
+- **A form's notification email can leave the submitted answers out (#3826).** Mail crosses relays whose key exchange Kiln can't choose, so a form that collects health or other sensitive data is better off mailing only that something arrived. The builder's **Notifications** tab has a new setting, **What the email contains**.
+  - **Three choices.** "This installation's default", which says in brackets what it is; "The submitted answers"; and "Only a link to the form's entries in Kiln". The default is the answers, or the link under `KILN_CRYPTO_PROFILE=pq_required`.
+  - **What the link-only mail says.** Its subject is "New form submission on" and the site's name, and its link opens the form's **Entries** tab. It leaves out the answers, the field names, the visitor's address and the form's name, because a form's name can say as much as an answer.
+  - **Who can open the link.** Only an administrator of the site.
+  - **When it applies.** The choice is read when the mail is sent, so a change also covers mail that is queued or retrying. The mail that holds the answers is unchanged.
+  - **What it doesn't cover.** The visitor's confirmation email still carries each answer its text names with a `[field:…]` token (the tab says so when that applies), and the `form.submitted` webhook still carries every answer.
+  - **For developers.** `KilnCMS.CMS.Form` has a public `notify_contents` attribute (`:default`, `:include` or `:omit`), accepted by `CMS.create_form` and `CMS.update_form`. `KilnCMS.Forms.NotificationContents.include?/2` gives the answer for a form. The form builder also opens on the tab named in `?tab=`, such as `/editor/forms/<id>?tab=entries`.
+  - Upgrading or rolling back: [the upgrade note](#form-mail-link-upgrade). Steps: [Choose what the notification contains](../forms.md#choose-what-the-notification-contains).
+
 <a id="custom-where-several-conditions"></a>
 
 - **A JSON:API query string can carry several `custom_where` conditions (#2912).** Number them from `0`: `custom_where[0][name]=price&custom_where[0][int][gt]=10&custom_where[1][name]=color&custom_where[1][string][eq]=red`. This form used to be a `400`. A record has to meet every condition. It works on the list, the published feed, the search routes and `/{id}`, takes `_or` / `_and` / `_not` groups, and keeps the same limits as GraphQL's `customWhere` (10 conditions at the top of the list). The numbers only set the order, so gaps are fine. The unnumbered `custom_where[][…]` form still works and still holds one condition; don't mix the two in one request. See [Typed conditions](../json-api.md#typed-conditions-custom_where).
@@ -61,9 +81,11 @@ carries the reasoning.
 
 <a id="role-grant-and-webhook-endpoint-events"></a>
 
-- **The security log records role field grant changes and webhook endpoint changes (#3800).** Both decide who can touch content or where it is sent, and neither left a durable record.
+- **The security log records field grant changes and webhook endpoint changes (#3800, #4031).** Both decide who can touch content or where it is sent, and neither left a durable record.
   - **Role field grants changed** (`role_field_grants_changed`): a custom role's `field_grants` or `field_read_grants` changed on **Team**, by `mix kiln.fields.import --grants`, or by adding or deleting a role that has some. It holds how many entries and content types changed and whether the role now allows more than before, never the names. An import's dry run records nothing. A custom field rename that moves a grant to the new name records nothing: it changes no access.
-  - **Webhook endpoint changed** (`webhook_endpoint_changed`): an endpoint was added, given another URL, or deleted. It holds which of the three and the format, never the URL or the secret. Switching an endpoint on or off and changing its events are not recorded (#4031).
+  - **Webhook endpoint changed** (`webhook_endpoint_changed`): an endpoint was added, given another URL, or deleted. It holds which of the three and the format, never the URL or the secret.
+  - **Member field grants changed** (`member_field_grants_changed`, #4031): a member's own `field_grants` or `field_read_grants` changed on **Team**, or an account's from code. It holds counts, whether the grants now allow more than before (judged together with the member's custom role and account), and `level`, `site` or `platform`. Never the names.
+  - **Webhook endpoint changed** is also written when an endpoint is switched on or off or its events change (#4031): how many events were added and removed, whether it is on, and by name the events carrying unpublished content that its URL now receives and did not before. Kiln switching a failing endpoint off is not recorded.
   - **Site setting changed** for **Rename the key in these entries too** in the form builder now holds the old and new key (`from`, `to`).
   - Neither new event raises a security alert. No migration. After a rollback, the older release lists the new events as "Unrecognized event". See [The security log](../security-events.md#what-is-recorded).
 
@@ -84,6 +106,13 @@ carries the reasoning.
   - **It only narrows.** A site cannot open registration the deployment closed. While a site is closed its two approval switches have nothing to act on, and the page says so.
   - **From code.** `CMS.save_site_registration/2` takes `registration_closed`. A call that leaves it out keeps the stored value, unlike the approval switches, so only a save that names it opens a closed site. `KilnCMS.Accounts.RegistrationPolicy.settings/1` returns `registration_closed`, and `RegistrationPolicy.closed/1` answers that alone. `RegistrationRefused` gains the reason `:closed`, `KilnCMS.Accounts.ConfirmationResend.request/2` the error `:closed`, and `KilnCMS.Accounts.SiteSso.Admission` the refusal `:registration_closed`.
   - Steps: [Close registration on a site](../account-administration.md#close-registration-on-a-site). Why confirmation is refused too, and why the site signed up on decides: [ADR 0122](../decisions/0122-a-site-that-closes-registration-also-refuses-to-finish-registrations-in-progress-and-the-site-signed-up-on-decides.md).
+
+<a id="form-entry-and-governance-export-events"></a>
+
+- **The security log records form entry and governance downloads (#3816).** Both files can hold personal or legal records, and neither download left a trace.
+  - **Form entries exported** (`form_entries_exported`): who, which form, the status filter, how many entries were sent, and whether the browser stayed to the end.
+  - **Governance trail exported** (`governance_exported`): who, the content item and the format, for a JSON or CSV trail. A download of the content health list is recorded with the number of items.
+  - Never what a file said. Refused downloads and `HEAD` requests record nothing. Neither raises a security alert. No migration. After a rollback, the older release lists the new events as "Unrecognized event". See [The security log](../security-events.md#what-is-recorded).
 
 ## Changed
 
@@ -126,7 +155,33 @@ carries the reasoning.
   - **Preview.** These fields now send what you type after a pause of 0.3 seconds, like the title, so an open preview follows a moment later.
   - See [When you take over a field](../working-copy.md#when-you-take-over-a-field).
 
+<a id="sftp-unlistable-parent-refused"></a>
+
+- **An SFTP backup destination no longer creates a folder it can't check for (#3766).** A folder made on a Mac or by some NAS software can hold the same accented name in other bytes. Kiln looks for it among the parent's entries before creating one. When the account couldn't list the parent, Kiln took that as "not there" and created a second folder that looked the same, and backups went into it.
+  - **Now it refuses.** A Test, a backup, a listing and a delete all fail with "the server has no folder … spelled as Kiln stores it, and the account can't list the folder it belongs in, …". Let the account list the parent folder, or create the folder yourself if there is none.
+  - **What changes for you.** Nothing for a folder the server has as stored, or for a path of plain ASCII letters. A destination whose accented folder has been deleted under such a parent used to have it made again; it now fails, and retention there stops instead of finding nothing to do. See [What a path may hold](../backups.md#what-an-sftp-path-may-hold).
+
+<a id="scoping-strict-org"></a>
+
+- **For plugin authors: `KilnCMS.Accounts.Scoping` raises when it is given something that names no site (#3174).** `effective_tier/2`, `field_grant/3`, `audiences/2` and the rest take a site id, an `%Organization{}`, a query, changeset or action input, or a map with a `tenant`. Anything else, such as a user or a content record, used to be judged on the default site and could give a wrong answer for a member of another site. It now raises `ArgumentError`. `nil`, and a query, changeset, action input or map with no tenant, still mean the default site. If your plugin passes a record, pass its `org_id` instead.
+
+<a id="content-export-type-all"></a>
+
+- **`type` is `"all"` in the content export's log line and telemetry when no type was chosen (#3816).** `[:kiln_cms, :content_export, :stop]` and `:exception` carried `nil` or `""` there. The security log already said `all`.
+
+<a id="plugin-check-shared-origin"></a>
+
+- **A platform administrator's token or read-write key can start a plugin health check while the console shares an origin with sites (#3863).** The call was refused with a `403` until `KILN_CONSOLE_HOST` was set. It takes a bearer credential only, never the browser session a script on a site could use, and it lets the caller choose nothing about the request. ADR 0093 records the exception. **Check plugins now** in the console stays off there.
+
+<a id="plugin-location-untold-edit"></a>
+
+- **An edit after which a backup plugin can't tell where its destination writes is refused (#3864).** Blanking a setting the plugin needed used to turn off the rule that a destination can't be moved. A destination whose saved settings already don't tell can still be edited.
+
 ## Fixed
+
+<a id="timed-out-statement-not-resent"></a>
+
+- **A count of what a field type change would lose stops at its 10-minute limit (#3881).** The connection pool ends a statement that runs out of time by closing its connection. Now and then the caller saw only the closed connection, took it for a lost one, and sent the statement again: up to three more times, each with the full 10 minutes. Every statement under `KilnCMS.Repo.with_timeout/2` is now sent once. The reason shown was right before and hasn't changed. In return, these statements fail, instead of moving to another connection, when the database had already closed the one they were given.
 
 <a id="crawler-claim-release"></a>
 
@@ -326,3 +381,41 @@ carries the reasoning.
 - **Dragging a block, menu item or list row no longer fails when the page updates mid-drag (#4036).** Pressing a drag handle takes the focus out of the field you were typing in, and the server answers that with a page update. If the update arrived before the pointer moved, the browser never started the drag. If one arrived later, such as an autosave, the item jumped back, and letting go without moving again kept the old order.
   - This affected the drag-and-drop lists across the console: blocks, nested blocks in columns, galleries, custom field rows, menus, form fields and the calendar.
   - An item being dragged now stays where you have it, and the rest of the update still applies. The up and down buttons were never affected.
+
+<a id="nightly-delete-races"></a>
+
+- **The nightly trash purge and untitled-draft sweep leave alone a record that changed while they ran (#3132).** Both jobs read a record, then delete it a moment later, and the second step didn't check that the record still qualified. A record restored and trashed again in between was deleted for good, although its 30 days had just started over. An empty "Untitled" draft that someone edited or published in between went to the trash. Each job now runs its own action, `:purge_expired` and `:sweep_untitled`, which writes only while the record still meets the job's condition; otherwise the job ends as canceled. "Empty trash", *Delete permanently* and *Move to trash* work as before. During a rolling deploy, nodes on the older release keep the old behavior until they are replaced.
+  - **Version history.** A draft the sweep trashes is now recorded as `sweep_untitled` instead of `destroy`, in the revisions API's `action` and the MCP version tools' `version_action_name`. The action type is still `destroy`; filter on that to get both.
+  - **Overlays.** Content types get both actions from the macro, and `mix kiln.gen.content` writes their interfaces for new types. Existing types need no change, unless one already defines an action named `:purge_expired` or `:sweep_untitled`: rename yours.
+
+<a id="invitation-custom-role-not-applied"></a>
+
+- **An accepted invitation says when its custom role was not applied (#3180).** An invitation never lowers anyone, so when the person already holds the invited tier or a higher one, or the invitation may not raise them, nothing on their membership changes. That includes a custom role the invitation named, which used to be dropped without a word. It is still not applied. Now the page they accept on says so, and the *Invitation accepted* entry in the site's security log shows **Custom role: not applied**. The inviter gets no notice, so check the log or the member's row on Team if you meant to restrict someone this way. **Add or invite** says the same when it keeps an account's higher legacy tier, and `Accounts.add_or_invite_member/2` returns `custom_role_dropped?` with `:kept_legacy_tier`. See [account-administration.md](../account-administration.md).
+
+<a id="seeded-accounts-audited"></a>
+
+- **Accounts the seed script adds to an instance that already has an admin are recorded, and a new admin raises an alert (#3320).** `priv/repo/seeds.exs` wrote the `ADMIN_EMAIL` and `EDITOR_EMAIL` accounts with their roles already set, so a new administrator appeared with no trace. When the instance already has an admin, each new account is now recorded as *Role granted* in the default site's log, and a new admin raises the `new_admin` alert. On a fresh database nothing is recorded, as with `/setup`.
+  - **An account that already exists keeps its role.** The script prints the role it has and where to change it. If `ADMIN_EMAIL` isn't an admin, missing demo content is skipped.
+
+<a id="sftp-refusal-kept-until-recorded"></a>
+
+- **A changed SFTP host key stops retention even when it couldn't be recorded (#3767).** Two SFTP destinations with nested paths may both prune only while each is proven to be its own server, and a refused host key ends that proof. If the database didn't answer at that moment, the refusal was only logged, and the pair kept pruning.
+  - **Now it is remembered.** The server that met the refusal counts it at once, on the Destinations tab too, and records it with the time it happened before it next prunes an SFTP destination. While it can't, it prunes no SFTP destination and says why.
+  - **The limit.** Only that server remembers it, and only until it restarts. See [When the server's host key changes](../backups.md#when-the-servers-host-key-changes).
+
+<a id="sftp-test-event-fingerprint"></a>
+
+- **The security log names the host key an SFTP destination's Test verified (#3768).** A passing Test's **Backup destination tested** event now has `fingerprint`. A key trusted or an edit saved while a Test runs is also in what the Test answers, instead of the row as it was at the start.
+
+<a id="plugin-location-deadline"></a>
+
+- **A backup plugin that blocks while saying where it writes no longer holds up backups or the Destinations page (#3864).** An adapter's optional `location/1` ran in Kiln's own process with no limit, once per stored destination. It is now asked in a separate process, once per distinct destination, with one second for the whole pass. A missing answer is not treated as "can't tell", because it might have been the one showing that two destinations overlap. So retention skips the destination on that pass ("its plugin didn't say in time where it writes", `location_timed_out` in `prune --json`), and skips other plugin destinations beside it. A save that needs the answer is refused and can be tried again. Replacing secrets and enabling a destination don't ask the plugin.
+
+<a id="plugins-doctor-deadlines"></a>
+
+- **`mix kiln.plugins.doctor` reports a plugin callback that blocks or crashes instead of hanging (#3854).** Every manifest callback gets one second, all at once: `my_plugin: blocks/0 did not answer within 1000 ms`. Each block, field type, image backend, backup destination and verification provider is checked on its own within five seconds, and the line names the module and the step. The other plugins and modules are still checked. A callback the core needs that a hand-written `@behaviour Kiln.Plugin` leaves out is a line too. The task compiles the project first, and a plugin that blocks during compilation still hangs `mix compile`.
+
+<a id="plugin-check-busy"></a>
+
+- **`POST /api/security/plugin-health/check` answers `503` when the server couldn't start a check (#3863).** With no free background task it answered `202` `in_flight`, and a monitor polled for a check that never ran. It now answers `temporarily_unavailable` with `retry-after: 5`, and the attempt doesn't use up the once-a-minute limit.
+

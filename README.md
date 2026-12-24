@@ -279,6 +279,13 @@ ADMIN_EMAIL=you@example.com ADMIN_PASSWORD='a-strong-password' \
   mix run priv/repo/seeds.exs
 ```
 
+On an instance that already has an admin, each account the script adds is
+recorded in the security log, and a new admin raises the `new_admin` alert. An
+account that already exists keeps its role: the script prints the role it has,
+and skips any missing demo content if `ADMIN_EMAIL` isn't an admin. Change its
+role under **Accounts** (`/editor/accounts`), or, if there is no admin yet,
+create one at `/setup` with another email address.
+
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `ADMIN_EMAIL` | `admin@kiln.test` | Email for the seeded admin account. |

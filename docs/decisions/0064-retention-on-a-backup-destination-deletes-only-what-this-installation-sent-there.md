@@ -252,6 +252,28 @@ identity; the backup directory's id is the one Kiln already has); an
 instance-wide adoption setting (there is no backups settings resource, and
 the row is where its effect shows).
 
+## Added 2026-12-24: a plugin that doesn't say in time (#3864)
+
+`location/1` is plugin code, and retention, the Destinations tab and the
+saves asked it in their own process with no limit, so one that blocked held
+the backup or the page with it. It is now asked in a process of its own, all
+the stored destinations at once, under one deadline of a second for the
+whole pass.
+
+An answer that didn't come in time is **not** `:unknown`. `:unknown` is a
+plugin saying it can't tell, and Kiln prunes such a destination as it did
+before `location/1` existed. A timeout says nothing, and the answer that
+didn't come may be the overlap that makes pruning unsafe, so it fails closed:
+the destination isn't pruned on that pass (`location_timed_out`), and
+neither is a plugin destination beside it, and a save that needs the answer
+is refused, to try again. The next pass asks again. A crash stays
+`:unknown`, as documented to adapter authors.
+
+An edit from settings whose place was known to ones that answer `:unknown` is
+refused as well: letting it through made blanking a setting the way to unpin
+a destination. One whose stored settings already answer `:unknown` stays
+editable, since there is no place to hold it to.
+
 ## When to revisit
 
 - If pruning `BACKUP_RCLONE_REMOTE` should apply to cron-made backups too,

@@ -654,7 +654,7 @@ document's history, newest first. They take the document's id as
 | `id` | The version's id. |
 | `version_source_id` | The document's id. |
 | `version_action_type` | `create`, `update` or `destroy`. |
-| `version_action_name` | The action that wrote it (`create`, `update`, `autosave`, `publish_changes`, …). |
+| `version_action_name` | The action that wrote it (`create`, `update`, `autosave`, `publish_changes`, …). A draft the nightly untitled sweep trashed has `sweep_untitled`, not `destroy`: filter on `version_action_type` to get both. |
 | `version_inserted_at` | When it was written. |
 | `user_id` | The account that wrote it. |
 | `change_severity` | `critical`, `notable` or `routine`, when the write recorded one. |

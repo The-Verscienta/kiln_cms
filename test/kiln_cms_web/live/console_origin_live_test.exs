@@ -225,6 +225,13 @@ defmodule KilnCMSWeb.ConsoleOriginLiveTest do
       refute html =~ "Delivery cache flushed"
     end
 
+    # The API's trigger is allowed here (#3863): it takes a bearer token only.
+    # This one runs on the session a script could ride.
+    test "checking the plugins now is refused", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/editor/system")
+      assert render_click(view, "check-plugins-now", %{}) =~ @refused
+    end
+
     test "the refusal is asked again at the click", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/editor/system")
       assert has_element?(view, "#console-origin-notice")

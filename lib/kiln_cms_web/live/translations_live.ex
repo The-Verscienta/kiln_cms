@@ -18,11 +18,11 @@ defmodule KilnCMSWeb.TranslationsLive do
   """
   use KilnCMSWeb, :live_view
 
-  alias KilnCMS.Accounts.Scoping
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.CMS.Translations
   alias KilnCMS.CMS.Xliff
   alias KilnCMS.I18n
+  alias KilnCMSWeb.ContentEditor.NewDraft
 
   # Slugs shown per content type — recently edited content first; a site with
   # more translated slugs than this sees the newest window, which is what a
@@ -103,7 +103,7 @@ defmodule KilnCMSWeb.TranslationsLive do
     # locale the site does not run (#2764).
     case ContentTypes.get(kind, org) do
       ct when not is_nil(ct) ->
-        if translation_target?(locale) and may_author?(actor, org.id, ct) do
+        if translation_target?(locale) and NewDraft.may_author?(actor, org.id, ct) do
           source = ContentTypes.get_record!(kind, id, actor: actor, tenant: org)
 
           {translation, withheld} =
@@ -271,26 +271,6 @@ defmodule KilnCMSWeb.TranslationsLive do
 
   # --- data -------------------------------------------------------------------
 
-  # The same question the create policy asks (`Checks.EditableContentType`), so
-  # the Missing chip and create_translation cannot disagree (#1156).
-  defp may_author?(actor, org_id, content_type) do
-    case Scoping.effective_tier(actor, org_id) do
-      :admin ->
-        true
-
-      :editor ->
-        Scoping.permitted?(actor, org_id, :editable_types, type_name_of(content_type))
-
-      _ ->
-        false
-    end
-  end
-
-  # `editable_types` groups every dynamic type under `entry` (see
-  # docs/granular-rbac.md) — deliberately, unlike field grants.
-  defp type_name_of(%{source: :dynamic}), do: "entry"
-  defp type_name_of(%{type: type}), do: to_string(type)
-
   defp load_rows(socket) do
     actor = socket.assigns.current_user
     org = socket.assigns.current_org
@@ -302,7 +282,7 @@ defmodule KilnCMSWeb.TranslationsLive do
       |> Enum.flat_map(fn ct ->
         ct
         |> list_variants(actor: actor, tenant: org)
-        |> rows(ct, default, org, may_author?(actor, org.id, ct))
+        |> rows(ct, default, org, NewDraft.may_author?(actor, org.id, ct))
       end)
       |> Enum.sort_by(& &1.updated_at, {:desc, DateTime})
 

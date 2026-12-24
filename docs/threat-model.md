@@ -69,7 +69,7 @@ the router so preflights are answered before route matching).
 | MCP (LLM authoring) | `/mcp` | **API key required** | `:api` |
 | Security posture (monitoring) | `GET /api/security/posture` (#2521) | **JWT or API key of an administrator of the request's site required** (never a `:draft_write` key); behind the site's admin allowlist, checked first | `:api` |
 | Plugin health (monitoring) | `GET /api/security/plugin-health` (#2571) | **JWT or API key of a platform administrator required** (a site administrator is refused; never a `:draft_write` key); behind the host site's admin allowlist, checked first; answers from the node's cache and never makes an outbound request | `:api` |
-| Plugin health check (monitoring) | `POST /api/security/plugin-health/check` (#3136) | **JWT or `read_write` API key of a platform administrator required** (a site administrator, a `read` key and a `:draft_write` key are refused; a platform administrator too while the console shares an origin, ADR 0093); behind the host site's admin allowlist, checked first; starts a forced plugin health check on the node in the background (hex.pm and the notices feed), at most once a minute per node, a floor shared with **Check plugins now**; answers `202` at once and logs the caller's id | `:api` |
+| Plugin health check (monitoring) | `POST /api/security/plugin-health/check` (#3136) | **JWT or `read_write` API key of a platform administrator required** (a site administrator, a `read` key and a `:draft_write` key are refused; allowed while the console shares an origin, ADR 0093 `power_neutral/0`); behind the host site's admin allowlist, checked first; starts a forced plugin health check on the node in the background (hex.pm and the notices feed), at most once a minute per node, a floor shared with **Check plugins now**; answers `202` at once (`503` when nothing could be started) and logs the caller's id | `:api` |
 | Public forms | `GET /api/forms/:slug`, `POST /forms/:slug`, `POST /api/forms/:slug` | none (no CSRF by design) | `:form`; the autoresponder also has a per-address budget per site (`KilnCMS.Forms.AutoresponderThrottle`) and hourly ceilings per site and per deployment, its own pool; past them only the autoresponder is withheld |
 | Form embed | `GET /forms/:slug/embed` | none | `:delivery` (framing CSP) |
 | Form page | `GET /forms/:slug` (#2138): not a route, the last fallback of `/:type/:slug` delivery; active forms of the serving org only | none | `:delivery` (site CSP) |
@@ -289,15 +289,17 @@ build if a resource is ever registered without that authorizer.
   the TLS and SSH connections Kiln opens (Postgres, storage, webhooks, mail,
   SSO, SFTP backups) offer hybrid ML-KEM-768 + X25519 first, and the image
   build fails if that goes missing. Their options come from one module,
-  `KilnCMS.Crypto.TLS`, whose only profile today adds nothing, so a peer
-  without the hybrid still gets classical key exchange
+  `KilnCMS.Crypto.TLS`. Its default profile, `pq_preferred`, adds nothing,
+  so a peer without the hybrid still gets classical key exchange;
+  `KILN_CRYPTO_PROFILE=pq_required` refuses it on the links to Postgres,
+  mail relays, backup destinations and webhooks (#3822)
   ([ADR 0109](decisions/0109-key-exchange-goes-hybrid-post-quantum-first-on-otps-own-crypto-and-refusing-classical-is-opt-in.md)).
   The posture line `core.post_quantum` reports what a node offers, and
   `mix kiln.crypto.check` what each peer accepts
   ([security-posture.md](security-posture.md#post-quantum-key-exchange)).
-  **Residual:** a fallback to classical key exchange is silent, so traffic
-  to a peer without the hybrid stays open to record-now, decrypt-later
-  until refusing classical becomes opt-in (#3822); inbound HTTPS is
+  **Residual:** under `pq_preferred`, and on the links `pq_required` leaves
+  out, a fallback to classical key exchange is silent, so traffic to a peer
+  without the hybrid stays open to record-now, decrypt-later; inbound HTTPS is
   whatever terminates TLS in front of Kiln; and every symmetric key Kiln
   derives is only as strong as `SECRET_KEY_BASE`, which a production boot
   now warns about when it looks weak (#3827).
@@ -1406,6 +1408,20 @@ see [bot-budgets.md](bot-budgets.md).
   overlay would harvest — and grants nothing across the tenant boundary.
 - **Submission contents** — treat as untrusted PII; retention is covered in
   [`data-flows.md`](data-flows.md).
+- **Answers in notification mail** (#3826) — mail crosses relays whose key
+  exchange Kiln can't choose. A form's `notify_contents` decides whether its
+  notification holds the answers or only a link to the entries;
+  `KilnCMS.Forms.NotificationContents` resolves it when the mail is sent. The
+  default is the link under `KILN_CRYPTO_PROFILE=pq_required` and the answers
+  otherwise, and a stored value this release doesn't know means the link. The
+  link mail is built without the submission and names the site, not the form.
+  The link grants nothing: the page needs a signed-in administrator of the
+  site, and entries load only once its socket is connected, so the first HTML
+  holds none. **Residual:** under the default profile a new form mails its
+  answers; an autoresponder's `[field:…]` tokens and the `form.submitted`
+  webhook carry answers under either profile; and a node on an earlier release
+  ignores the setting
+  ([Rolling back past form mail without the answers](releasing.md#rolling-back-past-form-mail-without-the-answers)).
 - **Smuggling through a hidden field** (#2262) — a field's condition can hide
   it, and the browser's form script disables a hidden field's inputs, but a
   visitor can re-enable them and a script can post anything. So the server
@@ -2823,9 +2839,14 @@ creates an account and grants a site tier.
   the site, always at `:viewer`. An existing legacy account above viewer is
   carried by the default site's provider onto a membership at its standing
   tier, never queued, judged on the account as re-read under its lock, and
-  refused `:access_elsewhere` by any other site's. Left open, tracked as
-  #3180: a custom role on a swallowed invitation or a kept add is silently not
-  applied. Because accepting can now raise, a pending
+  refused `:access_elsewhere` by any other site's. A custom role on a swallowed
+  invitation or a kept add is not applied, and is reported (#3180): applying it
+  could narrow a member an invitation must not lower. `Invitations.honour/4`
+  returns `custom_role_dropped?`, the accept page says so without naming the
+  role, and `invitation_accepted` carries `custom_role: "not_applied"` in the
+  invited site's log. The inviter gets no notice: an administrator who meant to
+  restrict someone with an invitation has to read the log or the Team page.
+  Because accepting can now raise, a pending
   invitation would otherwise outlive a demotion: `OrgMembership` `:update`
   (when it changes `role` or `role_id`) and `:destroy` delete the pending
   invitation for the member's address on the membership's own site
@@ -3760,12 +3781,15 @@ policy is under "Security posture" in [policy-matrix.md](policy-matrix.md).
   - **Credential.** As `:cached`, plus `forbid_if ApiKeyWithoutWriteAccess`:
     a `read` key is refused, so the key that only reads plugin health
     cannot drive outbound traffic. A bearer JWT or a `read_write` key of a
-    platform administrator is needed. `:check` is not in
-    `ConsoleOrigin.operational_reads/0`, so while the console shares an
-    origin with several organizations' sites (ADR 0093) `PlatformAdmin`
-    does not match it and the call is a `403` naming `KILN_CONSOLE_HOST`:
-    script on an org's pages driving an admin's session cannot use it to
-    make the server call out.
+    platform administrator is needed.
+  - **Shared console origin.** Still available then (ADR 0093, #3863):
+    `:check` is the one entry of `ConsoleOrigin.power_neutral/0`. The
+    endpoint reads a bearer credential only, never the session, so script
+    on an org's pages has nothing of an admin's to send with it. And the
+    action gives such a script nothing: it chooses neither what is asked
+    nor where, learns only that a check started, and is under the floor
+    below. System's **Check plugins now**, which does run on the session,
+    stays refused there.
   - **Floor.** At most one forced round a minute per node, sharing
     `Kiln.Plugins.Health`'s `@force_key` with System's **Check plugins
     now**; a call under the floor answers `floored` and starts nothing (or,

@@ -63,6 +63,9 @@ Every summary line below that was shortened links to its own entry there.
 
 ### Upgrade notes
 
+- **With `KILN_CRYPTO_PROFILE=pq_required`, form notification mail stops holding the submitted answers: it holds only a link, which only an administrator of the site can open. Before you upgrade, check who receives each form's mail.**
+  To mail a form's answers again, choose "The submitted answers" on it. Older servers ignore the setting: finish the deploy before relying on it, and read the long form before a rollback. One expand-only migration.
+  ([#3826](https://github.com/The-Verscienta/kiln_cms/issues/3826) · [long form](docs/changelog/unreleased.md#form-mail-link-upgrade))
 - **Decide whether site admins may add a human-verification provider to their own forms.**
   They can after this upgrade, even where you set up no provider; `CHALLENGE_FORMS=false` rules it out. One migration, which only adds a table.
   ([#2505](https://github.com/The-Verscienta/kiln_cms/issues/2505) · [long form](docs/changelog/unreleased.md#site-own-human-verification-keys-upgrade))
@@ -87,20 +90,25 @@ Every summary line below that was shortened links to its own entry there.
 - **Backup setup has an Encryption step: it checks a key you made offline, or makes one and shows it once, then says what to set on each server.**
   Recommended, not required; encryption is still turned on by the `BACKUP_ENCRYPTION_*` variables and a restart. No migration.
   ([#3824](https://github.com/The-Verscienta/kiln_cms/issues/3824) · [long form](docs/changelog/unreleased.md#backup-setup-encryption-step))
+- **A form's notification email can leave the submitted answers out and hold only a link to the form's entries: "What the email contains", on the form's Notifications tab.**
+  Only an administrator of the site can open the link. Unless `KILN_CRYPTO_PROFILE=pq_required` is set, forms go on mailing the answers until you change them.
+  ([#3826](https://github.com/The-Verscienta/kiln_cms/issues/3826) · [long form](docs/changelog/unreleased.md#form-mail-without-answers))
 - **A JSON:API query string can carry several `custom_where` conditions.**
   Number them: `custom_where[0][name]=price&custom_where[0][int][gt]=10&custom_where[1][name]=color&custom_where[1][string][eq]=red`.
   ([#2912](https://github.com/The-Verscienta/kiln_cms/issues/2912) · [long form](docs/changelog/unreleased.md#custom-where-several-conditions))
 - **A site admin can give their site's public forms their own human-verification provider and keys, or turn the check off for the whole site.**
   At **Configure → Integrations → Human verification**. Sign-in and registration keep the operator's keys.
   ([#2505](https://github.com/The-Verscienta/kiln_cms/issues/2505) · [long form](docs/changelog/unreleased.md#site-own-human-verification-keys))
-- **The security log records changes to a role's field grants, and webhook endpoints added, given another URL or deleted.**
-  Counts and who did it, never a field name, URL or secret. A form entry key rename now names its old and new key.
-  ([#3800](https://github.com/The-Verscienta/kiln_cms/issues/3800) · [long form](docs/changelog/unreleased.md#role-grant-and-webhook-endpoint-events))
+- **The security log records changes to field grants, of a role, a member or an account, and to webhook endpoints: added, deleted, given another URL, switched on or off, or subscribed to other events.**
+  Counts and who did it, never a field name, URL or secret. An endpoint that starts receiving unpublished content has those events named. A form entry key rename now names its old and new key.
+  ([#3800](https://github.com/The-Verscienta/kiln_cms/issues/3800) · [#4031](https://github.com/The-Verscienta/kiln_cms/issues/4031) · [long form](docs/changelog/unreleased.md#role-grant-and-webhook-endpoint-events))
 - **The change-password form and first-run setup show the breached-password hint.**
   ([#3803](https://github.com/The-Verscienta/kiln_cms/issues/3803) · [long form](docs/changelog/unreleased.md#breached-password-hint-settings-setup))
 - **A site admin can close registration on their own site: Registrations → Settings → "Close registration on this site".**
   No sign-ups, no first membership through the site's own single sign-on, and earlier unconfirmed sign-ups can't confirm. Invitations still work.
   ([long form](docs/changelog/unreleased.md#site-registration-closed))
+- **The security log records who downloaded form entries, a governance trail or the content health list.**
+  ([#3816](https://github.com/The-Verscienta/kiln_cms/issues/3816) · [long form](docs/changelog/unreleased.md#form-entry-and-governance-export-events))
 
 ### Changed
 
@@ -125,9 +133,29 @@ Every summary line below that was shortened links to its own entry there.
 - **In the content editor, every text and number field of a block is reserved for the person typing in it.**
   A quote's citation, an image's alt text or an FAQ answer now shows who is in it, as the block's first field did. Fields of a block inside a column are still not reserved.
   ([#4025](https://github.com/The-Verscienta/kiln_cms/issues/4025) · [long form](docs/changelog/unreleased.md#block-field-locks))
+- **An SFTP backup destination no longer creates a folder it can't check for.**
+  When a folder in the path has a letter outside ASCII, isn't there as stored, and its parent can't be listed, every call now fails and says so, instead of making a second folder that looks the same.
+  ([#3766](https://github.com/The-Verscienta/kiln_cms/issues/3766) · [long form](docs/changelog/unreleased.md#sftp-unlistable-parent-refused))
+- **For plugin authors: `KilnCMS.Accounts.Scoping` raises when it is given something that names no site.**
+  ([#3174](https://github.com/The-Verscienta/kiln_cms/issues/3174) · [long form](docs/changelog/unreleased.md#scoping-strict-org))
+- **The content export's log line and telemetry say `type: "all"` when no type was chosen.**
+  It was `nil` or an empty string; a handler matching on that needs changing.
+  ([#3816](https://github.com/The-Verscienta/kiln_cms/issues/3816) · [long form](docs/changelog/unreleased.md#content-export-type-all))
+- **A platform administrator's token or read-write key can start a plugin health check while the console shares an origin with sites.**
+  The console's own button stays off there.
+  ([#3863](https://github.com/The-Verscienta/kiln_cms/issues/3863) · [long form](docs/changelog/unreleased.md#plugin-check-shared-origin))
+- **An edit after which a backup plugin can't tell where its destination writes is refused.**
+  Add a new destination instead.
+  ([#3864](https://github.com/The-Verscienta/kiln_cms/issues/3864) · [long form](docs/changelog/unreleased.md#plugin-location-untold-edit))
 
 ### Fixed
 
+- **Retention no longer records off-site backup files as pruned when their folder has disappeared (SFTP and WebDAV).**
+  If the base folder was renamed, or a NAS volume unmounted, during a retention pass, every remaining file answered "not found" and was counted as deleted although it still existed. A file that is gone now counts only while its folder is still on the server; otherwise the pass stops with an error and the files stay unpruned.
+  ([#4041](https://github.com/The-Verscienta/kiln_cms/issues/4041))
+- **A count of what a field type change would lose stops at its 10-minute limit.**
+  The database statement could be started again, up to three more times, each with the full limit.
+  ([#3881](https://github.com/The-Verscienta/kiln_cms/issues/3881) · [long form](docs/changelog/unreleased.md#timed-out-statement-not-resent))
 - **Removing a member on Team now warns that they may stay listed under Rejected on the Registrations page.**
   That happens when it was their last membership and the default site requires approval. The guides also use the single sign-on approval switch's current label.
   ([#4008](https://github.com/The-Verscienta/kiln_cms/pull/4008))
@@ -224,6 +252,28 @@ Every summary line below that was shortened links to its own entry there.
 - **Dragging a block, menu item or list row no longer fails when the page updates mid-drag.**
   Before, a drag started right after typing in a field could do nothing, and an autosave could put the item back.
   ([#4036](https://github.com/The-Verscienta/kiln_cms/issues/4036) · [long form](docs/changelog/unreleased.md#drag-survives-page-updates))
+- **The nightly trash purge and untitled-draft sweep leave alone a record that changed while they ran.**
+  One restored and trashed again could be deleted for good at once, and a draft just edited or published could be trashed.
+  ([#3132](https://github.com/The-Verscienta/kiln_cms/issues/3132) · [long form](docs/changelog/unreleased.md#nightly-delete-races))
+- **An accepted invitation says when its custom role was not applied.**
+  The accept page tells the person and the security log records it.
+  ([#3180](https://github.com/The-Verscienta/kiln_cms/issues/3180) · [long form](docs/changelog/unreleased.md#invitation-custom-role-not-applied))
+- **Accounts the seed script adds to an instance that already has an admin are recorded, and a new admin raises an alert.**
+  ([#3320](https://github.com/The-Verscienta/kiln_cms/issues/3320) · [long form](docs/changelog/unreleased.md#seeded-accounts-audited))
+- **A changed SFTP host key stops retention even when it couldn't be recorded.**
+  The server that met it remembers it and records it before it next prunes an SFTP destination.
+  ([#3767](https://github.com/The-Verscienta/kiln_cms/issues/3767) · [long form](docs/changelog/unreleased.md#sftp-refusal-kept-until-recorded))
+- **The security log names the host key an SFTP destination's Test verified.**
+  ([#3768](https://github.com/The-Verscienta/kiln_cms/issues/3768) · [long form](docs/changelog/unreleased.md#sftp-test-event-fingerprint))
+- **A backup plugin that blocks while saying where it writes no longer holds up backups or the Destinations page.**
+  It gets one second. Without an answer, retention skips that destination and a save that needs it is refused.
+  ([#3864](https://github.com/The-Verscienta/kiln_cms/issues/3864) · [long form](docs/changelog/unreleased.md#plugin-location-deadline))
+- **`mix kiln.plugins.doctor` reports a plugin callback that blocks or crashes instead of hanging.**
+  Each is one line, and every other check still runs.
+  ([#3854](https://github.com/The-Verscienta/kiln_cms/issues/3854) · [long form](docs/changelog/unreleased.md#plugins-doctor-deadlines))
+- **`POST /api/security/plugin-health/check` answers `503` when the server couldn't start a check.**
+  It used to say a check was running.
+  ([#3863](https://github.com/The-Verscienta/kiln_cms/issues/3863) · [long form](docs/changelog/unreleased.md#plugin-check-busy))
 
 ## [1.18.1] - 2026-12-23
 

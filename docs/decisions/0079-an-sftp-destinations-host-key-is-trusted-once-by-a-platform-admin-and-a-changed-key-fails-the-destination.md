@@ -216,6 +216,12 @@ and that path is theirs.
     taken: the row would then claim a Test failed that never ran, and a
     separate stamp keeps the Test record truthful. A server nothing contacts
     (a disabled row) still isn't seen;
+  - a refusal whose stamp can't be written (the database is down) is kept in
+    memory on the node that met it (#3767, `Sftp.PendingRefusals`), counted
+    there at once, and stamped with its own time before that node next prunes
+    an SFTP destination; while it can't be, none is pruned. Another node
+    doesn't see it, and a restart loses it: a job queue would need the
+    database that just refused the write;
   - the stamps come from different nodes' clocks: `trusted_at` from the
     node that trusted the key, a Test's start from the node that ran it,
     `host_key_refused_at` from the node that met the refusal. Skew between

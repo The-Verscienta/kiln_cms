@@ -190,15 +190,24 @@ it. Each item names what is done and what is still open in this release.
    taken before stay plaintext: send those only to destinations you control.
 6. **Keep health data out of mail and webhooks.** Mail crosses relays whose
    key exchange Kiln can't choose. For a form that collects health data:
-   - leave **Notify email** empty: the notification contains every value
-     the visitor submitted. Read submissions on the form's **Entries** tab
-     instead. A "notify without contents" option is planned (#3826);
+   - under **What the email contains** on the form's **Notifications** tab,
+     choose **Only a link to the form's entries in Kiln**
+     ([steps](forms.md#choose-what-the-notification-contains), #3826). The mail
+     then holds no answers and doesn't name the form, only your site. Only an
+     administrator of the site can open the link, so check who reads
+     **Notify email**. Under `pq_required` this is the default; a form set to
+     **The submitted answers** still mails them. Under the default profile,
+     `pq_preferred`, a new form mails its answers until you change it. Rely
+     on it only once every node runs a release that has the setting: an older
+     node ignores it and mails the answers;
    - in an autoresponder, don't use `[field:…]` tokens for health
-     questions: each one copies the visitor's answer into the reply. Its
+     questions: each one copies the visitor's answer into the reply, under
+     either profile and whatever the notification contains. Its
      subject, its text and `[form-name]` can say as much ("Thanks for your
      HIV clinic intake"), so keep them generic;
    - a webhook subscribed to `form.submitted` receives every submitted
-     value. Point it only at a service you would trust with the data.
+     value, whatever the form's notification contains. Point it only at a
+     service you would trust with the data.
 7. **Push notifications** already say only what happened (waiting for
    review, published, returned to draft) and the content type: never a
    title, an excerpt or a link to the document. Nothing to change; even

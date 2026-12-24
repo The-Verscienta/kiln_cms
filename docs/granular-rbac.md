@@ -464,6 +464,11 @@ than before ([The security log](security-events.md#what-is-recorded)).
    fields** or **No fields**) for the axis to override, tick the values, and
    click **Save**. The page says "Saved."
 
+A save that changes the member's own field grants is in the site's **Security
+log** as **Member field grants changed**, with who did it, how many entries and
+content types changed, and whether the grants now allow more than before
+([The security log](security-events.md#what-is-recorded)).
+
 ### When the pickers refuse a save
 
 | Message | Meaning |

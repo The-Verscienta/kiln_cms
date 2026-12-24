@@ -16,6 +16,7 @@ defmodule KilnCMS.Backups.DestinationRetentionTest do
   alias KilnCMS.Backups
   alias KilnCMS.Backups.{Artifact, Destination, DestinationConfig, DirId, Retention}
   alias KilnCMS.Backups.Destination.{Rclone, Sftp}
+  alias KilnCMS.Backups.Destination.Sftp.{HostKeyAlert, PendingRefusals}
   alias KilnCMS.Backups.Retention.Policy
   alias KilnCMS.Test.{BackupChain, BackupSchedules, SftpServer}
 
@@ -287,6 +288,23 @@ defmodule KilnCMS.Backups.DestinationRetentionTest do
 
       assert {:ok, %{deleted: deleted}} = prune(dir, config)
       assert deleted == dump_and_sidecar(@f)
+    end
+
+    test "an SFTP refusal waiting to be stamped doesn't hold up another kind (#3767)", %{
+      dir: dir,
+      key: key
+    } do
+      on_exit(&PendingRefusals.clear/0)
+      PendingRefusals.clear()
+      PendingRefusals.keep(Ash.UUID.generate(), "SHA256:x", DateTime.utc_now())
+      run!(@a, [key])
+      run!(@b, [key])
+
+      assert {:ok, %{deleted: [_, _]}} =
+               prune(dir, fake(key, %{"entries" => listed(@a) ++ listed(@b)}))
+
+      # Not its business: left for an SFTP destination's pass.
+      assert [_kept] = PendingRefusals.all()
     end
 
     test "dry_run returns the plan and deletes nothing (#3456)", %{dir: dir, key: key} do
@@ -1905,6 +1923,57 @@ defmodule KilnCMS.Backups.DestinationRetentionTest do
         assert Enum.sort(deleted) == Enum.sort(dump_and_sidecar(@a))
         assert remaining(server) == Enum.sort(dump_and_sidecar(@b))
       end
+    end
+
+    test "a refusal whose stamp couldn't be written blocks the pair all the same (#3767)",
+         %{dir: dir, servers: [one, two]} do
+      PendingRefusals.clear()
+      on_exit(&PendingRefusals.clear/0)
+
+      a = sftp_destination!(one, {one.type, one.fingerprint})
+      b = sftp_destination!(two, {two.type, two.fingerprint})
+      assert {:ok, %{last_test_ok: true}} = test!(a)
+      assert {:ok, %{last_test_ok: true}} = test!(b)
+
+      run!(@a, ["dest:" <> a.id, "dest:" <> b.id])
+      run!(@b, ["dest:" <> a.id, "dest:" <> b.id])
+      seed_sftp(one, [@a, @b])
+      whole = Enum.sort(dump_and_sidecar(@a) ++ dump_and_sidecar(@b))
+
+      # B is refused, and the row can't be told.
+      Backups.with_actor(nil, fn -> HostKeyAlert.refused(b.id, two.fingerprint) end)
+      assert reload(b).host_key_refused_at == nil
+      assert [{_id, _fingerprint, at}] = PendingRefusals.all()
+
+      # The tab and a dry run already count it, and write nothing.
+      rows = [reload(a), reload(b)]
+
+      assert [:blocked, :blocked] =
+               rows
+               |> Enum.map(&%{&1 | enabled: true, prune: true})
+               |> Retention.prune_states(env: nil, env_location: nil)
+               |> Enum.map(& &1.state)
+
+      assert Retention.cleared_by_test?(config!(a), rows, nil)
+
+      assert {:error, :destination_overlap_possible_sftp} =
+               prune(dir, config!(a), dry_run: true)
+
+      assert reload(b).host_key_refused_at == nil
+      assert [_still_kept] = PendingRefusals.all()
+
+      # While it still can't be written, nothing is pruned, and it says why.
+      assert {:error, {:record_refusals, _kind} = reason} =
+               Backups.with_actor(nil, fn -> prune(dir, config!(a)) end)
+
+      assert Retention.describe(reason) =~ "refused for another host key"
+      assert remaining(one) == whole
+
+      # Once it can, A's next pass stamps B first, and is blocked by it.
+      assert {:error, :destination_overlap_possible_sftp} = prune(dir, config!(a))
+      assert reload(b).host_key_refused_at == at
+      assert remaining(one) == whole
+      assert PendingRefusals.all() == []
     end
 
     defp reload(row),

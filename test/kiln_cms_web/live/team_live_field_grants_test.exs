@@ -250,6 +250,58 @@ defmodule KilnCMSWeb.TeamLiveFieldGrantsTest do
     end
   end
 
+  test "a member's own grant changes are in the security log with the request (#4031)", %{
+    conn: conn,
+    admin: admin
+  } do
+    membership =
+      Ash.Seed.seed!(Accounts.OrgMembership, %{
+        user_id: seed(:editor).id,
+        organization_id: Accounts.default_org_id(),
+        role: :editor
+      })
+
+    conn = Plug.Conn.put_req_header(conn, "user-agent", "grants-test-agent")
+    {:ok, view, _html} = live(conn, ~p"/editor/team")
+    html = render_click(view, "edit_member", %{"id" => membership.id})
+    post = grant_index(html, "#edit-member-#{membership.id}", "post")
+
+    view
+    |> form("#edit-member-#{membership.id}", %{
+      "member" => %{"grant_mode" => %{post => "only"}}
+    })
+    |> render_change()
+
+    view
+    |> form("#edit-member-#{membership.id}", %{
+      "member" => %{"grant_fields" => %{post => ["title"]}}
+    })
+    |> render_submit()
+
+    assert reload_membership(membership).field_grants == %{"post" => ["title"]}
+
+    assert [event] =
+             KilnCMS.Security.list_events!(%{type: :member_field_grants_changed},
+               actor: admin,
+               tenant: membership.organization_id
+             )
+
+    assert event.metadata == %{
+             "change" => "updated",
+             "added" => 1,
+             "removed" => 0,
+             "write_types" => 1,
+             "read_types" => 0,
+             "widened" => false,
+             "level" => "site"
+           }
+
+    assert event.actor_id == admin.id
+    assert event.target_id == membership.user_id
+    assert is_binary(event.ip)
+    assert event.user_agent == "grants-test-agent"
+  end
+
   test "a stale custom-field name is shown as not found and survives an untouched save",
        %{conn: conn} do
     role =

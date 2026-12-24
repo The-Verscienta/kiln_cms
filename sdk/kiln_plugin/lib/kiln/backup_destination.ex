@@ -149,12 +149,13 @@ defmodule Kiln.BackupDestination do
 
   An adapter without `location/1`, or one that answers `:unknown`, raises
   or answers anything else, is treated as before: where it writes can't be
-  told, so none of the three applies to it. An edit is let through when
-  either the stored settings or the edited ones answer `:unknown`, so an
-  edit to such settings can move a destination: answer `:unknown` only
-  when the settings really don't say where it writes. An edit that makes a
-  destination tell where it writes for the first time is checked for
-  overlap as a new one is.
+  told, so none of the three applies to it. While the stored settings answer
+  `:unknown`, any edit is let through, so it can move the destination: answer
+  `:unknown` only when the settings really don't say where it writes. An edit
+  that makes a destination tell where it writes for the first time is checked
+  for overlap as a new one is. After KilnCMS 1.18.1, an edit the other way,
+  from settings that tell to ones that answer `:unknown`, is refused:
+  nothing would show that the destination stays where it is.
 
   `location/1` answers `{:ok, {namespace, segments}}`:
 
@@ -168,9 +169,15 @@ defmodule Kiln.BackupDestination do
       overlap when one list starts with the other. Drop empty segments, and
       fold case only where the store itself does.
 
-  It is called with the settings only (`config.secrets` is always empty),
-  often, and in Kiln's own process, so it must be pure: no network, no
-  disk, no process. Never put a secret in its answer.
+  It is called with the settings only (`config.secrets` is always empty) and
+  often, so it must be pure: no network, no disk, no process. Never put a
+  secret in its answer.
+
+  After KilnCMS 1.18.1, Kiln calls it in a process of its own and waits a second
+  for all the stored destinations together. An answer that doesn't come in
+  time is not `:unknown`, since it may be the one that shows an overlap: the
+  destination, and any other plugin's destination beside it, isn't pruned on
+  that pass, and a save that needs the answer is refused.
   """
 
   defmodule Config do

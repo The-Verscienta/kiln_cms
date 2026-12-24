@@ -8134,6 +8134,11 @@ msgstr "Lagunas de contenido"
 msgid "Content health"
 msgstr "Estado del contenido"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Content health list exported"
+msgstr "Lista de estado del contenido exportada"
+
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format
 msgid "Content intelligence is at its rate limit right now. Please try again shortly."
@@ -9601,6 +9606,7 @@ msgid "Custom fields they can read"
 msgstr "Campos personalizados que pueden leer"
 
 #: lib/kiln_cms_web/live/team_live.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Custom role"
 msgstr "Rol personalizado"
@@ -11581,6 +11587,11 @@ msgstr "Notificaciones por correo electrónico"
 msgid "Email or name"
 msgstr "Correo o nombre"
 
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "Email passes through servers Kiln doesn't control. If this form collects health or other sensitive data, send only a link. That email names your site, not the form, and only an administrator of this site can open the entries."
+msgstr "El correo pasa por servidores que Kiln no controla. Si este formulario recoge datos de salud u otros datos sensibles, envía solo un enlace. Ese correo nombra tu sitio, no el formulario, y solo un administrador de este sitio puede abrir los envíos."
+
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format
 msgid "Email sign-up that adds people to your newsletter list, with double opt-in"
@@ -13396,6 +13407,11 @@ msgstr "Formulario duplicado (inactivo hasta que lo active)."
 msgid "Form entries deleted"
 msgstr "Respuestas de formularios eliminadas"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Form entries exported"
+msgstr "Respuestas de formularios exportadas"
+
 #: lib/kiln_cms/security/alert_text.ex
 #, elixir-autogen, elixir-format
 msgid "Form entries held for another host"
@@ -13878,6 +13894,11 @@ msgstr "Googlebot, Bingbot, DuckDuckBot, Baiduspider, YandexBot, Applebot, Sezna
 #, elixir-autogen, elixir-format
 msgid "Governance"
 msgstr "Gobernanza"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Governance trail exported"
+msgstr "Registro de gobernanza exportado"
 
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
@@ -16680,6 +16701,11 @@ msgstr "En directo: las líneas nuevas aparecen al terminar cada paso."
 msgid "Load more"
 msgstr "Cargar más"
 
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "Loading entries…"
+msgstr "Cargando envíos…"
+
 #: lib/kiln_cms_web/components/challenge_components.ex
 #, elixir-autogen, elixir-format
 msgid "Loading the human-verification check…"
@@ -17090,6 +17116,11 @@ msgstr "Canal de procesamiento de medios"
 #, elixir-autogen, elixir-format
 msgid "Member added to this site."
 msgstr "Miembro añadido a este sitio."
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Member field grants changed"
+msgstr "Permisos de campos del miembro modificados"
 
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
@@ -20251,6 +20282,11 @@ msgstr "Solo se puede importar un archivo .csv."
 #, elixir-autogen, elixir-format
 msgid "Only a .json file can be imported."
 msgstr "Solo se puede importar un archivo .json."
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "Only a link to the form's entries in Kiln"
+msgstr "Solo un enlace a los envíos del formulario en Kiln"
 
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format
@@ -29557,6 +29593,11 @@ msgstr "La fecha y hora actuales"
 msgid "The current list applies until someone confirms the new one from a network on it. If nobody does by %{time} UTC, it lapses."
 msgstr "La lista actual se aplica hasta que alguien confirme la nueva desde una red incluida en ella. Si nadie lo hace antes de las %{time} UTC, caduca."
 
+#: lib/kiln_cms_web/live/team_live.ex
+#, elixir-autogen, elixir-format
+msgid "The custom role you picked was not applied."
+msgstr "El rol personalizado que elegiste no se ha aplicado."
+
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #: lib/kiln_cms_web/live/form_settings_live.ex
 #, elixir-autogen, elixir-format
@@ -29974,6 +30015,11 @@ msgstr "El Swagger UI interactivo y la especificación OpenAPI están desactivad
 #, elixir-autogen, elixir-format
 msgid "The internal channel listeners subscribe to. Defaults to “automation”."
 msgstr "El canal interno al que se suscriben los oyentes. De forma predeterminada, «automation»."
+
+#: lib/kiln_cms_web/live/invite_live.ex
+#, elixir-autogen, elixir-format
+msgid "The invitation also named a custom role, which was not applied; ask the administrator who invited you if you need it."
+msgstr "La invitación también indicaba un rol personalizado, que no se ha aplicado; si lo necesitas, pídeselo al administrador que te invitó."
 
 #: lib/kiln_cms_web/live/invite_live.ex
 #, elixir-autogen, elixir-format
@@ -30805,6 +30851,11 @@ msgstr "Los valores guardados han cambiado desde la última vez que los viste. R
 #, elixir-autogen, elixir-format
 msgid "The stored values could not be checked, so nothing was changed. The server log says why."
 msgstr "No se pudieron comprobar los valores guardados, así que no se ha cambiado nada. El registro del servidor indica el motivo."
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "The submitted answers"
+msgstr "Las respuestas enviadas"
 
 #: lib/kiln_cms_web/redirect_csv.ex
 #, elixir-autogen, elixir-format
@@ -31766,6 +31817,11 @@ msgstr "Este formulario ya no acepta envíos."
 msgid "This form isn't open yet."
 msgstr "Este formulario aún no está abierto."
 
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "This form's confirmation email still sends the visitor the answers its text names with [field:…]. Change that on the Confirmations tab."
+msgstr "El correo de confirmación de este formulario sigue enviando al visitante las respuestas que su texto nombra con [field:…]. Cámbialo en la pestaña Confirmaciones."
+
 #: lib/kiln_cms_web/components/computed_builder_components.ex
 #, elixir-autogen, elixir-format
 msgid "This formula doesn't match a recipe, so it's kept as written. Picking a recipe replaces it."
@@ -31790,6 +31846,16 @@ msgstr "Esta instalación"
 #, elixir-autogen, elixir-format
 msgid "This installation has no platform administrators."
 msgstr "Esta instalación no tiene administradores de la plataforma."
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "This installation's default (only a link to the form's entries)"
+msgstr "El valor predeterminado de esta instalación (solo un enlace a los envíos del formulario)"
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "This installation's default (the submitted answers)"
+msgstr "El valor predeterminado de esta instalación (las respuestas enviadas)"
 
 #: lib/kiln_cms_web/live/system_live.ex
 #, elixir-autogen, elixir-format
@@ -33488,6 +33554,11 @@ msgstr "Despublicar el"
 msgid "Unpublish on go-live"
 msgstr "Despublicar al lanzarse"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Unpublished content events added"
+msgstr "Eventos de contenido no publicado añadidos"
+
 #: lib/kiln_cms_web/components/content_editor/chrome_components.ex
 #: lib/kiln_cms_web/components/core_components.ex
 #, elixir-autogen, elixir-format
@@ -34622,6 +34693,11 @@ msgstr "¿Qué debe hacer el modelo?"
 #, elixir-autogen, elixir-format
 msgid "What the colours mean"
 msgstr "Qué significan los colores"
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "What the email contains"
+msgstr "Qué contiene el correo"
 
 #: lib/kiln_cms_web/live/system_live.ex
 #, elixir-autogen, elixir-format
@@ -37217,6 +37293,11 @@ msgstr "endpoint añadido"
 msgid "endpoint deleted"
 msgstr "endpoint eliminado"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "endpoint edited"
+msgstr "endpoint editado"
+
 #: lib/kiln_cms_web/components/conditions_builder_components.ex
 #, elixir-autogen, elixir-format
 msgid "ends with"
@@ -37358,6 +37439,11 @@ msgstr "abandonado"
 #, elixir-autogen, elixir-format
 msgid "goes live when “%{title}” is published"
 msgstr "se publica cuando se publique «%{title}»"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "grants edited"
+msgstr "permisos editados"
 
 #: lib/kiln_cms_web/live/mail_settings_live.ex
 #: lib/kiln_cms_web/live/site_mail_live.ex
@@ -37850,6 +37936,11 @@ msgstr "su formulario de objetivo ya no acepta envíos"
 msgid "its goal is one this version cannot check"
 msgstr "su objetivo es uno que esta versión no puede comprobar"
 
+#: lib/kiln_cms_web/live/backup_destinations_live.ex
+#, elixir-autogen, elixir-format
+msgid "its plugin didn't say in time where it writes; reload the page to ask again"
+msgstr "su plugin no indicó a tiempo dónde escribe; vuelve a cargar la página para preguntar de nuevo"
+
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "key rotation"
@@ -38182,6 +38273,11 @@ msgstr "no es un archivo XLIFF 2.0"
 #, elixir-autogen, elixir-format
 msgid "not an image type this editor accepts"
 msgstr "no es un tipo de imagen que este editor acepta"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "not applied"
+msgstr "no aplicado"
 
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format

@@ -762,6 +762,35 @@ defmodule KilnCMSWeb.WebhookLiveTest do
       end
     end
 
+    test "switching an endpoint off on its row is in the security log with the request (#4031)",
+         %{
+           conn: conn
+         } do
+      admin = authed_user(:admin)
+      endpoint = seed_endpoint()
+
+      {:ok, lv, _html} =
+        conn
+        |> Plug.Conn.put_req_header("user-agent", "endpoint-test-agent")
+        |> log_in(admin)
+        |> live(~p"/editor/webhooks")
+
+      lv
+      |> element(~s(button[phx-click="toggle_active"][phx-value-id="#{endpoint.id}"]))
+      |> render_click()
+
+      assert [event] =
+               KilnCMS.Security.list_events!(%{type: :webhook_endpoint_changed},
+                 authorize?: false,
+                 tenant: endpoint.org_id
+               )
+
+      assert event.metadata == %{"change" => "updated", "format" => "kiln", "enabled" => false}
+      assert event.actor_id == admin.id
+      assert is_binary(event.ip)
+      assert event.user_agent == "endpoint-test-agent"
+    end
+
     # #2331: every row's Delete was named "Delete webhook", so a screen
     # reader could not tell which endpoint a button acted on. Each row action
     # now names its endpoint by the masked URL, after its visible label.

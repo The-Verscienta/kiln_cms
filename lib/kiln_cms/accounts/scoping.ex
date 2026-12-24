@@ -51,11 +51,15 @@ defmodule KilnCMS.Accounts.Scoping do
   require Ash.Query
 
   alias KilnCMS.Accounts
+  alias KilnCMS.Accounts.Organization
   alias KilnCMS.Accounts.RoleGrant
 
   @axes [:editable_types, :readable_types]
 
-  @typedoc "What names the org `permitted?/4` and `explicitly_permits?/4` judge on."
+  @typedoc """
+  What names the org a question is asked on. `subject_org_id/1` lists the shapes
+  and what each resolves to; any other raises `ArgumentError`.
+  """
   @type org_subject :: String.t() | map() | nil
 
   # How long a resolved affiliation may be reused within one process. Bounds
@@ -75,8 +79,9 @@ defmodule KilnCMS.Accounts.Scoping do
   `subject` names the org the question is asked on: a bare org id, an
   `%Organization{}`, or anything carrying a tenant (query, changeset, action
   input, a plain `%{tenant: org}` map). `nil`, or a tenant-less subject, means
-  the default org. Any other shape (an integer, an atom, a list) raises
-  `ArgumentError` rather than silently judging the default site.
+  the default org. Any other shape (an integer, a list, a `User`) raises
+  `ArgumentError` rather than silently judging the default site
+  (`subject_org_id/1`).
   """
   @spec permitted?(map(), org_subject(), atom(), String.t() | nil) :: boolean()
   def permitted?(actor, subject, axis, type_name) when axis in @axes do
@@ -135,7 +140,7 @@ defmodule KilnCMS.Accounts.Scoping do
   """
   @spec editorial_read_groups(map(), org_subject()) :: read_groups()
   def editorial_read_groups(actor, subject) do
-    org_id = scope_org_id(subject)
+    org_id = subject_org_id(subject)
     read_groups(actor, affiliation(actor, org_id))
   end
 
@@ -157,7 +162,7 @@ defmodule KilnCMS.Accounts.Scoping do
             "Scoping.editorial_read_for_affiliation/3 needs the membership's custom_role loaded"
     end
 
-    org_id = scope_org_id(org)
+    org_id = subject_org_id(org)
     {tier, _source, _record} = decide(user, fn -> {org_id, affiliation} end)
     {tier, read_groups(user, affiliation)}
   end
@@ -198,7 +203,7 @@ defmodule KilnCMS.Accounts.Scoping do
   """
   @spec field_grant(
           map(),
-          Ash.Query.t() | Ash.Changeset.t() | struct() | String.t() | nil,
+          org_subject(),
           String.t() | :unknown | nil
         ) :: [String.t()] | nil
   def field_grant(_actor, _subject, nil), do: nil
@@ -250,7 +255,7 @@ defmodule KilnCMS.Accounts.Scoping do
   """
   @spec field_read_grant(
           map(),
-          Ash.Query.t() | Ash.Changeset.t() | struct() | String.t() | nil,
+          org_subject(),
           String.t() | :unknown | nil
         ) :: [String.t()] | nil
   def field_read_grant(_actor, _subject, nil), do: nil
@@ -264,7 +269,7 @@ defmodule KilnCMS.Accounts.Scoping do
   """
   @spec field_read_restricted?(
           map(),
-          Ash.Query.t() | Ash.Changeset.t() | struct() | String.t() | nil
+          org_subject()
         ) :: boolean()
   def field_read_restricted?(actor, subject),
     do: field_read_grant(actor, subject, :unknown) != nil
@@ -302,8 +307,7 @@ defmodule KilnCMS.Accounts.Scoping do
   Anonymous callers short-circuit to `[]` without a lookup — the delivery hot path
   never pays for this.
   """
-  @spec audiences(map() | nil, Ash.Query.t() | Ash.Changeset.t() | struct() | String.t() | nil) ::
-          [atom()]
+  @spec audiences(map() | nil, org_subject()) :: [atom()]
   def audiences(nil, _subject), do: []
 
   # An erased account reads nothing gated, whatever a row it left still holds
@@ -311,7 +315,7 @@ defmodule KilnCMS.Accounts.Scoping do
   def audiences(%{anonymized_at: %DateTime{}}, _subject), do: []
 
   def audiences(actor, subject) do
-    case affiliation(actor, audience_org_id(subject)) do
+    case affiliation(actor, subject_org_id(subject)) do
       {:member, %{status: :active} = membership} -> list_of(membership, :audiences)
       # A registration awaiting approval reads nothing gated, whatever its row
       # holds (#2251).
@@ -320,13 +324,6 @@ defmodule KilnCMS.Accounts.Scoping do
       :foreign_org -> []
     end
   end
-
-  # `audiences/2` is called from a policy FilterCheck, whose `subject` is the
-  # query — but the web layer may hand a raw org id or an `%Organization{}`, the
-  # same shapes `effective_tier/2` accepts.
-  defp audience_org_id(%{__struct__: KilnCMS.Accounts.Organization, id: id}), do: id
-  defp audience_org_id(org_id) when is_binary(org_id), do: org_id
-  defp audience_org_id(subject), do: org_id(subject)
 
   defp list_of(source, key) do
     case Map.get(source, key) do
@@ -365,7 +362,7 @@ defmodule KilnCMS.Accounts.Scoping do
   """
   @spec effective_tier(
           map() | nil,
-          Ash.Query.t() | Ash.Changeset.t() | struct() | String.t() | nil
+          org_subject()
         ) :: :admin | :editor | :viewer | :none
   def effective_tier(actor, subject), do: elem(tier_source(actor, subject), 0)
 
@@ -401,7 +398,7 @@ defmodule KilnCMS.Accounts.Scoping do
   """
   @spec tier_source(
           map() | nil,
-          Ash.Query.t() | Ash.Changeset.t() | struct() | String.t() | nil
+          org_subject()
         ) :: sourced_tier()
   def tier_source(%{} = actor, subject) do
     decide(actor, fn ->
@@ -421,7 +418,7 @@ defmodule KilnCMS.Accounts.Scoping do
   left out too: a membership-less account's global role on the default org is
   its platform role.
   """
-  @spec membership_tier(map() | nil, struct() | String.t() | nil) ::
+  @spec membership_tier(map() | nil, org_subject()) ::
           :admin | :editor | :viewer | :none
   def membership_tier(%{anonymized_at: %DateTime{}}, _subject), do: :none
 
@@ -442,7 +439,7 @@ defmodule KilnCMS.Accounts.Scoping do
   site admin's invitation (`KilnCMS.Accounts.Checks.SiteAdminOfInvitationOrg`,
   #2451) would still stand after the grant that sent it lapsed.
   """
-  @spec standing_membership_tier(map() | nil, struct() | String.t() | nil) ::
+  @spec standing_membership_tier(map() | nil, org_subject()) ::
           :admin | :editor | :viewer | :none
   def standing_membership_tier(%{anonymized_at: %DateTime{}}, _subject), do: :none
 
@@ -464,7 +461,7 @@ defmodule KilnCMS.Accounts.Scoping do
   write left rather than one remembered from a few seconds before. Display only:
   no policy check calls it.
   """
-  @spec tier_source_for_membership(map(), struct() | String.t() | nil, map() | nil) ::
+  @spec tier_source_for_membership(map(), org_subject(), map() | nil) ::
           sourced_tier()
   def tier_source_for_membership(%{} = user, org, membership),
     do: decide(user, fn -> {subject_org_id(org), loaded_affiliation(user, membership)} end)
@@ -485,7 +482,7 @@ defmodule KilnCMS.Accounts.Scoping do
   """
   @spec tier_changes(
           map() | nil,
-          Ash.Query.t() | Ash.Changeset.t() | struct() | String.t() | nil
+          org_subject()
         ) :: [tier_change()]
   # A standing platform admin is one on every site whatever a membership says,
   # so nothing is ahead and no membership need be read.
@@ -499,7 +496,7 @@ defmodule KilnCMS.Accounts.Scoping do
   def tier_changes(_actor, _subject), do: []
 
   @doc "`tier_changes/2` from an already-read membership, as `tier_source_for_membership/3`."
-  @spec tier_changes_for_membership(map(), struct() | String.t() | nil, map() | nil) ::
+  @spec tier_changes_for_membership(map(), org_subject(), map() | nil) ::
           [tier_change()]
   def tier_changes_for_membership(%{} = user, org, membership),
     do: changes(user, subject_org_id(org), loaded_affiliation(user, membership))
@@ -819,20 +816,79 @@ defmodule KilnCMS.Accounts.Scoping do
   end
 
   @doc """
-  The org id `subject` runs under — the same resolution `effective_tier/2`
-  uses: a raw id, an `%Organization{}`, or a query/changeset's tenant, falling
-  back to the default org. Public so a policy check that pairs the tier with a
-  per-org setting (`KilnCMS.CMS.Checks.EditorMayPublish`) asks about the SAME
-  org the tier was resolved on.
+  The org id `subject` runs under: the one resolution every function here that
+  takes a `t:org_subject/0` uses, so the tier, the scopes, the field grants and
+  the audiences of one policy check are all judged on the same org. Public so a
+  policy check that pairs the tier with a per-org setting
+  (`KilnCMS.CMS.Checks.EditorMayPublish`) asks about that org too.
+
+  | `subject` | Org |
+  |---|---|
+  | `nil` | the default org |
+  | a binary | that id |
+  | an `%Organization{}` | its id |
+  | an `Ash.Query`, `Ash.Changeset` or `Ash.ActionInput`, or a plain map | its `to_tenant`, else its `tenant`: an id, or an `%Organization{}` or plain map with one. The default org when it has neither |
+  | anything else | raises `ArgumentError` |
+
+  A tenant-less subject is the default org because that is the org a
+  tenant-less write stamps (`global?: true`). That includes a plain map with
+  neither key, so pass an org's own id, not a map holding it under another
+  name. A value that cannot carry a tenant, or whose tenant is not an org
+  (a number, a list, a `User`, a content record, a socket, an organization
+  with no id) raises rather than being judged on the default org, where a
+  member of another site would get the wrong answer silently (#2599, #3174).
+  The message names the kind of value only: the value may be a record.
   """
-  @spec subject_org_id(Ash.Query.t() | Ash.Changeset.t() | struct() | String.t() | nil) ::
-          String.t()
+  @spec subject_org_id(org_subject()) :: String.t()
+  def subject_org_id(nil), do: Accounts.default_org_id()
   def subject_org_id(org_id) when is_binary(org_id), do: org_id
-  def subject_org_id(%KilnCMS.Accounts.Organization{id: id}), do: id
-  def subject_org_id(subject), do: org_id(subject)
+  def subject_org_id(%Organization{id: id}) when is_binary(id), do: id
+
+  def subject_org_id(%module{} = subject)
+      when module in [Ash.Query, Ash.Changeset, Ash.ActionInput],
+      do: carried_org_id(subject)
+
+  def subject_org_id(subject) when is_map(subject) and not is_struct(subject),
+    do: carried_org_id(subject)
+
+  def subject_org_id(subject), do: unresolvable!(kind(subject))
+
+  # `to_tenant` is the id Ash derived from `tenant` (`Ash.ToTenant`), so it wins.
+  defp carried_org_id(subject) do
+    tenant =
+      case Map.get(subject, :to_tenant) do
+        nil -> Map.get(subject, :tenant)
+        to_tenant -> to_tenant
+      end
+
+    case tenant do
+      nil -> Accounts.default_org_id()
+      org_id when is_binary(org_id) -> org_id
+      %Organization{id: id} when is_binary(id) -> id
+      %{id: id} = org when is_binary(id) and not is_struct(org) -> id
+      _other -> unresolvable!("#{kind(subject)} whose tenant is #{kind(tenant)}")
+    end
+  end
+
+  @spec unresolvable!(String.t()) :: no_return()
+  defp unresolvable!(what) do
+    raise ArgumentError,
+          "Scoping cannot resolve an org from #{what}; pass an org id, " <>
+            "an %Organization{} with an id, or a query, changeset, action input or map with a tenant"
+  end
+
+  # Never the value: a record or a socket would put its contents in the log.
+  defp kind(%Organization{}), do: "an %Organization{} with no id"
+  defp kind(%module{}), do: "a #{inspect(module)} struct"
+  defp kind(term) when is_map(term), do: "a map"
+  defp kind(term) when is_atom(term), do: "an atom"
+  defp kind(term) when is_number(term), do: "a number"
+  defp kind(term) when is_list(term), do: "a list"
+  defp kind(term) when is_tuple(term), do: "a tuple"
+  defp kind(_term), do: "a value of another type"
 
   defp scope(actor, subject, axis),
-    do: scope_in(actor, affiliation(actor, scope_org_id(subject)), axis)
+    do: scope_in(actor, affiliation(actor, subject_org_id(subject)), axis)
 
   defp scope_in(actor, affiliation, axis) do
     case affiliation do
@@ -933,26 +989,4 @@ defmodule KilnCMS.Accounts.Scoping do
   defp memo_ttl_ms do
     :kiln_cms |> Application.get_env(__MODULE__, []) |> Keyword.get(:memo_ttl_ms, @memo_ttl_ms)
   end
-
-  # `scope/3`'s org: `subject_org_id/1`'s resolution, but a value that cannot
-  # name an org at all (not nil, a binary or a map/struct) raises instead of
-  # falling back to the default org, which is how a bare id once hid #2599.
-  defp scope_org_id(subject) when is_nil(subject) or is_binary(subject) or is_map(subject),
-    do: subject_org_id(subject)
-
-  defp scope_org_id(subject) do
-    raise ArgumentError,
-          "Scoping cannot resolve an org from #{inspect(subject)}; pass an org id, " <>
-            "an %Organization{}, or a query/changeset with a tenant"
-  end
-
-  # The org the authorization runs under. Queries/changesets carry the resolved
-  # tenant in `to_tenant` (an id via `Ash.ToTenant`, defensively also matched
-  # as a struct) or `tenant`; a tenant-less subject falls back to the default
-  # org — the org that tenant-less writes stamp content with (`global?: true`).
-  defp org_id(%{to_tenant: org_id}) when is_binary(org_id), do: org_id
-  defp org_id(%{to_tenant: %{id: org_id}}) when is_binary(org_id), do: org_id
-  defp org_id(%{tenant: %{id: org_id}}) when is_binary(org_id), do: org_id
-  defp org_id(%{tenant: org_id}) when is_binary(org_id), do: org_id
-  defp org_id(_subject), do: Accounts.default_org_id()
 end
