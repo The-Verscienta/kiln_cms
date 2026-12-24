@@ -38,9 +38,10 @@ defmodule KilnCMS.Crypto.TLS do
     which Kiln can't expect to support it. Boot refuses `pq_required` on a
     runtime without the hybrids (`KilnCMS.Application`). It also changes two
     defaults that are no connection options: form notification mail leaves the
-    submitted answers out (`KilnCMS.Forms.NotificationContents`, #3826), and
-    push notifications say nothing about what happened
-    (`KilnCMS.Push.Payload`, #3825).
+    submitted answers out (`KilnCMS.Forms.NotificationContents`, #3826), push
+    notifications say nothing about what happened (`KilnCMS.Push.Payload`,
+    #3825), and neither does workflow and task mail
+    (`KilnCMS.Notifications.MailContents`).
 
   The profile is applied after every other source of options: a Req
   request's options are finished by `req_finalize/3` once config
