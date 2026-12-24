@@ -28,9 +28,9 @@
 # classical key exchange. Built on trixie, OTP 29 offers the hybrid ones first
 # by default. The runner stage asserts this against the shipped release; see
 # docs/plans/2026-12-11-post-quantum-cryptography.md.
-ARG ELIXIR_VERSION=1.20.4
-ARG OTP_VERSION=29.1.1
-ARG DEBIAN_VERSION=trixie-20261005-slim
+ARG ELIXIR_VERSION=1.20.5
+ARG OTP_VERSION=29.2.1
+ARG DEBIAN_VERSION=trixie-20261218-slim
 
 # Node builds the assets (`npm ci`, then esbuild/tailwind). It also restates
 # `.tool-versions` (`nodejs`), which CI's setup-node reads, and the toolchain
@@ -60,7 +60,7 @@ ARG NODE_VERSION=22.23.5
 # fixable Debian findings (curl, expat, libvips, librsvg, libheif, …) that a
 # fresh build has none of. Bump the date anyway when a new one is out: it keeps
 # the upgrade small and the base's own vulnerability count honest.
-ARG RUNNER_DEBIAN_VERSION=trixie-20261020-slim
+ARG RUNNER_DEBIAN_VERSION=trixie-20261218-slim
 
 ARG BUILDER_IMAGE="hexpm/elixir:${ELIXIR_VERSION}-erlang-${OTP_VERSION}-debian-${DEBIAN_VERSION}"
 ARG RUNNER_IMAGE="debian:${RUNNER_DEBIAN_VERSION}"
