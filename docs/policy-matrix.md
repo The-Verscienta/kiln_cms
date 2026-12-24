@@ -1274,6 +1274,9 @@ would hard-forbid the self-read rather than filter it.
 | read (`read`, `for_org`), `create`, `update`, `destroy` | ✅ | ❌ | ❌ | ❌ |
 
 Scoping resolution itself reads roles as the **system** (`authorize?: false`).
+So does a person's own data export (`Accounts.export_user_data/1`, #3033), for
+one thing: the names of the roles their own memberships hold. The person still
+can't read `Role`.
 
 `ApiKey`:
 
