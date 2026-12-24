@@ -295,3 +295,10 @@ carries the reasoning.
 <a id="reload-latest-clears-message"></a>
 
 - **In the content editor, Reload latest also takes away the message that came with the conflict (#4025).** *This content changed elsewhere* stayed after the reload and moved back to the top right once the banner was gone, although there was nothing left to reload.
+
+<a id="erasure-names-the-failed-step"></a>
+
+- **A failed account erasure names the step, quotes no data, and always returns an error (#4018).** When erasing an account failed on a database error, the Accounts page and several log lines could show the database's own message, which quotes the failing row: an email address, or a payment provider's id. Both now show the step that failed and the kind of error, and nothing from the row. The log line starts `account erasure failed at step`. The erasure backfill's messages end with the kind of error in the same way.
+  - **Every failed step comes back as an error.** Some failures used to leave `Accounts.anonymize_user/2` as an exception. It now returns `{:error, _}` holding `KilnCMS.Accounts.Errors.ErasureFailed`, with the `step` and the `error` as text, and the erasure is rolled back. Code that matched the specific Ash error from a failed step should match this instead. Refusals, such as the last admin's, keep their own errors.
+  - **Rejecting a registration.** When the site erases rejected applicants and the erasure fails, the page says the account couldn't be erased and the registration is still waiting. In a bulk run that row is counted as one that couldn't be erased, and the run goes on.
+  - The steps are listed in [When an erasure fails](../data-flows.md#when-an-erasure-fails).

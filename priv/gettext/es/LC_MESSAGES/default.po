@@ -4950,6 +4950,16 @@ msgstr "Cualquier número de elementos."
 msgid "Any number of rows."
 msgstr "Cualquier número de filas."
 
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "Any of its content already archived stays archived."
+msgstr "El contenido suyo que ya se archivó sigue archivado."
+
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "Any of its content already moved to the trash stays there."
+msgstr "El contenido suyo que ya se envió a la papelera sigue allí."
+
 #: lib/kiln_cms_web/components/conditions_builder_components.ex
 #, elixir-autogen, elixir-format
 msgid "Any of these is true"
@@ -29229,6 +29239,16 @@ msgstr "No se pudo borrar la cuenta, así que no se cambió nada y el registro s
 #, elixir-autogen, elixir-format
 msgid "The account is erased: the email is replaced with a tombstone, the password destroyed, passkeys and sign-in links deleted, every session revoked. The row itself stays, because the audit trail and every byline reference it — nothing personal is left on it."
 msgstr "La cuenta se borra: el correo se sustituye por una dirección ficticia, la contraseña se destruye, las claves de acceso y los enlaces de inicio de sesión se eliminan y todas las sesiones se revocan. La fila permanece, porque la pista de auditoría y cada firma la referencian — no queda nada personal en ella."
+
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "The account wasn't erased (%{error}). You can run the deletion again."
+msgstr "No se borró la cuenta (%{error}). Puedes volver a ejecutar la eliminación."
+
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "The account wasn't erased: step %{step} failed (%{error}). The server log shows where. You can run the deletion again."
+msgstr "No se borró la cuenta: falló el paso %{step} (%{error}). El registro del servidor indica dónde. Puedes volver a ejecutar la eliminación."
 
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format

@@ -4950,6 +4950,16 @@ msgstr "Un nombre quelconque d'éléments."
 msgid "Any number of rows."
 msgstr "Un nombre quelconque de lignes."
 
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "Any of its content already archived stays archived."
+msgstr "Son contenu déjà archivé reste archivé."
+
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "Any of its content already moved to the trash stays there."
+msgstr "Son contenu déjà mis à la corbeille y reste."
+
 #: lib/kiln_cms_web/components/conditions_builder_components.ex
 #, elixir-autogen, elixir-format
 msgid "Any of these is true"
@@ -29229,6 +29239,16 @@ msgstr "Le compte n'a pas pu être effacé : rien n'a donc été modifié et l'i
 #, elixir-autogen, elixir-format
 msgid "The account is erased: the email is replaced with a tombstone, the password destroyed, passkeys and sign-in links deleted, every session revoked. The row itself stays, because the audit trail and every byline reference it — nothing personal is left on it."
 msgstr "Le compte est effacé : l'e-mail est remplacé par une adresse fictive, le mot de passe détruit, les clés d'accès et les liens de connexion supprimés, toutes les sessions révoquées. La ligne elle-même subsiste, car la piste d'audit et chaque signature y font référence — il n'y reste rien de personnel."
+
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "The account wasn't erased (%{error}). You can run the deletion again."
+msgstr "Le compte n'a pas été effacé (%{error}). Vous pouvez relancer la suppression."
+
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "The account wasn't erased: step %{step} failed (%{error}). The server log shows where. You can run the deletion again."
+msgstr "Le compte n'a pas été effacé : l'étape %{step} a échoué (%{error}). Le journal du serveur indique où. Vous pouvez relancer la suppression."
 
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format

@@ -212,6 +212,9 @@ Every summary line below that was shortened links to its own entry there.
   ([#3986](https://github.com/The-Verscienta/kiln_cms/issues/3986) · [long form](docs/changelog/unreleased.md#indexnow-dropped-batch))
 - **In the content editor, Reload latest also takes away the message that came with the conflict.**
   ([#4025](https://github.com/The-Verscienta/kiln_cms/issues/4025) · [long form](docs/changelog/unreleased.md#reload-latest-clears-message))
+- **A failed account erasure names the step, quotes no data, and always returns an error.**
+  The Accounts page and the log show the step and the kind of error.
+  ([#4018](https://github.com/The-Verscienta/kiln_cms/issues/4018) · [long form](docs/changelog/unreleased.md#erasure-names-the-failed-step))
 
 ## [1.18.1] - 2026-12-23
 
