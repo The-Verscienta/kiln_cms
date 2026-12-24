@@ -100,6 +100,7 @@ defmodule KilnCMS.Accounts.ErasureBackfill do
   alias KilnCMS.Accounts.OrgMembership
   alias KilnCMS.Accounts.PushSubscription
   alias KilnCMS.Accounts.User
+  alias KilnCMS.ErrorSummary
 
   # Bumped whenever a step is added (see the moduledoc). Jobs from before it
   # existed have empty args and count as version 1; they run every step the
@@ -218,7 +219,7 @@ defmodule KilnCMS.Accounts.ErasureBackfill do
     error ->
       Logger.warning(
         "erasure backfill could not demote the memberships of #{user_id}: " <>
-          Exception.message(error)
+          ErrorSummary.describe(error)
       )
 
       %{acc | failed: acc.failed + 1}
@@ -333,7 +334,7 @@ defmodule KilnCMS.Accounts.ErasureBackfill do
     error ->
       Logger.warning(
         "erasure backfill could not forget newsletter rows for #{user_id}: " <>
-          Exception.message(error)
+          ErrorSummary.describe(error)
       )
 
       %{acc | failed: acc.failed + 1}
@@ -380,7 +381,7 @@ defmodule KilnCMS.Accounts.ErasureBackfill do
     error ->
       Logger.warning(
         "erasure backfill could not clear the audiences of #{count} erased account(s): " <>
-          Exception.message(error)
+          ErrorSummary.describe(error)
       )
 
       %{acc | failed: acc.failed + count}
@@ -426,7 +427,7 @@ defmodule KilnCMS.Accounts.ErasureBackfill do
 
       Logger.warning(
         "erasure backfill could not delete the push subscriptions of #{accounts} " <>
-          "erased account(s): " <> Exception.message(error)
+          "erased account(s): " <> ErrorSummary.describe(error)
       )
 
       %{acc | failed: acc.failed + accounts}
@@ -472,7 +473,7 @@ defmodule KilnCMS.Accounts.ErasureBackfill do
 
       Logger.warning(
         "erasure backfill could not revoke the API keys of #{accounts} erased account(s): " <>
-          Exception.message(error)
+          ErrorSummary.describe(error)
       )
 
       %{acc | failed: acc.failed + accounts}
@@ -524,7 +525,7 @@ defmodule KilnCMS.Accounts.ErasureBackfill do
     error ->
       Logger.warning(
         "erasure backfill could not delete the #{step} of #{user_id}: " <>
-          Exception.message(error)
+          ErrorSummary.describe(error)
       )
 
       %{acc | failed: acc.failed + 1}

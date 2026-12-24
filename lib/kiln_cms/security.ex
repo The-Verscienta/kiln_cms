@@ -32,6 +32,7 @@ defmodule KilnCMS.Security do
 
   require Ash.Query
 
+  alias KilnCMS.ErrorSummary
   alias KilnCMS.Security.Event
   alias KilnCMS.Security.InstanceEvent
 
@@ -182,7 +183,12 @@ defmodule KilnCMS.Security do
         rescue
           error ->
             require Logger
-            Logger.error("security anonymize_actor failed for org #{org_id}: #{inspect(error)}")
+
+            Logger.error(
+              "security anonymize_actor failed for org #{org_id}: " <>
+                ErrorSummary.describe(error)
+            )
+
             [org_id | failed]
         end
       end)
@@ -216,7 +222,11 @@ defmodule KilnCMS.Security do
   rescue
     error ->
       require Logger
-      Logger.error("security anonymize_actor failed for the instance log: #{inspect(error)}")
+
+      Logger.error(
+        "security anonymize_actor failed for the instance log: " <> ErrorSummary.describe(error)
+      )
+
       [:instance]
   end
 

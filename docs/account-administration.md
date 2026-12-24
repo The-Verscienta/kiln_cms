@@ -1492,7 +1492,7 @@ While it runs the bar says "Rejecting…". When it is done you see
 their account; when some were erased, "(n) rejected ((e) accounts erased, (k)
 kept), (s) skipped." A row is skipped when someone decided it first, it
 isn't waiting on this site, or (the older-than run) its applicant confirmed
-meanwhile. A row whose erasure was refused is skipped and stays waiting
+meanwhile. A row whose erasure was refused or failed is skipped and stays waiting
 ("(r) couldn't be erased, so they're still waiting."). One run rejects at
 most 100 rows, oldest first; with more left you also see "More are waiting:
 at most 100 are rejected at a time." Run it again.
@@ -1916,9 +1916,11 @@ On **Registrations**:
   site admin.
 - **"The account couldn't be erased, so nothing was changed and the
   registration is still waiting. Try again, or set When you reject someone to
-  Keep the account."** The erasure was refused at the last check, and the
-  rejection was undone with it. It shouldn't happen; if it repeats, keep the
-  account.
+  Keep the account."** The erasure was refused at the last check, or one of
+  its steps failed, and the rejection was undone with it. It shouldn't happen;
+  if it repeats, keep the account. A failed step is in the server log, not on
+  this page: ask the operator to look for `account erasure failed at step`
+  ([When an erasure fails](data-flows.md#when-an-erasure-fails)).
 - **"You don't have permission to change this site's registration."** On
   **Save**: you are not an admin of this site.
 
@@ -1985,7 +1987,11 @@ Accounts.approve_registration(entry.membership, %{}, actor: admin)
   row.__metadata__[:registration_outcome] #=> :erased (or :kept)
   ```
 
-  A failed erasure returns its error and nothing is rejected.
+  A failed erasure returns its error and nothing is rejected: a
+  `KilnCMS.Accounts.Errors.ErasureFailed` names the step
+  ([When an erasure fails](data-flows.md#when-an-erasure-fails)).
+  `Registrations.erasure_refused?/1` is true for it and for the erasure
+  guard's refusal.
 - A refused decision is `{:error, %Ash.Error.Invalid{}}` carrying a
   `KilnCMS.Accounts.Errors.RegistrationRefused`. `RegistrationRefused.reason/1`
   returns `:not_pending` (already decided), `:unconfirmed` or `:erased`
@@ -2065,7 +2071,9 @@ Accounts.approve_registration(entry.membership, %{}, actor: admin)
   returns `{:ok, %{rejected: n, erased: e, kept:
   k, skipped: s, erasure_refused: r, more?: boolean}}`, or `{:error,
   %Ash.Error.Forbidden{}}` with nothing rejected for anyone but a standing
-  admin of the site. `Registrations.bulk_cap/0` (100) rows at most per call.
+  admin of the site. `erasure_refused` counts the rows left waiting because
+  the erasure was refused or one of its steps failed; they are in `skipped`
+  too. `Registrations.bulk_cap/0` (100) rows at most per call.
   Each row's rejection is authorized again; a policy refusal part-way stops
   the run and returns `{:ok, result}` with the rows not reached counted in
   `skipped` (an error only when nothing was rejected yet):
@@ -3422,6 +3430,25 @@ the last-admin guard, a policy the actor fails — are checked before any docume
 is touched, so a refused removal changes nothing. After that the content goes
 first, so a failure part-way through leaves an account that is still an account,
 with its content in a state the admin is told about.
+
+**If the deletion fails** at a step of the erasure, `/editor/accounts/<id>`
+says so, for example "The account wasn't erased: step cancel_memberships
+failed (rolled back (Ash.Error.Unknown.UnknownError)). The server log shows
+where. You can run the deletion again." (#4018). Nothing about the account was
+changed. The content is not put back, so after **Delete, archive content** the
+message adds "Any of its content already archived stays archived.", and after
+**Delete, trash content** "Any of its content already moved to the trash stays
+there."
+
+1. Click **Delete account…** and run the deletion again. A passing cause, such
+   as a deadlock, may be gone by then.
+2. If it fails at the same step, look up the step in
+   [When an erasure fails](data-flows.md#when-an-erasure-fails), and have the operator find
+   `account erasure failed at step` in the server log. Neither the page nor
+   that log line quotes the account's data.
+
+A refusal, such as the last-admin guard's, is shown in its own words instead,
+and running the deletion again won't change it.
 
 A content type whose documents **could not be read** is reported by name — on the
 confirmation screen ("could not be counted") and in the result — never folded into

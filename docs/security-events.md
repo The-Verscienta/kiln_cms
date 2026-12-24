@@ -1090,8 +1090,9 @@ or API key's name can be the person's own words. The event itself, its type and
 its time remain, so the log still shows that something happened. The instance
 log is scrubbed the same way, in the same sweep. It is
 idempotent, and it **fails closed**: a failure in any site (or in the instance
-log) is logged, the sweep continues, and the erasure then raises so it can be retried, rather than
-reporting a partial erasure as done.
+log) is logged, and the erasure then fails and rolls back, so it can be run
+again, rather than reporting a partial erasure as done
+([When an erasure fails](data-flows.md#when-an-erasure-fails)).
 
 **Staging.** `KilnCMS.Staging.Scrub` (`mix kiln.staging.scrub`, see
 [deploy-staging.md](deploy-staging.md)) deletes every row of `security_events`

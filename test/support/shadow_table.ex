@@ -24,10 +24,59 @@ defmodule KilnCMS.Test.ShadowTable do
         "ON COMMIT DROP"
     )
 
-    Repo.query!("INSERT INTO pg_temp.#{table} SELECT * FROM public.#{table}")
+    # Postgres refuses a value for a generated column, and computes it again.
+    %{rows: [[columns]]} =
+      Repo.query!(
+        "SELECT string_agg(quote_ident(attname), ', ') FROM pg_attribute " <>
+          "WHERE attrelid = 'public.#{table}'::regclass AND attnum > 0 " <>
+          "AND NOT attisdropped AND attgenerated = ''"
+      )
+
+    Repo.query!(
+      "INSERT INTO pg_temp.#{table} (#{columns}) SELECT #{columns} FROM public.#{table}"
+    )
+
     # Changing the path, not only adding the table, makes Postgres parse the
     # connection's prepared statements again.
     Repo.query!("SET LOCAL search_path TO pg_temp, public")
+    :ok
+  end
+
+  @doc """
+  Shadow `table` with a copy whose `column` is `NOT NULL`, so a write that nulls
+  it fails, and Postgres quotes the whole row in the error. No row may hold a
+  null there yet.
+  """
+  @spec shadow_not_null!(String.t(), String.t()) :: :ok
+  def shadow_not_null!(table, column) do
+    shadow!(table)
+    Repo.query!("ALTER TABLE pg_temp.#{table} ALTER COLUMN #{column} SET NOT NULL")
+    :ok
+  end
+
+  @doc """
+  Shadow `table` with a copy that refuses `operation` (`"UPDATE"` or
+  `"DELETE"`) on every row, quoting the row's `column` in the error. For a
+  write that no constraint can fail, or whose constraint error Ash would
+  reword without the row.
+  """
+  @spec shadow_refusing!(String.t(), String.t(), String.t()) :: :ok
+  def shadow_refusing!(table, operation, column) when operation in ["UPDATE", "DELETE"] do
+    shadow!(table)
+
+    # Both live in the connection's temporary schema, as the copy does.
+    Repo.query!("""
+    CREATE FUNCTION pg_temp.refuse_#{table}() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      RAISE EXCEPTION '% refused for the row of %', TG_OP, OLD.#{column};
+    END $$
+    """)
+
+    Repo.query!(
+      "CREATE TRIGGER refuse BEFORE #{operation} ON pg_temp.#{table} " <>
+        "FOR EACH ROW EXECUTE FUNCTION pg_temp.refuse_#{table}()"
+    )
+
     :ok
   end
 

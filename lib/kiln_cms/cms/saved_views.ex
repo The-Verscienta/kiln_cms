@@ -17,6 +17,8 @@ defmodule KilnCMS.CMS.SavedViews do
   require Ash.Query
   require Logger
 
+  alias KilnCMS.ErrorSummary
+
   @doc """
   Delete `user_id`'s private saved views in each of `org_ids`.
 
@@ -71,7 +73,7 @@ defmodule KilnCMS.CMS.SavedViews do
     kind, reason ->
       Logger.error(
         "saved view forget_private_views failed for org #{org_id}: " <>
-          Exception.format_banner(kind, reason)
+          ErrorSummary.describe(kind, reason)
       )
 
       :erlang.raise(kind, reason, __STACKTRACE__)
