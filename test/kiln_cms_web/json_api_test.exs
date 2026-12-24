@@ -1313,6 +1313,10 @@ defmodule KilnCMSWeb.JsonApiTest do
       for {query, expected} <- [
             {by_category, posts},
             {"filter[category_id]=#{cat.id}&#{not_first}", rest},
+            {"filter[category_id]=#{cat.id}&#{not_first}&filter[not][][id]=#{first}", rest},
+            {"filter[category_id]=#{cat.id}&filter[not][][][id]=#{first}" <>
+               "&filter[not][][][title]=A", rest},
+            {"filter[category][][][id]=#{cat.id}&filter[category][][][slug]=#{cat.slug}", posts},
             {"filter[and][][id][not_eq]=#{first}&filter[and][][category][][id]=#{cat.id}" <>
                "&filter[and][][category][][slug]=#{cat.slug}", rest}
           ] do
@@ -1321,6 +1325,34 @@ defmodule KilnCMSWeb.JsonApiTest do
 
         assert Enum.sort(follow_pages("/api/json/posts?page[limit]=1&#{query}")) ==
                  Enum.sort(expected)
+      end
+    end
+
+    test "page links keep what an unnumbered filter_included meant (#4011)" do
+      admin = user(:admin)
+      cat = category(admin)
+
+      [kept, dropped] =
+        for _ <- 1..2, do: CMS.create_tag!(%{name: slug(), slug: slug()}, actor: admin)
+
+      for title <- ~w(A B) do
+        published_post(
+          %{title: title, category_id: cat.id, tag_ids: [kept.id, dropped.id]},
+          admin
+        )
+      end
+
+      for {path, tag} <- [{"[tags][not][]", dropped}, {"[tags][]", kept}, {"[tags][or][]", kept}] do
+        query =
+          "filter[category_id]=#{cat.id}&include=tags" <>
+            "&filter_included#{path}[id]=#{tag.id}&filter_included#{path}[slug]=#{tag.slug}"
+
+        assert {200, page1} = api_get("/api/json/posts?page[limit]=1&#{query}")
+        assert {200, page2} = api_get(link_path(page1, "next"))
+        assert ids(page1) != ids(page2)
+
+        for page <- [page1, page2],
+            do: assert(Enum.map(page["included"], & &1["id"]) == [kept.id])
       end
     end
 
