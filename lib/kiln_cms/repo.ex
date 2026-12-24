@@ -41,6 +41,12 @@ defmodule KilnCMS.Repo do
 
   `query/3` does not ask for the repository's defaults. A raw statement gets the
   limit only where it is given `statement_options/0`.
+
+  A statement that runs out of time is not sent again. The pool ends one by
+  closing its connection, and where the caller sees only that, `DBConnection`
+  takes the connection for a lost one and by default sends the statement up to
+  three more times, each with the whole `timeout`. So a connection the server
+  had closed isn't replaced here either: that is an error for the caller.
   """
   @spec with_timeout(pos_integer(), (-> result)) :: result when result: term()
   def with_timeout(timeout, fun) when is_integer(timeout) and timeout > 0 do
@@ -60,11 +66,11 @@ defmodule KilnCMS.Repo do
   The options that give a raw `query/3` the limit of the `with_timeout/2` it
   runs in, and none outside one.
   """
-  @spec statement_options() :: [timeout: pos_integer()]
+  @spec statement_options() :: [timeout: pos_integer(), checkout_retries: 0]
   def statement_options do
     case Process.get(@timeout_key) do
       nil -> []
-      timeout -> [timeout: timeout]
+      timeout -> [timeout: timeout, checkout_retries: 0]
     end
   end
 

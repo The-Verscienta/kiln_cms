@@ -116,6 +116,9 @@ Every summary line below that was shortened links to its own entry there.
 
 ### Fixed
 
+- **A count of what a field type change would lose stops at its 10-minute limit.**
+  The database statement could be started again, up to three more times, each with the full limit.
+  ([#3881](https://github.com/The-Verscienta/kiln_cms/issues/3881) · [long form](docs/changelog/unreleased.md#timed-out-statement-not-resent))
 - **Removing a member on Team now warns that they may stay listed under Rejected on the Registrations page.**
   That happens when it was their last membership and the default site requires approval. The guides also use the single sign-on approval switch's current label.
   ([#4008](https://github.com/The-Verscienta/kiln_cms/pull/4008))

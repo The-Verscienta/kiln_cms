@@ -97,6 +97,10 @@ carries the reasoning.
 
 ## Fixed
 
+<a id="timed-out-statement-not-resent"></a>
+
+- **A count of what a field type change would lose stops at its 10-minute limit (#3881).** The connection pool ends a statement that runs out of time by closing its connection. Now and then the caller saw only the closed connection, took it for a lost one, and sent the statement again: up to three more times, each with the full 10 minutes. Every statement under `KilnCMS.Repo.with_timeout/2` is now sent once. The reason shown was right before and hasn't changed. In return, these statements fail, instead of moving to another connection, when the database had already closed the one they were given.
+
 <a id="crawler-claim-release"></a>
 
 - **A failing rate limiter no longer leaves a crawler's address pending (#2840).** When the limiter failed while a lookup's caps were charged, the address stayed marked as being looked up for about 4 seconds, with no lookup running. The mark is now released at once.

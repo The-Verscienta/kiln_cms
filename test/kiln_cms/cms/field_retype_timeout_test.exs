@@ -23,24 +23,26 @@ defmodule KilnCMS.CMS.FieldRetypeTimeoutTest do
     %{opts: opts, count: field!(%{name: unique("count")}, opts)}
   end
 
-  # The count of a conversion, over a table that takes 300 ms to read.
-  defp slow_count(field) do
+  # The count of a conversion, over a table that takes `seconds` to read.
+  defp slow_count(field, seconds) do
     {:ok, top, place} = Place.locate(field)
     {:ok, table, filter, params} = SyncFieldValues.target(top)
-    slow = &"#{filter.(&1)} AND (SELECT pg_sleep(0.3)) IS NOT NULL"
+    slow = &"#{filter.(&1)} AND (SELECT pg_sleep(#{seconds})) IS NOT NULL"
     Store.count(field, %{field | field_type: :integer}, place, {table, slow, params})
   end
 
   test "each statement of a count, which runs in no transaction", ctx do
     posts!([%{ctx.count.name => "five"}], ctx.opts)
 
+    # Far longer than the limit: cancelling takes a connection of its own, which
+    # a busy host is slow to open.
     assert {:error, reason} =
-             unboxed(fn -> Repo.with_timeout(100, fn -> slow_count(ctx.count) end) end)
+             unboxed(fn -> Repo.with_timeout(100, fn -> slow_count(ctx.count, 5) end) end)
 
     assert reason =~ "the conversion took too long"
 
     assert {:ok, %{removed: 1}} =
-             unboxed(fn -> Repo.with_timeout(20_000, fn -> slow_count(ctx.count) end) end)
+             unboxed(fn -> Repo.with_timeout(20_000, fn -> slow_count(ctx.count, 0.3) end) end)
   end
 
   test "the wait for the field's lock, on its own and in the change", ctx do
@@ -71,7 +73,14 @@ defmodule KilnCMS.CMS.FieldRetypeTimeoutTest do
 
   test "statement_options/0 is empty outside with_timeout/2" do
     assert Repo.statement_options() == []
-    assert Repo.with_timeout(5, &Repo.statement_options/0) == [timeout: 5]
+    assert Repo.with_timeout(5, &Repo.statement_options/0)[:timeout] == 5
     assert Repo.statement_options() == []
+  end
+
+  # A retry would run the statement again with the whole limit. Whether one
+  # happens is a race in the pool, so the option is what is asserted.
+  test "a statement that runs out of time is not sent again" do
+    assert Repo.with_timeout(5, &Repo.statement_options/0)[:checkout_retries] == 0
+    assert Repo.with_timeout(5, fn -> Repo.default_options(:all) end)[:checkout_retries] == 0
   end
 end

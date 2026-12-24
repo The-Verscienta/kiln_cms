@@ -283,8 +283,8 @@ defmodule KilnCMS.CMS.FieldSyncRetypeTest do
 
     # Once for the count, once for the conversion.
     limit = CMS.Changes.SyncFieldValues.retype_timeout()
-    assert_received {:limit, [timeout: ^limit]}
-    assert_received {:limit, [timeout: ^limit]}
+    assert_received {:limit, [{:timeout, ^limit} | _]}
+    assert_received {:limit, [{:timeout, ^limit} | _]}
     refute_received {:limit, _other}
     assert KilnCMS.Repo.default_options(:transaction) == []
   end
