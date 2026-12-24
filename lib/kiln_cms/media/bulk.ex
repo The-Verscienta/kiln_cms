@@ -11,9 +11,9 @@ defmodule KilnCMS.Media.Bulk do
   while the socket blocks.
 
   `add_tag/3` and `remove_tag/3` write the shared polymorphic `Tagging` join
-  directly instead: resolve the tag once, read what's already linked, then
-  one bulk insert (or one bulk destroy). Three guards keep the shortcut
-  equivalent to the per-item path:
+  directly instead: resolve the tag once, read which items are still in the
+  library and what's already linked, then one bulk insert (or one bulk
+  destroy). Four guards keep the shortcut equivalent to the per-item path:
 
     * **The tag is resolved under the tenant first.** `manage_relationship`'s
       tenant-scoped lookup is the documented cross-org guard (see
@@ -25,15 +25,20 @@ defmodule KilnCMS.Media.Bulk do
       `Tagging`'s create/destroy — actor-only policies, so the empty-changeset
       check is accurate). Without this, the all-already-tagged short-circuit
       would report success to a caller the policies would refuse.
-    * **A failed batch counts every attempted item as failed.** The insert is
-      one `insert_all` per batch, so a single violating row (e.g. the
-      concurrent-tagging race between the read and the insert) aborts the
-      whole statement — per-row accounting would report phantom successes.
-      Conservative on multi-batch partial success, but never a lie; the
-      errors are logged rather than discarded.
+    * **Only items still in the library are written (#3900).** `items` was
+      loaded a while ago, and `MediaItem.:update` refuses a row trashed since
+      (#2891, ADR 0052), so the ids are read again first. The rows stay locked
+      until the join write commits: nobody can trash one in between. An item
+      that is trashed or purged counts as failed.
+    * **A failed batch counts every item as failed.** The read and the write
+      are one transaction, so a failure leaves nothing written. The errors
+      are logged rather than discarded.
 
-  `subject_id` is trusted from the caller: pass only records the actor's own
-  tenant-scoped read returned (the media library passes its loaded grid).
+  One difference remains: the per-item path stamps the item's `updated_at`, and
+  this doesn't write the item at all.
+
+  `items` must be records the actor's own tenant-scoped read returned (the media
+  library passes its loaded grid).
 
   ## Deleting
 
@@ -48,7 +53,9 @@ defmodule KilnCMS.Media.Bulk do
 
   alias KilnCMS.CMS
   alias KilnCMS.CMS.Changes.BustMediaCache
+  alias KilnCMS.CMS.MediaItem
   alias KilnCMS.CMS.Tagging
+  alias KilnCMS.Repo
 
   require Ash.Query
   require Logger
@@ -57,35 +64,16 @@ defmodule KilnCMS.Media.Bulk do
   Tag every item in `items` with `tag_id`.
 
   Returns `{ok_count, failed_count}` over the ITEMS (already-tagged items
-  count as ok; a tag that doesn't resolve under the tenant, or a caller
-  `Tagging`'s policies refuse, fails all of them). `opts` must carry
-  `:actor` and `:tenant`.
+  count as ok and trashed ones as failed; a tag that doesn't resolve under the
+  tenant, or a caller `Tagging`'s policies refuse, fails all of them). `opts`
+  must carry `:actor` and `:tenant`.
   """
   @spec add_tag([struct()], Ash.UUID.t(), keyword()) ::
           {non_neg_integer(), non_neg_integer()}
   def add_tag(items, tag_id, opts) do
     with :ok <- check_tag_in_tenant(tag_id, opts),
          :ok <- check_allowed(:create, opts) do
-      ids = Enum.map(items, & &1.id)
-
-      already_tagged =
-        Tagging
-        |> Ash.Query.filter(tag_id == ^tag_id and subject_id in ^ids)
-        |> Ash.read!(scope(opts))
-        |> MapSet.new(& &1.subject_id)
-
-      case Enum.reject(ids, &MapSet.member?(already_tagged, &1)) do
-        [] ->
-          {length(items), 0}
-
-        missing ->
-          result =
-            missing
-            |> Enum.map(&%{subject_id: &1, tag_id: tag_id})
-            |> Ash.bulk_create(Tagging, :create, bulk_opts(opts))
-
-          settle(result, items, missing, "bulk tag")
-      end
+      write_live(items, opts, "bulk tag", &link_missing(&1, tag_id, opts))
     else
       :refused -> {0, length(items)}
     end
@@ -96,8 +84,9 @@ defmodule KilnCMS.Media.Bulk do
 
   Returns `{ok_count, failed_count}` over the ITEMS (items not carrying the
   tag count as ok — removing an absent link is idempotent, and a tag id that
-  resolves to nothing under the tenant simply matches no rows). `opts` must
-  carry `:actor` and `:tenant`.
+  resolves to nothing under the tenant simply matches no rows; trashed items
+  count as failed and keep their tags). `opts` must carry `:actor` and
+  `:tenant`.
   """
   @spec remove_tag([struct()], Ash.UUID.t(), keyword()) ::
           {non_neg_integer(), non_neg_integer()}
@@ -107,24 +96,11 @@ defmodule KilnCMS.Media.Bulk do
         {0, length(items)}
 
       :ok ->
-        ids = Enum.map(items, & &1.id)
-
-        result =
+        write_live(items, opts, "bulk untag", fn live_ids ->
           Tagging
-          |> Ash.Query.filter(tag_id == ^tag_id and subject_id in ^ids)
+          |> Ash.Query.filter(tag_id == ^tag_id and subject_id in ^live_ids)
           |> Ash.bulk_destroy(:destroy, %{}, bulk_opts(opts))
-
-        # The destroy runs as one atomic DELETE — it either removed every
-        # matching row or none, so a failure fails all items (no clamp: a
-        # partial count here would be a lie).
-        case result.status do
-          :success ->
-            {length(items), 0}
-
-          _failed ->
-            Logger.warning("bulk untag failed: #{inspect(result.errors)}")
-            {0, length(items)}
-        end
+        end)
     end
   end
 
@@ -175,21 +151,58 @@ defmodule KilnCMS.Media.Bulk do
       else: :refused
   end
 
-  # Batch accounting: the insert is all-or-nothing per statement, so any
-  # failure counts every ATTEMPTED row as failed (already-tagged items stay
-  # ok). Never phantom successes; errors logged, not discarded.
-  defp settle(result, items, attempted, label) do
-    case result.status do
-      :success ->
-        {length(items), 0}
-
-      _failed ->
-        Logger.warning(
-          "#{label} failed for #{length(attempted)} item(s): #{inspect(result.errors)}"
-        )
-
-        {length(items) - length(attempted), length(attempted)}
+  # Runs `write` on the ids of the `items` still in the library, their rows
+  # locked until it commits, and counts the others as failed. All or nothing:
+  # a write that fails rolls back, and then every item failed.
+  defp write_live(items, opts, label, write) do
+    fn ->
+      with {:ok, live_ids} <- lock_live_ids(items, opts),
+           %Ash.BulkResult{status: :success} <- write.(live_ids) do
+        length(live_ids)
+      else
+        %Ash.BulkResult{errors: errors} -> Repo.rollback(errors)
+        {:error, error} -> Repo.rollback(error)
+      end
     end
+    |> Repo.transaction()
+    |> case do
+      {:ok, ok} ->
+        {ok, length(items) - ok}
+
+      {:error, errors} ->
+        Logger.warning("#{label} failed for #{length(items)} item(s): #{inspect(errors)}")
+        {0, length(items)}
+    end
+  end
+
+  defp link_missing(live_ids, tag_id, opts) do
+    linked = Ash.Query.filter(Tagging, tag_id == ^tag_id and subject_id in ^live_ids)
+
+    with {:ok, taggings} <- Ash.read(linked, scope(opts)) do
+      already_tagged = MapSet.new(taggings, & &1.subject_id)
+
+      live_ids
+      |> Enum.reject(&MapSet.member?(already_tagged, &1))
+      |> Enum.map(&%{subject_id: &1, tag_id: tag_id})
+      |> Ash.bulk_create(Tagging, :create, bulk_opts(opts))
+    end
+  end
+
+  # The ordinary read, so a trashed item isn't there, with the lock an
+  # `UPDATE` takes: a trash in flight is waited for and then seen. In id order,
+  # so two overlapping selections can't deadlock.
+  defp lock_live_ids(items, opts) do
+    ids = Enum.map(items, & &1.id)
+
+    query =
+      MediaItem
+      |> Ash.Query.filter(id in ^ids)
+      |> Ash.Query.select([:id])
+      |> Ash.Query.sort(:id)
+      |> Ash.Query.lock("FOR NO KEY UPDATE")
+
+    with {:ok, live} <- CMS.list_media_items([query: query] ++ scope(opts)),
+         do: {:ok, Enum.map(live, & &1.id)}
   end
 
   defp scope(opts), do: Keyword.take(opts, [:actor, :tenant])

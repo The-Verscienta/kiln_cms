@@ -290,6 +290,11 @@ defmodule KilnCMS.CMS.MediaItem do
       change {KilnCMS.CMS.Changes.NormalizeManagedArguments,
               arguments: [:tag_ids, :add_tag_ids, :remove_tag_ids]}
 
+      # So a write that carries only tags still runs the filtered `UPDATE`,
+      # and a trashed item is refused rather than tagged (#3900).
+      change {KilnCMS.CMS.Changes.TouchOnManagedArguments,
+              arguments: [:tag_ids, :add_tag_ids, :remove_tag_ids]}
+
       change manage_relationship(:tag_ids, :tags, type: :append_and_remove)
       change manage_relationship(:add_tag_ids, :tags, type: :append)
 
@@ -323,6 +328,11 @@ defmodule KilnCMS.CMS.MediaItem do
                 complete: :tag_ids, add: :add_tag_ids, remove: :remove_tag_ids}
 
       change {KilnCMS.CMS.Changes.NormalizeManagedArguments,
+              arguments: [:tag_ids, :add_tag_ids, :remove_tag_ids]}
+
+      # So a write that carries only tags still runs the filtered `UPDATE`,
+      # and a trashed item is refused rather than tagged (#3900).
+      change {KilnCMS.CMS.Changes.TouchOnManagedArguments,
               arguments: [:tag_ids, :add_tag_ids, :remove_tag_ids]}
 
       change manage_relationship(:tag_ids, :tags, type: :append_and_remove)

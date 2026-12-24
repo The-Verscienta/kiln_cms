@@ -97,6 +97,11 @@ defmodule KilnCMS.Media.ImageBackendTest do
     })
   end
 
+  # Everything the fixture backend holds; it stores its files in one folder.
+  defp backend_files do
+    System.tmp_dir!() |> Path.join("kiln-fixture-image-backend") |> File.ls!() |> Enum.sort()
+  end
+
   describe "Registry" do
     test "nothing is active until the operator selects a backend" do
       assert Registry.active() == nil
@@ -325,6 +330,17 @@ defmodule KilnCMS.Media.ImageBackendTest do
       assert rotated.url == Fixture.url(rotated.storage_key)
       assert rotated.image_backend == "fixture_images"
       assert Fixture.stored?(rotated.storage_key)
+      assert Fixture.stored?(item.storage_key)
+    end
+
+    test "a refused edit deletes its copy from the backend, not the original (#3900)" do
+      item = backend_item(300, 200)
+      CMS.destroy_media_item!(item, authorize?: false)
+      before = backend_files()
+
+      assert {:error, _} = KilnCMS.Media.Transform.apply(item, :rotate_right, authorize?: false)
+
+      assert backend_files() == before
       assert Fixture.stored?(item.storage_key)
     end
   end

@@ -11,9 +11,16 @@ defmodule KilnCMS.Media.Transform do
   carried through the geometry (a rotate rotates it too), and the
   `VariantWorker` re-derives thumbnails and focal-aware crops from the new
   original.
+
+  The edited copy is stored before the item is written, so when that write is
+  refused (someone trashed the item meanwhile) the copy is deleted again. A
+  write that raises instead leaves it.
   """
 
+  require Logger
+
   alias KilnCMS.{CMS, ImageProcessor, Storage}
+  alias KilnCMS.CMS.Changes.LockMediaRow
   alias KilnCMS.Media.{Derivation, VariantWorker}
 
   @type op :: :rotate_left | :rotate_right | :flip_horizontal | :flip_vertical
@@ -49,9 +56,14 @@ defmodule KilnCMS.Media.Transform do
           opts
         )
 
-      with {:ok, updated} <- result do
-        enqueue_variants(updated)
-        {:ok, updated}
+      case result do
+        {:ok, updated} ->
+          enqueue_variants(updated)
+          {:ok, updated}
+
+        {:error, error} ->
+          discard_edited(key, site, item)
+          {:error, error}
       end
     end
   end
@@ -100,6 +112,33 @@ defmodule KilnCMS.Media.Transform do
     end
   after
     rm(path)
+  end
+
+  # The write failed, so no row names the edited copy, and nothing else would
+  # ever delete it. Unless the row names it after all, which a connection lost
+  # at the commit can leave behind (as `Media.VariantFiles` checks): then it is
+  # the item's original.
+  defp discard_edited(key, site, item) do
+    case LockMediaRow.current(item) do
+      {:ok, %{storage_key: ^key}} ->
+        :ok
+
+      {:ok, _row_or_nil} ->
+        with {:error, reason} <- Storage.delete(key, site) do
+          Logger.warning(
+            "Media #{item.id}: an edit was refused, and its edited copy #{key} could not be " <>
+              "deleted from #{Storage.describe(item, :public)} (#{inspect(reason)}). It stays " <>
+              "there until it is deleted by hand."
+          )
+        end
+
+      {:error, reason} ->
+        Logger.warning(
+          "Media #{item.id}: an edit failed, and whether its row names the edited copy #{key} " <>
+            "could not be checked (#{Exception.message(reason)}). If it does not, the copy " <>
+            "stays in #{Storage.describe(item, :public)} until it is deleted by hand."
+        )
+    end
   end
 
   defp enqueue_variants(item) do
