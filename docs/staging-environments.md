@@ -323,6 +323,12 @@ sharing a clone.
 > either; do that in the provider's dashboard. See
 > *Erasure (GDPR Art. 17) — anonymization* in [data flows](data-flows.md).
 
+> **If the scrub stops while anonymizing accounts,** one account's erasure failed.
+> The log line before the error (`billing anonymize_membership failed for org <id>`,
+> for example) names the step and the site. The clone is only partly scrubbed: do not
+> share it. Fix the cause and run the scrub again; accounts already anonymized are
+> skipped.
+
 ### Preview tokens need no scrub
 
 Draft-preview tokens are **stateless** (signed with `Phoenix.Token`, no DB rows) and
@@ -648,13 +654,15 @@ the gaps the *data* carries — the *config* is already inert:
   encrypted by `KilnCMS.Keys.Vault` under a key derived from `SECRET_KEY_BASE`: the DKIM
   private key and the payment provider's API and webhook keys, each site's mail relay
   password, SSO client secret, storage secret key, AI provider and Meilisearch API keys,
-  and push (VAPID) private key, webhook signing secrets, each site's ActivityPub key,
+  human-verification secret key, and push (VAPID) private key, webhook signing secrets,
+  each site's ActivityPub key,
   the instance's content-signing key (provenance), social account credentials, and
   every account's authenticator-app (TOTP) secret. A
   clone with its own `SECRET_KEY_BASE` cannot decrypt any of them, as long as
   `PREVIOUS_SECRET_KEY_BASE` is not production's: leave it unset on staging. The scrub
   also deletes the DKIM key, the billing keys (before anything else), each site's
   ActivityPub key, VAPID keys, mail relay, SSO and AI provider and Meilisearch settings,
+  human-verification settings,
   each site's storage credentials, the generated content-signing key, and social account
   credentials outright, and clears every account's authenticator
   app, recovery codes and passkeys as it anonymizes the account (`KilnCMS.Accounts.Changes.AnonymizeUser`).

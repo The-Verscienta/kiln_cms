@@ -61,6 +61,15 @@ Long form: [docs/changelog/unreleased.md](docs/changelog/unreleased.md) —
 the Unreleased entries as they were written when each change merged.
 Every summary line below that was shortened links to its own entry there.
 
+### Upgrade notes
+
+- **Decide whether site admins may add a human-verification provider to their own forms.**
+  They can after this upgrade, even where you set up no provider; `CHALLENGE_FORMS=false` rules it out. One migration, which only adds a table.
+  ([#2505](https://github.com/The-Verscienta/kiln_cms/issues/2505) · [long form](docs/changelog/unreleased.md#site-own-human-verification-keys-upgrade))
+- **Check the log for `erasure backfill canceled paid membership` after the first boot.**
+  A background job cancels, in Kiln only, paid memberships that already erased accounts still hold. Cancel each one's subscription at the payment provider.
+  ([#3991](https://github.com/The-Verscienta/kiln_cms/issues/3991) · [long form](docs/changelog/unreleased.md#erasure-backfill-paid-memberships))
+
 ### Added
 
 - **Backup setup has an Encryption step: it checks a key you made offline, or makes one and shows it once, then says what to set on each server.**
@@ -69,6 +78,9 @@ Every summary line below that was shortened links to its own entry there.
 - **A JSON:API query string can carry several `custom_where` conditions.**
   Number them: `custom_where[0][name]=price&custom_where[0][int][gt]=10&custom_where[1][name]=color&custom_where[1][string][eq]=red`.
   ([#2912](https://github.com/The-Verscienta/kiln_cms/issues/2912) · [long form](docs/changelog/unreleased.md#custom-where-several-conditions))
+- **A site admin can give their site's public forms their own human-verification provider and keys, or turn the check off for the whole site.**
+  At **Configure → Integrations → Human verification**. Sign-in and registration keep the operator's keys.
+  ([#2505](https://github.com/The-Verscienta/kiln_cms/issues/2505) · [long form](docs/changelog/unreleased.md#site-own-human-verification-keys))
 
 ### Changed
 
@@ -93,6 +105,9 @@ Every summary line below that was shortened links to its own entry there.
 - **The newsletter page offers *Remove* and *Confirm* on a subscriber only to someone allowed to use them.**
   The actions themselves already refused everyone else.
   ([#2993](https://github.com/The-Verscienta/kiln_cms/issues/2993) · [long form](docs/changelog/unreleased.md#newsletter-subscriber-buttons))
+- **Erasing an account fails, and changes nothing, when its paid memberships can't be read or canceled.**
+  A refused cancellation used to go unnoticed. Accounts erased earlier are repaired.
+  ([#3991](https://github.com/The-Verscienta/kiln_cms/issues/3991) · [long form](docs/changelog/unreleased.md#erasure-fails-closed))
 
 ## [1.18.1] - 2026-12-23
 

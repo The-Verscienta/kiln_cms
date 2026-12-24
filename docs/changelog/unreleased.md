@@ -5,6 +5,16 @@ The long-form entries behind the Unreleased section of
 merged. `CHANGELOG.md` carries the one-line summary of each; this file
 carries the reasoning.
 
+## Upgrade notes
+
+<a id="site-own-human-verification-keys-upgrade"></a>
+
+- **Decide whether site admins may add a human-verification provider to their forms (#2505).** After the upgrade a site admin can add a provider's script (Cloudflare's or Google's) to their own public pages, even where you configured no provider, unless you set `CHALLENGE_FORMS=false`. It also makes your servers call that provider. `CHALLENGE_FORMS=false` also stops every form that asks for a check today. Otherwise allow outbound HTTPS to `challenges.cloudflare.com` and `www.recaptcha.net`. The migration only adds a table, `site_challenge_settings`. Ask site admins to save keys only once every node runs the new release. Rolling back is safe: the older release ignores the table, and every site's forms use your provider again, or ask for nothing if you have none.
+
+<a id="erasure-backfill-paid-memberships"></a>
+
+- **Check the log for paid memberships that erased accounts still held (#3991).** Ten minutes after the first boot, a background job cancels them in Kiln and removes the payment provider's identifiers and the operator's note. Nothing is canceled at the provider, so a subscription may still be billed. For each membership that wasn't canceled and had a subscription, the log says `erasure backfill canceled paid membership` with the membership's id and site. Find the subscription in the provider's dashboard by the `membership_id` in its metadata, and cancel it there.
+
 ## Added
 
 <a id="backup-setup-encryption-step"></a>
@@ -22,6 +32,10 @@ carries the reasoning.
 <a id="custom-where-several-conditions"></a>
 
 - **A JSON:API query string can carry several `custom_where` conditions (#2912).** Number them from `0`: `custom_where[0][name]=price&custom_where[0][int][gt]=10&custom_where[1][name]=color&custom_where[1][string][eq]=red`. This form used to be a `400`. A record has to meet every condition. It works on the list, the published feed, the search routes and `/{id}`, takes `_or` / `_and` / `_not` groups, and keeps the same limits as GraphQL's `customWhere` (10 conditions at the top of the list). The numbers only set the order, so gaps are fine. The unnumbered `custom_where[][…]` form still works and still holds one condition; don't mix the two in one request. See [Typed conditions](../json-api.md#typed-conditions-custom_where).
+
+<a id="site-own-human-verification-keys"></a>
+
+- **A site admin can give their site's public forms their own human-verification provider and keys, or turn the check off for the whole site (#2505).** Until now every site used the operator's one provider account, whose key had to list every site's domain. **Configure → Integrations → Human verification** (`/editor/human-verification`) now takes a provider (Turnstile, reCAPTCHA v2, or the plugin's the operator names), a site key and a secret key, and can test the saved secret. Sign-in and registration keep the operator's keys on every site. With its own keys, a site's forms accept checks completed on that site's hosts and on `CHALLENGE_HOSTNAMES`, not on other sites' hosts. Settings that are saved but can't be used never take the check off: entries are held in Spam and the form builder says why. In that state a form's schema can have `"challenge": null` while submissions answer `"challenge": "held"`. The verify telemetry event gains `source` (`:site` or `:operator`). The secret is encrypted under `SECRET_KEY_BASE` and is never shown again. See [A site's own keys](../human-verification.md#a-sites-own-keys).
 
 ## Changed
 
@@ -49,3 +63,10 @@ carries the reasoning.
 <a id="newsletter-subscriber-buttons"></a>
 
 - **The newsletter page's subscriber buttons follow the policies (#2993).** *Remove* and *Confirm* on `/editor/newsletter` were shown on every row, whoever was looking. The actions have always refused anyone below admin, so nothing could be changed, but someone who lost the admin role with the list still open was offered buttons that would fail. The page now asks `can_destroy_subscriber?` and `can_confirm_subscriber?` each time it loads the list, once for the list rather than once per row.
+
+<a id="erasure-fails-closed"></a>
+
+- **An erasure that can't end paid memberships fails (#3991).** Erasing an account cancels its paid memberships and removes the payment provider's identifiers from them. If that cancellation was refused, the result was dropped and the erasure reported success, with the membership as it was. Now a refused or failed read or cancellation, on any site, rolls the whole erasure back and returns an error, so it can be run again. The log names the site, never a provider id. Revoking the account's sign-in tokens is checked the same way.
+  - **Accounts erased earlier are repaired.** `KilnCMS.Accounts.ErasureBackfill` finds any membership of an erased account that isn't canceled, or still holds a provider customer id, a subscription id or an operator's note, cancels it in Kiln and clears all three. Its result has a new count, `billing_memberships`.
+  - A membership that had already ended keeps its original `canceled_at` when the account is erased.
+  - `Accounts.anonymize_user/2` returns `{:error, _}` where an Ash error in one of its steps used to raise.
