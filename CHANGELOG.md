@@ -69,6 +69,9 @@ Every summary line below that was shortened links to its own entry there.
 - **Check the log for `erasure backfill canceled paid membership` after the first boot.**
   A background job cancels, in Kiln only, paid memberships that already erased accounts still hold. Cancel each one's subscription at the payment provider.
   ([#3991](https://github.com/The-Verscienta/kiln_cms/issues/3991) · [long form](docs/changelog/unreleased.md#erasure-backfill-paid-memberships))
+- **Upgrading from 1.10 or earlier: step through a release from 1.12.0 to 1.15.1 first, and let the `mail` and `default` queues drain there.**
+  This release cancels workflow and task mail queued by a release before 1.11 instead of sending it, and rolling back cannot resend it.
+  ([#3888](https://github.com/The-Verscienta/kiln_cms/issues/3888) · [long form](docs/changelog/unreleased.md#legacy-notification-mail-args-removed-upgrade))
 
 ### Added
 
@@ -93,6 +96,9 @@ Every summary line below that was shortened links to its own entry there.
 - **`KilnCMS.Search.semantic_neighbours/3` is now `semantic_neighbors/3`.**
   The old name still works and warns at compile time.
   ([#2840](https://github.com/The-Verscienta/kiln_cms/issues/2840) · [long form](docs/changelog/unreleased.md#semantic-neighbors-rename))
+- **Workflow and task mail jobs queued by a release before 1.11 are canceled instead of sent.**
+  These and old form mail jobs are listed on `/editor/mail` and the site's `/editor/site-mail` as "not sent" rather than "hard bounce".
+  ([#3888](https://github.com/The-Verscienta/kiln_cms/issues/3888) · [long form](docs/changelog/unreleased.md#legacy-notification-mail-args-removed))
 
 ### Fixed
 
@@ -114,6 +120,9 @@ Every summary line below that was shortened links to its own entry there.
 - **The hourly billing sweep logs a warning when billing is set up but its API key or webhook signing secret can't be read.**
   It used to check nothing and say nothing.
   ([#3992](https://github.com/The-Verscienta/kiln_cms/issues/3992) · [long form](docs/changelog/unreleased.md#billing-sweep-unreadable-credentials))
+- **An old mail job canceled just as its node was lost can no longer run again and be recorded as completed.**
+  It is canceled again, so the unsent mail stays listed.
+  ([#3888](https://github.com/The-Verscienta/kiln_cms/issues/3888) · [long form](docs/changelog/unreleased.md#legacy-notification-mail-args-removed))
 
 ## [1.18.1] - 2026-12-23
 
