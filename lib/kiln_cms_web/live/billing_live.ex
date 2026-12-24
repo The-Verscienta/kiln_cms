@@ -146,6 +146,8 @@ defmodule KilnCMSWeb.BillingLive do
       {:ok, settings} ->
         {:noreply,
          socket
+         # Both sources are back to the default, so the forms follow.
+         |> assign(:selected, %{secret_key: nil, webhook_secret: nil})
          |> load_settings(settings)
          |> put_flash(:info, gettext("Credentials cleared. No payment surface is offered now."))}
 
@@ -309,6 +311,9 @@ defmodule KilnCMSWeb.BillingLive do
     |> assign(:settings, settings)
     |> assign(:selected, selected)
     |> assign(:configured?, Billing.configured?())
+    # Not `:configured?` (#4035): a key that can't be read, or one stored
+    # without the other, is still there to clear.
+    |> assign(:disconnectable?, Billing.any_secret_set_up?(settings))
     |> assign(:secret_states, Map.new(Settings.secrets(), &{&1, secret_state(&1)}))
   end
 
@@ -496,7 +501,7 @@ defmodule KilnCMSWeb.BillingLive do
             >
               {if @verifying?, do: gettext("Checking…"), else: gettext("Test connection")}
             </button>
-            <%= if @configured? do %>
+            <%= if @disconnectable? do %>
               <button
                 type="button"
                 phx-click="clear_credentials"
