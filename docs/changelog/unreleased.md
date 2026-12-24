@@ -70,3 +70,19 @@ carries the reasoning.
   - **Accounts erased earlier are repaired.** `KilnCMS.Accounts.ErasureBackfill` finds any membership of an erased account that isn't canceled, or still holds a provider customer id, a subscription id or an operator's note, cancels it in Kiln and clears all three. Its result has a new count, `billing_memberships`.
   - A membership that had already ended keeps its original `canceled_at` when the account is erased.
   - `Accounts.anonymize_user/2` returns `{:error, _}` where an Ash error in one of its steps used to raise.
+
+<a id="erased-account-page"></a>
+
+- **An erased account's page no longer offers changes that can only fail (#3023, #3034).** `/editor/accounts/:id` kept showing **Save access**, **Save audiences** and **Grant** for an erased account, and you learned they were refused only after clicking. The page now shows one note in place of those three panels: "This account was erased. It can't be given a platform role, a temporary role or audiences."
+  - If the account is erased while you have its page open, the first change you try is refused, the page reloads to show the note, and the message says nothing was changed.
+  - An erased account with no memberships is no longer described as using its platform role on the default site.
+  - A person field that names someone who isn't on the site is now refused with "must be a person on this site (they may have been removed from it, or their account erased)", for single fields and lists. It names both possibilities and never says which one applies.
+  - What the server refuses hasn't changed.
+
+<a id="billing-sweep-unreadable-credentials"></a>
+
+- **The billing sweep says when it can't read its credentials (#3992).** The hourly sweep that repairs memberships whose provider events were lost does nothing until billing is configured. It treated a credential it could not read the same way: after a `SECRET_KEY_BASE` change, or with a variable or file gone, every run checked nothing, succeeded and logged nothing. It now logs a warning that names the credential (API key, webhook signing secret, or both) and the reason, never the key.
+  - **How often.** When the reason changes, then about once a day while it stays the same, on each node, and again after a restart.
+  - **Still silent** when billing was never set up, was disconnected, or has one secret stored and the other never entered.
+  - **A blank source has its own message.** A variable or file holding only whitespace reads "the configured source exists but is empty", also on the billing page, instead of "no key has been generated yet".
+  - No migration and no new setting. What to do for each reason: [When the reconcile cannot read its credentials](../memberships.md#when-the-reconcile-cannot-read-its-credentials).

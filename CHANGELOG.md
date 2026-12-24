@@ -108,6 +108,12 @@ Every summary line below that was shortened links to its own entry there.
 - **Erasing an account fails, and changes nothing, when its paid memberships can't be read or canceled.**
   A refused cancellation used to go unnoticed. Accounts erased earlier are repaired.
   ([#3991](https://github.com/The-Verscienta/kiln_cms/issues/3991) · [long form](docs/changelog/unreleased.md#erasure-fails-closed))
+- **An erased account's page in *Accounts* says it was erased instead of offering forms the server refuses.**
+  The refusal for a person field also explains why someone may not be on the site.
+  ([#3023](https://github.com/The-Verscienta/kiln_cms/issues/3023), [#3034](https://github.com/The-Verscienta/kiln_cms/issues/3034) · [long form](docs/changelog/unreleased.md#erased-account-page))
+- **The hourly billing sweep logs a warning when billing is set up but its API key or webhook signing secret can't be read.**
+  It used to check nothing and say nothing.
+  ([#3992](https://github.com/The-Verscienta/kiln_cms/issues/3992) · [long form](docs/changelog/unreleased.md#billing-sweep-unreadable-credentials))
 
 ## [1.18.1] - 2026-12-23
 
