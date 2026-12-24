@@ -9,11 +9,18 @@ defmodule KilnCMS.Billing.Settings.Changes.ClearCredentials do
 
   The settings row itself is kept so the singleton identity stays stable and a
   later reconnect is an update rather than a create race.
+
+  The nulls are set in a `before_action`, after the action has locked and
+  re-read the row (`get_and_lock_for_update/0`): Ash drops a change equal to the
+  record it was given, so nulls set earlier would leave in place a secret that
+  another admin stored after the caller read the row (#4035).
   """
   use Ash.Resource.Change
 
   @impl true
-  def change(changeset, _opts, _context) do
+  def change(changeset, _opts, _context), do: Ash.Changeset.before_action(changeset, &clear/1)
+
+  defp clear(changeset) do
     changeset
     |> Ash.Changeset.force_change_attribute(:secret_key_provider, :database)
     |> Ash.Changeset.force_change_attribute(:secret_key_provider_config, %{})

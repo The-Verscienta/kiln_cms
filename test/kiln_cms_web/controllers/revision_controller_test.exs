@@ -377,9 +377,53 @@ defmodule KilnCMSWeb.RevisionControllerTest do
       assert data["restored_version_id"] == first.id
       assert %{"action" => "restore_version", "user_id" => user_id} = data["revision"]
       assert user_id == owner.id
+      assert data["left_out"] == []
 
       assert CMS.get_page!(page.id, actor: admin).title == "One"
       assert length(versions(page, admin)) == 4
+    end
+
+    test "names what it couldn't bring back, and never the value", %{admin: admin} do
+      name = "rev_size_#{System.unique_integer([:positive])}"
+
+      size =
+        CMS.create_field_definition!(
+          %{
+            content_type: :page,
+            name: name,
+            label: "Size",
+            field_type: :select,
+            options: ["s", "gigantic"]
+          },
+          actor: admin
+        )
+
+      page =
+        CMS.create_page!(
+          %{
+            title: "One",
+            slug: "rev-size-#{System.unique_integer([:positive])}",
+            custom_fields: %{name => "gigantic"}
+          },
+          actor: admin
+        )
+
+      CMS.update_page!(page, %{title: "Two", custom_fields: %{name => "s"}}, actor: admin)
+      [first | _] = versions(page, admin)
+      CMS.update_field_definition!(size, %{options: ["s"]}, actor: admin)
+
+      assert {200, %{"data" => data}, _conn} =
+               req(:post, "#{rev_path(:page, page.id)}/#{first.id}/restore",
+                 key: mint(user(:editor), :read_write)
+               )
+
+      assert [%{"field" => ^name, "reason" => "invalid", "message" => message}] = data["left_out"]
+      assert message =~ "Size"
+      refute message =~ "gigantic"
+
+      restored = CMS.get_page!(page.id, actor: admin)
+      assert restored.title == "One"
+      refute Map.has_key?(restored.custom_fields, name)
     end
 
     test "a read-only key is refused by the content policies — nothing moves",

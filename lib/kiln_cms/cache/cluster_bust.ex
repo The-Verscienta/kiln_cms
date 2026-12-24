@@ -43,13 +43,30 @@ defmodule KilnCMS.Cache.ClusterBust do
   A broadcast is asynchronous even to the sending node's own subscriber, so a
   request that saves settings and immediately re-reads them could still see the
   old value. Deleting locally first makes the write's own node
-  read-your-writes consistent. The broadcast then deletes the keys there a
-  second time, which is harmless: if a read cached a key again in between, that
-  entry is dropped too and the next read rebuilds it.
+  read-your-writes consistent.
 
-  That second delete is not what keeps a fill that read before the commit out
-  of the cache: it can land before that fill stores. `KilnCMS.Cache.FillGuard`
-  does that, on both ends: `broadcast_in/2` and `broadcast_in_elsewhere/2`
+  ## Why the writing node skips its own message
+
+  A bust leaves a `KilnCMS.Cache.FillGuard` mark, which keeps any fill that
+  began before it out of the cache. Applying the node's own message as well
+  would leave a second, later mark, and throw away fills that began after the
+  write had committed (#3695). So a bust is published past this node's own
+  subscriber. The subscriber is named by its pid, not by a node name in the
+  message, so the messages are the ones every release since v0.5.0 sends and
+  understands.
+
+  Two busts still come back to this node, because the first one may not have
+  been enough:
+
+    * **one sent with a database transaction open.** The write may not have
+      committed yet, so a fill after the local bust can read the old row. A
+      caller should bust after its commit (`KilnCMS.AfterCommit`); the second
+      bust narrows that window, it doesn't close it.
+    * **one that left no mark** (the cache's lock queue or the mark store was
+      down). It can't stop a fill already in flight.
+
+  Marks are what keep a fill that read before the commit out of the cache, on
+  both ends: `broadcast_in/2` and `broadcast_in_elsewhere/2`
   (#2972, and `KilnCMS.Firing.Cache`'s artifact bodies since #3433), and
   `broadcast/1`, `broadcast_prefix/1` and `broadcast_clear/0` for
   `KilnCMS.Cache`'s settings and published-content entries (#3431).
@@ -58,7 +75,7 @@ defmodule KilnCMS.Cache.ClusterBust do
 
   Cost nothing. `Phoenix.PubSub`'s default adapter broadcasts to local
   subscribers directly; with no other nodes connected there is no network
-  traffic, and the one extra `Cachex.del` of an already-deleted key is a no-op.
+  traffic, and the one local subscriber is skipped.
   """
   use GenServer
 
@@ -83,11 +100,9 @@ defmodule KilnCMS.Cache.ClusterBust do
   """
   @spec broadcast([String.t()]) :: :ok
   def broadcast(keys) when is_list(keys) do
-    FillGuard.bust(KilnCMS.Cache.cache_name(), keys)
-
-    Phoenix.PubSub.broadcast(KilnCMS.PubSub, @topic, {:bust_keys, keys})
-
-    :ok
+    KilnCMS.Cache.cache_name()
+    |> FillGuard.try_bust(keys)
+    |> publish({:bust_keys, keys})
   end
 
   @doc """
@@ -106,11 +121,9 @@ defmodule KilnCMS.Cache.ClusterBust do
   """
   @spec broadcast_in(atom(), [term()]) :: :ok
   def broadcast_in(cache, keys) when is_atom(cache) and is_list(keys) do
-    delete_in(cache, keys)
-
-    Phoenix.PubSub.broadcast(KilnCMS.PubSub, @topic, {:bust_cache_keys, cache, keys})
-
-    :ok
+    cache
+    |> FillGuard.try_bust(keys)
+    |> publish({:bust_cache_keys, cache, keys})
   end
 
   @doc """
@@ -129,16 +142,8 @@ defmodule KilnCMS.Cache.ClusterBust do
   so nothing here deletes, now or later.
   """
   @spec broadcast_in_elsewhere(atom(), [term()]) :: :ok
-  def broadcast_in_elsewhere(cache, keys) when is_atom(cache) and is_list(keys) do
-    message = {:bust_cache_keys, cache, keys}
-
-    case Process.whereis(__MODULE__) do
-      nil -> Phoenix.PubSub.broadcast(KilnCMS.PubSub, @topic, message)
-      local -> Phoenix.PubSub.broadcast_from(KilnCMS.PubSub, local, @topic, message)
-    end
-
-    :ok
-  end
+  def broadcast_in_elsewhere(cache, keys) when is_atom(cache) and is_list(keys),
+    do: publish_elsewhere({:bust_cache_keys, cache, keys})
 
   @doc """
   Write `entries` on this node now, and ask every other node to do the same.
@@ -157,6 +162,9 @@ defmodule KilnCMS.Cache.ClusterBust do
 
   Same guarantees as `broadcast/1`: best effort, at-most-once, TTL is the
   backstop. Receivers stay dumb — they put whatever pairs arrive.
+
+  Unlike a bust, a put does come back to this node's own subscriber. It writes
+  no `FillGuard` mark, so the second one discards no fill.
   """
   @spec broadcast_put([{String.t(), term()}]) :: :ok
   def broadcast_put(entries) when is_list(entries) do
@@ -190,11 +198,9 @@ defmodule KilnCMS.Cache.ClusterBust do
   """
   @spec broadcast_prefix(String.t()) :: :ok
   def broadcast_prefix(prefix) when is_binary(prefix) do
-    KilnCMS.Cache.drop_prefix(prefix)
-
-    Phoenix.PubSub.broadcast(KilnCMS.PubSub, @topic, {:bust_prefix, prefix})
-
-    :ok
+    KilnCMS.Cache.cache_name()
+    |> FillGuard.try_bust_prefix(prefix)
+    |> publish({:bust_prefix, prefix})
   end
 
   @doc """
@@ -226,6 +232,42 @@ defmodule KilnCMS.Cache.ClusterBust do
     :ok
   end
 
+  # A bust this node has just applied, for the others. It also goes to this
+  # node's own subscriber when the local one may not have been enough
+  # (moduledoc, "Why the writing node skips its own message").
+  defp publish(marked, message) do
+    if marked == :marked and not maybe_in_transaction?(),
+      do: publish_elsewhere(message),
+      else: publish_everywhere(message)
+  end
+
+  # Raises while the Repo is restarting. The other nodes must still get the
+  # message, and the caller's committed save must not fail, so that counts as
+  # "maybe".
+  defp maybe_in_transaction? do
+    KilnCMS.Repo.in_transaction?()
+  rescue
+    _repo_not_running -> true
+  end
+
+  # No subscriber to skip while it restarts: at worst it comes back in time to
+  # get the message and busts once more.
+  defp publish_elsewhere(message) do
+    case Process.whereis(__MODULE__) do
+      nil ->
+        publish_everywhere(message)
+
+      local ->
+        Phoenix.PubSub.broadcast_from(KilnCMS.PubSub, local, @topic, message)
+        :ok
+    end
+  end
+
+  defp publish_everywhere(message) do
+    Phoenix.PubSub.broadcast(KilnCMS.PubSub, @topic, message)
+    :ok
+  end
+
   @impl true
   def init(_opts) do
     Phoenix.PubSub.subscribe(KilnCMS.PubSub, @topic)
@@ -239,7 +281,7 @@ defmodule KilnCMS.Cache.ClusterBust do
   end
 
   def handle_info({:bust_cache_keys, cache, keys}, state) when is_atom(cache) and is_list(keys) do
-    delete_in(cache, keys)
+    FillGuard.bust(cache, keys)
     {:noreply, state}
   end
 
@@ -275,9 +317,6 @@ defmodule KilnCMS.Cache.ClusterBust do
   # dies on an unfamiliar payload would stop honouring the busts it *does*
   # understand for as long as it takes to restart.
   def handle_info(_other, state), do: {:noreply, state}
-
-  # `broadcast_in/2`'s delete, on either end.
-  defp delete_in(cache, keys), do: FillGuard.bust(cache, keys)
 
   defp put_routed(entries) do
     Enum.each(entries, fn {key, value} -> KilnCMS.Cache.put_routed(key, value) end)

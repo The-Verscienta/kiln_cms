@@ -8,7 +8,8 @@
   refuse a trashed row too. Amended 2026-12-24 by #3900, which closed the ways
   tags still reached a trashed media item, and by #3901, which corrected what
   the APIs answer in the race and gave `TypeDefinition`'s `:restore` its
-  filter.
+  filter, and by #4030, which made a live document that changed during an API
+  request a conflict instead of not-found.
 - **References** — [#2332](https://github.com/The-Verscienta/kiln_cms/issues/2332)
   and [#2528](https://github.com/The-Verscienta/kiln_cms/pull/2528), which
   built it; [#2534](https://github.com/The-Verscienta/kiln_cms/issues/2534),
@@ -51,14 +52,21 @@ row, but both APIs run an update as a bulk update, and Ash's stream strategy
 drops a record whose `UPDATE` matched nothing instead of raising, so the route
 is left with no record (#3901; until then this record said `409`).
 
-The same goes for every row filter on these routes, not only this one: a live
+*Amended 2026-12-24 (#4030):* that is the answer for a trashed row only. A live
 document that someone saved, or moved to another workflow state, between the
-request's read and its write answers not-found too. A `StaleRecord` reaches an
+request's read and its write used to answer not-found too, because the same
+bulk update dropped it. It is now a `409` with code `conflict` on JSON:API and
+an error with that code on GraphQL. `KilnCMS.CMS.Changes.ReportWriteConflict`,
+on `:update` and the four routed transitions, tests the action's row filter
+under a lock before the `UPDATE`, and reports the conflict only when the caller
+can still read the document. The archival preparation hides a trashed row from
+that read, so the trash stays not-found, whatever else changed, and so does a
+document the caller may no longer read. A `StaleRecord` reaches an
 API client as a `409` with code `invalid_state_transition`
 (`KilnCMSWeb.AshStateMachineErrors`) only where something other than that
 `UPDATE` raises it. For content that is a version restore, which is not a bulk
 update, and a first value for a custom field whose definition is being changed.
-`KilnCMSWeb.WriteApiTest` pins the not-found answers.
+`KilnCMSWeb.WriteApiTest` and `KilnCMSWeb.WriteConflictTest` pin the answers.
 
 ## Rejected
 

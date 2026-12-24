@@ -740,16 +740,20 @@ request arrived on. Programmatically this is
 any status (`active`, `pending` or `rejected`): a registration waiting for
 approval, or a rejected one that was kept, is data about the person too. Each
 entry has `org_id`, `site` (the site's name), `status`, `role`,
-`granted_role`, `granted_role_expires_at`, `audiences`, `editable_types`,
+`custom_role`, `granted_role`, `granted_role_expires_at`, `audiences`, `editable_types`,
 `readable_types`, `field_grants`, `field_read_grants`, `inserted_at`,
 `decided_at` and `expired_at`, oldest first. `expired_at` is when the site's
 [registration expiry](account-administration.md#turn-away-unconfirmed-registrations-automatically)
 turned the registration away (#2515), and `null` on every other row,
-including once the registration is re-queued or approved. A membership's custom role is not in the export
-yet. The memberships are read as the account itself, since its own rows are
+including once the registration is re-queued or approved. `custom_role`
+(#3033) is the name of the membership's custom role, and `null` when it has
+none; the role's description and grants are not in the export. A person can't
+read roles, so Kiln reads the names for them, only for the roles on the
+person's own memberships ([policy matrix](policy-matrix.md)). The memberships are read as the account itself, since its own rows are
 the only ones it may read; if that read fails, the section is `[]` and the
 failure is logged as an error. If the site names can't be read, the rows
-still go out with `site` set to `null`.
+still go out with `site` set to `null`, and likewise `custom_role` if the role
+names can't be read; either failure is logged as an error.
 
 ### Erasure (GDPR Art. 17) — anonymization
 

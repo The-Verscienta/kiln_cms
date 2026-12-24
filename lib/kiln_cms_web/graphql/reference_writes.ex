@@ -17,7 +17,9 @@ defmodule KilnCMSWeb.Graphql.ReferenceWrites do
   """
   use Absinthe.Schema.Notation
 
+  alias Ash.Error.Changes.StaleRecord
   alias KilnCMS.CMS.ContentTypes
+  alias KilnCMS.CMS.Errors.WriteConflict
   alias KilnCMS.CMS.ReferenceEdits
 
   @desc """
@@ -95,14 +97,36 @@ defmodule KilnCMSWeb.Graphql.ReferenceWrites do
     opts = [actor: context[:actor], tenant: context[:tenant]]
 
     with {:ok, record} <- fetch(resource, id, opts) do
-      ReferenceEdits.run(
-        record,
+      record
+      |> ReferenceEdits.run(
         field,
         edit,
         Keyword.put(opts, :expected_lock_version, args[:expected_lock_version])
       )
+      |> lost_race(resource, id, opts)
     end
   end
+
+  # This write is a single update, so a record that moved since `fetch/3` is a
+  # `StaleRecord`, whatever it moved to, or a refusal by a change that could not
+  # read it. Answer as `update<Type>` does (#4030,
+  # `KilnCMS.CMS.Changes.ReportWriteConflict`): whatever was refused, the
+  # not-found that `fetch/3` gives when the caller can no longer read the record,
+  # and otherwise a conflict for the `StaleRecord`. One that names a field is
+  # `KilnCMS.CMS.FieldValueLock`'s, about the type's fields and not the record,
+  # and keeps its own answer.
+  defp lost_race({:error, error} = refused, resource, id, opts) do
+    with {:ok, now} <- fetch(resource, id, opts) do
+      if stale?(error),
+        do: {:error, WriteConflict.exception(lock_version: now.lock_version, state: now.state)},
+        else: refused
+    end
+  end
+
+  defp lost_race(result, _resource, _id, _opts), do: result
+
+  defp stale?(%{errors: [%StaleRecord{field: nil} | _]}), do: true
+  defp stale?(_error), do: false
 
   # Read as the caller, as `update<Type>` does before it writes: a record the
   # caller can't read is not found.

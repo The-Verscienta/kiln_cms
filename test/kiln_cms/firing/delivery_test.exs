@@ -3,16 +3,24 @@ defmodule KilnCMS.Firing.DeliveryTest do
   "Stays up when the database doesn't" delivery (#341).
 
   The outage is simulated by running delivery in a **bare spawned process**: in
-  the async sandbox that process is not allowed on the connection, so any
+  a private sandbox that process is not allowed on the connection, so any
   database touch raises — exactly as a real Postgres outage would. A warm read
   therefore proves it never reached the DB.
+
+  `async: false`, because the caches it warms are node-wide and any async test
+  that saves a media item clears the content cache
+  (`KilnCMS.CMS.Changes.BustMediaCache`), which made a warm read answer
+  `:unavailable` (#4038). `:private_sandbox` keeps the outage real, which the
+  shared sandbox of a sync test would not.
   """
-  use KilnCMS.DataCase, async: true
+  use KilnCMS.DataCase, async: false
 
   import KilnCMS.TypedFixtures
 
   alias KilnCMS.CMS
   alias KilnCMS.Firing.Delivery
+
+  @moduletag :private_sandbox
 
   defp admin do
     Ash.Seed.seed!(KilnCMS.Accounts.User, %{
@@ -118,18 +126,14 @@ defmodule KilnCMS.Firing.DeliveryTest do
 
       # Warm it once more through the read under test, with the DB, right
       # before the outage: the body read below must be this one's cache entry.
-      # The cache is node-wide; `KilnCMS.AsyncGlobalStateTest` keeps the calls
-      # that clear it out of async modules.
       assert {:ok, %{"type" => "page"}} = Delivery.read_artifact(org, :page, id, :json)
 
       assert %{"type" => "page"} =
                without_db(fn -> unwrap(Delivery.read_artifact(org, :page, id, :json)) end)
     end
 
-    # The cache above is node-wide, so this module (async) is only safe while
-    # nothing an async test does clears it. A form write used to (#2504: the
-    # body read above came back `:unavailable` in a full run); since #2501 it
-    # drops only its site's delivery payloads.
+    # A form write used to clear this node-wide cache under every other test
+    # (#2504); since #2501 it drops only its site's delivery payloads.
     test "a form write leaves a cached artifact body in place" do
       org = KilnCMS.Accounts.default_org_id()
       {_slug, id} = fired_page()

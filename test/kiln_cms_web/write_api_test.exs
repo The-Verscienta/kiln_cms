@@ -1041,10 +1041,9 @@ defmodule KilnCMSWeb.WriteApiTest do
              ])
   end
 
-  # #3901: ADR 0052 said a content write caught in the race answers a 409.
-  # It doesn't: both APIs run an update as a bulk update, and Ash's stream
-  # strategy drops a record whose `UPDATE` matched nothing (`StaleRecord`), so
-  # the caller is told the record was not found.
+  # #3901, #4030: a post trashed meanwhile is not found, and one that is still
+  # there is a conflict. `KilnCMSWeb.WriteConflictTest` covers the other actions
+  # and callers.
   describe "a post that moves between the request's read and its write (#3901)" do
     setup do
       admin = user(:admin)
@@ -1095,28 +1094,27 @@ defmodule KilnCMSWeb.WriteApiTest do
       assert raced_row(ctx.post) == ["Raced", "draft", ctx.post.lock_version, true]
     end
 
-    # The post is live all along: only someone else's save landed first. These
-    # record what the APIs answer today, not what they should.
-    test "a title PATCH of a live one saved meanwhile is a 404 too", ctx do
+    # The post is live all along: only someone else's save landed first.
+    test "a title PATCH of a live one saved meanwhile is a 409 conflict", ctx do
       save_after_the_request_reads(ctx.post)
 
-      assert {404, %{"errors" => [%{"code" => "not_found"}]}} = patch_title(ctx.post, ctx.key)
+      assert {409, %{"errors" => [%{"code" => "conflict"}]}} = patch_title(ctx.post, ctx.key)
       assert raced_row(ctx.post) == ["Raced", "draft", ctx.post.lock_version + 1, false]
     end
 
-    test "updatePost of a live one saved meanwhile is not_found too", ctx do
+    test "updatePost of a live one saved meanwhile is a conflict", ctx do
       save_after_the_request_reads(ctx.post)
 
-      assert %{"updatePost" => %{"result" => nil, "errors" => [%{"code" => "not_found"}]}} =
+      assert %{"updatePost" => %{"result" => nil, "errors" => [%{"code" => "conflict"}]}} =
                gql_title(ctx.post, ctx.key)
 
       assert raced_row(ctx.post) == ["Raced", "draft", ctx.post.lock_version + 1, false]
     end
 
-    test "a publish of one someone published meanwhile is a 404 too", ctx do
+    test "a publish of one someone published meanwhile is a 409 conflict", ctx do
       after_the_request_reads(ctx.post, "state = 'published'")
 
-      assert {404, %{"errors" => [%{"code" => "not_found"}]}} =
+      assert {409, %{"errors" => [%{"code" => "conflict"}]}} =
                patch_json("/api/json/posts/#{ctx.post.id}/publish", ctx.post.id, %{},
                  type: "post",
                  bearer: ctx.key

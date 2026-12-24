@@ -95,7 +95,8 @@ defmodule KilnCMS.Billing.ReconcileWorker do
   but can't be read (`KilnCMS.Billing.unreadable_secrets/0`), the run is
   skipped with a warning that names the secret and the reason, never the key
   (#3992): when the reason changes, and once a day while it stays the same,
-  per node. The run still succeeds and emits no telemetry event. On
+  per node (`KilnCMS.Billing.UnreadableKeys`; the webhook endpoint has its own
+  such warning). The run still succeeds and emits no telemetry event. On
   the `:billing_maintenance` queue, which a node of the previous release does
   not poll, so the provider calls never hold up the webhook sweeper's queue.
   Unique while one is queued or running, so runs never overlap; a run that
@@ -115,6 +116,7 @@ defmodule KilnCMS.Billing.ReconcileWorker do
 
   alias KilnCMS.Billing
   alias KilnCMS.Billing.Subscriptions
+  alias KilnCMS.Billing.UnreadableKeys
 
   @grace_hours 24
   @recheck_after_minutes 60
@@ -127,9 +129,6 @@ defmodule KilnCMS.Billing.ReconcileWorker do
   # Outages (`scope/1`) in a row that end an org's turn, or the run.
   @outage_limit 3
   @rewarn_after_days 7
-  # How long an unreadable credential stays quiet after its warning.
-  @unreadable_rewarn_ms :timer.hours(24)
-  @unreadable_warned {__MODULE__, :unreadable_warned}
   # A run stops starting provider calls after this long (a provider outage
   # costs a request timeout per row); the job's own timeout is above it.
   @budget_ms :timer.minutes(20)
@@ -158,49 +157,15 @@ defmodule KilnCMS.Billing.ReconcileWorker do
 
   @doc false
   # Why the run is skipped, when a secret is set up but can't be read. `now` is
-  # monotonic milliseconds, given by tests. The latch is node-local and holds
-  # the reasons, never a key.
+  # monotonic milliseconds, given by tests.
   @spec warn_unreadable(integer()) :: :ok
-  def warn_unreadable(now \\ System.monotonic_time(:millisecond)) do
-    case Billing.unreadable_secrets() do
-      # Never set up, set up in part, or disconnected.
-      [] ->
-        rearm_unreadable_warning()
-
-      unreadable ->
-        if unreadable_warning_due?(unreadable, now) do
-          :persistent_term.put(@unreadable_warned, {unreadable, now})
-
-          Logger.warning(
-            "billing reconcile: skipped, no membership is checked until this is fixed: " <>
-              "billing is set up, but " <> Enum.map_join(unreadable, "; ", &describe_unreadable/1)
-          )
-        end
-
-        :ok
-    end
-  end
+  def warn_unreadable(now \\ System.monotonic_time(:millisecond)),
+    do: UnreadableKeys.warn(:reconcile, now)
 
   @doc false
   # The next unreadable credential is reported again, whatever its reason.
   @spec rearm_unreadable_warning() :: :ok
-  def rearm_unreadable_warning do
-    :persistent_term.erase(@unreadable_warned)
-    :ok
-  end
-
-  defp unreadable_warning_due?(unreadable, now) do
-    case :persistent_term.get(@unreadable_warned, nil) do
-      {^unreadable, warned_at} -> now - warned_at >= @unreadable_rewarn_ms
-      _none_or_another_reason -> true
-    end
-  end
-
-  defp describe_unreadable({secret, reason}),
-    do: "the #{secret_label(secret)} can't be read (#{KilnCMS.Keys.describe_error(reason)})"
-
-  defp secret_label(:secret_key), do: "API key"
-  defp secret_label(:webhook_secret), do: "webhook signing secret"
+  def rearm_unreadable_warning, do: UnreadableKeys.rearm(:reconcile)
 
   @doc false
   # The sweep itself, for the worker and tests. Options: `:now`, `:per_org`,
