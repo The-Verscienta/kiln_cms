@@ -468,7 +468,11 @@ UI" workflow, scoped to fields.
   (and, on the default site, the user-level grants of accounts with no other
   site), the conditions and field sort of the site's saved views of that
   type, and the custom-field columns editors picked for that type's content
-  list on that site. A delete leaves grants as they are: an entry for a field that no
+  list on that site. A saved view that names no type (saved where the list has
+  only one) moves too, unless another field of the site has the old name.
+  A dynamic type's slug, path alias and SEO patterns and its title template
+  move as well (#3902):
+  [Patterns follow a rename](#patterns-follow-a-rename). A delete leaves grants as they are: an entry for a field that no
   longer exists grants nothing until a field of that name is defined again.
 - **References are edges too**: a `:reference` value is stored as a snapshot
   (`%{"id", "type", "slug", "title"}`) *and* as a `ContentLink` edge
@@ -617,6 +621,7 @@ by themselves:
 | You see | Meaning |
 | --- | --- |
 | *The stored values could not be checked, so nothing was changed. The server log says why.* | Kiln couldn't tell what would be lost, so it refuses, and there is no way to confirm past it. The log line contains `could not sync`. Usual causes: a plugin's field type failed on a value, the content type or parent field can't be found, or the change passed the ten-minute limit. |
+| *Couldn't save the field: the permissions, saved views, list columns and patterns that name it couldn't be updated, so nothing was changed. The server log says why.* | You renamed the field, and what names it couldn't follow. The log line contains `could not move the grants`. Try again; if it fails again, the log names the cause. |
 | *Someone else changed this field while you were editing it, so nothing was changed. …* | The field was changed or deleted since you opened it. Open it again. |
 | *The change stopped before it finished. Check the field's type in the list, then try again.* | The server stopped the work, for example in a restart. The change was either made in full or not at all. |
 | *A field's type is being changed. Wait until that is done, then try again.* | You used another control on the page during the change. |
@@ -661,6 +666,8 @@ alias KilnCMS.CMS.Errors.FieldValuesWouldBeLost
   pass a large number to get past the error: the limit is what protects values
   added since you looked.
 - **`FieldValuesNotSynced`** means the values couldn't be reached or converted.
+  With `subject: :references` (a rename only), it was the grants, saved views,
+  list columns or patterns naming the field that couldn't be moved.
   No limit gets past it. `Ash.Error.Changes.StaleRecord` means the field changed
   since you read it: read it again.
 - **Inside your own transaction**, the change has that transaction's time limit,
@@ -729,6 +736,29 @@ An editor with a `field_grants` list for either type needs
 `type_definition_id`, and every other field the request changes, in both
 types' lists ([granular-rbac.md](granular-rbac.md) → "per-field write grants").
 Without it the update is refused and nothing is written.
+
+### Patterns follow a rename
+
+On a **dynamic type**, renaming a field rewrites the type's patterns with it
+(#3902). Renaming `town` to `city` changes:
+
+| Where | Before | After |
+| --- | --- | --- |
+| Slug, path alias, SEO title and SEO description patterns | `[field:town]`, `[field:town.label]` | `[field:city]`, `[field:city.label]` |
+| Title template | `{{ field.town }}`, `{{ town }}` | `{{ field.city }}`, `{{ city }}` |
+
+Only whole names match, so `[field:town2]` stays. The patterns give what they
+gave before, so no slug, path alias or title is regenerated.
+
+- **A pattern that gets too long refuses the rename.** A longer name can push a
+  pattern past its length limit. The error on the name says which pattern:
+  shorten it, or choose a shorter name.
+- **A compiled type's patterns are code.** A rename can't edit the
+  `use KilnCMS.CMS.Content` line. Change it yourself, in the release that goes
+  with the rename; until then the old token expands to nothing.
+- **Not rewritten:** a computed field's formula, a default that copies another
+  field, and a reference field's selection filters. Update them after the
+  rename.
 
 ### What a save meets while a field changes
 
@@ -2138,8 +2168,10 @@ How it behaves:
   ```
 
   It is safe to re-run: a record already at its derived title is not written.
-- **Limits.** Field names are checked when the template changes, not when a
-  field is later renamed or deleted (a dangling reference reads as empty); and
+- **Limits.** Renaming a field rewrites a dynamic type's template with it
+  ([Patterns follow a rename](#patterns-follow-a-rename)). Field names are
+  checked when the template changes, not when a field is later deleted (a
+  dangling reference reads as empty); and
   not when a type is created, nor for a compiled type's fields. A computed
   field that reads `title` is not re-run when a working copy is promoted.
 - **Unrelated:** `names_record` fields only add words to search; they never

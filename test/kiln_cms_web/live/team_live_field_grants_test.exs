@@ -55,6 +55,9 @@ defmodule KilnCMSWeb.TeamLiveFieldGrantsTest do
 
   defp get_role(role), do: Accounts.get_role!(role.id, authorize?: false)
 
+  defp reload_membership(%{user_id: user_id, organization_id: org_id}),
+    do: Accounts.get_org_membership!(user_id, org_id, authorize?: false)
+
   defp list_roles,
     do: Accounts.list_roles_for_org!(Accounts.default_org_id(), authorize?: false)
 
@@ -216,6 +219,81 @@ defmodule KilnCMSWeb.TeamLiveFieldGrantsTest do
 
     assert view |> form("#edit-role-#{role.id}") |> render_submit() =~ "No changes."
     assert get_role(role).field_grants == role.field_grants
+  end
+
+  describe "a form opened before a field rename moved the grants (#3902)" do
+    defp rename_notes!(admin) do
+      [notes] =
+        Enum.filter(CMS.list_field_definitions!(authorize?: false), &(&1.name == "notes"))
+
+      CMS.update_field_definition!(notes, %{name: "remarks"}, actor: admin)
+    end
+
+    test "a role save is refused and the form closes", %{conn: conn, admin: admin} do
+      role = create_role!(%{name: "Notes", field_grants: %{"post" => ["custom_fields.notes"]}})
+      {:ok, view, _html} = live(conn, ~p"/editor/team")
+      html = view |> element("#role-#{role.id} button", "Edit") |> render_click()
+      post = grant_index(html, "#edit-role-#{role.id}", "post")
+      rename_notes!(admin)
+
+      html =
+        view
+        |> form("#edit-role-#{role.id}", %{
+          "role" => %{"grant_fields" => %{post => ["custom_fields.notes", "title"]}}
+        })
+        |> render_submit()
+
+      assert html =~ "Someone else changed this role while you were editing it"
+      refute has_element?(view, "#edit-role-#{role.id}")
+      assert get_role(role).field_grants == %{"post" => ["custom_fields.remarks"]}
+
+      # Opened again it holds the new key, and saves.
+      html = view |> element("#role-#{role.id} button", "Edit") |> render_click()
+      refute html =~ "custom_fields.notes"
+
+      view
+      |> form("#edit-role-#{role.id}", %{"role" => %{"name" => "Remarks"}})
+      |> render_submit()
+
+      assert %{name: "Remarks", field_grants: %{"post" => ["custom_fields.remarks"]}} =
+               get_role(role)
+    end
+
+    test "a member save is refused and the form closes", %{conn: conn, admin: admin} do
+      membership =
+        Ash.Seed.seed!(Accounts.OrgMembership, %{
+          user_id: seed(:editor).id,
+          organization_id: Accounts.default_org_id(),
+          role: :editor,
+          field_grants: %{"post" => ["custom_fields.notes"]}
+        })
+
+      {:ok, view, _html} = live(conn, ~p"/editor/team")
+      render_click(view, "edit_member", %{"id" => membership.id})
+      rename_notes!(admin)
+
+      html = render_submit(view, "save_member", %{"member" => %{"role" => "viewer"}})
+
+      assert html =~ "Someone else changed this member while you were editing them"
+
+      stored = reload_membership(membership)
+      assert stored.role == :editor
+      assert stored.field_grants == %{"post" => ["custom_fields.remarks"]}
+
+      # Opened now, on a page loaded before the rename, it saves.
+      {:ok, view, _html} = live(conn, ~p"/editor/team")
+
+      [remarks] =
+        Enum.filter(CMS.list_field_definitions!(authorize?: false), &(&1.name == "remarks"))
+
+      CMS.update_field_definition!(remarks, %{name: "asides"}, actor: admin)
+      render_click(view, "edit_member", %{"id" => membership.id})
+
+      assert render_submit(view, "save_member", %{"member" => %{"role" => "viewer"}}) =~ "Saved."
+      stored = reload_membership(membership)
+      assert stored.role == :viewer
+      assert stored.field_grants == %{"post" => ["custom_fields.asides"]}
+    end
   end
 
   test "the read picker offers only private fields and saves field_read_grants",

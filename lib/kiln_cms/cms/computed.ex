@@ -211,6 +211,9 @@ defmodule KilnCMS.CMS.Computed do
   # (a resource without one simply resolves it blank).
   @document_refs ~w(title slug locale excerpt body seo_title seo_description seo_keywords)
 
+  # One `{{ … }}` of a template.
+  @expression ~r/\{\{(.*?)\}\}/s
+
   # Guards against a runaway template — these are hand-written by admins, and
   # a formula this long is a paste accident, not a computation.
   @max_length 2_000
@@ -529,6 +532,43 @@ defmodule KilnCMS.CMS.Computed do
   defp refs({:call, _name, args}), do: Enum.flat_map(args, &refs/1)
   defp refs({:lit, _value}), do: []
 
+  @doc """
+  `source` with every reference to the custom field `from` reading `to`
+  instead: `field.<from>`, and the bare `<from>` where that means the custom
+  field (it is no document scalar). The rest of the text is kept byte for
+  byte: literal text, quoted strings, a function of the same name. A bare
+  reference whose new name is a document scalar is written `field.<to>`, or it
+  would read the scalar. A template that does not parse reads nothing and is
+  returned as it is.
+
+      iex> KilnCMS.CMS.Computed.rename_reference("{{ field.town }}, {{ upcase(town) }}", "town", "city")
+      "{{ field.city }}, {{ upcase(city) }}"
+
+      iex> KilnCMS.CMS.Computed.rename_reference("{{ town }}", "town", "slug")
+      "{{ field.slug }}"
+  """
+  @spec rename_reference(String.t(), String.t(), String.t()) :: String.t()
+  def rename_reference(source, from, to) when is_binary(source) do
+    if from in references(source),
+      do: Regex.replace(@expression, source, &rename_names(&1, from, to)),
+      else: source
+  end
+
+  # The tokenizer's strings and names, so a name inside a string is passed over
+  # with it; the third group is a call's opening parenthesis.
+  @string_or_name ~r/"[^"]*"|'[^']*'|([a-zA-Z_][a-zA-Z0-9_]*+(?:\.[a-zA-Z_][a-zA-Z0-9_]*+)?+)([ \t\r\n]*\()?/
+
+  defp rename_names(expression, from, to) do
+    Regex.replace(@string_or_name, expression, fn
+      _whole, "field." <> ^from, "" -> "field." <> to
+      _whole, ^from, "" when from not in @document_refs -> bare_reference(to)
+      whole, _name, _call -> whole
+    end)
+  end
+
+  defp bare_reference(name) when name in @document_refs, do: "field." <> name
+  defp bare_reference(name), do: name
+
   @typedoc "A computed field definition, as far as ordering is concerned."
   @type definition :: %{
           required(:name) => String.t(),
@@ -740,7 +780,7 @@ defmodule KilnCMS.CMS.Computed do
   # record. Match the delimiters at both ends instead, and reject anything with
   # a stray opener left in it.
   defp segments(source) do
-    ~r/\{\{(.*?)\}\}/s
+    @expression
     |> Regex.split(source, include_captures: true, trim: true)
     |> Enum.map(fn chunk ->
       case Regex.run(~r/\A\{\{(.*)\}\}\z/s, chunk) do

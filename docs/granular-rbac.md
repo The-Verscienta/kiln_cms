@@ -387,6 +387,13 @@ What the pickers store:
   it. A role saved without any change is not written at all (the page says
   "No changes."), because every role update drops the live connections of
   everyone holding the role.
+- **A form opened on older field grants is refused.** If the role's or member's
+  field grants changed after you clicked **Edit** (someone renamed a custom
+  field, which moves its grants, or another admin saved), **Save** writes
+  nothing. The form closes and the page says someone else changed it. Click
+  **Edit** again and redo the change. From code, `Accounts.update_role/3` and
+  `Accounts.update_org_membership/3` return `Ash.Error.Changes.StaleRecord`:
+  read the record again.
 - On a member, **Only these…** *replaces* the custom role's list or grant for
   that axis or type — it can widen past the role — and **No fields** overrides
   the role's grant. Under **Inherit**, the form shows what currently applies:
