@@ -195,6 +195,11 @@ need the admin role; `/editor/webhooks` is admin-only.
    URL as it is and change only **Active** or the events. The page says
    "Saved."
 
+Adding an endpoint, changing its URL and deleting it are each recorded in the
+site's **Security log** (`/editor/security-log`) as **Webhook endpoint
+changed**, with who did it and the endpoint's id, never the URL
+([The security log](security-events.md#what-is-recorded)).
+
 Leaving the field empty does not count as a URL change, so saving an endpoint
 subscribed to security alerts without typing a URL sends no
 [silencing notice](security-alerts.md#silencing-notices) for its URL.

@@ -632,8 +632,8 @@ What it does, and does not, touch:
   what is left under the old key.* and nothing is written. Any other failure
   says *The entries could not be changed. Nothing was written.*
 - **Audit.** Each move is recorded in the site's **Security log** as **Site
-  setting changed** (`form_entries`), with who did it, the form, and how many
-  entries changed.
+  setting changed** (`form_entries`), with who did it, the form, how many
+  entries changed, and the old and new key.
 
 **Swapping two names.** Machine names are unique, so swapping `a` and `b`
 takes three renames: `a` to `tmp`, `b` to `a`, then `tmp` to `b`. Click

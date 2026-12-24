@@ -717,6 +717,51 @@ defmodule KilnCMSWeb.WebhookLiveTest do
       assert {:error, _} = CMS.get_webhook_endpoint(endpoint.id, authorize?: false)
     end
 
+    test "adding, re-pointing and deleting are in the security log with the request (#3800)", %{
+      conn: conn
+    } do
+      admin = authed_user(:admin)
+
+      {:ok, lv, _html} =
+        conn
+        |> Plug.Conn.put_req_header("user-agent", "endpoint-test-agent")
+        |> log_in(admin)
+        |> live(~p"/editor/webhooks")
+
+      lv
+      |> form("#new-webhook-form", %{"webhook" => %{"url" => "https://added.test/hook"}})
+      |> render_submit()
+
+      [endpoint] = CMS.list_webhook_endpoints!(authorize?: false)
+
+      lv
+      |> element(~s(button[phx-click="edit"][phx-value-id="#{endpoint.id}"]))
+      |> render_click()
+
+      lv
+      |> form("#edit-webhook-#{endpoint.id}", %{"webhook" => %{"url" => "https://moved.test/h"}})
+      |> render_submit()
+
+      lv
+      |> element(~s(button[phx-click="delete"][phx-value-id="#{endpoint.id}"]))
+      |> render_click()
+
+      events =
+        KilnCMS.Security.list_events!(%{type: :webhook_endpoint_changed},
+          authorize?: false,
+          tenant: endpoint.org_id
+        )
+
+      assert events |> Enum.map(& &1.metadata["change"]) |> Enum.sort() ==
+               ["created", "removed", "repointed"]
+
+      for event <- events do
+        assert event.actor_id == admin.id
+        assert is_binary(event.ip)
+        assert event.user_agent == "endpoint-test-agent"
+      end
+    end
+
     # #2331: every row's Delete was named "Delete webhook", so a screen
     # reader could not tell which endpoint a button acted on. Each row action
     # now names its endpoint by the masked URL, after its visible label.

@@ -101,6 +101,15 @@ defmodule KilnCMS.Security.Event do
     # An admin replaced a webhook endpoint's signing secret (#2383). The
     # target is the endpoint; never the secret or the URL.
     :webhook_secret_rotated,
+    # A webhook endpoint added, given another URL or deleted (#3800): where
+    # the site's content is sent. The target is the endpoint; never the URL,
+    # old or new, nor the secret.
+    :webhook_endpoint_changed,
+    # A custom role's per-field grants changed (#3800): on the Team page, by a
+    # grants import, or by making or deleting a role that carries some. The
+    # target is the role. Never written for a write that left both maps as
+    # they were, nor for a field rename that moves the entry naming it.
+    :role_field_grants_changed,
     # A content-list download (#2377), `GET /editor/content/export.csv|json`:
     # written when the stream ends, finished or not. What was asked for and
     # how far it got; never a cell value or the filter text.
@@ -193,7 +202,9 @@ defmodule KilnCMS.Security.Event do
     # `created` / `updated` / `deleted` / `prune` / `data_loss` only for the
     # field-definition import screen (#2438): how many rows it wrote, and
     # whether the admin confirmed pruning or a change that drops values.
-    org_setting_changed: ~w(setting created updated deleted prune data_loss),
+    # `from` / `to` only for a form entry key rename (#3800): the form field's
+    # old and new machine name.
+    org_setting_changed: ~w(setting created updated deleted prune data_loss from to),
     # `fetch_metadata`: true when the tripping request carried browser Fetch
     # Metadata, a client claim (`KilnCMS.Security.ScannerGuard`).
     ip_auto_blocked: ~w(reason count window_minutes block_minutes fetch_metadata),
@@ -248,6 +259,15 @@ defmodule KilnCMS.Security.Event do
     socket_session_ended: ~w(surface),
     # `format`: the endpoint's delivery format, "kiln" or "slack".
     webhook_secret_rotated: ~w(format),
+    # `change`: "created", "repointed" (another URL) or "removed". `format`: as
+    # above.
+    webhook_endpoint_changed: ~w(change format),
+    # Counts, never a field, type or role name. `change`: "created", "updated"
+    # or "deleted" (the role). `added` / `removed`: grant entries.
+    # `write_types` / `read_types`: types whose write or read grant changed.
+    # `widened`: whether the role allows anything it did not before
+    # (`KilnCMS.Security.Changes.RecordRoleFieldGrants`).
+    role_field_grants_changed: ~w(change added removed write_types read_types widened),
     # `type`: the export's type scope ("all" or a type's identifier).
     # `format`: "csv" or "json". `rows`: rows written. `columns`: the field
     # column names, comma-joined, whole names only up to the value cap;

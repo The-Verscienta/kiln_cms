@@ -79,7 +79,7 @@ defmodule KilnCMSWeb.WebhookLive do
          tenant: socket.assigns.current_org
        )
      )
-     |> assign(:form, create_form(actor, socket.assigns.current_org))
+     |> assign(:form, create_form(socket))
      |> load_endpoints()
      |> mark_health_notices_read()
      |> load_deliveries()}
@@ -99,7 +99,7 @@ defmodule KilnCMSWeb.WebhookLive do
       {:ok, endpoint} ->
         socket =
           socket
-          |> assign(:form, create_form(socket.assigns.actor, socket.assigns.current_org))
+          |> assign(:form, create_form(socket))
           |> load_endpoints()
 
         {:noreply, created(socket, endpoint)}
@@ -139,7 +139,7 @@ defmodule KilnCMSWeb.WebhookLive do
     socket =
       case CMS.get_webhook_endpoint(id, actor: actor, tenant: org) do
         {:ok, endpoint} ->
-          assign(socket, :edit, %{id: id, form: edit_form(endpoint, actor, org)})
+          assign(socket, :edit, %{id: id, form: edit_form(endpoint, socket)})
 
         {:error, _error} ->
           socket
@@ -268,7 +268,8 @@ defmodule KilnCMSWeb.WebhookLive do
            {:ok, _} <-
              CMS.update_webhook_endpoint(endpoint, %{active: !endpoint.active},
                actor: actor,
-               tenant: org
+               tenant: org,
+               context: socket.assigns.security_context
              ) do
         load_endpoints(socket)
       else
@@ -373,7 +374,12 @@ defmodule KilnCMSWeb.WebhookLive do
 
     socket =
       with {:ok, endpoint} <- CMS.get_webhook_endpoint(id, actor: actor, tenant: org),
-           :ok <- CMS.destroy_webhook_endpoint(endpoint, actor: actor, tenant: org) do
+           :ok <-
+             CMS.destroy_webhook_endpoint(endpoint,
+               actor: actor,
+               tenant: org,
+               context: socket.assigns.security_context
+             ) do
         socket |> load_endpoints() |> put_flash(:info, gettext("Webhook deleted."))
       else
         _ -> put_flash(socket, :error, gettext("Couldn't delete that webhook."))
@@ -730,24 +736,29 @@ defmodule KilnCMSWeb.WebhookLive do
   # the list an endpoint created without naming events gets. It leaves out the
   # events that carry unpublished content (#1776); ticking every event here
   # used to send drafts to receivers that never asked for them.
-  defp create_form(actor, org),
-    do:
-      WebhookEndpoint
-      |> AshPhoenix.Form.for_create(:create,
-        actor: actor,
-        tenant: org,
-        as: "webhook",
-        params: %{"events" => WebhookEndpoint.default_events(org)}
-      )
-      |> to_form()
+  #
+  # Both forms carry the request's context, so the audit event of the save
+  # (#3800) has the address and browser it came from.
+  defp create_form(%{assigns: %{current_user: actor, current_org: org} = assigns}) do
+    WebhookEndpoint
+    |> AshPhoenix.Form.for_create(:create,
+      actor: actor,
+      tenant: org,
+      context: assigns.security_context,
+      as: "webhook",
+      params: %{"events" => WebhookEndpoint.default_events(org)}
+    )
+    |> to_form()
+  end
 
-  defp edit_form(endpoint, actor, org) do
+  defp edit_form(endpoint, %{assigns: %{actor: actor, current_org: org} = assigns}) do
     endpoint
     # Its own `id` so its inputs don't share the new form's DOM ids
     # (`webhook_url`); `as` keeps the `webhook[...]` param names.
     |> AshPhoenix.Form.for_update(:update,
       actor: actor,
       tenant: org,
+      context: assigns.security_context,
       as: "webhook",
       id: "webhook_edit"
     )
