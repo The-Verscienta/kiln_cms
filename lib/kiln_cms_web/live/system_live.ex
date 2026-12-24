@@ -1104,6 +1104,18 @@ defmodule KilnCMSWeb.SystemLive do
   # Kept out of the template: the <pre> has to hold its own newlines, which a
   # HEEx heredoc can't express without breaking its indentation rules.
   @update_command "mix kiln.update"
+  # The newest release is itself a security fix, or it is not but one between
+  # this build and it was. A GitHub answer, and a cached answer from a release
+  # before this field existed, has no list.
+  defp security_label(release) do
+    fixes = Map.get(release, :security_fixes, [])
+
+    cond do
+      fixes == [] -> nil
+      release.version in fixes -> gettext("Security fix")
+      true -> gettext("Includes security fixes")
+    end
+  end
 
   # The command is the same everywhere; only *where* you run it varies, and
   # this instance genuinely cannot know that — the pin is a submodule or a
@@ -1235,6 +1247,7 @@ defmodule KilnCMSWeb.SystemLive do
       assigns
       |> assign(:release, release)
       |> assign(:highlights, Map.get(release, :highlights, []))
+      |> assign(:security_label, security_label(release))
       |> assign(:update_command, update_command())
 
     ~H"""
@@ -1246,6 +1259,12 @@ defmodule KilnCMSWeb.SystemLive do
         </.link>
         <span :if={@release.published_at} class="text-base-content/60">
           {gettext("released")} {Calendar.strftime(@release.published_at, "%Y-%m-%d")}
+        </span>
+        <%!-- What the release feed says, and only that (#1877): the feed is
+              unsigned, so this is a label and nothing reads it to decide.
+              Whether THIS build is affected is the Security notices' answer. --%>
+        <span :if={@security_label} id="update-security-fix" class="ml-2">
+          <.badge variant="error">{@security_label}</.badge>
         </span>
       </p>
 

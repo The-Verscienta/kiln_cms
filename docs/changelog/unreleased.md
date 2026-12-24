@@ -81,6 +81,17 @@ carries the reasoning.
   - **Not in this change:** a signed list of the image's packages, a vulnerability scan, and base images pinned by digest. They are the rest of #3909.
   - This is the first step of one-button upgrades ([ADR 0121](../decisions/0121-a-running-kiln-only-asks-for-an-upgrade-and-an-updater-outside-it-verifies-the-signed-release-and-swaps-the-image.md)): an updater can only refuse an image nobody signed once images are signed.
 
+<a id="release-manifest"></a>
+
+- **Each release image carries a signed release manifest, a release can be withdrawn with a signed statement, and the System page marks a newer release that is a security fix.** The rest of stage 1 of one-button upgrades ([ADR 0121](../decisions/0121-a-running-kiln-only-asks-for-an-upgrade-and-an-updater-outside-it-verifies-the-signed-release-and-swaps-the-image.md)). No updater exists yet, so nothing acts on any of this; it ships first so that every release an updater meets later already has it.
+  - **The manifest** says whether the release is a security fix and which advisories it closes, what an operator must do beyond swapping the image, which versions it can be rolled back to, and whether it may be applied unattended. `mix kiln.release.manifest` builds it from the release's `CHANGELOG.md` section and the declarations in `rel/release_manifest.exs`; `release.yml` signs it for the image's digest. Read one with `gh attestation verify … --predicate-type https://kilncms.dev/attestations/release-manifest/v1` ([The release manifest](../releasing.md#the-release-manifest)). Releases up to 1.18.1 have none.
+  - **A patch release carries no contract-phase migration**, marked `kiln:contract-ok` or not. `mix kiln.migrations.check --patch-release` checks it against the previous patch's tag, and the release workflow runs it before anything is published ([Patch releases and backports](../releasing.md#patch-releases-and-backports)).
+  - **Withdrawing a release** is a workflow run from the release's tag, behind the same approval as publishing. It tells an updater not to apply the release unattended and changes nothing else ([Withdrawing a release](../releasing.md#withdrawing-a-release)).
+  - **On the System page** (`/editor/system`, platform admins), "Update available" has a red **Security fix** badge when the release list on kilncms.dev marks the newer release as one, and **Includes security fixes** when an earlier release you have not taken was. It is a label: it repeats the release list, which is not signed, and does not say this installation is affected. The **Security notices** line still answers that.
+  - **Maintainers of a fork that publishes its own release feed:** add an optional boolean field `security_fix` to the `release` type, then run `elixir scripts/publish_releases.exs --all`. Without the field, releases are published as before and the run says the field is missing.
+  - **Cutting the next minor fails until it has an entry in `rel/release_manifest.exs`.** That is on purpose: a minor must say whether it asks anything of the operator.
+  - No migration, no new environment variable.
+
 <a id="backup-setup-encryption-step"></a>
 
 - **Backup setup has an Encryption step (#3824).** Encrypting backups arrived in 1.18 with only environment variables and a guide. The setup page (`/editor/backups/setup`, platform admins) now helps you get a key and says what to do with it. It is the fourth of five steps, before **First backup**, so the first backup can already be encrypted.

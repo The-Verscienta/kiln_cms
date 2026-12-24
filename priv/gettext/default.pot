@@ -15167,6 +15167,11 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/system_live.ex
 #, elixir-autogen, elixir-format
+msgid "Includes security fixes"
+msgstr ""
+
+#: lib/kiln_cms_web/live/system_live.ex
+#, elixir-autogen, elixir-format
 msgid "Incompatible with this Kiln"
 msgstr ""
 
@@ -25747,6 +25752,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/instance_security_log_live.ex
 #, elixir-autogen, elixir-format
 msgid "Security events about this whole installation rather than one site, such as a canceled backup. Only platform administrators can see it; site administrators cannot."
+msgstr ""
+
+#: lib/kiln_cms_web/live/system_live.ex
+#, elixir-autogen, elixir-format
+msgid "Security fix"
 msgstr ""
 
 #: lib/kiln_cms/security/posture/checks/release.ex

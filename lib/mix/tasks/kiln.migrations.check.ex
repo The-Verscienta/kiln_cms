@@ -102,12 +102,33 @@ defmodule Mix.Tasks.Kiln.Migrations.Check do
   A marker that is malformed, names an unshipped release, or excuses nothing is
   itself an error, so markers cannot be pasted around as boilerplate.
 
+  ## A patch release carries no contract step
+
+  `--patch-release` judges the tree as the release `mix.exs` names. For a
+  patch (`1.18.2`, or a candidate of one) it reads every migration added since
+  the previous patch's tag (`v1.18.1`) and **does not honour
+  `kiln:contract-ok`**: a statement the marker would excuse is reported as
+  `contract_in_patch`. A patch is what an updater may apply to a site with
+  nobody present and roll back by swapping the image (ADR 0121), and both
+  depend on the patch leaving alone everything the release before it reads.
+  A contract step waits for the next minor. `kiln:lock-ok` still works.
+
+  For a minor or major release the flag checks nothing and says so: those may
+  carry a marked contract step, which the per-pull-request run has judged.
+
+  The per-pull-request run cannot enforce this. No pull request knows whether
+  the next release is a patch, and a migration cherry-picked onto a backport
+  branch is not "added" relative to that branch. So this runs when the release
+  is cut: by hand before tagging (`docs/releasing.md`), and again in
+  `.github/workflows/release.yml`.
+
   ## Usage
 
       mix kiln.migrations.check                    # added vs origin/main
       mix kiln.migrations.check --base v0.12.0     # added vs another ref
       mix kiln.migrations.check path/to/migration.exs ...
       mix kiln.migrations.check --all              # every migration (history audit)
+      mix kiln.migrations.check --patch-release    # the release in mix.exs, if a patch
 
   `--all` judges the whole history, which predates the policy; it is a report,
   not a gate. The task uses only the standard library and `git`, so it runs
@@ -117,7 +138,7 @@ defmodule Mix.Tasks.Kiln.Migrations.Check do
 
   use Mix.Task
 
-  @switches [base: :string, all: :boolean]
+  @switches [base: :string, all: :boolean, patch_release: :boolean]
 
   @migration_globs [
     "priv/repo/migrations",
@@ -242,16 +263,51 @@ defmodule Mix.Tasks.Kiln.Migrations.Check do
       Mix.raise("kiln.migrations.check: unknown option(s) #{inspect(invalid)}")
     end
 
-    all_files = migration_files()
-
-    files =
-      cond do
-        paths != [] -> Enum.flat_map(paths, &expand_path/1)
-        opts[:all] -> all_files
-        true -> added_files(opts[:base] || "origin/main")
-      end
-
     version = project_version()
+
+    if opts[:patch_release],
+      do: run_patch_release(opts, paths, version),
+      else: check(chosen_files(opts, paths), version, false)
+  end
+
+  defp chosen_files(opts, paths) do
+    cond do
+      paths != [] -> Enum.flat_map(paths, &expand_path/1)
+      opts[:all] -> migration_files()
+      true -> added_files(opts[:base] || "origin/main")
+    end
+  end
+
+  defp run_patch_release(opts, paths, version) do
+    if paths != [] or opts[:all] do
+      Mix.raise("kiln.migrations.check: --patch-release takes no paths and no --all")
+    end
+
+    case patch_base(version) do
+      :not_a_patch ->
+        Mix.shell().info(
+          "kiln.migrations.check: #{version} is not a patch release; " <>
+            "--patch-release has nothing to check."
+        )
+
+      {:ok, base} ->
+        check(added_files(opts[:base] || base), version, true)
+    end
+  end
+
+  @doc """
+  The tag a patch release's migrations are compared with: the previous patch
+  of its line. `{:ok, "v1.18.1"}` for `1.18.2` and for `1.18.2-rc.1`,
+  `:not_a_patch` for `1.19.0`.
+  """
+  @spec patch_base(Version.t()) :: {:ok, String.t()} | :not_a_patch
+  def patch_base(%Version{patch: 0}), do: :not_a_patch
+
+  def patch_base(%Version{major: major, minor: minor, patch: patch}),
+    do: {:ok, "v#{major}.#{minor}.#{patch - 1}"}
+
+  defp check(files, version, patch?) do
+    all_files = migration_files()
     history = history_index(Enum.uniq(all_files ++ files))
     viewed = viewed_tables(Enum.uniq(all_files ++ files))
 
@@ -261,25 +317,37 @@ defmodule Mix.Tasks.Kiln.Migrations.Check do
           file: file,
           version: version,
           columns: columns_before(history, file),
-          viewed_tables: viewed
+          viewed_tables: viewed,
+          patch: patch?
         )
       end)
 
-    report(findings, files)
+    report(findings, files, patch?)
   end
 
-  defp report([], files) do
+  defp report([], files, _patch?) do
     Mix.shell().info(
       "kiln.migrations.check: #{length(files)} new migration(s), none breaks the running release."
     )
   end
 
-  defp report(findings, files) do
+  defp report(findings, files, patch?) do
     shell = Mix.shell()
 
     Enum.each(findings, fn f ->
       shell.error("#{f.file}:#{f.line}: [#{f.rule}] #{f.message}")
     end)
+
+    if patch? and Enum.any?(findings, &(&1.rule == :contract_in_patch)) do
+      Mix.raise("""
+      kiln.migrations.check: #{length(findings)} problem(s) in #{length(files)} migration(s).
+
+      A patch release carries no contract-phase migration, with or without a
+      kiln:contract-ok marker: an updater may apply a patch unattended and roll
+      it back by swapping the image. Hold the migration for the next minor.
+      See docs/releasing.md, "Patch releases and backports".
+      """)
+    end
 
     Mix.raise("""
     kiln.migrations.check: #{length(findings)} problem(s) in #{length(files)} migration(s).
@@ -523,7 +591,8 @@ defmodule Mix.Tasks.Kiln.Migrations.Check do
         {markers, marker_errors} =
           markers(comments, file, Keyword.get(opts, :version, Version.parse!("0.0.0")))
 
-        apply_markers(raw, markers, units, file) ++ marker_errors ++ pins
+        apply_markers(raw, markers, units, file, Keyword.get(opts, :patch, false)) ++
+          marker_errors ++ pins
 
       :error ->
         [%{file: file, line: 1, rule: :unparseable, message: "the migration does not parse"}]
@@ -1311,7 +1380,10 @@ defmodule Mix.Tasks.Kiln.Migrations.Check do
     }
   end
 
-  defp apply_markers(findings, markers, units, file) do
+  # `patch?`: a contract marker excuses nothing in a patch release. What it
+  # would have excused is kept, under a rule of its own, so the report says
+  # the marker was seen and why it did not count.
+  defp apply_markers(findings, markers, units, file, patch?) do
     bound =
       Enum.map(markers, fn {:marker, kind, line} ->
         unit =
@@ -1323,10 +1395,7 @@ defmodule Mix.Tasks.Kiln.Migrations.Check do
         {kind, line, unit}
       end)
 
-    remaining =
-      Enum.reject(findings, fn f ->
-        Enum.any?(bound, fn {kind, _line, unit} -> covers?(kind, unit, f) end)
-      end)
+    remaining = Enum.flat_map(findings, &excuse(&1, bound, patch?))
 
     unused =
       for {kind, line, unit} <- bound, not Enum.any?(findings, &covers?(kind, unit, &1)) do
@@ -1341,6 +1410,26 @@ defmodule Mix.Tasks.Kiln.Migrations.Check do
       end
 
     remaining ++ unused
+  end
+
+  # What is left of one finding once the markers are applied.
+  defp excuse(finding, bound, patch?) do
+    case Enum.find(bound, fn {kind, _line, unit} -> covers?(kind, unit, finding) end) do
+      nil -> [finding]
+      {:contract, _line, _unit} when patch? -> [contract_in_patch(finding)]
+      _excused -> []
+    end
+  end
+
+  defp contract_in_patch(finding) do
+    %{
+      finding
+      | rule: :contract_in_patch,
+        message:
+          finding.message <>
+            " (kiln:contract-ok does not excuse this in a patch release; " <>
+            "it waits for the next minor)"
+    }
   end
 
   defp covers?(_kind, nil, _finding), do: false

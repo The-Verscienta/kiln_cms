@@ -98,7 +98,7 @@ defmodule KilnCMS.Scripts.PublishGateTest do
     test "publishes only behind the gate, which waits for the audit", %{workflow: workflow} do
       jobs = workflow["jobs"]
 
-      assert Map.keys(jobs) |> Enum.sort() == ["audit", "gate", "image"]
+      assert Map.keys(jobs) |> Enum.sort() == ["audit", "gate", "image", "manifest"]
       assert jobs["audit"]["uses"] == "./.github/workflows/dependency-audit.yml"
       assert jobs["audit"]["with"] == %{"scope" => "shipped"}
 
@@ -106,8 +106,10 @@ defmodule KilnCMS.Scripts.PublishGateTest do
       assert [_checkout, %{"run" => run}] = jobs["gate"]["steps"]
       assert run =~ "scripts/release/publish_gate.sh"
 
-      assert jobs["image"]["needs"] == "gate"
-      assert jobs["image"]["if"] == "${{ !cancelled() && needs.gate.result == 'success' }}"
+      assert jobs["image"]["needs"] == ["gate", "manifest"]
+
+      assert jobs["image"]["if"] ==
+               "${{ !cancelled() && needs.gate.result == 'success' && needs.manifest.result == 'success' }}"
     end
 
     # "Re-run failed jobs" on `image` alone would reuse an old green audit.

@@ -967,6 +967,15 @@ What this does not tell you:
 
 A fork verifies against its own repository and workflow path.
 
+From the release after 1.18.1 the image carries a second statement, the
+release manifest, which says whether the release is a security fix and
+what an updater may do with it. Add `--predicate-type
+https://kilncms.dev/attestations/release-manifest/v1` to the command to
+verify and read it ([The release manifest](releasing.md#the-release-manifest)).
+A release the maintainers withdrew carries a third, with the predicate type
+`https://kilncms.dev/attestations/release-withdrawal/v1`
+([Withdrawing a release](releasing.md#withdrawing-a-release)).
+
 Why this exists, and what will read it: [ADR 0121](decisions/0121-a-running-kiln-only-asks-for-an-upgrade-and-an-updater-outside-it-verifies-the-signed-release-and-swaps-the-image.md).
 
 ## Upgrading a deployment
