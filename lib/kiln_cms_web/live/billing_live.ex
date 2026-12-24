@@ -509,7 +509,7 @@ defmodule KilnCMSWeb.BillingLive do
                 class="btn btn-danger btn-sm disabled:opacity-40"
                 data-confirm={
                   gettext(
-                    "Disconnect the payment provider? No new memberships can be sold until you reconnect."
+                    "Disconnect the payment provider? No new memberships can be sold until you reconnect. The stored keys are deleted for good."
                   )
                 }
               >

@@ -78,6 +78,12 @@ Every summary line below that was shortened links to its own entry there.
 - **Upgrade with your media volumes mounted; a media volume that every deploy empties must become one that lasts, or uploads fail after each deploy.**
   With your own Oban `queues:` list, `media_maintenance` must be in it. One migration, which only adds a table.
   ([#4024](https://github.com/The-Verscienta/kiln_cms/issues/4024) · [long form](docs/changelog/unreleased.md#media-storage-markers-upgrade))
+- **Check API clients that treat not-found on a write as "gone".**
+  A content update or workflow call that loses a race now answers `409` `conflict` (GraphQL code `conflict`): read the record again and retry.
+  ([#4030](https://github.com/The-Verscienta/kiln_cms/issues/4030) · [long form](docs/changelog/unreleased.md#api-write-conflict-upgrade))
+- **An overlay with its own dependencies needs an up-to-date `config/project.lock` to build its image.**
+  If you ship `config/project_deps.exs`, run `mix deps.get` in the core checkout and commit the lock before you rebuild.
+  ([#3910](https://github.com/The-Verscienta/kiln_cms/issues/3910) · [long form](docs/changelog/unreleased.md#project-lock-check-upgrade))
 
 ### Added
 
@@ -97,6 +103,8 @@ Every summary line below that was shortened links to its own entry there.
   ([#3803](https://github.com/The-Verscienta/kiln_cms/issues/3803) · [long form](docs/changelog/unreleased.md#breached-password-hint-settings-setup))
 - **The security log records who downloaded form entries, a governance trail or the content health list.**
   ([#3816](https://github.com/The-Verscienta/kiln_cms/issues/3816) · [long form](docs/changelog/unreleased.md#form-entry-and-governance-export-events))
+- **The personal-data export names the custom role on each site membership.**
+  ([#3033](https://github.com/The-Verscienta/kiln_cms/issues/3033) · [long form](docs/changelog/unreleased.md#data-export-custom-role))
 
 ### Changed
 
@@ -135,6 +143,9 @@ Every summary line below that was shortened links to its own entry there.
 - **An edit after which a backup plugin can't tell where its destination writes is refused.**
   Add a new destination instead.
   ([#3864](https://github.com/The-Verscienta/kiln_cms/issues/3864) · [long form](docs/changelog/unreleased.md#plugin-location-untold-edit))
+- **A JSON:API or GraphQL write that loses a race to another write answers `409` / `conflict` instead of not-found.**
+  The error carries the record's current version and state. A trashed record is still not-found.
+  ([#4030](https://github.com/The-Verscienta/kiln_cms/issues/4030) · [long form](docs/changelog/unreleased.md#api-write-conflict))
 
 ### Fixed
 
@@ -256,6 +267,20 @@ Every summary line below that was shortened links to its own entry there.
 - **`POST /api/security/plugin-health/check` answers `503` when the server couldn't start a check.**
   It used to say a check was running.
   ([#3863](https://github.com/The-Verscienta/kiln_cms/issues/3863) · [long form](docs/changelog/unreleased.md#plugin-check-busy))
+- **A page or setting read just after a save is cached the first time.**
+  The node that made the save cleared its cache twice, and the second clear threw away what had just been read.
+  ([#3695](https://github.com/The-Verscienta/kiln_cms/issues/3695) · [long form](docs/changelog/unreleased.md#own-cache-bust))
+- **A count of what a field type change would lose stops at its 10-minute limit.**
+  The database statement could be started again, up to three more times, each with the full limit.
+  ([#3881](https://github.com/The-Verscienta/kiln_cms/issues/3881) · [long form](docs/changelog/unreleased.md#timed-out-statement-not-resent))
+- **Refused payment webhooks are logged when the billing keys can't be read, and Disconnect is offered then.**
+  ([#4035](https://github.com/The-Verscienta/kiln_cms/issues/4035) · [long form](docs/changelog/unreleased.md#billing-webhook-unreadable-keys))
+
+### Security
+
+- **A release image isn't published while its dependency audit fails, and the audit runs every night.**
+  It covers every Mix and npm lockfile; npm install scripts are off, and every GitHub Action is pinned to a commit.
+  ([#3908](https://github.com/The-Verscienta/kiln_cms/issues/3908) · [#3910](https://github.com/The-Verscienta/kiln_cms/issues/3910) · [#3911](https://github.com/The-Verscienta/kiln_cms/issues/3911) · [long form](docs/changelog/unreleased.md#dependency-audit-release-gate))
 
 ## [1.18.1] - 2026-12-23
 

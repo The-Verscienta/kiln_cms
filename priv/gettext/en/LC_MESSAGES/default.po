@@ -10604,7 +10604,7 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/billing_live.ex
 #, elixir-autogen, elixir-format
-msgid "Disconnect the payment provider? No new memberships can be sold until you reconnect."
+msgid "Disconnect the payment provider? No new memberships can be sold until you reconnect. The stored keys are deleted for good."
 msgstr ""
 
 #: lib/kiln_cms_web/components/content_editor/reverse_field.ex

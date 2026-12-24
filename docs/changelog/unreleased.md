@@ -33,6 +33,14 @@ carries the reasoning.
 
 - **Upgrade with your media volumes mounted (#4024).** Within an hour Kiln marks them, and from then on refuses uploads while one is away. If a deploy empties your media volume each time (a Kubernetes `emptyDir`, a tmpfs, an anonymous Docker volume), move media to a volume that lasts, or uploads fail after each deploy. On S3, keep lifecycle rules from expiring `kiln-store-marker` in the private bucket. When you move to another bucket, turn the held-upload reaper off from before the first sync until after the last one ([Bucket markers](../media-pipeline.md#bucket-markers)). A deployment with its own `queues:` list needs `media_maintenance`, which now also runs the held-upload reaper.
 
+<a id="api-write-conflict-upgrade"></a>
+
+- **Check API clients that treat not-found on a write as "gone" (#4030).** If a client deletes its copy, or creates the record again, when an update answers `404` / `not_found`, a lost race no longer lands there. Handle `409` / `conflict` as "read the record again and retry". With `Idempotency-Key`, JSON:API runs the same key again, because a 409 is not stored. GraphQL needs a new key, because its conflict is an HTTP 200, which is stored and replayed.
+
+<a id="project-lock-check-upgrade"></a>
+
+- **An overlay with its own dependencies needs an up-to-date `config/project.lock` to build its image (#3910).** The image build now runs `mix deps.get --check-locked`, so it fails with "Your mix.lock is out of date" instead of choosing versions during the build. If you ship `config/project_deps.exs`, run `mix deps.get` in the core checkout and commit `config/project.lock` in your overlay before you rebuild. A build with a `project_deps.exs` and no `project.lock` still resolves versions as before. Without a `project_deps.exs` there is nothing to do, unless you changed the core's `mix.exs` without its lock.
+
 ## Added
 
 <a id="backup-setup-encryption-step"></a>
@@ -75,6 +83,10 @@ carries the reasoning.
   - **Form entries exported** (`form_entries_exported`): who, which form, the status filter, how many entries were sent, and whether the browser stayed to the end.
   - **Governance trail exported** (`governance_exported`): who, the content item and the format, for a JSON or CSV trail. A download of the content health list is recorded with the number of items.
   - Never what a file said. Refused downloads and `HEAD` requests record nothing. Neither raises a security alert. No migration. After a rollback, the older release lists the new events as "Unrecognized event". See [The security log](../security-events.md#what-is-recorded).
+
+<a id="data-export-custom-role"></a>
+
+- **The personal-data export names the custom role on each site membership (#3033).** Each entry under `site_memberships` in **Export my data** has a new `custom_role`: the role's name, or `null` when the membership has none. The role's description and grants are not included. People still can't read roles; the export reads only the names of the roles on the person's own memberships. See [Access / portability](../data-flows.md#access--portability-gdpr-art-1520).
 
 ## Changed
 
@@ -138,6 +150,14 @@ carries the reasoning.
 <a id="plugin-location-untold-edit"></a>
 
 - **An edit after which a backup plugin can't tell where its destination writes is refused (#3864).** Blanking a setting the plugin needed used to turn off the rule that a destination can't be moved. A destination whose saved settings already don't tell can still be edited.
+
+<a id="api-write-conflict"></a>
+
+- **A JSON:API or GraphQL write that loses a race to another write answers a conflict instead of not-found (#4030).** The server reads a record and then writes it. When someone saved, published, unpublished or archived it in between, nothing was written, but the client got a `404` `not_found` for a record that was still there. JSON:API now answers `409` with code `conflict`, and GraphQL an error with that code. `meta` (or `vars`) holds the record's current `etag`, `lock_version`, `state` and `current_state`.
+  - It covers updates and the submit, return, publish and unpublish calls of every content type. A publish that meets a mere save still succeeds.
+  - A record that was trashed or deleted meanwhile, or that the caller can no longer read, is still not-found. A failed `If-Match` or `expectedLockVersion` is still `precondition_failed`.
+  - GraphQL's `add*References`, `remove*References` and `move*Reference` answered `invalid_state_transition` in this case. They now answer `conflict` or `not_found` too.
+  - An overlay's own API-routed action keeps answering not-found unless it declares `KilnCMS.CMS.Changes.ReportWriteConflict` ([overlay contract](../overlay-contract.md)).
 
 ## Fixed
 
@@ -377,3 +397,28 @@ carries the reasoning.
 
 - **`POST /api/security/plugin-health/check` answers `503` when the server couldn't start a check (#3863).** With no free background task it answered `202` `in_flight`, and a monitor polled for a check that never ran. It now answers `temporarily_unavailable` with `retry-after: 5`, and the attempt doesn't use up the once-a-minute limit.
 
+<a id="own-cache-bust"></a>
+
+- **A page or setting read just after a save is cached the first time (#3695).** A save clears its cached values on its own node and tells the other nodes to do the same. The message also came back to the node that sent it, which cleared them again a moment later and refused to store anything read in between, so the next request read the database once more. That node now ignores its own message. It still acts on it if the first clear ran inside a transaction or couldn't be recorded. Other nodes behave as before, and a cluster can run old and new releases together.
+  - **Old addresses.** A sitemap, news sitemap, feed, calendar or `llms.txt` requested while a site's slug or domain was being changed could be cached with the old address for up to five minutes. It is now served once and not stored.
+  - **Metrics.** Expect `kiln_cms.cache.fill_discarded.count` with `reason="busted"` to drop on nodes that take writes.
+
+<a id="timed-out-statement-not-resent"></a>
+
+- **A count of what a field type change would lose stops at its 10-minute limit (#3881).** The connection pool ends a statement that runs out of time by closing its connection. Now and then the caller saw only the closed connection, took it for a lost one, and sent the statement again: up to three more times, each with the full 10 minutes. Every statement under `KilnCMS.Repo.with_timeout/2` is now sent once. The reason shown was right before and hasn't changed. In return, these statements fail, instead of moving to another connection, when the database had already closed the one they were given.
+
+<a id="billing-webhook-unreadable-keys"></a>
+
+- **Refused payment webhooks are logged when the billing keys can't be read, and Disconnect is offered then (#4035).** When a billing secret was set up but unreadable, for example after a `SECRET_KEY_BASE` change or with a variable gone, the webhook endpoint answered the provider `404` and logged nothing. It still answers `404`, and now logs a warning that names the secret and the reason, never the key: when the reason changes, then about once a day per node. The billing sweep's warning (#3992) is limited separately, so requests to the public endpoint can't silence it. On `/editor/billing`, **Disconnect** was hidden unless both secrets could be read; it now shows whenever either is set up. It also clears a secret another admin stored after the page was opened, which used to stay in place. Disconnect deletes the stored secrets for good, so after a `SECRET_KEY_BASE` change follow the [rotation procedure](../secrets-rotation.md#secret_key_base) instead. See [When the reconcile cannot read its credentials](../memberships.md#when-the-reconcile-cannot-read-its-credentials).
+
+## Security
+
+<a id="dependency-audit-release-gate"></a>
+
+- **A release image isn't published while its dependency audit fails, and the audit runs every night (#3908, #3910, #3911).** The audit ran only when someone pushed, and nothing stopped a release while it was red.
+  - **Coverage.** Every `mix.lock` in the repository is checked against two advisory databases, and every `package-lock.json` with `npm audit` for high and critical advisories. Before, two of the five Mix lockfiles were checked and no npm one.
+  - **Nightly.** A run on `main` keeps one issue open while the audit fails and closes it when it passes.
+  - **Releases.** The release workflow audits the root `mix.lock` and the production dependencies in `assets/` on the tagged commit, and publishes no image when that fails. A maintainer can override it with a stated reason, which the run records. On a pull request the audit still only reports.
+  - **Installs.** CI and the image build hold to the committed lockfiles, and npm runs no install scripts.
+  - **npm advisories.** Dependabot groups its pull requests for them, and opens no routine npm updates.
+  - **Actions.** Every GitHub Action, GitHub's own included, is pinned to a commit, and a test fails on one that isn't.

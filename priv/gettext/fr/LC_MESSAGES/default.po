@@ -10604,8 +10604,8 @@ msgstr "Délier %{title}"
 
 #: lib/kiln_cms_web/live/billing_live.ex
 #, elixir-autogen, elixir-format
-msgid "Disconnect the payment provider? No new memberships can be sold until you reconnect."
-msgstr "Déconnecter le prestataire de paiement ? Aucun nouvel abonnement ne pourra être vendu avant une reconnexion."
+msgid "Disconnect the payment provider? No new memberships can be sold until you reconnect. The stored keys are deleted for good."
+msgstr "Déconnecter le prestataire de paiement ? Aucun nouvel abonnement ne pourra être vendu avant une reconnexion. Les clés enregistrées sont supprimées définitivement."
 
 #: lib/kiln_cms_web/components/content_editor/reverse_field.ex
 #, elixir-autogen, elixir-format
