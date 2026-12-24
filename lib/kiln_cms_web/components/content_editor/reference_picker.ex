@@ -91,10 +91,11 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
   A choice or a removal the server refuses changes nothing, and the picker
   shows the reason under the dropdown, in the one place a screen reader hears
   it from too (`refuse/2`, `refusal_text/1`): the record in the field has a
-  card that is unsaved, failed its save, can't be changed or is out of date; the chosen record is full or no longer offered; or the field
-  itself can't be changed (which the editor, not the picker, may find:
-  `refused:`). It goes with the next change of the value, or once that card is
-  no longer in the state it named.
+  card that is unsaved, failed its save, can't be changed or is out of date;
+  the chosen record is full or no longer offered; or the field itself can't be
+  changed (which the editor, not the picker, may find: `refused:`). It goes
+  with the next change of the value, or once that card is no longer in the
+  state it named.
 
   ## Thumbnails (#3223)
 

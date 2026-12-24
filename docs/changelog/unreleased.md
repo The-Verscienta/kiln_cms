@@ -62,6 +62,10 @@ carries the reasoning.
 
 - **Run `mix ash.migrate` (`site_registration.registration_closed`, `NOT NULL DEFAULT false`), and have site admins close registration only once every node runs this release.** The migration only adds the column, and nothing changes for any site until an admin ticks **Close registration on this site** on **Registrations**. An older node does not read the column, so during a rolling deploy it still takes sign-ups on a closed site, still gives first memberships through the site's own single sign-on, and still confirms accounts that signed up earlier. Rolling back is safe for the data: the older release ignores the column. It also reopens every site that was closed, for as long as it runs. A site that must stay closed across a rollback needs the deployment-wide switch (`config :kiln_cms, :registration_enabled, false`, a rebuild) until you upgrade again.
 
+<a id="plugin-callbacks-deadline-upgrade"></a>
+
+- **Check your backup destination plugins answer at once (#4043).** An adapter whose `kind/0` or `fields/0` takes more than a second can't have destinations added or their settings changed, and one whose `kind/0` or plugin list does isn't sent to either. An adapter whose `supports/0` is late, raises or answers something other than a list is still sent to, but isn't pruned, and now shows a retention notice where it used to be treated as unable to prune. A plugin whose list or `kind/0` is missing also stops pruning on the destinations of plugins registered after it. Run `mix kiln.plugins.doctor` before you deploy. No migration and no environment variable.
+
 ## Added
 
 <a id="release-image-provenance"></a>
@@ -153,6 +157,10 @@ carries the reasoning.
 
 - **The personal-data export names the custom role on each site membership (#3033).** Each entry under `site_memberships` in **Export my data** has a new `custom_role`: the role's name, or `null` when the membership has none. The role's description and grants are not included. People still can't read roles; the export reads only the names of the roles on the person's own memberships. See *Access / portability* in [data-flows.md](../data-flows.md).
 
+<a id="malware-scanner"></a>
+
+- **A malware scanner, ahead of file uploads on forms** (part of #2263). `KilnCMS.AntiVirus` sends a file to the operator's ClamAV daemon over TCP or a Unix socket. Nothing in Kiln calls it yet. A file is clean only when all of it was sent and the daemon answered exactly `stream: OK`; not configured, down, slow, busy, over a limit, a cut or unknown answer and a crash all refuse it. One deadline (`CLAMAV_TIMEOUT_MS`, 30 seconds) covers the whole scan, and at most 4 run at once on a node. `CLAMAV_HOST` and `CLAMAV_SOCKET` together are refused, not resolved. Security posture has a new **Malware scanner** line: not applicable until a scanner is set up, then Review when it doesn't answer or its signatures are more than 7 days old. The compose files have an `antivirus` profile, which needs 3 to 4 GB of memory. `clamd` has no password and no encryption, and by default answers `OK` for files it gave up on: keep it on a private network and set the `clamd.conf` options in the environment variables guide.
+
 ## Changed
 
 <a id="crawler-resolver-health"></a>
@@ -227,6 +235,10 @@ carries the reasoning.
 <a id="restore-leaves-out"></a>
 
 - **Restoring a version brings back everything it can and lists what it left out (#3995).** One value a field could no longer hold used to refuse the whole restore. The value is now converted where changing the field's type would convert it, and left out otherwise; the rest is restored. The preview lists what can't come back and why, under *These values can't be brought back*, and the message after the restore names the fields. This covers options since removed, media, documents and people that no longer exist, unique values another record has taken, and a category or featured image that is gone. In a list or a group only the part that doesn't fit is missing. A required field can be blank after a restore; the next save asks for it. **Publish changes** still refuses such a value. `POST /api/content/:type/:id/revisions/:version_id/restore` answers with `left_out`, one entry per field with `field`, `reason` and `message`, and `[]` when everything came back. A release rollback lands the same way and logs the fields it left out.
+
+<a id="entry-type-held-by-the-tree"></a>
+
+- **An entry's type is held by its place in the content tree (#4028).** Sending another `type_definition_id` for an entry of an admin-defined type used to leave it under a parent of the old type, and its children under it. It is now refused, with an error on `type_definition_id` (a `400` over JSON:API), while the entry has a parent or documents beneath it. Documents in the trash count: an admin restores and moves them, or deletes them permanently. A move made at the same moment as a change of type is refused too. **If a script changes the type of nested entries, move them to the top level in the editor first.** Pairs of two types from before this release stay as they are, can be edited, and can be moved to the top level. No migration. See [Change the type of an entry](../extending-content.md#change-the-type-of-an-entry).
 
 ## Fixed
 
@@ -483,6 +495,29 @@ carries the reasoning.
 <a id="restore-keeps-unsaved"></a>
 
 - **Restoring a version no longer drops unsaved text and settings (#3969).** The editor saves text that is waiting for autosave before it shows the preview, and again before it restores, so the text is in the history. If it can't be saved, nothing is restored. Unsaved settings on a live document stay on screen, unless the version would change settings: the editor then asks you to save them first. **Reload latest** now says that unsaved changes to related records are kept, and the message about a related record that couldn't be saved names the field it is in.
+
+<a id="rename-copies-account-grants"></a>
+
+- **A field rename keeps grants set on the account (#3903).** Field grants set on an account apply on every site where the membership and its custom role have none for the type. A rename left them on the old name when the account belonged to several sites, or when the field was on a site other than the default one, so the editor could no longer edit the renamed field, or see it if it was private. Kiln now writes the account's list for that type, with the new name, onto the membership of the field's site, in the rename's own transaction.
+  - **The copy stays.** It shows as the member's own list on the Team page, and later changes to the account's or the role's list for that type no longer reach that member. Set the type to **Inherit** to undo it.
+  - **Open pages.** A member's open pages use the new name within seconds. An account with no membership on any site is reconnected once, without signing in again.
+  - Grants left behind by an earlier rename are not repaired: set them again on the Team page. No migration. See [A field rename can copy account grants onto a membership](../granular-rbac.md#a-field-rename-can-copy-account-grants-onto-a-membership).
+
+<a id="refused-choice-says-why"></a>
+
+- **A refused choice in a reference field says why, under the field (#4033, #4044).** Choosing another record in a dropdown could be refused, and the dropdown went back with the reason given only to screen readers, or not at all. The reason now shows under the dropdown, in the console's language, and is announced once.
+  - **What it tells you.** The current record's card has unsaved edits, failed a check, couldn't be saved, may not be changed or is out of date; the record you chose is full or no longer available; or the field itself can't be changed. Removing a record whose card has unsaved edits says so in the same place.
+  - **When it goes.** When a later choice goes through, or the card is saved, discarded or reloaded.
+  - **Dropdown.** It also goes back to its record when the one you chose was full or gone. Before, it kept showing the refused one, though the field was unchanged.
+  - **Role changes.** Text typed in a card is no longer dropped by the next choice when your role ended and the record had changed meanwhile.
+
+<a id="plugin-callbacks-deadline"></a>
+
+- **A backup destination plugin that blocks or crashes no longer holds up a backup, a save or the Destinations tab (#4043).** #3864 put a deadline on `location/1` only. `backup_destinations/0`, `kind/0`, `label/0`, `fields/0` and `supports/0` still ran in Kiln's own process with no limit, and a crash in `supports/0` read as "can't list and delete", which cleared the destination's retention notice. They now run in processes of their own, all at once, with a second for the plugins' lists and another for their adapters, once per page, save or destination step. A missing answer is its own answer: retention is skipped (`plugin_unanswered`), nothing is listed, deleted or marked pruned, and a save that needs the answer is refused. A backup asks again after its uploads, before it deletes. The Destinations tab names the plugin and the callback, and a destination whose settings can't be read can still be renamed, disabled or have pruning turned off. Kiln's own kinds ask no plugin.
+
+<a id="webdav-unlisted-folder"></a>
+
+- **A WebDAV destination no longer creates a second folder that looks like the first (#4040).** Servers can hold `Société` in either of two Unicode forms. When the folder wasn't there as Kiln stores it and its parent couldn't be listed, Kiln created it, possibly beside the real one. It now creates nothing and says to let the account list the parent folder, as SFTP destinations have since #3766. Paths of plain ASCII letters, and folders found as stored, need no list access.
 
 ## Security
 
