@@ -40,8 +40,9 @@ defmodule KilnCMS.Search.TermEvidence do
 
   Three reads at most, and only when the keyword leg came back empty — a
   keyword hit means every term is in the vocabulary, so there is nothing to
-  judge: one `exists` aggregate for every term's three judgements, then, for
-  a typo, one read of up to `@correction_rows` names near its terms.
+  judge: the query's terms (`terms/2`, which a sweep's sections share), one
+  `exists` aggregate for every term's three judgements, then, for a typo, one
+  read of up to `@correction_rows` names near its terms.
   """
 
   require Ash.Query
@@ -72,6 +73,9 @@ defmodule KilnCMS.Search.TermEvidence do
           evidenced: MapSet.t(String.t()),
           names: MapSet.t(String.t())
         }
+
+  @typedoc "One term of a query, as `terms/2` returns it."
+  @type query_term :: %{word: String.t(), tsquery: String.t()}
 
   @typedoc "The gate's settings, as `KilnCMS.Search.term_gate/0` returns them."
   @type gate :: %{
@@ -107,10 +111,14 @@ defmodule KilnCMS.Search.TermEvidence do
   @doc """
   Judges `query` against `resource`'s vocabulary in `locale` — see the
   moduledoc. `gate` is `KilnCMS.Search.term_gate/0`'s map.
+
+  `terms` is `terms/2`'s answer for the same query and locale, from a caller
+  that judges several sections and reads it once; `nil` reads it here. It holds
+  nothing of the section or the caller, only the query's own words.
   """
-  @spec assess(module(), String.t(), String.t(), keyword(), gate()) :: t()
-  def assess(resource, query, locale, read_opts, gate) do
-    case terms(query, locale) do
+  @spec assess(module(), String.t(), String.t(), keyword(), gate(), [query_term()] | nil) :: t()
+  def assess(resource, query, locale, read_opts, gate, terms \\ nil) do
+    case terms || terms(query, locale) do
       [] -> %__MODULE__{}
       terms when length(terms) > @max_terms -> %__MODULE__{terms: Enum.map(terms, & &1.word)}
       terms -> judge(resource, locale, terms, read_opts, gate)
@@ -122,7 +130,7 @@ defmodule KilnCMS.Search.TermEvidence do
   folded, with the tsquery text its exact match uses — the last one as a
   prefix, as the keyword legs match it.
   """
-  @spec terms(String.t(), String.t()) :: [%{word: String.t(), tsquery: String.t()}]
+  @spec terms(String.t(), String.t()) :: [query_term()]
   def terms(query, locale) do
     case words(query) do
       [] ->
