@@ -20,9 +20,10 @@ defmodule KilnCMS.CMS.Validations.ReferenceSelection do
   **private**, or retyping it to a type with no equality, is refused while any
   reference definition's `selection` names it, because a filter on a value the
   picking editor cannot read would let them infer it from which candidates
-  appear. Destroying or renaming a named field is *not* guarded: the evaluator
-  ignores a condition whose field is gone, so the filter stays inert rather than
-  turning every save into an error.
+  appear. Renaming a named field needs no guard: the condition moves to the new
+  name with it (`KilnCMS.CMS.Changes.RenameFieldReferences`). Destroying one is
+  *not* guarded: the evaluator ignores a condition whose field is gone, so the
+  filter stays inert rather than turning every save into an error.
 
   Tags and categories work on dynamic (`Entry`) types as on compiled ones: the
   entry tier has the same `tags` and `category` relationships.

@@ -27,7 +27,11 @@ carries the reasoning.
 
 - **Check that held uploads can still be published (#4020).** Before the private copy of an audio or video upload, or of an item made public again, is deleted, its public copy is now read back.
   - **S3:** the credentials must be able to read the public bucket, not only write to it. If they can't, held uploads stay held and making a restricted item public is refused.
-  - **Local storage:** a public media directory that is empty although the library has items holds new audio and video uploads. That happens with a database restored without its media, a move from S3 without its files, or `KILN_MEDIA_ROOT` left unset across an upgrade. Put the files back, or put any file whose name doesn't start with a dot in the directory.
+  - **Local storage:** a public media directory that is empty although the library has items holds new audio and video uploads. That happens with a database restored without its media, a move from S3 without its files, or `KILN_MEDIA_ROOT` left unset across an upgrade. Put the files back. If they are gone for good, run `bin/kiln_cms rpc 'KilnCMS.Release.trust_media_storage(:public)'` for a directory on a volume ([Volume markers](../media-pipeline.md#volume-markers)); in a directory that isn't on one, put any file whose name doesn't start with a dot.
+
+<a id="media-storage-markers-upgrade"></a>
+
+- **Upgrade with your media volumes mounted (#4024).** Within an hour Kiln marks them, and from then on refuses uploads while one is away. If a deploy empties your media volume each time (a Kubernetes `emptyDir`, a tmpfs, an anonymous Docker volume), move media to a volume that lasts, or uploads fail after each deploy. On S3, keep lifecycle rules from expiring `kiln-store-marker` in the private bucket. When you move to another bucket, turn the held-upload reaper off from before the first sync until after the last one ([Bucket markers](../media-pipeline.md#bucket-markers)). A deployment with its own `queues:` list needs `media_maintenance`, which now also runs the held-upload reaper.
 
 ## Added
 
@@ -94,6 +98,15 @@ carries the reasoning.
 <a id="search-name-fields-in-one-pass"></a>
 
 - **Search reads a record's flagged name fields in one pass (#3760).** The alias and compound legs of search used to read a record's `custom_fields` again for each field flagged as a name. They now test every flagged field in one pass. On 2,060 synthetic records with three flagged fields and about 47 KB of custom fields each, alias reads went from 33–77 ms to 28–59 ms. With very small custom fields the same reads take 1–3 ms longer. A search over several content types also splits the query into the term gate's words when the first type needs them and reuses them for the rest. Results and ranking are unchanged. No migration, no setting, nothing to index again.
+
+<a id="block-field-locks"></a>
+
+- **In the content editor, every text and number field of a block is reserved for the person typing in it (#4025).** Only a block's first text field was, so two people could type in the same citation, caption or FAQ answer without being told.
+  - **What you see.** While someone is in a field, it is read-only for others, with a ring and that person's name. Click it to take it over. Each field is held by itself, so two people can work in one block.
+  - **Which fields.** The text and number fields of every block type, each row of an FAQ, how-to, accordion or gallery, and the rows a plugin block declares with `item_keys:`. Not a block's choices and checkboxes, and not the fields of a block inside a column.
+  - **Markdown view.** It doesn't open while a colleague is in any of these fields. Before, only a block's first field or its rich text kept it closed.
+  - **Preview.** These fields now send what you type after a pause of 0.3 seconds, like the title, so an open preview follows a moment later.
+  - See [When you take over a field](../working-copy.md#when-you-take-over-a-field).
 
 ## Fixed
 
@@ -211,7 +224,7 @@ carries the reasoning.
   - **Archived types.** Renaming a field of an archived type moves its references too, so they are right when the type is restored.
   - **Team page.** Saving a role or member whose field grants changed since you clicked **Edit** is refused, and the form closes with a message. In code, `Accounts.update_role/3` and `Accounts.update_org_membership/3` return `Ash.Error.Changes.StaleRecord` in that case.
   - **Clearer message.** When what names the field can't be updated, the Fields page says that, instead of blaming the stored values. `KilnCMS.CMS.Errors.FieldValuesNotSynced` has a new `subject`, `:values` or `:references`.
-  - **Still not updated:** computed formulas, defaults that copy another field, and a reference field's selection filters. Also, a content type's own form opened before the rename can still write the old name back if you change that pattern in it (#4027).
+  - **Other fields that name the renamed one**, and content type forms opened before the rename, are covered by [the #4027 entry](#field-rename-carries-other-fields).
   - No migration. References left behind by an earlier rename are not repaired: edit the pattern or save the view again. See [Patterns follow a rename](../extending-content.md#patterns-follow-a-rename).
 
 <a id="entry-parent-of-its-own-type"></a>
@@ -252,6 +265,47 @@ carries the reasoning.
 <a id="console-errors-name-the-field"></a>
 
 - **Console error messages use the page's own field labels, translated (#3865).** A refused value on Accounts, Site SSO, Outgoing mail, Object storage, Branding, the form pages and the other settings pages used to be named in English from the attribute ("Granted role expires at: …"). It now shows the label the page shows, in the admin's language. A missing field reads "Port: is required." instead of "attribute port is required", and a refused action argument no longer repeats the value that was typed. French messages have a space before the colon.
+
+<a id="field-rename-carries-other-fields"></a>
+
+- **Renaming a custom field now also updates the other fields that name it (#4027).** This works for dynamic and compiled types, in the same transaction as the rename.
+  - **What follows:** the formulas of the same type's computed fields, the defaults of the same type's fields that copy the renamed one, and the conditions on it in the selection of any reference field on the site. Before, the formula read the field as empty, the default copied nothing and the condition stopped narrowing. A field that copied the renamed one also couldn't be saved until its default was corrected.
+  - **A formula that gets too long refuses the rename.** The limit is 2,000 characters. The error on the name says which field's formula it is, and nothing is changed.
+  - **A form opened before the rename.** Saving it is refused if you edited a pattern, formula, copied default or selection that already named the field, or renamed the same field again. The form closes and the page asks you to open it again. The same happens if another admin changed that setting meanwhile; before, your save overwrote theirs. Edits of other settings, such as the label, still save.
+  - **Not caught:** an old form in which you name the old field for the first time. It can save, and the old name then reads as empty.
+  - **In code,** `CMS.update_type_definition/3` and `CMS.update_field_definition/3` now return `Ash.Error.Changes.StaleRecord` when the struct you pass is out of date in a setting the call changes. For a content type these are `slug_pattern`, `alias_pattern`, `title_template`, `seo_title_pattern` and `seo_description_pattern`. For a field they are `name`, `compute`, `default_field` and `selection`. Scripts that make several such updates should pass on the struct each call returns, or read the record again.
+  - **Not updated:** the names in the site's safety fields. Tick the field again under **Content model → Safety fields**. A public field's copied default doesn't follow onto a private field.
+  - No migration. References broken by a rename in an earlier release are not repaired: correct them by hand. See [Patterns follow a rename](../extending-content.md#patterns-follow-a-rename).
+
+<a id="media-storage-markers"></a>
+
+- **Kiln knows its own media volume and private bucket (#4024, #4021).** With local storage, a file uploaded while the media volume wasn't mounted went into the bare mount point and disappeared once the volume was back. With S3, a private bucket setting that named another existing bucket made held audio and video uploads read as gone, and they were deleted from the media library after 24 hours.
+  - **Volumes.** The hourly media sweep puts a small `.kiln-volume` file in each media directory that is on a mounted volume. While that volume is away, uploads are refused, held uploads stay held, and an item can't be moved between public and restricted. Everything goes on by itself once it is mounted. A directory that isn't on a volume of its own is never marked, and refuses uploads only if a volume was marked there before.
+  - **Buckets.** Kiln leaves a `kiln-store-marker` object in the private bucket. A held upload counts as gone only if that marker is there and is older than the upload.
+  - **Files gone for good?** Run `bin/kiln_cms rpc 'KilnCMS.Release.trust_media_storage(:public)'`, and the same with `:private`.
+  - **Held uploads that keep failing** are tried again less and less often, down to about once a week instead of once a day (#4021).
+  - **Held uploads whose file is gone, in a directory that isn't a volume,** are now kept until you delete them, with a log line that says so.
+  - One migration adds the table `storage_markers`. No new setting. Rolling back is safe: the older release ignores the table and the marker files.
+  - Guide: [Volume markers](../media-pipeline.md#volume-markers).
+
+<a id="embed-tab-inactive-form"></a>
+
+- **The Embed tab says what an inactive form's embed really shows (#3984).** It always said the embed shows "Form not found", even for a form with a **Message while closed**, whose embed shows that message. It now says which of the two visitors get.
+
+<a id="indexnow-dropped-batch"></a>
+
+- **The IndexNow page says when a refused batch was dropped (#3986).** When the search engine refuses a batch for good (HTTP 400 or 422, for example), Kiln drops its URLs, because sending them again can't succeed. The page showed only the error. It now also says how many URLs were dropped, that they won't be sent again, and that a page is queued again when it next changes. What is sent and dropped is unchanged.
+
+<a id="reload-latest-clears-message"></a>
+
+- **In the content editor, Reload latest also takes away the message that came with the conflict (#4025).** *This content changed elsewhere* stayed after the reload and moved back to the top right once the banner was gone, although there was nothing left to reload.
+
+<a id="erasure-names-the-failed-step"></a>
+
+- **A failed account erasure names the step, quotes no data, and always returns an error (#4018).** When erasing an account failed on a database error, the Accounts page and several log lines could show the database's own message, which quotes the failing row: an email address, or a payment provider's id. Both now show the step that failed and the kind of error, and nothing from the row. The log line starts `account erasure failed at step`. The erasure backfill's messages end with the kind of error in the same way.
+  - **Every failed step comes back as an error.** Some failures used to leave `Accounts.anonymize_user/2` as an exception. It now returns `{:error, _}` holding `KilnCMS.Accounts.Errors.ErasureFailed`, with the `step` and the `error` as text, and the erasure is rolled back. Code that matched the specific Ash error from a failed step should match this instead. Refusals, such as the last admin's, keep their own errors.
+  - **Rejecting a registration.** When the site erases rejected applicants and the erasure fails, the page says the account couldn't be erased and the registration is still waiting. In a bulk run that row is counted as one that couldn't be erased, and the run goes on.
+  - The steps are listed in [When an erasure fails](../data-flows.md#when-an-erasure-fails).
 
 <a id="drag-survives-page-updates"></a>
 

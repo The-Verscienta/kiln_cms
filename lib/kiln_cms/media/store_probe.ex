@@ -7,13 +7,13 @@ defmodule KilnCMS.Media.StoreProbe do
   which enqueues nothing for a store that is away, and
   `KilnCMS.Media.QuarantineReaper`, which deletes nothing from one.
 
-  And for the two that move a file from private to public storage and then
-  delete the private one (#4020): `public_dir_ready/1` before the public copy
-  is stored, and `confirm_public/3` after.
+  And for the callers that copy a file to an item's other store and then delete
+  the original (#4020, #4024): `public_dir_ready/1` and `private_dir_ready/1`
+  before the copy is stored, and `confirm_copy/4` after.
   """
 
   alias KilnCMS.{Media, Storage}
-  alias KilnCMS.Storage.Local
+  alias KilnCMS.Storage.{Local, LocalVolume}
 
   import Ecto.Query, only: [from: 2]
 
@@ -69,22 +69,42 @@ defmodule KilnCMS.Media.StoreProbe do
 
   @doc """
   Whether a public copy of `item` may be stored: `{:error, :public_volume_away}`
-  when the Local adapter's public directory looks like the mount point of a
-  volume that isn't mounted (#4020). A file stored there disappears behind the
-  volume once it is back.
+  when the Local adapter's public directory isn't the volume Kiln marked
+  (`KilnCMS.Storage.LocalVolume`), or nobody can say. A file stored there
+  disappears behind the volume once it is back.
 
-  A new installation's directory is empty too, and rightly. What tells them
+  With no marker recorded, a directory that looks like the mount point of a
+  volume that isn't mounted is refused too (#4020). A new installation's
+  directory is empty as well, and rightly. What tells them
   apart is the media library: with the directory empty, another row that says
   its file is in there means the files are elsewhere. Rows of every site count,
   as they share the directory, and trashed ones, which keep their files.
 
   Always `:ok` for an object store: it answers a store itself, or doesn't.
-  A mount point that holds any file reads as the volume.
   """
   @spec public_dir_ready(struct()) :: :ok | {:error, :public_volume_away}
   def public_dir_ready(item) do
-    if on_local?(item) and not Local.holds_files?(:public) and public_file_expected?(item),
+    if on_local?(item) and not public_dir_ready?(item),
       do: {:error, :public_volume_away},
+      else: :ok
+  end
+
+  defp public_dir_ready?(item) do
+    case LocalVolume.status(:public) do
+      :marked -> true
+      :unmarked -> Local.holds_files?(:public) or not public_file_expected?(item)
+      _away_or_unknown -> false
+    end
+  end
+
+  @doc """
+  `public_dir_ready/1` for a private copy, before the public original goes. A
+  directory with no marker recorded is taken as it is.
+  """
+  @spec private_dir_ready(struct()) :: :ok | {:error, :private_volume_away}
+  def private_dir_ready(item) do
+    if on_local?(item) and LocalVolume.status(:private) in [:away, :unknown],
+      do: {:error, :private_volume_away},
       else: :ok
   end
 
@@ -107,18 +127,23 @@ defmodule KilnCMS.Media.StoreProbe do
   end
 
   @doc """
-  Reads the public copy of `item` just stored at `key` back, one byte of it, and
-  compares its size with `size`, the bytes that were sent. The private copy may
+  Reads the `copy` of `item` just stored at `key` back, one byte of it, and
+  compares its size with `size`, the bytes that were sent. The original may
   only be deleted after an `:ok`.
   """
-  @spec confirm_public(struct(), String.t(), non_neg_integer()) ::
-          :ok | {:error, {:public_copy, term()}}
-  def confirm_public(item, key, size) do
-    case Storage.fetch_range(key, 0, 0, item) do
+  @spec confirm_copy(struct(), String.t(), non_neg_integer(), :public | :private) ::
+          :ok | {:error, {:unconfirmed_copy, term()}}
+  def confirm_copy(item, key, size, copy) do
+    read =
+      if copy == :private,
+        do: Storage.fetch_private_range(key, 0, 0, item),
+        else: Storage.fetch_range(key, 0, 0, item)
+
+    case read do
       {:ok, %{total: ^size}} -> :ok
       {:error, {:range_not_satisfiable, 0}} when size == 0 -> :ok
-      {:ok, %{total: total}} -> {:error, {:public_copy, {:wrong_size, total}}}
-      {:error, reason} -> {:error, {:public_copy, reason}}
+      {:ok, %{total: total}} -> {:error, {:unconfirmed_copy, {:wrong_size, total}}}
+      {:error, reason} -> {:error, {:unconfirmed_copy, reason}}
     end
   end
 

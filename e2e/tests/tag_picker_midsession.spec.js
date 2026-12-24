@@ -162,9 +162,8 @@ test.describe("tag picker mid-session growth", () => {
       // by now the SavedTicker's 2.6s flash (saved_ticker.js) may already
       // have faded "Saved" to "Last saved · just now" — both are settled.
       await expect(indicator).toHaveText(/^\s*(Saved|Last saved · just now)\s*$/);
-      // The conflict's own message outlives the banner, and is back at the top
-      // right, over what the steps below click.
-      await page.locator("#flash-error").getByRole("button", { name: "close" }).click();
+      // The reload takes the conflict's own message away with the banner
+      // (#4025), so nothing at the top right covers what the steps below click.
       await expect(page.locator("#flash-error")).toBeHidden();
 
       // The grown filter box (blocker 2's payoff) and the "Ungrouped" section

@@ -63,7 +63,9 @@ defmodule KilnCMS.Firing.DeliveryTest do
       {:without_db, {:ok_result, value}} -> value
       {:without_db, {:raised, mod}} -> {:raised, mod}
     after
-      2000 -> flunk("timed out waiting for the no-DB task")
+      # Only a failing run waits this long. Two seconds was too short while a
+      # busy suite starts up (#3976).
+      30_000 -> flunk("timed out waiting for the no-DB task")
     end
   end
 

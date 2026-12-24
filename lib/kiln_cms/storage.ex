@@ -41,7 +41,7 @@ defmodule KilnCMS.Storage do
   """
 
   alias Kiln.ImageBackend.Registry, as: ImageBackends
-  alias KilnCMS.Storage.{BackendTarget, Local, Profile, S3, SiteProfiles}
+  alias KilnCMS.Storage.{BackendTarget, Local, LocalVolume, Profile, S3, SiteProfiles}
 
   @doc "Persist the file at `source_path` under `key`; returns `{:ok, key}`."
   @callback store(key :: String.t(), source_path :: String.t()) ::
@@ -279,12 +279,17 @@ defmodule KilnCMS.Storage do
     "#{store}, #{copy} copy"
   end
 
+  @doc """
+  Persist the file at `source_path` under `key`. `{:error, :volume_away}` when
+  the operator's Local directory isn't the volume Kiln has its files in
+  (`KilnCMS.Storage.LocalVolume`): the file would disappear once it is mounted.
+  """
   @spec store(String.t(), String.t(), at()) :: {:ok, String.t()} | {:error, term()}
   def store(key, source_path, at \\ nil),
     do:
       run(
         at,
-        fn -> adapter().store(key, source_path) end,
+        fn -> with :ok <- writable(:public), do: adapter().store(key, source_path) end,
         &S3.store(key, source_path, &1),
         & &1.module.store(key, source_path)
       )
@@ -320,12 +325,16 @@ defmodule KilnCMS.Storage do
   def url(key, %Profile{} = profile), do: S3.url(key, profile)
   def url(key, %BackendTarget{module: module}), do: module.url(key)
 
+  # Only Local's directories can be the wrong ones without saying so.
+  defp writable(copy), do: if(adapter() == Local, do: LocalVolume.writable(copy), else: :ok)
+
+  @doc "`store/3` for private storage."
   @spec store_private(String.t(), String.t(), at()) :: {:ok, String.t()} | {:error, term()}
   def store_private(key, source_path, at \\ nil),
     do:
       run(
         at,
-        fn -> adapter().store_private(key, source_path) end,
+        fn -> with :ok <- writable(:private), do: adapter().store_private(key, source_path) end,
         &S3.store_private(key, source_path, &1),
         &private_unsupported/1
       )
@@ -470,10 +479,12 @@ defmodule KilnCMS.Storage do
 
     * `:object`: the store is there and doesn't have the file. S3's
       `NoSuchKey`, `:not_found`, or `:enoent` from a Local directory that
-      holds other files. From an image backend, `:not_found` alone, as
+      has its marker (`KilnCMS.Storage.LocalVolume`) or, with none recorded
+      yet, holds other files. From an image backend, `:not_found` alone, as
       `c:Kiln.ImageBackend.fetch/1` promises;
-    * `:store`: S3's `NoSuchBucket`, or `:enoent` from a Local directory that
-      is missing or empty, as a volume's mount point is without the volume;
+    * `:store`: S3's `NoSuchBucket`, or `:enoent` from a Local directory whose
+      marker is missing or, with none recorded yet, that is missing or empty,
+      as a volume's mount point is without the volume;
     * `:unclear`: a `404` that names neither (some S3-compatible stores and
       proxies send no body), or `:enoent` from an operator's own adapter: this
       behaviour gives a read's `reason` no meaning, so it may be about a file
@@ -481,8 +492,8 @@ defmodule KilnCMS.Storage do
     * `nil`: nothing is, the read failed in some other way. That includes
       `{:temp_file, reason}`, Kiln's own copy.
 
-  A Local directory that was written to while its volume was away holds files,
-  and so reads as the store.
+  A Local directory with no marker recorded yet reads as the store once
+  anything is written to it, its volume away or not.
   """
   @spec missing(term(), at(), :public | :private) :: :object | :store | :unclear | nil
   def missing(:not_found, _at, _copy), do: :object
@@ -493,8 +504,7 @@ defmodule KilnCMS.Storage do
     cond do
       site_store?(at) -> nil
       adapter() != Local -> :unclear
-      Local.holds_files?(copy) -> :object
-      true -> :store
+      true -> missing_locally(copy)
     end
   end
 
@@ -513,6 +523,15 @@ defmodule KilnCMS.Storage do
   end
 
   def missing(_reason, _at, _copy), do: nil
+
+  defp missing_locally(copy) do
+    case LocalVolume.status(copy) do
+      :marked -> :object
+      :away -> :store
+      :unknown -> :unclear
+      :unmarked -> if Local.holds_files?(copy), do: :object, else: :store
+    end
+  end
 
   defp site_store?(%Profile{}), do: true
   defp site_store?(%{storage_profile_id: id}), do: is_binary(id)

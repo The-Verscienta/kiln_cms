@@ -47,7 +47,7 @@ defmodule KilnCMS.Accounts.Sessions do
   alias KilnCMS.Accounts.Token
   alias KilnCMS.Repo
 
-  # How much longer than `revoke_timeout/0` the client waits for a statement,
+  # How much longer than `revoke_timeout/0` the client allows for each statement,
   # so that the database's own timeout is the one that fires.
   @client_grace :timer.seconds(5)
 
@@ -296,9 +296,9 @@ defmodule KilnCMS.Accounts.Sessions do
   far longer than Ecto's 15-second default. The database enforces it
   (`statement_timeout`, set with `SET LOCAL` for the rest of the
   transaction), cancelling the statement and leaving the connection usable;
-  the client waits a little longer, so it is the database that gives up
-  first. A cancelled statement rolls everything back and returns
-  `{:error, %Ash.Error.Invalid.Timeout{}}`.
+  the client's limit is the transaction's own, long enough for both
+  statements, so it is the database that gives up first. A cancelled statement
+  rolls everything back and returns `{:error, %Ash.Error.Invalid.Timeout{}}`.
   """
   @spec revoke_transaction((-> result)) :: {:ok, result} | {:error, term()}
         when result: term()
@@ -325,30 +325,29 @@ defmodule KilnCMS.Accounts.Sessions do
   # sessions, which the revoked rows no longer do ("revocation"), so the write
   # returns nothing, and the locked rows are returned.
   #
-  # Both statements run under `revoke_timeout/0` (see `revoke_transaction/1`).
-  # The client's own wait is set with `KilnCMS.Repo.with_timeout/2`: the
-  # atomic bulk update would drop a `timeout:` passed to it.
+  # Each statement runs under `revoke_timeout/0`, which the database enforces.
+  # The client's own wait is the transaction's (`revoke_transaction/1`): inside
+  # one, neither a statement's `timeout:` nor `KilnCMS.Repo.with_timeout/2`
+  # changes it.
   defp lock_and_revoke(lock, revoke) do
     timeout = revoke_timeout()
 
-    Repo.with_timeout(timeout + @client_grace, fn ->
-      # `set_config(…, true)` is `SET LOCAL`: for the rest of this transaction.
-      Repo.query!("SELECT set_config('statement_timeout', $1, true)", [Integer.to_string(timeout)])
+    # `set_config(…, true)` is `SET LOCAL`: for the rest of this transaction.
+    Repo.query!("SELECT set_config('statement_timeout', $1, true)", [Integer.to_string(timeout)])
 
-      # authorize?: false — the sign-out calling this authorized first; all others forbidden
-      with {:ok, rows} <- lock.(authorize?: false),
-           %Ash.BulkResult{status: :success} <-
-             revoke.(
-               # authorize?: false — authorized by the sign-out, as the lock above
-               authorize?: false,
-               bulk_options: [strategy: :atomic, return_records?: false, return_errors?: true]
-             ) do
-        {:ok, rows}
-      else
-        {:error, error} -> {:error, error}
-        %Ash.BulkResult{errors: errors} -> {:error, errors}
-      end
-    end)
+    # authorize?: false — the sign-out calling this authorized first; all others forbidden
+    with {:ok, rows} <- lock.(authorize?: false),
+         %Ash.BulkResult{status: :success} <-
+           revoke.(
+             # authorize?: false — authorized by the sign-out, as the lock above
+             authorize?: false,
+             bulk_options: [strategy: :atomic, return_records?: false, return_errors?: true]
+           ) do
+      {:ok, rows}
+    else
+      {:error, error} -> {:error, error}
+      %Ash.BulkResult{errors: errors} -> {:error, errors}
+    end
   end
 
   # A statement past `statement_timeout` is cancelled (SQLSTATE 57014,

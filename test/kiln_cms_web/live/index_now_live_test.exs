@@ -111,6 +111,70 @@ defmodule KilnCMSWeb.IndexNowLiveTest do
     end
   end
 
+  describe "a batch the engine refused for good (#3986)" do
+    test "is said to be dropped, for one URL and for several", %{conn: conn, org: org} do
+      row = failed(org, 422, 1)
+      {:ok, lv, _html} = admin_live(conn, org)
+
+      assert has_element?(
+               lv,
+               "#index-now-refused",
+               "The search engine refused this batch, so its URL was dropped and won't be sent again. A page is queued again when it next changes."
+             )
+
+      failed(org, 400, 2, row)
+      {:ok, lv, _html} = admin_live(conn, org)
+
+      assert has_element?(
+               lv,
+               "#index-now-refused",
+               "so its 2 URLs were dropped and won't be sent again."
+             )
+
+      refute has_element?(lv, "#index-now-dropped")
+    end
+
+    test "is not said while the batch stays queued, or after a success", %{conn: conn, org: org} do
+      row = failed(org, 429, 2)
+
+      for status <- [429, 403, 503, nil] do
+        failed(org, status, 2, row)
+        {:ok, lv, _html} = admin_live(conn, org)
+        assert has_element?(lv, "#index-now-status", "Failed")
+        refute has_element?(lv, "#index-now-refused")
+      end
+
+      record(row, org, %{last_outcome: :ok, last_http_status: 200, last_url_count: 2})
+      {:ok, lv, _html} = admin_live(conn, org)
+      assert has_element?(lv, "#index-now-status", "Accepted")
+      refute has_element?(lv, "#index-now-refused")
+    end
+
+    test "is translated, singular and plural", %{conn: conn, org: org} do
+      row = failed(org, 422, 1)
+      {:ok, lv, _html} = admin_live(conn, org, "fr")
+      assert has_element?(lv, "#index-now-refused", "son URL a été abandonnée")
+      {:ok, lv, _html} = admin_live(conn, org, "es")
+      assert has_element?(lv, "#index-now-refused", "su URL se descartó")
+
+      failed(org, 422, 2, row)
+      {:ok, lv, _html} = admin_live(conn, org, "fr")
+      assert has_element?(lv, "#index-now-refused", "ses 2 URL ont été abandonnées")
+      {:ok, lv, _html} = admin_live(conn, org, "es")
+      assert has_element?(lv, "#index-now-refused", "sus 2 URL se descartaron")
+    end
+  end
+
+  defp failed(org, status, count, row \\ nil) do
+    row =
+      row || CMS.save_site_index_now!(%{enabled: true}, authorize?: false, tenant: org.id)
+
+    record(row, org, %{last_outcome: :failed, last_http_status: status, last_url_count: count})
+  end
+
+  defp record(row, org, attrs),
+    do: CMS.record_index_now_submission!(row, attrs, authorize?: false, tenant: org.id)
+
   defp dropped(org, count, row \\ nil) do
     row =
       row || CMS.save_site_index_now!(%{enabled: true}, authorize?: false, tenant: org.id)

@@ -711,10 +711,11 @@ defmodule KilnCMSWeb.RegistrationsLive do
       else: refusal_message(error)
   end
 
-  # The erasure guard refused (#2514, `GuardRegistrationErasure`). It re-runs
-  # the check the rejection just passed, under the same lock, so this should
-  # not happen; if it does, the whole rejection rolled back, and saying "you
-  # don't have permission" would send the admin looking for the wrong cause.
+  # The erasure guard refused (#2514, `GuardRegistrationErasure`), or a step of
+  # the erasure failed (#4018). Either way the whole rejection rolled back, and
+  # saying "you don't have permission" would send the admin looking for the
+  # wrong cause. The step and its error are in the server log, for the
+  # platform's admins: neither is a site admin's to see.
   defp erasure_refused_message,
     do:
       gettext(

@@ -794,6 +794,65 @@ defmodule KilnCMS.Release do
     do: run_conversion(type, source, target, opts, serving?())
 
   @doc """
+  Takes the operator's media storage as it is now for the one Kiln should keep
+  using (#4021, #4024): after its files were lost for good, or after a
+  deliberate move without them.
+
+      bin/kiln_cms rpc 'KilnCMS.Release.trust_media_storage(:public)'
+      bin/kiln_cms rpc 'KilnCMS.Release.trust_media_storage(:private)'
+
+  Kiln refuses uploads while a Local media directory isn't the volume it
+  marked, and keeps held uploads whose bucket isn't the one it marked. Mounting
+  the right volume, or setting the right bucket, ends that by itself. Run this
+  **only** when there is nothing left to mount: files stored from then on
+  disappear if the old volume is mounted over them.
+
+  No file is moved or deleted, and items whose file is gone keep their rows. A
+  bucket is marked again by the next held upload that is read from it, so
+  `:public` does nothing for one. Prints what it did and returns `:ok` or
+  `{:error, message}`.
+
+  Through `rpc`, not `eval`: the directory must be the running node's.
+  """
+  @spec trust_media_storage(:public | :private) :: :ok | {:error, String.t()}
+  def trust_media_storage(copy), do: run_trust_media_storage(copy, serving?())
+
+  # `serving?` is an argument only so the test can take the `eval` branch.
+  @doc false
+  def run_trust_media_storage(copy, serving?) do
+    case trust_storage(copy, serving?) do
+      :ok ->
+        IO.puts("The #{copy} media storage is now taken as it is.")
+
+      {:error, message} = error ->
+        IO.puts(message)
+        error
+    end
+  end
+
+  defp trust_storage(_copy, false), do: {:error, @needs_running_node}
+
+  defp trust_storage(copy, _serving) when copy not in [:public, :private],
+    do: {:error, "Say which storage: :public or :private."}
+
+  defp trust_storage(copy, _serving) do
+    result =
+      cond do
+        KilnCMS.Storage.adapter() == KilnCMS.Storage.Local ->
+          KilnCMS.Storage.LocalVolume.trust(copy)
+
+        copy == :private ->
+          KilnCMS.Storage.Marker.forget()
+
+        true ->
+          :ok
+      end
+
+    with {:error, reason} <- result,
+         do: {:error, "Could not change the #{copy} media storage's marker: #{inspect(reason)}"}
+  end
+
+  @doc """
   List, or remove, a site's IP block rules (#2242) — the way back in when an
   operator has blocked the address they work from.
 

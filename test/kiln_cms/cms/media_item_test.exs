@@ -260,7 +260,7 @@ defmodule KilnCMS.CMS.MediaItemTest do
       File.rm!(Path.join(ctx.root, other.storage_key))
 
       assert {:error, error} = CMS.update_media_item(gated, %{audience: :public}, actor: actor)
-      assert Exception.message(error) =~ "the public media directory is empty"
+      assert Exception.message(error) =~ "the public media directory doesn't hold the files"
       assert File.exists?(Path.join(ctx.private_root, gated.storage_key))
       assert File.ls!(ctx.root) == []
 
