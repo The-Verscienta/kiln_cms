@@ -230,7 +230,8 @@ defmodule KilnCMS.Backups.Retention do
        nothing can show the two apart. A plugin's destination whose adapter
        tells where it writes is compared with the others of its own kind,
        and is not pruned while a destination of another plugin's kind, or
-       one of its own that can't tell, may share its place. The env remote
+       one of its own that can't tell, may share its place, nor while the
+       adapter doesn't answer within a second (#3864). The env remote
        is pruned only while every stored destination, enabled or not, has a
        location that can be told, is neither an S3 bucket, an SFTP server
        nor a plugin's, and does not overlap it.
@@ -642,6 +643,9 @@ defmodule KilnCMS.Backups.Retention do
     do:
       "another plugin's backup destination, or one of this kind whose location can't be " <>
         "told, may write to the same place; the app can't compare them"
+
+  def describe(:location_timed_out),
+    do: "its plugin didn't say in time where it writes; the next backup asks again"
 
   def describe(:destination_overlap_possible_webdav),
     do:
@@ -1873,6 +1877,7 @@ defmodule KilnCMS.Backups.Retention do
           | :destination_overlap_possible_sftp
           | :destination_overlap_possible_webdav
           | :destination_overlap_possible_plugin
+          | :location_timed_out
           | :destination_unknown
           | :destination_s3
           | :destination_sftp
@@ -1883,11 +1888,15 @@ defmodule KilnCMS.Backups.Retention do
   Why pruning, where it is turned on, can't run on `subject`, or `nil` when
   it can (#2950). The one rule both retention and the Destinations tab
   apply, so the tab's "Prunes" badge shows only where a pass would prune.
-  Pure: the caller reads `rows`, every stored destination (enabled or not;
+  The caller reads `rows`, every stored destination (enabled or not;
   anything with `:id`, `:kind` and `:settings`; an SFTP row's `:host_key`,
   `:last_test_ok`, `:last_tested_at`, `:last_test_fingerprint` and
   `:host_key_refused_at` too), and passes
-  `Destination.env_location/0` as `env`.
+  `Destination.env_location/0` as `env`. It reads and writes nothing itself,
+  but asks a plugin where its own kind's rows write
+  (`Destination.plugin_locations/1`, every row at once under one deadline,
+  #3864). A caller with several subjects reads them once and passes them as
+  `read`.
 
   For a stored destination's `%Config{}`:
 
@@ -1931,16 +1940,20 @@ defmodule KilnCMS.Backups.Retention do
       destination's folder is inside or around this one's, on any host, port
       or account: it may be the same folder (`Destination.possible_overlap?/2`,
       #2222). Nothing narrows it: no WebDAV server can show it is another.
+    * `:location_timed_out` - a plugin's adapter didn't answer
+      `c:Kiln.BackupDestination.location/1` in time (#3864). Where it writes
+      may be known to overlap another, so it isn't pruned; this is never
+      read as "can't be told";
     * `:destination_overlap_possible_plugin` - for a plugin's destination
       whose adapter tells where it writes
       (`c:Kiln.BackupDestination.location/1`, #3118): another stored
       destination of another plugin's kind (installed or not), or of its
-      own kind whose location can't be told now. Nothing can show the two
+      own kind whose location can't be told now, or wasn't in time (#3864). Nothing can show the two
       write to different places. Destinations of Kiln's own kinds never
       block it, nor it them, as before #3118.
 
   A plugin's destination whose location can't be told (no `location/1`,
-  or `:unknown`) is blocked only by `:unsupported` and
+  or an answer of `:unknown`) is blocked only by `:unsupported` and
   `:env_overlap_unknown`, as before #3118.
 
   For `:env`, the env destination, which may share a place with any of them
@@ -1962,25 +1975,35 @@ defmodule KilnCMS.Backups.Retention do
   Whether pruning is turned on at all (a row's `prune`,
   `BACKUP_RCLONE_REMOTE_PRUNE`) is the caller's to check first.
   """
-  @spec prune_blocker(Config.t() | :env, [map()], Destination.location() | nil) ::
-          prune_blocker() | nil
-  def prune_blocker(:env, _rows, nil), do: :not_prunable
+  @spec prune_blocker(
+          Config.t() | :env,
+          [map()],
+          Destination.location() | nil,
+          Destination.plugin_locations() | nil
+        ) :: prune_blocker() | nil
+  def prune_blocker(subject, rows, env, read \\ nil)
 
-  def prune_blocker(:env, rows, env) when is_list(rows) do
-    Enum.find_value(rows, fn row -> env_row_blocker(row_location(row, :env), env) end)
+  def prune_blocker(:env, _rows, nil, _read), do: :not_prunable
+
+  def prune_blocker(:env, rows, env, _read) when is_list(rows) do
+    Enum.find_value(rows, fn row -> env_row_blocker(row_location(row, :env, %{}), env) end)
   end
 
-  def prune_blocker(%Config{} = config, rows, env) when is_list(rows) do
-    location = Destination.location(config)
-    row_location = &row_location(&1, config.kind)
+  def prune_blocker(%Config{} = config, rows, env, read) when is_list(rows) do
+    read = read || read_locations([config | rows], [config.kind])
+    location = Destination.location(config, read)
+
+    if Destination.supports?(config, [:list, :delete]),
+      do: env_blocker(location, env) || rows_blocker(config, location, rows, read),
+      else: :unsupported
+  end
+
+  defp rows_blocker(_config, :timed_out, _rows, _read), do: :location_timed_out
+
+  defp rows_blocker(config, location, rows, read) do
+    row_location = &row_location(&1, config.kind, read)
 
     cond do
-      not Destination.supports?(config, [:list, :delete]) ->
-        :unsupported
-
-      blocker = env_blocker(location, env) ->
-        blocker
-
       overlaps_another?(
         location,
         config.id,
@@ -1995,7 +2018,7 @@ defmodule KilnCMS.Backups.Retention do
       end) ->
         possible_overlap(location)
 
-      plugin_neighbour?(location, config.id, rows) ->
+      plugin_neighbour?(location, config.id, rows, read) ->
         :destination_overlap_possible_plugin
 
       true ->
@@ -2005,17 +2028,31 @@ defmodule KilnCMS.Backups.Retention do
 
   # A plugin's location means something only to its own adapter (#3118):
   # another plugin's kind, installed or not, or a destination of its own
-  # kind that can't say where it writes now, may be the same place.
-  defp plugin_neighbour?({:plugin, kind, _namespace, _segments}, id, rows) do
+  # kind that can't say where it writes now, or didn't in time (#3864), may be
+  # the same place.
+  defp plugin_neighbour?({:plugin, kind, _namespace, _segments}, id, rows, read) do
     core = Destination.core_kinds()
 
     Enum.any?(rows, fn row ->
       row.id != id and row.kind not in core and
-        (row.kind != kind or row_location(row, kind) == :unknown)
+        (row.kind != kind or row_location(row, kind, read) in [:unknown, :timed_out])
     end)
   end
 
-  defp plugin_neighbour?(_location, _id, _rows), do: false
+  defp plugin_neighbour?(_location, _id, _rows, _read), do: false
+
+  # Where the plugins' rows of `kinds` write, asked once and all at once
+  # (#3864). Only of the kinds being pruned: a plugin's location is compared
+  # with its own kind's, so another plugin's `location/1` is never called.
+  defp read_locations(rows, kinds) do
+    core = Destination.core_kinds()
+
+    Destination.plugin_locations(
+      for row <- rows,
+          row.kind in kinds and row.kind not in core,
+          do: %Config{kind: row.kind, settings: row.settings}
+    )
+  end
 
   @typedoc """
   A destination's pruning state (`prune_states/2`): `key` is its result key
@@ -2082,8 +2119,11 @@ defmodule KilnCMS.Backups.Retention do
 
   defp row_states(:unreadable, _env_location), do: []
 
+  # One read for the whole pass, of the plugin kinds something is pruned in.
   defp row_states(rows, env_location) when is_list(rows) do
     rows = HostKeyAlert.with_pending(rows)
+    pruned = for row <- rows, row.enabled and row.prune, uniq: true, do: row.kind
+    read = read_locations(rows, pruned)
 
     for row <- rows do
       config = %Config{id: row.id, key: "dest:" <> row.id, kind: row.kind, settings: row.settings}
@@ -2091,7 +2131,7 @@ defmodule KilnCMS.Backups.Retention do
       {state, reason} =
         cond do
           not (row.enabled and row.prune) -> {:off, nil}
-          reason = prune_blocker(config, rows, env_location) -> {:blocked, reason}
+          reason = prune_blocker(config, rows, env_location, read) -> {:blocked, reason}
           true -> {:on, nil}
         end
 
@@ -2112,10 +2152,10 @@ defmodule KilnCMS.Backups.Retention do
   # only to its own kind (#3118), so a plugin's `location/1` is called only
   # for rows of the subject's own kind: retention on a core destination or
   # on the env remote never runs plugin code, as before #3118, and a
-  # plugin's row is `:unknown` to them.
-  defp row_location(%{kind: kind} = row, subject_kind) do
+  # plugin's row is `:unknown` to them. Its answer comes from `read`.
+  defp row_location(%{kind: kind} = row, subject_kind, read) do
     if kind == subject_kind or kind in Destination.core_kinds(),
-      do: Destination.location(%Config{kind: kind, settings: row.settings}),
+      do: Destination.location(%Config{kind: kind, settings: row.settings}, read),
       else: :unknown
   end
 
@@ -2129,6 +2169,10 @@ defmodule KilnCMS.Backups.Retention do
 
   defp env_blocker(_location, nil), do: nil
   defp env_blocker(:unknown, _env), do: :env_overlap_unknown
+
+  # A plugin's destination is never told apart from the remote, whatever its
+  # `location/1` would have answered (#3864).
+  defp env_blocker(:timed_out, _env), do: :env_overlap_unknown
 
   # An S3 bucket and an rclone remote can't be compared: the remote may name
   # the same bucket under any name (#2221, decided conservative per ADR 0064).
@@ -2159,7 +2203,9 @@ defmodule KilnCMS.Backups.Retention do
   `config`'s `:destination_overlap_possible_sftp` (#3428), so the
   Destinations tab can say so. On the same `rows` and `env` as
   `prune_blocker/3`, whose rule it reuses rather than restates, and with the
-  refusals this node couldn't stamp yet, as `prune_states/2`.
+  refusals this node couldn't stamp yet, as `prune_states/2`. Only an SFTP
+  destination has that blocker, so no other kind is worked out, and no
+  plugin is asked where it writes (#3864).
 
   True only when `prune_blocker/3` gives `:destination_overlap_possible_sftp`
   and every SFTP row whose path may overlap this one's lacks nothing but
@@ -2172,7 +2218,7 @@ defmodule KilnCMS.Backups.Retention do
   """
   @spec cleared_by_test?(Config.t() | :env, [map()], Destination.location() | nil) ::
           boolean()
-  def cleared_by_test?(%Config{} = config, rows, env) when is_list(rows) do
+  def cleared_by_test?(%Config{kind: "sftp"} = config, rows, env) when is_list(rows) do
     location = Destination.location(config)
     rows = HostKeyAlert.with_pending(rows)
 
@@ -2180,12 +2226,12 @@ defmodule KilnCMS.Backups.Retention do
       rows
       |> Enum.filter(
         &(&1.id != config.id and
-            Destination.possible_overlap?(location, row_location(&1, config.kind)))
+            Destination.possible_overlap?(location, row_location(&1, config.kind, %{})))
       )
       |> Enum.all?(&(server_proof(config.id, &1, rows) in [:proven, :untested]))
   end
 
-  def cleared_by_test?(:env, _rows, _env), do: false
+  def cleared_by_test?(_env_or_other_kind, _rows, _env), do: false
 
   # Two SFTP rows whose paths nest are distinct servers when both trust a
   # key of the same type with different fingerprints, and each passed a

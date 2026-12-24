@@ -33,9 +33,13 @@ defmodule KilnCMSWeb.PluginHealthController do
        `unauthenticated` here, with `www-authenticate: Bearer`.
     4. The policy: anyone but a platform administrator, or a `:draft_write`
        key whoever owns it, is `403` `forbidden`. The POST also refuses a
-       read-only key, and a platform administrator while the console shares
-       an origin with several organizations' sites (ADR 0093): it makes the
-       server send requests.
+       read-only key: it makes the server send requests. Neither depends on
+       whether the console shares an origin with sites (ADR 0093,
+       `KilnCMS.Accounts.ConsoleOrigin.power_neutral/0`).
+
+  The POST has one more: `503` `temporarily_unavailable` with `retry-after: 5`
+  when the node had no free background task to run the check in and none is
+  running (#3863). Nothing was started; ask again.
 
   Otherwise `200`, from the cache only: this never asks hex.pm or the notices
   feed anything, and never starts a check in the background. A node with no
@@ -85,7 +89,7 @@ defmodule KilnCMSWeb.PluginHealthController do
       actor ->
         %{}
         |> KilnCMS.Security.check_plugin_health(actor: actor)
-        |> respond_check(conn, actor)
+        |> respond_check(conn)
     end
   end
 
@@ -102,40 +106,25 @@ defmodule KilnCMSWeb.PluginHealthController do
 
   defp respond({:error, error}, conn), do: failed(conn, error, "read")
 
-  defp respond_check({:ok, state}, conn, _actor) do
+  # Not a 202: nothing was accepted, and a monitor polling the GET for this
+  # round would wait for nothing (#3863).
+  defp respond_check({:ok, :busy}, conn) do
+    conn
+    |> put_resp_header("retry-after", "5")
+    |> ApiError.send(
+      :service_unavailable,
+      "temporarily_unavailable",
+      "The server is too busy to start a plugin health check. Nothing was started; try again."
+    )
+  end
+
+  defp respond_check({:ok, state}, conn) do
     conn
     |> put_status(:accepted)
     |> json(PluginHealthJSON.check(%{state: state}))
   end
 
-  defp respond_check({:error, %Ash.Error.Forbidden{}}, conn, actor) do
-    # Told only to a platform administrator whose own power the shared
-    # origin withholds (ADR 0093), as `KilnCMS.Backups` does, and only when
-    # the credential itself is not what was refused: a read or draft_write
-    # key is refused whatever the origin.
-    if KilnCMS.Accounts.ConsoleOrigin.withholds?(actor) and write_credential?(actor) do
-      ApiError.send(
-        conn,
-        :forbidden,
-        "forbidden",
-        "Starting a plugin health check is refused while the console shares an origin " <>
-          "with several organizations' sites; set KILN_CONSOLE_HOST. " <>
-          "GET /api/security/posture still fills a cold cache."
-      )
-    else
-      forbidden_check(conn)
-    end
-  end
-
-  defp respond_check({:error, error}, conn, _actor), do: failed(conn, error, "check")
-
-  # A JWT, or a `read_write` key: the credentials the policy accepts.
-  defp write_credential?(%{__metadata__: %{using_api_key?: true} = metadata}),
-    do: match?(%KilnCMS.Accounts.ApiKey{access: :read_write}, metadata[:api_key])
-
-  defp write_credential?(_actor), do: true
-
-  defp forbidden_check(conn) do
+  defp respond_check({:error, %Ash.Error.Forbidden{}}, conn) do
     ApiError.send(
       conn,
       :forbidden,
@@ -144,6 +133,8 @@ defmodule KilnCMSWeb.PluginHealthController do
         "can start a plugin health check."
     )
   end
+
+  defp respond_check({:error, error}, conn), do: failed(conn, error, "check")
 
   defp failed(conn, error, what) do
     # The error's class only: never the report.

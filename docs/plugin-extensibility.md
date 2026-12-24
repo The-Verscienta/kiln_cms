@@ -135,9 +135,15 @@ policies or web layer is an overlay.
    `contributes: couldn't be read (it took too long)` or
    `security checks: couldn't be read (it failed)` under the plugin.
    `mix kiln.plugins.doctor` reads under the same one-second deadline
-   (#3812): a plugin whose `name/0` blocks is named by its module, and one
-   whose security checks or a check's `title/0` block is reported as a
-   problem instead of hanging the task.
+   (#3812, #3854): a manifest callback that blocks or raises is one problem
+   line (`my_plugin: blocks/0 did not answer within 1000 ms`), a plugin whose
+   `name/0` does is named by its module, and each module a plugin contributes
+   (a block, a field type, an image backend, a backup destination, a
+   verification provider) is checked under a deadline of five seconds, with a
+   line naming the module and the step that blocked. The other checks still
+   run. The task compiles the project first, and compiling reads some of the
+   same callbacks with no deadline, so a plugin that blocks there hangs
+   `mix compile` instead.
 5. **Keep checking it after it ships** — **Operations → System → Plugins**
    (platform admins) compares each plugin from Hex with hex.pm (has the
    package changed there since this build, is the release retired, has the
@@ -849,13 +855,18 @@ today** on a site with two plugins' destinations: without it, your
 destinations are pruned whenever `BACKUP_RCLONE_REMOTE` is unset. Kiln's own
 destinations never block yours, nor yours theirs.
 
-`location/1` gets the settings only (`config.secrets` is empty) and runs in
-Kiln's own process, on saves, on the Destinations tab and before each
-prune, so keep it pure: no network, no disk, never a secret in the answer.
+`location/1` gets the settings only (`config.secrets` is empty) and is asked
+on saves, on the Destinations tab and before each prune, so keep it pure: no
+network, no disk, never a secret in the answer. Kiln asks all the stored
+destinations at once, each in a process of its own, and waits one second for
+the lot (#3864). An answer that doesn't come in time is not `:unknown`: the
+destination, and any other plugin's destination beside it, isn't pruned on
+that pass, and a save that needs the answer is refused.
 A raise, a throw, an exit or an answer of another shape counts as
-`:unknown`, and an edit is let through when either side is `:unknown`, so
-answer `:unknown` only when the settings really don't say where the
-destination writes: an edit to such settings can move it. The
+`:unknown`. While the stored settings answer `:unknown`, any edit is let
+through and can move the destination, so answer `:unknown` only when the
+settings really don't say where it writes. An edit from settings that tell to
+ones that answer `:unknown` is refused (#3864). The
 key Kiln records sends under stays a fingerprint of the settings, so adding
 or changing `location/1` in an upgrade never makes Kiln send a backup
 again.

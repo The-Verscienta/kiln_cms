@@ -78,7 +78,8 @@ defmodule Kiln.Plugins.Health do
       overrides it either way;
     * `:stale_after_months` — default 24 (`KILN_PLUGIN_STALE_MONTHS`);
     * `:hex_api_url`, `:req_options` — for tests and mirrors;
-    * `:fetch_budget_ms` — a round's time limit, default 75 000; a test seam.
+    * `:fetch_budget_ms` — a round's time limit, default 75 000; a test seam;
+    * `:task_supervisor` — what the warmer runs under; a test seam.
 
   The notices feed's own settings (`KILN_SECURITY_NOTICES_URL`) are
   `Kiln.SecurityNotices`'s; see `Kiln.SecurityNotices.url/0`.
@@ -192,8 +193,8 @@ defmodule Kiln.Plugins.Health do
   `check/1`.
 
   Without options the round is not forced: it answers `:cached` when the
-  cache is fresh, and otherwise `:started`, `:in_flight`, `:disabled` or
-  `:nothing_to_check`.
+  cache is fresh, and otherwise `:started`, `:in_flight`, `:busy`, `:disabled`
+  or `:nothing_to_check`.
 
   With `force: true` (`POST /api/security/plugin-health/check`, #3136) the
   round bypasses the cache, under the same once-a-minute floor as a forced
@@ -207,10 +208,13 @@ defmodule Kiln.Plugins.Health do
       filling a cold cache). A round another caller started at the same
       moment may win the race to run, in which case this one waits on it
       and asks nothing itself;
+    * `:busy` — nothing was started and no round is running: the node's
+      background task supervisor is full (#3863). Ask again shortly; the
+      floor isn't spent;
     * `:disabled`, `:nothing_to_check` — as for `check/1`: nothing to ask.
   """
   @spec warm(keyword()) ::
-          :started | :in_flight | :cached | :floored | :disabled | :nothing_to_check
+          :started | :in_flight | :busy | :cached | :floored | :disabled | :nothing_to_check
   def warm(opts \\ []) do
     installed = Keyword.get_lazy(opts, :installed, &Installed.all/0)
 
@@ -238,7 +242,10 @@ defmodule Kiln.Plugins.Health do
   end
 
   defp warm_result({:started, _pid}), do: :started
-  defp warm_result(:error), do: :in_flight
+
+  # The supervisor is full. In flight only when another caller's round is.
+  defp warm_result(:error),
+    do: if(Process.whereis(@warmer), do: :in_flight, else: :busy)
 
   # Join the round in flight, or start one, and wait for it to finish: the
   # warmer is only monitored, never linked, so a caller that goes away (a
@@ -262,12 +269,19 @@ defmodule Kiln.Plugins.Health do
   end
 
   defp start_warmer(installed, force?) do
-    case Task.Supervisor.start_child(KilnCMS.TaskSupervisor, fn ->
+    case Task.Supervisor.start_child(task_supervisor(), fn ->
            warm_once(installed, force?)
          end) do
       {:ok, pid} -> {:started, pid}
       {:error, _full} -> :error
     end
+  end
+
+  # Only a test names another one: a full one, without filling the node's.
+  defp task_supervisor do
+    :kiln_cms
+    |> Application.get_env(__MODULE__, [])
+    |> Keyword.get(:task_supervisor, KilnCMS.TaskSupervisor)
   end
 
   defp await(nil, _timeout), do: :ok

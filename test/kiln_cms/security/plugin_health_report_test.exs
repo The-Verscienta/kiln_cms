@@ -145,10 +145,24 @@ defmodule KilnCMS.Security.PluginHealthReportTest do
       assert {:error, %Ash.Error.Forbidden{}} = check(site_admin, tenant: site.id)
     end
 
-    # ADR 0093: `:check` is not an operational read. The site from `setup`
-    # makes this a multi-organization install, and no console host is declared.
-    test "is refused to a platform administrator while the console shares an origin" do
-      assert {:error, %Ash.Error.Forbidden{}} = check(user(:admin))
+    # ADR 0093, #3863: `:check` is `ConsoleOrigin.power_neutral/0`. The site
+    # from `setup` makes this a multi-organization install, and no console host
+    # is declared.
+    test "a platform administrator may while the console shares an origin, and nobody else",
+         %{site: site} do
+      assert KilnCMS.Accounts.ConsoleOrigin.refuses?(%{})
+      assert {:ok, :disabled} = check(user(:admin))
+      assert {:ok, :disabled} = check(with_key(user(:admin), :read_write))
+
+      for actor <- [
+            nil,
+            user(:editor),
+            user(:viewer) |> member!(site, :admin),
+            with_key(user(:admin), :read),
+            with_draft_write_key(user(:admin))
+          ] do
+        assert {:error, %Ash.Error.Forbidden{}} = check(actor), inspect(actor && actor.role)
+      end
     end
 
     @tag :console_host_declared

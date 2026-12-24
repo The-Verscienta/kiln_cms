@@ -43,7 +43,9 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
   badge says so. Both come from
   `KilnCMS.Backups.Retention.prune_states/2`, worked out once per `load/1`
   over every row: the rule retention applies before each pass (#2950), and
-  the states `bin/backup prune` reports (#3459).
+  the states `bin/backup prune` reports (#3459). That is the one place this
+  page asks a plugin where its destinations write: every row at once, for a
+  second at most (#3864).
   Where only a Test on the SFTP rows involved stands between a row and
   pruning (`Retention.cleared_by_test?/3`, #3428), the row says to press
   Test on both and links the guide's steps.
@@ -1241,6 +1243,9 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
       gettext(
         "another plugin's destination, or one of this kind whose location can't be told, may write to the same place"
       )
+
+  defp blocker_text(:location_timed_out),
+    do: gettext("its plugin didn't say in time where it writes; reload the page to ask again")
 
   defp blocker_text(:destination_overlap_possible_webdav),
     do:

@@ -2990,14 +2990,18 @@ host's site allowlist is its only network gate:
       server that answers and replies `202` at once with a `state`.
    2. On `started` or `in_flight`, poll `GET /api/security/plugin-health` on
       the same server until `state` is no longer `not_checked`, or until 90
-      seconds have passed (a check's time limit is 75 seconds). Don't wait
-      for `checked_at` to change: it is the older of the hex.pm and
-      notices-feed fetch times, and the notices feed has a once-a-minute
-      floor of its own, so it may not move. A server that already had an
-      answer keeps serving it until the new check ends.
+      seconds have passed (a check's time limit is 75 seconds). A server
+      that already had an answer keeps serving it until the new check ends.
+      To see the new one there, note `checked_at` before the `POST` and
+      compare: a later `checked_at` is a new answer. An unchanged one proves
+      nothing, so stop after 90 seconds either way: `checked_at` is the older
+      of the hex.pm and notices-feed fetch times, and the notices feed has a
+      once-a-minute floor of its own, so it may not move.
    3. On `floored`, a forced check already ran on that server in the last
       minute, and the `GET` holds its answer now; nothing was started.
-   4. Behind a load balancer, repeat the `POST` (and the polling) until
+   4. On a `503` with `retry-after: 5`, the server had no room to start a
+      check and none is running. Wait that long and call the `POST` again.
+   5. Behind a load balancer, repeat the `POST` (and the polling) until
       every server has answered: each server fills only its own cache, and
       the response does not say which server it came from.
 
@@ -3006,9 +3010,7 @@ host's site allowlist is its only network gate:
    call [`GET /api/security/posture`](#security-posture-monitoring) instead:
    on a server with nothing cached, that call starts the same check in the
    background (not a forced one), and the plugin health call on that server
-   has the answer once the check ends. That is also the way to fill a cold
-   cache while the `POST` is refused under a shared console origin
-   ([status codes](#plugin-health-check-status-codes)).
+   has the answer once the check ends.
 5. **Call it on any site's host.** The answer is the same everywhere; the
    host only decides whose allowlist applies.
 
@@ -3200,8 +3202,12 @@ checks in the same order: `403` `network_not_allowed`, `503`
 |--------|--------|------|
 | `401` | `unauthenticated` | No credential at all, with `www-authenticate: Bearer`. |
 | `403` | `forbidden` | The credential is not a platform administrator's, or it is a `read` or `draft_write` key, whoever owns it. |
-| `403` | `forbidden` | A platform administrator, while the console shares an origin with several organizations' sites (`KILN_CONSOLE_HOST` unset on an installation with more than one organization, or whose count of organizations the server can't read; [ADR 0093](decisions/0093-platform-admin-power-writes-only-what-reduces-power-and-reads-no-personal-data-while-the-console-shares-an-origin.md)). Starting a check makes the server send requests, so it counts as a write there. The message names `KILN_CONSOLE_HOST`. Set it, or fill the cache with `GET /api/security/posture`, which still starts a check there. |
+| `503` | `temporarily_unavailable` | The server had no free background task to run a check in, and none is running (#3863), with `retry-after: 5`. Nothing was started and the once-a-minute floor isn't used up: call again. (The allowlist's `503` above has `retry-after: 30`.) |
 | `202` | | The check's `state`, as above. `disabled` and `nothing_to_check` are not errors. |
+
+The call works the same whether or not the console shares an origin with your
+sites (`KILN_CONSOLE_HOST`; since #3863,
+[ADR 0093](decisions/0093-platform-admin-power-writes-only-what-reduces-power-and-reads-no-personal-data-while-the-console-shares-an-origin.md)).
 
 An unexpected failure answers `500` `internal_server_error`, with the
 message "The plugin health check could not be started."; the server log
