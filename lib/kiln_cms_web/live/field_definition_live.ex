@@ -6576,7 +6576,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
       </p>
       <p>
         {gettext(
-          "Values saved on a document can still be looked up in its version history; values only in unpublished changes can't. Older versions that hold a removed value can't be restored."
+          "Values saved on a document can still be looked up in its version history; values only in unpublished changes can't. Restoring an older version leaves a removed value out, and says so."
         )}
       </p>
       <p>

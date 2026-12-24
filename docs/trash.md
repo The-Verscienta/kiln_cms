@@ -349,8 +349,9 @@ turns into an offer to reload:
    restored document.
 3. Copy anything you typed since the trash, then click **Reload latest** (the
    content editor and the in-context editor) or **Reload** (the Presentation
-   console). The content editor asks *Reload and discard your unsaved
-   changes?* first. The restored document loads and saving works again.
+   console). The content editor asks *Reload the latest version? Unsaved
+   changes to this document are discarded. Unsaved changes to related records
+   are kept.* first. The restored document loads and saving works again.
 4. Paste back what you copied.
 
 An editor that never showed the document as trashed (it missed the notice)

@@ -1272,12 +1272,37 @@ curl -s "http://localhost:4000/api/content/post/$POST_ID/revisions?limit=10" \
   moves content fields only, never workflow state — restoring a published
   document's old text does not unpublish it — and is itself recorded as a new
   revision, which the response carries:
-  `{"data": {"id", "type", "state", "restored_version_id", "revision": {…}}}`.
-  A restore that cannot land (a category or media item deleted since that
-  version) answers `422` `restore_failed`, naming the field. A restore does not
-  bring back every custom field value: which ones it leaves out is in
-  [Comparing and restoring versions](working-copy.md#comparing-and-restoring-versions),
-  and the response doesn't list them, so compare `custom_fields` afterwards.
+  `{"data": {"id", "type", "state", "restored_version_id", "revision": {…}, "left_out": []}}`.
+  A restore that cannot land (the version's content no longer passes a check a
+  save would run) answers `422` `restore_failed`, naming the field.
+  One that names a record the caller may not read answers `403`.
+- **A restore can leave values out** (#3995). A value its field can't hold any
+  more, or that names a record since deleted, does not stop the restore: the
+  rest lands and `left_out` lists what didn't, one entry per field, sorted by
+  field. It is `[]` when everything came back. The rules are in
+  [What a restore leaves out](working-copy.md#what-a-restore-leaves-out).
+
+  ```json
+  "left_out": [
+    {"field": "size", "reason": "invalid", "message": "…"}
+  ]
+  ```
+
+  `field` is the custom field's name, or `category_id` or `featured_image_id`.
+  `message` is for people, names the field and the part of it, and never holds
+  the value. `reason` is one of these; more can be added:
+
+  | `reason` | Meaning |
+  | --- | --- |
+  | `invalid` | The field can't hold the value, or part of it. That includes a record of a type the field no longer names |
+  | `gone` | The record it names no longer exists |
+  | `taken` | The field is unique and another record has the value |
+  | `missing` | The field is required and the version has no value for it |
+  | `undeclared` | No field declares the key any more, or the value is of an earlier field of that name |
+
+  Check it after a restore: a `200` alone no longer means every value came
+  back. A required field can be blank afterwards, and the next write that sends
+  `custom_fields` has to fill it.
 - **A restore that loses a race is refused whole.** The route reads the
   document and restores onto what it read, and the restore only lands while
   the row still has that read's `lock_version` and workflow `state` (#2532).

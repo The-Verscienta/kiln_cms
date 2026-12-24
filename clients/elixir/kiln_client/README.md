@@ -420,7 +420,9 @@ type name and the document's id, not its slug.
 
 `restore_revision/4` is a write: with no key passed or configured it returns
 `{:error, %KilnClient.Error{reason: :no_api_key}}` without sending anything,
-as `create/3` does.
+as `create/3` does. A restore can land without some values, for example one
+whose field changed since: `"left_out"` in its result lists them (`"field"`,
+`"reason"`, `"message"`).
 
 ## Writing content
 
