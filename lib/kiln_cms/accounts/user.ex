@@ -2321,8 +2321,9 @@ defmodule KilnCMS.Accounts.User do
     # before this column were backfilled to `:everything` by its migration, which
     # adds the column with that default and only then switches the default —
     # nobody who already knows where Menus is finds it gone after an upgrade.
-    # Personal, so it is in the self-or-admin field policy above.
-    attribute :nav_preset, :atom do
+    # Personal, so it is in the self-or-admin field policy above. A `KnownAtom`
+    # (#3508): `ConsoleNav.preset/1` draws everything for one it doesn't know.
+    attribute :nav_preset, KilnCMS.Types.KnownAtom do
       constraints one_of: [:essentials, :everything]
       default :essentials
       allow_nil? false
@@ -2333,8 +2334,9 @@ defmodule KilnCMS.Accounts.User do
     # translations" beside the state badge; `:trigrams` is the opt-in I-Ching
     # glyph that packs published / translated / scheduled into three lines.
     # Words for everyone by default — the glyph is a theme for people who
-    # already read it, not something a new editor should have to decode.
-    attribute :status_marks, :atom do
+    # already read it, not something a new editor should have to decode. A
+    # `KnownAtom` (#3508): one this release doesn't know reads as `:words`.
+    attribute :status_marks, KilnCMS.Types.KnownAtom do
       constraints one_of: [:words, :trigrams]
       default :words
       allow_nil? false

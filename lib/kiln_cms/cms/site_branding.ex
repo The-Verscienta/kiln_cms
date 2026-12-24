@@ -208,8 +208,9 @@ defmodule KilnCMS.CMS.SiteBranding do
     # page. Arbitrary CSS stays on `SiteCodeInjection`, where the "stored XSS
     # on purpose" policy and paper trail already govern it; widening branding
     # to carry stylesheet text would undo the separation both moduledocs argue
-    # for. `nil` means "not chosen at this layer" and resolves to `:standard`.
-    attribute :theme, :atom,
+    # for. `nil` means "not chosen at this layer" and resolves to `:standard`,
+    # as does a preset a newer release added (`KnownAtom`, #3508).
+    attribute :theme, KilnCMS.Types.KnownAtom,
       public?: true,
       constraints: [one_of: KilnCMS.Branding.themes()]
 

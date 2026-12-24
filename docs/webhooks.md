@@ -1017,6 +1017,10 @@ org, so one site's retention sweep never touches another's history). A failed
 retraction is the exception: it is kept, because it is on the document's
 governance trail.
 
+After a rollback, a delivery can have a status only the newer release knows.
+It is shown with its stored status and no **Redeliver**. It isn't sent, and it
+is kept past the 30 days, until a release that knows the status runs again.
+
 Each row is one delivery to one endpoint, and `delivered_at` is when that
 endpoint answered 2xx. For an `unpublished`, the latest `delivered_at` across
 the endpoints is when the last consumer heard about the withdrawal. Whether its

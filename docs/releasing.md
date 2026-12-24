@@ -1117,7 +1117,8 @@ as `KnownAtom`; an unknown value reads as `:failures`),
 below) and `Backups.OperationHold.operation`, `status` and `components`
 (#2228, new as `KnownAtom`; `components` is a `{:array, KnownAtom}`, and an
 unknown `status` still holds the backup, below) are already `KnownAtom`.
-So are six settings of a custom field, `FieldDefinition.width`, `format`,
+So are eleven columns of AshOban-triggered resources (#3508, below), and
+six settings of a custom field, `FieldDefinition.width`, `format`,
 `on_target_delete`, `schema_org_property`, `localization` and
 `default_source` (#3890, below).
 
@@ -1165,6 +1166,53 @@ load, re-queued for as long as the row is under a day old
 delivery trigger leaves out. Name the values a trigger handles rather than
 the ones it skips (`in`, not `not in`), so a value a later release adds is
 never picked up.
+
+A trigger's worker loads the whole row, so an unknown value in a plain `:atom`
+column fails the job even when the `where` never reads that column, and the
+scheduler queues it again for as long as the row matches.
+`test/kiln_cms/triggered_atom_columns_test.exs` therefore fails on any plain
+`:atom` column of a core resource a trigger runs on, unless it is on that
+test's exception list. It doesn't check an overlay's own domains.
+
+The list holds the columns #3508 hasn't converted yet, roles, audiences and
+content states among them, and only shrinks. A new value in one of those still
+breaks an older release, so convert the column a release before adding one.
+What this release does with a value it doesn't know, in the columns converted
+so far:
+
+| Column | A row with a value this release doesn't know |
+| --- | --- |
+| `Analytics.ReferrerDay.source` | gets no line, and hides the whole breakdown of that page and day: the other sources would otherwise give its count away by subtraction. A total that includes that day is hidden too. |
+| `FormSubmission.status` | is held: not mailed (a queued mail job retries), not counted toward the form's entry limits, not pruned as spam, and not re-marked. **Entries** shows the stored text. Deleting it, the form's own retention and an erasure still work. |
+| `FormSubmission.challenge` | is shown as its stored text. |
+| `Propagation.kind` | is in none of the propagation numbers and beside no transition on the governance trail. It still settles. |
+| `Propagation.cdn_status` | is not settled, since the purge may still be running. It counts as open. |
+| `SiteBranding.theme` | is drawn in the standard theme. **Branding** offers the stored value, and saving another setting keeps it. |
+| `WebhookDelivery.status` | is not sent (its job retries), pruned, scrubbed or offered for redelivery. **Webhooks** and the governance trail show the stored text. |
+| `Federation.Delivery.activity_type` | is delivered as stored. |
+| `Federation.Delivery.state` | is not sent (its job retries). |
+| `User.nav_preset` | gets the full sidebar, as `:everything` does. |
+| `User.status_marks` | gets status marks in words, as `:words` does. |
+
+- **A held job doesn't wait forever.** It retries on its usual schedule: five
+  attempts for form mail (about 81 minutes) and for most webhook deliveries
+  (about two minutes), about a day for a retraction, twelve attempts for a
+  federation delivery. During a rolling deploy, a node that knows the value
+  can take it until then. Once the attempts run out, nothing is sent. The row
+  stays as it was, and rolling forward doesn't queue the job again.
+- **A trigger that goes by age alone still runs.** The nightly deletes of
+  referrer buckets and propagation records read none of these columns, and
+  the retention they enforce holds for any value. The end of an expired
+  temporary role goes by its date too: an unknown sidebar preference must not
+  leave a role in place.
+- **A delivery with an unknown status outlives the webhook log's 30 days**,
+  payload included, because it may be a failed retraction, or something else
+  its release keeps. A release that knows the status decides when it goes.
+- **An entry limit can be exceeded** by the entries this release doesn't
+  count. A form that was full may take entries again.
+- **The APIs don't change.** None of these columns is in the JSON:API or
+  GraphQL schema. The CSV export of a form's entries and the governance
+  trail's exports give the stored text.
 
 **A column that decides what may be deleted** needs every reader to treat an
 `UnknownAtom` as "not mine, leave it". `Backups.Run.origin` is the example
