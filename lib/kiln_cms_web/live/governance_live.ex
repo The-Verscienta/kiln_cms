@@ -139,6 +139,13 @@ defmodule KilnCMSWeb.GovernanceLive do
            gettext("That delivery's endpoint was deleted, so it can't be redelivered.")
          )}
 
+      # Stale too: a newer release set a status this one doesn't know (#3508).
+      {:error, :unknown_status} ->
+        {:noreply,
+         socket
+         |> assign(:trail, trail(item))
+         |> put_flash(:error, gettext("Couldn't redeliver that webhook."))}
+
       _error ->
         {:noreply, put_flash(socket, :error, gettext("Couldn't redeliver that webhook."))}
     end
