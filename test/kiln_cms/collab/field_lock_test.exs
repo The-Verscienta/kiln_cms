@@ -208,6 +208,170 @@ defmodule KilnCMS.Collab.FieldLockTest do
     end
   end
 
+  # A page's process outlives its line until the server notices (#3978).
+  describe "a page coming back on a new process" do
+    defp page(nonce, opened_at, earlier \\ []),
+      do: %{nonce: nonce, earlier: earlier, opened_at: opened_at}
+
+    defp on(user, page), do: Map.put(user, :page, page)
+
+    defp holds(topic, field, user, tag \\ :old) do
+      pid = recorder(tag)
+      assert :ok = FieldLock.acquire(topic, field, user, pid)
+      pid
+    end
+
+    test "takes the field from its earlier process, which is told nothing", %{topic: topic} do
+      old = holds(topic, "title", on(@alice, page("a", 1)))
+
+      assert :ok = FieldLock.acquire(topic, "title", on(@alice, page("b", 2, ["a"])), self())
+      assert FieldLock.holder(topic, "title").pid == self()
+
+      # What the old process still does is its own business: its blur, its end
+      # and its next focus leave the field where it is.
+      assert :ok = FieldLock.release(topic, "title", old)
+      assert :ok = FieldLock.release_all(topic, old)
+      assert {:held, _} = FieldLock.acquire(topic, "title", on(@alice, page("a", 1)), old)
+      Process.unlink(old)
+      Process.exit(old, :kill)
+      await_exit(old)
+      assert %{pid: me} = FieldLock.holder(topic, "title")
+      assert me == self()
+      refute_received {:old, _message}
+    end
+
+    # It drops again before it was told whose page it is now, so it names the
+    # first process both times.
+    test "takes it from one it never learnt of, and never the other way round",
+         %{topic: topic} do
+      second = on(@alice, page("b", 2, ["a"]))
+      third = on(@alice, page("c", 3, ["a"]))
+      old = holds(topic, "title", second)
+
+      assert :ok = FieldLock.acquire(topic, "title", third, self())
+      assert {:held, %{pid: me}} = FieldLock.acquire(topic, "title", second, old)
+      assert me == self()
+    end
+
+    test "is still refused what the person's other tab holds", %{topic: topic} do
+      other = holds(topic, "title", on(@alice, page("other", 1)))
+
+      for asker <- [
+            @alice,
+            on(@alice, page("b", 2)),
+            on(@alice, page("b", 2, ["a"])),
+            on(@bob, page("b", 2, ["other"]))
+          ] do
+        assert {:held, %{pid: ^other}} = FieldLock.acquire(topic, "title", asker, self())
+      end
+    end
+
+    test "is refused a field whose holder never said which page it is on", %{topic: topic} do
+      holder = holds(topic, "title", @alice)
+
+      assert {:held, %{pid: ^holder}} =
+               FieldLock.acquire(topic, "title", on(@alice, page("b", 2, ["a"])), self())
+    end
+
+    # The old process may still be saving what the taker has to see.
+    test "yields to a takeover its earlier process is flushing for", %{topic: topic} do
+      start(topic, flush_ms: 60_000)
+      old = holds(topic, "title", on(@alice, page("a", 1)))
+      taker = recorder(:taker)
+      back = on(@alice, page("b", 2, ["a"]))
+      assert FieldLock.returns_to?(FieldLock.holder(topic, "title"), back)
+      assert :pending = FieldLock.takeover(topic, "title", @bob, taker)
+
+      # And the page can tell, so it does not show the field as its own.
+      assert {:held, %{pid: ^old, asked?: true} = held} =
+               FieldLock.acquire(topic, "title", back, self())
+
+      refute FieldLock.returns_to?(held, back)
+      assert :ok = FieldLock.release_earlier(topic, back, nil)
+      assert %{pid: ^old} = FieldLock.holder(topic, "title")
+
+      FieldLock.flushed(topic, "title", old)
+      assert_receive {:taker, {:lock_granted, ^topic, "title"}}
+      assert %{user_id: "bob"} = FieldLock.holder(topic, "title")
+    end
+
+    test "frees what its earlier process holds besides the field it is in", %{topic: topic} do
+      first = on(@alice, page("a", 1))
+      back = on(@alice, page("b", 2, ["a"]))
+      for field <- ~w(title excerpt slug), do: holds(topic, field, first)
+      holds(topic, "seo_title", on(@alice, page("other", 1)))
+      holds(topic, "path_alias", @bob)
+      assert :ok = FieldLock.acquire(topic, "title", back, self())
+
+      assert :ok = FieldLock.release_earlier(topic, back, "title")
+      assert ~w(path_alias seo_title title) = topic |> FieldLock.locks() |> Map.keys()
+      assert_receive {:field_locks, ^topic, locks} when map_size(locks) == 3
+
+      # In none: its own process's fields are not an earlier one's.
+      assert :ok = FieldLock.release_earlier(topic, back, nil)
+      assert map_size(FieldLock.locks(topic)) == 3
+    end
+
+    test "resuming passes the lock on as it stands, idle clock and all", %{topic: topic} do
+      first = on(@alice, page("a", 1))
+      back = on(@alice, page("b", 2, ["a"]))
+      last = on(@alice, page("c", 3, ["b", "a"]))
+      start(topic, idle_ms: 60_000, grace_ms: 60_000)
+      old = holds(topic, "title", first)
+      before = lock_state(topic).locks["title"]
+
+      assert :ok = FieldLock.resume(topic, "title", back, self())
+      now = lock_state(topic).locks["title"]
+      assert now.pid == self()
+      same = [:acquired_at, :last_keystroke_at, :idle_ref, :idle_timer]
+      assert Map.take(now, same) == Map.take(before, same)
+      assert :ok = FieldLock.resume(topic, "title", back, self())
+      assert {:held, _} = FieldLock.resume(topic, "title", first, old)
+
+      # From a process that is gone, too: its grace ends with it.
+      middle = session()
+      assert :ok = FieldLock.acquire(topic, "slug", back, middle)
+      send(middle, :stop)
+      %{gen: gen} = await_holder(topic, "slug", &(&1.grace_timer != nil))
+      assert :ok = FieldLock.resume(topic, "slug", last, self())
+      send(lock_pid(topic), {:grace_over, "slug", gen})
+      assert %{pid: me} = FieldLock.holder(topic, "slug")
+      assert me == self()
+
+      # The clock is still the first one's.
+      send(lock_pid(topic), {:idle_over, "title", before.idle_ref})
+      refute Map.has_key?(FieldLock.locks(topic), "title")
+    end
+
+    test "resuming takes no field that is free, or somebody's", %{topic: topic} do
+      back = on(@alice, page("b", 2, ["a"]))
+      assert :free = FieldLock.resume(topic, "title", back, self())
+      assert unregistered?(topic)
+
+      other = holds(topic, "title", on(@alice, page("other", 1)))
+      assert {:held, %{pid: ^other}} = FieldLock.resume(topic, "title", back, self())
+      assert :free = FieldLock.resume(topic, "slug", back, self())
+      assert ["title"] = topic |> FieldLock.locks() |> Map.keys()
+    end
+
+    test "frees the last one, and the record with it", %{topic: topic} do
+      holds(topic, "title", on(@alice, page("a", 1)))
+      assert :ok = FieldLock.release_earlier(topic, on(@alice, page("b", 2, ["a"])), nil)
+      assert unregistered?(topic)
+      assert :ok = FieldLock.release_earlier(topic, on(@alice, page("b", 2, ["a"])), nil)
+    end
+
+    test "is the one asked to flush from then on", %{topic: topic} do
+      start(topic, flush_ms: 60_000)
+      holds(topic, "title", on(@alice, page("a", 1)))
+      assert :ok = FieldLock.acquire(topic, "title", on(@alice, page("b", 2, ["a"])), self())
+
+      assert :pending = FieldLock.takeover(topic, "title", @bob, recorder(:taker))
+      assert_receive {:lock_flush, ^topic, "title"}
+      refute_received {:old, _message}
+    end
+  end
+
   describe "the idle timeout" do
     test "a silent holder loses the field", %{topic: topic} do
       start(topic, idle_ms: 50)
