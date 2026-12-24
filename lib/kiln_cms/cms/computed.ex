@@ -439,6 +439,10 @@ defmodule KilnCMS.CMS.Computed do
   @spec document_refs() :: [String.t()]
   def document_refs, do: @document_refs
 
+  @doc "The most characters a formula may hold, not counting spaces around it."
+  @spec max_length() :: pos_integer()
+  def max_length, do: @max_length
+
   @doc """
   Parse a template string. Returns the compiled form, or a human message naming
   what's wrong — the message is shown to the admin defining the field.

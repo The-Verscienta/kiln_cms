@@ -120,7 +120,9 @@ defmodule KilnCMSWeb.FieldDefinitionSyncRefusedTest do
         }
       })
 
-    assert html =~ "the permissions, saved views, list columns and patterns that name it"
+    assert html =~
+             "the permissions, saved views, list columns, patterns and other fields that name it"
+
     refute html =~ "the values stored under it"
     assert CMS.get_field_definition!(ctx.field.id, authorize?: false).name == ctx.name
   end

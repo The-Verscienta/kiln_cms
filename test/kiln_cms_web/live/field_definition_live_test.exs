@@ -951,6 +951,49 @@ defmodule KilnCMSWeb.FieldDefinitionLiveTest do
     assert html =~ "custom_fields][store][zoom]"
   end
 
+  # #4027: a rename rewrites the formulas that read the field, so a form opened
+  # before it holds the old name.
+  test "an edited formula that a rename has moved is refused, and the form closes",
+       %{conn: conn} do
+    admin = authed_user(:admin)
+    n = System.unique_integer([:positive])
+    define = &CMS.create_field_definition!(Map.put(&1, :content_type, :page), actor: admin)
+    town = define.(%{name: "town_#{n}", label: "Town", field_type: :string})
+
+    shout =
+      define.(%{
+        name: "shout_#{n}",
+        label: "Shout",
+        field_type: :computed,
+        compute: "{{ upcase(town_#{n}) }}"
+      })
+
+    {:ok, lv, _html} = conn |> log_in(admin) |> live(~p"/editor/fields")
+    lv |> element("#field-#{shout.id} button[phx-click=edit]") |> render_click()
+    CMS.update_field_definition!(town, %{name: "city_#{n}"}, actor: admin)
+
+    params = %{
+      "field_definition" => %{
+        "field_type" => "computed",
+        "label" => "Shout",
+        "name" => shout.name,
+        "compute" => "{{ downcase(town_#{n}) }}"
+      }
+    }
+
+    assert render_submit(lv, "save_edit", params) =~
+             "Someone else changed this field while you were editing it"
+
+    # The second submit of a double click finds the form closed, and the
+    # message stays.
+    assert render_submit(lv, "save_edit", params) =~ "Someone else changed this field"
+    render_change(lv, "validate_edit", params)
+    refute has_element?(lv, "#edit-field-#{shout.id}")
+
+    assert CMS.get_field_definition!(shout.id, authorize?: false).compute ==
+             "{{ upcase(city_#{n}) }}"
+  end
+
   test "the editor renders a computed field read-only and live", %{conn: conn} do
     admin = authed_user(:admin)
 
