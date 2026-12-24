@@ -299,7 +299,9 @@ defmodule KilnCMSWeb.TeamLive do
   def handle_event("load_more_readers", _params, socket), do: {:noreply, socket}
 
   def handle_event("edit_member", %{"id" => id}, socket) when is_binary(id) do
-    case get_membership(socket, id) do
+    # The row as it is now, not as this page loaded it: a form over grants that
+    # have moved since could never be saved (`Changes.GrantsUnchangedSinceRead`).
+    case reload_membership(socket, id) do
       # An erased account's row is not edited (#2774): every write that could
       # give it a tier back is refused (`Changes.LockAccount`), so the form
       # would only fail on save. Removing the row is still offered.
@@ -377,6 +379,18 @@ defmodule KilnCMSWeb.TeamLive do
          |> assign(:member_edit, nil)
          |> load_data()
          |> put_flash(:info, PromotionWarning.with_confirmation(gettext("Saved."), warning))}
+
+      :stale ->
+        {:noreply,
+         socket
+         |> assign(:member_edit, nil)
+         |> load_data()
+         |> put_flash(
+           :error,
+           gettext(
+             "Someone else changed this member while you were editing them, so nothing was changed. Open them again to see how they are now."
+           )
+         )}
 
       {:error, form, scope} ->
         {:noreply, assign(socket, :member_edit, %{edit | form: form, scope: scope})}
@@ -550,6 +564,18 @@ defmodule KilnCMSWeb.TeamLive do
       {:ok, _role} ->
         {:noreply,
          socket |> assign(:role_edit, nil) |> load_data() |> put_flash(:info, gettext("Saved."))}
+
+      :stale ->
+        {:noreply,
+         socket
+         |> assign(:role_edit, nil)
+         |> load_data()
+         |> put_flash(
+           :error,
+           gettext(
+             "Someone else changed this role while you were editing it, so nothing was changed. Open it again to see how it is now."
+           )
+         )}
 
       {:error, form, scope} ->
         {:noreply, assign(socket, :role_edit, %{edit | form: form, scope: scope})}
@@ -817,6 +843,15 @@ defmodule KilnCMSWeb.TeamLive do
     end
   end
 
+  defp reload_membership(socket, id) do
+    with {:ok, _shown} <- get_membership(socket, id),
+         [membership] <- list_members(socket, filter: [id: id]) do
+      {:ok, membership}
+    else
+      _gone -> {:error, :not_found}
+    end
+  end
+
   defp get_invitation(socket, id) do
     case Enum.find(socket.assigns.invitations, &(&1.id == id)) do
       nil -> {:error, :not_found}
@@ -949,9 +984,23 @@ defmodule KilnCMSWeb.TeamLive do
 
   defp submit_normalized(form, normalized, picks) do
     case AshPhoenix.Form.submit(form, params: normalized) do
-      {:ok, result} -> {:ok, result}
-      {:error, form} -> {:error, form, %{picks: picks, errors: %{}}}
+      {:ok, result} ->
+        {:ok, result}
+
+      {:error, form} ->
+        if stale?(form), do: :stale, else: {:error, form, %{picks: picks, errors: %{}}}
     end
+  end
+
+  # The row's grants are no longer the ones this form was opened on (a field
+  # rename moved them, or another admin saved: `Changes.GrantsUnchangedSinceRead`),
+  # or the row is gone. No save of the form can go through.
+  defp stale?(form) do
+    form
+    |> AshPhoenix.Form.raw_errors(for_path: :all)
+    |> Map.values()
+    |> List.flatten()
+    |> Enum.any?(&match?(%Ash.Error.Changes.StaleRecord{}, &1))
   end
 
   defp unchanged_role?(role, params) do

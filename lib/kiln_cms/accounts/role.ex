@@ -73,6 +73,10 @@ defmodule KilnCMS.Accounts.Role do
       # narrowing one narrows theirs — and their live sockets were authorized
       # under the old grant (#675).
       change {KilnCMS.Accounts.Changes.EvictRoleMembers, reason: :role_changed}
+
+      # A form read before a field rename moved its grants must not write the
+      # old key back (#3902).
+      change KilnCMS.Accounts.Changes.GrantsUnchangedSinceRead
     end
 
     read :for_org do

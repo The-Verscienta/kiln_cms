@@ -69,6 +69,43 @@ defmodule KilnCMS.Accounts.RoleTest do
       assert :ok = Accounts.destroy_role(role, actor: admin)
     end
 
+    test "an update from a struct read before its grants moved is refused (#3902)" do
+      admin = user(:admin)
+      old = %{"post" => ["custom_fields.old"]}
+      new = %{"post" => ["custom_fields.new"]}
+      editor = user(:editor)
+
+      for {table, record, update} <- [
+            {"roles", seed_role(%{field_grants: old, field_read_grants: old}),
+             &Accounts.update_role/3},
+            {"org_memberships", membership(editor, %{field_grants: old, field_read_grants: old}),
+             &Accounts.update_org_membership/3}
+          ],
+          column <- ["field_grants", "field_read_grants"] do
+        write = fn grants ->
+          KilnCMS.Repo.query!("UPDATE #{table} SET #{column} = $2 WHERE id = $1", [
+            Ecto.UUID.dump!(record.id),
+            grants
+          ])
+        end
+
+        write.(new)
+
+        assert {:error, %{errors: [%Ash.Error.Changes.StaleRecord{}]}} =
+                 update.(record, %{editable_types: ["post"]}, actor: admin)
+
+        write.(old)
+      end
+    end
+
+    test "an update over untouched grants goes through, empty ones included" do
+      admin = user(:admin)
+      role = seed_role(%{field_grants: %{"post" => ["title"], "page" => []}})
+      assert {:ok, role} = Accounts.update_role(role, %{field_grants: %{}}, actor: admin)
+      assert {:ok, role} = Accounts.update_role(role, %{description: "Empty"}, actor: admin)
+      assert role.field_grants == %{}
+    end
+
     # The team page's pickers (#2141) only shape what reaches `update_role`;
     # who may send it is still the policy's call.
     test "an editor cannot update a role" do
