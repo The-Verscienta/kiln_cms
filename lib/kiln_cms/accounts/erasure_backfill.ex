@@ -49,11 +49,18 @@ defmodule KilnCMS.Accounts.ErasureBackfill do
       changes the owner's row. It runs first, so a step above that fails
       cannot keep it from running.
 
+  **Adding a step? Bump `@steps_version`.** It is part of the job's
+  uniqueness. Without a new one, a job the previous release ran within the
+  last day stops this release's first boot from queuing its own, and the new
+  step waits for some later boot.
+
   ## When it runs
 
   `KilnCMS.Application` enqueues it on boot, ten minutes out, so migrations
   and a rolling deploy are normally over first. Deduplicated for a day at the
-  database level, and idempotent: what it fixes stops matching, so a second
+  database level, among jobs with the same version of the step list (a job
+  from another release, or one queued before versions existed, does not
+  count), and idempotent: what it fixes stops matching, so a second
   run finds nothing to do. `config :kiln_cms, :erasure_backfill_on_boot,
   false` turns the boot enqueue off (the test and e2e builds do); `run/0`
   runs it by hand:
@@ -77,7 +84,8 @@ defmodule KilnCMS.Accounts.ErasureBackfill do
     max_attempts: 3,
     unique: [
       period: 86_400,
-      fields: [:worker],
+      fields: [:worker, :args],
+      keys: [:steps_version],
       states: [:scheduled, :available, :executing, :retryable, :suspended, :completed]
     ]
 
@@ -92,6 +100,11 @@ defmodule KilnCMS.Accounts.ErasureBackfill do
   alias KilnCMS.Accounts.OrgMembership
   alias KilnCMS.Accounts.PushSubscription
   alias KilnCMS.Accounts.User
+
+  # Bumped whenever a step is added (see the moduledoc). Jobs from before it
+  # existed have empty args and count as version 1; they run every step the
+  # release performing them has, as any job does.
+  @steps_version 2
 
   @typedoc """
   What a run changed: how many site memberships of erased accounts were
@@ -524,12 +537,13 @@ defmodule KilnCMS.Accounts.ErasureBackfill do
     do: KilnCMS.Notifications.forget_recipient(user_id, org_ids)
 
   @doc """
-  Queue the pass ten minutes out, unless one is already queued or ran today.
+  Queue the pass ten minutes out, unless one with the same steps is already
+  queued or ran in the last day.
   Never raises: a node must not fail to start because this could not be queued.
   """
   @spec enqueue() :: :ok
   def enqueue do
-    case %{} |> new(schedule_in: 600) |> Oban.insert() do
+    case %{steps_version: @steps_version} |> new(schedule_in: 600) |> Oban.insert() do
       {:ok, _job} -> :ok
       {:error, reason} -> log_failure(reason)
     end
