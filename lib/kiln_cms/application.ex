@@ -120,6 +120,9 @@ defmodule KilnCMS.Application do
       {KilnCMS.Readback.Throttle, clean_period: :timer.minutes(5)},
       # Caps concurrent on-the-fly image renders (`/media/:id/t/…`).
       KilnCMS.Media.TransformGate,
+      # Caps concurrent malware scans (#2263). Opens no connection of its own, so
+      # a scanner that is down or not set up does not matter to boot.
+      KilnCMS.AntiVirus.Gate,
       # Bounded LRW content cache (see `KilnCMS.Cache.child_spec/1`).
       KilnCMS.Cache,
       # Generation tokens and last-known admin allowlists (#2502): unbounded
