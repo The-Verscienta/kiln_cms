@@ -175,7 +175,7 @@ defmodule KilnCMS.CMS.Changes.RestoreVersion do
   record, or an autosave a newer one has replaced
   (`KilnCMS.CMS.Changes.CoalesceAutosaveVersions`).
   """
-  @spec version_gone?(Plan.t()) :: boolean()
+  @spec version_gone?(__MODULE__.Plan.t()) :: boolean()
   def version_gone?(plan),
     do: Enum.any?(plan.errors, &match?(%{field: :version_id, message: @not_a_version}, &1))
 
