@@ -121,6 +121,9 @@ defmodule KilnCMS.CMS.Form do
     # Embedded on arbitrary published pages via the :form block — bust wide.
     change KilnCMS.CMS.Changes.BustFormCache, on: [:create, :update, :destroy]
 
+    # Its entries go with it by foreign key, so no entry's own action runs.
+    change KilnCMS.CMS.Changes.SweepFormFiles, on: [:destroy]
+
     # A changed `redirect_url` (#2264) is decided here, once the save is
     # authorized: it reads the site's list as the system.
     change KilnCMS.CMS.Changes.NormalizeFormRedirect

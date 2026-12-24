@@ -94,6 +94,7 @@ defmodule KilnCMS.Staging.Scrub do
           tiers_deactivated: non_neg_integer(),
           newsletter_segment_memberships_purged: non_neg_integer(),
           newsletter_subscribers_purged: non_neg_integer(),
+          form_files_purged: non_neg_integer(),
           form_submissions_purged: non_neg_integer(),
           form_notify_emails_cleared: non_neg_integer(),
           suppressed_recipients_purged: non_neg_integer(),
@@ -212,6 +213,11 @@ defmodule KilnCMS.Staging.Scrub do
     # live confirm and unsubscribe tokens. Their segment memberships go first.
     {:newsletter_segment_memberships_purged, KilnCMS.Newsletter.SegmentMembership},
     {:newsletter_subscribers_purged, KilnCMS.Newsletter.Subscriber},
+    # Files attached to form entries (part of #2263), before the entries they
+    # belong to. The rows only: a clone given production's `S3_*` shares its
+    # private bucket, so nothing here may delete a file. With no row left, the
+    # clone's sweep has nothing to delete either.
+    {:form_files_purged, KilnCMS.CMS.FormFile},
     # Form submissions are free-form visitor input: whatever a contact form
     # asked for, names and addresses included.
     {:form_submissions_purged, KilnCMS.CMS.FormSubmission},

@@ -156,6 +156,9 @@ Every summary line below that was shortened links to its own entry there.
 - **The security log records changes to a member's custom role, and who downloaded a translation file or the security log itself.**
   Role ids, never names. A webhook endpoint that starts receiving form answers has that named.
   ([#4042](https://github.com/The-Verscienta/kiln_cms/issues/4042) · [long form](docs/changelog/unreleased.md#custom-role-and-download-events))
+- **Groundwork for file uploads on forms: private storage for a file attached to an entry, deleted with its entry.**
+  Only site admins can download it. Forms can't take files yet. One migration, which only adds a table.
+  ([#2263](https://github.com/The-Verscienta/kiln_cms/issues/2263) · [long form](docs/changelog/unreleased.md#form-entry-files))
 
 ### Changed
 

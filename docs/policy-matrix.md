@@ -241,6 +241,7 @@ everyone, the anonymous visitor included (published `:public` content, a
 | `CMS.Form` | `read` **only** | `read`: `:forms`, `:form_retention` | The form pipeline, as `Forms.system/0` (#1659). `NotificationWorker` and `AutoresponderWorker` re-read the form a submission was queued for, active or not, with `authorize_with: :error`: a refused read would filter to "form deleted" and the mail would silently never go out, so it fails the job instead. The retention prune (#2265), as `:form_retention`, lists each site's forms (`Forms.RetentionWorker`) and reads the one it prunes (`FormSubmission` `prune_expired`), both with `authorize_with: :error`. Building, editing or deleting a form stays admin-only. |
 | `CMS.FormField` | `for_form` **only** | `for_form`: `:forms` | The submission is validated against the form's fields; `AutoresponderWorker` and the autoresponder-template validation (`Forms.Autoresponder.definitions_for_form/4`, which a seed or template instantiation reaches with no editor session) read them too. Every one runs with `authorize_with: :error`: a refused read filtering to `[]` would accept a submission with every required field skipped and every value dropped. |
 | `CMS.FormSubmission` | `create`, `for_delivery`, `prune_expired` **only** | `create`, `for_delivery`: `:forms` · `prune_expired`: `:form_retention` | `Forms.submit/3` records a visitor's validated submission. `NotificationWorker` and `AutoresponderWorker` read back the one submission their job names through `for_delivery` (#2992), a `get?` read whose own filter is the job's id, so their jobs carry ids instead of the visitor's data; with `authorize_with: :error`, so a lost grant fails the job instead of reading as "deleted" and dropping the mail. Visitor data stays admin eyes only otherwise: the system cannot list submissions (`read`, `recent_for_form`, `for_export`), re-mark one, delete one or count them (`count_with_key`, admin-only). The spam prune is the AshOban trigger's own bypass, unchanged. Retention (#2265) is a separate subsystem, `:form_retention`, admitted to `prune_expired` alone: a generic action that reads the form and the site default itself and deletes only that form's entries past its retention, so the prune can never name a cutoff, list an entry or delete one by id. `erase_by_email` stays admin-only. |
+| `CMS.FormFile` | `due`, `register`, `mark_stored`, `attach`, `claim`, `start_delete`, `remove` **only** | `register`, `mark_stored`, `attach`: `:forms` · `due`, `claim`, `start_delete`, `remove`: `:form_file_sweep` | Files attached to form entries (part of #2263). `Forms.Files` writes the row before it stores the file and links it to its entry. `Forms.FileSweepWorker` lists the rows with no entry, claims one, deletes its file and then the row; it can't list or claim a row whose entry is there. The two are separate subsystems, so the code that takes a visitor's upload can't name a file to delete. Neither can read a row that has an entry (`read`, `for_download`): that is for site admins. No person, platform admin included, can write one. |
 | `CMS.SiteEmbedSettings` | `read` **only** | `read`: `:forms` | The embed route resolves a site's framing default on a visitor's request (`Forms.EmbedPolicy.org_default/1`). The read runs with `authorize_with: :error`, and a failure resolves to `[]` (same-origin only) — never to "no row", which would inherit the deployment's `EMBED_ORIGINS`, wider than a site default of `[]` it may be hiding. Saving the default stays an admin act. Granted through `OrgSettings`' `system_actions:` option. |
 | `CMS.SiteFormRedirects` | `read` **only** | `read`: `:forms` | Form saves and submissions read this site's allowed redirect origins as `Forms.system/0`, with `authorize_with: :error`. If the list can't be read, a save that needs it is refused. After an entry is saved, Kiln shows the normal success message instead of redirecting. Changing the list stays an admin act. Granted through `OrgSettings`' `system_actions:` option. |
 | `CMS.FormRetentionSettings` | `read` **only** | `read`: `:form_retention` | How long a site keeps form entries by default (#2265). The retention prune reads it as its own subsystem, `:form_retention`, never as `Forms.system/0`: the actor that records visitors' submissions is not the one that decides when they are deleted. Changing the default stays an admin act. Granted through `OrgSettings`' `system_actions:` option. |
@@ -1445,7 +1446,7 @@ AshAuthentication's own OAuth machinery passes, via its interaction bypass,
 and the invitations system actor, to `for_user` and `forget_on_takeover`
 only, for an invitation taking over an unconfirmed account (#2453).
 
-## Forms — `Form`, `FormField`, `FormSubmission`
+## Forms — `Form`, `FormField`, `FormSubmission`, `FormFile`
 
 `Form`:
 
@@ -1515,6 +1516,18 @@ and record a `form_entries_deleted` security event. `erase_by_email` records it
 in the delete's transaction; `prune_expired` deletes in batches of 1,000, each
 its own transaction, and records one event per form per run, after the last
 batch (#3813).
+
+`FormFile` (part of #2263), a file attached to a submission:
+
+| Action | admin | editor | viewer | anonymous |
+|--------|:-----:|:------:|:------:|:---------:|
+| read (`read`, `for_download`, `due`) | ✅ | ❌ | ❌ | ❌ |
+| `register`, `mark_stored`, `attach`, `claim`, `start_delete`, `remove` | ❌ | ❌ | ❌ | ❌ |
+
+No person may write a row, an admin included: it names a file in private storage,
+to serve and to delete. The form pipeline and the sweep do (see "The system
+actor"). The download (`GET /editor/forms/:id/entries/:entry_id/files/:file_id`)
+answers 404 to everyone but an admin of the site.
 
 ## Redirects & branding — `Redirect`, `SiteBranding`, `SiteSecurityTxt`, `SiteRobots`
 

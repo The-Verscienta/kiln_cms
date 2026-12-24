@@ -41,6 +41,8 @@ defmodule KilnCMS.CMS.FormSubmission.RenameKey do
   write every entry. It runs only after this action's own policy admitted the
   caller (admin-only) and the checks above passed, scoped to the form and to
   the caller's site.
+    * The files attached to the rewritten entries are moved to `to` as well
+      (`KilnCMS.CMS.FormFile`).
     * When anything was renamed, an `org_setting_changed` security event
       records who did it (`setting` `"form_entries"`, `updated` the count,
       `from` and `to` the old and new key, target the form), in the same
@@ -50,6 +52,8 @@ defmodule KilnCMS.CMS.FormSubmission.RenameKey do
   Returns `%{renamed: n, skipped: m}`.
   """
   use Ash.Resource.Actions.Implementation
+
+  import Ecto.Query, only: [from: 2, where: 3]
 
   require Ash.Query
 
@@ -68,6 +72,7 @@ defmodule KilnCMS.CMS.FormSubmission.RenameKey do
     with :ok <- check_names(form_id, field_id, from, to, opts),
          {:ok, skipped} <- count(form_id, from, to, opts),
          {:ok, renamed} <- move(form_id, from, to, tenant(context)),
+         {:ok, _files} <- move_files(form_id, from, to, tenant(context)),
          :ok <- audit(input.arguments, renamed, context) do
       {:ok, %{renamed: renamed, skipped: skipped}}
     end
@@ -155,6 +160,34 @@ defmodule KilnCMS.CMS.FormSubmission.RenameKey do
       {:ok, %{num_rows: renamed}} -> {:ok, renamed}
       {:error, error} -> {:error, error}
     end
+  end
+
+  # The files of the entries that were moved, so that an entry's value and its
+  # file stay under one name (part of #2263). An entry that still holds `from`
+  # was skipped, and its file with it; so is one that has a file under `to`,
+  # which the unique index would refuse.
+  defp move_files(form_id, from, to, tenant) do
+    query =
+      from(f in "form_files",
+        join: s in "form_submissions",
+        on: s.id == f.form_submission_id,
+        where:
+          s.form_id == type(^form_id, Ecto.UUID) and f.field_name == ^from and
+            not fragment("jsonb_exists(?, ?)", s.data, ^from) and
+            fragment("jsonb_exists(?, ?)", s.data, ^to) and
+            fragment(
+              "NOT EXISTS (SELECT 1 FROM form_files o WHERE o.form_submission_id = ? AND o.field_name = ?)",
+              s.id,
+              ^to
+            )
+      )
+
+    query = if tenant, do: where(query, [f], f.org_id == type(^tenant, Ecto.UUID)), else: query
+
+    {moved, _rows} =
+      KilnCMS.Repo.update_all(query, set: [field_name: to, updated_at: DateTime.utc_now()])
+
+    {:ok, moved}
   end
 
   defp tenant(%{tenant: nil}), do: nil

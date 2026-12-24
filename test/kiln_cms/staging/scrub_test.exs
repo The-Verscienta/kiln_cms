@@ -357,8 +357,23 @@ defmodule KilnCMS.Staging.ScrubTest do
         data: %{"email" => "visitor@example.com", "message" => "call me"}
       })
 
+      # One whose entry is gone already names a file in production's bucket too.
+      seed!(KilnCMS.CMS.FormFile, %{
+        org_id: org_id(),
+        form_id: form.id,
+        field_name: "cv",
+        filename: "Jane Visitor.pdf",
+        content_type: "application/pdf",
+        byte_size: 1,
+        sha256: "abc",
+        storage_key: "form-scrub.pdf",
+        scanned_at: DateTime.utc_now()
+      })
+
       summary = Scrub.run([])
 
+      assert summary.form_files_purged == 1
+      assert count(KilnCMS.CMS.FormFile) == 0
       assert summary.form_submissions_purged == 1
       assert summary.form_notify_emails_cleared == 1
       assert count(KilnCMS.CMS.FormSubmission) == 0

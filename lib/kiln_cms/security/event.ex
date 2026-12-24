@@ -186,7 +186,10 @@ defmodule KilnCMS.Security.Event do
     # no membership there came in through the site's own single sign-on (ADR
     # 0118, `OrgMembership.:register_member`). They are a viewer on the site.
     # Not a `role_granted`: nobody granted anything. Raises no alert.
-    :member_registered
+    :member_registered,
+    # A file attached to a form entry downloaded by an admin (part of #2263).
+    # The target is the file's row; never its name, nor the entry's data.
+    :form_file_downloaded
   ]
 
   # The only metadata keys each type may carry. None names a person: who is in
@@ -374,7 +377,9 @@ defmodule KilnCMS.Security.Event do
     # `form_id` / `form_slug`: the form the entry was held on. Never the
     # submitter's address, the entry's values, or the host the provider
     # reported (anyone can solve a check on a site of their own choosing).
-    form_entry_held_wrong_host: ~w(form_id form_slug)
+    form_entry_held_wrong_host: ~w(form_id form_slug),
+    # Ids only: a file's name can be a person's.
+    form_file_downloaded: ~w(form_id entry_id file_id)
   }
 
   @max_metadata_keys 8

@@ -232,6 +232,15 @@ carries the reasoning.
   - Analytics, redirect and field definition downloads are still not recorded; [The security log](../security-events.md) gives the reasons.
   - None of the new events raises a security alert. No migration. After a rollback, the older release lists them as "Unrecognized event".
 
+<a id="form-entry-files"></a>
+
+- **Files attached to form entries: storage, deletion and download** (part of #2263). Nothing creates such a file yet; the form field and the public upload come later.
+  - **What will be accepted.** PDF, Word, Excel, PowerPoint, JPEG, PNG, GIF and WebP up to 5 MB, told by the file's bytes. Macros, encrypted files and the old `.doc`, `.xls` and `.ppt` are refused, and so is every file when no malware scanner answers. Metadata is removed from images and PDFs, not from Office files.
+  - **Private.** The file goes to the site's private storage, and only an admin of the site can download it. Each download is a `form_file_downloaded` event in the security log: ids, never the file name.
+  - **Deleted with its entry**, whether by hand, the spam prune, retention, erasure by address or deleting the form, by a job queued with the deletion. An hourly job deletes what is left and uploads that never became an entry.
+  - **New setting.** [`KILN_FORM_FILE_SWEEP_CRON`](../environment-variables.md), default `20 * * * *`. `false` turns the hourly job off. It runs on the `media_maintenance` queue.
+  - **Backups.** Deleting an entry doesn't remove its files from a backup or from a bucket that keeps old versions.
+
 ## Changed
 
 <a id="toolchain-otp-29-2"></a>

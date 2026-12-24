@@ -13049,6 +13049,11 @@ msgstr "Fichier"
 msgid "File path"
 msgstr "Chemin du fichier"
 
+#: lib/kiln_cms_web/live/form_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Files attached to those entries are deleted too, but an address inside a file is not found."
+msgstr "Les fichiers joints à ces réponses sont aussi supprimés, mais une adresse contenue dans un fichier n’est pas trouvée."
+
 #: lib/kiln_cms/cms/computed/recipes.ex
 #, elixir-autogen, elixir-format
 msgid "Fill in what to compare with."
@@ -13465,6 +13470,11 @@ msgstr "Réponses aux formulaires exportées"
 #, elixir-autogen, elixir-format
 msgid "Form entries held for another host"
 msgstr "Entrées de formulaire retenues pour un autre hôte"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Form entry file downloaded"
+msgstr "Fichier d’une réponse à un formulaire téléchargé"
 
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
@@ -33790,7 +33800,6 @@ msgstr "Retirer à la mise en ligne"
 msgid "Unpublished content events added"
 msgstr "Événements de contenu non publié ajoutés"
 
-#: lib/kiln_cms_web/components/content_editor/chrome_components.ex
 #: lib/kiln_cms_web/components/core_components.ex
 #, elixir-autogen, elixir-format
 msgid "Unpublishes"

@@ -291,6 +291,8 @@ defmodule KilnCMSWeb.SecurityLog do
   def type_label(:form_entry_held_wrong_host),
     do: gettext("Form entry held: verified on another host")
 
+  def type_label(:form_file_downloaded), do: gettext("Form entry file downloaded")
+
   def type_label(%UnknownAtom{value: value}),
     do: gettext("Unrecognized event (%{type})", type: value)
 

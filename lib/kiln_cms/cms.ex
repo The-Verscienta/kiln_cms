@@ -1230,6 +1230,24 @@ defmodule KilnCMS.CMS do
       define :destroy_form_submission, action: :destroy
     end
 
+    # Files attached to form entries (part of #2263). Written by
+    # `KilnCMS.Forms.Files` and deleted by `KilnCMS.Forms.FileSweepWorker`; no
+    # person writes one.
+    resource KilnCMS.CMS.FormFile do
+      define :get_form_file_for_download,
+        action: :for_download,
+        args: [:form_id, :form_submission_id, :id]
+
+      define :list_form_files, action: :read
+      define :list_due_form_files, action: :due, args: [:claimed_before, :limit]
+      define :register_form_file, action: :register
+      define :mark_form_file_stored, action: :mark_stored
+      define :attach_form_file, action: :attach, args: [:form_id, :form_submission_id]
+      define :claim_form_file, action: :claim
+      define :start_form_file_delete, action: :start_delete
+      define :remove_form_file, action: :remove
+    end
+
     # Per-org disallowed-keyword list for the form spam scorer (#477).
     resource KilnCMS.CMS.FormSpamSettings do
       define :list_form_spam_settings, action: :read

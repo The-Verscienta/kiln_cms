@@ -670,6 +670,9 @@ defmodule KilnCMS.Application do
     {:media_derive_sweep_cron, KilnCMS.Media.DeriveSweepWorker, "KILN_MEDIA_DERIVE_SWEEP_CRON",
      "media whose poster, duration or variants could not be derived during a storage " <>
        "outage will NOT be asked for again once the store is back. See #3295."},
+    {:form_file_sweep_cron, KilnCMS.Forms.FileSweepWorker, "KILN_FORM_FILE_SWEEP_CRON",
+     "files of form entries are deleted only by the job each deletion queues: one whose " <>
+       "job failed, and an upload that never became an entry, are kept forever. See #2263."},
     # Only ever set when KILN_DEMO_RESET=confirm (config/runtime.exs).
     {:demo_reset_cron, KilnCMS.Demo.ResetWorker, "KILN_DEMO_RESET_CRON",
      "the demo will NOT reset on a schedule. See docs/demo-mode.md."}

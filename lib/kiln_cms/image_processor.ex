@@ -231,6 +231,9 @@ defmodule KilnCMS.ImageProcessor do
   storing the original. Multi-page/animated sources (GIF/WebP) are opened with
   all frames so animation is preserved.
 
+  With `autorotate: true` the pixels are first turned the way the photo's
+  orientation says, which goes with the rest of the metadata.
+
   Privacy (#215): uploaded photos commonly carry GPS and device metadata. Both
   the stored original and (via re-fetch in `Media.VariantWorker`) its variants
   are sourced from this stripped copy.
@@ -238,11 +241,13 @@ defmodule KilnCMS.ImageProcessor do
   # `tmp` is server-built (System.tmp_dir! + a UUID), never user input — the
   # File.rm traversal warning is a false positive.
   # sobelow_skip ["Traversal.FileModule"]
-  @spec strip_metadata(Path.t(), String.t()) :: {:ok, Path.t()} | {:error, term}
-  def strip_metadata(path, ext) when is_binary(path) and is_binary(ext) do
+  @spec strip_metadata(Path.t(), String.t(), autorotate: boolean()) ::
+          {:ok, Path.t()} | {:error, term}
+  def strip_metadata(path, ext, opts \\ []) when is_binary(path) and is_binary(ext) do
     tmp = Path.join(System.tmp_dir!(), "#{Ecto.UUID.generate()}-stripped#{ext}")
 
     with {:ok, image} <- open_all_pages(path),
+         {:ok, image} <- upright(image, Keyword.get(opts, :autorotate, false)),
          {:ok, stripped} <- strip_keeping_frames(image),
          {:ok, _} <- Image.write(stripped, tmp) do
       {:ok, tmp}
@@ -255,6 +260,14 @@ defmodule KilnCMS.ImageProcessor do
     e ->
       Logger.warning("ImageProcessor.strip_metadata failed for #{path}: #{inspect(e)}")
       {:error, e}
+  end
+
+  # No-op for an image that says nothing about its orientation, as every
+  # animation does.
+  defp upright(image, false), do: {:ok, image}
+
+  defp upright(image, true) do
+    with {:ok, {upright, _flags}} <- Image.autorotate(image), do: {:ok, upright}
   end
 
   # Drop every header field (all EXIF incl. GPS/device/filename, plus XMP/IPTC)
