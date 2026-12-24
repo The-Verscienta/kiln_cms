@@ -57,15 +57,24 @@ carries the reasoning.
 
 <a id="role-grant-and-webhook-endpoint-events"></a>
 
-- **The security log records role field grant changes and webhook endpoint changes (#3800).** Both decide who can touch content or where it is sent, and neither left a durable record.
+- **The security log records field grant changes and webhook endpoint changes (#3800, #4031).** Both decide who can touch content or where it is sent, and neither left a durable record.
   - **Role field grants changed** (`role_field_grants_changed`): a custom role's `field_grants` or `field_read_grants` changed on **Team**, by `mix kiln.fields.import --grants`, or by adding or deleting a role that has some. It holds how many entries and content types changed and whether the role now allows more than before, never the names. An import's dry run records nothing. A custom field rename that moves a grant to the new name records nothing: it changes no access.
-  - **Webhook endpoint changed** (`webhook_endpoint_changed`): an endpoint was added, given another URL, or deleted. It holds which of the three and the format, never the URL or the secret. Switching an endpoint on or off and changing its events are not recorded (#4031).
+  - **Webhook endpoint changed** (`webhook_endpoint_changed`): an endpoint was added, given another URL, or deleted. It holds which of the three and the format, never the URL or the secret.
+  - **Member field grants changed** (`member_field_grants_changed`, #4031): a member's own `field_grants` or `field_read_grants` changed on **Team**, or an account's from code. It holds counts, whether the grants now allow more than before (judged together with the member's custom role and account), and `level`, `site` or `platform`. Never the names.
+  - **Webhook endpoint changed** is also written when an endpoint is switched on or off or its events change (#4031): how many events were added and removed, whether it is on, and by name the events carrying unpublished content that its URL now receives and did not before. Kiln switching a failing endpoint off is not recorded.
   - **Site setting changed** for **Rename the key in these entries too** in the form builder now holds the old and new key (`from`, `to`).
   - Neither new event raises a security alert. No migration. After a rollback, the older release lists the new events as "Unrecognized event". See [The security log](../security-events.md#what-is-recorded).
 
 <a id="breached-password-hint-settings-setup"></a>
 
 - **The breached-password hint is on the change-password form and `/setup` (#3803).** While `BREACHED_PASSWORD_CHECK` is on, the new-password box in account settings and the admin password box in first-run setup say that a password found in a public breach may be flagged or refused, as the reset form does. The wording is the same for every account, so it says nothing about an account's role or a site's policy. It is hidden while the check is off.
+
+<a id="form-entry-and-governance-export-events"></a>
+
+- **The security log records form entry and governance downloads (#3816).** Both files can hold personal or legal records, and neither download left a trace.
+  - **Form entries exported** (`form_entries_exported`): who, which form, the status filter, how many entries were sent, and whether the browser stayed to the end.
+  - **Governance trail exported** (`governance_exported`): who, the content item and the format, for a JSON or CSV trail. A download of the content health list is recorded with the number of items.
+  - Never what a file said. Refused downloads and `HEAD` requests record nothing. Neither raises a security alert. No migration. After a rollback, the older release lists the new events as "Unrecognized event". See [The security log](../security-events.md#what-is-recorded).
 
 ## Changed
 
@@ -107,6 +116,28 @@ carries the reasoning.
   - **Markdown view.** It doesn't open while a colleague is in any of these fields. Before, only a block's first field or its rich text kept it closed.
   - **Preview.** These fields now send what you type after a pause of 0.3 seconds, like the title, so an open preview follows a moment later.
   - See [When you take over a field](../working-copy.md#when-you-take-over-a-field).
+
+<a id="sftp-unlistable-parent-refused"></a>
+
+- **An SFTP backup destination no longer creates a folder it can't check for (#3766).** A folder made on a Mac or by some NAS software can hold the same accented name in other bytes. Kiln looks for it among the parent's entries before creating one. When the account couldn't list the parent, Kiln took that as "not there" and created a second folder that looked the same, and backups went into it.
+  - **Now it refuses.** A Test, a backup, a listing and a delete all fail with "the server has no folder … spelled as Kiln stores it, and the account can't list the folder it belongs in, …". Let the account list the parent folder, or create the folder yourself if there is none.
+  - **What changes for you.** Nothing for a folder the server has as stored, or for a path of plain ASCII letters. A destination whose accented folder has been deleted under such a parent used to have it made again; it now fails, and retention there stops instead of finding nothing to do. See [What a path may hold](../backups.md#what-an-sftp-path-may-hold).
+
+<a id="scoping-strict-org"></a>
+
+- **For plugin authors: `KilnCMS.Accounts.Scoping` raises when it is given something that names no site (#3174).** `effective_tier/2`, `field_grant/3`, `audiences/2` and the rest take a site id, an `%Organization{}`, a query, changeset or action input, or a map with a `tenant`. Anything else, such as a user or a content record, used to be judged on the default site and could give a wrong answer for a member of another site. It now raises `ArgumentError`. `nil`, and a query, changeset, action input or map with no tenant, still mean the default site. If your plugin passes a record, pass its `org_id` instead.
+
+<a id="content-export-type-all"></a>
+
+- **`type` is `"all"` in the content export's log line and telemetry when no type was chosen (#3816).** `[:kiln_cms, :content_export, :stop]` and `:exception` carried `nil` or `""` there. The security log already said `all`.
+
+<a id="plugin-check-shared-origin"></a>
+
+- **A platform administrator's token or read-write key can start a plugin health check while the console shares an origin with sites (#3863).** The call was refused with a `403` until `KILN_CONSOLE_HOST` was set. It takes a bearer credential only, never the browser session a script on a site could use, and it lets the caller choose nothing about the request. ADR 0093 records the exception. **Check plugins now** in the console stays off there.
+
+<a id="plugin-location-untold-edit"></a>
+
+- **An edit after which a backup plugin can't tell where its destination writes is refused (#3864).** Blanking a setting the plugin needed used to turn off the rule that a destination can't be moved. A destination whose saved settings already don't tell can still be edited.
 
 ## Fixed
 
@@ -308,3 +339,41 @@ carries the reasoning.
 - **Dragging a block, menu item or list row no longer fails when the page updates mid-drag (#4036).** Pressing a drag handle takes the focus out of the field you were typing in, and the server answers that with a page update. If the update arrived before the pointer moved, the browser never started the drag. If one arrived later, such as an autosave, the item jumped back, and letting go without moving again kept the old order.
   - This affected the drag-and-drop lists across the console: blocks, nested blocks in columns, galleries, custom field rows, menus, form fields and the calendar.
   - An item being dragged now stays where you have it, and the rest of the update still applies. The up and down buttons were never affected.
+
+<a id="nightly-delete-races"></a>
+
+- **The nightly trash purge and untitled-draft sweep leave alone a record that changed while they ran (#3132).** Both jobs read a record, then delete it a moment later, and the second step didn't check that the record still qualified. A record restored and trashed again in between was deleted for good, although its 30 days had just started over. An empty "Untitled" draft that someone edited or published in between went to the trash. Each job now runs its own action, `:purge_expired` and `:sweep_untitled`, which writes only while the record still meets the job's condition; otherwise the job ends as canceled. "Empty trash", *Delete permanently* and *Move to trash* work as before. During a rolling deploy, nodes on the older release keep the old behavior until they are replaced.
+  - **Version history.** A draft the sweep trashes is now recorded as `sweep_untitled` instead of `destroy`, in the revisions API's `action` and the MCP version tools' `version_action_name`. The action type is still `destroy`; filter on that to get both.
+  - **Overlays.** Content types get both actions from the macro, and `mix kiln.gen.content` writes their interfaces for new types. Existing types need no change, unless one already defines an action named `:purge_expired` or `:sweep_untitled`: rename yours.
+
+<a id="invitation-custom-role-not-applied"></a>
+
+- **An accepted invitation says when its custom role was not applied (#3180).** An invitation never lowers anyone, so when the person already holds the invited tier or a higher one, or the invitation may not raise them, nothing on their membership changes. That includes a custom role the invitation named, which used to be dropped without a word. It is still not applied. Now the page they accept on says so, and the *Invitation accepted* entry in the site's security log shows **Custom role: not applied**. The inviter gets no notice, so check the log or the member's row on Team if you meant to restrict someone this way. **Add or invite** says the same when it keeps an account's higher legacy tier, and `Accounts.add_or_invite_member/2` returns `custom_role_dropped?` with `:kept_legacy_tier`. See [account-administration.md](../account-administration.md).
+
+<a id="seeded-accounts-audited"></a>
+
+- **Accounts the seed script adds to an instance that already has an admin are recorded, and a new admin raises an alert (#3320).** `priv/repo/seeds.exs` wrote the `ADMIN_EMAIL` and `EDITOR_EMAIL` accounts with their roles already set, so a new administrator appeared with no trace. When the instance already has an admin, each new account is now recorded as *Role granted* in the default site's log, and a new admin raises the `new_admin` alert. On a fresh database nothing is recorded, as with `/setup`.
+  - **An account that already exists keeps its role.** The script prints the role it has and where to change it. If `ADMIN_EMAIL` isn't an admin, missing demo content is skipped.
+
+<a id="sftp-refusal-kept-until-recorded"></a>
+
+- **A changed SFTP host key stops retention even when it couldn't be recorded (#3767).** Two SFTP destinations with nested paths may both prune only while each is proven to be its own server, and a refused host key ends that proof. If the database didn't answer at that moment, the refusal was only logged, and the pair kept pruning.
+  - **Now it is remembered.** The server that met the refusal counts it at once, on the Destinations tab too, and records it with the time it happened before it next prunes an SFTP destination. While it can't, it prunes no SFTP destination and says why.
+  - **The limit.** Only that server remembers it, and only until it restarts. See [When the server's host key changes](../backups.md#when-the-servers-host-key-changes).
+
+<a id="sftp-test-event-fingerprint"></a>
+
+- **The security log names the host key an SFTP destination's Test verified (#3768).** A passing Test's **Backup destination tested** event now has `fingerprint`. A key trusted or an edit saved while a Test runs is also in what the Test answers, instead of the row as it was at the start.
+
+<a id="plugin-location-deadline"></a>
+
+- **A backup plugin that blocks while saying where it writes no longer holds up backups or the Destinations page (#3864).** An adapter's optional `location/1` ran in Kiln's own process with no limit, once per stored destination. It is now asked in a separate process, once per distinct destination, with one second for the whole pass. A missing answer is not treated as "can't tell", because it might have been the one showing that two destinations overlap. So retention skips the destination on that pass ("its plugin didn't say in time where it writes", `location_timed_out` in `prune --json`), and skips other plugin destinations beside it. A save that needs the answer is refused and can be tried again. Replacing secrets and enabling a destination don't ask the plugin.
+
+<a id="plugins-doctor-deadlines"></a>
+
+- **`mix kiln.plugins.doctor` reports a plugin callback that blocks or crashes instead of hanging (#3854).** Every manifest callback gets one second, all at once: `my_plugin: blocks/0 did not answer within 1000 ms`. Each block, field type, image backend, backup destination and verification provider is checked on its own within five seconds, and the line names the module and the step. The other checks still run. The task compiles the project first, and a plugin that blocks during compilation still hangs `mix compile`.
+
+<a id="plugin-check-busy"></a>
+
+- **`POST /api/security/plugin-health/check` answers `503` when the server couldn't start a check (#3863).** With no free background task it answered `202` `in_flight`, and a monitor polled for a check that never ran. It now answers `temporarily_unavailable` with `retry-after: 5`, and the attempt doesn't use up the once-a-minute limit.
+

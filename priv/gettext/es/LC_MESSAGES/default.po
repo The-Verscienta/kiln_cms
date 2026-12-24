@@ -8129,6 +8129,11 @@ msgstr "Lagunas de contenido"
 msgid "Content health"
 msgstr "Estado del contenido"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Content health list exported"
+msgstr "Lista de estado del contenido exportada"
+
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format
 msgid "Content intelligence is at its rate limit right now. Please try again shortly."
@@ -9596,6 +9601,7 @@ msgid "Custom fields they can read"
 msgstr "Campos personalizados que pueden leer"
 
 #: lib/kiln_cms_web/live/team_live.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Custom role"
 msgstr "Rol personalizado"
@@ -13391,6 +13397,11 @@ msgstr "Formulario duplicado (inactivo hasta que lo active)."
 msgid "Form entries deleted"
 msgstr "Respuestas de formularios eliminadas"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Form entries exported"
+msgstr "Respuestas de formularios exportadas"
+
 #: lib/kiln_cms/security/alert_text.ex
 #, elixir-autogen, elixir-format
 msgid "Form entries held for another host"
@@ -13873,6 +13884,11 @@ msgstr "Googlebot, Bingbot, DuckDuckBot, Baiduspider, YandexBot, Applebot, Sezna
 #, elixir-autogen, elixir-format
 msgid "Governance"
 msgstr "Gobernanza"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Governance trail exported"
+msgstr "Registro de gobernanza exportado"
 
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
@@ -17085,6 +17101,11 @@ msgstr "Canal de procesamiento de medios"
 #, elixir-autogen, elixir-format
 msgid "Member added to this site."
 msgstr "Miembro añadido a este sitio."
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Member field grants changed"
+msgstr "Permisos de campos del miembro modificados"
 
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
@@ -29511,6 +29532,11 @@ msgstr "La fecha y hora actuales"
 msgid "The current list applies until someone confirms the new one from a network on it. If nobody does by %{time} UTC, it lapses."
 msgstr "La lista actual se aplica hasta que alguien confirme la nueva desde una red incluida en ella. Si nadie lo hace antes de las %{time} UTC, caduca."
 
+#: lib/kiln_cms_web/live/team_live.ex
+#, elixir-autogen, elixir-format
+msgid "The custom role you picked was not applied."
+msgstr "El rol personalizado que elegiste no se ha aplicado."
+
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #: lib/kiln_cms_web/live/form_settings_live.ex
 #, elixir-autogen, elixir-format
@@ -29928,6 +29954,11 @@ msgstr "El Swagger UI interactivo y la especificación OpenAPI están desactivad
 #, elixir-autogen, elixir-format
 msgid "The internal channel listeners subscribe to. Defaults to “automation”."
 msgstr "El canal interno al que se suscriben los oyentes. De forma predeterminada, «automation»."
+
+#: lib/kiln_cms_web/live/invite_live.ex
+#, elixir-autogen, elixir-format
+msgid "The invitation also named a custom role, which was not applied; ask the administrator who invited you if you need it."
+msgstr "La invitación también indicaba un rol personalizado, que no se ha aplicado; si lo necesitas, pídeselo al administrador que te invitó."
 
 #: lib/kiln_cms_web/live/invite_live.ex
 #, elixir-autogen, elixir-format
@@ -33441,6 +33472,11 @@ msgstr "Despublicar el"
 #, elixir-autogen, elixir-format
 msgid "Unpublish on go-live"
 msgstr "Despublicar al lanzarse"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Unpublished content events added"
+msgstr "Eventos de contenido no publicado añadidos"
 
 #: lib/kiln_cms_web/components/content_editor/chrome_components.ex
 #: lib/kiln_cms_web/components/core_components.ex
@@ -37171,6 +37207,11 @@ msgstr "endpoint añadido"
 msgid "endpoint deleted"
 msgstr "endpoint eliminado"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "endpoint edited"
+msgstr "endpoint editado"
+
 #: lib/kiln_cms_web/components/conditions_builder_components.ex
 #, elixir-autogen, elixir-format
 msgid "ends with"
@@ -37312,6 +37353,11 @@ msgstr "abandonado"
 #, elixir-autogen, elixir-format
 msgid "goes live when “%{title}” is published"
 msgstr "se publica cuando se publique «%{title}»"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "grants edited"
+msgstr "permisos editados"
 
 #: lib/kiln_cms_web/live/mail_settings_live.ex
 #: lib/kiln_cms_web/live/site_mail_live.ex
@@ -37804,6 +37850,11 @@ msgstr "su formulario de objetivo ya no acepta envíos"
 msgid "its goal is one this version cannot check"
 msgstr "su objetivo es uno que esta versión no puede comprobar"
 
+#: lib/kiln_cms_web/live/backup_destinations_live.ex
+#, elixir-autogen, elixir-format
+msgid "its plugin didn't say in time where it writes; reload the page to ask again"
+msgstr "su plugin no indicó a tiempo dónde escribe; vuelve a cargar la página para preguntar de nuevo"
+
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "key rotation"
@@ -38136,6 +38187,11 @@ msgstr "no es un archivo XLIFF 2.0"
 #, elixir-autogen, elixir-format
 msgid "not an image type this editor accepts"
 msgstr "no es un tipo de imagen que este editor acepta"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "not applied"
+msgstr "no aplicado"
 
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format

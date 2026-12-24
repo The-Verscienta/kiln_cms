@@ -1244,6 +1244,11 @@ msgstr ""
 
 #: lib/kiln_cms/backups/destination_config/validations/adapter_settings.ex
 #, elixir-autogen, elixir-format
+msgid "the plugin didn't say in time where its destinations write; nothing was saved, try again"
+msgstr ""
+
+#: lib/kiln_cms/backups/destination_config/validations/adapter_settings.ex
+#, elixir-autogen, elixir-format
 msgid "the stored credentials can't be decrypted (was SECRET_KEY_BASE changed?); enter them again"
 msgstr ""
 
@@ -1270,6 +1275,11 @@ msgstr ""
 #: lib/kiln_cms/backups/destination_config/validations/adapter_settings.ex
 #, elixir-autogen, elixir-format
 msgid "where a destination writes can't be changed; add a new destination instead"
+msgstr ""
+
+#: lib/kiln_cms/backups/destination_config/validations/adapter_settings.ex
+#, elixir-autogen, elixir-format
+msgid "with these settings the plugin can't tell where the destination writes, so Kiln can't check that it stays in the same place; add a new destination instead"
 msgstr ""
 
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex
