@@ -287,6 +287,69 @@ defmodule KilnCMS.Backups.ResendTest do
       assert Backups.in_flight() == nil
     end
 
+    test "a copy retention deletes between two of its parts stays marked pruned (#3448)", ctx do
+      %{run: run, a: a, b: b, extra: [c]} = partial!(ctx, ["Bucket C"])
+      settings!(b, %{}, ctx.admin)
+      settings!(c, %{}, ctx.admin)
+
+      result =
+        BackupChain.listen(fn ->
+          {:ok, %{chain: chain}} = Backups.resend_offsite(run.stamp, Backups.system())
+          %{success: 1} = BackupChain.drain(with_recursion: false, with_scheduled: false)
+          # Part 2 starts from the `state.json` part 1 left before this.
+          :ok = Recorder.mark_pruned(["kiln-db-#{run.stamp}.dump"], key(a))
+          BackupChain.drain()
+          BackupChain.settled(chain)
+        end)
+
+      assert result == :ok
+      run = run_of(run.stamp)
+      assert run.offsite_status == :complete
+      assert [%{verified: true, destinations: destinations}] = run.artifacts
+      assert destinations[key(a)]["status"] == "pruned"
+      assert destinations[key(b)]["status"] == "ok"
+      assert destinations[key(c)]["status"] == "ok"
+    end
+
+    test "a copy retention deletes while the pass still sends stays marked pruned (#3448)", ctx do
+      %{run: run, b: b, b_log: b_log} = partial!(ctx)
+      # The dump is put, then deleted there before its sidecar is put.
+      settings!(b, %{"log" => b_log, "prune_after" => ".dump"}, ctx.admin)
+
+      assert {:ok, _started} = resend!(run.stamp)
+
+      assert length(lines(b_log)) == 2
+      assert [%{destinations: destinations}] = run_of(run.stamp).artifacts
+      assert destinations[key(b)]["status"] == "pruned"
+    end
+
+    test "a copy deleted between two attempts isn't sent again, and stays marked (#3448)", ctx do
+      %{run: run, b: b, b_log: b_log} = partial!(ctx)
+      settings!(b, %{"log" => b_log, "fail_names" => ".sha256"}, ctx.admin)
+      dump = "kiln-db-#{run.stamp}.dump"
+
+      BackupChain.listen(fn ->
+        {:ok, %{chain: chain}} = Backups.resend_offsite(run.stamp, Backups.system())
+        BackupChain.drain(with_recursion: false, with_scheduled: false)
+        assert %{step: :resend, part: 1} = Backups.in_flight()
+        assert [%{destinations: sent}] = run_of(run.stamp).artifacts
+        assert sent[key(b)]["status"] == "ok"
+
+        :ok = Recorder.mark_pruned([dump], key(b))
+        # `at` has a precision of one second.
+        Process.sleep(1_100)
+        BackupChain.drain()
+        BackupChain.settled(chain)
+      end)
+
+      assert Backups.in_flight() == nil
+      assert Enum.count(lines(b_log), &(&1 == dump)) == 1
+      run = run_of(run.stamp)
+      assert Enum.any?(run.log, &(&1.message =~ "#{dump} was already copied to Bucket B"))
+      assert [%{destinations: destinations}] = run.artifacts
+      assert destinations[key(b)]["status"] == "pruned"
+    end
+
     test "every destination it missed disabled after the request: refused at part 1", ctx do
       %{run: run, b: b} = partial!(ctx)
       b = settings!(b, %{}, ctx.admin)

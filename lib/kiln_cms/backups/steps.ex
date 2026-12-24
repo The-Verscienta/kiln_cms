@@ -2681,11 +2681,17 @@ defmodule KilnCMS.Backups.Steps do
   # (a plugin's included), and the pass ends as `{:superseded, results}`. A
   # put can't run under the lock (ADR 0045), so for the core's own adapters
   # the lease also goes into the put (`core_opts/3`).
+  #
+  # Each file in the results carries `:put_at`, when its own put began: what
+  # its outcome is recorded with (`put_copied/4`). A pass can take hours, and
+  # a file retention deleted meanwhile must not look sent after that (#3448).
   defp put_files(dir, files, target, sent) do
     {results, sent, resumed} =
       Enum.reduce_while(files, {[], sent, []}, fn file, {acc, sent, resumed} ->
+        started = DateTime.utc_now()
         {step, result, sent, note} = send_one(dir, file, target, sent)
         resumed = if note, do: [note | resumed], else: resumed
+        file = Map.put(file, :put_at, started)
         {step, {[{file, result} | acc], sent, resumed}}
       end)
 
@@ -3176,14 +3182,20 @@ defmodule KilnCMS.Backups.Steps do
   # was (`record_offsite/4`).
   defp record_put({file, :skipped}, rec, key, label, _reason_opts) do
     name = Path.basename(file.path)
-    rec = if file[:sidecar?], do: rec, else: Recorder.put_destination(rec, name, key, :ok)
+    # Nothing was sent now: the outcome the earlier attempt recorded, and
+    # its time, stay (#3448).
+    rec =
+      if file[:sidecar?] || Recorder.reached?(rec, name, key),
+        do: rec,
+        else: put_copied(rec, file, name, key)
+
     Recorder.log(rec, :info, "offsite", "#{name} was already copied to #{label}; not sent again")
   end
 
   # The destination already held it, same size and sha256 (#2223): as sent.
   defp record_put({file, :present}, rec, key, label, _reason_opts) do
     name = Path.basename(file.path)
-    rec = if file[:sidecar?], do: rec, else: Recorder.put_destination(rec, name, key, :ok)
+    rec = if file[:sidecar?], do: rec, else: put_copied(rec, file, name, key)
 
     Recorder.log(
       rec,
@@ -3199,7 +3211,7 @@ defmodule KilnCMS.Backups.Steps do
 
   defp record_put({file, :ok}, rec, key, label, _reason_opts) do
     name = Path.basename(file.path)
-    rec = if file[:sidecar?], do: rec, else: Recorder.put_destination(rec, name, key, :ok)
+    rec = if file[:sidecar?], do: rec, else: put_copied(rec, file, name, key)
     Recorder.log(rec, :info, "offsite", "Copied #{name} to #{label}")
   end
 
@@ -3250,6 +3262,10 @@ defmodule KilnCMS.Backups.Steps do
 
     Recorder.log(rec, :error, "offsite", message)
   end
+
+  # A file that reached `key`, as of when its put began (`put_files/4`).
+  defp put_copied(rec, file, name, key),
+    do: Recorder.put_destination(rec, name, key, :ok, file[:put_at] || DateTime.utc_now())
 
   ## resend (#2949)
 
@@ -4256,7 +4272,7 @@ defmodule KilnCMS.Backups.Steps do
   # `reason_opts`: `Destination.format_reason/2`'s, for the env destination.
   defp record_offsite({file, :ok}, rec, key, _reason_opts) do
     name = Path.basename(file.path)
-    rec = if file[:sidecar?], do: rec, else: Recorder.put_destination(rec, name, key, :ok)
+    rec = if file[:sidecar?], do: rec, else: put_copied(rec, file, name, key)
     Recorder.log(rec, :info, "offsite", "Copied #{name} off-site")
   end
 

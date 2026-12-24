@@ -206,11 +206,13 @@ defmodule KilnCMS.Backups.Recorder do
       run: run,
       chain_id: chain_id,
       components: run.components,
-      artifacts: Enum.map(run.artifacts, &Map.take(&1, @artifact_fields)),
+      artifacts: artifact_attrs(run),
       log: Enum.map(run.log, &Map.take(&1, [:at, :level, :step, :message])),
       destinations: Enum.map(run.destinations, &stored_destination/1)
     }
   end
+
+  defp artifact_attrs(run), do: Enum.map(run.artifacts, &Map.take(&1, @artifact_fields))
 
   # A loaded entry back into the accumulator's shape. A status this release
   # doesn't know (`UnknownAtom`) is written back as `pending`: input refuses
@@ -481,16 +483,21 @@ defmodule KilnCMS.Backups.Recorder do
   destination is re-derived from all its parts, as `Artifact.group_files/1`
   does: `ok` only when every part reached the destination, else the first part
   that did not (a part not attempted yet leaves it `pending`).
+
+  `at` is recorded with the outcome: for a file that was sent, when its own
+  copy began. A re-send's write compares it with retention's marks
+  (`KilnCMS.Backups.Run.Changes.MergeResend`, #3448), so a time later than
+  the copy would undo a mark made after it.
   """
-  @spec put_destination(t(), String.t(), String.t(), :ok | {:error, term()}) :: t()
-  def put_destination(%__MODULE__{} = rec, name, key, result) do
+  @spec put_destination(t(), String.t(), String.t(), :ok | {:error, term()}, DateTime.t()) :: t()
+  def put_destination(%__MODULE__{} = rec, name, key, result, at \\ DateTime.utc_now()) do
     entry =
       case result do
         :ok ->
-          %{"status" => "ok", "at" => now()}
+          %{"status" => "ok", "at" => iso(at)}
 
         {:error, error} ->
-          %{"status" => "failed", "at" => now(), "error" => Redact.text(error, [], 500)}
+          %{"status" => "failed", "at" => iso(at), "error" => Redact.text(error, [], 500)}
       end
 
     artifacts =
@@ -508,6 +515,22 @@ defmodule KilnCMS.Backups.Recorder do
       end
 
     %{rec | artifacts: artifacts}
+  end
+
+  @doc "Whether the file called `name` (as `put_destination/5`) is recorded `ok` at `key`."
+  @spec reached?(t(), String.t(), String.t()) :: boolean()
+  def reached?(%__MODULE__{} = rec, name, key) do
+    Enum.any?(rec.artifacts, fn attrs ->
+      holds? = &(get_in(&1, [key, "status"]) == "ok")
+
+      if attrs.name == name,
+        do: holds?.(attrs.destinations),
+        else:
+          Enum.any?(
+            Map.get(attrs, :parts, []),
+            &(&1["name"] == name and holds?.(&1["destinations"] || %{}))
+          )
+    end)
   end
 
   defp put_part_destination(attrs, name, key, entry) do
@@ -692,6 +715,10 @@ defmodule KilnCMS.Backups.Recorder do
   run as written, or `{:error, rec}` (no run, or the write was refused or
   failed, with a warning). For a re-send's last write, whose
   `manifest.json` follows only a Run write that landed (#2949).
+
+  The action merges the artifacts into the row's (#3448), and `rec` carries
+  on with the merged ones. `state.json` is written before the Run, so it may
+  lack a mark retention made meanwhile; the next write merges again.
   """
   @spec resend_written(t()) :: {:ok, t()} | {:error, t()}
   def resend_written(%__MODULE__{run: nil} = rec), do: {:error, rec}
@@ -708,7 +735,7 @@ defmodule KilnCMS.Backups.Recorder do
     case safely("resend", fn ->
            Backups.record_run_resend(rec.run, params, actor: Backups.system())
          end) do
-      {:ok, run} -> {:ok, %{rec | run: announced(run)}}
+      {:ok, run} -> {:ok, %{rec | run: announced(run), artifacts: artifact_attrs(run)}}
       _ -> {:error, rec}
     end
   end
@@ -904,5 +931,6 @@ defmodule KilnCMS.Backups.Recorder do
     )
   end
 
-  defp now, do: DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.to_iso8601()
+  defp now, do: iso(DateTime.utc_now())
+  defp iso(at), do: at |> DateTime.truncate(:second) |> DateTime.to_iso8601()
 end

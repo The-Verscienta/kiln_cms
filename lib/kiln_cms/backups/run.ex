@@ -71,6 +71,11 @@ defmodule KilnCMS.Backups.Run do
   re-evaluation that read the row before it, and a re-evaluation refuses a
   row retention has marked since.
 
+  `:record_resend` locks the row the same way (#3448) and merges the
+  re-send's per-file outcomes into its artifacts (`Changes.MergeResend`): the
+  newer outcome of a file at a destination wins, and a `pruned` mark gives
+  way only to a copy whose upload began after it.
+
   Artifacts, log entries and the per-destination outcomes are embedded
   (`KilnCMS.Backups.Artifact`, `KilnCMS.Backups.LogEntry`,
   `KilnCMS.Backups.RunDestination`); see `KilnCMS.Backups.Log` for the log
@@ -103,9 +108,10 @@ defmodule KilnCMS.Backups.Run do
       (`Changes.OwnChain`). Its UPDATE is pinned to the run as the re-send
       read it (`Changes.BeginResend`);
     * `:record_resend` writes what the re-send changed: the target
-      destinations' entries, the per-file outcomes on the artifacts, the
-      log, and the `offsite_status` they now add up to. Only on a run that
-      is still `succeeded`, under the re-send's chain;
+      destinations' entries, the per-file outcomes on the artifacts (merged
+      into the row's, above), the log, and the `offsite_status` they now add
+      up to. Only on a run that is still `succeeded`, under the re-send's
+      chain;
     * `:cancel_resend` is a platform admin's Cancel of a running re-send
       (`Changes.CancelResend`): its chain is cleared from the run, so a
       step that outlives the Cancel can't write.
@@ -123,6 +129,7 @@ defmodule KilnCMS.Backups.Run do
     CancelResume,
     EnqueuePings,
     MarkFiles,
+    MergeResend,
     Normalize,
     OwnChain,
     ReevaluateInterrupted,
@@ -465,12 +472,16 @@ defmodule KilnCMS.Backups.Run do
     # What a re-send changed (#2949): only the target destinations' entries,
     # the per-file outcomes, the log and the off-site outcome they add up
     # to. Never the status: a run that is no longer `succeeded`, or no
-    # longer the re-send's (`OwnChain`), gets a `StaleRecord` error.
+    # longer the re-send's (`OwnChain`), gets a `StaleRecord` error. The
+    # caller's artifacts are merged into the row's as locked (`MergeResend`,
+    # after the lock), so a mark retention made meanwhile is kept (#3448).
     update :record_resend do
       accept [:artifacts, :log, :destinations, :offsite_status]
       require_atomic? false
       change filter(expr(status == :succeeded))
       change OwnChain
+      change get_and_lock_for_update()
+      change MergeResend
       change Normalize
     end
 
