@@ -32,11 +32,23 @@ defmodule KilnCMS.Media.DeriveSweepWorker do
   Items that keep failing back off from 1 hour to 24, and each attempt sends
   them behind the ones not tried since, so they can't keep the rest waiting.
 
+  ## Held uploads
+
+  A held audio or video upload (`KilnCMS.Media.AVStripWorker`) whose metadata
+  strip ran out of attempts is asked for again the same way (#3990): from an
+  hour after its upload, at most 50 per site and run, only while its private
+  store answers, each wait half as long as the upload has been held, up to 24
+  hours. Each strip enqueued here has one attempt, and the worker counts it on
+  the row if it had the file and failed. Nothing is given up on here:
+  `KilnCMS.Media.QuarantineReaper` removes an upload whose file is gone or
+  whose strip keeps failing.
+
   ## Temporary files
 
   A worker that is killed (a timeout, a node going down) leaves its files in
-  the temp directory: the download (`kiln-av-*`, `kiln-variant-*`), an encoded
-  variant (`kiln-encode-*`), a poster frame (`kiln-poster-*`). Each run deletes
+  the temp directory: the download (`kiln-av-*`, `kiln-variant-*`), a strip's
+  copies (`kiln-avstrip-*`), an encoded variant (`kiln-encode-*`), a poster
+  frame (`kiln-poster-*`). Each run deletes
   those that nothing has written to for a day, on the node it runs on.
 
   ## Fails closed
@@ -62,22 +74,20 @@ defmodule KilnCMS.Media.DeriveSweepWorker do
   require Logger
 
   alias KilnCMS.{CMS, Media, Storage}
-  alias KilnCMS.Media.{Derivation, Ingest}
+  alias KilnCMS.Media.{Derivation, Ingest, StoreProbe}
 
   # A request's own job gets this long before the sweep steps in.
   @settle_hours 1
   @give_up_days 32
   @per_site 50
-  @probe_timeout_ms 10_000
-  @probe_concurrency 10
   # An hourly run a few seconds early must not push an hour's backoff to the
   # next one.
   @backoff_slack_minutes 5
-  # Far past any job that writes one of these: 5 minutes for A/V, and a job
-  # cut off by a crash is rescued after 3 hours. The name is all of the
-  # prefix, a UUID and an extension, so `kiln-avstrip-*` doesn't match.
+  # Far past any job that writes one of these: 5 minutes for A/V, 2 hours for a
+  # strip, and a job cut off by a crash is rescued after 3 hours. The name is
+  # all of the prefix, a UUID and an extension.
   @stale_temp_hours 24
-  @temp_name ~r/\Akiln-(av|variant|encode|poster)-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}(\.[^\/]*)?\z/
+  @temp_name ~r/\Akiln-(av|avstrip|variant|encode|poster)-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}(\.[^\/]*)?\z/
 
   @impl Oban.Worker
   def timeout(_job), do: :timer.minutes(45)
@@ -89,12 +99,13 @@ defmodule KilnCMS.Media.DeriveSweepWorker do
   end
 
   @doc """
-  One sweep. Returns how many items were enqueued and given up on, and how many
-  stores were skipped. Options, for a test: `:now` and `:probe_timeout_ms`.
+  One sweep. Returns how many items were enqueued and given up on, how many held
+  uploads' strips were enqueued, and how many stores were skipped. Options, for a test: `:now` and `:probe_timeout_ms`.
   """
   @spec run(keyword()) :: %{
           enqueued: non_neg_integer(),
           given_up: non_neg_integer(),
+          strips: non_neg_integer(),
           stores_skipped: non_neg_integer()
         }
   def run(opts \\ []) do
@@ -104,14 +115,15 @@ defmodule KilnCMS.Media.DeriveSweepWorker do
 
     {given_up, failed} = each_site(org_ids, [], &give_up(&1, now))
     {due, failed} = each_site(org_ids, failed, &stores_with_due_items(&1, now))
+    {held, failed} = each_site(org_ids, failed, &stores_with_held_uploads(&1, now))
 
     down =
-      due
+      (due ++ held)
       |> Enum.flat_map(fn {_org_id, samples} -> samples end)
-      |> unreachable_stores(Keyword.get(opts, :probe_timeout_ms, @probe_timeout_ms))
+      |> unreachable_stores(Keyword.take(opts, [:probe_timeout_ms]))
 
-    waiting = for {org_id, [_ | _]} <- due, do: org_id
-    {enqueued, failed} = each_site(waiting, failed, &enqueue_due(&1, now, down))
+    {enqueued, failed} = each_site(with_samples(due), failed, &enqueue_due(&1, now, down))
+    {strips, failed} = each_site(with_samples(held), failed, &enqueue_strips(&1, now, down))
 
     if failed != [] do
       raise "media derive sweep incomplete for sites #{inspect(failed |> Enum.uniq() |> Enum.reverse())}"
@@ -120,9 +132,12 @@ defmodule KilnCMS.Media.DeriveSweepWorker do
     %{
       enqueued: total(enqueued),
       given_up: total(given_up),
+      strips: total(strips),
       stores_skipped: MapSet.size(down)
     }
   end
+
+  defp with_samples(sites), do: for({org_id, [_ | _]} <- sites, do: org_id)
 
   defp total(results), do: results |> Enum.map(&elem(&1, 1)) |> Enum.sum()
 
@@ -160,7 +175,7 @@ defmodule KilnCMS.Media.DeriveSweepWorker do
           "Media #{item.id} (#{item.filename}) of site #{org_id} has been waiting for its " <>
             "poster, duration or variants since #{item.derive_pending_since} and is given up " <>
             "on after #{item.derive_attempts} more attempt(s). Once " <>
-            "#{Storage.describe(item, copy(item))} is reachable, run " <>
+            "#{Storage.describe(item, StoreProbe.copy(item))} is reachable, run " <>
             "mix kiln.media.reprocess_av (audio, video) or " <>
             "mix kiln.media.regenerate_variants --all (images)."
         )
@@ -184,75 +199,36 @@ defmodule KilnCMS.Media.DeriveSweepWorker do
       distinct: [:storage_profile_id, :image_backend, :audience],
       distinct_sort: [{Ash.Sort.expr_sort(fragment("random()")), :asc}]
     )
-    |> Enum.uniq_by(&store_of/1)
+    |> Enum.uniq_by(&StoreProbe.store_of/1)
   end
 
-  # `private?` too: the two copies are in different buckets.
-  defp store_of(item),
-    do: {item.storage_profile_id, item.image_backend, Media.private_original?(item)}
-
-  defp unreachable_stores(samples, timeout_ms) do
-    samples = Enum.uniq_by(samples, &store_of/1)
-
-    KilnCMS.TaskSupervisor
-    |> Task.Supervisor.async_stream_nolink(samples, &probe/1,
-      max_concurrency: @probe_concurrency,
-      timeout: timeout_ms,
-      on_timeout: :kill_task
+  # Every held upload is in private storage.
+  defp stores_with_held_uploads(org_id, now) do
+    strip_due(now, org_id,
+      distinct: [:storage_profile_id],
+      distinct_sort: [{Ash.Sort.expr_sort(fragment("random()")), :asc}]
     )
-    |> Enum.zip(samples)
-    |> Enum.flat_map(fn {result, item} ->
-      case verdict(result, item) do
-        :reachable ->
-          []
+  end
 
-        {:unreachable, reason} ->
-          Logger.warning(
-            "Media derive sweep: #{Storage.describe(item, copy(item))} did not answer " <>
-              "(#{reason}); its items wait for the next run."
-          )
+  defp unreachable_stores(samples, opts) do
+    samples = Enum.uniq_by(samples, &StoreProbe.store_of/1)
 
-          [store_of(item)]
+    checked =
+      case opts[:probe_timeout_ms] do
+        nil -> StoreProbe.check(samples)
+        timeout_ms -> StoreProbe.check(samples, timeout_ms)
       end
-    end)
-    |> MapSet.new()
-  end
 
-  defp probe(%{image_backend: name}) when is_binary(name), do: :reachable
+    # Any other verdict is an answer from the store.
+    for {item, {:unreachable, reason}} <- checked, into: MapSet.new() do
+      Logger.warning(
+        "Media derive sweep: #{Storage.describe(item, StoreProbe.copy(item))} did not answer " <>
+          "(#{reason}); its items wait for the next run."
+      )
 
-  defp probe(item) do
-    if Media.private_original?(item),
-      do: Storage.fetch_private_range(item.storage_key, 0, 0, item),
-      else: Storage.fetch_range(item.storage_key, 0, 0, item)
-  end
-
-  defp verdict({:exit, :timeout}, _item), do: {:unreachable, "timeout"}
-  defp verdict({:exit, _reason}, _item), do: {:unreachable, "crashed"}
-  defp verdict({:ok, :reachable}, _item), do: :reachable
-  defp verdict({:ok, {:ok, _range}}, _item), do: :reachable
-
-  defp verdict({:ok, {:error, reason}}, item) do
-    case Storage.missing(reason, item, copy(item)) do
-      :store -> {:unreachable, "no such bucket, or an empty directory"}
-      nil -> refusal(reason)
-      _the_file -> :reachable
+      StoreProbe.store_of(item)
     end
   end
-
-  # An answer about the one object is still an answer from the store, a `404`
-  # that doesn't say what is missing included. The status alone is logged,
-  # never the store's response body.
-  defp refusal({:http_error, status, _response}) when status >= 500 or status == 429,
-    do: {:unreachable, "HTTP #{status}"}
-
-  defp refusal({:http_error, _status, _response}), do: :reachable
-  defp refusal({:range_not_satisfiable, _total}), do: :reachable
-  defp refusal({:no_content_range, _first}), do: :reachable
-  defp refusal(reason) when reason in [:range_not_satisfiable, :invalid_key], do: :reachable
-
-  defp refusal(reason), do: {:unreachable, inspect(reason)}
-
-  defp copy(item), do: if(Media.private_original?(item), do: :private, else: :public)
 
   # ── Enqueue ────────────────────────────────────────────────────────────────
 
@@ -279,23 +255,30 @@ defmodule KilnCMS.Media.DeriveSweepWorker do
   end
 
   defp enqueue(item, org_id) do
-    job =
-      Ingest.processing_job(item,
-        source: "sweep",
-        priority: 9,
-        unique: [
-          period: :infinity,
-          keys: [:media_item_id],
-          states: Oban.Job.unique_states(:incomplete)
-        ]
-      )
-
-    case job && Derivation.attempt_with_job(item, job, org_id) do
+    case Ingest.processing_job(item, [source: "sweep"] ++ sweep_job_opts()) do
       # Its type was changed to one with nothing to derive.
       nil ->
         Derivation.finish(item, %{}, org_id)
         false
 
+      job ->
+        enqueued?(Derivation.attempt_with_job(item, job, org_id), item)
+    end
+  end
+
+  defp sweep_job_opts do
+    [
+      priority: 9,
+      unique: [
+        period: :infinity,
+        keys: [:media_item_id],
+        states: Oban.Job.unique_states(:incomplete)
+      ]
+    ]
+  end
+
+  defp enqueued?(result, item) do
+    case result do
       :enqueued ->
         true
 
@@ -309,6 +292,30 @@ defmodule KilnCMS.Media.DeriveSweepWorker do
           do: false,
           else: raise("could not enqueue media #{item.id}: #{inspect(reason)}")
     end
+  end
+
+  # The strips of held uploads, from the private stores that answered.
+  defp enqueue_strips(org_id, now, down) do
+    down_profiles = for {profile_id, _backend, true} <- down, do: profile_id
+
+    now
+    |> strip_due(org_id,
+      filter:
+        Enum.map(
+          down_profiles,
+          &Ash.Expr.expr(not is_not_distinct_from(storage_profile_id, ^&1))
+        ),
+      sort: [derive_attempted_at: :asc_nils_first, inserted_at: :asc, id: :asc],
+      limit: @per_site
+    )
+    |> Enum.count(&enqueue_strip(&1, org_id))
+  end
+
+  # One attempt: a counted strip is one run, and the next is the sweep's to
+  # ask for.
+  defp enqueue_strip(item, org_id) do
+    job = Ingest.strip_job(item, [source: "sweep", max_attempts: 1] ++ sweep_job_opts())
+    enqueued?(Derivation.strip_with_job(item, job, org_id), item)
   end
 
   # ── Temporary files ────────────────────────────────────────────────────────
@@ -340,6 +347,14 @@ defmodule KilnCMS.Media.DeriveSweepWorker do
     CMS.list_media_derivation_due!(
       DateTime.add(now, -@settle_hours, :hour),
       @give_up_days,
+      DateTime.add(now, @backoff_slack_minutes, :minute),
+      read_opts(org_id, query)
+    )
+  end
+
+  defp strip_due(now, org_id, query) do
+    CMS.list_media_strip_due!(
+      DateTime.add(now, -@settle_hours, :hour),
       DateTime.add(now, @backoff_slack_minutes, :minute),
       read_opts(org_id, query)
     )

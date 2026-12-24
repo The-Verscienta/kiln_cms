@@ -1159,10 +1159,10 @@ curl -s http://localhost:4000/api/media/uploads/complete \
   `POST /api/media/uploads`. A completion sent before the `PUT` finished
   finds nothing and does not spend the token; complete it again once the
   `PUT` has returned. Nor does one that answers `503 storage_unavailable`:
-  the object store couldn't be asked whether the upload is there, so retry
-  the same completion after `retry-after`. On an S3 store whose credentials
-  lack `s3:ListBucket`, a missing object reads as this retryable answer
-  rather than `not_uploaded`; the retries end when the token expires. Two
+  the object store couldn't be asked whether the upload is there, or its
+  bucket doesn't exist, so retry the same completion after `retry-after`. On an
+  S3 store whose credentials lack `s3:ListBucket`, a missing object reads as
+  this retryable answer rather than `not_uploaded`; the retries end when the token expires. Two
   completions of one token at the same time get one item: the second answers
   `422 not_uploaded`.
 - Needs the **S3 storage adapter with a private bucket** (`S3_PRIVATE_BUCKET`),
@@ -1194,7 +1194,7 @@ Refusals use the [error envelope](#error-responses); branch on `code`:
 | 503 | `insufficient_storage` | Out of temp disk to strip a video; retry after `retry-after`. |
 | 503 | `site_storage_unavailable` | The site's own object storage can't be used right now, so nothing was stored; a site admin checks it at `/editor/site-storage`. |
 | 503 | `temporarily_unavailable` | `import-url`: the server has no room to start another download; retry after `retry-after`. |
-| 503 | `storage_unavailable` | `…/uploads/complete`: the object store couldn't be asked whether the upload is there. The token is not spent; retry the same completion after `retry-after`. |
+| 503 | `storage_unavailable` | `…/uploads/complete`: the object store couldn't be asked whether the upload is there, or its bucket doesn't exist. The token is not spent; retry the same completion after `retry-after`. |
 
 **Not over MCP.** `/mcp` has no upload tool on purpose: media has no draft
 state — an upload is live at its public URL the moment it lands — and `/mcp`'s

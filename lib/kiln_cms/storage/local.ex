@@ -163,6 +163,34 @@ defmodule KilnCMS.Storage.Local do
   end
 
   @doc """
+  Whether the `copy` directory holds a file last written before `time`.
+
+  `holds_files?/1` is fooled by a mount point that was written to while its
+  volume was away. Those files are newer than an upload from before the
+  outage, so this isn't, for a caller about to delete that upload's row
+  (`KilnCMS.Media.QuarantineReaper`).
+  """
+  @spec holds_file_from_before?(:public | :private, DateTime.t()) :: boolean()
+  def holds_file_from_before?(copy, time) do
+    dir = if copy == :private, do: private_root(), else: root()
+    before = DateTime.to_unix(time)
+
+    case File.ls(dir) do
+      {:ok, names} ->
+        Enum.any?(names, fn name ->
+          not String.starts_with?(name, ".") and
+            match?(
+              {:ok, %File.Stat{type: :regular, mtime: mtime}} when mtime < before,
+              File.stat(Path.join(dir, name), time: :posix)
+            )
+        end)
+
+      {:error, _reason} ->
+        false
+    end
+  end
+
+  @doc """
   Creates both storage directories if needed and proves each can be written
   to, by writing and removing a probe file.
 

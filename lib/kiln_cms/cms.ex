@@ -678,6 +678,10 @@ defmodule KilnCMS.CMS do
         action: :derivation_given_up,
         args: [:give_up_days, :now]
 
+      define :record_media_strip_attempt, action: :record_strip_attempt
+      define :count_media_strip_attempt, action: :count_strip_attempt
+      define :excuse_media_strip_attempt, action: :excuse_strip_attempt
+      define :list_media_strip_due, action: :strip_due, args: [:requested_before, :now]
       define :release_media_quarantine, action: :release_quarantine
       define :adopt_media_item_into_image_backend, action: :adopt_into_image_backend
       define :list_expired_quarantined_media, action: :quarantine_expired, args: [:cutoff]
