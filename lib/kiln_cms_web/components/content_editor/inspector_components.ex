@@ -3079,7 +3079,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
       role="tablist"
       aria-label={gettext("Inspector")}
       phx-hook="TabKeys"
-      class="tabs flex w-full"
+      class="tabs flex w-full flex-wrap"
     >
       <button
         :for={
@@ -3177,7 +3177,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
   def preview_article(assigns) do
     ~H"""
     <article class="prose max-w-none space-y-3 rounded border border-base-content/15 p-5">
-      <h2 class="text-2xl font-bold">{@form[:title].value}</h2>
+      <h2 class="text-2xl font-bold break-words">{@form[:title].value}</h2>
       <div
         :for={{{id, html}, i} <- Enum.with_index(@html, 1)}
         class="group relative -mx-2 rounded px-2 transition hover:bg-base-200/40"

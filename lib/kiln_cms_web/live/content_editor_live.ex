@@ -10196,8 +10196,12 @@ defmodule KilnCMSWeb.ContentEditorLive do
           error?={@severity_error?}
         />
 
+        <%!-- `grid-cols-1` is `minmax(0, 1fr)`. Without it the one track below
+              `lg` is `auto`, which never shrinks below its content's min-content
+              width, so the inspector's tab strip in a wider font scrolled the
+              whole page sideways on a phone (#3935). --%>
         <div class={[
-          "grid gap-6",
+          "grid grid-cols-1 gap-6",
           if(@preview_layout == :split,
             do: "lg:grid-cols-2",
             else: "lg:grid-cols-[minmax(0,1fr)_22rem]"
@@ -10844,7 +10848,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
                 tab toggles CSS visibility only, never `:if`. On mobile the rail
                 stacks below the content column; on desktop it's a sticky sidebar
                 that scrolls internally when the settings run long. --%>
-          <div class="space-y-3 lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:self-start lg:overflow-y-auto lg:pr-0.5">
+          <div class="min-w-0 space-y-3 lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:self-start lg:overflow-y-auto lg:pr-0.5">
             <.inspector_tabs
               tab={@inspector_tab}
               settings_alert={url_error_field(@form) != nil}
