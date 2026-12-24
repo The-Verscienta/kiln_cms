@@ -24,6 +24,15 @@ carries the reasoning.
   - **Rolling deploy and rollback.** A node on the previous release ignores the setting and names the event and the content type, in pushes already queued too. No push has ever held a title.
   - No migration.
 
+<a id="minimal-workflow-mail-upgrade"></a>
+
+- **With `KILN_CRYPTO_PROFILE=pq_required`, workflow and task mail stops saying what it is about after this upgrade.** Review requests, published and changes-requested notices, comments, mentions and task assignments all read "New notification in Kiln" and link to the inbox. The daily task digest reads "You have open tasks in Kiln" and links to the task list. Under `pq_preferred`, the default profile, nothing changes.
+  - **To keep today's mail,** set `KILN_WORKFLOW_MAIL_CONTENTS=full` before you upgrade.
+  - **Tell your team.** Mail filters that match "Review requested" or a title stop matching.
+  - **Check your automation rules.** Their email isn't covered and can still hold a title. [Running Kiln for health data](../post-quantum.md#running-kiln-for-health-data), step 6, says how to keep it out.
+  - **Rolling deploy and rollback.** A node on the previous release ignores the setting and sends the full mail, queued and retrying mail included. Don't rely on the setting until every node runs this release. Before a rollback, let the `mail` queue drain; mail queued after it holds the title again.
+  - No migration.
+
 <a id="site-own-human-verification-keys-upgrade"></a>
 
 - **Decide whether site admins may add a human-verification provider to their forms (#2505).** After the upgrade a site admin can add a provider's script (Cloudflare's or Google's) to their own public pages, even where you configured no provider, unless you set `CHALLENGE_FORMS=false`. It also makes your servers call that provider. `CHALLENGE_FORMS=false` also stops every form that asks for a check today. Otherwise allow outbound HTTPS to `challenges.cloudflare.com` and `www.recaptcha.net`. The migration only adds a table, `site_challenge_settings`. Ask site admins to save keys only once every node runs the new release. Rolling back is safe: the older release ignores the table, and every site's forms use your provider again, or ask for nothing if you have none.
@@ -109,6 +118,20 @@ carries the reasoning.
   - **What still shows.** The push service still sees which server sent the push, to which device and when.
   - **For developers.** `KilnCMS.Push.Payload` decides, and `KilnCMS.Push.Worker` asks it just before encrypting. The service worker reads a new `renotify` key.
   - Upgrading: [the upgrade note](#minimal-push-payloads-upgrade).
+
+<a id="minimal-workflow-mail"></a>
+
+- **Workflow and task mail can leave out what it is about.** Mail crosses relays whose key exchange Kiln can't choose, so one recorded today could be read by a future quantum computer. `KILN_WORKFLOW_MAIL_CONTENTS=minimal` sends the same mail for every event: "New notification in Kiln", with a link to the reader's inbox, where the detail is read over TLS. The daily task digest has no inbox row, so it says "You have open tasks in Kiln" and links to the task list.
+  - **`full`** is what Kiln sent before: the document's title, who acted, the start of the comment or the task's note, and a link to the document.
+  - **Unset,** it is `minimal` under `KILN_CRYPTO_PROFILE=pq_required` and `full` otherwise. Any other value stops boot.
+  - **When it applies.** The setting is read when a mail is sent, so queued and retrying mail follows it. Who gets the mail doesn't change.
+  - **Why the link goes to the inbox.** A document's address names its content type, and "hiv-intake" says enough.
+  - **What still shows.** The relay sees the sender, the recipient, the time and the link's host, which names the site.
+  - **Language.** Minimal mail is in the installation's default language and has a plain-text part. Full mail is still in English.
+  - **Not covered.** Automation rules' email, whose address an administrator chose. Registration, webhook, security and backup mail is unchanged too.
+  - **On the settings page.** `/editor/settings` says so under **Email notifications** when mail is minimal.
+  - **For developers.** `KilnCMS.Notifications.MailContents` decides, and `WorkflowMailWorker` and `TaskMailWorker` ask it after their recipient checks.
+  - Upgrading: [the upgrade note](#minimal-workflow-mail-upgrade). Details: [What workflow and task mail says](../environment-variables.md#what-workflow-and-task-mail-says).
 
 <a id="custom-where-several-conditions"></a>
 

@@ -108,6 +108,17 @@ defmodule KilnCMSWeb.SettingsPushAndPasskeysTest do
       refute html =~ "and what kind."
     end
 
+    test "the page says when workflow mail leaves out the details", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/editor/settings")
+      refute has_element?(view, "#settings-minimal-mail-note")
+
+      Application.put_env(:kiln_cms, KilnCMS.Notifications.MailContents, mode: :minimal)
+      on_exit(fn -> Application.delete_env(:kiln_cms, KilnCMS.Notifications.MailContents) end)
+
+      {:ok, view, _html} = live(conn, ~p"/editor/settings")
+      assert has_element?(view, "#settings-minimal-mail-note", "comments and tasks")
+    end
+
     test "a subscribed device is stored and listed", %{conn: conn, user: user} do
       {:ok, view, html} = live(conn, ~p"/editor/settings")
       assert html =~ "Turn on for this device"

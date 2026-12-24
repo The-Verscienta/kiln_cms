@@ -230,7 +230,12 @@ These kinds of email leave the system via the configured Swoosh adapter:
   comment or task when it sends (#3019): mail queued before the account was
   erased is not sent, mail goes to the address the account holds at that
   moment, and nothing is sent for content trashed or deleted, a comment
-  deleted, or a task completed, deleted or reassigned in the meantime. See
+  deleted, or a task completed, deleted or reassigned in the meantime.
+  Under `KILN_WORKFLOW_MAIL_CONTENTS=minimal`, the default under
+  `KILN_CRYPTO_PROFILE=pq_required`, it holds no title, name, comment or note,
+  only a link to the reader's inbox or task list
+  ([What workflow and task mail says](environment-variables.md#what-workflow-and-task-mail-says)).
+  See
   [Who workflow and task mail goes to](#who-workflow-and-task-mail-goes-to)
   for the rule each event re-checks when it sends.
 - **Registration email** (#2251), about a site's registration approval queue:

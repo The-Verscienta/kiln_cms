@@ -69,6 +69,9 @@ Every summary line below that was shortened links to its own entry there.
 - **With `KILN_CRYPTO_PROFILE=pq_required`, push notifications stop saying what happened: they say only "New notification", without the site's icon.**
   Set `KILN_PUSH_PAYLOAD=full` before you upgrade to keep today's text. No migration.
   ([#3825](https://github.com/The-Verscienta/kiln_cms/issues/3825) · [long form](docs/changelog/unreleased.md#minimal-push-payloads-upgrade))
+- **With `KILN_CRYPTO_PROFILE=pq_required`, mail to your team about reviews, publishing, comments and tasks stops naming the document, the people and the comment: it holds only a link to Kiln.**
+  Set `KILN_WORKFLOW_MAIL_CONTENTS=full` before you upgrade to keep today's mail. No migration.
+  ([long form](docs/changelog/unreleased.md#minimal-workflow-mail-upgrade))
 - **Decide whether site admins may add a human-verification provider to their own forms.**
   They can after this upgrade, even where you set up no provider; `CHALLENGE_FORMS=false` rules it out. One migration, which only adds a table.
   ([#2505](https://github.com/The-Verscienta/kiln_cms/issues/2505) · [long form](docs/changelog/unreleased.md#site-own-human-verification-keys-upgrade))
@@ -111,6 +114,9 @@ Every summary line below that was shortened links to its own entry there.
 - **Push notifications can say nothing about what happened: `KILN_PUSH_PAYLOAD=minimal` sends the same line for every event and opens the inbox.**
   Unless `KILN_CRYPTO_PROFILE=pq_required` is set, they go on naming the event and the content type.
   ([#3825](https://github.com/The-Verscienta/kiln_cms/issues/3825) · [long form](docs/changelog/unreleased.md#minimal-push-payloads))
+- **Mail about reviews, publishing, comments and tasks can leave out titles, names and comments: `KILN_WORKFLOW_MAIL_CONTENTS=minimal` sends only a link to Kiln.**
+  Unless `KILN_CRYPTO_PROFILE=pq_required` is set, this mail stays as it was.
+  ([long form](docs/changelog/unreleased.md#minimal-workflow-mail))
 - **A JSON:API query string can carry several `custom_where` conditions.**
   Number them: `custom_where[0][name]=price&custom_where[0][int][gt]=10&custom_where[1][name]=color&custom_where[1][string][eq]=red`.
   ([#2912](https://github.com/The-Verscienta/kiln_cms/issues/2912) · [long form](docs/changelog/unreleased.md#custom-where-several-conditions))

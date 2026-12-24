@@ -208,11 +208,21 @@ it. Each item names what is done and what is still open in this release.
    - a webhook subscribed to `form.submitted` receives every submitted
      value, whatever the form's notification contains. Point it only at a
      service you would trust with the data.
-   - review and comment mail to your team holds more than its push
-     notification: the document's title is in the subject, and comment mail
-     quotes the comment. No setting leaves these out, so keep health data out
-     of titles and comments. Each person can turn some of this mail off in
-     their settings.
+   - mail to your team about reviews, publishing, comments and tasks holds
+     only a link to Kiln under `pq_required`. Under the default profile, set
+     `KILN_WORKFLOW_MAIL_CONTENTS=minimal`: otherwise the document's title is
+     in the subject, and the mail quotes the comment or the task's note
+     ([what each choice sends](environment-variables.md#what-workflow-and-task-mail-says)).
+     Rely on it only once every node runs a release that has the setting;
+   - an automation rule's email can hold a title under either profile. In a
+     **`send_email`** rule, write both the subject and the body yourself and
+     use no `{{…}}` value: each identifies the document or its content type. A
+     blank subject or body uses Kiln's own text, which includes the title. The
+     rules that email suggestions (`flag_duplicates`, `suggest_tags`,
+     `suggest_links`, `suggest_metadata`) always put the title in the subject,
+     so set `deliver_as` to `comment` or `task`
+     ([Reactions](automation.md#reactions)). A **`newsletter`** rule mails the
+     published document itself to subscribers.
 7. **Keep push notifications minimal.** Browsers fix how a push is encrypted,
    and that encryption isn't quantum-safe. Under `pq_required` each push says
    only "New notification" and opens the inbox (#3825). Under the default
