@@ -71,6 +71,18 @@ carries the reasoning.
 
 - **Run `mix ash.migrate` (`site_registration.registration_closed`, `NOT NULL DEFAULT false`), and have site admins close registration only once every node runs this release.** The migration only adds the column, and nothing changes for any site until an admin ticks **Close registration on this site** on **Registrations**. An older node does not read the column, so during a rolling deploy it still takes sign-ups on a closed site, still gives first memberships through the site's own single sign-on, and still confirms accounts that signed up earlier. Rolling back is safe for the data: the older release ignores the column. It also reopens every site that was closed, for as long as it runs. A site that must stay closed across a rollback needs the deployment-wide switch (`config :kiln_cms, :registration_enabled, false`, a rebuild) until you upgrade again.
 
+<a id="toolchain-otp-29-2-upgrade"></a>
+
+- **Building Kiln yourself now needs Elixir 1.20.5 on OTP 29.2.1**, up from
+  1.20.4 on 29.1.1. `.tool-versions` has the exact pair. If you run the release
+  image, or build it from the Dockerfile, there is nothing to install. An
+  overlay that builds Kiln from source should move its own `.tool-versions` to
+  match. There is no migration, and rolling back needs no extra step.
+
+  An SFTP backup destination may notice one thing: OTP's SSH client now decodes
+  host keys and signatures more strictly, as OpenSSH does. A server that sends a
+  malformed one is refused.
+
 ## Added
 
 <a id="release-image-provenance"></a>
@@ -177,6 +189,22 @@ carries the reasoning.
 - **The personal-data export names the custom role on each site membership (#3033).** Each entry under `site_memberships` in **Export my data** has a new `custom_role`: the role's name, or `null` when the membership has none. The role's description and grants are not included. People still can't read roles; the export reads only the names of the roles on the person's own memberships. See *Access / portability* in [data-flows.md](../data-flows.md).
 
 ## Changed
+
+<a id="toolchain-otp-29-2"></a>
+
+- **The release image runs OTP 29.2.1 and Elixir 1.20.5**, up from 29.1.1 and
+  1.20.4, and CI tests on the same pair. Both carry upstream security fixes;
+  see the [OTP 29.2 notes](https://github.com/erlang/otp/releases/tag/OTP-29.2)
+  and the [Elixir 1.20.5 changelog](https://github.com/elixir-lang/elixir/blob/v1.20.5/CHANGELOG.md).
+  The builder and runner bases move to Debian's trixie-20261218.
+
+  OTP 29.2 can also derive an ML-DSA public key from its 32-byte seed, which
+  29.1.1 could not. Post-quantum signing keys
+  ([#3828](https://github.com/The-Verscienta/kiln_cms/issues/3828)) need that;
+  nothing in Kiln signs with one yet.
+
+  `:httpc` still caps response headers at 10240 bytes in 29.2.1, so the
+  build-time patch for GitHub's release downloads stays.
 
 <a id="crawler-resolver-health"></a>
 

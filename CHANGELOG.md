@@ -96,6 +96,9 @@ Every summary line below that was shortened links to its own entry there.
 - **Run `mix ash.migrate` (`site_registration.registration_closed`, `NOT NULL DEFAULT false`). Close registration on a site only once every node runs this release.**
   An older node ignores the switch and still takes sign-ups there, so a rollback reopens every closed site.
   ([long form](docs/changelog/unreleased.md#site-registration-closed-upgrade))
+- **Building Kiln yourself now needs Elixir 1.20.5 on OTP 29.2.1.**
+  The Dockerfile brings its own, so an image build needs nothing. An overlay that builds from source should move its `.tool-versions` too. No migration.
+  ([long form](docs/changelog/unreleased.md#toolchain-otp-29-2-upgrade))
 
 ### Added
 
@@ -135,6 +138,8 @@ Every summary line below that was shortened links to its own entry there.
 
 ### Changed
 
+- **The release image runs OTP 29.2.1 and Elixir 1.20.5, which carry upstream security fixes, on Debian packages from 2026-12-18.**
+  ([long form](docs/changelog/unreleased.md#toolchain-otp-29-2))
 - **Crawler verification counts an answered reverse (PTR) lookup as the DNS resolver working.**
   With the smart 404 guard on, more unproven crawler claims can count during a partial DNS failure.
   ([#2840](https://github.com/The-Verscienta/kiln_cms/issues/2840) · [long form](docs/changelog/unreleased.md#crawler-resolver-health))

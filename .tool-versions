@@ -44,6 +44,6 @@
 # This file also decides what *production* runs: the release image should run
 # the toolchain the test suite and dialyzer actually ran against, so moving it
 # is a deploy-affecting change that belongs in its own PR and ships as a release.
-elixir 1.20.4-otp-29
-erlang 29.1.1
+elixir 1.20.5-otp-29
+erlang 29.2.1
 nodejs 22.23.5
