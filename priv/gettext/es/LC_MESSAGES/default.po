@@ -1755,6 +1755,11 @@ msgid_plural "%{used} of them are used by published documents."
 msgstr[0] "%{used} de ellos se usa en documentos publicados."
 msgstr[1] "%{used} de ellos se usan en documentos publicados."
 
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "%{value} (from a newer version)"
+msgstr "%{value} (de una versión más reciente)"
+
 #: lib/kiln_cms_web/notification_text.ex
 #, elixir-autogen, elixir-format
 msgid "%{who} asked for a review"
@@ -2626,6 +2631,11 @@ msgstr "Un cambio más reciente ocupó su lugar, o la dirección se cambió, se 
 #, elixir-autogen, elixir-format
 msgid "A newer release saved this schedule with a value this release doesn't know, so it can't be edited here. You can pause, resume or delete it."
 msgstr "Una versión más reciente guardó esta programación con un valor que esta versión no conoce, así que no se puede editar aquí. Puedes pausarla, reanudarla o eliminarla."
+
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "A newer version of Kiln set an option here that this one doesn't know. Edit the field to see it."
+msgstr "Una versión más reciente de Kiln estableció aquí una opción que esta no conoce. Edita el campo para verla."
 
 #: lib/kiln_cms_web/live/automation_live/recipes.ex
 #, elixir-autogen, elixir-format
@@ -8962,6 +8972,11 @@ msgstr "No se pudo guardar esa dirección de página."
 #, elixir-autogen, elixir-format
 msgid "Couldn't save that rule."
 msgstr "No se pudo guardar esa regla."
+
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "Couldn't save the field: the permissions, saved views, list columns and patterns that name it couldn't be updated, so nothing was changed. The server log says why."
+msgstr "No se pudo guardar el campo: no se pudieron actualizar los permisos, las vistas guardadas, las columnas de la lista y los patrones que lo nombran, así que no se cambió nada. El registro del servidor indica el motivo."
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
@@ -24515,6 +24530,11 @@ msgstr "La metadescripción tiene %{length} caracteres — los resultados de bú
 msgid "SEO description is short — %{length} of the %{min}–%{max} characters search results show."
 msgstr "La metadescripción es corta — %{length} de los %{min}–%{max} caracteres que muestran los resultados de búsqueda."
 
+#: lib/kiln_cms/cms/changes/rename_field_references.ex
+#, elixir-autogen, elixir-format
+msgid "SEO description pattern"
+msgstr "el patrón de descripción SEO"
+
 #: lib/kiln_cms_web/components/version_diff_components.ex
 #, elixir-autogen, elixir-format
 msgid "SEO image"
@@ -24556,6 +24576,11 @@ msgstr "El título SEO es corto — %{length} de los %{min}–%{max} caracteres 
 #, elixir-autogen, elixir-format
 msgid "SEO title missing"
 msgstr "Falta el título SEO"
+
+#: lib/kiln_cms/cms/changes/rename_field_references.ex
+#, elixir-autogen, elixir-format
+msgid "SEO title pattern"
+msgstr "el patrón de título SEO"
 
 #: lib/kiln_cms_web/live/seo_bulk_live.ex
 #, elixir-autogen, elixir-format
@@ -26059,6 +26084,11 @@ msgstr "Establecer nombre"
 msgid "Set one up in Fields"
 msgstr "Configura uno en Campos"
 
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "Set to “%{value}” by a newer version of Kiln."
+msgstr "Una versión más reciente de Kiln estableció «%{value}»."
+
 #: lib/kiln_cms_web/live/two_factor_policy_live.ex
 #, elixir-autogen, elixir-format
 msgid "Set up"
@@ -27198,6 +27228,16 @@ msgstr "Otra persona modificó este campo mientras lo editabas, así que no se h
 #, elixir-autogen, elixir-format
 msgid "Someone else changed this item's status first — reload to see where it stands."
 msgstr "Otra persona cambió primero el estado de este elemento — recargue para ver cómo está."
+
+#: lib/kiln_cms_web/live/team_live.ex
+#, elixir-autogen, elixir-format
+msgid "Someone else changed this member while you were editing them, so nothing was changed. Open them again to see how they are now."
+msgstr "Otra persona modificó este miembro mientras lo editabas, así que no se ha cambiado nada. Ábrelo de nuevo para ver cómo está ahora."
+
+#: lib/kiln_cms_web/live/team_live.ex
+#, elixir-autogen, elixir-format
+msgid "Someone else changed this role while you were editing it, so nothing was changed. Open it again to see how it is now."
+msgstr "Otra persona modificó este rol mientras lo editabas, así que no se ha cambiado nada. Ábrelo de nuevo para ver cómo está ahora."
 
 #: lib/kiln_cms_web/live/in_context_edit_live.ex
 #, elixir-autogen, elixir-format
@@ -33392,6 +33432,16 @@ msgstr "Hasta que alguien sea administrador de este sitio a través de su membre
 msgid "Until then, the stock spec describes every core route:"
 msgstr "Mientras tanto, la especificación base describe todas las rutas del núcleo:"
 
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "Until you choose one of these, editors see the stored text, tags included."
+msgstr "Hasta que elijas una de estas opciones, los editores ven el texto guardado, con las etiquetas incluidas."
+
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "Until you choose one of these, nothing linked can be deleted for good."
+msgstr "Hasta que elijas una de estas opciones, nada de lo enlazado se puede eliminar definitivamente."
+
 #: lib/kiln_cms_web/live/site_challenge_live.ex
 #, elixir-autogen, elixir-format
 msgid "Until you do, submissions to forms that ask for a check are held in Spam, even when the visitor completed it. Review them there before they are deleted."
@@ -37490,6 +37540,11 @@ msgstr "es demasiado grande (máximo %{kb} KB)"
 msgid "is too long (at most %{count} characters)"
 msgstr "es demasiado largo (como máximo %{count} caracteres)"
 
+#: lib/kiln_cms/cms/changes/rename_field_references.ex
+#, elixir-autogen, elixir-format
+msgid "is too long for this type's %{pattern}, which names the field and can hold at most %{count} characters. Choose a shorter name, or shorten the pattern first."
+msgstr "es demasiado largo para %{pattern} de este tipo, que nombra el campo y admite como máximo %{count} caracteres. Elige un nombre más corto o acorta antes el patrón."
+
 #: lib/kiln_cms_web/live/automation_live/wording.ex
 #, elixir-autogen, elixir-format
 msgid "is unpublished"
@@ -37875,6 +37930,11 @@ msgstr "nunca activada"
 msgid "new membership"
 msgstr "nueva membresía"
 
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "newer setting"
+msgstr "ajuste más reciente"
+
 #: lib/kiln_cms_web/field_selection.ex
 #, elixir-autogen, elixir-format
 msgid "newest first"
@@ -38160,6 +38220,11 @@ msgstr "owner solo puede ser \"self\""
 #, elixir-autogen, elixir-format
 msgid "partly pruned (retention)"
 msgstr "parcialmente depurada (retención)"
+
+#: lib/kiln_cms/cms/changes/rename_field_references.ex
+#, elixir-autogen, elixir-format
+msgid "path alias pattern"
+msgstr "el patrón de alias de ruta"
 
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format
@@ -38584,6 +38649,11 @@ msgstr "sitio con un solo idioma"
 msgid "skipped"
 msgstr "omitido"
 
+#: lib/kiln_cms/cms/changes/rename_field_references.ex
+#, elixir-autogen, elixir-format
+msgid "slug pattern"
+msgstr "el patrón de slug"
+
 #: lib/kiln_cms/cms/reference_selection.ex
 #, elixir-autogen, elixir-format
 msgid "sort must be one of %{list}"
@@ -38903,6 +38973,11 @@ msgstr "esta clave de acceso"
 #, elixir-autogen, elixir-format
 msgid "this site"
 msgstr "este sitio"
+
+#: lib/kiln_cms/cms/changes/rename_field_references.ex
+#, elixir-autogen, elixir-format
+msgid "title template"
+msgstr "la plantilla de título"
 
 #: lib/kiln_cms_web/live/calendar_live.ex
 #, elixir-autogen, elixir-format
