@@ -904,6 +904,11 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
           )
         )
 
+      references_not_moved?(errors) ->
+        socket
+        |> assign(:retype, nil)
+        |> put_flash(:error, references_not_moved_message())
+
       values_not_synced?(errors) ->
         socket
         |> assign(:retype, nil)
@@ -1008,24 +1013,37 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
 
   # The write rolled back because the values stored under the field could not
   # be rewritten with it (`Errors.FieldValuesNotSynced`, #3372): no field of
-  # the form is wrong, so say what failed and that nothing changed.
+  # the form is wrong, so say what failed and that nothing changed. A rename
+  # refused over what names the field, not over its values, says so (#3902).
   defp flash_values_not_synced(socket, form) do
-    not_synced? =
-      form
-      |> save_errors()
-      |> values_not_synced?()
+    errors = save_errors(form)
 
-    if not_synced?,
-      do:
+    cond do
+      references_not_moved?(errors) ->
+        put_flash(socket, :error, references_not_moved_message())
+
+      values_not_synced?(errors) ->
         put_flash(
           socket,
           :error,
           gettext(
             "Couldn't save the field: the values stored under it couldn't be rewritten, so nothing was changed."
           )
-        ),
-      else: socket
+        )
+
+      true ->
+        socket
+    end
   end
+
+  defp references_not_moved?(errors),
+    do: Enum.any?(errors, &match?(%FieldValuesNotSynced{subject: :references}, &1))
+
+  defp references_not_moved_message,
+    do:
+      gettext(
+        "Couldn't save the field: the permissions, saved views, list columns and patterns that name it couldn't be updated, so nothing was changed. The server log says why."
+      )
 
   defp values_not_synced?(errors) when is_list(errors),
     do: Enum.any?(errors, &match?(%FieldValuesNotSynced{}, &1))

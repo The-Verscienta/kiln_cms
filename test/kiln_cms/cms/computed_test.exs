@@ -6,6 +6,8 @@ defmodule KilnCMS.CMS.ComputedTest do
   """
   use ExUnit.Case, async: true
 
+  doctest KilnCMS.CMS.Computed, only: [rename_reference: 3], import: false
+
   alias KilnCMS.CMS.Computed
 
   defp context(overrides \\ %{}) do
@@ -24,6 +26,34 @@ defmodule KilnCMS.CMS.ComputedTest do
   end
 
   defp eval(source, overrides \\ %{}), do: Computed.evaluate(source, context(overrides))
+
+  describe "rename_reference/3" do
+    test "renames references, and nothing that only looks like one" do
+      source = ~s|town {{ field.town }} {{ concat(town, "town", 'town', town2, my_town) }} town|
+
+      assert Computed.rename_reference(source, "town", "city") ==
+               ~s|town {{ field.city }} {{ concat(city, "town", 'town', town2, my_town) }} town|
+    end
+
+    test "keeps a function of the same name, however it is spaced" do
+      assert Computed.rename_reference("{{ count(count, count (count)) }}", "count", "total") ==
+               "{{ count(total, count (total)) }}"
+    end
+
+    test "a bare document scalar is not the custom field of its name" do
+      assert Computed.rename_reference("{{ excerpt }} {{ field.excerpt }}", "excerpt", "blurb") ==
+               "{{ excerpt }} {{ field.blurb }}"
+
+      assert Computed.rename_reference("{{ blurb }}", "blurb", "excerpt") ==
+               "{{ field.excerpt }}"
+    end
+
+    test "leaves a template that does not parse as it is" do
+      for source <- ["{{ town", "{{ nope(town) }}", "town", ""] do
+        assert Computed.rename_reference(source, "town", "city") == source
+      end
+    end
+  end
 
   describe "parsing" do
     test "a template must contain an expression" do

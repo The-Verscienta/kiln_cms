@@ -3,8 +3,10 @@ defmodule KilnCMS.CMS.RenameFieldReferencesTest do
   A custom field rename moves the grants and saved views that name it (#3374,
   `Changes.RenameFieldReferences`): role and membership grants of the field's
   site, the default site's user-column grants, and the `cf` and `sort` of the
-  site's saved views of the field's type. In the rename's own transaction, so
-  a refused rename moves none of them; a delete moves none of them either.
+  site's saved views of the field's type, or of no type when the name is the
+  only one of its kind; and the field's dynamic type's patterns (#3902). In the
+  rename's own transaction, so a refused rename moves none of them; a delete
+  moves none of them either.
   """
   use KilnCMS.DataCase, async: true
 
@@ -31,12 +33,16 @@ defmodule KilnCMS.CMS.RenameFieldReferencesTest do
     )
   end
 
-  defp field!(admin, attrs),
+  defp field!(admin, attrs, org_id \\ Accounts.default_org_id()),
     do:
       CMS.create_field_definition!(
         Map.merge(%{content_type: :post, label: "Field", field_type: :string}, attrs),
-        actor: admin
+        actor: admin,
+        tenant: org_id
       )
+
+  defp other_site!,
+    do: Ash.Seed.seed!(Organization, %{name: "Other #{n()}", slug: "other-#{n()}"})
 
   defp rename!(definition, to, admin),
     do: CMS.update_field_definition!(definition, %{name: to}, actor: admin)
@@ -55,12 +61,12 @@ defmodule KilnCMS.CMS.RenameFieldReferencesTest do
         Map.merge(%{user_id: user.id, organization_id: org_id, role: :editor}, attrs)
       )
 
-  defp view!(owner, params),
+  defp view!(owner, params, org_id \\ Accounts.default_org_id()),
     do:
       Ash.Seed.seed!(KilnCMS.CMS.SavedView, %{
         name: "View #{n()}",
         params: params,
-        org_id: Accounts.default_org_id(),
+        org_id: org_id,
         owner_id: owner.id
       })
 
@@ -182,8 +188,6 @@ defmodule KilnCMS.CMS.RenameFieldReferencesTest do
         })
 
       page_view = view!(ctx.admin, %{"type" => "page", "cf" => "#{old}:eq:red"})
-      untyped = view!(ctx.admin, %{"sort" => "field:#{old}"})
-
       rename!(ctx.notes, ctx.to, ctx.admin)
 
       assert raw("saved_views", post_view.id, "params") == %{
@@ -194,8 +198,220 @@ defmodule KilnCMS.CMS.RenameFieldReferencesTest do
              }
 
       assert raw("saved_views", page_view.id, "params") == page_view.params
+    end
+
+    test "moves a view stored without a type when no other field has the name", ctx do
+      old = ctx.notes.name
+      # A sub-field of the same name is no field a view can name.
+      group = field!(ctx.admin, %{name: "dosages_#{n()}", field_type: :group, multiple: true})
+      field!(ctx.admin, %{name: old, group_of_id: group.id, content_type: nil})
+
+      # Nor is one on another site, whose own views stay.
+      other = other_site!()
+      field!(ctx.admin, %{name: old, content_type: :page}, other.id)
+      elsewhere = view!(ctx.admin, %{"sort" => "field:#{old}"}, other.id)
+
+      untyped = view!(ctx.admin, %{"cf" => "#{old}:eq:red", "sort" => "field:#{old}"})
+      all = view!(ctx.admin, %{"type" => "all", "sort" => "-field:#{old}"})
+
+      rename!(ctx.notes, ctx.to, ctx.admin)
+
+      assert raw("saved_views", untyped.id, "params") == %{
+               "cf" => "#{ctx.to}:eq:red",
+               "sort" => "field:#{ctx.to}"
+             }
+
+      assert raw("saved_views", all.id, "params") ==
+               %{"type" => "all", "sort" => "-field:#{ctx.to}"}
+
+      assert raw("saved_views", elsewhere.id, "params") == elsewhere.params
+    end
+
+    test "leaves a view stored without a type when another type's field has the name", ctx do
+      old = ctx.notes.name
+      field!(ctx.admin, %{name: old, content_type: :page})
+      untyped = view!(ctx.admin, %{"cf" => "#{old}:eq:red", "sort" => "field:#{old}"})
+
+      rename!(ctx.notes, ctx.to, ctx.admin)
+
       assert raw("saved_views", untyped.id, "params") == untyped.params
     end
+  end
+
+  describe "a dynamic type's patterns" do
+    @columns ~w(slug_pattern alias_pattern seo_title_pattern seo_description_pattern title_template)
+
+    defp type!(admin, attrs, opts \\ []) do
+      name = "rfr_type_#{n()}"
+
+      CMS.create_type_definition!(
+        Map.merge(%{name: name, label: "Type"}, attrs),
+        [actor: admin] ++ opts
+      )
+    end
+
+    defp type_field!(admin, type, attrs),
+      do: field!(admin, Map.merge(%{content_type: nil, type_definition_id: type.id}, attrs))
+
+    defp patterns(type), do: Map.new(@columns, &{&1, raw("type_definitions", type.id, &1)})
+
+    # As stored: a dotted token is only accepted while its field exists.
+    defp set_patterns!(type, patterns) do
+      for {column, value} <- patterns do
+        KilnCMS.Repo.query!("UPDATE type_definitions SET #{column} = $2 WHERE id = $1", [
+          Ecto.UUID.dump!(type.id),
+          value
+        ])
+      end
+    end
+
+    test "follow the rename, whole tokens and dotted ones, on that type only", ctx do
+      stored = %{
+        "slug_pattern" => "[yyyy]-[field:town]-[field:town2]",
+        "alias_pattern" => "/in/[field:town.label]/[field:town]/[slug]",
+        "seo_title_pattern" => "[title] | [field:town]",
+        "seo_description_pattern" => "town [field:my_town]",
+        "title_template" => ~s|{{ field.town }}, {{ concat(town, "town", town2) }}|
+      }
+
+      type = type!(ctx.admin, %{})
+      twin = type!(ctx.admin, %{})
+      field = type_field!(ctx.admin, type, %{name: "town"})
+      type_field!(ctx.admin, twin, %{name: "town"})
+      set_patterns!(type, stored)
+      set_patterns!(twin, stored)
+      before = raw("type_definitions", type.id, "updated_at")
+
+      rename!(field, "city", ctx.admin)
+
+      assert patterns(type) == %{
+               "slug_pattern" => "[yyyy]-[field:city]-[field:town2]",
+               "alias_pattern" => "/in/[field:city.label]/[field:city]/[slug]",
+               "seo_title_pattern" => "[title] | [field:city]",
+               "seo_description_pattern" => "town [field:my_town]",
+               "title_template" => ~s|{{ field.city }}, {{ concat(city, "town", town2) }}|
+             }
+
+      assert patterns(twin) == stored
+      assert raw("type_definitions", type.id, "updated_at") == before
+    end
+
+    test "a new entry's slug reads the renamed field", ctx do
+      type = type!(ctx.admin, %{slug_pattern: "[title]-[field:town]"})
+      field = type_field!(ctx.admin, type, %{name: "town"})
+
+      rename!(field, "city", ctx.admin)
+
+      entry =
+        CMS.create_entry!(
+          %{title: "Fair", type_definition_id: type.id, custom_fields: %{"city" => "Leeds"}},
+          actor: ctx.admin
+        )
+
+      assert entry.slug == "fair-leeds"
+    end
+
+    test "an archived type's rename moves them all, for when it is restored", ctx do
+      type = type!(ctx.admin, %{slug_pattern: "[field:town]"})
+      field = type_field!(ctx.admin, type, %{name: "town"})
+      role = role!(%{field_grants: %{type.name => ["custom_fields.town"]}})
+      view = view!(ctx.admin, %{"type" => type.name, "sort" => "field:town"})
+      CMS.destroy_type_definition!(type, actor: ctx.admin)
+
+      rename!(field, "city", ctx.admin)
+
+      assert raw("type_definitions", type.id, "slug_pattern") == "[field:city]"
+      assert raw("roles", role.id, "field_grants") == %{type.name => ["custom_fields.city"]}
+      assert raw("saved_views", view.id, "params")["sort"] == "field:city"
+    end
+
+    test "a compiled type's rename, or a sub-field's, changes no type", ctx do
+      type = type!(ctx.admin, %{slug_pattern: "[field:unit]-[field:#{ctx.notes.name}]"})
+      group = type_field!(ctx.admin, type, %{name: "dose", field_type: :group, multiple: true})
+      unit = field!(ctx.admin, %{name: "unit", group_of_id: group.id, content_type: nil})
+
+      rename!(ctx.notes, ctx.to, ctx.admin)
+      rename!(unit, "measure", ctx.admin)
+
+      assert raw("type_definitions", type.id, "slug_pattern") == type.slug_pattern
+    end
+
+    test "a pattern the longer name would overflow refuses the rename and says which", ctx do
+      padding = String.duplicate("x", KilnCMS.Limits.line() - String.length("[field:town]"))
+
+      type =
+        type!(ctx.admin, %{
+          slug_pattern: "[field:town]",
+          seo_title_pattern: padding <> "[field:town]"
+        })
+
+      field = type_field!(ctx.admin, type, %{name: "town"})
+      role = role!(%{field_grants: %{type.name => ["custom_fields.town"]}})
+      before = patterns(type)
+
+      assert {:error, %Ash.Error.Invalid{errors: [%{field: :name} = error]}} =
+               CMS.update_field_definition(field, %{name: "township"}, actor: ctx.admin)
+
+      assert Exception.message(error) =~ "SEO title pattern"
+      assert CMS.get_field_definition!(field.id, authorize?: false).name == "town"
+      assert patterns(type) == before
+      assert raw("roles", role.id, "field_grants") == %{type.name => ["custom_fields.town"]}
+
+      # A name that fits goes through.
+      rename!(field, "city", ctx.admin)
+      assert raw("type_definitions", type.id, "slug_pattern") == "[field:city]"
+    end
+
+    test "roll back with a rename refused later in its transaction", ctx do
+      type = type!(ctx.admin, %{slug_pattern: "[field:town]", title_template: "{{ field.town }}"})
+      field = type_field!(ctx.admin, type, %{name: "town"})
+      untyped = view!(ctx.admin, %{"sort" => "field:town"})
+
+      entry =
+        CMS.create_entry!(
+          %{title: "Fair", type_definition_id: type.id, custom_fields: %{"town" => "Leeds"}},
+          actor: ctx.admin
+        )
+
+      # A held map no write produces makes the value sync refuse.
+      KilnCMS.Repo.query!(
+        """
+        UPDATE entries SET working_fields = '{"custom_fields": "town"}'::jsonb,
+               working_base = '{"custom_fields": "x"}'::jsonb, working_copy_at = now()
+         WHERE id = $1
+        """,
+        [Ecto.UUID.dump!(entry.id)]
+      )
+
+      before = patterns(type)
+
+      {result, _log} =
+        ExUnit.CaptureLog.with_log(fn ->
+          CMS.update_field_definition(field, %{name: "city"}, actor: ctx.admin)
+        end)
+
+      assert {:error, %{errors: [%FieldValuesNotSynced{subject: :values}]}} = result
+      assert patterns(type) == before
+      assert raw("saved_views", untyped.id, "params") == untyped.params
+    end
+  end
+
+  test "a reference that cannot be moved refuses the rename as :references", ctx do
+    role = role!(%{field_grants: %{"post" => ["custom_fields.#{ctx.notes.name}"]}})
+    # A table of this test's own connection hides the real one, so the views'
+    # statement fails after the grants were moved.
+    KilnCMS.Repo.query!("CREATE TEMP TABLE saved_views (id uuid) ON COMMIT DROP")
+
+    {result, log} =
+      ExUnit.CaptureLog.with_log(fn ->
+        CMS.update_field_definition(ctx.notes, %{name: ctx.to}, actor: ctx.admin)
+      end)
+
+    assert {:error, %{errors: [%FieldValuesNotSynced{subject: :references} = error]}} = result
+    assert Exception.message(error) =~ "could not move the grants"
+    assert log =~ "could not move the grants"
+    assert CMS.get_field_definition!(ctx.notes.id, authorize?: false).name == ctx.notes.name
+    assert raw("roles", role.id, "field_grants") == role.field_grants
   end
 
   test "a group sub-field rename moves its own entry", ctx do
