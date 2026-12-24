@@ -398,8 +398,12 @@ defmodule KilnCMS.Backups do
   the console shares an origin with several organizations' sites
   (`console_origin_refusal/1`).
 
-  Returns `{:ok, destination}` with `last_test_ok`, `last_test_error`,
-  `last_test_node` and `last_tested_at` set; `{:error, :not_found}` for no
+  Returns `{:ok, destination}`: this Test's own outcome (`last_test_ok`,
+  `last_test_error`, `last_test_node`, `last_test_fingerprint` and
+  `last_tested_at`) on the row as it is after the Test, read again as the
+  admin, so an edit, a key trusted or a refusal recorded while it ran is in
+  it (#3768). When that read fails, the rest is as it was when the Test
+  began. `{:error, :not_found}` for no
   such row; `{:error, %Ash.Error.Forbidden{}}` for an actor who may not read
   it; or the record write's error.
   """
@@ -419,10 +423,29 @@ defmodule KilnCMS.Backups do
         |> run_destination_test(timeout)
         |> Map.put(:started_at, started_at)
 
-      record_backup_destination_test(destination, result,
-        actor: system(),
-        context: %{tested_by: actor}
-      )
+      with {:ok, tested} <-
+             record_backup_destination_test(destination, result,
+               actor: system(),
+               context: %{tested_by: actor}
+             ),
+           do: {:ok, as_it_is_now(tested, actor)}
+    end
+  end
+
+  @test_fields [
+    :last_test_ok,
+    :last_test_error,
+    :last_test_node,
+    :last_test_fingerprint,
+    :last_tested_at
+  ]
+
+  # The update answers the row read before the Test with the result merged
+  # in. The outcome stays this Test's: another may have been recorded since.
+  defp as_it_is_now(tested, actor) do
+    case get_backup_destination(tested.id, actor: actor, authorize_with: :error) do
+      {:ok, %DestinationConfig{} = now} -> Map.merge(now, Map.take(tested, @test_fields))
+      _gone_or_unreadable -> tested
     end
   end
 

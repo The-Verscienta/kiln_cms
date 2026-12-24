@@ -53,7 +53,7 @@ defmodule KilnCMS.CMS.CustomFieldSerializersTest do
       lib/kiln_cms/cms/validations/payload_link.ex
       lib/kiln_cms/cms/validations/private_field.ex
       lib/kiln_cms/cms/version_fields.ex
-      lib/kiln_cms/security/changes/record_role_field_grants.ex
+      lib/kiln_cms/security/field_grant_change.ex
       lib/kiln_cms/schema_export.ex
       lib/kiln_cms/schema_export/graphql.ex
       lib/kiln_cms/schema_export/kotlin.ex

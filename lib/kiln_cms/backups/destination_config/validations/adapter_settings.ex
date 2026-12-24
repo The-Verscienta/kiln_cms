@@ -11,9 +11,12 @@ defmodule KilnCMS.Backups.DestinationConfig.Validations.AdapterSettings do
     3. the `:secrets` argument names only the adapter's `:secret` fields,
        each a string;
     4. on update, where it writes is unchanged (critic change 2): moving a
-       destination is adding a new one. A plugin's destination is held
-       only when its adapter tells where it writes before and after the
-       edit (`c:Kiln.BackupDestination.location/1`, #3118);
+       destination is adding a new one. A plugin's destination is held once
+       its adapter tells where the stored settings write
+       (`c:Kiln.BackupDestination.location/1`, #3118): an edit after which it
+       can't tell is refused as well (#3864), since it could be a move. One
+       that can't tell for the stored settings stays editable. An adapter
+       that doesn't answer in time refuses the edit;
     5. the stored secrets can be decrypted, unless new ones replace them;
     6. every required field is there, secrets included;
     7. at most `DestinationConfig.max_enabled/0` destinations are enabled
@@ -25,7 +28,9 @@ defmodule KilnCMS.Backups.DestinationConfig.Validations.AdapterSettings do
     9. on create, it neither is, contains nor sits inside the env remote or
        another destination (`Destination.overlap?/2`; a plugin's, only
        another of its own kind, #3118), and neither does a plugin's
-       destination an edit makes tell where it writes for the first time;
+       destination an edit makes tell where it writes for the first time. A
+       plugin that doesn't answer in time, for this destination or another
+       of its kind, refuses the save (#3864);
    10. the adapter's own `validate/1` accepts it, run through
        `Destination.call/4` (bounded, isolated, its error scrubbed of the
        secrets);
@@ -96,12 +101,15 @@ defmodule KilnCMS.Backups.DestinationConfig.Validations.AdapterSettings do
          :ok <- known_settings(settings, fields),
          :ok <- known_secrets(changeset, fields),
          config = %Config{id: changeset.data.id, kind: kind, settings: settings},
-         :ok <- same_location(changeset, config),
          {:ok, config} <- with_secrets(changeset, config),
+         # Before the location: a blank required field is often why a plugin
+         # can't tell where it writes, and the field is what to fix.
          :ok <- required(config, fields),
+         places = places(changeset, config),
+         :ok <- same_location(places),
          :ok <- cap(changeset),
          :ok <- no_bucket_in_host(changeset, config),
-         :ok <- no_overlap(changeset, config),
+         :ok <- no_overlap(places, config),
          :ok <- adapter_valid(config) do
       reachable(config)
     end
@@ -219,17 +227,18 @@ defmodule KilnCMS.Backups.DestinationConfig.Validations.AdapterSettings do
 
   # Kiln's own adapters know where they write, and so does a plugin's that
   # implements `location/1` (#3118). One that doesn't, or that can't tell
-  # (`:unknown`, or a raise) for the stored settings or the new ones, can't
-  # be pinned, and the edit is let through. Both sides are read under the
-  # adapter installed now, so a destination saved before its plugin had
+  # (`:unknown`, or a raise) for the stored settings, can't be pinned, and the
+  # edit is let through. One that could tell and can't any more is refused:
+  # else blanking a setting would unpin it (#3864). Both sides are read under
+  # the adapter installed now, so a destination saved before its plugin had
   # `location/1` is held from its first edit on, and a plugin upgrade that
   # changes how it reads its settings moves no stored row.
-  defp same_location(%{action_type: :update} = changeset, config) do
-    before = %Config{kind: changeset.data.kind, settings: changeset.data.settings || %{}}
+  defp same_location({before, after_edit}) do
+    case pinned(before, after_edit) do
+      :ok ->
+        :ok
 
-    if pinned?(Destination.location(before), Destination.location(config)),
-      do: :ok,
-      else:
+      :moved ->
         error(
           :settings,
           dgettext_noop(
@@ -238,13 +247,47 @@ defmodule KilnCMS.Backups.DestinationConfig.Validations.AdapterSettings do
           ),
           []
         )
+
+      :untold ->
+        error(
+          :settings,
+          dgettext_noop(
+            "errors",
+            "with these settings the plugin can't tell where the destination writes, so Kiln can't check that it stays in the same place; add a new destination instead"
+          ),
+          []
+        )
+
+      :timed_out ->
+        unanswered()
+    end
   end
 
-  defp same_location(_create, _config), do: :ok
+  defp pinned(before, after_edit) when :timed_out in [before, after_edit], do: :timed_out
+  defp pinned(nil, _create), do: :ok
+  defp pinned(:unknown, _after), do: :ok
+  defp pinned({:plugin, _kind, _namespace, _segments}, :unknown), do: :untold
+  defp pinned(_before, :unknown), do: :ok
+  defp pinned(same, same), do: :ok
+  defp pinned(_before, _after), do: :moved
 
-  defp pinned?(:unknown, _after), do: true
-  defp pinned?(_before, :unknown), do: true
-  defp pinned?(before, after_edit), do: before == after_edit
+  # Where the destination writes, before the write (`nil` for a create) and
+  # after it: asked once, together (#3864). A write that leaves the settings
+  # as they are stored (new secrets, or enabling it) moves nothing, so a
+  # plugin isn't asked: one that is slow just then can't keep an admin from
+  # replacing a leaked credential.
+  defp places(%{action_type: :update} = changeset, config) do
+    before = %Config{kind: changeset.data.kind, settings: changeset.data.settings || %{}}
+
+    if before.settings == config.settings do
+      {:unknown, :unknown}
+    else
+      read = Destination.plugin_locations([before, config])
+      {Destination.location(before, read), Destination.location(config, read)}
+    end
+  end
+
+  defp places(_create, config), do: {nil, Destination.location(config)}
 
   # The secrets as they will be stored: `Changes.StoreSecrets` ran first.
   defp with_secrets(changeset, config) do
@@ -310,37 +353,29 @@ defmodule KilnCMS.Backups.DestinationConfig.Validations.AdapterSettings do
 
   defp no_bucket_in_host(_changeset, _config), do: :ok
 
-  defp no_overlap(%{action_type: :create}, config) do
-    case Destination.location(config) do
-      :unknown ->
-        :ok
+  # A create, and an edit that makes a plugin's destination tell where it
+  # writes, where it couldn't before (`same_location/1` let it through,
+  # #3118): else clearing a setting and then filling it in again would move
+  # it onto another destination unchecked. Every other update keeps its
+  # location (`same_location/1`).
+  defp no_overlap({nil, :unknown}, _config), do: :ok
+  defp no_overlap({nil, location}, config), do: clear_of_others(location, config)
 
-      location ->
-        with {:ok, taken} <- taken_locations(config), do: clear_of(location, taken)
-    end
+  defp no_overlap({:unknown, {:plugin, _kind, _namespace, _segments} = location}, config),
+    do: clear_of_others(location, config)
+
+  defp no_overlap(_pinned_or_unknown, _config), do: :ok
+
+  defp clear_of_others(location, config) do
+    with {:ok, taken} <- taken_locations(config), do: clear_of(location, taken)
   end
 
-  # An edit that makes a plugin's destination tell where it writes, where
-  # it couldn't before (`same_location/2` let it through, #3118), is
-  # checked as a create is: else clearing a setting and then filling it in
-  # again would move it onto another destination unchecked. Every other
-  # update keeps its location (`same_location/2`).
-  defp no_overlap(%{action_type: :update} = changeset, config) do
-    before = %Config{kind: changeset.data.kind, settings: changeset.data.settings || %{}}
-
-    with :unknown <- Destination.location(before),
-         {:plugin, _kind, _namespace, _segments} = location <- Destination.location(config),
-         {:ok, taken} <- taken_locations(config) do
-      clear_of(location, taken)
-    else
-      {:error, _refusal} = refused -> refused
-      _pinned_or_unknown -> :ok
-    end
-  end
-
+  # An overlap that is known comes first: trying again won't change it. A
+  # plugin that didn't say in time where another of its destinations writes
+  # may have hidden one (#3864).
   defp clear_of(location, taken) do
-    if Enum.any?(taken, &Destination.overlap?(location, &1)),
-      do:
+    cond do
+      Enum.any?(taken, &Destination.overlap?(location, &1)) ->
         error(
           :settings,
           dgettext_noop(
@@ -348,26 +383,35 @@ defmodule KilnCMS.Backups.DestinationConfig.Validations.AdapterSettings do
             "this is, contains or is inside another destination; choose a place of its own"
           ),
           []
-        ),
-      else: :ok
+        )
+
+      :timed_out in taken ->
+        unanswered()
+
+      true ->
+        :ok
+    end
   end
 
   # Where the env remote and every other stored destination write, as
   # `config` can be compared with them. Settings are enough for
   # `Destination.location/1`: no secret is decrypted here. A plugin's
   # location is compared only with its own kind's (#3118), so another
-  # plugin's `location/1` is never called: its rows count as `:unknown`.
+  # plugin's `location/1` is never called: its rows count as `:unknown`. The
+  # kind's own rows are asked about together, under one deadline (#3864).
   defp taken_locations(%Config{id: id, kind: kind}) do
     core = Destination.core_kinds()
 
     case Backups.list_backup_destinations(actor: Backups.system(), authorize_with: :error) do
       {:ok, rows} ->
-        stored =
-          for row <- rows, row.id != id, row.kind == kind or row.kind in core do
-            Destination.location(%Config{kind: row.kind, settings: row.settings})
-          end
+        others =
+          for row <- rows,
+              row.id != id,
+              row.kind == kind or row.kind in core,
+              do: %Config{kind: row.kind, settings: row.settings}
 
-        {:ok, env_location() ++ stored}
+        read = Destination.plugin_locations(others)
+        {:ok, env_location() ++ Enum.map(others, &Destination.location(&1, read))}
 
       {:error, _error} ->
         unreadable()
@@ -419,6 +463,17 @@ defmodule KilnCMS.Backups.DestinationConfig.Validations.AdapterSettings do
   end
 
   defp reachable(_config), do: :ok
+
+  defp unanswered do
+    error(
+      :settings,
+      dgettext_noop(
+        "errors",
+        "the plugin didn't say in time where its destinations write; nothing was saved, try again"
+      ),
+      []
+    )
+  end
 
   defp unreadable do
     error(

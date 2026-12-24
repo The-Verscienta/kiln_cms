@@ -34204,7 +34204,7 @@
       "post": {
         "callbacks": {},
         "deprecated": false,
-        "description": "Starts a forced plugin health check on the node that answers, in the background, and answers `202` at once (#3136). This is what asks hex.pm and the security notices feed. Then poll `GET /api/security/plugin-health` on the same node: after `started` or `in_flight`, until `state` is no longer `not_checked` or 90 seconds have passed (a check's time limit is 75); after `floored`, the GET already has this minute's answer. Each node keeps its own cache, so behind a load balancer repeat the call until every node has answered. Floored at one forced check a minute per node, shared with System's **Check plugins now**. Needs a bearer JWT or a `read_write` API key of a platform administrator (not a `read` or `draft_write` key), and is refused while the console shares an origin with several organizations' sites (set `KILN_CONSOLE_HOST`). Behind the host site's admin allowlist. `state` is an open set: treat a value you do not know like `started`. Every answer is `Cache-Control: private, no-store`.",
+        "description": "Starts a forced plugin health check on the node that answers, in the background, and answers `202` at once (#3136). This is what asks hex.pm and the security notices feed. Then poll `GET /api/security/plugin-health` on the same node: after `started` or `in_flight`, until `state` is no longer `not_checked` or 90 seconds have passed (a check's time limit is 75); after `floored`, the GET already has this minute's answer. Each node keeps its own cache, so behind a load balancer repeat the call until every node has answered. Floored at one forced check a minute per node, shared with System's **Check plugins now**. Needs a bearer JWT or a `read_write` API key of a platform administrator (not a `read` or `draft_write` key). Behind the host site's admin allowlist. To see whether the check has ended on a node that already had an answer, compare `checked_at` with the one before: a later one is a new answer, but an unchanged one proves nothing, since it is the older of the hex.pm and notices-feed fetch times. `state` is an open set: treat a value you do not know like `started`. Every answer is `Cache-Control: private, no-store`.",
         "operationId": "checkPluginHealth",
         "parameters": [],
         "responses": {
@@ -34292,7 +34292,7 @@
                 }
               }
             },
-            "description": "Not a platform administrator, a `read` or `draft_write` key, or the console shares an origin (`forbidden`); or an address outside the site's admin allowlist (`network_not_allowed`)"
+            "description": "Not a platform administrator, or a `read` or `draft_write` key (`forbidden`); or an address outside the site's admin allowlist (`network_not_allowed`)"
           },
           "429": {
             "content": {
@@ -34354,7 +34354,7 @@
                 }
               }
             },
-            "description": "`temporarily_unavailable`: the site's admin allowlist could not be read (`Retry-After: 30`)"
+            "description": "`temporarily_unavailable`: the site's admin allowlist could not be read (`Retry-After: 30`), or the node had no free task to run a check in and none is running (`Retry-After: 5`); nothing was started"
           }
         },
         "security": [

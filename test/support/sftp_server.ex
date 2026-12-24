@@ -59,13 +59,24 @@ defmodule KilnCMS.Test.SftpServer do
     def get_cwd(test), do: {:ssh_sftpd_file.get_cwd([]) |> elem(0), test}
     @impl true
     def is_dir(path, test), do: {:ssh_sftpd_file.is_dir(path, []) |> elem(0), test}
+    # Every listing is reported, as `{:sftp_list, path}`.
     @impl true
-    def list_dir(path, {_test, _delay, nil} = state),
+    def list_dir(path, {test, _delay, _exact_root, unlistable} = state) do
+      name = :unicode.characters_to_binary(path)
+      send(test, {:sftp_list, name})
+
+      case unlistable do
+        %{^name => errno} -> {{:error, errno}, state}
+        _listable -> listed(path, state)
+      end
+    end
+
+    defp listed(path, {_test, _delay, nil, _unlistable} = state),
       do: {:ssh_sftpd_file.list_dir(path, []) |> elem(0), state}
 
     # Erlang on macOS answers a listing in NFC whatever is on disk; a
     # byte-exact server answers the names as they are.
-    def list_dir(path, state) do
+    defp listed(path, state) do
       exact(path, state, fn ->
         names = path |> :unicode.characters_to_binary() |> KilnCMS.Test.SftpServer.raw_names()
         # As `:ssh_sftpd_file` answers: `{result, file_state}`.
@@ -116,8 +127,8 @@ defmodule KilnCMS.Test.SftpServer do
 
     # As OpenSSH: a message over 256 KiB ends nothing here, but is refused.
     @impl true
-    # The state is `{test_pid, write_delay_ms, exact_root}`.
-    def write(io, data, {test, delay, _exact_root} = state) do
+    # The state is `{test_pid, write_delay_ms, exact_root, unlistable}`.
+    def write(io, data, {test, delay, _exact_root, _unlistable} = state) do
       bytes = IO.iodata_length(data)
       send(test, {:sftp_write, bytes})
       if delay > 0, do: Process.sleep(delay)
@@ -136,9 +147,10 @@ defmodule KilnCMS.Test.SftpServer do
     # Linux file system; macOS's APFS would also find a folder by another
     # Unicode composition of its name. A path is written to disk in the
     # bytes the client sent, on either system.
-    defp exact(_path, {_test, _delay, nil} = state, fun), do: {elem(fun.(), 0), state}
+    defp exact(_path, {_test, _delay, nil, _unlistable} = state, fun),
+      do: {elem(fun.(), 0), state}
 
-    defp exact(path, {_test, _delay, root} = state, fun) do
+    defp exact(path, {_test, _delay, root, _unlistable} = state, fun) do
       if exact?(:unicode.characters_to_binary(path), root),
         do: {elem(fun.(), 0), state},
         else: {{:error, :enoent}, state}
@@ -201,7 +213,9 @@ defmodule KilnCMS.Test.SftpServer do
   mid-file), `:drop_on_login` (the server's side of the connection dies when
   a password is checked, after the host key was), `:exact_names` (names are
   matched byte for byte, as on Linux, not by Unicode composition, as on
-  macOS), `:port` (a free one by default; another server's, once stopped, to
+  macOS), `:unlistable` (a map of folders, as the client names them, to the
+  error their listing answers, `:eacces` for permission denied, while what
+  is in them still answers by name), `:port` (a free one by default; another server's, once stopped, to
   stand in for it under another key), `:kex` (the key exchanges the server
   offers; OTP's defaults otherwise). Returns a map: `daemon`, `port`, `root`, `host_key`, `type`,
   `fingerprint`, and `client_key`, the PEM of a key the server authorizes.
@@ -239,7 +253,10 @@ defmodule KilnCMS.Test.SftpServer do
             file_handler:
               {Files,
                {test, Keyword.get(opts, :write_delay_ms, 0),
-                if(Keyword.get(opts, :exact_names, false), do: physical(root))}}
+                if(Keyword.get(opts, :exact_names, false), do: physical(root)),
+                Map.new(Keyword.get(opts, :unlistable, %{}), fn {dir, errno} ->
+                  {physical(root) <> dir, errno}
+                end)}}
           )
         ]
       )

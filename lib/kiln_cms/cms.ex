@@ -522,6 +522,10 @@ defmodule KilnCMS.CMS do
       define :list_trashed_pages, action: :trashed
       define :restore_page, action: :restore
       define :purge_page, action: :purge
+      # The nightly triggers' own actions (#3132); interfaces so a test can run
+      # one as the scheduler would.
+      define :purge_expired_page, action: :purge_expired
+      define :sweep_untitled_page, action: :sweep_untitled
     end
 
     resource KilnCMS.CMS.Page.Version do
@@ -572,6 +576,10 @@ defmodule KilnCMS.CMS do
       define :list_trashed_posts, action: :trashed
       define :restore_post, action: :restore
       define :purge_post, action: :purge
+      # The nightly triggers' own actions (#3132); interfaces so a test can run
+      # one as the scheduler would.
+      define :purge_expired_post, action: :purge_expired
+      define :sweep_untitled_post, action: :sweep_untitled
     end
 
     resource KilnCMS.CMS.Post.Version do
@@ -639,6 +647,10 @@ defmodule KilnCMS.CMS do
       define :list_trashed_entries, action: :trashed
       define :restore_entry, action: :restore
       define :purge_entry, action: :purge
+      # The nightly triggers' own actions (#3132); interfaces so a test can run
+      # one as the scheduler would.
+      define :purge_expired_entry, action: :purge_expired
+      define :sweep_untitled_entry, action: :sweep_untitled
     end
 
     resource KilnCMS.CMS.Entry.Version do

@@ -122,6 +122,18 @@ defmodule KilnCMS.Accounts.ConsoleOriginTest do
       for {resource, name} <- ConsoleOrigin.operational_reads(),
           do: assert(%{type: :action} = Ash.Resource.Info.action(resource, name))
     end
+
+    # Closed (#3863): an entry is a trigger that gives a script nothing. One
+    # that sends what its caller says, or changes stored data, never is.
+    test "the power-neutral actions are exactly these, and are generic actions" do
+      assert ConsoleOrigin.power_neutral() == [{KilnCMS.Security.PluginHealthReport, :check}]
+
+      for {resource, name} <- ConsoleOrigin.power_neutral() do
+        assert %{type: :action} = Ash.Resource.Info.action(resource, name)
+        refute {resource, name} in ConsoleOrigin.operational_reads()
+        refute {resource, name} in ConsoleOrigin.power_reducing()
+      end
+    end
   end
 
   describe "PlatformAdmin under a shared origin" do
@@ -136,7 +148,8 @@ defmodule KilnCMS.Accounts.ConsoleOriginTest do
       refute PlatformAdmin.match?(admin, context(Backups.Schedule, :destroy), [])
     end
 
-    test "refuses a generic action unless it is an operational read", %{admin: admin} do
+    test "refuses a generic action unless it is an operational read or power-neutral",
+         %{admin: admin} do
       refute PlatformAdmin.match?(admin, context(Accounts.Invitation, :add_or_invite), [])
       refute PlatformAdmin.match?(admin, context(Backups.Run, :download), [])
       assert PlatformAdmin.match?(admin, context(Backups.Run, :check_download), [])
@@ -144,6 +157,12 @@ defmodule KilnCMS.Accounts.ConsoleOriginTest do
       assert PlatformAdmin.match?(
                admin,
                context(KilnCMS.Security.PluginHealthReport, :cached),
+               []
+             )
+
+      assert PlatformAdmin.match?(
+               admin,
+               context(KilnCMS.Security.PluginHealthReport, :check),
                []
              )
     end

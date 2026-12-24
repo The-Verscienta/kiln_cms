@@ -280,7 +280,7 @@ defmodule KilnCMSWeb.ContentExportController do
     metadata = [
       user_id: plan.actor.id,
       org_id: org_id,
-      type: type,
+      type: type_scope(type),
       format: format,
       rows: rows,
       columns: names,

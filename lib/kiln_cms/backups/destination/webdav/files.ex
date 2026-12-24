@@ -492,10 +492,40 @@ defmodule KilnCMS.Backups.Destination.Webdav.Files do
   @doc "Deletes `url`, a file: `:ok` when it is gone (a `404` too)."
   @spec delete(Client.t(), String.t(), String.t()) :: :ok | {:error, term()}
   def delete(client, url, what) do
+    with :gone <- delete_or_gone(client, url, what), do: :ok
+  end
+
+  @doc "`delete/3`, but a `404` is `:gone`: the caller decides what that proves."
+  @spec delete_or_gone(Client.t(), String.t(), String.t()) :: :ok | :gone | {:error, term()}
+  def delete_or_gone(client, url, what) do
     case Client.call(client, :delete, url) do
       {:ok, _response} -> :ok
-      {:error, %Error{class: :not_found}} -> :ok
+      {:error, %Error{class: :not_found}} -> :gone
       {:error, reason} -> {:error, Errors.step("deleting #{what}", reason)}
+    end
+  end
+
+  @doc """
+  `:ok` while `subdir` is a folder on the server. A backup file that
+  answers `404` counts as deleted only then (#4041): with the base folder
+  renamed or its volume unmounted, every path under it answers `404`.
+  `what` is the file asked about.
+  """
+  @spec subdir_present(Client.t(), Target.t(), String.t(), String.t()) :: :ok | {:error, term()}
+  def subdir_present(client, target, subdir, what) do
+    case propfind(client, Target.collection_url(target, [subdir]), 0) do
+      {:ok, entries} ->
+        case self_entry(entries, target.segments ++ [subdir]) do
+          %{collection?: true} -> :ok
+          %{collection?: false} -> {:error, SftpFiles.folder_gone(subdir, what)}
+          nil -> {:error, "the server's answer about #{subdir} couldn't be read"}
+        end
+
+      :absent ->
+        {:error, SftpFiles.folder_gone(subdir, what)}
+
+      {:error, reason} ->
+        {:error, Errors.step("reading #{subdir}", reason)}
     end
   end
 end

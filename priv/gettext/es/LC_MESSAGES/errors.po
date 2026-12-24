@@ -1237,6 +1237,11 @@ msgstr "no se pudieron leer los otros destinos de copias de seguridad; inténtel
 
 #: lib/kiln_cms/backups/destination_config/validations/adapter_settings.ex
 #, elixir-autogen, elixir-format
+msgid "the plugin didn't say in time where its destinations write; nothing was saved, try again"
+msgstr "el plugin no indicó a tiempo dónde escriben sus destinos; no se guardó nada, inténtalo de nuevo"
+
+#: lib/kiln_cms/backups/destination_config/validations/adapter_settings.ex
+#, elixir-autogen, elixir-format
 msgid "the stored credentials can't be decrypted (was SECRET_KEY_BASE changed?); enter them again"
 msgstr "las credenciales guardadas no se pueden descifrar (¿cambió SECRET_KEY_BASE?); vuelva a introducirlas"
 
@@ -1264,6 +1269,11 @@ msgstr "usa COUNT o UNTIL, no ambos"
 #, elixir-autogen, elixir-format
 msgid "where a destination writes can't be changed; add a new destination instead"
 msgstr "no se puede cambiar dónde escribe un destino; añada un destino nuevo en su lugar"
+
+#: lib/kiln_cms/backups/destination_config/validations/adapter_settings.ex
+#, elixir-autogen, elixir-format
+msgid "with these settings the plugin can't tell where the destination writes, so Kiln can't check that it stays in the same place; add a new destination instead"
+msgstr "con estos ajustes el plugin no puede saber dónde escribe el destino, así que Kiln no puede comprobar que siga en el mismo lugar; añade un destino nuevo"
 
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex
 #, elixir-autogen, elixir-format

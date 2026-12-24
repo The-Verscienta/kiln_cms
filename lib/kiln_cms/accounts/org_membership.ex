@@ -76,6 +76,8 @@ defmodule KilnCMS.Accounts.OrgMembership do
       change KilnCMS.Accounts.Changes.KeepMemberSince
       # A membership created with audiences (#3395).
       change KilnCMS.Security.Changes.RecordAudienceChange
+      # Or with field grants of its own (#4031).
+      change KilnCMS.Security.Changes.RecordMemberFieldGrants
     end
 
     # Explicit, so removing someone from an org drops the sockets that were
@@ -106,6 +108,8 @@ defmodule KilnCMS.Accounts.OrgMembership do
 
       # Audit log (#2241), in the transaction: the role the person no longer has.
       change KilnCMS.Security.Changes.RecordRoleChange
+      # And the field grants that went with it (#4031).
+      change KilnCMS.Security.Changes.RecordMemberFieldGrants
     end
 
     # Explicit (not a default) so the grant-shape validation — which inspects
@@ -147,6 +151,9 @@ defmodule KilnCMS.Accounts.OrgMembership do
       # And changed audiences (#3395); an edit that leaves them alone records
       # nothing.
       change KilnCMS.Security.Changes.RecordAudienceChange
+
+      # And changed field grants (#4031), likewise.
+      change KilnCMS.Security.Changes.RecordMemberFieldGrants
 
       # A form read before a field rename moved its grants must not write the
       # old key back (#3902).

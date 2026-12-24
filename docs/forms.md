@@ -10,7 +10,10 @@ and review submissions in the same builder.
 - `Form` — name, public `slug`, description, `active` flag, success message,
   optional `redirect_url` (#2264, see
   [Send visitors to another page after they submit](#send-visitors-to-another-page-after-they-submit)),
-  optional `notify_email`, optional submitter autoresponder (subject/body +
+  optional `notify_email`, `notify_contents` (`:default`, `:include` or
+  `:omit`: whether that mail holds the answers or only a link, #3826, see
+  [Choose what the notification contains](#choose-what-the-notification-contains)),
+  optional submitter autoresponder (subject/body +
   on/off toggle — see Side effects below), and `challenge` (`:off`, the
   default, or `:always`), whether visitors must complete a human-verification
   check (#2249, see [Abuse protection](#abuse-protection)). Also an
@@ -315,7 +318,8 @@ A form can ask visitors when they want to come. You need the **admin** role.
 5. Add **Single line text** and **Email** fields for the visitor's name and
    address.
 6. To hear about each booking, fill in **Notify email** in the
-   **Notifications** tab. To confirm the request to the visitor, turn on the autoresponder in the
+   **Notifications** tab, and choose
+   [what that email contains](#choose-what-the-notification-contains). To confirm the request to the visitor, turn on the autoresponder in the
    **Confirmations** tab, and use the field's token (`[field:datetime]`,
    unless you renamed the field) to repeat the time they asked for. See
    [Autoresponder](#autoresponder-468).
@@ -502,6 +506,10 @@ removed field**, under its raw key.
 So after the rename above, the two earlier entries show their value in that
 box under `string`, and new entries show it under the field's label, with
 `full_name` beside it.
+
+Each **Export CSV** download is in the site's **Security log** as **Form
+entries exported**, with who took it, the form and how many entries it held,
+never what they say ([The security log](security-events.md#what-is-recorded)).
 
 **Export CSV** on the same tab keeps the old keys too. After the current
 fields' columns, in form order, it adds one column per old key the exported
@@ -1284,6 +1292,87 @@ these come from a change made from code, such as an overlay or seed calling
 
 An empty **Step title** is refused like an empty field label, with the
 reason under the input.
+
+## Choose what the notification contains
+
+A form with a **Notify email** mails that address about each submission. The
+mail can hold the submitted answers, or only a link to the form's entries in
+Kiln (#3826). Email passes through servers Kiln doesn't control, so for a form
+that collects health or other sensitive data, send only the link. You need the
+**admin** role.
+
+1. Open **Forms** (`/editor/forms`), click the form's name, then the
+   **Notifications** tab.
+2. Check **Notify email**. The person who reads that mailbox must be an
+   administrator of this site to open the link
+   ([Who can open the link](#who-can-open-the-link)).
+3. Under **What the email contains**, choose one:
+
+   | Choice | What is mailed |
+   |---|---|
+   | **This installation's default (…)** | Whatever the brackets say. It is **the submitted answers**, unless the operator set `KILN_CRYPTO_PROFILE=pq_required`; then it is **only a link to the form's entries**. New forms, and forms made before this setting existed, use it. |
+   | **The submitted answers** | The form's name and every answer, whatever the installation's default is. |
+   | **Only a link to the form's entries in Kiln** | No answers, whatever the installation's default is. |
+
+4. Click **Save**. The message *Saved.* appears.
+
+The choice is read when a mail is sent, not when the visitor submits. It
+applies to the next submission, and also to mail still waiting or retrying.
+
+With only a link, the mail looks like this:
+
+```text
+Subject: New form submission on Northside Clinic
+
+Northside Clinic received a new form submission.
+
+View it in Kiln
+
+The answers are not in this email. To read them, sign in as an administrator of the site.
+```
+
+**View it in Kiln** opens the form's **Entries** tab. Someone who is signed
+out signs in first, and then lands there.
+
+**What it leaves out.** The answers, the names of the fields, the visitor's
+address and the form's own name. A form called "HIV clinic intake" says as much
+in a subject line as an answer does. The mail does name your site, and the
+link holds the form's id.
+
+### Who can open the link
+
+Only an administrator of the site can open a form's entries. An editor can't,
+and neither can someone without an account. If **Notify email** is a shared
+inbox, such as a front desk's, the people reading it learn that something
+arrived, but the link doesn't open for them unless they are administrators.
+Before you choose the link, change the address to an administrator's, or
+decide who will check the **Entries** tab.
+
+### Where answers are still sent
+
+This setting changes the notification only. Answers can still leave Kiln in:
+
+- **The visitor's confirmation email**, when its subject or text uses
+  `[field:…]` tokens. When you choose the link on such a form, the
+  **Notifications** tab says so: *This form's confirmation email still sends
+  the visitor the answers its text names with [field:…]. Change that on the
+  Confirmations tab.* See [Autoresponder](#autoresponder-468).
+- **The `form.submitted` webhook**, which carries every answer to each
+  endpoint subscribed to it.
+
+Mail that was already sent can't be called back.
+
+### Before you upgrade or roll back notification contents
+
+- **Upgrading with `KILN_CRYPTO_PROFILE=pq_required`:** every existing form is
+  on the installation's default, so its mail stops holding answers. Check who
+  receives each form's mail first. To go on mailing the answers of one form,
+  choose **The submitted answers** on it after the upgrade.
+- **During a rolling deploy,** a server on the previous release ignores the
+  setting and mails the answers. Don't rely on the link until every server
+  runs the new release.
+- **After a rollback,** the older release mails the answers for every form. See
+  [Rolling back past form mail without the answers](releasing.md#rolling-back-past-form-mail-without-the-answers).
 
 ## Send visitors to another page after they submit
 
@@ -2419,7 +2508,9 @@ module, declared from the plugin's `spam_checks/0` callback — see
 
 Each accepted submission that wasn't scored `:spam` (held submissions
 included, above) optionally mails
-`notify_email` (Oban `:mail` queue, HTML-escaped), optionally autoresponds to
+`notify_email` the answers or only a link to them
+([Choose what the notification contains](#choose-what-the-notification-contains);
+Oban `:mail` queue, HTML-escaped), optionally autoresponds to
 the submitter (below), and fires the `form.submitted` webhook event
 (selectable per endpoint at `/editor/webhooks`) with `{form: slug, data: {...}}`; values are typed per the table under [Field types](#field-types), so a `checkboxes` answer is a list and a `number` or `rating` a number.
 
@@ -2433,7 +2524,10 @@ submission as it is stored. That also means:
   job runs sends no notification and no confirmation. The job completes
   without sending.
 - The notification goes to the form's `notify_email` as it is when the job
-  runs, and none goes if it was cleared in the meantime (as before).
+  runs, and none goes if it was cleared in the meantime (as before). What it
+  contains is the form's choice at that moment too (#3826).
+- A notification that holds only a link needs the site's own address. If the
+  site can't be read, the job fails and retries.
 - If the read is refused (the system actor lost its grant), the job fails and
   retries rather than treating the submission as deleted.
 - An address on a **suppression list** is sent nothing (#3051). Before it

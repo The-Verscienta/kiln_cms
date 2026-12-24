@@ -160,6 +160,27 @@ defmodule KilnCMS.Backups.Destination.SftpTest do
       assert {:ok, []} = Sftp.list(config(server))
     end
 
+    test "a file already gone counts as deleted only while its folder is there (#4041)", %{
+      server: server,
+      tmp_dir: tmp
+    } do
+      config = config(server)
+      assert :ok = Sftp.put(config, local_file(tmp, @db, 10), [])
+
+      # The file alone is missing: done.
+      File.rm!(remote(server, "db/" <> @db))
+      assert :ok = Sftp.delete(config, %{subdir: "db", name: @db})
+
+      # The base folder was renamed under a running retention pass.
+      File.rename!(remote(server, ""), remote(server, "") <> "-renamed")
+
+      assert {:error, message} = Sftp.delete(config, %{subdir: "db", name: @db})
+
+      assert message ==
+               "the db folder is no longer on the server " <>
+                 "(renamed, or its volume unmounted?), so db/#{@db} was not counted as deleted"
+    end
+
     test "Test writes, reads back and removes its probe, and creates the path", %{server: server} do
       assert :ok = Sftp.test(config(server))
       assert File.ls!(remote(server, ".kiln-test")) == []
@@ -682,6 +703,81 @@ defmodule KilnCMS.Backups.Destination.SftpTest do
 
       assert :ok = Sftp.put(config, local_file(tmp, @db, 10), [])
       assert File.exists?(Path.join([server.root, "volume1", "Été", "kiln", "db", @db]))
+    end
+
+    # #3766: a parent the account can't list may hold another spelling unseen.
+    @tag server: [exact_names: true, unlistable: %{"/volume1" => :eacces}]
+    test "a missing folder whose parent can't be listed is refused, never made", %{
+      server: server,
+      tmp_dir: tmp
+    } do
+      volume = Path.join(server.root, "volume1")
+      nfd = :unicode.characters_to_nfd_binary("Sauvegardes Société")
+      File.mkdir_p!(Path.join(volume, nfd))
+      config = trusted_config(server, stored_destination(server, @accented <> "/kiln"))
+      ref = %{subdir: "db", name: @db}
+
+      for result <- [
+            Sftp.test(config),
+            Sftp.put(config, local_file(tmp, @db, 10), []),
+            Sftp.list(config),
+            Sftp.get(config, ref, Path.join(tmp, "back")),
+            Sftp.delete(config, ref)
+          ] do
+        assert {:error, {:permanent, message}} = result
+        assert message =~ ~s(no folder "Sauvegardes Société" spelled as Kiln stores it)
+        assert message =~ "let the account list that folder"
+      end
+
+      assert SftpServer.raw_names(volume) == [nfd]
+    end
+
+    @tag server: [exact_names: true, unlistable: %{"/volume1" => :eacces}]
+    test "a folder there as stored needs no listing of its parent", %{
+      server: server,
+      tmp_dir: tmp
+    } do
+      File.mkdir_p!(Path.join([server.root, "volume1", "Sauvegardes Société"]))
+      config = trusted_config(server, stored_destination(server, @accented <> "/kiln"))
+
+      assert :ok = Sftp.test(config)
+      assert :ok = Sftp.put(config, local_file(tmp, @db, 10), [])
+      assert {:ok, [%{name: @db}]} = Sftp.list(config)
+    end
+
+    @tag server: [exact_names: true, unlistable: %{"/volume1" => :eacces}]
+    test "a missing ASCII folder is still made, and its parent never listed", %{
+      server: server,
+      tmp_dir: tmp
+    } do
+      File.mkdir_p!(Path.join(server.root, "volume1"))
+      config = trusted_config(server, stored_destination(server, "/volume1/kiln"))
+
+      assert :ok = Sftp.put(config, local_file(tmp, @db, 10), [])
+      assert File.exists?(Path.join([server.root, "volume1", "kiln", "db", @db]))
+      refute Enum.any?(listed(), &String.ends_with?(&1, "/volume1"))
+    end
+
+    defp listed do
+      receive do
+        {:sftp_list, path} -> [path | listed()]
+      after
+        0 -> []
+      end
+    end
+
+    # A server that answers a refused listing with a bare SFTP FAILURE.
+    @tag server: [exact_names: true, unlistable: %{"/volume1" => :eio}]
+    test "a listing that fails any other way makes nothing either, and may be retried", %{
+      server: server
+    } do
+      File.mkdir_p!(Path.join(server.root, "volume1"))
+      config = trusted_config(server, stored_destination(server, @accented))
+
+      assert {:error, message} = Sftp.test(config)
+      assert is_binary(message)
+      assert message =~ "let the account list that folder"
+      assert SftpServer.raw_names(Path.join(server.root, "volume1")) == []
     end
 
     test "an entry in another composition is picked, never two of them" do

@@ -72,6 +72,9 @@ defmodule KilnCMSWeb.SecurityLogMetadataTest do
     assert SecurityLog.metadata_value_label(:sso_config_changed, "change", "removed") ==
              "removed"
 
+    assert SecurityLog.metadata_value_label(:invitation_accepted, "custom_role", "not_applied") ==
+             "not applied"
+
     assert SecurityLog.metadata_value_label(:sign_in, "method", "password") == "password"
     assert SecurityLog.metadata_value_label(:sign_in, "x", 3) == "3"
   end

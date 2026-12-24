@@ -31,7 +31,8 @@ defmodule KilnCMS.Accounts.Changes.AcceptInvitation do
       raised to the invited tier, an equal or higher one left alone (#2452).
       What happened rides back on the returned user's metadata, under
       `:invitation_outcome`: `%{outcome: :joined | :raised | :already_member,
-      role: tier}`, the tier being the one the account now holds there.
+      role: tier, custom_role_dropped?: boolean}`, the tier being the one the
+      account now holds there (see `Invitations.honour/4`).
 
   Every refusal is the one `InvitationRefused` `:invalid` reason, on `:token`.
 
