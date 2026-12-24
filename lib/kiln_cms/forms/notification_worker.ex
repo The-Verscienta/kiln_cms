@@ -12,8 +12,8 @@ defmodule KilnCMS.Forms.NotificationWorker do
 
   A job queued by a release before 1.11 carried the `data` itself. This
   release no longer reads that shape (#3445): such a job is cancelled, so it
-  is listed as a delivery failure on /editor/mail rather than completing
-  unsent, and its `data` is dropped from its row (`KilnCMS.Jobs.PrivateArgs`).
+  is listed as a delivery failure on /editor/mail and the site's
+  /editor/site-mail (#3888) rather than completing unsent, and its `data` is dropped from its row (`KilnCMS.Jobs.PrivateArgs`).
   The submission itself is stored and on the form's Entries tab. Upgrading
   from a release before 1.11 means stepping through one from 1.11 to 1.15.1
   first (`docs/releasing.md`, "Rolling back past form mail jobs that carry
@@ -63,18 +63,22 @@ defmodule KilnCMS.Forms.NotificationWorker do
   # is listed as a delivery failure on /editor/mail instead of vanishing, and
   # the data is dropped from the row like any finished job's.
   def perform(%Oban.Job{args: %{"data" => _data}} = job) do
-    PrivateArgs.finishing(job, PrivateArgs.keys(__MODULE__), fn ->
+    PrivateArgs.finishing(job, PrivateArgs.keys(__MODULE__), [unsent: true], fn ->
       {:cancel, @legacy_shape}
     end)
   end
 
-  # A job holding neither shape: a legacy job whose `data` was already dropped
-  # (`PrivateArgs.finishing/3` forgets before Oban acks it, so a node lost in
-  # between leaves it executing with no data, and Lifeline re-queues it). On
-  # this release that run was the cancel above, so its mail was not sent, but
-  # an earlier release's run may have sent it: nothing tells them apart.
-  # `:ok`, not `{:cancel, _}`, so a sent mail is not reported as failed; the
-  # warning is the trace left of an unsent one.
+  # The job above, run again: its cancel dropped the data and marked the row
+  # `"unsent"` (`PrivateArgs.finishing/4`), but the node was lost before Oban
+  # recorded it, and Lifeline re-queued the job (#3888). Still unsent, so
+  # cancelled again.
+  def perform(%Oban.Job{args: %{"unsent" => true}}), do: {:cancel, @legacy_shape}
+
+  # A job holding neither shape and no marker: a legacy job whose `data` an
+  # earlier release dropped before its node was lost. A release before 1.16
+  # dropped it once the mail was sent, 1.16 to 1.18 when cancelling it unsent:
+  # nothing tells them apart. `:ok`, not `{:cancel, _}`, so a sent mail is not
+  # reported as failed; the warning is the trace left of an unsent one.
   def perform(%Oban.Job{id: id, args: args}) do
     Logger.warning(
       "form notification job #{id} (form #{args["form_id"]}): submission no longer " <>

@@ -510,7 +510,7 @@ defmodule KilnCMS.Forms.MailWorkersTest do
       assert_no_email_sent()
       row = job_row(job.id)
       assert row.state == "cancelled"
-      assert row.args == %{"form_id" => form.id, "org_id" => form.org_id}
+      assert row.args == %{"form_id" => form.id, "org_id" => form.org_id, "unsent" => true}
       assert [error] = row.errors
       assert error["error"] =~ "queued by a release before 1.11"
       refute error["error"] =~ "legacy-secret"
@@ -537,10 +537,56 @@ defmodule KilnCMS.Forms.MailWorkersTest do
       assert_no_email_sent()
       row = job_row(job.id)
       assert row.state == "cancelled"
-      assert row.args == %{"form_id" => form.id, "org_id" => form.org_id}
+      assert row.args == %{"form_id" => form.id, "org_id" => form.org_id, "unsent" => true}
       assert [error] = row.errors
       assert error["error"] =~ "confirmation not sent"
       refute String.downcase(error["error"]) =~ "legacy@example.com"
+    end
+
+    test "both are listed for the job's own site, as unsent" do
+      form = form!(%{notify_email: "team@example.com"})
+
+      for worker <- [NotificationWorker, AutoresponderWorker] do
+        insert!(worker, %{
+          "form_id" => form.id,
+          "org_id" => form.org_id,
+          "data" => %{"message" => "legacy-secret"}
+        })
+      end
+
+      drain_mail()
+
+      assert [%{unsent: true, state: "cancelled"}, %{unsent: true, state: "cancelled"}] =
+               failures = Mail.recent_site_delivery_failures(form.org_id)
+
+      assert Enum.any?(failures, &(&1.reason =~ "notification not sent"))
+      assert Enum.any?(failures, &(&1.reason =~ "confirmation not sent"))
+      assert Mail.recent_site_delivery_failures(Ecto.UUID.generate()) == []
+    end
+
+    # The row is written before Oban records the cancel (#3888): a node lost
+    # in between leaves it without its data, and Lifeline re-queues it.
+    test "one re-queued after its data was dropped is cancelled again, not completed" do
+      form = form!(%{notify_email: "team@example.com"})
+
+      for worker <- [NotificationWorker, AutoresponderWorker] do
+        job =
+          insert!(worker, %{
+            "form_id" => form.id,
+            "org_id" => form.org_id,
+            "data" => %{"message" => "legacy-secret"}
+          })
+
+        assert {:cancel, _reason} = worker.perform(job)
+        assert job_row(job.id).state == "available"
+        refute Map.has_key?(job_row(job.id).args, "data")
+
+        drain_mail()
+
+        assert job_row(job.id).state == "cancelled"
+      end
+
+      assert_no_email_sent()
     end
 
     test "a job without a form_id or org_id is cancelled all the same" do

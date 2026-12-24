@@ -39,19 +39,20 @@ defmodule KilnCMS.Notifications.TaskMailWorker do
   a cancel, so it is not listed as a delivery failure on `/editor/mail`. A
   read that fails, including a refused one, fails the job, which retries.
 
-  The args name the job's type under `"event"`, not `"kind"`, on purpose:
-  the previous release's clauses match on `"kind"` alone and would build an
-  email with no recipient from a job of this shape. Without it an old node
-  fails the job during a rolling deploy and a new node delivers it on retry.
+  The args name the job's type under `"event"`, not `"kind"`, on purpose: a
+  release before 1.11 matches on `"kind"` alone and would build an email with
+  no recipient from a job of this shape. Without it an old node fails the job
+  during a rolling deploy and a new node delivers it on retry.
 
-  A job queued by the release before this one carries `"kind"`, the address,
-  the note and the actor's name. It is delivered only while an account that
-  existed when it was queued still holds that address, and those keys are
-  dropped from its row once it finishes (`KilnCMS.Jobs.PrivateArgs`). The
-  same rules apply to it: an assignment goes only while its task (`task_id`,
-  which it carries) is open and still the assignee's, a digest lists only
-  the lines on content where an open task of theirs still is (its lines name
-  no task), and the suppression lists are asked.
+  A job queued by a release before 1.11 carried `"kind"`, the address, the
+  note and the actor's name. This release no longer reads that shape (#3888):
+  such a job is cancelled, so it is listed as a delivery failure on
+  /editor/mail and the site's /editor/site-mail rather than completing
+  unsent, and the private keys are dropped from its row
+  (`KilnCMS.Jobs.PrivateArgs`). The tasks themselves are on `/editor/tasks`.
+  Upgrading from a release before 1.11 means stepping through one that
+  reads both shapes first (`docs/releasing.md`, "Rolling back past workflow and task
+  mail jobs that carry ids").
   """
   use Oban.Worker, queue: :mail, max_attempts: 8
   use KilnCMSWeb, :verified_routes
@@ -67,6 +68,12 @@ defmodule KilnCMS.Notifications.TaskMailWorker do
   alias KilnCMS.Mail
   alias KilnCMS.Notifications
   alias KilnCMS.Notifications.Link
+
+  # The cancel reason of a pre-1.11 job, shown on /editor/mail and
+  # /editor/site-mail (first line, at most 240 characters with Oban's prefix;
+  # no address).
+  @legacy_shape "queued by a release before 1.11, whose job args this release no longer " <>
+                  "reads: task mail not sent by this release; open tasks are on /editor/tasks"
 
   @impl Oban.Worker
   def perform(
@@ -115,38 +122,32 @@ defmodule KilnCMS.Notifications.TaskMailWorker do
     end
   end
 
-  # Queued by the release before #3019, with the address, note and actor name
-  # in the args. Remove no earlier than the release after this one: the
-  # Pruner deletes finished rows after a week, and a retrying mail job is done
-  # within a day.
-  def perform(%Oban.Job{args: %{"kind" => kind, "to" => to} = args} = job)
-      when kind in ["assigned", "digest"] and is_binary(to) do
-    tenant = args["org_id"]
-
-    PrivateArgs.finishing(job, PrivateArgs.keys(__MODULE__), fn ->
-      with {:ok, user} <- Notifications.mail_recipient_by_address(to, job.inserted_at, nil),
-           {:ok, args} <- legacy_entitled(kind, args, user, tenant),
-           :ok <- not_suppressed(to, tenant) do
-        deliver(kind, args, job)
-      else
-        {:skip, reason} -> skip(job, reason)
-        {:error, error} -> {:error, error}
-      end
+  # Queued by a release before 1.11 (#3019), with the address and what the
+  # mail said in the args. No longer read (#3888): cancelled, not completed,
+  # so the unsent mail is listed as a delivery failure instead of vanishing,
+  # and those keys are dropped from the row like any finished job's.
+  # Matched on `"to"`, never on `"kind"` alone: a row with `"kind"` and no
+  # address already lost its keys to a release that may have sent it.
+  def perform(%Oban.Job{args: %{"to" => _to}} = job) do
+    PrivateArgs.finishing(job, PrivateArgs.keys(__MODULE__), [unsent: true], fn ->
+      {:cancel, @legacy_shape}
     end)
   end
 
-  # Neither shape: a legacy job whose keys were already dropped
-  # (`PrivateArgs.finishing/3` forgets before Oban acks the job, so a node
-  # lost in between leaves it executing without them, and Lifeline re-queues
-  # it). The mail went out; nothing is left to send.
+  # The job above, run again: its cancel dropped the keys and marked the row
+  # `"unsent"` (`PrivateArgs.finishing/4`), but the node was lost before Oban
+  # recorded it, and Lifeline re-queued the job. Still unsent, so cancelled
+  # again.
+  def perform(%Oban.Job{args: %{"unsent" => true}}), do: {:cancel, @legacy_shape}
+
+  # Neither shape and no marker: a legacy job whose keys an earlier release
+  # dropped before its node was lost. That release read the old shape, so the
+  # mail had gone out, been skipped or failed for good; nothing is left to send.
   def perform(%Oban.Job{id: id}) do
     # `:ok`, not `{:cancel, _}`: see `WorkflowMailWorker`'s catch-all.
-    Logger.info("task mail job #{id}: notification no longer in the job, nothing sent")
+    Logger.warning("task mail job #{id}: notification no longer in the job, nothing sent")
     :ok
   end
-
-  defp deliver("assigned", args, job), do: deliver_assigned(args, job)
-  defp deliver("digest", args, job), do: deliver_digest(args, job)
 
   defp deliver_assigned(args, %Oban.Job{id: id}) do
     args
@@ -195,27 +196,11 @@ defmodule KilnCMS.Notifications.TaskMailWorker do
     end
   end
 
-  # The legacy job's own rule (#3037): an assignment goes only while its task
-  # is still open and still this account's, and a digest lists only what is
-  # still open and assigned to it, as for a job of the current shape.
-  defp legacy_entitled("assigned", %{"task_id" => task_id} = args, user, tenant)
-       when is_binary(task_id) do
-    with {:ok, _task} <- open_task(task_id, user, tenant), do: {:ok, args}
-  end
-
-  defp legacy_entitled("assigned", _args, _user, _tenant), do: {:skip, :task_gone}
-
-  defp legacy_entitled("digest", args, user, tenant) do
-    with {:ok, items} <- open_items(args["items"], user, tenant),
-         do: {:ok, Map.put(args, "items", items)}
-  end
-
   # The digest's lines that are still the assignee's (#3037): one read of
   # their open tasks now, as the notifier's system actor with
   # `authorize_with: :error` (a refused read fails the job rather than
-  # reading as "no tasks"). A line names its task (`task_id`); a line queued
-  # before it did names only the content, and is kept while an open task of
-  # theirs is on that content. Each line kept shows its task's due date now,
+  # reading as "no tasks"), looked up by the `task_id` each line names. Each
+  # line kept shows its task's due date now,
   # not the one it was queued with. A task on a content type the assignee
   # cannot open is no line either. Nothing left is a skip. Filtered before
   # the email is built, so its count is of the lines it lists.
@@ -226,16 +211,11 @@ defmodule KilnCMS.Notifications.TaskMailWorker do
            tenant: tenant
          ) do
       {:ok, tasks} ->
-        tasks = readable_tasks(tasks, user)
-        by_id = Map.new(tasks, &{&1.id, &1})
-        # The tasks come sorted by due date, so a legacy line on content with
-        # two open tasks takes the earlier one's.
-        by_target =
-          tasks |> Enum.reverse() |> Map.new(&{{&1.content_type, &1.content_id}, &1})
+        by_id = tasks |> readable_tasks(user) |> Map.new(&{&1.id, &1})
 
         items
         |> List.wrap()
-        |> Enum.flat_map(&with_due_now(&1, matching_task(&1, by_id, by_target)))
+        |> Enum.flat_map(&with_due_now(&1, Map.get(by_id, &1["task_id"])))
         |> case do
           [] -> {:skip, :no_open_tasks}
           open -> {:ok, open}
@@ -263,12 +243,6 @@ defmodule KilnCMS.Notifications.TaskMailWorker do
 
   defp with_due_now(item, task),
     do: [Map.put(item, "due_on", task.due_on && Date.to_iso8601(task.due_on))]
-
-  defp matching_task(%{"task_id" => task_id}, by_id, _by_target) when is_binary(task_id),
-    do: Map.get(by_id, task_id)
-
-  defp matching_task(item, _by_id, by_target),
-    do: Map.get(by_target, {item["content_type"], item["content_id"]})
 
   # The suppression lists (#3036), as `WorkflowMailWorker` asks them: an
   # address on the instance-wide list or the site's own is a skip, and a list

@@ -192,7 +192,9 @@ defmodule KilnCMS.Mail do
   Recent mail jobs that ended in a permanent failure (`cancelled` = hard 5xx)
   or exhausted retries (`discarded`), newest first — for the admin delivery
   panel. Returns maps with the recipient **domain** (never the full address),
-  state, timestamp, and the already-redacted reason.
+  state, timestamp, the already-redacted reason, and `unsent`: true for a job
+  cancelled without a delivery attempt because this release no longer reads
+  its args (#3888), which is not a bounce.
   """
   @spec recent_delivery_failures(pos_integer()) :: [map()]
   def recent_delivery_failures(limit \\ 20) do
@@ -208,8 +210,10 @@ defmodule KilnCMS.Mail do
   @doc """
   `recent_delivery_failures/1` for one site (#1562): that site's mail and
   newsletter jobs that were hard-bounced (a permanent reject, not a job cancelled
-  for another reason, such as a subscriber who unsubscribed in the meantime) or
-  gave up, newest first — for the delivery panel on `/editor/site-mail`.
+  for another reason, such as a subscriber who unsubscribed in the meantime),
+  gave up, or were cancelled unsent because their args are of a shape this
+  release no longer reads (#3888), newest first — for the delivery panel on
+  `/editor/site-mail`.
 
   Same map shape: the recipient **domain**, never the address. A newsletter job
   carries a subscriber id rather than an address, so its domain is looked up
@@ -243,9 +247,12 @@ defmodule KilnCMS.Mail do
   end
 
   # A cancelled job is a delivery failure only when the relay rejected the
-  # message (`cancel_permanent/5`'s reason); workers also cancel for reasons
-  # that aren't about delivery at all. A discarded job ran out of retries.
+  # message (`cancel_permanent/5`'s reason) or its worker marked it unsent
+  # (`KilnCMS.Jobs.PrivateArgs`, "Unsent mail"); workers also cancel for
+  # reasons that aren't about delivery at all. A discarded job ran out of
+  # retries.
   defp delivery_failure?(%{state: "discarded"}), do: true
+  defp delivery_failure?(%{args: %{"unsent" => true}}), do: true
 
   defp delivery_failure?(job),
     do: String.contains?(last_error(job.errors) || "", "permanent delivery failure")
@@ -272,10 +279,19 @@ defmodule KilnCMS.Mail do
     %{
       domain: failure_domain(job.args),
       state: job.state,
+      unsent: job.args["unsent"] == true,
       at: job.attempted_at,
-      reason: job.errors |> last_error() |> display_error()
+      reason: failure_reason(job)
     }
   end
+
+  # A marked job Lifeline discarded, its attempts used up, never recorded its
+  # cancel: its last error is nil or an earlier attempt's, neither of them why
+  # the mail was not sent.
+  defp failure_reason(%{state: "discarded", args: %{"unsent" => true}}),
+    do: "not sent: its job args are of a shape this release no longer reads"
+
+  defp failure_reason(job), do: job.errors |> last_error() |> display_error()
 
   @display_limit 240
 

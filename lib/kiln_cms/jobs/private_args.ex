@@ -23,9 +23,10 @@ defmodule KilnCMS.Jobs.PrivateArgs do
       `KilnCMS.Notifications.TaskMailWorker` carried the recipient's address,
       the content's title, the actor's name and a comment excerpt or task note
       (#3019). They now carry ids and read the rest back when they run; those
-      keys are only in jobs queued by an earlier release. Registered for the
-      Sentry filter too: a failure in their helpers holds the recipient's
-      account in its stack frames.
+      keys are only in jobs queued by a release before 1.11, which the
+      workers no longer read (#3888) and cancel. Registered for the Sentry
+      filter too: a failure in their helpers holds the recipient's account in
+      its stack frames.
 
   The keys of a shape no release writes any more stay registered: rows that
   hold them can outlive the readers (a job still queued at the upgrade, a
@@ -41,10 +42,22 @@ defmodule KilnCMS.Jobs.PrivateArgs do
   frame scrub either: its `user_id` is one of its unique keys, so it must stay.
 
   Whichever shape a job carries, the keys `registry/0` names are dropped from
-  its row once the job is finished (`finishing/3`), and
+  its row once the job is finished (`finishing/4`), and
   `KilnCMS.Jobs.PrivateArgsScrub` drops them from finished rows that still hold
   them. `KilnCMS.SentryFilter` drops them from a Sentry event's `extra.args`,
   and drops the stack frames' variables, for a job of a registered worker.
+
+  ## Unsent mail
+
+  A mail worker that cancels a job whose shape it no longer reads passes
+  `unsent: true` to `finishing/4`, which writes `"unsent" => true` into the
+  row in the same update that drops the private keys (#3888). `finishing/4`
+  runs before Oban records the job's outcome, so a node lost in between
+  leaves the job executing without its keys, and `Oban.Lifeline` queues it
+  again. The marker tells that run the mail was never sent, so the worker
+  cancels again rather than completing the job as one an earlier release
+  delivered. `KilnCMS.Mail` reads it too, to list the job as a delivery
+  failure. It is not private, and stays in the row.
 
   ## Frames only
 
@@ -82,7 +95,7 @@ defmodule KilnCMS.Jobs.PrivateArgs do
   # only" in the moduledoc. Stored names, as in `@registry`.
   @frames_private ["KilnCMS.Backups.StepWorker"]
 
-  @doc "Every registered worker name and the arg keys `forget/2` drops from its jobs."
+  @doc "Every registered worker name and the arg keys `forget/3` drops from its jobs."
   @spec registry() :: %{String.t() => [String.t()]}
   def registry, do: @registry
 
@@ -146,20 +159,26 @@ defmodule KilnCMS.Jobs.PrivateArgs do
         "this deployment no longer has (set PREVIOUS_SECRET_KEY_BASE)"
 
   @doc """
-  Drop `keys` from the stored row of `job`.
+  Drop `keys` from the stored row of `job`. With `unsent: true`, the same
+  update marks the row `"unsent" => true` ("Unsent mail" in the moduledoc).
 
   Best-effort: a failure is logged and swallowed, because the job's work is
   already done and a raise would make Oban run it again. A job that was never
   inserted (`id: nil`, as in `Oban.Testing.perform_job/3`) is left alone.
   """
-  @spec forget(Oban.Job.t(), [String.t()]) :: :ok
-  def forget(%Oban.Job{id: nil}, _keys), do: :ok
-  def forget(%Oban.Job{}, []), do: :ok
+  @spec forget(Oban.Job.t(), [String.t()], unsent: boolean() | nil) :: :ok
+  def forget(job, keys, opts \\ [])
+  def forget(%Oban.Job{id: nil}, _keys, _opts), do: :ok
+  def forget(%Oban.Job{}, [], _opts), do: :ok
 
-  def forget(%Oban.Job{id: id, worker: worker}, keys) do
+  def forget(%Oban.Job{id: id, worker: worker}, keys, opts) do
+    marker = if opts[:unsent], do: %{"unsent" => true}, else: %{}
+
     from(j in Oban.Job,
       where: j.id == ^id,
-      update: [set: [args: fragment("? - ?::text[]", j.args, ^keys)]]
+      update: [
+        set: [args: fragment("(? - ?::text[]) || ?::jsonb", j.args, ^keys, ^marker)]
+      ]
     )
     |> KilnCMS.Repo.update_all([])
 
@@ -183,17 +202,24 @@ defmodule KilnCMS.Jobs.PrivateArgs do
   or throw on the job's last attempt (Oban discards it after that). Kept:
   `{:snooze, _}` and a failure with attempts left, because the job runs again
   and needs its args.
+
+  With `unsent: true`, a `{:cancel, _}` also marks the row ("Unsent mail" in
+  the moduledoc). Any other outcome never does: the mail may have gone out.
   """
-  @spec finishing(Oban.Job.t(), [String.t()], (-> result)) :: result when result: term()
-  def finishing(%Oban.Job{} = job, keys, fun) when is_function(fun, 0) do
+  @spec finishing(Oban.Job.t(), [String.t()], [unsent: boolean()], (-> result)) :: result
+        when result: term()
+  def finishing(%Oban.Job{} = job, keys, opts \\ [], fun) when is_function(fun, 0) do
     outcome = fun.()
-    if finished?(job, outcome), do: forget(job, keys)
+    if finished?(job, outcome), do: forget(job, keys, unsent: opts[:unsent] && cancel?(outcome))
     outcome
   catch
     kind, reason ->
       if last_attempt?(job), do: forget(job, keys)
       :erlang.raise(kind, reason, __STACKTRACE__)
   end
+
+  defp cancel?({:cancel, _reason}), do: true
+  defp cancel?(_outcome), do: false
 
   defp finished?(_job, {:snooze, _period}), do: false
   defp finished?(job, {:error, _reason}), do: last_attempt?(job)
