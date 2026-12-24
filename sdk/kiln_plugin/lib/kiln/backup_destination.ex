@@ -365,6 +365,10 @@ defmodule Kiln.BackupDestination do
   uploads only on one that supports `:resume` and implements
   `abort_upload/3`. The default, `[]`, means none, so nothing is ever deleted
   from a destination that didn't say it can be.
+
+  Answer from a constant: KilnCMS waits a second for it, as for `c:kind/0`,
+  `c:label/0` and `c:fields/0`, and prunes nothing while it doesn't come or
+  crashes.
   """
   @callback supports() :: [capability()]
 

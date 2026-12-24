@@ -163,7 +163,8 @@ defmodule KilnCMS.Accounts.ErasureErrorsTest do
     test "a failed read of the account names its step", ctx do
       marker = marker()
       ShadowTable.shadow!("users")
-      Repo.query!("UPDATE pg_temp.users SET nav_preset = $1", [marker])
+      # A string where the column's type wants a map: no release can load it.
+      Repo.query!("UPDATE pg_temp.users SET field_grants = to_jsonb($1::text)", [marker])
       {failed, _log} = failed_erasure(ctx, marker)
 
       assert failed.step == :clear_totp

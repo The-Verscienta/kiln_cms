@@ -133,8 +133,8 @@ Restoring a document doesn't check the depth limit again, and doesn't need to:
 it counted while it was in the trash, so there is still room for it. Two kinds
 of tree can still come back deeper than five levels: one nested that deep before
 1.16.1, when trashed documents didn't count, and one where the trashed document
-[was changed to another type](extending-content.md#change-the-type-of-an-entry)
-than its parent's. The documents in it stay readable and editable, and moving
+was changed to another type than its parent's before Kiln
+[refused that](extending-content.md#change-the-type-of-an-entry) (#4028). The documents in it stay readable and editable, and moving
 one of them applies the limit again (#3891).
 
 ## Delete permanently

@@ -41,10 +41,10 @@ defmodule KilnCMS.CMS.Validations.ContentPlacement do
   an entry of another type is "not a <type> in this site", whether or not the
   caller could read it. A compiled type has a table of its own and no filter.
 
-  This judges a placement, not a change of type. An update that gives an entry
-  another `type_definition_id` leaves `parent_id` alone, its own and its
-  children's, so it can leave a parent and child of different types, as can a
-  row placed before the check existed. Nothing can be placed beneath the child
+  This judges a placement. A change of type is refused while the entry has a
+  parent or children, and a placement made at the same moment is judged again
+  under a lock, by `KilnCMS.CMS.Changes.HoldEntryType` (#4028). A parent and
+  child of different types can still exist from before those checks. Nothing can be placed beneath the child
   of such a pair until it is moved to a parent of its own type (or to the top
   level), because the walk stops at the foreign one.
 
@@ -217,7 +217,7 @@ defmodule KilnCMS.CMS.Validations.ContentPlacement do
   end
 
   # NOT scoped to the writer's type, unlike `fetch/3`: a child of another type
-  # (left there by a change of type, or before #3891) moves with the subtree all the same, so leaving
+  # (left there before #3891 and #4028) moves with the subtree all the same, so leaving
   # it out would read the height short and accept a move past the cap.
   defp child_ids(resource, read_opts, id) do
     resource

@@ -131,9 +131,14 @@ defmodule KilnCMS.Backups.Destination.Sftp.Files do
     end
   end
 
-  # Access first: creating a folder that is there in another spelling is the
-  # twin this refuses to make.
-  defp unlisted(segment) do
+  @doc """
+  Why the folder `segment` isn't made under a parent that can't be listed,
+  and what to do (#3766): said by the WebDAV destination too (#4040). Access
+  first, since creating a folder that is there in another spelling is the
+  twin this refuses to make.
+  """
+  @spec unlisted(String.t()) :: String.t()
+  def unlisted(segment) do
     "the server has no folder #{inspect(segment)} spelled as Kiln stores it, and the account " <>
       "can't list the folder it belongs in, where one that looks the same may exist in " <>
       "another Unicode form; let the account list that folder, or, only if there is none, " <>

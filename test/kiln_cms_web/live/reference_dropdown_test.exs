@@ -252,6 +252,91 @@ defmodule KilnCMSWeb.ReferenceDropdownTest do
     assert single_value(lv, "seat") == [""]
   end
 
+  describe "a refused choice says why under the select (#4033)" do
+    defp refusal(field), do: "#custom-field-#{field}-refusal"
+
+    defp assert_refused(lv, field, reason) do
+      assert has_element?(lv, "#{refusal(field)}[role=status] p", reason)
+      # What tells the hook to put the browser's select back.
+      assert has_element?(lv, ~s(#{select(field)}[data-refusals="1"]))
+    end
+
+    test "the record is full", ctx do
+      field!(ctx.admin, "seat", %{max_sources: 1})
+
+      CMS.create_post!(
+        %{
+          title: "Holder",
+          slug: "rd-#{uniq()}",
+          custom_fields: %{"seat" => ctx.published.id}
+        },
+        actor: ctx.admin
+      )
+
+      lv = open_editor(ctx.conn, ctx.admin, ctx.post)
+      choose(lv, "seat", ctx.published.id)
+      assert_refused(lv, "seat", "That record is full: 1 of 1 connected.")
+      assert single_value(lv, "seat") == [""]
+
+      choose(lv, "seat", ctx.draft.id)
+      assert single_value(lv, "seat") == [ctx.draft.id]
+      refute has_element?(lv, "#{refusal("seat")} p")
+    end
+
+    test "the record went away since the list was read", ctx do
+      lv = open_editor(ctx.conn, ctx.admin, ctx.post)
+      CMS.destroy_page!(ctx.draft, actor: ctx.admin)
+      refresh(lv, "rd_hero")
+
+      choose(lv, "rd_hero", ctx.draft.id)
+      assert_refused(lv, "rd_hero", "That record is no longer one you can choose here.")
+    end
+
+    test "the list grew past the limit since", ctx do
+      lv = open_editor(ctx.conn, ctx.admin, ctx.post)
+      batch = "Batch#{uniq()}"
+      for n <- 1..101, do: page!("#{batch} #{n}", ctx.admin)
+      refresh(lv, "rd_hero")
+
+      lv
+      |> element("#custom-field-rd_hero")
+      |> render_hook("ref_select", %{"_kiln_ref_pick" => %{"rd_hero" => ctx.draft.id}})
+
+      assert has_element?(lv, refusal("rd_hero"), "There are now too many records to list")
+    end
+
+    test "the person may not change the field", ctx do
+      post =
+        CMS.update_post!(ctx.post, %{custom_fields: %{"rd_hero" => ctx.published.id}},
+          actor: ctx.admin
+        )
+
+      editor = authed_user(:editor, %{field_grants: %{"post" => ["title"]}})
+      lv = open_editor(ctx.conn, editor, post)
+
+      # The browser's select is disabled; the event is what a page rendered
+      # before the grant changed would send.
+      choose(lv, "rd_hero", ctx.draft.id)
+      render(lv)
+      assert_refused(lv, "rd_hero", "Your role can see this field but not change it.")
+      assert single_value(lv, "rd_hero") == [ctx.published.id]
+    end
+
+    test "the field is shared and this is a translation", ctx do
+      field!(ctx.admin, "rd_shared", %{content_type: :page, localization: :shared})
+      en = page!("#{ctx.word} Source", ctx.admin, publish: true)
+      fr = KilnCMS.CMS.Translations.create_translation!(:page, en, "fr", actor: ctx.admin)
+      {:ok, lv, _html} = ctx.conn |> log_in(ctx.admin) |> live(~p"/editor/content/page/#{fr.id}")
+
+      # A locked field draws no select; the event is a stale page's.
+      lv
+      |> element("#custom-field-rd_shared")
+      |> render_hook("ref_select", %{"_kiln_ref_pick" => %{"rd_shared" => ctx.draft.id}})
+
+      assert has_element?(lv, refusal("rd_shared"), "This field is shared between translations")
+    end
+  end
+
   test "over the limit, the picker searches instead and says why", ctx do
     batch = "Batch#{uniq()}"
     for n <- 1..101, do: page!("#{batch} #{n}", ctx.admin)
@@ -413,6 +498,10 @@ defmodule KilnCMSWeb.ReferenceDropdownTest do
       lv
       |> element("#custom-field-rd_hero")
       |> render_hook("ref_refresh", %{"junk" => [1, 2]})
+
+      lv
+      |> element("#custom-field-rd_hero")
+      |> render_hook("ref_select", %{"_kiln_ref_pick" => %{"rd_hero" => %{"x" => "y"}}})
 
       assert has_element?(lv, select("rd_hero"))
     end

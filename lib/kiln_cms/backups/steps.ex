@@ -183,6 +183,7 @@ defmodule KilnCMS.Backups.Steps do
   }
 
   alias KilnCMS.Backups.Crypt.Config, as: CryptConfig
+  alias KilnCMS.Backups.Destination.Answers
 
   require Logger
 
@@ -2299,7 +2300,8 @@ defmodule KilnCMS.Backups.Steps do
           chain: ctx.chain
         }
 
-        send_to(ctx, dest, state, rec)
+        # The plugins' answers, read once for the destination (#4043).
+        Answers.once(fn -> send_to(ctx, dest, state, rec) end)
 
       nil when ctx.resend? ->
         {:resend_done, :done, state, rec}
@@ -2351,6 +2353,16 @@ defmodule KilnCMS.Backups.Steps do
            :error,
            "offsite",
            "#{dest.entry["label"]}: couldn't be read; retrying"
+         )}
+
+      # Not "not installed": its plugin may answer the next attempt (#4043).
+      {:error, :plugin_unanswered} when not dest.last_attempt? ->
+        {:retry, {:offsite, :plugin_unanswered}, state,
+         Recorder.log(
+           rec,
+           :error,
+           "offsite",
+           "#{dest.entry["label"]}: #{Destination.format_reason(:plugin_unanswered)}; retrying"
          )}
 
       {:error, reason} ->
@@ -2827,13 +2839,19 @@ defmodule KilnCMS.Backups.Steps do
     key = dest.entry["key"]
 
     rec =
-      rec
-      |> Recorder.put_run_destination(
+      Recorder.put_run_destination(
+        rec,
         key,
         Map.merge(counts, %{status: :ok, error: nil, permanent: false})
       )
-      |> sweep_uploads(dest, config)
-      |> prune_destination(ctx, dest, config)
+
+    # Asked again: the uploads may have taken hours, and no earlier backup's
+    # file or upload is deleted or aborted on what a plugin said before them
+    # (#4043).
+    rec =
+      Answers.fresh(fn ->
+        rec |> sweep_uploads(dest, config) |> prune_destination(ctx, dest, config)
+      end)
 
     # The env remote, redacted, for the manifest's `offsite` (cron's
     # all-or-nothing field), and for a finish an older node runs.
@@ -2862,7 +2880,9 @@ defmodule KilnCMS.Backups.Steps do
   # A skip or a stop is also the destination's notice (#2487, `Notices`),
   # cleared by a clean pass, or when the destination is no longer pruned
   # here (prune off, disabled or deleted, or an adapter that can't list and
-  # delete): there is no retention left there to warn about.
+  # delete): there is no retention left there to warn about. A plugin that
+  # didn't say whether it can is not one that can't (#4043): the pass is
+  # skipped, and says so.
   defp prune_destination(
          rec,
          ctx,
@@ -2870,7 +2890,7 @@ defmodule KilnCMS.Backups.Steps do
          config
        )
        when is_binary(id) do
-    if Destination.supports?(config, [:list, :delete]) do
+    if Destination.support(config, [:list, :delete]) != :no do
       case prune_enabled(id) do
         {:ok, {true, adoptions}} ->
           prune_on(rec, ctx, entry, config, deadline: dest.deadline, adoptions: adoptions)

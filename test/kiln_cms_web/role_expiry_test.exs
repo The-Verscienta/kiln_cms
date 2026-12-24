@@ -93,8 +93,12 @@ defmodule KilnCMSWeb.RoleExpiryTest do
     :exit, _reason -> ""
   end
 
+  # How long a page gets to leave: the default 100 ms is too short on a busy
+  # machine, and a page that never leaves fails all the same.
+  @leaves_within 2_000
+
   defp assert_judged_again({_lv, ref}) do
-    assert_receive {:DOWN, ^ref, :process, _pid, {:shutdown, :role_ended}}, 2_000
+    assert_receive {:DOWN, ^ref, :process, _pid, {:shutdown, :role_ended}}, @leaves_within
   end
 
   defp wait_past(expires_at) do
@@ -191,9 +195,9 @@ defmodule KilnCMSWeb.RoleExpiryTest do
                render_submit(submitted, "record_consent", %{"consent" => %{"kind" => "photo"}})
 
       send(pushed.pid, {:trail_updated, first.id})
-      assert_redirect(pushed, @admin_denied)
+      assert_redirect(pushed, @admin_denied, @leaves_within)
 
-      assert_redirect(idle, @admin_denied)
+      assert_redirect(idle, @admin_denied, @leaves_within)
     end
 
     test "a role granted on the site's membership is judged the same way", %{conn: conn} do
@@ -210,7 +214,7 @@ defmodule KilnCMSWeb.RoleExpiryTest do
       assert {:error, {:live_redirect, %{to: @admin_denied}}} =
                render_patch(patched, trail_path(second))
 
-      assert_redirect(idle, @admin_denied)
+      assert_redirect(idle, @admin_denied, @leaves_within)
     end
   end
 
@@ -341,7 +345,9 @@ defmodule KilnCMSWeb.RoleExpiryTest do
             do: open!(conn, path)
 
       wait_past(expires_at)
-      for lv <- views, do: assert_redirect(lv, "/access-denied?needs=type&type=page")
+
+      for lv <- views,
+          do: assert_redirect(lv, "/access-denied?needs=type&type=page", @leaves_within)
     end
 
     test "the content editor keeps what is typed and drops what the role allowed",
@@ -529,6 +535,10 @@ defmodule KilnCMSWeb.RoleExpiryTest do
       assert has_element?(lv, "#{card.(typed)}-card[data-inline-status=dirty]")
       # Someone saved it since: nothing is written over that unseen.
       assert has_element?(lv, "#{card.(moved)}-card[data-inline-status=stale]")
+      # What was typed there still holds its row, so a removal is refused.
+      lv |> element("#custom-field-linked") |> render_hook("ref_remove", %{"id" => moved.id})
+      assert has_element?(lv, "#custom-field-linked-refusal", "This record changed since you")
+      assert has_element?(lv, "#{card.(moved)}-card")
 
       lv |> element("#{card.(typed)}-save") |> render_click()
       saved = CMS.get_page!(typed.id, actor: admin)
@@ -679,7 +689,7 @@ defmodule KilnCMSWeb.RoleExpiryTest do
       |> render_change()
 
       wait_past(expires_at)
-      assert_redirect(lv, "/access-denied?needs=type&type=page")
+      assert_redirect(lv, "/access-denied?needs=type&type=page", @leaves_within)
     end
 
     test "an unsaved new document joins again", %{conn: conn} do
@@ -732,10 +742,10 @@ defmodule KilnCMSWeb.RoleExpiryTest do
 
       wait_past(expires_at)
 
-      flash = assert_redirect(media, @editor_denied)
+      flash = assert_redirect(media, @editor_denied, @leaves_within)
       assert flash["info"] =~ "Your temporary access has ended"
-      assert_redirect(compliance, @admin_denied)
-      assert_redirect(accounts, @platform_denied)
+      assert_redirect(compliance, @admin_denied, @leaves_within)
+      assert_redirect(accounts, @platform_denied, @leaves_within)
     end
 
     test "the result of a task started before the expiry is not taken", %{conn: conn} do
@@ -1216,7 +1226,7 @@ defmodule KilnCMSWeb.RoleExpiryTest do
 
       %{assigns: %{current_session_jti: jti}} = :sys.get_state(lv.pid).socket
       send(lv.pid, {:session_revoked, jti})
-      assert_redirect(lv, "/sign-in")
+      assert_redirect(lv, "/sign-in", @leaves_within)
       assert CMS.get_page!(ctx.page.id, actor: ctx.admin).title == "Theirs"
     end
 
@@ -1259,7 +1269,7 @@ defmodule KilnCMSWeb.RoleExpiryTest do
       # What they may not read is not there for them.
       database(lv, Ash.UUID.generate())
       send_again(lv, ctx, %{"form[title]" => "Typed title"})
-      assert_redirect(lv, "/access-denied?needs=type&type=page")
+      assert_redirect(lv, "/access-denied?needs=type&type=page", @leaves_within)
       assert CMS.get_page!(ctx.page.id, actor: ctx.admin).title == "Theirs"
     end
 

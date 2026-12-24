@@ -50,6 +50,19 @@ defmodule KilnCMS.CMS.FormSubmission do
   @spec spam_retention_days() :: pos_integer()
   def spam_retention_days, do: @spam_retention_days
 
+  # Named rather than "not spam" (#3508), so a status a newer release adds is
+  # held until that release runs again.
+  @counted_statuses [:new, :reviewed]
+  @known_statuses @counted_statuses ++ [:spam]
+
+  @doc """
+  The statuses of an accepted entry: one that is mailed, dispatched and counted
+  toward a form's entry limits. Neither `:spam` nor a status this release
+  doesn't know (`KilnCMS.Types.UnknownAtom`) is one.
+  """
+  @spec counted_statuses() :: [atom()]
+  def counted_statuses, do: @counted_statuses
+
   admin do
     resource_group :content
     table_columns [:form_id, :status, :spam_score, :inserted_at]
@@ -126,8 +139,12 @@ defmodule KilnCMS.CMS.FormSubmission do
     end
 
     # Confirmed spam: the scorer missed it, or an admin caught something new.
+    #
+    # Neither re-mark touches an entry whose status this release doesn't know
+    # (#3508): the newer release that wrote it decides what becomes of it.
     update :mark_spam do
       accept []
+      change filter(expr(status in ^@known_statuses))
       change set_attribute(:status, :spam)
     end
 
@@ -143,6 +160,7 @@ defmodule KilnCMS.CMS.FormSubmission do
     update :mark_reviewed do
       accept []
       require_atomic? false
+      change filter(expr(status in ^@known_statuses))
       change set_attribute(:status, :reviewed)
       change KilnCMS.CMS.Changes.EnforceFormEntryLimits
     end
@@ -334,9 +352,11 @@ defmodule KilnCMS.CMS.FormSubmission do
 
     # Moderation status (#477). Not writable directly — only
     # `Changes.ScoreFormSubmission` (on create) and the `:mark_spam`/
-    # `:mark_reviewed` actions ever set it.
-    attribute :status, :atom do
-      constraints one_of: [:new, :reviewed, :spam]
+    # `:mark_reviewed` actions ever set it. A `KnownAtom` (#3508): an entry in
+    # a status this release doesn't know is held here. It is not mailed, not
+    # counted (`counted_statuses/0`) and not re-marked.
+    attribute :status, KilnCMS.Types.KnownAtom do
+      constraints one_of: @known_statuses
       default :new
       allow_nil? false
       writable? false
@@ -359,8 +379,9 @@ defmodule KilnCMS.CMS.FormSubmission do
     # does not serve) or `:unavailable` (the provider could not answer, or
     # this node could not run the check). nil when the form asked for no
     # check. Set only by `Changes.ScoreFormSubmission`, from the create's
-    # argument.
-    attribute :challenge, :atom do
+    # argument. A `KnownAtom` (#3508): an outcome this release doesn't know is
+    # shown as its stored text.
+    attribute :challenge, KilnCMS.Types.KnownAtom do
       constraints one_of: [:passed, :missing, :wrong_host, :unavailable]
       writable? false
       public? true

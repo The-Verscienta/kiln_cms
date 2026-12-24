@@ -532,7 +532,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
   end
 
   def handle_event("select_all_visible", _params, socket) do
-    ids = socket.assigns.submissions |> Enum.map(& &1.id) |> MapSet.new()
+    ids = for s <- socket.assigns.submissions, markable?(s), into: MapSet.new(), do: s.id
     {:noreply, assign(socket, :selected_submissions, ids)}
   end
 
@@ -1195,6 +1195,8 @@ defmodule KilnCMSWeb.FormBuilderLive do
   defp status_badge_class(:new), do: "bg-info/15 text-info-ink"
   defp status_badge_class(:reviewed), do: "bg-success/15 text-success-ink"
   defp status_badge_class(:spam), do: "bg-error/15 text-error-ink"
+  # A status a newer release wrote (#3508), labelled by its stored text.
+  defp status_badge_class(_unknown), do: "bg-base-content/10 text-base-content/70"
 
   # The General tab's availability badge (#2264), by the schedule and the
   # `active` flag; whether the form is full shows on the Entries tab.
@@ -1209,10 +1211,20 @@ defmodule KilnCMSWeb.FormBuilderLive do
   defp status_label(:new), do: gettext("New")
   defp status_label(:reviewed), do: gettext("Reviewed")
   defp status_label(:spam), do: gettext("Spam")
+  defp status_label(unknown), do: to_string(unknown)
+
+  # An entry in a status only a newer release knows is not re-marked here
+  # (#3508); `FormSubmission`'s two re-marks refuse it as well.
+  defp markable?(%{status: status}), do: status in [:new, :reviewed, :spam]
 
   # What human verification decided for a submission (#2249).
   defp challenge_label(:passed), do: gettext("Verified")
-  defp challenge_label(_held), do: gettext("Held")
+
+  defp challenge_label(held) when held in [:missing, :wrong_host, :unavailable],
+    do: gettext("Held")
+
+  # An outcome a newer release added (#3508) may be a pass: its stored text.
+  defp challenge_label(unknown), do: to_string(unknown)
 
   defp challenge_title(:passed), do: gettext("Passed the human-verification check.")
   defp challenge_title(:missing), do: gettext("Held: sent without completing the check.")
@@ -1222,6 +1234,8 @@ defmodule KilnCMSWeb.FormBuilderLive do
 
   defp challenge_title(:unavailable),
     do: gettext("Held: the check couldn't be verified.")
+
+  defp challenge_title(unknown), do: to_string(unknown)
 
   # Why a stored field's name is reserved, for its settings panel.
   defp reserved_name_note(name) do
@@ -4148,6 +4162,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
                 <div class="flex items-center justify-between gap-2">
                   <div class="flex items-center gap-2">
                     <input
+                      :if={markable?(submission)}
                       type="checkbox"
                       phx-click="toggle_select"
                       phx-value-id={submission.id}
@@ -4226,7 +4241,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
                 </div>
                 <div class="mt-2 flex items-center gap-2 text-xs">
                   <button
-                    :if={submission.status != :spam}
+                    :if={submission.status in [:new, :reviewed]}
                     type="button"
                     phx-click="mark_submission_spam"
                     phx-value-id={submission.id}
@@ -4235,7 +4250,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
                     {gettext("Mark as spam")}
                   </button>
                   <button
-                    :if={submission.status != :reviewed}
+                    :if={submission.status in [:new, :spam]}
                     type="button"
                     phx-click="mark_submission_reviewed"
                     phx-value-id={submission.id}

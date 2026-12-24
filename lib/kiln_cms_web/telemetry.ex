@@ -185,6 +185,19 @@ defmodule KilnCMSWeb.Telemetry do
           "Breached-password lookups by outcome; a rising result=error share means " <>
             "api.pwnedpasswords.com is unreachable and passwords are accepted unchecked"
       ),
+      # Malware scans (#2263). `result` is clean|infected|error and `reason` one
+      # of `KilnCMS.AntiVirus.reasons/0`, or none. No file or signature name.
+      counter("kiln_cms.antivirus.scan.count",
+        tags: [:result, :reason],
+        description:
+          "Files scanned for malware by outcome; every result=error is a file refused " <>
+            "because the scanner could not vouch for it"
+      ),
+      distribution("kiln_cms.antivirus.scan.duration",
+        unit: {:native, :millisecond},
+        tags: [:result],
+        description: "Time to scan a file for malware, waiting for a slot included"
+      ),
       # Untagged on purpose: the event's `org_id` is metadata for
       # KilnCMS.CMS.CalendarRequeryMonitor's per-org log line, not a label.
       distribution("kiln_cms.calendar.requery.messages",

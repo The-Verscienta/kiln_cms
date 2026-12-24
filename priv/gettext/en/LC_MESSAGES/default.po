@@ -61,6 +61,16 @@ msgstr ""
 msgid "%{browser} on %{platform}"
 msgstr ""
 
+#: lib/kiln_cms_web/live/backup_destinations_live.ex
+#, elixir-autogen, elixir-format
+msgid "%{callback} didn't answer in time"
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_destinations_live.ex
+#, elixir-autogen, elixir-format
+msgid "%{callback} failed; the server log says how"
+msgstr ""
+
 #: lib/kiln_cms_web/live/link_report_live.ex
 #, elixir-autogen, elixir-format
 msgid "%{checked} links checked, %{waiting} still to check."
@@ -872,6 +882,13 @@ msgid_plural "%{count} unknown"
 msgstr[0] ""
 msgstr[1] ""
 
+#: lib/kiln_cms_web/live/inbox_live.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} unread on %{site}"
+msgid_plural "%{count} unread on %{site}"
+msgstr[0] ""
+msgstr[1] ""
+
 #: lib/kiln_cms_web/live/notification_bell.ex
 #, elixir-autogen, elixir-format
 msgid "%{count} unread platform alert"
@@ -1186,6 +1203,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
 #, elixir-autogen, elixir-format
 msgid "%{kind} (not installed)"
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_destinations_live.ex
+#, elixir-autogen, elixir-format
+msgid "%{kind} (plugin not answering)"
 msgstr ""
 
 #: lib/kiln_cms/security/alert_text.ex
@@ -2846,6 +2868,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
 msgid "A sample title"
+msgstr ""
+
+#: lib/kiln_cms/security/posture/checks/anti_virus.ex
+#, elixir-autogen, elixir-format
+msgid "A scanner that is down refuses every file, and one with old signatures misses new malware."
 msgstr ""
 
 #: lib/kiln_cms_web/live/backup_setup_live.ex
@@ -16879,6 +16906,11 @@ msgstr ""
 msgid "Make sure visitors get the newest version right away."
 msgstr ""
 
+#: lib/kiln_cms/security/posture/checks/anti_virus.ex
+#, elixir-autogen, elixir-format
+msgid "Malware scanner"
+msgstr ""
+
 #: lib/kiln_cms_web/live/accounts_live.ex
 #, elixir-autogen, elixir-format
 msgid "Manage"
@@ -18687,6 +18719,11 @@ msgstr ""
 #: lib/kiln_cms_web/components/content_editor/inspector_components.ex
 #, elixir-autogen, elixir-format
 msgid "No longer on this site. Remove them, or leave them here."
+msgstr ""
+
+#: lib/kiln_cms/security/posture/checks/anti_virus.ex
+#, elixir-autogen, elixir-format
+msgid "No malware scanner is set up. Nothing in Kiln uses one yet."
 msgstr ""
 
 #: lib/kiln_cms_web/components/content_editor/reference_picker.ex
@@ -26914,6 +26951,11 @@ msgstr ""
 msgid "Signal plugins and dashboards listening inside Kiln."
 msgstr ""
 
+#: lib/kiln_cms/security/posture/checks/anti_virus.ex
+#, elixir-autogen, elixir-format
+msgid "Signatures from %{date}."
+msgstr ""
+
 #: lib/kiln_cms_web/console_nav.ex
 #: lib/kiln_cms_web/live/overview_live.ex
 #, elixir-autogen, elixir-format
@@ -27312,6 +27354,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/trash_live.ex
 #, elixir-autogen, elixir-format
 msgid "Soft-deleted content. Restore brings it back to where it was. Trash is purged automatically after %{days} days."
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_destinations_live.ex
+#, elixir-autogen, elixir-format
+msgid "Some backup plugins didn't tell Kiln everything it asked. Until they do, a kind of destination may be missing here, and a destination of theirs may not be saved, sent to or pruned. Reload the page to ask again."
 msgstr ""
 
 #: lib/kiln_cms_web/live/accounts_live.ex
@@ -29169,6 +29216,16 @@ msgstr ""
 msgid "That recipient isn't a usable key."
 msgstr ""
 
+#: lib/kiln_cms_web/components/content_editor/reference_picker.ex
+#, elixir-autogen, elixir-format
+msgid "That record is full: %{count} of %{max} connected. Choose another."
+msgstr ""
+
+#: lib/kiln_cms_web/components/content_editor/reference_picker.ex
+#, elixir-autogen, elixir-format
+msgid "That record is no longer one you can choose here. Choose another."
+msgstr ""
+
 #: lib/kiln_cms_web/live/account_live.ex
 #, elixir-autogen, elixir-format
 msgid "That registration can't go back on the waiting list."
@@ -30253,6 +30310,31 @@ msgstr ""
 msgid "The mail server refused the message. The server log has its reply."
 msgstr ""
 
+#: lib/kiln_cms/security/posture/checks/anti_virus.ex
+#, elixir-autogen, elixir-format
+msgid "The malware scanner answers and its signatures are up to date."
+msgstr ""
+
+#: lib/kiln_cms/security/posture/checks/anti_virus.ex
+#, elixir-autogen, elixir-format
+msgid "The malware scanner answers, but doesn't say how old its signatures are."
+msgstr ""
+
+#: lib/kiln_cms/security/posture/checks/anti_virus.ex
+#, elixir-autogen, elixir-format
+msgid "The malware scanner doesn't answer, so every file would be refused."
+msgstr ""
+
+#: lib/kiln_cms/security/posture/checks/anti_virus.ex
+#, elixir-autogen, elixir-format
+msgid "The malware scanner's settings can't be used, so it is off. Set CLAMAV_HOST or CLAMAV_SOCKET, not both, and give the socket's full path."
+msgstr ""
+
+#: lib/kiln_cms/security/posture/checks/anti_virus.ex
+#, elixir-autogen, elixir-format
+msgid "The malware scanner's signatures are more than %{days} days old. Check that freshclam runs."
+msgstr ""
+
 #: lib/kiln_cms/security/posture/checks/exposed_endpoints.ex
 #, elixir-autogen, elixir-format
 msgid "The metrics port listens on every interface with no token (KILN_METRICS_TOKEN)."
@@ -30498,6 +30580,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/system_live.ex
 #, elixir-autogen, elixir-format
 msgid "The plugin check didn't finish in time. Reload to try again."
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_destinations_live.ex
+#, elixir-autogen, elixir-format
+msgid "The plugin didn't say what its settings are, so they aren't shown. They stay as they are; the name, enabled and pruning can still be changed. Cancel and edit again to ask it again."
 msgstr ""
 
 #: lib/kiln_cms_web/live/content_editor/inspector_settings_component.ex
@@ -31176,6 +31263,11 @@ msgstr ""
 msgid "There are no saved keys to test."
 msgstr ""
 
+#: lib/kiln_cms_web/components/content_editor/reference_picker.ex
+#, elixir-autogen, elixir-format
+msgid "There are now too many records to list, so your choice was not made."
+msgstr ""
+
 #: lib/kiln_cms_web/components/block_components.ex
 #, elixir-autogen, elixir-format
 msgid "There is a problem with your submission"
@@ -31762,6 +31854,16 @@ msgstr ""
 msgid "This endpoint names a bucket. To move it to the service endpoint, delete this destination, then add it again with the bucket in Bucket."
 msgstr ""
 
+#: lib/kiln_cms/cms/changes/hold_entry_type.ex
+#, elixir-autogen, elixir-format
+msgid "This entry has documents beneath it, including any in the trash. Move them out first."
+msgstr ""
+
+#: lib/kiln_cms/cms/changes/hold_entry_type.ex
+#, elixir-autogen, elixir-format
+msgid "This entry is filed under another document. Move it to the top level first."
+msgstr ""
+
 #: lib/kiln_cms_web/live/experiment_live.ex
 #, elixir-autogen, elixir-format
 msgid "This experiment cannot convert: %{reason}."
@@ -31810,6 +31912,11 @@ msgstr ""
 #: lib/kiln_cms_web/components/block_components.ex
 #, elixir-autogen, elixir-format
 msgid "This field is required."
+msgstr ""
+
+#: lib/kiln_cms_web/components/content_editor/reference_picker.ex
+#, elixir-autogen, elixir-format
+msgid "This field is shared between translations and can't be changed here, so your choice was not made."
 msgstr ""
 
 #: lib/kiln_cms_web/live/presentation_live.ex
@@ -32143,6 +32250,21 @@ msgstr ""
 #: lib/kiln_cms_web/components/content_editor/reference_inline.ex
 #, elixir-autogen, elixir-format
 msgid "This record can no longer be opened here. It may have been deleted or its permissions changed."
+msgstr ""
+
+#: lib/kiln_cms_web/components/content_editor/reference_picker.ex
+#, elixir-autogen, elixir-format
+msgid "This record changed since you opened it, so your changes were not saved. Reload it before removing it."
+msgstr ""
+
+#: lib/kiln_cms_web/components/content_editor/reference_picker.ex
+#, elixir-autogen, elixir-format
+msgid "This record could not be saved. Try again, or discard the changes before removing it."
+msgstr ""
+
+#: lib/kiln_cms_web/components/content_editor/reference_picker.ex
+#, elixir-autogen, elixir-format
+msgid "This record has problems and was not saved. Fix them or discard the changes before removing it."
 msgstr ""
 
 #: lib/kiln_cms_web/components/content_editor/reverse_field.ex
@@ -35406,6 +35528,11 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/inbox_live.ex
 #, elixir-autogen, elixir-format
+msgid "You are all caught up on this site."
+msgstr ""
+
+#: lib/kiln_cms_web/live/inbox_live.ex
+#, elixir-autogen, elixir-format
 msgid "You are all caught up."
 msgstr ""
 
@@ -35479,6 +35606,11 @@ msgstr ""
 #: lib/kiln_cms_web/components/content_editor/reference_inline.ex
 #, elixir-autogen, elixir-format
 msgid "You can't change this record."
+msgstr ""
+
+#: lib/kiln_cms_web/components/content_editor/reference_picker.ex
+#, elixir-autogen, elixir-format
+msgid "You can't change this record. Discard the changes before removing it."
 msgstr ""
 
 #: lib/kiln_cms_web/components/content_editor/reverse_field.ex
@@ -35856,6 +35988,11 @@ msgstr ""
 #: lib/kiln_cms/notifications/mail_contents.ex
 #, elixir-autogen, elixir-format
 msgid "You have tasks that are due soon or overdue."
+msgstr ""
+
+#: lib/kiln_cms_web/live/inbox_live.ex
+#, elixir-autogen, elixir-format
+msgid "You have unread notifications on another of your sites. Open that site's inbox to read them."
 msgstr ""
 
 #: lib/kiln_cms_web/live/content_editor_live.ex
@@ -36289,6 +36426,7 @@ msgid "Your registration on this site hasn't been approved, so you can't join ye
 msgstr ""
 
 #: lib/kiln_cms_web/components/content_editor/custom_fields_panel.ex
+#: lib/kiln_cms_web/components/content_editor/reference_picker.ex
 #, elixir-autogen, elixir-format
 msgid "Your role can see this field but not change it."
 msgstr ""
@@ -36464,6 +36602,11 @@ msgstr ""
 #: lib/kiln_cms/cms/validations/form_field_config.ex
 #, elixir-autogen, elixir-format
 msgid "a page break has no range"
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_destinations_live.ex
+#, elixir-autogen, elixir-format
+msgid "a plugin didn't say in time, or failed, when asked whether it can be pruned; reload the page to ask again"
 msgstr ""
 
 #: lib/kiln_cms/cms/validations/form_field_config.ex
@@ -36827,6 +36970,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/media_live.ex
 #, elixir-autogen, elixir-format
 msgid "can't be processed — PDF metadata stripping isn't available on this server"
+msgstr ""
+
+#: lib/kiln_cms/cms/changes/hold_entry_type.ex
+#, elixir-autogen, elixir-format
+msgid "can't be set: this entry's type has just changed. Load the entry again."
 msgstr ""
 
 #: lib/kiln_cms_web/live/media_live.ex

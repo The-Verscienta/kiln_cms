@@ -37,7 +37,9 @@ defmodule KilnCMS.CMS.ContentTree do
   is structural (D4 prefers the strongly-modelled option where there is one).
   Dynamic entries of every type share one table, so there the foreign key alone
   would let a recipe sit under an article: `KilnCMS.CMS.Validations.ContentPlacement`
-  resolves the parent within the entry's own type as well (#3891).
+  resolves the parent within the entry's own type as well (#3891), and
+  `KilnCMS.CMS.Changes.HoldEntryType` refuses to change the type of an entry that
+  has a parent or children (#4028).
   Cross-type *relations* already have a home: `KilnCMS.CMS.ContentLink`.
 
   Deleting a parent never deletes its children. The FK nilifies, so a purged
@@ -83,8 +85,8 @@ defmodule KilnCMS.CMS.ContentTree do
 
   Two trees can still come back deeper than the cap: one nested past it while
   trashed rows did not count yet (before 1.16.1), and one with a trashed entry
-  whose type is not its parent's (an entry can change type where it sits), which
-  the height does not count because the unauthorized trash read stays within one
+  whose type is not its parent's (one left by a change of type before #4028),
+  which the height does not count because the unauthorized trash read stays within one
   type. That is accepted: refusing would hold the document in the trash over a
   shape no one can correct from there. Such a tree stays readable and editable,
   and the next move in it is checked.
@@ -296,6 +298,28 @@ defmodule KilnCMS.CMS.ContentTree do
       %{id: load_uuid(id), parent_id: parent_id && load_uuid(parent_id), slug: slug}
     end)
     |> Enum.uniq_by(& &1.id)
+  end
+
+  @doc """
+  Whether any document sits directly beneath `id`: live or in the trash, and on
+  the entry tier of any type. Unauthorized, so for a check that says no more
+  than that (`KilnCMS.CMS.Changes.HoldEntryType`).
+
+  One statement, because a child restored or trashed between a read of the live
+  rows and one of the trashed would be in neither.
+  """
+  @spec children?(module(), Ecto.UUID.t(), Ecto.UUID.t()) :: boolean()
+  # The only interpolation is the table name, from AshPostgres compile-time
+  # metadata; every runtime value is a bound parameter.
+  # sobelow_skip ["SQL.Query"]
+  def children?(resource, id, org_id) do
+    %{rows: [[any?]]} =
+      KilnCMS.Repo.query!(
+        "SELECT EXISTS (SELECT 1 FROM #{table(resource)} WHERE parent_id = $1 AND org_id = $2)",
+        [dump_uuid(id), dump_uuid(org_id)]
+      )
+
+    any?
   end
 
   @doc """

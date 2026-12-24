@@ -96,6 +96,12 @@ Every summary line below that was shortened links to its own entry there.
 - **Run `mix ash.migrate` (`site_registration.registration_closed`, `NOT NULL DEFAULT false`). Close registration on a site only once every node runs this release.**
   An older node ignores the switch and still takes sign-ups there, so a rollback reopens every closed site.
   ([long form](docs/changelog/unreleased.md#site-registration-closed-upgrade))
+- **Check that your backup destination plugins answer at once.**
+  What a plugin says about itself now gets one second. **Backups → Destinations** names any plugin that didn't answer.
+  ([#4043](https://github.com/The-Verscienta/kiln_cms/issues/4043) · [long form](docs/changelog/unreleased.md#plugin-callbacks-deadline-upgrade))
+- **Building Kiln yourself now needs Elixir 1.20.5 on OTP 29.2.1.**
+  The Dockerfile brings its own, so an image build needs nothing. An overlay that builds from source should move its `.tool-versions` too. No migration.
+  ([long form](docs/changelog/unreleased.md#toolchain-otp-29-2-upgrade))
 
 ### Added
 
@@ -114,6 +120,9 @@ Every summary line below that was shortened links to its own entry there.
 - **Push notifications can say nothing about what happened: `KILN_PUSH_PAYLOAD=minimal` sends the same line for every event and opens the inbox.**
   Unless `KILN_CRYPTO_PROFILE=pq_required` is set, they go on naming the event and the content type.
   ([#3825](https://github.com/The-Verscienta/kiln_cms/issues/3825) · [long form](docs/changelog/unreleased.md#minimal-push-payloads))
+- **The inbox says when you have unread notifications on your other sites, such as "3 unread on Clinic B", with a link to that site's inbox.**
+  For editors and admins of several sites. Without `KILN_CONSOLE_HOST` it doesn't say which site or how many.
+  ([#3825](https://github.com/The-Verscienta/kiln_cms/issues/3825) · [long form](docs/changelog/unreleased.md#inbox-other-sites))
 - **Mail about reviews, publishing, comments and tasks can leave out titles, names and comments: `KILN_WORKFLOW_MAIL_CONTENTS=minimal` sends only a link to Kiln.**
   Unless `KILN_CRYPTO_PROFILE=pq_required` is set, this mail stays as it was.
   ([long form](docs/changelog/unreleased.md#minimal-workflow-mail))
@@ -135,9 +144,14 @@ Every summary line below that was shortened links to its own entry there.
   ([#3816](https://github.com/The-Verscienta/kiln_cms/issues/3816) · [long form](docs/changelog/unreleased.md#form-entry-and-governance-export-events))
 - **The personal-data export names the custom role on each site membership.**
   ([#3033](https://github.com/The-Verscienta/kiln_cms/issues/3033) · [long form](docs/changelog/unreleased.md#data-export-custom-role))
+- **A malware scanner for file uploads to come: Kiln can talk to ClamAV's `clamd`, set with `CLAMAV_HOST` or `CLAMAV_SOCKET`.**
+  Off by default, and nothing uses it until forms can take files.
+  ([#2263](https://github.com/The-Verscienta/kiln_cms/issues/2263) · [long form](docs/changelog/unreleased.md#malware-scanner))
 
 ### Changed
 
+- **The release image runs OTP 29.2.1 and Elixir 1.20.5, which carry upstream security fixes, on Debian packages from 2026-12-18.**
+  ([long form](docs/changelog/unreleased.md#toolchain-otp-29-2))
 - **Crawler verification counts an answered reverse (PTR) lookup as the DNS resolver working.**
   With the smart 404 guard on, more unproven crawler claims can count during a partial DNS failure.
   ([#2840](https://github.com/The-Verscienta/kiln_cms/issues/2840) · [long form](docs/changelog/unreleased.md#crawler-resolver-health))
@@ -179,6 +193,9 @@ Every summary line below that was shortened links to its own entry there.
 - **Restoring a version brings back everything it can and lists what it left out.**
   Before, one value a field could no longer hold refused the whole restore. The API's restore answers `200` with a `left_out` list, which scripts should check.
   ([#3995](https://github.com/The-Verscienta/kiln_cms/issues/3995) · [long form](docs/changelog/unreleased.md#restore-leaves-out))
+- **An entry with a parent or documents beneath it can no longer be changed to another type.**
+  Move it to the top level, and what is beneath it out, first. Documents in the trash count.
+  ([#4028](https://github.com/The-Verscienta/kiln_cms/issues/4028) · [long form](docs/changelog/unreleased.md#entry-type-held-by-the-tree))
 
 ### Fixed
 
@@ -314,6 +331,20 @@ Every summary line below that was shortened links to its own entry there.
 - **Restoring a version no longer drops unsaved text and settings.**
   Waiting text is saved to the history first. If the version would change settings while yours are unsaved, the editor asks you to save them.
   ([#3969](https://github.com/The-Verscienta/kiln_cms/issues/3969) · [long form](docs/changelog/unreleased.md#restore-keeps-unsaved))
+- **Renaming a custom field no longer costs an editor access to it when their field grants are set on the account.**
+  This affected members of several sites, fields of any site but the default one, and pages open during the rename.
+  ([#3903](https://github.com/The-Verscienta/kiln_cms/issues/3903) · [long form](docs/changelog/unreleased.md#rename-copies-account-grants))
+- **A refused choice in a reference field says why, under the field.**
+  ([#4033](https://github.com/The-Verscienta/kiln_cms/issues/4033) · [#4044](https://github.com/The-Verscienta/kiln_cms/issues/4044) · [long form](docs/changelog/unreleased.md#refused-choice-says-why))
+- **A backup destination plugin that blocks or crashes no longer holds up a backup, a save or the Destinations tab.**
+  Until it answers, nothing on its destinations is deleted, and it never reads as "nothing to prune".
+  ([#4043](https://github.com/The-Verscienta/kiln_cms/issues/4043) · [long form](docs/changelog/unreleased.md#plugin-callbacks-deadline))
+- **A WebDAV destination no longer creates a second folder that looks like the first.**
+  When a folder with an accented letter isn't found and the server won't list its parent, Kiln stops and says so.
+  ([#4040](https://github.com/The-Verscienta/kiln_cms/issues/4040) · [long form](docs/changelog/unreleased.md#webdav-unlisted-folder))
+- **After a rollback, a value only the newer release knows no longer breaks form entries, deliveries, analytics, branding or accounts.**
+  Eleven columns load such a value. Entries and deliveries whose status is unknown are held. Roles and content states are still to be converted.
+  ([#3508](https://github.com/The-Verscienta/kiln_cms/issues/3508) · [long form](docs/changelog/unreleased.md#background-job-values-from-a-newer-release))
 
 ### Security
 
