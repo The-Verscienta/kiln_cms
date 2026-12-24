@@ -86,7 +86,7 @@ your deployment.
 | Fediverse delivery log | `federation_deliveries` | Pseudonymous | One row per activity per distinct inbox (#2753; followers on an instance with a shared inbox share one row): the inbox URI, the follower it was for when only one follower used that inbox, the activity as sent (published content), the document's id, the state, the attempts and the last error. Deleted 30 days after it was written (fixed). Not touched by erasure. Purged by the staging scrub. |
 | Webhook delivery log | `webhook_deliveries` | Yes | One row per delivery: the event, a snapshot of the endpoint URL, and the **payload as sent**, which for `form.submitted` is the submission, for `membership.*` the member's email address and user id, and for `security.*` user ids and an IP network or address (see [Webhooks](#webhooks-opt-in-per-endpoint)). Deleted 30 days after it was written; the window is `config :kiln_cms, :webhooks, delivery_retention_days:`, read at compile time, so changing it needs a rebuild. A failed retraction (#1926) is kept, and its payload is cut to the document's identity at the same age. No row can be deleted before then ([#2994](https://github.com/The-Verscienta/kiln_cms/issues/2994)), and erasure does not rewrite the log. Purged by the staging scrub. |
 | Read-back checks | `readback_checks`, `readback_targets` | No | What a consumer's page showed Kiln after a webhook (#3951). A target is the page address template an admin approved. A check has the document's id and type, the page's address (with its slug), the revision expected, and for each look the time, the HTTP status, a reason from a fixed list and the revision shown. Never the page's content, a header or a visitor. Admin-only; no person can write a check. See [Read-back checks](#read-back-checks-opt-in-per-page-address). |
-| Queued jobs | `oban_jobs` | Yes (transient) | A background job's args, mostly ids. Account mail (sign-in links, password resets, second-factor and security notices, registration mail) carries the recipient's address in the clear, the id of the account it is for, and the message sealed until the job finishes. Form mail and workflow and task mail queued by this release carry ids only; jobs queued by an earlier release can carry the form data (no longer read: cancelled, #3445), or the address, title, actor name and excerpt or note. Automation jobs carry the event's document, sealed. Oban's Pruner deletes a row 7 days after the job finishes. Private keys are dropped when the job finishes and by a daily scrub, and erasure withholds the account's mail still waiting to run (its address and message removed) and strips the address from finished mail jobs. Purged by the staging scrub. See [Job args retention](#job-args-retention). |
+| Queued jobs | `oban_jobs` | Yes (transient) | A background job's args, mostly ids. Account mail (sign-in links, password resets, second-factor and security notices, registration mail) carries the recipient's address in the clear, the id of the account it is for, and the message sealed until the job finishes. Form mail and workflow and task mail queued by this release carry ids only; jobs queued by a release before 1.11 can carry the form data, or the address, title, actor name and excerpt or note (no longer read: cancelled, #3445, #3888). Automation jobs carry the event's document, sealed. Oban's Pruner deletes a row 7 days after the job finishes. Private keys are dropped when the job finishes and by a daily scrub, and erasure withholds the account's mail still waiting to run (its address and message removed) and strips the address from finished mail jobs. Purged by the staging scrub. See [Job args retention](#job-args-retention). |
 | Entitlement audit trail | `billing_membership_events` | Pseudonymous | Status transitions and the audience delta, with the causing provider event id (none for a transition the hourly reconcile applied, whose `metadata` says `{"source": "reconcile"}`, #3304). `actor_id` nulled on erasure. |
 | Recorded payment webhooks | `billing_webhook_events` | Yes (transient) | The provider's full event payload, which can carry a customer email, name and amounts. A settled event (`processed` or `ignored`) is deleted 30 days after it was received (`KILN_BILLING_WEBHOOK_EVENT_RETENTION_DAYS`, at least 7; daily, `KILN_BILLING_WEBHOOK_PURGE_CRON`, #3303). An unsettled or given-up event is kept until an operator resolves it. Also deleted by the staging scrub. |
 | Idempotency keys | `idempotent_requests` | Pseudonymous (transient) | One row per `Idempotency-Key` a caller used on a write ([api.md](api.md)), holding the key, the acting user's id, a hash of the request and **the response that was sent** — so it carries whatever that response did. Pruned hourly, 24-hour lifetime. Purged by the staging scrub. |
@@ -327,14 +327,10 @@ wrote the content or are on its thread
 ([#3047](https://github.com/The-Verscienta/kiln_cms/issues/3047)). A platform
 admin with no membership is on every site's roster.
 
-A job queued by v1.10.1 (it carries the address, not an id) is checked
-against the rules its args still allow: review requests and mentions by the
-site, published and returned-to-draft mail by the content's author, a task
-assignment by its task, and a digest by whether an open task of the
-reader's is still on each line's content. A comment-added or
-comment-resolved job of that shape is sent unchecked, because it names
-neither the comment nor, reliably, the thread. The suppression lists apply
-to every job.
+A job queued by a release before 1.11 carries the address, not an id. This
+release no longer reads it (#3888): the job is cancelled unsent and listed as
+a delivery failure
+([Releasing](releasing.md#rolling-back-past-workflow-and-task-mail-jobs-that-carry-ids)).
 
 ### Optional subprocessors
 
@@ -458,17 +454,19 @@ carry only ids. These do not. The rule behind the list, and the alternatives it 
   the acting account (`actor_id`), the comment or task, and for a digest the
   task ids, content ids and due dates it lists. The worker reads the address, the
   names, the title and the comment excerpt or task note when it runs, so
-  none of them is in the row or a Sentry event. A job
-  queued by the release before this one carries the address, title, actor
-  name and excerpt or note itself. It is delivered only to an account that
-  existed when it was queued and still holds that address, and those keys
-  are dropped from the row when it finishes.
+  none of them is in the row or a Sentry event. A job queued by a release
+  before 1.11 carries the address, title, actor name and excerpt or note
+  itself. This release no longer reads them (#3888): the job is cancelled
+  unsent, listed as a delivery failure on `/editor/mail` and the site's
+  `/editor/site-mail`, and those keys are dropped from the row. What stays is
+  ids and `"unsent": true`, which records that the mail was not sent.
 - **Form notifications and autoresponders** (#2992). Jobs queued by this
   release carry the form's, site's and submission's ids only, and the worker
   reads the submission when it runs. A job queued by a release before 1.11
   carries the submitted `data`, and the autoresponder's `to` address. This
   release no longer reads them (#3445): the job is cancelled unsent, listed as
-  a delivery failure on `/editor/mail`, and both are dropped from the row.
+  a delivery failure on `/editor/mail` and `/editor/site-mail`, and both are
+  dropped from the row.
 - **Automation** (#2992). `DispatchWorker` and `RuleWorker` jobs carry the
   event's payload: the serialized document as it was when the event fired,
   drafts included (an `in_review` or `returned_to_draft` event carries the
@@ -975,11 +973,6 @@ data about the person that it leaves as it is:
   a pending invitation on **Team** (`/editor/team`). For this release only,
   erasure does withhold such mail queued by v1.10.x to the account's address,
   because those jobs cannot be told apart from account mail.
-- **Their name in workflow or task mail queued by the release before
-  #3019.** Such a job carries the acting person's name rather than their
-  account's id, so it still says that name if it runs after they were
-  erased. Jobs queued by this release read the name when they run and say
-  "An editor".
 - **Backups.** A backup taken before the erasure holds everything as it was,
   until that backup is deleted under your backup retention.
 - **A backup canceled before #3029.** Its run log on **Backups**

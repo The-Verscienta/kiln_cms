@@ -1,6 +1,9 @@
 # 0077. A job carries ids or sealed data, and its private arg keys are dropped when it finishes
 
-- **Status** — accepted (2026-11-19).
+- **Status** — accepted (2026-11-19). Amended 2026-12-23 by
+  [#3888](https://github.com/The-Verscienta/kiln_cms/issues/3888) (the old
+  shapes are no longer read, and a mail cancelled for one is marked unsent);
+  see "Amendment".
 - **References** —
   [#3026](https://github.com/The-Verscienta/kiln_cms/issues/3026) (this
   record), [#2992](https://github.com/The-Verscienta/kiln_cms/issues/2992)
@@ -153,3 +156,31 @@ stays open for it.
   readable while it is pending and in the log lines of a run that does not
   finish it; that is the cost of keeping them for the retry.
 - The Pruner's 7 days remain the bound for everything that is not private.
+
+## Amendment (2026-12-23): the old shapes are cancelled, and unsent mail is marked
+
+[#3445](https://github.com/The-Verscienta/kiln_cms/issues/3445) (v1.16.0) and
+[#3888](https://github.com/The-Verscienta/kiln_cms/issues/3888) removed the
+readers of the shapes that carried private data: the form and automation
+workers first, then workflow and task mail. A job in such a shape is
+cancelled with a reason, not run. Its keys stay in the registry, because rows
+that hold them outlive the reader.
+
+That exposed a gap in dropping keys before Oban records the outcome. A node
+lost between the two leaves the job executing without its keys,
+`Oban.Lifeline` queues it again, and the worker sees a job of no shape it
+knows. While the old shape was still read, that meant the mail had been
+handled, so such a job completes. Once the first run is a cancel, completing
+it loses the mail without a trace.
+
+So a mail worker's cancelling clause passes `unsent: true` to `finishing/4`,
+which writes `"unsent" => true` into the row in the same update that drops
+the keys. A run that finds the marker cancels again, and `/editor/site-mail`
+uses it to list the job. The marker is written only for a `{:cancel, _}`
+outcome. A row without it still completes, because an earlier release may have
+sent its mail.
+
+Rejected: making every job of no known shape cancel (it reports mail an
+earlier release sent as failed), and dropping the keys after Oban records the
+outcome (a node lost in between keeps the private data in the row until the
+scrub runs).

@@ -891,17 +891,24 @@ The cases that come up:
   by an upgrade. Expand and contract apply as for a column. **Expand:** the new release
   reads both shapes and writes the new one (release N). **Contract:** drop
   the old shape's reader no earlier than N+1 (#3445 removed the form mail
-  and automation readers, which v1.11 and v1.12 stopped writing).
+  and automation readers, whose shapes v1.11 and v1.12 stopped writing, and
+  #3888 the workflow and task mail ones, which v1.11 stopped writing).
   When you remove one:
   - Give the old shape an explicit clause that ends the job visibly:
     `{:cancel, reason}` naming the release that wrote it. Never let it fall
     through to a catch-all that returns `:ok`, which would complete it with
     nothing done. A cancelled `mail` job is listed as a delivery failure on
     `/editor/mail`.
+  - For a mail worker, pass `unsent: true` to `PrivateArgs.finishing/4` in
+    that clause, and add a clause that cancels a job whose args hold
+    `"unsent" => true` (#3888). The keys are dropped before Oban records the
+    cancel, so a node lost in between has the job run again without them;
+    the marker is what stops that run from completing it. It also lists the
+    job on the site's `/editor/site-mail`.
   - Keep the removed keys in `KilnCMS.Jobs.PrivateArgs`'s registry if they
     hold private data: rows that carry them outlive the reader, and the
     scrub and the Sentry filter must still cover them. Drop them from the
-    row in the cancelling clause (`PrivateArgs.finishing/3`).
+    row in the cancelling clause (`PrivateArgs.finishing/4`).
   - Test that each worker cancels the old shape and does not complete it.
   - Write an Upgrade note for upgrading from a release that wrote the old
     shape. During a rolling deploy the old nodes keep queuing that shape, so
@@ -1467,17 +1474,19 @@ involved; the job args are the contract.
   longer read the old shape. A job that a release before v1.11.0 queued is
   **cancelled unsent** when a node of that release picks it up: the mail is
   never sent, and the job is listed as a delivery failure on `/editor/mail`
-  (platform admins; not on a site's `/editor/site-mail`) with the reason
-  "queued by a release before 1.11". Its `data` and `to` are dropped from
-  the row, so rolling back afterwards cannot resend it either. To avoid it,
+  (platform admins) with the reason "queued by a release before 1.11". From
+  the release that includes #3888 (after v1.18.1) it is also listed on the
+  site's `/editor/site-mail`; one cancelled by v1.16.0 to v1.18.1 is not.
+  Its `data` and `to` are dropped from the row, so rolling back
+  afterwards cannot resend it either. To avoid it,
   upgrading from a release before v1.11.0:
   - **Step through** any release from v1.11.0 to v1.15.1 first, and let the
     `mail` queue drain on it. This is the way that works with a rolling
     deploy.
-  - Or **stop every old node**, let nothing take new submissions, and drain
-    the `mail` queue before starting the new release. Draining while old
-    nodes still serve does not help: they keep queuing the old shape, and
-    the new nodes cancel it.
+  - Or **stop all traffic**, so nothing takes new submissions, leave an old
+    node running until the `mail` queue is drained, stop it, and only then
+    start the new release. Draining while old nodes still serve does not
+    help: they keep queuing the old shape, and the new nodes cancel it.
 
   The queue is drained when this returns 0:
 
@@ -1494,8 +1503,8 @@ involved; the job args are the contract.
   ```sql
   SELECT id, worker, args->>'form_id' AS form_id, cancelled_at FROM oban_jobs
   WHERE worker IN ('KilnCMS.Forms.NotificationWorker', 'KilnCMS.Forms.AutoresponderWorker')
-    AND state = 'cancelled'
-    AND errors::text LIKE '%queued by a release before 1.11%';
+    AND ((state = 'cancelled' AND errors::text LIKE '%queued by a release before 1.11%')
+      OR args @> '{"unsent": true}');
   ```
 - **After rolling back**, every new-shape job still queued fails all five
   attempts and is discarded. The staff notifications and confirmations for
@@ -1546,11 +1555,61 @@ the job args are the contract.
   fails it (the new args have no `to`, `title` or task `kind`, on purpose,
   so the old code cannot send it anywhere), and Oban retries it on the mail
   backoff: eight attempts, the last about 15 hours 21 minutes after the
-  first. Once a new node takes it, the mail goes out: delayed, not lost. A
-  job queued by an old node is delivered by a new one, but only to an
-  account that existed when the job was queued and still holds its address,
-  and only if it passes its event's rule and the suppression lists
-  ([Who workflow and task mail goes to](data-flows.md#who-workflow-and-task-mail-goes-to)).
+  first. Once a new node takes it, the mail goes out: delayed, not lost.
+  From v1.11.0 through v1.18.1, a job queued by an old node is still
+  delivered by a new one, but only to an account that existed when the job
+  was queued and still holds its address, and only if it passes the rules
+  its args can be checked against and the suppression lists.
+- **From the release that includes #3888** (after v1.18.1), the workers no
+  longer read the old shape. A job that a release before v1.11.0 queued is
+  **cancelled** when a node of that release picks it up: this release does
+  not send the mail, and the job is listed as a delivery failure, badged
+  "not sent", on `/editor/mail` and the site's `/editor/site-mail`, with the
+  reason "queued by a release before 1.11". Its address, title, actor name
+  and excerpt or note are dropped from the row, so rolling back afterwards
+  cannot resend it either. The in-app notifications were written when the
+  events happened, and tasks are on `/editor/tasks`. To avoid it, upgrading
+  from a release before v1.11.0:
+  - **Step through** a release from v1.12.0 to v1.15.1 first, and let the
+    `mail` and `default` queues drain on it. This is the way that works with
+    a rolling deploy. Any release from v1.11.0 to v1.18.1 delivers these
+    workflow and task mails, but v1.16.0 and later already cancel old form
+    mail and automation jobs (see
+    [form mail jobs](#rolling-back-past-form-mail-jobs-that-carry-ids)), so
+    only v1.12.0 to v1.15.1 is safe for all of them. From a release before
+    v1.10.0, also drain the `mail` queue before the step (the last item in
+    this list says why).
+  - Or **stop all traffic** (visitors and editors), leave an old node running
+    until the `mail` queue is drained, stop it, and only then start the new
+    release. Draining while old nodes still serve does not help: they keep
+    queuing the old shape, and the new nodes cancel it.
+
+  The queue is drained of them when this returns 0:
+
+  ```sql
+  SELECT count(*) FROM oban_jobs
+  WHERE worker IN ('KilnCMS.Notifications.WorkflowMailWorker', 'KilnCMS.Notifications.TaskMailWorker')
+    AND args ? 'to'
+    AND state IN ('available', 'scheduled', 'retryable', 'executing');
+  ```
+
+  To find what was not sent after the upgrade:
+
+  ```sql
+  SELECT id, worker, coalesce(args->>'event', args->>'kind') AS mail,
+         args->>'org_id' AS org_id, coalesce(cancelled_at, discarded_at) AS ended_at
+  FROM oban_jobs
+  WHERE worker IN ('KilnCMS.Notifications.WorkflowMailWorker', 'KilnCMS.Notifications.TaskMailWorker')
+    AND args @> '{"unsent": true}';
+  ```
+
+  Two rare cases, both when a node is lost mid-job. If an old node was lost
+  after it sent an old-shape mail but before the job was recorded as done,
+  the new release lists that mail as not sent, although it went out. And if
+  a new node is lost while cancelling one and a node from v1.11.0 to v1.18.1
+  takes the job next (a rolling deploy, or after rolling back), that node
+  completes it without sending and without listing it. A node before v1.11.0
+  fails it instead, and Oban retries it.
 - **A task digest can go out twice** across the deploy. The digest job is
   unique for 20 hours by its args, and an old-shape and a new-shape digest
   for the same person have different args. It takes a digest run that failed
@@ -1563,7 +1622,8 @@ the job args are the contract.
   domain "unknown". To avoid it, let the `mail` queue drain before you roll
   back (no `WorkflowMailWorker` or `TaskMailWorker` job in `available`,
   `scheduled` or `retryable`).
-- **Upgrading from a release before v1.10.0**, skipping one: v1.10.0's
+- **Upgrading from a release before v1.10.0** to one from v1.11.0 to
+  v1.18.1: v1.10.0's
   migration `20261113071933_require_second_factor` gave every existing
   account the migration's time as its creation time (`users.inserted_at`).
   An old-shape job still waiting when you upgrade straight from 1.9.x was
@@ -1572,7 +1632,7 @@ the job args are the contract.
   `mail` queue before such an upgrade if those mails matter.
 
 Old-shape jobs drop their address, title, actor name and excerpt or note
-from their row when they finish, and `KilnCMS.Jobs.PrivateArgsScrub` drops
+from their row when they finish (or are cancelled), and `KilnCMS.Jobs.PrivateArgsScrub` drops
 them from rows that finished under the previous release.
 
 ### Rolling back past backup reports

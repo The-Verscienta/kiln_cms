@@ -125,6 +125,36 @@ defmodule KilnCMS.Jobs.PrivateArgsTest do
       assert args(last) == %{"keep" => "id"}
     end
 
+    test "unsent: true marks a cancelled job's row as it drops the keys (#3888)" do
+      job = insert!()
+
+      assert PrivateArgs.finishing(job, ~w(secret), [unsent: true], fn -> {:cancel, "x"} end) ==
+               {:cancel, "x"}
+
+      assert args(job) == %{"keep" => "id", "unsent" => true}
+    end
+
+    # The mail may have gone out: marked, a re-run would report it as unsent.
+    test "unsent: true never marks any other outcome" do
+      for outcome <- [:ok, {:ok, 1}, :discard, {:discard, "x"}] do
+        job = insert!()
+        PrivateArgs.finishing(job, ~w(secret), [unsent: true], fn -> outcome end)
+        assert args(job) == %{"keep" => "id"}, "marked on #{inspect(outcome)}"
+      end
+
+      snoozed = insert!()
+      PrivateArgs.finishing(snoozed, ~w(secret), [unsent: true], fn -> {:snooze, 5} end)
+      assert args(snoozed) == %{"keep" => "id", "secret" => "visitor data"}
+
+      last = %{insert!() | attempt: 3}
+
+      assert_raise RuntimeError, fn ->
+        PrivateArgs.finishing(last, ~w(secret), [unsent: true], fn -> raise "boom" end)
+      end
+
+      assert args(last) == %{"keep" => "id"}
+    end
+
     test "a job that was never inserted is left alone" do
       assert PrivateArgs.finishing(%Oban.Job{args: %{}}, ~w(secret), fn -> :ok end) == :ok
     end
