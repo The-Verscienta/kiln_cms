@@ -453,7 +453,7 @@ defmodule KilnCMS.CMS.Content do
   # fewer than `limit` rows — that is the entire point.
   #
   # A caller that fuses this leg with others (`KilnCMS.Search.hybrid/3`, and
-  # `semantic_neighbours/3` measuring for it) asks for the floor to be left
+  # `semantic_neighbors/3` measuring for it) asks for the floor to be left
   # to it — `semantic_floor: :caller` in the query context — and gets every
   # row by distance, with the distance loaded, instead. Why the floor belongs
   # after fusion is on `KilnCMS.Search.semantic_max_distance/0`.

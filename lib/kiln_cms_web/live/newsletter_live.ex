@@ -307,7 +307,32 @@ defmodule KilnCMSWeb.NewsletterLive do
       {:error, _error} ->
         assign(socket, :subscribers_more?, false)
     end
+    |> assign_subscriber_permissions()
   end
+
+  # Which row buttons this actor is offered (#2993). The actions authorize on
+  # their own; this only hides a button that would be refused.
+  defp assign_subscriber_permissions(%{assigns: %{subscribers: subscribers}} = socket) do
+    pending = Enum.find(subscribers, &(&1.status == :pending))
+
+    socket
+    |> assign(
+      :can_remove_subscribers?,
+      allowed?(socket, List.first(subscribers), &Newsletter.can_destroy_subscriber?/3)
+    )
+    |> assign(
+      :can_confirm_subscribers?,
+      allowed?(socket, pending, &Newsletter.can_confirm_subscriber?/3)
+    )
+  end
+
+  # Asked of one row and applied to the whole list: these policies look at the
+  # actor and the site, never the row, and each check may re-read the actor's
+  # `OrgMembership`. With no row there is no button to show.
+  defp allowed?(_socket, nil, _can?), do: false
+
+  defp allowed?(socket, record, can?),
+    do: can?.(socket.assigns.actor, record, tenant: socket.assigns.current_org)
 
   # Counted in the database, not from the list above (#2764): the list is
   # paged, so counting it would show only the confirmed ones among the pages
@@ -672,7 +697,7 @@ defmodule KilnCMSWeb.NewsletterLive do
                 </div>
                 <div class="flex shrink-0 gap-1">
                   <button
-                    :if={subscriber.status == :pending}
+                    :if={@can_confirm_subscribers? and subscriber.status == :pending}
                     type="button"
                     phx-click="confirm_subscriber"
                     phx-value-id={subscriber.id}
@@ -681,6 +706,7 @@ defmodule KilnCMSWeb.NewsletterLive do
                     {gettext("Confirm")}
                   </button>
                   <button
+                    :if={@can_remove_subscribers?}
                     type="button"
                     phx-click="remove_subscriber"
                     phx-value-id={subscriber.id}

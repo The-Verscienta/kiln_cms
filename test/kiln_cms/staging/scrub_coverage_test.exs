@@ -36,10 +36,6 @@ defmodule KilnCMS.Staging.ScrubCoverageTest do
     "chain_checkpoint_entries" => "provenance chain over content history (hashes)",
     "chain_checkpoints" => "provenance chain over content history (hashes)",
     "collab_doc_states" => "collaborative editing state of content documents",
-    "comments" =>
-      "editorial comments by staff accounts, which are anonymized; free-text body is a known follow-up",
-    "content_consents" =>
-      "consent records for content (rights, releases); the grantor column is listed in @kept_personal",
     "content_experiment_variant_days" => "aggregate experiment counts, no visitor identifiers",
     "content_experiment_variants" => "experiment configuration",
     "content_experiments" => "experiment configuration",
@@ -123,16 +119,12 @@ defmodule KilnCMS.Staging.ScrubCoverageTest do
     "tag_groups" => "content taxonomy",
     "taggings" => "content taxonomy",
     "tags" => "content taxonomy",
-    "tasks" =>
-      "editorial tasks assigned to accounts, which are anonymized; free-text note is a known follow-up",
     "type_definitions" => "content schema"
   }
 
   # Columns of kept tables whose name says they may hold personal data, and
   # why each stays.
   @kept_personal %{
-    {"content_consents", "grantor"} =>
-      "who granted rights to a piece of content: part of the content's legal record (follow-up)",
     {"ip_block_rules", "cidr"} =>
       "operator-entered abuse blocks, not visitor logs; the clone should refuse the same sources",
     {"site_admin_allowlist", "cidrs"} =>

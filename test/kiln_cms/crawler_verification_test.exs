@@ -601,6 +601,81 @@ defmodule KilnCMS.CrawlerVerificationTest do
     end
   end
 
+  # #2840: Hammer counts a charge in the window it was made in. When the
+  # charges straddle a boundary, the index names only some of them, so none is
+  # given back.
+  describe "charges that straddle a window boundary" do
+    test "are not refunded when the start is turned away as busy", %{opts: opts} do
+      attach(@skipped)
+      supervisor = start_supervised!({Task.Supervisor, max_children: 0})
+      reads = :counters.new(1, [])
+
+      # The real window when the charges start, the next one when they end.
+      window_index = fn window ->
+        :counters.add(reads, 1, 1)
+        RateLimit.window_index(window) + :counters.get(reads, 1) - 1
+      end
+
+      opts =
+        Keyword.merge(opts,
+          task_supervisor: supervisor,
+          prefix_lookups_per_minute: [inet: [{24, 5}, {16, 5}]]
+        )
+
+      ip = v4()
+      before = spent(ip, opts)
+
+      capture_log(fn ->
+        assert CrawlerVerification.check(:google, ip, [window_index: window_index] ++ opts) ==
+                 {:unverified, :skipped}
+      end)
+
+      assert :counters.get(reads, 1) == 2
+      assert_receive {:telemetry, @skipped, %{count: 1}, %{engine: :google, reason: :busy}}
+      assert :ets.lookup(InFlight.table(), ip) == []
+      charged = Map.new(before, fn {key, count} -> {key, count + 1} end)
+      assert spent(ip, opts) == charged
+
+      # The control: the same start with both reads in one window is refunded.
+      capture_log(fn ->
+        assert CrawlerVerification.check(:google, ip, opts) == {:unverified, :skipped}
+      end)
+
+      assert spent(ip, opts) == charged
+    end
+  end
+
+  # #2840: nothing has started when the caps are charged, so nothing but the
+  # caller can release the claim if charging them raises.
+  describe "a rate limiter that fails while the caps are charged" do
+    test "frees the claim, so the address can be looked up at once", %{opts: opts} do
+      window = opts[:rate_window_ms]
+      index = RateLimit.window_index(window)
+      row = {"#{opts[:rate_scope]}:node", index}
+      # A counter Hammer cannot add to, so `RateLimit.hit/3` raises.
+      :ets.insert(RateLimit, {row, :not_a_count, (index + 1) * window})
+      on_exit(fn -> :ets.delete(RateLimit, row) end)
+      ip = v4()
+
+      assert CrawlerVerification.check(:google, ip, opts) == {:unverified, :skipped}
+      assert :ets.lookup(InFlight.table(), ip) == []
+      assert Stub.calls(:ptr, ip) == 0
+
+      :ets.delete(RateLimit, row)
+      assert CrawlerVerification.check(:google, ip, opts) == {:unverified, :pending}
+      assert settle(:google, ip, opts) == {:unverified, :failed}
+      assert Stub.calls(:ptr, ip) == 1
+    end
+
+    test "frees the claim when the call exits, too", %{opts: opts} do
+      ip = v4()
+      opts = Keyword.put(opts, :window_index, fn _window -> exit(:noproc) end)
+
+      assert CrawlerVerification.check(:google, ip, opts) == {:unverified, :skipped}
+      assert :ets.lookup(InFlight.table(), ip) == []
+    end
+  end
+
   describe "rate caps" do
     test "an IPv4 /24 is capped", %{opts: opts} do
       attach(@skipped)
@@ -1479,6 +1554,53 @@ defmodule KilnCMS.CrawlerVerificationTest do
       assert Stub.calls(:ptr, canary) == 0
     end
 
+    # #2840: the resolver answered the PTR query; the silence is in the zone
+    # the name belongs to.
+    test "is false after a lookup whose PTR query was answered and whose forward query was not",
+         %{opts: opts, canary: canary} do
+      ip = v4()
+      host = unique_host("crawl.googlebot.com")
+      Stub.put_ptr(ip, [host])
+      Stub.put_addresses(host, {:error, :timeout})
+
+      assert finish(:google, ip, opts) == {:unverified, :forward_error}
+
+      assert is_integer(InFlight.health(:last_answer_at))
+      refute CrawlerVerification.resolver_failing?(opts)
+      assert Stub.calls(:ptr, canary) == 0
+    end
+
+    test "a PTR query with no answer is not an answer", %{opts: opts} do
+      ip = v4()
+      Stub.put_ptr(ip, {:error, :servfail})
+
+      assert finish(:google, ip, opts) == {:unverified, :error}
+      assert InFlight.health(:last_answer_at) == nil
+    end
+
+    test "a lookup killed at its deadline during the forward query is not an answer",
+         %{opts: opts} do
+      ip = v4()
+      host = unique_host("crawl.googlebot.com")
+      Stub.put_ptr(ip, [host])
+      Stub.put_addresses(host, {:block, self()})
+
+      assert finish(:google, ip, Keyword.put(opts, :deadline_ms, 200)) == {:unverified, :error}
+      assert Stub.calls(:addresses, host) == 1
+      assert InFlight.health(:last_answer_at) == nil
+    end
+
+    test "a canary whose PTR query is answered is healthy, whatever its forward query does",
+         %{opts: opts, canary: canary} do
+      host = unique_host("crawl.googlebot.com")
+      Stub.put_ptr(canary, [host])
+      Stub.put_addresses(host, {:error, :timeout})
+
+      refute CrawlerVerification.resolver_failing?(opts)
+      assert eventually(fn -> InFlight.health(:canary) end) == :healthy
+      assert Stub.calls(:addresses, host) == 1
+    end
+
     test "with no recent answer, starts one canary a window and stays false while it runs",
          %{opts: opts, canary: canary} do
       Stub.put_ptr(canary, {:block, self()})
@@ -1583,6 +1705,37 @@ defmodule KilnCMS.CrawlerVerificationTest do
       loud = capture_log(fn -> for _ <- 1..4, do: fail.() end)
       assert [_once] = Regex.scan(~r/KILN_CRAWLER_VERIFICATION=false/, loud)
       refute loud =~ "66.249."
+    end
+
+    # #2840: one rule for the warning and for `resolver_failing?/1`.
+    test "is reset, never advanced, by a lookup whose PTR query was answered", %{opts: opts} do
+      CrawlerVerification.reset_warnings()
+      opts = Keyword.put(opts, :error_warning_after, 3)
+
+      silent = fn ->
+        ip = v4()
+        Stub.put_ptr(ip, {:error, :timeout})
+        assert finish(:google, ip, opts) == {:unverified, :error}
+      end
+
+      forward_error = fn ->
+        ip = v4()
+        host = unique_host("crawl.googlebot.com")
+        Stub.put_ptr(ip, [host])
+        Stub.put_addresses(host, {:error, :timeout})
+        assert finish(:google, ip, opts) == {:unverified, :forward_error}
+      end
+
+      quiet =
+        capture_log(fn ->
+          for _ <- 1..4, do: forward_error.()
+          for _ <- 1..2, do: silent.()
+          forward_error.()
+          for _ <- 1..2, do: silent.()
+        end)
+
+      refute quiet =~ "KILN_CRAWLER_VERIFICATION"
+      assert capture_log(silent) =~ "KILN_CRAWLER_VERIFICATION=false"
     end
   end
 
@@ -1690,17 +1843,46 @@ defmodule KilnCMS.CrawlerVerificationTest do
       assert CrawlerVerification.network_flagged?(neighbor(ip), opts)
     end
 
-    test "a forward error for a name that is not a crawl host marks nothing " <>
-           "while the resolver fails",
+    # #2840: the lookup's own PTR answer is recorded before its mark is
+    # decided, so it vouches for the resolver the canary had read as failing.
+    test "a forward error for a name that is not a crawl host marks the /64 silent " <>
+           "even when the canary had found the resolver failing",
          %{opts: opts, canary: canary} do
-      failing = failing_resolver(opts, canary)
+      failing_resolver(opts, canary)
+      # Judged with the full one-minute window from here on, so the time
+      # between the answer and the mark cannot decide the test.
+      assert CrawlerVerification.resolver_failing?(opts)
       ip = marked_v6()
       host = unique_host("lame.yandex.net")
       Stub.put_ptr(ip, [host])
       Stub.put_addresses(host, {:error, :timeout})
 
-      assert finish(:yandex, ip, failing) == {:unverified, :forward_error}
-      assert network_mark(ip) == nil
+      assert finish(:yandex, ip, opts) == {:unverified, :forward_error}
+      assert network_mark(ip) == :silent
+      refute CrawlerVerification.resolver_failing?(opts)
+    end
+
+    # A starved forward query is `:error` for any engine's name, so the same
+    # rule reaches Google's own hosts (ADR 0086, #2840).
+    test "a forward query a slow PTR answer starved marks the /64 silent " <>
+           "even when the canary had found the resolver failing",
+         %{opts: opts, canary: canary} do
+      failing_resolver(opts, canary)
+      assert CrawlerVerification.resolver_failing?(opts)
+      opts = Keyword.merge(opts, deadline_ms: 1_200, query_timeout_ms: 1_000)
+      ip = marked_v6()
+      host = unique_host("crawl.googlebot.com")
+      Stub.put_ptr(ip, {:block, self(), [host]})
+      Stub.put_addresses(host, {:error, :timeout})
+
+      assert CrawlerVerification.check(:google, ip, opts) == {:unverified, :pending}
+      assert_receive {Stub, :blocked, resolver, _callers, :ptr, ^ip}, 2_000
+      Process.sleep(300)
+      Stub.release(resolver)
+
+      assert finish(:google, ip, opts) == {:unverified, :error}
+      assert Stub.calls(:addresses, host) == 1
+      assert network_mark(ip) == :silent
     end
 
     test "a forward error for a name that is not a crawl host marks nothing with the guard off",

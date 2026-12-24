@@ -553,7 +553,9 @@ gone (reload the page) or your account is not an admin of this site.
 Erasure did not delete newsletter rows before #2991, so a confirmed
 subscription linked to an account erased earlier kept receiving newsletters.
 A background job, `KilnCMS.Accounts.ErasureBackfill`, deletes those rows: each
-boot queues it to run about 10 minutes later, at most once a day. It finds
+boot queues it to run about 10 minutes later, at most once a day for the same
+list of steps. A release that adds a step queues it on its first boot, even if
+the previous release ran it that day. It finds
 every erased account (`anonymized_at` set) that still has linked rows and
 deletes them the same way erasure now does. A second run finds nothing to do.
 
@@ -577,6 +579,18 @@ to it, on the sites where it has them
 ([Data flows](data-flows.md#subject-rights-workflows), erasure steps 7 and
 11 to 13).
 
+Last, it anonymizes the paid memberships an erased account still holds
+(#3991). Erasure did not notice when canceling one was refused, so one could stay
+active with the payment provider's identifiers. Each one that is
+not canceled, or still holds a provider customer or subscription id or an
+operator's note, is canceled in Kiln and loses all three
+([Data flows](data-flows.md#subject-rights-workflows), erasure step 8). As
+with erasure, nothing is canceled at the payment provider. A membership that
+was not canceled and had a subscription may still be billed, so the job logs a
+warning with its id and site (`erasure backfill canceled paid membership <id>
+of org <id> locally`). Find the subscription in the provider's dashboard by the
+`membership_id` in its metadata, and cancel it there.
+
 - To run it by hand:
 
   ```bash
@@ -586,12 +600,13 @@ to it, on the sites where it has them
   `run/0` returns what it did, for example:
 
   ```elixir
-  %{memberships: 4, newsletter_accounts: 2, newsletter_subscribers: 3,
-    audiences: 1, push_subscriptions: 2, saved_views: 5, notifications: 40,
-    api_keys: 1, failed: 0}
+  %{memberships: 4, billing_memberships: 1, newsletter_accounts: 2,
+    newsletter_subscribers: 3, audiences: 1, push_subscriptions: 2,
+    saved_views: 5, notifications: 40, api_keys: 1, failed: 0}
   ```
 
-  Four memberships of erased accounts demoted; two erased accounts had three
+  Four site memberships of erased accounts demoted; one paid membership
+  anonymized (`billing_memberships`); two erased accounts had three
   newsletter rows between them; one erased account had its audiences
   cleared; two push subscriptions, five private saved views and 40
   notifications deleted; and one API key revoked (counted from what the
@@ -599,12 +614,13 @@ to it, on the sites where it has them
 - To stop the boot from queuing it, set
   `config :kiln_cms, :erasure_backfill_on_boot, false`.
 - An account whose rows could not be deleted, whose memberships could not
-  be demoted, whose audiences could not be cleared or whose API keys could
+  be demoted, whose paid memberships could not be anonymized, whose audiences could not be cleared or whose API keys could
   not be revoked is logged at warning
   and counted under `failed`, once for each step that failed for it. The
   messages start `erasure backfill could not`, then
   `forget newsletter rows for <id>`,
   `demote the memberships of <id>`,
+  `anonymize the paid memberships of <id>`,
   `clear the audiences of <n> erased account(s)`,
   `delete the push subscriptions of <n> erased account(s)`,
   `revoke the API keys of <n> erased account(s)`,

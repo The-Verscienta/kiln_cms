@@ -1036,7 +1036,8 @@ probes bait paths. Off unless `KILN_SCANNER_BLOCKING` is on; see
   fails the reverse-DNS check. A claim whose PTR query got no answer (a
   timeout, SERVFAIL) keeps the exemption only while this node's resolver is
   itself failing (#2588, `KilnCMS.CrawlerVerification.resolver_failing?/1`):
-  no lookup got an answer in the last minute, and a *canary* PTR query for a
+  no lookup had its PTR query answered in the last minute (what the forward
+  query then did does not matter, #2840), and a *canary* PTR query for a
   fixed address (`8.8.8.8`, whose reverse zone always answers) went
   unanswered too. Otherwise the silence is the address's own reverse zone,
   which its owner chooses, and its misses count. The guard goes by the last
@@ -1051,7 +1052,9 @@ probes bait paths. Off unless `KILN_SCANNER_BLOCKING` is on; see
   zone, not the address owner's (`CrawlerVerification.crawl_host_silence/3`).
   A forward query left unanswered for any other name under the engine's
   domain is read like an unanswered PTR query, because anyone can be
-  delegated such a name and leave it lame (#3451). Verification and the rate
+  delegated such a name and leave it lame (#3451). The PTR answer that gave
+  the name counts as the resolver answering, so such a claim counts for at
+  least a minute after its lookup (#2840). Verification and the rate
   limiter still accept the broad domains. A DuckDuckBot claim has no DNS
   check, and DuckDuckGo's list is evidence, not proof, since it lags the
   vendor (#2852). One from an IPv4 address outside the fresh list keeps the
@@ -1160,9 +1163,11 @@ see [bot-budgets.md](bot-budgets.md).
   `/64`, but a claim is checked per address, so a spoofer sending each request
   from a fresh address was always judged pending or skipped, and exempt. Now a
   finished lookup of the request's own address marks its `/64`: `:failed`
-  when it proved the claim false, `:silent` when, while the resolver
-  answered, its PTR query got no answer or its forward query got none for a
-  name that is not a documented crawl host (#3451)
+  when it proved the claim false, `:silent` when its PTR query got no answer
+  while the resolver answered others, or when its PTR query was answered and
+  its forward query got no answer for a name that is not a documented crawl
+  host (#3451), or for any name if a slow PTR answer left it less than its
+  full budget
   (`CrawlerVerification.network_flagged?/2`). In
   a marked `/64` a pending, skipped or unverifiable claim is counted, and so
   is either of those silences during a resolver outage when the mark is
@@ -1194,7 +1199,14 @@ see [bot-budgets.md](bot-budgets.md).
   canary has found the resolver failing, it is taken as healthy, so the
   lookup that meets the start of an outage can write a `:silent` mark. It is
   not read while the resolver fails, and the `/64`'s next verified lookup
-  clears it.
+  clears it. A lookup whose PTR query was answered and whose forward query
+  was not marks even after a canary has found the resolver failing, because
+  its own PTR answer counts as the resolver answering (#2840, accepted),
+  unless the lookup was killed at its deadline. That
+  covers a name that is not a documented crawl host, and any engine's name,
+  Google's included, when a slow PTR answer cut the forward query short, as an
+  overloaded resolver can. For the next minute every `:silent` mark on the
+  node is read, and every claim whose PTR query got no answer counts.
 - **Claims that never run a DNS lookup never mark, so they are tallied
   (#3450, #3503).** DuckDuckBot has no DNS check, so a claim its list cannot
   answer (`:unverifiable`: always over IPv6; over IPv4 while the list is
@@ -1256,6 +1268,8 @@ see [bot-budgets.md](bot-budgets.md).
   can look healthy: an answer the resolver serves from its own cache (the
   canary's included) marks the resolver working for a minute, while queries
   it must recurse for fail, and real crawlers' misses are counted meanwhile.
+  So does any lookup whose PTR query is answered while forward queries fail
+  (#2840).
   The 404 guard is off by default.
 - **Trust in vendor lists (#2586).** An address in a vendor's published list
   is verified with no other check, so the list is a trust anchor. It is
@@ -1801,7 +1815,8 @@ contract `Kiln.Challenge.Provider` in `kiln_plugin`. An adaptive check on
 password sign-in and registration, configured by the operator for the whole
 deployment with one provider: Cloudflare Turnstile (recommended), Google
 reCAPTCHA v2, or a plugin's. Off until a provider, a site key and a secret
-are set. A site admin can also make each public form ask (below). Guide:
+are set. A site admin can also make each public form ask, and give the site's
+forms a provider and keys of its own (both below). Guide:
 [human-verification.md](human-verification.md); decisions:
 [ADR 0020](decisions/0020-human-verification-is-deployment-wide-and-fails-open-only-within-the-sign-in-budget.md),
 [ADR 0021](decisions/0021-a-form-opts-in-to-human-verification-and-an-unverified-submission-is-held-not-refused.md)
@@ -2026,8 +2041,8 @@ for providers.
   more than 500 ms, counted from when the check starts. An HTTPS connection
   pinned to an IPv4 address, on OTP's default socket backend, goes to that
   address with no second lookup. TLS still checks the provider's host name.
-  The CA certificates are loaded at boot when a provider is configured. Boot
-  waits up to 2 s, and only logs a warning if they can't be loaded or take
+  The CA certificates are loaded at boot when the operator has a provider
+  configured. Boot waits up to 2 s, and only logs a warning if they can't be loaded or take
   longer. The secret is read from
   `KilnCMS.Keys` only at verification (a token's, or an outage probe's,
   before the bounded call in both) and never logged; the client address is
@@ -2232,8 +2247,8 @@ for providers.
 
 - **Who sets it.** `Form.challenge` (`:off` by default, or `:always`) is a
   site admin's, per form: a form with it off exposes only that site's inbox
-  (the ADR 0018 test). The operator's ceiling is `CHALLENGE_FORMS`, the kill
-  switch and a usable provider. It is refused on write while forms cannot ask
+  (the ADR 0018 test). The operator's ceiling is `CHALLENGE_FORMS` and the kill
+  switch; a usable provider, theirs or the site's own, is needed too. It is refused on write while forms cannot ask
   (only when the write changes `challenge`, so a form already on still saves
   and can be switched off) and clamped on every read
   (`KilnCMS.Challenge.form_required?/2`). Form writes stay admin-only; the
@@ -2261,13 +2276,51 @@ for providers.
 - **Token binding.** The same `KilnCMS.Challenge.hostname_allowed?/1` rule as
   sign-in, on both `POST /forms/:slug` and `POST /api/forms/:slug`: a host
   this deployment serves or one in `CHALLENGE_HOSTNAMES`, never the request's
-  `Host`. The embed's `embed_origins` are not accepted hosts: the widget runs
+  `Host`. With a site's own keys it is narrower (next item). The embed's `embed_origins` are not accepted hosts: the widget runs
   inside the iframe, on the site's own host. A provider that reports the
   action (Turnstile) must report `form`, so a sign-in token cannot be
   replayed on a form, nor the reverse; reCAPTCHA v2 reports none (residual
   risk 9 above). A mismatch is
   held, not refused, and logged at most once a minute per node with the host
   the provider reported (a config cause, almost always a headless site).
+- **A site's own keys (#2505).** `KilnCMS.CMS.SiteChallengeSettings`, read only
+  through `KilnCMS.Challenge.SiteSettings`: a site admin, on a hosted
+  deployment a tenant, sets the provider and keys that site's forms use. Never
+  sign-in or registration, which read the operator's configuration alone.
+  - *Ceiling.* `CHALLENGE_FORMS=false` or the kill switch refuses a save that
+    sets or changes keys and leaves saved ones unused. Turning the check off
+    and removing the keys are still allowed.
+  - *Script.* The provider is a closed list: the built-ins, and the plugin's the
+    operator names. Its script runs only on that site's own pages that draw a
+    form that asks. This holds with no operator provider too, so by default a
+    site admin can add Cloudflare's or Google's script to their own public
+    pages; `CHALLENGE_FORMS=false` rules it out.
+  - *No SSRF.* A site chooses a provider id and two keys, never a URL. The
+    verification endpoints are the built-ins' own, or the named plugin's code.
+  - *Secret.* Encrypted by `KilnCMS.Keys.Vault`, together with its provider's id,
+    so it can't be used for another provider. Never read back into the form.
+    There is no env-var or file source: a tenant who could name one could have
+    the operator's secrets sent out. Changing the provider drops it, so a
+    co-admin can't send a secret they were never shown elsewhere.
+  - *Tokens.* Accepted only from the site's own hosts and
+    `CHALLENGE_HOSTNAMES`, not another site's. The secret is read again for
+    each check and used only if the provider and site key stored with it are
+    still the ones this node is checking for; if not, the entry is held.
+  - *Unusable settings hold.* An unreadable row, a provider that is gone, or a
+    secret that doesn't decrypt or that Turnstile refuses, holds every entry. It
+    never becomes "not required" or the operator's keys. A wrong reCAPTCHA
+    secret refuses everyone instead, as for the operator.
+  - *Cache.* The mode, provider and site key (all public) are cached for five
+    minutes and dropped on every node by a save. The secret is never cached. A
+    page drawn while the row can't be read is `private, no-store`, so a shared
+    cache can't go on serving a form without its widget.
+  - *Isolation.* A site's failures never open sign-in's outage window, and its
+    refused reCAPTCHA answers are counted apart from the operator's and every
+    other site's. A site's checks do share each node's outbound request slots
+    with everything else that node sends.
+  - *Testing the keys.* The console's test re-asks the update policy, sends the
+    secret and a fixed token to a built-in provider only, and is limited to six
+    a minute per site and node. It never arms the outage window.
 - **Content-Security-Policy.** Widened with the provider's origins only on a
   response that draws a form's widget: a delivered page whose blocks (or an
   experiment variant's) render a form that asks, `/forms/:slug`, and a

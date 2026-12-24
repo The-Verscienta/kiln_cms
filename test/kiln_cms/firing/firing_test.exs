@@ -558,8 +558,9 @@ defmodule KilnCMS.Firing.FiringTest do
   # it).
   describe "on every node (#3433)" do
     defp assert_bust_for(id) do
-      assert_receive {:bust_cache_keys, cache, keys}, 2_000
-      assert cache == Cache.cache_name()
+      # Other tests bust other caches on the same topic.
+      cache = Cache.cache_name()
+      assert_receive {:bust_cache_keys, ^cache, keys}, 2_000
 
       if Enum.any?(keys, &(id in Tuple.to_list(&1))),
         do: :ok,

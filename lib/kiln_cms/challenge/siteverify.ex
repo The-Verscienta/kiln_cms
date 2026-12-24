@@ -62,6 +62,62 @@ defmodule KilnCMS.Challenge.Siteverify do
     answered(post.(url, [{"secret", secret}, {"response", @probe_token}]), [])
   end
 
+  @token_codes ["invalid-input-response", "missing-input-response", "timeout-or-duplicate"]
+  @secret_codes ["missing-input-secret", "invalid-input-secret"]
+
+  @type post :: (String.t(), list() -> term())
+
+  @doc """
+  `post`, with a client-error answer that names the secret as the problem read
+  as the JSON answer it is. Turnstile sends `invalid-input-secret` with a `400`,
+  which `verify/4` otherwise reads as a refused token like any other `4xx`.
+  Used with a site's own keys (`KilnCMS.Challenge`), where a wrong secret is
+  held rather than turned into a refusal.
+  """
+  @spec secret_refusals(post()) :: post()
+  def secret_refusals(post), do: fn url, fields -> read_secret_refusal(post.(url, fields)) end
+
+  defp read_secret_refusal({:ok, %{status: status, body: body}} = answer)
+       when status in 400..499 do
+    if Enum.any?(error_codes(body), &(&1 in @secret_codes)),
+      do: {:ok, %{status: 200, body: body}},
+      else: answer
+  end
+
+  defp read_secret_refusal(answer), do: answer
+
+  @doc """
+  `secret_refusals/1`, and anything that judged neither the secret nor the
+  token read as no answer at all. A `403` from something in between, or an
+  error code Kiln does not know, is a refusal to `verify/4`, the safe reading
+  there; to someone testing a key it would wrongly say the provider took it.
+  """
+  @spec conclusive(post()) :: post()
+  def conclusive(post) do
+    post = secret_refusals(post)
+    fn url, fields -> only_conclusive(post.(url, fields)) end
+  end
+
+  defp only_conclusive({:ok, %{status: 200, body: body}} = answer),
+    do: if(conclusive?(body), do: answer, else: {:error, :malformed_response})
+
+  defp only_conclusive({:ok, %{status: status}}) when status != 429 and status < 500,
+    do: {:error, :malformed_response}
+
+  defp only_conclusive(answer), do: answer
+
+  defp conclusive?(body) do
+    match?({:ok, %{"success" => true}}, Jason.decode(body)) or
+      Enum.any?(error_codes(body), &(&1 in (@token_codes ++ @secret_codes)))
+  end
+
+  defp error_codes(body) do
+    case Jason.decode(body) do
+      {:ok, %{"error-codes" => codes}} when is_list(codes) -> codes
+      _none -> []
+    end
+  end
+
   @doc false
   @spec probe_token() :: String.t()
   def probe_token, do: @probe_token
@@ -107,7 +163,7 @@ defmodule KilnCMS.Challenge.Siteverify do
 
   defp refusal(codes) when is_list(codes) do
     cond do
-      Enum.any?(codes, &(&1 in ["missing-input-secret", "invalid-input-secret"])) ->
+      Enum.any?(codes, &(&1 in @secret_codes)) ->
         {:error, {:unavailable, :not_configured}}
 
       "internal-error" in codes ->

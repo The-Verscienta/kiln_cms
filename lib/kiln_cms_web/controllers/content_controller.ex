@@ -34,6 +34,7 @@ defmodule KilnCMSWeb.ContentController do
   alias KilnCMS.Accounts.Scoping
   alias KilnCMS.Cache
   alias KilnCMS.Challenge
+  alias KilnCMS.Challenge.SiteSettings
   alias KilnCMS.CMS
   alias KilnCMS.CMS.ContentPassword
   alias KilnCMS.CMS.ContentTypes
@@ -233,15 +234,18 @@ defmodule KilnCMSWeb.ContentController do
   defp form_page(_conn, _type, _slug), do: fn -> nil end
 
   defp render_form_page(conn, form) do
+    form = SiteSettings.pin(form)
+    challenge = SiteSettings.for_form(form)
+
     conn
     # The page draws the form's human-verification widget when it asks for one
     # (#2249); only then does the policy allow the provider.
-    |> widen_for_forms([form])
+    |> widen_for_forms([form], challenge)
     # Same window as the event index's: the page changes only when an admin
     # edits the form, and a form deactivated inside it refuses the POST anyway.
     # A form that opens or closes on a schedule (#2264) can show the wrong
     # state for as long, and its POST decides by the clock.
-    |> SharedCache.put_public()
+    |> put_form_page_cache(challenge)
     |> put_resp_header("vary", "Accept-Language")
     # Matches the embed document's `<meta name="robots" content="noindex">`: a
     # form is a destination for a link, not a page with content of its own, and
@@ -259,6 +263,14 @@ defmodule KilnCMSWeb.ContentController do
       locale: locale(conn),
       page_title: form.name
     )
+  end
+
+  # Never shared while the site's own verification settings could not be read
+  # (#2505): the page has no widget, and the next one will.
+  defp put_form_page_cache(conn, challenge) do
+    if SiteSettings.transient?(challenge),
+      do: put_resp_header(conn, "cache-control", "private, no-store"),
+      else: SharedCache.put_public(conn)
   end
 
   # Serve a payload at its canonical URL: a record with a `path_alias` (#485)
@@ -1119,8 +1131,14 @@ defmodule KilnCMSWeb.ContentController do
     # conversion is counted at the ORIGIN: a CDN holding this page would swallow
     # every conversion after the first and report a fraction of the truth. See
     # `KilnCMS.Experiments.Delivery.goal_page?/1`.
+    #
+    # And a page whose site's own verification settings could not be read (#2505)
+    # is drawn without the widget its forms need: true for this request, wrong
+    # for the visitors a shared cache would hand it to.
+    {blocks, challenge} = pin_challenge(conn, blocks)
+
     private? =
-      audiences != [] or variant != nil or
+      audiences != [] or variant != nil or SiteSettings.transient?(challenge) or
         not is_nil(Map.get(record, :access_password_hash)) or
         Experiments.Delivery.goal_page?(conn)
 
@@ -1129,7 +1147,6 @@ defmodule KilnCMSWeb.ContentController do
     # forms render — fields, settings and the provider's site key — so a
     # client holding a validator sees a form edit. Both before the 304 branch,
     # so a conditional hit carries the same headers as the full response.
-    challenge = Challenge.config()
     conn = widen_for_forms(conn, BlockComponents.block_forms(blocks), challenge)
     forms_digest = forms_digest(blocks, challenge)
 
@@ -1220,17 +1237,33 @@ defmodule KilnCMSWeb.ContentController do
   # not (#2249), so its policy is widened from what it actually renders. A
   # variant render is private — no ETag to keep in step.
   defp render_variant(conn, template, record, blocks, variant, org_id) do
-    rendered = variant_blocks(record, blocks, variant, org_id, conn)
+    {rendered, challenge} =
+      pin_challenge(conn, variant_blocks(record, blocks, variant, org_id, conn))
 
     conn
-    |> widen_for_forms(BlockComponents.block_forms(rendered))
+    |> widen_for_forms(BlockComponents.block_forms(rendered), challenge)
     |> render(template,
       record: Experiments.Assignment.apply_to_record(record, variant),
       blocks: rendered
     )
   end
 
-  defp widen_for_forms(conn, forms, config \\ Challenge.config()) do
+  # The provider and keys the page's forms are checked with, its site's (#2505),
+  # and the blocks with every such form carrying them, so the widget is drawn
+  # from the read the policy and the ETag were. Blocks already carrying them keep
+  # them. A page with no form asking for a check costs no lookup.
+  defp pin_challenge(conn, blocks) do
+    case Enum.find(BlockComponents.block_forms(blocks), &match?(%{challenge: :always}, &1)) do
+      nil ->
+        {blocks, Challenge.config()}
+
+      form ->
+        config = SiteSettings.for_form(%{form | org_id: KilnCMSWeb.Tenant.current_org(conn).id})
+        {BlockComponents.map_block_forms(blocks, &SiteSettings.pin(&1, config)), config}
+    end
+  end
+
+  defp widen_for_forms(conn, forms, config) do
     if Enum.any?(forms, &Challenge.form_required?(config, &1)),
       do: ChallengeCsp.widen_for_forms(conn, config),
       else: conn

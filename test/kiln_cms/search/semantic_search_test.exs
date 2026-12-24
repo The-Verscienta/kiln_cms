@@ -183,18 +183,18 @@ defmodule KilnCMS.Search.SemanticSearchTest do
              "return it."
   end
 
-  describe "semantic_neighbours/3" do
+  describe "semantic_neighbors/3" do
     test "reports id, slug, title and raw distance, nearest first, skipping unembedded rows" do
       admin = admin()
       alpha = CMS.create_page!(%{title: "Alpha", slug: slug()}, actor: admin)
       beta = CMS.create_page!(%{title: "Beta", slug: slug()}, actor: admin)
       embed_all()
       # Created after the drain, so its embedding job has not run: no
-      # embedding, no distance, not a neighbour.
+      # embedding, no distance, not a neighbor.
       CMS.create_page!(%{title: "Gamma", slug: slug()}, actor: admin)
 
       assert {:ok, [first, second]} =
-               KilnCMS.Search.semantic_neighbours(:page, "Alpha", actor: admin)
+               KilnCMS.Search.semantic_neighbors(:page, "Alpha", actor: admin)
 
       assert %{id: id, slug: slug, title: "Alpha", distance: nearest} = first
       assert id == alpha.id
@@ -214,7 +214,7 @@ defmodule KilnCMS.Search.SemanticSearchTest do
 
       # The query text is not what is measured — the vector is.
       assert {:ok, [%{id: id, distance: nearest} | _]} =
-               KilnCMS.Search.semantic_neighbours(:page, "Beta",
+               KilnCMS.Search.semantic_neighbors(:page, "Beta",
                  query_vector: vector,
                  actor: admin
                )
@@ -222,9 +222,24 @@ defmodule KilnCMS.Search.SemanticSearchTest do
       assert id == alpha.id
       assert_in_delta nearest, 0.0, 1.0e-6
     end
+
+    test "still answers to its old spelling" do
+      admin = admin()
+      CMS.create_page!(%{title: "Alpha", slug: slug()}, actor: admin)
+      embed_all()
+
+      # Captured by name: a direct call would warn that it is deprecated.
+      old = Function.capture(KilnCMS.Search, :semantic_neighbours, 3)
+      opts = [actor: admin, limit: 1]
+
+      assert {:ok, [%{title: "Alpha"}]} = old.(:page, "Alpha", opts)
+
+      assert old.(:page, "Alpha", opts) ==
+               KilnCMS.Search.semantic_neighbors(:page, "Alpha", opts)
+    end
   end
 
-  describe "semantic_neighbours/3 runs the leg hybrid search runs" do
+  describe "semantic_neighbors/3 runs the leg hybrid search runs" do
     # The measurement behind the floor must see the rows the semantic leg
     # sees — the query's locale, published rows when asked — or it proposes
     # a floor from a distance the leg never computes.
@@ -236,13 +251,13 @@ defmodule KilnCMS.Search.SemanticSearchTest do
       fr = CMS.create_page!(%{title: "Bonjour", slug: shared, locale: "fr"}, actor: admin)
       KilnCMS.DataCase.drain_oban()
 
-      {:ok, default} = KilnCMS.Search.semantic_neighbours(:page, "Bonjour", actor: admin)
+      {:ok, default} = KilnCMS.Search.semantic_neighbors(:page, "Bonjour", actor: admin)
       assert Enum.map(default, & &1.id) |> Enum.member?(en.id)
       refute Enum.map(default, & &1.id) |> Enum.member?(fr.id)
       assert %{locale: "en"} = Enum.find(default, &(&1.id == en.id))
 
       {:ok, french} =
-        KilnCMS.Search.semantic_neighbours(:page, "Bonjour", actor: admin, locale: "fr")
+        KilnCMS.Search.semantic_neighbors(:page, "Bonjour", actor: admin, locale: "fr")
 
       assert [%{id: fr_id, distance: distance}] = french
       assert fr_id == fr.id
@@ -263,11 +278,11 @@ defmodule KilnCMS.Search.SemanticSearchTest do
       live = CMS.publish_page!(live, %{}, actor: admin)
       KilnCMS.DataCase.drain_oban()
 
-      {:ok, rows} = KilnCMS.Search.semantic_neighbours(:page, "Bonjour", published: true)
+      {:ok, rows} = KilnCMS.Search.semantic_neighbors(:page, "Bonjour", published: true)
       assert Enum.map(rows, & &1.id) == [live.id]
 
       {:ok, rows} =
-        KilnCMS.Search.semantic_neighbours(:page, "Bonjour", actor: admin, slug: draft.slug)
+        KilnCMS.Search.semantic_neighbors(:page, "Bonjour", actor: admin, slug: draft.slug)
 
       assert [%{id: draft_id, distance: distance}] = rows
       assert draft_id == draft.id
@@ -289,7 +304,7 @@ defmodule KilnCMS.Search.SemanticSearchTest do
       KilnCMS.DataCase.drain_oban()
 
       base = Ash.Query.filter(KilnCMS.CMS.Page, id == ^alpha.id)
-      {:ok, rows} = KilnCMS.Search.semantic_neighbours(base, "Beta", actor: admin)
+      {:ok, rows} = KilnCMS.Search.semantic_neighbors(base, "Beta", actor: admin)
       assert Enum.map(rows, & &1.id) == [alpha.id]
     end
   end

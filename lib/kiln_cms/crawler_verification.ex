@@ -119,7 +119,11 @@ defmodule KilnCMS.CrawlerVerification do
       vouch for, #3451): anyone can be delegated such a name and leave it
       lame. Written only while `resolver_failing?/1` is false, and read only
       while it is false: while this node's resolver is itself failing, the
-      silence says nothing about the network.
+      silence says nothing about the network. That check
+      does not hold back a lookup whose PTR query was answered, a forward
+      query a slow PTR answer starved included, unless the lookup was killed
+      at its deadline: its own PTR answer has just shown that the resolver
+      answers (#2840).
 
   Nothing else marks: not a lookup turned away by a cap or a busy slot (an
   attacker can spend those from other networks), not a forward error for
@@ -213,7 +217,10 @@ defmodule KilnCMS.CrawlerVerification do
   is down, so no claim can be checked, or the address's own reverse zone is
   silent, which its owner chooses. `resolver_failing?/1` tells them apart for
   `KilnCMS.Security.ScannerGuard` (#2588). It is `false` while some lookup got
-  an answer within `:health_window_ms` (1 min). Otherwise it starts one
+  an answer within `:health_window_ms` (1 min). An answered PTR query is an
+  answer, "no such record" included, whatever became of the forward queries
+  after it (#2840); a lookup killed at its deadline is not, even if only its
+  forward query was still running. With no such answer it starts one
   *canary* per window, a PTR query for `:canary_address` (`8.8.8.8`), whose
   reverse zone always answers; and answers what the last canary found,
   `false` until one has. The canary runs on a one-slot supervisor of its own,
@@ -279,9 +286,12 @@ defmodule KilnCMS.CrawlerVerification do
       among them) or `:other`.
 
   Two warnings are logged once per node: the first time the concurrency limit
-  turns a lookup away, and after `:error_warning_after` lookups in a row could
-  not reach an answer (a node with no DNS egress), naming
-  `KILN_CRAWLER_VERIFICATION=false`. An unanswered first-sighting question is
+  turns a lookup away, and after `:error_warning_after` lookups in a row got no
+  answer (a node with no DNS egress), naming
+  `KILN_CRAWLER_VERIFICATION=false`. "Answer" means what it does for
+  `resolver_failing?/1`, so a node whose PTR queries work and whose forward
+  queries all fail logs no warning, unless they run its lookups into the
+  deadline; its `:lookup` events show the errors either way. An unanswered first-sighting question is
   logged at `:error` at most once a minute per node (see "List-only
   evidence").
   """
@@ -398,6 +408,8 @@ defmodule KilnCMS.CrawlerVerification do
       no trusted proxy vouches for (`KilnCMSWeb.Plugs.ClientIp.untrusted_forwarding?/1`),
       so `ip` may be a proxy's. Answers `{:unverified, :not_public}`.
     * `:task_supervisor`: where lookups run (a test seam).
+    * `:window_index`: reads the current rate-limit window, in place of
+      `KilnCMSWeb.RateLimit.window_index/1` (a test seam).
     * `:ranges`: options for `KilnCMS.CrawlerVerification.Ranges.lookup/3`
       (a test seam).
   """
@@ -916,11 +928,25 @@ defmodule KilnCMS.CrawlerVerification do
         {:unverified, :pending}
 
       {:ok, claim} ->
-        case within_caps(ip, config) do
+        case within_caps_or_release(ip, claim, config) do
           {:ok, charged} -> start_or_refund(engine, ip, claim, charged, config)
           {:skipped, reason} -> turn_away(engine, claim, reason)
         end
     end
+  end
+
+  # A rate limiter that raises (its table gone, a counter row in a shape it
+  # cannot update) starts no lookup, so nothing else would release the claim,
+  # and the address would answer `:pending` until the claim lapsed (#2840).
+  # The failure goes on to `guarded_check/3`, which answers `:skipped`. What
+  # was charged before it stays charged: a limiter that just raised is not
+  # asked to refund.
+  defp within_caps_or_release(ip, claim, config) do
+    within_caps(ip, config)
+  catch
+    kind, reason ->
+      InFlight.release(claim)
+      :erlang.raise(kind, reason, __STACKTRACE__)
   end
 
   # A lookup that could not start gives back what it charged (#2588), or a
@@ -958,7 +984,8 @@ defmodule KilnCMS.CrawlerVerification do
     window = config[:rate_window_ms]
     scope = config[:rate_scope]
     keys = for {key, limit} <- caps(ip, config), do: {"#{scope}:#{key}", limit}
-    index = RateLimit.window_index(window)
+    window_index = Keyword.get(config, :window_index, &RateLimit.window_index/1)
+    index = window_index.(window)
 
     result =
       Enum.reduce_while(keys, {:ok, []}, fn {key, limit}, {:ok, charged} ->
@@ -970,7 +997,7 @@ defmodule KilnCMS.CrawlerVerification do
 
     case result do
       {:ok, charged} ->
-        if RateLimit.window_index(window) == index,
+        if window_index.(window) == index,
           do: {:ok, {index, charged}},
           else: {:ok, {index, []}}
 
@@ -1223,7 +1250,9 @@ defmodule KilnCMS.CrawlerVerification do
   defp ttl({:ptr, _rejected}, config), do: config[:rejected_ttl_ms]
 
   # Count lookups in a row that got no answer at all; any answer resets it
-  # and is the resolver-health signal `resolver_failing?/1` reads.
+  # and is the resolver-health signal `resolver_failing?/1` reads. Runs before
+  # `mark_network/3`, so a lookup whose PTR query was answered vouches for the
+  # resolver when its own `/64`'s mark is decided (#2840, ADR 0086).
   defp note_outcome(stored, config) do
     if unanswered?(stored) do
       count = InFlight.bump(:consecutive_errors)
@@ -1257,10 +1286,12 @@ defmodule KilnCMS.CrawlerVerification do
   # the one reader, is on. A `:forward_error` for a documented crawl host is
   # the engine's zone, not the address's (#2588), and marks nothing; one for
   # any other host under the engine's suffix arrives here as `:error`
-  # (`mark_status/3`, #3451). Silence while this node's resolver
-  # is failing says nothing about the network, so it marks nothing either:
-  # otherwise an outage would leave every crawler `/64` it touched marked for
-  # the hour after recovery. A verified result is the engine's own DNS
+  # (`mark_status/3`, #3451). An unanswered PTR query while this node's
+  # resolver is failing says nothing about the network, so it marks nothing
+  # either: otherwise an outage would leave every crawler `/64` it touched
+  # marked for the hour after recovery. A lookup whose PTR query was answered,
+  # and that was not killed at its deadline, is past that check by its own
+  # answer (#2840). A verified result is the engine's own DNS
   # vouching for the address, which no claimant can forge, so it clears a
   # `:silent` mark on its `/64` (a transient timeout), never a `:failed` one.
   defp mark_network(ip, {:unverified, :failed}, config), do: mark_if_guarded(ip, :failed, config)
@@ -1370,8 +1401,10 @@ defmodule KilnCMS.CrawlerVerification do
     end
   end
 
+  # Only a lookup whose PTR query got no answer, or one killed at its deadline.
+  # A `{:ptr, _}` result is an answer even when every forward query failed: the
+  # resolver spoke, and the silence is in the zone the name belongs to (#2840).
   defp unanswered?({:error, _reason}), do: true
-  defp unanswered?({:ptr, %{confirmed: [], errors: [_ | _]}}), do: true
   defp unanswered?(_answered), do: false
 
   defp emit_lookup(engine, verdict, duration) do

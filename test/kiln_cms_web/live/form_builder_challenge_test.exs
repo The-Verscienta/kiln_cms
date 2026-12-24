@@ -114,6 +114,62 @@ defmodule KilnCMSWeb.FormBuilderChallengeTest do
     assert CMS.get_form!(form.id, authorize?: false).challenge == :off
   end
 
+  describe "a site's own settings (#2505)" do
+    defp site_settings!(admin, attrs) do
+      org_id = KilnCMS.Accounts.default_org_id()
+      on_exit(fn -> KilnCMS.Cache.bust_site_challenge(org_id) end)
+      CMS.save_site_challenge_settings!(attrs, actor: admin, tenant: org_id)
+    end
+
+    @own_keys %{provider: "turnstile", site_key: "own", secret_key: "own-secret"}
+
+    test "say why the check isn't available, and where to change it", %{conn: conn} do
+      enable!(provider: nil, site_key: nil)
+      admin = admin()
+      form = KilnCMS.FormFixtures.form!(%{}, actor: admin)
+
+      lv = open(conn, admin, form)
+      assert has_element?(lv, "#gf-challenge[disabled]")
+      assert render(lv) =~ "No human-verification provider is set up."
+      assert has_element?(lv, ~s(#gf-challenge-settings[href="/editor/human-verification"]))
+
+      row = site_settings!(admin, %{mode: :off})
+      assert render(open(conn, admin, form)) =~ "turned off for every form on this site"
+
+      CMS.update_site_challenge_settings!(row, Map.put(@own_keys, :mode, :inherit),
+        actor: admin,
+        tenant: row.org_id
+      )
+
+      lv = open(conn, admin, form)
+      refute has_element?(lv, "#gf-challenge[disabled]")
+      assert save_general(lv, form, %{challenge: "always"}) =~ "Saved."
+    end
+
+    test "that can't be used are called out on the Entries tab", %{conn: conn} do
+      enable!()
+      admin = admin()
+      form = KilnCMS.FormFixtures.form!(%{challenge: :always}, actor: admin)
+      site_settings!(admin, @own_keys)
+
+      entries = fn ->
+        lv = open(conn, admin, form)
+        lv |> element(~s(#form-builder-tabs button[phx-value-tab="entries"])) |> render_click()
+        lv
+      end
+
+      refute has_element?(entries.(), "#entries-challenge-broken")
+
+      KilnCMS.Repo.query!("UPDATE site_challenge_settings SET secret_encrypted = '\\x00'")
+
+      assert has_element?(
+               entries.(),
+               "#entries-challenge-broken a",
+               "Human verification settings"
+             )
+    end
+  end
+
   test "each entry shows what the check decided", %{conn: conn} do
     enable!()
     admin = admin()

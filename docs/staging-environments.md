@@ -86,7 +86,7 @@ so that nothing on the clone does so later on production's behalf.
 | **Security log** | purged (`security_events_purged`) | Raw IP addresses, user agents and email snapshots of production's sign-ins: personal data a clone must not carry. See [the security log](security-events.md#privacy-ip-addresses-erasure-and-staging). |
 | **Instance security log** | purged (`instance_security_events_purged`) | The same columns for events about the installation: platform admins' addresses and IPs. See [the instance log](security-events.md#the-instance-log). |
 | **Security alert dispatches** | purged (`security_alert_dispatches_purged`) | A [security alert](security-alerts.md) still to be sent would mail and notify production's admins from the clone, about production events. |
-| **Paid memberships** | scrubbed (`memberships_scrubbed`) | Provider customer/subscription ids nulled and the status set to canceled. **Scrubbed, not deleted**: `billing_membership_events` references them, and the entitlement trail should stay referentially intact — the same audit-retention decision as content history. What must go is the live external reference. |
+| **Paid memberships** | scrubbed (`memberships_scrubbed`) | Provider customer/subscription ids nulled, the staff note cleared and the status set to canceled, for accounts erased before the scrub too, complimentary memberships included. **Scrubbed, not deleted**: `billing_membership_events` references them, and the entitlement trail should stay referentially intact — the same audit-retention decision as content history. What must go is the live external reference. |
 | **Membership tiers** | deactivated (`tiers_deactivated`) | The catalog shape keeps staging useful; the price pointer is replaced with a per-row tombstone so nothing in the clone can bill a real account. (Per-row because `provider_price_id` is `NOT NULL` with a per-org unique index.) |
 | **Queued jobs** | purged, every state (`oban_jobs_purged`) | A cloned job is production's work: its args carry recipients, message bodies, form data and outbound URLs, and running it on the clone would mail, notify or call out on production's behalf. Deleted rather than canceled, because a canceled job keeps its args. Purged first, before anything else runs, and again last, for any job the scrub's own work queued. `scripts/staging.sh up` doesn't copy the rows in the first place. |
 | **Newsletter subscribers** | purged (`newsletter_subscribers_purged`) | Readers' addresses and names, with live confirm and unsubscribe tokens. |
@@ -104,14 +104,18 @@ so that nothing on the clone does so later on production's behalf.
 | **Social accounts** | deactivated (`social_accounts_deactivated`) | Switched off and their stored credential removed, so the clone cannot post as production. Not deleted, because deleting an account deletes its post history with it. |
 | **Automation rules** | deactivated (`automation_rules_disabled`) | Every rule is switched off, and a `send_email` rule loses its `to` address, a production inbox. The rules stay so you can see them. |
 | **Unfinished media processing** | cleared (`media_derivations_cleared`) | A media item still waiting for its poster, duration or variants no longer asks for them, so the clone doesn't redo production's work. The items and their files stay. |
+| **Comments** | scrubbed (`comment_bodies_redacted`) | Staff free text can name anyone. Each body, including one automation wrote, becomes `[removed by the staging scrub]`. The threads, their replies and their resolved state stay (#2976). |
+| **Task notes** | scrubbed (`task_notes_redacted`) | The same placeholder replaces each note. A task without a note stays without one, and the task keeps its status and due date (#2976). |
+| **Content consents** | scrubbed (`content_consents_cleared`) | The `grantor`, who gave the consent, and the note are cleared. The record, its kind, its date and its `reference` stay, so content cleared on production still passes the [publish gate](editorial-consent.md#the-publish-gate) on the clone (#2976). |
 | **Storage profiles** (a site's own object storage) | scrubbed (`storage_credentials_scrubbed`) | Each profile's access key id becomes `scrubbed` and its encrypted secret is emptied, so nothing on the clone can write to, read through or delete from production's buckets, even with production's `SECRET_KEY_BASE`. The endpoint, bucket and public URL stay: the files production uploaded keep loading from there (#2973, [Media on a scrubbed clone](#media-on-a-scrubbed-clone)). |
 | **Site storage settings** | deactivated (`site_storages_disabled`) | Each site's own object storage is switched off, so new uploads go to the staging host's storage until you give staging a bucket of its own (#2973). |
-| **Content-signing key** | purged (`provenance_key_removed`) | The generated provenance key is production's signing identity. The scrub deletes it and queues a job that generates the clone's own once the staging application runs it, under staging's own `SECRET_KEY_BASE`, with no one having to press anything. Staging then signs versions, anchors and manifests as itself: nothing it signs verifies against production's public key (#2974). A key **mounted** in the environment (`KILN_PROVENANCE_PRIVATE_KEY`, `KILN_PROVENANCE_KEY_FILE`) wins over the database and is out of the scrub's reach: never give the staging application production's ([Serving the clone](#serving-the-clone)). The scrub prints a warning when one resolves where it runs. |
+| **Content-signing key** | purged (`provenance_key_removed`) | The generated provenance key is production's signing identity. The scrub deletes it and, on every run while provenance is on, queues a job that generates the clone's own once the staging application runs it, under staging's own `SECRET_KEY_BASE`, with no one having to press anything. Staging then signs versions, anchors and manifests as itself: nothing it signs verifies against production's public key (#2974). A key **mounted** in the environment (`KILN_PROVENANCE_PRIVATE_KEY`, `KILN_PROVENANCE_KEY_FILE`) wins over the database and is out of the scrub's reach: never give the staging application production's ([Serving the clone](#serving-the-clone)). The scrub prints a warning when one resolves where it runs. |
 | **Per-site mail relays** | purged (`mail_relays_purged`) | Production's relay host, username, encrypted password and From address. A site with no row falls back to the staging host's own mail configuration, as the mail settings purge does. |
 | **Per-site SSO providers** | purged (`sso_providers_purged`) | Production's identity provider (issuer, client id) and its encrypted client secret. |
 | **IndexNow settings** | purged (`index_now_settings_purged`) | Each site's IndexNow key is production's identity with the search engines. Without the row IndexNow is off on the clone; a site that turns it on there gets a key of its own. |
 | **IndexNow queue** | purged (`index_now_pending_purged`) | Production's URLs waiting to be submitted. |
 | **Per-site AI providers** | purged (`ai_providers_purged`) | Production's AI provider, base URL and encrypted API key. |
+| **Per-site human-verification settings** | purged (`challenge_settings_purged`) | Production's provider account: the site key and encrypted secret key a site uses for its own forms, whose provider would refuse the staging host anyway. Without the row, a site's forms use the staging host's own `CHALLENGE_*`, or ask for nothing if it has none. |
 | **Per-site Meilisearch settings** | purged (`meilisearch_sites_purged`) | Production's Meilisearch URL, index name and encrypted API key: the clone must not write into production's index. |
 | **Rate-limit counters** | purged (`throttle_counters_purged`) | Keyed on client addresses and account keys from production traffic, each stored as an HMAC under a key derived from production's `SECRET_KEY_BASE` (#3501). A clone that runs its own secret can neither read them back nor match them, so they would only sit there; anyone given production's secret could test guesses against them. |
 | **Crawler first sightings** | purged (`crawler_sightings_purged`) | When the 404 guard first saw a crawler claim from outside a published list (#2852), keyed on client addresses from production traffic, stored as HMACs keyed from production's `SECRET_KEY_BASE` like the rate-limit counters. |
@@ -154,8 +158,8 @@ from production:
   endpoint, beside production's own. Leave `KILN_GOVERNANCE_WITNESS` unset (or `none`)
   on staging, or point it at a staging sink.
 
-**Staging's signing key.** When the scrub removes production's generated key, it queues
-one job (`KilnCMS.Provenance.GenerateKeyWorker`) as its very last step. The staging
+**Staging's signing key.** While provenance is on, the scrub queues one job
+(`KilnCMS.Provenance.GenerateKeyWorker`) as its very last step, on a re-run too. The staging
 application runs it from its own queue once it boots and generates a key sealed under
 staging's `SECRET_KEY_BASE`. The scrub can't generate that key itself: it may run with
 production's `SECRET_KEY_BASE` (a release `eval` on the production host), and a key
@@ -212,9 +216,14 @@ A scrubbed clone still holds a few things to know about before you share it:
   production address that is neither listed nor the clone's main address
   isn't used, and visitors see the success message. Before testing, change or
   clear redirects that go to live sites, and remove those sites from the list.
-- **Free text written by staff.** Comment bodies, task notes and the `grantor` of a
-  content consent are kept with the content they belong to. The accounts that wrote
-  them are anonymized, but a name or address typed into the text is not.
+- **Consent references.** Comment bodies, task notes, and who granted a content
+  consent are removed, but each consent keeps its `reference`: the ticket id, URL or
+  document name your team typed in. Check these if your team puts names in them.
+- **Other free text written by staff.** Notes in the membership history, notes on IP
+  block rules, reasons on federation blocks, release descriptions, change notes in the
+  version history, and an automation rule's description and templates are kept as they
+  were typed. The accounts that wrote them are anonymized, but a name or
+  address in the text is not.
 - **Plugin tables a plugin keeps.** A plugin's `{:keep, …}` entries, and its content
   tables, stay as production had them ([Plugin tables](#plugin-tables)).
 
@@ -313,6 +322,12 @@ sharing a clone.
 > that erasing a real member in **production** doesn't cancel their subscription
 > either; do that in the provider's dashboard. See
 > *Erasure (GDPR Art. 17) — anonymization* in [data flows](data-flows.md).
+
+> **If the scrub stops while anonymizing accounts,** one account's erasure failed.
+> The log line before the error (`billing anonymize_membership failed for org <id>`,
+> for example) names the step and the site. The clone is only partly scrubbed: do not
+> share it. Fix the cause and run the scrub again; accounts already anonymized are
+> skipped.
 
 ### Preview tokens need no scrub
 
@@ -639,13 +654,15 @@ the gaps the *data* carries — the *config* is already inert:
   encrypted by `KilnCMS.Keys.Vault` under a key derived from `SECRET_KEY_BASE`: the DKIM
   private key and the payment provider's API and webhook keys, each site's mail relay
   password, SSO client secret, storage secret key, AI provider and Meilisearch API keys,
-  and push (VAPID) private key, webhook signing secrets, each site's ActivityPub key,
+  human-verification secret key, and push (VAPID) private key, webhook signing secrets,
+  each site's ActivityPub key,
   the instance's content-signing key (provenance), social account credentials, and
   every account's authenticator-app (TOTP) secret. A
   clone with its own `SECRET_KEY_BASE` cannot decrypt any of them, as long as
   `PREVIOUS_SECRET_KEY_BASE` is not production's: leave it unset on staging. The scrub
   also deletes the DKIM key, the billing keys (before anything else), each site's
   ActivityPub key, VAPID keys, mail relay, SSO and AI provider and Meilisearch settings,
+  human-verification settings,
   each site's storage credentials, the generated content-signing key, and social account
   credentials outright, and clears every account's authenticator
   app, recovery codes and passkeys as it anonymizes the account (`KilnCMS.Accounts.Changes.AnonymizeUser`).

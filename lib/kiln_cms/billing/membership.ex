@@ -310,11 +310,16 @@ defmodule KilnCMS.Billing.Membership do
     update :anonymize do
       accept []
       require_atomic? false
+
+      # Before the status change, which it asks about: a membership already
+      # canceled keeps the date it ended, as `RecordTransition` keeps it.
+      change set_attribute(:canceled_at, &DateTime.utc_now/0),
+        where: [attribute_does_not_equal(:status, :canceled)]
+
       change set_attribute(:status, :canceled)
       change set_attribute(:provider_customer_id, nil)
       change set_attribute(:provider_subscription_id, nil)
       change set_attribute(:note, nil)
-      change set_attribute(:canceled_at, &DateTime.utc_now/0)
     end
 
     read :for_user do

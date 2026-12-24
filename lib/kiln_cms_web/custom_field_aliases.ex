@@ -11,6 +11,12 @@ defmodule KilnCMSWeb.CustomFieldAliases do
   runs earlier — as the router's `before_dispatch` — and rewrites
   `conn.query_params` so the name arrives where the engine reads it.
 
+  It also reads the indexed form of `custom_where` (#2912):
+  `custom_where[0][name]=price&custom_where[1][name]=color` decodes to a map
+  keyed by position, and `ash_json_api` checks the raw query parameters against
+  the argument's array schema before it casts anything, so the map has to become
+  a list here.
+
   It is **purely lexical**. It reads no registry, checks no tier and parses no
   Entry scope: whether a field exists, and whether the caller may see it, stays
   the preparation's decision alone. So a private field and an unknown one reach
@@ -21,10 +27,17 @@ defmodule KilnCMSWeb.CustomFieldAliases do
 
   ## Rules
 
-    * Acts on a matched `:index` route only, and each half separately: `filter`
-      when the action declares a `:custom_filter` argument, `sort` when it
-      declares `:custom_sort`. Anything else (get-by-id, relationship routes,
-      writes) is untouched.
+    * `filter` and `sort` are rewritten on a matched `:index` route only, and
+      each separately: `filter` when the action declares a `:custom_filter`
+      argument, `sort` when it declares `:custom_sort`. Anything else
+      (get-by-id, relationship routes, writes) keeps both as written.
+    * `custom_where` is rewritten on every route whose action declares a
+      `:custom_where` argument, get-by-id included. A map whose keys are all
+      integers becomes the list of its values in numeric order (`2` before
+      `10`), gaps ignored. Any other key leaves the parameter as written (a
+      native 400); that includes the blank key Plug gives `custom_where[][…]`
+      followed by `custom_where[0][…]`. The other order can't be seen here:
+      Plug keeps the `[]` entry alone. What the list holds is not looked at.
     * A **built-in** name always wins and keeps its meaning. For `filter[x]` that
       is a public attribute, calculation, aggregate or relationship (or
       `and` / `or` / `not`); for `sort=x` a public attribute, calculation or
@@ -68,7 +81,7 @@ defmodule KilnCMSWeb.CustomFieldAliases do
   through.
   """
   @spec call(Plug.Conn.t(), term()) :: Plug.Conn.t()
-  def call(conn, %{resource: resource, route: %{type: :index} = route}) do
+  def call(conn, %{resource: resource, route: route}) do
     %{conn | query_params: rewrite(conn.query_params, resource, route)}
   end
 
@@ -76,18 +89,27 @@ defmodule KilnCMSWeb.CustomFieldAliases do
 
   @doc """
   The query parameters with custom-field names in `filter` / `sort` moved to
-  `custom_filter` / `custom_sort`, per the module doc. Pure.
+  `custom_filter` / `custom_sort`, and an indexed `custom_where` turned into a
+  list, per the module doc. Pure.
   """
   @spec rewrite(map(), module(), map()) :: map()
-  def rewrite(query_params, resource, %{type: :index} = route) when is_map(query_params) do
+  def rewrite(query_params, resource, route) when is_map(query_params) do
     action = Ash.Resource.Info.action(resource, route.action)
 
     query_params
+    |> rewrite_where(action)
+    |> rewrite_names(resource, route, action)
+  end
+
+  def rewrite(query_params, _resource, _route), do: query_params
+
+  defp rewrite_names(params, resource, %{type: :index} = route, action) do
+    params
     |> rewrite_filter(resource, route, action)
     |> rewrite_sort(resource, route, action)
   end
 
-  def rewrite(query_params, _resource, _route), do: query_params
+  defp rewrite_names(params, _resource, _route, _action), do: params
 
   @doc """
   Whether `name` is a built-in `filter[...]` head on `resource`: a public
@@ -120,6 +142,19 @@ defmodule KilnCMSWeb.CustomFieldAliases do
       do: :builtin,
       else: :custom
   end
+
+  # --- custom_where (#2912) -----------------------------------------------------
+
+  defp rewrite_where(%{"custom_where" => where} = params, action) when is_map(where) do
+    with true <- has_argument?(action, :custom_where),
+         {:ok, conditions} <- by_position(where) do
+      %{params | "custom_where" => conditions}
+    else
+      _ -> params
+    end
+  end
+
+  defp rewrite_where(params, _action), do: params
 
   # --- filter -------------------------------------------------------------------
 
@@ -247,22 +282,7 @@ defmodule KilnCMSWeb.CustomFieldAliases do
     do: if(value != [] and Enum.all?(value, &is_map/1), do: {:ok, value}, else: :error)
 
   defp group_members(name, value) when name in ["or", "and"] and is_map(value) do
-    ordered =
-      Enum.map(value, fn {key, member} ->
-        case Integer.parse(to_string(key)) do
-          {position, ""} -> {position, member}
-          _ -> :error
-        end
-      end)
-
-    if :error in ordered or ordered == [] do
-      :error
-    else
-      ordered
-      |> Enum.sort_by(&elem(&1, 0))
-      |> Enum.map(&elem(&1, 1))
-      |> then(&group_members(name, &1))
-    end
+    with {:ok, members} <- by_position(value), do: group_members(name, members)
   end
 
   defp group_members(_name, _value), do: :error
@@ -414,6 +434,22 @@ defmodule KilnCMSWeb.CustomFieldAliases do
   defp join_tokens(tokens), do: Enum.join(tokens, ",")
 
   # --- shared -------------------------------------------------------------------
+
+  # The values of a position-keyed map (`x[0]=…&x[1]=…`) in numeric order, or
+  # `:error` when a key is not an integer. Gaps are fine.
+  defp by_position(map) do
+    ordered =
+      Enum.map(map, fn {key, value} ->
+        case Integer.parse(to_string(key)) do
+          {position, ""} -> {position, value}
+          _ -> :error
+        end
+      end)
+
+    if :error in ordered or ordered == [],
+      do: :error,
+      else: {:ok, ordered |> Enum.sort_by(&elem(&1, 0)) |> Enum.map(&elem(&1, 1))}
+  end
 
   defp put_or_delete(params, key, empty) when empty in [nil, %{}], do: Map.delete(params, key)
   defp put_or_delete(params, key, value), do: Map.put(params, key, value)

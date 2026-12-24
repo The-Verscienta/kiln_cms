@@ -236,8 +236,8 @@ Never counted, so a person or a service is not blocked by mistake:
     answers other lookups, the silence is the address's own reverse zone,
     which a scanner can leave silent on purpose, so its misses count. To
     tell the two apart, when the guard meets such a claim and no lookup on
-    this node has had an answer in the last minute, the node sends one PTR
-    query for `8.8.8.8`, never a visitor's address, at most once a minute;
+    this node has had its reverse query answered in the last minute, the node sends
+    one PTR query for `8.8.8.8`, never a visitor's address, at most once a minute;
     if that goes unanswered too, the resolver is failing and the exemption
     stays. Until such a query has found the resolver
     failing, misses count. [ADR 0054](decisions/0054-in-crawler-verification-a-silence-the-claimant-controls-counts-against-it-and-one-the-vendor-controls-does-not.md) records why.
@@ -246,7 +246,9 @@ Never counted, so a person or a service is not blocked by mistake:
     the claim keeps the exemption, even in a marked `/64`. That silence is in
     the engine's zone, which the address's owner does not control. (A forward
     query cut short because the lookup ran out of time is read like an
-    unanswered PTR query, above.) The crawl hosts are names under
+    unanswered PTR query, above. If the slow reverse answer did arrive, it is
+    evidence that the resolver works, so the claim usually counts for the
+    minute after its lookup, #2840.) The crawl hosts are names under
     `spider.yandex.com` (Yandex), under `crawl.baidu.com` or `crawl.baidu.jp`
     (Baidu), and `fulltextrobot-<label>.seznam.cz` (Seznam, a single label
     before `seznam.cz`). For Google, Bing, Apple and Mojeek they are any name that
@@ -254,7 +256,9 @@ Never counted, so a person or a service is not blocked by mistake:
   - **No answer to the forward query for any other name under the engine's
     domain** (`host.yandex.net`, say): read like an unanswered PTR query,
     above (#3451). Its misses count unless this node's resolver is itself
-    failing. Yandex's, Baidu's and Seznam's domains hold far more than their
+    failing. The answer to its own reverse query is evidence that the resolver
+    works, so they count for at least the minute after the lookup (#2840).
+    Yandex's, Baidu's and Seznam's domains hold far more than their
     crawlers, so someone else can be delegated a name there and leave it
     unanswered on purpose. The name is only used to read a lookup that got no
     answer: one that resolves back to the address is verified and exempt
@@ -273,7 +277,12 @@ Never counted, so a person or a service is not blocked by mistake:
   A claim DNS has verified stays exempt in a marked `/64`. A verified lookup clears a mark left by an unanswered
   query, so one timeout for a real crawler does not outlast its next
   verified address; a mark left by a proven-false claim stays until it
-  expires. A lookup that could not start (the node is busy, the network
+  expires. A lookup whose reverse query was answered, and whose forward query
+  got no answer for a name that is not a documented crawl host or was cut
+  short by a slow reverse answer, marks even if the node had taken its
+  resolver to be failing: the reverse answer shows it works (#2840). One that
+  hits the 3-second deadline does not count as answered. A lookup that could not start (the
+  node is busy, the network
   used its lookup budget) marks nothing. Each node keeps its own marks, and
   only while the guard is on; IPv4 addresses have no marks. The hour is
   `:network_mark_ttl_ms` in `config :kiln_cms, KilnCMS.CrawlerVerification`
@@ -424,12 +433,12 @@ expire (see
 |---|---|
 | Nothing is ever blocked | The variable is not set, or is set to a value Kiln did not recognize (a warning on stderr names it). Or the site is behind a proxy with no `TRUSTED_PROXIES`, or your test client is on a private network. |
 | A visitor reports an empty `403` | Their address tripped the limit (a crawler gone wrong, a link checker, a browser extension, a shared address, or a page elsewhere that makes browsers request missing paths; see [How a visitor can end up blocked](#how-a-visitor-can-end-up-blocked)). Find the rule on `/editor/ip-blocks` by its note and **Remove** it, or wait for the expiry. Consider raising `KILN_SCANNER_BLOCKING_THRESHOLD`. |
-| A search engine's address is blocked (most often Baiduspider or YandexBot) | Its claim was proven false, or its reverse zone was slow to answer while this node's resolver answered others, so its misses counted (#2588). Check the address against [Verified search engines](bot-budgets.md#verified-search-engines); if it is the engine's, **Remove** the rule or wait for the expiry. |
-| A YandexBot, Baiduspider or SeznamBot address is blocked during that engine's DNS outage | Its PTR name is not one of the engine's documented crawl hosts, and the name's forward query got no answer while this node's resolver answered others, so its misses counted (#3451). Over IPv6 the first such lookup also marks the `/64`, so unproven claims from its other addresses count too. Once the engine's zone answers again, check the address as in [Verified search engines](bot-budgets.md#verified-search-engines); if it is the engine's, **Remove** the rule or wait for the expiry. Kiln retries a lookup that got no answer after 5 minutes; the one that verifies the address exempts it and clears the mark, unless an address in the `/64` was proven false. If the engine has renamed its crawl hosts, report it: the list is in Kiln's code, not a setting. |
+| A search engine's address is blocked (most often Baiduspider or YandexBot) | Its claim was proven false, or its reverse zone gave no answer while this node's resolver answered others (#2588), or answered too slowly to leave time for the forward query (#2840), so its misses counted. Check the address against [Verified search engines](bot-budgets.md#verified-search-engines); if it is the engine's, **Remove** the rule or wait for the expiry. |
+| A YandexBot, Baiduspider or SeznamBot address is blocked during that engine's DNS outage | Its PTR name is not one of the engine's documented crawl hosts, and the name's forward query got no answer, so its misses counted (#3451). The same happens when it is this node's own forward (A and AAAA) lookups that fail while its reverse ones are answered (#2840); check them as in [Check that a node can verify crawlers](bot-budgets.md#check-that-a-node-can-verify-crawlers). Over IPv6 the first such lookup also marks the `/64`, so unproven claims from its other addresses count too. Once the engine's zone answers again, check the address as in [Verified search engines](bot-budgets.md#verified-search-engines); if it is the engine's, **Remove** the rule or wait for the expiry. Kiln retries a lookup that got no answer after 5 minutes; the one that verifies the address exempts it and clears the mark, unless an address in the `/64` was proven false. If the engine has renamed its crawl hosts, report it: the list is in Kiln's code, not a setting. |
 | A DuckDuckBot IPv4 address is blocked | One of three things: it was still outside DuckDuckGo's published list in a fetch made at least a day after its first miss here (#2852); this node had no list that could answer (never fetched, stale, turned off with `KILN_CRAWLER_RANGES=false`, or holding no IPv4 range) and the address sent more than twice the threshold of DuckDuckBot misses in one window, fewer if it also sent other misses (#3503); or it asked for bait paths. Check the address against [duckduckbot.json](https://duckduckgo.com/duckduckbot.json), and what the node holds with `Ranges.status()` ([step 5](bot-budgets.md#check-that-a-node-can-verify-crawlers)). If DuckDuckGo's list names the address, it is verified once a node has fetched that list; **Remove** the rule or wait for the expiry. If it does not, the claim is most likely spoofed. |
 | A DuckDuckBot IPv6 range is blocked | The `/64` sent more than twice the threshold of DuckDuckBot misses in one window (fewer if it also sent other misses), or another address in it recently failed a lookup (#3450, #2838). DuckDuckGo publishes no IPv6 crawler addresses, so nothing can verify the claim. **Remove** the rule or wait for the expiry if you know the range. |
 | A log error `Crawler sighting store unavailable (…)` | The database did not answer the 404 guard's question about when it first saw a DuckDuckBot address outside the list: an outage, or the `crawler_sightings` table missing because the migration has not run. Logged at most once a minute per server. Until it answers, such claims are not counted except where a server already holds the sighting. Run the migrations (`mix ash.migrate`; in a release, `bin/migrate`) or restore the database. The metric `kiln_cms_crawler_verification_sighting_unavailable_count` counts each unanswered question. |
-| An IPv6 crawler's new addresses are counted | Another address in the same `/64` failed its lookup in the last hour, or, while this node's resolver worked, got no answer to its reverse query (#2838) or to the forward query for a name that is not a documented crawl host (#3451). The crawler's verified addresses stay exempt; only its requests from addresses DNS has not verified yet count. On a `/64` shared with others (a hosting provider's), that may be another customer's doing. If the blocked range is the engine's, **Remove** the rule or wait for the expiry; the mark itself expires an hour after the last failed or unanswered lookup in the `/64`. |
+| An IPv6 crawler's new addresses are counted | Another address in the same `/64` failed its lookup in the last hour, or got no answer to its reverse query while this node's resolver worked (#2838), or got no answer to the forward query for a name that is not a documented crawl host (#3451) or after a reverse answer too slow to leave it time. The crawler's verified addresses stay exempt; only its requests from addresses DNS has not verified yet count. On a `/64` shared with others (a hosting provider's), that may be another customer's doing. If the blocked range is the engine's, **Remove** the rule or wait for the expiry; the mark itself expires an hour after the last failed or unanswered lookup in the `/64`. |
 | An address you expected is not blocked | It is exempt (see above), the trip was skipped (cap, recent sign-in) and the window has not rolled over, or the count straddled two windows. |
 | A warning `ScannerGuard: block skipped, at the automatic rule cap` | 300 automatic rules are active on the site. Wait for expiry, remove rules, or raise `max_auto_rules`. |
 | A warning `ScannerGuard: block skipped, could not store the rule` | The rule could not be saved (a database fault, or the range was refused). The request was served normally. |
