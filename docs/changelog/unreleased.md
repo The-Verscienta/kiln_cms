@@ -105,3 +105,16 @@ carries the reasoning.
 <a id="canceled-mail-job-stays-canceled"></a>
 
 - **A canceled old mail job stays canceled (#3888).** A mail job in an old shape is canceled, and its private keys are dropped before Oban records the cancel. If the node was lost in between, the job ran again without its data and was completed, so the unsent mail left no trace. The cancel now also marks the row `"unsent": true`, and a run that finds the marker cancels again. This covers form notification and autoresponder jobs too.
+
+<a id="held-uploads-survive-storage-outage"></a>
+
+- **A held video or audio upload survives a storage outage (#3990).** With `KILN_AV_STRIP_MODE=deferred`, an upload is held privately until its metadata is stripped. If storage was away while the strip ran, the strip gave up within minutes, and the upload was deleted once it was 24 hours old.
+  - **It is tried again.** The hourly media sweep (`KILN_MEDIA_DERIVE_SWEEP_CRON`) asks for the strip again while the upload's private store answers. This includes uploads already held when you upgrade.
+  - **What still deletes one.** `KILN_MEDIA_QUARANTINE_MAX_AGE_HOURS` is now a minimum age. Past it, an upload is deleted only when storage confirms its file is gone, or when its strip failed 5 times while storage was answering. A strip that refuses a file still deletes it at once.
+  - **What you see.** While uploads wait, the reaper logs "Keeping (n) quarantined upload(s) in …" with the reason on every run. [What each reason means](../media-pipeline.md#a-held-upload-whose-strip-ran-out-of-attempts).
+  - **Some uploads now stay until you delete them.** If storage can't confirm that a file is gone, the item stays: for example with S3 credentials that lack `s3:ListBucket`, or on local storage when the private directory holds no older file.
+  - **With the sweep off,** no strip is tried again, and only uploads whose file is gone are deleted.
+  - **API.** `POST …/uploads/complete` answers `503 storage_unavailable` instead of `422 not_uploaded` when the store's bucket is missing. The token isn't spent, so retry the same call.
+  - **Staging.** A scrubbed clone drops its held uploads without touching their files.
+  - **Rolling back.** Earlier releases delete every held upload past the maximum age. If uploads are waiting, set `KILN_MEDIA_QUARANTINE_REAPER_CRON=false` before you roll back.
+  - No migration and no new setting.

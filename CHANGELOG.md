@@ -123,6 +123,9 @@ Every summary line below that was shortened links to its own entry there.
 - **An old mail job canceled just as its node was lost can no longer run again and be recorded as completed.**
   It is canceled again, so the unsent mail stays listed.
   ([#3888](https://github.com/The-Verscienta/kiln_cms/issues/3888) · [long form](docs/changelog/unreleased.md#canceled-mail-job-stays-canceled))
+- **A held video or audio upload survives a storage outage.**
+  With `KILN_AV_STRIP_MODE=deferred`, one whose metadata strip failed because storage was away was deleted after 24 hours. It now waits and is tried again.
+  ([#3990](https://github.com/The-Verscienta/kiln_cms/issues/3990) · [long form](docs/changelog/unreleased.md#held-uploads-survive-storage-outage))
 
 ## [1.18.1] - 2026-12-23
 
