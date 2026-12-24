@@ -190,6 +190,8 @@ test.describe("a focused input across another editor's save", () => {
       page.once("dialog", dialog => dialog.accept());
       await page.getByRole("button", {name: "Reload latest"}).click();
       await expect(page.locator("#edit-conflict")).toHaveCount(0);
+      // Nor the message that came with it, back at the top right (#4025).
+      await expect(page.locator("#flash-error")).toHaveCount(0);
       await expect(input).toHaveValue("From B");
       await autosaved(page, async () => {
         await input.fill("From B, then A");
@@ -759,12 +761,8 @@ test.describe("a focused input across another editor's save", () => {
 
     await expect(page.locator("#edit-conflict")).toHaveCount(0);
     await expect(page.locator(UNPUBLISH)).toHaveValue(DATE);
-    // The message that came with the banner stays until it is closed.
-    await holdsAcross(
-      page,
-      async () => /half typed/.test((await page.locator("#flash-error").allTextContents()).join()),
-      false,
-    );
+    // Nor the one that came with the banner.
+    await holdsAcross(page, () => page.locator("#flash-error").count(), 0);
   });
 
   test("a half-typed date outlives a reconnect, and is held over one that changed", async ({
@@ -802,7 +800,6 @@ test.describe("a focused input across another editor's save", () => {
     await page.locator('button[phx-click="reload_conflict"]').click();
     await expect(page.locator("#edit-conflict")).toHaveCount(0);
     await expect(page.locator(UNPUBLISH)).toHaveValue(DATE);
-    await page.locator("#flash-error").getByRole("button", {name: "close"}).click();
     await expect(page.locator("#flash-error")).toHaveCount(0);
 
     const before = await stamp(page);

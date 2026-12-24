@@ -4295,6 +4295,8 @@ defmodule KilnCMSWeb.ContentEditorLive do
        |> load_latest(record)
        |> update(:reloads, &(&1 + 1))
        |> assign(:caret_field, nil)
+       # The conflict's own message, which the reload has answered (#4025).
+       |> clear_flash(:error)
        |> put_flash(:info, gettext("Reloaded the latest version."))}
     else
       :gone -> {:noreply, flag_gone(socket)}
