@@ -20,6 +20,13 @@ defmodule KilnCMS.Collab.FieldLock do
     3. an idle timeout (`idle_ms`, 15 min) so a tab left open hands the field
        over without anybody having to take it.
 
+  The process a page was on can also outlive its connection: the server may not
+  notice for a while that the line is gone. A page therefore says which
+  processes it was on before (`t:page/0`), and its new one takes the field over
+  from them at once (`returns_to?/2`, #3978) and frees what else they held
+  (`release_earlier/3`). The person's own second tab is another page, and is
+  refused like anybody else.
+
   A held field can be taken over. The takeover asks the holder to flush first:
   the holder's LiveView gets `{:lock_flush, topic, field}`, pushes what still
   sits in its client-side debounce, persists it, and calls `flushed/2`; only
@@ -45,7 +52,7 @@ defmodule KilnCMS.Collab.FieldLock do
 
     * `{:field_locks, topic, locks}` — the full lock map after every change,
       `%{field => holder}` with `holder` a `%{user_id, name, pid, acquired_at,
-      last_keystroke_at}` map.
+      last_keystroke_at, page, asked?}` map.
 
   ## Keying and tenancy
 
@@ -76,11 +83,24 @@ defmodule KilnCMS.Collab.FieldLock do
           name: String.t(),
           pid: pid(),
           acquired_at: DateTime.t(),
-          last_keystroke_at: DateTime.t()
+          last_keystroke_at: DateTime.t(),
+          page: page() | nil,
+          asked?: boolean()
         }
 
-  @typedoc "Who is asking: their user id and display name."
-  @type user :: %{id: term(), name: String.t()}
+  @typedoc """
+  The browser page a session serves: its own `nonce`, those of the processes
+  the page was on `earlier`, as the page names them, and when the session began
+  (`System.system_time/0`).
+  """
+  @type page :: %{nonce: String.t(), earlier: [String.t()], opened_at: integer()}
+
+  @typedoc "Who is asking: their user id and display name, and the page they are on."
+  @type user :: %{
+          required(:id) => term(),
+          required(:name) => String.t(),
+          optional(:page) => page()
+        }
 
   ## Supervision — `KilnCMS.Application` starts the registry and the
   ## DynamicSupervisor these names refer to.
@@ -124,14 +144,29 @@ defmodule KilnCMS.Collab.FieldLock do
   first goes on writing; everybody who arrives after them takes it over by
   hand or not at all.
 
-  The one exception is the same user coming back to a tab that is gone: a
+  The one exception is the same user coming back: to a tab that is gone (a
   reload or a short drop inside the grace hands the field straight back, which
-  is what the grace is for. Re-focusing a field you already hold is a no-op
-  that counts as activity.
+  is what the grace is for), or on the same page, whose earlier process has not
+  noticed yet that its line dropped (`returns_to?/2`). Re-focusing a field you
+  already hold is a no-op that counts as activity.
   """
   @spec acquire(String.t(), String.t(), user(), pid()) :: :ok | {:held, holder()}
   def acquire(topic, field, user, pid) do
     call(topic, {:acquire, field, user, pid})
+  end
+
+  @doc """
+  The page came back in `field` by itself (#3978): it keeps the lock an earlier
+  process of its holds, as that stands. Nobody need be there, so this is no
+  activity for the idle rule, and a field that is free stays so (`:free`) until
+  somebody types in it.
+  """
+  @spec resume(String.t(), String.t(), user(), pid()) :: :ok | :free | {:held, holder()}
+  def resume(topic, field, user, pid) do
+    case Registry.lookup(@registry, topic) do
+      [{lock, _}] -> call_or(lock, {:resume, field, user, pid}, fn -> :free end)
+      [] -> :free
+    end
   end
 
   @doc "The input blurred. A record without a process is free already, so none is started."
@@ -211,6 +246,42 @@ defmodule KilnCMS.Collab.FieldLock do
     DateTime.diff(now, holder.last_keystroke_at, :second) <= @typing_window_s
   end
 
+  @doc """
+  The page `user` is on is in `field` now, or in none (`nil`): what else its
+  earlier processes hold is free (#3978). The person may have moved on while the
+  line was down, which nobody could tell the old process.
+  """
+  @spec release_earlier(String.t(), user(), String.t() | nil) :: :ok
+  def release_earlier(topic, user, field) do
+    case Registry.lookup(@registry, topic) do
+      [{lock, _}] -> call_or(lock, {:release_earlier, user, field}, fn -> :ok end)
+      [] -> :ok
+    end
+  end
+
+  @doc """
+  Whether `user` has `holder`'s field for the asking (#3978): the holder is an
+  earlier process of the page `user` is on. That is the same person, on a page
+  that says it was on that process before.
+
+  Not while a takeover waits on the holder (`asked?`): it is flushing, and may
+  yet save text the taker has to see. The taker asked first (#2557).
+
+  A page can drop again before it has learnt the nonce of the process it was on
+  last, so two processes that name the same earlier one are the same page too.
+  Which of them came first then decides, and always does: what an old process
+  still had in its mailbox must not take the field back.
+  """
+  @spec returns_to?(holder(), user()) :: boolean()
+  def returns_to?(
+        %{user_id: id, asked?: false, page: %{opened_at: held_since} = held},
+        %{id: id, page: %{opened_at: opened_at, earlier: earlier}}
+      )
+      when held_since < opened_at,
+      do: Enum.any?(earlier, &(&1 == held.nonce or &1 in held.earlier))
+
+  def returns_to?(_holder, _user), do: false
+
   # A lock process ends itself once its record is free, and a caller can
   # reach it a breath too late: the registry still names the pid, or the pid
   # is alive but already on its way out. Either way the call exits, with
@@ -267,12 +338,38 @@ defmodule KilnCMS.Collab.FieldLock do
       # The same person coming back to a tab that is not there any more: a
       # reload, a short drop, a window closed inside the grace.
       %{user_id: user_id} = holder when user_id == user.id ->
-        if gone?(holder),
-          do: return_to(state, field, user, pid),
-          else: {:reply, {:held, public(holder)}, state}
+        cond do
+          gone?(holder) ->
+            return_to(state, field, user, pid)
 
-      holder ->
-        {:reply, {:held, public(holder)}, state}
+          # The page's own earlier process, still running. It is told nothing:
+          # nobody displaced anybody.
+          returns_to?(public(state, field), user) ->
+            {:reply, :ok, state |> pass_on(field, user, pid) |> touch(field)}
+
+          true ->
+            {:reply, {:held, public(state, field)}, state}
+        end
+
+      _holder ->
+        {:reply, {:held, public(state, field)}, state}
+    end
+  end
+
+  def handle_call({:resume, field, user, pid}, _from, state) do
+    case state.locks[field] do
+      nil ->
+        {:reply, :free, state}
+
+      %{pid: ^pid} ->
+        {:reply, :ok, state}
+
+      _holder ->
+        holder = public(state, field)
+
+        if returns_to?(holder, user),
+          do: {:reply, :ok, pass_on(state, field, user, pid)},
+          else: {:reply, {:held, holder}, state}
     end
   end
 
@@ -286,6 +383,18 @@ defmodule KilnCMS.Collab.FieldLock do
         %{pid: ^pid} -> state |> let_go(field) |> announce()
         _ -> state
       end
+
+    stop_reply(state)
+  end
+
+  def handle_call({:release_earlier, user, kept}, _from, state) do
+    left =
+      for {field, holder} <- public_locks(state),
+          field != kept and returns_to?(holder, user),
+          do: field
+
+    state =
+      if left == [], do: state, else: left |> Enum.reduce(state, &drop(&2, &1)) |> announce()
 
     stop_reply(state)
   end
@@ -408,6 +517,7 @@ defmodule KilnCMS.Collab.FieldLock do
       user_id: user.id,
       name: user.name,
       pid: pid,
+      page: Map.get(user, :page),
       gen: make_ref(),
       acquired_at: now,
       last_keystroke_at: now,
@@ -423,6 +533,21 @@ defmodule KilnCMS.Collab.FieldLock do
     |> monitor(pid)
     |> put_in([:locks, field], holder)
     |> reset_idle(field)
+    |> announce()
+  end
+
+  # From an earlier process of a page to the one it is on now: the same lock,
+  # held since the same moment, with its idle clock running on. A new gen, so a
+  # grace timer that fired already finds nobody.
+  defp pass_on(state, field, user, pid) do
+    old = state.locks[field]
+    cancel(old.grace_timer)
+    new = %{old | pid: pid, name: user.name, page: user.page, gen: make_ref(), grace_timer: nil}
+
+    state
+    |> monitor(pid)
+    |> put_in([:locks, field], new)
+    |> demonitor_if_unused(old.pid)
     |> announce()
   end
 
@@ -493,7 +618,7 @@ defmodule KilnCMS.Collab.FieldLock do
 
     case state.locks[field] do
       nil -> {:reply, :ok, give(state, field, user, pid)}
-      taker -> {:reply, {:held, public(taker)}, state}
+      _taker -> {:reply, {:held, public(state, field)}, state}
     end
   end
 
@@ -605,8 +730,12 @@ defmodule KilnCMS.Collab.FieldLock do
     state
   end
 
-  defp public_locks(state), do: Map.new(state.locks, fn {field, h} -> {field, public(h)} end)
+  defp public_locks(state),
+    do: Map.new(state.locks, fn {field, _holder} -> {field, public(state, field)} end)
 
-  defp public(holder),
-    do: Map.take(holder, [:user_id, :name, :pid, :acquired_at, :last_keystroke_at])
+  defp public(state, field) do
+    state.locks[field]
+    |> Map.take([:user_id, :name, :pid, :acquired_at, :last_keystroke_at, :page])
+    |> Map.put(:asked?, is_map_key(state.pending, field))
+  end
 end

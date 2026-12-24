@@ -4,6 +4,7 @@
 
 // Hold back the LiveView events `hold` names on their way to the server, from
 // the pages loaded after this call; `release` sends them on, in order.
+// `sent` is the page's frames that hold some text, held ones included.
 // `received` is whether the server has sent a frame holding some text, and
 // `longest` how long the longest one from the page was. `cut`
 // drops the line and keeps it down until the function it returns is called.
@@ -14,7 +15,7 @@
 // page reload instead of a rejoin. `refuse` answers every join as the server does
 // for a page whose mount raises, until called with false.
 async function controlLine(page) {
-  const line = {hold: [], held: [], ws: null, down: null, refuse: false, refused: 0, received: [], longest: 0, latency: 0, linger: 0};
+  const line = {hold: [], held: [], ws: null, down: null, refuse: false, refused: 0, sent: [], received: [], longest: 0, latency: 0, linger: 0};
   const later = send => (line.latency ? setTimeout(send, line.latency) : send());
   await page.routeWebSocket(/\/live\/websocket/, async ws => {
     if (line.down) await line.down;
@@ -22,6 +23,7 @@ async function controlLine(page) {
     line.ws = ws;
     ws.onClose(() => setTimeout(() => server.close(), line.linger));
     ws.onMessage(message => {
+      line.sent.push(String(message));
       line.longest = Math.max(line.longest, message.length);
       const frame = typeof message === "string" ? JSON.parse(message) : null;
       if (frame?.[3] === "phx_join" && line.refuse) {
@@ -45,6 +47,7 @@ async function controlLine(page) {
     slow: ms => (line.latency = ms),
     linger: ms => (line.linger = ms),
     held: () => line.held.length,
+    sent: text => line.sent.filter(message => message.includes(text)),
     received: text => line.received.some(message => message.includes(text)),
     longest: () => line.longest,
     refuse: (on = true) => (line.refuse = on),

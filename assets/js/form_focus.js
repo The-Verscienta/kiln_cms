@@ -247,8 +247,13 @@ export function announceReplaced(form) {
   setTimeout(() => (region.textContent = region.dataset.updated), 100)
 }
 
-// Tells the server which field holds unsent typing, or that none does. Not a
-// field lock: `field_focus` / `field_blur` hold those. On an element of its
+// The field an input takes the lock of (`field_attrs/1` in the editor).
+const lockOf = el =>
+  el?.getAttribute?.("phx-focus") === "field_focus" ? el.getAttribute("phx-value-field") : null
+
+// Tells the server which field holds unsent typing, or that none does. That is
+// no field lock: `field_focus` / `field_blur` hold those, and the first is sent
+// from here too (`lock`). On an element of its
 // own beside the stamp, since LiveView holds back patches to a hook's element
 // until the server has answered its push.
 export const FormFocus = {
@@ -256,6 +261,7 @@ export const FormFocus = {
     this.form = this.el.closest("form")
     this.onFocusIn = e => {
       noteFocus(e.target)
+      this.lock(lockOf(e.target))
       this.report()
     }
     this.onInput = () => this.report()
@@ -299,6 +305,7 @@ export const FormFocus = {
     window.addEventListener("kiln:unsent-lost", this.onLost)
     window.addEventListener("kiln:date-cleared", this.onCleared)
     noteFocus(document.activeElement)
+    this.lockFocused()
     this.report()
   },
   destroyed() {
@@ -312,6 +319,26 @@ export const FormFocus = {
   },
   reconnected() {
     dropUnfinishedPatches(this.form)
+    // In no field any more: the old process may not have been told.
+    if (!this.lockFocused()) this.pushEvent("field_blur", {_resent: "true"}).catch(() => {})
+  },
+  // `phx-focus` sends the same, but shares the input's debounce: typing that
+  // starts within it takes the place of the focus, and no lock is taken (#3978).
+  lock(field, mark = {}) {
+    if (field) this.pushEvent("field_focus", {field, ...mark}).catch(() => {})
+  },
+  // No focus event says so to a process that starts under a field in use. In a
+  // window or tab that is not the one in use the input is still the active
+  // element, but its blur gave the lock up, and coming back focuses it again.
+  // Marked as sent by the page itself: nobody need be there (`markResent`).
+  lockFocused() {
+    const el = document.activeElement
+    if (!document.hasFocus() || !this.form.contains(el)) return null
+    // The text itself: a toolbar button beside it holds no lock.
+    const text = el.closest("[data-lock-field] .ProseMirror")
+    const field = lockOf(el) || text?.closest("[data-lock-field]").dataset.lockField
+    this.lock(field, {_resent: "true"})
+    return field
   },
   // The new process never had the typing this page kept, and leaving the field
   // would send nothing, so it goes as if typed now: LiveView's debounce then

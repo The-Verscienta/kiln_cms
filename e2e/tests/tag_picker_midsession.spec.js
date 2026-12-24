@@ -155,30 +155,17 @@ test.describe("tag picker mid-session growth", () => {
       const conflictBanner = page.locator("#edit-conflict");
       await expect(conflictBanner).toBeVisible();
 
-      // The conflict's own error flash renders `fixed top-3 right-3` (see
-      // `core_components.ex`'s `flash/1`) and, at this viewport, physically
-      // overlaps "Reload latest" — a genuine layout collision, not a test
-      // artifact, so a plain `.click()` fights Playwright's pointer-event
-      // interception check indefinitely. Dispatching the click via the DOM
-      // directly sidesteps that: `phx-click`/`data-confirm` are ordinary
-      // event listeners and don't care whether the click was "trusted".
       page.once("dialog", dialog => dialog.accept());
-      await conflictBanner
-        .getByRole("button", { name: /reload latest/i })
-        .evaluate(el => el.click());
+      await conflictBanner.getByRole("button", { name: /reload latest/i }).click();
       await expect(conflictBanner).toBeHidden();
       // Several steps have run since the editor's save actually landed, so
       // by now the SavedTicker's 2.6s flash (saved_ticker.js) may already
       // have faded "Saved" to "Last saved · just now" — both are settled.
       await expect(indicator).toHaveText(/^\s*(Saved|Last saved · just now)\s*$/);
-      // Best-effort: clear the lingering error flash so it can't go on to
-      // intercept a later click the same way. Explicit short timeout — the
-      // default `actionTimeout` is unbounded, and with no flash present this
-      // would otherwise block until `test.slow()`'s full 90s test timeout.
-      await page
-        .locator("#flash-error")
-        .evaluate(el => el.click(), undefined, { timeout: 2_000 })
-        .catch(() => {});
+      // The conflict's own message outlives the banner, and is back at the top
+      // right, over what the steps below click.
+      await page.locator("#flash-error").getByRole("button", { name: "close" }).click();
+      await expect(page.locator("#flash-error")).toBeHidden();
 
       // The grown filter box (blocker 2's payoff) and the "Ungrouped" section
       // it now governs — `attached` on it (`record.tags`, survives any

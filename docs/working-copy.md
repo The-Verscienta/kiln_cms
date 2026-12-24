@@ -345,6 +345,12 @@ afterwards (#3877, #3972).
 | You typed in a rich-text block, in several fields or in a field you have since left, or changed a choice or a checkbox, and someone saved a change anywhere in the document | The banner, with the form and the rich text as you had them. Nothing is saved over theirs, and you see their changes after **Reload latest**. |
 | The banner was already showing | It comes back, with your text. |
 
+The field you are in stays yours: your colleagues go on seeing that you are
+editing it, and it does not turn read-only for you when the page is back
+(#3978). If someone took it over in the meantime, it is theirs. A second tab of
+your own is still a second editor, and has to take the field over like anybody
+else.
+
 When the banner shows, copy what you typed, click **Reload latest**, and put
 back whatever is missing. It can also appear when nobody else saved: your own
 last save may have gone through just as the line dropped, and if you typed more
@@ -557,6 +563,14 @@ published text back over it.
   is that of the page's previous process is the session's own late save, not a
   peer's. All of this is client-sent and goes through the same checks as any
   change to the form.
+- The same nonces tell whose a field lock is (#3978). The old process can live on
+  for a while after the line dropped, and still holds the lock of the field the
+  person is in. `KilnCMS.Collab.FieldLock` hands that lock to a process of the
+  same user whose page names the holder as an earlier one
+  (`FieldLock.returns_to?/2`), and never the other way round. The page says
+  which field it is in as it comes back (`FormFocus` in
+  `assets/js/form_focus.js`), and locks an earlier process holds elsewhere are
+  freed.
 - *Publish changes* flushes first too, so what goes live is what is on screen.
 - *Publish changes* is also where the **change severity** is asked
   ([Say how much a published change matters](#say-how-much-a-published-change-matters)): saving
