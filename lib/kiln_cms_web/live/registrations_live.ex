@@ -187,6 +187,7 @@ defmodule KilnCMSWeb.RegistrationsLive do
   def handle_event("save_settings", %{"registration" => params}, socket) when is_map(params) do
     case CMS.save_site_registration(
            %{
+             registration_closed: params["registration_closed"] == "true",
              approval_required: params["approval_required"] == "true",
              approval_for_site_sso: site_sso_approval(socket, params),
              rejected_accounts: rejected_accounts(params["rejected_accounts"]),
@@ -217,6 +218,7 @@ defmodule KilnCMSWeb.RegistrationsLive do
              forbidden: gettext("You don't have permission to change this site's registration."),
              fallback: gettext("The registration settings could not be saved."),
              labels: %{
+               registration_closed: gettext("Close registration on this site"),
                approval_required:
                  gettext("New registrations wait for an administrator's approval"),
                approval_for_site_sso:
@@ -841,15 +843,39 @@ defmodule KilnCMSWeb.RegistrationsLive do
   defp assign_can_decide(socket),
     do: socket |> assign(:can_decide?, false) |> assign(:origin_withheld?, false)
 
+  # The row's switches, or what a site with no row has.
+  defp stored_switches(nil),
+    do: %{
+      registration_closed: false,
+      approval_required: false,
+      approval_for_site_sso: false,
+      rejected_accounts: :keep
+    }
+
+  defp stored_switches(row),
+    do:
+      Map.take(row, [
+        :registration_closed,
+        :approval_required,
+        :approval_for_site_sso,
+        :rejected_accounts
+      ])
+
   defp load_settings(socket) do
     row = current_row(socket)
-    required? = (row && row.approval_required) || false
-    site_sso? = (row && row.approval_for_site_sso) || false
-    rejected_accounts = (row && row.rejected_accounts) || :keep
+
+    %{
+      registration_closed: closed?,
+      approval_required: required?,
+      approval_for_site_sso: site_sso?,
+      rejected_accounts: rejected_accounts
+    } = stored_switches(row)
+
     expiry_days = stored_days(row)
     %{current_user: actor, current_org: org} = socket.assigns
 
     socket
+    |> assign(:registration_closed?, closed?)
     |> assign(:approval_required?, required?)
     |> assign(:site_sso?, SiteSso.configured?(org))
     |> assign_expiry(expiry_days)
@@ -864,6 +890,7 @@ defmodule KilnCMSWeb.RegistrationsLive do
       :settings_form,
       to_form(
         %{
+          "registration_closed" => to_string(closed?),
           "approval_required" => to_string(required?),
           "approval_for_site_sso" => to_string(site_sso?),
           "rejected_accounts" => to_string(rejected_accounts),
@@ -1552,6 +1579,29 @@ defmodule KilnCMSWeb.RegistrationsLive do
           phx-submit="save_settings"
           class="mt-4 max-w-2xl space-y-4"
         >
+          <.input
+            field={@settings_form[:registration_closed]}
+            type="checkbox"
+            label={gettext("Close registration on this site")}
+          />
+          <p id="registration-closed-hint" class="text-xs text-base-content/70">
+            {gettext(
+              "Nobody can sign up here, and this site's single sign-on lets in only people who already belong to it. Anyone who signed up earlier and hasn't confirmed their email address can no longer confirm it. Invitations still work, and people who already belong keep signing in."
+            )}
+          </p>
+          <p
+            :if={@registration_closed?}
+            id="registration-closed-notice"
+            role="status"
+            class="flex items-start gap-2 text-xs text-base-content/70"
+          >
+            <.icon name="hero-lock-closed" class="mt-0.5 size-4 shrink-0" />
+            <span>
+              {gettext(
+                "Registration is closed, so the two approval switches below have nothing to act on."
+              )}
+            </span>
+          </p>
           <.input
             field={@settings_form[:approval_required]}
             type="checkbox"

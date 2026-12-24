@@ -51,10 +51,20 @@ defmodule KilnCMS.Billing.Validations.RegistrationApproved do
     do: refuse(:not_approved)
 
   defp decide(nil, user_id, org_id) do
-    case RegistrationPolicy.approval_required(org_id) do
-      {:ok, false} -> :ok
-      {:ok, true} -> if let_in?(user_id, org_id), do: :ok, else: refuse(:not_approved)
-      {:error, :unavailable} -> refuse(:settings_unavailable)
+    # A site that closed registration takes no first membership by payment
+    # either: only an account that already holds a tier there may pay.
+    case RegistrationPolicy.settings(org_id) do
+      {:ok, %{registration_closed: true}} ->
+        if let_in?(user_id, org_id), do: :ok, else: refuse(:closed)
+
+      {:ok, %{approval_required: true}} ->
+        if let_in?(user_id, org_id), do: :ok, else: refuse(:not_approved)
+
+      {:ok, _open} ->
+        :ok
+
+      {:error, :unavailable} ->
+        refuse(:settings_unavailable)
     end
   end
 

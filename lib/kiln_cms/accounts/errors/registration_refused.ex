@@ -26,6 +26,12 @@ defmodule KilnCMS.Accounts.Errors.RegistrationRefused do
       admin, whose decision only an admin undoes (#2515);
     * `:not_approved` — the account's registration on this site awaits
       approval or was rejected, so a paid membership here is refused;
+    * `:closed` — the site takes no registrations
+      (`KilnCMS.CMS.SiteRegistration` `registration_closed`): a sign-up there
+      was refused and nothing was created, an account that signed up before
+      it closed tried to confirm its address, an account with nothing on the
+      site tried to start a paid membership there, or a registration the
+      expiry turned away asked to wait again;
     * `:settings_unavailable` — the site's registration settings could not be
       read, so the registration was refused rather than let in unreviewed. Worth
       retrying: nothing was created.
@@ -59,6 +65,8 @@ defmodule KilnCMS.Accounts.Errors.RegistrationRefused do
   def message(%{reason: :not_approved}),
     do: "can't start a membership until the registration on this site is approved"
 
+  def message(%{reason: :closed}), do: "registration is closed on this site"
+
   def message(%{reason: :settings_unavailable}),
     do: "registration is unavailable for a moment — try again shortly"
 
@@ -69,5 +77,6 @@ defmodule KilnCMS.Accounts.Errors.RegistrationRefused do
   def reason(%__MODULE__{reason: reason}), do: reason
   def reason(%{errors: [_ | _] = errors}), do: Enum.find_value(errors, &reason/1)
   def reason(errors) when is_list(errors), do: Enum.find_value(errors, &reason/1)
+  def reason(%{caused_by: cause}) when is_map(cause), do: reason(cause)
   def reason(_other), do: nil
 end

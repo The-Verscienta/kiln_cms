@@ -125,6 +125,7 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
       assert RegistrationPolicy.settings(site) ==
                {:ok,
                 %{
+                  registration_closed: false,
                   approval_required: false,
                   approval_for_site_sso: false,
                   rejected_accounts: :keep,
@@ -139,6 +140,7 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
       assert RegistrationPolicy.settings(site.id) ==
                {:ok,
                 %{
+                  registration_closed: false,
                   approval_required: false,
                   approval_for_site_sso: true,
                   rejected_accounts: :keep,

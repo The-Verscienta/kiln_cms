@@ -832,7 +832,10 @@ is the canonical list; in deploy order:
   to be open — `config :kiln_cms, :registration_enabled, false` is compile-time
   config, so this is a rebuild, not an env change. Bring people in afterwards
   by [inviting them from Team](account-administration.md#invite-someone-to-a-site);
-  invitations are mailed, so outgoing mail must work first.
+  invitations are mailed, so outgoing mail must work first. A site admin can
+  also close one site without a rebuild, on **Registrations**
+  ([Close registration on a site](account-administration.md#close-registration-on-a-site));
+  that covers their site only and is not a substitute for this.
 - Backups scheduled and a restore rehearsed ([`backups.md`](backups.md#restore-drill-quarterly)),
   and encrypted if they leave the server
   ([Encrypting backups](backups.md#encrypting-backups)).

@@ -859,6 +859,12 @@ defmodule KilnCMS.Accounts.User do
       # replaying `submit` was unlimited account creation.
       change KilnCMS.Accounts.Changes.ThrottleRegistration
 
+      # A site that closed registration (`SiteRegistration`
+      # `registration_closed`) refuses here, before a verification token, the
+      # breach lookup, the hash or the address lookup below is spent, so a
+      # known address and an unknown one are answered alike.
+      change KilnCMS.Accounts.Changes.RefuseClosedRegistration
+
       # Human verification (#2249), per the operator's registration mode. After
       # the throttle for the same reason as the breached-password lookup below.
       change KilnCMS.Accounts.Changes.RequireRegistrationChallenge
@@ -1307,6 +1313,11 @@ defmodule KilnCMS.Accounts.User do
         message "cannot be changed by a confirmation"
       end
 
+      # An account that signed up on a site which has since closed
+      # registration does not finish registering there. Read before the
+      # transaction, after the validations above.
+      change {KilnCMS.Accounts.Changes.RefuseClosedConfirmation, field: :confirm}
+
       change AshAuthentication.AddOn.Confirmation.ConfirmChange
 
       # `PasswordValidation` reads the struct the link loaded; a reset that took
@@ -1361,6 +1372,10 @@ defmodule KilnCMS.Accounts.User do
       require_atomic? false
 
       argument :token, :string, allow_nil?: false, sensitive?: true
+
+      # Not on a site that has closed registration since the account signed
+      # up there: the takeover would confirm it. The sign-in fails with it.
+      change KilnCMS.Accounts.Changes.RefuseClosedConfirmation
 
       change KilnCMS.Accounts.Changes.ClaimUnconfirmedAccount
 
@@ -1422,6 +1437,12 @@ defmodule KilnCMS.Accounts.User do
 
       # validates that the password matches the confirmation
       validate AshAuthentication.Strategy.Password.PasswordConfirmationValidation
+
+      # A reset finished on an UNCONFIRMED account confirms it, so it is
+      # refused while a site the account signed up on has closed
+      # registration. Above the breach lookup: a refused reset never calls
+      # out. A confirmed account's reset is untouched.
+      change {KilnCMS.Accounts.Changes.RefuseClosedConfirmation, field: :password}
 
       # Breached-password lookup (#2240), after the token and confirmation
       # validations above so an invalid reset never calls out.

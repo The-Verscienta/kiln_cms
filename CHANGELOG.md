@@ -78,6 +78,9 @@ Every summary line below that was shortened links to its own entry there.
 - **Upgrade with your media volumes mounted; a media volume that every deploy empties must become one that lasts, or uploads fail after each deploy.**
   With your own Oban `queues:` list, `media_maintenance` must be in it. One migration, which only adds a table.
   ([#4024](https://github.com/The-Verscienta/kiln_cms/issues/4024) · [long form](docs/changelog/unreleased.md#media-storage-markers-upgrade))
+- **Run `mix ash.migrate` (`site_registration.registration_closed`, `NOT NULL DEFAULT false`). Close registration on a site only once every node runs this release.**
+  An older node ignores the switch and still takes sign-ups there, so a rollback reopens every closed site.
+  ([long form](docs/changelog/unreleased.md#site-registration-closed-upgrade))
 
 ### Added
 
@@ -95,6 +98,9 @@ Every summary line below that was shortened links to its own entry there.
   ([#3800](https://github.com/The-Verscienta/kiln_cms/issues/3800) · [long form](docs/changelog/unreleased.md#role-grant-and-webhook-endpoint-events))
 - **The change-password form and first-run setup show the breached-password hint.**
   ([#3803](https://github.com/The-Verscienta/kiln_cms/issues/3803) · [long form](docs/changelog/unreleased.md#breached-password-hint-settings-setup))
+- **A site admin can close registration on their own site: Registrations → Settings → "Close registration on this site".**
+  No sign-ups, no first membership through the site's own single sign-on, and earlier unconfirmed sign-ups can't confirm. Invitations still work.
+  ([long form](docs/changelog/unreleased.md#site-registration-closed))
 
 ### Changed
 

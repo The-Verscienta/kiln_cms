@@ -1008,7 +1008,10 @@ moment, checkout fails closed and sends the member back to `/membership` with
 "We couldn't check your registration on this site just now. Please try
 again." Nothing is created and the payment provider is never called, so the
 member can simply try again
-([Paying is not a way in](account-administration.md#paying-is-not-a-way-in)).
+([Paying is not a way in](account-administration.md#paying-is-not-a-way-in)). A site that
+[closed registration](account-administration.md#close-registration-on-a-site)
+takes no new account at all, and refuses checkout for an account that has no
+access there yet.
 
 Both money-handling controls are ordinary form posts to
 `KilnCMSWeb.BillingController`, not LiveView events: each ends on a
