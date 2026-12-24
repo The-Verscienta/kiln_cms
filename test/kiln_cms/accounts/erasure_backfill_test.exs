@@ -161,6 +161,48 @@ defmodule KilnCMS.Accounts.ErasureBackfillTest do
     assert [_one] = all_enqueued(worker: ErasureBackfill)
   end
 
+  # The previous release's boot ran its own pass hours before the upgrade
+  # (#3991). Its job had empty args and knew nothing of the steps added since.
+  test "a job from a release with other steps does not block this one's" do
+    for args <- [%{}, %{steps_version: 1}] do
+      Oban.insert!(
+        ErasureBackfill.new(args, state: "completed", completed_at: DateTime.utc_now())
+      )
+    end
+
+    assert :ok = ErasureBackfill.enqueue()
+    assert [%{args: %{"steps_version" => _}}] = all_enqueued(worker: ErasureBackfill)
+    assert length(jobs()) == 3
+  end
+
+  test "a completed job with the same steps keeps a boot within the day from queuing another" do
+    assert :ok = ErasureBackfill.enqueue()
+    assert %{success: 1} = Oban.drain_queue(queue: :default, with_scheduled: true)
+
+    assert :ok = ErasureBackfill.enqueue()
+    assert [%{state: "completed"}] = jobs()
+  end
+
+  # A step shows as a count. If this fails because one was added, bump
+  # `@steps_version`, then both lines here.
+  test "the step list and its version change together" do
+    assert :ok = ErasureBackfill.enqueue()
+    assert [%{args: %{"steps_version" => 2}}] = all_enqueued(worker: ErasureBackfill)
+
+    assert ErasureBackfill.run() |> Map.keys() |> Enum.sort() == [
+             :api_keys,
+             :audiences,
+             :billing_memberships,
+             :failed,
+             :memberships,
+             :newsletter_accounts,
+             :newsletter_subscribers,
+             :notifications,
+             :push_subscriptions,
+             :saved_views
+           ]
+  end
+
   test "deletes only in the orgs where the account has rows" do
     {_tombstone, rows} = pre_fix_tombstone()
     # Sites where it has nothing must not each cost a DELETE.

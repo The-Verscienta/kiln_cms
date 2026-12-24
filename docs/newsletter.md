@@ -553,7 +553,9 @@ gone (reload the page) or your account is not an admin of this site.
 Erasure did not delete newsletter rows before #2991, so a confirmed
 subscription linked to an account erased earlier kept receiving newsletters.
 A background job, `KilnCMS.Accounts.ErasureBackfill`, deletes those rows: each
-boot queues it to run about 10 minutes later, at most once a day. It finds
+boot queues it to run about 10 minutes later, at most once a day for the same
+list of steps. A release that adds a step queues it on its first boot, even if
+the previous release ran it that day. It finds
 every erased account (`anonymized_at` set) that still has linked rows and
 deletes them the same way erasure now does. A second run finds nothing to do.
 
