@@ -96,6 +96,9 @@ Every summary line below that was shortened links to its own entry there.
 - **Push notifications can say nothing about what happened: `KILN_PUSH_PAYLOAD=minimal` sends the same line for every event and opens the inbox.**
   Unless `KILN_CRYPTO_PROFILE=pq_required` is set, they go on naming the event and the content type.
   ([#3825](https://github.com/The-Verscienta/kiln_cms/issues/3825) · [long form](docs/changelog/unreleased.md#minimal-push-payloads))
+- **The inbox says when you have unread notifications on your other sites, such as "3 unread on Clinic B", with a link to that site's inbox.**
+  For editors and admins of several sites. Without `KILN_CONSOLE_HOST` it doesn't say which site or how many.
+  ([#3825](https://github.com/The-Verscienta/kiln_cms/issues/3825) · [long form](docs/changelog/unreleased.md#inbox-other-sites))
 - **A JSON:API query string can carry several `custom_where` conditions.**
   Number them: `custom_where[0][name]=price&custom_where[0][int][gt]=10&custom_where[1][name]=color&custom_where[1][string][eq]=red`.
   ([#2912](https://github.com/The-Verscienta/kiln_cms/issues/2912) · [long form](docs/changelog/unreleased.md#custom-where-several-conditions))

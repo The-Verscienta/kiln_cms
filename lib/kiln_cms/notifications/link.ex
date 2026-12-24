@@ -304,13 +304,21 @@ defmodule KilnCMS.Notifications.Link do
   """
   @spec platform_alerts_url() :: String.t()
   def platform_alerts_url do
-    path = ~p"/editor/inbox?filter=unread"
-
     case KilnCMS.Accounts.default_org() do
-      %KilnCMS.Accounts.Organization{} = org -> KilnCMSWeb.Plugs.ConsoleHost.org_url(path, org)
-      _unreadable -> KilnCMSWeb.Endpoint.url() <> path
+      %KilnCMS.Accounts.Organization{} = org -> unread_inbox_url(org)
+      _unreadable -> KilnCMSWeb.Endpoint.url() <> ~p"/editor/inbox?filter=unread"
     end
   end
+
+  @doc """
+  The unread inbox of `org`'s console, on that console's own host: where an
+  entry about another site's unread notifications leads
+  (`KilnCMS.Notifications.unread_on_other_sites/2`). Takes the organization
+  itself, never `nil`, which would mean the default site.
+  """
+  @spec unread_inbox_url(KilnCMS.Accounts.Organization.t()) :: String.t()
+  def unread_inbox_url(%KilnCMS.Accounts.Organization{} = org),
+    do: KilnCMSWeb.Plugs.ConsoleHost.org_url(~p"/editor/inbox?filter=unread", org)
 
   @doc "The absolute URL, from the three parts."
   @spec editor_url(String.t() | atom(), String.t(), String.t() | nil) :: String.t()
