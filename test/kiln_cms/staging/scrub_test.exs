@@ -569,6 +569,13 @@ defmodule KilnCMS.Staging.ScrubTest do
       end
     end
 
+    test "purges each site's own human-verification keys (#2505)" do
+      seed!(KilnCMS.CMS.SiteChallengeSettings, %{org_id: org_id(), provider: "turnstile"})
+
+      assert Scrub.run([]).challenge_settings_purged == 1
+      assert count(KilnCMS.CMS.SiteChallengeSettings) == 0
+    end
+
     test "purges rate-limit counters and cached idempotent responses" do
       # Counters can be committed outside the sandbox by an earlier test's
       # throttle, so count what is there rather than assume an empty table.

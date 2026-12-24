@@ -1246,6 +1246,25 @@ defmodule KilnCMSWeb.BlockComponents do
 
   def block_forms(_blocks), do: []
 
+  @doc "The enriched `blocks` with `fun` applied to every form `block_forms/1` lists."
+  @spec map_block_forms([map()], (map() -> map())) :: [map()]
+  def map_block_forms(blocks, fun) when is_list(blocks) do
+    Enum.map(blocks, fn
+      %{type: "columns", columns: cols} = block ->
+        %{block | columns: Enum.map(List.wrap(cols), &map_column_forms(&1, fun))}
+
+      %{type: "form", form: %{} = form} = block ->
+        %{block | form: fun.(form)}
+
+      block ->
+        block
+    end)
+  end
+
+  def map_block_forms(blocks, _fun), do: blocks
+
+  defp map_column_forms(column, fun), do: %{column | blocks: map_block_forms(column.blocks, fun)}
+
   @doc """
   The field's column span on the public form's 6-column grid (`width` on
   `KilnCMS.CMS.FormField`). Shared with the builder canvas.

@@ -128,7 +128,8 @@ defmodule KilnCMS.Challenge.Gate do
   ## Public forms
 
   `form/3` decides a submission to a form that asks for a challenge
-  (`KilnCMS.Challenge.form_required?/2`). A form is not an account: nothing is
+  (`KilnCMS.Challenge.form_required?/2`), with the provider and keys of the
+  form's site (`KilnCMS.Challenge.SiteSettings`). A form is not an account: nothing is
   locked out and nothing is spent, so the question is only what to do with
   the submission. One rule for the browser route and the JSON API:
 
@@ -141,12 +142,14 @@ defmodule KilnCMS.Challenge.Gate do
     * **the provider could not answer** — held too (`:unavailable`). The data
       is kept for review rather than refused, but an outage — which a caller
       can provoke with a burst of junk — never opens a way past the check.
-      Held the same way when this node could not run the check.
+      Held the same way when this node could not run the check, and when the
+      site's own settings or secret cannot be used.
     * **solved on another host** — held (`:wrong_host`), and logged at most
       once a minute naming the host the provider reported. Almost always a
       headless site the operator has not listed in `CHALLENGE_HOSTNAMES`, so
-      it is kept rather than refused. The host the request named plays no part
-      (`KilnCMS.Challenge.hostname_allowed?/1`).
+      it is kept rather than refused. With a site's own keys, another site of
+      this deployment is another host too. The host the request named plays no
+      part (`KilnCMS.Challenge.hostname_allowed?/2`).
     * **any other refusal** (invalid, expired, malformed, a token for another
       action) — refused: the visitor gets the form back to try again.
   """
@@ -158,6 +161,7 @@ defmodule KilnCMS.Challenge.Gate do
   alias KilnCMS.Accounts.SignInVelocity
   alias KilnCMS.Accounts.ThrottleStore
   alias KilnCMS.Challenge
+  alias KilnCMS.Challenge.SiteSettings
   alias KilnCMS.Security.Cidr
   alias KilnCMS.Security.Recorder
 
@@ -194,22 +198,33 @@ defmodule KilnCMS.Challenge.Gate do
   """
   @spec form(map(), term(), keyword()) :: form_verdict()
   def form(form, token, opts \\ []) do
-    config = Challenge.config()
+    config = SiteSettings.for_form(form)
 
-    if Challenge.form_required?(config, form) do
-      {result, hostname} =
-        Challenge.verify_reporting(config, token, :form,
-          hostname?: hostname_check(),
-          remote_ip: Keyword.get(opts, :remote_ip)
-        )
+    cond do
+      not Challenge.form_required?(config, form) ->
+        :not_required
 
-      verdict = form_verdict(result)
-      if verdict == {:accept, :wrong_host}, do: wrong_host_logged(hostname)
+      # The site's own settings cannot be used: nobody to ask, and no widget was
+      # drawn, so there is nothing the visitor could have done.
+      config.held != nil ->
+        decided({:accept, :unavailable}, :form, :unavailable)
 
-      decided(verdict, :form, form_decision(verdict))
-    else
-      :not_required
+      true ->
+        verify_form(config, token, opts)
     end
+  end
+
+  defp verify_form(config, token, opts) do
+    {result, hostname} =
+      Challenge.verify_reporting(config, token, :form,
+        hostname?: hostname_check(config),
+        remote_ip: Keyword.get(opts, :remote_ip)
+      )
+
+    verdict = form_verdict(result)
+    if verdict == {:accept, :wrong_host}, do: wrong_host_logged(config, hostname)
+
+    decided(verdict, :form, form_decision(verdict))
   end
 
   defp form_decision({:accept, outcome}), do: outcome
@@ -222,7 +237,17 @@ defmodule KilnCMS.Challenge.Gate do
   defp form_verdict({:error, {:overloaded, _reason}}), do: {:accept, :unavailable}
   defp form_verdict({:error, _refusal}), do: {:refuse, :failed}
 
-  defp wrong_host_logged(hostname) do
+  defp wrong_host_logged(%{source: {:site, org_id}}, hostname) do
+    SiteSettings.log_once(
+      org_id,
+      :wrong_host,
+      "a form submission's token was solved on #{inspect(hostname)}, which is not one of the " <>
+        "site's hosts; it was held as spam. If that is the site's own headless front end, add " <>
+        "it to CHALLENGE_HOSTNAMES."
+    )
+  end
+
+  defp wrong_host_logged(_operator, hostname) do
     allowed =
       try do
         match?(
@@ -707,9 +732,16 @@ defmodule KilnCMS.Challenge.Gate do
   # host the request named, which the caller chooses (a POST's `Host` header,
   # a LiveView join URL). See `KilnCMS.Challenge.hostname_allowed?/1`.
   defp hostname_check do
-    if Keyword.get(Application.get_env(:kiln_cms, Challenge, []), :verify_hostname, true),
-      do: &Challenge.hostname_allowed?/1
+    if verify_hostname?(), do: &Challenge.hostname_allowed?/1
   end
+
+  # A form's, which may carry its site's own keys.
+  defp hostname_check(config) do
+    if verify_hostname?(), do: &Challenge.hostname_allowed?(&1, config)
+  end
+
+  defp verify_hostname?,
+    do: Keyword.get(Application.get_env(:kiln_cms, Challenge, []), :verify_hostname, true)
 
   defp surface(context), do: context |> challenge_context() |> Map.get(:surface, :browser)
 

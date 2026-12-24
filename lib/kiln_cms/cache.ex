@@ -1028,6 +1028,25 @@ defmodule KilnCMS.Cache do
   end
 
   @doc """
+  Cache key for a site's own human-verification mode, provider and site key
+  (#2505, `KilnCMS.Challenge.SiteSettings`) — read by every page that draws a
+  form asking for a check. Never the secret.
+  """
+  @spec site_challenge_key(Ash.UUID.t()) :: String.t()
+  def site_challenge_key(org_id), do: "site_challenge:#{org_id}"
+
+  @doc """
+  Drop a site's cached human-verification settings after a save. Cluster-wide,
+  like the other per-site settings: a node that kept them would draw a widget
+  with keys the site has replaced.
+  """
+  @spec bust_site_challenge(Ash.UUID.t()) :: :ok
+  def bust_site_challenge(org_id) do
+    if enabled?(), do: ClusterBust.broadcast([site_challenge_key(org_id)])
+    :ok
+  end
+
+  @doc """
   Cache key for a site's generated sitemap XML (shared with the sitemap
   controller). Per-org (epic #336): each organization serves its own sitemap of
   its own published URLs.

@@ -162,9 +162,9 @@ defmodule KilnCMS.Challenge.RecaptchaTest do
     # result is `:invalid`, not `:not_configured`, and only this warning says so.
     @window :timer.minutes(5)
     @counters [
-      :challenge_recaptcha_answers,
-      :challenge_recaptcha_not_invalid,
-      :challenge_recaptcha_all_invalid_logged
+      {:challenge_recaptcha_answers, :operator},
+      {:challenge_recaptcha_not_invalid, :operator},
+      {:challenge_recaptcha_all_invalid_logged, :operator}
     ]
 
     setup do
@@ -218,7 +218,7 @@ defmodule KilnCMS.Challenge.RecaptchaTest do
       answer(%{}, 503)
       checks(config, 5)
 
-      assert Local.get(:challenge_recaptcha_answers, @window) == 19
+      assert Local.get({:challenge_recaptcha_answers, :operator}, @window) == 19
 
       refuse_all()
       assert capture_log(fn -> checks(config, 1) end) =~ "all 20 reCAPTCHA checks"
@@ -230,7 +230,7 @@ defmodule KilnCMS.Challenge.RecaptchaTest do
       refuse_all()
 
       assert capture_log(fn -> checks(config, 25) end) == ""
-      assert Local.get(:challenge_recaptcha_answers, @window) == 0
+      assert Local.get({:challenge_recaptcha_answers, :operator}, @window) == 0
     end
   end
 end
