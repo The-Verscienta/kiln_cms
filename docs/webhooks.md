@@ -207,8 +207,8 @@ subscribed to security alerts without typing a URL sends no
 [silencing notice](security-alerts.md#silencing-notices) for its URL.
 
 The same masked form names an endpoint everywhere else it appears: the
-**Recent deliveries** table, the labels of the signing-secret buttons read by
-screen readers, a document's governance trail and its JSON and CSV exports,
+**Recent deliveries** table, the labels of the buttons read by screen readers
+(each names its endpoint, and **Redeliver** also the event and the time), a document's governance trail and its JSON and CSV exports,
 the "Retraction not delivered" notice, and the application log. The database
 and the delivery ledger keep the real URL. Every delivery, a redelivery
 included, is posted to the endpoint's current URL. Why every URL is treated
@@ -223,9 +223,12 @@ What can go wrong:
 - **"That webhook no longer exists."**: you clicked **Edit** on an endpoint
   another admin deleted after your page loaded. The list is reloaded without
   it.
-- **Two rows look the same.** Two endpoints on one host whose paths end alike
-  mask to the same text. Reveal both, or tell them apart by their events.
-  The governance exports carry each endpoint's `endpoint_id` for this.
+- **Two rows show the same URL.** Two endpoints on one host whose paths are
+  short, or end alike, mask to the same text. Those rows also show the start of
+  the endpoint's id, such as **ID 3f2a1b9c** (#3788), and so do the labels of
+  their buttons and the **Recent deliveries** table. The security log names an
+  endpoint by the same characters, and the governance exports carry the whole
+  `endpoint_id`. Or reveal both URLs.
 
 ## Slack-format endpoints
 

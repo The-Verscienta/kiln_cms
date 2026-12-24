@@ -818,6 +818,91 @@ defmodule KilnCMSWeb.WebhookLiveTest do
              )
     end
 
+    # #3788: short paths on one host mask to the host alone.
+    test "endpoints whose masked URLs are alike are told apart by a short id", %{conn: conn} do
+      seed = fn url ->
+        Ash.Seed.seed!(WebhookEndpoint, %{
+          url: url,
+          events: ["page.published"],
+          active: true,
+          secret_encrypted: KilnCMS.Keys.Vault.encrypt("s3cret")
+        })
+      end
+
+      one = seed.("https://short.test/one")
+      two = seed.("https://short.test/two")
+      alone = seed_endpoint()
+
+      sent =
+        for endpoint <- [one, two], into: %{} do
+          {endpoint.id,
+           Ash.Seed.seed!(KilnCMS.CMS.WebhookDelivery, %{
+             endpoint_id: endpoint.id,
+             endpoint_url: endpoint.url,
+             event: "page.published",
+             payload: %{},
+             status: :failed
+           })}
+        end
+
+      {:ok, lv, html} = conn |> log_in(authed_user(:admin)) |> live(~p"/editor/webhooks")
+
+      refute html =~ "short.test/one"
+      refute html =~ "short.test/two"
+      refute has_element?(lv, "#webhook-#{alone.id}-short-id")
+
+      labels = fn endpoint ->
+        lv
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query("#webhook-#{endpoint.id} button[aria-label]")
+        |> LazyHTML.attribute("aria-label")
+      end
+
+      for endpoint <- [one, two] do
+        short = String.slice(endpoint.id, 0, 8)
+        name = "https://short.test (ID #{short})"
+        assert has_element?(lv, "#webhook-#{endpoint.id}-short-id", "ID #{short}")
+
+        for label <- [
+              "Ping #{name}",
+              "Disable #{name}",
+              "Edit #{name}",
+              "Rotate secret for #{name}",
+              "Delete webhook #{name}",
+              "Reveal URL for #{name}",
+              "Reveal signing secret for #{name}",
+              "Redeliver failed deliveries to #{name}",
+              "Add a page address for #{name}"
+            ],
+            do: assert(label in labels.(endpoint))
+      end
+
+      assert labels.(one) -- labels.(two) == labels.(one)
+      refute Enum.any?(labels.(alone), &(&1 =~ "(ID "))
+
+      # Their deliveries show the id as well.
+      for endpoint <- [one, two] do
+        assert has_element?(
+                 lv,
+                 ~s(#delivery-#{sent[endpoint.id].id} [data-role="endpoint-short-id"]),
+                 "ID #{String.slice(endpoint.id, 0, 8)}"
+               )
+      end
+
+      # One of the two gone, the other needs no id any more, and the gone one's
+      # deliveries say so rather than take the other's name.
+      lv
+      |> element(~s(#webhook-#{two.id} button[phx-click="delete"]))
+      |> render_click()
+
+      refute has_element?(lv, "#webhook-#{one.id}-short-id")
+      assert "Ping https://short.test" in labels.(one)
+      assert has_element?(lv, "#delivery-#{sent[two.id].id}", "deleted endpoint")
+      refute has_element?(lv, "#delivery-#{sent[two.id].id} button")
+      assert has_element?(lv, "#delivery-#{sent[one.id].id} button", "Redeliver")
+    end
+
     # #2136: Delete used to be an unlabelled trash icon, easy to miss beside
     # three text buttons. It is a labelled button whatever the endpoint's state.
     test "the row offers a labelled Delete on an active endpoint", %{conn: conn} do
@@ -888,6 +973,43 @@ defmodule KilnCMSWeb.WebhookLiveTest do
         KilnCMS.CMS.WebhookDelivery,
         Map.merge(%{endpoint_id: endpoint.id, event: "page.published", payload: %{}}, attrs)
       )
+    end
+
+    test "each Redeliver button names its event, endpoint and time (#3788)", %{conn: conn} do
+      endpoint = seed_endpoint()
+      at = ~U[2026-05-04 03:02:01.000000Z]
+      seed = &seed_delivery(endpoint, Map.merge(%{status: :failed, inserted_at: at}, &1))
+
+      published = seed.(%{event: "page.updated"})
+      twins = [seed.(%{}), seed.(%{})]
+      pending = seed.(%{status: :pending})
+
+      {:ok, lv, _html} = conn |> log_in(authed_user(:admin)) |> live(~p"/editor/webhooks")
+
+      button = &~s(#delivery-#{&1.id} button[phx-click="redeliver"][aria-label="#{&2}"])
+
+      assert has_element?(
+               lv,
+               button.(
+                 published,
+                 "Redeliver page.updated to #{@masked_url}, 2026-05-04 03:02:01"
+               ),
+               "Redeliver"
+             )
+
+      # Same event, endpoint and second: the start of the delivery's id too.
+      for twin <- twins do
+        assert has_element?(
+                 lv,
+                 button.(
+                   twin,
+                   "Redeliver page.published to #{@masked_url}, 2026-05-04 03:02:01 " <>
+                     "(ID #{String.slice(twin.id, 0, 8)})"
+                 )
+               )
+      end
+
+      refute has_element?(lv, "#delivery-#{pending.id} button")
     end
 
     test "recent deliveries render with status, and failures offer redelivery", %{conn: conn} do
