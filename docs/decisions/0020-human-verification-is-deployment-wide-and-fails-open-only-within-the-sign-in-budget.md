@@ -11,7 +11,10 @@
   (a check this node could not run is not an outage, see "Amendment
   (2026-11-30)"), and 2026-12-17 for 1.17.0 (the `api_sign_in` default is
   deprecated, and the API sign-in counts per client range; see "Amendment
-  (1.17.0)").
+  (1.17.0)"), and 2026-12-23 by
+  [#2505](https://github.com/The-Verscienta/kiln_cms/issues/2505) (a site may
+  set its own provider and keys for its public forms, never for sign-in; see
+  "Amendment (2026-12-23)").
 - **References** — [#2249](https://github.com/The-Verscienta/kiln_cms/issues/2249)
   (the first of three parts), following
   [ADR 0018](0018-a-site-may-only-lower-a-deployment-ceiling-refused-on-write-clamped-on-read.md)
@@ -139,8 +142,10 @@ The work is split so each part ships on its own:
    [ADR 0021](0021-a-form-opts-in-to-human-verification-and-an-unverified-submission-is-held-not-refused.md).
 3. reCAPTCHA v2 and a plugin SDK callback for providers: shipped, see
    [ADR 0022](0022-a-challenge-provider-is-a-plugin-contract-and-the-core-enforces-its-claims.md).
-   Per-site keys and a settings page (sign-in stays deployment-wide) moved to
-   [#2505](https://github.com/The-Verscienta/kiln_cms/issues/2505), and a
+   Per-site keys and a settings page for forms (sign-in stays
+   deployment-wide) shipped with
+   [#2505](https://github.com/The-Verscienta/kiln_cms/issues/2505), see
+   "Amendment (2026-12-23)". Still open: a
    self-hosted proof-of-work provider to
    [#2506](https://github.com/The-Verscienta/kiln_cms/issues/2506).
 
@@ -347,3 +352,64 @@ for is still refused.
 third-party apps that sign people in with a password on every deployment
 with a provider, with one release's notice); a per-range count without a
 ceiling (above); reading an IPv4 `/24` on the API door (above).
+
+## Amendment (2026-12-23, #2505): a site may bring its own provider and keys, for its forms only
+
+[#2505](https://github.com/The-Verscienta/kiln_cms/issues/2505). One provider
+account for the whole deployment means its key has to list every site's
+domain, and every site's visitors are checked by an account the site doesn't
+hold. A form's check protects only that site's inbox
+([ADR 0021](0021-a-form-opts-in-to-human-verification-and-an-unverified-submission-is-held-not-refused.md)),
+so the reason sign-in is deployment-wide does not apply to it.
+
+**Decision.** `KilnCMS.CMS.SiteChallengeSettings`, one row per site, written by
+its admin at `/editor/human-verification`, and read only through
+`KilnCMS.Challenge.SiteSettings`. Sign-in and registration read
+`KilnCMS.Challenge.config/0` and never that module, so the decision above
+stands unchanged for them.
+
+- **The operator's switch is a ceiling, their keys are a default.** With
+  `CHALLENGE_FORMS=false` or the kill switch no form asks, a save that sets or
+  changes keys is refused, and saved keys go unused
+  ([ADR 0018](0018-a-site-may-only-lower-a-deployment-ceiling-refused-on-write-clamped-on-read.md)).
+  Turning the check off for the site and removing its keys always work.
+  Otherwise the site's keys win, and with no row the operator's apply as
+  before.
+- **A site may use its own keys when the operator has none.** So a site admin
+  can put a provider's script on their own site's public pages on a deployment
+  that never configured one. The provider is a closed list, the script reaches
+  only pages that draw one of that site's forms, and never sign-in. An
+  operator who doesn't want that sets `CHALLENGE_FORMS=false`.
+- **`mode` is `:inherit` or `:off`; there is no "enabled" flag.** "The site's
+  own" is a row with a provider. A separate flag would add states that
+  contradict each other, such as enabled with no keys. `:off` keeps the keys,
+  and removing the row is the way back to the operator's.
+- **The secret is a write-only, Vault-encrypted column, with no env-var or file
+  source.** On a hosted deployment the admin is a tenant. One who could name a
+  variable or a file could have the operator's own secrets sent to a provider.
+  Each secret is encrypted together with its provider's id, so one that ends up
+  beside another provider's name reads as unusable instead of being sent there.
+- **There is no per-site hostname list.** With its own keys a site's forms
+  accept its own hosts and the operator's `CHALLENGE_HOSTNAMES`, not other
+  sites' hosts: a token solved there was solved for somebody else's form. A
+  headless front end still goes through the operator. The operator's keys keep
+  the deployment-wide rule above, because one key covers every site.
+- **Settings that can't be used are held.** An unreadable row, a provider that
+  is gone, or a secret that doesn't decrypt or that Turnstile refuses, holds
+  the entry (ADR 0021). It never reads as "not required", which would take the
+  check off silently, and never as the operator's keys: a token solved with one
+  account's key means nothing to another's, and the admin would not learn that
+  anything is wrong. A page drawn while the row can't be read is not stored in
+  a shared cache.
+- **A missing table reads as "no row".** A rolling deploy can start a node
+  before the migration has run. No site can have a row then, so holding every
+  form's entries would be wrong.
+- **A site's failures stay out of sign-in.** Form checks never opened the
+  outage window, and still don't. The "test the keys" request notes and arms
+  nothing, and refused reCAPTCHA answers are counted per key owner, so one
+  site's wrong secret neither hides nor looks like the operator's.
+
+**Rejected.** A per-site sign-in setting, for the reason above. Falling back to
+the operator's keys, or to no check, when a site's can't be used. Letting the
+site name its own hostnames: the operator's list is what vouches for a host the
+deployment doesn't serve.

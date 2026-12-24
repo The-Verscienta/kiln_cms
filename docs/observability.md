@@ -472,7 +472,7 @@ any of them.
 | Event | Fired by | Measurements | Metadata |
 |-------|----------|--------------|----------|
 | `[:kiln_cms, :challenge, :decision]` | `KilnCMS.Challenge.Gate`, once per password sign-in or registration that the check applies to, and once per submission to a form that asks for a check | `count` (always `1`) | `action`, `decision` |
-| `[:kiln_cms, :challenge, :verify, :stop]` | `KilnCMS.Challenge.verify/4`, once per token check (only when a check is required) | `duration` (native units) | `provider`, `action`, `result` |
+| `[:kiln_cms, :challenge, :verify, :stop]` | `KilnCMS.Challenge.verify/4`, once per token check (only when a check is required) | `duration` (native units) | `provider`, `action`, `result`, `source` |
 | `[:kiln_cms, :challenge, :probe, :stop]` | `KilnCMS.Challenge.probe_outage/1`, once per outage probe actually sent: a required sign-in or registration with no token, at most once per node per `outage_probe_interval` (#2499). Never for a form, and never counted as a token check | `duration` (native units) | `provider`, `result`, `armed` |
 
 - `:action` -- `:sign_in`, `:register` or `:form`.
@@ -493,13 +493,21 @@ any of them.
 - For `action: :form` the decision is what happened to the submission:
   `:passed`; `:failed` (refused, the visitor got the form back); or one of
   the three *held* outcomes, stored in Spam and not acted on: `:missing` (no
-  token), `:wrong_host` (solved on a host this deployment does not serve) or
-  `:unavailable` (the provider could not be asked, or this node could not run
-  the check). A form never fails open or closed, and is never `:overloaded`:
+  token), `:wrong_host` (solved on a host the form doesn't accept) or
+  `:unavailable` (the provider could not be asked, this node could not run the
+  check, or the site's own settings can't be used). When a site's settings
+  can't be read, or its provider is no longer available, no token is checked:
+  there is a decision and no verify event. A form never fails open or closed,
+  and is never `:overloaded`:
   only `:result` tells the two kinds of `:unavailable` apart. A form that does
   not ask, a submission with a field error and a tripped honeypot emit nothing.
-- `:provider` -- the id the operator chose: `"turnstile"`, `"recaptcha"`,
-  or a plugin provider's id.
+- `:provider` -- the id the operator chose, or for a form with the
+  [site's own keys](human-verification.md#a-sites-own-keys) the one the site
+  chose: `"turnstile"`, `"recaptcha"`, or a plugin provider's id.
+- `:source` -- whose keys the token was checked with: `:operator`, or `:site`
+  for a form with the site's own. Always `:operator` for sign-in and
+  registration. It is on the event only: none of the metrics below is tagged
+  with it, so to split them, attach a handler of your own.
 - `:result` -- `:passed`; a refusal: `:missing` and `:malformed` (Kiln's own
   check before the provider is asked), `:invalid`, `:expired`,
   `:hostname_mismatch`, `:action_mismatch`; or why the provider could not be
@@ -565,7 +573,9 @@ add it to CHALLENGE_HOSTNAMES." at most once a minute per node, naming the
 host the provider reported. A high `missing` share on a form usually means a
 headless front end is not sending `_kiln_challenge`.
 `result="not_configured"` in the verify counter is the secret (wrong or
-unreadable); `timeout` or `transport` is usually the network path to the provider
+unreadable), and with `action="form"` it may be one site's own rather than
+yours: the log line then starts "Human verification for site" and names it.
+`timeout` or `transport` is usually the network path to the provider
 (`challenges.cloudflare.com` for Turnstile, `www.recaptcha.net` for
 reCAPTCHA). With reCAPTCHA, `result="invalid"` on nearly every check, with
 no `passed`, points at a wrong secret first. Any `fail_closed` means password sign-in is being

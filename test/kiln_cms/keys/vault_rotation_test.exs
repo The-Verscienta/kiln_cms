@@ -96,6 +96,7 @@ defmodule KilnCMS.Keys.VaultRotationTest do
       {KilnCMS.Billing.Settings, :secret_key_encrypted},
       {KilnCMS.Billing.Settings, :webhook_secret_encrypted},
       {KilnCMS.CMS.SiteAiProvider, :api_key_encrypted},
+      {KilnCMS.CMS.SiteChallengeSettings, :secret_encrypted},
       {KilnCMS.CMS.SiteMailRelay, :password_encrypted},
       {KilnCMS.CMS.SiteSsoProvider, :client_secret_encrypted},
       {KilnCMS.CMS.SiteMeilisearch, :api_key_encrypted},

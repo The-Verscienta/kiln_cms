@@ -108,6 +108,7 @@ defmodule KilnCMSWeb.FormController do
   use KilnCMSWeb, :controller
 
   alias KilnCMS.Challenge
+  alias KilnCMS.Challenge.SiteSettings
   alias KilnCMS.Forms
   alias KilnCMS.Forms.Availability
   alias KilnCMS.Forms.DateLimits
@@ -189,7 +190,7 @@ defmodule KilnCMSWeb.FormController do
 
       form ->
         conn
-        |> KilnCMSWeb.SharedCache.put_public("public, max-age=#{@embed_max_age_seconds}")
+        |> put_embed_cache(form)
         # The page is rendered through gettext in the URL's locale
         # (`Plugs.UrlLocale`, #2595), or the `?locale=` the snippet asked for
         # (`put_embed_locale/2`, #2597). It used to fall back to the session's on
@@ -200,6 +201,14 @@ defmodule KilnCMSWeb.FormController do
         |> put_view(KilnCMSWeb.FormHTML)
         |> render(:embed, form: form, action: pinned_action(conn.assigns.locale, form))
     end
+  end
+
+  # Never shared while the site's own verification settings could not be read
+  # (#2505): the page has no widget, and the next one will.
+  defp put_embed_cache(conn, form) do
+    if form |> SiteSettings.for_form() |> SiteSettings.transient?(),
+      do: put_resp_header(conn, "cache-control", "private, no-store"),
+      else: KilnCMSWeb.SharedCache.put_public(conn, "public, max-age=#{@embed_max_age_seconds}")
   end
 
   # The embed's language. The URL's prefix (`/fr/forms/<slug>/embed`) wins, as
@@ -268,7 +277,7 @@ defmodule KilnCMSWeb.FormController do
   defp challenge_sources(nil), do: %{}
 
   defp challenge_sources(form) do
-    config = Challenge.config()
+    config = SiteSettings.for_form(form)
 
     if Challenge.form_required?(config, form),
       do: Challenge.csp_sources(config, :forms),
@@ -281,8 +290,11 @@ defmodule KilnCMSWeb.FormController do
 
   # The active form by its slug, else an inactive one with a closed message
   # (#2264), which renders that message and nothing else.
+  #
+  # Pinned to the human-verification settings in force now (#2505), so the
+  # policy, the widget, the schema and the verdict of one response agree.
   defp active_or_closed(slug, org_id),
-    do: Forms.get_active(slug, org_id) || Forms.get_closed(slug, org_id)
+    do: SiteSettings.pin(Forms.get_active(slug, org_id) || Forms.get_closed(slug, org_id))
 
   def schema(conn, %{"slug" => slug}) do
     case active_or_closed(slug, Tenant.current_org_id(conn)) do
@@ -393,9 +405,10 @@ defmodule KilnCMSWeb.FormController do
   defp whole_or_float(value), do: value
 
   # What a headless front end needs to draw the widget itself (#2249), or nil
-  # when the form asks for no check.
+  # when the form asks for no check, or the site's own settings cannot be used
+  # and there is no widget to draw (what it is sent is then held).
   defp schema_challenge(form) do
-    config = Challenge.config()
+    config = SiteSettings.for_form(form)
 
     with true <- Challenge.form_required?(config, form),
          %{} = widget <- Challenge.widget(config, :form) do
@@ -611,7 +624,7 @@ defmodule KilnCMSWeb.FormController do
   # The re-render draws a fresh widget when the form asks for one (#2249), so
   # its policy must allow the provider; any other refusal keeps the strict one.
   defp widen_for_challenge(conn, form) do
-    config = Challenge.config()
+    config = SiteSettings.for_form(form)
 
     if Challenge.form_required?(config, form),
       do: ChallengeCsp.widen_for_forms(conn, config),
@@ -701,13 +714,20 @@ defmodule KilnCMSWeb.FormController do
 
   # `challenge` in a JSON submission's answer (#2249): only when the form asks
   # for a check. A tripped honeypot was never verified, and answers as the real
-  # thing would have — "verified" with a token, "held" without one.
+  # thing would have — "verified" with a token, "held" without one, and "held"
+  # either way while the site has no provider to ask (`config.held`). A secret
+  # that does not decrypt is only found by the check itself, like an outage of the
+  # provider, and those answer "verified" here.
   defp json_challenge(_form, %{challenge: :passed}, _params), do: "verified"
   defp json_challenge(_form, %{challenge: held}, _params) when not is_nil(held), do: "held"
 
   defp json_challenge(form, :discarded, params) do
-    if Challenge.form_required?(Challenge.config(), form) do
-      if Forms.challenge_token(params) in [nil, ""], do: "held", else: "verified"
+    config = SiteSettings.for_form(form)
+
+    if Challenge.form_required?(config, form) do
+      if config.held != nil or Forms.challenge_token(params, form) in [nil, ""],
+        do: "held",
+        else: "verified"
     end
   end
 

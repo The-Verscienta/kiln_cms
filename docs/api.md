@@ -2611,7 +2611,9 @@ outside its open/close schedule, render that message instead (HTTP 200).
 
 A site admin can make a form ask for a human-verification check, drawn by
 the operator's provider (#2249;
-[Public forms](human-verification.md#public-forms)). Nothing below changes
+[Public forms](human-verification.md#public-forms)) or by one the site set up
+itself (#2505; [A site's own keys](human-verification.md#a-sites-own-keys)), so
+read the provider and site key from each form's schema. Nothing below changes
 for a form that does not ask: its schema has `"challenge": null` and its
 answers carry no `challenge` key.
 
@@ -2636,8 +2638,11 @@ answers carry no `challenge` key.
 How to use them: [Draw the widget in your own front end](#draw-the-widget-in-your-own-front-end).
 
 `challenge` is `null` too while the operator has forms off
-(`CHALLENGE_FORMS=false`), the kill switch on, or no provider configured,
-whatever the form's own setting.
+(`CHALLENGE_FORMS=false`) or the kill switch on, while the site has the check
+off for all its forms, or while neither the operator nor the site has a
+provider set up, whatever the form's own setting. It is also `null` while the
+site's own settings can't be used and there is no widget to draw; submissions
+are then answered `"challenge": "held"`.
 
 **`POST /api/forms/:slug`** reads the token from `_kiln_challenge`. When
 that is absent or empty, it reads the field the provider's own markup posts
@@ -2648,16 +2653,17 @@ For a form that asks, the answer gains `challenge`:
 | Status | Body | Meaning |
 |---|---|---|
 | `200` | `{"ok": true, "message": "…", "challenge": "verified"}` | Passed; acted on as usual. |
-| `200` | `{"ok": true, "message": "…", "challenge": "held"}` | Stored for review in Spam, and not acted on: no token, a token solved on a host this deployment does not serve, the provider could not be asked, or the server could not run the check. |
-| `422` | `{"ok": false, "errors": {"_kiln_challenge": "did not pass the human-verification check"}, "challenge": "failed"}` | The provider refused the token (wrong, expired, already used, malformed, another action). Nothing stored. Draw a fresh widget and send again. With reCAPTCHA, a `422` on every submission usually means the operator's secret key is wrong. |
+| `200` | `{"ok": true, "message": "…", "challenge": "held"}` | Stored for review in Spam, and not acted on: no token, a token solved on a host the form doesn't accept, the provider could not be asked, the server could not run the check, or the site's own settings can't be used. |
+| `422` | `{"ok": false, "errors": {"_kiln_challenge": "did not pass the human-verification check"}, "challenge": "failed"}` | The provider refused the token (wrong, expired, already used, malformed, another action). Nothing stored. Draw a fresh widget and send again. With reCAPTCHA, a `422` on every submission usually means the secret key in use, the operator's or the site's, is wrong. |
 
 Field errors come first and do not spend the token: a `422` without
 `challenge` is the usual per-field map. A tripped honeypot answers `200` in
 the same shape as a real submission (`"verified"` when a token was sent,
 `"held"` when not), but nothing is stored and the provider is not asked.
 
-The page that draws the widget must be on a host the deployment serves, or
-one in `CHALLENGE_HOSTNAMES`, and in the provider's key (the Turnstile
+The page that draws the widget must be on a host the deployment serves (with
+the site's own keys, one of that site's hosts), or one in
+`CHALLENGE_HOSTNAMES`, and in the provider's key (the Turnstile
 widget's hostnames, or the reCAPTCHA key's domains). Otherwise every
 submission comes back `"held"`, and the server log names the host.
 

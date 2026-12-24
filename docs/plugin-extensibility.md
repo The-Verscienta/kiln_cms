@@ -610,7 +610,11 @@ What the core does with it:
 - **Nothing until it is named.** The operator selects a provider with
   `CHALLENGE_PROVIDER=<id>`. The id is a lowercase letter, then up to 31 of
   `a-z`, `0-9` and `_`. A built-in's id (`turnstile`, `recaptcha`) always
-  means the built-in, and two plugins should not share an id.
+  means the built-in, and two plugins should not share an id. While your
+  provider is named, a site admin may also pick it, with the site's own keys,
+  for that site's forms
+  ([A site's own keys](human-verification.md#a-sites-own-keys)). `verify/2`
+  is then given that site's secret.
 - **Checked once, then used as data.** The first time the named provider is
   needed on a node, the core runs `Kiln.Challenge.Provider.conformance/1`
   and memoises the result. Pages read only that: `id/0`, `label/0`,

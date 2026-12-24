@@ -112,6 +112,7 @@ defmodule KilnCMS.Staging.Scrub do
           sso_providers_purged: non_neg_integer(),
           ai_providers_purged: non_neg_integer(),
           meilisearch_sites_purged: non_neg_integer(),
+          challenge_settings_purged: non_neg_integer(),
           throttle_counters_purged: non_neg_integer(),
           crawler_sightings_purged: non_neg_integer(),
           idempotent_requests_purged: non_neg_integer(),
@@ -234,6 +235,9 @@ defmodule KilnCMS.Staging.Scrub do
     {:sso_providers_purged, KilnCMS.CMS.SiteSsoProvider},
     {:ai_providers_purged, KilnCMS.CMS.SiteAiProvider},
     {:meilisearch_sites_purged, KilnCMS.CMS.SiteMeilisearch},
+    # A site's own human-verification keys (#2505): production's account, whose
+    # provider would refuse the staging host anyway.
+    {:challenge_settings_purged, KilnCMS.CMS.SiteChallengeSettings},
     # Rate-limit counters and cached idempotent responses: keyed on hashed
     # client identifiers, and the cached bodies are production's responses.
     {:throttle_counters_purged, KilnCMS.Accounts.ThrottleCounter},

@@ -73,7 +73,10 @@ such call.
 | Plugin health check | `hex.pm:443` (each Hex plugin's name and version) and the security notices feed | When a platform admin opens System, or Security posture with nothing cached, selects **Check plugins now**, or calls `POST /api/security/plugin-health/check` (those two at most once a minute per node, together); only for plugins from Hex, git or a path | `KILN_PLUGIN_HEALTH_CHECK=false`, or `KILN_UPDATE_CHECK=false` ([environment-variables.md](environment-variables.md#plugin-health-check-2244)) |
 
 Opt-in calls, made only once you configure the feature: human verification
-(`challenges.cloudflare.com` for Turnstile, `www.recaptcha.net` for reCAPTCHA,
+(a site admin can also set it up for their own forms, unless
+`CHALLENGE_FORMS=false`, see
+[A site's own keys](human-verification.md#a-sites-own-keys);
+`challenges.cloudflare.com` for Turnstile, `www.recaptcha.net` for reCAPTCHA,
 from the server and from visitors' browsers; each node must resolve that host
 to a public address: since v1.13.1 a failed lookup no longer counts as the
 provider being down, so sign-ins and registrations that need a check are

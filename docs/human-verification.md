@@ -11,9 +11,11 @@ sign-ups without locking the real owner of an account out.
 A site admin can also ask for the check on each public form, so scripted
 submissions stop reaching the inbox. See [Public forms](#public-forms).
 
-It is **off** until the operator configures a provider. Every site on a
-deployment shares the operator's provider and keys; per-site keys are
-[#2505](https://github.com/The-Verscienta/kiln_cms/issues/2505).
+It is **off** until the operator configures a provider. Sign-in and
+registration always use the operator's provider and keys. A site's public
+forms use them too, unless a site admin sets the site's own
+([A site's own keys](#a-sites-own-keys)), which works even when the operator
+has no provider.
 
 ## Who sees a check, and when
 
@@ -64,9 +66,9 @@ That default is due to change: a later release will challenge it whenever a
 provider is configured, so set `CHALLENGE_API_SIGN_IN` to `true` or `false`
 now.
 
-The setting is the operator's and applies to the whole deployment. A site
-admin cannot turn it off or change the thresholds for one site, because an
-account is global: the same person signs in on every site they belong to, so a
+The setting for sign-in and registration is the operator's and applies to the
+whole deployment. A site admin cannot turn it off or change the thresholds
+for one site, because an account is global: the same person signs in on every site they belong to, so a
 site with the check off would be the door every other site's accounts are
 guessed through. See
 [ADR 0020](decisions/0020-human-verification-is-deployment-wide-and-fails-open-only-within-the-sign-in-budget.md).
@@ -124,7 +126,9 @@ JavaScript." and the same fallback line.
 ## Choose a provider
 
 The operator picks one provider for the whole deployment with
-`CHALLENGE_PROVIDER`. Two are built in, and a plugin can add more:
+`CHALLENGE_PROVIDER`. A site admin may pick another for their own site's forms
+([A site's own keys](#a-sites-own-keys)). Two are built in, and a plugin can
+add more:
 
 | Provider | `CHALLENGE_PROVIDER` | What a visitor does | What the page's Content-Security-Policy gains | Where Kiln's server sends tokens |
 |---|---|---|---|---|
@@ -808,6 +812,10 @@ tries again until they have loaded. A check that can't load them still counts
 as the provider being down, whatever the cause, so check that the server has a
 CA bundle, and its open-file limit.
 
+With `CHALLENGE_PROVIDER` unset, nothing is loaded at boot, even when a site
+has [its own keys](#a-sites-own-keys). The first check with a site's keys then
+loads them. If it can't, the entry is held.
+
 ### What still counts as the provider being down
 
 Kiln can't recognize every problem on its own side. These still count as the
@@ -849,6 +857,11 @@ The outage probe (see
 sends only the secret key and the fixed token `kiln-outage-probe`: never the
 visitor's IP address, even with `send_remote_ip: true`, and nothing else about
 the visitor or the attempt.
+
+On a form that uses [the site's own keys](#a-sites-own-keys), the browser and
+the server contact the provider that site chose, and the token goes to the
+site's own account there. Whether the visitor's IP address is sent is still
+`send_remote_ip`, the operator's setting.
 
 Name the provider (Cloudflare or Google) as a processor in your privacy
 policy, and check whether your cookie or consent notice needs to mention it.
@@ -1007,9 +1020,10 @@ outage instead, up to `ip_closed_after`. See
 
 A site admin can make a public form ask every visitor for a check before the
 submission is acted on. It is set **per form** and is **off** by default. It
-works only on a deployment where the operator has configured a provider (see
-[Turn on human verification](#turn-on-human-verification)); sign-in and
-registration do not have to be on for it.
+needs a provider: the operator's (see
+[Turn on human verification](#turn-on-human-verification)) or
+[the site's own](#a-sites-own-keys). Sign-in and registration do not have to
+be on for it.
 
 Unlike sign-in, the check on a form never turns a visitor away for want of
 a token. A submission without a passing check is **held**: it is stored in
@@ -1034,13 +1048,19 @@ You need the **admin** role: the Forms pages are admin-only.
    interactive), the line adds "Visitors will tick a checkbox before sending.
    Without it, submissions are held in Spam for review."
 
-   If the box is greyed out and the line under it reads "Human verification
-   isn't available on this deployment. Ask the operator to configure it.",
-   no form can ask on this deployment yet: the operator has not set a
-   provider, a site key and a secret, has set `CHALLENGE_FORMS=false`, or has
-   the kill switch on. The builder checks again each time you click
-   **Save**, so once the operator has configured it, a save brings the box
-   back.
+   If the box is greyed out, no form on this site can ask yet, and the line
+   under it says why:
+
+   | The line reads | Why, and what to do |
+   |---|---|
+   | "No human-verification provider is set up. A site admin can add this site's own keys, or the operator can set one up for every site." | The operator has no working provider, site key and secret, and this site has no keys. Add [the site's own](#a-sites-own-keys), or ask the operator. |
+   | "Human verification is turned off for every form on this site." | A site admin turned it off for the whole site ([Turn it off for the whole site](#turn-it-off-for-the-whole-site)). |
+   | "This site's human-verification settings can't be used right now." | See [When a site's settings can't be used](#when-the-settings-cannot-be-used). |
+   | "Human verification isn't available on this deployment. Ask the operator to configure it." | The operator set `CHALLENGE_FORMS=false` or has the kill switch on. |
+
+   The first three have a **Human verification settings** link to the site's
+   settings page. The builder checks again each time you click **Save**, so
+   once the cause is fixed, a save brings the box back.
 4. Click **Save**. The builder says **Saved.**
 5. Open the form in a private browser window, at `/forms/<slug>` on the
    site's host or on a published page that has the form block. Above the
@@ -1100,8 +1120,8 @@ that trips the honeypot is discarded before the check, as before.
 |---|---|---|
 | Passed | Accepted as usual: notification email, autoresponder, `form.submitted` webhook, experiment conversion | **Verified** |
 | No token: the widget did not load, JavaScript was off, or a script never ran it | **Held**: stored in **Spam**; the visitor sees the success message | **Held** ("Held: sent without completing the check.") |
-| Solved on a host this deployment does not serve | **Held**, and the log names the host (see [Headless sites](#headless-sites)) | **Held** ("Held: the check was completed on a site this deployment doesn't serve.") |
-| The provider could not be asked: a timeout, a network error, a `5xx` or `429`, or a check [this server could not run](#when-this-server-cannot-run-the-check) | **Held** | **Held** ("Held: the verification service couldn't be reached.") |
+| Solved on a host the form doesn't accept: one this deployment does not serve or, with [the site's own keys](#which-hostnames-count), one the site does not | **Held**, and the log names the host (see [Headless sites](#headless-sites)) | **Held** ("Held: the check was completed on a hostname this form doesn't accept.") |
+| It couldn't be verified: a timeout, a network error, a `5xx` or `429`, a check [this server could not run](#when-this-server-cannot-run-the-check), or a site's own settings that [can't be used](#when-the-settings-cannot-be-used) | **Held** | **Held** ("Held: the check couldn't be verified.") |
 | Refused: wrong, expired, already used, malformed, or drawn for another action | **Not stored.** The form comes back (`422`) with the visitor's values and a fresh widget, and "The human-verification check didn't pass. Complete it again, then send the form." | — |
 
 A held submission is never mailed to `notify_email`, never autoresponded
@@ -1125,10 +1145,10 @@ the fact: that only ever happens when the submission arrives. Act on it by
 hand. Spam, held entries included, is deleted after `spam_retention_days`
 (30 days by default), so review it before then.
 
-When Spam holds entries whose check was solved on a host this deployment
-does not serve, the **Entries** tab says so above the list, whatever filter
+When Spam holds entries whose check was solved on a host the form doesn't
+accept, the **Entries** tab says so above the list, whatever filter
 is selected: "2 entries in Spam were held because their human-verification
-check was completed on a site this deployment doesn't serve. If a headless
+check was completed on a hostname this form doesn't accept. If a headless
 site sends this form, ask the operator to add its hostname to
 CHALLENGE_HOSTNAMES. Held entries are deleted with the rest of Spam, so
 review them before then." Past 1,000 such entries it says "More than 1,000
@@ -1136,6 +1156,11 @@ entries" instead of the count. This is how a headless front end missing from
 `CHALLENGE_HOSTNAMES` shows up: every submission it sends is held for that
 reason (see [Headless sites](#headless-sites)). The notice goes once those
 entries are reviewed or deleted.
+
+A red notice on the same tab, "This site's human-verification settings can't
+be used, so every entry to this form is held in Spam, even when the visitor
+completed the check.", means the site's own settings need a site admin: see
+[When a site's settings can't be used](#when-the-settings-cannot-be-used).
 
 The first time a form holds an entry for this reason, Kiln also records a
 `form_entry_held_wrong_host` [security event](security-events.md) and raises
@@ -1164,13 +1189,16 @@ same as the badge, so you can sort a large Spam export by reason. See
 A front end that renders a form from `GET /api/forms/<slug>` has to draw the
 widget itself. Without a token, everything it sends is held.
 
-1. Ask the operator to add the front end's hostnames to the provider's key
-   (the Turnstile widget's hostnames in Cloudflare, or the reCAPTCHA key's
-   domains) and to `CHALLENGE_HOSTNAMES` (see
-   [Turn on human verification](#turn-on-human-verification)). Kiln accepts
-   a token only when the provider reports a host this deployment serves or
+1. Add the front end's hostnames to the provider's key (the Turnstile
+   widget's hostnames in Cloudflare, or the reCAPTCHA key's domains). With
+   [the site's own keys](#a-sites-own-keys) a site admin does this at the
+   site's own provider account; otherwise ask the operator.
+2. Ask the operator to add the same hostnames to `CHALLENGE_HOSTNAMES` (see
+   [Turn on human verification](#turn-on-human-verification)), whoever's keys
+   the form uses. Kiln accepts a token only when the provider reports a host
+   this deployment serves (with the site's own keys, a host of this site) or
    one listed there.
-2. Read the form's schema. Its `challenge` is `null` for a form that does not
+3. Read the form's schema. Its `challenge` is `null` for a form that does not
    ask, or this:
 
    ```sh
@@ -1202,13 +1230,13 @@ widget itself. Without a token, everything it sends is held.
    }
    ```
 
-3. Load `script_url` and render the widget as
+4. Load `script_url` and render the widget as
    [Draw the widget in your own front end](api.md#draw-the-widget-in-your-own-front-end) describes.
    With Turnstile that is `turnstile.render(element, {"response-field": false,
    sitekey, action: "form", callback})`; Kiln refuses a Turnstile token drawn
    for another action. With reCAPTCHA, `action_option` is `null`: pass no
    action, and wait for the `onload` callback before rendering.
-4. Send the token as a string under `field`, beside the form's values, in
+5. Send the token as a string under `field`, beside the form's values, in
    the request body (a token in the query string is not read):
 
    ```sh
@@ -1228,7 +1256,10 @@ widget itself. Without a token, everything it sends is held.
    the provider.
 
 `challenge` in the answer is `"verified"`, or `"held"` when the submission
-was kept for review. A refused token is a `422`:
+was kept for review. When a site's own settings
+[can't be used](#when-the-settings-cannot-be-used), `challenge` in the schema
+can be `null` while every submission to the form still answers `"held"`. A
+refused token is a `422`:
 
 ```json
 {
@@ -1284,23 +1315,214 @@ CHALLENGE_FORMS=false
 Restart every node. Every form then renders and submits as if its check
 were off, and the **General** tab greys the box out for forms that do not
 have it on. Each form's setting is kept, so unsetting the variable and
-restarting puts them back. `KILN_CHALLENGE_DISABLED=1`, or a provider that
-is not fully configured, has the same effect on forms.
+restarting puts them back. It covers forms that use
+[a site's own keys](#a-sites-own-keys) too, and `KILN_CHALLENGE_DISABLED=1`
+has the same effect on forms. An operator's provider that is not fully
+configured has it only on sites without keys of their own.
 
 ### What can go wrong with forms
 
 | You see | Meaning |
 |---|---|
-| The **General** tab's box is greyed out with "Human verification isn't available on this deployment." | No provider, site key or secret, `CHALLENGE_FORMS=false`, or the kill switch. Ask the operator. |
-| Saving is refused with a message that the check can't be turned on because human verification isn't available on this deployment | The deployment lost its provider (or turned forms off) between loading the tab and saving. Reload the page. |
-| Every entry from a headless site is **Held**, and the log says "A form submission's human-verification token was solved on "www.example.org", which this deployment does not serve; it was held as spam. If that is your own site, add it to CHALLENGE_HOSTNAMES." | That host is not in `CHALLENGE_HOSTNAMES`. Logged at most once a minute per node. |
+| The **General** tab's box is greyed out | The line under it says why: see step 3 of [Ask for a check on a form](#ask-for-a-check-on-a-form). |
+| Saving is refused with "can't be turned on: human verification isn't available for this site's forms. A site admin can set it up on the Human verification page, unless the operator has turned it off." | What the form would have used went away between loading the tab and saving: the operator's provider, the site's own settings, or the operator's permission. Reload the page and read the line under the box. |
+| Every entry from a headless site is **Held**, and the log says "A form submission's human-verification token was solved on "www.example.org", which this deployment does not serve; it was held as spam. If that is your own site, add it to CHALLENGE_HOSTNAMES." | That host is not in `CHALLENGE_HOSTNAMES`. Logged at most once a minute per node. With the site's own keys the line starts "Human verification for site" and the site's id instead, and says the host "is not one of the site's hosts": see [Which hostnames count](#which-hostnames-count). |
 | Every entry from a headless site is **Held** as "sent without completing the check", and nothing is logged | The front end is not sending `_kiln_challenge` (or the provider's own field, such as `g-recaptcha-response`). |
-| Entries are **Held** as "couldn't be reached" | Kiln could not reach the provider, the Turnstile secret is wrong, or [this server could not run the check](#when-this-server-cannot-run-the-check). The badge is the same for all three. Check `kiln_cms.challenge.verify.stop.count` with `action="form"` by `result` ([Observability](observability.md#human-verification)). |
-| With reCAPTCHA, every visitor who ticked the box gets the form back with "The human-verification check didn't pass. Complete it again, then send the form." | Most likely a wrong `CHALLENGE_SECRET_KEY`: Google answers it as if the token were bad, so nothing can pass. See the reCAPTCHA rows in [What can go wrong](#what-can-go-wrong). |
+| Entries are **Held** as "the check couldn't be verified" | Kiln could not reach the provider, the Turnstile secret is wrong, [this server could not run the check](#when-this-server-cannot-run-the-check), or the site's own settings [can't be used](#when-the-settings-cannot-be-used). The badge is the same for all four. A site admin can open **Human verification** (`/editor/human-verification`) to check the last. Otherwise check `kiln_cms.challenge.verify.stop.count` with `action="form"` by `result` ([Observability](observability.md#human-verification)). |
+| With reCAPTCHA, every visitor who ticked the box gets the form back with "The human-verification check didn't pass. Complete it again, then send the form." | Most likely a wrong secret key (`CHALLENGE_SECRET_KEY`, or the site's own on **Human verification**): Google answers it as if the token were bad, so nothing can pass. See the reCAPTCHA rows in [What can go wrong](#what-can-go-wrong). |
 | A visitor's first click on the submit button does nothing but show "Complete the check above, then send again." | Expected with an interactive check such as reCAPTCHA's checkbox. A second click sends, and the submission is held for review if the check was not completed. |
 | An embedded form draws no widget, and its entries are all **Held** | The embed's script `/assets/js/challenge_static.js` is missing: a custom asset build that skipped the `kiln_challenge_embed` esbuild profile. |
 | A form on a delivered page or at `/forms/<slug>` draws no widget, and its entries are all **Held** | The page's script did not run. Those pages load `/assets/js/public.js`, which mounts the widget, or `/assets/js/app.js` when `public.js` was not built (see [Which script a page loads](frontend-assets.md#which-script-a-page-loads)). Look in the browser's network tab for which one the page asked for and whether it loaded. A release that gained `public.js` after boot keeps serving `app.js` until it restarts, which still mounts the widget. |
 | A burst of **Held** entries right after switching the check on | Pages loaded (or cached) before the switch; see above. |
+
+<a id="a-sites-own-keys"></a>
+
+## A site's own keys
+
+A site admin can have their site's public forms use the site's own account at
+a provider instead of the operator's (#2505), or turn the check off for every
+form on the site. This is for **forms only**. Sign-in and registration on
+every site keep the operator's provider and keys, because an account signs in
+on every site it belongs to.
+
+What a form uses is decided in this order:
+
+1. The operator turned the check off for forms (`CHALLENGE_FORMS=false`, or
+   the kill switch): no form asks, whatever the site saved.
+2. The site turned it off: no form on the site asks.
+3. The site has its own keys: those, and nothing of the operator's. The
+   operator doesn't need a provider.
+4. Otherwise: the operator's, as before.
+
+Each form still decides for itself, on its **General** tab, whether it asks.
+
+### Set up keys for your site
+
+You need the **admin** role on the site.
+
+1. Open **Configure → Integrations → Human verification**
+   (`/editor/human-verification`). **In use now** says whose keys the site's
+   forms use at the moment.
+2. Under **Provider**, choose one. Cloudflare Turnstile and Google reCAPTCHA v2
+   are always offered, and so is a plugin's provider while the operator has it
+   named in `CHALLENGE_PROVIDER`. Two fields appear, **Site key** and **Secret
+   key**. Once you save, the provider's script runs on the pages that show a
+   form that asks.
+3. In your own account at the provider, create the key (a Turnstile widget, or
+   a reCAPTCHA key of type **reCAPTCHA v2**, **"I'm not a robot" Checkbox**)
+   and add every hostname your forms are on: your custom domain, your
+   subdomain, and any headless front end. A hostname missing there makes the
+   widget fail to load on it.
+4. Paste the **Site key** and the **Secret key**. The site key is public: it
+   is on every page with a form. The secret key is stored encrypted and never
+   shown again.
+5. Click **Save**. The page says **Human verification saved.**, **In use now**
+   reads "This site's own ... keys", and **Accepted hostnames** lists the
+   site's hosts. Check that each one your forms are on is at the provider too.
+6. Click **Test the saved keys** and read the answer
+   ([What the test tells you](#what-the-test-tells-you)).
+7. Turn the check on for a form: tick **Ask visitors to complete a
+   human-verification check** on its **General** tab and click **Save**
+   ([Ask for a check on a form](#ask-for-a-check-on-a-form)).
+8. Open the form in a private browser window, complete the check and send a
+   real entry. On the form's **Entries** tab it carries a **Verified** badge.
+   This is the only step that tests the site key, the hostnames and, with
+   Google, the secret key.
+
+After a change, pages that visitors already have open, or that a cache holds
+(for up to six minutes), keep the old check. A form sent from one usually comes
+back with a fresh widget and "The human-verification check didn't pass.
+Complete it again, then send the form."
+
+To replace the secret key, type the new one and click **Save**. Leave the
+field blank to keep the saved one, also when only the site key changes. When
+you choose another provider, enter its secret key too: the saved one belongs to
+the old provider and is never sent to the new one.
+
+### What the test tells you
+
+**Test the saved keys** asks the provider about a token that cannot be genuine,
+using the secret key the site has saved, and changes nothing. It never tests
+the site key. The button is there while a built-in provider's keys are saved
+and the operator allows the check on forms. It isn't offered for a plugin's
+provider, because Kiln never calls a plugin for a token nobody submitted.
+
+| The page says | Meaning |
+|---|---|
+| "The provider accepted the secret key. The site key isn't part of this test." | The secret key works. |
+| "Google answered, but it doesn't say whether a secret key is wrong. Send one of your forms to be sure." | Google was reached. It answers a wrong secret key the way it answers a bad token, so only a real entry shows whether the key is right. |
+| "The provider refused the secret key. Check it and enter it again." | The secret key is wrong, or was replaced at the provider. |
+| "There was no usable answer from the provider, so this says nothing about the keys. Try again in a moment." | The provider was down, this server couldn't ask it, or something in between answered. |
+| "The saved secret key can't be read. Re-enter it." | The secret key can't be decrypted ([When a site's settings can't be used](#when-the-settings-cannot-be-used)). |
+| "This site's settings couldn't be read just now. Try again in a moment." | The database couldn't be read, which says nothing about the keys. |
+| "Too many tests. Wait a minute and try again." | A site gets six tests a minute (on each server node). |
+
+### Which hostnames count
+
+With the site's own keys, a completed check counts only if the provider says it
+was completed on:
+
+- one of **this site's** hosts: its custom domain, its subdomain and its
+  console host (for the default site, also the deployment's main host and
+  console host). The page lists them under **Accepted hostnames**;
+- or a host the operator listed in `CHALLENGE_HOSTNAMES`. The page says there
+  may be some and doesn't name them, because they can belong to other sites.
+
+Another site's host on the same deployment doesn't count. An entry whose check
+was completed anywhere else is held. If a headless front end sends your forms,
+ask the operator to add its hostname to `CHALLENGE_HOSTNAMES`: a site cannot
+add one itself.
+
+While the site's forms use the operator's keys, the rule is the deployment's,
+as before: any host the deployment serves counts.
+
+### Turn it off for the whole site
+
+Set **Checks on this site's forms** to **No form on this site asks for a
+check** and click **Save**. **In use now** reads "Off for every form on this
+site". Each form's own setting and the site's keys are kept, so setting it back
+to **Forms that ask for a check get one** restores everything.
+
+To go back to the operator's configuration, click **Remove**. That deletes the
+site's settings and its keys.
+
+### When the settings cannot be used
+
+If a site's own settings are saved but can't be used, its forms never quietly
+stop asking, and never fall back to the operator's keys. What they are sent is
+held in Spam for review. Spam is deleted after `spam_retention_days` (30 days
+by default), so review it before then.
+
+| What happened | On the form | Entries | What to do |
+|---|---|---|---|
+| The saved secret key can't be decrypted. The page shows "The saved secret key can't be read. Re-enter it." Usually `SECRET_KEY_BASE` changed ([secrets-rotation.md](secrets-rotation.md)) | The widget is still drawn | Held, even when the visitor completed the check | Enter the secret key again and save |
+| Turnstile refuses the secret key | The widget is still drawn | Held | Test the keys, then enter the right one |
+| The provider is no longer available: a plugin's, when the operator no longer names it or removed the plugin. **In use now** says "Can't be used: the provider this site chose is no longer available." | No widget | Held, whatever was sent | Choose another provider and enter its keys, or click **Remove** |
+| The settings can't be read, for example while the database is failing. **In use now** says "Can't be read right now." | No widget. The page is sent as `private, no-store`, so no shared cache keeps it | Held, whatever was sent | Usually nothing: the next page that can read them has its widget again |
+
+In the last two rows, `challenge` in `GET /api/forms/<slug>` is `null`, because
+there is no widget to describe, while the answer to a submission still says
+`"challenge": "held"`.
+
+A wrong reCAPTCHA secret key is different: Google answers it like a bad token,
+so every visitor who completes the check gets the form back with "The
+human-verification check didn't pass." and nothing is stored. Send a real entry
+after every change to a reCAPTCHA key.
+
+### What a save can refuse
+
+| Message | Meaning |
+|---|---|
+| "is required for this provider" (**Site key** or **Secret key**) | A provider needs both keys. |
+| "must be entered again when the provider changes" (**Secret key**) | Enter the new provider's secret key. |
+| "must not be the secret key: the site key is shown to every visitor" (**Site key**) | The same value is in both fields. |
+| "must be the key as the provider shows it, without spaces" (**Site key**) | The site key has a space or another character no key has. |
+| "can't be set: the operator has turned human verification off for forms on this deployment" (**Provider**) | Only the operator can lift it. See [What an operator controls](#what-an-operator-controls). |
+| "isn't a provider this deployment offers" (**Provider**) | A plugin's provider the operator no longer names. |
+
+### What an operator controls
+
+**A site can bring its own keys when you have no provider.** Since #2505, a
+site admin on any deployment can add a provider's script (Cloudflare's,
+Google's, or that of the plugin provider you name) to their own site's public
+pages that show a form that asks. To rule that out, set `CHALLENGE_FORMS=false`
+before you upgrade.
+
+- **`CHALLENGE_FORMS=false` is a ceiling**, and so is the kill switch. No form
+  asks, sites' saved keys go unused, and no site can add or change keys. A site
+  admin can still turn the check off for their site or remove saved keys, and
+  the page tells them why the fields are locked. Sites' settings are kept, so
+  lifting it puts them back.
+- **`CHALLENGE_HOSTNAMES`, `verify_hostname` and `send_remote_ip` stay yours**
+  and apply to sites' keys as to your own. A site admin who needs a headless
+  front end accepted has to ask you.
+- **`CHALLENGE_PROVIDER` decides which plugin provider sites may pick.** Naming
+  one offers it to every site, even if you set no keys for it. If you later
+  name another or remove the plugin, the forms of every site that picked it
+  hold their entries until a site admin changes it. The built-in providers are
+  always offered.
+- **Sign-in never depends on a site's keys.** A site's failing keys don't open
+  the [outage window](#when-the-provider-is-down), and are counted apart from
+  yours when Kiln looks for a wrong reCAPTCHA secret.
+- **Allow the outbound calls.** Your servers call the provider each site picks:
+  `challenges.cloudflare.com` for Turnstile, `www.recaptcha.net` for
+  reCAPTCHA. [Check each node's lookup](#check-that-each-node-can-look-up-its-provider)
+  for both.
+- **The log names the site.** Problems with a site's keys start "Human
+  verification for site" and the site's id, and never contain a key. Each kind
+  is logged at most once a minute per site and node: the settings could not be
+  read, the provider is no longer available, the secret key was refused or
+  could not be read, a check was completed on another host. The line for a
+  probably wrong reCAPTCHA secret comes at most once per 5-minute window, as
+  for your own.
+- **Metrics.** The `[:kiln_cms, :challenge, :verify, :stop]` event carries
+  `source`: `:site` or `:operator` ([Observability](observability.md#human-verification)).
+
+The secret key is encrypted under `SECRET_KEY_BASE`: include it when you
+[rotate that](secrets-rotation.md). A [scrubbed staging copy](staging-environments.md)
+has every site's settings removed. Why it works this way:
+[ADR 0020](decisions/0020-human-verification-is-deployment-wide-and-fails-open-only-within-the-sign-in-budget.md),
+"Amendment (2026-12-23)".
 
 ## What can go wrong
 
@@ -1444,7 +1666,8 @@ deployment.
 - **Upgrading and rolling back.** Sign-in and registration need no
   migration. The form setting adds a `challenge` column to `forms` and to
   `form_submissions` (`mix ash.migrate`). Nothing changes until a provider is
-  configured, and rolling the pin back simply stops asking, on forms too:
+  configured, by you or by a site, and rolling the pin back simply stops
+  asking, on forms too:
   a form that asked for a check acts on every submission again. The outage
   probe needs nothing either; an older release simply does not send it.
   The failed sign-in count across accounts needs no migration either. From
@@ -1459,6 +1682,10 @@ deployment.
   kept under a new key, so it starts at zero. Rolling back stops the
   installation-wide check and the API's per-client count; browsers keep
   their known-device cookies, which an older release never reads.
+  A site's own keys (#2505) add a table, `site_challenge_settings`
+  (`mix ash.migrate`), and change nothing until a site admin saves something.
+  An older release ignores the table: after a rollback every site's forms use
+  the operator's provider again, or ask for nothing if there is none.
 - **Rolling deploys.** Each node decides by its own release and has its own
   `outage_window`, so while a deploy runs, two nodes can treat the same problem
   differently. An older release can count a check it could not run, or a
@@ -1467,6 +1694,10 @@ deployment.
   keep separate per-address counts, and only new nodes count failed sign-ins
   per network and for the installation. Likewise, until every node runs 1.17, only
   upgraded nodes issue known-device cookies, ask for the check under
-  installation-wide pressure, and honour a cookie.
+  installation-wide pressure, and honour a cookie. And until every node runs
+  the release with sites' own keys, old nodes draw and verify a site's forms
+  with the operator's provider whatever the site saved. A form drawn by one
+  kind of node and sent to the other fails its check, so save a site's keys
+  only once the deploy has finished.
 
 See also the [threat model](threat-model.md#human-verification-2249).

@@ -337,7 +337,7 @@ defmodule KilnCMSWeb.SecurityAlertsLive do
   defp kind_description(:form_held_wrong_host),
     do:
       gettext(
-        "A form's first entry is held in Spam because its human-verification check was completed on a site this deployment doesn't serve. Once per form. On by default."
+        "A form's first entry is held in Spam because its human-verification check was completed on a hostname the form doesn't accept. Once per form. On by default."
       )
 
   @impl true

@@ -814,6 +814,10 @@ defmodule KilnCMSWeb.Router do
       # A site's own AI provider, key and models (#1557). Org-scoped; the
       # operator's AI config (`SEO_MODEL` and friends) stays underneath.
       live "/editor/site-ai", SiteAiLive, :index
+      # A site's own human-verification keys for its public forms (#2505).
+      # Org-scoped; the operator's `CHALLENGE_*` stays underneath, and is the only
+      # one sign-in and registration use.
+      live "/editor/human-verification", SiteChallengeLive, :index
       live "/editor/newsletter", NewsletterLive, :index
       # Paid memberships (#337 Phase 2). Instance-wide provider credentials plus
       # per-site tiers, so the page itself gates on `platform_admin?` — see the
