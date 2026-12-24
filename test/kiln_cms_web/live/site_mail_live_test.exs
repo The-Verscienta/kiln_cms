@@ -248,7 +248,26 @@ defmodule KilnCMSWeb.SiteMailLiveTest do
       html = conn |> mount_as_admin(org) |> element("#site-mail-failures") |> render()
 
       assert html =~ "bounced-site.example"
+      assert html =~ "hard bounce"
       refute html =~ "gone@"
+    end
+
+    test "badges a mail cancelled because its args are no longer read as not sent (#3888)",
+         %{conn: conn, org: org} do
+      KilnCMS.Repo.insert!(%Oban.Job{
+        worker: "KilnCMS.Notifications.WorkflowMailWorker",
+        queue: "mail",
+        state: "cancelled",
+        args: %{"event" => "published", "unsent" => true, "org_id" => org.id},
+        errors: [%{"error" => "{:cancel, \"queued by a release before 1.11\"}"}],
+        attempted_at: DateTime.utc_now()
+      })
+
+      html = conn |> mount_as_admin(org) |> element("#site-mail-failures") |> render()
+
+      assert html =~ "not sent"
+      assert html =~ "queued by a release before 1.11"
+      refute html =~ "hard bounce"
     end
   end
 

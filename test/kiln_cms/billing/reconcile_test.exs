@@ -323,6 +323,188 @@ defmodule KilnCMS.Billing.ReconcileTest do
     end
   end
 
+  # Set up but unreadable is reported; never set up is not (#3992).
+  describe "a sweep whose credentials can't be read" do
+    @api_key "sk_test_3992_secret"
+    @signing_secret "whsec_3992_secret"
+
+    setup do
+      ReconcileWorker.rearm_unreadable_warning()
+      on_exit(&ReconcileWorker.rearm_unreadable_warning/0)
+      StubBillingProvider.put(:subscription, {:raise, "the provider must not be dialed"})
+    end
+
+    defp store(secret, value) do
+      {:ok, settings} =
+        Billing.store_billing_secret(Billing.ensure_settings!(), secret, value, authorize?: false)
+
+      settings
+    end
+
+    defp point(secret, provider, config) do
+      {:ok, settings} =
+        Billing.configure_billing_key_source(
+          Billing.ensure_settings!(),
+          secret,
+          provider,
+          config,
+          authorize?: false
+        )
+
+      settings
+    end
+
+    # As after a SECRET_KEY_BASE change without the re-encryption step.
+    defp orphan(secret, value) do
+      {_provider, _config, encrypted} = Billing.Settings.fields(secret)
+      ciphertext = KilnCMS.Keys.Vault.encrypt(value, String.duplicate("another base", 8))
+
+      Ash.Seed.update!(store(secret, value), %{encrypted => ciphertext})
+    end
+
+    defp from_env(secret, value) do
+      var = "KILN_TEST_BILLING_#{uniq()}"
+      System.put_env(var, value)
+      on_exit(fn -> System.delete_env(var) end)
+      point(secret, :env, %{"var" => var})
+      var
+    end
+
+    defp from_file(secret, value, tmp_dir) do
+      path = Path.join(tmp_dir, "secret-#{uniq()}")
+      File.write!(path, value)
+      point(secret, :file, %{"path" => path})
+      path
+    end
+
+    # The sweep's own lines: other processes may log meanwhile.
+    defp sweep_log do
+      log = capture_log(fn -> assert :ok = perform_job(ReconcileWorker, %{}) end)
+
+      refute log =~ @api_key
+      refute log =~ @signing_secret
+
+      log
+      |> String.split("\n")
+      |> Enum.filter(&(&1 =~ "billing reconcile"))
+      |> Enum.join("\n")
+    end
+
+    test "is silent when billing was never set up" do
+      refute Billing.get_settings()
+      assert sweep_log() == ""
+      assert Billing.unreadable_secrets() == []
+    end
+
+    test "is silent on the empty row the console creates" do
+      Billing.ensure_settings!()
+      assert sweep_log() == ""
+    end
+
+    test "is silent after a disconnect, also from an unreadable key" do
+      settings = orphan(:secret_key, @api_key)
+      assert sweep_log() =~ "can't be read"
+
+      Billing.clear_billing_credentials!(settings, authorize?: false)
+      assert sweep_log() == ""
+    end
+
+    test "is silent when the other secret is merely missing" do
+      store(:secret_key, @api_key)
+      refute Billing.configured?()
+      assert sweep_log() == ""
+    end
+
+    test "reports a stored key that can't be decrypted, and sweeps nothing" do
+      attach_telemetry()
+      m = stale_member()
+      store(:webhook_secret, @signing_secret)
+      orphan(:secret_key, @api_key)
+
+      log = sweep_log()
+
+      assert log =~ "[warning]"
+      assert log =~ "the API key can't be read"
+      assert log =~ "SECRET_KEY_BASE"
+      refute log =~ "webhook signing secret"
+      assert reload(m).reconcile_checked_at == nil
+      refute_received {:reconcile, _counts}
+    end
+
+    test "reports an environment variable that was removed" do
+      store(:secret_key, @api_key)
+      var = from_env(:webhook_secret, @signing_secret)
+      System.delete_env(var)
+
+      log = sweep_log()
+
+      assert log =~ "the webhook signing secret can't be read"
+      assert log =~ "environment variable #{var} is not set"
+      refute log =~ "API key"
+    end
+
+    test "reports a blank environment variable as empty" do
+      store(:webhook_secret, @signing_secret)
+      System.put_env(from_env(:secret_key, @api_key), "  ")
+
+      assert sweep_log() =~
+               "the API key can't be read (the configured source exists but is empty)"
+    end
+
+    @tag :tmp_dir
+    test "reports a file that is gone, then one that is blank", %{tmp_dir: tmp_dir} do
+      store(:webhook_secret, @signing_secret)
+      path = from_file(:secret_key, @api_key, tmp_dir)
+
+      File.rm!(path)
+      assert sweep_log() =~ "the API key can't be read (cannot read #{path} (enoent))"
+
+      # Another reason, so it is reported at once.
+      File.write!(path, "\n")
+
+      assert sweep_log() =~
+               "the API key can't be read (the configured source exists but is empty)"
+    end
+
+    test "names both secrets in one line, and reports one whose twin is missing" do
+      orphan(:secret_key, @api_key)
+      assert sweep_log() =~ "the API key can't be read"
+
+      orphan(:webhook_secret, @signing_secret)
+      log = sweep_log()
+      assert log =~ "the API key can't be read"
+      assert log =~ "the webhook signing secret can't be read"
+      assert length(String.split(log, "billing reconcile:")) == 2
+    end
+
+    test "stays quiet while the reason stands, and warns again after a day" do
+      orphan(:secret_key, @api_key)
+      now = System.monotonic_time(:millisecond)
+      warn = fn at -> capture_log(fn -> ReconcileWorker.warn_unreadable(at) end) end
+
+      assert warn.(now) =~ "can't be read"
+      assert sweep_log() == ""
+      refute warn.(now + :timer.hours(24) - 1) =~ "can't be read"
+      assert warn.(now + :timer.hours(24)) =~ "can't be read"
+      refute warn.(now + :timer.hours(25)) =~ "can't be read"
+    end
+
+    test "a recovery re-arms the warning for the same reason" do
+      store(:webhook_secret, @signing_secret)
+      var = from_env(:secret_key, @api_key)
+
+      System.delete_env(var)
+      assert sweep_log() =~ "can't be read"
+      assert sweep_log() == ""
+
+      System.put_env(var, @api_key)
+      refute sweep_log() =~ "can't be read"
+
+      System.delete_env(var)
+      assert sweep_log() =~ "can't be read"
+    end
+  end
+
   describe "ReconcileWorker" do
     test "is a no-op until billing is configured" do
       m = stale_member()
@@ -330,6 +512,16 @@ defmodule KilnCMS.Billing.ReconcileTest do
 
       assert :ok = perform_job(ReconcileWorker, %{})
       assert reload(m).status == :active
+    end
+
+    test "a readable key sweeps, without a credential warning" do
+      configure_billing()
+      attach_telemetry()
+
+      log = capture_log(fn -> assert :ok = perform_job(ReconcileWorker, %{}) end)
+
+      refute log =~ "can't be read"
+      assert_received {:reconcile, %{checked: 0}}
     end
 
     test "reconciles stale rows and reports the counts" do

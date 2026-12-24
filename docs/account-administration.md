@@ -132,7 +132,9 @@ You need the platform admin role.
    An account with no memberships at all (one made by `/setup`, or before
    per-site memberships existed) shows **On the default site:** instead, with
    the tier it holds there, and "No memberships: on the default site this
-   account uses its platform role." It has no tier on any other site.
+   account uses its platform role." It has no tier on any other site. For an
+   erased account it says "No memberships. This account was erased, so it has
+   no access to any site."
 
 ### Check a team member's role on this site
 
@@ -278,13 +280,16 @@ If they aren't on that site's Team page, add them with **Add or invite**
 role still applies to an account with no membership at all, on the default site
 only.
 
-**An erased account can't be given a platform role** (#3010). On an erased
-account's page, **Save access** and **Grant** fail with "belongs to an
-account that was erased", and nothing changes: a tier or audiences on a
-tombstone would put it back on the rosters erasure took it off. Ending a
-temporary role is refused the same way. Erasure clears the temporary role
-itself, so **End it now** normally isn't shown, and one left on the row
-another way still expires on its own.
+**An erased account can't be given a platform role** (#3010). An erased
+account's page shows "This account was erased. It can't be given a platform
+role, a temporary role or audiences." in place of the **Platform access**,
+**Audiences** and **Temporary role** panels: a tier or audiences on a
+tombstone would put it back on the rosters erasure took it off. If the account
+was erased while you had its page open, the first change you try fails with
+"This account was erased after this page loaded, so nothing was changed." and
+the page reloads to show the note. Ending a temporary role is refused too.
+Erasure clears the temporary role itself, and one left on the row another way
+still expires on its own.
 
 A platform admin is an administrator on every site. So when the change makes
 the account a platform admin and it has no second factor, the confirmation
@@ -2013,8 +2018,10 @@ Accounts.approve_registration(entry.membership, %{}, actor: admin)
   `:keep` and `nil` for a site with no row) or `{:error, :unavailable}`. Rejecting
   reads it too, and there an unreadable row means keep.
 - A write that would attach something to an erased account (a membership, a
-  paid membership `:start` or `:comp`, an API key, or one of the three
-  updates that confirm an account) is refused with
+  paid membership `:start` or `:comp`, an API key, or one of the five
+  updates that confirm an account: `:confirm_new_user`,
+  `:reset_password_with_token`, `:accept_invitation_with_password`,
+  `:take_over_by_magic_link` and `:take_over_by_sso`) is refused with
   `KilnCMS.Accounts.Errors.AccountErased`, "belongs to an account that was
   erased". Each takes the account's row first
   (`KilnCMS.Accounts.AccountLock`), so it can't land on an account erased
@@ -3475,25 +3482,30 @@ is "belongs to an account that was erased":
   **Edit** for it;
 - granting its membership a temporary tier
   (`Accounts.grant_membership_temporary_role/3`);
-- saving **Audiences** on its `/editor/accounts/:id` page, which shows that
-  message as the error. The panel is still on the page;
-- changing its platform role (**Save access**, `Accounts.manage_user_access/3`,
-  role or audiences), or granting or ending a temporary platform role
-  (**Grant**, **End it now**, `Accounts.grant_user_temporary_role/3`), #3010.
+- setting its audiences on a site (`Accounts.SiteAudiences.change/5`);
+- changing its platform role (`Accounts.manage_user_access/3`, role or
+  audiences), or granting or ending a temporary platform role
+  (`Accounts.grant_user_temporary_role/3`,
+  `Accounts.revoke_user_temporary_role/2`), #3010.
   Demoting an admin takes the bootstrap lock and then the account's row, the
   order erasing an admin takes them in, so a demotion racing that admin's
   erasure waits rather than deadlocking;
 - adding it to a site, as before.
+
+Its `/editor/accounts/:id` page has no **Platform access**, **Audiences** or
+**Temporary role** panel, only a note that says so (#3023, #3034).
 
 Removing the membership is not refused.
 
 **A `:user` custom field that names an erased person.** The field must name
 someone on the site's roster, and an erased account is on none. So a document
 whose `:user` field names them keeps the stored value, but its next save that
-changes its custom fields is refused with "must be a person on this site", the
-same as for a member removed from the site. Pick someone else in the field, or
-clear it, and save again. A field that holds several people is not refused: the
-person stays in the list as *Unavailable* until an editor removes them.
+changes its custom fields is refused with "must be a person on this site (they
+may have been removed from it, or their account erased)". A member removed from
+the site gets the same message: it never says which happened. Pick someone else
+in the field, or clear it, and save again. A field that holds several people is
+not refused: the person stays in the list as *Unavailable* until an editor
+removes them.
 
 ## The last admin
 

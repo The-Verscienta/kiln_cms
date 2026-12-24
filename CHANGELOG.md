@@ -69,6 +69,9 @@ Every summary line below that was shortened links to its own entry there.
 - **Check the log for `erasure backfill canceled paid membership` after the first boot.**
   A background job cancels, in Kiln only, paid memberships that already erased accounts still hold. Cancel each one's subscription at the payment provider.
   ([#3991](https://github.com/The-Verscienta/kiln_cms/issues/3991) · [long form](docs/changelog/unreleased.md#erasure-backfill-paid-memberships))
+- **Upgrading from 1.10 or earlier: step through a release from 1.12.0 to 1.15.1 first, and let the `mail` and `default` queues drain there.**
+  This release cancels workflow and task mail queued by a release before 1.11 instead of sending it, and rolling back cannot resend it.
+  ([#3888](https://github.com/The-Verscienta/kiln_cms/issues/3888) · [long form](docs/changelog/unreleased.md#legacy-notification-mail-args-removed-upgrade))
 
 ### Added
 
@@ -93,6 +96,9 @@ Every summary line below that was shortened links to its own entry there.
 - **`KilnCMS.Search.semantic_neighbours/3` is now `semantic_neighbors/3`.**
   The old name still works and warns at compile time.
   ([#2840](https://github.com/The-Verscienta/kiln_cms/issues/2840) · [long form](docs/changelog/unreleased.md#semantic-neighbors-rename))
+- **Workflow and task mail jobs queued by a release before 1.11 are canceled instead of sent.**
+  These and old form mail jobs are listed on `/editor/mail` and the site's `/editor/site-mail` as "not sent" rather than "hard bounce".
+  ([#3888](https://github.com/The-Verscienta/kiln_cms/issues/3888) · [long form](docs/changelog/unreleased.md#legacy-notification-mail-args-removed))
 
 ### Fixed
 
@@ -108,6 +114,18 @@ Every summary line below that was shortened links to its own entry there.
 - **Erasing an account fails, and changes nothing, when its paid memberships can't be read or canceled.**
   A refused cancellation used to go unnoticed. Accounts erased earlier are repaired.
   ([#3991](https://github.com/The-Verscienta/kiln_cms/issues/3991) · [long form](docs/changelog/unreleased.md#erasure-fails-closed))
+- **An erased account's page in *Accounts* says it was erased instead of offering forms the server refuses.**
+  The refusal for a person field also explains why someone may not be on the site.
+  ([#3023](https://github.com/The-Verscienta/kiln_cms/issues/3023), [#3034](https://github.com/The-Verscienta/kiln_cms/issues/3034) · [long form](docs/changelog/unreleased.md#erased-account-page))
+- **The hourly billing sweep logs a warning when billing is set up but its API key or webhook signing secret can't be read.**
+  It used to check nothing and say nothing.
+  ([#3992](https://github.com/The-Verscienta/kiln_cms/issues/3992) · [long form](docs/changelog/unreleased.md#billing-sweep-unreadable-credentials))
+- **An old mail job canceled just as its node was lost can no longer run again and be recorded as completed.**
+  It is canceled again, so the unsent mail stays listed.
+  ([#3888](https://github.com/The-Verscienta/kiln_cms/issues/3888) · [long form](docs/changelog/unreleased.md#canceled-mail-job-stays-canceled))
+- **A held video or audio upload survives a storage outage.**
+  With `KILN_AV_STRIP_MODE=deferred`, one whose metadata strip failed because storage was away was deleted after 24 hours. It now waits and is tried again.
+  ([#3990](https://github.com/The-Verscienta/kiln_cms/issues/3990) · [long form](docs/changelog/unreleased.md#held-uploads-survive-storage-outage))
 
 ## [1.18.1] - 2026-12-23
 

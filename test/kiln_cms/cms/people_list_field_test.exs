@@ -53,6 +53,9 @@ defmodule KilnCMS.CMS.PeopleListFieldTest do
     %{admin: admin, field: field, a: user(:editor), b: user(:editor)}
   end
 
+  # Both ways someone leaves a site, whoever is named: never which one applied.
+  @gone_hint " (they may have been removed from it, or their account erased)"
+
   describe "the definition" do
     test "a :user field may hold several people, and stays private", ctx do
       assert ctx.field.multiple
@@ -78,7 +81,7 @@ defmodule KilnCMS.CMS.PeopleListFieldTest do
                  actor: ctx.admin
                )
 
-      assert Exception.message(error) =~ "item 2 must be a person on this site"
+      assert Exception.message(error) =~ "item 2 must be a person on this site" <> @gone_hint
 
       assert {:error, error} =
                CMS.create_post(
@@ -86,7 +89,7 @@ defmodule KilnCMS.CMS.PeopleListFieldTest do
                  actor: ctx.admin
                )
 
-      assert Exception.message(error) =~ "item 1 must be a person on this site"
+      assert Exception.message(error) =~ "item 1 must be a person on this site" <> @gone_hint
     end
 
     test "holds at most max_items people", ctx do
@@ -128,7 +131,7 @@ defmodule KilnCMS.CMS.PeopleListFieldTest do
                  actor: ctx.admin
                )
 
-      assert Exception.message(error) =~ "item 2 must be a person on this site"
+      assert Exception.message(error) =~ "item 2 must be a person on this site" <> @gone_hint
     end
 
     test "text is removed by a retype to people, and checked when it is sent again", ctx do
@@ -160,7 +163,7 @@ defmodule KilnCMS.CMS.PeopleListFieldTest do
                  actor: ctx.admin
                )
 
-      assert Exception.message(error) =~ "item 1 must be a person on this site"
+      assert Exception.message(error) =~ "item 1 must be a person on this site" <> @gone_hint
     end
 
     test "a single person field sent an empty list refuses it, as before", ctx do

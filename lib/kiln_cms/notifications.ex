@@ -1303,38 +1303,6 @@ defmodule KilnCMS.Notifications do
   end
 
   @doc """
-  `mail_recipient/2` for a job queued before #3019, which names its
-  recipient by `address` rather than by account: the account holding that
-  address now, if it already existed at `queued_at` (the job's
-  `inserted_at`), and `{:skip, reason}` otherwise.
-
-  Erasure replaces the address with a tombstone, so an erased recipient has
-  no account here. An account registered since with the freed address is
-  somebody else, and is skipped. No action changes an account's address once
-  it exists (only a create sets it, and erasure replaces it), so the
-  account's age is the whole test.
-  """
-  @spec mail_recipient_by_address(String.t(), DateTime.t() | nil, atom() | nil) ::
-          {:ok, User.t()} | {:skip, atom()} | {:error, term()}
-  def mail_recipient_by_address(address, queued_at, preference) when is_binary(address) do
-    # authorize?: false — an `Accounts.User` read by address (self-only
-    # policy), as `KilnCMS.Security.AuthEvents` does: the job already names
-    # the address, and the account only decides whether the mail still goes.
-    case Accounts.get_user_by_email(address, authorize?: false, not_found_error?: false) do
-      {:ok, %User{} = user} ->
-        if predates?(user, queued_at),
-          do: mail_recipient(user, preference),
-          else: {:skip, :address_reassigned}
-
-      {:ok, nil} ->
-        {:skip, :no_account}
-
-      {:error, error} ->
-        {:error, error}
-    end
-  end
-
-  @doc """
   Whether a queued workflow mail for `event` may still go to `user` (#3037):
   `:ok`, or `{:skip, reason}` when they are no longer who the event is for.
 
@@ -1357,9 +1325,8 @@ defmodule KilnCMS.Notifications do
   is `{:skip, :cannot_read_thread}` whatever the rule above says.
 
   `context` carries what the rule needs: `:org_id` (the site), `:author_id`
-  (the content's author now) and `:comment` (the comment, as it is now). A
-  job without a comment (queued before mail jobs named one) passes the type
-  as `:content_type` instead; with neither, a comment event is skipped.
+  (the content's author now) and `:comment` (the comment, as it is now);
+  without a comment, a comment event is skipped.
   Event names are the job's strings, matched explicitly and never turned into
   atoms. A read that fails raises: it is never read as either answer.
   """
@@ -1388,14 +1355,10 @@ defmodule KilnCMS.Notifications do
 
   def entitled(_event, _user, _context), do: {:skip, :unknown_event}
 
-  # The thread's org and stored type: the comment's own, or what a job without
-  # a comment named.
+  # The thread's org and stored type, from the comment.
   defp thread_type(%{comment: %{content_type: content_type, org_id: org_id}})
        when is_binary(content_type),
        do: {:ok, org_id, content_type}
-
-  defp thread_type(%{content_type: content_type} = context) when is_binary(content_type),
-    do: {:ok, Map.get(context, :org_id), content_type}
 
   defp thread_type(_context), do: :error
 
@@ -1410,7 +1373,7 @@ defmodule KilnCMS.Notifications do
   # it names out of the thread audience, so a participant who was mentioned
   # has only this job. Off the roster but still on the thread or the author,
   # they are still sent it, as the thread notice they would otherwise have
-  # had. A legacy job's context has no comment, so only the roster counts.
+  # had.
   defp comment_entitled("comment_mention", %User{} = user, context, {org_id, content_type}) do
     cond do
       mention_roster_member?(org_id, user, content_type) -> :ok
@@ -1419,17 +1382,8 @@ defmodule KilnCMS.Notifications do
     end
   end
 
-  defp comment_entitled(_event, _user, _context, _thread), do: {:skip, :not_on_the_thread}
-
   defp on_the_thread?(%User{id: user_id}, %{comment: %{} = comment} = context),
     do: user_id in comment_audience_ids(comment, Map.get(context, :author_id))
-
-  defp on_the_thread?(_user, _context), do: false
-
-  defp predates?(%User{inserted_at: %DateTime{} = created}, %DateTime{} = queued_at),
-    do: DateTime.compare(created, queued_at) != :gt
-
-  defp predates?(_user, _queued_at), do: false
 
   @doc """
   The display name of the account `actor_id` names, as it is now, for a mail

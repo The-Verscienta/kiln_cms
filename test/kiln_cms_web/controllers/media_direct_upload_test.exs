@@ -526,6 +526,27 @@ defmodule KilnCMSWeb.MediaDirectUploadTest do
       assert complete(ctx, data["token"]) |> json_response(201)
     end
 
+    # #3990: a bucket that isn't there answers 404 like an object never PUT.
+    test "a missing bucket is retryable; a missing object is not_uploaded", ctx do
+      %{data: data, path: path} = begin(ctx, @png)
+
+      answer = fn code ->
+        Req.Test.stub(KilnCMS.Storage.S3, fn conn ->
+          Plug.Conn.send_resp(conn, 404, "<Error><Code>#{code}</Code></Error>")
+        end)
+      end
+
+      answer.("NoSuchBucket")
+      assert complete(ctx, data["token"]) |> error_code(503) == "storage_unavailable"
+
+      answer.("NoSuchKey")
+      assert complete(ctx, data["token"]) |> error_code(422) == "not_uploaded"
+
+      fake_s3(ctx.bucket, ctx.hooks)
+      put_object(ctx.bucket, path, @png)
+      assert complete(ctx, data["token"]) |> json_response(201)
+    end
+
     test "an empty staged object is a size mismatch, not a retry", ctx do
       %{data: data, path: path} = begin(ctx, @png)
       put_object(ctx.bucket, path, "")

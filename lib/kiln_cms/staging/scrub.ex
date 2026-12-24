@@ -613,15 +613,29 @@ defmodule KilnCMS.Staging.Scrub do
   # Media files stay, but a poster or variants production still owes one of
   # them (#3295) is production's work, like a queued job: the clone's hourly
   # sweep would fetch each original and derive it again. Trashed rows too.
+  #
+  # A held upload (#3990) also loses its file's name. Its file is the operator
+  # store's private copy, which a clone given production's `S3_*` shares: the
+  # clone's sweep would strip and move it, and its reaper or trash delete it.
+  # With no key neither touches storage, and the reaper drops the row.
   defp rewrite(:media_derivations_cleared) do
     {count, _} =
       Repo.update_all(
         from(m in KilnCMS.CMS.MediaItem,
           where:
             not is_nil(m.derive_pending_since) or not is_nil(m.derive_attempted_at) or
-              m.derive_attempts != 0
+              m.derive_attempts != 0 or (m.quarantined and not is_nil(m.storage_key)),
+          update: [
+            set: [
+              derive_pending_since: nil,
+              derive_attempted_at: nil,
+              derive_attempts: 0,
+              storage_key:
+                fragment("CASE WHEN ? THEN NULL ELSE ? END", m.quarantined, m.storage_key)
+            ]
+          ]
         ),
-        set: [derive_pending_since: nil, derive_attempted_at: nil, derive_attempts: 0]
+        []
       )
 
     count

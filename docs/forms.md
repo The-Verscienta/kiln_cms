@@ -2450,8 +2450,8 @@ mail is retrying after a failed delivery (up to five attempts over about 81
 minutes). Jobs queued by v1.10 or earlier carry the submitted data
 themselves. This release no longer reads them (#3445): such a job is
 cancelled unsent and listed as a delivery failure on `/editor/mail` (platform
-admins), and its
-data is dropped from the row. Upgrading from v1.10 or earlier, step through
+admins) and the site's `/editor/site-mail` (#3888), and its data is dropped
+from the row. Upgrading from v1.10 or earlier, step through
 a release from v1.11.0 to v1.15.1 first
 ([Releasing](releasing.md#rolling-back-past-form-mail-jobs-that-carry-ids)).
 See [Job args retention](data-flows.md#job-args-retention).

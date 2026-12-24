@@ -15,6 +15,14 @@ carries the reasoning.
 
 - **Check the log for paid memberships that erased accounts still held (#3991).** Ten minutes after the first boot, a background job cancels them in Kiln and removes the payment provider's identifiers and the operator's note. Nothing is canceled at the provider, so a subscription may still be billed. For each membership that wasn't canceled and had a subscription, the log says `erasure backfill canceled paid membership` with the membership's id and site. Find the subscription in the provider's dashboard by the `membership_id` in its metadata, and cancel it there.
 
+<a id="legacy-notification-mail-args-removed-upgrade"></a>
+
+- **Upgrading from 1.10 or earlier: step through a release from 1.12.0 to 1.15.1 first, and let the `mail` and `default` queues drain there (#3888).** This release cancels workflow and task mail jobs queued by a release before 1.11 instead of sending them. Any release from 1.11.0 to 1.18.1 still sends them, but 1.16.0 and later already cancel old form mail and automation jobs (#3445), so 1.12.0 to 1.15.1 is the range that is safe for all of them. Upgrading from 1.11 or later needs no action for this change.
+  - **From before 1.10.0**, also drain the `mail` queue before the step: 1.11.0 to 1.18.1 skip old jobs that were queued before 1.10.0's migration ran.
+  - **Stop-the-world deploys.** You can instead stop all traffic, leave an old node running until the `mail` queue is drained, stop it, and start this release. Draining while old nodes still serve does not help, because they keep queuing the old shape.
+  - **What was not sent.** The canceled jobs are listed on `/editor/mail` and the site's `/editor/site-mail`. The in-app notifications were written when the events happened, and tasks are on `/editor/tasks`.
+  - **Rolling back** cannot resend them, because the address and text are dropped. [Rolling back past workflow and task mail jobs that carry ids](../releasing.md#rolling-back-past-workflow-and-task-mail-jobs-that-carry-ids) has the SQL for the drain check and for finding what was not sent.
+
 ## Added
 
 <a id="backup-setup-encryption-step"></a>
@@ -54,6 +62,13 @@ carries the reasoning.
 
 - **`KilnCMS.Search.semantic_neighbours/3` is now `semantic_neighbors/3` (#2840).** The old name still works and warns at compile time. An overlay or plugin that calls it should switch.
 
+<a id="legacy-notification-mail-args-removed"></a>
+
+- **Workflow and task mail jobs in the pre-1.11 shape are no longer read (#3888).** Since 1.11 (#3019) these jobs carry ids, and the worker reads the recipient, title and names when it sends. Until now the workers still read the older shape, which carried the address, title, actor name and excerpt or note. This finishes what #3445 did for form mail and automation in 1.16.0.
+  - **The job.** It is canceled with the reason "queued by a release before 1.11", and those keys are dropped from its row. They stay registered in `KilnCMS.Jobs.PrivateArgs`, so the daily scrub and the Sentry filter still cover rows that hold them.
+  - **Where it is listed.** Marked jobs appear on `/editor/site-mail` as well as `/editor/mail`, badged "not sent". Form mail jobs already canceled by 1.16.0 to 1.18.1 have no marker, so they stay on `/editor/mail` only.
+  - Upgrade path: [upgrade note](#legacy-notification-mail-args-removed-upgrade).
+
 ## Fixed
 
 <a id="crawler-claim-release"></a>
@@ -70,3 +85,37 @@ carries the reasoning.
   - **Accounts erased earlier are repaired.** `KilnCMS.Accounts.ErasureBackfill` finds any membership of an erased account that isn't canceled, or still holds a provider customer id, a subscription id or an operator's note, cancels it in Kiln and clears all three. Its result has a new count, `billing_memberships`.
   - A membership that had already ended keeps its original `canceled_at` when the account is erased.
   - `Accounts.anonymize_user/2` returns `{:error, _}` where an Ash error in one of its steps used to raise.
+
+<a id="erased-account-page"></a>
+
+- **An erased account's page no longer offers changes that can only fail (#3023, #3034).** `/editor/accounts/:id` kept showing **Save access**, **Save audiences** and **Grant** for an erased account, and you learned they were refused only after clicking. The page now shows one note in place of those three panels: "This account was erased. It can't be given a platform role, a temporary role or audiences."
+  - If the account is erased while you have its page open, the first change you try is refused, the page reloads to show the note, and the message says nothing was changed.
+  - An erased account with no memberships is no longer described as using its platform role on the default site.
+  - A person field that names someone who isn't on the site is now refused with "must be a person on this site (they may have been removed from it, or their account erased)", for single fields and lists. It names both possibilities and never says which one applies.
+  - What the server refuses hasn't changed.
+
+<a id="billing-sweep-unreadable-credentials"></a>
+
+- **The billing sweep says when it can't read its credentials (#3992).** The hourly sweep that repairs memberships whose provider events were lost does nothing until billing is configured. It treated a credential it could not read the same way: after a `SECRET_KEY_BASE` change, or with a variable or file gone, every run checked nothing, succeeded and logged nothing. It now logs a warning that names the credential (API key, webhook signing secret, or both) and the reason, never the key.
+  - **How often.** When the reason changes, then about once a day while it stays the same, on each node, and again after a restart.
+  - **Still silent** when billing was never set up, was disconnected, or has one secret stored and the other never entered.
+  - **A blank source has its own message.** A variable or file holding only whitespace reads "the configured source exists but is empty", also on the billing page, instead of "no key has been generated yet".
+  - No migration and no new setting. What to do for each reason: [When the reconcile cannot read its credentials](../memberships.md#when-the-reconcile-cannot-read-its-credentials).
+
+<a id="canceled-mail-job-stays-canceled"></a>
+
+- **A canceled old mail job stays canceled (#3888).** A mail job in an old shape is canceled, and its private keys are dropped before Oban records the cancel. If the node was lost in between, the job ran again without its data and was completed, so the unsent mail left no trace. The cancel now also marks the row `"unsent": true`, and a run that finds the marker cancels again. This covers form notification and autoresponder jobs too.
+
+<a id="held-uploads-survive-storage-outage"></a>
+
+- **A held video or audio upload survives a storage outage (#3990).** With `KILN_AV_STRIP_MODE=deferred`, an upload is held privately until its metadata is stripped. If storage was away while the strip ran, the strip gave up within minutes, and the upload was deleted once it was 24 hours old.
+  - **It is tried again.** The hourly media sweep (`KILN_MEDIA_DERIVE_SWEEP_CRON`) asks for the strip again while the upload's private store answers. This includes uploads already held when you upgrade.
+  - **What still deletes one.** `KILN_MEDIA_QUARANTINE_MAX_AGE_HOURS` is now a minimum age. Past it, an upload is deleted only when storage confirms its file is gone, or when its strip failed 5 times while storage was answering (ffmpeg hit its time limit, or the job was killed). A full temp disk doesn't count. A strip that refuses a file still deletes it at once.
+  - **What you see.** While uploads wait, the reaper logs "Keeping (n) quarantined upload(s) in …" with the reason on every run. [What each reason means](../media-pipeline.md#a-held-upload-whose-strip-ran-out-of-attempts).
+  - **Some uploads now stay until you delete them.** If storage can't confirm that a file is gone, the item stays: for example with S3 credentials that lack `s3:ListBucket`, or on local storage when the private directory holds no older file.
+  - **On local storage, keep the bare mount points empty.** With old files under an unmounted private volume's mount point, its uploads read as gone and are deleted from the library.
+  - **With the sweep off,** no strip is tried again, and only uploads whose file is gone are deleted.
+  - **API.** `POST …/uploads/complete` answers `503 storage_unavailable` instead of `422 not_uploaded` when the store's bucket is missing. The token isn't spent, so retry the same call.
+  - **Staging.** A scrubbed clone drops its held uploads without touching their files.
+  - **Rolling back.** Earlier releases delete every held upload past the maximum age. If uploads are waiting, set `KILN_MEDIA_QUARANTINE_REAPER_CRON=false` before you roll back.
+  - No migration and no new setting.

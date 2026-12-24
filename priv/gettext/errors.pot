@@ -99,7 +99,7 @@ msgstr ""
 
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex
 #, elixir-autogen, elixir-format
-msgid "%{item} must be a person on this site"
+msgid "%{item} must be a person on this site (they may have been removed from it, or their account erased)"
 msgstr ""
 
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex
@@ -822,7 +822,7 @@ msgstr ""
 
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex
 #, elixir-autogen, elixir-format
-msgid "must be a person on this site"
+msgid "must be a person on this site (they may have been removed from it, or their account erased)"
 msgstr ""
 
 #: lib/kiln_cms/cms/field_types/range.ex

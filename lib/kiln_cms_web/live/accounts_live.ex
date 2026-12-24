@@ -43,6 +43,13 @@ defmodule KilnCMSWeb.AccountsLive do
   boxes must start from the stored set, or saving the panel unchanged clears it
   (#2783).
 
+  ## Erased accounts
+
+  An erased account's page shows one note in place of the platform access,
+  audiences and temporary role panels, because the actions refuse all three
+  (`KilnCMS.Accounts.Errors.AccountErased`). A page loaded before the erasure
+  still has them; the first refusal reloads it (#3023, #3034).
+
   ## Accounts held after a restore
 
   A database restore holds every staff account but the admin the operator
@@ -84,6 +91,7 @@ defmodule KilnCMSWeb.AccountsLive do
   alias KilnCMS.Accounts.AccountThrottle
   alias KilnCMS.Accounts.AdminSignInUnlock
   alias KilnCMS.Accounts.Changes.ResetSecondFactor
+  alias KilnCMS.Accounts.Errors.AccountErased
   alias KilnCMS.Accounts.Errors.NothingToReset
   alias KilnCMS.Accounts.Errors.PlatformAdminTarget
   alias KilnCMS.Accounts.RestoreHold
@@ -249,7 +257,7 @@ defmodule KilnCMSWeb.AccountsLive do
          )}
 
       {:error, error} ->
-        {:noreply, put_flash(socket, :error, ash_error_message(error))}
+        {:noreply, write_refused(socket, error)}
     end
   end
 
@@ -296,7 +304,7 @@ defmodule KilnCMSWeb.AccountsLive do
          )}
 
       {:error, error} ->
-        {:noreply, put_flash(socket, :error, ash_error_message(error))}
+        {:noreply, write_refused(socket, error)}
     end
   end
 
@@ -330,7 +338,7 @@ defmodule KilnCMSWeb.AccountsLive do
          )}
 
       {:error, error} ->
-        {:noreply, put_flash(socket, :error, ash_error_message(error))}
+        {:noreply, write_refused(socket, error)}
     end
   end
 
@@ -351,7 +359,7 @@ defmodule KilnCMSWeb.AccountsLive do
         {:noreply, reload_account(socket, gettext("Temporary role ended."))}
 
       {:error, error} ->
-        {:noreply, put_flash(socket, :error, ash_error_message(error))}
+        {:noreply, write_refused(socket, error)}
     end
   end
 
@@ -383,7 +391,7 @@ defmodule KilnCMSWeb.AccountsLive do
         {:noreply, reload_account(socket, approved_message(user))}
 
       {:error, error} ->
-        {:noreply, put_flash(socket, :error, ash_error_message(error))}
+        {:noreply, write_refused(socket, error)}
     end
   end
 
@@ -546,8 +554,29 @@ defmodule KilnCMSWeb.AccountsLive do
       true ->
         socket
         |> assign(:resetting_second_factor, nil)
-        |> put_flash(:error, ash_error_message(error))
+        |> write_refused(error)
     end
+  end
+
+  # Erased after this page loaded: reloaded, the panels that could only be
+  # refused again give way to the note that says why (#3023, #3034).
+  defp write_refused(socket, error) do
+    if account_erased?(error) do
+      reload_account(
+        socket,
+        gettext("This account was erased after this page loaded, so nothing was changed."),
+        :error
+      )
+    else
+      put_flash(socket, :error, ash_error_message(error))
+    end
+  end
+
+  defp account_erased?(error) do
+    error
+    |> Ash.Error.to_error_class()
+    |> Map.get(:errors, [])
+    |> Enum.any?(&match?(%AccountErased{}, &1))
   end
 
   defp platform_admin_refusal?(error) do
@@ -1082,9 +1111,13 @@ defmodule KilnCMSWeb.AccountsLive do
       </section>
 
       <.restore_hold_panel :if={restore_held?(@account)} {assigns} />
-      <.access_panel {assigns} />
-      <.audiences_panel {assigns} />
-      <.temporary_role_panel {assigns} />
+      <%= if @account.anonymized_at do %>
+        <.erased_note />
+      <% else %>
+        <.access_panel {assigns} />
+        <.audiences_panel {assigns} />
+        <.temporary_role_panel {assigns} />
+      <% end %>
       <.sites_panel {assigns} />
       <.danger_panel {assigns} />
     </div>
@@ -1151,6 +1184,21 @@ defmodule KilnCMSWeb.AccountsLive do
       </button>
       <p :if={not @can_approve_restore_hold?} class="text-xs text-base-content/70">
         {gettext("Only a standing platform admin can approve a held account.")}
+      </p>
+    </section>
+    """
+  end
+
+  # In place of the platform access, audiences and temporary role panels: every
+  # write they offer is refused for an erased account (`Errors.AccountErased`),
+  # ending a leftover grant included (#3023, #3034).
+  defp erased_note(assigns) do
+    ~H"""
+    <section id="account-erased" class="card card-pad">
+      <p class="text-sm text-base-content/70">
+        {gettext(
+          "This account was erased. It can't be given a platform role, a temporary role or audiences."
+        )}
       </p>
     </section>
     """
@@ -1387,7 +1435,11 @@ defmodule KilnCMSWeb.AccountsLive do
           access={@default_site_access}
         />
         <p class="text-xs text-base-content/60">
-          {gettext("No memberships: on the default site this account uses its platform role.")}
+          <%= if @account.anonymized_at do %>
+            {gettext("No memberships. This account was erased, so it has no access to any site.")}
+          <% else %>
+            {gettext("No memberships: on the default site this account uses its platform role.")}
+          <% end %>
         </p>
       </div>
 

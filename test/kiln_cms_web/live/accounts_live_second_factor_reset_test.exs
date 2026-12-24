@@ -126,6 +126,21 @@ defmodule KilnCMSWeb.AccountsLiveSecondFactorResetTest do
     refute has_element?(view, "#reset-second-factor-confirm")
   end
 
+  test "an account erased since the page loaded reloads it, to the note (#3023)", %{conn: conn} do
+    {admin, _secret} = admin_with_app()
+    person = locked_out!()
+
+    {:ok, view, _html} = conn |> session(admin, 60) |> live(~p"/editor/accounts/#{person.id}")
+    refute has_element?(view, "#account-erased")
+
+    Accounts.anonymize_user!(Accounts.get_user!(person.id, authorize?: false), actor: admin)
+    view |> element("#reset-second-factor") |> render_click()
+
+    assert has_element?(view, "#flash-error", "This account was erased after this page loaded")
+    assert has_element?(view, "#account-erased")
+    refute has_element?(view, "#access-form")
+  end
+
   test "the confirmation can be cancelled", %{conn: conn} do
     {admin, _secret} = admin_with_app()
     person = locked_out!()

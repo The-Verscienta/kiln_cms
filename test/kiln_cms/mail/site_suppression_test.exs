@@ -258,6 +258,29 @@ defmodule KilnCMS.Mail.SiteSuppressionTest do
 
       refute Enum.any?(Mail.recent_site_delivery_failures(b.id), &(&1.domain =~ "news-"))
     end
+
+    test "lists a job marked unsent, saying why, whatever its last error", %{
+      site_a: a,
+      site_b: b
+    } do
+      legacy = "{:cancel, \"queued by a release before 1.11\"}"
+      job!(a, "mail", "cancelled", %{"unsent" => true}, legacy)
+      # Discarded by Lifeline before its cancel was recorded: the last error is
+      # an earlier attempt's, or there is none.
+      job!(a, "mail", "discarded", %{"unsent" => true}, "451 4.7.1 greylisted")
+      job!(a, "mail", "discarded", %{"unsent" => true}, nil)
+      # The same cancel without the marker is not a delivery failure.
+      job!(a, "mail", "cancelled", %{}, legacy)
+      job!(a, "mail", "cancelled", %{"unsent" => "yes"}, legacy)
+
+      failures = Mail.recent_site_delivery_failures(a.id)
+      assert length(failures) == 3
+      assert Enum.all?(failures, & &1.unsent)
+
+      assert failures |> Enum.map(& &1.reason) |> Enum.count(&(&1 =~ "no longer reads")) == 2
+      refute Enum.any?(failures, &(&1.reason =~ "greylisted"))
+      assert Mail.recent_site_delivery_failures(b.id) == []
+    end
   end
 
   defp perform_newsletter(org) do
@@ -290,7 +313,7 @@ defmodule KilnCMS.Mail.SiteSuppressionTest do
       queue: queue,
       state: state,
       args: Map.put(args, "org_id", org.id),
-      errors: [%{"error" => error}],
+      errors: if(error, do: [%{"error" => error}], else: []),
       attempted_at: DateTime.utc_now()
     })
   end

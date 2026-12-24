@@ -106,7 +106,9 @@ lose the work (#3295). Nobody has to do anything once storage is back.
 An item that keeps failing is tried again after 1 hour, then 2, 4, 8, 16 and
 from then on every 24. A trashed item is not tried until it is restored, and a
 [quarantined upload](#the-deferred-strip-behind-a-quarantine-1122) not until
-its metadata strip releases it.
+its metadata strip releases it. The same run also asks for that strip again when
+it is overdue ([A held upload whose strip ran out of
+attempts](#a-held-upload-whose-strip-ran-out-of-attempts)).
 
 **When it gives up.** An item is given up on once an attempt made 32 days or
 more after it was asked for has also failed. One error in the log then names the
@@ -115,7 +117,7 @@ doesn't answer can't be attempted, so it is never given up on: it waits for as
 long as the store is away, and the sweep's warning repeats on every run.
 
 Each run also deletes what a killed job left in the temp directory of the node
-it runs on: `kiln-av-<uuid>`, `kiln-variant-<uuid>`, `kiln-encode-<uuid>` and
+it runs on: `kiln-av-<uuid>`, `kiln-avstrip-<uuid>`, `kiln-variant-<uuid>`, `kiln-encode-<uuid>` and
 `kiln-poster-<uuid>` files that nothing has written to for a day.
 
 What the log lines mean, and what to do:
@@ -803,20 +805,18 @@ of that happens on the request:
    derivation** (`AVWorker` — probe, poster), which fetches from public storage
    and must not run before promotion.
 4. Failure outcomes are the table's, one step later:
-   - **The private blob can't be read.** If the store says it is definitely
-     missing (`:enoent`, `:not_found`, an HTTP `404`), there is nothing to
-     strip: the job completes, logs "private blob unreadable", and leaves the
-     row to the reaper. Any other read error (an object-store timeout or
-     `5xx`, a full temp disk, an S3 `403`) fails the job with the warning
-     "Deferred metadata strip for media (id): could not read its private blob
-     (…); will retry.", and Oban retries it up to 5 attempts with backoff
-     (#2723). A storage hiccup therefore costs a few minutes, not the upload.
-     If every attempt fails, the reaper removes the row after its window, as
-     before. (An S3 bucket that answers `403` for a missing key, because the
-     credentials lack `s3:ListBucket`, ends that way too.) Before 1.11 any read
-     error completed the job, so an upload already reaped after a passing
-     fault can't be recovered: upload the file again. The derivation job the
-     release enqueues reads by the same rule
+   - **The private blob can't be read.** If the store is there and says it
+     doesn't have the file (S3's `NoSuchKey`, `:not_found`, or a missing file
+     in a Local directory that holds others), there is nothing to strip: the
+     job completes, logs "private blob unreadable", and leaves the row to the
+     reaper. Anything else (an object-store timeout or `5xx`, an S3 `403`, a
+     missing bucket, a volume that isn't mounted, a `404` that doesn't say what
+     is missing, a full temp disk) fails the job with the warning "Deferred
+     metadata strip for media (id): could not read its private blob (…); will
+     retry.", and Oban retries it up to 5 attempts with backoff (#2723). If
+     every attempt fails, the upload stays held and the
+     [sweep asks again](#a-held-upload-whose-strip-ran-out-of-attempts). The
+     derivation job the release enqueues reads by the same rule
      ([When a media job cannot read the original](#when-a-media-job-cannot-read-the-original)).
    - **The strip fails for a passing reason** (`insufficient_space`,
      `timeout`): retried the same way.
@@ -829,9 +829,10 @@ of that happens on the request:
      Without `REQUIRE_AV_METADATA_STRIP` the upload is promoted as it
      arrived, with the same `:warning`.
 5. `KilnCMS.Media.QuarantineReaper` (hourly, `KILN_MEDIA_QUARANTINE_REAPER_CRON`)
-   removes any item still quarantined after `KILN_MEDIA_QUARANTINE_MAX_AGE_HOURS`
-   (24): a strip job that was never queued or never succeeded, retries
-   included, must not leave a private blob and a permanently held row. It
+   removes a held upload that can't be stripped, once it is older than
+   `KILN_MEDIA_QUARANTINE_MAX_AGE_HOURS` (24). Age alone removes nothing: its
+   file must be gone, or its strip must have failed 5 times while storage was
+   answering ([below](#a-held-upload-whose-strip-ran-out-of-attempts)). It
    purges the row first, and deletes the private blob and any copy at the
    public key only when the purge succeeds (#2835). A purge that fails or is
    refused (the strip released the item after the reaper listed it) leaves
@@ -842,11 +843,10 @@ of that happens on the request:
    longest time limit (2 hours, for the largest uploads, see
    [Large objects](#large-objects)) plus a 15-minute margin. It logs "Not
    reaping quarantined media (id): its metadata strip is running now." A
-   later sweep takes it if it is still quarantined then. A strip that is only
-   queued, scheduled or waiting for a retry does not hold the reaper off. A
-   strip still marked `executing` after that window was killed or orphaned,
-   so a paused queue or a dead node can't keep a row for ever: the item is
-   reaped on the next sweep. The window always ends before Oban Lifeline's
+   later run looks at it again if it is still quarantined then. A strip that
+   is queued, scheduled or waiting for a retry holds the reaper off too, unless
+   the file is gone. A strip still marked `executing` after that window was
+   killed or orphaned and no longer counts as running. The window always ends before Oban Lifeline's
    rescue (`KILN_OBAN_RESCUE_AFTER_MINUTES`, 3 hours by default).
 
    If the row is purged anyway while the strip runs (by a sweep that checked
@@ -953,6 +953,81 @@ one to strip it.
 A document is placed on content with the **`file` block** (title,
 description, and a download link) — separate from the `image` block, which
 never renders a document.
+
+### A held upload whose strip ran out of attempts
+
+The upload's own strip job is over within minutes, so a storage outage can
+outlast it. The upload then stays held, and the hourly
+[sweep](#after-a-storage-outage) (`KILN_MEDIA_DERIVE_SWEEP_CRON`) asks for the
+strip again (#3990), from an hour after the upload. It asks only while the
+upload's private store answers, at most 50 per site and run. Each wait is half
+as long as the upload had been held at the last attempt, up to 24 hours. Nobody
+has to do anything once storage is back.
+
+The reaper deletes an upload only when it is older than
+`KILN_MEDIA_QUARANTINE_MAX_AGE_HOURS` and one of these is true (a strip that
+**refuses** an upload still deletes it at once):
+
+- **Its file is gone.** The store is there and says it doesn't have it.
+- **Its strip failed 5 times while storage was answering.** Only a strip the
+  sweep asked for counts, and only if it had read the whole file and then
+  ffmpeg hit its time limit or the job was killed while it ran. A download or an
+  upload of the stripped copy that fails, hangs or is cut off by a restart is not
+  counted, and neither is a strip that found no room on the temp disk.
+
+So an upload never goes because its store was away or the temp disk was full,
+however long. While it
+waits, the reaper logs one warning per store and reason on every run:
+"Keeping (n) quarantined upload(s) in (store) past (hours)h (media (id) and
+others): (reason)."
+
+| Reason in the line | What to do |
+| --- | --- |
+| "it did not answer (…); their metadata strip is tried again once it does" | Bring the store back. "no such bucket, or an empty directory" means a volume that isn't mounted or a wrong bucket name. |
+| "the store would not say whether their files are there (…)" | An `HTTP 403` means the credentials are wrong, or lack `s3:ListBucket` and the file is missing. A `404` that doesn't say what is missing can come from a proxy whose store is down. Fix that first. |
+| "the private directory doesn't hold their files, nor any older one, as when its volume isn't mounted" | Mount the volume. |
+| "their metadata strip is queued or running" | Nothing, unless it repeats for hours: then check that the `media` queue isn't paused and a node polls it. |
+| "their metadata strip was cut off, and its job is still marked running" | The node running it died, and nothing is tried again while the job looks alive. Oban's rescue ends it after `KILN_OBAN_RESCUE_AFTER_MINUTES`. If you turned that off, cancel the job by hand. |
+| "their metadata strip has not failed 5 times yet" | Nothing after an outage: the sweep tries again. If it repeats for days, look for "Deferred metadata strip for media (id)" lines. They name the cause, such as a public store that refuses the copy, or `:insufficient_space` for a full temp disk. |
+
+If a file is really gone and the store can't say so, delete the item in the
+media library and then from its trash. Two cases need that:
+
+- S3 credentials without `s3:ListBucket`, or a store whose `404` has no body.
+- The Local adapter, when no file older than the upload is left in the private
+  directory. An empty directory, or one with only newer files, is what a mount
+  point looks like when its volume is away.
+
+An upload too large for the 2-hour limit on a slow uplink
+([Large objects](#large-objects)) is cut off in a transfer every time, so it is
+kept and tried again rather than deleted. Give the server a faster link to the
+store, or delete the item and upload a smaller file.
+
+With the sweep turned off, no strip is tried again and none is counted, so the
+reaper removes only uploads whose file is gone.
+
+**Rolling back.** A release before this one deletes every held upload older than
+`KILN_MEDIA_QUARANTINE_MAX_AGE_HOURS`, whether or not its store was away. Set
+`KILN_MEDIA_QUARANTINE_REAPER_CRON=false` before you roll back while uploads are
+waiting.
+
+**Not covered.** A private bucket setting that names the wrong bucket, if that
+bucket exists: the store then says the files aren't there, and uploads past the
+minimum age are deleted from the media library, while their files stay in the
+right bucket. Set `KILN_MEDIA_QUARANTINE_REAPER_CRON=false` while you move
+buckets.
+
+On the Local adapter, keep the bare mount points of the media directories empty:
+with the volumes unmounted, nothing should be in them. Two cases aren't covered:
+
+- **Old files under the private mount point**, from before the volume was
+  added or from an earlier outage. The reaper takes any file older than the
+  upload as proof that the volume is mounted. With such files there, an unmounted
+  volume reads as "the file is gone", and uploads past the minimum age are
+  deleted from the media library, while their files stay on the volume.
+- **A *public* directory whose volume isn't mounted** accepts the stripped copy
+  into the bare mount point. The strip then succeeds and deletes the private
+  copy, and the file disappears behind the volume when it is mounted again.
 
 ### Bounding ffmpeg
 
@@ -1311,8 +1386,8 @@ local-disk storage too. The 2-hour cap keeps the job inside Oban's rescue
 window (`KILN_OBAN_RESCUE_AFTER_MINUTES`, 3 hours by default), so a long
 strip is never taken for an orphan and started a second time. At the cap, a
 500 MB video needs an uplink of about 1.1 Mbit/s; on a slower one the largest
-uploads time out on every attempt, and the reaper removes them once they are
-older than `KILN_MEDIA_QUARANTINE_MAX_AGE_HOURS`. Lowering the variable
+uploads time out on every attempt, and stay held while the sweep tries them
+again. Lowering the variable
 lengthens the limit, up to the cap. Before 1.15 every strip had a flat 10
 minutes, so a large video on a slow uplink was never promoted. A strip job
 queued before the upgrade sizes itself from the item's size cap, or keeps 10
@@ -1398,7 +1473,7 @@ same token is refused with `422 not_uploaded`. When the completion ends:
   original schedule, so the same token can be completed again. Which error
   depends on why (#3334): the store said the object isn't there (a `404`)
   answers `422 not_uploaded`, so finish the `PUT` first; any other failure to
-  ask (a `5xx`, throttling, a timeout) answers `503 storage_unavailable` with
+  ask (a `5xx`, throttling, a timeout, a bucket that doesn't exist) answers `503 storage_unavailable` with
   `retry-after: 5`, so retry the same completion. Before 1.15 every failure
   read as `not_uploaded`. On a private bucket whose key lacks
   `s3:ListBucket`, S3 answers `403` for an object never uploaded, which reads

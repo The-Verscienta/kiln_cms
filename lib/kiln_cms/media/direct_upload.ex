@@ -152,7 +152,8 @@ defmodule KilnCMS.Media.DirectUpload do
   `{:error, :not_uploaded}` (nothing at the staging key — never PUT, already
   completed, being completed right now, or cleaned up),
   `{:error, :storage_unavailable}` (the store couldn't be asked whether the
-  object is there; the token is not spent, so complete it again),
+  object is there, or its bucket is missing; the token is not spent, so
+  complete it again),
   `{:error, :size_mismatch}`, `{:error, :claim_lost}` (the cleanup job's
   claim lapsed mid-completion; see "Single use"), or anything
   `Ingest.store_file/3` returns.
@@ -301,8 +302,10 @@ defmodule KilnCMS.Media.DirectUpload do
     end
   end
 
-  # Only a missing object is `:not_uploaded` (#3334). Any other failure of the
-  # probe (a 5xx, a throttle, a timeout) is `:storage_unavailable`: the claim
+  # Only a missing object is `:not_uploaded` (#3334), and so is a 404 that
+  # doesn't say what is missing. Any other failure of the probe (a 5xx, a
+  # throttle, a timeout, a bucket that isn't there, #3990) is
+  # `:storage_unavailable`: the claim
   # is given back like any refusal before the object is found, so the same
   # token completes on a retry. S3 answers 403 rather than 404 for a key never
   # PUT when the credentials lack `s3:ListBucket`, so such a store reads a
@@ -321,7 +324,7 @@ defmodule KilnCMS.Media.DirectUpload do
         {:ok, 0}
 
       {:error, reason} ->
-        if Storage.not_found?(reason),
+        if Storage.not_found?(reason) and Storage.missing(reason, staged, :private) != :store,
           do: {:error, :not_uploaded},
           else: {:error, :storage_unavailable}
     end

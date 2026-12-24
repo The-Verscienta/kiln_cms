@@ -201,6 +201,11 @@ defmodule KilnCMS.KeysTest do
       assert Providers.Database.writable?()
     end
 
+    test "an empty source is described as empty, not as a missing key" do
+      assert Keys.describe_error(:empty_secret) =~ "is empty"
+      refute Keys.describe_error(:empty_secret) == Keys.describe_error(:no_key_generated)
+    end
+
     test "writable?/1 distinguishes generate-here (database) from point-at-source providers" do
       assert Keys.writable?(:database)
       refute Keys.writable?(:env)

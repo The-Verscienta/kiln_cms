@@ -243,6 +243,40 @@ defmodule KilnCMS.Media.Ingest do
     end
   end
 
+  @doc """
+  The metadata-strip job for the held upload `item` (#1122), not inserted.
+  `opts` are `Oban.Worker` job options, plus:
+
+    * `:source` — a label recorded in the args. `"sweep"` is
+      `KilnCMS.Media.DeriveSweepWorker`'s, whose attempts are counted on the
+      row (#3990);
+    * `:ext` — the file's extension, by default its storage key's;
+    * `:max_bytes` — the size cap the stripped copy is checked against, by
+      default the one for the item's kind.
+  """
+  @spec strip_job(struct(), keyword()) :: Oban.Job.changeset()
+  def strip_job(item, opts \\ []) do
+    {source, opts} = Keyword.pop(opts, :source)
+    {ext, opts} = Keyword.pop_lazy(opts, :ext, fn -> Path.extname(item.storage_key) end)
+
+    {max_bytes, opts} =
+      Keyword.pop_lazy(opts, :max_bytes, fn ->
+        cap_for(%{kind: MediaKind.of(item.content_type)})
+      end)
+
+    # `byte_size` is what the worker's `timeout/1` scales by (#3337): the job
+    # sees only its args.
+    %{
+      media_item_id: item.id,
+      org_id: item.org_id,
+      ext: ext,
+      max_bytes: max_bytes,
+      byte_size: item.byte_size
+    }
+    |> put_present(:source, source)
+    |> KilnCMS.Media.AVStripWorker.new(opts)
+  end
+
   defp insert_job(changeset, item) do
     case Oban.insert(changeset) do
       {:ok, _job} ->
@@ -512,29 +546,18 @@ defmodule KilnCMS.Media.Ingest do
   end
 
   # Not `insert_job/2`: a missed derivation costs variants, a missed strip job
-  # leaves a quarantined row nobody can serve until `QuarantineReaper` removes
-  # it, so the message has to say what an operator should do about it.
-  #
-  # `byte_size` is what the worker's `timeout/1` scales by (#3337): the job
-  # sees only its args.
+  # leaves a quarantined row nobody can serve until the sweep asks again
+  # (#3990), so the message says that.
   defp enqueue_strip(item, ext, max_bytes) do
-    args = %{
-      media_item_id: item.id,
-      org_id: item.org_id,
-      ext: ext,
-      max_bytes: max_bytes,
-      byte_size: item.byte_size
-    }
-
-    case Oban.insert(KilnCMS.Media.AVStripWorker.new(args)) do
+    case Oban.insert(strip_job(item, ext: ext, max_bytes: max_bytes)) do
       {:ok, _job} ->
         :ok
 
       {:error, reason} ->
         Logger.error(
           "Media #{item.id} was quarantined but its metadata-strip job was not queued: " <>
-            "#{inspect(reason)}. It will not be served; the quarantine reaper removes it " <>
-            "after #{KilnCMS.Media.QuarantineReaper.max_age_hours()}h — re-upload the file."
+            "#{inspect(reason)}. It is not served until its metadata is stripped; the " <>
+            "hourly media derive sweep queues the strip again."
         )
 
         :ok
