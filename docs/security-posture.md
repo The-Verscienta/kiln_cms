@@ -577,6 +577,13 @@ server whether it offers `X25519MLKEM768`. A Postgres refusal shows only as
 a connection error in the log, so check Postgres before you switch. Webhooks
 and backups also refuse a plain `http://` URL.
 
+The profile also changes one default. Under `pq_required`, a form's
+notification mail holds only a link to its entries instead of the submitted
+answers, unless that form is set to **The submitted answers** (#3826). Check
+who receives each form's mail before you switch: only an administrator of the
+site can open the link
+([Choose what the notification contains](forms.md#choose-what-the-notification-contains)).
+
 Some links stay on the default profile, because Kiln can't expect their
 servers to support the hybrid:
 - media storage;
@@ -595,6 +602,12 @@ Some gaps remain under this profile:
 - **rclone negotiates its own TLS too.** rclone backup destinations and
   `BACKUP_RCLONE_REMOTE` run the `rclone` program, which the profile
   doesn't restrict and the check doesn't test.
+- **Form answers can still leave Kiln.** A form set to **The submitted
+  answers** mails them. A visitor's confirmation email carries each answer its
+  subject or text names with a `[field:…]` token, and the `form.submitted`
+  webhook carries all of them. Kiln can't choose how a mail relay or a
+  webhook's receiver passes them on
+  ([Where answers are still sent](forms.md#where-answers-are-still-sent)).
 - **Inbound HTTPS is outside Kiln.** Kiln can't refuse what the edge in
   front of it negotiates.
 

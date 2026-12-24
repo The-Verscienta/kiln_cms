@@ -1980,6 +1980,41 @@ the tables and doesn't poll the queue, so checks stop where they are. After
 rolling forward, the sweep picks them up again, and a check whose webhook was
 acknowledged more than a day before is settled without another look.
 
+### Rolling back past form mail without the answers
+
+From the release after v1.18.1 (#3826), a form's notification can hold only a
+link to its entries, in `forms.notify_contents`. That is the default under
+`KILN_CRYPTO_PROFILE=pq_required`. An earlier release doesn't read the column,
+so **it mails the submitted answers for every form that has a Notify email**.
+The `add_form_notify_contents` migration adds one `NOT NULL` column with a
+default, which an earlier release can write beside.
+
+- **During a rolling deploy**, a notification that a node on the earlier
+  release picks up holds the answers, whatever the form says. Don't rely on
+  the link until every node runs the new release. A form duplicated on an
+  earlier node starts on the installation's default, not on the original's
+  choice.
+- **Before rolling back**, clear **Notify email** on each form whose answers
+  must not be mailed, and keep a note of the address. That covers mail that is
+  queued or retrying as well: each release reads the address when it sends,
+  and sends nothing when there is none. Letting the `mail` queue drain first
+  delivers the waiting mail as links, but doesn't cover submissions that
+  arrive after the rollback. To list the forms, on every site:
+
+  ```sql
+  SELECT o.slug AS site, f.id, f.name, f.notify_email, f.notify_contents
+  FROM forms f JOIN organizations o ON o.id = f.org_id
+  WHERE f.notify_email <> '' AND f.notify_contents <> 'include'
+  ORDER BY o.slug, f.name;
+  ```
+
+  Under `pq_required`, every form listed mails only a link today. Under
+  `pq_preferred`, those with `default` already mail the answers, so only the
+  others matter.
+- **After rolling back**, the column stays, so each form's choice applies again
+  once you upgrade. Put the addresses back then. Don't roll back the migration
+  if you want to keep the choices: its `down` deletes them.
+
 ### Account mail that names its account
 
 From v1.11.0 (#3035), account mail

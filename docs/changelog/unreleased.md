@@ -7,6 +7,15 @@ carries the reasoning.
 
 ## Upgrade notes
 
+<a id="form-mail-link-upgrade"></a>
+
+- **With `KILN_CRYPTO_PROFILE=pq_required`, form notification mail stops holding the submitted answers after this upgrade (#3826).** Each form now has a setting for what its notification contains. Every existing form starts on "This installation's default", and under `pq_required` that is only a link to the form's entries. Under `pq_preferred`, the default profile, nothing changes: forms go on mailing the answers.
+  - **Before you upgrade, check who receives each form's mail.** Only an administrator of the site can open the entries. Someone who isn't one, such as whoever reads a shared front-desk inbox, gets a link they can't open. Change **Notify email** to an administrator's address, or decide who will check the **Entries** tab. To list the forms on every site: `SELECT o.slug, f.name, f.notify_email FROM forms f JOIN organizations o ON o.id = f.org_id WHERE f.notify_email <> '';`
+  - **To go on mailing the answers of one form,** open it after the upgrade, go to **Notifications**, set **What the email contains** to **The submitted answers**, and click **Save**.
+  - **Rolling deploy.** A node on the previous release ignores the setting and mails the answers. Don't rely on the link until every node runs this release.
+  - **Rolling back.** The previous release mails the answers for every form with a **Notify email**, queued and retrying mail included. First clear that address on the forms whose answers must not be mailed. Letting the `mail` queue drain covers only the mail already waiting. See [Rolling back past form mail without the answers](../releasing.md#rolling-back-past-form-mail-without-the-answers).
+  - One expand-only migration, `add_form_notify_contents`, adds a column with a default. No new environment variable.
+
 <a id="site-own-human-verification-keys-upgrade"></a>
 
 - **Decide whether site admins may add a human-verification provider to their forms (#2505).** After the upgrade a site admin can add a provider's script (Cloudflare's or Google's) to their own public pages, even where you configured no provider, unless you set `CHALLENGE_FORMS=false`. It also makes your servers call that provider. `CHALLENGE_FORMS=false` also stops every form that asks for a check today. Otherwise allow outbound HTTPS to `challenges.cloudflare.com` and `www.recaptcha.net`. The migration only adds a table, `site_challenge_settings`. Ask site admins to save keys only once every node runs the new release. Rolling back is safe: the older release ignores the table, and every site's forms use your provider again, or ask for nothing if you have none.
@@ -54,6 +63,17 @@ carries the reasoning.
   - **Losing the key loses the backups encrypted to it.** Keep it somewhere that doesn't depend on the server.
   - No migration and no new setting. Rolling back removes the step and leaves your encryption settings as they are.
   - Steps: [Make a backup key on the setup page](../backups.md#make-a-backup-key-on-the-setup-page). Changing a key, routinely or after a leak: [Backup encryption keys](../secrets-rotation.md#backup-encryption-keys).
+
+<a id="form-mail-without-answers"></a>
+
+- **A form's notification email can leave the submitted answers out (#3826).** Mail crosses relays whose key exchange Kiln can't choose, so a form that collects health or other sensitive data is better off mailing only that something arrived. The builder's **Notifications** tab has a new setting, **What the email contains**.
+  - **Three choices.** "This installation's default", which says in brackets what it is; "The submitted answers"; and "Only a link to the form's entries in Kiln". The default is the answers, or the link under `KILN_CRYPTO_PROFILE=pq_required`.
+  - **What the link-only mail says.** Its subject is "New form submission on" and the site's name, and its link opens the form's **Entries** tab. It leaves out the answers, the field names, the visitor's address and the form's name, because a form's name can say as much as an answer.
+  - **Who can open the link.** Only an administrator of the site.
+  - **When it applies.** The choice is read when the mail is sent, so a change also covers mail that is queued or retrying. The mail that holds the answers is unchanged.
+  - **What it doesn't cover.** The visitor's confirmation email still carries each answer its text names with a `[field:…]` token (the tab says so when that applies), and the `form.submitted` webhook still carries every answer.
+  - **For developers.** `KilnCMS.CMS.Form` has a public `notify_contents` attribute (`:default`, `:include` or `:omit`), accepted by `CMS.create_form` and `CMS.update_form`. `KilnCMS.Forms.NotificationContents.include?/2` gives the answer for a form. The form builder also opens on the tab named in `?tab=`, such as `/editor/forms/<id>?tab=entries`.
+  - Upgrading or rolling back: [the upgrade note](#form-mail-link-upgrade). Steps: [Choose what the notification contains](../forms.md#choose-what-the-notification-contains).
 
 <a id="custom-where-several-conditions"></a>
 
@@ -164,6 +184,10 @@ carries the reasoning.
 - **Restoring a version brings back everything it can and lists what it left out (#3995).** One value a field could no longer hold used to refuse the whole restore. The value is now converted where changing the field's type would convert it, and left out otherwise; the rest is restored. The preview lists what can't come back and why, under *These values can't be brought back*, and the message after the restore names the fields. This covers options since removed, media, documents and people that no longer exist, unique values another record has taken, and a category or featured image that is gone. In a list or a group only the part that doesn't fit is missing. A required field can be blank after a restore; the next save asks for it. **Publish changes** still refuses such a value. `POST /api/content/:type/:id/revisions/:version_id/restore` answers with `left_out`, one entry per field with `field`, `reason` and `message`, and `[]` when everything came back. A release rollback lands the same way and logs the fields it left out.
 
 ## Fixed
+
+<a id="timed-out-statement-not-resent"></a>
+
+- **A count of what a field type change would lose stops at its 10-minute limit (#3881).** The connection pool ends a statement that runs out of time by closing its connection. Now and then the caller saw only the closed connection, took it for a lost one, and sent the statement again: up to three more times, each with the full 10 minutes. Every statement under `KilnCMS.Repo.with_timeout/2` is now sent once. The reason shown was right before and hasn't changed. In return, these statements fail, instead of moving to another connection, when the database had already closed the one they were given.
 
 <a id="crawler-claim-release"></a>
 

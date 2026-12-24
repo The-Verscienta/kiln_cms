@@ -11583,6 +11583,11 @@ msgstr "Notificaciones por correo electrónico"
 msgid "Email or name"
 msgstr "Correo o nombre"
 
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "Email passes through servers Kiln doesn't control. If this form collects health or other sensitive data, send only a link. That email names your site, not the form, and only an administrator of this site can open the entries."
+msgstr "El correo pasa por servidores que Kiln no controla. Si este formulario recoge datos de salud u otros datos sensibles, envía solo un enlace. Ese correo nombra tu sitio, no el formulario, y solo un administrador de este sitio puede abrir los envíos."
+
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format
 msgid "Email sign-up that adds people to your newsletter list, with double opt-in"
@@ -16703,6 +16708,11 @@ msgstr "En directo: las líneas nuevas aparecen al terminar cada paso."
 msgid "Load more"
 msgstr "Cargar más"
 
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "Loading entries…"
+msgstr "Cargando envíos…"
+
 #: lib/kiln_cms_web/components/challenge_components.ex
 #, elixir-autogen, elixir-format
 msgid "Loading the human-verification check…"
@@ -20274,6 +20284,11 @@ msgstr "Solo se puede importar un archivo .csv."
 #, elixir-autogen, elixir-format
 msgid "Only a .json file can be imported."
 msgstr "Solo se puede importar un archivo .json."
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "Only a link to the form's entries in Kiln"
+msgstr "Solo un enlace a los envíos del formulario en Kiln"
 
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format
@@ -30825,6 +30840,11 @@ msgstr "Los valores guardados han cambiado desde la última vez que los viste. R
 msgid "The stored values could not be checked, so nothing was changed. The server log says why."
 msgstr "No se pudieron comprobar los valores guardados, así que no se ha cambiado nada. El registro del servidor indica el motivo."
 
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "The submitted answers"
+msgstr "Las respuestas enviadas"
+
 #: lib/kiln_cms_web/redirect_csv.ex
 #, elixir-autogen, elixir-format
 msgid "The target slug is empty."
@@ -31790,6 +31810,11 @@ msgstr "Este formulario ya no acepta envíos."
 msgid "This form isn't open yet."
 msgstr "Este formulario aún no está abierto."
 
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "This form's confirmation email still sends the visitor the answers its text names with [field:…]. Change that on the Confirmations tab."
+msgstr "El correo de confirmación de este formulario sigue enviando al visitante las respuestas que su texto nombra con [field:…]. Cámbialo en la pestaña Confirmaciones."
+
 #: lib/kiln_cms_web/components/computed_builder_components.ex
 #, elixir-autogen, elixir-format
 msgid "This formula doesn't match a recipe, so it's kept as written. Picking a recipe replaces it."
@@ -31814,6 +31839,16 @@ msgstr "Esta instalación"
 #, elixir-autogen, elixir-format
 msgid "This installation has no platform administrators."
 msgstr "Esta instalación no tiene administradores de la plataforma."
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "This installation's default (only a link to the form's entries)"
+msgstr "El valor predeterminado de esta instalación (solo un enlace a los envíos del formulario)"
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "This installation's default (the submitted answers)"
+msgstr "El valor predeterminado de esta instalación (las respuestas enviadas)"
 
 #: lib/kiln_cms_web/live/system_live.ex
 #, elixir-autogen, elixir-format
@@ -34651,6 +34686,11 @@ msgstr "¿Qué debe hacer el modelo?"
 #, elixir-autogen, elixir-format
 msgid "What the colours mean"
 msgstr "Qué significan los colores"
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "What the email contains"
+msgstr "Qué contiene el correo"
 
 #: lib/kiln_cms_web/live/system_live.ex
 #, elixir-autogen, elixir-format
