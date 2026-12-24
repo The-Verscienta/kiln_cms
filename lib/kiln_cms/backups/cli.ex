@@ -67,6 +67,7 @@ defmodule KilnCMS.Backups.CLI do
   alias KilnCMS.Backups
   alias KilnCMS.Backups.{Artifact, Destination, DestinationConfig, DiskView, Importer}
   alias KilnCMS.Backups.Crypt.Config, as: CryptConfig
+  alias KilnCMS.Backups.Destination.Answers
   alias KilnCMS.Backups.{Lock, Presence, Retention, Run, Verify, WorkState}
   alias KilnCMS.Backups.Restore.{Bounded, CrashFiles, Key, Preflight, Report}
 
@@ -1226,7 +1227,11 @@ defmodule KilnCMS.Backups.CLI do
   defp duration(ms) when ms >= 1000 and rem(ms, 1000) == 0, do: "#{div(ms, 1000)} s"
   defp duration(ms), do: "#{ms} ms"
 
-  defp destination_plan(entry, destinations, run, bounds, opts) do
+  # In a task of its own, so the plugins' answers are read once here (#4043).
+  defp destination_plan(entry, destinations, run, bounds, opts),
+    do: Answers.once(fn -> plan_destination(entry, destinations, run, bounds, opts) end)
+
+  defp plan_destination(entry, destinations, run, bounds, opts) do
     {source, adoptions} = destination_source(entry, destinations)
 
     with {:ok, config} <- Destination.resolve(source),
@@ -1249,6 +1254,7 @@ defmodule KilnCMS.Backups.CLI do
   end
 
   defp plan_failure(:not_installed), do: "its adapter is not installed on this node"
+  defp plan_failure(:plugin_unanswered), do: Destination.format_reason(:plugin_unanswered)
   defp plan_failure(:removed), do: "it was removed or disabled meanwhile"
 
   defp plan_failure(:undecryptable),

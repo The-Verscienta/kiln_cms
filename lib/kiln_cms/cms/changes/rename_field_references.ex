@@ -50,7 +50,29 @@ defmodule KilnCMS.CMS.Changes.RenameFieldReferences do
       would change what they may do there, where the new name may be another
       field. Such an account's column is left as it is, as is every column
       when a field of another site is renamed: a site-less grant cannot tell
-      its sites' fields apart.
+      its sites' fields apart;
+    * a **copy** of the user column's list, on the account's membership of the
+      field's site, whichever site that is (#3903).
+
+  ### The copy onto the membership
+
+  An account that is a member of the field's site and whose column names the
+  field works there by that column only when neither the membership nor its
+  custom role has a list for the type. Then the column's whole list for the
+  type is written onto the membership with the field renamed, so the account
+  may do there what it could before, and its column still serves its other
+  sites. `field_grants` and `field_read_grants` are judged apart. An empty list
+  is a list: nothing is copied over it. Nor is anything copied under a role that
+  has its own, which already hides the column and which a copy would override.
+  A list that doesn't name the field is not copied.
+
+  The copy happens for an account whose column moves too, because
+  `KilnCMS.Accounts.Scoping` reads a membership again within seconds and a
+  session's account never.
+
+  It lasts: from then on this membership no longer follows a change to the
+  account's list, or to the role's, for the type. The team page shows it as the
+  member's own.
 
   A saved view of the field's site whose `type` names the field's type has
   its `cf` conditions on the field and its `field:` / `-field:` sort moved.
@@ -143,17 +165,24 @@ defmodule KilnCMS.CMS.Changes.RenameFieldReferences do
   `FOR NO KEY UPDATE`: a grant list for the type that holds the moved entry
   (or, for a top-level field, an entry under it), a view naming the type,
   a column list naming the field. A role or membership with an unrelated
-  grant for the same type is neither read nor locked, as these locks are
-  held until the definition commits, through the value rewrite. The one type
-  row comes first, as it can refuse the rename. A field-sync import that also
-  writes the type takes that row before the field's, so the two can deadlock:
-  Postgres refuses one, and nothing is half done. Then the other field
-  definitions, which can refuse too, in id order. Those of other types are
-  among them, for their selections. A field-sync import locks its own set of
-  definitions in its own order, and two renames whose formulas read each
+  grant for the same type is left out, as these locks are held until the
+  definition commits, through the value rewrite. The exception is a member of
+  the site whose account's column names the entry: the account, that membership
+  and its custom role are all read and locked, whatever the last two grant.
+  They decide whether the list is copied, and a role that gained a list in the
+  meantime would be hidden by the copy.
+
+  The one type row comes first, as it can refuse the rename. A field-sync
+  import that also writes the type takes that row before the field's, so the
+  two can deadlock: Postgres refuses one, and nothing is half done. Then the
+  other field definitions, which can refuse too, in id order. Those of other
+  types are among them, for their selections. A field-sync import locks its own
+  set of definitions in its own order, and two renames whose formulas read each
   other's field lock each other's row, so either pair can deadlock the same
-  way. Then users, in one statement for their grants and columns, then
-  memberships: the order `KilnCMS.Accounts.AccountLock` sets for account rows.
+  way. Then roles. Then users, in one statement for their grants and columns,
+  then memberships: the order `KilnCMS.Accounts.AccountLock` sets for account
+  rows. Last a role that was assigned while the memberships were waited for.
+
   Rows are rewritten in Elixir and written back by id; a row nothing in moves
   is not written. `NO KEY` so that inserts referencing a locked account (its
   tokens, its audit events) do not wait for the rename. Timestamps are left
@@ -164,14 +193,23 @@ defmodule KilnCMS.CMS.Changes.RenameFieldReferences do
   fields admin words apart from a failed value rewrite), and is logged.
   Likewise a refusal after this change (the value sync's) rolls these rewrites back with the rename.
 
+  ## Open sessions
+
   A live session keeps the user struct it loaded, so a user-column grant it
-  holds reads the old key until that session next loads the account.
+  holds would read the old key until it next loads the account. A member's
+  session reads the copy on the membership instead, within the five seconds
+  `KilnCMS.Accounts.Scoping` keeps an answer. An account with no membership at all has none to
+  read: when its column moved, its sockets are dropped after the commit
+  (`KilnCMS.Accounts.SessionEviction`), and the reconnect loads the account
+  again. The user stays signed in. Nobody else's session is touched.
   """
   use Ash.Resource.Change
   use Gettext, backend: KilnCMSWeb.Gettext
 
   alias Ash.Error.Changes.InvalidAttribute
   alias KilnCMS.Accounts
+  alias KilnCMS.Accounts.SessionEviction
+  alias KilnCMS.AfterCommit
   alias KilnCMS.CMS.Computed
   alias KilnCMS.CMS.Errors.FieldValuesNotSynced
   alias KilnCMS.CMS.FieldDefinition
@@ -184,10 +222,25 @@ defmodule KilnCMS.CMS.Changes.RenameFieldReferences do
 
   @prefix "custom_fields"
 
+  # On the returned definition: the accounts whose open sessions hold the old
+  # name and won't read it again (see the moduledoc).
+  @stale_accounts :kiln_stale_grant_accounts
+
   @impl true
   def change(changeset, _opts, _context) do
-    Ash.Changeset.after_action(changeset, &rename(&1, &2))
+    changeset
+    |> Ash.Changeset.after_action(&rename(&1, &2))
+    |> Ash.Changeset.after_transaction(&end_stale_sessions/2)
   end
+
+  # After the commit, so that the reconnect reads the moved grants. Behind an
+  # enclosing `AfterCommit.deferring/1` (a field-sync import) after that commit.
+  defp end_stale_sessions(_changeset, {:ok, %{__metadata__: %{@stale_accounts => ids}}} = result) do
+    AfterCommit.run(fn -> Enum.each(ids, &SessionEviction.evict(&1, :field_renamed)) end)
+    result
+  end
+
+  defp end_stale_sessions(_changeset, result), do: result
 
   defp rename(%{action_type: :update} = changeset, definition) do
     from = changeset.data.name
@@ -319,11 +372,11 @@ defmodule KilnCMS.CMS.Changes.RenameFieldReferences do
     # (`KilnCMS.Accounts.AccountLock`); a role is no account row.
     with :ok <- rewrite_patterns(org, definition, plan),
          :ok <- rewrite_definitions(org, definition, plan),
-         :ok <- rewrite_users(definition.org_id, org, plan),
-         :ok <- rewrite_grants(:roles, org, plan),
-         :ok <- rewrite_grants(:memberships, org, plan),
+         :ok <- rewrite_roles(org, plan),
+         {:ok, accounts} <- rewrite_users(definition.org_id, org, plan),
+         :ok <- rewrite_memberships(org, plan, accounts.grants),
          :ok <- rewrite_views(org, definition, plan) do
-      {:ok, definition}
+      {:ok, Ash.Resource.put_metadata(definition, @stale_accounts, accounts.stale)}
     else
       {:error, %InvalidAttribute{}} = too_long -> too_long
       {:error, reason} -> {:error, refused(from, definition.name, reason)}
@@ -363,68 +416,144 @@ defmodule KilnCMS.CMS.Changes.RenameFieldReferences do
                OR ($4::boolean AND left(e.v, length($3::text) + 1) = $3::text || '.')))
   """
 
+  # Also the roles held by members whose own column names the entry: whether
+  # such a role has a list for the type decides if the column is copied onto the
+  # membership, so it may not change until the commit.
   @select_roles """
   SELECT id, field_grants, field_read_grants FROM roles
-   WHERE org_id = $1 AND #{@holds_entry}
+   WHERE org_id = $1
+     AND (#{@holds_entry}
+          OR id IN (SELECT role_id FROM org_memberships
+                     WHERE organization_id = $1
+                       AND user_id IN (SELECT id FROM users WHERE #{@holds_entry})))
    ORDER BY id FOR NO KEY UPDATE
   """
 
+  # The memberships that hold the entry, and those of the accounts whose own
+  # column does (`$5`).
   @select_memberships """
-  SELECT id, field_grants, field_read_grants FROM org_memberships
-   WHERE organization_id = $1 AND #{@holds_entry}
+  SELECT id, user_id, role_id, field_grants, field_read_grants FROM org_memberships
+   WHERE organization_id = $1 AND (user_id = ANY($5::uuid[]) OR #{@holds_entry})
    ORDER BY id FOR NO KEY UPDATE
+  """
+
+  # In a statement of its own, after the memberships are locked: a role assigned
+  # while that waited is read as it is now. `@select_roles` holds the others.
+  @select_role_lists """
+  SELECT id, field_grants -> $2, field_read_grants -> $2 FROM roles
+   WHERE id = ANY($1::uuid[]) ORDER BY id FOR SHARE
   """
 
   # One pass over users, so their rows are locked once, in id order:
   #
-  #   * the legacy grant columns (`$5`: the field is on the default site),
-  #     for an account with no membership on any other site (see the
-  #     moduledoc) whose grants hold the entry;
+  #   * the legacy grant columns, for an account whose grants hold the entry.
+  #     The columns themselves move when the field is on the default site
+  #     (`$5`) and the account has no membership on any other site (see the
+  #     moduledoc). An account with a membership on the field's site is read,
+  #     and locked, for the copy that membership may get, whether they move or
+  #     not;
   #   * the content list's columns (`content_list_columns`, `$6` the org id
   #     as its map key, `$7` the old name, NULL when no column can name the
   #     field), which are per site, so any account.
   @select_users """
   SELECT u.id, u.field_grants, u.field_read_grants, u.content_list_columns,
          ($5::boolean AND NOT EXISTS (SELECT 1 FROM org_memberships m
-                                       WHERE m.user_id = u.id AND m.organization_id <> $1))
+                                       WHERE m.user_id = u.id AND m.organization_id <> $1)),
+         EXISTS (SELECT 1 FROM org_memberships m WHERE m.user_id = u.id)
     FROM users u
-   WHERE ($5::boolean
-          AND NOT EXISTS (SELECT 1 FROM org_memberships m
-                           WHERE m.user_id = u.id AND m.organization_id <> $1)
-          AND #{@holds_entry})
+   WHERE (#{@holds_entry}
+          AND (EXISTS (SELECT 1 FROM org_memberships m
+                        WHERE m.user_id = u.id AND m.organization_id = $1)
+               OR ($5::boolean AND NOT EXISTS (SELECT 1 FROM org_memberships m
+                                                WHERE m.user_id = u.id))))
       OR (u.content_list_columns -> $6::text -> $2) ? $7::text
    ORDER BY u.id FOR NO KEY UPDATE OF u
   """
 
-  defp rewrite_grants(table, org, plan) do
+  defp rewrite_roles(org, plan) do
     {old, prefix?} = plan.match
 
-    with {:ok, %{rows: rows}} <- select_grants(table, [org, plan.type, old, prefix?]) do
+    with {:ok, %{rows: rows}} <- Repo.query(@select_roles, [org, plan.type, old, prefix?]) do
       write_changed(
         rows,
         fn [write, read] -> [rewrite_grant_map(write, plan), rewrite_grant_map(read, plan)] end,
-        fn id, [write, read] -> update_grants(table, id, write, read) end
+        fn id, [write, read] ->
+          Repo.query(
+            "UPDATE roles SET field_grants = $2, field_read_grants = $3 WHERE id = $1",
+            [id, write, read]
+          )
+        end
       )
     end
   end
 
-  defp select_grants(:roles, params), do: Repo.query(@select_roles, params)
-  defp select_grants(:memberships, params), do: Repo.query(@select_memberships, params)
+  # `account_grants` is `rewrite_users/3`'s: the columns as they were before the
+  # rename, by account id.
+  defp rewrite_memberships(org, plan, account_grants) do
+    {old, prefix?} = plan.match
+    params = [org, plan.type, old, prefix?, Map.keys(account_grants)]
 
-  defp update_grants(:roles, id, write, read),
-    do:
-      Repo.query(
-        "UPDATE roles SET field_grants = $2, field_read_grants = $3 WHERE id = $1",
-        [id, write, read]
+    with {:ok, %{rows: rows}} <- Repo.query(@select_memberships, params),
+         {:ok, role_lists} <- role_lists(rows, plan.type, account_grants) do
+      write_changed(
+        rows,
+        fn [user_id, role_id, write, read] ->
+          {account_write, account_read} = Map.get(account_grants, user_id, {nil, nil})
+          {role_write, role_read} = Map.get(role_lists, role_id, {nil, nil})
+
+          [
+            user_id,
+            role_id,
+            rewrite_membership_map(write, role_write, account_write, plan),
+            rewrite_membership_map(read, role_read, account_read, plan)
+          ]
+        end,
+        fn id, [_user_id, _role_id, write, read] ->
+          Repo.query(
+            "UPDATE org_memberships SET field_grants = $2, field_read_grants = $3 WHERE id = $1",
+            [id, write, read]
+          )
+        end
       )
+    end
+  end
 
-  defp update_grants(:memberships, id, write, read),
-    do:
-      Repo.query(
-        "UPDATE org_memberships SET field_grants = $2, field_read_grants = $3 WHERE id = $1",
-        [id, write, read]
-      )
+  # What the custom roles of the members that may get a copy hold for the type.
+  defp role_lists(memberships, type, account_grants) do
+    ids =
+      for [_id, user_id, role_id | _maps] <- memberships,
+          role_id && is_map_key(account_grants, user_id),
+          uniq: true,
+          do: role_id
 
+    with {:ok, %{rows: rows}} <- Repo.query(@select_role_lists, [ids, type]),
+         do: {:ok, Map.new(rows, fn [id, write, read] -> {id, {write, read}} end)}
+  end
+
+  @doc false
+  # One of a membership's grant maps after the rename: its own list for the type
+  # moved, or, when neither it nor its custom role has one, the account's list
+  # copied onto it, moved. `KilnCMS.Accounts.Scoping` resolves in that order,
+  # and an empty list is a list there. The account's list is copied whole, and
+  # only when the rename moves something in it.
+  @spec rewrite_membership_map(term(), term(), term(), map()) :: term()
+  def rewrite_membership_map(own, role_list, account, %{type: type} = plan) do
+    with false <- has_list?(own, type) or is_list(role_list),
+         moved when moved != account <- rewrite_grant_map(account, plan) do
+      Map.put(if(is_map(own), do: own, else: %{}), type, Map.fetch!(moved, type))
+    else
+      _own_list_or_unmoved -> rewrite_grant_map(own, plan)
+    end
+  end
+
+  defp has_list?(%{} = grants, type), do: is_list(Map.get(grants, type))
+  defp has_list?(_grants, _type), do: false
+
+  # `grants`: the grant columns that name the entry, as they were, by account
+  # id. `stale`: the
+  # accounts whose columns moved and that have no membership. Nothing reads
+  # those again while a session lives; a member's open session reads the copy on
+  # the membership.
   defp rewrite_users(org_id, org, plan) do
     {old, prefix?} = plan.match
     legacy? = org_id == Accounts.default_org_id()
@@ -432,28 +561,45 @@ defmodule KilnCMS.CMS.Changes.RenameFieldReferences do
 
     params = [org, plan.type, old, prefix?, legacy?, org_id, column_from]
 
-    with {:ok, %{rows: rows}} <- Repo.query(@select_users, params) do
-      write_changed(
-        rows,
-        &rewrite_user(&1, plan, org_id),
-        fn id, [write, read, columns, _legacy?] ->
-          Repo.query(
-            "UPDATE users SET field_grants = $2, field_read_grants = $3, " <>
-              "content_list_columns = $4 WHERE id = $1",
-            [id, write, read, columns]
-          )
-        end
-      )
+    with {:ok, %{rows: rows}} <- Repo.query(@select_users, params),
+         :ok <- write_users(rows, plan, org_id) do
+      {:ok,
+       %{
+         grants: for([id, w, r | _] <- rows, moves?(w, r, plan), into: %{}, do: {id, {w, r}}),
+         stale:
+           for(
+             [id, w, r, _columns, true, false] <- rows,
+             moves?(w, r, plan),
+             do: Ecto.UUID.load!(id)
+           )
+       }}
     end
   end
 
-  defp rewrite_user([write, read, columns, legacy?], plan, org_id) do
+  defp write_users(rows, plan, org_id) do
+    write_changed(
+      rows,
+      &rewrite_user(&1, plan, org_id),
+      fn id, [write, read, columns, _legacy?, _member?] ->
+        Repo.query(
+          "UPDATE users SET field_grants = $2, field_read_grants = $3, " <>
+            "content_list_columns = $4 WHERE id = $1",
+          [id, write, read, columns]
+        )
+      end
+    )
+  end
+
+  defp moves?(write, read, plan),
+    do: rewrite_grant_map(write, plan) != write or rewrite_grant_map(read, plan) != read
+
+  defp rewrite_user([write, read, columns, legacy?, member?], plan, org_id) do
     {write, read} =
       if legacy?,
         do: {rewrite_grant_map(write, plan), rewrite_grant_map(read, plan)},
         else: {write, read}
 
-    [write, read, rewrite_columns(columns, org_id, plan), legacy?]
+    [write, read, rewrite_columns(columns, org_id, plan), legacy?, member?]
   end
 
   @doc false

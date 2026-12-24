@@ -26,6 +26,7 @@ defmodule KilnCMS.Webhooks.DeliveryWorker do
   alias KilnCMS.CMS.WebhookEndpoint
   alias KilnCMS.Deprecations
   alias KilnCMS.SafeFetch
+  alias KilnCMS.Types.UnknownAtom
   alias KilnCMS.Webhooks
   alias KilnCMS.Webhooks.HealthNotice
   alias KilnCMS.Webhooks.RetractionLost
@@ -43,12 +44,17 @@ defmodule KilnCMS.Webhooks.DeliveryWorker do
     # `org_id` scopes the ledger read/settlement to the delivery's site (epic
     # #336); every job this release enqueues carries it.
     with {:ok, delivery} <- fetch_delivery(id, tenant),
+         :ok <- known_status(delivery),
          {:ok, endpoint} <- fetch_endpoint(delivery, tenant) do
       attempt(%{delivery | endpoint: endpoint}, job)
     else
       # Ledger row pruned/deleted from under the job — nothing to deliver.
       :gone ->
         :ok
+
+      {:unknown_status, message} ->
+        Logger.warning("Webhook delivery #{id} not sent: " <> message)
+        {:error, message}
 
       {:error, error} ->
         Logger.error(
@@ -88,6 +94,15 @@ defmodule KilnCMS.Webhooks.DeliveryWorker do
       {:error, error} -> if not_found?(error), do: :gone, else: {:error, error}
     end
   end
+
+  # A status a newer release added (#3508) may mean the row is held or called
+  # off, and an attempt here would send it and overwrite the status. The job
+  # fails and retries instead, leaving the row as it is, so a node that knows
+  # the status can take it.
+  defp known_status(%{status: %UnknownAtom{value: value}}),
+    do: {:unknown_status, "its status #{inspect(value)} is not one this release knows"}
+
+  defp known_status(_delivery), do: :ok
 
   # The reference nilifies when the endpoint is deleted (#1926).
   defp fetch_endpoint(%{endpoint_id: nil}, _tenant), do: {:ok, nil}

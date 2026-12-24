@@ -320,6 +320,24 @@ defmodule KilnCMSWeb.BackupSetupLiveTest do
   end
 
   describe "the steps" do
+    test "a backup plugin that doesn't answer is left out of the kinds, not waited for (#4043)",
+         %{conn: conn} do
+      alias KilnCMS.Test.MuteDestinations
+      alias KilnCMS.Test.MuteDestinations.{Chatty, Mute}
+
+      MuteDestinations.install!([Chatty, Mute])
+      lv = mount(conn, platform_admin(), @path <> "?step=destination")
+      assert render(lv) =~ "The chatty_test store"
+      assert render(lv) =~ "The mute_test store"
+
+      for mode <- [:sleep, :raise] do
+        MuteDestinations.mute!(Mute, :kind, mode)
+        lv = mount(build_conn(), platform_admin(), @path <> "?step=destination")
+        assert render(lv) =~ "The chatty_test store"
+        refute render(lv) =~ "The mute_test store"
+      end
+    end
+
     test "a server never backed up starts at the schedule, the rest to do", %{conn: conn} do
       stub_status(%{})
       lv = mount(conn)

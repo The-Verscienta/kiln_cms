@@ -336,6 +336,11 @@ msgstr "una clave tiene como máximo %{max} caracteres"
 msgid "a key may not contain \"=\""
 msgstr "una clave no puede contener \"=\""
 
+#: lib/kiln_cms/backups/destination_config/validations/adapter_settings.ex
+#, elixir-autogen, elixir-format
+msgid "a plugin didn't answer in time, or failed, when asked about this kind of destination; nothing was saved, try again"
+msgstr "un plugin no respondió a tiempo, o falló, al preguntarle por este tipo de destino; no se guardó nada, inténtelo de nuevo"
+
 #: lib/kiln_cms/cms/field_types/key_value.ex
 #, elixir-autogen, elixir-format
 msgid "a value is at most %{max} characters"

@@ -35,8 +35,8 @@ defmodule KilnCMS.Backups.Destination do
   alias Kiln.BackupDestination.Config
   alias KilnCMS.Backups
   alias KilnCMS.Backups.{Artifact, DestinationConfig, RcloneRemote, Redact, RunDestination}
-  alias KilnCMS.Backups.Destination.{Local, Rclone, S3, Sftp, Webdav}
-  alias KilnCMS.Security.Posture.Registry
+  alias KilnCMS.Backups.Destination.{Answers, Local, Rclone, S3, Sftp, Webdav}
+  alias KilnCMS.Backups.DestinationConfig.Fields
 
   require Logger
 
@@ -58,13 +58,6 @@ defmodule KilnCMS.Backups.Destination do
   # A runner the caller died before starting gives up after this long.
   @start_timeout :timer.seconds(5)
 
-  # How long the plugins' `location/1` get to say where they write, however
-  # many rows are asked about (#3864): it is pure and offline by contract,
-  # and a save and the Destinations tab wait for it.
-  @location_timeout_ms 1000
-
-  @kind ~r/\A[a-z0-9_]{1,32}\z/
-
   @typedoc """
   A destination a backup sends to, as `active/0` lists it and `state.json`
   keeps it: no secret, no remote string, nothing that needs redacting.
@@ -82,7 +75,7 @@ defmodule KilnCMS.Backups.Destination do
 
   @doc """
   Every installed destination adapter, one per kind: Kiln's own, then each
-  plugin's (`Kiln.Plugins.backup_destinations/0`, in plugin order), then the
+  plugin's (`c:Kiln.Plugin.backup_destinations/0`, in plugin order), then the
   test-only `:extra_adapters` of this module's config.
 
   A module that does not load, does not implement `Kiln.BackupDestination`,
@@ -91,20 +84,20 @@ defmodule KilnCMS.Backups.Destination do
   cannot displace Kiln's own `local`, `rclone`, `s3`, `sftp` or `webdav` (`core_kinds/0`).
   `mix kiln.plugins.doctor`
   reports both.
+
+  The plugins are asked under a deadline, once per pass
+  (`KilnCMS.Backups.Destination.Answers`, #4043). One that didn't answer is
+  left out here and listed by `unread/0`.
   """
   @spec registry() :: [module()]
-  def registry do
-    (@core ++ Kiln.Plugins.backup_destinations() ++ extra_adapters())
-    |> Enum.uniq()
-    |> Enum.flat_map(fn module ->
-      case kind_of(module) do
-        {:ok, kind} -> [{kind, module}]
-        :error -> []
-      end
-    end)
-    |> Enum.uniq_by(fn {kind, _module} -> kind end)
-    |> Enum.map(fn {_kind, module} -> module end)
-  end
+  def registry, do: @core ++ Enum.map(Answers.current().adapters, & &1.module)
+
+  @doc """
+  The plugin callbacks that didn't answer in this pass, in time or at all
+  (`t:KilnCMS.Backups.Destination.Answers.unread/0`), so a page can say which.
+  """
+  @spec unread() :: [Answers.unread()]
+  def unread, do: Answers.current().unread
 
   @doc """
   The kinds of Kiln's own adapters: `"rclone"`, `"local"`, `"s3"`, `"sftp"`
@@ -113,34 +106,118 @@ defmodule KilnCMS.Backups.Destination do
   @spec core_kinds() :: [String.t()]
   def core_kinds, do: Enum.map(@core, & &1.kind())
 
-  @doc "The installed adapter for `kind`, or `{:error, :not_installed}`."
-  @spec adapter(String.t()) :: {:ok, module()} | {:error, :not_installed}
+  @doc """
+  The installed adapter for `kind`:
+
+    * `{:error, :not_installed}` — every plugin answered, and none has it;
+    * `{:error, :plugin_unanswered}` — none has it, but a plugin's list or an
+      adapter's `kind/0` is missing (#4043), so it may be installed; or a
+      plugin has it, and one listed before didn't say in time whether the
+      kind is its own.
+
+  Kiln's own kinds are answered without asking any plugin.
+  """
+  @spec adapter(String.t()) :: {:ok, module()} | {:error, :not_installed | :plugin_unanswered}
   def adapter(kind) when is_binary(kind) do
-    case Enum.find(registry(), &(kind_of(&1) == {:ok, kind})) do
-      nil -> {:error, :not_installed}
-      module -> {:ok, module}
-    end
+    with {:error, :not_core} <- core_adapter(kind),
+         {:ok, %{module: module}} <- plugin_adapter(kind),
+         do: {:ok, module}
   end
 
   def adapter(_kind), do: {:error, :not_installed}
 
+  defp core_adapter(kind) do
+    case Enum.find(@core, &(&1.kind() == kind)) do
+      nil -> {:error, :not_core}
+      module -> {:ok, module}
+    end
+  end
+
+  defp plugin_adapter(kind) do
+    answers = Answers.current()
+
+    case Answers.find(answers, kind) do
+      %{behind: :timed_out} ->
+        {:error, :plugin_unanswered}
+
+      %{} = adapter ->
+        {:ok, adapter}
+
+      nil ->
+        if Answers.unplaced?(answers),
+          do: {:error, :plugin_unanswered},
+          else: {:error, :not_installed}
+    end
+  end
+
   @doc """
   Whether the adapter of `config` (or of the kind `kind`) declares every
-  capability in `needed` in its optional `supports/0`. An adapter that is not
-  installed, has no `supports/0`, or whose `supports/0` raises or answers
-  something other than a list supports nothing: retention on a destination
-  runs only on an adapter that opted in to `[:list, :delete]`.
-  """
-  @spec supports?(Config.t() | String.t(), [Kiln.BackupDestination.capability()]) :: boolean()
-  def supports?(%Config{kind: kind}, needed), do: supports?(kind, needed)
+  capability in `needed` in its optional `supports/0`:
 
-  def supports?(kind, needed) when is_list(needed) do
-    with {:ok, module} <- adapter(kind),
-         true <- function_exported?(module, :supports, 0),
-         declared when is_list(declared) <- safely(module, :supports) do
-      Enum.all?(needed, &(&1 in declared))
+    * `:yes`;
+    * `:no` — it is not installed, has no `supports/0`, or declares less;
+    * `:unanswered` — a plugin didn't say (#4043): its `supports/0` overran
+      the deadline, raised or answered something other than a list, or a
+      missing answer leaves open whose the kind is. Not a `:no`: a
+      destination that can't be asked still has backups on it, so whoever
+      would read "no retention here" must not.
+
+  Retention on a destination runs only on `:yes` to `[:list, :delete]`.
+  """
+  @spec support(Config.t() | String.t(), [Kiln.BackupDestination.capability()]) ::
+          :yes | :no | :unanswered
+  def support(%Config{kind: kind}, needed), do: support(kind, needed)
+
+  def support(kind, needed) when is_list(needed) do
+    with {:error, :not_core} <- core_adapter(kind),
+         {:ok, %{behind: nil, supports: {:ok, declared}}} <- plugin_adapter(kind) do
+      declares(declared, needed)
     else
-      _ -> false
+      {:ok, module} when is_atom(module) -> declares(module.supports(), needed)
+      {:error, :not_installed} -> :no
+      _unanswered -> :unanswered
+    end
+  end
+
+  defp declares(declared, needed),
+    do: if(Enum.all?(needed, &(&1 in declared)), do: :yes, else: :no)
+
+  @doc "Whether `support/2` is `:yes`: a missing answer supports nothing."
+  @spec supports?(Config.t() | String.t(), [Kiln.BackupDestination.capability()]) :: boolean()
+  def supports?(config_or_kind, needed), do: support(config_or_kind, needed) == :yes
+
+  @doc """
+  The form fields of the adapter of `kind`
+  (`KilnCMS.Backups.DestinationConfig.Fields`). `{:error, message}` when its
+  `fields/0` broke, `{:error, :plugin_unanswered}` when it, or the adapter,
+  didn't answer in time (#4043).
+  """
+  @spec fields(String.t()) ::
+          {:ok, [Fields.field()]}
+          | {:error, :not_installed | :plugin_unanswered | String.t()}
+  def fields(kind) do
+    with {:error, :not_core} <- core_adapter(kind),
+         {:ok, %{module: module, fields: fields}} <- plugin_adapter(kind) do
+      case fields do
+        {:ok, fields} -> {:ok, fields}
+        :timed_out -> {:error, :plugin_unanswered}
+        {:failed, why} -> {:error, "#{inspect(module)}.fields/0 #{why}"}
+      end
+    else
+      {:ok, module} -> Fields.of(module)
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  @doc "What the adapter of `kind` calls itself; the kind when it can't be told."
+  @spec label(String.t()) :: String.t()
+  def label(kind) do
+    with {:error, :not_core} <- core_adapter(kind),
+         {:ok, %{label: {:ok, label}}} <- plugin_adapter(kind) do
+      label
+    else
+      {:ok, module} when is_atom(module) -> module.label()
+      _untold -> kind
     end
   end
 
@@ -157,21 +234,18 @@ defmodule KilnCMS.Backups.Destination do
 
   @doc """
   `module`'s `kind/0`, when it is an adapter and the kind is usable: lowercase
-  letters, digits and `_`, at most 32 characters.
+  letters, digits and `_`, at most 32 characters. It runs the callback in the
+  calling process: for `mix kiln.plugins.doctor`, which bounds it itself.
   """
   @spec kind_of(module()) :: {:ok, String.t()} | :error
   def kind_of(module) do
     with true <- adapter?(module),
-         kind when is_binary(kind) <- safely(module, :kind),
-         true <- kind =~ @kind do
+         kind = safely(module, :kind),
+         true <- Answers.usable_kind?(kind) do
       {:ok, kind}
     else
       _ -> :error
     end
-  end
-
-  defp extra_adapters do
-    :kiln_cms |> Application.get_env(__MODULE__, []) |> Keyword.get(:extra_adapters, [])
   end
 
   defp behaviours(module) do
@@ -325,6 +399,8 @@ defmodule KilnCMS.Backups.Destination do
 
     * `{:error, :not_installed}` — no installed adapter has its kind (a
       plugin was removed);
+    * `{:error, :plugin_unanswered}` — a plugin that may have its kind didn't
+      answer (`adapter/1`): worth another try;
     * `{:error, :removed}` — it no longer exists: the env remote changed or
       was unset, or the stored destination was deleted or disabled since the
       backup started;
@@ -334,7 +410,8 @@ defmodule KilnCMS.Backups.Destination do
   """
   @spec resolve(entry()) ::
           {:ok, Config.t()}
-          | {:error, :not_installed | :removed | :undecryptable | :unreadable}
+          | {:error,
+             :not_installed | :plugin_unanswered | :removed | :undecryptable | :unreadable}
   def resolve(%{"kind" => kind} = entry) do
     with {:ok, _module} <- adapter(kind), do: resolve_source(entry)
   end
@@ -443,12 +520,13 @@ defmodule KilnCMS.Backups.Destination do
   (kiln_plugin 1.8, #3118) and answers `{:ok, {namespace, segments}}`, a
   string and a list of strings. It is called with the settings only (the
   config's secrets are dropped first), in a process of its own that is
-  killed after #{@location_timeout_ms} ms (#3864). Anything else is `:unknown`: an adapter
+  killed after 1000 ms (#3864). Anything else is `:unknown`: an adapter
   that isn't installed or has no `location/1`, an answer of `:unknown` or of
   any other shape, and a raise, throw or exit, so a broken plugin can't
   break a save, a prune or the Destinations tab.
 
-  A plugin that doesn't answer in time, or whose own wait for something runs
+  A plugin that doesn't answer in time, that didn't say whether the kind is
+  its own (`adapter/1`, #4043), or whose own wait for something runs
   out (an exit with `{:timeout, _}`, its own or that of a task it awaits), is `:timed_out`, never `:unknown`: a
   plugin that says it can't tell is pruned as one without `location/1`,
   while one that might have named an overlap, had it had the time, must not
@@ -478,12 +556,15 @@ defmodule KilnCMS.Backups.Destination do
   @doc """
   Where the plugins' destinations among `configs` write, each distinct kind
   and settings asked once, all at the same time and under one deadline
-  (#{@location_timeout_ms} ms, `KilnCMS.Security.Posture.Registry.bounded_read/2`, #3864): a
+  (1000 ms, `KilnCMS.Backups.Destination.Answers.ask/1`, #3864): a
   pass over many rows waits no longer than for one. Configs of Kiln's own
   kinds are left out; `location/2` works those out itself.
   """
   @spec plugin_locations([Config.t()]) :: plugin_locations()
-  def plugin_locations(configs) when is_list(configs) do
+  def plugin_locations(configs) when is_list(configs),
+    do: Answers.once(fn -> read_plugin_locations(configs) end)
+
+  defp read_plugin_locations(configs) do
     core = core_kinds()
 
     asked =
@@ -492,39 +573,31 @@ defmodule KilnCMS.Backups.Destination do
       |> Enum.uniq_by(&{&1.kind, &1.settings})
 
     modules = asked |> Enum.map(& &1.kind) |> Enum.uniq() |> Map.new(&{&1, locating_module(&1)})
-    {askable, untold} = Enum.split_with(asked, &modules[&1.kind])
+    {askable, untold} = Enum.split_with(asked, &match?({:ok, _module}, modules[&1.kind]))
 
     answers =
       askable
       |> Enum.map(fn %Config{kind: kind, settings: settings} ->
-        module = modules[kind]
+        {:ok, module} = modules[kind]
         # Built here, so the secrets never reach the plugin's process.
         config = %Config{kind: kind, settings: settings, secrets: %{}}
         fn -> plugin_location(module, config) end
       end)
-      |> Registry.bounded_read(location_timeout())
+      |> Answers.ask()
 
     told =
       Enum.zip_with(askable, answers, fn config, answer ->
         {{config.kind, config.settings}, told(config.kind, answer)}
       end)
 
-    Map.new(told ++ Enum.map(untold, &{{&1.kind, &1.settings}, :unknown}))
+    Map.new(told ++ Enum.map(untold, &{{&1.kind, &1.settings}, modules[&1.kind]}))
   end
 
   defp told(kind, {:ok, {namespace, segments}}), do: {:plugin, kind, namespace, segments}
-  defp told(_kind, {:ok, untold}) when untold in [:unknown, :timed_out], do: untold
-  defp told(_kind, {:error, :timeout}), do: :timed_out
-  # Killed from outside (`plugin_location/2` catches everything else): it never
-  # got to say.
-  defp told(_kind, {:error, {:crashed, _why}}), do: :timed_out
-
-  # The deadline, which only a test shortens.
-  defp location_timeout do
-    :kiln_cms
-    |> Application.get_env(__MODULE__, [])
-    |> Keyword.get(:location_timeout_ms, @location_timeout_ms)
-  end
+  defp told(_kind, {:ok, :unknown}), do: :unknown
+  defp told(_kind, :timed_out), do: :timed_out
+  # A raise, a throw or an exit: a plugin that can't tell (#3118).
+  defp told(_kind, {:failed, _why}), do: :unknown
 
   defp core_location(%Config{kind: "rclone"} = config), do: Rclone.place(config)
   defp core_location(%Config{kind: "local"} = config), do: Local.place(config)
@@ -533,48 +606,36 @@ defmodule KilnCMS.Backups.Destination do
   defp core_location(%Config{kind: "webdav"} = config), do: Webdav.place(config)
   defp core_location(%Config{}), do: :unknown
 
-  # The installed adapter of `kind` when it implements `location/1`.
+  # The installed adapter of `kind` when it implements `location/1`, or what
+  # its location is without asking.
   defp locating_module(kind) do
-    with {:ok, module} <- adapter(kind),
-         true <- Code.ensure_loaded?(module) and function_exported?(module, :location, 1) do
-      module
-    else
-      _untold -> nil
-    end
-  end
+    case adapter(kind) do
+      {:ok, module} ->
+        if Code.ensure_loaded?(module) and function_exported?(module, :location, 1),
+          do: {:ok, module},
+          else: :unknown
 
-  # Plugin code: a raise, a throw or an exit is `:unknown`, never a crash,
-  # and so is an answer of any other shape. Run in the bounded reader; the
-  # shape is checked in here, under the rescue, so an improper list can't
-  # raise past it either.
-  #
-  # Exits are trapped so a helper the plugin linked can't take the reader down
-  # before the `catch`: what the plugin then sees (`Task.await/2` exiting with
-  # the task's reason) says whether it was a timeout. One that waits for a dead
-  # helper for ever runs into the deadline.
-  defp plugin_location(module, config) do
-    Process.flag(:trap_exit, true)
+      {:error, :plugin_unanswered} ->
+        :timed_out
 
-    case module.location(config) do
-      {:ok, {namespace, segments}} when is_binary(namespace) and is_list(segments) ->
-        if Enum.all?(segments, &is_binary/1), do: {namespace, segments}, else: :unknown
-
-      _other ->
+      {:error, :not_installed} ->
         :unknown
     end
-  rescue
-    _error -> :unknown
-  catch
-    :exit, reason -> if own_timeout?(reason), do: :timed_out, else: :unknown
-    _kind, _reason -> :unknown
   end
 
-  # Its own wait ran out before ours: `GenServer.call/3` and `Task.await/2`
-  # exit with `{:timeout, call}`, and awaiting a task that did wraps it once
-  # more each time.
-  defp own_timeout?({:timeout, _call}), do: true
-  defp own_timeout?({inner, _call}), do: own_timeout?(inner)
-  defp own_timeout?(_reason), do: false
+  # Plugin code, run by `Answers.ask/1`. An answer of any other shape is
+  # `:unknown`; it is checked there, so an improper list can't raise past it.
+  defp plugin_location(module, config) do
+    case module.location(config) do
+      {:ok, {namespace, segments}} when is_binary(namespace) and is_list(segments) ->
+        if Enum.all?(segments, &is_binary/1),
+          do: {:ok, {namespace, segments}},
+          else: {:ok, :unknown}
+
+      _other ->
+        {:ok, :unknown}
+    end
+  end
 
   @doc """
   The settings that make up where a destination of `kind` writes: the ones
@@ -782,7 +843,8 @@ defmodule KilnCMS.Backups.Destination do
   form) and cut to 500 characters. A string or `Command` error stays one; an
   atom and a timeout stay themselves; `{:permanent, message}` keeps its tag,
   its message scrubbed (`permanent?/1`); anything else becomes its scrubbed
-  `inspect`. An uninstalled kind is `{:error, :not_installed}`.
+  `inspect`. An uninstalled kind is `{:error, :not_installed}`, and one whose
+  plugin didn't answer `{:error, :plugin_unanswered}` (`adapter/1`).
 
   A `put` may answer `:ok` or `{:ok, :already_present}`; any other `{:ok, _}`
   from it is `{:error, "<adapter>.put/3 returned an unexpected value"}`.
@@ -823,6 +885,11 @@ defmodule KilnCMS.Backups.Destination do
 
   def format_reason(:not_installed),
     do: "the adapter for this destination is not installed (was its plugin removed?)"
+
+  def format_reason(:plugin_unanswered),
+    do:
+      "a plugin didn't answer in time, or failed, when asked about this kind of destination " <>
+        "(the server log names it)"
 
   def format_reason(:removed), do: "the destination was removed or disabled"
 
