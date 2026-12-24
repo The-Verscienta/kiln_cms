@@ -288,10 +288,10 @@ msgstr[1] "%{count} entrées déjà reçues conservent l'ancienne clé « %{old}
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
-msgid "%{count} entry in Spam was held because its human-verification check was completed on a site this deployment doesn't serve. If a headless site sends this form, ask the operator to add its hostname to CHALLENGE_HOSTNAMES. Held entries are deleted with the rest of Spam, so review them before then."
-msgid_plural "%{count} entries in Spam were held because their human-verification check was completed on a site this deployment doesn't serve. If a headless site sends this form, ask the operator to add its hostname to CHALLENGE_HOSTNAMES. Held entries are deleted with the rest of Spam, so review them before then."
-msgstr[0] "%{count} réponse dans Spam a été retenue car sa vérification humaine a été effectuée sur un site que ce déploiement ne sert pas. Si un site headless envoie ce formulaire, demandez à l'opérateur d'ajouter son nom d'hôte à CHALLENGE_HOSTNAMES. Les réponses retenues sont supprimées avec le reste de Spam : examinez-les avant leur suppression."
-msgstr[1] "%{count} réponses dans Spam ont été retenues car leur vérification humaine a été effectuée sur un site que ce déploiement ne sert pas. Si un site headless envoie ce formulaire, demandez à l'opérateur d'ajouter son nom d'hôte à CHALLENGE_HOSTNAMES. Les réponses retenues sont supprimées avec le reste de Spam : examinez-les avant leur suppression."
+msgid "%{count} entry in Spam was held because its human-verification check was completed on a hostname this form doesn't accept. If a headless site sends this form, ask the operator to add its hostname to CHALLENGE_HOSTNAMES. Held entries are deleted with the rest of Spam, so review them before then."
+msgid_plural "%{count} entries in Spam were held because their human-verification check was completed on a hostname this form doesn't accept. If a headless site sends this form, ask the operator to add its hostname to CHALLENGE_HOSTNAMES. Held entries are deleted with the rest of Spam, so review them before then."
+msgstr[0] "%{count} réponse dans Spam a été retenue car sa vérification humaine a été effectuée sur un nom d'hôte que ce formulaire n'accepte pas. Si un site headless envoie ce formulaire, demandez à l'opérateur d'ajouter son nom d'hôte à CHALLENGE_HOSTNAMES. Les réponses retenues sont supprimées avec le reste de Spam : examinez-les avant leur suppression."
+msgstr[1] "%{count} réponses dans Spam ont été retenues car leur vérification humaine a été effectuée sur un nom d'hôte que ce formulaire n'accepte pas. Si un site headless envoie ce formulaire, demandez à l'opérateur d'ajouter son nom d'hôte à CHALLENGE_HOSTNAMES. Les réponses retenues sont supprimées avec le reste de Spam : examinez-les avant leur suppression."
 
 #: lib/kiln_cms_web/live/security_alerts_live.ex
 #, elixir-autogen, elixir-format
@@ -1525,6 +1525,11 @@ msgstr "%{phrases} promet une sécurité sans réserve — aucun lecteur ne peut
 msgid "%{phrases} ranks this above everything else. Name the ranking and who made it, or reword it."
 msgstr "%{phrases} place ceci au-dessus de tout le reste. Précisez le classement et qui l'a établi, ou reformulez."
 
+#: lib/kiln_cms_web/live/site_challenge_live.ex
+#, elixir-autogen, elixir-format
+msgid "%{provider} (no longer available)"
+msgstr "%{provider} (n'est plus disponible)"
+
 #: lib/kiln_cms_web/live/overview_live.ex
 #, elixir-autogen, elixir-format
 msgid "%{published} published · %{in_review} in review · %{draft} drafts"
@@ -1870,6 +1875,7 @@ msgstr "(introuvable)"
 #: lib/kiln_cms_web/live/overview_live.ex
 #: lib/kiln_cms_web/live/password_policy_live.ex
 #: lib/kiln_cms_web/live/security_alerts_live.ex
+#: lib/kiln_cms_web/live/site_challenge_live.ex
 #: lib/kiln_cms_web/live/team_live.ex
 #, elixir-autogen, elixir-format
 msgid "(opens in a new tab)"
@@ -2474,8 +2480,8 @@ msgstr "Un formulaire est envoyé"
 
 #: lib/kiln_cms_web/live/security_alerts_live.ex
 #, elixir-autogen, elixir-format
-msgid "A form's first entry is held in Spam because its human-verification check was completed on a site this deployment doesn't serve. Once per form. On by default."
-msgstr "La première entrée d'un formulaire est retenue dans les indésirables car sa vérification humaine a été effectuée sur un site que ce déploiement ne sert pas. Une fois par formulaire. Activé par défaut."
+msgid "A form's first entry is held in Spam because its human-verification check was completed on a hostname the form doesn't accept. Once per form. On by default."
+msgstr "La première entrée d'un formulaire est retenue dans les indésirables car sa vérification humaine a été effectuée sur un nom d'hôte que le formulaire n'accepte pas. Une fois par formulaire. Activé par défaut."
 
 #: lib/kiln_cms_web/form_redirect_messages.ex
 #, elixir-autogen, elixir-format
@@ -3374,6 +3380,11 @@ msgstr "Accepter l’invitation"
 msgid "Accepted"
 msgstr "Accepté"
 
+#: lib/kiln_cms_web/live/site_challenge_live.ex
+#, elixir-autogen, elixir-format
+msgid "Accepted hostnames"
+msgstr "Noms d'hôte acceptés"
+
 #: lib/kiln_cms_web/live/invite_live.ex
 #, elixir-autogen, elixir-format
 msgid "Accepting…"
@@ -3955,6 +3966,11 @@ msgstr "Ajoutez le premier lien ci-dessous."
 #, elixir-autogen, elixir-format
 msgid "Add the first one with the form above."
 msgstr "Ajoutez le premier avec le formulaire ci-dessus."
+
+#: lib/kiln_cms_web/live/site_challenge_live.ex
+#, elixir-autogen, elixir-format
+msgid "Add the hostnames your forms are on to the key's settings at the provider. For Google, it must be a reCAPTCHA v2 checkbox key. After a change, pages visitors already have open keep the old check for a few minutes."
+msgstr "Ajoutez les noms d'hôte de vos formulaires aux réglages de la clé chez le fournisseur. Pour Google, il faut une clé reCAPTCHA v2 à case à cocher. Après un changement, les pages déjà ouvertes par les visiteurs gardent l'ancienne vérification pendant quelques minutes."
 
 #: lib/kiln_cms_web/components/content_editor/inspector_components.ex
 #, elixir-autogen, elixir-format
@@ -6447,6 +6463,16 @@ msgstr "Légende du calendrier"
 msgid "Calendar view"
 msgstr "Vue du calendrier"
 
+#: lib/kiln_cms_web/live/site_challenge_live.ex
+#, elixir-autogen, elixir-format
+msgid "Can't be read right now. Submissions to forms that ask for a check are held in Spam."
+msgstr "Illisible pour le moment. Les envois aux formulaires qui demandent une vérification sont retenus dans Spam."
+
+#: lib/kiln_cms_web/live/site_challenge_live.ex
+#, elixir-autogen, elixir-format
+msgid "Can't be used: the provider this site chose is no longer available. Submissions to forms that ask for a check are held in Spam."
+msgstr "Inutilisable : le fournisseur choisi par ce site n'est plus disponible. Les envois aux formulaires qui demandent une vérification sont retenus dans Spam."
+
 #: lib/kiln_cms_web/components/challenge_components.ex
 #, elixir-autogen, elixir-format
 msgid "Can't complete the check? Ask a site administrator to invite you instead."
@@ -7031,6 +7057,11 @@ msgstr "Paiement annulé — vous n'avez pas été débité."
 msgid "Checkpointing is switched off, so no checkpoints are being minted and nothing is published to a witness."
 msgstr "Les points de contrôle sont désactivés : aucun n'est émis et rien n'est publié auprès d'un témoin."
 
+#: lib/kiln_cms_web/live/site_challenge_live.ex
+#, elixir-autogen, elixir-format
+msgid "Checks on this site's forms"
+msgstr "Vérifications sur les formulaires de ce site"
+
 #: lib/kiln_cms_web/components/backup_components.ex
 #, elixir-autogen, elixir-format
 msgid "Checksum file"
@@ -7258,6 +7289,11 @@ msgstr "Choisissez l’une des options proposées."
 #, elixir-autogen, elixir-format
 msgid "Choose one of the listed times."
 msgstr "Choisissez l’une des durées proposées."
+
+#: lib/kiln_cms_web/live/site_challenge_live.ex
+#, elixir-autogen, elixir-format
+msgid "Choose one to use this site's own account. Its script then runs on your forms' pages."
+msgstr "Choisissez-en un pour utiliser le compte propre à ce site. Son script s'exécute alors sur les pages de vos formulaires."
 
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format
@@ -8852,6 +8888,7 @@ msgid "Couldn't remove that subscriber."
 msgstr "Suppression de cet abonné impossible."
 
 #: lib/kiln_cms_web/live/site_ai_live.ex
+#: lib/kiln_cms_web/live/site_challenge_live.ex
 #: lib/kiln_cms_web/live/site_mail_live.ex
 #: lib/kiln_cms_web/live/site_search_live.ex
 #: lib/kiln_cms_web/live/site_storage_live.ex
@@ -13387,6 +13424,11 @@ msgstr "Mise en forme de %{field}"
 msgid "Forms"
 msgstr "Formulaires"
 
+#: lib/kiln_cms_web/live/site_challenge_live.ex
+#, elixir-autogen, elixir-format
+msgid "Forms that ask for a check get one"
+msgstr "Les formulaires qui demandent une vérification l'affichent"
+
 #: lib/kiln_cms_web/components/computed_builder_components.ex
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
@@ -13776,6 +13818,11 @@ msgstr "Entonnoir cible"
 msgid "Good"
 msgstr "Bon"
 
+#: lib/kiln_cms_web/live/site_challenge_live.ex
+#, elixir-autogen, elixir-format
+msgid "Google answered, but it doesn't say whether a secret key is wrong. Send one of your forms to be sure."
+msgstr "Google a répondu, mais n'indique pas si une clé secrète est incorrecte. Envoyez l'un de vos formulaires pour en être sûr."
+
 #: lib/kiln_cms_web/live/bot_budgets_live.ex
 #, elixir-autogen, elixir-format
 msgid "Googlebot, Bingbot, DuckDuckBot, Baiduspider, YandexBot, Applebot, SeznamBot and MojeekBot, when the address checks out as theirs. A claim proven false, or a DuckDuckBot claim from outside DuckDuckGo's published list, counts as No user agent."
@@ -14102,13 +14149,13 @@ msgstr "Retenu : envoyé sans avoir passé la vérification."
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
-msgid "Held: the check was completed on a site this deployment doesn't serve."
-msgstr "Retenu : la vérification a été passée sur un site que ce déploiement ne sert pas."
+msgid "Held: the check couldn't be verified."
+msgstr "Retenu : la vérification n'a pas pu être contrôlée."
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
-msgid "Held: the verification service couldn't be reached."
-msgstr "Retenu : le service de vérification était injoignable."
+msgid "Held: the check was completed on a hostname this form doesn't accept."
+msgstr "Retenu : la vérification a été passée sur un nom d'hôte que ce formulaire n'accepte pas."
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #: lib/kiln_cms_web/live/form_builder_live.ex
@@ -14535,15 +14582,27 @@ msgid "How your name appears to readers and to the people you work with."
 msgstr "La façon dont votre nom apparaît aux lecteurs et aux personnes avec qui vous travaillez."
 
 #: lib/kiln_cms/security/posture/checks/human_verification.ex
+#: lib/kiln_cms_web/console_nav.ex
 #: lib/kiln_cms_web/live/form_builder_live.ex
+#: lib/kiln_cms_web/live/site_challenge_live.ex
 #, elixir-autogen, elixir-format
 msgid "Human verification"
 msgstr "Vérification humaine"
+
+#: lib/kiln_cms_web/live/site_challenge_live.ex
+#, elixir-autogen, elixir-format
+msgid "Human verification could not be saved."
+msgstr "La vérification humaine n'a pas pu être enregistrée."
 
 #: lib/kiln_cms/security/posture/checks/human_verification.ex
 #, elixir-autogen, elixir-format
 msgid "Human verification is turned off (KILN_CHALLENGE_DISABLED)."
 msgstr "La vérification humaine est désactivée (KILN_CHALLENGE_DISABLED)."
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "Human verification is turned off for every form on this site."
+msgstr "La vérification humaine est désactivée pour tous les formulaires de ce site."
 
 #: lib/kiln_cms_web/controllers/api_auth_controller.ex
 #, elixir-autogen, elixir-format
@@ -14554,6 +14613,16 @@ msgstr "La vérification humaine est indisponible pour le moment. Réessayez dan
 #, elixir-autogen, elixir-format
 msgid "Human verification isn't available on this deployment. Ask the operator to configure it."
 msgstr "La vérification humaine n'est pas disponible sur ce déploiement. Demandez à l'opérateur de la configurer."
+
+#: lib/kiln_cms_web/live/site_challenge_live.ex
+#, elixir-autogen, elixir-format
+msgid "Human verification saved."
+msgstr "Vérification humaine enregistrée."
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "Human verification settings"
+msgstr "Réglages de vérification humaine"
 
 #: lib/kiln_cms_web/live/system_live.ex
 #, elixir-autogen, elixir-format
@@ -14917,6 +14986,11 @@ msgstr "Dans l’éditeur de contenu"
 #, elixir-autogen, elixir-format
 msgid "In use (CHALLENGE_PROVIDER=%{id})"
 msgstr "Utilisé (CHALLENGE_PROVIDER=%{id})"
+
+#: lib/kiln_cms_web/live/site_challenge_live.ex
+#, elixir-autogen, elixir-format
+msgid "In use now"
+msgstr "Utilisé actuellement"
 
 #: lib/kiln_cms_web/live/backup_settings_live.ex
 #, elixir-autogen, elixir-format
@@ -16128,6 +16202,7 @@ msgstr "Disposition"
 #: lib/kiln_cms_web/live/password_policy_live.ex
 #: lib/kiln_cms_web/live/security_alerts_live.ex
 #: lib/kiln_cms_web/live/security_posture_live.ex
+#: lib/kiln_cms_web/live/site_challenge_live.ex
 #: lib/kiln_cms_web/live/team_live.ex
 #, elixir-autogen, elixir-format
 msgid "Learn more"
@@ -17213,8 +17288,8 @@ msgstr "Plus de %{max} lignes : réduisez d'abord la liste"
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
-msgid "More than 1,000 entries in Spam were held because their human-verification check was completed on a site this deployment doesn't serve. If a headless site sends this form, ask the operator to add its hostname to CHALLENGE_HOSTNAMES. Held entries are deleted with the rest of Spam, so review them before then."
-msgstr "Plus de 1 000 réponses dans Spam ont été retenues car leur vérification humaine a été effectuée sur un site que ce déploiement ne sert pas. Si un site headless envoie ce formulaire, demandez à l'opérateur d'ajouter son nom d'hôte à CHALLENGE_HOSTNAMES. Les réponses retenues sont supprimées avec le reste de Spam : examinez-les avant leur suppression."
+msgid "More than 1,000 entries in Spam were held because their human-verification check was completed on a hostname this form doesn't accept. If a headless site sends this form, ask the operator to add its hostname to CHALLENGE_HOSTNAMES. Held entries are deleted with the rest of Spam, so review them before then."
+msgstr "Plus de 1 000 réponses dans Spam ont été retenues car leur vérification humaine a été effectuée sur un nom d'hôte que ce formulaire n'accepte pas. Si un site headless envoie ce formulaire, demandez à l'opérateur d'ajouter son nom d'hôte à CHALLENGE_HOSTNAMES. Les réponses retenues sont supprimées avec le reste de Spam : examinez-les avant leur suppression."
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
@@ -18367,6 +18442,11 @@ msgstr "Aucune allégation signalée dans le contenu actuellement publié."
 msgid "No focus keyphrase set — the first SEO keyword becomes the focus keyphrase."
 msgstr "Aucune expression clé cible définie — le premier mot-clé SEO devient l'expression clé cible."
 
+#: lib/kiln_cms_web/live/site_challenge_live.ex
+#, elixir-autogen, elixir-format
+msgid "No form on this site asks for a check"
+msgstr "Aucun formulaire de ce site ne demande de vérification"
+
 #: lib/kiln_cms_web/live/form_live.ex
 #: lib/kiln_cms_web/live/overview_live.ex
 #, elixir-autogen, elixir-format
@@ -18392,6 +18472,11 @@ msgstr "Aucun titre — il n'y a pas de plan pour naviguer, la page ne peut donc
 #, elixir-autogen, elixir-format
 msgid "No human-verification provider is set up (CHALLENGE_PROVIDER). Failed sign-ins across many accounts are detected and alerted on, but not challenged."
 msgstr "Aucun fournisseur de vérification humaine n'est configuré (CHALLENGE_PROVIDER). Les échecs de connexion sur de nombreux comptes sont détectés et signalés par une alerte, mais aucune vérification n'est demandée."
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "No human-verification provider is set up. A site admin can add this site's own keys, or the operator can set one up for every site."
+msgstr "Aucun fournisseur de vérification humaine n'est configuré. Un administrateur du site peut ajouter les clés propres à ce site, ou l'opérateur peut en configurer un pour tous les sites."
 
 #: lib/kiln_cms_web/live/session_policy_live.ex
 #, elixir-autogen, elixir-format
@@ -19226,6 +19311,11 @@ msgstr "Pas encore enregistré. Le brouillon est créé dès que vous lui donnez
 msgid "Not saved: another admin changed this schedule"
 msgstr "Non enregistré : un autre administrateur a modifié cette planification"
 
+#: lib/kiln_cms_web/live/site_challenge_live.ex
+#, elixir-autogen, elixir-format
+msgid "Not saved: these settings have changed since you opened this page. It now shows what is saved."
+msgstr "Non enregistré : ces réglages ont changé depuis l'ouverture de cette page. Elle affiche maintenant ce qui est enregistré."
+
 #: lib/kiln_cms_web/live/newsletter_live.ex
 #, elixir-autogen, elixir-format
 msgid "Not sent: its segment was deleted."
@@ -19246,6 +19336,11 @@ msgstr "Non réglé ici"
 #, elixir-autogen, elixir-format
 msgid "Not set in the environment"
 msgstr "Non défini dans l'environnement"
+
+#: lib/kiln_cms_web/live/site_challenge_live.ex
+#, elixir-autogen, elixir-format
+msgid "Not set up: the deployment has no provider, and this site has no keys"
+msgstr "Non configurée : le déploiement n'a pas de fournisseur et ce site n'a pas de clés"
 
 #: lib/kiln_cms_web/controllers/page_html/developers.html.heex
 #, elixir-autogen, elixir-format
@@ -19662,6 +19757,11 @@ msgstr "Désactivé"
 msgid "Off - don't warn"
 msgstr "Désactivé : ne pas avertir"
 
+#: lib/kiln_cms_web/live/site_challenge_live.ex
+#, elixir-autogen, elixir-format
+msgid "Off for every form on this site"
+msgstr "Désactivée pour tous les formulaires de ce site"
+
 #: lib/kiln_cms_web/live/backup_settings_live.ex
 #, elixir-autogen, elixir-format
 msgid "Off while in-app backups are off"
@@ -19711,6 +19811,11 @@ msgstr "Désactivé : les champs absents du fichier restent tels quels."
 #, elixir-autogen, elixir-format
 msgid "Off: people can sign in from any network."
 msgstr "Désactivée : on peut se connecter depuis n’importe quel réseau."
+
+#: lib/kiln_cms_web/live/site_challenge_live.ex
+#, elixir-autogen, elixir-format
+msgid "Off: the operator has turned it off for forms on this deployment"
+msgstr "Désactivée : l'opérateur l'a désactivée pour les formulaires de ce déploiement"
 
 #: lib/kiln_cms_web/live/site_sso_live.ex
 #, elixir-autogen, elixir-format
@@ -21911,6 +22016,7 @@ msgstr "Protégée"
 
 #: lib/kiln_cms_web/live/billing_live.ex
 #: lib/kiln_cms_web/live/site_ai_live.ex
+#: lib/kiln_cms_web/live/site_challenge_live.ex
 #: lib/kiln_cms_web/live/site_sso_live.ex
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
@@ -21977,6 +22083,11 @@ msgstr "Routes publiques"
 #, elixir-autogen, elixir-format
 msgid "Public site"
 msgstr "Site public"
+
+#: lib/kiln_cms_web/live/site_challenge_live.ex
+#, elixir-autogen, elixir-format
+msgid "Public: it is part of every page with a form."
+msgstr "Publique : elle figure dans chaque page contenant un formulaire."
 
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #: lib/kiln_cms_web/live/editor_live.ex
@@ -23059,6 +23170,7 @@ msgstr "Retrait en attente"
 #: lib/kiln_cms_web/live/redirect_live.ex
 #: lib/kiln_cms_web/live/settings_live.ex
 #: lib/kiln_cms_web/live/site_ai_live.ex
+#: lib/kiln_cms_web/live/site_challenge_live.ex
 #: lib/kiln_cms_web/live/site_mail_live.ex
 #: lib/kiln_cms_web/live/site_search_live.ex
 #: lib/kiln_cms_web/live/site_sso_live.ex
@@ -23337,6 +23449,11 @@ msgstr "Supprimer le relais de ce site ? Son courrier utilisera de nouveau le re
 msgid "Remove this site's security.txt? It will answer 404."
 msgstr "Supprimer le security.txt de ce site ? Il répondra 404."
 
+#: lib/kiln_cms_web/live/site_challenge_live.ex
+#, elixir-autogen, elixir-format
+msgid "Remove this site's settings and keys? Its forms will use the deployment's configuration again."
+msgstr "Supprimer les réglages et les clés de ce site ? Ses formulaires utiliseront à nouveau la configuration du déploiement."
+
 #: lib/kiln_cms_web/live/funnel_builder_live.ex
 #, elixir-autogen, elixir-format
 msgid "Remove this step from the funnel?"
@@ -23396,6 +23513,11 @@ msgstr "Retirée. Ce site n'utilise plus sa propre instance."
 #, elixir-autogen, elixir-format
 msgid "Removed. This site's AI features use the deployment's configuration again."
 msgstr "Retiré. Les fonctions d'IA de ce site utilisent de nouveau la configuration du déploiement."
+
+#: lib/kiln_cms_web/live/site_challenge_live.ex
+#, elixir-autogen, elixir-format
+msgid "Removed. This site's forms use the deployment's configuration again."
+msgstr "Supprimé. Les formulaires de ce site utilisent à nouveau la configuration du déploiement."
 
 #: lib/kiln_cms_web/live/site_mail_live.ex
 #, elixir-autogen, elixir-format
@@ -24536,6 +24658,7 @@ msgstr "samedi"
 #: lib/kiln_cms_web/live/security_txt_live.ex
 #: lib/kiln_cms_web/live/session_policy_live.ex
 #: lib/kiln_cms_web/live/site_ai_live.ex
+#: lib/kiln_cms_web/live/site_challenge_live.ex
 #: lib/kiln_cms_web/live/site_mail_live.ex
 #: lib/kiln_cms_web/live/site_push_live.ex
 #: lib/kiln_cms_web/live/site_search_live.ex
@@ -24822,6 +24945,7 @@ msgid "Saved."
 msgstr "Enregistré."
 
 #: lib/kiln_cms_web/live/site_ai_live.ex
+#: lib/kiln_cms_web/live/site_challenge_live.ex
 #: lib/kiln_cms_web/live/site_mail_live.ex
 #: lib/kiln_cms_web/live/site_search_live.ex
 #: lib/kiln_cms_web/live/site_sso_live.ex
@@ -24906,6 +25030,7 @@ msgstr "En enregistrant ceci, le contenu de ce site est envoyé à l'URL ci-dess
 #: lib/kiln_cms_web/live/session_policy_live.ex
 #: lib/kiln_cms_web/live/settings_live.ex
 #: lib/kiln_cms_web/live/site_ai_live.ex
+#: lib/kiln_cms_web/live/site_challenge_live.ex
 #: lib/kiln_cms_web/live/site_mail_live.ex
 #: lib/kiln_cms_web/live/site_push_live.ex
 #: lib/kiln_cms_web/live/site_search_live.ex
@@ -25266,6 +25391,11 @@ msgstr "Deuxième valeur"
 #, elixir-autogen, elixir-format
 msgid "Secret access key"
 msgstr "Clé d’accès secrète"
+
+#: lib/kiln_cms_web/live/site_challenge_live.ex
+#, elixir-autogen, elixir-format
+msgid "Secret key"
+msgstr "Clé secrète"
 
 #: lib/kiln_cms_web/live/billing_live.ex
 #, elixir-autogen, elixir-format
@@ -26741,6 +26871,11 @@ msgstr "Valeur par défaut du site (la termine)"
 msgid "Site default (leaves it open)"
 msgstr "Valeur par défaut du site (la laisse ouverte)"
 
+#: lib/kiln_cms_web/live/site_challenge_live.ex
+#, elixir-autogen, elixir-format
+msgid "Site key"
+msgstr "Clé de site"
+
 #: lib/kiln_cms_web/live/branding_live.ex
 #: lib/kiln_cms_web/live/setup_live.ex
 #, elixir-autogen, elixir-format
@@ -27505,6 +27640,11 @@ msgstr "Stockée chiffrée et jamais réaffichée."
 msgid "Stored encrypted and never shown again. Changing the provider or endpoint removes it."
 msgstr "Stockée chiffrée et jamais réaffichée. Changer de fournisseur ou de point de terminaison la supprime."
 
+#: lib/kiln_cms_web/live/site_challenge_live.ex
+#, elixir-autogen, elixir-format
+msgid "Stored encrypted and never shown again. Changing the provider removes it."
+msgstr "Stockée chiffrée et jamais réaffichée. Changer de fournisseur la supprime."
+
 #: lib/kiln_cms_web/live/site_mail_live.ex
 #, elixir-autogen, elixir-format
 msgid "Stored encrypted and never shown again. Clearing the username removes it."
@@ -28168,6 +28308,11 @@ msgstr "Test mis en file d'attente — voir les envois ci-dessous."
 msgid "Test the saved bucket"
 msgstr "Tester le bucket enregistré"
 
+#: lib/kiln_cms_web/live/site_challenge_live.ex
+#, elixir-autogen, elixir-format
+msgid "Test the saved keys"
+msgstr "Tester les clés enregistrées"
+
 #: lib/kiln_cms_web/live/experiment_live.ex
 #, elixir-autogen, elixir-format
 msgid "Testing “%{title}”"
@@ -28175,6 +28320,7 @@ msgstr "Test de « %{title} »"
 
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
 #: lib/kiln_cms_web/live/backup_setup_live.ex
+#: lib/kiln_cms_web/live/site_challenge_live.ex
 #: lib/kiln_cms_web/live/site_storage_live.ex
 #, elixir-autogen, elixir-format
 msgid "Testing…"
@@ -29150,6 +29296,16 @@ msgstr "La vérification n'a pas abouti. Réessayez."
 msgid "The check expired. Complete it again."
 msgstr "La vérification a expiré. Recommencez-la."
 
+#: lib/kiln_cms_web/live/site_challenge_live.ex
+#, elixir-autogen, elixir-format
+msgid "The check this site's public forms ask visitors to complete, to keep scripts out of your inbox. Each form's General tab decides whether it asks. Sign-in and registration aren't affected."
+msgstr "La vérification que les formulaires publics de ce site demandent aux visiteurs, pour tenir les scripts à l'écart de votre boîte de réception. L'onglet Général de chaque formulaire décide s'il la demande. La connexion et l'inscription ne sont pas concernées."
+
+#: lib/kiln_cms_web/console_nav.ex
+#, elixir-autogen, elixir-format
+msgid "The check this site's public forms ask visitors to complete."
+msgstr "La vérification que les formulaires publics de ce site demandent aux visiteurs."
+
 #: lib/kiln_cms_web/live/security_posture_live.ex
 #, elixir-autogen, elixir-format
 msgid "The checks are already running for this site. Try again in a moment."
@@ -29281,6 +29437,11 @@ msgstr "La valeur par défaut pour tous les formulaires de ce site qui n'ont pas
 msgid "The demo is being reset. Sign in again in a moment."
 msgstr "La démo est en cours de réinitialisation. Reconnectez-vous dans un instant."
 
+#: lib/kiln_cms_web/live/site_challenge_live.ex
+#, elixir-autogen, elixir-format
+msgid "The deployment's %{provider} keys"
+msgstr "Les clés %{provider} du déploiement"
+
 #: lib/kiln_cms_web/live/site_ai_live.ex
 #, elixir-autogen, elixir-format
 msgid "The deployment's provider"
@@ -29290,6 +29451,11 @@ msgstr "Le fournisseur du déploiement"
 #, elixir-autogen, elixir-format
 msgid "The deployment's provider (%{provider})"
 msgstr "Le fournisseur du déploiement (%{provider})"
+
+#: lib/kiln_cms_web/live/site_challenge_live.ex
+#, elixir-autogen, elixir-format
+msgid "The deployment's provider and keys"
+msgstr "Le fournisseur et les clés du déploiement"
 
 #: lib/kiln_cms_web/live/site_push_live.ex
 #, elixir-autogen, elixir-format
@@ -29876,6 +30042,11 @@ msgstr "Impossible de vérifier la copie hors site"
 msgid "The oldest covers history up to %{at}."
 msgstr "Le plus ancien couvre l'historique jusqu'au %{at}."
 
+#: lib/kiln_cms_web/live/site_challenge_live.ex
+#, elixir-autogen, elixir-format
+msgid "The operator has turned human verification off for forms, so keys can't be added or changed here. You can still turn it off for this site, or remove saved keys."
+msgstr "L'opérateur a désactivé la vérification humaine pour les formulaires : les clés ne peuvent être ni ajoutées ni modifiées ici. Vous pouvez toujours la désactiver pour ce site ou supprimer les clés enregistrées."
+
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #: lib/kiln_cms_web/live/form_settings_live.ex
 #, elixir-autogen, elixir-format
@@ -30068,10 +30239,20 @@ msgstr "L'aperçu s'est arrêté avant la fin. Rien n'a été changé. Choisisse
 msgid "The proposal run stopped unexpectedly. Try again."
 msgstr "Le passage de propositions s'est arrêté de façon inattendue. Réessayez."
 
+#: lib/kiln_cms_web/live/site_challenge_live.ex
+#, elixir-autogen, elixir-format
+msgid "The provider accepted the secret key. The site key isn't part of this test."
+msgstr "Le fournisseur a accepté la clé secrète. La clé de site ne fait pas partie de ce test."
+
 #: lib/kiln_cms_web/live/billing_live.ex
 #, elixir-autogen, elixir-format
 msgid "The provider credentials can't be changed or tested; this site's tiers still can."
 msgstr "Les identifiants du fournisseur ne peuvent être ni modifiés ni testés ; les niveaux de ce site, si."
+
+#: lib/kiln_cms_web/live/site_challenge_live.ex
+#, elixir-autogen, elixir-format
+msgid "The provider refused the secret key. Check it and enter it again."
+msgstr "Le fournisseur a refusé la clé secrète. Vérifiez-la et saisissez-la à nouveau."
 
 #: lib/kiln_cms_web/live/site_sso_live.ex
 #, elixir-autogen, elixir-format
@@ -30203,6 +30384,11 @@ msgstr "La redirection enregistrée n'est pas utilisée : les visiteurs voient d
 #, elixir-autogen, elixir-format
 msgid "The saved secret access key can't be read. Re-enter it."
 msgstr "La clé d’accès secrète enregistrée est illisible. Saisissez-la à nouveau."
+
+#: lib/kiln_cms_web/live/site_challenge_live.ex
+#, elixir-autogen, elixir-format
+msgid "The saved secret key can't be read. Re-enter it."
+msgstr "La clé secrète enregistrée est illisible. Saisissez-la à nouveau."
 
 #: lib/kiln_cms_web/live/backup_schedule_live.ex
 #, elixir-autogen, elixir-format
@@ -30692,6 +30878,11 @@ msgstr "Alors, afficher"
 msgid "There are no other fields to test yet. Conditions can read a text, number, date, yes/no or choice field beside this one."
 msgstr "Il n'y a pas encore d'autre champ à tester. Une condition peut lire un champ texte, nombre, date, oui/non ou choix voisin de celui-ci."
 
+#: lib/kiln_cms_web/live/site_challenge_live.ex
+#, elixir-autogen, elixir-format
+msgid "There are no saved keys to test."
+msgstr "Aucune clé enregistrée à tester."
+
 #: lib/kiln_cms_web/components/block_components.ex
 #, elixir-autogen, elixir-format
 msgid "There is a problem with your submission"
@@ -30708,6 +30899,11 @@ msgstr "Il n'y a aucune liste en attente à confirmer. Elle a peut-être expiré
 msgid "There isn't enough content yet to suggest metadata from."
 msgstr "Il n'y a pas encore assez de contenu pour en déduire des métadonnées."
 
+#: lib/kiln_cms_web/live/site_challenge_live.ex
+#, elixir-autogen, elixir-format
+msgid "There was no usable answer from the provider, so this says nothing about the keys. Try again in a moment."
+msgstr "Le fournisseur n'a pas donné de réponse exploitable : cela ne dit rien des clés. Réessayez dans un instant."
+
 #: lib/kiln_cms_web/live/automation_live.ex
 #, elixir-autogen, elixir-format
 msgid "There's no content of this type to try it on yet."
@@ -30717,6 +30913,11 @@ msgstr "Il n’y a pas encore de contenu de ce type pour l’essayer."
 #, elixir-autogen, elixir-format
 msgid "These addresses hard-bounced and are skipped on future sends. Remove one to let it receive mail again."
 msgstr "Ces adresses ont renvoyé un rejet définitif et sont ignorées lors des prochains envois. Supprimez-en une pour qu'elle puisse de nouveau recevoir des e-mails."
+
+#: lib/kiln_cms_web/live/site_challenge_live.ex
+#, elixir-autogen, elixir-format
+msgid "These are this site's own. The operator may have allowed others, which aren't shown here. If another website sends your forms, ask the operator to add its hostname."
+msgstr "Ce sont ceux de ce site. L'opérateur peut en avoir autorisé d'autres, qui ne sont pas affichés ici. Si un autre site web envoie vos formulaires, demandez à l'opérateur d'ajouter son nom d'hôte."
 
 #: lib/kiln_cms_web/live/registrations_live.ex
 #, elixir-autogen, elixir-format
@@ -32020,6 +32221,16 @@ msgstr "Le contenu de ce site est indexé dans %{url}, index %{index}."
 msgid "This site's content is indexed into the deployment's Meilisearch instance."
 msgstr "Le contenu de ce site est indexé dans l'instance Meilisearch du déploiement."
 
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "This site's human-verification settings can't be used right now."
+msgstr "Les réglages de vérification humaine de ce site sont inutilisables pour le moment."
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "This site's human-verification settings can't be used, so every entry to this form is held in Spam, even when the visitor completed the check. Held entries are deleted with the rest of Spam, so review them before then."
+msgstr "Les réglages de vérification humaine de ce site sont inutilisables : chaque réponse à ce formulaire est retenue dans Spam, même si le visiteur a effectué la vérification. Les réponses retenues sont supprimées avec le reste de Spam : examinez-les avant leur suppression."
+
 #: lib/kiln_cms_web/live/image_backend_live.ex
 #, elixir-autogen, elixir-format
 msgid "This site's images"
@@ -32054,6 +32265,11 @@ msgstr "Les membres et invitations de ce site sont listés, mais pas leurs compt
 #, elixir-autogen, elixir-format
 msgid "This site's notification key has changed. Turn notifications on again."
 msgstr "La clé de notification de ce site a changé. Réactivez les notifications."
+
+#: lib/kiln_cms_web/live/site_challenge_live.ex
+#, elixir-autogen, elixir-format
+msgid "This site's own %{provider} keys"
+msgstr "Les clés %{provider} propres à ce site"
 
 #: lib/kiln_cms_web/live/mail_settings_live.ex
 #, elixir-autogen, elixir-format
@@ -32091,6 +32307,11 @@ msgid "This site's setting of %{count} day is below the server's minimum of %{mi
 msgid_plural "This site's setting of %{count} days is below the server's minimum of %{min} days; events are kept %{min} days."
 msgstr[0] "Le réglage de ce site, %{count} jour, est inférieur au minimum du serveur, %{min} jours ; les événements sont conservés %{min} jours."
 msgstr[1] "Le réglage de ce site, %{count} jours, est inférieur au minimum du serveur, %{min} jours ; les événements sont conservés %{min} jours."
+
+#: lib/kiln_cms_web/live/site_challenge_live.ex
+#, elixir-autogen, elixir-format
+msgid "This site's settings couldn't be read just now. Try again in a moment."
+msgstr "Les réglages de ce site n'ont pas pu être lus. Réessayez dans un instant."
 
 #: lib/kiln_cms_web/live/site_sso_live.ex
 #, elixir-autogen, elixir-format
@@ -32497,6 +32718,11 @@ msgstr "Trop de suggestions demandées. Réessayez dans %{seconds} s."
 #, elixir-autogen, elixir-format
 msgid "Too many tags to list — search by title instead."
 msgstr "Trop d’étiquettes à lister — recherchez plutôt par titre."
+
+#: lib/kiln_cms_web/live/site_challenge_live.ex
+#, elixir-autogen, elixir-format
+msgid "Too many tests. Wait a minute and try again."
+msgstr "Trop de tests. Attendez une minute et réessayez."
 
 #: lib/kiln_cms_web/components/content_editor/reference_picker.ex
 #, elixir-autogen, elixir-format
@@ -33150,6 +33376,11 @@ msgstr "Tant que personne n'est administrateur de ce site par son adhésion, ses
 #, elixir-autogen, elixir-format
 msgid "Until then, the stock spec describes every core route:"
 msgstr "En attendant, la spécification de base décrit chaque route du cœur :"
+
+#: lib/kiln_cms_web/live/site_challenge_live.ex
+#, elixir-autogen, elixir-format
+msgid "Until you do, submissions to forms that ask for a check are held in Spam, even when the visitor completed it. Review them there before they are deleted."
+msgstr "D'ici là, les envois aux formulaires qui demandent une vérification sont retenus dans Spam, même si le visiteur l'a effectuée. Examinez-les avant leur suppression."
 
 #: lib/kiln_cms_web/components/content_editor/inspector_components.ex
 #: lib/kiln_cms_web/components/content_editor/reference_inline.ex
@@ -35052,6 +35283,11 @@ msgstr "Vous n'avez pas la permission de modifier les paramètres de flux de ce 
 #, elixir-autogen, elixir-format
 msgid "You don't have permission to change this site's form settings."
 msgstr "Vous n'avez pas la permission de modifier les paramètres des formulaires de ce site."
+
+#: lib/kiln_cms_web/live/site_challenge_live.ex
+#, elixir-autogen, elixir-format
+msgid "You don't have permission to change this site's human verification."
+msgstr "Vous n'avez pas l'autorisation de modifier la vérification humaine de ce site."
 
 #: lib/kiln_cms_web/live/locale_settings_live.ex
 #, elixir-autogen, elixir-format
