@@ -1074,8 +1074,15 @@ fields again and resend, with a new `Idempotency-Key` if you use one
 
 An `update*` whose record is published, unpublished, archived or saved in the
 moment between the mutation reading it and writing it also writes nothing: it
-returns `result: null` and an error with `code: "not_found"`. Read the record
-again; if it is still there, look at its `state` and resend.
+returns `result: null` and an error with `code: "conflict"` (#4030), with the
+record's current `lock_version`, `state`, `current_state` and `etag` in `vars`.
+So do `add*References`, `remove*References` and `move*Reference`, and the
+workflow mutations (`submit*ForReview`, `return*ToDraft`, `publish*`,
+`unpublish*`) when the record's `state` changed meanwhile. Read the record again,
+look at its `state`, and resend with a new `Idempotency-Key` if you use one: the
+answer is an HTTP 200, so the old key replays the conflict. If the record was
+trashed or deleted meanwhile, or you can no longer read it, the code is
+`not_found`.
 
 `lockVersion` does not move on a workflow transition (publishing doesn't edit
 content), so `expectedLockVersion: 4` on `publishPost` means "publish the

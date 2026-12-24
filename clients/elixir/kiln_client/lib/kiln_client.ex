@@ -1348,8 +1348,9 @@ defmodule KilnClient do
 
   A transition from the wrong state is `{:error, %KilnClient.Error{reason:
   :conflict, code: "invalid_state_transition"}}` (the record's actual state
-  via `KilnClient.Error.current_state/1`); a key whose owner lacks the right
-  is `reason: :forbidden`. Returns `{:ok, item}` in its new state.
+  via `KilnClient.Error.current_state/1`), and one that lost a race to another
+  write has `code: "conflict"`; a key whose owner lacks the right is
+  `reason: :forbidden`. Returns `{:ok, item}` in its new state.
   """
   @spec transition(String.t(), String.t(), workflow_verb(), keyword()) ::
           {:ok, item()} | {:error, Error.t()}
