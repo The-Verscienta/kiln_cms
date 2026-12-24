@@ -547,6 +547,114 @@ defmodule KilnCMSWeb.MediaDirectUploadTest do
       assert complete(ctx, data["token"]) |> json_response(201)
     end
 
+    # #4019. `fail` answers the copy's requests; the size probe gets through.
+    defp failing_copy(ctx, fail) do
+      Req.Test.stub(KilnCMS.Storage.S3, fn conn ->
+        if conn.method == "GET" and
+             Plug.Conn.get_req_header(conn, "range") != ["bytes=0-0"],
+           do: fail.(conn),
+           else: s3_request(conn, ctx.bucket, ctx.hooks)
+      end)
+    end
+
+    defp s3_error(conn, status, code),
+      do: Plug.Conn.send_resp(conn, status, "<Error><Code>#{code}</Code></Error>")
+
+    test "a store that fails during the copy keeps the object and the token", ctx do
+      fast_ex_aws_retries()
+      %{data: data, path: path} = begin(ctx, @png)
+      put_object(ctx.bucket, path, @png)
+      original = cleanup_job(path)
+
+      for {status, code} <- [
+            {500, "InternalError"},
+            {404, "NoSuchBucket"},
+            {403, "AccessDenied"},
+            # A proxy's 404 names nothing.
+            {404, ""}
+          ] do
+        failing_copy(ctx, &s3_error(&1, status, code))
+        conn = complete(ctx, data["token"])
+        assert error_code(conn, 503) == "storage_unavailable"
+        assert get_resp_header(conn, "retry-after") == ["5"]
+        assert media_count(ctx) == 0
+        assert Map.has_key?(objects(ctx.bucket), path)
+
+        job = cleanup_job(path)
+        assert job.meta == original.meta
+        assert job.scheduled_at == original.scheduled_at
+      end
+
+      fake_s3(ctx.bucket, ctx.hooks)
+      assert complete(ctx, data["token"]) |> json_response(201)
+      refute Map.has_key?(objects(ctx.bucket), path)
+      assert complete(ctx, data["token"]) |> error_code(422) == "not_uploaded"
+      assert media_count(ctx) == 1
+    end
+
+    test "a store that fails partway through the copy does too", ctx do
+      fast_ex_aws_retries()
+      # More than one 8 MB read; the bytes are a PNG only up to its end.
+      bytes = @png <> :binary.copy(<<0>>, 9 * 1024 * 1024)
+      %{data: data, path: path} = begin(ctx, bytes)
+      put_object(ctx.bucket, path, bytes)
+
+      failing_copy(ctx, fn conn ->
+        case Plug.Conn.get_req_header(conn, "range") do
+          ["bytes=0-" <> _rest] -> s3_request(conn, ctx.bucket, ctx.hooks)
+          _second -> s3_error(conn, 503, "SlowDown")
+        end
+      end)
+
+      assert complete(ctx, data["token"]) |> error_code(503) == "storage_unavailable"
+      assert media_count(ctx) == 0
+      assert Map.has_key?(objects(ctx.bucket), path)
+    end
+
+    test "an object gone by the copy is not_uploaded, and spends the token", ctx do
+      %{data: data, path: path} = begin(ctx, @png)
+      put_object(ctx.bucket, path, @png)
+      failing_copy(ctx, &s3_error(&1, 404, "NoSuchKey"))
+
+      assert complete(ctx, data["token"]) |> error_code(422) == "not_uploaded"
+      refute Map.has_key?(objects(ctx.bucket), path)
+      assert is_binary(cleanup_job(path).meta["claim"])
+    end
+
+    test "a claim lost during a copy that fails is still a lost claim", ctx do
+      # No beat lands, so only asking the database finds it out.
+      short_lease(300_000, 60_000)
+      fast_ex_aws_retries()
+
+      for {status, code} <- [{500, "InternalError"}, {404, "NoSuchKey"}] do
+        %{data: data, path: path} = begin(ctx, @png)
+        put_object(ctx.bucket, path, @png)
+
+        failing_copy(ctx, fn conn ->
+          from(j in Oban.Job, where: j.id == ^cleanup_job(path).id)
+          |> KilnCMS.Repo.update_all(set: [state: "executing"])
+
+          s3_error(conn, status, code)
+        end)
+
+        assert complete(ctx, data["token"]) |> error_code(502) == "storage_failed"
+        refute Map.has_key?(objects(ctx.bucket), path)
+        assert media_count(ctx) == 0
+      end
+    end
+
+    test "a raise during the copy deletes the object and spends the token", ctx do
+      %{data: data, path: path} = begin(ctx, @png)
+      put_object(ctx.bucket, path, @png)
+      failing_copy(ctx, fn _conn -> raise "copy exploded" end)
+
+      assert_raise RuntimeError, "copy exploded", fn -> complete(ctx, data["token"]) end
+      refute Map.has_key?(objects(ctx.bucket), path)
+
+      fake_s3(ctx.bucket, ctx.hooks)
+      assert complete(ctx, data["token"]) |> error_code(422) == "not_uploaded"
+    end
+
     test "an empty staged object is a size mismatch, not a retry", ctx do
       %{data: data, path: path} = begin(ctx, @png)
       put_object(ctx.bucket, path, "")

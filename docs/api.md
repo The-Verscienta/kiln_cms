@@ -1151,16 +1151,21 @@ curl -s http://localhost:4000/api/media/uploads/complete \
   the same site.
 - Completion copies the staged object down and runs it through the same
   pipeline as `POST /api/media` — sniffed, stripped, stored under its own key —
-  then deletes the staged copy **whatever the outcome**. A token completes
+  then deletes the staged copy, whether the item was created or refused. A
+  token completes
   once; a staged upload never completed is deleted when its token expires.
-- **A token is spent once completion has found its staged object,** whether
+- **A token is spent once completion has read its staged object,** whether
   the item was then created or refused: completing it again answers
   `422 not_uploaded`, so after a failed completion start again from
   `POST /api/media/uploads`. A completion sent before the `PUT` finished
   finds nothing and does not spend the token; complete it again once the
   `PUT` has returned. Nor does one that answers `503 storage_unavailable`:
-  the object store couldn't be asked whether the upload is there, or its
-  bucket doesn't exist, so retry the same completion after `retry-after`. On an
+  the object store couldn't be asked whether the upload is there, its bucket
+  doesn't exist, or it failed while the staged object was being copied. The
+  staged object is kept, so retry the same completion after `retry-after`; there
+  is no need to upload the file again. Retry the same completion after
+  `503 site_storage_unavailable` too: the token may not be spent, and if it is,
+  the retry answers `not_uploaded`. On an
   S3 store whose credentials lack `s3:ListBucket`, a missing object reads as
   this retryable answer rather than `not_uploaded`; the retries end when the token expires. Two
   completions of one token at the same time get one item: the second answers
@@ -1194,7 +1199,7 @@ Refusals use the [error envelope](#error-responses); branch on `code`:
 | 503 | `insufficient_storage` | Out of temp disk to strip a video; retry after `retry-after`. |
 | 503 | `site_storage_unavailable` | The site's own object storage can't be used right now, so nothing was stored; a site admin checks it at `/editor/site-storage`. |
 | 503 | `temporarily_unavailable` | `import-url`: the server has no room to start another download; retry after `retry-after`. |
-| 503 | `storage_unavailable` | `…/uploads/complete`: the object store couldn't be asked whether the upload is there, or its bucket doesn't exist. The token is not spent; retry the same completion after `retry-after`. |
+| 503 | `storage_unavailable` | `…/uploads/complete`: the object store couldn't be asked whether the upload is there, its bucket doesn't exist, or it failed while the upload was being copied. The staged upload is kept and the token is not spent; retry the same completion after `retry-after`. |
 
 **Not over MCP.** `/mcp` has no upload tool on purpose: media has no draft
 state — an upload is live at its public URL the moment it lands — and `/mcp`'s

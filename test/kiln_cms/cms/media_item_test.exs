@@ -251,6 +251,35 @@ defmodule KilnCMS.CMS.MediaItemTest do
       assert File.exists?(Path.join(root, back.storage_key))
     end
 
+    # #4020: the private original is deleted after the move.
+    test "un-gating is refused while the public volume looks unmounted", ctx do
+      actor = editor()
+      other = document!(actor)
+      doc = document!(actor)
+      {:ok, gated} = CMS.update_media_item(doc, %{audience: :member}, actor: actor)
+      File.rm!(Path.join(ctx.root, other.storage_key))
+
+      assert {:error, error} = CMS.update_media_item(gated, %{audience: :public}, actor: actor)
+      assert Exception.message(error) =~ "the public media directory is empty"
+      assert File.exists?(Path.join(ctx.private_root, gated.storage_key))
+      assert File.ls!(ctx.root) == []
+
+      File.write!(Path.join(ctx.root, other.storage_key), "back")
+      assert {:ok, back} = CMS.update_media_item(gated, %{audience: :public}, actor: actor)
+      assert File.exists?(Path.join(ctx.root, back.storage_key))
+    end
+
+    test "un-gating is refused when the public copy can't be read back", ctx do
+      actor = editor()
+      {:ok, gated} = CMS.update_media_item(document!(actor), %{audience: :member}, actor: actor)
+      KilnCMS.Test.HookedStorage.install(%{fetch_range: {:error, :eio}})
+
+      assert {:error, error} = CMS.update_media_item(gated, %{audience: :public}, actor: actor)
+      assert Exception.message(error) =~ "its public copy could not be read back"
+      assert File.exists?(Path.join(ctx.private_root, gated.storage_key))
+      assert File.ls!(ctx.root) == []
+    end
+
     # A gated-to-differently-gated transition (e.g. :member -> :staff) isn't
     # exercisable here: `config :kiln_cms, :audiences` (compile-time, see
     # `KilnCMS.CMS.Audiences`) configures only `[:public, :member]` in this

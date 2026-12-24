@@ -6,9 +6,16 @@ defmodule KilnCMS.Media.StoreProbe do
   For the jobs that act on many items at once: `KilnCMS.Media.DeriveSweepWorker`,
   which enqueues nothing for a store that is away, and
   `KilnCMS.Media.QuarantineReaper`, which deletes nothing from one.
+
+  And for the two that move a file from private to public storage and then
+  delete the private one (#4020): `public_dir_ready/1` before the public copy
+  is stored, and `confirm_public/3` after.
   """
 
   alias KilnCMS.{Media, Storage}
+  alias KilnCMS.Storage.Local
+
+  import Ecto.Query, only: [from: 2]
 
   @timeout_ms 10_000
   @concurrency 10
@@ -58,6 +65,61 @@ defmodule KilnCMS.Media.StoreProbe do
       on_timeout: :kill_task
     )
     |> Enum.zip_with(items, fn result, item -> {item, verdict(result, item)} end)
+  end
+
+  @doc """
+  Whether a public copy of `item` may be stored: `{:error, :public_volume_away}`
+  when the Local adapter's public directory looks like the mount point of a
+  volume that isn't mounted (#4020). A file stored there disappears behind the
+  volume once it is back.
+
+  A new installation's directory is empty too, and rightly. What tells them
+  apart is the media library: with the directory empty, another row that says
+  its file is in there means the files are elsewhere. Rows of every site count,
+  as they share the directory, and trashed ones, which keep their files.
+
+  Always `:ok` for an object store: it answers a store itself, or doesn't.
+  A mount point that holds any file reads as the volume.
+  """
+  @spec public_dir_ready(struct()) :: :ok | {:error, :public_volume_away}
+  def public_dir_ready(item) do
+    if on_local?(item) and not Local.holds_files?(:public) and public_file_expected?(item),
+      do: {:error, :public_volume_away},
+      else: :ok
+  end
+
+  defp on_local?(item),
+    do:
+      is_nil(item.storage_profile_id) and is_nil(item.image_backend) and
+        Storage.adapter() == Local
+
+  # Asks the table directly, as `AVStripWorker` does for a key: every site's
+  # rows, the trash included, and only whether there is one.
+  defp public_file_expected?(item) do
+    KilnCMS.Repo.exists?(
+      from(m in "media_items",
+        where:
+          m.id != type(^item.id, :binary_id) and not is_nil(m.storage_key) and
+            m.audience == "public" and not m.quarantined and
+            is_nil(m.storage_profile_id) and is_nil(m.image_backend)
+      )
+    )
+  end
+
+  @doc """
+  Reads the public copy of `item` just stored at `key` back, one byte of it, and
+  compares its size with `size`, the bytes that were sent. The private copy may
+  only be deleted after an `:ok`.
+  """
+  @spec confirm_public(struct(), String.t(), non_neg_integer()) ::
+          :ok | {:error, {:public_copy, term()}}
+  def confirm_public(item, key, size) do
+    case Storage.fetch_range(key, 0, 0, item) do
+      {:ok, %{total: ^size}} -> :ok
+      {:error, {:range_not_satisfiable, 0}} when size == 0 -> :ok
+      {:ok, %{total: total}} -> {:error, {:public_copy, {:wrong_size, total}}}
+      {:error, reason} -> {:error, {:public_copy, reason}}
+    end
   end
 
   defp read(%{image_backend: name}) when is_binary(name), do: :not_probed

@@ -45,7 +45,7 @@ defmodule KilnCMS.Media.HeldUploadRecoveryTest do
       Application.delete_env(:kiln_cms, KilnCMS.Storage.Local)
     end)
 
-    %{private_root: private_root}
+    %{root: root, private_root: private_root}
   end
 
   defp tmp_dir(name) do
@@ -243,6 +243,135 @@ defmodule KilnCMS.Media.HeldUploadRecoveryTest do
       assert {0, log} = reap()
       assert log =~ "storage profile #{profile.storage_profile_id}"
       assert stored?(profile)
+    end
+  end
+
+  describe "a public directory whose volume isn't mounted (#4020)" do
+    # A released item whose file was put in the public directory.
+    defp released!(attrs \\ %{}) do
+      item = held!(100, Map.merge(%{quarantined: false}, attrs))
+      Storage.Local.delete_private(item.storage_key)
+      item
+    end
+
+    defp unmount(root) do
+      File.rename!(root, root <> "_volume")
+      File.mkdir_p!(root)
+      on_exit(fn -> File.rm_rf!(root <> "_volume") end)
+    end
+
+    defp mount(root) do
+      File.rm_rf!(root)
+      File.rename!(root <> "_volume", root)
+    end
+
+    test "holds the upload and its private file, uncounted, until it is back", %{root: root} do
+      other = released!()
+      File.write!(Path.join(root, other.storage_key), "x")
+      unmount(root)
+      # What a filesystem or the boot check leaves in a bare mount point.
+      File.write!(Path.join(root, ".kiln-write-probe"), "")
+
+      item = held!(72, %{derive_attempts: 4})
+      {:ok, _} = Oban.insert(Ingest.strip_job(item))
+
+      # The upload's own job is tried again; the sweep's fails, and isn't counted.
+      {%{failure: 1}, log} = with_log(fn -> Oban.drain_queue(queue: :media) end)
+      assert log =~ "the public media directory is empty"
+      assert [%{state: "retryable"} = job] = KilnCMS.Repo.all(Oban.Job)
+      Oban.cancel_job(job.id)
+
+      for _run <- 1..3 do
+        assert %{discard: 1} = sweep_and_strip()
+        assert %{quarantined: true, derive_attempts: 4} = reload(item)
+        assert {0, _log} = reap()
+      end
+
+      assert file?(item)
+      refute File.exists?(Path.join(root, item.storage_key))
+
+      mount(root)
+      assert %{success: 1} = sweep_and_strip()
+      refute reload(item).quarantined
+      refute file?(item)
+      assert File.read!(Path.join(root, item.storage_key)) == "not really a video"
+    end
+
+    test "is asked again right before the copy is stored", %{root: root} do
+      other = released!()
+      File.write!(Path.join(root, other.storage_key), "x")
+      item = held!(72)
+      stub_bin([{"ffmpeg", "rm -f '#{root}'/*; exit 1"}])
+
+      assert %{discard: 1} = sweep_and_strip()
+      assert %{quarantined: true, derive_attempts: 0} = reload(item)
+      assert file?(item)
+      assert File.ls!(root) == []
+    end
+
+    test "a new installation's empty directory takes the first upload", %{root: root} do
+      item = held!(72)
+      # None of these says there is a file in the public directory.
+      held!(0)
+      released!(%{audience: :member})
+      released!(%{storage_profile_id: Ecto.UUID.generate()})
+      released!(%{image_backend: "elsewhere"})
+      released!(%{storage_key: nil})
+
+      {:ok, _} = Oban.insert(Ingest.strip_job(item))
+      assert %{success: 1} = drain()
+      refute reload(item).quarantined
+      refute file?(item)
+      assert File.exists?(Path.join(root, item.storage_key))
+    end
+
+    test "another site's row, and one in the trash, say files should be there" do
+      for attrs <- [
+            %{org_id: org("held-#{System.unique_integer([:positive])}").id},
+            %{archived_at: DateTime.utc_now()}
+          ] do
+        other = released!(attrs)
+        item = held!(0)
+        assert {:error, :public_volume_away} = Media.StoreProbe.public_dir_ready(item)
+        KilnCMS.Repo.query!("DELETE FROM media_items WHERE id = $1", [Ecto.UUID.dump!(other.id)])
+        assert :ok = Media.StoreProbe.public_dir_ready(item)
+      end
+    end
+
+    test "a public copy that can't be read back whole keeps the private one", %{root: root} do
+      item = held!(72)
+
+      cut_short = fn key -> File.write!(Path.join(root, key), "not") end
+
+      for hooks <- [%{fetch_range: @down}, %{fetch_range: {:error, :enoent}}, %{store: cut_short}] do
+        HookedStorage.install(hooks)
+        assert %{discard: 1} = sweep_and_strip()
+        assert %{quarantined: true, derive_attempts: 0} = reload(item)
+        assert file?(item)
+      end
+
+      HookedStorage.install(%{})
+      assert %{success: 1} = sweep_and_strip()
+      refute file?(item)
+    end
+  end
+
+  test "a copy that failed, or can't be read back, is withdrawn if its upload was purged",
+       %{root: root} do
+    for {stored, read} <- [{:ok, @down}, {{:error, :eio}, @down}] do
+      item = held!(72)
+
+      HookedStorage.install(%{
+        store: fn ->
+          CMS.purge_quarantined_media_item(item, actor: Media.system(), tenant: item.org_id)
+          stored
+        end,
+        fetch_range: read
+      })
+
+      assert %{success: 1} = sweep_and_strip()
+      assert File.ls!(root) == []
+      refute file?(item)
     end
   end
 
