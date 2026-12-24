@@ -352,7 +352,6 @@ defmodule KilnCMSWeb.NewsletterLiveTest do
     end
   end
 
-  # #3008: the list was the newest 100 with no way past them.
   # #2993: the row buttons follow the actions' own policies. An editor's reads
   # come back empty, so the page lists no rows for one; what can happen is an
   # admin losing the site's admin tier while the list is on screen, before their
@@ -395,6 +394,7 @@ defmodule KilnCMSWeb.NewsletterLiveTest do
     end
   end
 
+  # #3008: the list was the newest 100 with no way past them.
   describe "searching and paging the subscriber list" do
     test "shows 50 at a time, and Load more adds the next until there are none",
          %{conn: conn} = ctx do
