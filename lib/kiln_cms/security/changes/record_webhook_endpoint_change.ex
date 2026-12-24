@@ -83,7 +83,7 @@ defmodule KilnCMS.Security.Changes.RecordWebhookEndpointChange do
   end
 
   defp metadata(:create, _before, endpoint),
-    do: %{"change" => "created", "unpublished_events" => draft_names(endpoint, MapSet.new())}
+    do: %{"change" => "created", "unpublished_events" => draft_names(endpoint, [])}
 
   defp metadata(:destroy, _before, _endpoint), do: %{"change" => "removed"}
 
@@ -95,27 +95,23 @@ defmodule KilnCMS.Security.Changes.RecordWebhookEndpointChange do
 
     %{
       "change" => if(repointed?, do: "repointed", else: "updated"),
-      "added" => if(old != new, do: MapSet.size(MapSet.difference(new, old))),
-      "removed" => if(old != new, do: MapSet.size(MapSet.difference(old, new))),
+      "added" => if(old != new, do: length(new -- old)),
+      "removed" => if(old != new, do: length(old -- new)),
       "enabled" => if(before.active != endpoint.active, do: endpoint.active == true),
-      "unpublished_events" =>
-        draft_names(endpoint, if(repointed?, do: MapSet.new(), else: drafts(before)))
+      "unpublished_events" => draft_names(endpoint, if(repointed?, do: [], else: drafts(before)))
     }
   end
 
   defp draft_names(endpoint, received_before) do
-    endpoint
-    |> drafts()
-    |> MapSet.difference(received_before)
-    |> Enum.sort()
-    |> RecordAudienceChange.join()
+    RecordAudienceChange.join(drafts(endpoint) -- received_before)
   end
 
   # The events carrying unpublished content that `endpoint` receives as it is.
   defp drafts(%{active: true} = endpoint),
-    do: endpoint |> events() |> MapSet.filter(&WebhookEndpoint.carries_drafts?/1)
+    do: endpoint |> events() |> Enum.filter(&WebhookEndpoint.carries_drafts?/1)
 
-  defp drafts(_inactive), do: MapSet.new()
+  defp drafts(_inactive), do: []
 
-  defp events(endpoint), do: endpoint.events |> List.wrap() |> MapSet.new()
+  # Sorted and without repeats, so two lists are equal when the sets are.
+  defp events(endpoint), do: endpoint.events |> List.wrap() |> Enum.uniq() |> Enum.sort()
 end
