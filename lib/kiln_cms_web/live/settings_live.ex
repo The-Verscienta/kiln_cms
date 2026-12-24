@@ -22,6 +22,7 @@ defmodule KilnCMSWeb.SettingsLive do
   alias KilnCMS.Accounts.Sessions
   alias KilnCMS.Accounts.WebAuthn
   alias KilnCMS.Push
+  alias KilnCMS.Push.Payload
   alias KilnCMSWeb.AuthPasswordInput
   alias KilnCMSWeb.RoleDisplay
   alias KilnCMSWeb.TotpEnrolment
@@ -1456,9 +1457,15 @@ defmodule KilnCMSWeb.SettingsLive do
               </p>
 
               <p class="mb-3 text-xs text-base-content/60">
-                {gettext(
-                  "Notifications never contain draft content — only that something is waiting, and what kind."
-                )}
+                {if Payload.mode() == :minimal,
+                  do:
+                    gettext(
+                      "Notifications say only that something is new. Your inbox in Kiln shows what it is."
+                    ),
+                  else:
+                    gettext(
+                      "Notifications never contain draft content — only that something is waiting, and what kind."
+                    )}
               </p>
 
               <button

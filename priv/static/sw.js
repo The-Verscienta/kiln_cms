@@ -131,7 +131,8 @@ self.addEventListener("fetch", (event) => {
 //
 // The payload is JSON encrypted end-to-end by KilnCMS.Push.Encryption and
 // carries NO draft content — a kind, a canned line, and a link to a filtered
-// queue. See the KilnCMS.Push moduledoc for why.
+// queue, or (KilnCMS.Push.Payload, #3825) the same generic line and inbox link
+// for every event. See the KilnCMS.Push moduledoc for why.
 
 self.addEventListener("push", (event) => {
   // `showNotification` is not optional. A browser that grants push permission
@@ -156,8 +157,12 @@ self.addEventListener("push", (event) => {
     // with `renotify: false`, a "Changes requested" would silently overwrite an
     // undismissed "Review requested" with no sound and no re-alert, and the
     // reviewer would never learn the second thing happened.
+    //
+    // A minimal payload can't have a tag per kind: that would say the kind. It
+    // asks for `renotify` instead, so a second one alerts again although it
+    // reads the same.
     tag: data.tag || "kiln",
-    renotify: false,
+    renotify: data.renotify === true,
     // Per-org app icon when the payload carries one (#1146 / #629). The worker
     // is static and has no tenant, so branding arrives on the encrypted JSON
     // rather than from a request. Badge stays stock: Android renders it

@@ -36,9 +36,11 @@ defmodule KilnCMS.Crypto.TLS do
     `:storage_site` and `:third_party` stay as in `pq_preferred`: their
     peers are recipients' mail servers, media stores and outside services,
     which Kiln can't expect to support it. Boot refuses `pq_required` on a
-    runtime without the hybrids (`KilnCMS.Application`). It also changes one
-    default that is no connection option: form notification mail leaves the
-    submitted answers out (`KilnCMS.Forms.NotificationContents`, #3826).
+    runtime without the hybrids (`KilnCMS.Application`). It also changes two
+    defaults that are no connection options: form notification mail leaves the
+    submitted answers out (`KilnCMS.Forms.NotificationContents`, #3826), and
+    push notifications say nothing about what happened
+    (`KilnCMS.Push.Payload`, #3825).
 
   The profile is applied after every other source of options: a Req
   request's options are finished by `req_finalize/3` once config

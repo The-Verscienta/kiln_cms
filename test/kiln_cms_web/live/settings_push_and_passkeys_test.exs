@@ -96,6 +96,18 @@ defmodule KilnCMSWeb.SettingsPushAndPasskeysTest do
   defp devices(user), do: Push.list(user)
 
   describe "push devices" do
+    test "the page says how much a notification tells (#3825)", %{conn: conn} do
+      {:ok, _view, html} = live(conn, ~p"/editor/settings")
+      assert html =~ "that something is waiting, and what kind."
+
+      config = Application.get_env(:kiln_cms, KilnCMS.Push, [])
+      Application.put_env(:kiln_cms, KilnCMS.Push, Keyword.put(config, :payload, :minimal))
+
+      {:ok, _view, html} = live(conn, ~p"/editor/settings")
+      assert html =~ "Notifications say only that something is new."
+      refute html =~ "and what kind."
+    end
+
     test "a subscribed device is stored and listed", %{conn: conn, user: user} do
       {:ok, view, html} = live(conn, ~p"/editor/settings")
       assert html =~ "Turn on for this device"
