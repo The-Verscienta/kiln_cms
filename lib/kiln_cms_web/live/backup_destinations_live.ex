@@ -133,6 +133,15 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
   task, one at a time per destination: a click while that destination's test
   runs does nothing. The result (redacted of the destination's secrets, and
   the node it ran on) is recorded on the row and shown there and in a flash.
+
+  ## A plugin that doesn't answer (#4043)
+
+  What a plugin says of its adapters is read under a deadline, once per event
+  (`KilnCMS.Backups.Destination.Answers`), and rendering reads only the
+  assigns. The other destinations render as ever; a warning names each module
+  and callback that didn't answer. Edit then opens with the name, enabled and
+  prune only, so a broken plugin's destination can still be renamed or
+  stopped from pruning; its stored settings stay as they are.
   """
   use KilnCMSWeb, :live_view
 
@@ -145,7 +154,7 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
   alias Kiln.BackupDestination.Config
   alias KilnCMS.Backups
   alias KilnCMS.Backups.{Destination, DestinationConfig, Retention}
-  alias KilnCMS.Backups.Destination.{Local, Rclone, S3, Sftp, Webdav}
+  alias KilnCMS.Backups.Destination.{Answers, Local, S3, Sftp, Webdav}
   alias KilnCMS.Backups.DestinationConfig.Fields
 
   @impl true
@@ -194,7 +203,7 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
   defp open_handoff(socket, %{"new" => kind}) when is_binary(kind) do
     socket = assign(socket, :handoff_done?, true)
 
-    if is_nil(socket.assigns.editing) and Enum.any?(offered_adapters(), &(&1.kind == kind)) do
+    if is_nil(socket.assigns.editing) and Enum.any?(socket.assigns.adapters, &(&1.kind == kind)) do
       {:noreply, socket} =
         if_origin_allowed("pick", %{"kind" => kind}, assign(socket, :picking?, true))
 
@@ -231,8 +240,8 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
   def handle_event(event, params, socket) when event in @events do
     cond do
       not KilnCMSWeb.LiveUserAuth.platform_admin?(socket) -> deny(socket)
-      event in @origin_gated -> if_origin_allowed(event, params, socket)
-      true -> event(event, params, socket)
+      event in @origin_gated -> Answers.once(fn -> if_origin_allowed(event, params, socket) end)
+      true -> Answers.once(fn -> event(event, params, socket) end)
     end
   end
 
@@ -317,7 +326,7 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
   # write somewhere.
   defp event("pick", %{"kind" => kind}, %{assigns: %{picking?: true}} = socket)
        when is_binary(kind) do
-    case Enum.find(offered_adapters(), &(&1.kind == kind)) do
+    case Enum.find(socket.assigns.adapters, &(&1.kind == kind)) do
       nil ->
         {:noreply, socket}
 
@@ -332,9 +341,12 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
 
   defp event("edit", %{"id" => id}, socket) when is_binary(id) do
     with_destination(socket, id, fn row ->
+      {fields, unread?} = fields_of(row.kind)
+
       {:noreply,
        socket
-       |> open_form(row.id, row.kind, fields_of(row.kind), edit_params(row))
+       |> open_form(row.id, row.kind, fields, edit_params(row))
+       |> assign(:fields_unread?, unread?)
        |> assign(:opened, row)}
     end)
   end
@@ -809,6 +821,8 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
     |> assign(:editing, editing)
     |> assign(:kind, kind)
     |> assign(:fields, fields)
+    |> assign(:fields_unread?, false)
+    |> assign(:resumable?, resumable?(kind))
     |> assign(:locked, if(editing == :new, do: [], else: Destination.location_fields(kind)))
     |> assign(:bucket_in_endpoint?, bucket_in_endpoint?(editing, kind, params))
     |> assign(:field_errors, %{})
@@ -822,6 +836,8 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
     |> assign(:editing, nil)
     |> assign(:kind, nil)
     |> assign(:fields, [])
+    |> assign(:fields_unread?, false)
+    |> assign(:resumable?, false)
     |> assign(:locked, [])
     |> assign(:bucket_in_endpoint?, false)
     |> assign(:field_errors, %{})
@@ -948,7 +964,10 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
 
   ## Reading
 
-  defp load(socket) do
+  # One read of the plugins' answers for all of it (#4043).
+  defp load(socket), do: Answers.once(fn -> read(socket) end)
+
+  defp read(socket) do
     rows =
       case read_destinations(socket.assigns.current_user) do
         {:ok, rows} -> rows
@@ -957,6 +976,7 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
 
     env = Destination.env_destination()
     env_location = Destination.env_location()
+    adapters = offered_adapters()
     states = Retention.prune_states(rows, env: env, env_location: env_location)
 
     socket
@@ -969,7 +989,9 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
       :can_test_env?,
       Backups.can_create_backup_destination?(socket.assigns.current_user, %{})
     )
-    |> assign(:adapters, offered_adapters())
+    |> assign(:adapters, adapters)
+    |> assign(:kind_labels, kind_labels(rows, env, adapters))
+    |> assign(:unread, Destination.unread())
     |> assign(:local_available?, Local.available?())
     |> load_other_dirs(rows)
   end
@@ -1033,42 +1055,45 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
   @doc """
   The adapters a new destination may use, as `%{kind, label, fields}`: every
   installed one, Local only where `BACKUP_LOCAL_DESTINATION_ROOTS` names
-  somewhere it may write, and none whose `fields/0` is broken. The setup
-  page (`KilnCMSWeb.BackupSetupLive`) links to the same list.
+  somewhere it may write, and none whose `fields/0` is broken or didn't
+  answer. The setup page (`KilnCMSWeb.BackupSetupLive`) links to the same
+  list. It asks the plugins, so call it where a page reads, not renders.
   """
   @spec offered_adapters() :: [%{kind: String.t(), label: String.t(), fields: list()}]
   def offered_adapters do
-    for module <- Destination.registry(),
-        {:ok, kind} <- [Destination.kind_of(module)],
-        kind != Local.kind() or Local.available?(),
-        {:ok, fields} <- [Fields.of(module)] do
-      %{kind: kind, label: adapter_label(module, kind), fields: fields}
-    end
+    Answers.once(fn ->
+      kinds = Destination.core_kinds() ++ Enum.map(Answers.current().adapters, & &1.kind)
+
+      for kind <- kinds,
+          kind != Local.kind() or Local.available?(),
+          {:ok, fields} <- [Destination.fields(kind)] do
+        %{kind: kind, label: Destination.label(kind), fields: fields}
+      end
+    end)
   end
 
+  # `kind`'s form fields, and whether they couldn't be read though its plugin
+  # may be there (#4043). None for an adapter that isn't installed.
   defp fields_of(kind) do
-    with {:ok, module} <- Destination.adapter(kind),
-         {:ok, fields} <- Fields.of(module) do
-      fields
-    else
-      _ -> []
+    case Destination.fields(kind) do
+      {:ok, fields} -> {fields, false}
+      {:error, :not_installed} -> {[], false}
+      {:error, _unanswered_or_broken} -> {[], true}
     end
   end
 
-  # `label/0` is plugin code: one that raises or answers no text is its kind.
-  defp adapter_label(module, kind) do
-    case module.label() do
-      label when is_binary(label) and label != "" -> label
-      _ -> kind
-    end
-  rescue
-    _error -> kind
+  # What every kind on the page is called, by kind, for the render.
+  defp kind_labels(rows, env, adapters) do
+    stored = if is_list(rows), do: Enum.map(rows, & &1.kind), else: []
+    kinds = Enum.uniq(List.wrap(env && env["kind"]) ++ stored ++ Enum.map(adapters, & &1.kind))
+    Map.new(kinds, &{&1, kind_label(&1)})
   end
 
   defp kind_label(kind) do
     case Destination.adapter(kind) do
-      {:ok, module} -> adapter_label(module, kind)
+      {:ok, _module} -> Destination.label(kind)
       {:error, :not_installed} -> gettext("%{kind} (not installed)", kind: kind)
+      {:error, :plugin_unanswered} -> gettext("%{kind} (plugin not answering)", kind: kind)
     end
   end
 
@@ -1118,12 +1143,7 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
   end
 
   # `kind` when Kiln's own adapter answers it, else nil.
-  defp builtin_kind(kind) do
-    case Destination.adapter(kind) do
-      {:ok, module} when module in [Local, Rclone, S3, Sftp, Webdav] -> kind
-      _other -> nil
-    end
-  end
+  defp builtin_kind(kind), do: if(kind in Destination.core_kinds(), do: kind)
 
   defp builtin_label("local", "path"), do: gettext("Path")
   defp builtin_label("rclone", "remote_name"), do: gettext("Remote name")
@@ -1244,6 +1264,12 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
         "another plugin's destination, or one of this kind whose location can't be told, may write to the same place"
       )
 
+  defp blocker_text(:plugin_unanswered),
+    do:
+      gettext(
+        "a plugin didn't say in time, or failed, when asked whether it can be pruned; reload the page to ask again"
+      )
+
   defp blocker_text(:location_timed_out),
     do: gettext("its plugin didn't say in time where it writes; reload the page to ask again")
 
@@ -1255,6 +1281,14 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
 
   defp blocker_text(:unreadable), do: gettext("the destinations couldn't be read")
   defp blocker_text(_other), do: gettext("it can't be pruned")
+
+  # A callback that didn't answer, without what it crashed with: the log has
+  # that.
+  defp unread_text(%{callback: callback, why: :timed_out}),
+    do: gettext("%{callback} didn't answer in time", callback: "#{callback}/0")
+
+  defp unread_text(%{callback: callback, why: {:failed, _why}}),
+    do: gettext("%{callback} failed; the server log says how", callback: "#{callback}/0")
 
   defp delete_confirm(%DestinationConfig{name: name}),
     do:
@@ -1362,7 +1396,10 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
           form={@form}
           editing={@editing}
           kind={@kind}
+          kind_label={Map.get(@kind_labels, @kind, @kind)}
           fields={@fields}
+          fields_unread?={@fields_unread?}
+          resumable?={@resumable?}
           locked={@locked}
           bucket_in_endpoint?={@bucket_in_endpoint?}
           params={@params}
@@ -1374,6 +1411,26 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
           <h2 class="text-xs font-semibold uppercase tracking-wide text-base-content/70">
             {gettext("Destinations")}
           </h2>
+
+          <div
+            :if={@unread != []}
+            id="destinations-unread"
+            role="status"
+            class="mt-2 rounded border border-warning/30 bg-warning/10 p-3 text-xs text-warning-ink"
+          >
+            <p>
+              {gettext(
+                "Some backup plugins didn't tell Kiln everything it asked. Until they do, a kind of destination may be missing here, and a destination of theirs may not be saved, sent to or pruned. Reload the page to ask again."
+              )}
+            </p>
+            <ul class="mt-1 list-disc pl-5">
+              <li :for={unread <- @unread}>
+                <span class="font-mono break-all">{inspect(unread.module)}</span>: {unread_text(
+                  unread
+                )}
+              </li>
+            </ul>
+          </div>
 
           <p :if={@destinations == :unreadable} class="mt-2 text-warning-ink">
             {gettext("Couldn't load the backup destinations.")}
@@ -1393,7 +1450,7 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
             <li :if={@env} id="backup-destination-env" class="space-y-1.5 py-3">
               <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <span class="font-mono text-xs">{@env["label"]}</span>
-                <.badge variant="info">{kind_label(@env["kind"])}</.badge>
+                <.badge variant="info">{@kind_labels[@env["kind"]]}</.badge>
                 <.badge variant="outline" class="whitespace-normal">
                   <span data-role="source">
                     {gettext("From BACKUP_RCLONE_REMOTE — change it in the server's environment")}
@@ -1466,6 +1523,7 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
             <.destination_row
               :for={{row, index} <- Enum.with_index(@rows)}
               row={row}
+              kind_label={Map.get(@kind_labels, row.kind, row.kind)}
               other_dirs={other_dirs_of(@other_dirs, row.id)}
               first?={index == 0}
               last?={index == length(@rows) - 1}
@@ -1491,6 +1549,7 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
   end
 
   attr :row, DestinationConfig, required: true
+  attr :kind_label, :string, required: true
   attr :first?, :boolean, required: true
   attr :last?, :boolean, required: true
   attr :testing?, :boolean, required: true
@@ -1527,7 +1586,7 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
     <li id={"backup-destination-#{@row.id}"} class="space-y-1.5 py-3">
       <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span class="font-medium" data-role="name">{@row.name}</span>
-        <.badge variant="info">{kind_label(@row.kind)}</.badge>
+        <.badge variant="info">{@kind_label}</.badge>
         <.badge :if={not @row.enabled} variant="neutral">
           <span data-role="disabled">{gettext("Disabled")}</span>
         </.badge>
@@ -1892,7 +1951,14 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
   attr :form, Phoenix.HTML.Form, required: true
   attr :editing, :any, required: true
   attr :kind, :string, required: true
+  attr :kind_label, :string, required: true
   attr :fields, :list, required: true
+
+  attr :fields_unread?, :boolean,
+    default: false,
+    doc: "whether the plugin didn't say what its fields are (#4043), so the form lacks them"
+
+  attr :resumable?, :boolean, default: false
   attr :locked, :list, required: true
   attr :bucket_in_endpoint?, :boolean, default: false
   attr :params, :map, required: true
@@ -1904,8 +1970,8 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
     <section id="destination-form-panel" class="rounded-lg border border-base-content/10 p-4 text-sm">
       <h2 class="text-base font-semibold">
         {if @editing == :new,
-          do: gettext("Add a destination: %{kind}", kind: kind_label(@kind)),
-          else: gettext("Edit destination: %{kind}", kind: kind_label(@kind))}
+          do: gettext("Add a destination: %{kind}", kind: @kind_label),
+          else: gettext("Edit destination: %{kind}", kind: @kind_label)}
       </h2>
 
       <div
@@ -1916,6 +1982,16 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
       >
         <p :for={message <- @form_errors}>{message}</p>
       </div>
+
+      <p
+        :if={@fields_unread?}
+        id="destination-fields-unread"
+        class="mt-3 rounded border border-warning/30 bg-warning/10 p-3 text-xs text-warning-ink"
+      >
+        {gettext(
+          "The plugin didn't say what its settings are, so they aren't shown. They stay as they are; the name, enabled and pruning can still be changed. Cancel and edit again to ask it again."
+        )}
+      </p>
 
       <.form
         for={@form}
@@ -2046,7 +2122,7 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
             "Retention here deletes only backups that in-app backups of this server's backup directory sent to this destination, by the same rules as on this server, and only on destinations that can list and delete."
           )}
         </p>
-        <p :if={resumable?(@kind)} id="destination-resume-hint" class="text-xs text-base-content/70">
+        <p :if={@resumable?} id="destination-resume-hint" class="text-xs text-base-content/70">
           {gettext("Uploads resume after an interruption.")}
         </p>
         <p :if={@kind == "sftp"} id="destination-sftp-hint" class="text-xs text-base-content/70">

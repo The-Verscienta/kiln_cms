@@ -294,7 +294,7 @@ defmodule KilnCMS.Backups.Retention do
     WorkState
   }
 
-  alias KilnCMS.Backups.Destination.Sftp
+  alias KilnCMS.Backups.Destination.{Answers, Sftp}
   alias KilnCMS.Backups.Destination.Sftp.{HostKey, HostKeyAlert, PendingRefusals}
   alias KilnCMS.Backups.Retention.Policy
   alias KilnCMS.Types.UnknownAtom
@@ -646,6 +646,11 @@ defmodule KilnCMS.Backups.Retention do
 
   def describe(:location_timed_out),
     do: "its plugin didn't say in time where it writes; the next backup asks again"
+
+  def describe(:plugin_unanswered),
+    do:
+      "a plugin didn't say in time, or failed, when asked whether this destination can be " <>
+        "pruned (the server log names it); the next backup asks again"
 
   def describe(:destination_overlap_possible_webdav),
     do:
@@ -1775,6 +1780,10 @@ defmodule KilnCMS.Backups.Retention do
            }}
           | {:error, term()}
   def run_on_destination(dir, %Config{} = config, opts \\ []) do
+    Answers.once(fn -> pass_on_destination(dir, config, opts) end)
+  end
+
+  defp pass_on_destination(dir, config, opts) do
     with {:ok, subject} <- prune_subject(config),
          :ok <- supported(config),
          :ok <- clear_to_prune(subject, config, opts),
@@ -1816,7 +1825,11 @@ defmodule KilnCMS.Backups.Retention do
   defp prune_subject(%Config{}), do: {:error, :not_prunable}
 
   defp supported(config) do
-    if Destination.supports?(config, [:list, :delete]), do: :ok, else: {:error, :unsupported}
+    case Destination.support(config, [:list, :delete]) do
+      :yes -> :ok
+      :no -> {:error, :unsupported}
+      :unanswered -> {:error, :plugin_unanswered}
+    end
   end
 
   # Step 0 above. The overlap was refused when the row was created, but
@@ -1870,6 +1883,7 @@ defmodule KilnCMS.Backups.Retention do
   """
   @type prune_blocker ::
           :unsupported
+          | :plugin_unanswered
           | :env_overlap
           | :env_overlap_unknown
           | :destination_overlap
@@ -1901,6 +1915,10 @@ defmodule KilnCMS.Backups.Retention do
   For a stored destination's `%Config{}`:
 
     * `:unsupported` - its adapter's `supports/0` lacks `:list` or `:delete`;
+    * `:plugin_unanswered` - a plugin didn't say in time, or failed, whether
+      the adapter can list and delete, or whose the kind is
+      (`Destination.support/2`, #4043). Never read as `:unsupported`: the
+      destination may well be pruned on the next pass;
     * `:env_overlap` - it is, contains or is inside `BACKUP_RCLONE_REMOTE`;
     * `:env_overlap_unknown` - `BACKUP_RCLONE_REMOTE` is set and where it
       writes can't be told (a plugin's kind) or can't be compared with an
@@ -1990,12 +2008,18 @@ defmodule KilnCMS.Backups.Retention do
   end
 
   def prune_blocker(%Config{} = config, rows, env, read) when is_list(rows) do
-    read = read || read_locations([config | rows], [config.kind])
-    location = Destination.location(config, read)
+    Answers.once(fn ->
+      # Before where it writes: a plugin that blocks isn't asked twice.
+      case supported(config) do
+        :ok ->
+          read = read || read_locations([config | rows], [config.kind])
+          location = Destination.location(config, read)
+          env_blocker(location, env) || rows_blocker(config, location, rows, read)
 
-    if Destination.supports?(config, [:list, :delete]),
-      do: env_blocker(location, env) || rows_blocker(config, location, rows, read),
-      else: :unsupported
+        {:error, reason} ->
+          reason
+      end
+    end)
   end
 
   defp rows_blocker(_config, :timed_out, _rows, _read), do: :location_timed_out
@@ -2100,7 +2124,9 @@ defmodule KilnCMS.Backups.Retention do
     env_location = Keyword.get_lazy(opts, :env_location, &Destination.env_location/0)
     env_prune? = Keyword.get_lazy(opts, :env_prune?, &Backups.rclone_remote_prune?/0)
 
-    env_state(env, rows, env_location, env_prune?) ++ row_states(rows, env_location)
+    Answers.once(fn ->
+      env_state(env, rows, env_location, env_prune?) ++ row_states(rows, env_location)
+    end)
   end
 
   defp env_state(nil, _rows, _env_location, _env_prune?), do: []
@@ -2120,9 +2146,15 @@ defmodule KilnCMS.Backups.Retention do
   defp row_states(:unreadable, _env_location), do: []
 
   # One read for the whole pass, of the plugin kinds something is pruned in.
+  # A kind that can't be pruned is blocked before its location matters.
   defp row_states(rows, env_location) when is_list(rows) do
     rows = HostKeyAlert.with_pending(rows)
-    pruned = for row <- rows, row.enabled and row.prune, uniq: true, do: row.kind
+
+    pruned =
+      for kind <- for(row <- rows, row.enabled and row.prune, uniq: true, do: row.kind),
+          Destination.supports?(kind, [:list, :delete]),
+          do: kind
+
     read = read_locations(rows, pruned)
 
     for row <- rows do
