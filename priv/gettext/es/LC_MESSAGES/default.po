@@ -19719,8 +19719,8 @@ msgstr "Las notificaciones nunca contienen contenido en borrador: solo que algo 
 
 #: lib/kiln_cms_web/live/settings_live.ex
 #, elixir-autogen, elixir-format
-msgid "Notifications say only that something is new. Your inbox in Kiln shows what it is."
-msgstr "Las notificaciones solo dicen que hay algo nuevo. Tu bandeja de entrada en Kiln muestra qué es."
+msgid "Notifications say only that something is new, not what it is or which site it is on. Each site's inbox shows its own."
+msgstr "Las notificaciones solo dicen que hay algo nuevo, no qué es ni en qué sitio está. La bandeja de entrada de cada sitio muestra lo suyo."
 
 #: lib/kiln_cms_web/live/notification_bell.ex
 #, elixir-autogen, elixir-format

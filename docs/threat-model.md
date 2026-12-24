@@ -303,6 +303,16 @@ build if a resource is ever registered without that authorizer.
   whatever terminates TLS in front of Kiln; and every symmetric key Kiln
   derives is only as strong as `SECRET_KEY_BASE`, which a production boot
   now warns about when it looks weak (#3827).
+- **What a push notification says** (#3825) — RFC 8291 fixes P-256, so a
+  recorded push could be decrypted by a future quantum computer.
+  `KilnCMS.Push.Payload` therefore sends one constant payload under
+  `KILN_PUSH_PAYLOAD=minimal`, the default under
+  `KILN_CRYPTO_PROFILE=pq_required`: the same bytes for every event and site,
+  so its length says nothing either. **Residual:** the VAPID header names the
+  sender, and the push service sees the device and the time, from which an
+  event can sometimes be guessed; `full`, the default otherwise, names the
+  event and the content type; and a node on an earlier release always sends
+  that.
 - **Session cookies** — signed *and* encrypted, `SameSite=Lax`, `http_only`, and
   `secure` in production. Wherever `secure` is on, the cookie is also
   **`__Host-`-prefixed** (`__Host-_kiln_cms_key`), which is what makes it

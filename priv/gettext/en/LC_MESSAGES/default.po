@@ -19719,7 +19719,7 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/settings_live.ex
 #, elixir-autogen, elixir-format
-msgid "Notifications say only that something is new. Your inbox in Kiln shows what it is."
+msgid "Notifications say only that something is new, not what it is or which site it is on. Each site's inbox shows its own."
 msgstr ""
 
 #: lib/kiln_cms_web/live/notification_bell.ex

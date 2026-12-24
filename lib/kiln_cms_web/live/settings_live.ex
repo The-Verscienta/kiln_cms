@@ -1460,7 +1460,7 @@ defmodule KilnCMSWeb.SettingsLive do
                 {if Payload.mode() == :minimal,
                   do:
                     gettext(
-                      "Notifications say only that something is new. Your inbox in Kiln shows what it is."
+                      "Notifications say only that something is new, not what it is or which site it is on. Each site's inbox shows its own."
                     ),
                   else:
                     gettext(

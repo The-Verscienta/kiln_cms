@@ -104,7 +104,7 @@ defmodule KilnCMSWeb.SettingsPushAndPasskeysTest do
       Application.put_env(:kiln_cms, KilnCMS.Push, Keyword.put(config, :payload, :minimal))
 
       {:ok, _view, html} = live(conn, ~p"/editor/settings")
-      assert html =~ "Notifications say only that something is new."
+      assert html =~ "not what it is or which site it is on."
       refute html =~ "and what kind."
     end
 

@@ -208,10 +208,18 @@ it. Each item names what is done and what is still open in this release.
    - a webhook subscribed to `form.submitted` receives every submitted
      value, whatever the form's notification contains. Point it only at a
      service you would trust with the data.
-7. **Push notifications** already say only what happened (waiting for
-   review, published, returned to draft) and the content type: never a
-   title, an excerpt or a link to the document. Nothing to change; even
-   smaller payloads are planned (#3825).
+   - review and comment mail to your team holds more than its push
+     notification: the document's title is in the subject, and comment mail
+     quotes the comment. No setting leaves these out, so keep health data out
+     of titles and comments. Each person can turn some of this mail off in
+     their settings.
+7. **Keep push notifications minimal.** Browsers fix how a push is encrypted,
+   and that encryption isn't quantum-safe. Under `pq_required` each push says
+   only "New notification" and opens the inbox (#3825). Under the default
+   profile, set `KILN_PUSH_PAYLOAD=minimal`: otherwise a push names what
+   happened and the content type, and a type called "HIV intake" says enough.
+   No push holds a title, an excerpt or a link to the document. The push
+   service still sees which server sent a push, to which device and when.
 8. **Leave federation off.** `KILN_FEDERATION_ENABLED` is off by default;
    federation sends posts to servers chosen by whoever follows the site.
 9. **Keep the evidence.** Save the output of the passing

@@ -16,6 +16,14 @@ carries the reasoning.
   - **Rolling back.** The previous release mails the answers for every form with a **Notify email**, queued and retrying mail included. First clear that address on the forms whose answers must not be mailed. Letting the `mail` queue drain covers only the mail already waiting. See [Rolling back past form mail without the answers](../releasing.md#rolling-back-past-form-mail-without-the-answers).
   - One expand-only migration, `add_form_notify_contents`, adds a column with a default. No new environment variable.
 
+<a id="minimal-push-payloads-upgrade"></a>
+
+- **With `KILN_CRYPTO_PROFILE=pq_required`, push notifications stop saying what happened after this upgrade (#3825).** Each one reads "New notification", in the installation's default language and with Kiln's icon instead of the site's, and opens the inbox. Under `pq_preferred`, the default profile, nothing changes.
+  - **To keep today's text,** set `KILN_PUSH_PAYLOAD=full` before you upgrade.
+  - **Open Kiln once on each device that gets notifications.** That installs the new service worker. Until then, a second notification can replace an undismissed one without a sound.
+  - **Rolling deploy and rollback.** A node on the previous release ignores the setting and names the event and the content type, in pushes already queued too. No push has ever held a title.
+  - No migration.
+
 <a id="site-own-human-verification-keys-upgrade"></a>
 
 - **Decide whether site admins may add a human-verification provider to their forms (#2505).** After the upgrade a site admin can add a provider's script (Cloudflare's or Google's) to their own public pages, even where you configured no provider, unless you set `CHALLENGE_FORMS=false`. It also makes your servers call that provider. `CHALLENGE_FORMS=false` also stops every form that asks for a check today. Otherwise allow outbound HTTPS to `challenges.cloudflare.com` and `www.recaptcha.net`. The migration only adds a table, `site_challenge_settings`. Ask site admins to save keys only once every node runs the new release. Rolling back is safe: the older release ignores the table, and every site's forms use your provider again, or ask for nothing if you have none.
@@ -66,6 +74,17 @@ carries the reasoning.
   - **What it doesn't cover.** The visitor's confirmation email still carries each answer its text names with a `[field:…]` token (the tab says so when that applies), and the `form.submitted` webhook still carries every answer.
   - **For developers.** `KilnCMS.CMS.Form` has a public `notify_contents` attribute (`:default`, `:include` or `:omit`), accepted by `CMS.create_form` and `CMS.update_form`. `KilnCMS.Forms.NotificationContents.include?/2` gives the answer for a form. The form builder also opens on the tab named in `?tab=`, such as `/editor/forms/<id>?tab=entries`.
   - Upgrading or rolling back: [the upgrade note](#form-mail-link-upgrade). Steps: [Choose what the notification contains](../forms.md#choose-what-the-notification-contains).
+
+<a id="minimal-push-payloads"></a>
+
+- **Push notifications can leave out what happened (#3825).** Browsers fix how a push is encrypted (P-256), so one recorded today could be read by a future quantum computer. `KILN_PUSH_PAYLOAD=minimal` sends the same payload for every event and every site: "New notification", with a link to the inbox, where the detail is read over TLS.
+  - **`full`** is what Kiln sent before: what happened, the content type's name, a link to a filtered list and the site's icon.
+  - **Unset,** it is `minimal` under `KILN_CRYPTO_PROFILE=pq_required` and `full` otherwise. Any other value stops boot.
+  - **When it applies.** The setting is read when a push is sent, so pushes that are queued or retrying follow it.
+  - **Several sites.** A notification doesn't say which site it is about, and tapping it opens the inbox of the site the device subscribed on. Each site's inbox shows only its own.
+  - **What still shows.** The push service still sees which server sent the push, to which device and when.
+  - **For developers.** `KilnCMS.Push.Payload` decides, and `KilnCMS.Push.Worker` asks it just before encrypting. The service worker reads a new `renotify` key.
+  - Upgrading: [the upgrade note](#minimal-push-payloads-upgrade).
 
 <a id="custom-where-several-conditions"></a>
 
