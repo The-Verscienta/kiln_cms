@@ -198,6 +198,23 @@ defmodule KilnCMSWeb.ApiSpecsTest do
       assert Map.has_key?(spec["paths"], "/api/graphql/schema.graphql")
     end
 
+    test "every custom_where parameter says how to spell it in a query string (#4012)" do
+      spec = Jason.decode!(KilnCMSWeb.ApiSpecs.open_api())
+
+      described =
+        for {path, item} <- spec["paths"],
+            {_method, %{"parameters" => parameters}} <- item,
+            %{"name" => "custom_where"} = parameter <- parameters,
+            do: {path, parameter}
+
+      assert "/api/json/posts" in Enum.map(described, &elem(&1, 0))
+
+      for {path, parameter} <- described do
+        assert parameter["description"] =~ "custom_where[0][name]=price", path
+        assert %{"type" => "array", "items" => %{"type" => "object"}} = parameter["schema"]
+      end
+    end
+
     test "the OpenAPI document's objects are key-sorted all the way down" do
       text = KilnCMSWeb.ApiSpecs.open_api()
 

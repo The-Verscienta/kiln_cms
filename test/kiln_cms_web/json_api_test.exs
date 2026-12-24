@@ -1173,6 +1173,15 @@ defmodule KilnCMSWeb.JsonApiTest do
                  "&custom_where[0][int][in][]=30&custom_where[1][_not][name]=#{price}" <>
                  "&custom_where[1][_not][int][eq]=9"
              ) == [posts.dear_red.id]
+
+      # A numbered `in` is the same list (#4012), beside either form.
+      for where <- ["custom_where[0]", "custom_where[]", "custom_where[0][_or][0]"] do
+        numbered = "#{where}[name]=#{price}&#{where}[int][in][0]=9&#{where}[int][in][1]=30"
+        both = Enum.sort([posts.cheap_red.id, posts.dear_red.id])
+
+        assert where_ids(numbered) == both
+        assert Enum.sort(follow_pages("/api/json/posts?page[limit]=1&#{numbered}")) == both
+      end
     end
 
     # Plug drops the numbered conditions before Kiln sees them, so this order
@@ -1226,6 +1235,95 @@ defmodule KilnCMSWeb.JsonApiTest do
       assert Enum.sort([first, second]) == Enum.sort([posts.cheap_red.id, posts.dear_red.id])
     end
 
+    # #4011: the page links re-encode the query, and `Plug.Conn.Query.encode/2`
+    # raises on a list holding an object with more than one key.
+    defp follow_pages(url) do
+      assert {200, body} = api_get(url)
+
+      for link <- ~w(self first), do: assert({200, _} = api_get(link_path(body, link)))
+
+      case body["links"]["next"] do
+        nil -> ids(body)
+        _next -> ids(body) ++ follow_pages(link_path(body, "next"))
+      end
+    end
+
+    defp link_path(body, link) do
+      %URI{path: path, query: query} = URI.parse(body["links"][link])
+      "#{path}?#{query}"
+    end
+
+    test "page links work for an unnumbered list of objects (#4011)" do
+      term = "unnumbered#{System.unique_integer([:positive])}"
+      %{price: price} = posts = where_posts(user(:admin), term)
+      dear = Enum.sort([posts.dear_red.id, posts.dear_blue.id])
+      where = "custom_where[][name]=#{price}&custom_where[][int][gt]=10"
+      junk = "junk[][a]=1&junk[][b]=2"
+
+      for path <- [
+            "/api/json/posts?",
+            "/api/json/posts/published?",
+            "/api/json/posts/search?query=#{term}&locale=en&"
+          ],
+          page <- ["page[limit]=1", "page[limit]=1&page[count]=true"] do
+        assert Enum.sort(follow_pages("#{path}#{page}&#{where}")) == dear
+
+        # A parameter nobody reads, beside a condition that keeps the walk short.
+        assert Enum.sort(follow_pages("#{path}#{page}&#{where}&#{junk}")) == dear
+
+        numbered = "custom_where[0][name]=#{price}&custom_where[0][int][gt]=10"
+        assert Enum.sort(follow_pages("#{path}#{page}&#{numbered}&#{junk}")) == dear
+      end
+    end
+
+    test "a numbered page link keeps what the unnumbered groups meant (#4011)" do
+      %{price: price, color: color} = posts = where_posts(user(:admin))
+      scope = "custom_filter[#{price}][gt]=0"
+
+      # One member holding both keys, so ANDed: the red one over 10.
+      for group <- [
+            "custom_filter[_or][][#{price}][gt]=10&custom_filter[_or][][#{color}]=red",
+            "custom_where[][_or][][name]=#{price}&custom_where[][_or][][int][gt]=35",
+            "filter[or][][id]=#{posts.dear_red.id}&filter[or][][title]=P"
+          ] do
+        assert {200, all} = api_get("/api/json/posts?#{scope}&#{group}")
+        assert [_one] = ids(all)
+
+        assert {200, page} = api_get("/api/json/posts?page[limit]=1&#{scope}&#{group}")
+        assert ids(page) == ids(all)
+        assert {200, again} = api_get(link_path(page, "self"))
+        assert ids(again) == ids(all)
+      end
+    end
+
+    # Ash reads positions under `or` / `and` only: `filter[not][0][id]` would ask
+    # for a field named `0`.
+    test "page links work for a list of objects under filter[not] or a relationship (#4011)" do
+      admin = user(:admin)
+      cat = category(admin)
+
+      posts =
+        for title <- ~w(A B C),
+            do: published_post(%{title: title, category_id: cat.id}, admin).id
+
+      [first | rest] = posts
+      by_category = "filter[category][][id]=#{cat.id}&filter[category][][slug]=#{cat.slug}"
+      not_first = "filter[not][][id]=#{first}&filter[not][][title]=A"
+
+      for {query, expected} <- [
+            {by_category, posts},
+            {"filter[category_id]=#{cat.id}&#{not_first}", rest},
+            {"filter[and][][id][not_eq]=#{first}&filter[and][][category][][id]=#{cat.id}" <>
+               "&filter[and][][category][][slug]=#{cat.slug}", rest}
+          ] do
+        assert {200, all} = api_get("/api/json/posts?#{query}")
+        assert Enum.sort(ids(all)) == Enum.sort(expected)
+
+        assert Enum.sort(follow_pages("/api/json/posts?page[limit]=1&#{query}")) ==
+                 Enum.sort(expected)
+      end
+    end
+
     test "an indexed custom_where is refused for its shape, its size or its content" do
       admin = user(:admin)
       {price, _color} = where_fields(admin)
@@ -1271,13 +1369,25 @@ defmodule KilnCMSWeb.JsonApiTest do
 
       assert err["detail"] =~ "at most 10 conditions are allowed"
 
-      # `in` takes a `[]` list, not a numbered one.
-      assert {400, %{"errors" => [%{"code" => "invalid_argument"} = err | _]}} =
-               api_get(
-                 "/api/json/posts?custom_where[0][name]=#{price}&custom_where[0][int][in][0]=1"
-               )
+      # An `in` list is `[]` or numbered, and either way holds at most 50 values.
+      # A key that is no position, or a value that is no scalar, is refused.
+      numbered_in = fn count ->
+        "custom_where[0][name]=#{price}&" <>
+          Enum.map_join(1..count, "&", &"custom_where[0][int][in][#{&1}]=#{&1}")
+      end
 
-      assert err["detail"] =~ "must be a list"
+      assert {200, _} = api_get("/api/json/posts?" <> numbered_in.(50))
+
+      for {query, detail} <- [
+            {numbered_in.(51), "at most 50"},
+            {"custom_where[0][name]=#{price}&custom_where[0][int][in][x]=1", "must be a list"},
+            {"custom_where[0][name]=#{price}&custom_where[0][int][in][0][a]=1", price}
+          ] do
+        assert {400, %{"errors" => [%{"code" => "invalid_argument"} = err | _]}} =
+                 api_get("/api/json/posts?" <> query)
+
+        assert err["detail"] =~ detail
+      end
 
       # Content: a private field in the second condition reads as an unknown one.
       [private, unknown] =

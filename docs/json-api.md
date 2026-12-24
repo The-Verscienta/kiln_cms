@@ -610,8 +610,15 @@ GET /api/json/posts?custom_where[0][_or][0][name]=price&custom_where[0][_or][0][
   published feed, the search routes and `/{id}` (a record that doesn't meet the
   conditions is a `404` there).
 - The numbers only set the order. Gaps are fine, and `2` comes before `10`.
-- Number the members of `_or` and `_and` too. Only the values of `in` take `[]`:
-  a numbered `in` (`[int][in][0]=10`) is a `400` `invalid_argument`.
+- Number the members of `_or` and `_and` too. The values of `in` take `[]` or
+  numbers: `[int][in][0]=10&[int][in][1]=20` is the same list as
+  `[int][in][]=10&[int][in][]=20`. Either way it holds at most
+  50 values. Use one of the two in a list, not both: the decoder silently drops
+  one of them.
+- The [OpenAPI document](api.md) describes `custom_where` as an array of objects,
+  and OpenAPI has no way to say how one is spelled in a query string. A generated
+  client can't build it from the schema: build this part of the query yourself.
+  The parameter's `description` carries the spelling.
 - At most 10 conditions at the top of the list (a group counts as one); an
   eleventh is a `400` `invalid_argument`. The same field may appear in several.
 - The unnumbered form, `custom_where[][name]=price&custom_where[][int][gt]=10`,
@@ -994,6 +1001,12 @@ When you paginate, the response carries pagination metadata and links:
   }
 }
 ```
+
+The links spell your query their own way. A list of objects you sent unnumbered
+(`custom_where[][name]=…&custom_where[][int][gt]=…`) comes back numbered
+(`custom_where[0][name]=…`), or without its `[]` under `filter[not]` and a
+relationship, and means the same. Follow a link as it is instead of
+comparing it with what you sent.
 
 Example — page through a category newest-first, with a total count:
 
