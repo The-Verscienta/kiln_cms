@@ -1058,7 +1058,282 @@ defmodule KilnCMS.Security.AdministrationEventsTest do
     end
   end
 
-  describe "webhook_endpoint_changed (#3800)" do
+  describe "member_field_grants_changed (#4031)" do
+    defp member_events(user, org_id \\ nil),
+      do: Enum.filter(events(org_id, :member_field_grants_changed), &(&1.target_id == user.id))
+
+    defp membership!(attrs, opts) do
+      Accounts.create_org_membership!(
+        Map.merge(%{organization_id: default_org(), role: :editor}, attrs),
+        opts
+      )
+    end
+
+    test "adding, editing and removing a membership with grants each record counts and no names" do
+      admin = user(:admin)
+      subject = user(:viewer)
+      opts = [actor: admin, context: ctx()]
+
+      membership =
+        membership!(%{user_id: subject.id, field_grants: %{"post" => ["title", "slug"]}}, opts)
+
+      membership =
+        Accounts.update_org_membership!(
+          membership,
+          %{
+            field_grants: %{"post" => ["title", "custom_fields.summary"]},
+            field_read_grants: %{"page" => []}
+          },
+          opts
+        )
+
+      assert :ok = Accounts.remove_org_membership(membership, opts)
+
+      assert [created, updated, deleted] = events = member_events(subject)
+
+      assert created.metadata == %{
+               "change" => "created",
+               "added" => 2,
+               "removed" => 0,
+               "write_types" => 1,
+               "read_types" => 0,
+               "widened" => false,
+               "level" => "site"
+             }
+
+      assert updated.metadata == %{
+               "change" => "updated",
+               "added" => 1,
+               "removed" => 1,
+               "write_types" => 1,
+               "read_types" => 1,
+               "widened" => true,
+               "level" => "site"
+             }
+
+      assert deleted.metadata == %{
+               "change" => "deleted",
+               "added" => 0,
+               "removed" => 2,
+               "write_types" => 1,
+               "read_types" => 1,
+               "level" => "site"
+             }
+
+      for event <- events do
+        assert event.actor_id == admin.id
+        assert event.target_type == "user"
+        assert_request(event)
+        refute inspect(event.metadata) =~ ~r/post|page|title|summary|slug/
+      end
+    end
+
+    test "a write that leaves both maps as they were records nothing" do
+      admin = user(:admin)
+      subject = user(:viewer)
+      opts = [actor: admin]
+      plain = membership!(%{user_id: subject.id}, opts)
+      plain = Accounts.update_org_membership!(plain, %{role: :viewer}, opts)
+      :ok = Accounts.remove_org_membership(plain, opts)
+      assert member_events(subject) == []
+
+      membership =
+        membership!(%{user_id: subject.id, field_grants: %{"post" => ["title", "slug"]}}, opts)
+
+      membership =
+        Accounts.update_org_membership!(
+          membership,
+          %{role: :viewer, field_grants: %{"post" => ["slug", "title"]}},
+          opts
+        )
+
+      Accounts.update_org_membership!(membership, %{editable_types: ["post"]}, opts)
+      assert [%{metadata: %{"change" => "created"}}] = member_events(subject)
+    end
+
+    test "a create that met the membership already there records nothing" do
+      subject = user(:viewer)
+      member!(subject, default_org(), :editor)
+
+      Accounts.create_org_membership!(
+        %{
+          user_id: subject.id,
+          organization_id: default_org(),
+          field_grants: %{"post" => ["title"]}
+        },
+        actor: user(:admin),
+        upsert?: true,
+        upsert_identity: :unique_membership,
+        upsert_fields: []
+      )
+
+      assert member_events(subject) == []
+    end
+
+    test "widened is judged against what the custom role and the account leave" do
+      admin = user(:admin)
+      opts = [actor: admin]
+
+      role =
+        Accounts.create_role!(
+          %{
+            name: "Narrow #{uniq()}",
+            org_id: default_org(),
+            field_grants: %{"post" => ["title"]}
+          },
+          opts
+        )
+
+      subject =
+        Accounts.manage_user_access!(
+          user(:viewer),
+          %{field_grants: %{"page" => ["title"], "post" => ["title", "slug", "excerpt"]}},
+          opts
+        )
+
+      membership = membership!(%{user_id: subject.id, role_id: role.id}, opts)
+
+      # {the membership's own grants, whether they widen on the step before}
+      for {grants, widened} <- [
+            # Takes the place of the role's narrower entry.
+            {%{"post" => ["title", "slug"]}, true},
+            # Back to the role's entry: narrower, though the membership lost one.
+            {%{}, false},
+            # The account's entry for a type the role says nothing about.
+            {%{"page" => ["title", "slug"]}, true},
+            {%{"page" => []}, false},
+            {%{}, true},
+            # A type nobody restricted: an entry can only narrow it.
+            {%{"other" => ["title"]}, false},
+            {%{}, true}
+          ],
+          reduce: membership do
+        membership ->
+          seen = length(member_events(subject))
+          updated = Accounts.update_org_membership!(membership, %{field_grants: grants}, opts)
+          assert [event] = subject |> member_events() |> Enum.drop(seen)
+          assert event.metadata["widened"] == widened, inspect(grants)
+          updated
+      end
+    end
+
+    test "assigning a custom role in the same save does not count as the grants widening" do
+      opts = [actor: user(:admin)]
+      subject = user(:viewer)
+
+      wide =
+        Accounts.create_role!(
+          %{
+            name: "Wide #{uniq()}",
+            org_id: default_org(),
+            field_grants: %{"post" => ["title", "slug"]}
+          },
+          opts
+        )
+
+      membership =
+        membership!(%{user_id: subject.id, field_grants: %{"page" => ["title"]}}, opts)
+
+      Accounts.update_org_membership!(
+        membership,
+        %{role_id: wide.id, field_grants: %{"page" => ["title"], "post" => ["title"]}},
+        opts
+      )
+
+      assert [_created, %{metadata: %{"widened" => false}}] = member_events(subject)
+    end
+
+    @tag :console_host_declared
+    test "an account's own grants are recorded in the site the request ran in" do
+      admin = user(:admin)
+      subject = user(:editor)
+      other = org("member-grants")
+
+      subject =
+        Accounts.manage_user_access!(subject, %{field_grants: %{"post" => ["title"]}},
+          actor: admin,
+          context: ctx(other.id)
+        )
+
+      # A page's tenant may be the organization itself, not its id.
+      Accounts.manage_user_access!(subject, %{field_grants: %{}}, actor: admin, tenant: other)
+
+      assert member_events(subject) == []
+      assert [event, _removed] = member_events(subject, other.id)
+      assert event.actor_id == admin.id
+      assert_request(event)
+
+      assert event.metadata == %{
+               "change" => "updated",
+               "added" => 1,
+               "removed" => 0,
+               "write_types" => 1,
+               "read_types" => 0,
+               "widened" => false,
+               "level" => "platform"
+             }
+    end
+
+    test "an account's grants written from code, naming no site, land in the default site's log" do
+      subject = user(:editor)
+
+      Accounts.manage_user_access!(subject, %{field_grants: %{"post" => ["title"]}},
+        authorize?: false
+      )
+
+      assert [%{actor_id: nil, metadata: %{"level" => "platform"}}] = member_events(subject)
+
+      Accounts.manage_user_access!(subject, %{role: :viewer}, authorize?: false)
+      assert [_one] = member_events(subject)
+    end
+
+    @tag :console_host_declared
+    test "a membership of another site is logged there, not where the admin is" do
+      other = org("member-grants-#{uniq()}")
+      subject = user(:viewer)
+
+      membership!(
+        %{user_id: subject.id, organization_id: other.id, field_grants: %{"post" => []}},
+        actor: user(:admin),
+        context: ctx()
+      )
+
+      assert [_event] = member_events(subject, other.id)
+      assert member_events(subject) == []
+    end
+
+    test "a refused editor changes nothing and records nothing" do
+      subject = user(:viewer)
+      membership = member!(subject, default_org(), :editor)
+
+      assert {:error, %Ash.Error.Forbidden{}} =
+               Accounts.update_org_membership(
+                 membership,
+                 %{field_grants: %{"post" => ["title"]}},
+                 actor: user(:editor)
+               )
+
+      assert member_events(subject) == []
+    end
+
+    test "rolls back with the grants" do
+      subject = user(:viewer)
+      membership = member!(subject, default_org(), :editor)
+
+      KilnCMS.Repo.transaction(fn ->
+        Accounts.update_org_membership!(membership, %{field_grants: %{"post" => ["title"]}},
+          actor: user(:admin)
+        )
+
+        assert [_event] = member_events(subject)
+        KilnCMS.Repo.rollback(:undo)
+      end)
+
+      assert member_events(subject) == []
+    end
+  end
+
+  describe "webhook_endpoint_changed (#3800, #4031)" do
     @secret_url "https://hooks.example.test/services/T0SECRET/B0SECRET/first-token"
     @other_url "https://elsewhere.example.test/services/T0SECRET/B0SECRET/second-token"
 
@@ -1106,15 +1381,188 @@ defmodule KilnCMS.Security.AdministrationEventsTest do
                endpoint_events(endpoint)
     end
 
-    test "switching it off, changing its events or saving the same URL records nothing more" do
+    defp webhook!(attrs, opts),
+      do: CMS.create_webhook_endpoint!(Map.merge(%{url: @secret_url}, attrs), opts)
+
+    # What an update of `endpoint` recorded: its metadata, or nil for nothing.
+    defp update_metadata(endpoint, attrs, opts) do
+      seen = length(endpoint_events(endpoint))
+      updated = CMS.update_webhook_endpoint!(endpoint, attrs, opts)
+
+      case endpoint |> endpoint_events() |> Enum.drop(seen) do
+        [] -> {updated, nil}
+        [event] -> {updated, event.metadata}
+      end
+    end
+
+    test "switching it off and on, and changing its events, are recorded" do
       opts = [actor: user(:admin), tenant: default_org()]
-      endpoint = CMS.create_webhook_endpoint!(%{url: @secret_url}, opts)
+      endpoint = webhook!(%{events: ["post.published", "page.published"]}, opts)
 
-      endpoint = CMS.update_webhook_endpoint!(endpoint, %{active: false}, opts)
-      endpoint = CMS.update_webhook_endpoint!(endpoint, %{events: ["post.published"]}, opts)
-      CMS.update_webhook_endpoint!(endpoint, %{url: @secret_url}, opts)
+      {endpoint, metadata} = update_metadata(endpoint, %{active: false}, opts)
+      assert metadata == %{"change" => "updated", "format" => "kiln", "enabled" => false}
 
+      {endpoint, metadata} = update_metadata(endpoint, %{active: true}, opts)
+      assert metadata == %{"change" => "updated", "format" => "kiln", "enabled" => true}
+
+      {_endpoint, metadata} =
+        update_metadata(endpoint, %{events: ["post.published", "post.updated"]}, opts)
+
+      assert metadata == %{
+               "change" => "updated",
+               "format" => "kiln",
+               "added" => 1,
+               "removed" => 1
+             }
+    end
+
+    test "the events that carry unpublished content are named when it starts receiving them" do
+      opts = [actor: user(:admin), tenant: default_org()]
+
+      endpoint = webhook!(%{events: ["post.published", "post.in_review"]}, opts)
+
+      assert [%{metadata: created}] = endpoint_events(endpoint)
+
+      assert created == %{
+               "change" => "created",
+               "format" => "kiln",
+               "unpublished_events" => "post.in_review"
+             }
+
+      {endpoint, metadata} =
+        update_metadata(
+          endpoint,
+          %{events: ["post.published", "post.in_review", "post.created", "page.created"]},
+          opts
+        )
+
+      assert metadata == %{
+               "change" => "updated",
+               "format" => "kiln",
+               "added" => 2,
+               "removed" => 0,
+               "unpublished_events" => "page.created,post.created"
+             }
+
+      # Off, it receives none; a subscription made meanwhile counts when it is
+      # switched on.
+      {endpoint, metadata} = update_metadata(endpoint, %{active: false}, opts)
+      refute Map.has_key?(metadata, "unpublished_events")
+
+      {endpoint, metadata} =
+        update_metadata(endpoint, %{events: ["post.published", "post.in_review"]}, opts)
+
+      refute Map.has_key?(metadata, "unpublished_events")
+
+      {endpoint, metadata} = update_metadata(endpoint, %{active: true}, opts)
+      assert metadata["unpublished_events"] == "post.in_review"
+
+      {_endpoint, metadata} = update_metadata(endpoint, %{events: ["post.published"]}, opts)
+
+      assert metadata == %{
+               "change" => "updated",
+               "format" => "kiln",
+               "added" => 0,
+               "removed" => 1
+             }
+    end
+
+    test "an endpoint created switched off names no unpublished events" do
+      endpoint =
+        webhook!(%{active: false, events: ["post.created"]},
+          actor: user(:admin),
+          tenant: default_org()
+        )
+
+      assert [%{metadata: metadata}] = endpoint_events(endpoint)
+      assert metadata == %{"change" => "created", "format" => "kiln"}
+    end
+
+    test "another URL and other events in one save are one event" do
+      opts = [actor: user(:admin), tenant: default_org()]
+      endpoint = webhook!(%{events: ["post.published"]}, opts)
+
+      {_endpoint, metadata} =
+        update_metadata(
+          endpoint,
+          %{url: @other_url, active: false, events: ["post.published", "post.created"]},
+          opts
+        )
+
+      assert metadata == %{
+               "change" => "repointed",
+               "format" => "kiln",
+               "added" => 1,
+               "removed" => 0,
+               "enabled" => false
+             }
+    end
+
+    test "another URL names the unpublished events its new receiver gets" do
+      opts = [actor: user(:admin), tenant: default_org()]
+      endpoint = webhook!(%{events: ["post.published", "post.created"]}, opts)
+
+      {_endpoint, metadata} = update_metadata(endpoint, %{url: @other_url}, opts)
+
+      assert metadata == %{
+               "change" => "repointed",
+               "format" => "kiln",
+               "unpublished_events" => "post.created"
+             }
+    end
+
+    test "a save from a page read before the pipeline switched it off is not blamed for that" do
+      opts = [actor: user(:admin), tenant: default_org()]
+      stale = webhook!(%{events: ["post.published"]}, opts)
+
+      Ash.Seed.update!(stale, %{active: false, auto_disabled_at: DateTime.utc_now()})
+
+      {_updated, metadata} =
+        update_metadata(stale, %{active: true, events: ["post.published", "post.updated"]}, opts)
+
+      refute CMS.get_webhook_endpoint!(stale.id, opts).active
+
+      assert metadata == %{
+               "change" => "updated",
+               "format" => "kiln",
+               "added" => 1,
+               "removed" => 0
+             }
+    end
+
+    test "saving what it already has records nothing more" do
+      opts = [actor: user(:admin), tenant: default_org()]
+      endpoint = webhook!(%{events: ["post.published", "page.published"]}, opts)
+
+      for attrs <- [
+            %{url: @secret_url},
+            %{active: true},
+            %{events: ["page.published", "post.published"]},
+            %{events: ["page.published", "post.published", "post.published"]}
+          ] do
+        assert {_endpoint, nil} = update_metadata(endpoint, attrs, opts)
+      end
+    end
+
+    test "the pipeline switching a failing endpoint off is not a person's change" do
+      endpoint =
+        webhook!(%{events: ["post.published"]}, actor: user(:admin), tenant: default_org())
+
+      endpoint =
+        Enum.reduce(1..KilnCMS.Webhooks.auto_disable_after(), endpoint, fn _n, endpoint ->
+          CMS.record_webhook_failure!(endpoint,
+            actor: KilnCMS.Webhooks.system(),
+            tenant: default_org()
+          )
+        end)
+
+      refute endpoint.active
       assert [%{metadata: %{"change" => "created"}}] = endpoint_events(endpoint)
+
+      {_endpoint, metadata} =
+        update_metadata(endpoint, %{active: true}, actor: user(:admin), tenant: default_org())
+
+      assert metadata["enabled"] == true
     end
 
     test "a refused write records nothing" do

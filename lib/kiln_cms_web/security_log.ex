@@ -274,6 +274,7 @@ defmodule KilnCMSWeb.SecurityLog do
   def type_label(:webhook_secret_rotated), do: gettext("Webhook signing secret rotated")
   def type_label(:webhook_endpoint_changed), do: gettext("Webhook endpoint changed")
   def type_label(:role_field_grants_changed), do: gettext("Role field grants changed")
+  def type_label(:member_field_grants_changed), do: gettext("Member field grants changed")
   def type_label(:content_exported), do: gettext("Content exported")
   def type_label(:form_entries_deleted), do: gettext("Form entries deleted")
   def type_label(:api_key_live_write), do: gettext("Live change made with an API key")
@@ -611,6 +612,7 @@ defmodule KilnCMSWeb.SecurityLog do
   def metadata_key_label("totp"), do: gettext("Authenticator app")
   def metadata_key_label("trusted_fingerprint"), do: gettext("Trusted fingerprint")
   def metadata_key_label("type"), do: gettext("Type")
+  def metadata_key_label("unpublished_events"), do: gettext("Unpublished content events added")
   def metadata_key_label("updated"), do: gettext("Updated")
   def metadata_key_label("via"), do: gettext("Via")
   def metadata_key_label("was_locked"), do: gettext("Was locked")
@@ -674,6 +676,9 @@ defmodule KilnCMSWeb.SecurityLog do
   def metadata_value_label(:webhook_endpoint_changed, "change", "repointed"),
     do: gettext("URL changed")
 
+  def metadata_value_label(:webhook_endpoint_changed, "change", "updated"),
+    do: gettext("endpoint edited")
+
   def metadata_value_label(:webhook_endpoint_changed, "change", "removed"),
     do: gettext("endpoint deleted")
 
@@ -685,6 +690,15 @@ defmodule KilnCMSWeb.SecurityLog do
 
   def metadata_value_label(:role_field_grants_changed, "change", "deleted"),
     do: gettext("role deleted")
+
+  def metadata_value_label(:member_field_grants_changed, "change", "created"),
+    do: gettext("new membership")
+
+  def metadata_value_label(:member_field_grants_changed, "change", "updated"),
+    do: gettext("grants edited")
+
+  def metadata_value_label(:member_field_grants_changed, "change", "deleted"),
+    do: gettext("membership removed")
 
   def metadata_value_label(_type, "level", "site"), do: gettext("this site")
   def metadata_value_label(_type, "level", "platform"), do: gettext("platform")
