@@ -11503,8 +11503,8 @@ msgstr "E-mail ou nom"
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
-msgid "Email passes through servers Kiln doesn't control. If this form collects health or other sensitive data, send only a link. That email names your site, not the form, and only an administrator of this site can open the entry."
-msgstr "L'e-mail passe par des serveurs que Kiln ne contrôle pas. Si ce formulaire recueille des données de santé ou d'autres données sensibles, envoyez seulement un lien. Cet e-mail nomme votre site, pas le formulaire, et seul un administrateur de ce site peut ouvrir l'envoi."
+msgid "Email passes through servers Kiln doesn't control. If this form collects health or other sensitive data, send only a link. That email names your site, not the form, and only an administrator of this site can open the entries."
+msgstr "L'e-mail passe par des serveurs que Kiln ne contrôle pas. Si ce formulaire recueille des données de santé ou d'autres données sensibles, envoyez seulement un lien. Cet e-mail nomme votre site, pas le formulaire, et seul un administrateur de ce site peut ouvrir les envois."
 
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format
@@ -20093,8 +20093,8 @@ msgstr "Seul un fichier .json peut être importé."
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
-msgid "Only a link to the entry in Kiln"
-msgstr "Seulement un lien vers l'envoi dans Kiln"
+msgid "Only a link to the form's entries in Kiln"
+msgstr "Seulement un lien vers les envois du formulaire dans Kiln"
 
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format
@@ -31434,8 +31434,8 @@ msgstr "Cette installation n'a aucun administrateur de la plateforme."
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
-msgid "This installation's default (only a link to the entry)"
-msgstr "La valeur par défaut de cette installation (seulement un lien vers l'envoi)"
+msgid "This installation's default (only a link to the form's entries)"
+msgstr "La valeur par défaut de cette installation (seulement un lien vers les envois du formulaire)"
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format

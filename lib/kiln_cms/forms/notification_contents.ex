@@ -1,7 +1,7 @@
 defmodule KilnCMS.Forms.NotificationContents do
   @moduledoc """
   Whether a form's notification mail carries the submitted answers, or only a
-  link to the entry in Kiln (#3826).
+  link to the form's entries in Kiln (#3826).
 
   Mail crosses relays whose key exchange Kiln can't choose, so on a site that
   collects health data the answers are better left out. Each form chooses with

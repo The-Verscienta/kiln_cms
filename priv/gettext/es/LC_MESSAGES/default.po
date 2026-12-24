@@ -11503,8 +11503,8 @@ msgstr "Correo o nombre"
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
-msgid "Email passes through servers Kiln doesn't control. If this form collects health or other sensitive data, send only a link. That email names your site, not the form, and only an administrator of this site can open the entry."
-msgstr "El correo pasa por servidores que Kiln no controla. Si este formulario recoge datos de salud u otros datos sensibles, envía solo un enlace. Ese correo nombra tu sitio, no el formulario, y solo un administrador de este sitio puede abrir el envío."
+msgid "Email passes through servers Kiln doesn't control. If this form collects health or other sensitive data, send only a link. That email names your site, not the form, and only an administrator of this site can open the entries."
+msgstr "El correo pasa por servidores que Kiln no controla. Si este formulario recoge datos de salud u otros datos sensibles, envía solo un enlace. Ese correo nombra tu sitio, no el formulario, y solo un administrador de este sitio puede abrir los envíos."
 
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format
@@ -20093,8 +20093,8 @@ msgstr "Solo se puede importar un archivo .json."
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
-msgid "Only a link to the entry in Kiln"
-msgstr "Solo un enlace al envío en Kiln"
+msgid "Only a link to the form's entries in Kiln"
+msgstr "Solo un enlace a los envíos del formulario en Kiln"
 
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format
@@ -31434,8 +31434,8 @@ msgstr "Esta instalación no tiene administradores de la plataforma."
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
-msgid "This installation's default (only a link to the entry)"
-msgstr "El valor predeterminado de esta instalación (solo un enlace al envío)"
+msgid "This installation's default (only a link to the form's entries)"
+msgstr "El valor predeterminado de esta instalación (solo un enlace a los envíos del formulario)"
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format

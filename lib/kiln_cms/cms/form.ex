@@ -228,7 +228,7 @@ defmodule KilnCMS.CMS.Form do
       constraints: [max_length: KilnCMS.Limits.line()]
 
     # Whether that mail holds the submitted answers or only a link to the
-    # entry (#3826). `:default` follows the installation's crypto profile, read
+    # form's entries (#3826). `:default` follows the installation's crypto profile, read
     # through `KilnCMS.Forms.NotificationContents`. `KnownAtom`, not `:atom`: a
     # choice a later release adds must not fail this release's read of the form.
     attribute :notify_contents, KilnCMS.Types.KnownAtom do

@@ -109,7 +109,7 @@ defmodule KilnCMSWeb.FormBuilderNotifyContentsTest do
       end)
 
       {:ok, lv, _html} = open(conn, form)
-      assert tab(lv, "notifications") =~ "default (only a link to the entry)"
+      assert tab(lv, "notifications") =~ "default (only a link to the form&#39;s entries)"
     end
 
     test "warns when the confirmation mail still copies answers", %{
@@ -138,6 +138,14 @@ defmodule KilnCMSWeb.FormBuilderNotifyContentsTest do
 
       {:ok, lv, _html} = open(conn, form)
       tab(lv, "notifications")
+
+      # Nothing to warn about while the notification holds the answers too.
+      refute has_element?(lv, "#nf-contents-autoresponder")
+
+      lv
+      |> form("#form-notifications", form: %{notify_contents: "omit"})
+      |> render_change(%{"_target" => ["form", "notify_contents"]})
+
       assert has_element?(lv, "#nf-contents-autoresponder")
     end
   end

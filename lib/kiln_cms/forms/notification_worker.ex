@@ -26,7 +26,7 @@ defmodule KilnCMS.Forms.NotificationWorker do
   only that a site has a new form submission and links to the form's Entries
   tab, which the site's admins can open. It holds no answer, field name or
   submitter address, and not the form's name either: "HIV clinic intake" in a
-  subject line says as much as an answer. `summary_mail/2` is never given the
+  subject line says as much as an answer. `link_mail/2` is never given the
   submission, so it can't put one in.
 
   The link needs the site's own host, so this mail reads the organization. If
@@ -144,7 +144,7 @@ defmodule KilnCMS.Forms.NotificationWorker do
                actor: Accounts.system(),
                authorize_with: :error
              ) do
-        {:ok, summary_mail(form, org)}
+        {:ok, link_mail(form, org)}
       end
     end
   end
@@ -156,7 +156,7 @@ defmodule KilnCMS.Forms.NotificationWorker do
   end
 
   # Takes no submission, on purpose, and names no form: see the moduledoc.
-  defp summary_mail(form, org) do
+  defp link_mail(form, org) do
     url = ConsoleHost.org_url("/editor/forms/#{form.id}?tab=entries", org)
 
     new()

@@ -777,6 +777,9 @@ defmodule KilnCMSWeb.FormBuilderLive do
   defp stored_value(form, "challenge"), do: to_string(form.challenge)
   defp stored_value(form, "autoresponder_enabled"), do: to_string(form.autoresponder_enabled)
 
+  # A choice a later release stored shows as "omit", which is how this release
+  # treats it, so saving the tab stores `:omit` in its place: the answers stay
+  # out of the mail either way.
   defp stored_value(form, "notify_contents"),
     do: form |> NotificationContents.choice() |> to_string()
 
@@ -1930,21 +1933,31 @@ defmodule KilnCMSWeb.FormBuilderLive do
     default =
       if NotificationContents.include_by_default?(),
         do: gettext("This installation's default (the submitted answers)"),
-        else: gettext("This installation's default (only a link to the entry)")
+        else: gettext("This installation's default (only a link to the form's entries)")
 
     [
       {default, "default"},
       {gettext("The submitted answers"), "include"},
-      {gettext("Only a link to the entry in Kiln"), "omit"}
+      {gettext("Only a link to the form's entries in Kiln"), "omit"}
     ]
   end
 
-  # Whether the confirmation mail copies answers into itself, as saved.
-  defp mails_answers_to_submitter?(%{autoresponder_enabled: true} = form),
-    do:
-      Enum.any?([form.autoresponder_subject, form.autoresponder_body], &((&1 || "") =~ "[field:"))
+  # Whether the choice the select shows leaves the answers out.
+  defp omits_answers?("omit"), do: true
+  defp omits_answers?("default"), do: not NotificationContents.include_by_default?()
+  defp omits_answers?(_choice), do: false
 
-  defp mails_answers_to_submitter?(_form), do: false
+  # Whether the confirmation mail copies answers into itself, as saved. One
+  # goes out only on a form with an email field (`Autoresponder.eligible?/3`).
+  defp mails_answers_to_submitter?(%{autoresponder_enabled: true} = form, fields) do
+    Enum.any?(fields, &(&1.field_type == :email)) and
+      Enum.any?(
+        [form.autoresponder_subject, form.autoresponder_body],
+        &String.contains?(&1 || "", "[field:")
+      )
+  end
+
+  defp mails_answers_to_submitter?(_form, _fields), do: false
 
   defp autoresponder_token_hint(form, fields) do
     Autoresponder.definitions(fields, form.name || "", false)
@@ -3501,14 +3514,25 @@ defmodule KilnCMSWeb.FormBuilderLive do
                 <div id="nf-contents-help" class="mt-1 space-y-1 text-xs text-base-content/70">
                   <p>
                     {gettext(
-                      "Email passes through servers Kiln doesn't control. If this form collects health or other sensitive data, send only a link. That email names your site, not the form, and only an administrator of this site can open the entry."
+                      "Email passes through servers Kiln doesn't control. If this form collects health or other sensitive data, send only a link. That email names your site, not the form, and only an administrator of this site can open the entries."
                     )}
                     <.learn_more
                       id="nf-contents-docs"
                       section="choose-what-the-notification-contains"
                     />
                   </p>
-                  <p :if={mails_answers_to_submitter?(@form)} id="nf-contents-autoresponder">
+                  <p
+                    :if={
+                      omits_answers?(
+                        shown(
+                          @form_draft,
+                          "notify_contents",
+                          stored_value(@form, "notify_contents")
+                        )
+                      ) and mails_answers_to_submitter?(@form, @fields)
+                    }
+                    id="nf-contents-autoresponder"
+                  >
                     {gettext(
                       "This form's confirmation email still sends the visitor the answers its text names with [field:…]. Change that on the Confirmations tab."
                     )}
