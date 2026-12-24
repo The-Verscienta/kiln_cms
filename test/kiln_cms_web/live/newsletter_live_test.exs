@@ -353,6 +353,48 @@ defmodule KilnCMSWeb.NewsletterLiveTest do
   end
 
   # #3008: the list was the newest 100 with no way past them.
+  # #2993: the row buttons follow the actions' own policies. An editor's reads
+  # come back empty, so the page lists no rows for one; what can happen is an
+  # admin losing the site's admin tier while the list is on screen, before their
+  # session is evicted (seeded here, which skips the eviction).
+  describe "subscriber buttons follow the policies" do
+    setup ctx do
+      subscriber!(ctx, "gated@example.com")
+      user = authed_user(:viewer)
+
+      membership =
+        Ash.Seed.seed!(KilnCMS.Accounts.OrgMembership, %{
+          organization_id: ctx.org,
+          user_id: user.id,
+          role: :admin
+        })
+
+      conn = log_in(Phoenix.ConnTest.build_conn(), user)
+      {:ok, view, _html} = live(conn, ~p"/editor/newsletter")
+      %{view: view, membership: membership}
+    end
+
+    test "a site admin is offered both", %{view: view} do
+      html = render_click(view, "more_subscribers", %{})
+
+      assert html =~ "gated@example.com"
+      assert has_element?(view, "button[phx-click='remove_subscriber']")
+      assert has_element?(view, "button[phx-click='confirm_subscriber']")
+    end
+
+    test "below admin, a row still on screen offers neither",
+         %{view: view, membership: membership} do
+      assert has_element?(view, "button[phx-click='remove_subscriber']")
+      Ash.Seed.update!(membership, %{role: :editor})
+
+      html = render_click(view, "more_subscribers", %{})
+
+      assert html =~ "gated@example.com"
+      refute has_element?(view, "button[phx-click='remove_subscriber']")
+      refute has_element?(view, "button[phx-click='confirm_subscriber']")
+    end
+  end
+
   describe "searching and paging the subscriber list" do
     test "shows 50 at a time, and Load more adds the next until there are none",
          %{conn: conn} = ctx do
