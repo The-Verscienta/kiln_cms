@@ -44,6 +44,7 @@ defmodule KilnCMS.Accounts.ConfirmationResend do
   alias AshAuthentication.AddOn.Confirmation
   alias KilnCMS.Accounts
   alias KilnCMS.Accounts.AccountThrottle
+  alias KilnCMS.Accounts.Changes.RefuseClosedConfirmation
   alias KilnCMS.Accounts.Registrations
   alias KilnCMS.Accounts.RestoreHold
   alias KilnCMS.Accounts.User
@@ -76,6 +77,7 @@ defmodule KilnCMS.Accounts.ConfirmationResend do
              | :not_pending
              | :erased
              | :restore_held
+             | :closed
              | :throttled
              | :not_found
              | :send_failed}
@@ -84,7 +86,8 @@ defmodule KilnCMS.Accounts.ConfirmationResend do
          :ok <- unconfirmed(user),
          :ok <- not_erased(user),
          :ok <- not_held(user),
-         :ok <- pending(user) do
+         :ok <- pending(user),
+         :ok <- site_open(user) do
       charge_and_send(user, org_id(org))
     end
   end
@@ -129,6 +132,16 @@ defmodule KilnCMS.Accounts.ConfirmationResend do
       _unreadable ->
         {:error, :not_pending}
     end
+  end
+
+  # A site the account signed up on has closed registration, so the link
+  # could not confirm anything (`Changes.RefuseClosedConfirmation`): no mail,
+  # and no charge to the address's budget. An unreadable setting sends, and
+  # the confirmation itself decides.
+  defp site_open(user) do
+    if RefuseClosedConfirmation.verdict(user.id) == :closed,
+      do: {:error, :closed},
+      else: :ok
   end
 
   defp charge_and_send(user, org_id) do

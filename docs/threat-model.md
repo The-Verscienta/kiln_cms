@@ -3520,6 +3520,130 @@ The how-to is
   on only once every node runs the release
   ([ADR 0024](decisions/0024-a-registration-awaiting-approval-is-a-membership-that-grants-nothing.md#upgrade-notes)).
 
+### A site that closed registration
+
+A site admin can close registration for their own site
+(`KilnCMS.CMS.SiteRegistration` `registration_closed`, off by default). The
+how-to is
+[Close registration on a site](account-administration.md#close-registration-on-a-site),
+and the reasoning is
+[ADR 0122](decisions/0122-a-site-that-closes-registration-also-refuses-to-finish-registrations-in-progress-and-the-site-signed-up-on-decides.md).
+
+- **The action refuses, not the page.** `Changes.RefuseClosedRegistration`
+  on `User.:register_with_password` refuses for the registration's tenant
+  (the host's site, or the default site when there is none), so the
+  LiveView form, the plain POST and a direct call are all refused. Hiding the
+  form (`KilnCMSWeb.AuthOverrides.RegistrationClosed`) and redirecting
+  `/register` (`KilnCMSWeb.SignInLive`) only stop the page offering what
+  cannot work.
+- **Refused before anything is spent or looked up.** The change is declared
+  right after the per-address throttle, in a `before_transaction` hook.
+  Those run in the order they were added and stop at the first error, so on
+  a closed site no human-verification token is spent, no password goes to
+  the breach lookup or is hashed, and the address is never looked up. A
+  known and an unknown address get the same `RegistrationRefused`
+  (`:closed`), no row is written and nobody is mailed: closing a site does
+  not turn its sign-up form into a way to ask who has an account. A refused
+  sign-up runs no bcrypt for either address, so there is no timing
+  difference between them either.
+- **The site's own single sign-on gives nobody a first membership**
+  (`SiteSso.Admission`, rule 6). An unknown address is not provisioned, and
+  an existing account with no row on the site is not given one; both are
+  refused `:registration_closed`, before any write for the first and under
+  the account's lock for the second. The browser is told the site is
+  closed and pointed to an invitation link, in one sentence for an address
+  with an account and one without; it is reached only after the site's
+  provider vouched for the address on a domain the site verified. An
+  existing account that holds an invitation is refused too, and accepts by
+  the link. An account with a row
+  here in any status signs in as before, so closing does not lock members
+  out and does not turn a rejected row into anything else.
+- **A registration in progress cannot finish.** An account that signed up
+  before the site closed and never confirmed its address is refused on the
+  three self-service ways it becomes confirmed
+  (`Changes.RefuseClosedConfirmation`): `:confirm_new_user`,
+  `:reset_password_with_token` on an unconfirmed row, and
+  `:take_over_by_magic_link`, whose failure fails the magic-link sign-in.
+  Otherwise closing would be undone by anyone who registered a pile of
+  addresses the day before. The change attaches nothing to a confirmed row,
+  so a confirmed account's reset and magic link are untouched and a reset is
+  still never refused for a member.
+- **Which site decides: the account's, never the request's.** A confirmation
+  link works on any host of the installation, so the host it is opened on
+  is something the applicant chooses. The sites consulted are those where the
+  account holds a membership its own sign-up wrote and no admin has let in
+  since, read as the system: an active row still `self_registered` (ADR
+  0118), or a `created_account` row that still waits or was turned away. Any
+  one of them closed refuses. A row an admin wrote, approved or changed is
+  that admin's decision about the person, so its site's closure does not
+  reach them, and an account with memberships but no such row is not
+  refused. An account with no memberships at all holds its tier on the
+  default site, so the default site's switch decides for it.
+- **Only the holder of a valid link learns the site is closed.** The hook
+  runs after the action's validations and skips an invalid changeset, so a
+  made-up token, and a confirmation with the wrong password, are answered
+  as on any site. The refusal is told to whoever holds the token (and, for
+  the confirmation link, the password): the applicant, who knows where they
+  signed up.
+- **The other ways onto the site are closed with it.** A paid membership
+  gives no first membership on a closed site: `Billing.Validations.RegistrationApproved`
+  refuses the start (`RegistrationRefused`, `:closed`) for an account that
+  holds no tier there, and `Billing.Entitlements` creates no membership for
+  one, exactly as on a site that requires approval. An account that already
+  holds a tier there may pay. `Changes.RequeueExpiredRegistration` refuses
+  to put a registration the expiry turned away back on a closed site's
+  waiting list. `Accounts.ConfirmationResend.request/2` answers `{:error,
+  :closed}` and mails nothing, so the site's closure is not a reason to
+  keep mailing an address nobody proved they own.
+- **Two doors are left open on purpose.**
+  - *An invitation.* `:register_with_invitation` and
+    `:accept_invitation_with_password` do not check the switch, and
+    `SiteSso.Admission` still provisions an invited address (rule 5). An
+    invitation is an admin's decision about one address, and it is how
+    accounts arrive on a closed site, as on an invite-only deployment.
+    Accepting one over an unconfirmed account confirms it by taking it over.
+  - *The operator's provider.* `:register_with_sso` and `:take_over_by_sso`
+    do not check it either. That provider signs in to the whole
+    installation, not to a site, so no site admin can close it; an account
+    it creates holds no membership on the closed site. It can still confirm,
+    by takeover, an unconfirmed account that signed up there.
+- **It only narrows.** The deployment's `:registration_enabled` is still
+  validated on `:register_with_password`, and the site's switch can refuse
+  where the deployment allows, never the reverse.
+- **Fail-closed.** `RegistrationPolicy.settings/1` and `closed/1` answer
+  `{:error, :unavailable}` for an unreadable row, and every caller that
+  refuses on closed refuses on that: the sign-up and the confirmation with
+  `RegistrationRefused` `:settings_unavailable`, the provider with
+  `:registration_settings_unavailable`; the paid-membership start and the
+  re-queue likewise. So does an unreadable membership
+  list on a confirmation. Nothing is created and a confirmation token is
+  not spent, so the refusal is retryable. Two readers do not refuse: the
+  sign-in page hides the form only on a read that said closed, and the
+  action behind the form still refuses; and the confirmation resend sends on
+  an unreadable setting, leaving the confirmation itself to decide.
+- **Who can close.** Saving the row is the site admin's `OrgSettings` write
+  (a temporary admin included), recorded as `org_setting_changed` with
+  `setting` `site_registration`. Closing is reversible by the same save.
+- **Residuals.** (1) An account that signed up on a site without approval
+  before it closed is already an active *Viewer* there and signs in with its
+  password, confirmed or not. Blocking the confirmation does not sign it
+  out or remove the row; an admin removes it on Team or rejects it on
+  Registrations. (2)
+  `CMS.save_site_registration/2` is an upsert whose omitted switches arrive
+  as their defaults, which for this switch is the open direction. So a save
+  that does not name `registration_closed` reads the stored value and writes
+  it back (`CMS.Changes.KeepRegistrationClosed`), and is refused when that
+  cannot be read; a call from code that leaves it out does not open a
+  closed site. (3) A node on an
+  older release ignores the column: during a rolling deploy, or after a
+  rollback, it takes sign-ups and confirmations on a closed site. Operators
+  have sites close only once every node runs the release. (4) `/account`
+  shows a waiting unconfirmed applicant the resend button and the reset
+  link on a closed site until they use one; both answer with the closed
+  message, and the resend then takes the prompt away. (5) The
+  default site's switch decides for every unconfirmed account that holds no
+  membership at all, whichever site it signed up on.
+
 ### Security posture (`/editor/security-posture`, #2252)
 
 `KilnCMS.Security.Posture`, `KilnCMS.Security.PostureReport`,
@@ -4325,9 +4449,10 @@ was named, never to the person who named it.
 | Magic link request | As password reset (`mail:magic_link`). | same | Same. |
 | Registration (`register_with_password`, form and POST) | **Changed.** A known and a new address both get "Check your email - we have sent instructions for what to do next." and a redirect to `/sign-in`; neither is signed in. A known address creates no row and its owner is mailed a notice. Both pay for exactly one bcrypt hash. A real validation error (a short password) is still shown, alike for both. | `enumeration_registration_test.exs` | Owner-only mail; concurrent race (below). |
 | Registration with self-registration off | A known and an unknown address are refused with the same error, and nobody is mailed. | `enumeration_registration_test.exs` | None. |
+| Registration on a site that closed registration (`SiteRegistration.registration_closed`) | A known and an unknown address are refused with the same error (`RegistrationRefused`, `:closed`) before the address is looked up or a password hashed; the POST redirects both to `/sign-in` with "Registration is closed on this site.", no row is written and nobody is mailed. | `accounts/registration_closed_test.exs`, `registration_closed_test.exs` | None. |
 | Email confirmation link | A made-up token, a used one and one for a deleted account are refused alike; the page the link opens is the same for a real token and a made-up one. | `enumeration_confirmation_test.exs` | None. A token is mailed only to the address it names. |
 | Newsletter subscribe | New, pending, confirmed and unsubscribed addresses get the same page. A malformed address is the one distinct answer and says nothing about anyone. | `enumeration_newsletter_test.exs` | Owner-only mail; pending address can be re-mailed, within a per-address budget (below). |
-| Site SSO (`/editor/site-sso`) | An existing account, an account with access only on another site, an unconfirmed account and an invite-only refusal share one answer; an existing and a new account are both signed in with the same response. Under invite-only, an expired, revoked or other site's invitation, or an `:admin` one whose sender was demoted, is refused as `:registration_disabled`, like no invitation (#2450, `site_sso_invitation_test.exs`). | `enumeration_site_sso_test.exs` | Server logs; `register_with_sso` (below). |
+| Site SSO (`/editor/site-sso`) | An existing account, an account with access only on another site, an unconfirmed account, and an invite-only refusal share one answer; a site that closed registration answers with a sentence of its own, the same for an address with an account and one without (`SiteSsoController.message/1`); an existing and a new account are both signed in with the same response. Under invite-only, an expired, revoked or other site's invitation, or an `:admin` one whose sender was demoted, is refused as `:registration_disabled`, like no invitation (#2450, `site_sso_invitation_test.exs`). | `enumeration_site_sso_test.exs` | Server logs; `register_with_sso` (below). |
 | `register_with_sso` | Covered by the site SSO test: the caller has already proved, at the provider, that they hold the address. Under invite-only, an expired or revoked invitation, an `:admin` one whose sender was demoted and a site admin's invitation get the uninvited address's error (#2450, `sso_invitation_test.exs`). | `enumeration_site_sso_test.exs` | Invite-only refusal (below). |
 | Passkey options and verify | `options` ignores any identifier and offers no credential list. `verify` answers one 401 and one sentence for an unknown credential, one that fails verification, a regressed counter, a malformed payload and a missing challenge. | `enumeration_passkey_test.exs` | An unknown credential skips signature work (below). |
 | API key sign-in | A key that never existed, an expired key and a revoked key are refused with the same status, challenge header and envelope. A key used from outside its own networks (#2494) gets the same status and body as one that never existed. | `enumeration_api_key_test.exs`; `api_key_networks_test.exs` | None. A key is a random secret, not an address. |

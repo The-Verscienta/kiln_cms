@@ -206,7 +206,10 @@ browser, "Remember me", the operator's single sign-on and a site's own.
   [registration approval](account-administration.md#approving-registrations)
   does not hold accounts created through this provider: only password sign-ups
   and, with its own switch, a site's own provider ([below](#per-site-providers))
-  wait for an admin.
+  wait for an admin. A site that
+  [closed registration](account-administration.md#close-registration-on-a-site)
+  does not close this provider either: it signs in to the whole deployment,
+  and an account it creates has no membership on that site.
 - **Invite-only respected.** With `:registration_enabled` false, SSO signs in
   existing accounts only; unknown emails are refused, not auto-provisioned.
   To let a new person in, an admin invites their address: a platform admin
@@ -339,6 +342,18 @@ not trusted for everything it asserts:
   membership here is refused with the "unavailable" message below and creates
   nothing. Details:
   [Hold new single sign-on accounts too](account-administration.md#hold-new-single-sign-on-accounts-too).
+- **A site that closed registration lets in only people who already belong.**
+  With **Close registration on this site** ticked on **Registrations**
+  ([Close registration on a site](account-administration.md#close-registration-on-a-site)),
+  the provider creates no account for a new address and gives an existing
+  account with no membership or registration here none. Both get
+  "Registration is closed on this site, so its single sign-on admits only
+  people who already belong to it. If you were invited, use the link in your
+  invitation email." Anyone with a membership or a registration here, in
+  any state, signs in as before, and an address with no account and a live
+  invitation to this site still gets the invited tier. An existing account
+  you invited is refused the same way until it accepts with the link. The approval switch above then
+  has nothing to act on.
 - **Never a held account.** An account held after a database restore is
   refused until a platform admin approves it. Once the provider has vouched
   for the address, the page says "This account can't sign in until an
@@ -354,7 +369,7 @@ not trusted for everything it asserts:
 
 If the settings can't be read, or the client secret can't be decrypted (after
 a `SECRET_KEY_BASE` rotation — see [secrets-rotation.md](secrets-rotation.md)),
-or a membership would be created and the site's registration setting can't be
+or a membership would be created and the site's registration settings can't be
 read, the sign-in page says "Single sign-on isn't available on this site right
 now. Sign in another way." It never sends
 people to the operator's provider instead.

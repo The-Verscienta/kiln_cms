@@ -7518,6 +7518,11 @@ msgstr "Cerrar la configuración del campo"
 msgid "Close out"
 msgstr "Cerrar"
 
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "Close registration on this site"
+msgstr "Cerrar el registro en este sitio"
+
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #: lib/kiln_cms_web/live/release_live.ex
 #, elixir-autogen, elixir-format
@@ -19174,6 +19179,11 @@ msgstr "No, los editores solo eligen lo que existe"
 msgid "No. %{position} in its list"
 msgstr "N.º %{position} en su lista"
 
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "Nobody can sign up here, and this site's single sign-on lets in only people who already belong to it. Anyone who signed up earlier and hasn't confirmed their email address can no longer confirm it. Invitations still work, and people who already belong keep signing in."
+msgstr "Nadie puede registrarse aquí, y el inicio de sesión único de este sitio solo deja entrar a quienes ya pertenecen a él. Quien se registró antes y no ha confirmado su dirección de correo ya no puede confirmarla. Las invitaciones siguen funcionando, y quienes ya pertenecen al sitio siguen iniciando sesión."
+
 #: lib/kiln_cms_web/live/federation_live.ex
 #, elixir-autogen, elixir-format
 msgid "Nobody follows this site yet."
@@ -22973,6 +22983,42 @@ msgstr "Registro aprobado"
 #, elixir-autogen, elixir-format
 msgid "Registration awaiting approval"
 msgstr "Registro pendiente de aprobación"
+
+#: lib/kiln_cms_web/live/account_live.ex
+#, elixir-autogen, elixir-format
+msgid "Registration is closed on that site, so nobody is being added to its waiting list."
+msgstr "El registro está cerrado en ese sitio, así que no se añade a nadie a su lista de espera."
+
+#: lib/kiln_cms_web/controllers/auth_controller.ex
+#, elixir-autogen, elixir-format
+msgid "Registration is closed on the site this account signed up on, so its email address can't be confirmed. Ask an administrator of the site for an invitation."
+msgstr "El registro está cerrado en el sitio donde se registró esta cuenta, así que su dirección de correo no se puede confirmar. Pide una invitación a un administrador del sitio."
+
+#: lib/kiln_cms_web/live/account_live.ex
+#, elixir-autogen, elixir-format
+msgid "Registration is closed on the site you signed up on, so your email address can't be confirmed. Ask an administrator of the site for an invitation."
+msgstr "El registro está cerrado en el sitio donde te registraste, así que tu dirección de correo no se puede confirmar. Pide una invitación a un administrador del sitio."
+
+#: lib/kiln_cms_web/controllers/site_sso_controller.ex
+#, elixir-autogen, elixir-format
+msgid "Registration is closed on this site, so its single sign-on admits only people who already belong to it. If you were invited, use the link in your invitation email."
+msgstr "El registro está cerrado en este sitio, así que su inicio de sesión único solo admite a quienes ya pertenecen a él. Si te invitaron, usa el enlace del correo de invitación."
+
+#: lib/kiln_cms_web/controllers/billing_controller.ex
+#, elixir-autogen, elixir-format
+msgid "Registration is closed on this site, so you can't join it."
+msgstr "El registro está cerrado en este sitio, así que no puedes unirte."
+
+#: lib/kiln_cms_web/controllers/auth_controller.ex
+#: lib/kiln_cms_web/live/sign_in_live.ex
+#, elixir-autogen, elixir-format
+msgid "Registration is closed on this site."
+msgstr "El registro está cerrado en este sitio."
+
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "Registration is closed, so the two approval switches below have nothing to act on."
+msgstr "El registro está cerrado, así que los dos ajustes de aprobación de abajo no tienen nada sobre lo que actuar."
 
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format

@@ -561,10 +561,31 @@ script; rollback and operator-action fields are written by a person;
 withdrawal is signed; the updater identifies the running version from the
 image and refuses images that are not published releases.
 
+## Progress
+
+- **Stage 1, steps 1, 3 and 4 (2026-12-24).** The claim exists: Sigstore's
+  certificate has a "Deployment Environment" extension
+  (`1.3.6.1.4.1.57264.1.23`) holding the job's environment name, beside the
+  workflow path, the source ref and the commit. An environment's protection
+  rules live in the repository's settings, so a tag pusher cannot grant
+  themselves the claim by editing the workflow. The updater therefore
+  requires three things of a certificate: the release workflow's path, a
+  final version tag as the source ref, and the environment `release`.
+  `release.yml` now runs in that environment and attests build provenance
+  to the pushed digest, and `docs/deploy.md` has the verification command.
+  `gh attestation verify` has no flag for the environment, so the updater
+  reads the extension itself.
+- **Stage 1, step 2, and the environment's rules (2026-12-24).** Both are
+  repository settings, so nothing in the tree shows them. The `release`
+  environment has the owner as required reviewer and deploys only from
+  `v*.*.*` tags. A tag ruleset, "Version tags: admins only", lets only
+  repository admins create, move or delete `refs/tags/v*`. Two limits:
+  admins can bypass the environment's reviewer (as on the `npm` and `hex`
+  environments), and agents still share the owner's admin token, so neither
+  setting separates an agent from the owner yet.
+
 ## Still open
 
-- Which signed claim binds a release to the protected environment or to
-  `main` (stage 1, step 1).
 - Whether the updater's credential is a new API key scope or its own kind.
 - Each managed platform's digest-deploy call.
 
