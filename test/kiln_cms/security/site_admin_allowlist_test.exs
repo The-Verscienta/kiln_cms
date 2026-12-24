@@ -638,7 +638,6 @@ defmodule KilnCMS.Security.SiteAdminAllowlistTest do
 
       assert row.cidrs == [@a]
       assert is_nil(row.pending_at) and is_nil(row.pending_cidrs)
-      _ = :sys.get_state(KilnCMS.Cache.ClusterBust)
       assert {:on, [_]} = AdminAllowlist.policy(site.id)
 
       assert [event] = events(site, :admin_allowlist_confirmed)

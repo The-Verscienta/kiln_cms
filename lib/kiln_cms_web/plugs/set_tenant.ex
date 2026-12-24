@@ -150,6 +150,9 @@ defmodule KilnCMSWeb.Plugs.SetTenant do
 
   @impl true
   def call(conn, _opts) do
+    # Before the lookup, for the cached bodies built from the site it answers.
+    conn = KilnCMSWeb.Tenant.put_resolution_began(conn)
+
     case KilnCMSWeb.Tenant.fetch_org(conn.host) do
       {:ok, org} -> put_tenant(conn, org)
       :error -> reject(conn, :unknown_host)

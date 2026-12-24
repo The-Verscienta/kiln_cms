@@ -171,7 +171,8 @@ defmodule KilnCMSWeb.VersionDiffComponents do
   `preview` is the map the editor builds from `RestoreVersion.preview/3`:
   `:label` (the version), `:version_id`, `:diff` (the current document against
   what the restore will leave; `nil` when the restore would fail), `:definitions`,
-  `:display`, `:dropped` (stored custom keys the restore discards) and `:error`
+  `:display`, `:dropped` (stored custom keys the restore discards), `:left_out`
+  (values it can't bring back, `KilnCMS.CMS.RestoredValues`) and `:error`
   (why it would fail, or `nil`). Confirm is offered only when `:error` is `nil`.
   """
   attr :preview, :map, required: true
@@ -214,6 +215,26 @@ defmodule KilnCMSWeb.VersionDiffComponents do
               class="rounded bg-base-200 px-2 py-0.5 font-mono text-xs"
             >
               {key}
+            </li>
+          </ul>
+        </section>
+
+        <section
+          :if={@preview.left_out != []}
+          id="restore-preview-left-out"
+          class="m-4 rounded border border-warning/40 bg-warning/10 p-3"
+        >
+          <h3 class="text-sm font-medium text-warning-ink">
+            {gettext("These values can't be brought back")}
+          </h3>
+          <p class="mt-1 text-xs text-base-content/70">
+            {gettext(
+              "Everything else in that version is restored. A field left without a value stays blank, even if it is required."
+            )}
+          </p>
+          <ul class="mt-2 list-disc space-y-1 pl-5 text-sm">
+            <li :for={entry <- @preview.left_out} data-left-out={entry.field}>
+              {entry.message}
             </li>
           </ul>
         </section>

@@ -1170,6 +1170,11 @@ defmodule KilnClient do
   restore is itself recorded as a new revision, returned under `"revision"`
   with `"id"`, `"type"`, `"state"` and `"restored_version_id"`.
 
+  A value its field can't hold any more doesn't stop the restore. `"left_out"`
+  lists what did not come back, a map with `"field"`, `"reason"` and
+  `"message"` for each field, and `[]` for none. KilnCMS before 1.19 doesn't
+  send it.
+
   A write landing on the document meanwhile refuses the whole restore with
   `{:error, %KilnClient.Error{reason: :conflict}}`; `KilnClient.Error.current_state/1`
   gives the document's state now. Read it again and retry.
@@ -1348,8 +1353,9 @@ defmodule KilnClient do
 
   A transition from the wrong state is `{:error, %KilnClient.Error{reason:
   :conflict, code: "invalid_state_transition"}}` (the record's actual state
-  via `KilnClient.Error.current_state/1`); a key whose owner lacks the right
-  is `reason: :forbidden`. Returns `{:ok, item}` in its new state.
+  via `KilnClient.Error.current_state/1`), and one that lost a race to another
+  write has `code: "conflict"`; a key whose owner lacks the right is
+  `reason: :forbidden`. Returns `{:ok, item}` in its new state.
   """
   @spec transition(String.t(), String.t(), workflow_verb(), keyword()) ::
           {:ok, item()} | {:error, Error.t()}

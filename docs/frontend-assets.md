@@ -75,6 +75,15 @@ Mix aliases tie it together (the `aliases/0` list in [`mix.exs`](../mix.exs)):
 pulling JS dep changes, run `npm install` in `assets/` (or `mix setup`). Node.js
 is therefore a build-time requirement — see [`AGENTS.md`](https://github.com/The-Verscienta/kiln_cms/blob/main/AGENTS.md).
 
+npm runs no install scripts here: `assets/.npmrc` sets `ignore-scripts=true`,
+so a dependency can't execute code on your machine or in the image build by
+being installed. No package in the lockfile needs one. A test fails when a
+lockfile gains a package that has an install script; if you do need such a
+package, list it in that test
+(`test/scripts/lockfile_discipline_test.exs`) and run its build step by name.
+`pre` and `post` hooks of `npm run` are off too, for the same setting covers
+them.
+
 ## Serving model: one script per page, one CSS bundle, no CDN
 
 The root layout links one digested script and the stylesheet, both with

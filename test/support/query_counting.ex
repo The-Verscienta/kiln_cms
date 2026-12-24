@@ -80,10 +80,11 @@ defmodule KilnCMS.Test.QueryCounting do
   Returns once `KilnCMS.Cache.ClusterBust` has handled every bust sent before
   the call: a `:sys` call is answered after every message ahead of it.
 
-  A writer deletes its keys locally and then broadcasts, and its own node's
-  subscriber deletes them again when the broadcast arrives. Call this between a
-  write and the read that warms a cache, or that second delete can land after
-  the warm-up and make the measured read fill the cache again.
+  A bust skips its own node's subscriber (#3695), but three messages still
+  reach it: a value put everywhere (`broadcast_put/1`), a bust sent inside a
+  transaction, and one whose local delete left no mark. Call this between a
+  write and the read that warms a cache, or such a message can land after the
+  warm-up and make the measured read fill the cache again.
   """
   @spec settle_busts() :: :ok
   def settle_busts do

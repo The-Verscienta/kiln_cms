@@ -1237,7 +1237,8 @@ export class KilnClient {
    * Run a workflow transition: `PATCH /api/json/:plural/:id/<verb>` with the
    * empty resource object the routes take. A transition from the wrong state
    * throws `KilnConflictError` (`code: "invalid_state_transition"`, the actual
-   * state in `currentState`); a key whose owner lacks the right throws
+   * state in `currentState`), and one that lost a race to another write throws
+   * it with `code: "conflict"`; a key whose owner lacks the right throws
    * `KilnAuthError` (403). Resolves to the record in its new state.
    */
   async transition<T extends Item = Item>(

@@ -87,9 +87,18 @@ Every summary line below that was shortened links to its own entry there.
 - **Upgrade with your media volumes mounted; a media volume that every deploy empties must become one that lasts, or uploads fail after each deploy.**
   With your own Oban `queues:` list, `media_maintenance` must be in it. One migration, which only adds a table.
   ([#4024](https://github.com/The-Verscienta/kiln_cms/issues/4024) · [long form](docs/changelog/unreleased.md#media-storage-markers-upgrade))
+- **Check API clients that treat not-found on a write as "gone".**
+  A content update or workflow call that loses a race now answers `409` `conflict` (GraphQL code `conflict`): read the record again and retry.
+  ([#4030](https://github.com/The-Verscienta/kiln_cms/issues/4030) · [long form](docs/changelog/unreleased.md#api-write-conflict-upgrade))
+- **An overlay with its own dependencies needs an up-to-date `config/project.lock` to build its image.**
+  If you ship `config/project_deps.exs`, run `mix deps.get` in the core checkout and commit the lock before you rebuild.
+  ([#3910](https://github.com/The-Verscienta/kiln_cms/issues/3910) · [long form](docs/changelog/unreleased.md#project-lock-check-upgrade))
 - **Run `mix ash.migrate` (`site_registration.registration_closed`, `NOT NULL DEFAULT false`). Close registration on a site only once every node runs this release.**
   An older node ignores the switch and still takes sign-ups there, so a rollback reopens every closed site.
   ([long form](docs/changelog/unreleased.md#site-registration-closed-upgrade))
+- **Building Kiln yourself now needs Elixir 1.20.5 on OTP 29.2.1.**
+  The Dockerfile brings its own, so an image build needs nothing. An overlay that builds from source should move its `.tool-versions` too. No migration.
+  ([long form](docs/changelog/unreleased.md#toolchain-otp-29-2-upgrade))
 
 ### Added
 
@@ -105,6 +114,9 @@ Every summary line below that was shortened links to its own entry there.
 - **Push notifications can say nothing about what happened: `KILN_PUSH_PAYLOAD=minimal` sends the same line for every event and opens the inbox.**
   Unless `KILN_CRYPTO_PROFILE=pq_required` is set, they go on naming the event and the content type.
   ([#3825](https://github.com/The-Verscienta/kiln_cms/issues/3825) · [long form](docs/changelog/unreleased.md#minimal-push-payloads))
+- **The inbox says when you have unread notifications on your other sites, such as "3 unread on Clinic B", with a link to that site's inbox.**
+  For editors and admins of several sites. Without `KILN_CONSOLE_HOST` it doesn't say which site or how many.
+  ([#3825](https://github.com/The-Verscienta/kiln_cms/issues/3825) · [long form](docs/changelog/unreleased.md#inbox-other-sites))
 - **Mail about reviews, publishing, comments and tasks can leave out titles, names and comments: `KILN_WORKFLOW_MAIL_CONTENTS=minimal` sends only a link to Kiln.**
   Unless `KILN_CRYPTO_PROFILE=pq_required` is set, this mail stays as it was.
   ([long form](docs/changelog/unreleased.md#minimal-workflow-mail))
@@ -124,9 +136,13 @@ Every summary line below that was shortened links to its own entry there.
   ([long form](docs/changelog/unreleased.md#site-registration-closed))
 - **The security log records who downloaded form entries, a governance trail or the content health list.**
   ([#3816](https://github.com/The-Verscienta/kiln_cms/issues/3816) · [long form](docs/changelog/unreleased.md#form-entry-and-governance-export-events))
+- **The personal-data export names the custom role on each site membership.**
+  ([#3033](https://github.com/The-Verscienta/kiln_cms/issues/3033) · [long form](docs/changelog/unreleased.md#data-export-custom-role))
 
 ### Changed
 
+- **The release image runs OTP 29.2.1 and Elixir 1.20.5, which carry upstream security fixes, on Debian packages from 2026-12-18.**
+  ([long form](docs/changelog/unreleased.md#toolchain-otp-29-2))
 - **Crawler verification counts an answered reverse (PTR) lookup as the DNS resolver working.**
   With the smart 404 guard on, more unproven crawler claims can count during a partial DNS failure.
   ([#2840](https://github.com/The-Verscienta/kiln_cms/issues/2840) · [long form](docs/changelog/unreleased.md#crawler-resolver-health))
@@ -162,6 +178,12 @@ Every summary line below that was shortened links to its own entry there.
 - **An edit after which a backup plugin can't tell where its destination writes is refused.**
   Add a new destination instead.
   ([#3864](https://github.com/The-Verscienta/kiln_cms/issues/3864) · [long form](docs/changelog/unreleased.md#plugin-location-untold-edit))
+- **A JSON:API or GraphQL content write that loses a race to another write answers `409` / `conflict` instead of not-found.**
+  The error carries the record's current version and state. A trashed record is still not-found.
+  ([#4030](https://github.com/The-Verscienta/kiln_cms/issues/4030) · [long form](docs/changelog/unreleased.md#api-write-conflict))
+- **Restoring a version brings back everything it can and lists what it left out.**
+  Before, one value a field could no longer hold refused the whole restore. The API's restore answers `200` with a `left_out` list, which scripts should check.
+  ([#3995](https://github.com/The-Verscienta/kiln_cms/issues/3995) · [long form](docs/changelog/unreleased.md#restore-leaves-out))
 
 ### Fixed
 
@@ -292,6 +314,20 @@ Every summary line below that was shortened links to its own entry there.
 - **Workflow and task mail for a site other than the default one links to that site's console.**
   Its links opened the default site's console, where the document isn't. The default site's links are unchanged.
   ([long form](docs/changelog/unreleased.md#site-mail-links))
+- **A page or setting read just after a save is cached the first time.**
+  The node that made the save cleared its cache twice, and the second clear threw away what had just been read.
+  ([#3695](https://github.com/The-Verscienta/kiln_cms/issues/3695) · [long form](docs/changelog/unreleased.md#own-cache-bust))
+- **Refused payment webhooks are logged when the billing keys can't be read, and Disconnect is offered then.**
+  ([#4035](https://github.com/The-Verscienta/kiln_cms/issues/4035) · [long form](docs/changelog/unreleased.md#billing-webhook-unreadable-keys))
+- **Restoring a version no longer drops unsaved text and settings.**
+  Waiting text is saved to the history first. If the version would change settings while yours are unsaved, the editor asks you to save them.
+  ([#3969](https://github.com/The-Verscienta/kiln_cms/issues/3969) · [long form](docs/changelog/unreleased.md#restore-keeps-unsaved))
+
+### Security
+
+- **A release image isn't published while its dependency audit fails, and the audit runs every night.**
+  It covers every Mix and npm lockfile; npm install scripts are off, and every GitHub Action is pinned to a commit.
+  ([#3908](https://github.com/The-Verscienta/kiln_cms/issues/3908) · [#3910](https://github.com/The-Verscienta/kiln_cms/issues/3910) · [#3911](https://github.com/The-Verscienta/kiln_cms/issues/3911) · [long form](docs/changelog/unreleased.md#dependency-audit-release-gate))
 
 ## [1.18.1] - 2026-12-23
 

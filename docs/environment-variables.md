@@ -806,7 +806,13 @@ device. Notifications never carry draft content; see
   every event and site, in the installation's default language. Choose it
   where a content type's name alone says too much. It doesn't say which
   site it is about: tapping it opens the inbox of the site the device
-  subscribed on, which shows only that site's items.
+  subscribed on, which lists only that site's items. For someone who is an
+  editor or admin of several sites, that inbox also says where else they have
+  unread notifications ("3 unread on Clinic B"), with a link to that site's
+  inbox. If `KILN_CONSOLE_HOST` is unset it says only that another site has
+  some, not which one or how many. A platform admin is told only about sites
+  they are a member of. If Kiln is already open on the device, tapping the
+  notification only brings it to the front: open the inbox from there.
 
 | Variable | Default | Purpose | Where it's read |
 |----------|---------|---------|-----------------|

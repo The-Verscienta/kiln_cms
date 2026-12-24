@@ -167,8 +167,8 @@ metric "headless API p95 under 50 ms" (#1546).
     every content-cache fill stores through `KilnCMS.Cache.FillGuard`: each clear (one key,
     a prefix, or the whole cache, on the saving node and on every node that receives a
     cluster message) leaves a mark, and a fill that began before a mark is served once and
-    not stored. Expect one extra miss right after a save, and
-    `kiln_cms.cache.fill_discarded.count` with `cache="kiln_cms_content_cache"` rising with
+    not stored. Expect
+    `kiln_cms.cache.fill_discarded.count` with `cache="kiln_cms_content_cache"` to rise with
     your write rate. If the mark store is unavailable, content fills go uncached and read
     the database until it is back; they are never served stale.
   - A fire evicts the document's artifact on every other node, and an unpublish or purge

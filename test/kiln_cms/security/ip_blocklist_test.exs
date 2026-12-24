@@ -183,8 +183,6 @@ defmodule KilnCMS.Security.IpBlocklistTest do
   describe "the cache" do
     test "a warm check runs no database query" do
       add!("203.0.113.9")
-      # The rule's bust reaches this node twice; `warm_up/1` lets the second
-      # land before the warm-up, not after it.
       QueryCounting.warm_up(fn -> assert IpBlocklist.blocked?(org_id(), {203, 0, 113, 9}) end)
 
       {_, queries} =
@@ -218,9 +216,6 @@ defmodule KilnCMS.Security.IpBlocklistTest do
 
     test "the entry has a TTL, the backstop for a row removed by hand" do
       add!("203.0.113.9")
-      # The rule's bust reaches this node twice, and a fill that begins
-      # before the second is (rightly) not stored: let it land first.
-      _ = :sys.get_state(KilnCMS.Cache.ClusterBust)
       assert IpBlocklist.blocked?(org_id(), {203, 0, 113, 9})
 
       assert {:ok, ttl} = Cachex.ttl(IpBlocklist.cache_name(), "rules:#{org_id()}")
@@ -231,9 +226,7 @@ defmodule KilnCMS.Security.IpBlocklistTest do
   # #2972: a fill whose read ran before a write committed must not store the
   # list it read after that write's bust. The fill runs in a task; a telemetry
   # handler holds it, in that task, right after its read of the rules returns
-  # and before it stores. The test writes and lets the bust run on both ends
-  # (the local delete and this node's own `ClusterBust` subscriber), then
-  # releases the fill.
+  # and before it stores. The test writes, which busts, then releases the fill.
   describe "a fill that read before a write's bust" do
     setup do
       start_supervised!({Latch, name: @fill_latch, listener: self()})
@@ -257,8 +250,6 @@ defmodule KilnCMS.Security.IpBlocklistTest do
       task
     end
 
-    defp flush_busts, do: _ = :sys.get_state(KilnCMS.Cache.ClusterBust)
-
     defp release_and_await(task) do
       assert [_fill] = Latch.release_all(@fill_latch)
       result = Task.await(task, 5_000)
@@ -272,7 +263,6 @@ defmodule KilnCMS.Security.IpBlocklistTest do
       task = start_held_check({203, 0, 113, 9})
 
       add!("203.0.113.9")
-      flush_busts()
 
       # The check that read before the commit answers from what it read...
       refute release_and_await(task)
@@ -283,11 +273,9 @@ defmodule KilnCMS.Security.IpBlocklistTest do
 
     test "a rule removed meanwhile stops matching on the next check" do
       rule = add!("203.0.113.9")
-      flush_busts()
       task = start_held_check({203, 0, 113, 9})
 
       CMS.destroy_ip_block_rule!(rule, actor: admin(), tenant: org_id())
-      flush_busts()
 
       assert release_and_await(task)
       assert {:ok, nil} = cached()
@@ -305,7 +293,8 @@ defmodule KilnCMS.Security.IpBlocklistTest do
         {:bust_cache_keys, IpBlocklist.cache_name(), ["rules:#{org_id()}"]}
       )
 
-      flush_busts()
+      # The subscriber answers a call after every message ahead of it.
+      _ = :sys.get_state(KilnCMS.Cache.ClusterBust)
 
       refute release_and_await(task)
       assert {:ok, nil} = cached()

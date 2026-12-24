@@ -872,6 +872,13 @@ msgid_plural "%{count} unknown"
 msgstr[0] "%{count} desconocida"
 msgstr[1] "%{count} desconocidas"
 
+#: lib/kiln_cms_web/live/inbox_live.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} unread on %{site}"
+msgid_plural "%{count} unread on %{site}"
+msgstr[0] "%{count} sin leer en %{site}"
+msgstr[1] "%{count} sin leer en %{site}"
+
 #: lib/kiln_cms_web/live/notification_bell.ex
 #, elixir-autogen, elixir-format
 msgid "%{count} unread platform alert"
@@ -6708,6 +6715,7 @@ msgstr "Categorías"
 #: lib/kiln_cms_web/components/content_editor/reference_picker.ex
 #: lib/kiln_cms_web/components/field_selection_components.ex
 #: lib/kiln_cms_web/components/version_diff_components.ex
+#: lib/kiln_cms_web/live/content_editor_live.ex
 #: lib/kiln_cms_web/live/editor_live.ex
 #: lib/kiln_cms_web/live/search_palette_live.ex
 #, elixir-autogen, elixir-format
@@ -10609,8 +10617,8 @@ msgstr "Desconectar %{title}"
 
 #: lib/kiln_cms_web/live/billing_live.ex
 #, elixir-autogen, elixir-format
-msgid "Disconnect the payment provider? No new memberships can be sold until you reconnect."
-msgstr "¿Desconectar el proveedor de pagos? No se podrán vender nuevas suscripciones hasta que vuelva a conectarlo."
+msgid "Disconnect the payment provider? No new memberships can be sold until you reconnect. The stored keys are deleted for good."
+msgstr "¿Desconectar el proveedor de pagos? No se podrán vender nuevas suscripciones hasta que vuelva a conectarlo. Las claves almacenadas se eliminan de forma definitiva."
 
 #: lib/kiln_cms_web/components/content_editor/reverse_field.ex
 #, elixir-autogen, elixir-format
@@ -12474,6 +12482,11 @@ msgstr "Todo"
 msgid "Everything a content team needs"
 msgstr "Todo lo que necesita un equipo de contenido"
 
+#: lib/kiln_cms_web/components/version_diff_components.ex
+#, elixir-autogen, elixir-format
+msgid "Everything else in that version is restored. A field left without a value stays blank, even if it is required."
+msgstr "Todo lo demás de esa versión se restaura. Un campo que se queda sin valor permanece vacío, aunque sea obligatorio."
+
 #: lib/kiln_cms_web/live/governance_live.ex
 #, elixir-autogen, elixir-format
 msgid "Everything with a cadence is inside it."
@@ -12819,6 +12832,7 @@ msgstr "Favicon"
 #: lib/kiln_cms_web/components/content_editor/inspector_components.ex
 #: lib/kiln_cms_web/components/content_editor/media_picker_components.ex
 #: lib/kiln_cms_web/components/version_diff_components.ex
+#: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format
 msgid "Featured image"
 msgstr "Imagen destacada"
@@ -15509,6 +15523,11 @@ msgstr "Responde 404 hasta que se defina un contacto abajo. Añada al menos un c
 #, elixir-autogen, elixir-format
 msgid "It can go to the trash, but can't be deleted for good while anything still links to it."
 msgstr "Puede ir a la papelera, pero no se puede eliminar definitivamente mientras algo lo siga enlazando."
+
+#: lib/kiln_cms_web/live/content_editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "It is in “%{field}”."
+msgstr "Está en «%{field}»."
 
 #: lib/kiln_cms_web/controllers/page_html.ex
 #, elixir-autogen, elixir-format
@@ -23268,15 +23287,15 @@ msgid "Reload"
 msgstr "Recargar"
 
 #: lib/kiln_cms_web/live/content_editor_live.ex
-#, elixir-autogen, elixir-format
-msgid "Reload and discard your unsaved changes?"
-msgstr "¿Recargar y descartar sus cambios sin guardar?"
-
-#: lib/kiln_cms_web/live/content_editor_live.ex
 #: lib/kiln_cms_web/live/in_context_edit_live.ex
 #, elixir-autogen, elixir-format
 msgid "Reload latest"
 msgstr "Recargar la última versión"
+
+#: lib/kiln_cms_web/live/content_editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "Reload the latest version? Unsaved changes to this document are discarded. Unsaved changes to related records are kept."
+msgstr "¿Recargar la última versión? Los cambios sin guardar de este documento se descartan. Los cambios sin guardar de los registros relacionados se conservan."
 
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format
@@ -24113,6 +24132,13 @@ msgstr "Se restauró %{name}."
 #, elixir-autogen, elixir-format
 msgid "Restored from the trash"
 msgstr "Restaurado desde la papelera"
+
+#: lib/kiln_cms_web/live/content_editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "Restored that version, without %{count} field's value: %{names}."
+msgid_plural "Restored that version, without the values of %{count} fields: %{names}."
+msgstr[0] "Se restauró esa versión, sin el valor de %{count} campo: %{names}."
+msgstr[1] "Se restauró esa versión, sin los valores de %{count} campos: %{names}."
 
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format
@@ -27426,6 +27452,11 @@ msgstr "Otra persona guardó cambios en este contenido. El guardado está en pau
 msgid "Someone else saved this page. Duplicating copies their version, not what you see. Continue?"
 msgstr "Otra persona guardó esta página. Al duplicar se copiará su versión, no lo que ves. ¿Continuar?"
 
+#: lib/kiln_cms_web/live/content_editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "Someone else's changes were just loaded. Check them, then restore again."
+msgstr "Se acaban de cargar los cambios de otra persona. Revísalos y vuelve a restaurar."
+
 #: lib/kiln_cms_web/live/content_editor/markdown_mode.ex
 #, elixir-autogen, elixir-format
 msgid "Someone is editing a block right now. Try the Markdown view again once they're done."
@@ -29200,6 +29231,11 @@ msgstr "Ese nivel ya no existe."
 msgid "That version changed since the preview. Review it again."
 msgstr "Esa versión ha cambiado desde la vista previa. Revísala de nuevo."
 
+#: lib/kiln_cms_web/live/content_editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "That version is no longer in the history: a newer autosave replaced it. Pick a version from the updated list."
+msgstr "Esa versión ya no está en el historial: un autoguardado más reciente la sustituyó. Elige una versión de la lista actualizada."
+
 #: lib/kiln_cms_web/components/version_diff_components.ex
 #, elixir-autogen, elixir-format
 msgid "That version stored a value for each of these, but no field definition declares it any more."
@@ -29209,6 +29245,11 @@ msgstr "Esa versión guardaba un valor para cada uno de ellos, pero ninguna defi
 #, elixir-autogen, elixir-format
 msgid "That version wasn't restored. It would remove a related record with unsaved changes from %{fields}. Save or discard those changes, then restore again."
 msgstr "Esa versión no se restauró. Quitaría de %{fields} un registro relacionado con cambios sin guardar. Guarde o descarte esos cambios y vuelva a restaurar."
+
+#: lib/kiln_cms_web/live/content_editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "That version would change settings, and you have settings that aren't saved. Save them first, then restore again."
+msgstr "Esa versión cambiaría ajustes y tienes ajustes sin guardar. Guárdalos primero y vuelve a restaurar."
 
 #: lib/kiln_cms_web/live/organize_live.ex
 #, elixir-autogen, elixir-format
@@ -31232,6 +31273,11 @@ msgstr "Estos nombres guardados no coinciden con ningún tipo de contenido de aq
 #, elixir-autogen, elixir-format
 msgid "These two versions are identical."
 msgstr "Estas dos versiones son idénticas."
+
+#: lib/kiln_cms_web/components/version_diff_components.ex
+#, elixir-autogen, elixir-format
+msgid "These values can't be brought back"
+msgstr "Estos valores no se pueden recuperar"
 
 #: lib/kiln_cms_web/live/organize_live.ex
 #, elixir-autogen, elixir-format
@@ -34116,8 +34162,8 @@ msgstr "Valor con una etiqueta"
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
-msgid "Values saved on a document can still be looked up in its version history; values only in unpublished changes can't. Older versions that hold a removed value can't be restored."
-msgstr "Los valores guardados en un documento se pueden seguir consultando en su historial de versiones; los que solo están en cambios sin publicar, no. Las versiones anteriores que contienen un valor eliminado no se pueden restaurar."
+msgid "Values saved on a document can still be looked up in its version history; values only in unpublished changes can't. Restoring an older version leaves a removed value out, and says so."
+msgstr "Los valores guardados en un documento se pueden seguir consultando en su historial de versiones; los que solo están en cambios sin publicar, no. Al restaurar una versión anterior se omite el valor eliminado, y se indica."
 
 #: lib/kiln_cms_web/live/experiment_live.ex
 #, elixir-autogen, elixir-format
@@ -35357,6 +35403,11 @@ msgstr "Ya tienes esta membresía."
 
 #: lib/kiln_cms_web/live/inbox_live.ex
 #, elixir-autogen, elixir-format
+msgid "You are all caught up on this site."
+msgstr "Estás al día en este sitio."
+
+#: lib/kiln_cms_web/live/inbox_live.ex
+#, elixir-autogen, elixir-format
 msgid "You are all caught up."
 msgstr "Estás al día."
 
@@ -35808,6 +35859,11 @@ msgstr "Tienes tareas abiertas en Kiln"
 #, elixir-autogen, elixir-format
 msgid "You have tasks that are due soon or overdue."
 msgstr "Tienes tareas que vencen pronto o están atrasadas."
+
+#: lib/kiln_cms_web/live/inbox_live.ex
+#, elixir-autogen, elixir-format
+msgid "You have unread notifications on another of your sites. Open that site's inbox to read them."
+msgstr "Tienes notificaciones sin leer en otro de tus sitios. Abre la bandeja de entrada de ese sitio para leerlas."
 
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #: lib/kiln_cms_web/live/form_builder_live.ex

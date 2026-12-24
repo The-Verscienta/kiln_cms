@@ -59,9 +59,29 @@ carries the reasoning.
 
 - **Upgrade with your media volumes mounted (#4024).** Within an hour Kiln marks them, and from then on refuses uploads while one is away. If a deploy empties your media volume each time (a Kubernetes `emptyDir`, a tmpfs, an anonymous Docker volume), move media to a volume that lasts, or uploads fail after each deploy. On S3, keep lifecycle rules from expiring `kiln-store-marker` in the private bucket. When you move to another bucket, turn the held-upload reaper off from before the first sync until after the last one ([Bucket markers](../media-pipeline.md#bucket-markers)). A deployment with its own `queues:` list needs `media_maintenance`, which now also runs the held-upload reaper.
 
+<a id="api-write-conflict-upgrade"></a>
+
+- **Check API clients that treat not-found on a write as "gone" (#4030).** If a client deletes its copy, or creates the record again, when an update answers `404` / `not_found`, a lost race no longer lands there. Handle `409` / `conflict` as "read the record again and retry". With `Idempotency-Key`, JSON:API runs the same key again, because a 409 is not stored. GraphQL needs a new key, because its conflict is an HTTP 200, which is stored and replayed.
+
+<a id="project-lock-check-upgrade"></a>
+
+- **An overlay with its own dependencies needs an up-to-date `config/project.lock` to build its image (#3910).** The image build now runs `mix deps.get --check-locked`, so it fails with "Your mix.lock is out of date" instead of choosing versions during the build. If you ship `config/project_deps.exs`, run `mix deps.get` in the core checkout and commit `config/project.lock` in your overlay before you rebuild. A build with a `project_deps.exs` and no `project.lock` still resolves versions as before. Without a `project_deps.exs` there is nothing to do, unless you changed the core's `mix.exs` without its lock.
+
 <a id="site-registration-closed-upgrade"></a>
 
 - **Run `mix ash.migrate` (`site_registration.registration_closed`, `NOT NULL DEFAULT false`), and have site admins close registration only once every node runs this release.** The migration only adds the column, and nothing changes for any site until an admin ticks **Close registration on this site** on **Registrations**. An older node does not read the column, so during a rolling deploy it still takes sign-ups on a closed site, still gives first memberships through the site's own single sign-on, and still confirms accounts that signed up earlier. Rolling back is safe for the data: the older release ignores the column. It also reopens every site that was closed, for as long as it runs. A site that must stay closed across a rollback needs the deployment-wide switch (`config :kiln_cms, :registration_enabled, false`, a rebuild) until you upgrade again.
+
+<a id="toolchain-otp-29-2-upgrade"></a>
+
+- **Building Kiln yourself now needs Elixir 1.20.5 on OTP 29.2.1**, up from
+  1.20.4 on 29.1.1. `.tool-versions` has the exact pair. If you run the release
+  image, or build it from the Dockerfile, there is nothing to install. An
+  overlay that builds Kiln from source should move its own `.tool-versions` to
+  match. There is no migration, and rolling back needs no extra step.
+
+  An SFTP backup destination may notice one thing: OTP's SSH client now decodes
+  host keys and signatures more strictly, as OpenSSH does. A server that sends a
+  malformed one is refused.
 
 ## Added
 
@@ -102,10 +122,18 @@ carries the reasoning.
   - **`full`** is what Kiln sent before: what happened, the content type's name, a link to a filtered list and the site's icon.
   - **Unset,** it is `minimal` under `KILN_CRYPTO_PROFILE=pq_required` and `full` otherwise. Any other value stops boot.
   - **When it applies.** The setting is read when a push is sent, so pushes that are queued or retrying follow it.
-  - **Several sites.** A notification doesn't say which site it is about, and tapping it opens the inbox of the site the device subscribed on. Each site's inbox shows only its own.
+  - **Several sites.** A notification doesn't say which site it is about, and tapping it opens the inbox of the site the device subscribed on. Each site's inbox lists only its own, and [says where else you have unread notifications](#inbox-other-sites).
   - **What still shows.** The push service still sees which server sent the push, to which device and when.
   - **For developers.** `KilnCMS.Push.Payload` decides, and `KilnCMS.Push.Worker` asks it just before encrypting. The service worker reads a new `renotify` key.
   - Upgrading: [the upgrade note](#minimal-push-payloads-upgrade).
+
+<a id="inbox-other-sites"></a>
+
+- **The inbox says when you have unread notifications on your other sites (#3825).** A push reaches all your devices whichever site it is about, and with `KILN_PUSH_PAYLOAD=minimal` it opens the inbox of the site the device subscribed on, which could be empty with no hint where to look. For example, `/editor/inbox` now shows "3 unread on Clinic B", with a link to that site's unread inbox.
+  - **Which sites.** Those you are an editor or admin of now, through a membership of the site. A site you were removed from isn't listed, even if notifications are still stored there. A platform admin is told only about sites they are a member of.
+  - **Without `KILN_CONSOLE_HOST`,** when there are several organizations, the inbox says only that another of your sites has unread notifications, not which or how many. The console then shares an address with the sites, and script that a site's admin adds could read it.
+  - **Only on the inbox.** The bell and its number still count the current site. If Kiln is already open on the device, tapping a push only brings it to the front, so open the inbox yourself.
+  - No migration and no new setting.
 
 <a id="minimal-workflow-mail"></a>
 
@@ -164,7 +192,27 @@ carries the reasoning.
   - **Governance trail exported** (`governance_exported`): who, the content item and the format, for a JSON or CSV trail. A download of the content health list is recorded with the number of items.
   - Never what a file said. Refused downloads and `HEAD` requests record nothing. Neither raises a security alert. No migration. After a rollback, the older release lists the new events as "Unrecognized event". See [The security log](../security-events.md#what-is-recorded).
 
+<a id="data-export-custom-role"></a>
+
+- **The personal-data export names the custom role on each site membership (#3033).** Each entry under `site_memberships` in **Export my data** has a new `custom_role`: the role's name, or `null` when the membership has none. The role's description and grants are not included. People still can't read roles; the export reads only the names of the roles on the person's own memberships. See *Access / portability* in [data-flows.md](../data-flows.md).
+
 ## Changed
+
+<a id="toolchain-otp-29-2"></a>
+
+- **The release image runs OTP 29.2.1 and Elixir 1.20.5**, up from 29.1.1 and
+  1.20.4, and CI tests on the same pair. Both carry upstream security fixes;
+  see the [OTP 29.2 notes](https://github.com/erlang/otp/releases/tag/OTP-29.2)
+  and the [Elixir 1.20.5 changelog](https://github.com/elixir-lang/elixir/blob/v1.20.5/CHANGELOG.md).
+  The builder and runner bases move to Debian's trixie-20261218.
+
+  OTP 29.2 can also derive an ML-DSA public key from its 32-byte seed, which
+  29.1.1 could not. Post-quantum signing keys
+  ([#3828](https://github.com/The-Verscienta/kiln_cms/issues/3828)) need that;
+  nothing in Kiln signs with one yet.
+
+  `:httpc` still caps response headers at 10240 bytes in 29.2.1, so the
+  build-time patch for GitHub's release downloads stays.
 
 <a id="crawler-resolver-health"></a>
 
@@ -226,6 +274,18 @@ carries the reasoning.
 <a id="plugin-location-untold-edit"></a>
 
 - **An edit after which a backup plugin can't tell where its destination writes is refused (#3864).** Blanking a setting the plugin needed used to turn off the rule that a destination can't be moved. A destination whose saved settings already don't tell can still be edited.
+
+<a id="api-write-conflict"></a>
+
+- **A JSON:API or GraphQL write that loses a race to another write answers a conflict instead of not-found (#4030).** The server reads a record and then writes it. When someone saved, published, unpublished or archived it in between, nothing was written, but the client got a `404` `not_found` for a record that was still there. JSON:API now answers `409` with code `conflict`, and GraphQL an error with that code. `meta` (or `vars`) holds the record's current `etag`, `lock_version`, `state` and `current_state`.
+  - It covers updates and the submit, return, publish and unpublish calls of every content type. A publish that meets a mere save still succeeds.
+  - A record that was trashed or deleted meanwhile, or that the caller can no longer read, is still not-found. A failed `If-Match` or `expectedLockVersion` is still `precondition_failed`.
+  - GraphQL's `add*References`, `remove*References` and `move*Reference` answered `invalid_state_transition` in this case. They now answer `conflict` or `not_found` too.
+  - An overlay's own API-routed action keeps answering not-found unless it declares `KilnCMS.CMS.Changes.ReportWriteConflict` ([overlay contract](../overlay-contract.md)).
+
+<a id="restore-leaves-out"></a>
+
+- **Restoring a version brings back everything it can and lists what it left out (#3995).** One value a field could no longer hold used to refuse the whole restore. The value is now converted where changing the field's type would convert it, and left out otherwise; the rest is restored. The preview lists what can't come back and why, under *These values can't be brought back*, and the message after the restore names the fields. This covers options since removed, media, documents and people that no longer exist, unique values another record has taken, and a category or featured image that is gone. In a list or a group only the part that doesn't fit is missing. A required field can be blank after a restore; the next save asks for it. **Publish changes** still refuses such a value. `POST /api/content/:type/:id/revisions/:version_id/restore` answers with `left_out`, one entry per field with `field`, `reason` and `message`, and `[]` when everything came back. A release rollback lands the same way and logs the fields it left out.
 
 ## Fixed
 
@@ -477,3 +537,29 @@ carries the reasoning.
   - **When it applies.** The link is built when a mail is sent, so queued and retrying mail gets the right one. If the site can't be read then, the job fails and is retried. Mail already sent keeps its old link.
   - **For developers.** `KilnCMS.Notifications.Link.editor_url` now takes the organization as its fourth argument, `nil` for the default site, and the two- and three-argument forms are gone. `Link.site_url/2` builds the URL of any console path on a site's console.
   - No migration, no setting.
+
+<a id="own-cache-bust"></a>
+
+- **A page or setting read just after a save is cached the first time (#3695).** A save clears its cached values on its own node and tells the other nodes to do the same. The message also came back to the node that sent it, which cleared them again a moment later and refused to store anything read in between, so the next request read the database once more. That node now ignores its own message. It still acts on it if the first clear ran inside a transaction or couldn't be recorded. Other nodes behave as before, and a cluster can run old and new releases together.
+  - **Old addresses.** A sitemap, news sitemap, feed, calendar or `llms.txt` requested while a site's slug or domain was being changed could be cached with the old address for up to five minutes. It is now served once and not stored.
+  - **Metrics.** Expect `kiln_cms.cache.fill_discarded.count` with `reason="busted"` to drop on nodes that take writes.
+
+<a id="billing-webhook-unreadable-keys"></a>
+
+- **Refused payment webhooks are logged when the billing keys can't be read, and Disconnect is offered then (#4035).** When a billing secret was set up but unreadable, for example after a `SECRET_KEY_BASE` change or with a variable gone, the webhook endpoint answered the provider `404` and logged nothing. It still answers `404`, and now logs a warning that names the secret and the reason, never the key: when the reason changes, then about once a day per node. The billing sweep's warning (#3992) is limited separately, so requests to the public endpoint can't silence it. On `/editor/billing`, **Disconnect** was hidden unless both secrets could be read; it now shows whenever either is set up. It also clears a secret another admin stored after the page was opened, which used to stay in place. Disconnect deletes the stored secrets for good, so after a `SECRET_KEY_BASE` change follow the [rotation procedure](../secrets-rotation.md#secret_key_base) instead. See [When the reconcile cannot read its credentials](../memberships.md#when-the-reconcile-cannot-read-its-credentials).
+
+<a id="restore-keeps-unsaved"></a>
+
+- **Restoring a version no longer drops unsaved text and settings (#3969).** The editor saves text that is waiting for autosave before it shows the preview, and again before it restores, so the text is in the history. If it can't be saved, nothing is restored. Unsaved settings on a live document stay on screen, unless the version would change settings: the editor then asks you to save them first. **Reload latest** now says that unsaved changes to related records are kept, and the message about a related record that couldn't be saved names the field it is in.
+
+## Security
+
+<a id="dependency-audit-release-gate"></a>
+
+- **A release image isn't published while its dependency audit fails, and the audit runs every night (#3908, #3910, #3911).** The audit ran only when someone pushed, and nothing stopped a release while it was red.
+  - **Coverage.** Every `mix.lock` in the repository is checked against two advisory databases, and every `package-lock.json` with `npm audit` for high and critical advisories. Before, two of the five Mix lockfiles were checked and no npm one.
+  - **Nightly.** A run on `main` keeps one issue open while the audit fails and closes it when it passes.
+  - **Releases.** The release workflow audits the root `mix.lock` and the production dependencies in `assets/` on the tagged commit, and publishes no image when that fails. A maintainer can override it with a stated reason, which the run records. On a pull request the audit still only reports.
+  - **Installs.** CI and the image build hold to the committed lockfiles, and npm runs no install scripts.
+  - **npm advisories.** Dependabot groups its pull requests for them, and opens no routine npm updates.
+  - **Actions.** Every GitHub Action, GitHub's own included, is pinned to a commit, and a test fails on one that isn't.

@@ -137,7 +137,7 @@ defmodule KilnCMSWeb.FieldDefinitionRetypeTest do
       assert text(lv, "#{dialog}-trashed") == "1 of them is in the trash."
       assert has_element?(lv, "#{dialog}-examples td:first-child", "007")
       assert has_element?(lv, "#{dialog}-examples td:last-child", ~r/^\s*7\s*$/)
-      assert text(lv, dialog) =~ "can't be restored"
+      assert text(lv, dialog) =~ "leaves a removed value out, and says so"
       assert text(lv, dialog) =~ "may wait or fail. It can be saved again afterwards."
       refute has_element?(lv, "#{dialog}-changed")
       refute has_element?(lv, "#{dialog}-convert")

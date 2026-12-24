@@ -29,6 +29,7 @@ defmodule KilnCMSWeb.BillingWebhookController do
   | Condition | Code | Why |
   |---|---|---|
   | billing not configured | 404 | don't confirm the route exists on an unconfigured instance |
+  | billing set up, but a secret can't be read | 404 | the same answer, so a caller learns nothing; the log says which secret and why (`KilnCMS.Billing.UnreadableKeys`, #4035), once a day per node while the reason stays the same |
   | missing raw body | 400 | reader misconfiguration; must be loud |
   | missing/invalid signature | 400 | the provider's convention. Not 401/403, which invite retry loops and read as a WAF block |
   | malformed payload, or no id/type | 400 | genuine malformation, post-verification |
@@ -50,14 +51,19 @@ defmodule KilnCMSWeb.BillingWebhookController do
 
   alias KilnCMS.Billing
   alias KilnCMS.Billing.Subscriptions
+  alias KilnCMS.Billing.UnreadableKeys
   alias KilnCMS.Billing.WebhookEvent
 
   @signature_header "stripe-signature"
 
   def stripe(conn, _params) do
     if Billing.configured?() do
+      UnreadableKeys.rearm(:webhook)
       handle(conn)
     else
+      # Logged when a secret is set up but can't be read (#4035): the provider's
+      # deliveries are lost until it is fixed, and the answer can't say so.
+      UnreadableKeys.warn(:webhook)
       send_resp(conn, :not_found, "")
     end
   end

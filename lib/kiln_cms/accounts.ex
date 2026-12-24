@@ -224,6 +224,7 @@ defmodule KilnCMS.Accounts do
     resource KilnCMS.Accounts.Role do
       define :list_roles_for_org, action: :for_org, args: [:organization_id]
       define :get_role, action: :read, get_by: [:id]
+      define :list_roles, action: :read
       define :create_role, action: :create
       define :update_role, action: :update
       define :destroy_role, action: :destroy
@@ -596,7 +597,7 @@ defmodule KilnCMS.Accounts do
   request (GDPR Art. 15/20, #212): profile fields and notification preferences,
   paid memberships, the newsletter subscriptions linked to the account
   (#2991), and its site memberships in any status, with what each grants
-  (#3010). No secrets (password hash, tokens, the subscriber's confirm and
+  (#3010) and the name of the custom role it holds (#3033). No secrets (password hash, tokens, the subscriber's confirm and
   unsubscribe tokens) are included.
   """
   @spec export_user_data(KilnCMS.Accounts.User.t()) :: map()
@@ -643,10 +644,11 @@ defmodule KilnCMS.Accounts do
     case list_memberships_for_user(user.id, actor: user, authorize_with: :error) do
       {:ok, memberships} ->
         names = site_names(user, memberships)
+        custom_roles = custom_role_names(user, memberships)
 
         memberships
         |> Enum.sort_by(&{DateTime.to_unix(&1.inserted_at, :microsecond), &1.organization_id})
-        |> Enum.map(&site_membership_entry(&1, names))
+        |> Enum.map(&site_membership_entry(&1, names, custom_roles))
 
       {:error, error} ->
         Logger.error(
@@ -682,12 +684,49 @@ defmodule KilnCMS.Accounts do
     end
   end
 
-  defp site_membership_entry(membership, names) do
+  # The custom roles' names, keyed by role and site (#3033). `memberships` are
+  # the rows just read as the account itself, and the only source of the ids.
+  # Keyed by site too, so a row that names another site's role, which
+  # `Validations.RoleBelongsToOrg` refuses on write, exports no name.
+  defp custom_role_names(user, memberships) do
+    case memberships |> Enum.map(& &1.role_id) |> Enum.reject(&is_nil/1) |> Enum.uniq() do
+      [] -> %{}
+      ids -> read_custom_role_names(user, ids)
+    end
+  end
+
+  defp read_custom_role_names(user, ids) do
+    query =
+      KilnCMS.Accounts.Role
+      |> Ash.Query.filter(id in ^ids)
+      |> Ash.Query.select([:id, :org_id, :name])
+
+    # authorize?: false — the names of the roles this account's own memberships
+    # hold, for its own data export: `ids` come from the rows it was just
+    # allowed to read, never from a caller, and only the name leaves. `Role`
+    # admits platform admins alone, and a policy for the holder would open the
+    # read, grants included, to every caller.
+    case list_roles(authorize?: false, query: query) do
+      {:ok, roles} ->
+        Map.new(roles, &{{&1.id, &1.org_id}, &1.name})
+
+      {:error, error} ->
+        Logger.error(
+          "data-subject export could not read the custom role names for #{user.id}: " <>
+            Exception.message(error)
+        )
+
+        %{}
+    end
+  end
+
+  defp site_membership_entry(membership, names, custom_roles) do
     %{
       org_id: membership.organization_id,
       site: Map.get(names, membership.organization_id),
       status: membership.status,
       role: membership.role,
+      custom_role: Map.get(custom_roles, {membership.role_id, membership.organization_id}),
       granted_role: membership.granted_role,
       granted_role_expires_at: membership.granted_role_expires_at,
       audiences: membership.audiences,

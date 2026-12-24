@@ -19,6 +19,19 @@ on:
     # image either. `v*.*.*` requires all three components; `v*` would match
     # things like `v-wip`.
     tags: ["v*.*.*"]
+  # The way past a red dependency audit (#3908), on purpose and with a reason:
+  #
+  #   gh workflow run release.yml --ref vX.Y.Z -f audit_override="why"
+  #
+  # It publishes the tag it is run on, like a push of that tag; `gate` refuses
+  # any other ref. An advisory that has no fixed release yet is better
+  # acknowledged in mix.exs's `ignore_advisories`, where it is reviewed.
+  workflow_dispatch:
+    inputs:
+      audit_override:
+        description: "Why this release is published although the dependency audit fails (shown in the run's summary)"
+        required: true
+        type: string
 
 # A second push of the same tag would otherwise race itself for the same
 # registry tag. Not cancel-in-progress: a half-pushed manifest is worse than a
@@ -29,21 +42,69 @@ concurrency:
 
 permissions:
   contents: read
-  # Push to ghcr.io as GITHUB_TOKEN. No PAT, no org secret: the token is
-  # minted per run and expires with it.
-  packages: write
-  # The OIDC token Sigstore exchanges for the short-lived certificate that
-  # signs the image's provenance statement (#3909). The certificate, not this
-  # file, is what a verifier reads: it names this workflow, the tag, the
-  # commit and the `release` environment below.
-  id-token: write
-  # Write that statement to this repository's attestation store.
-  attestations: write
 
 jobs:
+  # The locks the image is built from, checked on the tagged commit (#3908).
+  # A backstop: a tag is public, and `mix kiln.update` offers it, before this
+  # runs. The check that counts comes before tagging (docs/releasing.md).
+  audit:
+    name: Dependency audit
+    uses: ./.github/workflows/dependency-audit.yml
+    with:
+      scope: shipped
+
+  # Go or no-go, in a script so a test can assert it
+  # (test/scripts/publish_gate_test.exs). `!cancelled()` because it has to run
+  # after a failed audit too: to say why nothing was published, or to accept
+  # the override.
+  gate:
+    name: May this be published?
+    needs: audit
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      attempt: ${{ steps.decide.outputs.attempt }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Decide
+        id: decide
+        # The ref and the reason are free text: `env`, never `${{ }}` in the
+        # script.
+        shell: bash
+        env:
+          REF: ${{ github.ref }}
+          EVENT: ${{ github.event_name }}
+          AUDIT_RESULT: ${{ needs.audit.result }}
+          OVERRIDE: ${{ inputs.audit_override }}
+        run: |
+          scripts/release/publish_gate.sh >> "$GITHUB_STEP_SUMMARY"
+          echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
   image:
     name: Publish release image to GHCR
+    needs: gate
+    # `gate` alone decides. The default condition, `success()`, looks at every
+    # job upstream and not only at `needs`, so a failed audit would skip this
+    # job even when `gate` accepted the override. A failed, skipped or
+    # cancelled `gate` is not `success`, so nothing is published then.
+    if: ${{ !cancelled() && needs.gate.result == 'success' }}
     runs-on: ubuntu-24.04
+
+    permissions:
+      contents: read
+      # Push to ghcr.io as GITHUB_TOKEN. No PAT, no org secret: the token is
+      # minted per run and expires with it. This job only.
+      packages: write
+      # The OIDC token Sigstore exchanges for the short-lived certificate that
+      # signs the image's provenance statement (#3909). The certificate, not
+      # this file, is what a verifier reads: it names this workflow, the tag,
+      # the commit and the `release` environment below.
+      id-token: write
+      # Write that statement to this repository's attestation store.
+      attestations: write
 
     # Nothing is built or pushed until a required reviewer approves the run
     # (Settings → Environments → release), as `release-clients.yml` does for
@@ -69,7 +130,18 @@ jobs:
     timeout-minutes: 90
 
     steps:
-      - uses: actions/checkout@v7
+      # "Re-run failed jobs" on this job alone keeps the gate's old answer, for
+      # up to 30 days, so an advisory published since would go unseen.
+      - name: Refuse an earlier attempt's audit
+        env:
+          GATE_ATTEMPT: ${{ needs.gate.outputs.attempt }}
+        run: |
+          if [ "$GATE_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]; then
+            echo "::error::The dependency audit ran in attempt ${GATE_ATTEMPT:-?}, not in this one ($GITHUB_RUN_ATTEMPT). Re-run ALL jobs, so the locks are audited again."
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -214,7 +286,7 @@ jobs:
       # runs. A release candidate is signed too; a verifier that wants final
       # releases only refuses a `-` in the tag.
       - name: Attest build provenance
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ghcr.io/the-verscienta/kiln_cms
           subject-digest: ${{ steps.build.outputs.digest }}

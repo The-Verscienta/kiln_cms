@@ -127,23 +127,27 @@ defmodule KilnCMSWeb.CalendarController do
     key = Cache.feed_key(org.id, cache_scope(descriptor, tag), :ics)
 
     body =
-      Cache.fetch(key, @cache_ttl, fn ->
-        types = if descriptor, do: [descriptor], else: Events.calendar_types(org.id)
-        # Resolved once, not per record: `calendar_types/1` asks the database
-        # which types carry a schedule field, and doing that inside the URL
-        # builder would make a mixed calendar N type-lookups deep.
-        by_scope = Map.new(types, &{Events.scope_for_descriptor(&1), &1})
-
-        org
-        |> records(types, tag)
-        |> ICS.calendar(
-          org_id: org.id,
-          name: calendar_name(org, descriptor, tag),
-          url_for: &url_for(&1, Map.get(by_scope, Events.scope_for(&1)), org)
-        )
-      end)
+      Cache.fetch(key, @cache_ttl, fn -> calendar_body(org, descriptor, tag) end,
+        began: Tenant.resolution_began(conn)
+      )
 
     send_ics(conn, body)
+  end
+
+  defp calendar_body(org, descriptor, tag) do
+    types = if descriptor, do: [descriptor], else: Events.calendar_types(org.id)
+    # Resolved once, not per record: `calendar_types/1` asks the database
+    # which types carry a schedule field, and doing that inside the URL
+    # builder would make a mixed calendar N type-lookups deep.
+    by_scope = Map.new(types, &{Events.scope_for_descriptor(&1), &1})
+
+    org
+    |> records(types, tag)
+    |> ICS.calendar(
+      org_id: org.id,
+      name: calendar_name(org, descriptor, tag),
+      url_for: &url_for(&1, Map.get(by_scope, Events.scope_for(&1)), org)
+    )
   end
 
   # Namespaced so a type's own calendar and a tag-scoped one can't collide, and

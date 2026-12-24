@@ -595,8 +595,10 @@ be removed. Add a new field and copy them into it with
 
 **Getting a removed value back.** A value that was saved on a document can still
 be looked up in its [version history](working-copy.md#comparing-and-restoring-versions).
-A value that was only in unpublished changes can't. An older version that holds
-a removed value can't be restored: copy the value out by hand.
+A value that was only in unpublished changes can't. Restoring an
+older version brings back everything else and
+[lists the removed value](working-copy.md#what-a-restore-leaves-out): copy it out
+by hand.
 
 **While it runs**, saving a document that uses the field may wait or fail. That
 includes the first pass, before Kiln asks. The document can be saved again
