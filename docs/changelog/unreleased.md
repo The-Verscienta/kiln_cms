@@ -18,3 +18,34 @@ carries the reasoning.
   - **Losing the key loses the backups encrypted to it.** Keep it somewhere that doesn't depend on the server.
   - No migration and no new setting. Rolling back removes the step and leaves your encryption settings as they are.
   - Steps: [Make a backup key on the setup page](../backups.md#make-a-backup-key-on-the-setup-page). Changing a key, routinely or after a leak: [Backup encryption keys](../secrets-rotation.md#backup-encryption-keys).
+
+<a id="custom-where-several-conditions"></a>
+
+- **A JSON:API query string can carry several `custom_where` conditions (#2912).** Number them from `0`: `custom_where[0][name]=price&custom_where[0][int][gt]=10&custom_where[1][name]=color&custom_where[1][string][eq]=red`. This form used to be a `400`. A record has to meet every condition. It works on the list, the published feed, the search routes and `/{id}`, takes `_or` / `_and` / `_not` groups, and keeps the same limits as GraphQL's `customWhere` (10 conditions at the top of the list). The numbers only set the order, so gaps are fine. The unnumbered `custom_where[][…]` form still works and still holds one condition; don't mix the two in one request. See [Typed conditions](../json-api.md#typed-conditions-custom_where).
+
+## Changed
+
+<a id="crawler-resolver-health"></a>
+
+- **Crawler verification: an answered PTR query means the resolver works (#2840).** The 404 guard needs to know whether a DNS silence is one address's doing or this node's own resolver failing. A lookup whose PTR query was answered but whose forward query was not used to count as "no answer", though the resolver had just answered. It now counts as an answer, for the health check, for its canary and for the "20 DNS lookups in a row" warning. A PTR query that errors, or a lookup killed at its 3-second deadline, is still no answer.
+  - **With `KILN_SCANNER_BLOCKING` on, this counts more claims during a partial DNS failure.** A lookup's own PTR answer vouches for the resolver when its IPv6 `/64` is marked. So a forward query that fails for a name outside the engine's documented crawl hosts, or that a slow PTR answer cut short, marks the `/64` even if the canary had found the resolver failing. A slow resolver can cause this for genuine crawlers too.
+  - **The log warning can stay silent** on a node whose reverse queries work and whose forward queries fail. Watch `kiln_cms_crawler_verification_lookup_count{result=~"timeout|error"}` instead.
+  - [ADR 0054](../decisions/0054-in-crawler-verification-a-silence-the-claimant-controls-counts-against-it-and-one-the-vendor-controls-does-not.md) and [ADR 0086](../decisions/0086-an-ipv6-64-that-produced-claimant-controlled-negative-evidence-loses-the-404-exemption-for-unproven-claims.md) record the rule and its costs.
+
+<a id="scrub-staff-text"></a>
+
+- **The staging scrub removes staff free text (#2976).** A scrubbed clone used to keep comment bodies, task notes and who granted a content consent, so a name or address typed there reached staging even though the author's account was anonymized. Each comment body and task note now reads `[removed by the staging scrub]`, and a consent's `grantor` and `note` are cleared. Threads, replies, resolved state, task status and due dates stay, and so do a consent's kind, date and `reference`, so content cleared on production still passes the publish gate on the clone. The summary has three new counts: `comment_bodies_redacted`, `task_notes_redacted` and `content_consents_cleared`. [What the scrub keeps](../staging-environments.md#what-the-scrub-keeps) lists the staff text that is still kept. A clone scrubbed by an earlier version keeps its text until it is scrubbed again.
+
+<a id="semantic-neighbors-rename"></a>
+
+- **`KilnCMS.Search.semantic_neighbours/3` is now `semantic_neighbors/3` (#2840).** The old name still works and warns at compile time. An overlay or plugin that calls it should switch.
+
+## Fixed
+
+<a id="crawler-claim-release"></a>
+
+- **A failing rate limiter no longer leaves a crawler's address pending (#2840).** When the limiter failed while a lookup's caps were charged, the address stayed marked as being looked up for about 4 seconds, with no lookup running. The mark is now released at once.
+
+<a id="newsletter-subscriber-buttons"></a>
+
+- **The newsletter page's subscriber buttons follow the policies (#2993).** *Remove* and *Confirm* on `/editor/newsletter` were shown on every row, whoever was looking. The actions have always refused anyone below admin, so nothing could be changed, but someone who lost the admin role with the list still open was offered buttons that would fail. The page now asks `can_destroy_subscriber?` and `can_confirm_subscriber?` each time it loads the list, once for the list rather than once per row.
