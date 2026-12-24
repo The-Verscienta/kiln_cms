@@ -98,6 +98,28 @@ jobs:
       # Push to ghcr.io as GITHUB_TOKEN. No PAT, no org secret: the token is
       # minted per run and expires with it. This job only.
       packages: write
+      # The OIDC token Sigstore exchanges for the short-lived certificate that
+      # signs the image's provenance statement (#3909). The certificate, not
+      # this file, is what a verifier reads: it names this workflow, the tag,
+      # the commit and the `release` environment below.
+      id-token: write
+      # Write that statement to this repository's attestation store.
+      attestations: write
+
+    # Nothing is built or pushed until a required reviewer approves the run
+    # (Settings → Environments → release), as `release-clients.yml` does for
+    # npm and Hex. The approval is also what a verifier can check: Sigstore
+    # copies the environment's name into the signing certificate ("Deployment
+    # Environment"), and the protection rules live in the repository's
+    # settings, not in this file. A tag pushed on a commit whose copy of this
+    # workflow drops the line gets a certificate without it. So the line
+    # stays, and a verifier requires it (ADR 0121).
+    #
+    # An environment that does not exist is created on first use WITH NO
+    # RULES, and the job runs unreviewed. The name alone protects nothing.
+    environment:
+      name: release
+      url: https://github.com/The-Verscienta/kiln_cms/pkgs/container/kiln_cms
 
     # Same budget as `ci.yml`'s build-only image job, plus headroom for the
     # push. A tag build is usually cold: GHA caches are ref-scoped, and a tag
@@ -211,6 +233,7 @@ jobs:
             org.opencontainers.image.version=${{ github.ref_name }}
 
       - name: Build and push
+        id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -250,6 +273,25 @@ jobs:
           # No KILN_FETCH_ATTEMPTS / KILN_FETCH_BACKOFF build args either: a
           # release takes the retry wrapper's defaults (#2805).
 
+      # A signed statement that this digest was built by this workflow, from
+      # this tag and commit, in the `release` environment (#3909). Keyless:
+      # Sigstore issues a certificate for this run's OIDC token, and there is
+      # no key to keep or lose. It is stored twice, in the repository's
+      # attestation store and beside the image in the registry, so a verifier
+      # needs only the registry.
+      #
+      # The subject is the digest the push returned, never a tag: `latest`
+      # and `1` move, and a statement about a tag would follow them.
+      # `docs/deploy.md` ("Verifying the image") has the command an operator
+      # runs. A release candidate is signed too; a verifier that wants final
+      # releases only refuses a `-` in the tag.
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/the-verscienta/kiln_cms
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+
       # A retried download, as an annotation on the run (#2805). Same step as
       # `ci.yml`'s image job, where the reasoning is: BuildKit's line prefix
       # hides the wrapper's `::warning::`, so this reads the build's record
@@ -274,6 +316,7 @@ jobs:
         env:
           TAGS: ${{ steps.meta.outputs.tags }}
           REF: ${{ github.ref_name }}
+          DIGEST: ${{ steps.build.outputs.digest }}
         run: |
           {
             echo "### Published"
@@ -281,4 +324,6 @@ jobs:
             printf '%s\n' "$TAGS" | sed "s/^/- \`/; s/\$/\`/"
             echo
             echo "Pull: \`docker pull ghcr.io/the-verscienta/kiln_cms:$REF\`"
+            echo
+            echo "Digest: \`$DIGEST\`"
           } >> "$GITHUB_STEP_SUMMARY"

@@ -49,6 +49,7 @@ defmodule KilnCMS.Push.Worker do
   alias KilnCMS.Push
   alias KilnCMS.Push.Encryption
   alias KilnCMS.Push.Keys
+  alias KilnCMS.Push.Payload
   alias KilnCMS.Push.Vapid
   alias KilnCMS.SafeFetch
 
@@ -111,7 +112,7 @@ defmodule KilnCMS.Push.Worker do
 
   defp deliver(subscription, payload) do
     with {:ok, keys} <- decode_keys(subscription),
-         {:ok, body} <- Encryption.encrypt(Jason.encode!(payload), keys),
+         {:ok, body} <- Encryption.encrypt(encode(payload), keys),
          {:ok, vapid_keys} <- Keys.for_subscription(subscription),
          {:ok, authorization} <- Vapid.authorization(subscription.endpoint, vapid_keys) do
       subscription
@@ -121,6 +122,10 @@ defmodule KilnCMS.Push.Worker do
       {:error, reason} -> failed_before_sending(subscription, reason)
     end
   end
+
+  # What the payload may say is decided here rather than when the job was
+  # queued, so a push already waiting follows `KILN_PUSH_PAYLOAD` too (#3825).
+  defp encode(payload), do: payload |> Payload.for_sending() |> Jason.encode!()
 
   # Whose fault is it? The distinction is the difference between "re-opt-in on
   # your phone" and "every reviewer in the database has to".

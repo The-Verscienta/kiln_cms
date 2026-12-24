@@ -348,7 +348,22 @@ agents and stops before committing. The steps:
    build date. A release candidate gets only its exact tag (see
    [below](#cutting-a-release-candidate)), and so does a patch on an older
    line (see [Patch releases and backports](#patch-releases-and-backports)).
-   Nothing to run by hand; it authenticates as `GITHUB_TOKEN`.
+   It authenticates as `GITHUB_TOKEN`.
+
+   Only a repository admin can push a `v*` tag: a tag ruleset ("Version
+   tags: admins only") refuses anyone else's, and refuses moving or deleting
+   one.
+
+   **Approve the run.** The job runs in the `release` environment and waits
+   for a required reviewer before it builds anything (the Actions run page →
+   **Review deployments**). A `gh run watch` started before the approval
+   waits with it. After the push the job signs a statement of where the
+   image was built, and its summary prints the image's digest.
+
+   **Then verify the statement**, with the command in
+   [Verifying the published image](deploy.md#verifying-the-published-image).
+   A release whose image does not verify is not finished: re-run the failed
+   job, which builds, pushes and signs again.
 
    It audits the tagged commit's `mix.lock` and the production dependencies in
    `assets/` first, and publishes nothing when that fails. If a download
