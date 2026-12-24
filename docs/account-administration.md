@@ -2847,9 +2847,10 @@ the event goes to the log of the site whose address they used instead.
   a new account accepts an invitation to edit or view, it says "may be
   flagged", because those passwords are never refused. On the reset link's
   form, on an invitation to administer, and when an invitation takes over an
-  unconfirmed account, it says "may be flagged or refused". The reset form shows that
-  wording to everyone, so it doesn't reveal which accounts are
-  administrators. The hint never reflects a lookup. It is hidden while the
+  unconfirmed account, it says "may be flagged or refused". So do the
+  change-password form in account settings and first-run setup. The reset and
+  change-password forms show that wording to everyone, so it doesn't reveal
+  which accounts are administrators. The hint never reflects a lookup. It is hidden while the
   operator has switched the check off.
 - **Blocked:** an error under the password field; they pick another.
 - **After changing a password, or first-run setup:** the notice appears
