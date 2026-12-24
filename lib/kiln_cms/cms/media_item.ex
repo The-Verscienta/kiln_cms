@@ -510,18 +510,82 @@ defmodule KilnCMS.CMS.MediaItem do
 
     # One site's items whose last attempt was made `give_up_days` or more
     # after their request, and is over. Also one that old with no file, which
-    # nothing can attempt.
+    # nothing can attempt. Not a held upload, whose attempts are its strip's.
     read :derivation_given_up do
       argument :give_up_days, :integer, allow_nil?: false
       argument :now, :utc_datetime_usec, allow_nil?: false
 
       filter expr(
-               not is_nil(derive_pending_since) and
+               not is_nil(derive_pending_since) and quarantined == false and
                  (derive_attempted_at >=
                     datetime_add(derive_pending_since, ^arg(:give_up_days), :day) or
                     (is_nil(storage_key) and
                        datetime_add(derive_pending_since, ^arg(:give_up_days), :day) <= ^arg(:now))) and
                  not derivation_job_waiting?
+             )
+    end
+
+    # ## Held uploads whose strip has to be tried again (#3990)
+    #
+    # A held (quarantined) upload keeps its strip's attempts in the same two
+    # columns, which it doesn't otherwise use: derivation is asked for once it
+    # is released, and that resets both. `derive_attempts` counts the strips
+    # that had the file and failed, which is what lets `QuarantineReaper`
+    # delete one, so all three writes take only a row that is still held.
+
+    # The sweep enqueues the upload's strip again, in the same transaction.
+    update :record_strip_attempt do
+      accept []
+      require_atomic? false
+      change KilnCMS.CMS.Changes.SameStripAttempt
+      change set_attribute(:derive_attempted_at, &DateTime.utc_now/0)
+    end
+
+    # A strip the sweep enqueued has read the whole file and starts on it: from
+    # here a failure, or a killed job, is one that storage had no part in.
+    update :count_strip_attempt do
+      accept []
+      require_atomic? false
+      change KilnCMS.CMS.Changes.SameStripAttempt
+      change atomic_update(:derive_attempts, expr(derive_attempts + 1))
+    end
+
+    # The same strip is done and its copy goes to public storage: from here a
+    # failure is that store's, so the count is taken back first.
+    update :excuse_strip_attempt do
+      accept []
+      require_atomic? false
+      change KilnCMS.CMS.Changes.SameStripAttempt
+
+      change atomic_update(
+               :derive_attempts,
+               expr(fragment("greatest(? - 1, 0)", derive_attempts))
+             )
+    end
+
+    # One site's held uploads whose strip the sweep should ask for again: held
+    # since before `requested_before` (the upload's own job gets that long),
+    # and with no strip waiting or running. Each wait is half of the time from
+    # the upload to the last attempt, up to 24 hours: it grows whether or not
+    # attempts are counted, so a store that is away for days isn't sent the
+    # same large file every hour. No upper age or count: `QuarantineReaper`
+    # decides when one goes. A trashed item is not among them.
+    read :strip_due do
+      argument :requested_before, :utc_datetime_usec, allow_nil?: false
+      argument :now, :utc_datetime_usec, allow_nil?: false
+
+      filter expr(
+               quarantined == true and not is_nil(storage_key) and
+                 inserted_at < ^arg(:requested_before) and
+                 (is_nil(derive_attempted_at) or
+                    fragment(
+                      "? + least((? - ?) / 2, interval '24 hours') <= ?",
+                      derive_attempted_at,
+                      derive_attempted_at,
+                      inserted_at,
+                      ^arg(:now)
+                    )) and
+                 not strip_job_waiting?
              )
     end
 
@@ -555,8 +619,9 @@ defmodule KilnCMS.CMS.MediaItem do
       end
     end
 
-    # The quarantined rows `KilnCMS.Media.QuarantineReaper` removes: every
-    # site's, older than `cutoff`. Cross-org by nature, so it is one of the
+    # The quarantined rows `KilnCMS.Media.QuarantineReaper` looks at: every
+    # site's, older than `cutoff`. It removes those whose file is gone or whose
+    # strip keeps failing (#3990). Cross-org by nature, so it is one of the
     # sanctioned `multitenancy :bypass` reads; a tenant-less read of the
     # primary `:read` is refused under strict tenancy (#419), which is how the
     # reaper had been failing in production. Admitted to
@@ -724,7 +789,8 @@ defmodule KilnCMS.CMS.MediaItem do
     # Outstanding derivation (#3295) is the media pipeline's alone, reads and
     # writes. Above the admin bypass on purpose: the marker decides what the
     # sweep downloads and when it stops, and the two completing writes put
-    # derived files on the row.
+    # derived files on the row. A held upload's strip attempts (#3990) likewise:
+    # they decide when the reaper may delete it.
     policy action([
              :request_derivation,
              :complete_derivation,
@@ -732,7 +798,11 @@ defmodule KilnCMS.CMS.MediaItem do
              :record_derivation_attempt,
              :abandon_derivation,
              :derivation_due,
-             :derivation_given_up
+             :derivation_given_up,
+             :record_strip_attempt,
+             :count_strip_attempt,
+             :excuse_strip_attempt,
+             :strip_due
            ]) do
       authorize_if {KilnCMS.Checks.SystemActor, subsystem: :media}
     end
@@ -772,7 +842,7 @@ defmodule KilnCMS.CMS.MediaItem do
     # because the JSON:API and GraphQL surfaces read through this too.
     #
     # The system actor reads `read`, `quarantine_expired` and the derive
-    # sweep's two reads, nothing else (#1659, #3295). The media pipeline (`KilnCMS.Media.system/0`) re-reads the item
+    # sweep's three reads, nothing else (#1659, #3295, #3990). The media pipeline (`KilnCMS.Media.system/0`) re-reads the item
     # a worker was enqueued for, quarantined or gated included, and the reaper
     # scans for stale quarantines. The publish gate `Validations.MediaAltText`
     # asks which of a document's media ids are marked decorative, and it also
@@ -790,7 +860,8 @@ defmodule KilnCMS.CMS.MediaItem do
                       :read,
                       :quarantine_expired,
                       :derivation_due,
-                      :derivation_given_up
+                      :derivation_given_up,
+                      :strip_due
                     ])
 
       authorize_if {KilnCMS.Checks.SystemActor, subsystem: [:media, :publish_gate]}
@@ -810,7 +881,10 @@ defmodule KilnCMS.CMS.MediaItem do
                       :complete_derivation,
                       :record_poster,
                       :record_derivation_attempt,
-                      :abandon_derivation
+                      :abandon_derivation,
+                      :record_strip_attempt,
+                      :count_strip_attempt,
+                      :excuse_strip_attempt
                     ])
 
       authorize_if {KilnCMS.Checks.SystemActor, subsystem: :media}
@@ -1156,6 +1230,17 @@ defmodule KilnCMS.CMS.MediaItem do
               expr(
                 fragment(
                   "EXISTS (SELECT 1 FROM oban_jobs j WHERE j.state IN ('suspended', 'available', 'scheduled', 'executing', 'retryable') AND j.queue = 'media' AND j.worker IN ('KilnCMS.Media.AVWorker', 'KilnCMS.Media.VariantWorker') AND j.args->>'media_item_id' = ?::text)",
+                  id
+                )
+              ),
+              public?: false
+
+    # The same for a held upload's metadata strip (#3990).
+    calculate :strip_job_waiting?,
+              :boolean,
+              expr(
+                fragment(
+                  "EXISTS (SELECT 1 FROM oban_jobs j WHERE j.state IN ('suspended', 'available', 'scheduled', 'executing', 'retryable') AND j.queue = 'media' AND j.worker = 'KilnCMS.Media.AVStripWorker' AND j.args->>'media_item_id' = ?::text)",
                   id
                 )
               ),

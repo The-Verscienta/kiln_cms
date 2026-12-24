@@ -1,36 +1,48 @@
 defmodule KilnCMS.Media.QuarantineReaper do
   @moduledoc """
-  Removes quarantined `MediaItem`s whose deferred metadata strip never
-  completed (#1122).
+  Removes quarantined `MediaItem`s whose deferred metadata strip can't
+  complete (#1122, #3990).
 
-  `KilnCMS.Media.AVStripWorker` retries a transient strip failure and gives up
-  after its attempts; a job that was never queued at all (an Oban insert
-  failure at upload time), or a node that died mid-strip after the last
-  attempt, leaves a row that is `quarantined: true` forever — invisible to
-  readers, unservable, and a private blob nobody will ever promote. This
-  sweeps them: any quarantined item older than `max_age_hours/0` has its row
-  purged (the hard delete; a soft-deleted quarantined row would still be a
-  private blob), then its private blob deleted, and with it the copy at its
-  public key that a strip which failed before the release can have stored.
+  `KilnCMS.Media.AVStripWorker` strips a held upload and releases it. One it
+  can't strip would stay `quarantined: true` for ever: invisible to readers,
+  unservable, and a private blob nobody will ever promote. This removes a held
+  upload older than `max_age_hours/0`, and only when one of these is true:
 
-  Row first, blob only on a successful purge (#2835), as the admin purge in
-  `MediaLive` does: a purge that fails or is refused (the strip released the
-  item after the scan read it) keeps the blob with its row. A quarantined
-  item has no variants or derivatives to delete: derivation is enqueued only
-  on release.
+    * **its file is gone**: the store is there and says it doesn't have it.
+      The Local adapter's directory must also hold a file older than the
+      upload: one written to while its volume was away holds only newer ones;
+    * **its strip keeps failing**: `max_failed_strips/0` strips that
+      `KilnCMS.Media.DeriveSweepWorker` asked for failed although the stores
+      answered, and none is waiting or running.
+
+  Age alone removes nothing. An upload whose store doesn't answer waits,
+  however long; so does one whose store won't say whether the file is there (a
+  `403`, a bare `404`), and one that hasn't failed often enough yet. Each run
+  logs how many it kept in each store, and why. An upload that waited out an
+  outage is tried again first, whichever of this job and the sweep runs first
+  once the store is back: an attempt lost to a store is not counted, so its
+  count is still short of the limit.
+
+  The row is purged (the hard delete; a soft-deleted quarantined row would
+  still be a private blob), then its private blob deleted, and with it the
+  copy at its public key that a strip which failed before the release can have
+  stored. Row first, blob only on a successful purge (#2835), as the admin
+  purge in `MediaLive` does: a purge that fails or is refused (the strip
+  released the item after the scan read it) keeps the blob with its row. A
+  quarantined item has no variants or derivatives to delete: derivation is
+  enqueued only on release.
 
   An item whose strip job is **executing** right now, and started within
   `running_window_ms/0` (the strip's longest timeout, 2 hours, plus 15
-  minutes), is skipped until a later sweep (#3068). A strip that is only
-  queued, scheduled or waiting to retry does not hold off the reaper. If
-  a purge does land while a strip runs, the strip withdraws the public copy
-  it promoted (see `KilnCMS.Media.AVStripWorker`).
+  minutes), is skipped until a later sweep (#3068). If a purge does land while
+  a strip runs, the strip withdraws the public copy it promoted (see
+  `KilnCMS.Media.AVStripWorker`).
 
   Hourly by default (`config :kiln_cms, :media_quarantine_reaper_cron`,
-  `KILN_MEDIA_QUARANTINE_REAPER_CRON`; `false` disables). The window is
-  generous on purpose — an hour of retries with backoff is nowhere near it —
-  because the failure it exists for is "stuck", not "slow", and reaping a
-  strip that is still legitimately retrying would be the worse mistake.
+  `KILN_MEDIA_QUARANTINE_REAPER_CRON`; `false` disables). With the sweep's
+  schedule off (`KILN_MEDIA_DERIVE_SWEEP_CRON=false`) no strip is tried again
+  or counted, so only uploads whose file is gone are removed.
+
   One cross-org read (`CMS.list_expired_quarantined_media`, a `multitenancy
   :bypass` action — a tenant-less read of the primary action is refused under
   strict tenancy), then each row is purged under its own tenant. Both run as
@@ -40,23 +52,29 @@ defmodule KilnCMS.Media.QuarantineReaper do
   use Oban.Worker, queue: :media, max_attempts: 1, unique: [period: 3_000]
 
   alias KilnCMS.{CMS, Media, Storage}
-  alias KilnCMS.Media.{AVStripWorker, VariantFiles}
+  alias KilnCMS.Media.{AVStripWorker, StoreProbe, VariantFiles}
+  alias KilnCMS.Storage.Local
 
   import Ecto.Query, only: [from: 2]
 
   require Logger
 
   @max_age_hours 24
+  @max_failed_strips 5
 
   # How far past the strip's longest timeout a running strip still holds off
   # the reaper: the same margin `AVStripWorker` keeps inside Lifeline's
   # rescue window.
   @running_margin_ms :timer.minutes(15)
 
-  @doc "How old (in hours) a quarantined item must be before the reaper takes it."
+  @doc "How old (in hours) a quarantined item must at least be before the reaper may take it."
   @spec max_age_hours() :: pos_integer()
   def max_age_hours,
     do: Application.get_env(:kiln_cms, :media_quarantine_max_age_hours, @max_age_hours)
+
+  @doc "How many counted strips of an upload must have failed before the reaper may take it."
+  @spec max_failed_strips() :: pos_integer()
+  def max_failed_strips, do: @max_failed_strips
 
   @doc """
   How recently (in milliseconds) an executing strip must have started to hold
@@ -84,53 +102,195 @@ defmodule KilnCMS.Media.QuarantineReaper do
     # stuck", and the reaper would report a clean sweep for ever. It raises.
     cutoff
     |> CMS.list_expired_quarantined_media!(actor: Media.system(), authorize_with: :error)
-    |> Enum.count(&reap/1)
+    |> Enum.group_by(&StoreProbe.store_of/1)
+    |> Enum.map(fn {_store, items} -> reap_store(items, 0, %{}, _away = 0) end)
+    |> Enum.sum()
   end
 
-  # Public only so a test can hand it a struct the row has moved on from.
-  @doc false
-  @spec reap(struct()) :: boolean()
-  def reap(item) do
-    if strip_running?(item) do
-      Logger.info("Not reaping quarantined media #{item.id}: its metadata strip is running now.")
+  # One store's items, one at a time. Two in a row that find the store away end
+  # them: the rest are behind the same store, and each would cost a timeout. Not
+  # the first, which may be about that one file (a Local file Kiln may not read).
+  # `kept` is reason => ids, for one line each: nothing is held without a word.
+  defp reap_store([item | rest] = items, reaped, kept, away) do
+    case decide(item) do
+      {:reap, why} ->
+        next(items, rest, reaped + if(reap(item, why), do: 1, else: 0), kept)
 
-      false
-    else
-      purge(item)
+      :moved_on ->
+        next(items, rest, reaped, kept)
+
+      {:keep, why} ->
+        next(items, rest, reaped, keep(kept, why, [item]))
+
+      {:unreachable, reason} ->
+        why = "it did not answer (#{reason}); their metadata strip is tried again once it does"
+
+        if away == 1 or rest == [] do
+          log_kept(item, keep(kept, why, items))
+          reaped
+        else
+          reap_store(rest, reaped, keep(kept, why, [item]), away + 1)
+        end
     end
   end
 
+  defp next([item | _], [], reaped, kept) do
+    log_kept(item, kept)
+    reaped
+  end
+
+  defp next(_items, rest, reaped, kept), do: reap_store(rest, reaped, kept, 0)
+
+  defp keep(kept, why, items) do
+    ids = Enum.map(items, & &1.id)
+    Map.update(kept, why, ids, &(ids ++ &1))
+  end
+
+  defp log_kept(item, kept) do
+    for {why, [first | _] = ids} <- kept do
+      Logger.warning(
+        "Keeping #{length(ids)} quarantined upload(s) in #{store(item)} past #{max_age_hours()}h " <>
+          "(media #{first}#{if length(ids) > 1, do: " and others"}): #{why}."
+      )
+    end
+  end
+
+  defp store(item), do: Storage.describe(item, :private)
+
+  # A row that names no file has none to lose: a scrubbed clone's
+  # (`KilnCMS.Staging.Scrub`).
+  defp decide(%{storage_key: nil}), do: {:reap, "it names no file"}
+
+  defp decide(item) do
+    if strip_running?(item) do
+      log_running(item)
+      {:keep, "their metadata strip is queued or running"}
+    else
+      [{_item, verdict}] = StoreProbe.check([item])
+      decide(item, verdict)
+    end
+  end
+
+  defp decide(item, :gone) do
+    cond do
+      # A strip that finished since the scan deletes the private file itself.
+      is_nil(failed_strips(item)) ->
+        :moved_on
+
+      on_local?(item) and not Local.holds_file_from_before?(:private, item.inserted_at) ->
+        {:keep,
+         "the private directory doesn't hold their files, nor any older one, as when its " <>
+           "volume isn't mounted"}
+
+      true ->
+        {:reap, "its file is gone from #{store(item)}"}
+    end
+  end
+
+  # Present, then: only a strip that keeps failing removes it. The count is
+  # read after the check for a job, never taken from the scan: a job that ended
+  # in between may have taken its own back (`AVStripWorker`).
+  defp decide(item, :present) do
+    if strip_waiting?(item),
+      do: {:keep, "their metadata strip is queued or running"},
+      else: decide_by_failures(item, failed_strips(item))
+  end
+
+  defp decide(_item, {:unsure, reason}),
+    do: {:keep, "the store would not say whether their files are there (#{reason})"}
+
+  defp decide(_item, {:unreachable, _reason} = verdict), do: verdict
+
+  defp decide_by_failures(_item, nil), do: :moved_on
+
+  defp decide_by_failures(_item, failed) when failed >= @max_failed_strips,
+    do: {:reap, "its metadata strip failed #{failed} times while storage was answering"}
+
+  defp decide_by_failures(item, _fewer) do
+    if strip_orphaned?(item),
+      do: {:keep, "their metadata strip was cut off, and its job is still marked running"},
+      else: {:keep, "their metadata strip has not failed #{@max_failed_strips} times yet"}
+  end
+
+  defp on_local?(item), do: is_nil(item.storage_profile_id) and Storage.adapter() == Local
+
+  defp failed_strips(item) do
+    case CMS.get_media_item(item.id,
+           actor: Media.system(),
+           authorize_with: :error,
+           tenant: item.org_id,
+           not_found_error?: false
+         ) do
+      {:ok, %{quarantined: true, derive_attempts: failed}} -> failed
+      # Released, trashed or purged since the scan.
+      {:ok, _moved_on} -> nil
+      {:error, error} -> raise error
+    end
+  end
+
+  # Purges `item` unless its strip runs now. Public only so a test can hand it
+  # a struct the row has moved on from.
+  @doc false
+  @spec reap(struct(), String.t()) :: boolean()
+  def reap(item, why) do
+    if strip_running?(item) do
+      log_running(item)
+      false
+    else
+      purge(item, why)
+    end
+  end
+
+  defp log_running(item),
+    do:
+      Logger.info("Not reaping quarantined media #{item.id}: its metadata strip is running now.")
+
   # A strip that is executing right now is left to finish (#3068): reaping
-  # it would throw away an upload whose strip was about to succeed. Only
-  # `executing`: a job queued but never run is the stuck case this reaper
-  # exists for, and a paused `:media` queue must not hold rows for ever. And
-  # only one attempted within `running_window_ms/0`, past the longest
-  # timeout the strip can be given, so a job left `executing` by a dead node
-  # stops protecting its row even with `Oban.Plugins.Lifeline` off. The
-  # window stays inside Lifeline's rescue window
-  # (`KilnCMS.Application.oban_rescue_after/0`): a strip still executing
-  # past it is one the rescuer would take for an orphan too.
-  #
-  # Oban's jobs table is not an Ash resource, so this is a plain query, as in
-  # `KilnCMS.Firing.FireWorker`. It reads every org's jobs, and answers only
-  # whether this item's strip is running.
+  # it would throw away an upload whose strip was about to succeed. Only one
+  # attempted within `running_window_ms/0`, past the longest timeout the strip
+  # can be given, so a job left `executing` by a dead node stops protecting its
+  # row even with `Oban.Plugins.Lifeline` off. The window stays inside
+  # Lifeline's rescue window (`KilnCMS.Application.oban_rescue_after/0`): a
+  # strip still executing past it is one the rescuer would take for an orphan
+  # too.
   defp strip_running?(item) do
     since = DateTime.add(DateTime.utc_now(), -running_window_ms(), :millisecond)
 
     KilnCMS.Repo.exists?(
-      from(j in Oban.Job,
-        where:
-          j.worker == ^inspect(AVStripWorker) and j.state == "executing" and
-            j.attempted_at > ^since and
-            fragment("?->>'media_item_id'", j.args) == ^item.id
-      )
+      from(j in strip_jobs(item), where: j.state == "executing" and j.attempted_at > ^since)
     )
   end
 
-  defp purge(item) do
+  # Running, or still to run: its outcome isn't in the count yet.
+  defp strip_waiting?(item) do
+    strip_running?(item) or
+      KilnCMS.Repo.exists?(
+        from(j in strip_jobs(item),
+          where: j.state in ["suspended", "available", "scheduled", "retryable"]
+        )
+      )
+  end
+
+  # Executing, but past the window. The sweep can't add a strip beside it, so
+  # nothing is tried again until `Oban.Plugins.Lifeline` or an operator ends it.
+  defp strip_orphaned?(item),
+    do: KilnCMS.Repo.exists?(from(j in strip_jobs(item), where: j.state == "executing"))
+
+  # Oban's jobs table is not an Ash resource, so this is a plain query, as in
+  # `KilnCMS.Firing.FireWorker`. It reads every org's jobs, and answers only
+  # about this item's strip.
+  defp strip_jobs(item) do
+    from(j in Oban.Job,
+      where:
+        j.worker == ^inspect(AVStripWorker) and
+          fragment("?->>'media_item_id'", j.args) == ^item.id
+    )
+  end
+
+  defp purge(item, why) do
     Logger.warning(
-      "Reaping quarantined media #{item.id} (#{item.filename}): its metadata strip never " <>
-        "completed within #{max_age_hours()}h. Re-upload the file."
+      "Reaping quarantined media #{item.id} (#{item.filename}), held for more than " <>
+        "#{max_age_hours()}h: #{why}. Upload the file again."
     )
 
     # Taken before the purge, which is what decides whether it may go.
@@ -151,6 +311,8 @@ defmodule KilnCMS.Media.QuarantineReaper do
         false
     end
   end
+
+  defp delete_files(_item, nil), do: true
 
   # The row is gone either way, so it counts. A failed delete leaves a private
   # blob with no row, which nothing sweeps; logged with the key.

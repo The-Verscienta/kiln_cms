@@ -73,6 +73,19 @@ defmodule KilnCMS.Media.Derivation do
     end)
   end
 
+  @doc """
+  The same for a held upload's metadata strip (#3990): stamps the attempt and
+  inserts its `job` as one. The strip counts itself
+  (`KilnCMS.Media.AVStripWorker`).
+  """
+  @spec strip_with_job(struct(), Oban.Job.changeset(), Ash.UUID.t()) ::
+          :enqueued | :duplicate | {:error, term()}
+  def strip_with_job(item, job, tenant) do
+    with_job(job, fn ->
+      CMS.record_media_strip_attempt(item, %{}, actor: Media.system(), tenant: tenant)
+    end)
+  end
+
   defp with_job(job, write) do
     Repo.transaction(fn ->
       with {:ok, _written} <- write.(),

@@ -996,7 +996,7 @@ defmodule KilnCMS.Media.DeriveSweepWorkerTest do
 
       {result, log} = with_log(fn -> DeriveSweepWorker.run() end)
 
-      assert result == %{enqueued: 2, given_up: 0, stores_skipped: 1}
+      assert result == %{enqueued: 2, given_up: 0, strips: 0, stores_skipped: 1}
       assert Enum.sort(enqueued_ids()) == Enum.sort([here.id, there.id])
       assert log =~ gone
       assert length(String.split(log, "did not answer")) == 2
@@ -1058,6 +1058,7 @@ defmodule KilnCMS.Media.DeriveSweepWorkerTest do
       stale = [
         temp_file!("kiln-av-#{id}.mp4", 25),
         temp_file!("kiln-av-#{id}", 25),
+        temp_file!("kiln-avstrip-#{id}.mp4", 25),
         temp_file!("kiln-variant-#{id}.png", 25),
         temp_file!("kiln-encode-#{id}.webp", 25),
         temp_file!("kiln-poster-#{id}.jpg", 25)
@@ -1065,7 +1066,7 @@ defmodule KilnCMS.Media.DeriveSweepWorkerTest do
 
       kept = [
         temp_file!("kiln-av-#{Ecto.UUID.generate()}.mp4", 23),
-        temp_file!("kiln-avstrip-#{id}.mp4", 25),
+        temp_file!("kiln-avstrip-#{Ecto.UUID.generate()}.mp4", 23),
         temp_file!("kiln-av-notes.txt", 25),
         temp_file!("my-kiln-av-#{id}.mp4", 25),
         temp_file!("kiln-encode-#{id}-thumb.webp", 25),
