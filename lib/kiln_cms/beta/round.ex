@@ -31,9 +31,9 @@ defmodule KilnCMS.Beta.Round do
   """
 
   alias KilnCMS.Accounts
+  alias KilnCMS.Accounts.SeededAccount
   alias KilnCMS.Accounts.SessionEviction
   alias KilnCMS.Accounts.User
-  alias KilnCMS.AfterCommit
   alias KilnCMS.CMS
 
   @type seat :: %{
@@ -215,13 +215,11 @@ defmodule KilnCMS.Beta.Round do
 
   # Roles can't be set through `register_with_password` (it always defaults to
   # :viewer so self-registration can't escalate) and beta seats must be
-  # pre-confirmed, so a *new* seat's account is seeded directly, as
-  # `priv/repo/seeds.exs` does — but without its role. The seed takes the
-  # attribute default (:viewer) and the seat's tier is then raised through
-  # `ensure_role/2`, the same `:manage_access` an adopted account goes through,
-  # so the grant is audited (#2241: `role_granted` in the default org, recorded
-  # as raised from "viewer") and an admin seat raises the platform `new_admin`
-  # alert (#2245). A seed with the role written in did neither (#2641).
+  # pre-confirmed, so a *new* seat's account goes through
+  # `KilnCMS.Accounts.SeededAccount`: seeded at :viewer, then raised through the
+  # same `:manage_access` an adopted account goes through, so the grant is
+  # audited and an admin seat raises the platform `new_admin` alert (#2641). A
+  # new account has no membership, so its own role is its tier.
   #
   # Both steps share one transaction, per seat: a failed grant leaves no
   # account behind for that seat. Seats provisioned earlier in the same run are
@@ -264,27 +262,15 @@ defmodule KilnCMS.Beta.Round do
   end
 
   defp create_seat!(email, password, role) do
-    result =
-      AfterCommit.deferring(fn ->
-        KilnCMS.Repo.transaction(fn ->
-          User
-          |> Ash.Seed.seed!(%{
-            email: email,
-            name: name_for(email),
-            hashed_password: Bcrypt.hash_pwd_salt(password),
-            confirmed_at: DateTime.utc_now()
-          })
-          |> ensure_role(role)
-        end)
-      end)
-
-    # A failed `:manage_access` inside a transaction it did not open rolls the
-    # whole transaction back with its error rather than raising, so the error
-    # is raised here, as the bang call would have outside one.
-    case result do
-      {:ok, user} -> user
-      {:error, error} -> raise Ash.Error.to_error_class(error)
-    end
+    SeededAccount.create!(
+      %{
+        email: email,
+        name: name_for(email),
+        hashed_password: Bcrypt.hash_pwd_salt(password),
+        confirmed_at: DateTime.utc_now()
+      },
+      role
+    )
   end
 
   defp new_seat(email, role, password, facilitator?, opts) do
@@ -302,18 +288,7 @@ defmodule KilnCMS.Beta.Round do
   # the role is corrected — but through the real action, so the demotion case
   # drops the live sockets that authorized under the old role.
   defp ensure_role(user, role) do
-    # A user's role is global, so its audit event (#2241) needs an org to land
-    # in: the default org's, where the operator reads it and where the security
-    # alerts (#2245) look for a platform role change.
-    # A new seat's role is set inside `create_seat!/3`'s transaction, whose
-    # `deferring/1` holds the eviction until it commits.
-    context =
-      Map.put(
-        AfterCommit.context(),
-        KilnCMS.Security.Recorder.tenant_key(),
-        Accounts.default_org_id()
-      )
-
+    context = SeededAccount.grant_context()
     user = ensure_standing_role(user, role, context)
     ensure_membership_tier(user, role, context)
     user

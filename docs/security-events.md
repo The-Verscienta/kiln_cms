@@ -903,8 +903,9 @@ event is written once to the request's site instead (#3438), so the refusal
 is never lost; it names no other site, and the account is labelled only if
 it is a member there. A role change is written to the log of the
 membership's own site, whichever site the admin was viewing; a user's global
-role is written to the site the request ran on (`mix kiln.beta.round`, which
-has no request, writes its seats' role changes to the default site's).
+role is written to the site the request ran on (`mix kiln.beta.round` and
+`priv/repo/seeds.exs`, which have no request, write their role changes to the
+default site's).
 Invitation events likewise go to
 the invited site's log. Registration events go to the log of the site the registration
 is for, whichever host the deciding admin was on. A canceled backup belongs to the
@@ -1040,7 +1041,7 @@ recorded as long as it names a user actor and a tenant.
 |---|---|---|
 | Plugin install or enable | Not applicable | Plugins are compiled into the release; there is no runtime path that installs or enables one, so there is nothing to hook. A change shows up as a deploy. |
 | The instance's first admin, created at `/setup` (`User` `:bootstrap_admin`) | Not recorded | The action creates the account with its role already set; it is not a role change through `:manage_access`, so no `role_granted` is written and no `new_admin` alert raised. It runs only while the instance has no admin at all (`KilnCMS.Accounts.Checks.NoAdminExists`), so there is no earlier admin to alert or to read the log. |
-| Accounts created by `priv/repo/seeds.exs` (`ADMIN_EMAIL`, `EDITOR_EMAIL`) | Not recorded | The seed script writes each account with `Ash.Seed`, which runs no action, so nothing records the role. It is the development and CI path for a fresh database, and refuses `MIX_ENV=prod` unless `ALLOW_PROD_SEEDS=confirm` and both passwords are overridden. Run against an instance that already has admins, a new `ADMIN_EMAIL` account appears with no event and no alert, so raise an account to admin there on **Accounts** (`/editor/accounts`, see [account-administration.md](account-administration.md)) instead, which is recorded. |
+| Accounts `priv/repo/seeds.exs` creates on a fresh database (`ADMIN_EMAIL`, `EDITOR_EMAIL`) | Not recorded | While the instance has no admin at all, the script writes both accounts with their roles already set, as `/setup` does: there is no earlier admin to alert or to read the log. On an instance that already has an admin, each account the script adds is recorded as `role_granted` in the default site's log, raised from `viewer` with no person, and a new admin raises the platform `new_admin` alert (#3320). The script never changes the role of an account that exists. |
 | The staging admin a scrub creates (`KilnCMS.Staging.Scrub`, `STAGING_ADMIN_EMAIL`) | Not recorded | The scrub writes the account with `Ash.Seed`, after it has anonymized every real account and purged both security logs and the pending alerts. The clone has no history left to add the event to and no one who could receive an alert. See [staging-environments.md](staging-environments.md). |
 | Remember-me sign-in | Not recorded | A valid remember-me cookie is turned into a session by the read plug (`store_in_session/2`), which never passes through `AuthController.complete_sign_in/4`. The original sign-in that issued the cookie is recorded. |
 | Failed magic-link, SSO and passkey sign-ins | Not recorded | Only the password action (`:sign_in_with_password`) and the second-factor prompt have an audit hook. The other strategies do not have a point where a refusal is observed. The successful ones are recorded (`sign_in` with `method`). A passkey refused *at the second-factor prompt* is recorded, as a wrong code is (#2247). |

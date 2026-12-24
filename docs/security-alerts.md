@@ -45,7 +45,7 @@ Platform alerts:
 
 | Kind | Raised when | Can be turned off |
 |---|---|---|
-| `new_admin` | An account's own role is set or raised to admin (a platform admin), standing or by a temporary grant. This includes each admin seat `mix kiln.beta.round` creates, or adopts from a lower role ([beta-testing.md](beta-testing.md)) | No |
+| `new_admin` | An account's own role is set or raised to admin (a platform admin), standing or by a temporary grant. This includes each admin seat `mix kiln.beta.round` creates, or adopts from a lower role ([beta-testing.md](beta-testing.md)), and a new `ADMIN_EMAIL` account `priv/repo/seeds.exs` adds to an instance that already has an admin (#3320) | No |
 | `platform_role_changed` | A platform admin's admin role is taken away: lowered, or a temporary admin grant ended early or replaced by a lower one | No |
 | `new_api_key` | An API key is minted. Rotating a key into its successor is not an alert | No |
 | `api_key_abuse` | A rotated-away API key is presented to `POST /api/keys/rotate` again more than 120 seconds after its rotation: two parties held the key, and Kiln revoked the whole chain ([self-rotation](headless-consumer-guide.md#keeping-the-key-alive-self-rotation)) | No |
@@ -70,8 +70,8 @@ Platform alerts:
 - **Erasing a site admin.** Erasure writes no role event, so it raises
   nothing.
 - **An admin created outside the role actions.** The first admin made at
-  `/setup`, accounts from `priv/repo/seeds.exs` and the staging admin a scrub
-  creates write no role event, so they raise nothing
+  `/setup` or by `priv/repo/seeds.exs` on a fresh database, and the staging
+  admin a scrub creates, write no role event, so they raise nothing
   ([Not recorded, and why](security-events.md#not-recorded-and-why) says why for each). A beta-round
   seat is not among them: since 1.13 its tier goes through the same action as
   the **Accounts** page.
