@@ -35,6 +35,14 @@ carries the reasoning.
 
 ## Added
 
+<a id="release-image-provenance"></a>
+
+- **The release image carries a signed statement of where it was built (#3909).** The Hex and npm packages have had one since they were first published; the container image, which is what most sites run, had none. From the next release, `release.yml` signs a build-provenance statement for the digest it pushed, with Sigstore and no long-lived key, and stores it in the repository's attestation store and beside the image in the registry.
+  - **Check an image** with `gh attestation verify`, naming the repository, the release workflow and the version's tag ([Verifying the published image](../deploy.md#verifying-the-published-image)). A registry tag moved to another image fails the check. Images up to 1.18.1 have no statement.
+  - **Publishing waits for an approval.** The job runs in a `release` environment with a required reviewer, and the signing certificate records the environment's name. A maintainer approves each release and release candidate on the run's page ([Cutting a release](../releasing.md#cutting-a-release), step 6).
+  - **Not in this change:** a signed list of the image's packages, a vulnerability scan, and base images pinned by digest. They are the rest of #3909.
+  - This is the first step of one-button upgrades ([ADR 0121](../decisions/0121-a-running-kiln-only-asks-for-an-upgrade-and-an-updater-outside-it-verifies-the-signed-release-and-swaps-the-image.md)): an updater can only refuse an image nobody signed once images are signed.
+
 <a id="backup-setup-encryption-step"></a>
 
 - **Backup setup has an Encryption step (#3824).** Encrypting backups arrived in 1.18 with only environment variables and a guide. The setup page (`/editor/backups/setup`, platform admins) now helps you get a key and says what to do with it. It is the fourth of five steps, before **First backup**, so the first backup can already be encrypted.
