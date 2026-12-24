@@ -369,7 +369,7 @@ KilnCMS defaults. All four are read only under `:prod`; for dev or test, set
 
 | Variable | Default | Purpose | Where it's read |
 |----------|---------|---------|-----------------|
-| `KILN_CRYPTO_PROFILE` | `pq_preferred` | `pq_preferred` offers hybrid post-quantum key exchange first and falls back to classical. `pq_required` refuses classical key exchange on Postgres, the mail relays, backup destinations and webhooks, refuses plain `http://` webhooks and backups, and stops boot on a runtime that can't offer the hybrid. Any other value stops boot. See [security-posture.md](security-posture.md#require-post-quantum-key-exchange). | [`config/runtime/prod/crypto.exs`](../config/runtime/prod/crypto.exs) |
+| `KILN_CRYPTO_PROFILE` | `pq_preferred` | `pq_preferred` offers hybrid post-quantum key exchange first and falls back to classical. `pq_required` refuses classical key exchange on Postgres, the mail relays, backup destinations and webhooks, refuses plain `http://` webhooks and backups, and stops boot on a runtime that can't offer the hybrid. It also makes a form's notification mail hold only a link to its entries, unless the form is set to mail the answers ([forms.md](forms.md#choose-what-the-notification-contains)). Any other value stops boot. See [security-posture.md](security-posture.md#require-post-quantum-key-exchange). | [`config/runtime/prod/crypto.exs`](../config/runtime/prod/crypto.exs) |
 
 ### object storage (S3-compatible)
 
