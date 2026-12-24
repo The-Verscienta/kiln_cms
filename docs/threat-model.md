@@ -4226,6 +4226,35 @@ Residual risks:
   sends nothing, but the clone pings production's check once rolled
   forward, unless it is scrubbed again first.
 
+### Malware scanner (part of #2263)
+
+`KilnCMS.AntiVirus` sends files to the operator's ClamAV daemon. **No surface
+reaches it yet**; it is built for file uploads on public forms.
+
+- **It fails closed.** A file is clean only when the whole of it was sent and
+  the daemon then answered exactly `stream: OK`. Not configured, unreachable,
+  slow, busy, cut short, too long, an unknown answer, an `OK` seen while the
+  file is still being sent, and a crash in the client are all errors, and a caller must refuse on them.
+- **One daemon can't hold a request.** One deadline covers the wait for a slot,
+  the name lookup, the connection, every send and every read, so a peer that answers a byte at a
+  time gains nothing. At most 4 scans run at once on a node and 16 wait; the
+  slot of a killed request is freed.
+- **The address is the operator's**, from the environment and never from a
+  site's settings, so it is not an SSRF vector and private addresses are
+  allowed.
+- **What the daemon writes is untrusted.** A reply is capped at 4 KB, and a
+  signature's name loses its control characters before it is logged.
+- **Residual: the link is plain.** `clamd` has no password and no encryption.
+  Whoever controls the network between Kiln and the daemon can read the files
+  and answer `OK`. Use a socket or a private network.
+- **Residual: `OK` is only as good as the daemon's settings.** By default
+  `clamd` answers `OK` for a file it stopped scanning at one of its limits, and
+  for one it can't decrypt, and nothing in its protocol tells Kiln. The
+  settings that change that are in
+  [environment-variables.md](environment-variables.md#malware-scanner-clamav-2263).
+- **Residual: signatures.** A scanner finds what it has a signature for. A
+  clean file is not a safe one.
+
 ### Other outbound calls
 `Kiln.Updates` (the kilncms.dev release feed, then GitHub releases;
 admin-triggered from System, or from Security posture when no answer is

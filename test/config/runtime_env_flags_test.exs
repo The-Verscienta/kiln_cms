@@ -48,6 +48,7 @@ defmodule KilnCMS.Config.RuntimeEnvFlagsTest do
   # otherwise get a red suite for a reason unrelated to what is asserted.
   @vars ~w(
             KILN_CRYPTO_PROFILE KILN_PUSH_PAYLOAD OIDC_ID_TOKEN_ALG
+            CLAMAV_HOST CLAMAV_SOCKET CLAMAV_PORT CLAMAV_TIMEOUT_MS
             DATABASE_SSL DATABASE_SSL_CACERTFILE ECTO_IPV6 PHX_SERVER
             VISUAL_EDITING_ENABLED KILN_UPDATE_CHECK KILN_ANALYTICS_REFERRERS
             KILN_ANALYTICS_LOW_COUNT_THRESHOLD
