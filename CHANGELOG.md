@@ -325,6 +325,9 @@ Every summary line below that was shortened links to its own entry there.
 - **A WebDAV destination no longer creates a second folder that looks like the first.**
   When a folder with an accented letter isn't found and the server won't list its parent, Kiln stops and says so.
   ([#4040](https://github.com/The-Verscienta/kiln_cms/issues/4040) · [long form](docs/changelog/unreleased.md#webdav-unlisted-folder))
+- **After a rollback, a value only the newer release knows no longer breaks form entries, deliveries, analytics, branding or accounts.**
+  Eleven columns load such a value. Entries and deliveries whose status is unknown are held. Roles and content states are still to be converted.
+  ([#3508](https://github.com/The-Verscienta/kiln_cms/issues/3508) · [long form](docs/changelog/unreleased.md#background-job-values-from-a-newer-release))
 
 ### Security
 

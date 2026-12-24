@@ -519,6 +519,20 @@ carries the reasoning.
 
 - **A WebDAV destination no longer creates a second folder that looks like the first (#4040).** Servers can hold `Société` in either of two Unicode forms. When the folder wasn't there as Kiln stores it and its parent couldn't be listed, Kiln created it, possibly beside the real one. It now creates nothing and says to let the account list the parent folder, as SFTP destinations have since #3766. Paths of plain ASCII letters, and folders found as stored, need no list access.
 
+<a id="background-job-values-from-a-newer-release"></a>
+
+- **After a rollback, a value only the newer release knows no longer breaks the records that background jobs work on (#3508).** If a newer release had stored such a value in one of eleven columns, every read of that row failed on the older one. Screens that listed it broke, and a nightly job that picked it up failed on every attempt and was queued again. The row now loads, and this release does the following with it:
+  - **Form entries.** An entry whose status is unknown is held. It isn't mailed, doesn't count toward the form's entry limits, isn't deleted as spam and can't be marked as spam or reviewed. **Entries** shows the stored status. You can delete it, and the form's retention and an erasure still do. A form that was full may take entries again. An unknown human-verification result is shown as stored.
+  - **Webhook deliveries.** One whose status is unknown isn't sent and has no **Redeliver**. It stays in the log past the 30 days, payload included, until a release that knows the status runs again.
+  - **Federation deliveries.** One in an unknown state isn't sent. One with an unknown activity type is sent as stored.
+  - **Propagation records.** One of an unknown kind is left out of the numbers and the governance trail. One whose CDN purge status is unknown stays open.
+  - **Referrer analytics.** An unknown source hides the referrer breakdown of that page and day, and of any total that includes it, because the other figures would give its count away.
+  - **Branding.** An unknown theme shows as the standard theme. Saving another setting keeps the stored one.
+  - **Accounts.** An unknown sidebar setting shows every screen, and an unknown status mark setting shows words. An expired temporary role is still removed.
+  - **Held mail and deliveries don't wait forever.** Their jobs retry on the usual schedule: about 81 minutes for form mail, about two minutes for most webhooks, about a day for a retraction. After that they are not sent, and rolling forward doesn't queue them again.
+  - **Not covered yet.** Other columns of records that background jobs work on still fail on an unknown value. Among them are roles, membership status, audiences, content states, expiry actions, release states and billing events. They are converted in later parts of #3508.
+  - No migration. This helps rollbacks to this release or later; earlier releases still fail on such a value. See [New values in an atom column](../releasing.md#new-values-in-an-atom-column).
+
 ## Security
 
 <a id="dependency-audit-release-gate"></a>

@@ -209,7 +209,8 @@ defmodule KilnCMS.Propagation do
 
   @doc """
   Settle record `id` when every expected delivery is terminal and so is the
-  purge (a purge status this release doesn't know is not): stamp the latencies, once, and emit the telemetry event.
+  purge (a purge status this release doesn't know is not): stamp the latencies,
+  once, and emit the telemetry event.
   `:ok` whether or not it was ready.
 
   Always as `KilnCMS.Webhooks.system/0`, whoever calls it: the readiness check
