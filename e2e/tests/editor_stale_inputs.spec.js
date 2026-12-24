@@ -172,8 +172,6 @@ test.describe("a focused input across another editor's save", () => {
       );
       expect(await saved(field)).toBe("From B");
 
-      // The message that came with the banner lies over its button.
-      await page.locator("#flash-group").getByRole("button", {name: "close"}).first().click();
       page.once("dialog", dialog => dialog.accept());
       await page.getByRole("button", {name: "Reload latest"}).click();
       await expect(page.locator("#edit-conflict")).toHaveCount(0);
@@ -701,14 +699,16 @@ test.describe("a focused input across another editor's save", () => {
     await peerSetsUnpublish();
     await expect(page.locator("#edit-conflict")).toBeVisible();
     page.on("dialog", dialog => dialog.accept());
-    // The toast over the button.
-    await page.locator("#flash-error button").first().click();
     await page.locator('button[phx-click="reload_conflict"]').click();
 
     await expect(page.locator("#edit-conflict")).toHaveCount(0);
     await expect(page.locator(UNPUBLISH)).toHaveValue(DATE);
-    await page.waitForTimeout(500);
-    await expect(page.locator("#flash-error")).toHaveCount(0);
+    // The message that came with the banner stays until it is closed.
+    await holdsAcross(
+      page,
+      async () => /half typed/.test((await page.locator("#flash-error").allTextContents()).join()),
+      false,
+    );
   });
 
   test("a half-typed date outlives a reconnect, and is held over one that changed", async ({
@@ -743,10 +743,11 @@ test.describe("a focused input across another editor's save", () => {
     await expect(page.locator("#edit-conflict")).toBeVisible();
 
     page.on("dialog", dialog => dialog.accept());
-    await page.locator("#flash-error button").first().click();
     await page.locator('button[phx-click="reload_conflict"]').click();
     await expect(page.locator("#edit-conflict")).toHaveCount(0);
     await expect(page.locator(UNPUBLISH)).toHaveValue(DATE);
+    await page.locator("#flash-error").getByRole("button", {name: "close"}).click();
+    await expect(page.locator("#flash-error")).toHaveCount(0);
 
     const before = await stamp(page);
     expect(before).toMatch(/-\d+-[0-9a-f]+$/);
