@@ -226,8 +226,8 @@ queues: [firing: 5, search: 5, mail: 3, newsletter: 3, billing: 3, media: 3, web
 | `firing`     | `FireWorker`, `RefireWorker`                           |
 | `search`     | `EmbeddingWorker`, `BlockEmbeddingWorker`, `MeilisearchWorker` |
 | `mail`       | `WorkflowMailWorker`, `Backups.ReportWorker` and `Backups.ReportMailWorker` (backup reports) |
-| `media`      | `VariantWorker`, `AVWorker`, `AVStripWorker`, `QuarantineReaper`, `StagedUploadCleanup` |
-| `media_maintenance` | `Media.DeriveSweepWorker`: every hour, asks again for the poster, duration or variants of media whose job was lost to a storage outage ([media-pipeline.md](media-pipeline.md#after-a-storage-outage)), and for the metadata strip of held uploads. It checks each store first and can wait up to 10 seconds on one that hangs, so it is apart from `media`, whose slots uploads need |
+| `media`      | `VariantWorker`, `AVWorker`, `AVStripWorker`, `StagedUploadCleanup` |
+| `media_maintenance` | `Media.DeriveSweepWorker`: every hour, asks again for the poster, duration or variants of media whose job was lost to a storage outage ([media-pipeline.md](media-pipeline.md#after-a-storage-outage)), and for the metadata strip of held uploads. `Media.QuarantineReaper`: every hour, removes held uploads that can't be stripped. Both check each store first and can wait up to 10 seconds on one that hangs, so they are apart from `media`, whose slots uploads need |
 | `webhooks`   | `DeliveryWorker`, `Backups.PingWorker` (a backup schedule's ping URL) |
 | `newsletter` | `SendWorker`, `MailWorker` (newsletter fan-out)        |
 | `billing`    | `WebhookWorker` (inbound payment webhooks)             |

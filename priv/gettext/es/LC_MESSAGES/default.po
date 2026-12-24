@@ -4950,6 +4950,16 @@ msgstr "Cualquier número de elementos."
 msgid "Any number of rows."
 msgstr "Cualquier número de filas."
 
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "Any of its content already archived stays archived."
+msgstr "El contenido suyo que ya se archivó sigue archivado."
+
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "Any of its content already moved to the trash stays there."
+msgstr "El contenido suyo que ya se envió a la papelera sigue allí."
+
 #: lib/kiln_cms_web/components/conditions_builder_components.ex
 #, elixir-autogen, elixir-format
 msgid "Any of these is true"
@@ -8981,8 +8991,8 @@ msgstr "No se pudo guardar esa regla."
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
-msgid "Couldn't save the field: the permissions, saved views, list columns and patterns that name it couldn't be updated, so nothing was changed. The server log says why."
-msgstr "No se pudo guardar el campo: no se pudieron actualizar los permisos, las vistas guardadas, las columnas de la lista y los patrones que lo nombran, así que no se cambió nada. El registro del servidor indica el motivo."
+msgid "Couldn't save the field: the permissions, saved views, list columns, patterns and other fields that name it couldn't be updated, so nothing was changed. The server log says why."
+msgstr "No se pudo guardar el campo: no se pudieron actualizar los permisos, las vistas guardadas, las columnas de la lista, los patrones y los otros campos que lo nombran, así que no se cambió nada. El registro del servidor indica el motivo."
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
@@ -27259,6 +27269,11 @@ msgstr "Otra persona ya restauró ese elemento."
 msgid "Someone else changed the field you are in. It now shows their version."
 msgstr "Otra persona cambió el campo en el que estás. Ahora muestra su versión."
 
+#: lib/kiln_cms_web/live/type_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "Someone else changed this content type while you were editing it, so nothing was changed. Open it again to see how it is now."
+msgstr "Otra persona modificó este tipo de contenido mientras lo editabas, así que no se ha cambiado nada. Ábrelo de nuevo para ver cómo está ahora."
+
 #: lib/kiln_cms_web/live/seo_bulk_live.ex
 #, elixir-autogen, elixir-format
 msgid "Someone else changed this document since the page loaded. Its latest version is shown, with your edits kept on top: check them and save again."
@@ -29225,6 +29240,16 @@ msgstr "No se pudo borrar la cuenta, así que no se cambió nada y el registro s
 msgid "The account is erased: the email is replaced with a tombstone, the password destroyed, passkeys and sign-in links deleted, every session revoked. The row itself stays, because the audit trail and every byline reference it — nothing personal is left on it."
 msgstr "La cuenta se borra: el correo se sustituye por una dirección ficticia, la contraseña se destruye, las claves de acceso y los enlaces de inicio de sesión se eliminan y todas las sesiones se revocan. La fila permanece, porque la pista de auditoría y cada firma la referencian — no queda nada personal en ella."
 
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "The account wasn't erased (%{error}). You can run the deletion again."
+msgstr "No se borró la cuenta (%{error}). Puedes volver a ejecutar la eliminación."
+
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "The account wasn't erased: step %{step} failed (%{error}). The server log shows where. You can run the deletion again."
+msgstr "No se borró la cuenta: falló el paso %{step} (%{error}). El registro del servidor indica dónde. Puedes volver a ejecutar la eliminación."
+
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "The account's email address changed, or the account was erased, after the link was sent."
@@ -30505,6 +30530,13 @@ msgstr "El planificador está desactivado en este despliegue (KILN_BACKUP_SCHEDU
 msgid "The schedules already set keep running."
 msgstr "Las programaciones ya definidas siguen ejecutándose."
 
+#: lib/kiln_cms_web/live/index_now_live.ex
+#, elixir-autogen, elixir-format
+msgid "The search engine refused this batch, so its URL was dropped and won't be sent again. A page is queued again when it next changes."
+msgid_plural "The search engine refused this batch, so its %{count} URLs were dropped and won't be sent again. A page is queued again when it next changes."
+msgstr[0] "El buscador rechazó este lote, así que su URL se descartó y no se volverá a enviar. Una página vuelve a la cola cuando cambia de nuevo."
+msgstr[1] "El buscador rechazó este lote, así que sus %{count} URL se descartaron y no se volverán a enviar. Una página vuelve a la cola cuando cambia de nuevo."
+
 #: lib/kiln_cms_web/live/site_search_live.ex
 #, elixir-autogen, elixir-format
 msgid "The search instance could not be saved."
@@ -31665,6 +31697,11 @@ msgstr "Este formulario ya ha recibido todas las respuestas que admite."
 #, elixir-autogen, elixir-format
 msgid "This form is closed"
 msgstr "Este formulario está cerrado"
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "This form is inactive — the embed shows your message while closed."
+msgstr "Este formulario está inactivo: la incrustación muestra tu mensaje mientras esté cerrado."
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
@@ -37616,6 +37653,11 @@ msgstr "es demasiado grande (máximo %{kb} KB)"
 #, elixir-autogen, elixir-format
 msgid "is too long (at most %{count} characters)"
 msgstr "es demasiado largo (como máximo %{count} caracteres)"
+
+#: lib/kiln_cms/cms/changes/rename_field_references.ex
+#, elixir-autogen, elixir-format
+msgid "is too long for the formula of %{field}, which names this field and can hold at most %{count} characters. Choose a shorter name, or shorten the formula first."
+msgstr "es demasiado largo para la fórmula de %{field}, que nombra este campo y admite como máximo %{count} caracteres. Elige un nombre más corto o acorta antes la fórmula."
 
 #: lib/kiln_cms/cms/changes/rename_field_references.ex
 #, elixir-autogen, elixir-format

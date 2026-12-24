@@ -92,6 +92,7 @@ defmodule KilnCMSWeb.AccountsLive do
   alias KilnCMS.Accounts.AdminSignInUnlock
   alias KilnCMS.Accounts.Changes.ResetSecondFactor
   alias KilnCMS.Accounts.Errors.AccountErased
+  alias KilnCMS.Accounts.Errors.ErasureFailed
   alias KilnCMS.Accounts.Errors.NothingToReset
   alias KilnCMS.Accounts.Errors.PlatformAdminTarget
   alias KilnCMS.Accounts.RestoreHold
@@ -100,6 +101,7 @@ defmodule KilnCMSWeb.AccountsLive do
   alias KilnCMS.Accounts.SignOutEveryone
   alias KilnCMS.Accounts.SiteAudiences
   alias KilnCMS.CMS.Changes.SaverVerifiedSecondFactor
+  alias KilnCMS.ErrorSummary
   alias KilnCMSWeb.ConsoleOriginComponents
   alias KilnCMSWeb.Params
   alias KilnCMSWeb.PromotionWarning
@@ -497,7 +499,7 @@ defmodule KilnCMSWeb.AccountsLive do
         {:noreply,
          socket
          |> assign(:removing, nil)
-         |> put_flash(:error, error_message(error))}
+         |> put_flash(:error, removal_error(error, disposition))}
     end
   end
 
@@ -574,6 +576,42 @@ defmodule KilnCMSWeb.AccountsLive do
       }
     )
   end
+
+  # Why an account was not deleted. A failure that is no refusal is named by its
+  # kind only: its message can quote the account's row.
+  @doc false
+  # Public for the test of the last kind, which no step reports any more.
+  @spec removal_error(term(), String.t()) :: String.t()
+  def removal_error(error, disposition) do
+    failed = ErasureFailed.find(error)
+
+    cond do
+      failed ->
+        gettext(
+          "The account wasn't erased: step %{step} failed (%{error}). The server log shows where. You can run the deletion again.",
+          step: failed.step,
+          error: failed.error
+        ) <> content_stays(disposition)
+
+      ErrorSummary.foreign?(error) ->
+        gettext("The account wasn't erased (%{error}). You can run the deletion again.",
+          error: ErrorSummary.describe(error)
+        ) <> content_stays(disposition)
+
+      true ->
+        error_message(error)
+    end
+  end
+
+  # The content goes first (`AccountRemoval`), and a failed erasure does not
+  # bring it back.
+  defp content_stays("keep"), do: ""
+
+  defp content_stays("archive"),
+    do: " " <> gettext("Any of its content already archived stays archived.")
+
+  defp content_stays("trash"),
+    do: " " <> gettext("Any of its content already moved to the trash stays there.")
 
   # Erased after this page loaded: reloaded, the panels that could only be
   # refused again give way to the note that says why (#3023, #3034).

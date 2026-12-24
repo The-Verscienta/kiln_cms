@@ -4,7 +4,8 @@ defmodule KilnCMS.CMS.RenameFieldReferencesTest do
   `Changes.RenameFieldReferences`): role and membership grants of the field's
   site, the default site's user-column grants, and the `cf` and `sort` of the
   site's saved views of the field's type, or of no type when the name is the
-  only one of its kind; and the field's dynamic type's patterns (#3902). In the
+  only one of its kind; the field's dynamic type's patterns (#3902); and the
+  formulas, copied defaults and selections of other fields (#4027). In the
   rename's own transaction, so a refused rename moves none of them; a delete
   moves none of them either.
   """
@@ -14,6 +15,7 @@ defmodule KilnCMS.CMS.RenameFieldReferencesTest do
   alias KilnCMS.Accounts.Organization
   alias KilnCMS.CMS
   alias KilnCMS.CMS.Changes.RenameFieldReferences
+  alias KilnCMS.CMS.Computed
   alias KilnCMS.CMS.Errors.FieldValuesNotSynced
 
   defp n, do: System.unique_integer([:positive])
@@ -242,10 +244,8 @@ defmodule KilnCMS.CMS.RenameFieldReferencesTest do
     @columns ~w(slug_pattern alias_pattern seo_title_pattern seo_description_pattern title_template)
 
     defp type!(admin, attrs, opts \\ []) do
-      name = "rfr_type_#{n()}"
-
       CMS.create_type_definition!(
-        Map.merge(%{name: name, label: "Type"}, attrs),
+        Map.merge(%{name: "rfr_type_#{n()}", label: "Type"}, attrs),
         [actor: admin] ++ opts
       )
     end
@@ -393,6 +393,399 @@ defmodule KilnCMS.CMS.RenameFieldReferencesTest do
       assert {:error, %{errors: [%FieldValuesNotSynced{subject: :values}]}} = result
       assert patterns(type) == before
       assert raw("saved_views", untyped.id, "params") == untyped.params
+    end
+  end
+
+  describe "the other fields that name it" do
+    # The definition's stored setting, not as the renaming test last read it.
+    defp setting(definition, column), do: raw("field_definitions", definition.id, column)
+
+    defp set_setting!(definition, column, value) do
+      KilnCMS.Repo.query!("UPDATE field_definitions SET #{column} = $2 WHERE id = $1", [
+        Ecto.UUID.dump!(definition.id),
+        value
+      ])
+    end
+
+    # The owner attributes of a field, and the type key a selection names it by.
+    defp owner(:compiled, _admin), do: {%{content_type: :post}, "post"}
+
+    defp owner(:dynamic, admin) do
+      type = type!(admin, %{})
+      {%{content_type: nil, type_definition_id: type.id}, type.name}
+    end
+
+    defp computed!(admin, owner, compute, attrs \\ %{}),
+      do:
+        field!(
+          admin,
+          owner
+          |> Map.merge(%{name: "derived_#{n()}", field_type: :computed, compute: compute})
+          |> Map.merge(attrs)
+        )
+
+    defp copy!(admin, owner, source, attrs \\ %{}),
+      do:
+        field!(
+          admin,
+          owner
+          |> Map.merge(%{name: "copy_#{n()}", default_source: :copy_of, default_field: source})
+          |> Map.merge(attrs)
+        )
+
+    defp selecting!(admin, type, fields, org_id \\ Accounts.default_org_id()),
+      do:
+        field!(
+          admin,
+          %{
+            content_type: :page,
+            name: "linked_#{n()}",
+            field_type: :reference,
+            target_type: type,
+            selection: selection(type, fields)
+          },
+          org_id
+        )
+
+    defp selection(type, fields),
+      do: %{"states" => ["published"], "by_type" => %{type => %{"fields" => fields}}}
+
+    for kind <- [:compiled, :dynamic] do
+      test "a formula, a copied default and a selection follow it on a #{kind} type", ctx do
+        {owner, type} = owner(unquote(kind), ctx.admin)
+        town = "town_#{n()}"
+        city = "city_#{n()}"
+        field = field!(ctx.admin, Map.put(owner, :name, town))
+        field!(ctx.admin, Map.put(owner, :name, town <> "2"))
+
+        formula =
+          computed!(ctx.admin, owner, ~s|{{ concat(#{town}, "#{town}", #{town}2) }} #{town}|)
+
+        near = computed!(ctx.admin, owner, "{{ #{town}2 }}")
+        copy = copy!(ctx.admin, owner, town)
+        near_copy = copy!(ctx.admin, owner, town <> "2")
+        linked = selecting!(ctx.admin, type, %{town => "Leeds", (town <> "2") => "York"})
+        before = setting(formula, "updated_at")
+
+        rename!(field, city, ctx.admin)
+
+        assert setting(formula, "compute") ==
+                 ~s|{{ concat(#{city}, "#{town}", #{town}2) }} #{town}|
+
+        assert setting(near, "compute") == "{{ #{town}2 }}"
+        assert setting(copy, "default_field") == city
+        assert setting(near_copy, "default_field") == town <> "2"
+
+        assert setting(linked, "selection") ==
+                 selection(type, %{city => "Leeds", (town <> "2") => "York"})
+
+        assert setting(formula, "updated_at") == before
+      end
+    end
+
+    test "another type's and another site's are left alone", ctx do
+      {owner, type} = owner(:dynamic, ctx.admin)
+      field = field!(ctx.admin, Map.put(owner, :name, "town"))
+
+      {twin, twin_type} = owner(:dynamic, ctx.admin)
+      field!(ctx.admin, Map.put(twin, :name, "town"))
+      formula = computed!(ctx.admin, twin, "{{ town }}")
+      copy = copy!(ctx.admin, twin, "town")
+      linked = selecting!(ctx.admin, twin_type, %{"town" => "Leeds"})
+
+      # The same type name on another site is another type.
+      other = other_site!()
+      there = type!(ctx.admin, %{name: type}, tenant: other.id)
+
+      field!(
+        ctx.admin,
+        %{content_type: nil, type_definition_id: there.id, name: "town"},
+        other.id
+      )
+
+      elsewhere = selecting!(ctx.admin, type, %{"town" => "Leeds"}, other.id)
+
+      rename!(field, "city", ctx.admin)
+
+      assert setting(formula, "compute") == "{{ town }}"
+      assert setting(copy, "default_field") == "town"
+      assert setting(linked, "selection") == linked.selection
+      assert setting(elsewhere, "selection") == elsewhere.selection
+    end
+
+    test "a field matched by its selection alone keeps its own formula and default", ctx do
+      {owner, type} = owner(:dynamic, ctx.admin)
+      field = field!(ctx.admin, Map.put(owner, :name, "town"))
+
+      {twin, _type} = owner(:dynamic, ctx.admin)
+      field!(ctx.admin, Map.put(twin, :name, "town"))
+      formula = computed!(ctx.admin, twin, "{{ town }}")
+      copy = copy!(ctx.admin, twin, "town")
+
+      # No save stores a selection beside either, so it is written raw.
+      for row <- [formula, copy],
+          do: set_setting!(row, "selection", selection(type, %{"town" => "Leeds"}))
+
+      rename!(field, "city", ctx.admin)
+
+      for row <- [formula, copy],
+          do: assert(setting(row, "selection") == selection(type, %{"city" => "Leeds"}))
+
+      assert setting(formula, "compute") == "{{ town }}"
+      assert setting(copy, "default_field") == "town"
+    end
+
+    test "a selection keeps the moved condition when it already names the new one", ctx do
+      {owner, type} = owner(:dynamic, ctx.admin)
+      field = field!(ctx.admin, Map.put(owner, :name, "town"))
+      linked = selecting!(ctx.admin, type, %{"town" => "Leeds"})
+      # A condition on a field that has since been deleted.
+      both = selection(type, %{"town" => "Leeds", "city" => "gone"})
+      set_setting!(linked, "selection", both)
+
+      rename!(field, "city", ctx.admin)
+
+      assert setting(linked, "selection") == selection(type, %{"city" => "Leeds"})
+    end
+
+    test "a selection of another shape is left as it is", ctx do
+      {owner, type} = owner(:dynamic, ctx.admin)
+      field = field!(ctx.admin, Map.put(owner, :name, "town"))
+      linked = selecting!(ctx.admin, type, %{"town" => "Leeds"})
+      malformed = %{"by_type" => %{type => %{"fields" => ["town"]}}}
+      set_setting!(linked, "selection", malformed)
+
+      rename!(field, "city", ctx.admin)
+
+      assert setting(linked, "selection") == malformed
+
+      for odd <- [nil, [], %{}, %{"by_type" => []}, %{"by_type" => %{type => "town"}}],
+          do: assert(RenameFieldReferences.rewrite_selection(odd, type, "town", "city") == odd)
+    end
+
+    test "a formula the longer name would overflow refuses the rename and names it", ctx do
+      {owner, type} = owner(:dynamic, ctx.admin)
+      field = field!(ctx.admin, Map.put(owner, :name, "town"))
+      copy = copy!(ctx.admin, owner, "town")
+      role = role!(%{field_grants: %{type => ["custom_fields.town"]}})
+      full = "{{ town }}" <> String.duplicate("x", Computed.max_length() - 10)
+      formula = computed!(ctx.admin, owner, full, %{label: "Address line"})
+
+      assert {:error, %Ash.Error.Invalid{errors: [%{field: :name} = error]}} =
+               CMS.update_field_definition(field, %{name: "township"}, actor: ctx.admin)
+
+      assert Exception.message(error) =~ "Address line"
+      assert Exception.message(error) =~ "2000"
+      assert CMS.get_field_definition!(field.id, authorize?: false).name == "town"
+      assert setting(formula, "compute") == full
+      assert setting(copy, "default_field") == "town"
+      assert raw("roles", role.id, "field_grants") == %{type => ["custom_fields.town"]}
+
+      # A name that fits goes through, and so does a full formula with spaces
+      # around it, which the parser does not count.
+      set_setting!(formula, "compute", "  " <> full <> "  ")
+      rename!(field, "city", ctx.admin)
+      assert setting(formula, "compute") =~ "{{ city }}"
+    end
+
+    test "a formula already too long, which the rename does not lengthen, refuses nothing",
+         ctx do
+      {owner, _type} = owner(:dynamic, ctx.admin)
+      field = field!(ctx.admin, Map.put(owner, :name, "town"))
+      formula = computed!(ctx.admin, owner, "{{ town }}")
+      over = "{{ town }}" <> String.duplicate("x", Computed.max_length())
+      set_setting!(formula, "compute", over)
+
+      rename!(field, "township", ctx.admin)
+
+      assert setting(formula, "compute") == over
+    end
+
+    test "roll back with a rename refused later in its transaction", ctx do
+      {owner, type} = owner(:dynamic, ctx.admin)
+      field = field!(ctx.admin, Map.put(owner, :name, "town"))
+      formula = computed!(ctx.admin, owner, "{{ town }}")
+      copy = copy!(ctx.admin, owner, "town")
+      linked = selecting!(ctx.admin, type, %{"town" => "Leeds"})
+
+      # Hides the real table from this connection, so the views' statement,
+      # which comes after these, fails.
+      KilnCMS.Repo.query!("CREATE TEMP TABLE saved_views (id uuid) ON COMMIT DROP")
+
+      {result, _log} =
+        ExUnit.CaptureLog.with_log(fn ->
+          CMS.update_field_definition(field, %{name: "city"}, actor: ctx.admin)
+        end)
+
+      assert {:error, %{errors: [%FieldValuesNotSynced{subject: :references}]}} = result
+      assert setting(formula, "compute") == "{{ town }}"
+      assert setting(copy, "default_field") == "town"
+      assert setting(linked, "selection") == linked.selection
+    end
+
+    # The rule is rewritten through the field's own `:update`, which judges the
+    # copied default too: it has to have moved by then.
+    test "a field that both copies it and has a rule on it follows", ctx do
+      {owner, _type} = owner(:dynamic, ctx.admin)
+      field = field!(ctx.admin, Map.put(owner, :name, "town"))
+      rule = fn name -> %{"field" => name, "op" => "not_empty"} end
+      copy = copy!(ctx.admin, owner, "town", %{visible_when: rule.("town")})
+
+      rename!(field, "city", ctx.admin)
+
+      assert setting(copy, "default_field") == "city"
+      assert setting(copy, "visible_when") == rule.("city")
+    end
+
+    test "a field that copies it can be saved again", ctx do
+      {owner, _type} = owner(:dynamic, ctx.admin)
+      field = field!(ctx.admin, Map.put(owner, :name, "town"))
+      copy = copy!(ctx.admin, owner, "town")
+
+      rename!(field, "city", ctx.admin)
+
+      copy = CMS.get_field_definition!(copy.id, actor: ctx.admin)
+      saved = CMS.update_field_definition!(copy, %{label: "Again"}, actor: ctx.admin)
+      assert {saved.label, saved.default_field} == {"Again", "city"}
+    end
+
+    test "a public field's default does not follow onto a private field", ctx do
+      {owner, _type} = owner(:dynamic, ctx.admin)
+      field = field!(ctx.admin, Map.put(owner, :name, "town"))
+      open = copy!(ctx.admin, owner, "town")
+      closed = copy!(ctx.admin, owner, "town", %{private: true})
+
+      CMS.update_field_definition!(field, %{name: "city", private: true}, actor: ctx.admin)
+
+      assert setting(open, "default_field") == "town"
+      assert setting(closed, "default_field") == "city"
+    end
+
+    test "nor from a struct read while the field was still public", ctx do
+      {owner, _type} = owner(:dynamic, ctx.admin)
+      read_public = field!(ctx.admin, Map.put(owner, :name, "town"))
+      open = copy!(ctx.admin, owner, "town")
+      CMS.update_field_definition!(read_public, %{private: true}, actor: ctx.admin)
+
+      rename!(read_public, "city", ctx.admin)
+
+      assert CMS.get_field_definition!(read_public.id, authorize?: false).private
+      assert setting(open, "default_field") == "town"
+    end
+
+    test "a rename that would close a loop between formulas is refused", ctx do
+      {owner, _type} = owner(:dynamic, ctx.admin)
+      a = computed!(ctx.admin, owner, "{{ slugify(title) }}", %{name: "a"})
+      c = computed!(ctx.admin, owner, "{{ upcase(a) }}", %{name: "c"})
+
+      assert {:error, error} =
+               CMS.update_field_definition(a, %{name: "x", compute: "{{ c }}"}, actor: ctx.admin)
+
+      assert Exception.message(error) =~ "makes a loop: x → c → x"
+      assert setting(c, "compute") == "{{ upcase(a) }}"
+
+      # The rename on its own closes nothing.
+      rename!(a, "x", ctx.admin)
+      assert setting(c, "compute") == "{{ upcase(x) }}"
+    end
+
+    test "a sub-field's rename moves none of them", ctx do
+      {owner, type} = owner(:dynamic, ctx.admin)
+      group = field!(ctx.admin, Map.merge(owner, %{name: "dose", field_type: :group}))
+      unit = field!(ctx.admin, %{name: "unit", group_of_id: group.id, content_type: nil})
+      # Top-level fields of the same name as the sub-field.
+      field!(ctx.admin, Map.put(owner, :name, "unit"))
+      formula = computed!(ctx.admin, owner, "{{ unit }}")
+      copy = copy!(ctx.admin, owner, "unit")
+      linked = selecting!(ctx.admin, type, %{"unit" => "mg"})
+
+      rename!(unit, "measure", ctx.admin)
+
+      assert setting(formula, "compute") == "{{ unit }}"
+      assert setting(copy, "default_field") == "unit"
+      assert setting(linked, "selection") == linked.selection
+    end
+
+    test "a published record keeps its computed value through the re-fire", ctx do
+      {owner, _type} = owner(:dynamic, ctx.admin)
+      field = field!(ctx.admin, Map.put(owner, :name, "town"))
+      shout = computed!(ctx.admin, owner, "{{ upcase(town) }}")
+
+      entry =
+        CMS.create_entry!(
+          %{
+            title: "Fair",
+            type_definition_id: owner.type_definition_id,
+            custom_fields: %{"town" => "Leeds"}
+          },
+          actor: ctx.admin
+        )
+
+      CMS.publish_entry!(entry, %{}, actor: ctx.admin)
+      KilnCMS.DataCase.drain_oban()
+      assert fired(entry)[shout.name] == "LEEDS"
+
+      rename!(field, "city", ctx.admin)
+      KilnCMS.DataCase.drain_oban()
+
+      assert %{"city" => "Leeds"} = fields = fired(entry)
+      assert fields[shout.name] == "LEEDS"
+      refute Map.has_key?(fields, "town")
+    end
+
+    defp fired(entry) do
+      {:ok, artifact} =
+        KilnCMS.Firing.get_artifact(:entry, entry.id, :json,
+          authorize?: false,
+          tenant: entry.org_id
+        )
+
+      artifact.body["custom_fields"]
+    end
+  end
+
+  describe "a rename from a struct read before another one" do
+    test "is refused as stale and moves nothing", ctx do
+      type = type!(ctx.admin, %{slug_pattern: "[field:town]"})
+      stale = type_field!(ctx.admin, type, %{name: "town"})
+      role = role!(%{field_grants: %{type.name => ["custom_fields.town"]}})
+      rename!(stale, "city", ctx.admin)
+
+      assert_stale(CMS.update_field_definition(stale, %{name: "place"}, actor: ctx.admin))
+
+      assert CMS.get_field_definition!(stale.id, authorize?: false).name == "city"
+      assert raw("type_definitions", type.id, "slug_pattern") == "[field:city]"
+      assert raw("roles", role.id, "field_grants") == %{type.name => ["custom_fields.city"]}
+    end
+
+    test "does not move what belongs to a field that has taken the old name", ctx do
+      type = type!(ctx.admin, %{})
+      stale = type_field!(ctx.admin, type, %{name: "town"})
+
+      entry =
+        CMS.create_entry!(
+          %{title: "Fair", type_definition_id: type.id, custom_fields: %{"town" => "Leeds"}},
+          actor: ctx.admin
+        )
+
+      rename!(stale, "city", ctx.admin)
+      type_field!(ctx.admin, type, %{name: "town"})
+      role = role!(%{field_grants: %{type.name => ["custom_fields.town"]}})
+
+      entry = CMS.get_entry!(entry.id, actor: ctx.admin)
+
+      CMS.update_entry!(entry, %{custom_fields: %{"city" => "Leeds", "town" => "York"}},
+        actor: ctx.admin
+      )
+
+      assert_stale(CMS.update_field_definition(stale, %{name: "place"}, actor: ctx.admin))
+
+      assert raw("roles", role.id, "field_grants") == %{type.name => ["custom_fields.town"]}
+      assert raw("entries", entry.id, "custom_fields") == %{"city" => "Leeds", "town" => "York"}
+    end
+
+    defp assert_stale(result) do
+      assert {:error, %Ash.Error.Invalid{errors: [%Ash.Error.Changes.StaleRecord{}]}} = result
     end
   end
 

@@ -987,9 +987,11 @@ are easy to miss because nothing visible waits on them:
   pile up.
 - `media_maintenance: 1`: the hourly sweep that asks again for the poster,
   duration or variants of media whose processing met a storage outage
-  ([Media pipeline](media-pipeline.md#after-a-storage-outage)). Without it one
-  sweep job waits for ever, and such an item stays without them until you
-  [ask by hand](media-pipeline.md#process-media-again-by-hand).
+  ([Media pipeline](media-pipeline.md#after-a-storage-outage)), and the hourly
+  reaper that removes [held uploads that can't be
+  stripped](media-pipeline.md#a-held-upload-whose-strip-ran-out-of-attempts).
+  Without it their jobs wait for ever, and such an item stays without them until
+  you [ask by hand](media-pipeline.md#process-media-again-by-hand).
 
 `backup_operations` and `readback` are concurrency 3 and the rest 1; if you size
 `POOL_SIZE` as the sum of queue limits plus web traffic, add that many. The per-directory backup queues,

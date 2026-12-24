@@ -38,10 +38,12 @@ defmodule KilnCMS.Accounts.Registrations do
   require Logger
 
   alias KilnCMS.Accounts
+  alias KilnCMS.Accounts.Errors.ErasureFailed
   alias KilnCMS.Accounts.Errors.ErasureRefused
   alias KilnCMS.Accounts.Errors.RegistrationRefused
   alias KilnCMS.Accounts.Registrations.Erasure
   alias KilnCMS.Accounts.Scoping
+  alias KilnCMS.ErrorSummary
 
   @typedoc "One row of the queue: the membership, and what an admin needs to decide it."
   @type entry :: %{
@@ -171,8 +173,9 @@ defmodule KilnCMS.Accounts.Registrations do
   What a bulk rejection did (`bulk_reject/3`): rows `rejected`, of which
   `erased` had their account erased and `kept` kept it (every rejected row
   is one or the other); rows `skipped` (decided meanwhile, not in the queue, confirmed
-  since an unconfirmed-only run read them, or refused by the erasure guard,
-  `erasure_refused`); and whether the run stopped at `bulk_cap/0` with more
+  since an unconfirmed-only run read them, or left waiting because the account
+  could not be erased, `erasure_refused`, which `erasure_refused?/1` defines);
+  and whether the run stopped at `bulk_cap/0` with more
   rows waiting (`more?`).
   """
   @type bulk_result :: %{
@@ -530,7 +533,7 @@ defmodule KilnCMS.Accounts.Registrations do
 
       true ->
         Logger.warning(
-          "bulk registration rejection: a row was not rejected: " <> Exception.message(error)
+          "bulk registration rejection: a row was not rejected: " <> ErrorSummary.describe(error)
         )
 
         {:cont, {:ok, %{acc | skipped: acc.skipped + 1}}}
@@ -547,13 +550,17 @@ defmodule KilnCMS.Accounts.Registrations do
     do: {:ok, acc |> Map.update!(:skipped, &(&1 + rows - acc.reached)) |> Map.delete(:reached)}
 
   @doc """
-  Whether `error` is the erasure guard's refusal (#2514,
-  `GuardRegistrationErasure`, `KilnCMS.Accounts.Errors.ErasureRefused`):
-  forbidden-class, but not a policy refusal of the actor, so neither the
-  console nor a bulk run reports it as one.
+  Whether `error` says the account could not be erased, so the rejection rolled
+  back and the registration still waits. Either the erasure guard refused
+  (#2514, `GuardRegistrationErasure`, `KilnCMS.Accounts.Errors.ErasureRefused`),
+  which is forbidden-class but not a policy refusal of the actor, so neither
+  the console nor a bulk run reports it as one; or a step of the erasure failed
+  (#4018, `KilnCMS.Accounts.Errors.ErasureFailed`), which the erasure has
+  already logged by name.
   """
   @spec erasure_refused?(term()) :: boolean()
   def erasure_refused?(%ErasureRefused{}), do: true
+  def erasure_refused?(%ErasureFailed{}), do: true
   def erasure_refused?(%{errors: errors}) when is_list(errors), do: erasure_refused?(errors)
   def erasure_refused?(errors) when is_list(errors), do: Enum.any?(errors, &erasure_refused?/1)
   def erasure_refused?(_error), do: false

@@ -625,7 +625,10 @@ of org <id> locally`). Find the subscription in the provider's dashboard by the
   `delete the push subscriptions of <n> erased account(s)`,
   `revoke the API keys of <n> erased account(s)`,
   `delete the saved_views of <id>` or
-  `delete the notifications of <id>`. Audiences, push subscriptions and API
+  `delete the notifications of <id>`. Each ends with the kind of error, such
+  as `Ash.Error.Unknown.UnknownError`, and never a row's values (#4018); the
+  paid memberships one ends with how many failed instead, and the kind is on
+  a line of its own before it. Audiences, push subscriptions and API
   keys are each one pass over every account, so when one fails, every
   account in it is counted. The job then ends in error and Oban retries it, up to three
   attempts in all; each retry only finds what is still left.

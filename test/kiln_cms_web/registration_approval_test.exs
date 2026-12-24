@@ -181,6 +181,22 @@ defmodule KilnCMSWeb.RegistrationApprovalTest do
                "permission"
     end
 
+    # #4018: a site admin is told the outcome, not the step or its error.
+    test "a failed erasure says the account couldn't be erased, and nothing technical" do
+      error =
+        Ash.Error.to_error_class(
+          KilnCMS.Accounts.Errors.ErasureFailed.exception(
+            step: :cancel_memberships,
+            error: "Postgrex.Error: check_violation"
+          )
+        )
+
+      message = KilnCMSWeb.RegistrationsLive.error_message(error)
+      assert message =~ "couldn't be erased, so nothing was changed"
+      refute message =~ "cancel_memberships"
+      refute message =~ "Postgrex"
+    end
+
     # #3396: audiences set on the waiting row (#2783) go live on approval, so
     # the row and the confirmation say so.
     test "a row's pre-set audiences show on it and in the approval", %{conn: conn} = ctx do

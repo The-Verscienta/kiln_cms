@@ -57,6 +57,16 @@ defmodule KilnCMS.Forms.AvailabilityTest do
   defp stored(form),
     do: form.id |> CMS.export_form_submissions!(actor: admin(), tenant: form.org_id) |> length()
 
+  test "answers_publicly?/1: active, or inactive with a closed message (#3984)" do
+    assert Availability.answers_publicly?(%{active: true, closed_message: nil})
+    # The schedule plays no part: a form that has ended still answers.
+    assert Availability.answers_publicly?(%{active: true, closes_at: ~U[2020-01-01 00:00:00Z]})
+    refute Availability.answers_publicly?(%{active: false})
+    refute Availability.answers_publicly?(%{active: false, closed_message: nil})
+    refute Availability.answers_publicly?(%{active: false, closed_message: ""})
+    assert Availability.answers_publicly?(%{active: false, closed_message: "Back soon."})
+  end
+
   describe "status/2 at the edges of the schedule" do
     test "opens exactly at opens_at and closes exactly at closes_at" do
       form = %{active: true, opens_at: @opens, closes_at: @closes}

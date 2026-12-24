@@ -573,6 +573,8 @@ test.describe("text typed while the connection was down", () => {
         const before = await stamp(page);
         await page.locator(field).click();
         await page.keyboard.type("Typed before, ");
+        // Sent, past the debounce, and not saved yet.
+        await dirty(page, true);
         await end(page);
         await page.keyboard.type("and after");
         await expect.poll(() => stamp(page).catch(() => before), { timeout: 20000 }).not.toBe(before);

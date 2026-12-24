@@ -81,6 +81,7 @@ test.describe("a message beside a conflict banner", () => {
       await page.getByRole("button", { name: "Reload latest" }).click();
       await expect(page.locator("#edit-conflict")).toHaveCount(0);
       await expect(page.locator(TITLE)).toHaveValue("By B");
+      await expect(page.locator("#flash-error")).toHaveCount(0);
     });
 
     test(`and in place at ${viewport.width} px`, async ({ page }) => {

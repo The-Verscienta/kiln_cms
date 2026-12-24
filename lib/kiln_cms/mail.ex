@@ -36,6 +36,7 @@ defmodule KilnCMS.Mail do
   require Ecto.Query
   require Logger
 
+  alias KilnCMS.ErrorSummary
   alias KilnCMS.Keys.Vault
   alias KilnCMS.Mail.DeliveryWorker
   alias KilnCMS.Mail.RelayAlert
@@ -1278,10 +1279,10 @@ defmodule KilnCMS.Mail do
   #
   # Logs a failure with the list it happened in, then re-raises it unchanged.
   # Inside a transaction Ash reports a failed bulk write by rolling back (a
-  # throw, not an exception), and that has to keep travelling up to the
-  # transaction it unwinds; catching it here is only to say where it began.
-  # The log names the error's module and never its message, which can quote
-  # the filter and so the address.
+  # throw, not an exception), and that has to keep travelling up to a caller
+  # that ends the transaction; catching it here is only to say where it began.
+  # The log names the kind of error and never its message, which can quote the
+  # filter and so the address.
   defp forget_suppressions_in!(address, org_id) do
     require Ash.Query
 
@@ -1307,7 +1308,7 @@ defmodule KilnCMS.Mail do
     kind, reason ->
       Logger.error(
         "mail forget_suppressions failed for #{suppression_list(org_id)}: " <>
-          describe_forget_failure(kind, reason)
+          ErrorSummary.describe(kind, reason)
       )
 
       :erlang.raise(kind, reason, __STACKTRACE__)
@@ -1315,13 +1316,6 @@ defmodule KilnCMS.Mail do
 
   defp suppression_list(nil), do: "the instance list"
   defp suppression_list(org_id), do: "org #{org_id}"
-
-  defp describe_forget_failure(:error, %{__struct__: module}), do: inspect(module)
-
-  defp describe_forget_failure(:throw, {_conn, _ref, %{__struct__: module}}),
-    do: "rolled back (#{inspect(module)})"
-
-  defp describe_forget_failure(kind, _reason), do: Atom.to_string(kind)
 
   @doc false
   # The keys `forget_body/1` drops, shared with `KilnCMS.Mail.Scrub`.

@@ -75,6 +75,9 @@ Every summary line below that was shortened links to its own entry there.
 - **Check that held uploads can still be published: S3 credentials must be able to read the public bucket, and local storage's public directory must hold its files.**
   Otherwise new audio and video uploads stay held, and a restricted item can't be made public.
   ([#4020](https://github.com/The-Verscienta/kiln_cms/issues/4020) · [long form](docs/changelog/unreleased.md#unmounted-public-volume-upgrade))
+- **Upgrade with your media volumes mounted; a media volume that every deploy empties must become one that lasts, or uploads fail after each deploy.**
+  With your own Oban `queues:` list, `media_maintenance` must be in it. One migration, which only adds a table.
+  ([#4024](https://github.com/The-Verscienta/kiln_cms/issues/4024) · [long form](docs/changelog/unreleased.md#media-storage-markers-upgrade))
 
 ### Added
 
@@ -113,6 +116,9 @@ Every summary line below that was shortened links to its own entry there.
 - **Search reads a record's flagged name fields in one pass instead of once per field.**
   Faster where records hold large custom fields; 1 to 3 ms slower where they are very small. Results and ranking are unchanged.
   ([#3760](https://github.com/The-Verscienta/kiln_cms/issues/3760) · [long form](docs/changelog/unreleased.md#search-name-fields-in-one-pass))
+- **In the content editor, every text and number field of a block is reserved for the person typing in it.**
+  A quote's citation, an image's alt text or an FAQ answer now shows who is in it, as the block's first field did. Fields of a block inside a column are still not reserved.
+  ([#4025](https://github.com/The-Verscienta/kiln_cms/issues/4025) · [long form](docs/changelog/unreleased.md#block-field-locks))
 
 ### Fixed
 
@@ -194,6 +200,21 @@ Every summary line below that was shortened links to its own entry there.
   ([#3788](https://github.com/The-Verscienta/kiln_cms/issues/3788) · [long form](docs/changelog/unreleased.md#webhook-buttons-name-their-delivery))
 - **Console error messages name the refused field by its translated label on every page that uses the shared message.**
   ([#3865](https://github.com/The-Verscienta/kiln_cms/issues/3865) · [long form](docs/changelog/unreleased.md#console-errors-name-the-field))
+- **Renaming a custom field now also updates other fields' formulas, copied defaults and reference selections.**
+  A content type or field form opened before the rename can no longer write back an old name that the rename has moved.
+  ([#4027](https://github.com/The-Verscienta/kiln_cms/issues/4027) · [long form](docs/changelog/unreleased.md#field-rename-carries-other-fields))
+- **Uploads no longer disappear behind an unmounted media volume, and a wrong bucket setting no longer deletes held uploads.**
+  Kiln now marks its media volumes and private bucket, and refuses to store files while a marked volume is away.
+  ([#4024](https://github.com/The-Verscienta/kiln_cms/issues/4024) · [#4021](https://github.com/The-Verscienta/kiln_cms/issues/4021) · [long form](docs/changelog/unreleased.md#media-storage-markers))
+- **The form builder's Embed tab says what an inactive form's embed really shows.**
+  ([#3984](https://github.com/The-Verscienta/kiln_cms/issues/3984) · [long form](docs/changelog/unreleased.md#embed-tab-inactive-form))
+- **The IndexNow page says when a refused batch was dropped.**
+  ([#3986](https://github.com/The-Verscienta/kiln_cms/issues/3986) · [long form](docs/changelog/unreleased.md#indexnow-dropped-batch))
+- **In the content editor, Reload latest also takes away the message that came with the conflict.**
+  ([#4025](https://github.com/The-Verscienta/kiln_cms/issues/4025) · [long form](docs/changelog/unreleased.md#reload-latest-clears-message))
+- **A failed account erasure names the step, quotes no data, and always returns an error.**
+  The Accounts page and the log show the step and the kind of error.
+  ([#4018](https://github.com/The-Verscienta/kiln_cms/issues/4018) · [long form](docs/changelog/unreleased.md#erasure-names-the-failed-step))
 - **Dragging a block, menu item or list row no longer fails when the page updates mid-drag.**
   Before, a drag started right after typing in a field could do nothing, and an autosave could put the item back.
   ([#4036](https://github.com/The-Verscienta/kiln_cms/issues/4036) · [long form](docs/changelog/unreleased.md#drag-survives-page-updates))

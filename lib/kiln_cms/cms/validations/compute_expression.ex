@@ -13,7 +13,9 @@ defmodule KilnCMS.CMS.Validations.ComputeExpression do
   another computed field (`KilnCMS.CMS.Computed.derive/3` evaluates them in
   dependency order), but not itself, directly or through others. The formula
   is checked against the type's other computed fields as stored, so defining
-  the field that would close a loop is refused too, naming the loop.
+  the field that would close a loop is refused too, naming the loop. When the
+  save also renames the field, they are read as the rename will store them,
+  with the new name (`KilnCMS.CMS.Changes.RenameFieldReferences`).
   """
   use Ash.Resource.Validation
 
@@ -90,8 +92,20 @@ defmodule KilnCMS.CMS.Validations.ComputeExpression do
         true -> []
       end
 
-    Enum.filter(definitions, &(&1.field_type == :computed and &1.id != changeset.data.id))
+    definitions
+    |> Enum.filter(&(&1.field_type == :computed and &1.id != changeset.data.id))
+    |> Enum.map(&follow_rename(&1, changeset))
   end
+
+  # The formulas this same save rewrites, as they will be stored: judged under
+  # the old name, a loop through the new one would pass.
+  defp follow_rename(%{compute: compute} = sibling, %{action_type: :update} = changeset)
+       when is_binary(compute) do
+    to = Ash.Changeset.get_attribute(changeset, :name)
+    %{sibling | compute: Computed.rename_reference(compute, changeset.data.name, to)}
+  end
+
+  defp follow_rename(sibling, _changeset), do: sibling
 
   # A computed field has no editor to require anything of — its input is
   # read-only. Allowing `required` would let a formula that evaluates blank for

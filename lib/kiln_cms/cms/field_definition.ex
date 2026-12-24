@@ -860,6 +860,13 @@ defmodule KilnCMS.CMS.FieldDefinition do
     # (#2044): it is private whatever was submitted.
     change KilnCMS.CMS.Changes.PrivateUserField
 
+    # A rename moves these in other fields, and starts from the name it read,
+    # so a write from a struct read before one is refused as stale (#4027).
+    # After every change above that sets one of them.
+    change {KilnCMS.CMS.Changes.AttributesUnchangedSinceRead,
+            attributes: [:name, :compute, :default_field, :selection]},
+           on: [:update]
+
     # Versions are hash-chained and keep the key a field had when they were
     # saved, so a rename is written down here (`former_names`, #3371) for a
     # restore to translate the old key back to the field's current name.
@@ -871,10 +878,11 @@ defmodule KilnCMS.CMS.FieldDefinition do
     change KilnCMS.CMS.Changes.KeepSectionLayouts, on: [:update, :destroy]
 
     # The per-field grants of the site's roles and memberships (and the
-    # default site's user-column grants) and its saved views name a field by
-    # its key, so a rename moves them to the new one (#3374), in this write's
-    # transaction. A system write: who may edit roles is not who may rename a
-    # field. A destroy leaves them as they are.
+    # default site's user-column grants), its saved views, its type's
+    # patterns and other fields (a formula, a copied default, a selection) name
+    # a field by its key, so a rename moves them to the new one (#3374, #3902,
+    # #4027), in this write's transaction. A system write: who may edit roles
+    # is not who may rename a field. A destroy leaves them as they are.
     #
     # Before `SyncFieldValues`: it can refuse, and is far cheaper than the
     # value rewrite that locks every record carrying the key (see below).
