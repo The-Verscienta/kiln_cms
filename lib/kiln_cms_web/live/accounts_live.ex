@@ -372,7 +372,7 @@ defmodule KilnCMSWeb.AccountsLive do
          put_flash(socket, :info, gettext("Sent a reset link to %{email}.", email: account.email))}
 
       {:error, error} ->
-        {:noreply, put_flash(socket, :error, ash_error_message(error))}
+        {:noreply, put_flash(socket, :error, error_message(error))}
     end
   end
 
@@ -419,7 +419,7 @@ defmodule KilnCMSWeb.AccountsLive do
          )}
 
       {:error, error} ->
-        {:noreply, put_flash(socket, :error, ash_error_message(error))}
+        {:noreply, put_flash(socket, :error, error_message(error))}
     end
   end
 
@@ -467,7 +467,7 @@ defmodule KilnCMSWeb.AccountsLive do
         {:noreply, reload_account(socket, gettext("Signed out of every session."))}
 
       {:error, error} ->
-        {:noreply, put_flash(socket, :error, ash_error_message(error))}
+        {:noreply, put_flash(socket, :error, error_message(error))}
     end
   end
 
@@ -497,7 +497,7 @@ defmodule KilnCMSWeb.AccountsLive do
         {:noreply,
          socket
          |> assign(:removing, nil)
-         |> put_flash(:error, ash_error_message(error))}
+         |> put_flash(:error, error_message(error))}
     end
   end
 
@@ -558,6 +558,23 @@ defmodule KilnCMSWeb.AccountsLive do
     end
   end
 
+  # A refusal about the account itself (`:id`, `:user_id`, `:status`) is a whole
+  # sentence, so it gets no subject; a refused field gets its label (#3865).
+  defp error_message(error) do
+    ash_error_message(error,
+      labels: %{
+        id: false,
+        user_id: false,
+        status: false,
+        role: gettext("Platform role"),
+        granted_role: gettext("Grant role"),
+        granted_role_expires_at: gettext("Expires"),
+        audiences: gettext("Audiences"),
+        code: gettext("Code from your authenticator app")
+      }
+    )
+  end
+
   # Erased after this page loaded: reloaded, the panels that could only be
   # refused again give way to the note that says why (#3023, #3034).
   defp write_refused(socket, error) do
@@ -568,7 +585,7 @@ defmodule KilnCMSWeb.AccountsLive do
         :error
       )
     else
-      put_flash(socket, :error, ash_error_message(error))
+      put_flash(socket, :error, error_message(error))
     end
   end
 

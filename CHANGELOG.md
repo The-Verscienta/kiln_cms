@@ -87,6 +87,11 @@ Every summary line below that was shortened links to its own entry there.
 - **A site admin can give their site's public forms their own human-verification provider and keys, or turn the check off for the whole site.**
   At **Configure → Integrations → Human verification**. Sign-in and registration keep the operator's keys.
   ([#2505](https://github.com/The-Verscienta/kiln_cms/issues/2505) · [long form](docs/changelog/unreleased.md#site-own-human-verification-keys))
+- **The security log records changes to a role's field grants, and webhook endpoints added, given another URL or deleted.**
+  Counts and who did it, never a field name, URL or secret. A form entry key rename now names its old and new key.
+  ([#3800](https://github.com/The-Verscienta/kiln_cms/issues/3800) · [long form](docs/changelog/unreleased.md#role-grant-and-webhook-endpoint-events))
+- **The change-password form and first-run setup show the breached-password hint.**
+  ([#3803](https://github.com/The-Verscienta/kiln_cms/issues/3803) · [long form](docs/changelog/unreleased.md#breached-password-hint-settings-setup))
 
 ### Changed
 
@@ -105,6 +110,9 @@ Every summary line below that was shortened links to its own entry there.
 - **The OpenAPI document says how to spell `custom_where` in a query string.**
   An `in` list may also be numbered: `custom_where[0][int][in][0]=10`.
   ([#4012](https://github.com/The-Verscienta/kiln_cms/issues/4012) · [long form](docs/changelog/unreleased.md#openapi-custom-where-spelling))
+- **Search reads a record's flagged name fields in one pass instead of once per field.**
+  Faster where records hold large custom fields; 1 to 3 ms slower where they are very small. Results and ranking are unchanged.
+  ([#3760](https://github.com/The-Verscienta/kiln_cms/issues/3760) · [long form](docs/changelog/unreleased.md#search-name-fields-in-one-pass))
 
 ### Fixed
 
@@ -173,6 +181,19 @@ Every summary line below that was shortened links to its own entry there.
   ([#3448](https://github.com/The-Verscienta/kiln_cms/issues/3448) · [long form](docs/changelog/unreleased.md#resend-keeps-pruned-marks))
 - **Crawler verification: a DNS lookup that runs out of time always ends the same way, and a failing rate limiter is logged.**
   ([#4013](https://github.com/The-Verscienta/kiln_cms/issues/4013) · [long form](docs/changelog/unreleased.md#crawler-lookup-deadline))
+- **A re-fire sweep that outlasts its 6-hour wait gets a second CDN purge.**
+  Pages rendered again after the first purge no longer wait for their cached copy to expire.
+  ([#3933](https://github.com/The-Verscienta/kiln_cms/issues/3933) · [long form](docs/changelog/unreleased.md#sweep-follow-up-purge))
+- **Restoring a content type that is not in the trash is refused instead of reported as restored.**
+  The guides now say when a file trashed before it was processed gets its variants or metadata strip.
+  ([#3901](https://github.com/The-Verscienta/kiln_cms/issues/3901) · [long form](docs/changelog/unreleased.md#type-restore-still-trashed))
+- **Rotating the signing secret of a Slack-format webhook endpoint is refused in code too, not only hidden on the page.**
+  A build compiled with `strict_tenancy: false` is now documented as single-site only; releases are strict.
+  ([#3807](https://github.com/The-Verscienta/kiln_cms/issues/3807) · [long form](docs/changelog/unreleased.md#slack-endpoint-rotation-refused))
+- **On the Webhooks page, each Redeliver button names its delivery, and endpoints that show the same masked URL are told apart by a short id.**
+  ([#3788](https://github.com/The-Verscienta/kiln_cms/issues/3788) · [long form](docs/changelog/unreleased.md#webhook-buttons-name-their-delivery))
+- **Console error messages name the refused field by its translated label on every page that uses the shared message.**
+  ([#3865](https://github.com/The-Verscienta/kiln_cms/issues/3865) · [long form](docs/changelog/unreleased.md#console-errors-name-the-field))
 
 ## [1.18.1] - 2026-12-23
 

@@ -286,6 +286,77 @@ defmodule KilnCMS.Search.TermGateTest do
     end
   end
 
+  describe "a sweep's terms (#3760)" do
+    # The statement `TermEvidence.terms/2` issues: raw SQL, so no source.
+    defp term_reads(fun) do
+      {result, queries} = KilnCMS.Test.QueryCounting.queries(fun)
+
+      {result,
+       Enum.count(
+         queries,
+         &(&1.sql =~ "plainto_tsquery" and &1.sql =~ "WITH ORDINALITY AS u(w, n)")
+       )}
+    end
+
+    test "are read once, however many sections the gate judges", %{opts: opts} do
+      {results, reads} =
+        term_reads(fn -> Search.global("taylor swift tour dates", opts) end)
+
+      assert reads == 1
+      assert Enum.all?(Search.content_sections(), &(results[&1] == []))
+
+      # The typo's correction, in the one section that has the name, is the
+      # one a direct call makes from terms of its own.
+      {%{pages: [hit | _]}, 1} = term_reads(fn -> Search.global("gui zi tang", opts) end)
+      assert hit.title == "Gui Zhi Tang"
+    end
+
+    test "judge a section as its own do", %{opts: opts} do
+      gate = Search.term_gate()
+
+      for query <- @junk ++ Enum.map(@typos, &elem(&1, 0)) ++ ["", "the of"] do
+        assert TermEvidence.assess(CMS.Page, query, "en", opts, gate) ==
+                 TermEvidence.assess(
+                   CMS.Page,
+                   query,
+                   "en",
+                   opts,
+                   gate,
+                   TermEvidence.terms(query, "en")
+                 )
+      end
+    end
+
+    test "are not read when every section has a keyword hit", %{admin: admin, opts: opts} do
+      [_, _ | _] = sections = [:pages, :posts]
+
+      CMS.create_post!(%{title: "Astragalus", slug: "gate-post"},
+        actor: admin,
+        tenant: opts[:tenant]
+      )
+
+      KilnCMS.DataCase.drain_oban()
+      opts = opts ++ [sections: sections]
+
+      assert {%{pages: [_ | _], posts: [_ | _]}, 0} =
+               term_reads(fn -> Search.global("astragalus", opts) end)
+    end
+
+    test "are read by a single section only when its keyword leg is empty", %{opts: opts} do
+      assert {_, 0} =
+               term_reads(fn -> Search.global("astragalus", opts ++ [sections: [:pages]]) end)
+
+      assert {_, 1} = term_reads(fn -> Search.global("zzqqxx", opts ++ [sections: [:pages]]) end)
+    end
+
+    test "are not read with the gate off or the budget spent", %{opts: opts} do
+      assert {_, 0} = term_reads(fn -> Search.global("zzqqxx", opts ++ [budget: 0]) end)
+
+      put_search_env(term_gate: false)
+      assert {_, 0} = term_reads(fn -> Search.global("zzqqxx", opts) end)
+    end
+  end
+
   describe "term_gate/0" do
     test "defaults on with the documented settings" do
       put_search_env(term_gate: true)

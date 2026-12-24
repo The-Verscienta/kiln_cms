@@ -203,6 +203,53 @@ defmodule KilnCMSWeb.TeamLiveFieldGrantsTest do
     assert Enum.sort(checked) == Enum.sort(keys)
   end
 
+  test "role grant changes are in the security log with the request (#3800)", %{
+    conn: conn,
+    admin: admin
+  } do
+    conn = Plug.Conn.put_req_header(conn, "user-agent", "grants-test-agent")
+    {:ok, view, html} = live(conn, ~p"/editor/team")
+    post = grant_index(html, "#new-role-form", "post")
+    modes = %{"grant_mode" => %{post => "only"}}
+    view |> form("#new-role-form", %{"role" => modes}) |> render_change()
+
+    view
+    |> form("#new-role-form", %{
+      "role" => Map.merge(modes, %{"name" => "Titles", "grant_fields" => %{post => ["title"]}})
+    })
+    |> render_submit()
+
+    [role] = list_roles()
+    html = view |> element("#role-#{role.id} button", "Edit") |> render_click()
+    index = grant_index(html, "#edit-role-#{role.id}", "post")
+
+    view
+    |> form("#edit-role-#{role.id}", %{
+      "role" => %{"grant_fields" => %{index => ["title", "custom_fields.notes"]}}
+    })
+    |> render_submit()
+
+    view
+    |> element(~s(button[phx-click="delete_role"][phx-value-id="#{role.id}"]))
+    |> render_click()
+
+    events =
+      KilnCMS.Security.list_events!(%{type: :role_field_grants_changed},
+        actor: admin,
+        tenant: role.org_id
+      )
+
+    assert events |> Enum.map(& &1.metadata["change"]) |> Enum.sort() ==
+             ["created", "deleted", "updated"]
+
+    for event <- events do
+      assert event.actor_id == admin.id
+      assert event.target_id == role.id
+      assert is_binary(event.ip)
+      assert event.user_agent == "grants-test-agent"
+    end
+  end
+
   test "a stale custom-field name is shown as not found and survives an untouched save",
        %{conn: conn} do
     role =
@@ -246,6 +293,14 @@ defmodule KilnCMSWeb.TeamLiveFieldGrantsTest do
       assert html =~ "Someone else changed this role while you were editing it"
       refute has_element?(view, "#edit-role-#{role.id}")
       assert get_role(role).field_grants == %{"post" => ["custom_fields.remarks"]}
+
+      # The rename changed no access, so it is not in the security log (#3800):
+      # only the role's own create is.
+      assert [%{metadata: %{"change" => "created"}}] =
+               KilnCMS.Security.list_events!(%{type: :role_field_grants_changed},
+                 actor: admin,
+                 tenant: role.org_id
+               )
 
       # Opened again it holds the new key, and saves.
       html = view |> element("#role-#{role.id} button", "Edit") |> render_click()

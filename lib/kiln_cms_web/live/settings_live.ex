@@ -3,7 +3,8 @@ defmodule KilnCMSWeb.SettingsLive do
   Per-user account settings (`/editor/settings`): the sidebar preset, the
   content list's status marks (#1323), display-name profile and your access on
   this site (#2142), password change
-  (#141), two-factor and passkeys, the account's active sessions (#1823),
+  (#141; its breached-password hint, #3803, is `AuthPasswordInput.breach_hint/1`),
+  two-factor and passkeys, the account's active sessions (#1823),
   workflow notification preferences (#46), and a data export.
   Each signed-in user manages only their own account. Editor/admin only
   (`:live_editor_required`).
@@ -11,6 +12,7 @@ defmodule KilnCMSWeb.SettingsLive do
   use KilnCMSWeb, :live_view
 
   alias KilnCMS.Accounts
+  alias KilnCMS.Accounts.BreachedPassword
   alias KilnCMS.Accounts.EnrolmentProof
   alias KilnCMS.Accounts.Errors.DemoAccountLocked
   alias KilnCMS.Accounts.Errors.LastSecondFactorRequired
@@ -20,6 +22,7 @@ defmodule KilnCMSWeb.SettingsLive do
   alias KilnCMS.Accounts.Sessions
   alias KilnCMS.Accounts.WebAuthn
   alias KilnCMS.Push
+  alias KilnCMSWeb.AuthPasswordInput
   alias KilnCMSWeb.RoleDisplay
   alias KilnCMSWeb.TotpEnrolment
 
@@ -60,6 +63,8 @@ defmodule KilnCMSWeb.SettingsLive do
      |> assign(:profile_saved?, false)
      |> assign_access(user)
      |> assign(:password_form, password_form(user, socket.assigns.current_org))
+     # The hint under the new-password box (#3803): the deployment's switch.
+     |> assign(:breach_hint, BreachedPassword.enabled?())
      # Demo mode (docs/demo-mode.md): the shared account's password, 2FA and
      # passkeys are fixed, so their forms give way to a note saying why. The
      # actions refuse regardless — this only spares a visitor the attempt.
@@ -910,6 +915,14 @@ defmodule KilnCMSWeb.SettingsLive do
                   reveal
                   label={gettext("New password")}
                   autocomplete="new-password"
+                  aria-describedby={@breach_hint && "settings-breach-hint"}
+                />
+                <%!-- The same sentence for every account, whatever its tier
+                      here or this site's policy (#3803). --%>
+                <AuthPasswordInput.breach_hint
+                  id="settings-breach-hint"
+                  show={@breach_hint}
+                  refusable={true}
                 />
                 <.input
                   field={@password_form[:password_confirmation]}

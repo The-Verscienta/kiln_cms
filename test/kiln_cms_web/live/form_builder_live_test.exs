@@ -1392,7 +1392,12 @@ defmodule KilnCMSWeb.FormBuilderLiveTest do
                  authorize?: false
                )
 
-      assert event.metadata == %{"setting" => "form_entries", "updated" => 2}
+      assert event.metadata == %{
+               "setting" => "form_entries",
+               "updated" => 2,
+               "from" => "string",
+               "to" => "name"
+             }
     end
 
     test "when every entry already holds the new key, nothing is said to be renamed (#2344)",

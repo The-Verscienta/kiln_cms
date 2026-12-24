@@ -124,7 +124,7 @@ defmodule KilnCMSWeb.FormBuilderReorderTest do
 
     html = render_hook(lv, "reorder", %{"order" => [c.id, a.id, topic.id]})
 
-    assert html =~ "Options: une liste déroulante doit lister au moins une option."
+    assert html =~ "Options : une liste déroulante doit lister au moins une option."
     refute html =~ "Invalid value provided"
     refute html =~ "options:"
     refute html =~ "a select field must list"

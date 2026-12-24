@@ -1041,6 +1041,91 @@ defmodule KilnCMSWeb.WriteApiTest do
              ])
   end
 
+  # #3901: ADR 0052 said a content write caught in the race answers a 409.
+  # It doesn't: both APIs run an update as a bulk update, and Ash's stream
+  # strategy drops a record whose `UPDATE` matched nothing (`StaleRecord`), so
+  # the caller is told the record was not found.
+  describe "a post that moves between the request's read and its write (#3901)" do
+    setup do
+      admin = user(:admin)
+      post = CMS.create_post!(%{title: "Raced", slug: slug()}, actor: admin)
+      %{post: post, key: mint(admin, :read_write)}
+    end
+
+    defp raced_row(post) do
+      %{rows: [row]} =
+        KilnCMS.Repo.query!(
+          "SELECT title, state, lock_version, archived_at IS NOT NULL FROM posts WHERE id = $1",
+          [Ecto.UUID.dump!(post.id)]
+        )
+
+      row
+    end
+
+    defp patch_title(post, key),
+      do:
+        patch_json("/api/json/posts/#{post.id}", post.id, %{title: "Late"},
+          type: "post",
+          bearer: key
+        )
+
+    defp gql_title(post, key) do
+      query = """
+      mutation ($id: ID!, $input: UpdatePostInput!) {
+        updatePost(id: $id, input: $input) { result { id } errors { code } }
+      }
+      """
+
+      gql(query, %{id: post.id, input: %{title: "Late"}}, bearer: key)["data"]
+    end
+
+    test "a title PATCH of one trashed meanwhile is a 404 and writes nothing", ctx do
+      trash_after_the_request_reads(ctx.post)
+
+      assert {404, %{"errors" => [%{"code" => "not_found"}]}} = patch_title(ctx.post, ctx.key)
+      assert raced_row(ctx.post) == ["Raced", "draft", ctx.post.lock_version, true]
+    end
+
+    test "updatePost of one trashed meanwhile is not_found and writes nothing", ctx do
+      trash_after_the_request_reads(ctx.post)
+
+      assert %{"updatePost" => %{"result" => nil, "errors" => [%{"code" => "not_found"}]}} =
+               gql_title(ctx.post, ctx.key)
+
+      assert raced_row(ctx.post) == ["Raced", "draft", ctx.post.lock_version, true]
+    end
+
+    # The post is live all along: only someone else's save landed first. These
+    # record what the APIs answer today, not what they should.
+    test "a title PATCH of a live one saved meanwhile is a 404 too", ctx do
+      save_after_the_request_reads(ctx.post)
+
+      assert {404, %{"errors" => [%{"code" => "not_found"}]}} = patch_title(ctx.post, ctx.key)
+      assert raced_row(ctx.post) == ["Raced", "draft", ctx.post.lock_version + 1, false]
+    end
+
+    test "updatePost of a live one saved meanwhile is not_found too", ctx do
+      save_after_the_request_reads(ctx.post)
+
+      assert %{"updatePost" => %{"result" => nil, "errors" => [%{"code" => "not_found"}]}} =
+               gql_title(ctx.post, ctx.key)
+
+      assert raced_row(ctx.post) == ["Raced", "draft", ctx.post.lock_version + 1, false]
+    end
+
+    test "a publish of one someone published meanwhile is a 404 too", ctx do
+      after_the_request_reads(ctx.post, "state = 'published'")
+
+      assert {404, %{"errors" => [%{"code" => "not_found"}]}} =
+               patch_json("/api/json/posts/#{ctx.post.id}/publish", ctx.post.id, %{},
+                 type: "post",
+                 bearer: ctx.key
+               )
+
+      assert raced_row(ctx.post) == ["Raced", "published", ctx.post.lock_version, false]
+    end
+  end
+
   # Raw: the join rows themselves, whatever a read would hide.
   defp tag_ids_of(%{id: id}) do
     %{rows: rows} =
@@ -1057,13 +1142,21 @@ defmodule KilnCMSWeb.WriteApiTest do
     ])
   end
 
-  # Trash the row once the request has read it: JSON:API runs a PATCH as a
+  defp trash_after_the_request_reads(item),
+    do: after_the_request_reads(item, "archived_at = now()")
+
+  # What a colleague's save leaves behind, as far as the lock can see.
+  defp save_after_the_request_reads(item),
+    do: after_the_request_reads(item, "lock_version = lock_version + 1")
+
+  # Change the row once the request has read it: JSON:API runs a PATCH as a
   # bulk update that streams the record through `:read`, then writes it. Raw
-  # SQL, so nothing of the trash action runs inside the request. The request
-  # runs in this process, and only its first read of the resource counts.
-  defp trash_after_the_request_reads(%resource{} = item) do
+  # SQL (`set`, written here, never input), so nothing of the trash action runs
+  # inside the request. The request runs in this process, and only its first
+  # read of the resource counts.
+  defp after_the_request_reads(%resource{} = item, set) do
     test_pid = self()
-    handler = "trash-mid-request-#{System.unique_integer([:positive])}"
+    handler = "change-mid-request-#{System.unique_integer([:positive])}"
     table = AshPostgres.DataLayer.Info.table(resource)
 
     :telemetry.attach(
@@ -1074,7 +1167,7 @@ defmodule KilnCMSWeb.WriteApiTest do
              !Process.get(handler) do
           Process.put(handler, true)
 
-          KilnCMS.Repo.query!("UPDATE #{table} SET archived_at = now() WHERE id = $1", [
+          KilnCMS.Repo.query!("UPDATE #{table} SET #{set} WHERE id = $1", [
             Ecto.UUID.dump!(item.id)
           ])
         end

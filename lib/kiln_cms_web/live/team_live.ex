@@ -75,7 +75,7 @@ defmodule KilnCMSWeb.TeamLive do
        |> assign(:readers_search, "")
        |> assign(:readers_limit, @readers_page)
        |> assign(:role_edit, nil)
-       |> assign(:role_form, role_form(actor))
+       |> assign(:role_form, role_form(socket))
        |> assign(:role_scope, blank_scope())
        |> assign(
          :editors_can_publish,
@@ -256,7 +256,12 @@ defmodule KilnCMSWeb.TeamLive do
          |> put_flash(:info, message)}
 
       {:error, error} ->
-        {:noreply, put_flash(socket, :error, ash_error_message(error))}
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           ash_error_message(error, labels: %{editors_can_publish: gettext("Publishing")})
+         )}
     end
   end
 
@@ -499,7 +504,7 @@ defmodule KilnCMSWeb.TeamLive do
       {:ok, _role} ->
         {:noreply,
          socket
-         |> assign(:role_form, role_form(socket.assigns.actor))
+         |> assign(:role_form, role_form(socket))
          |> assign(:role_scope, blank_scope())
          |> load_data()
          |> put_flash(:info, gettext("Role added."))}
@@ -518,6 +523,7 @@ defmodule KilnCMSWeb.TeamLive do
           # and two `role_name` inputs on one page break DOM patching.
           |> AshPhoenix.Form.for_update(:update,
             actor: socket.assigns.actor,
+            context: socket.assigns.security_context,
             as: "role",
             id: "edit-role-#{id}"
           )
@@ -593,7 +599,8 @@ defmodule KilnCMSWeb.TeamLive do
 
     socket =
       with {:ok, role} <- Accounts.get_role(id, actor: actor),
-           :ok <- Accounts.destroy_role(role, actor: actor) do
+           :ok <-
+             Accounts.destroy_role(role, actor: actor, context: socket.assigns.security_context) do
         socket |> load_data() |> put_flash(:info, gettext("Role deleted."))
       else
         _ -> put_flash(socket, :error, gettext("Couldn't delete that role."))
@@ -894,7 +901,14 @@ defmodule KilnCMSWeb.TeamLive do
 
       _other ->
         ash_error_message(error,
-          fallback: gettext("Couldn't add or invite that address.")
+          fallback: gettext("Couldn't add or invite that address."),
+          labels: %{
+            email: gettext("Email"),
+            user_id: gettext("Email"),
+            organization_id: gettext("Email"),
+            role: gettext("Site tier"),
+            role_id: gettext("Custom role")
+          }
         )
     end
   end
@@ -911,9 +925,11 @@ defmodule KilnCMSWeb.TeamLive do
   defp text(value) when is_binary(value), do: value
   defp text(_value), do: nil
 
-  defp role_form(actor) do
+  # The request's context gives the role's audit event (#3800) the address and
+  # browser it came from.
+  defp role_form(%{assigns: %{current_user: actor, security_context: context}}) do
     Role
-    |> AshPhoenix.Form.for_create(:create, actor: actor, as: "role")
+    |> AshPhoenix.Form.for_create(:create, actor: actor, context: context, as: "role")
     |> to_form()
   end
 

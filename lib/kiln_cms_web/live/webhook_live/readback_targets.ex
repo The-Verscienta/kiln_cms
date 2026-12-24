@@ -9,13 +9,13 @@ defmodule KilnCMSWeb.WebhookLive.ReadbackTargets do
   use KilnCMSWeb, :html
 
   alias KilnCMS.CMS.ReadbackTarget
-  alias KilnCMS.Webhooks
 
   # The events a check can follow: without one of them that change reaches the
   # endpoint unannounced, and nobody looks.
   @checked_verbs ~w(published updated unpublished deleted restored)
 
   attr :endpoint, :map, required: true
+  attr :name, :string, required: true, doc: "the endpoint's name in labels: its URL, masked"
   attr :targets, :list, required: true, doc: "this endpoint's `ReadbackTarget`s"
   attr :types, :list, required: true, doc: "`{label, name}` of the site's content types"
 
@@ -28,7 +28,6 @@ defmodule KilnCMSWeb.WebhookLive.ReadbackTargets do
       assigns
       |> assign(:editing, editing(assigns.edit, assigns.endpoint))
       |> assign(:free_types, free_types(assigns.types, assigns.targets))
-      |> assign(:masked, Webhooks.display_url(assigns.endpoint.url))
 
     ~H"""
     <section
@@ -40,14 +39,14 @@ defmodule KilnCMSWeb.WebhookLive.ReadbackTargets do
         <%!-- Where the focus goes when the button that opened a form is gone. --%>
         <h3 id={"readback-#{@endpoint.id}-title"} tabindex="-1" class="text-sm font-medium">
           {gettext("Page checks")}
-          <span class="sr-only">{gettext("for %{url}", url: @masked)}</span>
+          <span class="sr-only">{gettext("for %{url}", url: @name)}</span>
         </h3>
         <button
           :if={@free_types != []}
           type="button"
           id={"readback-add-#{@endpoint.id}"}
           phx-click={open_form("add_readback", @endpoint.id, "new-readback-#{@endpoint.id}")}
-          aria-label={gettext("Add a page address for %{url}", url: @masked)}
+          aria-label={gettext("Add a page address for %{url}", url: @name)}
           class="btn btn-sm btn-default"
         >
           {gettext("Add a page address")}
@@ -99,7 +98,7 @@ defmodule KilnCMSWeb.WebhookLive.ReadbackTargets do
                 phx-click="switch_readback"
                 phx-value-id={target.id}
                 phx-value-to={if target.active, do: "off", else: "on"}
-                aria-label={toggle_label(target, @masked, @types)}
+                aria-label={toggle_label(target, @name, @types)}
                 class="btn btn-sm btn-default"
               >
                 {if target.active, do: gettext("Switch off"), else: gettext("Switch on")}
@@ -111,7 +110,7 @@ defmodule KilnCMSWeb.WebhookLive.ReadbackTargets do
                 aria-label={
                   gettext("Edit the page address for %{type} at %{url}",
                     type: type_label(target.document_type, @types),
-                    url: @masked
+                    url: @name
                   )
                 }
                 class="btn btn-sm btn-default"
@@ -131,7 +130,7 @@ defmodule KilnCMSWeb.WebhookLive.ReadbackTargets do
                 aria-label={
                   gettext("Remove the page address for %{type} at %{url}",
                     type: type_label(target.document_type, @types),
-                    url: @masked
+                    url: @name
                   )
                 }
                 class="btn btn-sm btn-danger"

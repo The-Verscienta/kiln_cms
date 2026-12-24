@@ -33,8 +33,9 @@ defmodule KilnCMSWeb.AuthPasswordInput do
   ## The breached-password hint (#2410)
 
   `breach_hint/1` is the one sentence under a box where a new password is
-  chosen (register, the reset link's form, an invitation), saying that a
-  password found in a public breach may be flagged, or flagged or refused.
+  chosen (register, the reset link's form, an invitation, the change-password
+  form in account settings, `/setup`), saying that a password found in a
+  public breach may be flagged, or flagged or refused.
   It is shown whenever the deployment's check runs
   (`KilnCMS.Accounts.BreachedPassword.enabled?/0`) and hidden when the
   operator has switched it off.
@@ -50,7 +51,11 @@ defmodule KilnCMSWeb.AuthPasswordInput do
     * an invitation says "flagged or refused" for an admin invitation or the
       take-over of an unconfirmed account (an existing account, held to the
       policy of any site it administers), and "flagged" for a new account
-      invited to edit or view; the page already shows both.
+      invited to edit or view; the page already shows both;
+    * the change-password form in account settings says "flagged or refused"
+      for every account, as the reset form does, so it never follows the
+      account's tier or a site's policy (#3803);
+    * `/setup` says "flagged or refused": it creates an administrator (#3803).
 
   `password_field/1` takes its id as `describedby`, so a screen reader
   announces it with the box.

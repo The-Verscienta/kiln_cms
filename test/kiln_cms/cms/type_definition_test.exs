@@ -212,6 +212,35 @@ defmodule KilnCMS.CMS.TypeDefinitionTest do
       assert definition.id in Enum.map(CMS.list_type_definitions!(actor: admin), & &1.id)
     end
 
+    # #3901: `:restore` took any row, so a second restore of a held struct
+    # "succeeded" on a live type.
+    test "restore of a held type someone restored meanwhile is a stale record" do
+      admin = admin()
+      definition = define!(admin)
+      :ok = CMS.destroy_type_definition(definition, actor: admin)
+
+      held =
+        Enum.find(CMS.list_archived_type_definitions!(actor: admin), &(&1.id == definition.id))
+
+      CMS.restore_type_definition!(held, actor: admin)
+
+      assert {:error, %Ash.Error.Invalid{errors: [%Ash.Error.Changes.StaleRecord{} | _]}} =
+               CMS.restore_type_definition(held, actor: admin)
+
+      assert definition.id in Enum.map(CMS.list_type_definitions!(actor: admin), & &1.id)
+    end
+
+    test "restore of a type that was never archived is a stale record" do
+      admin = admin()
+      definition = define!(admin)
+
+      assert {:error, %Ash.Error.Invalid{errors: [%Ash.Error.Changes.StaleRecord{} | _]}} =
+               CMS.restore_type_definition(definition, actor: admin)
+
+      assert CMS.get_type_definition!(definition.id, actor: admin).updated_at ==
+               definition.updated_at
+    end
+
     test "an archived type's name still blocks re-creation (restore-safe)" do
       admin = admin()
       definition = define!(admin)

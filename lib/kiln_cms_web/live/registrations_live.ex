@@ -215,7 +215,18 @@ defmodule KilnCMSWeb.RegistrationsLive do
            :error,
            ash_error_message(error,
              forbidden: gettext("You don't have permission to change this site's registration."),
-             fallback: gettext("The registration settings could not be saved.")
+             fallback: gettext("The registration settings could not be saved."),
+             labels: %{
+               approval_required:
+                 gettext("New registrations wait for an administrator's approval"),
+               approval_for_site_sso:
+                 gettext(
+                   "People who join through this site's single sign-on wait for approval too"
+                 ),
+               rejected_accounts: gettext("When you reject someone"),
+               expire_unconfirmed_after_days:
+                 gettext("Turn away unconfirmed registrations after (days)")
+             }
            )
          )}
     end
@@ -549,7 +560,12 @@ defmodule KilnCMSWeb.RegistrationsLive do
       _other ->
         ash_error_message(error,
           forbidden: gettext("You don't have permission to invite people to this site."),
-          fallback: gettext("Couldn't send that invitation.")
+          fallback: gettext("Couldn't send that invitation."),
+          labels: %{
+            email: gettext("Email"),
+            organization_id: gettext("Email"),
+            role: gettext("Site tier")
+          }
         )
     end
   end
@@ -719,7 +735,8 @@ defmodule KilnCMSWeb.RegistrationsLive do
       _other ->
         ash_error_message(error,
           forbidden: gettext("You don't have permission to decide registrations on this site."),
-          fallback: gettext("The registration could not be updated.")
+          fallback: gettext("The registration could not be updated."),
+          labels: %{role: gettext("Site tier"), user_id: false, status: false}
         )
     end
   end

@@ -18,13 +18,18 @@ defmodule KilnCMS.Firing.SweepPurgeWorker do
   none do it calls `KilnCMS.CDN.purge_site/2` and ends.
 
   It waits at most `purge_wait_seconds` (default 6 hours) from when the sweep
-  queued it. Past that it purges anyway, logs a warning, and ends: fires that
-  land later are not purged by it (the site's next publish purges). Both are
-  `config :kiln_cms, KilnCMS.Firing.Sweep, ...`.
+  queued it. Past that it purges anyway, logs a warning, and queues one
+  **follow-up** watcher (`"follow_up" => true`, #3933) for the fires still to
+  finish. The follow-up polls the same way and purges once more when they are
+  done. It has its own `purge_wait_seconds`; past that it purges, logs that it
+  gave up, and queues nothing, so one sweep sends a site at most two purges.
+  Fires that land later still are not purged by it (the site's next publish
+  purges). Both settings are `config :kiln_cms, KilnCMS.Firing.Sweep, ...`.
 
   One per site at a time (unique on `org_id`): a second notifying sweep of a
   site while one is waiting shares it, and moves its deadline to the second
-  sweep's.
+  sweep's. A waiting follow-up becomes the second sweep's first watcher the
+  same way, with a follow-up of its own to come if that sweep needs one.
   """
 
   use Oban.Worker,
@@ -54,9 +59,7 @@ defmodule KilnCMS.Firing.SweepPurgeWorker do
   @spec schedule(Ash.UUID.t()) :: :ok
   def schedule(org_id) when is_binary(org_id) do
     if KilnCMS.CDN.enabled?() do
-      deadline = DateTime.add(DateTime.utc_now(), wait_seconds(), :second)
-
-      %{"org_id" => org_id, "deadline" => DateTime.to_iso8601(deadline)}
+      %{"org_id" => org_id, "deadline" => deadline()}
       # A newer sweep of a site whose watcher is waiting moves its deadline
       # on: the newer sweep's fires get the full wait too.
       |> new(schedule_in: poll_seconds(), replace: [scheduled: [:args]])
@@ -67,22 +70,41 @@ defmodule KilnCMS.Firing.SweepPurgeWorker do
   end
 
   @impl Oban.Worker
-  def perform(%Oban.Job{args: %{"org_id" => org_id, "deadline" => deadline}}) do
+  def perform(%Oban.Job{args: %{"org_id" => org_id, "deadline" => deadline} = args}) do
     cond do
       not unfinished?(org_id) ->
         KilnCMS.CDN.purge_site(org_id, "re-fire sweep purge")
 
       past?(deadline) ->
-        Logger.warning(
-          "Re-fire sweep of org #{org_id} still has fires queued after " <>
-            "#{wait_seconds()}s; purging its CDN now and no more"
-        )
-
+        give_up_waiting(org_id, args)
         KilnCMS.CDN.purge_site(org_id, "re-fire sweep purge")
 
       true ->
         {:snooze, poll_seconds()}
     end
+  end
+
+  defp give_up_waiting(org_id, %{"follow_up" => true}) do
+    Logger.warning(
+      "Re-fire sweep of org #{org_id} still has fires queued after a second " <>
+        "#{wait_seconds()}s; purging its CDN now and no more"
+    )
+  end
+
+  # Queued before the purge: should the insert fail, the job is retried and
+  # nothing has been sent yet. This job is `:executing`, which the unique
+  # states leave out, so it does not absorb its own follow-up. A watcher that
+  # is already waiting (a newer sweep's) does, and keeps its args: no
+  # `replace` here, or the newer sweep would lose its own first wait.
+  defp give_up_waiting(org_id, _args) do
+    Logger.warning(
+      "Re-fire sweep of org #{org_id} still has fires queued after " <>
+        "#{wait_seconds()}s; purging its CDN now, and once more when they finish"
+    )
+
+    %{"org_id" => org_id, "deadline" => deadline(), "follow_up" => true}
+    |> new(schedule_in: poll_seconds())
+    |> Oban.insert!()
   end
 
   @doc "Whether `org_id` has notifying-sweep fires that have not finished."
@@ -100,6 +122,10 @@ defmodule KilnCMS.Firing.SweepPurgeWorker do
             fragment("? @> ?", j.args, type(^marker, :map))
       )
     )
+  end
+
+  defp deadline do
+    DateTime.utc_now() |> DateTime.add(wait_seconds(), :second) |> DateTime.to_iso8601()
   end
 
   defp past?(deadline) do

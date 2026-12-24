@@ -112,7 +112,10 @@ defmodule KilnCMSWeb.OverviewLive do
          put_flash(
            socket,
            :error,
-           ash_error_message(error, fallback: gettext("Your choice could not be saved."))
+           ash_error_message(error,
+             fallback: gettext("Your choice could not be saved."),
+             labels: %{editors_can_publish: gettext("Publishing")}
+           )
          )}
     end
   end
@@ -188,7 +191,10 @@ defmodule KilnCMSWeb.OverviewLive do
          put_flash(
            socket,
            :error,
-           ash_error_message(error, fallback: gettext("The home page could not be created."))
+           ash_error_message(error,
+             fallback: gettext("The home page could not be created."),
+             labels: %{title: gettext("Title"), slug: gettext("Slug")}
+           )
          )}
     end
   end

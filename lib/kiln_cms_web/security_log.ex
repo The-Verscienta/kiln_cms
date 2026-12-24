@@ -272,6 +272,8 @@ defmodule KilnCMSWeb.SecurityLog do
 
   def type_label(:second_factor_required), do: gettext("Held for two-step sign-in setup")
   def type_label(:webhook_secret_rotated), do: gettext("Webhook signing secret rotated")
+  def type_label(:webhook_endpoint_changed), do: gettext("Webhook endpoint changed")
+  def type_label(:role_field_grants_changed), do: gettext("Role field grants changed")
   def type_label(:content_exported), do: gettext("Content exported")
   def type_label(:form_entries_deleted), do: gettext("Form entries deleted")
   def type_label(:api_key_live_write), do: gettext("Live change made with an API key")
@@ -533,6 +535,7 @@ defmodule KilnCMSWeb.SecurityLog do
   def metadata_key_label("form_id"), do: gettext("Form ID")
   def metadata_key_label("form_slug"), do: gettext("Form")
   def metadata_key_label("format"), do: gettext("Format")
+  def metadata_key_label("from"), do: gettext("Previous key")
   def metadata_key_label("from_label"), do: gettext("Previous label")
   def metadata_key_label("from_name"), do: gettext("Previous name")
   def metadata_key_label("from_slug"), do: gettext("Previous slug")
@@ -571,6 +574,7 @@ defmodule KilnCMSWeb.SecurityLog do
   def metadata_key_label("proof"), do: gettext("Proof")
   def metadata_key_label("provider"), do: gettext("Provider")
   def metadata_key_label("prune"), do: gettext("Prune")
+  def metadata_key_label("read_types"), do: gettext("Types with changed read grants")
   def metadata_key_label("reason"), do: gettext("Reason")
   def metadata_key_label("recovery_codes"), do: gettext("Recovery codes")
   def metadata_key_label("remaining"), do: gettext("Remaining")
@@ -600,6 +604,7 @@ defmodule KilnCMSWeb.SecurityLog do
   def metadata_key_label("time_of_day"), do: gettext("Time of day")
   def metadata_key_label("time_zone"), do: gettext("Time zone")
   def metadata_key_label("timeout_minutes"), do: gettext("Timeout (minutes)")
+  def metadata_key_label("to"), do: gettext("New key")
   def metadata_key_label("to_label"), do: gettext("New label")
   def metadata_key_label("to_name"), do: gettext("New name")
   def metadata_key_label("to_slug"), do: gettext("New slug")
@@ -609,7 +614,9 @@ defmodule KilnCMSWeb.SecurityLog do
   def metadata_key_label("updated"), do: gettext("Updated")
   def metadata_key_label("via"), do: gettext("Via")
   def metadata_key_label("was_locked"), do: gettext("Was locked")
+  def metadata_key_label("widened"), do: gettext("Allows more than before")
   def metadata_key_label("window_minutes"), do: gettext("Window (minutes)")
+  def metadata_key_label("write_types"), do: gettext("Types with changed write grants")
 
   def metadata_key_label(key) when is_binary(key),
     do: key |> String.replace("_", " ") |> String.capitalize()
@@ -660,6 +667,24 @@ defmodule KilnCMSWeb.SecurityLog do
 
   def metadata_value_label(:role_revoked, "change", "grant_revoked"),
     do: gettext("temporary role cleared early")
+
+  def metadata_value_label(:webhook_endpoint_changed, "change", "created"),
+    do: gettext("endpoint added")
+
+  def metadata_value_label(:webhook_endpoint_changed, "change", "repointed"),
+    do: gettext("URL changed")
+
+  def metadata_value_label(:webhook_endpoint_changed, "change", "removed"),
+    do: gettext("endpoint deleted")
+
+  def metadata_value_label(:role_field_grants_changed, "change", "created"),
+    do: gettext("role added")
+
+  def metadata_value_label(:role_field_grants_changed, "change", "updated"),
+    do: gettext("role edited")
+
+  def metadata_value_label(:role_field_grants_changed, "change", "deleted"),
+    do: gettext("role deleted")
 
   def metadata_value_label(_type, "level", "site"), do: gettext("this site")
   def metadata_value_label(_type, "level", "platform"), do: gettext("platform")

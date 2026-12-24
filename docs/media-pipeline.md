@@ -141,6 +141,28 @@ The recovered poster and duration show in the media library. A video or audio
 block takes the duration when the item is chosen, so a block placed before the
 recovery has none until the item is chosen again.
 
+### Trashed before it was processed
+
+A job that finds its item in the trash ends without doing anything, and a
+restore queues no new one. The item still says what it needs, so the
+[sweep](#after-a-storage-outage) does the work after the restore (#3901):
+
+- **An image, audio or video file** gets its variants, duration or poster on
+  the first run after the restore, so usually within the hour. The original is
+  served meanwhile.
+- **A held audio or video upload** gets its metadata strip on the same run and
+  stays held until then. If the sweep had already asked for that strip before
+  the item was trashed, the wait since that attempt still applies: half as long
+  as the upload had been held by then, up to 24 hours.
+
+The wait is longer if the file was uploaded less than an hour ago (the sweep
+leaves it alone for that hour), its store doesn't answer, more than 50 items of
+the site are waiting, or the item had already failed (the sweep's backoff). With
+`KILN_MEDIA_DERIVE_SWEEP_CRON=false` nothing picks these up: run
+`mix kiln.media.regenerate_variants` for images and `mix kiln.media.reprocess_av`
+for audio and video. Neither strips a held upload, so delete that one and upload
+the file again.
+
 ### Process media again by hand
 
 The sweep knows only the items that asked since the upgrade that added it

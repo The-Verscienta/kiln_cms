@@ -152,6 +152,7 @@ defmodule Mix.Tasks.Kiln.Migrations.Check do
     pages_versions
     posts
     posts_versions
+    published_artifacts
     reference_edges
     referrer_days
     search_queries

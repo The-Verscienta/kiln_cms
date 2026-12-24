@@ -235,7 +235,11 @@ defmodule KilnCMSWeb.SafetyFieldsLive do
   defp error_message(error) do
     ash_error_message(error,
       forbidden: gettext("You don't have permission to change this site's safety fields."),
-      fallback: gettext("Safety fields could not be saved.")
+      fallback: gettext("Safety fields could not be saved."),
+      labels: %{
+        fields: gettext("Safety fields"),
+        change_note_types: gettext("Ask why on every change")
+      }
     )
   end
 

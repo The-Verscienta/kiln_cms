@@ -87,7 +87,12 @@ defmodule KilnCMSWeb.SecurityAlertsLive do
            :error,
            ash_error_message(error,
              forbidden: forbidden_message(),
-             fallback: gettext("The security alert settings could not be saved.")
+             fallback: gettext("The security alert settings could not be saved."),
+             labels: %{
+               disabled_kinds: gettext("Alerts"),
+               notify_admins: gettext("Notify this site's admins by bell and email"),
+               include_full_ip: gettext("Show the full IP address in alerts")
+             }
            )
          )}
     end
@@ -124,7 +129,8 @@ defmodule KilnCMSWeb.SecurityAlertsLive do
            :error,
            ash_error_message(error,
              forbidden: platform_forbidden_message(),
-             fallback: gettext("The platform alert settings could not be saved.")
+             fallback: gettext("The platform alert settings could not be saved."),
+             labels: %{disabled_kinds: gettext("Alerts")}
            )
          )}
     end
