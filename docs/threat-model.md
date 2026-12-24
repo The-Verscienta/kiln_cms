@@ -272,7 +272,9 @@ build if a resource is ever registered without that authorizer.
   replaced after its first document and a plug can override the HTTP ones.
   To-many relationships without a `limit` are priced at five rows each, so a
   relationship cycle (`relatedPosts`, `featuredImage { featuredPosts }`) cannot
-  nest for free. A batched `/gql` body may carry 10 operations at most, and each
+  nest for free. A custom-field value (`fields(names:)`) is priced at the most
+  expensive type its selection covers, once per name, without looking the name
+  up, so a refusal says nothing about which fields exist. A batched `/gql` body may carry 10 operations at most, and each
   is charged to `:gql` (`KilnCMSWeb.Plugs.GraphqlBatchLimit`). Introspection is
   refused in production by a pipeline phase that reads the parsed document, so
   a batched body and a socket document are checked like a single query. Each

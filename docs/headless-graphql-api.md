@@ -428,8 +428,12 @@ generated types [below](#generate-types-and-fragments-for-your-site).
   `multiple` one is a `ListValue` of `ReferenceValue`s, one id each). For the
   records, use [`references(field:)`](#relationships-references-and-referencedby).
 - `names` is required and at most 50; more is an error. The cost is 1 plus the
-  selection once per name, and an accessor costs 1, within the usual
-  [limits](#query-cost).
+  price of one value per name, and an accessor costs 1, within the usual
+  [limits](#query-cost). A value is one type, so it costs what every value
+  selects plus the dearest of the `... on` types, not all of them. The server
+  can't tell which name has which type, so a name in a shared call pays for the
+  dearest type there: read a list of strings and a flexible field in two
+  aliased calls (`synonyms: fields(names: ["synonyms"]) { … }`).
 - Values are the record's own, as `customFields` serves them. A
   `localization: :fallback` field does **not** inherit along the locale chain
   here: read the record in the locale whose value you want.
@@ -511,27 +515,79 @@ reads with GraphQL:
 
 3. Read the result. A scalar field is a property named after the field in
    camelCase (`price` is `price: number | null`, `launch_date` is
-   `launchDate: string | null`), and every other kind arrives in `fields`,
-   narrowed on `__typename`. A name that collides with a record property (such
-   as `title` or `slug`) gets a `custom` prefix (`customTitle`), and two names
-   that camelize alike get a numeric suffix.
+   `launchDate: string | null`). A field of any other kind (a list, a group,
+   an image) is a property too: a list of one `KilnCustomFieldValue`, or an
+   empty one, narrowed on `__typename`:
+
+   ```ts
+   const [synonyms] = post.synonyms;
+   if (synonyms?.__typename === "ListValue") {
+     for (const item of synonyms.items) {
+       if (item.__typename === "StringValue") console.log(item.asString);
+     }
+   }
+   ```
+
+   A name that collides with a record property (such as `title` or `slug`) gets
+   a `custom` prefix (`customTitle`), and two names that camelize alike get a
+   numeric suffix.
 4. Regenerate after an admin adds, renames or removes a field, and fail CI on a
    diff: the generated names are the site's definitions *now*. The response is
    cached for five minutes and is refreshed when a content type or field
    definition is written.
 
 For a dynamic type the fragment is on `Entry`; use it with
-`publishedEntries(filter: {typeName: {eq: "recipe"}})`. The comment above each
-generated type says which. The fragment goes one level into lists and groups,
+`publishedEntries(limit: 1, filter: {typeName: {eq: "recipe"}})` or
+`entryBySlug`. The comment above each generated type says which. The fragment goes one level into lists and groups,
 and into a flexible field's items (`... on FlexibleItemValue { id type
 settings { … } fields { … } }`), not through a flexible field or group nested
 inside an item, and it selects scalar parts only: an image or reference inside
-an item is not fetched by it. The typed formats give a flexible field the
+an item is not fetched by it. A value it does not read arrives as its
+`__typename` and `name` alone, and so does a sub-field of a kind the field
+gained after you generated the file: Swift decodes it as `.unknown`, Kotlin as
+`Unknown`, and TypeScript code should check that the payload is there. The
+typed formats give a flexible field the
 GraphQL `FlexibleItemValue` case, and the `json` artifact types it as a union
-over its item types ([api.md](api.md#schema-discovery-typed-clients)). The
-selection is costly: `fields(names:)` prices each name at the whole selection,
-so a generated fragment can be over the default complexity cap of 200 (see
-[Query cost](#query-cost)) and needs a raised `max_complexity`.
+over its item types ([api.md](api.md#schema-discovery-typed-clients)).
+
+**What fits in one query.** The fragment reads each field on a line of its own
+and selects only the kinds that field holds, so each line has its own price
+against the cap of 200 (see [Query cost](#query-cost)):
+
+| Field | Cost of its line |
+|-------|------|
+| A string, integer, float, boolean, date or datetime | 1 |
+| A reference, or a JSON value | 3 |
+| A geolocation | 6 |
+| A list of simple values or references, or a group | 12 |
+| An image | 19 |
+| A repeating group | 57 |
+| A flexible field whose item types have no settings | 67 |
+| A list of images | 92 |
+| A flexible field whose item types have settings | 117 |
+
+A geolocation inside a list, a group or an item makes that line dearer, because
+it selects four values where the other kinds select one: 267 for a flexible
+field with one in its settings and one in its other sub-fields.
+
+Kiln tests this mix, read for one record by slug: **ten scalar fields, a list of
+strings, a group and a flexible field with settings**. It costs 151, plus what
+you select of the record itself. A type with more than that can go over; the
+server then answers with an `is too complex` error and no data. Split the query:
+
+1. Take some lines of the generated fragment into a second fragment, and send
+   it as a second query. Each line stands alone.
+2. If one flexible field is over the cap by itself, read its `settings` in one
+   query and its `fields` in the other.
+3. Merge the two results. Each half still decodes into the generated Swift or
+   Kotlin type, where a field you left out is `nil` or an empty list. In
+   TypeScript, use `Pick<PostCustomFields, "sections">`.
+
+Don't spread the fragment over a page of records unless its fields are cheap: a
+listing costs its page size (25 when you pass no `limit`) times the fragment.
+Read what a listing shows with the accessors, and the rest on the record's own
+page.
+
 Private custom fields are not in the export. An editor whose role hides a
 private field from them
 ([granular-rbac.md](granular-rbac.md#per-custom-field-grants-and-read-restrictions))
@@ -1137,6 +1193,13 @@ A list costs its row count times the cost of one row:
   of its rows, and like the rest of a row it is paid once per parent row,
   since each parent runs its own filtered read.
 
+- **`fields(names:)`** counts one plus, per name, one value: what every value
+  selects plus the most expensive of the `... on` types. The list inside a
+  `ListValue`, a `GroupValue` or a `FlexibleItemValue` counts five rows, priced
+  the same way. Only an inline `... on StringValue { … }` is set apart like
+  that. A named fragment spread there, or a `... on CustomFieldValue`, is added
+  to every value's price.
+
 `relatedPosts` (and every `related<Type>s`) returns its records in the order
 the editor set, and a `limit` takes the first of that order for each parent.
 `relatedLinks` lists the same records as `{id, title, slug}`, in that order.
@@ -1157,6 +1220,8 @@ the editor set, and a `limit` takes the first of that order for each parent.
 | the same with a sixth field, in a group or not | 205, **refused** |
 | `publishedPosts { results { title relatedPosts(customFilter: "{\"count\": 1}") { id } } }` | 25 × (1 + (5 + 5) + 1) = 300, **refused** |
 | the same with `limit: 10` | 10 × 12 = 120 |
+| `fields(names: ["a", "b"]) { name ... on StringValue { value } ... on MediaValue { id url } }` | 1 + 2 × (1 + 2) = 7 |
+| `fields(names: ["a"]) { ... on ListValue { items { name ... on StringValue { value } } } }` | 1 + 5 × 2 = 11 |
 
 If a listing page goes over, ask for a smaller page, pass `limit` on its
 relationships, or fetch the per-item detail separately. A filter with many

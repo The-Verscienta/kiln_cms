@@ -68,6 +68,8 @@ defmodule KilnCMS.SchemaExport.Walk do
           target_types: [String.t()],
           graphql_kind: String.t() | nil,
           graphql_item_kind: String.t() | nil,
+          graphql_sub_kinds: [String.t()] | nil,
+          graphql_setting_kinds: [String.t()] | nil,
           type: type()
         }
 
@@ -294,6 +296,8 @@ defmodule KilnCMS.SchemaExport.Walk do
         target_types: target_types(value),
         graphql_kind: Map.get(value, "x-kiln-graphql-kind"),
         graphql_item_kind: Map.get(value, "x-kiln-graphql-item-kind"),
+        graphql_sub_kinds: Map.get(value, "x-kiln-graphql-sub-kinds"),
+        graphql_setting_kinds: Map.get(value, "x-kiln-graphql-setting-kinds"),
         type: type(value, opts)
       }
     end)
