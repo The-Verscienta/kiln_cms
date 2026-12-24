@@ -362,8 +362,8 @@ agents and stops before committing. The steps:
 
    **Then verify the statement**, with the command in
    [Verifying the published image](deploy.md#verifying-the-published-image).
-   A release whose image does not verify is not finished: re-run the failed
-   job, which builds, pushes and signs again.
+   A release whose image does not verify is not finished: re-run all jobs,
+   which audits, builds, pushes and signs again.
 
    It audits the tagged commit's `mix.lock` and the production dependencies in
    `assets/` first, and publishes nothing when that fails. If a download
