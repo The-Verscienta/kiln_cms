@@ -466,7 +466,9 @@ UI" workflow, scoped to fields.
   also moves what names the field by its key, in the same transaction (#3374):
   the per-field write and read grants of the site's roles and memberships
   (and, on the default site, the user-level grants of accounts with no other
-  site), the conditions and field sort of the site's saved views of that
+  site; a member who works by their user-level grants gets
+  [a copy on this site's membership](granular-rbac.md#a-field-rename-can-copy-account-grants-onto-a-membership)),
+  the conditions and field sort of the site's saved views of that
   type, and the custom-field columns editors picked for that type's content
   list on that site. A saved view that names no type (saved where the list has
   only one) moves too, unless another field of the site has the old name.
