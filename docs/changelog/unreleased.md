@@ -276,7 +276,7 @@ carries the reasoning.
 <a id="media-storage-markers"></a>
 
 - **Kiln knows its own media volume and private bucket (#4024, #4021).** With local storage, a file uploaded while the media volume wasn't mounted went into the bare mount point and disappeared once the volume was back. With S3, a private bucket setting that named another existing bucket made held audio and video uploads read as gone, and they were deleted from the media library after 24 hours.
-  - **Volumes.** The hourly media sweep puts a small `.kiln-volume` file in each media directory that is on a mounted volume. While that volume is away, uploads are refused, held uploads stay held, and an item can't be moved between public and restricted. Everything goes on by itself once it is mounted. A directory that isn't on a volume of its own is never marked and never refuses an upload.
+  - **Volumes.** The hourly media sweep puts a small `.kiln-volume` file in each media directory that is on a mounted volume. While that volume is away, uploads are refused, held uploads stay held, and an item can't be moved between public and restricted. Everything goes on by itself once it is mounted. A directory that isn't on a volume of its own is never marked, and refuses uploads only if a volume was marked there before.
   - **Buckets.** Kiln leaves a `kiln-store-marker` object in the private bucket. A held upload counts as gone only if that marker is there and is older than the upload.
   - **Files gone for good?** Run `bin/kiln_cms rpc 'KilnCMS.Release.trust_media_storage(:public)'`, and the same with `:private`.
   - **Held uploads that keep failing** are tried again less and less often, down to about once a week instead of once a day (#4021).
