@@ -58,8 +58,8 @@ storage. What they do when that read fails depends on why (#3066, #3295):
   in a directory that holds other files.
 - **Anything else.** An object-store timeout or `5xx`, an S3 `403`, a full
   temp disk, a bucket that doesn't exist, a `404` that doesn't say what is
-  missing, or a Local media directory that is missing or empty, as a mount
-  point is when its volume isn't mounted. The job logs "… could not read its
+  missing, or a Local media directory whose volume isn't mounted
+  ([Volume markers](#volume-markers)). The job logs "… could not read its
   original (…); will retry." and fails, so Oban retries it.
 
 A result that can't be stored, a full disk while encoding and an ffmpeg run
@@ -72,11 +72,11 @@ backoff. After the third, Oban discards the job, and the
 [sweep](#after-a-storage-outage) takes over. Each failed attempt is an Oban
 job error, so error tracking (Sentry, when configured) records it.
 
-Kiln can't recognize one case: a mount point that was written to while its
-volume was away. The directory then holds files, so an original that is only
-on the missing volume reads as gone, and the item is finished without its
-poster or variants. Mount the volume, then [ask again by
-hand](#process-media-again-by-hand).
+Until a Local volume has [its marker](#volume-markers), Kiln can't recognize one
+case: a mount point that was written to while its volume was away. The directory
+then holds files, so an original that is only on the missing volume reads as
+gone, and the item is finished without its poster or variants. Mount the volume,
+then [ask again by hand](#process-media-again-by-hand).
 
 `VariantWorker` reads nothing for an item whose audience is not `:public`: its
 original is in private storage, so there is nothing at its public key, and a
@@ -116,6 +116,9 @@ item, and Kiln stops asking until something asks again. An item whose store
 doesn't answer can't be attempted, so it is never given up on: it waits for as
 long as the store is away, and the sweep's warning repeats on every run.
 
+Each run also gives a Local media volume [its marker](#volume-markers) if it has
+none, and logs an error while a marked one is away.
+
 Each run also deletes what a killed job left in the temp directory of the node
 it runs on: `kiln-av-<uuid>`, `kiln-avstrip-<uuid>`, `kiln-variant-<uuid>`, `kiln-encode-<uuid>` and
 `kiln-poster-<uuid>` files that nothing has written to for a day.
@@ -153,7 +156,7 @@ restore queues no new one. The item still says what it needs, so the
 - **A held audio or video upload** gets its metadata strip on the same run and
   stays held until then. If the sweep had already asked for that strip before
   the item was trashed, the wait since that attempt still applies: half as long
-  as the upload had been held by then, up to 24 hours.
+  as the upload had been held by then, up to 7 days.
 
 The wait is longer if the file was uploaded less than an hour ago (the sweep
 leaves it alone for that hour), its store doesn't answer, more than 50 items of
@@ -988,15 +991,20 @@ The upload's own strip job is over within minutes, so a storage outage can
 outlast it. The upload then stays held, and the hourly
 [sweep](#after-a-storage-outage) (`KILN_MEDIA_DERIVE_SWEEP_CRON`) asks for the
 strip again (#3990), from an hour after the upload. It asks only while the
-upload's private store answers, at most 50 per site and run. Each wait is half
-as long as the upload had been held at the last attempt, up to 24 hours. Nobody
-has to do anything once storage is back.
+upload's private store answers and, on the Local adapter, while the public
+volume is mounted; at most 50 per site and run. Each wait is half as long as the
+upload had been held at the last attempt, up to 7 days (#4021). Nobody has to do
+anything once storage is back. After an outage of a public S3 bucket, an upload
+held for weeks can wait up to 7 more days for its turn.
 
 The reaper deletes an upload only when it is older than
 `KILN_MEDIA_QUARANTINE_MAX_AGE_HOURS` and one of these is true (a strip that
 **refuses** an upload still deletes it at once):
 
-- **Its file is gone.** The store is there and says it doesn't have it.
+- **Its file is gone.** The store is there and says it doesn't have it, and Kiln
+  knows it for the store it put the file in: the store has the marker Kiln left
+  in it, from before the upload
+  ([Volume markers](#volume-markers), [Bucket markers](#bucket-markers)).
 - **Its strip failed 5 times while storage was answering.** Only a strip the
   sweep asked for counts, and only if it had read the whole file and then
   ffmpeg hit its time limit or the job was killed while it ran. A download or an
@@ -1013,23 +1021,25 @@ others): (reason)."
 | --- | --- |
 | "it did not answer (…); their metadata strip is tried again once it does" | Bring the store back. "no such bucket, or an empty directory" means a volume that isn't mounted or a wrong bucket name. |
 | "the store would not say whether their files are there (…)" | An `HTTP 403` means the credentials are wrong, or lack `s3:ListBucket` and the file is missing. A `404` that doesn't say what is missing can come from a proxy whose store is down. Fix that first. |
-| "the private directory doesn't hold their files, nor any older one, as when its volume isn't mounted" | Mount the volume. |
+| "their files are not there, and neither is the marker Kiln left in the store it put them in, …" | The private bucket setting names another bucket, or the marker object was deleted. Set the right bucket: nothing is lost, and the strips go on. If you moved to this bucket on purpose, see [Bucket markers](#bucket-markers). |
+| "their files are not there, and Kiln has not confirmed yet that this is the store it put them in. …" | No marker yet. Check that the volume is mounted or the bucket is the right one. If the files are gone for good, delete the items by hand. |
+| "their files are not there, and Kiln can't tell whether they ever were, because the private media directory is not on a mounted volume. …" | A directory that isn't on a volume of its own never gets a marker. If a volume belongs there, mount it. If the files are gone for good, delete the items by hand. |
+| "their files are not there, and the store would not say whether it is the one Kiln knows" | The marker could not be read. Look for the reasons in the rows above. |
+| "their files are not there, but they were uploaded before Kiln marked this store, …" | The files may be in the bucket or directory that was set before. Look there. If they are gone for good, delete the items by hand. |
+| "the private directory doesn't hold their files, nor any older one, as when its volume isn't mounted" | Only for the release's own `priv/private_uploads`, with `KILN_MEDIA_ROOT` unset. An upgrade replaced it, or the files were deleted. Set `KILN_MEDIA_ROOT`, and delete the items by hand. |
 | "their metadata strip is queued or running" | Nothing, unless it repeats for hours: then check that the `media` queue isn't paused and a node polls it. |
 | "their metadata strip was cut off, and its job is still marked running" | The node running it died, and nothing is tried again while the job looks alive. Oban's rescue ends it after `KILN_OBAN_RESCUE_AFTER_MINUTES`. If you turned that off, cancel the job by hand. |
 | "their metadata strip has not failed 5 times yet" | Nothing after an outage: the sweep tries again. If it repeats for days, look for "Deferred metadata strip for media (id)" lines. They name the cause, such as a public store that refuses the copy or can't be read, [a public volume that isn't mounted](#an-empty-public-directory), or `:insufficient_space` for a full temp disk. |
 
-If a file is really gone and the store can't say so, delete the item in the
-media library and then from its trash. Two cases need that:
-
-- S3 credentials without `s3:ListBucket`, or a store whose `404` has no body.
-- The Local adapter, when no file older than the upload is left in the private
-  directory. An empty directory, or one with only newer files, is what a mount
-  point looks like when its volume is away.
+If a file is really gone and Kiln can't be sure of it, delete the item in the
+media library and then from its trash. S3 credentials without `s3:ListBucket`,
+or a store whose `404` has no body, always need that.
 
 An upload too large for the 2-hour limit on a slow uplink
-([Large objects](#large-objects)) is cut off in a transfer every time, so it is
-kept and tried again rather than deleted. Give the server a faster link to the
-store, or delete the item and upload a smaller file.
+([Large objects](#large-objects)) is cut off in a transfer every time. Kiln never
+deletes it for that: it is kept and tried again, after a few weeks about once a
+week. Give the server a faster link to the store, or delete the item and upload a
+smaller file.
 
 With the sweep turned off, no strip is tried again and none is counted, so the
 reaper removes only uploads whose file is gone.
@@ -1039,56 +1049,114 @@ reaper removes only uploads whose file is gone.
 `KILN_MEDIA_QUARANTINE_REAPER_CRON=false` before you roll back while uploads are
 waiting.
 
-**Not covered.** A private bucket setting that names the wrong bucket, if that
-bucket exists: the store then says the files aren't there, and uploads past the
-minimum age are deleted from the media library, while their files stay in the
-right bucket. Set `KILN_MEDIA_QUARANTINE_REAPER_CRON=false` while you move
-buckets.
+### Volume markers
 
-On the Local adapter, keep the bare mount points of the media directories empty:
-with the volumes unmounted, nothing should be in them. Four cases aren't covered:
+On the Local adapter, a volume that isn't mounted leaves its empty mount point
+behind. A file stored there disappears once the volume is mounted over it. So
+Kiln gives each media directory on a mounted volume a marker, a small
+`.kiln-volume` file with a random id, and records the id in the database (#4024).
 
-- **Old files under the private mount point**, from before the volume was
-  added or from an earlier outage. The reaper takes any file older than the
-  upload as proof that the volume is mounted. With such files there, an unmounted
-  volume reads as "the file is gone", and uploads past the minimum age are
-  deleted from the media library, while their files stay on the volume.
-- **Any file under the public mount point** makes it look mounted. An ordinary
-  upload made while the volume is away is enough: Kiln still accepts it, into
-  the bare mount point. A strip that finishes after that stores its copy there
-  too and deletes the private one, and both files disappear behind the volume
-  when it is mounted again. Unmount the volume and look in the bare directory to
-  get them back.
-- **An empty public mount point when no other item should have a file there**,
-  because every other item is held, or restricted to an audience. It can't be
-  told from a new installation's, so the copy is stored there.
-- **Restricting an item to an audience while the *private* volume isn't
-  mounted** moves its file into that bare mount point, and deletes the public
-  one.
+There is nothing to set. The hourly sweep marks the volumes of an existing
+installation, once more than half of the newest and of the oldest files the media
+library expects are in the directory. The public and the private directory have a
+marker each.
+
+**While a marked volume is away:**
+
+- Uploads are refused: the person uploading sees "couldn't be stored". The log
+  says "Refused to store a file: the public media directory is not the volume Kiln
+  stored its files in …".
+- A held upload stays held, and its strip isn't tried until the volume is back.
+- An item can't be restricted to an audience, or made public again. The editor
+  sees "couldn't relocate storage: …", and the file stays where it is.
+- No upload is deleted from the media library.
+
+Mount the volume. Everything goes on by itself.
+
+**If the files are gone for good** (the volume was lost, or the database was
+restored without its media), tell Kiln to use the directory as it is now, on the
+running node:
+
+```bash
+bin/kiln_cms rpc 'KilnCMS.Release.trust_media_storage(:public)'
+```
+
+```bash
+bin/kiln_cms rpc 'KilnCMS.Release.trust_media_storage(:private)'
+```
+
+Only do that when there is nothing left to mount. It moves and deletes nothing.
+
+**Moving a volume.** `cp -a`, `rsync -a` and Kiln's own backups copy the marker.
+`cp *` leaves it behind. That is fine: Kiln marks the new volume when at least
+half of the newest five files are there. A directory where no file is expected is
+marked again with the other one, if both are on the same volume; if they aren't,
+run the command above for it. Stop Kiln while you copy, or set
+`KILN_MEDIA_QUARANTINE_REAPER_CRON=false`: the marker may arrive before the files
+do, and the reaper would take a held upload for gone.
+
+**A volume that is emptied by a redeploy**, such as a Kubernetes `emptyDir`, a
+tmpfs or an anonymous Docker volume, is marked like any other. After the redeploy
+its files are gone, and uploads are refused until you run the command above. Use a
+volume that lasts.
+
+**What never gets a marker**, and so never refuses an upload: the release's own
+`priv/uploads` (`KILN_MEDIA_ROOT` unset), and a directory on the same file system
+as the release or as `/`. That one can't be unmounted. A container
+directory with no volume attached is one of these.
+
+The public marker can be fetched at `/uploads/.kiln-volume`. The id means nothing
+anywhere else.
+
+**Not covered:**
+
+- **A volume that isn't marked yet.** Until the first hourly run after an
+  upgrade, a mount point that was written to looks like the volume. Upgrade with
+  the volumes mounted.
+- **A mount point that holds copies of the newest files too.** Keep the bare
+  mount points empty: with the volumes unmounted, nothing should be in them.
+- **An item deleted for good while its volume is away.** Its file is still on the
+  volume, and is there again, a public one at its old address, once it is mounted.
+
+### Bucket markers
+
+A private bucket setting that names the wrong bucket, if that bucket exists,
+answers "no such file" for every held upload. So Kiln leaves a small object,
+`kiln-store-marker`, in the private bucket after it has read a held upload from
+it, and records its id (#4021). It is written once. The reaper deletes an upload
+as gone only when the marker is there, and was recorded before the upload.
+Otherwise it keeps the upload and logs why.
+
+- Don't let a lifecycle rule expire `kiln-store-marker`. Without it nothing is
+  lost, but uploads whose file is gone are no longer cleaned up.
+- **Moving to another bucket with its files:** copy the marker too. A sync of the
+  whole bucket does.
+- **Moving without them:** held uploads from before the move are kept until you
+  delete them by hand. Run `KilnCMS.Release.trust_media_storage(:private)`
+  (above), and the next held upload marks the new bucket. This is for the
+  operator's bucket: a site's own can't be changed in place.
+- Uploads aren't refused because of a bucket's marker. One made while the wrong
+  bucket was set has its file there. Copy such files over before you change the
+  setting back. The reaper keeps a held one if Kiln had read any held upload from
+  the wrong bucket after it was made; otherwise it takes it for gone.
 
 ### An empty public directory
 
-On the Local adapter, an empty public directory is either a new installation's
-or the mount point of a volume that isn't mounted. Kiln tells them apart by the
-media library: if another item, on any site and in the trash or not, should have
-its file there, the volume is taken to be away (#4020). Files whose name starts
-with a dot, and `lost+found`, don't count as files. While it looks away:
-
-- a held upload isn't released and its private copy isn't deleted. Its job fails
-  with the error "Deferred metadata strip for media (id): the public media
-  directory is empty, although other media items have their files there, as when
-  its volume isn't mounted.", and is tried again like after any storage outage.
-  The attempt doesn't count toward the reaper's 5;
-- an item can't be made public again, since that moves its file the same way. The
-  editor sees "couldn't relocate storage: the public media directory is empty…".
+Before a public volume has its marker, an empty public directory is either a new
+installation's or the mount point of a volume that isn't mounted. Kiln tells them
+apart by the media library: if another item, on any site and in the trash or not,
+should have its file there, the volume is taken to be away (#4020). Files whose
+name starts with a dot, and `lost+found`, don't count as files. While it looks
+away, held uploads aren't released and an item can't be made public again, as
+[above](#volume-markers). Ordinary uploads are accepted.
 
 Mount the volume, and the next attempt goes through. If it is mounted and the
 directory is empty all the same, the library's files are missing: the database
 was restored or copied without its media, the site moved from S3 to local
 storage without its files, or `KILN_MEDIA_ROOT` isn't set and an upgrade
 replaced the release directory that held them. Put the files back. If they are
-gone for good, put any file whose name doesn't start with a dot in the
-directory; from then on it counts as mounted.
+gone for good, run `KilnCMS.Release.trust_media_storage(:public)` on a volume; in
+any other directory, put a file whose name doesn't start with a dot.
 
 ### Bounding ffmpeg
 

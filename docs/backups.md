@@ -10371,6 +10371,10 @@ directory (for example `rclone copy r2:kiln-backups/media/ . --include
    and an `OK` line per part; then `==> [1/2] Extracting …part01.tar.gz →
    /data/kiln/uploads`, `[2/2] …`, and `done.`
 
+A restored database without its media refuses uploads if its volumes were marked:
+[Volume markers](media-pipeline.md#volume-markers) says what to run when the
+files are gone for good.
+
 What the script checks **before it extracts anything** (a failure stops with
 "nothing was extracted"):
 

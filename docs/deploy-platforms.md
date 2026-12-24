@@ -197,7 +197,9 @@ media:
   moves Local storage there: public files to `/app/media/public` (served at
   `/uploads`), private ones to `/app/media/private` (never served). Mount the
   platform's volume at `/app/media`. The in-app backup archives that directory
-  too, so you don't need to set `MEDIA_DIR` separately.
+  too, so you don't need to set `MEDIA_DIR` separately. Kiln marks the volume, and
+  refuses uploads while it isn't mounted
+  ([Volume markers](media-pipeline.md#volume-markers)).
 - **Object storage.** Set `S3_BUCKET` and the rest of the `S3_*` variables
   (see [environment-variables.md](environment-variables.md)).
   `KILN_MEDIA_ROOT` is ignored then. This is the choice for more than one
