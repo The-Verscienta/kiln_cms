@@ -160,7 +160,7 @@ carries the reasoning.
 
 <a id="paginated-unnumbered-object-lists"></a>
 
-- **A paginated JSON:API request with an unnumbered list of objects no longer answers 500 (#4011).** `page[limit]=1&custom_where[][name]=price&custom_where[][int][gt]=10` failed while its page links were built, and so did any other parameter spelled that way, even one Kiln doesn't read. It now answers 200, and the links carry the list numbered (`custom_where[0][name]=…`), or without its `[]` under `filter[not]` and a relationship. They mean the same as what was sent. See [Pagination](../json-api.md#pagination).
+- **A paginated JSON:API request with an unnumbered list of objects no longer answers 500 (#4011).** `page[limit]=1&custom_where[][name]=price&custom_where[][int][gt]=10` failed while its page links were built, and so did any other parameter spelled that way, even one Kiln doesn't read. It now answers 200, and the links carry the list numbered (`custom_where[0][name]=…`), or without its `[]` under `not` and a relationship in a filter. They mean the same as what was sent. See [Pagination](../json-api.md#pagination).
 
 <a id="editor-lock-after-reconnect"></a>
 
