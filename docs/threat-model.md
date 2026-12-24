@@ -1036,7 +1036,8 @@ probes bait paths. Off unless `KILN_SCANNER_BLOCKING` is on; see
   fails the reverse-DNS check. A claim whose PTR query got no answer (a
   timeout, SERVFAIL) keeps the exemption only while this node's resolver is
   itself failing (#2588, `KilnCMS.CrawlerVerification.resolver_failing?/1`):
-  no lookup got an answer in the last minute, and a *canary* PTR query for a
+  no lookup had its PTR query answered in the last minute (what the forward
+  query then did does not matter, #2840), and a *canary* PTR query for a
   fixed address (`8.8.8.8`, whose reverse zone always answers) went
   unanswered too. Otherwise the silence is the address's own reverse zone,
   which its owner chooses, and its misses count. The guard goes by the last
@@ -1051,7 +1052,9 @@ probes bait paths. Off unless `KILN_SCANNER_BLOCKING` is on; see
   zone, not the address owner's (`CrawlerVerification.crawl_host_silence/3`).
   A forward query left unanswered for any other name under the engine's
   domain is read like an unanswered PTR query, because anyone can be
-  delegated such a name and leave it lame (#3451). Verification and the rate
+  delegated such a name and leave it lame (#3451). The PTR answer that gave
+  the name counts as the resolver answering, so such a claim counts for at
+  least a minute after its lookup (#2840). Verification and the rate
   limiter still accept the broad domains. A DuckDuckBot claim has no DNS
   check, and DuckDuckGo's list is evidence, not proof, since it lags the
   vendor (#2852). One from an IPv4 address outside the fresh list keeps the
@@ -1160,9 +1163,11 @@ see [bot-budgets.md](bot-budgets.md).
   `/64`, but a claim is checked per address, so a spoofer sending each request
   from a fresh address was always judged pending or skipped, and exempt. Now a
   finished lookup of the request's own address marks its `/64`: `:failed`
-  when it proved the claim false, `:silent` when, while the resolver
-  answered, its PTR query got no answer or its forward query got none for a
-  name that is not a documented crawl host (#3451)
+  when it proved the claim false, `:silent` when its PTR query got no answer
+  while the resolver answered others, or when its PTR query was answered and
+  its forward query got no answer for a name that is not a documented crawl
+  host (#3451), or for any name if a slow PTR answer left it less than its
+  full budget
   (`CrawlerVerification.network_flagged?/2`). In
   a marked `/64` a pending, skipped or unverifiable claim is counted, and so
   is either of those silences during a resolver outage when the mark is
@@ -1194,7 +1199,14 @@ see [bot-budgets.md](bot-budgets.md).
   canary has found the resolver failing, it is taken as healthy, so the
   lookup that meets the start of an outage can write a `:silent` mark. It is
   not read while the resolver fails, and the `/64`'s next verified lookup
-  clears it.
+  clears it. A lookup whose PTR query was answered and whose forward query
+  was not marks even after a canary has found the resolver failing, because
+  its own PTR answer counts as the resolver answering (#2840, accepted),
+  unless the lookup was killed at its deadline. That
+  covers a name that is not a documented crawl host, and any engine's name,
+  Google's included, when a slow PTR answer cut the forward query short, as an
+  overloaded resolver can. For the next minute every `:silent` mark on the
+  node is read, and every claim whose PTR query got no answer counts.
 - **Claims that never run a DNS lookup never mark, so they are tallied
   (#3450, #3503).** DuckDuckBot has no DNS check, so a claim its list cannot
   answer (`:unverifiable`: always over IPv6; over IPv4 while the list is
@@ -1256,6 +1268,8 @@ see [bot-budgets.md](bot-budgets.md).
   can look healthy: an answer the resolver serves from its own cache (the
   canary's included) marks the resolver working for a minute, while queries
   it must recurse for fail, and real crawlers' misses are counted meanwhile.
+  So does any lookup whose PTR query is answered while forward queries fail
+  (#2840).
   The 404 guard is off by default.
 - **Trust in vendor lists (#2586).** An address in a vendor's published list
   is verified with no other check, so the list is a trust anchor. It is

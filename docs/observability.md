@@ -404,7 +404,10 @@ Useful panels:
 
 Three warnings are also logged, each once per node: the first time the
 concurrency limit turns a lookup away, after 20 lookups in a row got no DNS
-answer (that one names `KILN_CRAWLER_VERIFICATION=false`), and "Crawler
+answer (that one names `KILN_CRAWLER_VERIFICATION=false`; an answered PTR query
+ends the run even when the forward query after it fails, unless the lookup hits
+its 3-second deadline, #2840, so a node on which only forward queries fail may
+show it only in `lookup`'s `result` and `reason`), and "Crawler
 verification could not refund a rate-limit charge ..." if a lookup turned away
 as busy could not give back its lookup-budget charge (#2588; it then keeps the
 charge, and requests are unaffected). The published IP lists (#2586) add three:
@@ -421,8 +424,8 @@ once a minute per node, while the database cannot answer a first-sighting
 question; it names no address.
 
 The resolver-health canary (#2588) emits no event and is not counted in
-`lookup`: with the smart 404 guard on, a node whose lookups have had no answer
-for a minute sends one PTR query a minute for `8.8.8.8` to tell a failing
+`lookup`: with the smart 404 guard on, a node on which no lookup's PTR query
+has been answered for a minute sends one PTR query a minute for `8.8.8.8` to tell a failing
 resolver from a silent reverse zone, or from a silent name that is not one of
 the engine's documented crawl hosts (#3451; see
 [Block scanners automatically](ip-blocking.md#block-scanners-automatically)).

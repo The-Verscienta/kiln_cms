@@ -14,7 +14,10 @@
   [#3451](https://github.com/The-Verscienta/kiln_cms/issues/3451): a
   `:forward_error` for a name outside the engine's documented crawl hosts
   now writes a `:silent` mark and is counted in a marked `/64` (see
-  "Amendment (2026-11-30, #3451)").
+  "Amendment (2026-11-30, #3451)"). Amended 2026-12-23 by
+  [#2840](https://github.com/The-Verscienta/kiln_cms/issues/2840): that mark
+  is written even when the canary had found the resolver failing (see
+  "Amendment (2026-12-23, #2840)").
 - **References** — [#2838](https://github.com/The-Verscienta/kiln_cms/issues/2838),
   which this closes; ADR 0054's "Not decided here", which handed it on;
   #2588 and [#2837](https://github.com/The-Verscienta/kiln_cms/pull/2837) for
@@ -184,3 +187,38 @@ the exemption would never reach it.
 outside the documented hosts can mark its `/64`. Unproven claims from the
 other addresses there then count until a verified lookup clears the mark, or
 it expires an hour after its last write. Its verified addresses stay exempt.
+
+## Amendment (2026-12-23, #2840): a forward error's own PTR answer vouches for the resolver
+
+[ADR 0054](0054-in-crawler-verification-a-silence-the-claimant-controls-counts-against-it-and-one-the-vendor-controls-does-not.md)'s
+amendment of the same date makes an answered PTR query an answer for the
+resolver-health signal, whatever the forward query then did. A finished
+lookup records its outcome before its mark is decided. So one that has just
+shown that the resolver answers gets its `:silent` mark whatever the canary
+last found, while the 404 guard is on. Two kinds of lookup do:
+
+- a `:forward_error` for a name that is not a documented crawl host. The
+  previous amendment's "written only while the 404 guard is on **and the
+  resolver is not failing**" no longer holds it back;
+- a forward query that a slow PTR answer left less than its full budget. That
+  reads as `:error` for any engine's name, `googlebot.com` included.
+
+An unanswered PTR query still marks nothing while the resolver is failing.
+Nor does a lookup killed at its deadline, which counts as unanswered. A
+forward query that times out with the time running out can end either way
+(ADR 0054's amendment says why), so for the second kind the mark is likely
+rather than certain.
+
+The owner accepted this (2026-12-23) rather than reorder the two steps or
+leave the lookup's own answer out of the check. Either would have a lookup
+judged against a resolver reading that its own answer had just disproved.
+
+**The cost.** Where PTR queries are answered and forward queries fail, a real
+crawler whose name is outside the documented hosts marks its `/64`, and so
+does any real crawler whose PTR answer came too late, as with an overloaded
+resolver. Before, the canary could have prevented both. The same answer makes
+the resolver read as healthy for the next minute, so the new mark, and every
+`:silent` mark the node already holds, is read during it. A verified lookup
+clears the mark, but a node on which every forward query fails verifies
+nothing by DNS until it recovers. The mark expires an hour after its last
+write. Addresses already verified stay exempt.

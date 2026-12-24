@@ -273,7 +273,7 @@ floor. The two surfaces want different edges: hybrid search never floors a
 corroborated hit, so set it at the junk edge for the search page and the
 APIs; the per-type routes exempt only a title match, so they return a record
 reached by its prose alone only from the expected edge up. The numbers behind the task are
-`KilnCMS.Search.semantic_neighbours/3` (`semantic_distances/3` for titles
+`KilnCMS.Search.semantic_neighbors/3` (`semantic_distances/3` for titles
 only):
 
 ```elixir
