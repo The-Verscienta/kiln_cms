@@ -246,7 +246,9 @@ defmodule KilnCMSWeb.IpBlockLive do
       {:cidr, "must not include loopback (127.0.0.0/8 or ::1)"} ->
         gettext("A range must not include loopback (127.0.0.0/8 or ::1).")
 
-      {:cidr, "is already blocked"} ->
+      # The identity is on `[:org_id, :cidr]`, and the database's error names its
+      # first key.
+      {field, "is already blocked"} when field in [:org_id, :cidr] ->
         gettext("That range is already blocked.")
 
       {:expires_at, "must be in the future"} ->

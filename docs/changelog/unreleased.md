@@ -248,4 +248,3 @@ carries the reasoning.
 <a id="console-errors-name-the-field"></a>
 
 - **Console error messages use the page's own field labels, translated (#3865).** A refused value on Accounts, Site SSO, Outgoing mail, Object storage, Branding, the form pages and the other settings pages used to be named in English from the attribute ("Granted role expires at: …"). It now shows the label the page shows, in the admin's language. A missing field reads "Port: is required." instead of "attribute port is required", and a refused action argument no longer repeats the value that was typed. French messages have a space before the colon.
-
