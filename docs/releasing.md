@@ -203,6 +203,34 @@ agents and stops before committing. The steps:
    version and the deploy templates, the change was never canaried: cut
    another candidate, or say in the release commit why it needs none.
 
+   **The dependency audit must be green on the locks you are about to
+   release.** It isn't part of the required check, so a green pull request
+   doesn't prove it. Run it on `main` (or on the release branch) and wait for
+   it:
+
+   ```bash
+   gh workflow run dependency-audit-nightly.yml --ref main -f scope=shipped
+   gh run list --workflow dependency-audit-nightly.yml --event workflow_dispatch \
+     --json headSha,headBranch,status,conclusion,createdAt --limit 3
+   ```
+
+   Check that the run you read is the one you started: its time and `headSha`.
+   A new run takes a few seconds to appear in the list.
+
+   `shipped` is what the image runs: the root `mix.lock` and the production
+   dependencies in `assets/`. For a red one, upgrade the dependency. If no
+   fixed release exists, acknowledge the advisory with the reason it doesn't
+   matter here: in [`mix.exs`](../mix.exs) (`hex: [ignore_advisories: …]`) for
+   `mix hex.audit`, and with `--ignore-advisory-ids` in the script for
+   `mix deps.audit` if it reports it too. npm has no such list, so an npm
+   advisory without a fix needs the override in step 6.
+   `scripts/ci/audit_dependencies.sh --shipped` runs the same checks locally.
+
+   The nightly run audits every lockfile in the repository, and keeps an open
+   issue, "Nightly dependency audit is failing", while one is red. A finding
+   there that isn't in what we ship (the SDKs, the examples, a development
+   tool) doesn't hold up a release. Fix it on its own.
+
    The [documentation pass](#documenting-a-release) must be finished too: the
    guides checked, the What's new guide written, and the known issues
    recorded.
@@ -301,7 +329,10 @@ agents and stops before committing. The steps:
    git grep -nE '(^|[^0-9.])v?0\.9\.0([^0-9.]|$)'   # the version you just left
    ```
 
-5. **Commit, tag, push.**
+5. **Commit, tag, push.** Don't tag while the `shipped` audit from step 1 is
+   red, and run it again if `mix.lock` or `assets/package-lock.json` changed
+   since. This is the check that counts: `mix kiln.update` offers a tag as soon
+   as it is pushed, whatever the release workflow says about it afterwards.
 
    ```bash
    git commit -am "chore: release vX.Y.Z"
@@ -318,6 +349,18 @@ agents and stops before committing. The steps:
    [below](#cutting-a-release-candidate)), and so does a patch on an older
    line (see [Patch releases and backports](#patch-releases-and-backports)).
    Nothing to run by hand; it authenticates as `GITHUB_TOKEN`.
+
+   It audits the tagged commit's `mix.lock` and the production dependencies in
+   `assets/` first, and publishes nothing when that fails. If a download
+   failed, re-run all jobs: the image job refuses an audit from an earlier
+   attempt. If an advisory landed between step 1 and the
+   tag, take the fix and cut the next patch. To publish anyway, say why:
+
+   ```bash
+   gh workflow run release.yml --ref vX.Y.Z -f audit_override="why this ships"
+   ```
+
+   The reason is shown in the run's summary. This only works on a release tag.
 
    The version bump in `mix.exs` invalidates the dep layer, but the build
    reads `main`'s cache for the rest: v0.9.0's took about nine minutes. Check
@@ -406,8 +449,8 @@ skips pre-releases, and each one has an explicit way in.
    `### Breaking` into the pre-release's notes (step 4) and say so where the
    candidate is announced. From 0.12 on, the notes print as described.
 
-3. **Tag and push** as in [step 5](#cutting-a-release), with the candidate's
-   name. `release.yml` publishes the image as `X.Y.Z-rc.N` only: `latest`
+3. **Audit, tag and push** as in [steps 1 and 5](#cutting-a-release), with the
+   candidate's name. `release.yml` publishes the image as `X.Y.Z-rc.N` only: `latest`
    stays on the previous final release, so `docker pull …:latest` and the
    `:latest` references in the README are unaffected.
 
@@ -537,6 +580,18 @@ for the previous minor, use a branch:
    `CHANGELOG.md` and `docs/changelog/unreleased.md` only: take the tag's
    version of each, then add just this patch's entries and long-form blocks.
 
+   A tag's workflows run from the tag's own files. If the line's tag has no
+   `.github/workflows/dependency-audit.yml`, its `release.yml` publishes
+   without an audit, and its actions aren't pinned to commits, which GitHub
+   refuses to run once the repository requires pinned actions. Cherry-pick
+   those changes from `main` as well, before the fix. They can conflict where
+   a workflow changed since the tag; what matters is that every `uses:` is
+   pinned and that `release.yml` has its audit:
+
+   ```bash
+   git log --oneline --reverse --no-merges -E --grep '\(#(3908|3910|3911)\)' origin/main
+   ```
+
 3. **Get CI on the exact tree.** `ci.yml` runs on pushes to `main` and on pull
    requests to any base, so push a base branch at the tag and open the release
    branch as a PR against it. Title it "don't merge": it exists only for the
@@ -554,7 +609,13 @@ for the previous minor, use a branch:
    previous minor, leave the deploy templates and the README's version line
    alone: they follow the latest line, and `main` owns them.
 
-5. **Tag the branch and push only the tag.**
+5. **Audit the branch, then tag it and push only the tag.** Push the branch
+   first, so the audit reads the commit you are about to tag, and wait for
+   green as in step 1 of [Cutting a release](#cutting-a-release):
+
+   ```bash
+   gh workflow run dependency-audit-nightly.yml --ref release/v1.0.3 -f scope=shipped
+   ```
 
    ```bash
    git tag v1.0.3

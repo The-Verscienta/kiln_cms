@@ -262,7 +262,17 @@ belong in it; the PR description is where a finished plan lives.
 drift: on 2026-09-18 the mirror carried none of the 89 advisories (six
 CRITICAL, all in `ash_authentication`) that Hex listed against the v0.9.0 lock.
 
-Because the advisory database moves independently of this repo, **this gate can
+The CI job covers every `mix.lock` in the repository, and every
+`package-lock.json` with `npm audit` (high and critical advisories, dev
+dependencies included). It also runs every night, and keeps an open issue while
+it fails. It never blocks a merge, but a release image isn't published while
+the audit of what ships in it fails. To run the whole of it locally:
+
+```bash
+scripts/ci/audit_dependencies.sh --all
+```
+
+Because the advisory database moves independently of this repo, **this check can
 fail on a PR that touched no dependencies** — that means a new advisory landed
 against something already locked, not that your change broke anything. It has
 its own job precisely so that failure doesn't bury the lint/test results of an
