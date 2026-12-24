@@ -416,9 +416,33 @@ defmodule KilnCMS.Backups.Destination.Sftp.Files do
   """
   @spec delete(Session.t(), String.t(), String.t()) :: :ok | {:error, term()}
   def delete(session, path, what) do
+    with :gone <- delete_or_gone(session, path, what), do: :ok
+  end
+
+  @doc """
+  Removes the backup file `name` in `subdir`, as `delete/3` does, but one
+  already gone is `:ok` only while `subdir` is still a folder on the server
+  (#4041). When the base folder was renamed or its volume unmounted, every
+  path under it answers "no such file": that is no proof the file was
+  deleted, and retention must not record it as pruned.
+  """
+  @spec delete_in(Session.t(), Target.t(), String.t(), String.t()) :: :ok | {:error, term()}
+  def delete_in(session, target, subdir, name) do
+    what = "#{subdir}/#{name}"
+
+    with :ok <- subdir_not_linked(session, target, subdir),
+         :gone <- delete_or_gone(session, Target.file(target, subdir, name), what),
+         do: subdir_present(session, target, subdir, what)
+  end
+
+  defp delete_or_gone(session, path, what) do
     case lstat(session, path, what) do
       {:ok, %File.Stat{type: :regular}} ->
-        remove(session, path, what)
+        case Session.sftp(session, :delete, [String.to_charlist(path)]) do
+          :ok -> :ok
+          {:error, reason} when reason in [:no_such_file, :no_such_path] -> :gone
+          {:error, reason} -> {:error, Errors.op(:change, "deleting #{what}", reason)}
+        end
 
       {:ok, %File.Stat{type: :symlink}} ->
         {:error, link(what)}
@@ -427,12 +451,30 @@ defmodule KilnCMS.Backups.Destination.Sftp.Files do
         {:error, "#{what} on the server is not a regular file; it was left alone"}
 
       :absent ->
-        :ok
+        :gone
 
       {:error, _reason} = error ->
         error
     end
   end
+
+  # Checked after the file answered "gone", so a folder that vanished
+  # between the two is caught.
+  defp subdir_present(session, target, subdir, what) do
+    case lstat(session, Target.dir(target, subdir), subdir) do
+      {:ok, %File.Stat{type: :directory}} -> :ok
+      {:ok, %File.Stat{type: :symlink}} -> {:error, link(subdir)}
+      {:error, _reason} = error -> error
+      _absent_or_not_a_folder -> {:error, folder_gone(subdir, what)}
+    end
+  end
+
+  @doc "Why a file that answers \"gone\" is not counted as deleted: its folder is gone too."
+  @spec folder_gone(String.t(), String.t()) :: String.t()
+  def folder_gone(subdir, what),
+    do:
+      "the #{subdir} folder is no longer on the server (renamed, or its volume unmounted?), " <>
+        "so #{what} was not counted as deleted"
 
   @doc "Removes `path` with no check: a path this call made itself."
   @spec remove(Session.t(), String.t(), String.t()) :: :ok | {:error, term()}

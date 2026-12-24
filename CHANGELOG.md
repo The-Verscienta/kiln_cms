@@ -116,6 +116,9 @@ Every summary line below that was shortened links to its own entry there.
 
 ### Fixed
 
+- **Retention no longer records off-site backup files as pruned when their folder has disappeared (SFTP and WebDAV).**
+  If the base folder was renamed, or a NAS volume unmounted, during a retention pass, every remaining file answered "not found" and was counted as deleted although it still existed. A file that is gone now counts only while its folder is still on the server; otherwise the pass stops with an error and the files stay unpruned.
+  ([#4041](https://github.com/The-Verscienta/kiln_cms/issues/4041))
 - **Removing a member on Team now warns that they may stay listed under Rejected on the Registrations page.**
   That happens when it was their last membership and the default site requires approval. The guides also use the single sign-on approval switch's current label.
   ([#4008](https://github.com/The-Verscienta/kiln_cms/pull/4008))

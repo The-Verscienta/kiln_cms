@@ -160,6 +160,27 @@ defmodule KilnCMS.Backups.Destination.SftpTest do
       assert {:ok, []} = Sftp.list(config(server))
     end
 
+    test "a file already gone counts as deleted only while its folder is there (#4041)", %{
+      server: server,
+      tmp_dir: tmp
+    } do
+      config = config(server)
+      assert :ok = Sftp.put(config, local_file(tmp, @db, 10), [])
+
+      # The file alone is missing: done.
+      File.rm!(remote(server, "db/" <> @db))
+      assert :ok = Sftp.delete(config, %{subdir: "db", name: @db})
+
+      # The base folder was renamed under a running retention pass.
+      File.rename!(remote(server, ""), remote(server, "") <> "-renamed")
+
+      assert {:error, message} = Sftp.delete(config, %{subdir: "db", name: @db})
+
+      assert message ==
+               "the db folder is no longer on the server " <>
+                 "(renamed, or its volume unmounted?), so db/#{@db} was not counted as deleted"
+    end
+
     test "Test writes, reads back and removes its probe, and creates the path", %{server: server} do
       assert :ok = Sftp.test(config(server))
       assert File.ls!(remote(server, ".kiln-test")) == []
