@@ -702,13 +702,16 @@ One-time setup a maintainer must do before the first run can succeed:
   Environments), add required reviewers, and store the token there as the
   environment secret **`NPM_TOKEN`**.
 
-`prepublishOnly` runs lint, build and test, so even an accidental
-`npm publish` from a checkout has to pass the gate first.
+`prepublishOnly` runs lint, typecheck, build and test, so even an accidental
+`npm publish` from a checkout has to pass the gate first. That is why this
+package has no `.npmrc` with `ignore-scripts=true`, as the repository's other
+npm projects do: the setting would skip `prepublishOnly` too. CI and the
+release workflow install with `npm ci --ignore-scripts` instead.
 
 ## Development
 
 ```bash
-npm install
+npm install --ignore-scripts
 npm run build      # tsc → dist/
 npm test           # vitest
 npm run lint       # eslint + prettier --check
