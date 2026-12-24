@@ -191,7 +191,7 @@ carries the reasoning.
   - **Archived types.** Renaming a field of an archived type moves its references too, so they are right when the type is restored.
   - **Team page.** Saving a role or member whose field grants changed since you clicked **Edit** is refused, and the form closes with a message. In code, `Accounts.update_role/3` and `Accounts.update_org_membership/3` return `Ash.Error.Changes.StaleRecord` in that case.
   - **Clearer message.** When what names the field can't be updated, the Fields page says that, instead of blaming the stored values. `KilnCMS.CMS.Errors.FieldValuesNotSynced` has a new `subject`, `:values` or `:references`.
-  - **Still not updated:** computed formulas, defaults that copy another field, and a reference field's selection filters.
+  - **Still not updated:** computed formulas, defaults that copy another field, and a reference field's selection filters. Also, a content type's own form opened before the rename can still write the old name back if you change that pattern in it (#4027).
   - No migration. References left behind by an earlier rename are not repaired: edit the pattern or save the view again. See [Patterns follow a rename](../extending-content.md#patterns-follow-a-rename).
 
 <a id="entry-parent-of-its-own-type"></a>
@@ -208,4 +208,3 @@ carries the reasoning.
 <a id="crawler-lookup-deadline"></a>
 
 - **Crawler verification: a lookup that runs out of time always ends the same way (#4013).** When the forward query used up a lookup's 3 seconds, the resolver's own timeout and the lookup's deadline fell about a millisecond apart, and which came first decided whether the lookup counted as proof that this node's resolver works. The resolver's time now ends 100 ms before the deadline. If the reverse (PTR) query was answered, the lookup counts as answered; if the PTR query itself ran out, it does not. A node whose PTR queries work and whose forward queries all fail therefore doesn't log the "20 DNS lookups in a row" warning; the `lookup` telemetry event still shows it. Also, when the rate limiter fails while a lookup is being charged, the node now logs one warning. Before, claims went unchecked with nothing in the log. [ADR 0054](../decisions/0054-in-crawler-verification-a-silence-the-claimant-controls-counts-against-it-and-one-the-vendor-controls-does-not.md) has the reasoning.
-
