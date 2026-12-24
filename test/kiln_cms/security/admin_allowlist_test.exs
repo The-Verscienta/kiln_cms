@@ -41,11 +41,10 @@ defmodule KilnCMS.Security.AdminAllowlistTest do
     user
   end
 
-  # A save busts the list locally, then `ClusterBust` delivers the same bust
-  # to this node's own subscriber, which runs it again a moment later. Since
-  # #3431 that second bust leaves a `FillGuard` mark, so a check whose fill
-  # began before the subscriber caught up is answered but not stored. Wait
-  # for the subscriber so the next check's fill is stored and `peek` sees it.
+  # A save also puts the last-known list on every node
+  # (`ClusterBust.broadcast_put/1`), and that put, unlike a bust, comes back to
+  # this node's own subscriber. Wait for it, so it cannot land after a later
+  # save's, or after a test has dropped the key.
   defp save!(site, cidrs, saving_from \\ @me) do
     saved =
       apply_admin_allowlist!(%{cidrs: cidrs},

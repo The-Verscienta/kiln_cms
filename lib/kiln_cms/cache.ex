@@ -42,8 +42,15 @@ defmodule KilnCMS.Cache do
   bust and clear goes through `FillGuard` too (#3431). The request whose fill
   read the old value is still answered with it, once. A request that joined
   that fill as a deduplicated waiter is not: it may have arrived after the
-  write's bust, so when the fill is discarded it computes its own answer, in
-  the caller and uncached. The next miss reads the committed row.
+  write's bust, so when the fill was discarded, or stored and busted since, it
+  computes its own answer, in the caller and uncached. (A `nil`, which is never
+  stored, is handed to every waiter as it is.) The next miss reads the
+  committed row.
+
+  A fill begins when its fallback starts to run. A fallback that also uses
+  something its caller read earlier (the request's site, a type descriptor)
+  can hold a value older than that, so its caller passes `fetch/4` a `:began`
+  taken before the earliest of those reads.
   `KilnCMS.Cache.FillGuardSourceTest` keeps any other write out of `lib/`.
 
   ## A fetch from a process that holds a database connection
@@ -93,13 +100,14 @@ defmodule KilnCMS.Cache do
   @ttl :timer.minutes(60)
 
   # Marks a fallback that raised, carried back through Cachex uncached (see
-  # `fetcher/2`). Namespaced so it can never be mistaken for a cached value.
+  # `fetcher/3`). Namespaced so it can never be mistaken for a cached value.
   @raised :"$kiln_cms_cache_fallback_raised"
 
   # Marks a value the fallback computed and offered to `FillGuard.put/5`,
-  # carried back through Cachex as `{:ignore, {@filled, owner, value, verdict}}`
-  # with the pid of the caller whose closure ran it and what the put answered
-  # (see `fetcher/2` and `filled/4`).
+  # carried back through Cachex as `{:ignore, {@filled, owner, value, put}}`
+  # with the pid of the caller whose closure ran it and `{verdict, began}`:
+  # what the put answered, and when the fill began (see `fetcher/3` and
+  # `filled/5`).
   @filled :"$kiln_cms_cache_fallback_filled"
 
   # Hard cap on cached entries. Without it an anonymous flood of distinct slugs
@@ -270,18 +278,18 @@ defmodule KilnCMS.Cache do
   # a value someone else's in-flight fallback produced — a coalesced waiter,
   # the shape a stampede is made of — and never a hit.
   #
-  # The fallback stores its own value (`fetcher/2`) and answers `{:ignore, _}`,
+  # The fallback stores its own value (`fetcher/3`) and answers `{:ignore, _}`,
   # which Cachex hands unchanged to the owner and every waiter, so the owner is
   # told apart by the pid the reply carries. A waiter whose fill was discarded
-  # computes its own value (`filled/4`) and is still counted as coalesced: it
+  # computes its own value (`filled/5`) and is still counted as coalesced: it
   # joined someone else's fill, which is what that count measures (#1377).
   defp fetch_published_uncached(key, fun) do
-    case Cachex.fetch(@cache, key, fetcher(fun, @ttl)) do
-      {:ignore, {@filled, owner, value, _verdict}} when owner == self() ->
+    case Cachex.fetch(@cache, key, fetcher(fun, @ttl, nil)) do
+      {:ignore, {@filled, owner, value, _put}} when owner == self() ->
         emit(:miss, value)
 
-      {:ignore, {@filled, owner, value, verdict}} ->
-        emit(:coalesced, filled(owner, value, verdict, fun))
+      {:ignore, {@filled, owner, value, put}} ->
+        emit(:coalesced, filled(key, owner, value, put, fun))
 
       {:commit, value} ->
         emit(:miss, value)
@@ -307,8 +315,17 @@ defmodule KilnCMS.Cache do
   # so the value read before the commit is not its answer: it runs `fun` here,
   # directly and uncached, never back through `Cachex.fetch`. A raise there is
   # the caller's own, as on the hold-a-connection path.
-  defp filled(owner, _value, :discarded, fun) when owner != self(), do: fun.()
-  defp filled(_owner, value, _verdict, _fun), do: value
+  #
+  # So does a waiter whose fill was stored and then busted. The Courier keeps a
+  # finished fill joinable until it has handled its reply, so a caller that
+  # missed after the bust can still be handed the value the bust deleted. If
+  # that caller is itself filling a value built from this one, it began after
+  # the bust, and nothing would stop it storing the old answer.
+  defp filled(_key, owner, value, _put, _fun) when owner == self(), do: value
+
+  defp filled(key, _owner, value, {verdict, began}, fun) do
+    if verdict == :discarded or FillGuard.busted?(@cache, key, began), do: fun.(), else: value
+  end
 
   # A fallback that raises is not an exceptional case on the delivery path: a
   # request for a slug that does not exist reaches a bang code interface and
@@ -334,14 +351,16 @@ defmodule KilnCMS.Cache do
   # the size cap's hook still sees every stored fill. `owner` is the caller
   # whose closure this is: the Courier runs only the first caller's. The put's
   # verdict rides along, so a waiter can tell a discarded value from a stored
-  # one (`filled/4`): the owner is served what it read, once, but a waiter
+  # one (`filled/5`): the owner is served what it read, once, but a waiter
   # whose fill was discarded computes again. A `nil` (not found) is never
   # stored, so newly published content appears at once.
-  defp fetcher(fun, ttl) do
+  #
+  # `began` is `nil` unless the caller took its own (`fetch/4`).
+  defp fetcher(fun, ttl, began) do
     owner = self()
 
     fn key ->
-      began = FillGuard.begin()
+      began = began || FillGuard.begin()
 
       case compute(fun) do
         {:ok, nil} ->
@@ -349,7 +368,7 @@ defmodule KilnCMS.Cache do
 
         {:ok, value} ->
           verdict = FillGuard.put(@cache, key, value, [expire: ttl], began)
-          {:ignore, {@filled, owner, value, verdict}}
+          {:ignore, {@filled, owner, value, {verdict, began}}}
 
         {:raised, kind, reason, stack} ->
           {:ignore, {@raised, kind, reason, stack}}
@@ -371,7 +390,7 @@ defmodule KilnCMS.Cache do
     degrade(key, reason, fun)
   end
 
-  # What is left in the error arm once `fetcher/2` has taken the raises out of
+  # What is left in the error arm once `fetcher/3` has taken the raises out of
   # it is the cache itself failing: the Courier's worker was killed, or there is
   # no cache process to answer. The deduplication this module exists for did not
   # happen, and every blocked caller lands here at once — so the degrade
@@ -413,10 +432,16 @@ defmodule KilnCMS.Cache do
   Called while the caller holds a database connection (inside a transaction or
   a `Repo.checkout/1`), a miss is computed in the caller and not stored; see
   the moduledoc.
+
+  `:began` is a `KilnCMS.Cache.FillGuard.begin/0` token, for a `fun` that uses
+  something the caller read before this call. Take it before the earliest such
+  read (for a request's site, `KilnCMSWeb.Tenant.resolution_began/1`), or a
+  bust landing between that read and this call goes unseen and the old value is
+  stored.
   """
-  @spec fetch(term(), pos_integer(), (-> any())) :: any()
-  def fetch(key, ttl, fun) when is_function(fun, 0) do
-    if enabled?(), do: fetch_enabled(key, ttl, fun), else: fun.()
+  @spec fetch(term(), pos_integer(), (-> any()), began: integer() | nil) :: any()
+  def fetch(key, ttl, fun, opts \\ []) when is_function(fun, 0) do
+    if enabled?(), do: fetch_enabled(key, ttl, fun, opts[:began]), else: fun.()
   end
 
   # A hit is served from the store before anything asks the Repo, so a hit
@@ -426,13 +451,13 @@ defmodule KilnCMS.Cache do
   # database connection" in the moduledoc): if it does, the miss is computed
   # here on that connection and stored nothing; a raise propagates as it is, as
   # the courier path re-raises it. Otherwise the courier computes and stores it.
-  defp fetch_enabled(key, ttl, fun) do
+  defp fetch_enabled(key, ttl, fun, began) do
     case Cachex.get(@cache, key) do
       {:ok, value} when not is_nil(value) ->
         value
 
       _miss ->
-        if holding_connection?(), do: fun.(), else: fetch_cached(key, ttl, fun)
+        if holding_connection?(), do: fun.(), else: fetch_cached(key, ttl, fun, began)
     end
   end
 
@@ -440,9 +465,9 @@ defmodule KilnCMS.Cache do
   # (this also guards the sitemap, whose rebuild is expensive, which is why the
   # `{:error, _}` arm degrades through the same logged path rather than letting
   # every blocked caller rebuild a sitemap at once, #1376).
-  defp fetch_cached(key, ttl, fun) do
-    case Cachex.fetch(@cache, key, fetcher(fun, ttl)) do
-      {:ignore, {@filled, owner, value, verdict}} -> filled(owner, value, verdict, fun)
+  defp fetch_cached(key, ttl, fun, began) do
+    case Cachex.fetch(@cache, key, fetcher(fun, ttl, began)) do
+      {:ignore, {@filled, owner, value, put}} -> filled(key, owner, value, put, fun)
       {:ok, value} -> value
       {:commit, value} -> value
       {:ignore, {@raised, kind, reason, stack}} -> :erlang.raise(kind, reason, stack)
