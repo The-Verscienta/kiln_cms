@@ -428,10 +428,18 @@ defmodule KilnCMS.Billing.Entitlements do
   # legacy account `affiliate_legacy/3` has just carried onto the default site
   # resolves through that row.
   defp may_create?(user_id, org_id) do
-    case KilnCMS.Accounts.RegistrationPolicy.approval_required(org_id) do
-      {:ok, false} -> {:ok, true}
-      {:ok, true} -> {:ok, let_in?(user_id, org_id)}
-      {:error, :unavailable} -> {:error, :registration_settings_unavailable}
+    # Closed (`registration_closed`) is judged as approval is: no first
+    # membership for an account that holds nothing on the site.
+    case KilnCMS.Accounts.RegistrationPolicy.settings(org_id) do
+      {:ok, %{registration_closed: closed?, approval_required: required?}}
+      when closed? or required? ->
+        {:ok, let_in?(user_id, org_id)}
+
+      {:ok, _open} ->
+        {:ok, true}
+
+      {:error, :unavailable} ->
+        {:error, :registration_settings_unavailable}
     end
   end
 

@@ -25,6 +25,21 @@ defmodule KilnCMS.CMS.SiteRegistration do
   (`KilnCMS.Accounts.Registrations.Erasure`). A confirmed rejection is always
   kept.
 
+  `registration_closed` turns self-registration off for this site alone: a
+  password sign-up on its host is refused before anything is created
+  (`KilnCMS.Accounts.Changes.RefuseClosedRegistration`), its own single
+  sign-on gives nobody a first membership here (`SiteSso.Admission`), and an
+  account that signed up here earlier and never confirmed its address can no
+  longer confirm it (`KilnCMS.Accounts.Changes.RefuseClosedConfirmation`).
+  A paid membership gives nobody a first membership here either
+  (`KilnCMS.Billing.Validations.RegistrationApproved`), and a registration the
+  expiry turned away does not go back on the waiting list
+  (`KilnCMS.Accounts.Changes.RequeueExpiredRegistration`).
+  Invitations still work, people who already belong keep signing in, and the
+  operator's own provider is not a site's to close. While it is on, the two
+  approval switches have nothing to act on. It only ever narrows: a site
+  cannot open what the deployment closed (`:registration_enabled`).
+
   The site decides; there is no operator default (ADR 0018 only constrains a
   site against a ceiling, and this has none). `KilnCMS.Accounts.RegistrationPolicy`
   resolves it, failing **closed**: a row that cannot be read refuses the
@@ -38,13 +53,18 @@ defmodule KilnCMS.CMS.SiteRegistration do
   use KilnCMS.CMS.OrgSettings,
     table: "site_registration",
     accept: [
+      :registration_closed,
       :approval_required,
       :approval_for_site_sso,
       :rejected_accounts,
       :expire_unconfirmed_after_days
     ],
     read: :admin,
+    # A save that leaves `registration_closed` out keeps the stored value:
+    # its default is the open direction.
+    save_changes: [KilnCMS.CMS.Changes.KeepRegistrationClosed],
     admin_columns: [
+      :registration_closed,
       :approval_required,
       :approval_for_site_sso,
       :rejected_accounts,
@@ -54,6 +74,15 @@ defmodule KilnCMS.CMS.SiteRegistration do
     system_actions: [read: :registrations]
 
   attributes do
+    # Nobody may register on this site: not with a password, not as a first
+    # membership through its own single sign-on, and not by confirming an
+    # address that signed up before it closed. Off by default.
+    attribute :registration_closed, :boolean do
+      default false
+      allow_nil? false
+      public? true
+    end
+
     attribute :approval_required, :boolean do
       default false
       allow_nil? false

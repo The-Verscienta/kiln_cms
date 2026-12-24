@@ -39,20 +39,29 @@ defmodule KilnCMS.Accounts.Changes.RequeueExpiredRegistration do
     do: {:not_atomic, "judges the row as locked before writing it"}
 
   defp requeue(%{data: %{status: :rejected, expired_at: %DateTime{}} = row} = changeset) do
-    case applicant_state(row.user_id) do
-      :confirmed ->
-        Ash.Changeset.force_change_attributes(changeset, %{
-          status: :pending,
-          expired_at: nil,
-          decided_at: nil
-        })
-
-      refused ->
-        refuse(changeset, refused)
+    with :confirmed <- applicant_state(row.user_id),
+         :open <- site_state(row.organization_id) do
+      Ash.Changeset.force_change_attributes(changeset, %{
+        status: :pending,
+        expired_at: nil,
+        decided_at: nil
+      })
+    else
+      refused -> refuse(changeset, refused)
     end
   end
 
   defp requeue(changeset), do: refuse(changeset, :not_expired)
+
+  # A site that closed registration since takes nobody back on its waiting
+  # list; an unreadable setting refuses too, and the row stays rejected.
+  defp site_state(org_id) do
+    case Accounts.RegistrationPolicy.closed(org_id) do
+      {:ok, false} -> :open
+      {:ok, true} -> :closed
+      {:error, :unavailable} -> :settings_unavailable
+    end
+  end
 
   defp applicant_state(user_id) do
     # authorize?: false — reads the applicant's confirmation as stored; only refuses

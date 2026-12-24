@@ -832,7 +832,10 @@ is the canonical list; in deploy order:
   to be open — `config :kiln_cms, :registration_enabled, false` is compile-time
   config, so this is a rebuild, not an env change. Bring people in afterwards
   by [inviting them from Team](account-administration.md#invite-someone-to-a-site);
-  invitations are mailed, so outgoing mail must work first.
+  invitations are mailed, so outgoing mail must work first. A site admin can
+  also close one site without a rebuild, on **Registrations**
+  ([Close registration on a site](account-administration.md#close-registration-on-a-site));
+  that covers their site only and is not a substitute for this.
 - Backups scheduled and a restore rehearsed ([`backups.md`](backups.md#restore-drill-quarterly)),
   and encrypted if they leave the server
   ([Encrypting backups](backups.md#encrypting-backups)).
@@ -917,6 +920,54 @@ of work:
   regeneration, content-release go-live/rollback. A release left in
   `publishing` or `rolling_back` is freed with the admin-only **abandon**
   action in the release console.
+
+## Verifying the published image
+
+Each image published to `ghcr.io/the-verscienta/kiln_cms` from the first
+release after v1.18.1 carries a signed statement of where it was built
+([#3909](https://github.com/The-Verscienta/kiln_cms/issues/3909)). Earlier
+images have none, and the command below fails for them.
+
+With the [GitHub CLI](https://cli.github.com/), for version `X.Y.Z`:
+
+```bash
+gh attestation verify oci://ghcr.io/the-verscienta/kiln_cms:X.Y.Z \
+  --repo The-Verscienta/kiln_cms \
+  --signer-workflow The-Verscienta/kiln_cms/.github/workflows/release.yml \
+  --source-ref refs/tags/vX.Y.Z \
+  --deny-self-hosted-runners
+```
+
+Exit 0 means the image's digest was built by this repository's release
+workflow, from the tag `vX.Y.Z`, on a GitHub-hosted runner. Each flag
+matters:
+
+- `--signer-workflow` refuses a statement made by any other workflow in the
+  repository.
+- `--source-ref` refuses an image built from another tag or from a branch,
+  so a registry tag `X.Y.Z` that was moved to another release's image fails.
+- Without `--deny-self-hosted-runners` a runner someone else controls would
+  pass.
+
+The command resolves the tag to a digest and verifies the digest. To run
+exactly what you verified, deploy by that digest
+(`ghcr.io/the-verscienta/kiln_cms@sha256:…`), which the release run prints
+in its summary, and not by the tag.
+
+What this does not tell you:
+
+- **That the release was approved.** The publishing job runs in a `release`
+  environment that needs a maintainer's approval, and the signing certificate
+  records the environment's name, but `gh attestation verify` has no flag
+  that requires it.
+- **What is in the image.** There is no signed list of its packages and no
+  vulnerability scan yet; both are the rest of #3909.
+- **Anything about an image you built yourself**, including one built from
+  this repository with a `PROJECT` overlay or `KILN_ML=1`.
+
+A fork verifies against its own repository and workflow path.
+
+Why this exists, and what will read it: [ADR 0121](decisions/0121-a-running-kiln-only-asks-for-an-upgrade-and-an-updater-outside-it-verifies-the-signed-release-and-swaps-the-image.md).
 
 ## Upgrading a deployment
 
