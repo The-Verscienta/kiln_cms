@@ -716,7 +716,8 @@ GET /api/json/posts?custom_filter[scores][count][gte]=2
 - **A list of people** (a `user` field, #2681) takes the operators above, with
   an account id as the operand: `custom_filter[reviewers][has]=<user id>`. A
   person sent twice is kept once. An id that isn't one of the site's people is
-  a `400` naming its position (`item 2 must be a person on this site`), unless
+  a `400` naming its position (`item 2 must be a person on this site (they may
+  have been removed from it, or their account erased)`), unless
   the record already held it. The field is always private: a caller below
   editor never gets it in a read, and filtering by it answers as for an unknown
   field ([Let a person field hold several people](extending-content.md#let-a-person-field-hold-several-people)).
