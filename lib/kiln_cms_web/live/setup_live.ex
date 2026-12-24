@@ -341,6 +341,7 @@ defmodule KilnCMSWeb.SetupLive do
               autocomplete="username"
             />
             <.input
+              id="setup-admin-name"
               name="admin[name]"
               type="text"
               value={@admin["name"]}
@@ -391,6 +392,7 @@ defmodule KilnCMSWeb.SetupLive do
               errors={List.wrap(@site_error)}
             />
             <.input
+              id="setup-site-brand-color"
               name="site[brand_color]"
               type="text"
               value={@site["brand_color"]}
@@ -419,6 +421,7 @@ defmodule KilnCMSWeb.SetupLive do
             </div>
 
             <.input
+              id="setup-site-theme"
               name="site[theme]"
               type="select"
               value={@site["theme"]}
