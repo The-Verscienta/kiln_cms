@@ -160,7 +160,10 @@ defmodule KilnCMS.Test.BackupDestinations do
         same file gets a byte appended, so the next destination finds it
         changed (#2949);
       * `"remove_after"` — after a file whose name contains it is put, that
-        same file is deleted, so the next destination finds it gone (#2949).
+        same file is deleted, so the next destination finds it gone (#2949);
+      * `"prune_after"` — after a file whose name contains it is put, that
+        file is marked pruned at this destination, as retention on another
+        node would, and the call returns over a second later (#3448).
 
     Every call sends `{:fake_destination, fun, args, self()}` to the
     `"notify"` pid first (`args` without the config), so a test sees what
@@ -190,6 +193,7 @@ defmodule KilnCMS.Test.BackupDestinations do
         %{name: "tamper_after", type: :string, required?: false, help: nil},
         %{name: "append_after", type: :string, required?: false, help: nil},
         %{name: "remove_after", type: :string, required?: false, help: nil},
+        %{name: "prune_after", type: :string, required?: false, help: nil},
         %{name: "pid_file", type: :string, required?: false, help: nil},
         %{name: "token", type: :secret, required?: false, help: nil}
       ]
@@ -224,6 +228,7 @@ defmodule KilnCMS.Test.BackupDestinations do
         tamper(settings["tamper_after"], file)
         after_put(settings["append_after"], file, &File.write!(&1, "x", [:append]))
         after_put(settings["remove_after"], file, &File.rm!/1)
+        after_put(settings["prune_after"], file, &prune(&1, config.key))
         :ok
       end
     end
@@ -318,6 +323,13 @@ defmodule KilnCMS.Test.BackupDestinations do
     end
 
     defp tamper(_part, _file), do: :ok
+
+    # `at` has a precision of one second: whatever is recorded after this is
+    # later than the mark.
+    defp prune(path, key) do
+      :ok = KilnCMS.Backups.Recorder.mark_pruned([Path.basename(path)], key)
+      Process.sleep(1_100)
+    end
 
     defp after_put(part, %{name: name, path: path}, fun) when is_binary(part) do
       if String.contains?(name, part), do: fun.(path)
