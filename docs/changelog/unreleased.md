@@ -87,6 +87,12 @@ carries the reasoning.
   host keys and signatures more strictly, as OpenSSH does. A server that sends a
   malformed one is refused.
 
+<a id="generated-graphql-fields-upgrade"></a>
+
+- **The generated `<Type>CustomFields` types have a property per field (#3346).** This affects the `typescript-graphql`, `swift-graphql` and `kotlin-graphql` formats, when you next regenerate. A list, group, reference, image, geolocation, JSON or flexible field used to arrive in one `fields` array; now `synonyms` is `post.synonyms`, a list of one value or an empty one. It is optional in Swift (`post.synonyms?.first`). In TypeScript, a flexible item's `settings` and `fields` are optional too.
+  - **Who is affected.** The old fragment was over the complexity limit for any type with such a field, so only a client that trimmed the query by hand can have used the type. Update both together: in Kotlin, a trimmed query that still asks for `fields` can leave the new properties empty without an error.
+  - Regenerating is not needed for this upgrade. No server field changed.
+
 ## Added
 
 <a id="release-image-provenance"></a>
@@ -203,6 +209,16 @@ carries the reasoning.
 <a id="malware-scanner"></a>
 
 - **A malware scanner, ahead of file uploads on forms** (part of #2263). `KilnCMS.AntiVirus` sends a file to the operator's ClamAV daemon over TCP or a Unix socket. Nothing in Kiln calls it yet. A file is clean only when all of it was sent and the daemon answered exactly `stream: OK`; not configured, down, slow, busy, over a limit, a cut or unknown answer and a crash all refuse it. One deadline (`CLAMAV_TIMEOUT_MS`, 30 seconds) covers the whole scan, and at most 4 run at once on a node. `CLAMAV_HOST` and `CLAMAV_SOCKET` together are refused, not resolved. Security posture has a new **Malware scanner** line: not applicable until a scanner is set up, then Review when it doesn't answer or its signatures are more than 7 days old. The compose files have an `antivirus` profile, which needs 3 to 4 GB of memory. `clamd` has no password and no encryption, and by default answers `OK` for files it gave up on: keep it on a private network and set the `clamd.conf` options in the environment variables guide.
+
+<a id="custom-role-and-download-events"></a>
+
+- **The security log records custom role changes and two more downloads (#4042).** A custom role decides what a member may edit and read, and changing it left no record.
+  - **Member custom role changed** (`member_custom_role_changed`): a member was given a custom role, another one, or none. It is written for a change on **Team** or over the API, an accepted invitation, single sign-on, a removed membership, and a deleted role, which records one entry for each member who held it. It holds the roles' ids, never their names. If the entry can't be written, the change isn't made.
+  - **Translation file exported** (`translations_exported`): who downloaded an XLIFF file, how many items, their content types and the target language. The file can hold unpublished text.
+  - **Security log exported** (`security_log_exported`): who downloaded the log as CSV, the type filter, how many rows and whether the download finished. It never says which person the log was filtered by. The instance log records its own downloads.
+  - **Webhook endpoint changed** now names `form.submitted` when an endpoint's URL starts receiving it, because it carries what visitors typed. New endpoints are subscribed to it by default.
+  - Analytics, redirect and field definition downloads are still not recorded; [The security log](../security-events.md) gives the reasons.
+  - None of the new events raises a security alert. No migration. After a rollback, the older release lists them as "Unrecognized event".
 
 ## Changed
 
@@ -591,6 +607,14 @@ carries the reasoning.
   - **Held mail and deliveries don't wait forever.** Their jobs retry on the usual schedule: about 81 minutes for form mail, about two minutes for most webhooks, about a day for a retraction. After that they are not sent, and rolling forward doesn't queue them again.
   - **Not covered yet.** Other columns of records that background jobs work on still fail on an unknown value. Among them are roles, membership status, audiences, content states, expiry actions, release states and billing events. They are converted in later parts of #3508.
   - No migration. This helps rollbacks to this release or later; earlier releases still fail on such a value. See [New values in an atom column](../releasing.md#new-values-in-an-atom-column).
+
+<a id="generated-graphql-fragment-cost"></a>
+
+- **Generated GraphQL fragments fit the complexity limit (#3346).** The fragment for a type with even one list field cost 631 against a limit of 200, so the server refused it. Two things changed. The server now prices a custom-field value at the most expensive type the query covers, because a value has only one type; it used to add all of them up. No query costs more than before. The fragment now reads each field on its own line and selects only the kinds that field holds. Ten simple fields, a list of strings, a group and a flexible field with settings fit in one query for one record, and that mix is tested. The limit is still 200: the [GraphQL guide](../headless-graphql-api.md#generate-types-and-fragments-for-your-site) lists what each field costs and how to split a larger type.
+
+<a id="generated-models-unread-values"></a>
+
+- **Generated Swift and Kotlin models read a value they don't know (#3346).** The models failed on a whole response when a flexible item held an image, a reference or a nested flexible field, which the fragment doesn't read. Such a value now decodes as unknown, and so does a sub-field of a kind added after you generated the file.
 
 ## Security
 

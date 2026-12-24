@@ -102,6 +102,9 @@ Every summary line below that was shortened links to its own entry there.
 - **Building Kiln yourself now needs Elixir 1.20.5 on OTP 29.2.1.**
   The Dockerfile brings its own, so an image build needs nothing. An overlay that builds from source should move its `.tool-versions` too. No migration.
   ([long form](docs/changelog/unreleased.md#toolchain-otp-29-2-upgrade))
+- **If you generate GraphQL types from `GET /api/schema`, regenerating gives each list, group, image or other non-simple field a property of its own.**
+  The `fields` property is gone. Files you already generated keep working.
+  ([#3346](https://github.com/The-Verscienta/kiln_cms/issues/3346) · [long form](docs/changelog/unreleased.md#generated-graphql-fields-upgrade))
 
 ### Added
 
@@ -144,6 +147,9 @@ Every summary line below that was shortened links to its own entry there.
 - **A malware scanner for file uploads to come: Kiln can talk to ClamAV's `clamd`, set with `CLAMAV_HOST` or `CLAMAV_SOCKET`.**
   Off by default, and nothing uses it until forms can take files.
   ([#2263](https://github.com/The-Verscienta/kiln_cms/issues/2263) · [long form](docs/changelog/unreleased.md#malware-scanner))
+- **The security log records changes to a member's custom role, and who downloaded a translation file or the security log itself.**
+  Role ids, never names. A webhook endpoint that starts receiving form answers has that named.
+  ([#4042](https://github.com/The-Verscienta/kiln_cms/issues/4042) · [long form](docs/changelog/unreleased.md#custom-role-and-download-events))
 
 ### Changed
 
@@ -342,6 +348,11 @@ Every summary line below that was shortened links to its own entry there.
 - **After a rollback, a value only the newer release knows no longer breaks form entries, deliveries, analytics, branding or accounts.**
   Eleven columns load such a value. Entries and deliveries whose status is unknown are held. Roles and content states are still to be converted.
   ([#3508](https://github.com/The-Verscienta/kiln_cms/issues/3508) · [long form](docs/changelog/unreleased.md#background-job-values-from-a-newer-release))
+- **The GraphQL fragments `GET /api/schema` generates for custom fields now run under the server's complexity limit.**
+  Ten simple fields, a list, a group and a flexible field fit in one query. A larger type splits its query.
+  ([#3346](https://github.com/The-Verscienta/kiln_cms/issues/3346) · [long form](docs/changelog/unreleased.md#generated-graphql-fragment-cost))
+- **The generated Swift and Kotlin models no longer fail on a response with an image, reference or nested flexible field inside a flexible item.**
+  ([#3346](https://github.com/The-Verscienta/kiln_cms/issues/3346) · [long form](docs/changelog/unreleased.md#generated-models-unread-values))
 
 ### Security
 
