@@ -258,8 +258,9 @@ on screen that is not saved yet (#2775):
 
 The banner reads *Someone else saved changes to this content. Saving is
 paused so you don't overwrite their work.* Copy anything you want to keep,
-then click **Reload latest**. It asks *Reload and discard your unsaved
-changes?* and loads their version. Until then **Save** is disabled, and a save
+then click **Reload latest**. It asks *Reload the latest version? Unsaved
+changes to this document are discarded. Unsaved changes to related records are
+kept.* and loads their version. Until then **Save** is disabled, and a save
 that is sent anyway is refused with *This content changed elsewhere. Reload to
 get the latest before saving.*
 
@@ -632,10 +633,17 @@ keys a version changed in `changed_custom_fields` (see [api.md](api.md)).
    The message afterwards names the fields that came back without their
    value: *Restored that version, without the values of 2 fields: Size, Venue.*
 
-   A restore replaces the whole form, so settings you have not saved and text
-   autosave has not saved yet are lost, and the dialog doesn't say so. Click
-   **Save draft** first if you want them in the history. Unsaved edits in a
-   related record's card are the exception (below).
+   A restore replaces the whole form, so what you have not saved is dealt with
+   first (#3969):
+
+   | You have unsaved | What happens |
+   | --- | --- |
+   | Text on a document that autosaves | It is saved when you choose *Restore*, and again when you confirm, so it is in the history. If the preview is out of date after that, it is shown again. |
+   | Text that can't be saved (an empty title, for example) | Nothing is restored: *Couldn't save your latest changes — fix the errors below, then try again.* |
+   | Text on a document that doesn't autosave (in review, scheduled or archived), or that another person's session is saving | Nothing is restored: *Save your changes first.* |
+   | Settings on a live document, and the version has the same settings | The version is restored. Your settings stay on screen, still unsaved. |
+   | Settings on a live document, and the version has other settings | Nothing is restored: *That version would change settings, and you have settings that aren't saved. Save them first, then restore again.* |
+   | Edits in a related record's card | They stay, or the restore is refused (below). |
 
 What can go wrong:
 
@@ -650,6 +658,10 @@ What can go wrong:
 - A version that cannot be restored (its blocks no longer pass a check a save
   would run, for example) opens the dialog with the reason and no confirm
   button.
+- *That version is no longer in the history: a newer autosave replaced it.*
+  Consecutive autosaves are kept as one version, and saving your text made a
+  newer one. The one you picked can't be brought back; the list
+  is up to date again, so pick another version.
 - *Couldn't restore that version.* The history read failed, or the version
   names a record you may not read.
 - *Save or discard the changes to the related records first.* The version

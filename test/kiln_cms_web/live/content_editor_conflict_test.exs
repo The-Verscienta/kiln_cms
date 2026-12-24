@@ -175,7 +175,7 @@ defmodule KilnCMSWeb.ContentEditorConflictTest do
   # refused. It must pause saving behind the same conflict banner as a stale
   # save and leave the typed text alone, but its flash says the restore did
   # not happen (#2618), not the save conflict's "before saving".
-  test "a restore confirmed after a concurrent save shows the conflict banner", %{conn: conn} do
+  test "a restore over a concurrent save shows the conflict banner", %{conn: conn} do
     editor = authed_user(:editor)
     page = CMS.create_page!(%{title: "Original", slug: slug()}, actor: editor)
     page = CMS.update_page!(page, %{title: "Revised"}, actor: editor)
@@ -197,9 +197,10 @@ defmodule KilnCMSWeb.ContentEditorConflictTest do
     # Someone else saves first, bumping lock_version out from under this editor.
     {:ok, _} = CMS.update_page(page, %{title: "Changed elsewhere"}, actor: editor)
 
-    render_click(lv, "restore", %{"version_id" => first.id})
-    assert has_element?(lv, "#restore-preview-dialog")
-    html = render_click(lv, "confirm_restore", %{"version_id" => first.id})
+    # The typed text is saved before the preview (#3969), which finds the
+    # conflict already.
+    html = render_click(lv, "restore", %{"version_id" => first.id})
+    refute has_element?(lv, "#restore-preview-dialog")
 
     assert html =~
              "Someone changed this content after you opened it, so the version wasn&#39;t restored. Reload latest, then restore again."
