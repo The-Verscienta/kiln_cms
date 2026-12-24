@@ -472,6 +472,10 @@ site's **Security log** as **Role field grants changed**, with who did it, how
 many entries and content types changed, and whether the role now allows more
 than before ([The security log](security-events.md#what-is-recorded)).
 
+Giving a member a custom role, another one or none is recorded there too, as
+**Member custom role changed**, with who did it, the member and the roles' ids,
+never their names. Deleting a role records one for each member who held it.
+
 ### Override one member's scope
 
 1. On `/editor/team`, click **Edit** on the member's row. A viewer with no

@@ -36,8 +36,8 @@ defmodule KilnCMSWeb.BackupLogController do
   A GET with no token: it changes nothing, and the path carries only the
   run's id. A cross-site GET can only start a download in the admin's own
   browser, which the same-origin policy keeps the other site from reading.
-  Each download is logged (`Logger.info`), as the instance security-log
-  export is; it records no instance security event.
+  Each download is logged (`Logger.info`); it records no instance security
+  event, as a log holds nothing of what was backed up.
 
   Every refusal is `text/plain`: a message, then `error: <code>`.
   """

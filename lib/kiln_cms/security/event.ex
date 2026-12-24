@@ -116,6 +116,10 @@ defmodule KilnCMS.Security.Event do
     # written for a write that left both maps as they were, nor for a field
     # rename that moves the entry naming it.
     :member_field_grants_changed,
+    # The custom role of a membership changed (#4042): assigned, replaced or
+    # taken away, by any write of the membership or by deleting the role. The
+    # target is the account. Ids only, never the role's name.
+    :member_custom_role_changed,
     # A content-list download (#2377), `GET /editor/content/export.csv|json`:
     # written when the stream ends, finished or not. What was asked for and
     # how far it got; never a cell value or the filter text.
@@ -127,6 +131,14 @@ defmodule KilnCMS.Security.Event do
     # health list (#3816). The target is the item for a trail, none for the
     # list.
     :governance_exported,
+    # Content downloaded for translation as XLIFF (#4042), unpublished text
+    # included. The target is the item when there was one, none for a batch;
+    # never the text or a file name.
+    :translations_exported,
+    # This log downloaded as CSV (#4042): written when the download ends,
+    # finished or not. The instance log's own download is an instance event of
+    # the same name.
+    :security_log_exported,
     # Form entries deleted in bulk (#2265): by the daily retention prune, one
     # per form that lost any (no person), or by an admin's erasure request,
     # one per request even when nothing matched. Never the address asked
@@ -277,8 +289,10 @@ defmodule KilnCMS.Security.Event do
     # `removed`: how many events, only when the set changed. `enabled`: only
     # when an update switched it. `unpublished_events`: names of the events
     # carrying unpublished content its URL receives now and did not before
-    # (`KilnCMS.Security.Changes.RecordWebhookEndpointChange`).
-    webhook_endpoint_changed: ~w(change format added removed enabled unpublished_events),
+    # `form_events`: likewise, the events carrying what visitors typed into a
+    # form (`KilnCMS.Security.Changes.RecordWebhookEndpointChange`).
+    webhook_endpoint_changed:
+      ~w(change format added removed enabled unpublished_events form_events),
     # Counts, never a field, type or role name. `change`: "created", "updated"
     # or "deleted" (the role). `added` / `removed`: grant entries.
     # `write_types` / `read_types`: types whose write or read grant changed.
@@ -291,6 +305,11 @@ defmodule KilnCMS.Security.Event do
     # they did not before; absent for a removed membership
     # (`KilnCMS.Security.Changes.RecordMemberFieldGrants`).
     member_field_grants_changed: ~w(change added removed write_types read_types widened level),
+    # `change`: "assigned", "changed" or "removed". `role_id` /
+    # `previous_role_id`: the custom role held after and before, absent for
+    # none; never its name. `via`: "membership_removed" or "role_deleted";
+    # absent otherwise (`KilnCMS.Security.Changes.RecordMemberCustomRole`).
+    member_custom_role_changed: ~w(change role_id previous_role_id via),
     # `type`: the export's type scope ("all" or a type's identifier).
     # `format`: "csv" or "json". `rows`: rows written. `columns`: the field
     # column names, comma-joined, whole names only up to the value cap;
@@ -306,6 +325,15 @@ defmodule KilnCMS.Security.Event do
     # content). `format`: "csv" or "json". `type`: the item's content type, for
     # a trail. `rows`: items listed, for the health list.
     governance_exported: ~w(kind format type rows),
+    # `format`: "xliff". `type`: the content types in the file, comma-joined.
+    # `rows`: how many content items. `target_locale`: the language they were
+    # exported to be translated into.
+    translations_exported: ~w(format type rows target_locale),
+    # `format`: "csv". `type`: the event type the download was filtered by;
+    # absent for all. `rows`: events written. `outcome`: "complete",
+    # "disconnected", "row_limit" or "failed". That it was filtered by a
+    # person is not kept: metadata names nobody.
+    security_log_exported: ~w(format type rows outcome),
     # `reason`: "retention" or "erasure". `form_id`/`form_slug`: the form a
     # retention prune deleted from; absent for an erasure, which spans the
     # site's forms.

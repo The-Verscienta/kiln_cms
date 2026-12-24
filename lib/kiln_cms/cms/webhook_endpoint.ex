@@ -91,6 +91,14 @@ defmodule KilnCMS.CMS.WebhookEndpoint do
   end
 
   @doc """
+  Whether `event` carries what a visitor typed into a public form:
+  `form.submitted`. The security log names it when an endpoint starts
+  receiving it (#4042).
+  """
+  @spec carries_submissions?(String.t()) :: boolean()
+  def carries_submissions?(event) when is_binary(event), do: event in @form_events
+
+  @doc """
   The lifecycle verbs whose events withdraw a document from a consumer:
   `unpublished`, `archived` and `deleted` (#1926).
   """
