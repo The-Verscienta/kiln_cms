@@ -362,9 +362,10 @@ defmodule KilnCMS.CMS.Form do
   aggregates do
     count :submission_count, :submissions
 
-    # What `max_entries` counts (#2264): every stored entry but spam.
+    # What `max_entries` counts (#2264): `FormSubmission.counted_statuses/0`,
+    # so neither spam nor an entry in a status this release doesn't know.
     count :accepted_submission_count, :submissions do
-      filter expr(status != :spam)
+      filter expr(status in [:new, :reviewed])
     end
   end
 

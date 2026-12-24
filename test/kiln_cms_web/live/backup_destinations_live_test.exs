@@ -742,7 +742,7 @@ defmodule KilnCMSWeb.BackupDestinationsLiveTest do
     test "plugins that don't say where they write hold the page up for one deadline, and " <>
            "aren't pruned (#3864)",
          %{conn: conn} do
-      LocatedDestinations.install!([Located], location_timeout_ms: 300)
+      LocatedDestinations.install!([Located], callback_timeout_ms: 300)
 
       # Seeded: a save asks the plugin, and is refused.
       rows =
@@ -770,6 +770,87 @@ defmodule KilnCMSWeb.BackupDestinationsLiveTest do
                  "Not pruned: its plugin didn't say in time where it writes"
                )
       end
+    end
+
+    test "a plugin that doesn't answer: the others render, and the page says which it is (#4043)",
+         %{conn: conn} do
+      alias KilnCMS.Test.MuteDestinations
+      alias KilnCMS.Test.MuteDestinations.{Chatty, Mute}
+
+      MuteDestinations.install!([Chatty, Mute], callback_timeout_ms: 300)
+      chatty = fake!(%{kind: "chatty_test", settings: %{}})
+      mute = fake!(%{kind: "mute_test", settings: %{"store" => "eu-1"}})
+      conn = log_in(conn, platform_admin())
+
+      refute conn |> live(@path) |> elem(1) |> has_element?("#destinations-unread")
+
+      for callback <- [:kind, :supports, :fields, :label],
+          {mode, said} <- [
+            sleep: "didn't answer in time",
+            raise: "failed",
+            exit: "failed",
+            malformed: "failed"
+          ] do
+        MuteDestinations.mute!(Mute, callback, mode)
+        MuteDestinations.asked()
+        {:ok, lv, _html} = live(conn, @path)
+        # The page's two renders, however many rows and callbacks there are.
+        assert Enum.count(MuteDestinations.asked(), &(&1 == {Mute, callback})) <= 2
+
+        assert has_element?(lv, "#destinations-unread li", inspect(Mute))
+        assert has_element?(lv, "#destinations-unread li", "#{callback}/0 #{said}")
+
+        assert has_element?(
+                 lv,
+                 "#backup-destination-#{chatty.id} [data-role=prunes]"
+               )
+
+        assert has_element?(lv, "#backup-destination-#{chatty.id}", "The chatty_test store")
+
+        row = "#backup-destination-#{mute.id}"
+        refute has_element?(lv, row, "not installed")
+
+        if callback in [:kind, :supports] do
+          refute has_element?(lv, "#{row} [data-role=prunes]")
+
+          assert has_element?(
+                   lv,
+                   "#{row} [data-role=prune-blocked]",
+                   "Not pruned: a plugin didn't say in time, or failed"
+                 )
+        else
+          assert has_element?(lv, "#{row} [data-role=prunes]")
+        end
+
+        MuteDestinations.mute!(Mute, callback, nil)
+      end
+
+      # What it crashed with is the log's.
+      MuteDestinations.mute!(Mute, :supports, :raise)
+      refute conn |> live(@path) |> elem(2) =~ "supports broke"
+      assert MuteDestinations.did() == []
+    end
+
+    test "while a plugin's fields can't be read, Edit renames and stops pruning, and keeps the " <>
+           "settings (#4043)",
+         %{conn: conn} do
+      alias KilnCMS.Test.MuteDestinations
+      alias KilnCMS.Test.MuteDestinations.Mute
+
+      MuteDestinations.install!([Mute], callback_timeout_ms: 300)
+      row = fake!(%{kind: "mute_test", settings: %{"store" => "eu-1"}})
+      lv = mount(conn)
+      MuteDestinations.mute!(Mute, :fields, :sleep)
+
+      lv |> element("#backup-destination-#{row.id} button[phx-click=edit]") |> render_click()
+      assert has_element?(lv, "#destination-fields-unread")
+
+      lv
+      |> form("#destination-form", destination: %{name: "Renamed", prune: "false"})
+      |> render_submit()
+
+      stored = Backups.get_backup_destination!(row.id, actor: Backups.system())
+      assert %{name: "Renamed", prune: false, settings: %{"store" => "eu-1"}} = stored
     end
 
     test "a disabled destination inside an enabled one blocks it, as bin/backup prune says " <>

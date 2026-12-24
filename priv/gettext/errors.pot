@@ -323,6 +323,11 @@ msgstr ""
 msgid "a key may not contain \"=\""
 msgstr ""
 
+#: lib/kiln_cms/backups/destination_config/validations/adapter_settings.ex
+#, elixir-autogen, elixir-format
+msgid "a plugin didn't answer in time, or failed, when asked about this kind of destination; nothing was saved, try again"
+msgstr ""
+
 #: lib/kiln_cms/cms/field_types/key_value.ex
 #, elixir-autogen, elixir-format
 msgid "a value is at most %{max} characters"

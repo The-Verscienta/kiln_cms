@@ -430,7 +430,11 @@ types share the `entries` table, so the walk is filtered to the entry's own
 `type_definition_id` as well as its org: an entry of another type is refused as
 "is not a <type> in this site", whether or not the caller can read it. An
 unreadable parent of the same type is still `Forbidden`. The check runs on a
-placement: changing an entry's type does not move it or its children.
+placement. A change of type is refused while the entry has a parent or children
+(#4028, `KilnCMS.CMS.Changes.HoldEntryType`), live or in the trash. That check
+reads without authorization, in the entry's own org, whether such a row exists. It
+runs after the write is authorized, and its message says neither how many there
+are nor what they are called.
 
 **Over MCP, `update` refuses a published record** (#3347). This is a
 validation on `update`, not a policy row: `KilnCMS.CMS.Validations.McpDraftOnly`

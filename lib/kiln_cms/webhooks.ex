@@ -71,6 +71,7 @@ defmodule KilnCMS.Webhooks do
       through its endpoint's deletion, so the trail does not lose it.
   """
   alias KilnCMS.CMS
+  alias KilnCMS.Types.UnknownAtom
   alias KilnCMS.Webhooks.DeliveryWorker
 
   require Ash.Query
@@ -374,16 +375,22 @@ defmodule KilnCMS.Webhooks do
 
   A retraction stays one (and a draft's tombstone stays not one). A delivery
   whose endpoint has since been deleted has nowhere to go:
-  `{:error, :endpoint_deleted}`.
+  `{:error, :endpoint_deleted}`. One whose status this release doesn't know
+  (a newer release wrote it) is not replayed: `{:error, :unknown_status}`.
 
   Options: `:schedule_in` (seconds) holds the job back, so a batch of
   redeliveries (`KilnCMS.Webhooks.Redelivery`) reaches the receiver spaced
   out rather than at once.
   """
-  @spec redeliver(struct(), keyword()) :: struct() | {:error, :endpoint_deleted}
+  @spec redeliver(struct(), keyword()) ::
+          struct() | {:error, :endpoint_deleted | :unknown_status}
   def redeliver(delivery, opts \\ [])
 
   def redeliver(%{endpoint_id: nil}, _opts), do: {:error, :endpoint_deleted}
+
+  # A status a newer release added (#3508) may mean the row is held or called
+  # off, so its payload is not sent again either.
+  def redeliver(%{status: %UnknownAtom{}}, _opts), do: {:error, :unknown_status}
 
   def redeliver(delivery, opts) do
     enqueue(

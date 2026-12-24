@@ -1457,7 +1457,8 @@ editor may set them
 
 An entry of an admin-defined type is created on `/api/json/entries` with the
 type's `type_definition_id`. A `PATCH` with another type's id moves the entry
-to that type, which drops some custom fields
+to that type, which drops some custom fields. It is a `400` while the entry has a
+parent or documents beneath it in the content tree
 ([Change the type of an entry](extending-content.md#change-the-type-of-an-entry)). The
 type registry is read-only over the API:
 

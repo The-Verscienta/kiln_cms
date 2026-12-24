@@ -73,8 +73,9 @@ defmodule KilnCMS.Test.FakeWebdav do
       element prefix (`"d:"`, `"D:"` or `""`).
 
   `opts`: `:times` (1, or `:infinity`), `:skip` (let this many matching
-  requests through first) and `:path` (only a request for this decoded
-  path, `"/a/b"`, with no trailing `/`).
+  requests through first), `:path` (only a request for this decoded
+  path, `"/a/b"`, with no trailing `/`) and `:depth` (only one with this
+  `Depth` header, `0` or `1`).
   """
   @spec inject(pid(), atom(), term(), keyword()) :: :ok
   def inject(pid, method, response, opts \\ []) do
@@ -83,7 +84,8 @@ defmodule KilnCMS.Test.FakeWebdav do
       response: response,
       times: Keyword.get(opts, :times, 1),
       skip: Keyword.get(opts, :skip, 0),
-      path: opts |> Keyword.get(:path) |> then(&if(&1, do: split(&1)))
+      path: opts |> Keyword.get(:path) |> then(&if(&1, do: split(&1))),
+      depth: opts |> Keyword.get(:depth) |> then(&if(&1, do: to_string(&1)))
     }
 
     Agent.update(pid, &%{&1 | injections: &1.injections ++ [injection]})
@@ -184,7 +186,7 @@ defmodule KilnCMS.Test.FakeWebdav do
       %{state | log: [entry | state.log]}
     end)
 
-    case take_injection(pid, method, segments) do
+    case take_injection(pid, method, segments, List.first(get_req_header(conn, "depth"))) do
       nil -> checked(pid, conn, method, segments, slash?, body)
       {:after, response} -> after_op(pid, conn, method, segments, slash?, body, response)
       {:extra, xml} -> checked(pid, assign(conn, :extra, xml), method, segments, slash?, body)
@@ -208,17 +210,19 @@ defmodule KilnCMS.Test.FakeWebdav do
 
   defp injected(conn, {:raw, status, body}), do: send_resp(conn, status, body)
 
-  defp take_injection(pid, method, segments) do
+  defp take_injection(pid, method, segments, depth) do
     Agent.get_and_update(pid, fn state ->
-      case Enum.find_index(state.injections, &matches?(&1, method, segments)) do
+      case Enum.find_index(state.injections, &matches?(&1, method, segments, depth)) do
         nil -> {nil, state}
         index -> consume(state, index, Enum.at(state.injections, index))
       end
     end)
   end
 
-  defp matches?(injection, method, segments),
-    do: injection.method == method and (injection.path == nil or injection.path == segments)
+  defp matches?(injection, method, segments, depth) do
+    injection.method == method and injection.path in [nil, segments] and
+      injection.depth in [nil, depth]
+  end
 
   defp consume(state, index, %{skip: skip} = injection) when skip > 0,
     do: {nil, put_in_list(state, index, %{injection | skip: skip - 1})}

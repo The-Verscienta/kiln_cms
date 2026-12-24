@@ -66,6 +66,7 @@ defmodule KilnCMS.Forms do
   alias KilnCMS.Challenge.Gate
   alias KilnCMS.CMS
   alias KilnCMS.CMS.Errors.FormEntryLimit
+  alias KilnCMS.CMS.FormSubmission
   alias KilnCMS.CMS.Validations.FormFieldConfig
   alias KilnCMS.Forms.Autoresponder
   alias KilnCMS.Forms.AutoresponderThrottle
@@ -531,7 +532,7 @@ defmodule KilnCMS.Forms do
     # the webhook — mailing a spammer back (sender-reputation risk) or firing
     # an integration on payload that was never worth acting on. A submission
     # held by human verification (#2249) is scored as spam for this reason.
-    unless submission.status == :spam do
+    if submission.status in FormSubmission.counted_statuses() do
       notify(form, submission)
       autorespond(form, form_fields, submission)
       count_experiment_conversion(params, form)
@@ -572,7 +573,7 @@ defmodule KilnCMS.Forms do
   # saw — which is why a form submission is the one goal that needs no visitor
   # state at all, and the goal v1 leads with.
   #
-  # Inside the `unless` deliberately: a submission the spam scorer flagged is not
+  # Inside the `if` deliberately: a submission the spam scorer flagged is not
   # a conversion, and counting it would let anyone move an experiment's numbers
   # by posting at it. A tripped honeypot never reaches here for the same reason.
   defp count_experiment_conversion(params, form) do
@@ -644,21 +645,32 @@ defmodule KilnCMS.Forms do
     * `{:ok, submission}` — mail it;
     * `:skip` — deleted since the job was queued, or marked spam: nothing
       to send, and the job is done;
-    * `{:error, error}` — the read failed. `authorize_with: :error`, so a
-      withdrawn grant is a `Forbidden` here rather than reading as
-      "deleted" and dropping the mail; the job fails and retries.
+    * `{:error, error}` — the job fails and retries. Either the entry's
+      status is one a newer release added (#3508): whether to mail it is that
+      release's to say, and a node that knows the status can take the job.
+      Or the read failed. `authorize_with: :error`, so a withdrawn grant is a
+      `Forbidden` here rather than reading as "deleted" and dropping the
+      mail.
   """
   @spec delivery_submission(Ecto.UUID.t(), Ash.ToTenant.t()) ::
           {:ok, KilnCMS.CMS.FormSubmission.t()} | :skip | {:error, term()}
   def delivery_submission(submission_id, tenant) do
-    case CMS.get_form_submission_for_delivery(submission_id,
-           actor: system(),
-           authorize_with: :error,
-           tenant: tenant
-         ) do
-      {:ok, %{status: status} = submission} when status != :spam -> {:ok, submission}
-      {:ok, _deleted_or_spam} -> :skip
-      {:error, error} -> {:error, error}
+    with {:ok, submission} <-
+           CMS.get_form_submission_for_delivery(submission_id,
+             actor: system(),
+             authorize_with: :error,
+             tenant: tenant
+           ) do
+      cond do
+        is_nil(submission) or submission.status == :spam ->
+          :skip
+
+        submission.status in FormSubmission.counted_statuses() ->
+          {:ok, submission}
+
+        true ->
+          {:error, "submission status \"#{submission.status}\" is not one this release knows"}
+      end
     end
   end
 

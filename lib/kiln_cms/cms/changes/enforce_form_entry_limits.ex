@@ -3,13 +3,14 @@ defmodule KilnCMS.CMS.Changes.EnforceFormEntryLimits do
   Refuses a form submission its form's entry limits leave no room for (#2264),
   inside the submission's own create transaction.
 
-    * `max_entries`: the form already holds that many entries that are not
-      spam. Refuses every submission, spam included, so a full form answers
-      the same to a person and to a bot. A spam entry never counts.
+    * `max_entries`: the form already holds that many accepted entries
+      (`FormSubmission.counted_statuses/0`: not spam, and not a status only a
+      newer release knows). Refuses every submission, spam included, so a
+      full form answers the same to a person and to a bot.
     * `max_entries_per_email`: the address the submission gives in the form's
       first email field that it filled (the one the autoresponder writes to,
       `KilnCMS.Forms.Autoresponder.eligible?/3`) has already sent that many
-      entries that are not spam, compared trimmed and case-insensitively. Not
+      accepted entries, compared trimmed and case-insensitively. Not
       applied to a submission held as spam, nor when the form has no email
       field or the submission left it blank.
 
@@ -100,11 +101,13 @@ defmodule KilnCMS.CMS.Changes.EnforceFormEntryLimits do
   defp resolve_email(changeset, _form, email), do: {changeset, email}
 
   defp enforce_leaving_spam(changeset) do
-    leaving_spam? =
-      changeset.data.status == :spam and
-        Ash.Changeset.get_attribute(changeset, :status) != :spam
+    counted = FormSubmission.counted_statuses()
 
-    with true <- leaving_spam?,
+    starts_to_count? =
+      changeset.data.status not in counted and
+        Ash.Changeset.get_attribute(changeset, :status) in counted
+
+    with true <- starts_to_count?,
          %{max_entries: max} = form when is_integer(max) <- read_form(changeset),
          _locked <- lock(form.id),
          # Re-read under the lock: another admin may have taken this very
@@ -226,7 +229,7 @@ defmodule KilnCMS.CMS.Changes.EnforceFormEntryLimits do
 
     stored =
       FormSubmission
-      |> Ash.Query.filter(form_id == ^form_id and status != :spam)
+      |> Ash.Query.filter(form_id == ^form_id and status in ^FormSubmission.counted_statuses())
       |> count(tenant)
 
     stored >= form.max_entries
@@ -245,17 +248,20 @@ defmodule KilnCMS.CMS.Changes.EnforceFormEntryLimits do
   end
 
   @doc false
-  # The per-address count's query: one form's non-spam entries stored under
-  # `address`. Spam is left out with a literal, not a bound `:spam`: the
-  # partial index `form_submissions_limit_email_index` holds only rows where
+  # The per-address count's query: one form's accepted entries stored under
+  # `address`. The statuses are literals, not bound values: the partial index
+  # `form_submissions_limit_email_index` holds only rows where
   # `status <> 'spam'`, and Postgres uses it only when it can see the query
   # asks for no others. Behind a parameter it can't, once it plans a cached
-  # statement generically.
+  # statement generically. They are `FormSubmission.counted_statuses/0`
+  # spelled out; `test/kiln_cms/unknown_triggered_values_test.exs` ties the
+  # two.
   @spec per_email_query(Ecto.UUID.t(), String.t()) :: Ash.Query.t()
   def per_email_query(form_id, address) do
     Ash.Query.filter(
       FormSubmission,
-      form_id == ^form_id and fragment("? <> 'spam'", status) and limit_email == ^address
+      form_id == ^form_id and fragment("? IN ('new', 'reviewed')", status) and
+        limit_email == ^address
     )
   end
 
@@ -272,7 +278,7 @@ defmodule KilnCMS.CMS.Changes.EnforceFormEntryLimits do
   def unstored_email_query(form_id, name, address) do
     Ash.Query.filter(
       FormSubmission,
-      form_id == ^form_id and fragment("? <> 'spam'", status) and is_nil(limit_email) and
+      form_id == ^form_id and fragment("? IN ('new', 'reviewed')", status) and is_nil(limit_email) and
         fragment(
           "lower(regexp_replace(? ->> ?, '^[[:space:]]+|[[:space:]]+$', '', 'g'))",
           data,

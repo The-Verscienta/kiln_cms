@@ -534,4 +534,175 @@ defmodule KilnCMSWeb.EntryTypeChangeTest do
     assert plan.custom_fields == %{"note" => "KEPT"}
     assert plan.dropped == ["code"]
   end
+
+  describe "an entry with a place in the content tree (#4028)" do
+    @filed "This entry is filed under another document. Move it to the top level first."
+    @beneath "This entry has documents beneath it, including any in the trash. " <>
+               "Move them out first."
+
+    defp under!(ctx, parent, type \\ nil) do
+      child = entry!(ctx.admin, type || ctx.closed, %{})
+      KilnCMS.Repo.query!("UPDATE entries SET parent_id = $1 WHERE id = $2", ids([parent, child]))
+      CMS.get_entry!(child.id, actor: ctx.admin)
+    end
+
+    defp ids(entries), do: Enum.map(entries, &Ecto.UUID.dump!(&1.id))
+
+    defp retype(entry, type, actor, attrs \\ %{}),
+      do: CMS.update_entry(entry, Map.put(attrs, :type_definition_id, type.id), actor: actor)
+
+    defp refusal({:error, %Ash.Error.Invalid{errors: [error]}}) do
+      assert error.field == :type_definition_id
+      error.message
+    end
+
+    test "keeps its type while it has a parent, live or in the trash", ctx do
+      parent = entry!(ctx.admin, ctx.closed, %{})
+      child = under!(ctx, parent)
+
+      assert child |> retype(ctx.open, ctx.admin) |> refusal() == @filed
+      CMS.destroy_entry!(parent, actor: ctx.admin)
+      assert child |> retype(ctx.open, ctx.admin) |> refusal() == @filed
+      assert stored(child.id, "type_definition_id") == Ecto.UUID.dump!(ctx.closed.id)
+
+      child = CMS.move_entry!(child, %{parent_id: nil}, actor: ctx.admin)
+      assert {:ok, %{type_definition_id: type}} = retype(child, ctx.open, ctx.admin)
+      assert type == ctx.open.id
+    end
+
+    test "keeps its type while it has a child, live or in the trash", ctx do
+      parent = entry!(ctx.admin, ctx.closed, %{})
+      child = under!(ctx, parent)
+
+      assert parent |> retype(ctx.open, ctx.admin) |> refusal() == @beneath
+      CMS.destroy_entry!(child, actor: ctx.admin)
+      assert parent |> retype(ctx.open, ctx.admin) |> refusal() == @beneath
+
+      [trashed] = CMS.list_trashed_entries!(actor: ctx.admin, query: [filter: [id: child.id]])
+      restored = CMS.restore_entry!(trashed, actor: ctx.admin)
+      CMS.move_entry!(restored, %{parent_id: nil}, actor: ctx.admin)
+      assert {:ok, _} = retype(parent, ctx.open, ctx.admin)
+    end
+
+    test "or a child of another type, even the one it would move to", ctx do
+      parent = entry!(ctx.admin, ctx.closed, %{})
+      under!(ctx, parent, ctx.open)
+      assert parent |> retype(ctx.open, ctx.admin) |> refusal() == @beneath
+    end
+
+    test "can be sent the type it has, and edited", ctx do
+      parent = entry!(ctx.admin, ctx.closed, %{})
+      child = under!(ctx, parent)
+
+      for entry <- [parent, child],
+          do: assert({:ok, _} = retype(entry, ctx.closed, ctx.admin, %{title: "New"}))
+    end
+
+    test "is judged by its row, not by the struct", ctx do
+      stale = entry!(ctx.admin, ctx.closed, %{})
+      parent = entry!(ctx.admin, ctx.closed, %{})
+      moved = CMS.move_entry!(stale, %{parent_id: parent.id}, actor: ctx.admin)
+      assert is_nil(stale.parent_id)
+      assert stale |> retype(ctx.open, ctx.admin) |> refusal() == @filed
+
+      # And the other way round.
+      CMS.move_entry!(moved, %{parent_id: nil}, actor: ctx.admin)
+      assert {:ok, _} = retype(moved, ctx.open, ctx.admin)
+    end
+
+    test "is held by a debounced save and a bulk update too", ctx do
+      parent = entry!(ctx.admin, ctx.closed, %{})
+      under!(ctx, parent)
+
+      assert @beneath ==
+               parent
+               |> Ash.Changeset.for_update(:autosave, %{type_definition_id: ctx.open.id},
+                 actor: ctx.admin
+               )
+               |> Ash.update()
+               |> refusal()
+
+      result =
+        KilnCMS.CMS.Entry
+        |> Ash.Query.filter(id == ^parent.id)
+        |> Ash.bulk_update(:update, %{type_definition_id: ctx.open.id},
+          actor: ctx.admin,
+          tenant: parent.org_id,
+          strategy: [:atomic, :stream, :atomic_batches],
+          return_errors?: true
+        )
+
+      assert result.status == :error
+      assert Exception.message(Ash.Error.to_error_class(result.errors)) =~ @beneath
+      assert stored(parent.id, "type_definition_id") == Ecto.UUID.dump!(ctx.closed.id)
+    end
+
+    test "says no more to an editor who can't read the child", ctx do
+      parent = entry!(ctx.admin, ctx.closed, %{})
+      child = under!(ctx, parent)
+      CMS.destroy_entry!(child, actor: ctx.admin)
+      assert parent |> retype(ctx.open, ctx.editor) |> refusal() == @beneath
+    end
+
+    test "says nothing to a reader who may not write it", ctx do
+      parent = entry!(ctx.admin, ctx.closed, %{})
+
+      {:ok, parent} =
+        ContentTypes.transition(ctx.closed.name, "publish", parent, actor: ctx.admin)
+
+      under!(ctx, parent)
+
+      for actor <- [user(:viewer), nil] do
+        assert {:error, %Ash.Error.Forbidden{}} = retype(parent, ctx.open, actor)
+      end
+    end
+
+    test "answers over JSON:API and GraphQL", ctx do
+      parent = entry!(ctx.admin, ctx.closed, %{})
+      under!(ctx, parent)
+      key = mint(ctx.admin, :read_write)
+
+      conn =
+        build_conn()
+        |> put_req_header("authorization", "Bearer #{key}")
+        |> put_req_header("accept", "application/vnd.api+json")
+        |> put_req_header("content-type", "application/vnd.api+json")
+        |> patch(
+          "/api/json/entries/#{parent.id}",
+          Jason.encode!(%{
+            data: %{
+              type: "entry",
+              id: parent.id,
+              attributes: %{type_definition_id: ctx.open.id}
+            }
+          })
+        )
+
+      assert conn.status == 400
+      assert [error] = Jason.decode!(conn.resp_body)["errors"]
+      assert error["detail"] == @beneath
+      assert error["source"]["pointer"] == "/data/attributes/type_definition_id"
+
+      query = """
+      mutation ($id: ID!, $input: UpdateEntryInput!) {
+        updateEntry(id: $id, input: $input) { result { id } errors { message fields } }
+      }
+      """
+
+      body =
+        build_conn()
+        |> put_req_header("authorization", "Bearer #{key}")
+        |> put_req_header("content-type", "application/json")
+        |> post(
+          "/gql",
+          Jason.encode!(%{
+            query: query,
+            variables: %{id: parent.id, input: %{typeDefinitionId: ctx.open.id}}
+          })
+        )
+        |> json_response(200)
+
+      assert [%{"message" => @beneath}] = body["data"]["updateEntry"]["errors"]
+    end
+  end
 end

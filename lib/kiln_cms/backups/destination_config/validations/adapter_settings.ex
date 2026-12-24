@@ -3,7 +3,9 @@ defmodule KilnCMS.Backups.DestinationConfig.Validations.AdapterSettings do
   Whether a `KilnCMS.Backups.DestinationConfig` may be saved as it stands
   (#2220), checked in this order, the first refusal winning:
 
-    1. its `kind` is an installed adapter (`KilnCMS.Backups.Destination.adapter/1`);
+    1. its `kind` is an installed adapter (`KilnCMS.Backups.Destination.adapter/1`),
+       whose form fields can be read. A plugin that doesn't say in time, or
+       fails, refuses the save (#4043): it is never taken for uninstalled;
     2. `settings` holds only the adapter's declared non-secret fields, each
        of its declared type: never a secret field, and never anything else
        (the env destination's `"remote"` included, which only
@@ -67,7 +69,7 @@ defmodule KilnCMS.Backups.DestinationConfig.Validations.AdapterSettings do
   alias Kiln.BackupDestination.Config
   alias KilnCMS.Backups
   alias KilnCMS.Backups.{Destination, DestinationConfig}
-  alias KilnCMS.Backups.Destination.{S3, Sftp, Webdav}
+  alias KilnCMS.Backups.Destination.{Answers, S3, Sftp, Webdav}
   alias KilnCMS.Backups.DestinationConfig.Changes.{EnabledCap, StoreSecrets}
   alias KilnCMS.Backups.DestinationConfig.Fields
 
@@ -79,7 +81,12 @@ defmodule KilnCMS.Backups.DestinationConfig.Validations.AdapterSettings do
 
   @impl true
   def validate(changeset, _opts, _context) do
-    if checked?(changeset), do: check(changeset), else: :ok
+    # One read of the plugins' answers for the whole check: the one
+    # `Changes.Normalize` cast the settings by, when there was one (#4043).
+    if checked?(changeset),
+      do:
+        Answers.once(changeset.context[:backup_destination_answers], fn -> check(changeset) end),
+      else: :ok
   end
 
   defp checked?(%{action_type: :create}), do: true
@@ -95,9 +102,9 @@ defmodule KilnCMS.Backups.DestinationConfig.Validations.AdapterSettings do
     kind = Ash.Changeset.get_attribute(changeset, :kind)
     settings = Ash.Changeset.get_attribute(changeset, :settings) || %{}
 
-    with {:ok, module} <- installed(kind),
+    with :ok <- installed(kind),
          :ok <- host_key_first(changeset, kind),
-         {:ok, fields} <- fields(module),
+         {:ok, fields} <- fields(kind),
          :ok <- known_settings(settings, fields),
          :ok <- known_secrets(changeset, fields),
          config = %Config{id: changeset.data.id, kind: kind, settings: settings},
@@ -137,8 +144,11 @@ defmodule KilnCMS.Backups.DestinationConfig.Validations.AdapterSettings do
 
   defp installed(kind) do
     case Destination.adapter(kind) do
-      {:ok, module} ->
-        {:ok, module}
+      {:ok, _module} ->
+        :ok
+
+      {:error, :plugin_unanswered} ->
+        plugin_unanswered()
 
       {:error, :not_installed} ->
         error(
@@ -152,11 +162,24 @@ defmodule KilnCMS.Backups.DestinationConfig.Validations.AdapterSettings do
     end
   end
 
-  defp fields(module) do
-    case Fields.of(module) do
+  defp fields(kind) do
+    case Destination.fields(kind) do
       {:ok, fields} -> {:ok, fields}
-      {:error, message} -> error(:kind, message, [])
+      {:error, :plugin_unanswered} -> plugin_unanswered()
+      {:error, message} when is_binary(message) -> error(:kind, message, [])
     end
+  end
+
+  # Not "not installed": it may well be (#4043).
+  defp plugin_unanswered do
+    error(
+      :kind,
+      dgettext_noop(
+        "errors",
+        "a plugin didn't answer in time, or failed, when asked about this kind of destination; nothing was saved, try again"
+      ),
+      []
+    )
   end
 
   defp known_settings(settings, fields) when is_map(settings) do

@@ -20,7 +20,8 @@
 // edits (#3253) changes nothing on the server, and LiveView's patch of the
 // focused select keeps the refused option (#3792): the hook puts it back when
 // `data-refusals` changes. LiveViewTest renders the attributes but runs no
-// client code: only a browser shows the select returning to its record.
+// client code: only a browser shows the select returning to its record, and
+// the reason beside it on screen (#4033).
 const {
   test,
   expect,
@@ -369,11 +370,14 @@ test.describe("reference picker", () => {
     // focused from the choice — goes back to Linden instead of showing Maple.
     await select.focus();
     await select.selectOption(mapleId);
-    await expect(
-      page.locator('p[aria-live="polite"]', {
-        hasText: "Save or discard the changes to this record before removing it.",
-      }),
-    ).toHaveCount(1);
+    // The reason is on screen under the select, in one status region (#4033).
+    const refusal = page.locator(`#custom-field-${field}-refusal`);
+    const reason = "Save or discard the changes to this record before removing it.";
+    await expect(refusal).toHaveRole("status");
+    await expect(refusal).toHaveText(reason);
+    await expect(refusal.locator("p")).toBeInViewport();
+    expect((await refusal.locator("p").boundingBox())?.height).toBeGreaterThan(8);
+    await expect(page.getByText(reason)).toHaveCount(1);
     await expect(select).toHaveAttribute("data-refusals", "1");
     await expect(select).toHaveValue(lindenId);
     await expect(rows).toHaveCount(1);
@@ -388,5 +392,20 @@ test.describe("reference picker", () => {
     await expect(rows).toHaveCount(1);
     await rows.nth(0).locator("[data-inline-toggle]").click();
     await expect(rows.nth(0).locator('input[id$="-inline-title"]')).toHaveValue(`Linden renamed ${stamp}`);
+
+    // Refused again, then the edits are discarded: the reason goes, and the
+    // same choice now goes through (#4033).
+    await title.fill(`Linden again ${stamp}`);
+    await expect(card.locator("[data-inline-chip]")).toHaveText("Unsaved changes");
+    await select.focus();
+    await select.selectOption(mapleId);
+    await expect(refusal).toHaveText(reason);
+    await expect(select).toHaveValue(lindenId);
+    await card.locator("[data-inline-discard]").click();
+    await expect(refusal).toHaveText("");
+    await select.selectOption(mapleId);
+    await expect(rows).toContainText(`Maple ${stamp}`);
+    await expect(select).toHaveValue(mapleId);
+    await expect(refusal).toHaveText("");
   });
 });
