@@ -152,6 +152,10 @@ defmodule KilnCMS.CMS.TypeDefinition do
     update :restore do
       accept []
       require_atomic? false
+      # Only a row still archived (#3901), as `MediaItem`'s `:restore`: a held
+      # struct whose row someone restored meanwhile, or one that was never
+      # archived, is a `StaleRecord` rather than a restore that "succeeds".
+      change filter(expr(not is_nil(^ref(:archived_at))))
       change set_attribute(:archived_at, nil)
     end
 

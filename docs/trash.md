@@ -182,6 +182,12 @@ processed. **Restore** there likewise acts only on a file still in the
 trash. Either way, a refused click says what happened (see
 [What can go wrong](#what-can-go-wrong)) and the trash list reloads.
 
+A file trashed before Kiln finished processing it is not processed while it is
+in the trash. After a restore, an image without its smaller sizes, a video
+without its poster, or an audio or video upload still held for its metadata
+strip is picked up by the hourly sweep, not at once: see
+[Trashed before it was processed](media-pipeline.md#trashed-before-it-was-processed).
+
 ## What can go wrong
 
 - *You don't have permission to do that.* The trash was asked for by someone
@@ -496,6 +502,9 @@ from the restored document.
   restored or purged it, instead of a restore that "succeeds" on a live item.
   The media trash tells the two apart with one ordinary read by id
   (`CMS.get_media_item`): found means restored, not found means deleted.
+- `KilnCMS.CMS.TypeDefinition`'s `:restore` (`CMS.restore_type_definition`)
+  takes only an archived type (#3901). A second restore of a held struct, or a
+  restore of a type that was never archived, is a `StaleRecord`.
 - `KilnCMS.CMS.MediaItem`'s editor writes, `:update`
   (`CMS.update_media_item`) and `:update_metadata`
   (`CMS.update_media_item_metadata`), take only a row that is out of the

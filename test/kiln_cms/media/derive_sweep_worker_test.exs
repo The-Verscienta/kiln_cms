@@ -241,6 +241,30 @@ defmodule KilnCMS.Media.DeriveSweepWorkerTest do
     assert done.derive_pending_since == nil
   end
 
+  # #3901: the job ends quietly while its item is in the trash, and nothing is
+  # enqueued on restore. The request on the row is what brings the variants.
+  test "an image trashed before its job ran gets its variants from the sweep after a restore" do
+    item = image!()
+    :ok = Ingest.enqueue_processing(item)
+    :ok = CMS.destroy_media_item(reload(item), authorize?: false)
+
+    assert %{success: 1} = Oban.drain_queue(queue: :media)
+
+    # In the trash it is left alone, however long it has waited.
+    assert %{enqueued: 0, given_up: 0} = sweep(now: later(24 * 40))
+    assert [trashed] = CMS.list_trashed_media_items!(authorize?: false)
+    assert trashed.variants == %{}
+    assert trashed.derive_pending_since
+
+    {:ok, _} = CMS.restore_media_item(trashed, authorize?: false)
+    assert enqueued_ids() == []
+
+    assert %{enqueued: 1} = sweep(now: later(24 * 40))
+    assert %{success: 1} = Oban.drain_queue(queue: :media)
+
+    assert %{derive_pending_since: nil, variants: %{"thumb" => _}} = reload(item)
+  end
+
   describe "the request" do
     test "is recorded wherever derivation is asked for" do
       item = image!()
