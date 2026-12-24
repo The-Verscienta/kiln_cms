@@ -353,6 +353,14 @@ Every summary line below that was shortened links to its own entry there.
   ([#3346](https://github.com/The-Verscienta/kiln_cms/issues/3346) · [long form](docs/changelog/unreleased.md#generated-graphql-fragment-cost))
 - **The generated Swift and Kotlin models no longer fail on a response with an image, reference or nested flexible field inside a flexible item.**
   ([#3346](https://github.com/The-Verscienta/kiln_cms/issues/3346) · [long form](docs/changelog/unreleased.md#generated-models-unread-values))
+- **After a rollback, a value only the newer release knows no longer breaks billing events, idempotency keys, releases or content with an expiry action.**
+  Nothing is charged, granted, run again, published or deleted because of one.
+  ([#3508](https://github.com/The-Verscienta/kiln_cms/issues/3508) · [long form](docs/changelog/unreleased.md#billing-release-and-expiry-values-from-a-newer-release))
+- **An `Idempotency-Key` no longer lets racing retries run a write twice.**
+  A key used again after its 24 hours runs the write once, not on every retry until the hourly cleanup.
+  ([#3508](https://github.com/The-Verscienta/kiln_cms/issues/3508) · [long form](docs/changelog/unreleased.md#idempotency-key-racing-retries))
+- **The editor's expiry badge says whether content will be unpublished, archived or only flagged.**
+  ([#3508](https://github.com/The-Verscienta/kiln_cms/issues/3508) · [long form](docs/changelog/unreleased.md#expiry-badge-names-the-action))
 
 ### Security
 

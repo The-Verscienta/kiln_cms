@@ -616,6 +616,24 @@ carries the reasoning.
 
 - **Generated Swift and Kotlin models read a value they don't know (#3346).** The models failed on a whole response when a flexible item held an image, a reference or a nested flexible field, which the fragment doesn't read. Such a value now decodes as unknown, and so does a sub-field of a kind added after you generated the file.
 
+<a id="billing-release-and-expiry-values-from-a-newer-release"></a>
+
+- **After a rollback, a value only the newer release knows no longer breaks billing events, idempotency keys, releases or content with an expiry action (#3508).** Every read of such a row failed on the older release. The row now loads, and this release does the following with it:
+  - **Payment events.** An event whose status or provider is unknown isn't applied, so it grants and cancels nothing. Its job retries for about 15 hours, and a redelivery of an event in an unknown status is answered `500` so that the provider tries again. The server logs each attempt.
+  - **Idempotency keys.** A retry with a key whose status is unknown gets `409 idempotency_request_in_progress` with `retry-after: 60`. Before, the write ran a second time.
+  - **Releases.** One in an unknown state isn't shipped, rolled back, archived or deleted, and its items can't be changed. **Releases** lists it under **Planned** with the stored state.
+  - **Expiry actions.** Content with an unknown one stays published past its date and is marked expired. After a rollback, check for content that must not be read past its date and take it down by hand.
+  - **APIs.** `expiry_action` and a release's `state` answer the stored text.
+  - No migration. This helps rollbacks to this release or later. Roles, audiences, membership status and content states are converted in the last part of #3508. See [New values in an atom column](../releasing.md#new-values-in-an-atom-column).
+
+<a id="idempotency-key-racing-retries"></a>
+
+- **An `Idempotency-Key` no longer lets racing retries run a write twice (#3508).** Two retries could both take over an abandoned request, and a slow request could overwrite the record of the one that replaced it. A key reused after its 24 hours ran the write again on every retry until the hourly cleanup; it now runs once and is kept for another 24 hours.
+
+<a id="expiry-badge-names-the-action"></a>
+
+- **The editor's expiry badge names what will happen (#3508).** It said "Unpublishes" for content set to be archived or flagged, too.
+
 ## Security
 
 <a id="dependency-audit-release-gate"></a>
