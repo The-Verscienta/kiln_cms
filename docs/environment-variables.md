@@ -10,7 +10,7 @@ genuinely large — but almost none of it is something you have to decide.
    production release refuses to start. There are three.
 2. **[Common (10)](#common-10)** — not required, but what a real deployment
    usually sets. A short list, with a one-line reason for each.
-3. **[Everything else](#everything-else)** — the other 223, grouped by the
+3. **[Everything else](#everything-else)** — the other 229, grouped by the
    feature they configure. Every one is optional and has a default, so you can
    skip a whole section by not using the feature it configures.
 
@@ -54,7 +54,7 @@ into whichever one holds the read.
 > named), `KILN_CHALLENGE_DISABLED` and `KILN_SIGN_IN_INSTANCE_CHALLENGE`, `KILN_ENV_LABEL` / `KILN_ENV_COLOR`, `EMBED_ORIGINS` / `EMBED_ORIGINS_LOCKED`,
 > `KILN_AUDIT_ANCHORS_ENABLED`, `KILN_AUDIT_ANCHOR_EVERY_WRITE`, the
 > `KILN_GOVERNANCE_WITNESS*` group (plus `KILN_GOVERNANCE_CHECKPOINT_CRON`), and
-> the `KILN_PROVENANCE_*` group, the `KILN_DEMO_*` group, the `KILN_BOT_BUDGET_*` group, `KILN_CRAWLER_VERIFICATION`, and `KILN_CRAWLER_RANGES`. `MIX_TEST_PARTITION` and `KILN_STRICT_TEST`
+> the `KILN_PROVENANCE_*` group, the `KILN_DEMO_*` group, the `KILN_BOT_BUDGET_*` group, the `CLAMAV_*` group, `KILN_CRAWLER_VERIFICATION`, and `KILN_CRAWLER_RANGES`. `MIX_TEST_PARTITION` and `KILN_STRICT_TEST`
 > are the reverse — test-only. `KILN_ML` is neither: it is read at **build** time, by
 > `mix.exs` itself.
 
@@ -401,6 +401,39 @@ Media objects are uploaded with `Cache-Control: public, max-age=31536000,
 immutable` — there is no env var for it, because storage keys are write-once
 UUIDs so a URL's bytes never change. If the CDN hostname differs from the
 site's origin, add it to `CSP_IMG_SRC` or the browser will block the images.
+
+### malware scanner (ClamAV, #2263)
+
+Kiln can have files scanned by ClamAV's daemon, `clamd`. **Nothing uses it
+yet**: it is the first part of file uploads on public forms, and until those
+ship, setting these variables only turns on the
+[Malware scanner](security-posture.md#malware-scanner) line on the Security
+posture page. Off unless `CLAMAV_HOST` or `CLAMAV_SOCKET` is set. Kiln starts
+whether or not `clamd` answers.
+
+| Variable | Default | Purpose | Where it's read |
+|----------|---------|---------|-----------------|
+| `CLAMAV_HOST` | unset (off) | The host name or IP address of `clamd`. A name with no IPv4 address is looked up over IPv6. Set this **or** `CLAMAV_SOCKET`: with both set, neither is used, scanning stays off and Kiln warns at boot. | [`config/runtime/media.exs:105`](../config/runtime/media.exs#L105) |
+| `CLAMAV_SOCKET` | unset (off) | The full path of `clamd`'s Unix socket, when it runs on the same machine, such as `/run/clamav/clamd.sock`. The user Kiln runs as needs write access to it. A relative path is refused the same way. | [`config/runtime/media.exs:106`](../config/runtime/media.exs#L106) |
+| `CLAMAV_PORT` | `3310` | The TCP port, with `CLAMAV_HOST`. 1 to 65535; anything else keeps `3310` and warns. | [`config/runtime/media.exs:127`](../config/runtime/media.exs#L127) |
+| `CLAMAV_TIMEOUT_MS` | `30000` | The longest one scan may take, waiting for a free slot (4 at once on each node), connecting and sending included. Past it the file is refused. 1000 to 100000; anything else keeps `30000` and warns. Keep it under `clamd`'s own `MaxScanTime`. | [`config/runtime/media.exs:133`](../config/runtime/media.exs#L133) |
+
+**Keep `clamd` private.** It has no password and no encryption: anyone who can
+reach its port can use it, and anyone on the way can read the files sent to it.
+Use a Unix socket or a private network, and never publish port 3310.
+
+**Set these in `clamd.conf`.** Kiln refuses a file for every answer but a plain
+`OK`, but `clamd` also says `OK` about some files it did not finish scanning,
+and Kiln can't tell. With the official Docker image, set each as an environment
+variable named `CLAMD_CONF_` and the setting, as the `antivirus` profile in the
+compose files does.
+
+| Setting | Set it to | Why |
+|---------|-----------|-----|
+| `AlertExceedsMax` | `yes` | Off by default, `clamd` answers `OK` for a file it gave up on: too many files inside it, nested too deep, or past `MaxScanTime`. On, Kiln refuses it. |
+| `AlertEncrypted` | `yes` | Off by default, an encrypted document or archive is `OK`, because `clamd` can't look inside. |
+| `StreamMaxLength` | at least `6M` | A file over it is refused. The default is far above that; it matters only if you lowered it. |
+| `MaxScanTime` | above `CLAMAV_TIMEOUT_MS` | The default is 120 seconds. |
 
 ### in-app backups (#484)
 

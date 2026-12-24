@@ -501,7 +501,7 @@ defmodule KilnCMS.CMS.Slugs do
   #
   # The live read is NOT scoped to the entry's type, though a placement is
   # (`Validations.ContentPlacement`, #3891): `ContentTree.chain/3` is not either,
-  # and an entry can end up under another type (it changed type where it sits).
+  # and an entry can still sit under another type, from before #4028.
   # Scoping one of the two would give it a different path than its children get.
   # They do differ once such a parent is TRASHED: the unauthorized trash read
   # stays within the entry's type, and `chain/3` keeps that segment.

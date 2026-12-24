@@ -139,6 +139,13 @@ defmodule KilnCMSWeb.GovernanceLive do
            gettext("That delivery's endpoint was deleted, so it can't be redelivered.")
          )}
 
+      # Stale too: a newer release set a status this one doesn't know (#3508).
+      {:error, :unknown_status} ->
+        {:noreply,
+         socket
+         |> assign(:trail, trail(item))
+         |> put_flash(:error, gettext("Couldn't redeliver that webhook."))}
+
       _error ->
         {:noreply, put_flash(socket, :error, gettext("Couldn't redeliver that webhook."))}
     end
@@ -188,6 +195,8 @@ defmodule KilnCMSWeb.GovernanceLive do
   defp cdn_label(:pending), do: gettext("enqueued, not yet answered")
   defp cdn_label(:acknowledged), do: gettext("acknowledged")
   defp cdn_label(:failed), do: gettext("failed")
+  # A status a newer release wrote (#3508): its stored text.
+  defp cdn_label(unknown), do: to_string(unknown)
 
   defp row_chain_label(:verified), do: gettext("verified")
   defp row_chain_label(:unsigned), do: gettext("intact (unsigned)")
@@ -986,6 +995,13 @@ defmodule KilnCMSWeb.GovernanceLive do
                       </span>
                       <span :if={e.status == :pending} class="text-warning-ink">
                         {gettext("still retrying")}
+                      </span>
+                      <%!-- A status a newer release wrote (#3508): its stored text. --%>
+                      <span
+                        :if={e.status not in [:succeeded, :failed, :pending]}
+                        class="text-base-content/70"
+                      >
+                        {e.status}
                       </span>
                     </li>
                   </ul>

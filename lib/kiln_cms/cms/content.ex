@@ -4436,6 +4436,12 @@ defmodule KilnCMS.CMS.Content do
         # later mistaken for a derived one and rewritten by a move.
         change KilnCMS.CMS.Changes.TrackAliasDerivation, on: [:create, :update]
 
+        # An entry's type is its parent's and its children's (#4028): a change
+        # of type is refused while it has either, and a move reads both types
+        # again under a lock. Locks rows, so its hooks come after
+        # `GuardNewFieldValues`'. Nothing to do on a compiled type.
+        change KilnCMS.CMS.Changes.HoldEntryType, on: [:create, :update]
+
         # Block field policies (#51): `editable_by` on a `Kiln.Block` field was
         # enforced only by the editor filtering the fields it renders, so the
         # write API / MCP / GraphQL could set an admin-only field as an editor.

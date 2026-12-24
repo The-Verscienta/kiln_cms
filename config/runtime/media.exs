@@ -89,3 +89,48 @@ end
 with {:ok, avif?} <- Env.fetch("KILN_IMAGE_TRANSFORM_AUTO_AVIF") do
   config :kiln_cms, :image_transforms, auto_avif: avif?
 end
+
+# ## Malware scanner (ClamAV, part of #2263)
+#
+# Off unless one of CLAMAV_HOST and CLAMAV_SOCKET is set, and nothing uses it
+# until forms can take file uploads. Both set is refused rather than resolved:
+# picking one would leave an operator believing the other is in use. A refused
+# configuration leaves scanning off (every scan answers an error, so every file
+# is refused), warns at boot, and shows in the `core.antivirus` posture check;
+# it does not stop the boot. An unusable CLAMAV_PORT or CLAMAV_TIMEOUT_MS keeps
+# its default and warns, like every other number here.
+#
+# Not in :test, so an exported CLAMAV_HOST cannot reach the suite.
+if config_env() != :test do
+  clamav_host = "CLAMAV_HOST" |> System.get_env("") |> String.trim()
+  clamav_socket = "CLAMAV_SOCKET" |> System.get_env("") |> String.trim()
+
+  cond do
+    clamav_host != "" and clamav_socket != "" ->
+      Env.record_unusable("CLAMAV_SOCKET", clamav_socket, "unset while CLAMAV_HOST is set")
+      config :kiln_cms, KilnCMS.AntiVirus, invalid: :host_and_socket
+
+    clamav_socket != "" and Path.type(clamav_socket) != :absolute ->
+      Env.record_unusable("CLAMAV_SOCKET", clamav_socket, "an absolute path")
+      config :kiln_cms, KilnCMS.AntiVirus, invalid: :socket_path
+
+    clamav_socket != "" ->
+      config :kiln_cms, KilnCMS.AntiVirus, socket: clamav_socket
+
+    clamav_host != "" ->
+      config :kiln_cms, KilnCMS.AntiVirus, host: clamav_host
+
+    true ->
+      :ok
+  end
+
+  with {:ok, port} <- Env.integer_in("CLAMAV_PORT", 1, 65_535) do
+    config :kiln_cms, KilnCMS.AntiVirus, port: port
+  end
+
+  # Under clamd's own `MaxScanTime` (120 s by default): a scan clamd gives up on
+  # is answered `OK` unless `AlertExceedsMax` is on, so Kiln must give up first.
+  with {:ok, timeout} <- Env.integer_in("CLAMAV_TIMEOUT_MS", 1_000, 100_000) do
+    config :kiln_cms, KilnCMS.AntiVirus, timeout_ms: timeout
+  end
+end

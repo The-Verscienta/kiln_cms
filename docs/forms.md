@@ -1760,6 +1760,11 @@ a number of times (#2264). You need the **admin** role.
   for the same reason.
 - **Lowering the limit below the stored count** makes the form full at once.
   No entry is deleted.
+- **After a rollback, an entry can have a status only the newer release
+  knows** (#3508). The **Entries** tab shows the stored status. Until a
+  release that knows it runs again, the entry counts toward neither limit,
+  no notification or confirmation email is sent for it, and you can't mark it
+  as spam or reviewed. You can still delete it.
 
 ### How Maximum entries per email address counts
 

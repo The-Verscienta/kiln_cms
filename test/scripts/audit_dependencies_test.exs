@@ -44,7 +44,7 @@ defmodule KilnCMS.Scripts.AuditDependenciesTest do
     bin = Path.join(tmp, "bin")
 
     for lock <-
-          ~w[mix.lock clients/one/mix.lock sdk/one/mix.lock assets/package-lock.json clients/js/package-lock.json] do
+          ~w[mix.lock clients/ex/mix.lock assets/package-lock.json clients/js/package-lock.json] do
       path = Path.join(repo, lock)
       File.mkdir_p!(Path.dirname(path))
       File.write!(path, "")
@@ -97,12 +97,9 @@ defmodule KilnCMS.Scripts.AuditDependenciesTest do
                ": mix deps.get --check-locked",
                ": mix deps.audit --path .",
                ": mix hex.audit",
-               "clients/one: mix deps.get --check-locked",
-               ": mix deps.audit --path clients/one",
-               "clients/one: mix hex.audit",
-               "sdk/one: mix deps.get --check-locked",
-               ": mix deps.audit --path sdk/one",
-               "sdk/one: mix hex.audit",
+               "clients/ex: mix deps.get --check-locked",
+               ": mix deps.audit --path clients/ex",
+               "clients/ex: mix hex.audit",
                "assets: npm audit --package-lock-only --audit-level=high",
                "clients/js: npm audit --package-lock-only --audit-level=high"
              ])
@@ -110,11 +107,11 @@ defmodule KilnCMS.Scripts.AuditDependenciesTest do
     assert File.read!(Path.join(ctx.out, "findings.txt")) == ""
   end
 
-  # `mix deps.audit` is the root project's task, for every lock. With no cached
-  # deps/ it can't run until the root's own dependencies are downloaded.
-  test "--all downloads the root project's dependencies before any audit", ctx do
+  test "the root's packages are fetched before any other lock is audited", ctx do
+    # `clients/ex` sorts before `mix.lock`, and `mix deps.audit` runs in the root
+    # project: with nothing cached it has no packages to run with.
     assert {_, 0, ["clone", ": mix deps.get --check-locked" | rest]} = audit(ctx, ["--all"])
-    assert ": mix deps.audit --path clients/one" in rest
+    assert ": mix deps.audit --path clients/ex" in rest
   end
 
   test "--shipped audits the root lock, and assets without dev dependencies", ctx do
@@ -138,23 +135,23 @@ defmodule KilnCMS.Scripts.AuditDependenciesTest do
 
     assert {out, 1, calls} =
              audit(ctx, ["--all"], [
-               {"STUB_FAIL", "sdk/one: mix hex.audit\nassets: npm"},
+               {"STUB_FAIL", "clients/ex: mix hex.audit\nassets: npm"},
                {"STUB_OUTPUT", hex}
              ])
 
     assert "clients/js: npm audit --package-lock-only --audit-level=high" in calls
-    assert out =~ "::error::sdk/one: mix hex.audit failed"
+    assert out =~ "::error::clients/ex: mix hex.audit failed"
     assert out =~ "2 check(s) failed:"
 
     findings = File.read!(Path.join(ctx.out, "findings.txt"))
 
     assert findings =~
-             "sdk/one: mix hex.audit (CVE-2026-155471, EEF-CVE-2026-155471, GHSA-98gh-x2cw-f3v8, plug 1.20.5)\n"
+             "clients/ex: mix hex.audit (CVE-2026-155471, EEF-CVE-2026-155471, GHSA-98gh-x2cw-f3v8, plug 1.20.5)\n"
 
     assert findings =~ "assets: npm audit"
 
     assert File.read!(Path.join(ctx.out, "report.txt")) =~
-             "== sdk/one: mix hex.audit\nAdvisories:"
+             "== clients/ex: mix hex.audit\nAdvisories:"
   end
 
   test "a retirement, which has no advisory id, is named by its package", ctx do

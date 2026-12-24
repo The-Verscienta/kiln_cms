@@ -469,6 +469,27 @@ set: `config :kiln_cms, KilnCMS.Accounts.BreachedPassword, sign_in_deadline:
 [`KilnCMSWeb.Telemetry.metrics/0`](../lib/kiln_cms_web/telemetry.ex); alert on
 the `result="error"` share.
 
+## Malware scans
+
+Every `KilnCMS.AntiVirus.scan/1` (#2263) emits one event,
+`[:kiln_cms, :antivirus, :scan]`. Nothing in Kiln scans files yet, so today
+there are none. The event never carries a file name or a signature's name.
+
+- **Measurement:** `:duration` (native units), waiting for a free slot included.
+- `:result` -- `:clean`, `:infected`, or `:error` (the file could not be
+  vouched for, and is refused).
+- `:reason` -- on `:error`: `:not_configured`, `:invalid_config`, `:busy`,
+  `:unreachable`, `:timeout`, `:connection_lost`, `:size_limit`,
+  `:limits_exceeded`, `:too_small`, `:scanner_error`, `:unexpected_reply`,
+  `:unreadable_file` or `:failed`, explained in `KilnCMS.AntiVirus`;
+  otherwise `:none`.
+
+The metrics `kiln_cms.antivirus.scan.count` (tags `result`, `reason`) and
+`kiln_cms.antivirus.scan.duration` (tag `result`) are defined in
+[`KilnCMSWeb.Telemetry.metrics/0`](../lib/kiln_cms_web/telemetry.ex). Every
+infected file and every failed scan also logs a warning starting "Antivirus:",
+an infected one with the signature's name.
+
 ## Human verification
 
 The adaptive sign-in and registration check and the check on public forms

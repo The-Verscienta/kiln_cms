@@ -72,15 +72,16 @@ defmodule KilnCMS.Readback.SweepWorker do
 
   # ── Waiting for a delivery that has come to something ──────────────────────
 
-  # Those whose delivery is still pending are left out in the query, so a batch
-  # of them cannot fill the limit. The delivery nilifies, with its endpoint.
+  # Those whose delivery is still pending, or in a status this release doesn't
+  # know (#3508), are left out in the query, so a batch of them cannot fill the
+  # limit. The delivery nilifies, with its endpoint.
   defp untold(org_id) do
     sweepable(
       org_id,
       ReadbackCheck
       |> Ash.Query.filter(
         state == :waiting and inserted_at < ^ago(@waiting_grace_minutes, :minute) and
-          (is_nil(delivery_id) or delivery.status != :pending or
+          (is_nil(delivery_id) or delivery.status in [:succeeded, :failed] or
              transitioned_at < ^ago(@waiting_days, :day))
       )
       |> Ash.Query.sort(inserted_at: :asc)

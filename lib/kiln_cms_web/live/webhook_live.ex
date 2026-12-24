@@ -356,6 +356,13 @@ defmodule KilnCMSWeb.WebhookLive do
                 gettext("That delivery's endpoint was deleted, so it can't be redelivered.")
               )
 
+            # Stale the other way: a newer release set a status this one doesn't
+            # know (#3508), so the reloaded row has no button either.
+            {:error, :unknown_status} ->
+              socket
+              |> load_deliveries()
+              |> put_flash(:error, gettext("Couldn't redeliver that webhook."))
+
             _queued ->
               # So "Redeliver failed since" does not send it again (#2584).
               CMS.mark_webhook_delivery_redelivered(delivery,
@@ -1401,7 +1408,9 @@ defmodule KilnCMSWeb.WebhookLive do
                       "rounded px-1.5 py-0.5 text-xs font-medium",
                       delivery.status == :succeeded && "bg-success/15 text-success-ink",
                       delivery.status == :failed && "bg-error/15 text-error-ink",
-                      delivery.status == :pending && "bg-warning/15 text-warning-ink"
+                      delivery.status == :pending && "bg-warning/15 text-warning-ink",
+                      delivery.status not in [:succeeded, :failed, :pending] &&
+                        "bg-base-content/10 text-base-content/70"
                     ]}>
                       {delivery_status_label(delivery.status)}
                     </span>
@@ -1413,7 +1422,9 @@ defmodule KilnCMSWeb.WebhookLive do
                   </td>
                   <td class="text-right">
                     <button
-                      :if={delivery.status != :pending and not is_nil(delivery.endpoint_id)}
+                      :if={
+                        delivery.status in [:succeeded, :failed] and not is_nil(delivery.endpoint_id)
+                      }
                       type="button"
                       phx-click="redeliver"
                       phx-value-id={delivery.id}
@@ -1518,6 +1529,8 @@ defmodule KilnCMSWeb.WebhookLive do
   defp delivery_status_label(:succeeded), do: gettext("Delivered")
   defp delivery_status_label(:failed), do: gettext("Failed")
   defp delivery_status_label(:pending), do: gettext("Retrying")
+  # A status a newer release wrote (#3508): its stored text.
+  defp delivery_status_label(unknown), do: to_string(unknown)
 
   attr :endpoint, :map, required: true
   attr :revealed, :boolean, required: true

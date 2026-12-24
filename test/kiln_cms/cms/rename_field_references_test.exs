@@ -869,6 +869,219 @@ defmodule KilnCMS.CMS.RenameFieldReferencesTest do
     end
   end
 
+  describe "an account's own grants on a site it is a member of (#3903)" do
+    alias KilnCMS.Accounts.Scoping
+
+    setup ctx do
+      %{
+        old: "custom_fields.#{ctx.notes.name}",
+        new: "custom_fields.#{ctx.to}",
+        org: Accounts.default_org_id()
+      }
+    end
+
+    # The test config turns Scoping's memo off, so this is what an open session
+    # reads once its memo has run out.
+    defp effective(user, org_id, kind \\ :field_grant),
+      do: apply(Scoping, kind, [user, org_id, "post"])
+
+    test "are copied onto the membership when it belongs to several sites", ctx do
+      editor =
+        user(:editor, %{
+          field_grants: %{"post" => ["title", ctx.old], "page" => [ctx.old]},
+          field_read_grants: %{"post" => [ctx.old]}
+        })
+
+      other = other_site!()
+      here = membership!(editor, ctx.org, %{field_grants: %{"page" => ["title"]}})
+      elsewhere = membership!(editor, other.id, %{})
+
+      rename!(ctx.notes, ctx.to, ctx.admin)
+
+      # The session's struct, loaded before the rename.
+      assert effective(editor, ctx.org) == ["title", ctx.new]
+      assert effective(editor, ctx.org, :field_read_grant) == [ctx.new]
+      assert effective(editor, other.id) == ["title", ctx.old]
+
+      assert grants("org_memberships", here) ==
+               {%{"post" => ["title", ctx.new], "page" => ["title"]}, %{"post" => [ctx.new]}}
+
+      assert grants("org_memberships", elsewhere) == {%{}, %{}}
+
+      assert raw("users", editor.id, "field_grants") == %{
+               "post" => ["title", ctx.old],
+               "page" => [ctx.old]
+             }
+    end
+
+    test "are copied on a site that is not the default one", ctx do
+      site = other_site!()
+      field = field!(ctx.admin, %{name: ctx.notes.name}, site.id)
+      only = user(:editor, %{field_grants: %{"post" => [ctx.old]}})
+      membership!(only, site.id, %{})
+      pending = user(:editor, %{field_grants: %{"post" => [ctx.old]}})
+      waiting = membership!(pending, site.id, %{status: :pending})
+      none = user(:editor, %{field_grants: %{"post" => [ctx.old]}})
+
+      CMS.update_field_definition!(field, %{name: ctx.to}, actor: ctx.admin, tenant: site.id)
+
+      assert effective(only, site.id) == [ctx.new]
+      assert raw("org_memberships", waiting.id, "field_grants") == %{"post" => [ctx.new]}
+
+      for account <- [only, pending, none],
+          do: assert(raw("users", account.id, "field_grants") == %{"post" => [ctx.old]})
+    end
+
+    test "are not copied under a role that has a list for the type", ctx do
+      editor =
+        user(:editor, %{
+          field_grants: %{"post" => [ctx.old]},
+          field_read_grants: %{"post" => [ctx.old]}
+        })
+
+      role = role!(%{field_grants: %{"post" => ["title"]}})
+      membership = membership!(editor, ctx.org, %{role_id: role.id})
+
+      rename!(ctx.notes, ctx.to, ctx.admin)
+
+      # The read grants, which the role says nothing about, are.
+      assert grants("org_memberships", membership) == {%{}, %{"post" => [ctx.new]}}
+      assert effective(editor, ctx.org) == ["title"]
+      assert effective(editor, ctx.org, :field_read_grant) == [ctx.new]
+    end
+
+    test "a role list that names the field moves, and nothing is copied", ctx do
+      editor = user(:editor, %{field_grants: %{"post" => ["title", ctx.old]}})
+      role = role!(%{field_grants: %{"post" => [ctx.old]}})
+      membership = membership!(editor, ctx.org, %{role_id: role.id})
+
+      rename!(ctx.notes, ctx.to, ctx.admin)
+
+      assert raw("org_memberships", membership.id, "field_grants") == %{}
+      assert effective(editor, ctx.org) == [ctx.new]
+    end
+
+    test "leave a membership's own list, an empty one included", ctx do
+      grants = %{field_grants: %{"post" => [ctx.old]}, field_read_grants: %{"post" => [ctx.old]}}
+      editor = user(:editor, grants)
+
+      membership =
+        membership!(editor, ctx.org, %{
+          field_grants: %{"post" => []},
+          field_read_grants: %{"post" => ["title", ctx.old]}
+        })
+
+      rename!(ctx.notes, ctx.to, ctx.admin)
+
+      assert grants("org_memberships", membership) ==
+               {%{"post" => []}, %{"post" => ["title", ctx.new]}}
+    end
+
+    test "are not copied when they don't name the field", ctx do
+      editor =
+        user(:editor, %{
+          field_grants: %{"post" => ["title"], "page" => [ctx.old]},
+          field_read_grants: %{"post" => [ctx.old]}
+        })
+
+      membership = membership!(editor, ctx.org, %{})
+      rename!(ctx.notes, ctx.to, ctx.admin)
+
+      assert grants("org_memberships", membership) == {%{}, %{"post" => [ctx.new]}}
+    end
+
+    test "follow a sub-field's rename", ctx do
+      group = field!(ctx.admin, %{name: "dosages_#{n()}", field_type: :group, multiple: true})
+      unit = field!(ctx.admin, %{name: "unit", group_of_id: group.id, content_type: nil})
+      old = "custom_fields.#{group.name}.unit"
+      editor = user(:editor, %{field_grants: %{"post" => ["title", old]}})
+      membership!(editor, ctx.org, %{})
+      membership!(editor, other_site!().id, %{})
+
+      rename!(unit, "measure", ctx.admin)
+
+      assert effective(editor, ctx.org) == ["title", "custom_fields.#{group.name}.measure"]
+    end
+
+    test "a member of the default site alone keeps writing in an open session", ctx do
+      editor = user(:editor, %{field_grants: %{"post" => ["title", "slug", ctx.old]}})
+      membership!(editor, ctx.org, %{})
+
+      rename!(ctx.notes, ctx.to, ctx.admin)
+      assert raw("users", editor.id, "field_grants") == %{"post" => ["title", "slug", ctx.new]}
+
+      # `editor` is the struct from before the rename.
+      assert {:ok, post} =
+               CMS.create_post(
+                 %{title: "Open", slug: "rfr-#{n()}", custom_fields: %{ctx.to => "kept"}},
+                 actor: editor
+               )
+
+      assert post.custom_fields[ctx.to] == "kept"
+    end
+
+    test "a refused rename copies nothing and ends no session", ctx do
+      editor = user(:editor, %{field_grants: %{"post" => [ctx.old]}})
+      membership = membership!(editor, ctx.org, %{})
+      loner = user(:editor, %{field_grants: %{"post" => [ctx.old]}})
+      listen(loner)
+
+      # A table of this test's own connection hides the real one, so the views'
+      # statement fails after the grants have moved.
+      KilnCMS.Repo.query!("CREATE TEMP TABLE saved_views (id uuid) ON COMMIT DROP")
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert {:error, %Ash.Error.Invalid{errors: [%FieldValuesNotSynced{}]}} =
+                 CMS.update_field_definition(ctx.notes, %{name: ctx.to}, actor: ctx.admin)
+      end)
+
+      assert raw("org_memberships", membership.id, "field_grants") == %{}
+      assert raw("users", loner.id, "field_grants") == %{"post" => [ctx.old]}
+      refute_received %Phoenix.Socket.Broadcast{event: "disconnect"}
+    end
+
+    test "only an account with no membership whose grants moved is disconnected", ctx do
+      moved = user(:editor, %{field_grants: %{"post" => [ctx.old]}})
+      unrelated = user(:editor, %{field_grants: %{"post" => ["title"]}})
+
+      # Its list columns move, its grants don't name the field.
+      columns =
+        user(:editor, %{content_list_columns: %{ctx.org => %{"post" => [ctx.notes.name]}}})
+
+      member = user(:editor, %{field_grants: %{"post" => [ctx.old]}})
+      membership!(member, ctx.org, %{})
+      for account <- [moved, unrelated, columns, member], do: listen(account)
+
+      rename!(ctx.notes, ctx.to, ctx.admin)
+
+      topic = KilnCMS.Accounts.SessionEviction.topic(moved.id)
+      assert_received %Phoenix.Socket.Broadcast{event: "disconnect", topic: ^topic}
+      refute_received %Phoenix.Socket.Broadcast{event: "disconnect"}
+    end
+
+    test "inside a larger transaction the reconnect waits for its commit", ctx do
+      loner = user(:editor, %{field_grants: %{"post" => [ctx.old]}})
+      listen(loner)
+
+      rename = fn result ->
+        KilnCMS.AfterCommit.deferring(fn ->
+          field = CMS.get_field_definition!(ctx.notes.id, actor: ctx.admin)
+          rename!(field, "renamed_#{n()}", ctx.admin)
+          refute_received %Phoenix.Socket.Broadcast{event: "disconnect"}
+          result
+        end)
+      end
+
+      rename.({:error, :rolled_back})
+      refute_received %Phoenix.Socket.Broadcast{event: "disconnect"}
+      rename.({:ok, :committed})
+      assert_received %Phoenix.Socket.Broadcast{event: "disconnect"}
+    end
+
+    defp listen(user),
+      do: KilnCMSWeb.Endpoint.subscribe(KilnCMS.Accounts.SessionEviction.topic(user.id))
+  end
+
   describe "content list columns" do
     test "move on the field's site and type, deduped, and nowhere else", ctx do
       org = Accounts.default_org_id()

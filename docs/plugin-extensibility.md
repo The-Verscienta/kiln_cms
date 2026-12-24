@@ -803,6 +803,23 @@ What the core holds an adapter to:
   that is taken; `mix kiln.plugins.list` counts each plugin's backup
   destinations. A destination whose plugin was removed stays listed, and
   each backup records it failed until it is deleted or disabled.
+- **`backup_destinations/0`, `kind/0`, `label/0`, `fields/0` and
+  `supports/0` must answer at once** (#4043). Kiln asks every adapter at the
+  same time, each callback in a process of its own that is killed after a
+  second, once for each page, save or backup destination, and again after a
+  destination's files are sent, before anything there is deleted. So answer
+  from constants: no network, no disk, no call to a process that may be busy.
+  An answer that doesn't come in time, a crash or an answer of the wrong
+  shape is never read as "no":
+
+  | Missing | What Kiln does until it answers |
+  |---|---|
+  | `supports/0` | Backups are still sent, whole rather than resumed. Nothing there is listed, aborted or deleted, and the run and the Destinations tab say why |
+  | `fields/0` | Adding a destination, changing its settings or credentials and enabling it are refused. Renaming, disabling and turning pruning off still work |
+  | `label/0` | The kind is shown in its place |
+  | `kind/0`, or the plugin's `backup_destinations/0` (or an entry in it that is no adapter) | Nothing is sent to, pruned from or saved for this adapter's destinations: a backup tries again, then that destination fails. Every adapter registered after it may have the same kind, so its destinations aren't pruned either and, after a timeout, aren't sent to or saved |
+
+  An adapter without `supports/0` is one that supports nothing, as before.
 - **What `put/3` answers decides what Kiln does next** (`kiln_plugin`
   1.5). `:ok` once the whole file is stored. `{:ok, :already_present}` when
   the destination already holds this very file, same size and SHA-256, and

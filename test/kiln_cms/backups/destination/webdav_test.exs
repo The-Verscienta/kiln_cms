@@ -259,6 +259,105 @@ defmodule KilnCMS.Backups.Destination.WebdavTest do
       assert message =~ "differ only in Unicode composition"
       assert FakeWebdav.count(fake, :put) == 0
     end
+
+    # The parent of the accented folder, which answers by name (`Depth: 0`)
+    # but whose listing (`Depth: 1`) answers `response`.
+    defp unlistable(fake, response),
+      do: FakeWebdav.inject(fake, :propfind, response, path: @root, depth: 1, times: :infinity)
+
+    # #4040, as SFTP's #3766: another spelling may be there unseen.
+    test "a parent that can't be listed: refused with SFTP's advice, nothing made", %{
+      tmp_dir: dir
+    } do
+      ref = %{subdir: "db", name: @db}
+
+      for status <- [403, 405, 501] do
+        fake = fake()
+        FakeWebdav.mkdir(fake, "#{@root}/#{@nfd}")
+        unlistable(fake, {:status, status, []})
+        before = FakeWebdav.paths(fake)
+
+        for result <- [
+              Webdav.test(accented_config()),
+              Webdav.put(accented_config(), file!(dir, 10), []),
+              Webdav.list(accented_config()),
+              Webdav.get(accented_config(), ref, Path.join(dir, "back")),
+              Webdav.delete(accented_config(), ref)
+            ] do
+          assert {:error, {:permanent, message}} = result
+          assert message =~ ~s(no folder "Sauvegardes Société" spelled as Kiln stores it)
+          assert message =~ "let the account list that folder"
+          refute message =~ "SERVER-MESSAGE"
+        end
+
+        assert FakeWebdav.paths(fake) == before
+        assert Enum.all?([:mkcol, :put, :delete], &(FakeWebdav.count(fake, &1) == 0))
+      end
+    end
+
+    test "a parent that refuses to answer at all is one too", %{tmp_dir: dir} do
+      fake = fake()
+      FakeWebdav.inject(fake, :propfind, {:status, 403, []}, path: @root, times: :infinity)
+
+      assert {:error, {:permanent, message}} = Webdav.put(accented_config(), file!(dir, 10), [])
+      assert message =~ "let the account list that folder"
+      assert FakeWebdav.count(fake, :mkcol) == 0
+    end
+
+    test "a listing of another path makes nothing", %{tmp_dir: dir} do
+      elsewhere =
+        ~s(<d:multistatus xmlns:d="DAV:"><d:response><d:href>/other/</d:href><d:propstat>) <>
+          ~s(<d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop>) <>
+          ~s(<d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>)
+
+      fake = fake()
+      unlistable(fake, {:raw, 207, elsewhere})
+
+      assert {:error, {:permanent, message}} = Webdav.put(accented_config(), file!(dir, 10), [])
+      assert message =~ "the server's listing names other paths than the folder's"
+      assert FakeWebdav.count(fake, :mkcol) == 0
+    end
+
+    test "a file in the way under another spelling makes no folder beside it", %{tmp_dir: dir} do
+      fake = fake()
+      FakeWebdav.put_file(fake, "#{@root}/#{@nfd}", "a file")
+
+      assert {:error, {:permanent, message}} = Webdav.put(accented_config(), file!(dir, 10), [])
+      assert message =~ "is not a folder"
+      assert FakeWebdav.count(fake, :mkcol) == 0
+    end
+
+    test "a listing that can't be read makes nothing and may be retried", %{tmp_dir: dir} do
+      for response <- [{:raw, 207, "not xml"}, {:status, 404, []}] do
+        fake = fake()
+        unlistable(fake, response)
+
+        assert {:error, message} = Webdav.put(accented_config(), file!(dir, 10), [])
+        assert is_binary(message)
+        assert message =~ "let the account list that folder"
+        assert FakeWebdav.count(fake, :mkcol) == 0
+      end
+    end
+
+    test "a listing the server failed says so, and makes nothing", %{tmp_dir: dir} do
+      fake = fake()
+      unlistable(fake, {:status, 503, []})
+
+      assert {:error, message} = Webdav.put(accented_config(), file!(dir, 10), [])
+      assert message =~ ~s(looking for the folder "Sauvegardes Société": the server failed)
+      assert FakeWebdav.count(fake, :mkcol) == 0
+    end
+
+    test "a folder there as stored, and an ASCII one, need no listing", %{tmp_dir: dir} do
+      fake = fake()
+      FakeWebdav.mkdir(fake, "#{@root}/#{@nfc}")
+      unlistable(fake, {:status, 403, []})
+
+      assert Webdav.put(accented_config(), file!(dir, 10), []) == :ok
+      assert put(file!(dir, 10)) == :ok
+      assert FakeWebdav.file(fake, "#{@root}/#{@nfc}/db/#{@db}")
+      assert FakeWebdav.file(fake, "#{@base}/db/#{@db}")
+    end
   end
 
   describe "put/3" do

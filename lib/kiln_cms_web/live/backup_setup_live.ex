@@ -649,11 +649,21 @@ defmodule KilnCMSWeb.BackupSetupLive do
     end
   end
 
-  # `Setup.read_input/3`, shared with the Overview's backup line (#3847).
+  # `Setup.read_input/3`, shared with the Overview's backup line (#3847), and
+  # the kinds of destination this page links to.
   defp reader(user) do
     status_reader = status_reader()
     encryption_reader = encryption_reader()
-    fn -> Setup.read_input(user, status_reader, encryption_reader) end
+    locale = Gettext.get_locale(KilnCMSWeb.Gettext)
+
+    fn ->
+      Gettext.put_locale(KilnCMSWeb.Gettext, locale)
+
+      user
+      |> Setup.read_input(status_reader, encryption_reader)
+      # Asks the plugins (#4043): here, never at render.
+      |> Map.put(:adapters, BackupDestinationsLive.offered_adapters())
+    end
   end
 
   defp poll(socket, %{in_flight: in_flight}) when not is_nil(in_flight) do
@@ -1022,7 +1032,7 @@ defmodule KilnCMSWeb.BackupSetupLive do
   defp destination_panel(assigns) do
     assigns =
       assigns
-      |> assign(:adapters, BackupDestinationsLive.offered_adapters())
+      |> assign(:adapters, assigns.data.adapters)
       |> assign(:enabled, enabled_rows(assigns.data.destinations))
 
     ~H"""
