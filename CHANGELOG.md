@@ -122,7 +122,7 @@ Every summary line below that was shortened links to its own entry there.
   ([#3992](https://github.com/The-Verscienta/kiln_cms/issues/3992) · [long form](docs/changelog/unreleased.md#billing-sweep-unreadable-credentials))
 - **An old mail job canceled just as its node was lost can no longer run again and be recorded as completed.**
   It is canceled again, so the unsent mail stays listed.
-  ([#3888](https://github.com/The-Verscienta/kiln_cms/issues/3888) · [long form](docs/changelog/unreleased.md#legacy-notification-mail-args-removed))
+  ([#3888](https://github.com/The-Verscienta/kiln_cms/issues/3888) · [long form](docs/changelog/unreleased.md#canceled-mail-job-stays-canceled))
 
 ## [1.18.1] - 2026-12-23
 

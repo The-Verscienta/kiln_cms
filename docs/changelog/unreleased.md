@@ -66,7 +66,6 @@ carries the reasoning.
 
 - **Workflow and task mail jobs in the pre-1.11 shape are no longer read (#3888).** Since 1.11 (#3019) these jobs carry ids, and the worker reads the recipient, title and names when it sends. Until now the workers still read the older shape, which carried the address, title, actor name and excerpt or note. This finishes what #3445 did for form mail and automation in 1.16.0.
   - **The job.** It is canceled with the reason "queued by a release before 1.11", and those keys are dropped from its row. They stay registered in `KilnCMS.Jobs.PrivateArgs`, so the daily scrub and the Sentry filter still cover rows that hold them.
-  - **A canceled job stays canceled.** The keys are dropped before Oban records the cancel. If the node was lost in between, the job ran again without its data and was completed, so the unsent mail left no trace. The cancel now also marks the row `"unsent": true`, and a run that finds the marker cancels again. This covers form notification and autoresponder jobs too.
   - **Where it is listed.** Marked jobs appear on `/editor/site-mail` as well as `/editor/mail`, badged "not sent". Form mail jobs already canceled by 1.16.0 to 1.18.1 have no marker, so they stay on `/editor/mail` only.
   - Upgrade path: [upgrade note](#legacy-notification-mail-args-removed-upgrade).
 
@@ -102,3 +101,7 @@ carries the reasoning.
   - **Still silent** when billing was never set up, was disconnected, or has one secret stored and the other never entered.
   - **A blank source has its own message.** A variable or file holding only whitespace reads "the configured source exists but is empty", also on the billing page, instead of "no key has been generated yet".
   - No migration and no new setting. What to do for each reason: [When the reconcile cannot read its credentials](../memberships.md#when-the-reconcile-cannot-read-its-credentials).
+
+<a id="canceled-mail-job-stays-canceled"></a>
+
+- **A canceled old mail job stays canceled (#3888).** A mail job in an old shape is canceled, and its private keys are dropped before Oban records the cancel. If the node was lost in between, the job ran again without its data and was completed, so the unsent mail left no trace. The cancel now also marks the row `"unsent": true`, and a run that finds the marker cancels again. This covers form notification and autoresponder jobs too.
