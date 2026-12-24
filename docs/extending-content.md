@@ -471,7 +471,8 @@ UI" workflow, scoped to fields.
   list on that site. A saved view that names no type (saved where the list has
   only one) moves too, unless another field of the site has the old name.
   A dynamic type's slug, path alias and SEO patterns and its title template
-  move as well (#3902):
+  move as well (#3902), and so do other fields' formulas, copied defaults and
+  selections, on any type (#4027):
   [Patterns follow a rename](#patterns-follow-a-rename). A delete leaves grants as they are: an entry for a field that no
   longer exists grants nothing until a field of that name is defined again.
 - **References are edges too**: a `:reference` value is stored as a snapshot
@@ -621,8 +622,8 @@ by themselves:
 | You see | Meaning |
 | --- | --- |
 | *The stored values could not be checked, so nothing was changed. The server log says why.* | Kiln couldn't tell what would be lost, so it refuses, and there is no way to confirm past it. The log line contains `could not sync`. Usual causes: a plugin's field type failed on a value, the content type or parent field can't be found, or the change passed the ten-minute limit. |
-| *Couldn't save the field: the permissions, saved views, list columns and patterns that name it couldn't be updated, so nothing was changed. The server log says why.* | You renamed the field, and what names it couldn't follow. The log line contains `could not move the grants`. Try again; if it fails again, the log names the cause. |
-| *Someone else changed this field while you were editing it, so nothing was changed. …* | The field was changed or deleted since you opened it. Open it again. |
+| *Couldn't save the field: the permissions, saved views, list columns, patterns and other fields that name it couldn't be updated, so nothing was changed. The server log says why.* | You renamed the field, and what names it couldn't follow. The log line contains `could not move the grants`. Try again; if it fails again, the log names the cause. |
+| *Someone else changed this field while you were editing it, so nothing was changed. …* | The field was changed or deleted since you opened it, or renaming another field changed the formula, default or selection you edited. Open it again. |
 | *The change stopped before it finished. Check the field's type in the list, then try again.* | The server stopped the work, for example in a restart. The change was either made in full or not at all. |
 | *A field's type is being changed. Wait until that is done, then try again.* | You used another control on the page during the change. |
 | `can't be changed: the field holds unique values, and 1 value would be shared by several records as the new type. Make them distinct first` | The field is unique, and two values become the same (`05` and `5` as integers). Edit one of them first. |
@@ -667,7 +668,7 @@ alias KilnCMS.CMS.Errors.FieldValuesWouldBeLost
   added since you looked.
 - **`FieldValuesNotSynced`** means the values couldn't be reached or converted.
   With `subject: :references` (a rename only), it was the grants, saved views,
-  list columns or patterns naming the field that couldn't be moved.
+  list columns, patterns or other fields naming the field that couldn't be moved.
   No limit gets past it. `Ash.Error.Changes.StaleRecord` means the field changed
   since you read it: read it again.
 - **Inside your own transaction**, the change has that transaction's time limit,
@@ -744,26 +745,66 @@ Without it the update is refused and nothing is written.
 
 ### Patterns follow a rename
 
-On a **dynamic type**, renaming a field rewrites the type's patterns with it
-(#3902). Renaming `town` to `city` changes:
+Renaming a top-level field also changes the patterns and the other fields that
+name it. Renaming `town` to `city` changes:
 
 | Where | Before | After |
 | --- | --- | --- |
-| Slug, path alias, SEO title and SEO description patterns | `[field:town]`, `[field:town.label]` | `[field:city]`, `[field:city.label]` |
-| Title template | `{{ field.town }}`, `{{ town }}` | `{{ field.city }}`, `{{ city }}` |
+| Slug, path alias, SEO title and SEO description patterns of a dynamic type (#3902) | `[field:town]`, `[field:town.label]` | `[field:city]`, `[field:city.label]` |
+| Title template of a dynamic type (#3902) | `{{ field.town }}`, `{{ town }}` | `{{ field.city }}`, `{{ city }}` |
+| Formulas of the same type's computed fields (#4027) | `{{ upcase(town) }}` | `{{ upcase(city) }}` |
+| **Field to copy**, where another field of the same type defaults to a copy (#4027) | `town` | `city` |
+| Conditions on the field in the [selection](#limit-what-can-be-picked) of any reference field on the site (#4027) | `"fields": {"town": "Bath"}` | `"fields": {"city": "Bath"}` |
 
-Only whole names match, so `[field:town2]` stays. The patterns give what they
-gave before, so no slug, path alias or title is regenerated.
+The last three rows apply to dynamic and compiled types alike.
 
-- **A pattern that gets too long refuses the rename.** A longer name can push a
-  pattern past its length limit. The error on the name says which pattern:
+Only whole names match, so `[field:town2]` stays. Patterns and formulas give
+what they gave before, so no slug, path alias, title or computed value is
+regenerated.
+
+- **A pattern or formula that gets too long refuses the rename.** A longer name
+  can push it past its length limit (2,000 characters for a formula). Nothing is
+  changed. The error on the name says which pattern, or which field's formula:
   shorten it, or choose a shorter name.
 - **A compiled type's patterns are code.** A rename can't edit the
   `use KilnCMS.CMS.Content` line. Change it yourself, in the release that goes
   with the rename; until then the old token expands to nothing.
-- **Not rewritten:** a computed field's formula, a default that copies another
-  field, and a reference field's selection filters. Update them after the
-  rename.
+- **Safety fields don't follow.** If the field is ticked by name under
+  **Content model → Safety fields**, tick it again after the rename.
+- **Copying a private field.** A public field's copied default doesn't follow
+  onto a private field.
+- **Earlier renames aren't repaired.** If a field was renamed before the release
+  that moves a reference, correct that reference by hand.
+
+**Forms that were open during the rename.** A form opened before the rename
+still shows the old name. Kiln refuses to save it, and closes it, if you:
+
+- edited a pattern, formula, copied default or selection that already named the
+  field; or
+- renamed the same field again.
+
+The page says *Someone else changed this content type while you were editing it,
+so nothing was changed. Open it again to see how it is now.* (on the Fields page,
+*this field*). You get the same message if another admin changed the setting you
+edited. An edit that still names the old field can show an error on that
+setting instead, saying the field doesn't exist. So does any save of an old form
+for a field that copies the renamed one. In each case, open the form again.
+
+Other edits, such as the label, still save and keep the new name.
+
+**What this doesn't catch:** an old form in which you name the old field for the
+first time, for example in a formula that didn't use it before. It can save, and
+the old name then reads as empty. Correct it by hand.
+
+**From code**, `CMS.update_type_definition/3` and `CMS.update_field_definition/3`
+return `Ash.Error.Changes.StaleRecord` when the struct you pass is out of date in
+one of these settings and the call changes that setting. Read the record again
+and retry:
+
+| Function | Settings compared |
+| --- | --- |
+| `update_type_definition` | `slug_pattern`, `alias_pattern`, `title_template`, `seo_title_pattern`, `seo_description_pattern` |
+| `update_field_definition` | `name`, `compute`, `default_field`, `selection` |
 
 ### What a save meets while a field changes
 

@@ -352,4 +352,103 @@ defmodule KilnCMSWeb.TypeDefinitionLiveTest do
     assert CMS.get_type_definition!(definition.id, actor: admin).title_template ==
              "Town: {{ field.city }}"
   end
+
+  # #4027: a field rename rewrites the type's patterns, so a form opened before
+  # it holds the old name.
+  describe "a type changed while its form is open" do
+    @stale "Someone else changed this content type while you were editing it"
+
+    setup %{conn: conn} do
+      admin = authed_user(:admin)
+
+      type =
+        CMS.create_type_definition!(
+          %{
+            name: "open#{System.unique_integer([:positive])}",
+            label: "Open",
+            slug_pattern: "[title]-[field:town]"
+          },
+          actor: admin
+        )
+
+      field =
+        CMS.create_field_definition!(
+          %{type_definition_id: type.id, name: "town", label: "Town", field_type: :string},
+          actor: admin
+        )
+
+      {:ok, lv, _html} = conn |> log_in(admin) |> live(~p"/editor/types")
+      lv |> element("#type-#{type.id} button[phx-click=edit]") |> render_click()
+      %{admin: admin, lv: lv, type: type, field: field, form: "#edit-type-#{type.id}"}
+    end
+
+    test "an edited pattern is refused, the form closes and the page says so", ctx do
+      CMS.update_field_definition!(ctx.field, %{name: "city"}, actor: ctx.admin)
+
+      html =
+        ctx.lv
+        |> form(ctx.form, type_definition: %{slug_pattern: "[field:town]-[title]"})
+        |> render_submit()
+
+      assert html =~ @stale
+      refute has_element?(ctx.lv, ctx.form)
+      assert slug_pattern(ctx) == "[title]-[field:city]"
+
+      # Opened again, it shows what the rename stored.
+      ctx.lv |> element("#type-#{ctx.type.id} button[phx-click=edit]") |> render_click()
+      assert ctx.lv |> element(ctx.form) |> render() =~ "[title]-[field:city]"
+    end
+
+    test "an edit of the label alone still saves, and leaves the pattern", ctx do
+      CMS.update_field_definition!(ctx.field, %{name: "city"}, actor: ctx.admin)
+
+      html = ctx.lv |> form(ctx.form, type_definition: %{label: "Relabeled"}) |> render_submit()
+
+      assert html =~ "Saved."
+      assert CMS.get_type_definition!(ctx.type.id, actor: ctx.admin).label == "Relabeled"
+      assert slug_pattern(ctx) == "[title]-[field:city]"
+    end
+
+    test "a second submit of a saved form is ignored", ctx do
+      params = %{"type_definition" => %{"label" => "Once"}}
+      assert render_submit(ctx.lv, "save_edit", params) =~ "Saved."
+      render_submit(ctx.lv, "save_edit", %{"type_definition" => %{"label" => "Twice"}})
+      render_change(ctx.lv, "validate_edit", params)
+
+      refute has_element?(ctx.lv, ctx.form)
+      assert CMS.get_type_definition!(ctx.type.id, actor: ctx.admin).label == "Once"
+    end
+
+    defp slug_pattern(ctx),
+      do: CMS.get_type_definition!(ctx.type.id, actor: ctx.admin).slug_pattern
+  end
+
+  test "a refused restore shows the list as it is now", %{conn: conn} do
+    admin = authed_user(:admin)
+
+    definition =
+      CMS.create_type_definition!(
+        %{name: "back#{System.unique_integer([:positive])}", label: "Back"},
+        actor: admin
+      )
+
+    CMS.destroy_type_definition!(definition, actor: admin)
+    {:ok, lv, _html} = conn |> log_in(admin) |> live(~p"/editor/types")
+    assert has_element?(lv, "#archived-type-#{definition.id}")
+
+    # Another admin gets there first.
+    archived =
+      [actor: admin]
+      |> CMS.list_archived_type_definitions!()
+      |> Enum.find(&(&1.id == definition.id))
+
+    CMS.restore_type_definition!(archived, actor: admin)
+
+    html =
+      lv |> element("#archived-type-#{definition.id} button[phx-click=restore]") |> render_click()
+
+    assert html =~ "Couldn&#39;t restore that content type."
+    refute has_element?(lv, "#archived-type-#{definition.id}")
+    assert has_element?(lv, "#type-#{definition.id}")
+  end
 end

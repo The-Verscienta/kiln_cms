@@ -320,6 +320,12 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
 
   def handle_event("cancel_edit", _params, socket), do: {:noreply, assign(socket, :edit, nil)}
 
+  # The form is already closed: the second submit of a double click, or a
+  # change event that was on its way when the first one saved.
+  def handle_event(event, _params, %{assigns: %{edit: nil}} = socket)
+      when event in ["validate_edit", "save_edit"],
+      do: {:noreply, socket}
+
   def handle_event("validate_edit", %{"field_definition" => params}, socket)
       when is_map(params) do
     params = params |> apply_kind() |> drop_default_on_type_change(socket.assigns.edit.form)
@@ -838,10 +844,32 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
   end
 
   defp saved(socket, owner, {:error, form}) do
+    if stale?(save_errors(form)) do
+      close_stale_form(socket, owner)
+    else
+      socket
+      |> put_open_form(owner, form)
+      |> flash_layout_not_kept(form)
+      |> flash_values_not_synced(form)
+    end
+  end
+
+  # The form was read from a definition that is no longer stored so (another
+  # admin's save, or a rename that moved the formula, default or selection it
+  # edits: `Changes.AttributesUnchangedSinceRead`), and no save of it can go
+  # through.
+  defp stale?(errors), do: Enum.any?(errors, &match?(%Ash.Error.Changes.StaleRecord{}, &1))
+
+  defp close_stale_form(socket, owner) do
     socket
-    |> put_open_form(owner, form)
-    |> flash_layout_not_kept(form)
-    |> flash_values_not_synced(form)
+    |> assign(owner, nil)
+    |> load_definitions()
+    |> put_flash(
+      :error,
+      gettext(
+        "Someone else changed this field while you were editing it, so nothing was changed. Open it again to see how it is now."
+      )
+    )
   end
 
   defp put_open_form(socket, :edit, form),
@@ -891,19 +919,8 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
             running?: false
         })
 
-      # The form was read from a definition that is no longer stored so, and no
-      # save of it can go through.
-      Enum.any?(errors, &match?(%Ash.Error.Changes.StaleRecord{}, &1)) ->
-        socket
-        |> assign(:retype, nil)
-        |> assign(retype.owner, nil)
-        |> load_definitions()
-        |> put_flash(
-          :error,
-          gettext(
-            "Someone else changed this field while you were editing it, so nothing was changed. Open it again to see how it is now."
-          )
-        )
+      stale?(errors) ->
+        socket |> assign(:retype, nil) |> close_stale_form(retype.owner)
 
       references_not_moved?(errors) ->
         socket
@@ -1043,7 +1060,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
   defp references_not_moved_message,
     do:
       gettext(
-        "Couldn't save the field: the permissions, saved views, list columns and patterns that name it couldn't be updated, so nothing was changed. The server log says why."
+        "Couldn't save the field: the permissions, saved views, list columns, patterns and other fields that name it couldn't be updated, so nothing was changed. The server log says why."
       )
 
   defp values_not_synced?(errors) when is_list(errors),

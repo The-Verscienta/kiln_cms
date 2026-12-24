@@ -1,10 +1,11 @@
 defmodule KilnCMS.CMS.Changes.RenameFieldReferences do
   @moduledoc """
   Moves what names a custom field by its key to the field's new name when it
-  is renamed (#3374, #3902): the per-field **grants**, the content list's
-  **saved views** and its **columns**, and the **patterns** of the field's
-  dynamic type. `Changes.SyncFieldValues` moves the stored values; this moves
-  the rules about them.
+  is renamed (#3374, #3902, #4027): the per-field **grants**, the content
+  list's **saved views** and its **columns**, the **patterns** of the field's
+  dynamic type, and the **other fields** that name it in a formula, a copied
+  default or a selection. `Changes.SyncFieldValues` moves the stored values;
+  this moves the rules about them.
 
   Left alone, a rename quietly changes who may do what. A grant entry names
   `custom_fields.<name>`, so after a rename it names a field that no longer
@@ -20,7 +21,9 @@ defmodule KilnCMS.CMS.Changes.RenameFieldReferences do
       (`User.content_list_columns`) silently drops off
       (`KilnCMS.CMS.ListFields.resolve_columns/2`);
     * a token of the type's slug, alias or SEO pattern (`[field:<name>]`), or a
-      reference in its title template, expands to nothing.
+      reference in its title template, expands to nothing;
+    * a computed field's formula reads it as blank, a default that copies it
+      copies nothing, and a reference field's condition on it stops narrowing.
 
   ## What moves
 
@@ -72,8 +75,30 @@ defmodule KilnCMS.CMS.Changes.RenameFieldReferences do
   `name` saying which. A compiled type's patterns are code, in its `use` line:
   they are changed there, in the release that goes with the rename.
 
-  Not moved: a formula (`compute`), a "copy of" default (`default_field`) and a
-  reference field's `selection` that name the field.
+  A renamed top-level field's name also moves in the site's **other field
+  definitions**, of a compiled type as of a dynamic one:
+
+    * every reference in the formula (`compute`) of a computed field of the
+      same type (`KilnCMS.CMS.Computed.rename_reference/3`). A longer name that
+      pushes a formula past `Computed.max_length/0` refuses the rename, with an
+      error on `name` saying whose;
+    * the `default_field` of a field of the same type whose default is a copy
+      of the renamed one. One exception: a public field's default does not
+      follow onto a private field, which `Validations.DefaultSource` refuses.
+      It keeps the old name and copies nothing;
+    * the condition on the field in the `selection` of any reference field of
+      the site, under the renamed field's type. Where the selection already
+      has a condition under the new name, the moved one wins.
+
+  Not moved: the names in a site's safety fields
+  (`KilnCMS.CMS.SiteSafetyFields`), and what code or an API client names.
+  A sub-field, item type or link field is named by none of the three above, so
+  its rename moves none of them.
+
+  A form opened before the rename still holds the old name.
+  `Changes.AttributesUnchangedSinceRead` refuses its save when it edits a
+  pattern, formula, default or selection the rename has moved. It does not
+  refuse one that names the old field for the first time.
 
   An archived dynamic type's field moves all of them like any other: its
   values move too, and `:restore` brings the type back as it was. A field of a
@@ -109,7 +134,10 @@ defmodule KilnCMS.CMS.Changes.RenameFieldReferences do
     * going through `TypeDefinition`'s `:update` would judge patterns nobody
       edited and queue a title sweep and a second SEO sweep. The definition's
       own write already drops the cached type registry and re-fires the type
-      once it commits (`Changes.BustTypeRegistry`).
+      once it commits (`Changes.BustTypeRegistry`);
+    * going through `FieldDefinition`'s `:update` for each field that names the
+      renamed one would run every validation on it, so a field with older,
+      unrelated drift would refuse the rename.
 
   Only the rows that hold what moves are read, and they are read
   `FOR NO KEY UPDATE`: a grant list for the type that holds the moved entry
@@ -119,10 +147,15 @@ defmodule KilnCMS.CMS.Changes.RenameFieldReferences do
   held until the definition commits, through the value rewrite. The one type
   row comes first, as it can refuse the rename. A field-sync import that also
   writes the type takes that row before the field's, so the two can deadlock:
-  Postgres refuses one, and nothing is half done. Then users, in one statement
-  for their grants and columns, then memberships: the order `KilnCMS.Accounts.AccountLock` sets for account rows. Rows are
-  rewritten in Elixir and written back by id; a row nothing in moves is not
-  written. `NO KEY` so that inserts referencing a locked account (its
+  Postgres refuses one, and nothing is half done. Then the other field
+  definitions, which can refuse too, in id order. Those of other types are
+  among them, for their selections. A field-sync import locks its own set of
+  definitions in its own order, and two renames whose formulas read each
+  other's field lock each other's row, so either pair can deadlock the same
+  way. Then users, in one statement for their grants and columns, then
+  memberships: the order `KilnCMS.Accounts.AccountLock` sets for account rows.
+  Rows are rewritten in Elixir and written back by id; a row nothing in moves
+  is not written. `NO KEY` so that inserts referencing a locked account (its
   tokens, its audit events) do not wait for the rename. Timestamps are left
   alone, as the value sync leaves them.
 
@@ -281,9 +314,11 @@ defmodule KilnCMS.CMS.Changes.RenameFieldReferences do
   defp apply_plan(plan, definition, from) do
     org = Ecto.UUID.dump!(definition.org_id)
 
-    # The type row first: it can refuse. Users, then memberships: the order every account path takes its locks
-    # in (`KilnCMS.Accounts.AccountLock`); a role is no account row.
+    # The type row and the other definitions first: they can refuse. Users, then
+    # memberships: the order every account path takes its locks in
+    # (`KilnCMS.Accounts.AccountLock`); a role is no account row.
     with :ok <- rewrite_patterns(org, definition, plan),
+         :ok <- rewrite_definitions(org, definition, plan),
          :ok <- rewrite_users(definition.org_id, org, plan),
          :ok <- rewrite_grants(:roles, org, plan),
          :ok <- rewrite_grants(:memberships, org, plan),
@@ -551,6 +586,132 @@ defmodule KilnCMS.CMS.Changes.RenameFieldReferences do
   defp pattern_label(:seo_title_pattern), do: gettext("SEO title pattern")
   defp pattern_label(:seo_description_pattern), do: gettext("SEO description pattern")
   defp pattern_label(:title_template), do: gettext("title template")
+
+  # --- the other field definitions --------------------------------------------
+
+  # `$3`/`$4` are the renamed field's owner (one of them NULL), `$5` its type
+  # key and `$6` the old name. The two flags say which of the row's own settings
+  # can name the field: a row of another type is matched by its selection alone,
+  # and its formula and default mean that type's field of the same name.
+  #
+  # Whether the renamed field is private is read from its row, which this write
+  # has updated: the struct holds what the caller read of a setting the write
+  # does not change.
+  @names_in_formula """
+  ((type_definition_id = $3 OR content_type = $4)
+   AND field_type = 'computed' AND position($6::text IN compute) > 0)
+  """
+
+  @copies_field """
+  ((type_definition_id = $3 OR content_type = $4)
+   AND default_source = 'copy_of' AND default_field = $6::text
+   AND (private OR NOT (SELECT f.private FROM field_definitions f WHERE f.id = $2)))
+  """
+
+  @select_definitions """
+  SELECT id, label, compute, default_field, selection,
+         COALESCE(#{@names_in_formula}, false), COALESCE(#{@copies_field}, false)
+    FROM field_definitions
+   WHERE org_id = $1 AND id <> $2
+     AND (#{@names_in_formula} OR #{@copies_field}
+          OR (selection -> 'by_type' -> $5::text -> 'fields') ? $6::text)
+   ORDER BY id FOR NO KEY UPDATE
+  """
+
+  # Only a top-level field is named by another definition.
+  defp rewrite_definitions(_org, _definition, %{view: nil}), do: :ok
+
+  defp rewrite_definitions(org, definition, %{type: type, view: {from, to}}) do
+    params = [
+      org,
+      Ecto.UUID.dump!(definition.id),
+      definition.type_definition_id && Ecto.UUID.dump!(definition.type_definition_id),
+      definition.content_type && to_string(definition.content_type),
+      type,
+      from
+    ]
+
+    with {:ok, %{rows: rows}} <- Repo.query(@select_definitions, params),
+         :ok <- formulas_fit(rows, from, to) do
+      write_changed(
+        rows,
+        &rewrite_definition(&1, type, from, to),
+        fn id, [_label, compute, default_field, selection, _formula?, _copies?] ->
+          Repo.query(
+            "UPDATE field_definitions SET compute = $2, default_field = $3, selection = $4 " <>
+              "WHERE id = $1",
+            [id, compute, default_field, selection]
+          )
+        end
+      )
+    end
+  end
+
+  defp rewrite_definition(
+         [label, compute, default_field, selection, formula?, copies?],
+         type,
+         from,
+         to
+       ) do
+    [
+      label,
+      if(formula?, do: Computed.rename_reference(compute, from, to), else: compute),
+      if(copies?, do: to, else: default_field),
+      rewrite_selection(selection, type, from, to),
+      formula?,
+      copies?
+    ]
+  end
+
+  @doc false
+  # A reference field's `selection` with its condition on `type`'s field `from`
+  # moved to `to`. The moved condition wins a clash: it is the one on a field
+  # that exists. A map of any other shape is left as it is.
+  @spec rewrite_selection(term(), String.t(), String.t(), String.t()) :: term()
+  def rewrite_selection(
+        %{"by_type" => %{} = by_type} = selection,
+        type,
+        from,
+        to
+      ) do
+    case by_type do
+      %{^type => %{"fields" => %{^from => condition} = fields} = entry} ->
+        moved = fields |> Map.delete(from) |> Map.put(to, condition)
+        %{selection | "by_type" => %{by_type | type => %{entry | "fields" => moved}}}
+
+      _unnamed ->
+        selection
+    end
+  end
+
+  def rewrite_selection(selection, _type, _from, _to), do: selection
+
+  # Counted as the parser counts, without the spaces around the formula. A
+  # formula the rename does not lengthen is not judged here.
+  defp formulas_fit(rows, from, to) do
+    Enum.find_value(rows, :ok, fn [_id, label, compute, _default, _selection, formula?, _copies?] ->
+      if formula? and overflows?(compute, from, to), do: {:error, formula_too_long(label)}
+    end)
+  end
+
+  defp overflows?(compute, from, to) do
+    moved = compute |> Computed.rename_reference(from, to) |> trimmed_length()
+    moved > trimmed_length(compute) and moved > Computed.max_length()
+  end
+
+  defp trimmed_length(formula), do: formula |> String.trim() |> String.length()
+
+  defp formula_too_long(label) do
+    InvalidAttribute.exception(
+      field: :name,
+      message:
+        gettext(
+          "is too long for the formula of %{field}, which names this field and can hold at most %{count} characters. Choose a shorter name, or shorten the formula first.",
+          field: label,
+          count: Computed.max_length()
+        )
+    )
+  end
 
   # --- saved views ------------------------------------------------------------
 
