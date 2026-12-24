@@ -2823,9 +2823,14 @@ creates an account and grants a site tier.
   the site, always at `:viewer`. An existing legacy account above viewer is
   carried by the default site's provider onto a membership at its standing
   tier, never queued, judged on the account as re-read under its lock, and
-  refused `:access_elsewhere` by any other site's. Left open, tracked as
-  #3180: a custom role on a swallowed invitation or a kept add is silently not
-  applied. Because accepting can now raise, a pending
+  refused `:access_elsewhere` by any other site's. A custom role on a swallowed
+  invitation or a kept add is not applied, and is reported (#3180): applying it
+  could narrow a member an invitation must not lower. `Invitations.honour/4`
+  returns `custom_role_dropped?`, the accept page says so without naming the
+  role, and `invitation_accepted` carries `custom_role: "not_applied"` in the
+  invited site's log. The inviter gets no notice: an administrator who meant to
+  restrict someone with an invitation has to read the log or the Team page.
+  Because accepting can now raise, a pending
   invitation would otherwise outlive a demotion: `OrgMembership` `:update`
   (when it changes `role` or `role_id`) and `:destroy` delete the pending
   invitation for the member's address on the membership's own site

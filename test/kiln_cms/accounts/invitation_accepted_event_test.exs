@@ -65,6 +65,13 @@ defmodule KilnCMS.Accounts.InvitationAcceptedEventTest do
   defp accept_existing(token),
     do: Accounts.accept_invitation_for_existing_account(token, authorize?: false)
 
+  defp custom_role!(admin, site),
+    do:
+      Accounts.create_role!(
+        %{name: "Desk #{System.unique_integer([:positive])}", org_id: site.id},
+        actor: admin
+      )
+
   defp password_attrs(token),
     do: %{token: token, password: @password, password_confirmation: @password}
 
@@ -119,6 +126,103 @@ defmodule KilnCMS.Accounts.InvitationAcceptedEventTest do
       assert event.actor_id == owner.id
       # The only record of it: no role changed.
       refute Enum.any?(events(site.id, :role_granted), &(&1.target_id == owner.id))
+    end
+
+    test "a custom role that was not applied is on the record, and the member is untouched (#3180)",
+         %{site: site, admin: admin} do
+      role = custom_role!(admin, site)
+
+      # A lower tier, and the tier already held.
+      for {invited, held} <- [{:viewer, :editor}, {:editor, :editor}] do
+        {invitation, token} = invite!(admin, site, %{role: invited, role_id: role.id})
+        owner = user(:viewer, %{email: to_string(invitation.email)})
+        row = member!(owner, site.id, held)
+
+        assert {:ok, %{outcome: :already_member, role: ^held, custom_role_dropped?: true}} =
+                 accept_existing(token)
+
+        assert [event] = Enum.filter(accepted(site.id), &(&1.actor_id == owner.id))
+
+        # That one was dropped, never which: the name is the site's own label.
+        assert event.metadata == %{
+                 "outcome" => "already_member",
+                 "role" => Atom.to_string(held),
+                 "via" => "link",
+                 "custom_role" => "not_applied"
+               }
+
+        after_row = Accounts.get_org_membership!(owner.id, site.id, authorize?: false)
+        assert after_row.role_id == nil
+        assert after_row.updated_at == row.updated_at
+      end
+    end
+
+    test "one dropped for a member below the invited tier is reported too (#3180)",
+         %{site: site, admin: admin} do
+      # A sender who is no longer a platform admin raises nobody (#2451).
+      sender = user(:admin)
+      role = custom_role!(admin, site)
+      {invitation, token} = invite!(sender, site, %{role: :editor, role_id: role.id})
+      owner = user(:viewer, %{email: to_string(invitation.email)})
+      member!(owner, site.id, :viewer)
+      Ash.Seed.update!(sender, %{role: :viewer})
+
+      assert {:ok, %{outcome: :already_member, role: :viewer, custom_role_dropped?: true}} =
+               accept_existing(token)
+
+      assert [%{metadata: %{"role" => "viewer", "custom_role" => "not_applied"}}] =
+               accepted(site.id)
+
+      assert Accounts.get_org_membership!(owner.id, site.id, authorize?: false).role_id == nil
+    end
+
+    test "a custom role the member already holds is not reported as dropped (#3180)",
+         %{site: site, admin: admin} do
+      role = custom_role!(admin, site)
+      {invitation, token} = invite!(admin, site, %{role: :editor, role_id: role.id})
+      owner = user(:viewer, %{email: to_string(invitation.email)})
+      owner |> member!(site.id, :editor) |> Ash.Seed.update!(%{role_id: role.id})
+
+      assert {:ok, %{outcome: :already_member, custom_role_dropped?: false}} =
+               accept_existing(token)
+
+      assert [%{metadata: metadata}] = accepted(site.id)
+      refute Map.has_key?(metadata, "custom_role")
+    end
+
+    test "a different custom role than the member's is, and theirs stays (#3180)",
+         %{site: site, admin: admin} do
+      held = custom_role!(admin, site)
+      invited = custom_role!(admin, site)
+      {invitation, token} = invite!(admin, site, %{role: :editor, role_id: invited.id})
+      owner = user(:viewer, %{email: to_string(invitation.email)})
+      owner |> member!(site.id, :editor) |> Ash.Seed.update!(%{role_id: held.id})
+
+      assert {:ok, %{outcome: :already_member, custom_role_dropped?: true}} =
+               accept_existing(token)
+
+      assert [%{metadata: %{"custom_role" => "not_applied"}}] = accepted(site.id)
+
+      assert Accounts.get_org_membership!(owner.id, site.id, authorize?: false).role_id ==
+               held.id
+    end
+
+    test "a custom role that was applied, by a join or a raise, is not reported (#3180)",
+         %{site: site, admin: admin} do
+      role = custom_role!(admin, site)
+
+      for {held, outcome} <- [{nil, :joined}, {:viewer, :raised}] do
+        {invitation, token} = invite!(admin, site, %{role: :editor, role_id: role.id})
+        owner = user(:viewer, %{email: to_string(invitation.email)})
+        if held, do: member!(owner, site.id, held)
+
+        assert {:ok, %{outcome: ^outcome, custom_role_dropped?: false}} = accept_existing(token)
+
+        assert Accounts.get_org_membership!(owner.id, site.id, authorize?: false).role_id ==
+                 role.id
+      end
+
+      refute Enum.any?(accepted(site.id), &Map.has_key?(&1.metadata, "custom_role"))
     end
 
     test "a made-up, expired, revoked or used link, or a withdrawn admin invitation, records nothing more",
