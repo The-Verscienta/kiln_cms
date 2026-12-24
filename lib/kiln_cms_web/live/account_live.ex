@@ -219,6 +219,17 @@ defmodule KilnCMSWeb.AccountLive do
       {:error, reason} when reason in [:not_pending, :erased, :restore_held, :not_found] ->
         {:noreply, assign(socket, :confirm_first?, false)}
 
+      {:error, :closed} ->
+        {:noreply,
+         socket
+         |> assign(:confirm_first?, false)
+         |> put_flash(
+           :error,
+           gettext(
+             "Registration is closed on the site you signed up on, so your email address can't be confirmed. Ask an administrator of the site for an invitation."
+           )
+         )}
+
       {:error, :throttled} ->
         {:noreply,
          put_flash(
@@ -276,7 +287,7 @@ defmodule KilnCMSWeb.AccountLive do
          socket
          |> assign(:registrations, registrations)
          |> assign(:confirm_first?, confirm_first?(user, registrations))
-         |> put_flash(:error, gettext("That registration can't go back on the waiting list."))}
+         |> put_flash(:error, requeue_refused_message(error))}
     end
   end
 
@@ -349,6 +360,18 @@ defmodule KilnCMSWeb.AccountLive do
 
   defp newsletter_line(_subscriber),
     do: gettext("You're not receiving the newsletter.")
+
+  defp requeue_refused_message({:error, error}) do
+    if RegistrationRefused.reason(error) == :closed,
+      do:
+        gettext(
+          "Registration is closed on that site, so nobody is being added to its waiting list."
+        ),
+      else: gettext("That registration can't go back on the waiting list.")
+  end
+
+  defp requeue_refused_message(_not_found),
+    do: gettext("That registration can't go back on the waiting list.")
 
   defp requeue_refusal({:error, error}),
     do: to_string(RegistrationRefused.reason(error) || "refused")

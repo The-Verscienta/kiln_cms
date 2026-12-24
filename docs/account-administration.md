@@ -516,7 +516,8 @@ a script on another site's pages can't use your session to invite people to
 yours. Site admins invite from [Registrations](#invite-someone-as-a-site-admin);
 the steps below are the platform admin's, on Team.
 
-Invitations work on an invite-only site (`:registration_enabled` false) too:
+Invitations work on an invite-only site (`:registration_enabled` false) too,
+and on a site that [closed registration](#close-registration-on-a-site):
 that is what they are for there.
 
 Why an invitation is not an account until it is accepted: [ADR 0050](decisions/0050-a-site-invitation-is-its-own-row-not-an-account-written-up-front.md).
@@ -1144,6 +1145,10 @@ two passwords that don't match, is still shown on the page, the same way for
 every address. If [human verification](human-verification.md) is on, the form
 may ask for a check first.
 
+None of this happens on a site that
+[closed registration](#close-registration-on-a-site): there the sign-up is
+refused, nothing is created and nobody is mailed.
+
 ## Approving registrations
 
 While open registration is on (`:registration_enabled`, the default), anyone
@@ -1152,6 +1157,8 @@ sign-ups wait for an administrator: the account is still created, but it gets
 no access on the site until an admin approves it on the **Registrations** page.
 Rejecting keeps the account and keeps it out, unless the site
 [erases unconfirmed applicants it rejects](#erase-unconfirmed-applicants-you-reject).
+A site that wants no sign-ups at all closes registration instead
+([Close registration on a site](#close-registration-on-a-site)).
 
 The site's admins are told when someone who has confirmed their address is
 waiting ([Get told when someone is waiting](#get-told-when-someone-is-waiting)),
@@ -1242,6 +1249,10 @@ records *Registration awaiting approval* with `method` `site_sso`.
 - **Open registration off** (`:registration_enabled` false): the provider
   creates no accounts except for invited addresses, so this switch has
   nothing to act on.
+- **Registration closed on this site**
+  ([Close registration on a site](#close-registration-on-a-site)): the
+  provider gives nobody a first membership here, so this switch has nothing
+  to act on either.
 - **The setting can't be read**: a sign-in through the provider by someone with
   no membership here is refused with "Single sign-on isn't available on this
   site right now. Sign in another way." and nothing is created. Members of
@@ -1251,6 +1262,211 @@ records *Registration awaiting approval* with `method` `site_sso`.
 Operators: turn this on only once every node runs the release that has it.
 An older node ignores the switch and makes new single sign-on accounts
 *Viewers* straight away.
+
+### Close registration on a site
+
+A site that wants no new sign-ups at all can close registration for itself,
+without the operator rebuilding anything and without touching any other site.
+Closing is stricter than approval: nobody is queued, because nobody gets as
+far as an account.
+
+You need the admin tier on the site: a site admin, or a platform admin.
+
+1. Open the console on the site's host, then **Registrations** under
+   **Sign-in & access** in the sidebar (`/editor/registrations`).
+2. Scroll to **Settings** at the foot of the page and tick **Close
+   registration on this site**.
+3. Click **Save**. You see "Registration settings saved.", and a line under
+   the switch: "Registration is closed, so the two approval switches below
+   have nothing to act on."
+4. Check it: open the site's `/sign-in` page signed out. The register form
+   and the "Need an account?" link are gone, and `/register` sends you to
+   `/sign-in` with "Registration is closed on this site."
+
+It is off by default, set per site, and has no environment variable. Saving
+it is recorded in the [security log](security-events.md) as *Site setting
+changed* (`setting` `site_registration`). Untick it and save to open the site
+again; the approval switches kept their values and apply again.
+
+If you script it: a `KilnCMS.CMS.save_site_registration/2` call that leaves
+`registration_closed` out keeps the stored value, so only a save that names
+it opens a closed site
+([Decide registrations from code](#decide-registrations-from-code)).
+
+**What closing stops**, on this site only:
+
+- **Password sign-ups.** A sign-up on the site's host is refused before
+  anything is created: no account, no membership, no mail. An address that
+  already has an account gets the same answer as one that has none, and its
+  owner is not sent the "Someone tried to create an account" notice. Someone
+  who still had the form open sees "registration is closed on this site" on
+  it, and a sign-up posted without the page goes to `/sign-in` with
+  "Registration is closed on this site."
+- **A first membership through the site's own single sign-on.** The site's
+  provider ([Per-site providers](sso.md#per-site-providers)) creates no
+  account for an address it has not seen, and gives an existing account that
+  has no membership or registration here none. Both are sent to `/sign-in`
+  with "Registration is closed on this site, so its single sign-on admits
+  only people who already belong to it. If you were invited, use the link in
+  your invitation email." The provider has vouched for the address by then,
+  and the sentence is the same whether or not the address has an account.
+  The server log says: `the site has closed registration and the account
+  does not belong to it`.
+- **A first membership by paying.** A paid membership
+  ([Paying is not a way in](#paying-is-not-a-way-in)) gives nobody their
+  first access here: checkout is refused for an account that holds no tier
+  on the site. An account that already has access here can still pay.
+- **Going back on the waiting list.** An applicant the site's
+  [expiry](#turn-away-unconfirmed-registrations-automatically) turned away
+  can't use **Ask to be considered again** on **Your account**: they see
+  "Registration is closed on that site, so nobody is being added to its
+  waiting list." and the registration stays rejected.
+- **Confirming an address that signed up here earlier**
+  ([below](#accounts-that-signed-up-before-the-site-closed)).
+
+**What it leaves alone:**
+
+- **Invitations.** An invitation is your decision about one address, so it
+  works on a closed site as on an invite-only deployment: by its link, and
+  for an address with no account through the site's own single sign-on too.
+  This is how you let someone in anyway
+  ([Invite someone as a site admin](#invite-someone-as-a-site-admin)). An
+  existing account you invited accepts with the link first: until it has a
+  membership here, the site's provider turns it away like anyone else, and
+  the message points it to the invitation email.
+- **People who already belong.** Anyone with a membership here signs in as
+  before, with a password, a link, a passkey or the site's provider. Someone
+  whose registration here is waiting or was rejected also signs in through
+  the provider as before, and is still waiting or rejected.
+- **The queue.** Registrations already waiting stay under **Waiting for
+  approval**, and you approve or reject them as usual. Closing decides nobody.
+- **The deployment's own single sign-on** (`OIDC_*`). It signs in to the whole
+  installation, not to this site, so it is not this site's to close. An
+  account it creates has no membership here.
+- **Confirmed accounts**, the first admin made in `/setup`, and every other
+  site, the default site included.
+
+### Accounts that signed up before the site closed
+
+An account that signed up on this site and never confirmed its address is
+still a registration in progress, so closing stops it from finishing. While
+the site is closed, each of the ways such an account confirms itself
+([Confirming an address](#confirming-an-address)) is refused:
+
+- **The confirmation link.** After the token and the sign-up password check
+  out, the person goes to `/sign-in` with "Registration is closed on the site
+  this account signed up on, so its email address can't be confirmed. Ask an
+  administrator of the site for an invitation." The link is not used up. A
+  wrong password is still answered as on any site, so only the registrant
+  learns the site is closed.
+- **A magic link.** Same message. The link signs nobody in, and the account
+  keeps its password.
+- **A password reset.** Finishing the reset gets the same message, and the
+  password is not changed.
+- **A new confirmation email.** **Send a new confirmation email** on **Your
+  account** sends nothing and says "Registration is closed on the site you
+  signed up on, so your email address can't be confirmed. Ask an
+  administrator of the site for an invitation." It does not count against
+  the address's hourly budget.
+
+A **confirmed** account is never affected: its resets and magic links work
+as before.
+
+Which site decides is the one the account signed up on, not the host the link
+is opened on. A confirmation link works on any host of the installation, so
+the host says nothing about where the person registered.
+
+What counts as "signed up on" is a membership the account's own sign-up
+wrote and no admin has let in since:
+
+| The unconfirmed account | Refused while this site is closed |
+|---|---|
+| signed up on site A and is a *Viewer* there that no admin has touched | A |
+| signed up on A and is waiting for approval there, or was rejected or turned away by the expiry | A |
+| signed up on A, and an admin has since edited its tier, scopes or temporary tier there | none: the edit is that admin's decision about the person |
+| holds only memberships an admin gave it | none |
+| has no membership at all (for example, it signed up before sign-ups wrote one) | the default site |
+
+So closing the default site also stops unconfirmed accounts that have no
+membership anywhere from confirming, wherever they signed up.
+
+**Known limits.** Closing does none of these to such an account:
+
+- **It does not remove them or sign them out.** On a site that did not hold
+  sign-ups for approval, the sign-up already made the account a *Viewer*, and
+  signing in with a password does not need a confirmed address. The person
+  can still sign in and read what a *Viewer* reads. To take that away, remove
+  them on **Team**
+  ([Remove someone and keep them out](#remove-someone-and-keep-them-out)).
+  One who is waiting for approval stays waiting, with no access; reject them
+  if you don't want them
+  ([Approve or reject someone](#approve-or-reject-someone)).
+- **It does not hide the prompts.** **Your account** still shows a waiting,
+  unconfirmed applicant the **Send a new confirmation email** button and the
+  reset link
+  ([What an applicant can do while they wait](#what-an-applicant-can-do-while-they-wait)).
+  Both answer with the closed message.
+- **It does not decide them for good.** Open the site again and the same link confirms the
+  account, if it has not expired.
+
+To let one of them in while the site stays closed, invite their address.
+Accepting the invitation sets a new password, confirms the account and
+approves a registration waiting here
+([Invitations and registrations](#invitations-and-registrations)).
+
+### Closing a site and closing the deployment
+
+| | **Close registration on this site** | `config :kiln_cms, :registration_enabled, false` |
+|---|---|---|
+| Who sets it | a site admin, on **Registrations** | the operator, at build time |
+| Takes effect | on **Save** | after a rebuild and deploy |
+| Covers | one site | every site |
+| `/register` | redirects to `/sign-in` with a message | the route does not exist |
+| The site's own single sign-on | no first membership for anyone uninvited | no new accounts for the uninvited; an existing account still joins the site |
+| The deployment's single sign-on | unchanged | existing accounts and invited addresses only |
+| Unconfirmed accounts from before | can't confirm | can confirm |
+| Invitations | work | work |
+
+The deployment's switch is the ceiling. With open registration off for the
+deployment, nobody can sign up on any site and a site cannot open what the
+operator closed; the page says "Open registration is switched off for this
+deployment, so nobody can sign up and this setting has no effect. People join
+through invitations." The site's switch then still does two things the
+deployment's does not: it stops the site's provider giving an existing
+account a first membership here, and it stops earlier unconfirmed sign-ups
+from confirming.
+
+### When the closed switch cannot be read
+
+If the site's settings can't be read from the database, Kiln refuses rather
+than guess the site is open:
+
+- a sign-up is refused with "registration is unavailable for a moment — try
+  again shortly", as for the approval switch ([When the setting cannot be read](#when-the-setting-cannot-be-read));
+- a first sign-in through the site's provider by someone with no membership
+  here gets "Single sign-on isn't available on this site right now. Sign in
+  another way.";
+- a confirmation by an unconfirmed account is refused, since the site it
+  signed up on can't be known to be open. The link is not used
+  up, so it works once the settings can be read again;
+- checkout sends the member back to `/membership` with "We couldn't check
+  your registration on this site just now. Please try again.";
+- **Ask to be considered again** is refused, and the registration stays
+  rejected.
+
+**Send a new confirmation email** is the exception: it sends, and the
+confirmation itself decides when the link is followed.
+
+The sign-in page is the one place that does not: it hides the register form
+only when the setting was read as closed, so during such a failure the form
+shows and answers with the "unavailable" message.
+
+Operators: have site admins close registration only once every node runs the
+release that has the switch. An older node ignores it and keeps taking
+sign-ups on the site, and rolling back to one reopens every closed site.
+
+The reasoning is in
+[ADR 0122](decisions/0122-a-site-that-closes-registration-also-refuses-to-finish-registrations-in-progress-and-the-site-signed-up-on-decides.md).
 
 ### What an applicant can do while they wait
 
@@ -1897,7 +2113,14 @@ queue, so there:
   approves or adds it, the next billing update puts its audiences on that
   membership.
 
-On a site that does not require approval, nothing changes: an account waiting
+A site that [closed registration](#close-registration-on-a-site) is treated
+the same way, whatever its approval switch says: only an account that already
+has access there can pay, and a paid membership reached another way creates
+no membership for anyone else. Checkout for an account with no access there
+is refused; it goes back to `/membership` with "Couldn't reach the payment
+provider. Please try again.", and nobody is charged.
+
+On a site that neither requires approval nor is closed, nothing changes: an account waiting
 on another site can pay here, and becomes a viewer member of this site only.
 One with a waiting or rejected registration on this very site can't pay here
 even then, until an admin approves it.
@@ -1938,7 +2161,17 @@ On **Registrations**:
 - **"You don't have permission to change this site's registration."** On
   **Save**: you are not an admin of this site.
 
-On the public site, the applicant can hit "registration is unavailable for a
+On the public site, a visitor to a site that closed registration can hit
+"Registration is closed on this site." (on `/register`), or, through its
+single sign-on, "Registration is closed on this site, so its single sign-on
+admits only people who already belong to it. If you were invited, use the
+link in your invitation email." An applicant who
+signed up before it closed can hit "Registration is closed on the site this account
+signed up on, so its email address can't be confirmed. Ask an administrator
+of the site for an invitation.", and on **Your account** "That registration
+can't go back on the waiting list."
+([Close registration on a site](#close-registration-on-a-site)). The
+applicant can hit "registration is unavailable for a
 moment — try again shortly" (above), and at checkout "Your registration on
 this site hasn't been approved, so you can't join yet." If the site's
 registration settings can't be read at checkout, the applicant goes back to
@@ -1961,8 +2194,9 @@ alias KilnCMS.Accounts.Registrations
 admin = Accounts.get_user_by_email!("you@example.com", authorize?: false)
 site = Accounts.default_org_id()
 
-# Turn approval on for the site. The other switches go back to their
-# defaults if you leave them out (see `save_site_registration/2` below).
+# Turn approval on for the site. The other approval switches go back to
+# their defaults if you leave them out (see `save_site_registration/2`
+# below); `registration_closed` and the expiry stay as stored.
 {:ok, _row} = KilnCMS.CMS.save_site_registration(%{approval_required: true}, actor: admin, tenant: site)
 
 # The first page of the queue: 50 rows, oldest first.
@@ -2016,27 +2250,72 @@ Accounts.approve_registration(entry.membership, %{}, actor: admin)
   returned), and `:not_expired`, `:unconfirmed` or `:erased` from
   `requeue_expired_registration` ([a re-queue](#when-an-applicant-turned-away-confirms-later)). The same error
   carries `:settings_unavailable` on a refused sign-up and `:not_approved` on
-  a refused paid-membership start.
-- `save_site_registration/2` also takes `approval_for_site_sso`, the
+  a refused paid-membership start. On a site that
+  [closed registration](#close-registration-on-a-site) it carries `:closed`:
+  on `:register_with_password` (field `email`), and for an unconfirmed
+  account that signed up there on `:confirm_new_user` (field `confirm`),
+  `:reset_password_with_token` (field `password`) and a magic-link sign-in.
+  Those three carry `:settings_unavailable` instead when the site's settings
+  could not be read. A paid-membership start by an account with no access
+  on a closed site carries `:closed` too (field `user_id`), and so does
+  `requeue_expired_registration` for a row on a closed site
+  (`:settings_unavailable` when its setting can't be read).
+  `KilnCMS.Accounts.ConfirmationResend.request/2` returns `{:error, :closed}`
+  and mails nothing for an account whose sign-up site is closed. `reason/1` finds it inside the
+  `AshAuthentication.Errors.AuthenticationFailed` a strategy returns.
+- `save_site_registration/2` also takes `registration_closed` (boolean,
+  default `false`;
+  [Close registration on a site](#close-registration-on-a-site)),
+  `approval_for_site_sso`, the
   [single sign-on switch](#hold-new-single-sign-on-accounts-too),
   `rejected_accounts` (`:keep`, the default, or `:erase_unconfirmed`) and
   `expire_unconfirmed_after_days` (1 to 365, or `nil`, the default, for never;
   [the expiry](#turn-away-unconfirmed-registrations-automatically)).
-  Leave one of the first three out and it goes back to its default; the
-  expiry stays as it was unless you name it. To change one setting and keep
+  Leave `approval_required`, `approval_for_site_sso` or `rejected_accounts`
+  out and it goes back to its default. `registration_closed` and the expiry
+  stay as they were unless you name them, so a call that leaves
+  `registration_closed` out never opens a closed site; if the stored value
+  cannot be read, such a save is refused. To change one setting and keep
   the rest, read the row with
   `KilnCMS.CMS.list_site_registration/1` and call
-  `KilnCMS.CMS.update_site_registration/3` on it. A temporary admin can't
-  change the expiry with either ("can only be changed by a standing admin — a
+  `KilnCMS.CMS.update_site_registration/3` on it:
+
+  ```elixir
+  # Close the site and keep its other switches.
+  case KilnCMS.CMS.list_site_registration(actor: admin, tenant: site) do
+    {:ok, [row]} ->
+      KilnCMS.CMS.update_site_registration(row, %{registration_closed: true}, actor: admin, tenant: site)
+
+    # No row yet, so every other switch is at its default anyway.
+    {:ok, []} ->
+      KilnCMS.CMS.save_site_registration(%{registration_closed: true}, actor: admin, tenant: site)
+  end
+  ```
+
+  The page sends the switch's current state on every **Save**, so saving
+  another setting there never opens a closed site. A temporary admin can't
+  change the expiry with either call ("can only be changed by a standing admin — a
   temporary admin cannot turn registrations away automatically"), and with
   `save_site_registration/2` must pass the stored number to change anything
   else.
-  `KilnCMS.Accounts.RegistrationPolicy.settings/1` reads all four as
-  the system, `{:ok, %{approval_required: boolean, approval_for_site_sso:
-  boolean, rejected_accounts: :keep | :erase_unconfirmed,
-  expire_unconfirmed_after_days: pos_integer | nil}}` (`false`, `false`,
-  `:keep` and `nil` for a site with no row) or `{:error, :unavailable}`. Rejecting
+  `KilnCMS.Accounts.RegistrationPolicy.settings/1` reads all five as
+  the system, `{:ok, %{registration_closed: boolean, approval_required:
+  boolean, approval_for_site_sso: boolean, rejected_accounts: :keep |
+  :erase_unconfirmed, expire_unconfirmed_after_days: pos_integer | nil}}`
+  (`false`, `false`, `false`, `:keep` and `nil` for a site with no row) or
+  `{:error, :unavailable}`. Rejecting
   reads it too, and there an unreadable row means keep.
+  `RegistrationPolicy.closed/1` answers the first alone: `{:ok, true}` for a
+  closed site, `{:ok, false}` for an open one or one with no row, `{:error,
+  :unavailable}` otherwise. A caller that refuses on `true` must refuse on
+  the error too.
+  `KilnCMS.Accounts.Changes.RefuseClosedConfirmation.verdict/1` takes an
+  unconfirmed account's id and returns `:open`, `:closed` or
+  `:settings_unavailable`: whether a site it signed up on is closed. A
+  site counts when the account holds a membership there that is
+  `self_registered`, or one with `created_account` whose `status` is not
+  `:active`. An account with memberships and no such row is `:open`; one
+  with no memberships at all gets the default site's answer.
 - A write that would attach something to an erased account (a membership, a
   paid membership `:start` or `:comp`, an API key, or one of the five
   updates that confirm an account: `:confirm_new_user`,
@@ -2148,6 +2427,10 @@ different (#2594):
 
 Every takeover is recorded in the security log, with `via` saying which of
 these it was ([The security log](security-events.md)).
+
+The first three are refused while a site the account signed up on has
+[closed registration](#accounts-that-signed-up-before-the-site-closed). The
+deployment's single sign-on and an invitation still confirm it.
 
 ### Confirmation emails sent again
 

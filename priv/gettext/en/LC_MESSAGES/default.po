@@ -7519,6 +7519,11 @@ msgstr ""
 msgid "Close out"
 msgstr ""
 
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "Close registration on this site"
+msgstr ""
+
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #: lib/kiln_cms_web/live/release_live.ex
 #, elixir-autogen, elixir-format
@@ -19176,6 +19181,11 @@ msgstr ""
 msgid "No. %{position} in its list"
 msgstr ""
 
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "Nobody can sign up here, and this site's single sign-on lets in only people who already belong to it. Anyone who signed up earlier and hasn't confirmed their email address can no longer confirm it. Invitations still work, and people who already belong keep signing in."
+msgstr ""
+
 #: lib/kiln_cms_web/live/federation_live.ex
 #, elixir-autogen, elixir-format
 msgid "Nobody follows this site yet."
@@ -22969,6 +22979,42 @@ msgstr ""
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Registration awaiting approval"
+msgstr ""
+
+#: lib/kiln_cms_web/live/account_live.ex
+#, elixir-autogen, elixir-format
+msgid "Registration is closed on that site, so nobody is being added to its waiting list."
+msgstr ""
+
+#: lib/kiln_cms_web/controllers/auth_controller.ex
+#, elixir-autogen, elixir-format
+msgid "Registration is closed on the site this account signed up on, so its email address can't be confirmed. Ask an administrator of the site for an invitation."
+msgstr ""
+
+#: lib/kiln_cms_web/live/account_live.ex
+#, elixir-autogen, elixir-format
+msgid "Registration is closed on the site you signed up on, so your email address can't be confirmed. Ask an administrator of the site for an invitation."
+msgstr ""
+
+#: lib/kiln_cms_web/controllers/site_sso_controller.ex
+#, elixir-autogen, elixir-format
+msgid "Registration is closed on this site, so its single sign-on admits only people who already belong to it. If you were invited, use the link in your invitation email."
+msgstr ""
+
+#: lib/kiln_cms_web/controllers/billing_controller.ex
+#, elixir-autogen, elixir-format
+msgid "Registration is closed on this site, so you can't join it."
+msgstr ""
+
+#: lib/kiln_cms_web/controllers/auth_controller.ex
+#: lib/kiln_cms_web/live/sign_in_live.ex
+#, elixir-autogen, elixir-format
+msgid "Registration is closed on this site."
+msgstr ""
+
+#: lib/kiln_cms_web/live/registrations_live.ex
+#, elixir-autogen, elixir-format
+msgid "Registration is closed, so the two approval switches below have nothing to act on."
 msgstr ""
 
 #: lib/kiln_cms_web/security_log.ex

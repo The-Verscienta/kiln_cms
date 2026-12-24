@@ -90,6 +90,9 @@ Every summary line below that was shortened links to its own entry there.
 - **An overlay with its own dependencies needs an up-to-date `config/project.lock` to build its image.**
   If you ship `config/project_deps.exs`, run `mix deps.get` in the core checkout and commit the lock before you rebuild.
   ([#3910](https://github.com/The-Verscienta/kiln_cms/issues/3910) · [long form](docs/changelog/unreleased.md#project-lock-check-upgrade))
+- **Run `mix ash.migrate` (`site_registration.registration_closed`, `NOT NULL DEFAULT false`). Close registration on a site only once every node runs this release.**
+  An older node ignores the switch and still takes sign-ups there, so a rollback reopens every closed site.
+  ([long form](docs/changelog/unreleased.md#site-registration-closed-upgrade))
 
 ### Added
 
@@ -116,6 +119,9 @@ Every summary line below that was shortened links to its own entry there.
   ([#3800](https://github.com/The-Verscienta/kiln_cms/issues/3800) · [#4031](https://github.com/The-Verscienta/kiln_cms/issues/4031) · [long form](docs/changelog/unreleased.md#role-grant-and-webhook-endpoint-events))
 - **The change-password form and first-run setup show the breached-password hint.**
   ([#3803](https://github.com/The-Verscienta/kiln_cms/issues/3803) · [long form](docs/changelog/unreleased.md#breached-password-hint-settings-setup))
+- **A site admin can close registration on their own site: Registrations → Settings → "Close registration on this site".**
+  No sign-ups, no first membership through the site's own single sign-on, and earlier unconfirmed sign-ups can't confirm. Invitations still work.
+  ([long form](docs/changelog/unreleased.md#site-registration-closed))
 - **The security log records who downloaded form entries, a governance trail or the content health list.**
   ([#3816](https://github.com/The-Verscienta/kiln_cms/issues/3816) · [long form](docs/changelog/unreleased.md#form-entry-and-governance-export-events))
 - **The personal-data export names the custom role on each site membership.**

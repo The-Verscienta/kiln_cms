@@ -30,6 +30,9 @@ defmodule KilnCMS.Accounts.SiteSso.Admission do
        in either mode, with the membership the invitation names, as
        accepting it does; see below. Otherwise, under invite-only, refused.
 
+    6. **No first membership on a site that closed registration, unless
+       invited.** See "A site that closed registration" below.
+
   ## An invited address
 
   The provider's verified address, on a domain this site verified (rules 1
@@ -59,6 +62,18 @@ defmodule KilnCMS.Accounts.SiteSso.Admission do
   `/editor/registrations`, and the site's admins are told it is waiting once
   the account commits. The switch is independent of `approval_required`
   (password sign-ups).
+
+  ## A site that closed registration
+
+  With `registration_closed` on (`KilnCMS.CMS.SiteRegistration`), the site's
+  provider gives nobody a first membership here: an unknown address is not
+  provisioned, and an existing account with no row on this site is not given
+  one. Both are refused (`:registration_closed`) and nothing is written. An
+  invited address is provisioned as above, since the invitation is the site's
+  own decision. An account that already has a row here, in any status, signs
+  in as before; so does one the next section carries or leaves without a row,
+  which is not a registration. The switch is read with the approval setting,
+  in the same read, and an unreadable one refuses the same way.
 
   ## An existing account joins the site
 
@@ -154,6 +169,7 @@ defmodule KilnCMS.Accounts.SiteSso.Admission do
           | :unconfirmed_account
           | :restore_held
           | :registration_disabled
+          | :registration_closed
           | :registration_settings_unavailable
           | :sign_in_failed
 
@@ -261,6 +277,9 @@ defmodule KilnCMS.Accounts.SiteSso.Admission do
 
   def describe_refusal(:registration_disabled), do: "open registration is off"
 
+  def describe_refusal(:registration_closed),
+    do: "the site has closed registration and the account does not belong to it"
+
   def describe_refusal(:registration_settings_unavailable),
     do: "the site's registration settings could not be read"
 
@@ -331,17 +350,17 @@ defmodule KilnCMS.Accounts.SiteSso.Admission do
     if member_here?(user.id, org_id) do
       {:ok, user}
     else
-      with {:ok, queue?} <- queue_registrations?(org_id),
-           do: join_in_transaction(org_id, user, queue?, write_context)
+      with {:ok, mode} <- registration_mode(org_id),
+           do: join_in_transaction(org_id, user, mode, write_context)
     end
   end
 
   # `deferring/1`: the writes' after-commit effects wait for this commit.
-  defp join_in_transaction(org_id, user, queue?, write_context) do
+  defp join_in_transaction(org_id, user, mode, write_context) do
     result =
       AfterCommit.deferring(fn ->
         KilnCMS.Repo.transaction(fn ->
-          org_id |> join_locked(user.id, queue?, write_context) |> or_rollback()
+          org_id |> join_locked(user.id, mode, write_context) |> or_rollback()
         end)
       end)
 
@@ -351,7 +370,12 @@ defmodule KilnCMS.Accounts.SiteSso.Admission do
         {:ok, user}
 
       {:error, refusal}
-      when refusal in [:access_elsewhere, :unconfirmed_account, :restore_held] ->
+      when refusal in [
+             :access_elsewhere,
+             :unconfirmed_account,
+             :restore_held,
+             :registration_closed
+           ] ->
         {:error, refusal}
 
       {:error, error} ->
@@ -379,7 +403,7 @@ defmodule KilnCMS.Accounts.SiteSso.Admission do
     end
   end
 
-  defp join_locked(org_id, user_id, queue?, write_context) do
+  defp join_locked(org_id, user_id, mode, write_context) do
     with {:ok, %{erased?: false}} <- AccountLock.no_key_update(user_id),
          # authorize?: false — the account being signed in, as stored now
          # that its row is locked; there is no actor yet.
@@ -390,7 +414,7 @@ defmodule KilnCMS.Accounts.SiteSso.Admission do
       # authorize?: false — every row the account holds decides which one is
       # written; nothing is returned.
       memberships = Accounts.list_memberships_for_user!(user_id, authorize?: false)
-      write_membership(placement(user, memberships, org_id), org_id, user, queue?, write_context)
+      write_membership(placement(user, memberships, org_id), org_id, user, mode, write_context)
     else
       {:ok, %{erased?: true}} -> {:error, :sign_in_failed}
       {:error, reason} -> {:error, reason}
@@ -414,9 +438,9 @@ defmodule KilnCMS.Accounts.SiteSso.Admission do
     if Enum.any?(memberships, &(&1.organization_id == org_id)), do: :none, else: {:join, nil}
   end
 
-  defp write_membership(:none, _org_id, _user, _queue?, _context), do: {:ok, :kept}
+  defp write_membership(:none, _org_id, _user, _mode, _context), do: {:ok, :kept}
 
-  defp write_membership(:carry, _org_id, user, _queue?, write_context) do
+  defp write_membership(:carry, _org_id, user, _mode, write_context) do
     # authorize?: false — the system carrying the account's own standing tier
     # onto the default site's membership; it grants nothing it did not hold.
     with {:ok, _membership} <-
@@ -427,12 +451,16 @@ defmodule KilnCMS.Accounts.SiteSso.Admission do
          do: {:ok, :joined}
   end
 
-  defp write_membership({:join, _since}, org_id, user, true, write_context) do
+  # A first membership here is a registration, and the site takes none.
+  defp write_membership({:join, _since}, _org_id, _user, :closed, _write_context),
+    do: {:error, :registration_closed}
+
+  defp write_membership({:join, _since}, org_id, user, :queue, write_context) do
     with {:ok, _membership} <- membership(org_id, user, false, true, write_context),
          do: {:ok, :queued}
   end
 
-  defp write_membership({:join, since}, org_id, user, false, write_context) do
+  defp write_membership({:join, since}, org_id, user, :open, write_context) do
     context = Map.put(write_context, KeepMemberSince.context_key(), since)
 
     with {:ok, _membership} <- membership(org_id, user, false, false, context),
@@ -474,7 +502,9 @@ defmodule KilnCMS.Accounts.SiteSso.Admission do
   # than on this site. The approval setting is read before it opens, so no
   # connection is held for the read.
   defp provision_member(org_id, email, claims, write_context) do
-    with {:ok, queue?} <- queue_registrations?(org_id),
+    with {:ok, mode} <- registration_mode(org_id),
+         :ok <- open(mode),
+         queue? = mode == :queue,
          {:ok, user} <- provision_in_transaction(org_id, email, claims, queue?, write_context) do
       announce(org_id, queue?)
       {:ok, user}
@@ -563,12 +593,19 @@ defmodule KilnCMS.Accounts.SiteSso.Admission do
     end
   end
 
-  defp queue_registrations?(org_id) do
+  # What a first membership on the site becomes: nothing (`:closed`), a
+  # pending registration (`:queue`), or an active viewer row (`:open`).
+  defp registration_mode(org_id) do
     case RegistrationPolicy.settings(org_id) do
-      {:ok, settings} -> {:ok, settings.approval_for_site_sso}
+      {:ok, %{registration_closed: true}} -> {:ok, :closed}
+      {:ok, %{approval_for_site_sso: true}} -> {:ok, :queue}
+      {:ok, _settings} -> {:ok, :open}
       {:error, :unavailable} -> {:error, :registration_settings_unavailable}
     end
   end
+
+  defp open(:closed), do: {:error, :registration_closed}
+  defp open(_mode), do: :ok
 
   defp create_member(org_id, email, claims, queue?, write_context) do
     with {:ok, user} <- register(email, claims, false),

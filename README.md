@@ -441,6 +441,9 @@ the front-end integration guide.
   open `/register` self-signup (the registration action is gated, not just the UI link).
   To keep sign-up open but decide who gets in, a site admin turns on registration
   approval instead ([Approving registrations](docs/account-administration.md#approving-registrations)).
+  To close sign-up on one site without a rebuild, a site admin ticks **Close registration on
+  this site** on **Registrations**
+  ([Close registration on a site](docs/account-administration.md#close-registration-on-a-site)).
 - **Check what is still off.** **Organization → Security posture** lists which security
   settings are on for a site and what to fix first; platform admins also see the
   installation's checks ([`docs/security-posture.md`](docs/security-posture.md)).
