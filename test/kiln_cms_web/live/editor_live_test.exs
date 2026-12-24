@@ -2047,6 +2047,150 @@ defmodule KilnCMSWeb.EditorLiveTest do
       assert displaced =~ "Bob took over “Title”. Your changes are saved."
     end
 
+    # #4025: not only a block's primary field. Every text and number input of a
+    # block outside a column, each under its own form name.
+    test "every block text input shows who holds it, and frees up", %{conn: conn} do
+      blocks = [
+        {%{"_type" => "quote", "text" => "Words", "citation" => "Someone"},
+         ~w([text] [citation])},
+        {%{"_type" => "heading", "text" => "Head"}, ~w([text] [level])},
+        {%{"_type" => "image", "url" => "/i.png"}, ~w([url] [alt] [caption])},
+        {%{"_type" => "video", "captions_media_id" => Ash.UUID.generate()},
+         ~w([url] [title] [caption] [captions_label] [captions_lang])},
+        {%{"_type" => "audio"}, ~w([url] [title] [caption])},
+        {%{"_type" => "file"}, ~w([title] [description])},
+        {%{"_type" => "fragment", "ref" => %{"type" => "page", "id" => Ash.UUID.generate()}},
+         ~w([label])},
+        {%{
+           "_type" => "faq",
+           "items" => [
+             %{"question" => "Q1", "answer" => "A1"},
+             %{"question" => "Q2", "answer" => "A2"}
+           ]
+         }, ~w([items][0][question] [items][0][answer] [items][1][question] [items][1][answer])},
+        {%{"_type" => "gallery", "images" => [%{"url" => "/g.png"}]},
+         ~w([title] [images][0][alt] [images][0][caption])}
+      ]
+
+      page = draft_page(%{blocks: Enum.map(blocks, &elem(&1, 0))})
+      topic = Presence.topic("page", page.id)
+
+      {:ok, lv, _html} =
+        conn |> log_in(authed_user(:editor)) |> live(~p"/editor/content/page/#{page.id}")
+
+      for {{_block, paths}, index} <- Enum.with_index(blocks), path <- paths do
+        name = "form[blocks][#{index}]#{path}"
+        input = ~s([name="#{name}"][phx-focus="field_focus"][phx-value-field="#{name}"])
+        assert has_element?(lv, input), "no lock on #{name}"
+        refute has_element?(lv, input <> "[readonly]"), "#{name} is readonly while free"
+
+        {holder, :ok} = FieldLockHolder.hold(topic, name)
+        wrapper = ~s(div.relative.ring-2[phx-click="ask_takeover"][phx-value-field="#{name}"])
+        assert has_element?(lv, "#{wrapper} #{input}[readonly]"), "#{name} is not held"
+        assert has_element?(lv, "#{wrapper} > div > button", "bob"), "no name on #{name}"
+
+        # That input alone, and nothing else to click inside its ring.
+        html = LazyHTML.from_fragment(render(lv))
+        assert Enum.count(LazyHTML.query(html, ".ring-warning\\/50")) == 1
+        assert Enum.count(LazyHTML.query(html, "#{wrapper} button")) == 1
+
+        FieldLockHolder.release(holder, name)
+        refute has_element?(lv, input <> "[readonly]"), "#{name} did not free up"
+        refute has_element?(lv, wrapper)
+      end
+
+      # A checkbox and a select take none.
+      assert has_element?(lv, ~s([name="form[blocks][3][loop]"]))
+      refute has_element?(lv, ~s([name="form[blocks][3][loop]"][phx-focus]))
+      refute has_element?(lv, ~s([name="form[blocks][8][layout]"][phx-focus]))
+    end
+
+    test "a citation's focus takes its lock, its blur frees it, a colleague takes it over",
+         %{conn: conn} do
+      page = draft_page(%{blocks: [%{"_type" => "quote", "text" => "Words"}]})
+      topic = Presence.topic("page", page.id)
+      Phoenix.PubSub.subscribe(KilnCMS.PubSub, topic)
+      field = "form[blocks][0][citation]"
+      citation = ~s(input[name="#{field}"])
+
+      # Alice's id sorts first: the persister, as in the title's test above.
+      alice = authed_user(:editor, %{name: "Alice", id: low_uuid()})
+      bob = authed_user(:editor, %{name: "Bob"})
+      {:ok, holder, _html} = conn |> log_in(alice) |> live(~p"/editor/content/page/#{page.id}")
+      {:ok, taker, _html} = conn |> log_in(bob) |> live(~p"/editor/content/page/#{page.id}")
+      holder_pid = holder.pid
+      taker_pid = taker.pid
+
+      holder |> element(citation) |> render_focus()
+      assert_receive {:field_locks, ^topic, %{^field => %{pid: ^holder_pid}}}, 5_000
+      holder |> element(citation) |> render_blur()
+      assert_receive {:field_locks, ^topic, locks} when locks == %{}, 5_000
+
+      holder |> element(citation) |> render_focus()
+      assert_receive {:field_locks, ^topic, %{^field => %{pid: ^holder_pid}}}, 5_000
+
+      holder
+      |> form("#page-editor", form: %{blocks: %{"0" => %{citation: "By Alice"}}})
+      |> render_change()
+
+      html =
+        taker
+        |> element(~s(div[phx-click="ask_takeover"][phx-value-field="#{field}"]))
+        |> render_click()
+
+      assert html =~ "Take over “Citation” from Alice?"
+      render_click(taker, "confirm_takeover", %{})
+      render(holder)
+      assert_push_event(holder, "flush_body", %{field: ^field}, 0)
+      render_hook(holder, "body_flushed", %{"field" => field})
+
+      assert_receive {:field_locks, ^topic, %{^field => %{pid: ^taker_pid}}}, 5_000
+      render(taker)
+      assert_push_event(taker, "lock_granted", %{field: ^field}, 0)
+      assert has_element?(taker, citation <> ~s{[value="By Alice"]:not([readonly])})
+      assert has_element?(holder, citation <> "[readonly]")
+      assert render(holder) =~ "Bob took over “Citation”. Your changes are saved."
+    end
+
+    # `field_attrs/1` on these would replace the blur that stores their text.
+    test "an input inside a column takes no lock and its blur stores the text", %{conn: conn} do
+      child = Ash.UUID.generate()
+
+      page =
+        draft_page(%{
+          blocks: [
+            %{
+              "_type" => "columns",
+              "columns" => [
+                %{"blocks" => [%{"_type" => "quote", "id" => child, "text" => "Words"}]}
+              ]
+            }
+          ]
+        })
+
+      {:ok, lv, _html} =
+        conn |> log_in(authed_user(:editor)) |> live(~p"/editor/content/page/#{page.id}")
+
+      citation = ~s(input[name^="col_child["][name$="[#{child}][citation]"])
+      assert has_element?(lv, citation <> ~s([phx-value-field="citation"]))
+      refute has_element?(lv, citation <> "[phx-focus]")
+      lv |> element(citation) |> render_blur(%{"value" => "Stored"})
+      lv |> form("#page-editor") |> render_submit()
+
+      assert [%Ash.Union{value: %{columns: [%{"blocks" => [%{"citation" => "Stored"}]}]}}] =
+               CMS.get_page!(page.id, authorize?: false).blocks
+    end
+
+    test "a field is named by the last part of its form name" do
+      import KilnCMSWeb.ContentEditor.Shared, only: [field_label: 1]
+
+      assert field_label("form[blocks][0][items][1][question]") == "Question"
+      assert field_label("form[blocks][0][body]") == "Text block"
+      # Whatever a plugin calls the keys of its rows.
+      assert field_label("form[blocks][0][rows][1][line2]") == "Line2"
+      assert field_label("form[blocks][0][rows][1][unit-price]") == "Unit-price"
+    end
+
     test "the activity line says how active the holder is" do
       import KilnCMSWeb.ContentEditor.Shared, only: [activity_line: 3]
 
