@@ -52,7 +52,9 @@ defmodule KilnCMSWeb.CoreComponentsTest do
       {"select", %{options: [{"A", "a"}]}},
       {"textarea", %{}},
       {"password", %{}},
-      {"revealable password", %{type: "password", reveal: true}}
+      {"revealable password", %{type: "password", reveal: true}},
+      # #4022: a checkbox dropped its hint.
+      {"checkbox", %{}}
     ]
 
     # `described_by/1` reads the raw markup: an HTML parser drops a duplicate

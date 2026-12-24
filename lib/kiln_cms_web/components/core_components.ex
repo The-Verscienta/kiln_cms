@@ -805,13 +805,14 @@ defmodule KilnCMSWeb.CoreComponents do
             checked={@checked}
             required={@required}
             aria-invalid={@errors != [] && "true"}
-            aria-describedby={described_by(@id, nil, @rest, @errors)}
+            aria-describedby={described_by(@id, @hint, @rest, @errors)}
             class={@class || "size-4 rounded border border-base-content/30 accent-primary"}
             {Map.delete(@rest, :"aria-describedby")}
           />{@label}
         </span>
       </label>
       <.field_errors id={error_id(@id)} errors={@errors} />
+      <.field_hint id={hint_id(@id)} hint={@hint} />
     </div>
     """
   end

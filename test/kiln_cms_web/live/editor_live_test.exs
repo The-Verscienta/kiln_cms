@@ -4451,6 +4451,17 @@ defmodule KilnCMSWeb.EditorLiveTest do
       |> element("#block-inserter button[data-inserter-item][phx-value-type='newsletter_signup']")
       |> render_click()
 
+      # A boolean field's description shows, once, and names its checkbox (#4022).
+      [described_by] =
+        lv
+        |> render()
+        |> LazyHTML.from_document()
+        |> LazyHTML.query("input[type=checkbox][name$='[collect_name]']")
+        |> LazyHTML.attribute("aria-describedby")
+
+      assert has_element?(lv, "p##{described_by}", "Also ask for a name.")
+      assert length(String.split(render(lv), "Also ask for a name.")) == 2
+
       lv
       |> form("#page-editor")
       |> render_change(%{

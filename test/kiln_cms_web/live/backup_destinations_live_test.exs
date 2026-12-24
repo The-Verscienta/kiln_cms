@@ -450,6 +450,11 @@ defmodule KilnCMSWeb.BackupDestinationsLiveTest do
                "Required for a private host unless <bucket>.<host> is listed in BACKUP_S3_PRIVATE_HOSTS."
              )
 
+      assert has_element?(
+               lv,
+               ~s(#destination-new-path_style[aria-describedby="destination-new-path_style-hint"])
+             )
+
       html =
         lv
         |> form("#destination-form",
