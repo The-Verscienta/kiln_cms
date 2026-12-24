@@ -6708,6 +6708,7 @@ msgstr ""
 #: lib/kiln_cms_web/components/content_editor/reference_picker.ex
 #: lib/kiln_cms_web/components/field_selection_components.ex
 #: lib/kiln_cms_web/components/version_diff_components.ex
+#: lib/kiln_cms_web/live/content_editor_live.ex
 #: lib/kiln_cms_web/live/editor_live.ex
 #: lib/kiln_cms_web/live/search_palette_live.ex
 #, elixir-autogen, elixir-format
@@ -12459,6 +12460,11 @@ msgstr ""
 msgid "Everything a content team needs"
 msgstr ""
 
+#: lib/kiln_cms_web/components/version_diff_components.ex
+#, elixir-autogen, elixir-format
+msgid "Everything else in that version is restored. A field left without a value stays blank, even if it is required."
+msgstr ""
+
 #: lib/kiln_cms_web/live/governance_live.ex
 #, elixir-autogen, elixir-format
 msgid "Everything with a cadence is inside it."
@@ -12804,6 +12810,7 @@ msgstr ""
 #: lib/kiln_cms_web/components/content_editor/inspector_components.ex
 #: lib/kiln_cms_web/components/content_editor/media_picker_components.ex
 #: lib/kiln_cms_web/components/version_diff_components.ex
+#: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format
 msgid "Featured image"
 msgstr ""
@@ -15493,6 +15500,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
 msgid "It can go to the trash, but can't be deleted for good while anything still links to it."
+msgstr ""
+
+#: lib/kiln_cms_web/live/content_editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "It is in “%{field}”."
 msgstr ""
 
 #: lib/kiln_cms_web/controllers/page_html.ex
@@ -23177,14 +23189,14 @@ msgid "Reload"
 msgstr ""
 
 #: lib/kiln_cms_web/live/content_editor_live.ex
-#, elixir-autogen, elixir-format
-msgid "Reload and discard your unsaved changes?"
-msgstr ""
-
-#: lib/kiln_cms_web/live/content_editor_live.ex
 #: lib/kiln_cms_web/live/in_context_edit_live.ex
 #, elixir-autogen, elixir-format
 msgid "Reload latest"
+msgstr ""
+
+#: lib/kiln_cms_web/live/content_editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "Reload the latest version? Unsaved changes to this document are discarded. Unsaved changes to related records are kept."
 msgstr ""
 
 #: lib/kiln_cms_web/live/content_editor_live.ex
@@ -24022,6 +24034,13 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "Restored from the trash"
 msgstr ""
+
+#: lib/kiln_cms_web/live/content_editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "Restored that version, without %{count} field's value: %{names}."
+msgid_plural "Restored that version, without the values of %{count} fields: %{names}."
+msgstr[0] ""
+msgstr[1] ""
 
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format
@@ -27335,6 +27354,11 @@ msgstr ""
 msgid "Someone else saved this page. Duplicating copies their version, not what you see. Continue?"
 msgstr ""
 
+#: lib/kiln_cms_web/live/content_editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "Someone else's changes were just loaded. Check them, then restore again."
+msgstr ""
+
 #: lib/kiln_cms_web/live/content_editor/markdown_mode.ex
 #, elixir-autogen, elixir-format
 msgid "Someone is editing a block right now. Try the Markdown view again once they're done."
@@ -29109,6 +29133,11 @@ msgstr ""
 msgid "That version changed since the preview. Review it again."
 msgstr ""
 
+#: lib/kiln_cms_web/live/content_editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "That version is no longer in the history: a newer autosave replaced it. Pick a version from the updated list."
+msgstr ""
+
 #: lib/kiln_cms_web/components/version_diff_components.ex
 #, elixir-autogen, elixir-format
 msgid "That version stored a value for each of these, but no field definition declares it any more."
@@ -29117,6 +29146,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/content_editor/card_notice.ex
 #, elixir-autogen, elixir-format
 msgid "That version wasn't restored. It would remove a related record with unsaved changes from %{fields}. Save or discard those changes, then restore again."
+msgstr ""
+
+#: lib/kiln_cms_web/live/content_editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "That version would change settings, and you have settings that aren't saved. Save them first, then restore again."
 msgstr ""
 
 #: lib/kiln_cms_web/live/organize_live.ex
@@ -31135,6 +31169,11 @@ msgstr ""
 #: lib/kiln_cms_web/components/version_diff_components.ex
 #, elixir-autogen, elixir-format
 msgid "These two versions are identical."
+msgstr ""
+
+#: lib/kiln_cms_web/components/version_diff_components.ex
+#, elixir-autogen, elixir-format
+msgid "These values can't be brought back"
 msgstr ""
 
 #: lib/kiln_cms_web/live/organize_live.ex
@@ -34000,7 +34039,7 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
-msgid "Values saved on a document can still be looked up in its version history; values only in unpublished changes can't. Older versions that hold a removed value can't be restored."
+msgid "Values saved on a document can still be looked up in its version history; values only in unpublished changes can't. Restoring an older version leaves a removed value out, and says so."
 msgstr ""
 
 #: lib/kiln_cms_web/live/experiment_live.ex

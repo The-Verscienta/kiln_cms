@@ -146,6 +146,9 @@ Every summary line below that was shortened links to its own entry there.
 - **A JSON:API or GraphQL write that loses a race to another write answers `409` / `conflict` instead of not-found.**
   The error carries the record's current version and state. A trashed record is still not-found.
   ([#4030](https://github.com/The-Verscienta/kiln_cms/issues/4030) · [long form](docs/changelog/unreleased.md#api-write-conflict))
+- **Restoring a version brings back everything it can and lists what it left out.**
+  Before, one value a field could no longer hold refused the whole restore. The API's restore answers `200` with a `left_out` list, which scripts should check.
+  ([#3995](https://github.com/The-Verscienta/kiln_cms/issues/3995) · [long form](docs/changelog/unreleased.md#restore-leaves-out))
 
 ### Fixed
 
@@ -275,6 +278,9 @@ Every summary line below that was shortened links to its own entry there.
   ([#3881](https://github.com/The-Verscienta/kiln_cms/issues/3881) · [long form](docs/changelog/unreleased.md#timed-out-statement-not-resent))
 - **Refused payment webhooks are logged when the billing keys can't be read, and Disconnect is offered then.**
   ([#4035](https://github.com/The-Verscienta/kiln_cms/issues/4035) · [long form](docs/changelog/unreleased.md#billing-webhook-unreadable-keys))
+- **Restoring a version no longer drops unsaved text and settings.**
+  Waiting text is saved to the history first. If the version would change settings while yours are unsaved, the editor asks you to save them.
+  ([#3969](https://github.com/The-Verscienta/kiln_cms/issues/3969) · [long form](docs/changelog/unreleased.md#restore-keeps-unsaved))
 
 ### Security
 
