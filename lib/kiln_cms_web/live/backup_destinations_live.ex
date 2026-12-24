@@ -1981,16 +1981,9 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
               id={field_id(@editing, field.name)}
               value={setting_value(@params, field.name)}
               label={field_label(@kind, field.name)}
+              hint={checkbox_hint(@kind, field)}
               errors={Map.get(@field_errors, field.name, [])}
             />
-            <%!-- A checkbox shows no `hint`: its help is a line of its own. --%>
-            <p
-              :if={field.type == :boolean and checkbox_hint(@kind, field) != nil}
-              id={"#{field_id(@editing, field.name)}-hint"}
-              class="-mt-1 text-xs text-base-content/70"
-            >
-              {checkbox_hint(@kind, field)}
-            </p>
             <.input
               :if={field.type in [:string, :integer]}
               type={if field.type == :integer, do: "number", else: "text"}
