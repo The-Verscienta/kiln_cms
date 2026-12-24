@@ -1209,6 +1209,7 @@ msgid "%{label}: %{destination}"
 msgstr "%{label} : %{destination}"
 
 #: lib/kiln_cms_web/components/block_components.ex
+#: lib/kiln_cms_web/components/core_components.ex
 #, elixir-autogen, elixir-format
 msgid "%{label}: %{message}"
 msgstr "%{label} : %{message}"
@@ -4497,6 +4498,11 @@ msgstr "Réseaux autorisés (facultatif)"
 #, elixir-autogen, elixir-format
 msgid "Allowed origins"
 msgstr "Origines autorisées"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Allows more than before"
+msgstr "Autorise plus qu'avant"
 
 #: lib/kiln_cms_web/controllers/newsletter_controller.ex
 #, elixir-autogen, elixir-format
@@ -10613,6 +10619,7 @@ msgid "Dismiss"
 msgstr "Ignorer"
 
 #: lib/kiln_cms_web/live/federation_live.ex
+#: lib/kiln_cms_web/live/invite_live.ex
 #: lib/kiln_cms_web/live/setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Display name"
@@ -10697,6 +10704,11 @@ msgstr "Documents : PDF, Word, Excel, PowerPoint, ZIP jusqu'à 25 Mo"
 #, elixir-autogen, elixir-format
 msgid "Doesn't have"
 msgstr "N’a pas"
+
+#: lib/kiln_cms_web/live/site_sso_live.ex
+#, elixir-autogen, elixir-format
+msgid "Domain"
+msgstr "Domaine"
 
 #: lib/kiln_cms_web/live/site_sso_live.ex
 #, elixir-autogen, elixir-format
@@ -11484,6 +11496,7 @@ msgstr "Dans les deux cas, vous pourrez le modifier plus tard sur la page Équip
 #: lib/kiln_cms_web/controllers/sign_in_unlock_html/new.html.heex
 #: lib/kiln_cms_web/live/automation_live/config_fields.ex
 #: lib/kiln_cms_web/live/form_builder_live.ex
+#: lib/kiln_cms_web/live/invite_live.ex
 #: lib/kiln_cms_web/live/newsletter_live.ex
 #: lib/kiln_cms_web/live/registrations_live.ex
 #: lib/kiln_cms_web/live/setup_live.ex
@@ -12468,6 +12481,7 @@ msgstr "Exemples de valeurs qui seront modifiées"
 #: lib/kiln_cms_web/live/content_editor/markdown_import.ex
 #: lib/kiln_cms_web/live/content_editor/shared.ex
 #: lib/kiln_cms_web/live/content_editor_live.ex
+#: lib/kiln_cms_web/live/experiment_live.ex
 #, elixir-autogen, elixir-format
 msgid "Excerpt"
 msgstr "Extrait"
@@ -12564,6 +12578,7 @@ msgstr "Expiré"
 msgid "Expired (flagged)"
 msgstr "Expiré (signalé)"
 
+#: lib/kiln_cms_web/live/accounts_live.ex
 #: lib/kiln_cms_web/live/api_key_live.ex
 #: lib/kiln_cms_web/live/security_txt_live.ex
 #: lib/kiln_cms_web/live/team_live.ex
@@ -14668,6 +14683,11 @@ msgstr "Je les ai enregistrés"
 #, elixir-autogen, elixir-format
 msgid "ID"
 msgstr "ID"
+
+#: lib/kiln_cms_web/live/webhook_live.ex
+#, elixir-autogen, elixir-format
+msgid "ID %{id}"
+msgstr "ID %{id}"
 
 #: lib/kiln_cms_web/live/instance_security_log_live.ex
 #: lib/kiln_cms_web/live/security_log_live.ex
@@ -17600,6 +17620,7 @@ msgstr "Mes tâches"
 #: lib/kiln_cms_web/live/automation_live.ex
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
 #: lib/kiln_cms_web/live/billing_live.ex
+#: lib/kiln_cms_web/live/content_editor/inline_terms.ex
 #: lib/kiln_cms_web/live/experiments_live.ex
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #: lib/kiln_cms_web/live/form_live.ex
@@ -17860,6 +17881,11 @@ msgstr "Nouvelle expérience"
 #, elixir-autogen, elixir-format
 msgid "New image uploads go to it once their metadata is stripped. Documents, video and audio, uploads to a site's own bucket, and images whose strip failed stay in this server's storage."
 msgstr "Les nouvelles images envoyées lui sont confiées une fois leurs métadonnées retirées. Les documents, la vidéo et l’audio, les envois vers le bucket propre d’un site et les images dont le nettoyage a échoué restent dans le stockage de ce serveur."
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "New key"
+msgstr "Nouvelle clé"
 
 #: lib/kiln_cms_web/live/index_now_live.ex
 #, elixir-autogen, elixir-format
@@ -20662,6 +20688,7 @@ msgid "Optional: what should it say? (required for Draft)"
 msgstr "Facultatif : que doit-il dire ? (obligatoire pour Rédiger)"
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
+#: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
 msgid "Options"
 msgstr "Options"
@@ -21846,6 +21873,11 @@ msgstr "Empreinte précédente"
 
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
+msgid "Previous key"
+msgstr "Clé précédente"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
 msgid "Previous label"
 msgstr "Libellé précédent"
 
@@ -22245,6 +22277,7 @@ msgstr "Publié : vos modifications sont enregistrées dans une copie de travail
 msgid "Publishes"
 msgstr "Publication le"
 
+#: lib/kiln_cms_web/live/overview_live.ex
 #: lib/kiln_cms_web/live/release_live.ex
 #: lib/kiln_cms_web/live/setup_live.ex
 #: lib/kiln_cms_web/live/team_live.ex
@@ -22672,6 +22705,11 @@ msgstr "Point de restauration"
 #, elixir-autogen, elixir-format
 msgid "Redeliver"
 msgstr "Renvoyer"
+
+#: lib/kiln_cms_web/live/webhook_live.ex
+#, elixir-autogen, elixir-format
+msgid "Redeliver %{event} to %{url}, %{time}"
+msgstr "Renvoyer %{event} à %{url}, %{time}"
 
 #: lib/kiln_cms_web/live/webhook_live.ex
 #, elixir-autogen, elixir-format
@@ -24268,6 +24306,11 @@ msgstr "Rôle ajouté."
 #, elixir-autogen, elixir-format
 msgid "Role deleted."
 msgstr "Rôle supprimé."
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Role field grants changed"
+msgstr "Autorisations de champs du rôle modifiées"
 
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
@@ -27030,6 +27073,7 @@ msgstr "Durée d'un créneau (minutes)"
 #: lib/kiln_cms_web/components/version_diff_components.ex
 #: lib/kiln_cms_web/live/automation_live/config_fields.ex
 #: lib/kiln_cms_web/live/billing_live.ex
+#: lib/kiln_cms_web/live/content_editor/inline_terms.ex
 #: lib/kiln_cms_web/live/content_editor/inspector_settings_component.ex
 #: lib/kiln_cms_web/live/content_editor/markdown_import.ex
 #: lib/kiln_cms_web/live/content_editor/shared.ex
@@ -27040,6 +27084,7 @@ msgstr "Durée d'un créneau (minutes)"
 #: lib/kiln_cms_web/live/funnel_live.ex
 #: lib/kiln_cms_web/live/menu_live.ex
 #: lib/kiln_cms_web/live/newsletter_live.ex
+#: lib/kiln_cms_web/live/overview_live.ex
 #: lib/kiln_cms_web/live/taxonomy_live.ex
 #, elixir-autogen, elixir-format
 msgid "Slug"
@@ -32585,7 +32630,9 @@ msgstr "Texte enrichi TipTap, blocs glisser-déposer, aperçu en direct et resta
 #: lib/kiln_cms_web/live/content_editor/markdown_import.ex
 #: lib/kiln_cms_web/live/content_editor/shared.ex
 #: lib/kiln_cms_web/live/content_editor_live.ex
+#: lib/kiln_cms_web/live/experiment_live.ex
 #: lib/kiln_cms_web/live/field_definition_live.ex
+#: lib/kiln_cms_web/live/overview_live.ex
 #: lib/kiln_cms_web/live/slug_regen_live.ex
 #, elixir-autogen, elixir-format
 msgid "Title"
@@ -33178,6 +33225,16 @@ msgstr "Requêtes typées sur le contenu publié — recherche par slug, taxonom
 msgid "Types"
 msgstr "Types"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Types with changed read grants"
+msgstr "Types dont les autorisations de lecture ont changé"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Types with changed write grants"
+msgstr "Types dont les autorisations d'écriture ont changé"
+
 #: lib/kiln_cms_web/live/branding_live.ex
 #: lib/kiln_cms_web/live/setup_live.ex
 #, elixir-autogen, elixir-format
@@ -33190,6 +33247,11 @@ msgstr "Typographie et largeur de page des pages publiques."
 #, elixir-autogen, elixir-format
 msgid "URL"
 msgstr "URL"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "URL changed"
+msgstr "URL modifiée"
 
 #: lib/kiln_cms_web/live/media_live.ex
 #, elixir-autogen, elixir-format
@@ -34303,6 +34365,11 @@ msgstr "Réponse au webhook"
 #, elixir-autogen, elixir-format
 msgid "Webhook deleted."
 msgstr "Webhook supprimé."
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Webhook endpoint changed"
+msgstr "Endpoint de webhook modifié"
 
 #: lib/kiln_cms_web/live/governance_live.ex
 #, elixir-autogen, elixir-format
@@ -37057,6 +37124,16 @@ msgstr "envoyé par e-mail à %{to}"
 msgid "enabled"
 msgstr "activée"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "endpoint added"
+msgstr "endpoint ajouté"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "endpoint deleted"
+msgstr "endpoint supprimé"
+
 #: lib/kiln_cms_web/components/conditions_builder_components.ex
 #, elixir-autogen, elixir-format
 msgid "ends with"
@@ -38485,6 +38562,21 @@ msgstr "robots.txt réinitialisé. Tous les robots sont de nouveau autorisés."
 #, elixir-autogen, elixir-format
 msgid "robots.txt saved."
 msgstr "robots.txt enregistré."
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "role added"
+msgstr "rôle ajouté"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "role deleted"
+msgstr "rôle supprimé"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "role edited"
+msgstr "rôle modifié"
 
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format

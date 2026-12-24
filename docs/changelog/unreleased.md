@@ -51,6 +51,18 @@ carries the reasoning.
 
 - **A site admin can give their site's public forms their own human-verification provider and keys, or turn the check off for the whole site (#2505).** Until now every site used the operator's one provider account, whose key had to list every site's domain. **Configure → Integrations → Human verification** (`/editor/human-verification`) now takes a provider (Turnstile, reCAPTCHA v2, or the plugin's the operator names), a site key and a secret key, and can test the saved secret. Sign-in and registration keep the operator's keys on every site. With its own keys, a site's forms accept checks completed on that site's hosts and on `CHALLENGE_HOSTNAMES`, not on other sites' hosts. Settings that are saved but can't be used never take the check off: entries are held in Spam and the form builder says why. In that state a form's schema can have `"challenge": null` while submissions answer `"challenge": "held"`. The verify telemetry event gains `source` (`:site` or `:operator`). The secret is encrypted under `SECRET_KEY_BASE` and is never shown again. See [A site's own keys](../human-verification.md#a-sites-own-keys).
 
+<a id="role-grant-and-webhook-endpoint-events"></a>
+
+- **The security log records role field grant changes and webhook endpoint changes (#3800).** Both decide who can touch content or where it is sent, and neither left a durable record.
+  - **Role field grants changed** (`role_field_grants_changed`): a custom role's `field_grants` or `field_read_grants` changed on **Team**, by `mix kiln.fields.import --grants`, or by adding or deleting a role that has some. It holds how many entries and content types changed and whether the role now allows more than before, never the names. An import's dry run records nothing. A custom field rename that moves a grant to the new name records nothing: it changes no access.
+  - **Webhook endpoint changed** (`webhook_endpoint_changed`): an endpoint was added, given another URL, or deleted. It holds which of the three and the format, never the URL or the secret. Switching an endpoint on or off and changing its events are not recorded (#4031).
+  - **Site setting changed** for **Rename the key in these entries too** in the form builder now holds the old and new key (`from`, `to`).
+  - Neither new event raises a security alert. No migration. After a rollback, the older release lists the new events as "Unrecognized event". See [The security log](../security-events.md#what-is-recorded).
+
+<a id="breached-password-hint-settings-setup"></a>
+
+- **The breached-password hint is on the change-password form and `/setup` (#3803).** While `BREACHED_PASSWORD_CHECK` is on, the new-password box in account settings and the admin password box in first-run setup say that a password found in a public breach may be flagged or refused, as the reset form does. The wording is the same for every account, so it says nothing about an account's role or a site's policy. It is hidden while the check is off.
+
 ## Changed
 
 <a id="crawler-resolver-health"></a>
@@ -78,6 +90,10 @@ carries the reasoning.
 <a id="openapi-custom-where-spelling"></a>
 
 - **The OpenAPI document says how to spell `custom_where` in a query string (#4012).** OpenAPI has no way to express an array of objects there, so a generated client has to build this parameter itself; its description now gives the spelling and an example. An `in` list may also be numbered: `custom_where[0][int][in][0]=10&custom_where[0][int][in][1]=20` used to be a 400 and now means the same as `[in][]=10&[in][]=20`. Use one of the two in a list, not both. See [Typed conditions](../json-api.md#typed-conditions-custom_where).
+
+<a id="search-name-fields-in-one-pass"></a>
+
+- **Search reads a record's flagged name fields in one pass (#3760).** The alias and compound legs of search used to read a record's `custom_fields` again for each field flagged as a name. They now test every flagged field in one pass. On 2,060 synthetic records with three flagged fields and about 47 KB of custom fields each, alias reads went from 33–77 ms to 28–59 ms. With very small custom fields the same reads take 1–3 ms longer. A search over several content types also splits the query into the term gate's words when the first type needs them and reuses them for the rest. Results and ranking are unchanged. No migration, no setting, nothing to index again.
 
 ## Fixed
 
@@ -208,3 +224,28 @@ carries the reasoning.
 <a id="crawler-lookup-deadline"></a>
 
 - **Crawler verification: a lookup that runs out of time always ends the same way (#4013).** When the forward query used up a lookup's 3 seconds, the resolver's own timeout and the lookup's deadline fell about a millisecond apart, and which came first decided whether the lookup counted as proof that this node's resolver works. The resolver's time now ends 100 ms before the deadline. If the reverse (PTR) query was answered, the lookup counts as answered; if the PTR query itself ran out, it does not. A node whose PTR queries work and whose forward queries all fail therefore doesn't log the "20 DNS lookups in a row" warning; the `lookup` telemetry event still shows it. Also, when the rate limiter fails while a lookup is being charged, the node now logs one warning. Before, claims went unchecked with nothing in the log. [ADR 0054](../decisions/0054-in-crawler-verification-a-silence-the-claimant-controls-counts-against-it-and-one-the-vendor-controls-does-not.md) has the reasoning.
+
+<a id="sweep-follow-up-purge"></a>
+
+- **A re-fire sweep that outlasts its 6-hour wait gets a second CDN purge (#3933).** After `mix kiln.refire_all --notify`, each site's CDN is purged once its re-renders have finished, or after 6 hours at the latest. On a sweep longer than that, documents rendered after the purge kept their old cached copy until it expired (300 seconds for a fired artifact) or the site next published.
+  - **Now** the site is purged at 6 hours as before, and once more when the remaining re-renders finish. That second wait is also 6 hours at most; at its end the site is purged a last time and the log says `and no more`. A sweep sends a site at most two purges. `purge_wait_seconds` sets the length of both waits.
+  - **An alert on the log text:** the warning at the first deadline now ends "purging its CDN now, and once more when they finish". `still has fires queued` matches both.
+  - **The guide was wrong about documents already waiting to be rendered.** It said they could land after the purge. The sweep queues its own render for every published document, so the purge waits for those too ([Releasing](../releasing.md)).
+  - **For contributors:** `mix kiln.migrations.check` now refuses a non-concurrent index on `published_artifacts`, which has a row per published document and surface.
+
+<a id="type-restore-still-trashed"></a>
+
+- **Restoring a content type that is not in the trash is refused instead of reported as restored (#3901).** `KilnCMS.CMS.TypeDefinition`'s `:restore` took any row, so a second restore of a type someone had already restored "succeeded" on a live type. It now takes only an archived row, as content's and media's restores do, and answers `Ash.Error.Changes.StaleRecord` otherwise. ADR 0052 is corrected too: a content write that loses the race to someone's trash answers not-found over JSON:API and GraphQL, not a `409`. The answer itself did not change. [Trashed before it was processed](../media-pipeline.md#trashed-before-it-was-processed) explains that a media file trashed before its background job ran is finished by the hourly sweep after a restore.
+
+<a id="slack-endpoint-rotation-refused"></a>
+
+- **A Slack-format endpoint's signing secret can't be rotated from code (#3807).** The page already hid **Rotate secret** for it, but `KilnCMS.CMS.rotate_webhook_secret/2` replaced a secret nobody checks. It now returns an error: "Slack endpoints have no signing secret to rotate: regenerate the URL in Slack, then set it on this endpoint". Also documented: a build compiled with `config :kiln_cms, :strict_tenancy, false` is supported for one organization only, because a read without a tenant crosses sites there. Published releases are strict and not affected. See [Fail-open builds are single-site only](../multi-tenancy.md#fail-open-builds-are-single-site-only).
+
+<a id="webhook-buttons-name-their-delivery"></a>
+
+- **Webhook buttons say what they act on (#3788).** Each **Redeliver** button in **Recent deliveries** now names the event, the endpoint and the time to the second for a screen reader. Two endpoints on one host with short paths mask to the same URL; those rows, their buttons and their deliveries now also show the start of the endpoint's id, such as **ID 3f2a1b9c**. URLs stay masked as before. See [See or change an endpoint URL](../webhooks.md#see-or-change-an-endpoint-url).
+
+<a id="console-errors-name-the-field"></a>
+
+- **Console error messages use the page's own field labels, translated (#3865).** A refused value on Accounts, Site SSO, Outgoing mail, Object storage, Branding, the form pages and the other settings pages used to be named in English from the attribute ("Granted role expires at: …"). It now shows the label the page shows, in the admin's language. A missing field reads "Port: is required." instead of "attribute port is required", and a refused action argument no longer repeats the value that was typed. French messages have a space before the colon.
+
