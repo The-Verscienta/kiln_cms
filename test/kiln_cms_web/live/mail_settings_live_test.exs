@@ -238,5 +238,22 @@ defmodule KilnCMSWeb.MailSettingsLiveTest do
       refute html =~ "bad@example.com"
       refute KilnCMS.Mail.suppressed?("bad@example.com")
     end
+
+    test "badges a mail cancelled because its args are no longer read as not sent (#3888)",
+         %{conn: conn} do
+      KilnCMS.Repo.insert!(%Oban.Job{
+        worker: "KilnCMS.Notifications.TaskMailWorker",
+        queue: "mail",
+        state: "cancelled",
+        args: %{"kind" => "assigned", "unsent" => true},
+        errors: [%{"error" => "{:cancel, \"queued by a release before 1.11\"}"}],
+        attempted_at: DateTime.utc_now()
+      })
+
+      {:ok, _lv, html} = conn |> log_in(authed_user(:admin)) |> live(~p"/editor/mail")
+      assert html =~ "not sent"
+      assert html =~ "queued by a release before 1.11"
+      refute html =~ "hard bounce"
+    end
   end
 end

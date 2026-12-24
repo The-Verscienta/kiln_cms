@@ -219,6 +219,10 @@ defmodule KilnCMSWeb.SiteMailLive do
     |> Swoosh.Email.text_body(text)
   end
 
+  defp failure_label(%{unsent: true}), do: gettext("not sent")
+  defp failure_label(%{state: "cancelled"}), do: gettext("hard bounce")
+  defp failure_label(_discarded), do: gettext("gave up")
+
   defp describe_failure({:site_relay, reason}), do: SiteRelay.describe_error(reason)
 
   # An adapter crash comes back as its name only (#1843); the log has it.
@@ -301,7 +305,17 @@ defmodule KilnCMSWeb.SiteMailLive do
   defp error_message(error) do
     ash_error_message(error,
       forbidden: gettext("You don't have permission to change this site's outgoing mail."),
-      fallback: gettext("Outgoing mail could not be saved.")
+      fallback: gettext("Outgoing mail could not be saved."),
+      labels: %{
+        enabled: gettext("Send this site's mail through this relay"),
+        host: gettext("SMTP host"),
+        port: gettext("Port"),
+        security: gettext("Encryption"),
+        username: gettext("Username"),
+        password: gettext("Password"),
+        from_email: gettext("From address"),
+        from_name: gettext("From name")
+      }
     )
   end
 
@@ -509,9 +523,7 @@ defmodule KilnCMSWeb.SiteMailLive do
                       else: "bg-warning/20 text-warning"
                     )
                   ]}>
-                    {if failure.state == "cancelled",
-                      do: gettext("hard bounce"),
-                      else: gettext("gave up")}
+                    {failure_label(failure)}
                   </span>
                   <code class="font-medium">{failure.domain}</code>
                   <span :if={failure.at} class="ml-auto text-xs text-base-content/50">

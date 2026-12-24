@@ -1047,6 +1047,22 @@ defmodule KilnCMS.CMS.ContentTypes do
     end
   end
 
+  # `list!/2` for a caller that holds the storage resource (a validation's
+  # `changeset.resource`) and not a registry type: its own `list_*` interface.
+  # `@doc false`: this module is an overlay surface, and these two are internal.
+  #
+  # Nothing is scoped to a dynamic type here. On `KilnCMS.CMS.Entry` this reads
+  # the entries of EVERY type, an archived one's included, so the caller adds the
+  # filter itself (`KilnCMS.CMS.ContentTree.type_filter/2`).
+  @doc false
+  @spec list_stored!(module(), keyword()) :: [struct()]
+  def list_stored!(resource, opts), do: stored_call(resource, "list_", opts)
+
+  # `list_stored!/2` for the rows in the trash (`list_trashed_*`).
+  @doc false
+  @spec list_stored_trashed!(module(), keyword()) :: [struct()]
+  def list_stored_trashed!(resource, opts), do: stored_call(resource, "list_trashed_", opts)
+
   def restore(type, record, opts \\ []),
     do: call(type, "restore_#{atom(type, opts)}", [record, %{}, opts], opts)
 
@@ -1089,6 +1105,21 @@ defmodule KilnCMS.CMS.ContentTypes do
   # time.
   defp call(type, fun_name, args, opts) do
     apply(domain_for(type, opts), String.to_existing_atom(fun_name), args)
+  end
+
+  # Same convention as `call/4`, from the module: the shared dynamic tier's
+  # interfaces are named "entries", a compiled type's after its declared plural.
+  defp stored_call(resource, prefix, opts) do
+    plural =
+      if type_atom(resource) == :entry,
+        do: "entries",
+        else: resource.__kiln_content_plural__()
+
+    apply(
+      Ash.Resource.Info.domain(resource),
+      String.to_existing_atom("#{prefix}#{plural}!"),
+      [opts]
+    )
   end
 
   # Resolved under the CALLER's org, not the default one. A dynamic type belongs

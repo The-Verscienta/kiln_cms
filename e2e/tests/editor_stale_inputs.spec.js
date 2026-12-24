@@ -172,8 +172,6 @@ test.describe("a focused input across another editor's save", () => {
       );
       expect(await saved(field)).toBe("From B");
 
-      // The message that came with the banner lies over its button.
-      await page.locator("#flash-group").getByRole("button", {name: "close"}).first().click();
       page.once("dialog", dialog => dialog.accept());
       await page.getByRole("button", {name: "Reload latest"}).click();
       await expect(page.locator("#edit-conflict")).toHaveCount(0);
@@ -235,8 +233,6 @@ test.describe("a focused input across another editor's save", () => {
     const input = page.locator(field);
     const held = peer.page.locator(field);
     await held.click();
-    // Typing within the input's 300 ms debounce would cancel the focus event,
-    // and with it the lock.
     await expect(input).toHaveAttribute("readonly", /.*/);
     await held.fill("Words by B");
 
@@ -500,12 +496,21 @@ test.describe("a focused input across another editor's save", () => {
   // over the content the next process starts from.
   const TEXT = 'textarea[name="form[blocks][0][text]"]';
 
+  // B's text goes in first and is saved later: once this person is in the field
+  // its lock keeps B out (#3978). Quick enough to be ahead of B's autosave.
+  async function peerWasIn(page, field, value) {
+    await peer.page.fill(field, value);
+    await peer.page.locator(field).blur();
+    await expect(page.locator(`${field}[readonly]`)).toHaveCount(0);
+    await page.locator(field).click();
+    await expect(peer.page.locator(`${field}[readonly]`)).toHaveCount(1);
+  }
+
   // Typing that the form rebuilt from B's save overtakes: never 300 ms apart, so
   // this debounced field sends none of it before the new form is on the page.
   async function typeOverRebuild(page) {
-    await page.locator(TEXT).click();
     const [nonce, generation] = (await stamp(page)).split("-");
-    await peer.page.fill(TEXT, "From B");
+    await peerWasIn(page, TEXT, "From B");
     const saving = save(peer.page);
     await expect(async () => {
       await page.keyboard.type("m");
@@ -524,10 +529,10 @@ test.describe("a focused input across another editor's save", () => {
     },
     async "through a reconnect"(page) {
       const before = await stamp(page);
-      await page.locator(TEXT).click();
+      await peerWasIn(page, TEXT, "From B");
       const restore = await line.cut();
       await typeOffline(page, "Mine");
-      await peerSaves({field: TEXT, value: "From B"});
+      await save(peer.page);
       restore();
       await expect.poll(() => stamp(page)).not.toBe(before);
     },
@@ -694,14 +699,16 @@ test.describe("a focused input across another editor's save", () => {
     await peerSetsUnpublish();
     await expect(page.locator("#edit-conflict")).toBeVisible();
     page.on("dialog", dialog => dialog.accept());
-    // The toast over the button.
-    await page.locator("#flash-error button").first().click();
     await page.locator('button[phx-click="reload_conflict"]').click();
 
     await expect(page.locator("#edit-conflict")).toHaveCount(0);
     await expect(page.locator(UNPUBLISH)).toHaveValue(DATE);
-    await page.waitForTimeout(500);
-    await expect(page.locator("#flash-error")).toHaveCount(0);
+    // The message that came with the banner stays until it is closed.
+    await holdsAcross(
+      page,
+      async () => /half typed/.test((await page.locator("#flash-error").allTextContents()).join()),
+      false,
+    );
   });
 
   test("a half-typed date outlives a reconnect, and is held over one that changed", async ({
@@ -714,8 +721,6 @@ test.describe("a focused input across another editor's save", () => {
     const before = await stamp(page);
     (await line.cut())();
     await expect.poll(() => stamp(page)).not.toBe(before);
-    // The inspector opens on its first tab again, which takes the caret but not
-    // the digits.
     expect(await halfTyped(page, UNPUBLISH)).toBe(true);
     await expect(page.locator("#edit-conflict")).toHaveCount(0);
 
@@ -738,10 +743,11 @@ test.describe("a focused input across another editor's save", () => {
     await expect(page.locator("#edit-conflict")).toBeVisible();
 
     page.on("dialog", dialog => dialog.accept());
-    await page.locator("#flash-error button").first().click();
     await page.locator('button[phx-click="reload_conflict"]').click();
     await expect(page.locator("#edit-conflict")).toHaveCount(0);
     await expect(page.locator(UNPUBLISH)).toHaveValue(DATE);
+    await page.locator("#flash-error").getByRole("button", {name: "close"}).click();
+    await expect(page.locator("#flash-error")).toHaveCount(0);
 
     const before = await stamp(page);
     expect(before).toMatch(/-\d+-[0-9a-f]+$/);

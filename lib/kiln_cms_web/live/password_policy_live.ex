@@ -149,7 +149,11 @@ defmodule KilnCMSWeb.PasswordPolicyLive do
   defp error_message(error) do
     ash_error_message(error,
       forbidden: gettext("You don't have permission to change this site's password policy."),
-      fallback: gettext("The password policy could not be saved.")
+      fallback: gettext("The password policy could not be saved."),
+      labels: %{
+        breached_password_policy: gettext("When a new password is in a known breach"),
+        check_on_sign_in: gettext("Also check administrators' passwords when they sign in")
+      }
     )
   end
 

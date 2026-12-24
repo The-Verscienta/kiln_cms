@@ -371,7 +371,7 @@ defmodule KilnCMS.CMS.FieldRetype do
   # Markup is only read as such under a rich `:text` field, and a JSON list or
   # object kept in one is data, not prose (`TextFormat`).
   defp rich?(value, %{field_type: :text} = definition) when is_binary(value),
-    do: Map.get(definition, :format, :rich) == :rich and not TextFormat.json_data?(value)
+    do: FieldDefinition.rich_text?(definition) and not TextFormat.json_data?(value)
 
   defp rich?(_value, _definition), do: false
 

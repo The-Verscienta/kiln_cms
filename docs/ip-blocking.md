@@ -280,8 +280,8 @@ Never counted, so a person or a service is not blocked by mistake:
   expires. A lookup whose reverse query was answered, and whose forward query
   got no answer for a name that is not a documented crawl host or was cut
   short by a slow reverse answer, marks even if the node had taken its
-  resolver to be failing: the reverse answer shows it works (#2840). One that
-  hits the 3-second deadline does not count as answered. A lookup that could not start (the
+  resolver to be failing: the reverse answer shows it works (#2840), even when the
+  forward query used up the lookup's time (#4013). A lookup that could not start (the
   node is busy, the network
   used its lookup budget) marks nothing. Each node keeps its own marks, and
   only while the guard is on; IPv4 addresses have no marks. The hour is

@@ -147,6 +147,10 @@ defmodule KilnCMS.Accounts.OrgMembership do
       # And changed audiences (#3395); an edit that leaves them alone records
       # nothing.
       change KilnCMS.Security.Changes.RecordAudienceChange
+
+      # A form read before a field rename moved its grants must not write the
+      # old key back (#3902).
+      change KilnCMS.Accounts.Changes.GrantsUnchangedSinceRead
     end
 
     # The audiences console's save and billing's recompute (#3394): add and

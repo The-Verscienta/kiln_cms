@@ -396,7 +396,15 @@ defmodule KilnCMSWeb.InviteLive do
   defp throttled?(_other), do: false
 
   defp form_error(error) do
-    ash_error_message(error, fallback: gettext("The account could not be set up."))
+    ash_error_message(error,
+      fallback: gettext("The account could not be set up."),
+      labels: %{
+        email: gettext("Email"),
+        name: gettext("Display name"),
+        password: gettext("Password"),
+        password_confirmation: gettext("Password (again)")
+      }
+    )
   end
 
   defp blank_form, do: %{"name" => "", "password" => "", "password_confirmation" => ""}

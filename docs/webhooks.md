@@ -161,7 +161,9 @@ What can go wrong:
 
 - **"Couldn't rotate that signing secret."**: the endpoint was not found
   (another admin deleted it after your page loaded) or the rotation was
-  refused. Reload the page to see the current list.
+  refused: you are no longer an admin of the site, or the endpoint is
+  Slack-format, which the action itself refuses too, whoever calls it (#3807).
+  Reload the page to see the current list.
 - **No Rotate secret button**: your role can't rotate secrets (ask an
   admin), or the endpoint is Slack-format, which has no secret to give a
   receiver ([Slack-format endpoints](#slack-format-endpoints)).
@@ -195,13 +197,18 @@ need the admin role; `/editor/webhooks` is admin-only.
    URL as it is and change only **Active** or the events. The page says
    "Saved."
 
+Adding an endpoint, changing its URL and deleting it are each recorded in the
+site's **Security log** (`/editor/security-log`) as **Webhook endpoint
+changed**, with who did it and the endpoint's id, never the URL
+([The security log](security-events.md#what-is-recorded)).
+
 Leaving the field empty does not count as a URL change, so saving an endpoint
 subscribed to security alerts without typing a URL sends no
 [silencing notice](security-alerts.md#silencing-notices) for its URL.
 
 The same masked form names an endpoint everywhere else it appears: the
-**Recent deliveries** table, the labels of the signing-secret buttons read by
-screen readers, a document's governance trail and its JSON and CSV exports,
+**Recent deliveries** table, the labels of the buttons read by screen readers
+(each names its endpoint, and **Redeliver** also the event and the time), a document's governance trail and its JSON and CSV exports,
 the "Retraction not delivered" notice, and the application log. The database
 and the delivery ledger keep the real URL. Every delivery, a redelivery
 included, is posted to the endpoint's current URL. Why every URL is treated
@@ -216,9 +223,12 @@ What can go wrong:
 - **"That webhook no longer exists."**: you clicked **Edit** on an endpoint
   another admin deleted after your page loaded. The list is reloaded without
   it.
-- **Two rows look the same.** Two endpoints on one host whose paths end alike
-  mask to the same text. Reveal both, or tell them apart by their events.
-  The governance exports carry each endpoint's `endpoint_id` for this.
+- **Two rows show the same URL.** Two endpoints on one host whose paths are
+  short, or end alike, mask to the same text. Those rows also show the start of
+  the endpoint's id, such as **ID 3f2a1b9c** (#3788), and so do the labels of
+  their buttons and the **Recent deliveries** table. The security log names an
+  endpoint by the same characters, and the governance exports carry the whole
+  `endpoint_id`. Or reveal both URLs.
 
 ## Slack-format endpoints
 
@@ -1331,5 +1341,9 @@ record read without a tenant gives a write with none.
   default site when there is no tenant), never the endpoint's, so each action
   also refuses an endpoint that is not in the request's site, with "is not a
   webhook endpoint of this site". Reads are not covered: in that build a
-  tenant-less read of any admin-only resource crosses sites, so keep it
-  strict.
+  tenant-less read of any admin-only resource crosses sites, so such a build
+  is supported for a single site only
+  ([Fail-open builds are single-site only](multi-tenancy.md#fail-open-builds-are-single-site-only)).
+- **`rotate_webhook_secret/2` refuses a Slack-format endpoint** with "Slack
+  endpoints have no signing secret to rotate: regenerate the URL in Slack,
+  then set it on this endpoint" (#3807).

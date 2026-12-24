@@ -1355,7 +1355,7 @@ defmodule KilnCMS.Search do
   # or not at all.
   defp run_named_leg(:fuzzy, c, ran) do
     {keyword, _relaxed, _han} = leg_value(ran, :keyword)
-    {gate_micros, evidence} = gate_evidence(c.resource, c.query, c.locale, keyword, c.read_opts)
+    {gate_micros, evidence} = gate_evidence(c, keyword)
 
     fuzzy =
       if c.filters == %{} and length(keyword) < @fuzzy_fallback_threshold do
@@ -1971,20 +1971,42 @@ defmodule KilnCMS.Search do
   # matched). A type with no `search_vector` has an empty keyword leg and
   # nothing for the gate to read either; it is answered ungated, as it was,
   # though the attempt is still timed.
-  defp gate_evidence(resource, query, locale, [], read_opts) do
+  defp gate_evidence(c, []) do
     case term_gate() do
       gate when is_map(gate) ->
-        :timer.tc(fn -> assess_terms(resource, query, locale, read_opts, gate) end)
+        :timer.tc(fn ->
+          assess_terms(c.resource, c.query, c.locale, c.read_opts, gate, gate_terms(c))
+        end)
 
       nil ->
         {nil, nil}
     end
   end
 
-  defp gate_evidence(_resource, _query, _locale, _keyword, _read_opts), do: {nil, nil}
+  defp gate_evidence(_c, _keyword), do: {nil, nil}
 
-  defp assess_terms(resource, query, locale, read_opts, gate) do
-    KilnCMS.Search.TermEvidence.assess(resource, query, locale, read_opts, gate)
+  # The query's terms are the same for every section the gate judges: the
+  # query's words under one locale's text-search config, nothing of a section
+  # or of the reader. So a sweep's first section to need them reads them and
+  # the others reuse them (#3760). Read on first need, inside a leg, so a
+  # sweep whose keyword legs all matched reads none, and the budget covers the
+  # read. Two sections that need them at the same moment may each read them,
+  # for the same answer. `nil` outside a sweep: `TermEvidence.assess/6` reads
+  # its own.
+  defp gate_terms(%{opts: opts} = c) do
+    with shared when shared != nil <- Keyword.get(opts, :gate_terms),
+         [] <- :ets.lookup(shared, :terms) do
+      terms = KilnCMS.Search.TermEvidence.terms(c.query, c.locale)
+      :ets.insert(shared, {:terms, terms})
+      terms
+    else
+      [{:terms, terms}] -> terms
+      nil -> nil
+    end
+  end
+
+  defp assess_terms(resource, query, locale, read_opts, gate, terms \\ nil) do
+    KilnCMS.Search.TermEvidence.assess(resource, query, locale, read_opts, gate, terms)
   rescue
     error ->
       if missing_search_vector?(error), do: nil, else: reraise(error, __STACKTRACE__)
@@ -3240,20 +3262,7 @@ defmodule KilnCMS.Search do
   # hits whatever the clock says — a search with no records to show is not a
   # partial result — but its reranker runs only inside what is left.
   defp run_global(sections, query, deadline, embedded) do
-    outcomes =
-      sections
-      |> Enum.map(fn
-        {key, {:content, resource, opts}} ->
-          {key, fn sweep -> collect_legs(resource, query, opts, sweep) end}
-
-        {key, run} ->
-          {key, fn _sweep -> run.() end}
-      end)
-      |> Budget.run(deadline,
-        concurrency: section_concurrency(),
-        stall_timeout: @section_timeout,
-        grace: cut_grace()
-      )
+    outcomes = run_first_round(sections, query, deadline)
 
     {content, plain} =
       Enum.split_with(sections, &match?({_key, {:content, _resource, _opts}}, &1))
@@ -3287,6 +3296,31 @@ defmodule KilnCMS.Search do
       partial: partial(collected, fused, embedded, Enum.filter(plain, &cut?(outcomes, &1))),
       timings: sweep_timings(collected, fused)
     }
+  end
+
+  # `shared` is where the sections share the gate's terms (`gate_terms/1`).
+  # Public: each section may run in a task of its own.
+  defp run_first_round(sections, query, deadline) do
+    shared = :ets.new(:gate_terms, [:public])
+
+    try do
+      sections
+      |> Enum.map(fn
+        {key, {:content, resource, opts}} ->
+          opts = Keyword.put(opts, :gate_terms, shared)
+          {key, fn sweep -> collect_legs(resource, query, opts, sweep) end}
+
+        {key, run} ->
+          {key, fn _sweep -> run.() end}
+      end)
+      |> Budget.run(deadline,
+        concurrency: section_concurrency(),
+        stall_timeout: @section_timeout,
+        grace: cut_grace()
+      )
+    after
+      :ets.delete(shared)
+    end
   end
 
   defp cut?(outcomes, {key, _run}), do: match?({:cut, _}, outcomes[key])

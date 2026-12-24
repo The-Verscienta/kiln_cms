@@ -213,6 +213,36 @@ defmodule KilnCMSWeb.CustomFieldAliasesTest do
       end
     end
 
+    test "a numbered in list becomes a list, at any depth and in either form (#4012)" do
+      leaf = fn values -> %{"name" => "a", "int" => %{"in" => values, "gt" => "1"}} end
+      sent = leaf.(%{"10" => "3", "2" => "2", "0" => "1"})
+      read = leaf.(["1", "2", "3"])
+
+      for {where, expected} <- [
+            {[sent], [read]},
+            {%{"0" => sent}, [read]},
+            {[%{"_or" => [sent]}], [%{"_or" => [read]}]},
+            {%{"0" => %{"_and" => %{"0" => %{"_not" => sent}, "1" => "junk"}}},
+             [%{"_and" => %{"0" => %{"_not" => read}, "1" => "junk"}}]}
+          ] do
+        assert rewrite(%{"custom_where" => where}) == %{"custom_where" => expected}
+      end
+    end
+
+    test "nothing else in a condition is rewritten" do
+      for condition <- [
+            %{"name" => "a", "int" => %{"in" => %{"x" => "1"}}},
+            %{"name" => "a", "int" => %{"in" => "1"}},
+            %{"name" => "a", "int" => %{"gt" => %{"0" => "1"}}},
+            %{"name" => %{"0" => "a"}, "int" => "1"},
+            %{"_or" => "junk", "_and" => nil, "_not" => ["junk"]},
+            "junk"
+          ] do
+        params = %{"custom_where" => [condition]}
+        assert rewrite(params) == params
+      end
+    end
+
     test "every route whose action takes the argument, and no other" do
       params = %{"custom_where" => %{"0" => %{"name" => "a"}}}
       list = %{"custom_where" => [%{"name" => "a"}]}

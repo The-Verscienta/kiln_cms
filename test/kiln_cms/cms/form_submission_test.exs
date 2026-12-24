@@ -434,7 +434,13 @@ defmodule KilnCMS.CMS.FormSubmissionTest do
 
       assert event.target_type == "form"
       assert event.target_id == form.id
-      assert event.metadata == %{"setting" => "form_entries", "updated" => 1}
+
+      assert event.metadata == %{
+               "setting" => "form_entries",
+               "updated" => 1,
+               "from" => "email",
+               "to" => "work_email"
+             }
     end
   end
 

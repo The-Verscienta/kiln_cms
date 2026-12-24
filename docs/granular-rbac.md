@@ -387,6 +387,13 @@ What the pickers store:
   it. A role saved without any change is not written at all (the page says
   "No changes."), because every role update drops the live connections of
   everyone holding the role.
+- **A form opened on older field grants is refused.** If the role's or member's
+  field grants changed after you clicked **Edit** (someone renamed a custom
+  field, which moves its grants, or another admin saved), **Save** writes
+  nothing. The form closes and the page says someone else changed it. Click
+  **Edit** again and redo the change. From code, `Accounts.update_role/3` and
+  `Accounts.update_org_membership/3` return `Ash.Error.Changes.StaleRecord`:
+  read the record again.
 - On a member, **Only these…** *replaces* the custom role's list or grant for
   that axis or type — it can widen past the role — and **No fields** overrides
   the role's grant. Under **Inherit**, the form shows what currently applies:
@@ -439,6 +446,11 @@ click **Save**. Saving a role closes every member's open console pages
 stay signed in and reload under the new scope. A `mix kiln.fields.import
 --grants` dry run, or an import that rolls back, closes nobody's pages; an
 applied import closes them after it commits.
+
+A save, an import or a delete that changes a role's field grants is in the
+site's **Security log** as **Role field grants changed**, with who did it, how
+many entries and content types changed, and whether the role now allows more
+than before ([The security log](security-events.md#what-is-recorded)).
 
 ### Override one member's scope
 

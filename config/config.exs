@@ -673,8 +673,8 @@ config :kiln_cms, :occurrence_sweep_cron, "50 * * * *"
 # back to `:sync` with a warning. `KILN_AV_STRIP_MODE` in runtime.exs.
 config :kiln_cms, :av_metadata_strip, :sync
 
-# Hourly sweep of quarantined items whose strip never completed
-# (`KilnCMS.Media.QuarantineReaper`, #1122): private blob deleted, row purged,
+# Hourly removal of held uploads whose file is gone or whose strip keeps failing
+# (`KilnCMS.Media.QuarantineReaper`, #1122): row purged, private blob deleted,
 # once older than `:media_quarantine_max_age_hours` (24). `false` disables.
 config :kiln_cms, :media_quarantine_reaper_cron, "20 * * * *"
 

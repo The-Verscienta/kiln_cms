@@ -301,9 +301,12 @@ defmodule KilnCMS.Media.SystemActorAuthorizationTest do
     test "the strip worker fails the job instead of leaving the upload to the reaper" do
       item = quarantined!()
 
-      # Granted: the read succeeds and the job stops at the missing blob.
-      assert capture_log(fn -> assert :ok = perform_job(AVStripWorker, args(item)) end) =~
-               "private blob unreadable"
+      # Granted: the read succeeds and the job goes on to the blob, which isn't
+      # there. Whether that is a missing file or a missing volume depends on
+      # what else the default directory holds.
+      granted = capture_log(fn -> perform_job(AVStripWorker, args(item)) end)
+      assert granted =~ "private blob"
+      refute granted =~ "refused a read"
 
       log =
         capture_log(fn ->
@@ -366,7 +369,8 @@ defmodule KilnCMS.Media.SystemActorAuthorizationTest do
     end
 
     test "the reaper raises rather than report a clean sweep" do
-      item = aged(quarantined!())
+      # Names no file, so whether it goes doesn't depend on a store.
+      item = aged(quarantined!(%{storage_key: nil}))
 
       assert_raise Ash.Error.Forbidden, fn ->
         Media.with_actor(nil, &QuarantineReaper.run/0)

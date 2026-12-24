@@ -129,6 +129,14 @@ not change while the parent is in the trash. Before 1.13 these documents and
 everything beneath them were missing from the structure page altogether
 (#2760), and nothing could be nested under them until #3378.
 
+Restoring a document doesn't check the depth limit again, and doesn't need to:
+it counted while it was in the trash, so there is still room for it. Two kinds
+of tree can still come back deeper than five levels: one nested that deep before
+1.16.1, when trashed documents didn't count, and one where the trashed document
+[was changed to another type](extending-content.md#change-the-type-of-an-entry)
+than its parent's. The documents in it stay readable and editable, and moving
+one of them applies the limit again (#3891).
+
 ## Delete permanently
 
 On the Trash page, **Delete permanently** removes one document and **Empty
@@ -173,6 +181,12 @@ stored for it stay, including a file that was trashed while its upload was still
 processed. **Restore** there likewise acts only on a file still in the
 trash. Either way, a refused click says what happened (see
 [What can go wrong](#what-can-go-wrong)) and the trash list reloads.
+
+A file trashed before Kiln finished processing it is not processed while it is
+in the trash. After a restore, an image without its smaller sizes, a video
+without its poster, or an audio or video upload still held for its metadata
+strip is picked up by the hourly sweep, not at once: see
+[Trashed before it was processed](media-pipeline.md#trashed-before-it-was-processed).
 
 ## What can go wrong
 
@@ -488,6 +502,9 @@ from the restored document.
   restored or purged it, instead of a restore that "succeeds" on a live item.
   The media trash tells the two apart with one ordinary read by id
   (`CMS.get_media_item`): found means restored, not found means deleted.
+- `KilnCMS.CMS.TypeDefinition`'s `:restore` (`CMS.restore_type_definition`)
+  takes only an archived type (#3901). A second restore of a held struct, or a
+  restore of a type that was never archived, is a `StaleRecord`.
 - `KilnCMS.CMS.MediaItem`'s editor writes, `:update`
   (`CMS.update_media_item`) and `:update_metadata`
   (`CMS.update_media_item_metadata`), take only a row that is out of the
@@ -497,12 +514,18 @@ from the restored document.
   of the documents that use it, no variant job. Over JSON:API and GraphQL
   that race answers not-found, as a trashed id always did, because both run
   the write as a bulk update that drops a record whose `UPDATE` matched
-  nothing. A write there that carries only tag arguments is the exception:
-  it changes no column, so the bulk update skips the filtered `UPDATE` and
-  still tags the trashed item. So does the media library's bulk tagging
-  (`KilnCMS.Media.Bulk`), which writes the tags directly. A rotate or flip (`KilnCMS.Media.Transform.apply/3`) stores the
-  edited file before the write, so a refused one leaves that copy
-  unreferenced.
+  nothing. That holds for a write that carries only tag arguments too
+  (#3900): both actions stamp `updated_at` when one is supplied
+  (`KilnCMS.CMS.Changes.TouchOnManagedArguments`), because a bulk update
+  that changes no column skips the filtered `UPDATE` and would write the
+  tags anyway. The media library's bulk tagging (`KilnCMS.Media.Bulk`)
+  writes the tags directly, so it first reads which of the selected items
+  are still in the library and locks them until the tags are written. A
+  trashed or purged one keeps the tags it had and counts as failed (*Tagged
+  2; 1 couldn't be updated.*), for adding and removing alike. A rotate or
+  flip (`KilnCMS.Media.Transform.apply/3`) stores the edited file before the
+  write, and deletes that copy again when the write is refused. If the store
+  won't delete it, a warning in the log names the file.
 - `KilnCMS.CMS.ContentTypes.can_restore?/4` and
   `KilnCMS.CMS.ContentTypes.can_purge?/4` ask the `:restore` and `:purge`
   policies for one record, like `can_destroy?/4` above. The Trash page asks

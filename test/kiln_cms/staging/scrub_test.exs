@@ -533,6 +533,37 @@ defmodule KilnCMS.Staging.ScrubTest do
       assert Scrub.run([]).media_derivations_cleared == 0
     end
 
+    # The operator's store may be production's: the clone must not strip, move
+    # or delete the file (#3990).
+    test "detaches a held upload from its file, trashed ones too, and leaves it held" do
+      held =
+        for attrs <- [%{}, %{archived_at: DateTime.utc_now()}] do
+          n = uniq()
+
+          seed!(
+            KilnCMS.CMS.MediaItem,
+            Map.merge(
+              %{
+                org_id: org_id(),
+                filename: "#{n}.mp4",
+                storage_key: "#{n}.mp4",
+                quarantined: true
+              },
+              attrs
+            )
+          )
+        end
+
+      assert Scrub.run([]).media_derivations_cleared == 2
+
+      for item <- held do
+        assert %{storage_key: nil, quarantined: true} =
+                 Repo.get!(KilnCMS.CMS.MediaItem, item.id)
+      end
+
+      assert Scrub.run([]).media_derivations_cleared == 0
+    end
+
     test "purges the webhook delivery log (payloads carry form submissions)" do
       seed!(KilnCMS.CMS.WebhookDelivery, %{
         org_id: org_id(),

@@ -24,6 +24,20 @@ carries the reasoning.
 
 - **Check the log for paid memberships that erased accounts still held (#3991).** Ten minutes after the first boot, a background job cancels them in Kiln and removes the payment provider's identifiers and the operator's note. Nothing is canceled at the provider, so a subscription may still be billed. For each membership that wasn't canceled and had a subscription, the log says `erasure backfill canceled paid membership` with the membership's id and site. Find the subscription in the provider's dashboard by the `membership_id` in its metadata, and cancel it there.
 
+<a id="legacy-notification-mail-args-removed-upgrade"></a>
+
+- **Upgrading from 1.10 or earlier: step through a release from 1.12.0 to 1.15.1 first, and let the `mail` and `default` queues drain there (#3888).** This release cancels workflow and task mail jobs queued by a release before 1.11 instead of sending them. Any release from 1.11.0 to 1.18.1 still sends them, but 1.16.0 and later already cancel old form mail and automation jobs (#3445), so 1.12.0 to 1.15.1 is the range that is safe for all of them. Upgrading from 1.11 or later needs no action for this change.
+  - **From before 1.10.0**, also drain the `mail` queue before the step: 1.11.0 to 1.18.1 skip old jobs that were queued before 1.10.0's migration ran.
+  - **Stop-the-world deploys.** You can instead stop all traffic, leave an old node running until the `mail` queue is drained, stop it, and start this release. Draining while old nodes still serve does not help, because they keep queuing the old shape.
+  - **What was not sent.** The canceled jobs are listed on `/editor/mail` and the site's `/editor/site-mail`. The in-app notifications were written when the events happened, and tasks are on `/editor/tasks`.
+  - **Rolling back** cannot resend them, because the address and text are dropped. [Rolling back past workflow and task mail jobs that carry ids](../releasing.md#rolling-back-past-workflow-and-task-mail-jobs-that-carry-ids) has the SQL for the drain check and for finding what was not sent.
+
+<a id="unmounted-public-volume-upgrade"></a>
+
+- **Check that held uploads can still be published (#4020).** Before the private copy of an audio or video upload, or of an item made public again, is deleted, its public copy is now read back.
+  - **S3:** the credentials must be able to read the public bucket, not only write to it. If they can't, held uploads stay held and making a restricted item public is refused.
+  - **Local storage:** a public media directory that is empty although the library has items holds new audio and video uploads. That happens with a database restored without its media, a move from S3 without its files, or `KILN_MEDIA_ROOT` left unset across an upgrade. Put the files back, or put any file whose name doesn't start with a dot in the directory.
+
 ## Added
 
 <a id="backup-setup-encryption-step"></a>
@@ -57,6 +71,18 @@ carries the reasoning.
 
 - **A site admin can give their site's public forms their own human-verification provider and keys, or turn the check off for the whole site (#2505).** Until now every site used the operator's one provider account, whose key had to list every site's domain. **Configure → Integrations → Human verification** (`/editor/human-verification`) now takes a provider (Turnstile, reCAPTCHA v2, or the plugin's the operator names), a site key and a secret key, and can test the saved secret. Sign-in and registration keep the operator's keys on every site. With its own keys, a site's forms accept checks completed on that site's hosts and on `CHALLENGE_HOSTNAMES`, not on other sites' hosts. Settings that are saved but can't be used never take the check off: entries are held in Spam and the form builder says why. In that state a form's schema can have `"challenge": null` while submissions answer `"challenge": "held"`. The verify telemetry event gains `source` (`:site` or `:operator`). The secret is encrypted under `SECRET_KEY_BASE` and is never shown again. See [A site's own keys](../human-verification.md#a-sites-own-keys).
 
+<a id="role-grant-and-webhook-endpoint-events"></a>
+
+- **The security log records role field grant changes and webhook endpoint changes (#3800).** Both decide who can touch content or where it is sent, and neither left a durable record.
+  - **Role field grants changed** (`role_field_grants_changed`): a custom role's `field_grants` or `field_read_grants` changed on **Team**, by `mix kiln.fields.import --grants`, or by adding or deleting a role that has some. It holds how many entries and content types changed and whether the role now allows more than before, never the names. An import's dry run records nothing. A custom field rename that moves a grant to the new name records nothing: it changes no access.
+  - **Webhook endpoint changed** (`webhook_endpoint_changed`): an endpoint was added, given another URL, or deleted. It holds which of the three and the format, never the URL or the secret. Switching an endpoint on or off and changing its events are not recorded (#4031).
+  - **Site setting changed** for **Rename the key in these entries too** in the form builder now holds the old and new key (`from`, `to`).
+  - Neither new event raises a security alert. No migration. After a rollback, the older release lists the new events as "Unrecognized event". See [The security log](../security-events.md#what-is-recorded).
+
+<a id="breached-password-hint-settings-setup"></a>
+
+- **The breached-password hint is on the change-password form and `/setup` (#3803).** While `BREACHED_PASSWORD_CHECK` is on, the new-password box in account settings and the admin password box in first-run setup say that a password found in a public breach may be flagged or refused, as the reset form does. The wording is the same for every account, so it says nothing about an account's role or a site's policy. It is hidden while the check is off.
+
 ## Changed
 
 <a id="crawler-resolver-health"></a>
@@ -74,6 +100,21 @@ carries the reasoning.
 
 - **`KilnCMS.Search.semantic_neighbours/3` is now `semantic_neighbors/3` (#2840).** The old name still works and warns at compile time. An overlay or plugin that calls it should switch.
 
+<a id="legacy-notification-mail-args-removed"></a>
+
+- **Workflow and task mail jobs in the pre-1.11 shape are no longer read (#3888).** Since 1.11 (#3019) these jobs carry ids, and the worker reads the recipient, title and names when it sends. Until now the workers still read the older shape, which carried the address, title, actor name and excerpt or note. This finishes what #3445 did for form mail and automation in 1.16.0.
+  - **The job.** It is canceled with the reason "queued by a release before 1.11", and those keys are dropped from its row. They stay registered in `KilnCMS.Jobs.PrivateArgs`, so the daily scrub and the Sentry filter still cover rows that hold them.
+  - **Where it is listed.** Marked jobs appear on `/editor/site-mail` as well as `/editor/mail`, badged "not sent". Form mail jobs already canceled by 1.16.0 to 1.18.1 have no marker, so they stay on `/editor/mail` only.
+  - Upgrade path: [upgrade note](#legacy-notification-mail-args-removed-upgrade).
+
+<a id="openapi-custom-where-spelling"></a>
+
+- **The OpenAPI document says how to spell `custom_where` in a query string (#4012).** OpenAPI has no way to express an array of objects there, so a generated client has to build this parameter itself; its description now gives the spelling and an example. An `in` list may also be numbered: `custom_where[0][int][in][0]=10&custom_where[0][int][in][1]=20` used to be a 400 and now means the same as `[in][]=10&[in][]=20`. Use one of the two in a list, not both. See [Typed conditions](../json-api.md#typed-conditions-custom_where).
+
+<a id="search-name-fields-in-one-pass"></a>
+
+- **Search reads a record's flagged name fields in one pass (#3760).** The alias and compound legs of search used to read a record's `custom_fields` again for each field flagged as a name. They now test every flagged field in one pass. On 2,060 synthetic records with three flagged fields and about 47 KB of custom fields each, alias reads went from 33–77 ms to 28–59 ms. With very small custom fields the same reads take 1–3 ms longer. A search over several content types also splits the query into the term gate's words when the first type needs them and reuses them for the rest. Results and ranking are unchanged. No migration, no setting, nothing to index again.
+
 ## Fixed
 
 <a id="crawler-claim-release"></a>
@@ -90,3 +131,140 @@ carries the reasoning.
   - **Accounts erased earlier are repaired.** `KilnCMS.Accounts.ErasureBackfill` finds any membership of an erased account that isn't canceled, or still holds a provider customer id, a subscription id or an operator's note, cancels it in Kiln and clears all three. Its result has a new count, `billing_memberships`.
   - A membership that had already ended keeps its original `canceled_at` when the account is erased.
   - `Accounts.anonymize_user/2` returns `{:error, _}` where an Ash error in one of its steps used to raise.
+
+<a id="erased-account-page"></a>
+
+- **An erased account's page no longer offers changes that can only fail (#3023, #3034).** `/editor/accounts/:id` kept showing **Save access**, **Save audiences** and **Grant** for an erased account, and you learned they were refused only after clicking. The page now shows one note in place of those three panels: "This account was erased. It can't be given a platform role, a temporary role or audiences."
+  - If the account is erased while you have its page open, the first change you try is refused, the page reloads to show the note, and the message says nothing was changed.
+  - An erased account with no memberships is no longer described as using its platform role on the default site.
+  - A person field that names someone who isn't on the site is now refused with "must be a person on this site (they may have been removed from it, or their account erased)", for single fields and lists. It names both possibilities and never says which one applies.
+  - What the server refuses hasn't changed.
+
+<a id="billing-sweep-unreadable-credentials"></a>
+
+- **The billing sweep says when it can't read its credentials (#3992).** The hourly sweep that repairs memberships whose provider events were lost does nothing until billing is configured. It treated a credential it could not read the same way: after a `SECRET_KEY_BASE` change, or with a variable or file gone, every run checked nothing, succeeded and logged nothing. It now logs a warning that names the credential (API key, webhook signing secret, or both) and the reason, never the key.
+  - **How often.** When the reason changes, then about once a day while it stays the same, on each node, and again after a restart.
+  - **Still silent** when billing was never set up, was disconnected, or has one secret stored and the other never entered.
+  - **A blank source has its own message.** A variable or file holding only whitespace reads "the configured source exists but is empty", also on the billing page, instead of "no key has been generated yet".
+  - No migration and no new setting. What to do for each reason: [When the reconcile cannot read its credentials](../memberships.md#when-the-reconcile-cannot-read-its-credentials).
+
+<a id="canceled-mail-job-stays-canceled"></a>
+
+- **A canceled old mail job stays canceled (#3888).** A mail job in an old shape is canceled, and its private keys are dropped before Oban records the cancel. If the node was lost in between, the job ran again without its data and was completed, so the unsent mail left no trace. The cancel now also marks the row `"unsent": true`, and a run that finds the marker cancels again. This covers form notification and autoresponder jobs too.
+
+<a id="held-uploads-survive-storage-outage"></a>
+
+- **A held video or audio upload survives a storage outage (#3990).** With `KILN_AV_STRIP_MODE=deferred`, an upload is held privately until its metadata is stripped. If storage was away while the strip ran, the strip gave up within minutes, and the upload was deleted once it was 24 hours old.
+  - **It is tried again.** The hourly media sweep (`KILN_MEDIA_DERIVE_SWEEP_CRON`) asks for the strip again while the upload's private store answers. This includes uploads already held when you upgrade.
+  - **What still deletes one.** `KILN_MEDIA_QUARANTINE_MAX_AGE_HOURS` is now a minimum age. Past it, an upload is deleted only when storage confirms its file is gone, or when its strip failed 5 times while storage was answering (ffmpeg hit its time limit, or the job was killed). A full temp disk doesn't count. A strip that refuses a file still deletes it at once.
+  - **What you see.** While uploads wait, the reaper logs "Keeping (n) quarantined upload(s) in …" with the reason on every run. [What each reason means](../media-pipeline.md#a-held-upload-whose-strip-ran-out-of-attempts).
+  - **Some uploads now stay until you delete them.** If storage can't confirm that a file is gone, the item stays: for example with S3 credentials that lack `s3:ListBucket`, or on local storage when the private directory holds no older file.
+  - **On local storage, keep the bare mount points empty.** With old files under an unmounted private volume's mount point, its uploads read as gone and are deleted from the library.
+  - **With the sweep off,** no strip is tried again, and only uploads whose file is gone are deleted.
+  - **API.** `POST …/uploads/complete` answers `503 storage_unavailable` instead of `422 not_uploaded` when the store's bucket is missing. The token isn't spent, so retry the same call.
+  - **Staging.** A scrubbed clone drops its held uploads without touching their files.
+  - **Rolling back.** Earlier releases delete every held upload past the maximum age. If uploads are waiting, set `KILN_MEDIA_QUARANTINE_REAPER_CRON=false` before you roll back.
+  - No migration and no new setting.
+
+<a id="input-hints-announced"></a>
+
+- **Screen readers announce a field's help text (#3804).** The console's shared `<.input>` showed its `hint` under the field without linking the two, so a screen reader didn't read it with the field. The control now names the hint, any `aria-describedby` its caller passes, and its errors, in that order. Before, a caller's own `aria-describedby` was lost whenever the field had errors. The hint's id is the field's id plus `-hint`. An input without an id shows its hint but can't be linked to it.
+
+<a id="checkbox-hints"></a>
+
+- **Checkboxes show their help text (#4022).** `<.input type="checkbox">` ignored `hint`, so an editor never saw the description of a boolean block field, such as "Also ask for a name." on the newsletter sign-up block. It now shows under the checkbox and is linked to it. Overlays and plugins that describe a boolean block field will see that text appear.
+
+<a id="editor-phone-width"></a>
+
+- **The content editor no longer scrolls sideways on a phone (#3935).** Below the desktop breakpoint, the inspector's Preview, Settings and History tabs set a minimum width for the whole editor, so with a wider font the page was wider than a 375px screen. The columns now keep to the screen's width, the tabs wrap when they don't fit, and a long unbroken title wraps in the preview.
+
+<a id="unmounted-public-volume"></a>
+
+- **An unmounted public media volume no longer swallows uploads (#4020).** On local storage, if the public volume wasn't mounted when a held audio or video upload's metadata strip finished, the stripped copy went into the bare mount point and the private copy was deleted. Now, when the public directory is empty although other media items should have files there, the upload stays held, its private copy is kept, and the strip is tried again until the volume is back. These attempts don't count toward the limit after which an upload is removed. Making a restricted item public again is refused in the same situation. On every store, the private copy is now deleted only after the public one has been read back at its full size. A new installation's empty directory works as before. Not covered: a mount point that already holds another file, such as one uploaded during the outage.
+
+<a id="direct-upload-copy-failure"></a>
+
+- **A storage failure while a direct upload is copied is retryable (#4019).** `POST /api/media/uploads/complete` now answers `503 storage_unavailable` with `retry-after`, keeps the staged file, and leaves the token usable, so the same call can be repeated without uploading again. A server that runs out of temp disk during the copy answers `502 storage_failed` instead of `415 unsupported_media_type`.
+
+<a id="trashed-media-remaining-writes"></a>
+
+- **Nothing tags or edits a trashed media item any more (#3900).** 1.16.1 made a trashed media item refuse edits (#2891) but left three gaps.
+  - **APIs.** A JSON:API `PATCH /api/json/media-items/:id` or GraphQL `updateMediaItem` that carried only tag arguments, and raced someone trashing the item, still changed its tags. It now answers not-found and writes nothing. A write that supplies a tag argument also moves the item's `updated_at`, which a tag-only write did not do before.
+  - **Bulk tagging in the media library.** It tagged and untagged items someone had trashed since the page loaded. Those now keep the tags they had and are counted as failed (*Tagged 2; 1 couldn't be updated.*). The library then reloads without them, and the details panel closes if it showed one.
+  - **Rotate and flip.** The edited file is stored before the item is written, so a refused edit left a file nothing used. It is now deleted. If the store refuses the delete, a warning in the log names the file.
+  - **Overlays.** An update action of your own that manages a relationship from an argument needs `optimistic_lock` or `KilnCMS.CMS.Changes.TouchOnManagedArguments`, or an API write that changes only the relationship can still reach a trashed record. See [the overlay contract](../overlay-contract.md).
+
+<a id="paginated-unnumbered-object-lists"></a>
+
+- **A paginated JSON:API request with an unnumbered list of objects no longer answers 500 (#4011).** `page[limit]=1&custom_where[][name]=price&custom_where[][int][gt]=10` failed while its page links were built, and so did any other parameter spelled that way, even one Kiln doesn't read. It now answers 200, and the links carry the list numbered (`custom_where[0][name]=…`), or without its `[]` under `not` and a relationship in a filter. They mean the same as what was sent. See [Pagination](../json-api.md#pagination).
+
+<a id="editor-lock-after-reconnect"></a>
+
+- **In the content editor, the field you were typing in stays yours after a short connection drop (#3978).** When a connection dropped for a moment without the server noticing, the page came back on a new process while the old one still held the field's lock. Your own field was then read-only until you left it and came back later.
+  - **After a drop.** The page takes its own lock back at once, in input fields and rich-text blocks, and the inspector stays on the panel you had open. If you left the field while the line was down, colleagues can use it as soon as you are back.
+  - **Other people.** A colleague who had already asked to take the field over still gets it. Your own second tab still counts as another editor.
+  - **Quick typing.** Typing within 0.3 seconds of clicking into a field skipped the lock, so two people could type in one field without being told. It no longer does.
+
+<a id="editor-messages-off-banner"></a>
+
+- **In the content editor, a message no longer covers the conflict banner's buttons (#3979).** While the *Someone else saved changes* banner or the strip about unsaved related records is showing, messages and connection notices appear at the bottom of the window. This also works on narrow screens and when editing in place.
+
+<a id="field-settings-from-a-newer-release"></a>
+
+- **A custom-field setting from a newer release no longer breaks its content type after a rollback (#3890).** If a newer release had stored a value this one doesn't know in one of six settings of a custom field, reading any field of that type failed after a rollback, so its documents could not be created or saved. Such a value now loads and acts as a fallback:
+  - **Width:** the full row. **Localization:** a separate value per translation. **Default source** and **Schema.org property:** none.
+  - **Text format:** sanitized when saved, and shown as text with its tags.
+  - **Delete rule:** a linked record can't be deleted for good.
+  - The Fields page marks the field "newer setting" and shows the stored text. Editing something else keeps the stored value, and so does a field sync file that doesn't mention it, so rolling forward restores the behavior. Writes that name an unknown value are still refused.
+  - JSON:API and MCP return the stored text, which can be outside the documented list.
+  - This helps rollbacks to this release or later; earlier releases still fail on such a value. See [New values in an atom column](../releasing.md#new-values-in-an-atom-column).
+
+<a id="field-rename-carries-its-references"></a>
+
+- **Renaming a custom field carries the references it used to leave behind (#3902).** Since 1.16.1 (#3374) a rename moved grants, saved views with a type, and list columns.
+  - **Patterns of a dynamic type.** `[field:<name>]` tokens in the slug, path alias, SEO title and SEO description patterns, and `{{ field.<name> }}` in the title template, now follow. They used to expand to nothing. If the longer name makes a pattern too long, the rename is refused and the error says which pattern. A compiled type's patterns are code: change its `use` line yourself.
+  - **Saved views without a type**, saved where the content list has only one type, now follow, unless another field of the site has the old name.
+  - **Archived types.** Renaming a field of an archived type moves its references too, so they are right when the type is restored.
+  - **Team page.** Saving a role or member whose field grants changed since you clicked **Edit** is refused, and the form closes with a message. In code, `Accounts.update_role/3` and `Accounts.update_org_membership/3` return `Ash.Error.Changes.StaleRecord` in that case.
+  - **Clearer message.** When what names the field can't be updated, the Fields page says that, instead of blaming the stored values. `KilnCMS.CMS.Errors.FieldValuesNotSynced` has a new `subject`, `:values` or `:references`.
+  - **Still not updated:** computed formulas, defaults that copy another field, and a reference field's selection filters. Also, a content type's own form opened before the rename can still write the old name back if you change that pattern in it (#4027).
+  - No migration. References left behind by an earlier rename are not repaired: edit the pattern or save the view again. See [Patterns follow a rename](../extending-content.md#patterns-follow-a-rename).
+
+<a id="entry-parent-of-its-own-type"></a>
+
+- **An entry's parent has to be of its own type (#3891).** Entries of every admin-defined type share one table, so code that calls `move_entry` could place a recipe under an article. The parent is now looked up among entries of the same type, and any other is refused with "is not a <type> in this site". The console only ever offered the same type. Entries already under another type stay where they are and can be edited, but nothing can be placed beneath them until they are moved to a parent of their own type or to the top level. Restoring a document from the trash still doesn't check the depth limit again; [trash.md](../trash.md) says why.
+
+<a id="resend-keeps-pruned-marks"></a>
+
+- **A backup re-send no longer drops the record that retention deleted a file (#3448).** A re-send of a partly off-site backup wrote back the per-file outcomes it had read when it started. If retention deleted one of that backup's files meanwhile, the re-send erased its "pruned" mark, and History showed a copy that was gone. The re-send now merges its outcomes into the current record. A "pruned" mark gives way only to a copy whose upload began after the mark.
+  - The time recorded with a file's off-site copy is now when that file's upload began, not when all the files were done.
+  - Marks lost before this upgrade are not restored.
+  - No migration and no new setting. During a rolling deploy, a re-send on a node that still runs the old release can still drop a mark.
+
+<a id="crawler-lookup-deadline"></a>
+
+- **Crawler verification: a lookup that runs out of time always ends the same way (#4013).** When the forward query used up a lookup's 3 seconds, the resolver's own timeout and the lookup's deadline fell about a millisecond apart, and which came first decided whether the lookup counted as proof that this node's resolver works. The resolver's time now ends 100 ms before the deadline. If the reverse (PTR) query was answered, the lookup counts as answered; if the PTR query itself ran out, it does not. A node whose PTR queries work and whose forward queries all fail therefore doesn't log the "20 DNS lookups in a row" warning; the `lookup` telemetry event still shows it. Also, when the rate limiter fails while a lookup is being charged, the node now logs one warning. Before, claims went unchecked with nothing in the log. [ADR 0054](../decisions/0054-in-crawler-verification-a-silence-the-claimant-controls-counts-against-it-and-one-the-vendor-controls-does-not.md) has the reasoning.
+
+<a id="sweep-follow-up-purge"></a>
+
+- **A re-fire sweep that outlasts its 6-hour wait gets a second CDN purge (#3933).** After `mix kiln.refire_all --notify`, each site's CDN is purged once its re-renders have finished, or after 6 hours at the latest. On a sweep longer than that, documents rendered after the purge kept their old cached copy until it expired (300 seconds for a fired artifact) or the site next published.
+  - **Now** the site is purged at 6 hours as before, and once more when the remaining re-renders finish. That second wait is also 6 hours at most; at its end the site is purged a last time and the log says `and no more`. A sweep sends a site at most two purges. `purge_wait_seconds` sets the length of both waits.
+  - **An alert on the log text:** the warning at the first deadline now ends "purging its CDN now, and once more when they finish". `still has fires queued` matches both.
+  - **The guide was wrong about documents already waiting to be rendered.** It said they could land after the purge. The sweep queues its own render for every published document, so the purge waits for those too ([Releasing](../releasing.md)).
+  - **For contributors:** `mix kiln.migrations.check` now refuses a non-concurrent index on `published_artifacts`, which has a row per published document and surface.
+
+<a id="type-restore-still-trashed"></a>
+
+- **Restoring a content type that is not in the trash is refused instead of reported as restored (#3901).** `KilnCMS.CMS.TypeDefinition`'s `:restore` took any row, so a second restore of a type someone had already restored "succeeded" on a live type. It now takes only an archived row, as content's and media's restores do, and answers `Ash.Error.Changes.StaleRecord` otherwise. ADR 0052 is corrected too: a content write that loses the race to someone's trash answers not-found over JSON:API and GraphQL, not a `409`. The answer itself did not change. [Trashed before it was processed](../media-pipeline.md#trashed-before-it-was-processed) explains that a media file trashed before its background job ran is finished by the hourly sweep after a restore.
+
+<a id="slack-endpoint-rotation-refused"></a>
+
+- **A Slack-format endpoint's signing secret can't be rotated from code (#3807).** The page already hid **Rotate secret** for it, but `KilnCMS.CMS.rotate_webhook_secret/2` replaced a secret nobody checks. It now returns an error: "Slack endpoints have no signing secret to rotate: regenerate the URL in Slack, then set it on this endpoint". Also documented: a build compiled with `config :kiln_cms, :strict_tenancy, false` is supported for one organization only, because a read without a tenant crosses sites there. Published releases are strict and not affected. See [Fail-open builds are single-site only](../multi-tenancy.md#fail-open-builds-are-single-site-only).
+
+<a id="webhook-buttons-name-their-delivery"></a>
+
+- **Webhook buttons say what they act on (#3788).** Each **Redeliver** button in **Recent deliveries** now names the event, the endpoint and the time to the second for a screen reader. Two endpoints on one host with short paths mask to the same URL; those rows, their buttons and their deliveries now also show the start of the endpoint's id, such as **ID 3f2a1b9c**. URLs stay masked as before. See [See or change an endpoint URL](../webhooks.md#see-or-change-an-endpoint-url).
+
+<a id="console-errors-name-the-field"></a>
+
+- **Console error messages use the page's own field labels, translated (#3865).** A refused value on Accounts, Site SSO, Outgoing mail, Object storage, Branding, the form pages and the other settings pages used to be named in English from the attribute ("Granted role expires at: …"). It now shows the label the page shows, in the admin's language. A missing field reads "Port: is required." instead of "attribute port is required", and a refused action argument no longer repeats the value that was typed. French messages have a space before the colon.

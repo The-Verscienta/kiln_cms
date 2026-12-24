@@ -27,6 +27,27 @@ arrive knowing a token or a payment id rather than a host — are marked
 `multitenancy :bypass` action by action, and then scope themselves to the org
 of the row they found.
 
+### Fail-open builds are single-site only
+
+A build compiled with `config :kiln_cms, :strict_tenancy, false` fails open: a
+read or write that forgets its tenant is not refused, and a read then answers
+with every org's rows. The admin check (`KilnCMS.CMS.Checks.OrgAdmin`) does not
+make up for it. It judges the site the request is on (the default org when
+there is no tenant), not the rows that come back, so an admin of the default
+org would be handed other orgs' settings, webhook endpoints and logs by such a
+read (#3807).
+
+**Run a fail-open build with one organization only.** With one org there are no
+other rows to return. Every release Kiln publishes is compiled strict, and so
+is your own build unless you changed the setting; before you add a second org,
+make sure it is not set to `false`, and recompile if it was. The setting is
+read when Kiln is compiled, so it cannot be changed at run time: a release
+started with a different value from the one it was compiled with refuses to
+boot. Webhook
+endpoint writes refuse another site's endpoint in such a build too
+([webhooks.md](webhooks.md#calling-the-endpoint-actions-from-code)); reads are
+not filtered.
+
 ## How a request finds its org
 
 `KilnCMSWeb.Tenant.fetch_org/1` resolves the org from the request's **host**,

@@ -109,7 +109,8 @@ defmodule KilnCMSWeb.IndexNowLive do
   defp error_message(error) do
     ash_error_message(error,
       forbidden: gettext("You don't have permission to change this site's IndexNow setting."),
-      fallback: gettext("The IndexNow setting could not be saved.")
+      fallback: gettext("The IndexNow setting could not be saved."),
+      labels: %{enabled: gettext("Submit this site's changed pages to IndexNow")}
     )
   end
 

@@ -37,8 +37,8 @@ case Env.one_of("KILN_AV_STRIP_MODE", ~w(sync deferred)) do
   _unset_or_unrecognized -> :ok
 end
 
-# When the quarantine reaper runs (#1122): quarantined uploads whose strip
-# never completed are removed after KILN_MEDIA_QUARANTINE_MAX_AGE_HOURS (24).
+# When the quarantine reaper runs (#1122): uploads whose file is gone or whose
+# strip keeps failing go once older than KILN_MEDIA_QUARANTINE_MAX_AGE_HOURS (24).
 # `false` disables the schedule.
 if cron = System.get_env("KILN_MEDIA_QUARANTINE_REAPER_CRON") do
   config :kiln_cms, :media_quarantine_reaper_cron, cron

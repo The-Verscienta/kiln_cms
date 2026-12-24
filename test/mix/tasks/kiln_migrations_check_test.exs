@@ -455,6 +455,13 @@ defmodule Mix.Tasks.Kiln.Migrations.CheckTest do
   end
 
   describe "large_tables/0" do
+    # A row per published document and surface (#3933).
+    test "covers the fired artifacts" do
+      up = "create index(:published_artifacts, [:org_id, :fired_at])"
+
+      assert [:index_on_large_table] == rules(migration(up))
+    end
+
     test "names tables the core actually has" do
       snapshots = File.ls!("priv/resource_snapshots/repo")
       tables = Check.large_tables()

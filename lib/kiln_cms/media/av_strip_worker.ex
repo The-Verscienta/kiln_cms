@@ -23,24 +23,32 @@ defmodule KilnCMS.Media.AVStripWorker do
       is this worker's to enqueue, after promotion, and `Ingest.create_item/5`
       deliberately does not do it for a quarantined row.
     * **Delete the private blob last.** A failed promotion must leave the
-      upload where it can be retried, not gone.
+      upload where it can be retried, not gone. The public copy is read back
+      before the release, and never stored into a public directory whose volume
+      isn't mounted (`KilnCMS.Media.StoreProbe.public_dir_ready/1`, #4020): it
+      would vanish behind the volume, with the private blob already deleted.
 
   ## Failure, and what each kind does
 
   The strip's outcomes are the sync path's, applied one step later:
 
-    * The private blob cannot be read at all. If it is definitely missing
-      (`:enoent`, a `404`), there is nothing to strip: the job completes and
-      the reaper takes the row. Any other read error (a timeout, a `5xx`, a
-      full temp disk) is returned as `{:error, _}` so Oban retries (#2723);
-      if every attempt fails, the row stays quarantined for the reaper.
+    * The private blob cannot be read at all. If the store is there and says
+      it doesn't have the file (`KilnCMS.Storage.missing/3` answers
+      `:object`), there is nothing to strip: the job completes and the reaper
+      takes the row. Any other read error (a timeout, a `5xx`, a missing
+      bucket, a volume that isn't mounted, a `404` that doesn't say what is
+      missing, a full temp disk) is returned as `{:error, _}` so Oban retries
+      (#2723, #3990); if every attempt fails, the row stays quarantined and
+      the sweep asks again.
     * `{:ok, stripped}` — promoted, released, derived. The stripped copy is
       re-checked against the item's size cap first, as `Ingest.persist/4`
       does: a remux is not size-preserving in the safe direction.
+    * The public copy can't be stored or read back, or the public volume isn't
+      mounted: the job fails and is retried, then the sweep asks again. The
+      row stays held.
     * `{:error, :insufficient_space}` / `{:error, :timeout}` — transient;
-      returned as `{:error, _}` so Oban retries with backoff. If it never
-      succeeds the row stays quarantined and `KilnCMS.Media.QuarantineReaper`
-      removes it after its window.
+      returned as `{:error, _}` so Oban retries with backoff, and after that
+      the sweep asks again.
     * `{:error, :unavailable}` (no ffmpeg) or another remux failure — a
       standing property of the host or the file, so retrying is pointless.
       Under `require_av_metadata_strip: true` the upload is **refused**: row
@@ -64,6 +72,21 @@ defmodule KilnCMS.Media.AVStripWorker do
       in the job's args for a retry to clean up: a job that names a key to
       delete is a delete primitive.
 
+  ## Tried again, and counted (#3990)
+
+  A job that ran out of attempts leaves the upload held, and
+  `KilnCMS.Media.DeriveSweepWorker` enqueues the strip again, with one attempt
+  each time. Once `KilnCMS.Media.QuarantineReaper.max_failed_strips/0` of those
+  have failed, the reaper may delete the upload, so a strip that failed because
+  a **store** did must not count: that says nothing about the file.
+
+  So the sweep's strip is counted on the row only while storage has no part in
+  it: from when the whole file has been read until its copy goes to public
+  storage. A transfer that fails, raises, hangs until the job's timeout or is
+  cut off by a restart is never in the count, nor is a strip whose download
+  left it too little of the job's time, nor one that found the temp disk full.
+  A remux that hits ffmpeg's time limit or is killed with its node is.
+
   Everything an Oban retry could double is idempotent: promotion is a `store`
   to a key that either has the stripped copy or nothing; release is a flag;
   the private delete tolerates a missing blob.
@@ -71,7 +94,7 @@ defmodule KilnCMS.Media.AVStripWorker do
   use Oban.Worker, queue: :media, max_attempts: 5
 
   alias KilnCMS.{AVProcessor, CMS, Media, Storage}
-  alias KilnCMS.Media.{Ingest, VariantFiles}
+  alias KilnCMS.Media.{Derivation, Ingest, StoreProbe, VariantFiles}
 
   import Ecto.Query, only: [from: 2]
 
@@ -138,18 +161,20 @@ defmodule KilnCMS.Media.AVStripWorker do
   defp job_bytes(_args), do: nil
 
   @impl Oban.Worker
-  def perform(%Oban.Job{args: %{"media_item_id" => id} = args}) do
+  def perform(%Oban.Job{args: %{"media_item_id" => id} = args} = job) do
+    deadline = System.monotonic_time(:millisecond) + timeout(job)
+
     # The item's site (epic #336); a job without `org_id` is cancelled with a
     # logged error (#1658).
     with {:ok, tenant} <- Ingest.job_tenant(args, __MODULE__) do
       # As the media pipeline's system actor (#1659), and `authorize_with:
       # :error`: a quarantined row is readable by editors and the pipeline
       # only, so a refused read would filter to "gone" — and a job that
-      # answered that with `:ok` would leave the upload quarantined until the
-      # reaper deleted it. A refusal fails the job instead.
+      # answered that with `:ok` would leave the upload quarantined with nothing
+      # to say why. A refusal fails the job instead.
       case CMS.get_media_item(id, actor: Media.system(), authorize_with: :error, tenant: tenant) do
         {:ok, %{quarantined: true, storage_key: key} = item} when is_binary(key) ->
-          strip(item, key, args, tenant)
+          strip_if_ready(item, key, args, tenant, deadline)
 
         {:error, %Ash.Error.Forbidden{} = error} ->
           Logger.error(
@@ -165,13 +190,59 @@ defmodule KilnCMS.Media.AVStripWorker do
     end
   end
 
-  defp strip(item, key, args, tenant) do
+  # Whether `left_ms` of the job's time is enough for ffmpeg to reach its own
+  # deadline. Public only so a test needn't wait for hours.
+  @doc false
+  @spec time_to_strip?(integer()) :: boolean()
+  def time_to_strip?(left_ms), do: left_ms >= AVProcessor.wall_clock_ms() + :timer.minutes(1)
+
+  # `{:ok, item}` once this strip is in the upload's count. Only the sweep's
+  # are: the upload's own job uses up its attempts within minutes.
+  defp count(item, args, tenant),
+    do: write_count(item, args, tenant, &CMS.count_media_strip_attempt/3)
+
+  # And out of it again: before anything is sent to public storage, or when the
+  # temp disk was full. A failure fails the job before that: the release would
+  # need the database too.
+  defp excuse(item, args, tenant),
+    do: write_count(item, args, tenant, &CMS.excuse_media_strip_attempt/3)
+
+  # `:ok` ends the job: the upload was released or purged since it
+  # was read, and nothing has been stored for it yet.
+  defp write_count(item, %{"source" => "sweep"}, tenant, write) do
+    with {:error, error} <- write.(item, %{}, actor: Media.system(), tenant: tenant) do
+      if Derivation.stale?(error), do: :ok, else: {:error, error}
+    end
+  end
+
+  defp write_count(item, _args, _tenant, _write), do: {:ok, item}
+
+  # Asked here so that an outage doesn't cost a download and a remux on every
+  # attempt, and again right before the copy is stored (`store_public/3`).
+  defp strip_if_ready(item, key, args, tenant, deadline) do
+    case StoreProbe.public_dir_ready(item) do
+      :ok ->
+        strip(item, key, args, tenant, deadline)
+
+      {:error, :public_volume_away} = error ->
+        log_volume_away(item)
+        error
+    end
+  end
+
+  defp strip(item, key, args, tenant, deadline) do
     ext = args["ext"] || Path.extname(key)
 
     case download(item, key, ext) do
       {:ok, original} ->
+        # A download that used up the job's time leaves the remux to be killed
+        # for it: such a strip is not counted.
+        left = deadline - System.monotonic_time(:millisecond)
+        args = if time_to_strip?(left), do: args, else: Map.delete(args, "source")
+
         try do
-          strip_downloaded(item, key, original, ext, args["max_bytes"], tenant)
+          with {:ok, item} <- count(item, args, tenant),
+               do: strip_downloaded(item, key, original, ext, args, tenant)
         after
           rm(original)
         end
@@ -185,10 +256,11 @@ defmodule KilnCMS.Media.AVStripWorker do
 
         {:error, reason}
 
-      # The private blob is definitely not there to strip. Nothing this job
-      # can do; the reaper takes the row.
+      # Only a store that is there and says it doesn't have the file ends the
+      # job (#3990): an unmounted volume and a missing bucket answer "not
+      # found" too, and the upload is still behind them.
       {:error, reason} = error ->
-        if Storage.not_found?(reason) do
+        if Storage.missing(reason, item, :private) == :object do
           Logger.error(
             "Deferred metadata strip for media #{item.id}: private blob unreadable (#{inspect(reason)})"
           )
@@ -196,12 +268,8 @@ defmodule KilnCMS.Media.AVStripWorker do
           :ok
         else
           # Anything else may pass (#2723): a timeout or 5xx from the object
-          # store, a full temp disk. Completing here would leave a good upload
-          # to the reaper; retrying costs a few attempts at most, and if they
-          # all fail the row ends with the reaper exactly as before, just later.
-          # Shapes no retry can fix (`:invalid_key`,
-          # `:private_storage_not_configured`) end the same way. What counts
-          # as missing is `Storage.not_found?/1`'s call.
+          # store, a missing bucket, rotated credentials, a full temp disk. The
+          # sweep asks again after this job's attempts.
           Logger.warning(
             "Deferred metadata strip for media #{item.id}: could not read its private blob " <>
               "(#{inspect(reason)}); will retry."
@@ -212,30 +280,40 @@ defmodule KilnCMS.Media.AVStripWorker do
     end
   end
 
-  defp strip_downloaded(item, key, original, ext, max_bytes, tenant) do
+  defp strip_downloaded(item, key, original, ext, args, tenant) do
     case AVProcessor.strip_metadata(original, ext) do
       {:ok, stripped} ->
         try do
-          promote_stripped(item, key, stripped, max_bytes, tenant)
+          promote_stripped(item, key, stripped, args, tenant)
         after
           rm(stripped)
         end
 
-      {:error, transient} when transient in [:insufficient_space, :timeout] ->
-        Logger.warning(
-          "Deferred metadata strip for media #{item.id} hit #{inspect(transient)}; will retry."
-        )
+      # A full temp disk is the host's, whatever the file: out of the count.
+      {:error, :insufficient_space} ->
+        log_transient(item, :insufficient_space)
 
-        {:error, transient}
+        with {:ok, _item} <- excuse(item, args, tenant), do: {:error, :insufficient_space}
+
+      {:error, :timeout} ->
+        log_transient(item, :timeout)
+        {:error, :timeout}
 
       {:error, reason} ->
-        promote_unstripped_or_refuse(item, key, original, reason, tenant)
+        promote_unstripped_or_refuse(item, key, original, reason, args, tenant)
     end
   end
 
-  defp promote_stripped(item, key, stripped, max_bytes, tenant) do
-    with :ok <- check_size(stripped, max_bytes),
-         {:ok, ^key} <- Storage.store(key, stripped, item),
+  defp log_transient(item, reason) do
+    Logger.warning(
+      "Deferred metadata strip for media #{item.id} hit #{inspect(reason)}; will retry."
+    )
+  end
+
+  defp promote_stripped(item, key, stripped, args, tenant) do
+    with :ok <- check_size(stripped, args["max_bytes"]),
+         {:ok, item} <- excuse(item, args, tenant),
+         {:ok, ^key} <- store_public(item, key, stripped),
          {:ok, released} <- release_or_withdraw(item, key, stripped_size(stripped), tenant) do
       Storage.delete_private(key, item)
       Ingest.enqueue_processing(released)
@@ -251,6 +329,10 @@ defmodule KilnCMS.Media.AVStripWorker do
         # Same refusal as the sync path, one step later: the remux grew past
         # the ceiling `max_upload_size/0` advertises.
         refuse(item, key, tenant, "its remuxed copy exceeds the size cap")
+
+      {:error, :public_volume_away} = error ->
+        log_volume_away(item)
+        error
 
       {:error, reason} ->
         Logger.error(
@@ -268,8 +350,58 @@ defmodule KilnCMS.Media.AVStripWorker do
     end
   end
 
+  # `{:ok, key}` once the public copy is there and reads back whole: after it
+  # the row is released and the private blob deleted.
+  #
+  # `:ok` means there is nothing left to do: the store failed, or the copy
+  # didn't read back, and the row was purged meanwhile. A store that answers
+  # with an error may have the file all the same, and no retry would find the
+  # row again, so the copy is withdrawn here, as after a stale release.
+  # sobelow_skip ["Traversal.FileModule"]
+  defp store_public(item, key, path) do
+    with :ok <- StoreProbe.public_dir_ready(item),
+         {:ok, %{size: size}} <- File.stat(path) do
+      with {:ok, ^key} <- Storage.store(key, path, item),
+           :ok <- StoreProbe.confirm_public(item, key, size) do
+        {:ok, key}
+      else
+        {:error, _reason} = error -> withdraw_or_retry(item, key, error)
+      end
+    end
+  end
+
+  # Asked once: only a row that is certainly gone ends the job. Anything else
+  # keeps the store's error, so the job fails and is tried again.
+  defp withdraw_or_retry(item, key, error) do
+    case key_in_use?(item, key) do
+      {:ok, true} ->
+        error
+
+      {:ok, false} ->
+        withdraw(item, key)
+
+      {:error, reason} ->
+        Logger.error(
+          "Media #{item.id}: storing its public copy failed, and whether its row still exists " <>
+            "could not be checked (#{inspect(reason)}); will retry. If the item is gone, " <>
+            "delete #{key} by hand from #{Storage.describe(item, :public)}."
+        )
+
+        error
+    end
+  end
+
+  defp log_volume_away(item) do
+    Logger.error(
+      "Deferred metadata strip for media #{item.id}: the public media directory is empty, " <>
+        "although other media items have their files there, as when its volume isn't mounted. " <>
+        "The upload stays held; will retry. If the directory is meant to be empty, put any " <>
+        "file in it whose name doesn't start with a dot."
+    )
+  end
+
   # The sync path's `store_unstripped_av/6`, one step later.
-  defp promote_unstripped_or_refuse(item, key, original, reason, tenant) do
+  defp promote_unstripped_or_refuse(item, key, original, reason, args, tenant) do
     if require_av_strip?() do
       Logger.warning(
         "Refused A/V upload #{item.id} (#{item.filename}): metadata could not be stripped " <>
@@ -283,7 +415,8 @@ defmodule KilnCMS.Media.AVStripWorker do
           "Set require_av_metadata_strip: true to refuse such uploads instead."
       )
 
-      with {:ok, ^key} <- Storage.store(key, original, item),
+      with {:ok, item} <- excuse(item, args, tenant),
+           {:ok, ^key} <- store_public(item, key, original),
            {:ok, released} <- release_or_withdraw(item, key, nil, tenant) do
         Storage.delete_private(key, item)
         Ingest.enqueue_processing(released)
@@ -292,6 +425,10 @@ defmodule KilnCMS.Media.AVStripWorker do
       else
         :ok ->
           :ok
+
+        {:error, :public_volume_away} = error ->
+          log_volume_away(item)
+          error
 
         other ->
           Logger.error("Deferred A/V promotion for media #{item.id} failed: #{inspect(other)}")
@@ -363,7 +500,7 @@ defmodule KilnCMS.Media.AVStripWorker do
         {:ok, released}
 
       {:error, error} ->
-        if stale?(error), do: withdraw_if_gone(item, key), else: {:error, error}
+        if Derivation.stale?(error), do: withdraw_if_gone(item, key), else: {:error, error}
     end
   end
 
@@ -452,11 +589,6 @@ defmodule KilnCMS.Media.AVStripWorker do
 
     :ok
   end
-
-  defp stale?(%Ash.Error.Invalid{errors: errors}),
-    do: Enum.any?(errors, &match?(%Ash.Error.Changes.StaleRecord{}, &1))
-
-  defp stale?(_error), do: false
 
   defp release(item, byte_size, tenant) do
     attrs = if byte_size, do: %{byte_size: byte_size}, else: %{}

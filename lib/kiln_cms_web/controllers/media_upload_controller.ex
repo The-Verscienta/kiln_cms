@@ -311,7 +311,8 @@ defmodule KilnCMSWeb.MediaUploadController do
       )
 
   # The probe for the staged object failed for a reason other than its
-  # absence (#3334): a 5xx, a throttle, a timeout. Nothing was consumed, so
+  # absence (#3334): a 5xx, a throttle, a timeout. Or the store failed while
+  # the object was copied (#4019). Nothing was consumed, so
   # the same token is completed again; `storage_failed` would say "start over".
   defp refuse(conn, :storage_unavailable) do
     conn
@@ -319,7 +320,7 @@ defmodule KilnCMSWeb.MediaUploadController do
     |> ApiError.send(
       503,
       "storage_unavailable",
-      "The object store couldn't be reached to find the upload. " <>
+      "The object store couldn't be reached to find or read the upload. " <>
         "The token is not spent: retry this completion."
     )
   end

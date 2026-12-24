@@ -26,10 +26,14 @@ defmodule KilnCMS.CMS.Changes.RefuseTrashed do
   `ResolveWorker`) caught in the read-to-write race sees the same error and
   retries; the retry re-reads, finds no record, and ends `:ok`.
 
-  One gap: a bulk update run with the stream strategy whose changeset
-  changes nothing returns the record without consulting the filter, so a
-  no-op bulk write on a trashed row is not reported as refused. It writes
-  nothing either.
+  One gap: a bulk update run with the stream strategy (how JSON:API and
+  GraphQL write) whose changeset changes no column returns the record without
+  consulting the filter, so a no-op bulk write on a trashed row is not
+  reported as refused. It writes none of the row's columns, but an action that
+  manages a relationship would still write that. Core's actions that do always
+  change a column: content's carry `optimistic_lock`, and `MediaItem`'s carry
+  `KilnCMS.CMS.Changes.TouchOnManagedArguments` (#3900). An overlay's own
+  action needs one of the two.
 
   Exempt (`exempt_actions/0`), with the reason for each:
 

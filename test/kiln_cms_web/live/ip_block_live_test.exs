@@ -150,6 +150,17 @@ defmodule KilnCMSWeb.IpBlockLiveTest do
       refute render(lv) =~ "Address blocked."
     end
 
+    test "a range that is already blocked is named as such, with no attribute name", ctx do
+      {lv, _admin} = mount_as_admin(ctx)
+      seed_rule(ctx.org, "203.0.113.0/24")
+
+      html = lv |> form("#ip-block-form", rule: %{cidr: "203.0.113.0/24"}) |> render_submit()
+
+      assert html =~ "That range is already blocked."
+      refute html =~ "Org"
+      assert length(rules(ctx.org)) == 1
+    end
+
     test "validation messages are shown in the console language", ctx do
       {lv, _admin} = mount_as_admin(ctx)
 

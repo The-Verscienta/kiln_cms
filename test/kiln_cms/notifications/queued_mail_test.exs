@@ -9,11 +9,11 @@ defmodule KilnCMS.Notifications.QueuedMailTest do
   an actor erased in the meantime is "An editor", and content, a comment or a
   task gone since sends nothing.
 
-  The "legacy jobs" blocks run the shape the release before queued, with the
-  address and the quoted values in the args: delivered only while an account
-  that existed at enqueue still holds the address, and its private keys are
-  dropped once the job finishes. The last block is erasure's own step: the
-  finished account-mail rows addressed to the person lose the address.
+  The "legacy jobs" block runs the shape a release before 1.11 queued, with
+  the address and the quoted values in the args: no longer read (#3888), it is
+  cancelled unsent, listed as a delivery failure, and its private keys are
+  dropped. The last block is erasure's own step: the finished account-mail
+  rows addressed to the person lose the address.
 
   Jobs are queued the real way (through the dispatch paths) wherever one
   exists; the legacy and finished rows are written directly, as an earlier
@@ -23,9 +23,11 @@ defmodule KilnCMS.Notifications.QueuedMailTest do
   use Oban.Testing, repo: KilnCMS.Repo
 
   import Ecto.Query, only: [from: 2]
+  import ExUnit.CaptureLog
 
   alias KilnCMS.Accounts
   alias KilnCMS.CMS
+  alias KilnCMS.Mail
   alias KilnCMS.Mail.DeliveryWorker
   alias KilnCMS.Notifications.TaskDigestWorker
   alias KilnCMS.Notifications.TaskMailWorker
@@ -487,21 +489,7 @@ defmodule KilnCMS.Notifications.QueuedMailTest do
     end
   end
 
-  describe "legacy jobs, queued before #3019 with the address in their args" do
-    # As the release before queued it. `inserted_at` is set from the app's
-    # clock: in the test's sandbox transaction the column default is the
-    # transaction's start, which would make every account seeded in the test
-    # look younger than the job.
-    defp legacy!(worker, args) do
-      job = args |> worker.new() |> Oban.insert!()
-
-      Repo.update_all(from(j in Oban.Job, where: j.id == ^job.id),
-        set: [inserted_at: DateTime.utc_now()]
-      )
-
-      job
-    end
-
+  describe "legacy jobs, queued before 1.11 with the address in their args (#3888)" do
     defp legacy_review(to, title) do
       %{
         "to" => to,
@@ -514,153 +502,157 @@ defmodule KilnCMS.Notifications.QueuedMailTest do
       }
     end
 
-    # The task is real: a legacy assignment is sent only while its task is
-    # still open and still the assignee's (#3037).
-    defp legacy_assigned(to, task) do
-      %{
+    # Every shape v1.10.1 queued, each to an account that would have been sent
+    # it: cancelled because the shape is no longer read, not by a send rule.
+    defp legacy_jobs do
+      author = user(:editor)
+      page = page!(author)
+      assignee = user(:editor)
+      task = assign!(assignee, %{due_on: Date.utc_today()})
+      drain()
+      emails()
+
+      review = legacy_review(address(user(:admin)), "Legacy secret title")
+
+      published = %{
+        review
+        | "to" => address(author),
+          "event" => "published",
+          "id" => page.id
+      }
+
+      comment =
+        Map.merge(review, %{"event" => "comment_added", "excerpt" => "legacy secret excerpt"})
+
+      assigned = %{
         "kind" => "assigned",
-        "to" => to,
+        "to" => address(assignee),
         "task_id" => task.id,
         "content_type" => task.content_type,
         "content_id" => task.content_id,
         "block_id" => nil,
         "org_id" => tenant(),
         "due_on" => nil,
-        "note" => "legacy note",
+        "note" => "legacy secret note",
         "actor_name" => "Legacy Actor"
       }
+
+      digest = %{
+        "kind" => "digest",
+        "to" => address(assignee),
+        "org_id" => tenant(),
+        "items" => [
+          %{
+            "content_type" => task.content_type,
+            "content_id" => task.content_id,
+            "due_on" => Date.to_iso8601(Date.utc_today())
+          }
+        ]
+      }
+
+      [
+        {WorkflowMailWorker, review},
+        {WorkflowMailWorker, published},
+        {WorkflowMailWorker, comment},
+        {TaskMailWorker, assigned},
+        {TaskMailWorker, digest}
+      ]
     end
 
-    test "a review request to a live account is delivered, and the row forgets the address" do
-      admin = user(:admin)
-      title = "Legacy #{unique()}"
-      job = legacy!(WorkflowMailWorker, legacy_review(address(admin), title))
-      drain()
+    test "each is cancelled unsent, listed as a failure, and forgets what it quoted" do
+      for {worker, args} <- legacy_jobs() do
+        job = args |> worker.new() |> Oban.insert!()
+        drain()
 
-      assert [review] = to(emails(), address(admin))
-      assert review.subject == "Review requested: #{title}"
-      assert review.html_body =~ "Legacy Actor"
+        assert emails() == []
+        row = row(job.id)
+        assert row.state == "cancelled"
 
-      row = row(job.id)
-      assert row.state == "completed"
-      for key <- ~w(to title actor_name excerpt), do: refute(Map.has_key?(row.args, key))
+        assert row.args ==
+                 args |> Map.drop(~w(to title actor_name excerpt note)) |> Map.put("unsent", true)
+
+        assert [%{"error" => error}] = row.errors
+        assert error =~ "queued by a release before 1.11"
+        refute error =~ "secret"
+        refute error =~ args["to"]
+      end
+
+      for failures <- [
+            Mail.recent_delivery_failures(100),
+            Mail.recent_site_delivery_failures(tenant(), 100)
+          ] do
+        unsent = Enum.filter(failures, & &1.unsent)
+        assert Enum.count(unsent, &(&1.reason =~ "workflow mail not sent")) == 3
+        assert Enum.count(unsent, &(&1.reason =~ "task mail not sent")) == 2
+      end
     end
 
-    test "a review request to an account erased since is not sent, and forgets the address" do
-      admin = user(:admin)
-      old_address = address(admin)
-      job = legacy!(WorkflowMailWorker, legacy_review(old_address, "Legacy #{unique()}"))
+    # `finishing/4` writes the row before Oban records the cancel. A node lost
+    # in between leaves it executing, without its keys, for Lifeline.
+    test "one Lifeline re-queues after its keys were dropped is cancelled again" do
+      for {worker, args} <- legacy_jobs() do
+        job = args |> worker.new() |> Oban.insert!()
+        assert {:cancel, reason} = worker.perform(job)
 
-      erase!(admin)
-      drain()
+        row = row(job.id)
+        assert row.state == "available"
+        refute Map.has_key?(row.args, "to")
+        assert row.args["unsent"] == true
 
-      nothing_to(emails(), admin, old_address)
-      row = row(job.id)
-      assert row.state == "completed"
-      refute Map.has_key?(row.args, "to")
-      refute all_args_json() =~ old_address
+        drain()
+
+        assert emails() == []
+        row = row(job.id)
+        assert row.state == "cancelled"
+        assert [%{"error" => error}] = row.errors
+        assert error =~ reason
+      end
     end
 
-    test "an address registered again since the job was queued is somebody else" do
-      admin = user(:admin)
-      old_address = address(admin)
-      job = legacy!(WorkflowMailWorker, legacy_review(old_address, "Legacy #{unique()}"))
-
-      erase!(admin)
-      user(:admin, %{email: old_address})
-      drain()
-
-      assert to(emails(), old_address) == []
-      assert row(job.id).state == "completed"
-    end
-
-    test "a muted event is not sent" do
-      admin = user(:admin, %{notify_on_review_request: false})
-      legacy!(WorkflowMailWorker, legacy_review(address(admin), "Legacy #{unique()}"))
-      drain()
-
-      assert to(emails(), address(admin)) == []
-    end
-
-    test "a task assignment to a live account is delivered, and forgets the address and note" do
+    test "a digest line that names no task is dropped, not a crash" do
       assignee = user(:editor)
-      task = assign!(assignee)
-      drain()
-      emails()
-      job = legacy!(TaskMailWorker, legacy_assigned(address(assignee), task))
-      drain()
-
-      assert [assigned] = to(emails(), address(assignee))
-      assert assigned.html_body =~ "legacy note"
-
-      row = row(job.id)
-      assert row.state == "completed"
-      for key <- ~w(to note actor_name), do: refute(Map.has_key?(row.args, key))
-      assert row.args["kind"] == "assigned"
-    end
-
-    test "a task assignment to an account erased since is not sent" do
-      assignee = user(:editor)
-      task = assign!(assignee)
-      drain()
-      emails()
-      old_address = address(assignee)
-      job = legacy!(TaskMailWorker, legacy_assigned(old_address, task))
-
-      erase!(assignee)
-      drain()
-
-      nothing_to(emails(), assignee, old_address)
-      refute Map.has_key?(row(job.id).args, "to")
-    end
-
-    test "a digest to a live account is delivered" do
-      assignee = user(:editor)
-      # A line is listed while an open task of theirs is on its content (#3037).
       task = assign!(assignee, %{due_on: Date.utc_today()})
       drain()
       emails()
 
-      job =
-        legacy!(TaskMailWorker, %{
-          "kind" => "digest",
-          "to" => address(assignee),
-          "org_id" => tenant(),
-          "items" => [
-            %{
-              "content_type" => task.content_type,
-              "content_id" => task.content_id,
-              "due_on" => Date.to_iso8601(Date.utc_today())
-            }
-          ]
-        })
+      assert :ok =
+               perform_job(TaskMailWorker, %{
+                 "event" => "digest",
+                 "user_id" => assignee.id,
+                 "org_id" => tenant(),
+                 "items" => [
+                   %{"content_type" => task.content_type, "content_id" => task.content_id}
+                 ]
+               })
 
-      drain()
-
-      assert [digest] = to(emails(), address(assignee))
-      assert digest.subject == "Your task digest: 1 item"
-      refute Map.has_key?(row(job.id).args, "to")
+      assert emails() == []
     end
   end
 
-  describe "a job holding neither shape" do
-    # A legacy job whose keys `finishing/3` already dropped, re-queued by
-    # Lifeline: the mail went out, so it completes (not cancels: a cancelled
-    # mail job reads as a delivery failure on /editor/mail) and sends nothing.
+  describe "a job holding neither shape and no marker" do
+    # A legacy job whose keys an earlier release dropped, re-queued by
+    # Lifeline: that release handled the mail, so it completes (not cancels: a
+    # cancelled mail job reads as a delivery failure on /editor/mail) and
+    # sends nothing.
     test "both workers complete it and send nothing" do
-      assert :ok =
-               perform_job(WorkflowMailWorker, %{
-                 "event" => "submitted_for_review",
-                 "kind" => "page",
-                 "id" => Ecto.UUID.generate()
-               })
+      log =
+        capture_log(fn ->
+          assert :ok =
+                   perform_job(WorkflowMailWorker, %{
+                     "event" => "submitted_for_review",
+                     "kind" => "page",
+                     "id" => Ecto.UUID.generate()
+                   })
 
-      assert :ok =
-               perform_job(TaskMailWorker, %{
-                 "kind" => "assigned",
-                 "task_id" => Ecto.UUID.generate()
-               })
+          assert :ok =
+                   perform_job(TaskMailWorker, %{
+                     "kind" => "assigned",
+                     "task_id" => Ecto.UUID.generate()
+                   })
+        end)
 
+      assert log =~ "workflow mail job"
+      assert log =~ "task mail job"
       assert emails() == []
     end
   end

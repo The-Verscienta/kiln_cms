@@ -402,7 +402,13 @@ defmodule KilnCMSWeb.FormSettingsLive do
   defp error_message(error, fallback) do
     ash_error_message(error,
       forbidden: gettext("You don't have permission to change this site's form settings."),
-      fallback: fallback
+      fallback: fallback,
+      labels: %{
+        embed_origins: gettext("Sites allowed to embed this site's forms"),
+        redirect_origins: gettext("Other sites forms may redirect to"),
+        retention_days: gettext("Delete entries after"),
+        keywords: gettext("Spam keywords")
+      }
     )
   end
 
@@ -709,7 +715,8 @@ defmodule KilnCMSWeb.FormSettingsLive do
   defp erase_failure(error) do
     ash_error_message(error,
       forbidden: gettext("You don't have permission to delete this site's form entries."),
-      fallback: gettext("The entries could not be deleted. Nothing was deleted.")
+      fallback: gettext("The entries could not be deleted. Nothing was deleted."),
+      labels: %{email: gettext("Email address")}
     )
   end
 

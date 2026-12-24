@@ -99,6 +99,9 @@ defmodule KilnCMS.CMS.PrivateFieldsTest do
     %{admin: admin, type: type, secret: secret, public: public}
   end
 
+  # Both ways someone leaves a site, whoever is named: never which one applied.
+  @gone_hint " (they may have been removed from it, or their account erased)"
+
   describe "the definition" do
     test "only a plain top-level type can be private", %{admin: admin, type: type} do
       assert field_error(admin, type, %{field_type: :media, private: true}) =~
@@ -333,7 +336,7 @@ defmodule KilnCMS.CMS.PrivateFieldsTest do
                  actor: ctx.admin
                )
 
-      assert Exception.message(error) =~ "must be a person on this site"
+      assert Exception.message(error) =~ "must be a person on this site" <> @gone_hint
     end
 
     # #2774: an erased account is on no site's roster, so a document naming
@@ -351,7 +354,7 @@ defmodule KilnCMS.CMS.PrivateFieldsTest do
       assert {:error, error} =
                CMS.update_entry(entry, %{custom_fields: fields}, actor: ctx.admin)
 
-      assert Exception.message(error) =~ "must be a person on this site"
+      assert Exception.message(error) =~ "must be a person on this site" <> @gone_hint
     end
 
     test "is never delivered", ctx do

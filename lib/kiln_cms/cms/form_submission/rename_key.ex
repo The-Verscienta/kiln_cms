@@ -43,8 +43,9 @@ defmodule KilnCMS.CMS.FormSubmission.RenameKey do
   the caller's site.
     * When anything was renamed, an `org_setting_changed` security event
       records who did it (`setting` `"form_entries"`, `updated` the count,
-      target the form), in the same transaction: no rewrite without its audit
-      entry. Field names stay out of the event, like every setting value.
+      `from` and `to` the old and new key, target the form), in the same
+      transaction: no rewrite without its audit entry. The two keys are the
+      field's machine names (#3800), never an entry's values.
 
   Returns `%{renamed: n, skipped: m}`.
   """
@@ -67,7 +68,7 @@ defmodule KilnCMS.CMS.FormSubmission.RenameKey do
     with :ok <- check_names(form_id, field_id, from, to, opts),
          {:ok, skipped} <- count(form_id, from, to, opts),
          {:ok, renamed} <- move(form_id, from, to, tenant(context)),
-         :ok <- audit(form_id, renamed, context) do
+         :ok <- audit(input.arguments, renamed, context) do
       {:ok, %{renamed: renamed, skipped: skipped}}
     end
   end
@@ -159,9 +160,9 @@ defmodule KilnCMS.CMS.FormSubmission.RenameKey do
   defp tenant(%{tenant: nil}), do: nil
   defp tenant(%{tenant: tenant}), do: Ash.ToTenant.to_tenant(tenant, FormSubmission)
 
-  defp audit(_form_id, 0, _context), do: :ok
+  defp audit(_arguments, 0, _context), do: :ok
 
-  defp audit(form_id, renamed, context) do
+  defp audit(%{form_id: form_id, from: from, to: to}, renamed, context) do
     case context.actor do
       %User{} = user ->
         :org_setting_changed
@@ -171,7 +172,12 @@ defmodule KilnCMS.CMS.FormSubmission.RenameKey do
           request: (context.source_context || %{})[Recorder.context_key()],
           target_type: "form",
           target_id: form_id,
-          metadata: %{"setting" => "form_entries", "updated" => renamed}
+          metadata: %{
+            "setting" => "form_entries",
+            "updated" => renamed,
+            "from" => from,
+            "to" => to
+          }
         )
         |> case do
           {:error, error} -> {:error, error}

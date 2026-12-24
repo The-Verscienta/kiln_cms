@@ -27,6 +27,9 @@ defmodule KilnCMS.Media.AVQuarantineTest do
     File.mkdir_p!(root)
     File.mkdir_p!(private_root)
 
+    # Another item's file: an empty directory reads as a volume not mounted.
+    File.write!(Path.join(private_root, "other.bin"), "x")
+
     Application.put_env(:kiln_cms, KilnCMS.Storage.Local,
       root: root,
       private_root: private_root,
@@ -153,6 +156,8 @@ defmodule KilnCMS.Media.AVQuarantineTest do
       Keyword.put(original || [], :part_min_bytes_per_second, bytes_per_second)
     )
   end
+
+  defp s3_404(body), do: {:http_error, 404, %{status_code: 404, body: body}}
 
   # Installs `HookedStorage` as the storage adapter, with `hook` as its
   # private-range behaviour, for the rest of the test.
@@ -352,10 +357,10 @@ defmodule KilnCMS.Media.AVQuarantineTest do
       assert {:error, _} = Storage.fetch(item.storage_key)
     end
 
-    test "an object store's 404, or a :not_found, completes the job like a missing file" do
+    test "an object store's NoSuchKey, or a :not_found, completes the job like a missing file" do
       editor = user(%{role: :editor})
 
-      for reason <- [{:http_error, 404, %{status_code: 404, body: ""}}, :not_found] do
+      for reason <- [s3_404("<Code>NoSuchKey</Code>"), :not_found] do
         item = quarantined_upload!(editor)
         hooked_storage({:error, reason})
 
@@ -365,6 +370,25 @@ defmodule KilnCMS.Media.AVQuarantineTest do
           end)
 
         assert log =~ "private blob unreadable"
+        assert CMS.get_media_item!(item.id, actor: editor).quarantined
+      end
+    end
+
+    # #3990: these say the store is missing, or don't say what is.
+    test "a missing bucket, and a 404 that names nothing, fail the job for a retry" do
+      editor = user(%{role: :editor})
+
+      for reason <- [s3_404("<Code>NoSuchBucket</Code>"), s3_404("")] do
+        item = quarantined_upload!(editor)
+        hooked_storage({:error, reason})
+
+        log =
+          capture_log(fn ->
+            assert {:error, ^reason} =
+                     AVStripWorker.perform(%Oban.Job{args: strip_job_args(item)})
+          end)
+
+        assert log =~ "will retry"
         assert CMS.get_media_item!(item.id, actor: editor).quarantined
       end
     end
@@ -413,6 +437,13 @@ defmodule KilnCMS.Media.AVQuarantineTest do
       DateTime.add(DateTime.utc_now(), -(QuarantineReaper.max_age_hours() + 1) * 3600, :second)
 
     Ash.Seed.update!(item, %{inserted_at: old})
+  end
+
+  # As many strips the sweep asked for have failed as the reaper needs, and the
+  # upload's own job is over.
+  defp failed_strips!(item) do
+    strip_job!(item, state: "discarded", attempted_at: DateTime.utc_now())
+    Ash.Seed.update!(item, %{derive_attempts: QuarantineReaper.max_failed_strips()})
   end
 
   # Moves the strip job `Ingest` queued for `item` into `state`.
@@ -564,7 +595,7 @@ defmodule KilnCMS.Media.AVQuarantineTest do
       editor = user(%{role: :editor})
       item = quarantined_upload!(editor)
 
-      HookedStorage.install(%{store: fn -> assert QuarantineReaper.reap(item) end})
+      HookedStorage.install(%{store: fn -> assert QuarantineReaper.reap(item, "test") end})
 
       log =
         capture_log(fn ->
@@ -586,7 +617,7 @@ defmodule KilnCMS.Media.AVQuarantineTest do
       editor = user(%{role: :editor})
       item = real_quarantined_upload!(editor)
 
-      HookedStorage.install(%{store: fn -> assert QuarantineReaper.reap(item) end})
+      HookedStorage.install(%{store: fn -> assert QuarantineReaper.reap(item, "test") end})
 
       log =
         capture_log(fn ->
@@ -628,7 +659,7 @@ defmodule KilnCMS.Media.AVQuarantineTest do
       item = quarantined_upload!(editor)
       promote_by_hand(item)
 
-      capture_log(fn -> assert QuarantineReaper.reap(item) end)
+      capture_log(fn -> assert QuarantineReaper.reap(item, "test") end)
 
       assert {:error, _} = Storage.fetch(item.storage_key)
       assert {:error, _} = Storage.fetch_private(item.storage_key)
@@ -684,7 +715,7 @@ defmodule KilnCMS.Media.AVQuarantineTest do
       item = quarantined_upload!(editor)
       promote_by_hand(item)
       HookedStorage.install(%{delete: {:error, :eio}})
-      capture_log(fn -> assert QuarantineReaper.reap(item) end)
+      capture_log(fn -> assert QuarantineReaper.reap(item, "test") end)
 
       log =
         capture_log(fn ->
@@ -723,6 +754,32 @@ defmodule KilnCMS.Media.AVQuarantineTest do
       assert {:ok, _} = Storage.fetch_private(item.storage_key)
     end
 
+    test "a store that fails is still the job's error when the row can't be checked" do
+      editor = user(%{role: :editor})
+      item = quarantined_upload!(editor)
+
+      HookedStorage.install(%{
+        store: fn ->
+          # As above: every later query on `media_items` fails.
+          KilnCMS.Repo.query!("SET LOCAL search_path TO pg_catalog")
+          {:error, :eio}
+        end
+      })
+
+      log =
+        capture_log(fn ->
+          assert {:error, reason} =
+                   AVStripWorker.perform(%Oban.Job{args: strip_job_args(item)})
+
+          assert reason in [:eio, {:error, :eio}]
+        end)
+
+      assert log =~ "delete #{item.storage_key} by hand"
+      refute log =~ "release was stale"
+      refute log =~ "withdrew"
+      assert {:ok, _} = Storage.fetch_private(item.storage_key)
+    end
+
     test "release_quarantine is system-only: an editor cannot release their own upload" do
       editor = user(%{role: :editor})
       item = quarantined_upload!(editor)
@@ -739,7 +796,7 @@ defmodule KilnCMS.Media.AVQuarantineTest do
   end
 
   describe "QuarantineReaper" do
-    test "removes a quarantined item older than the window, and leaves a fresh one" do
+    test "removes one older than the window whose strip keeps failing, and leaves a fresh one" do
       editor = user(%{role: :editor})
       stale = quarantined_upload!(editor)
       fresh = quarantined_upload!(editor)
@@ -748,6 +805,7 @@ defmodule KilnCMS.Media.AVQuarantineTest do
         DateTime.add(DateTime.utc_now(), -(QuarantineReaper.max_age_hours() + 1) * 3600, :second)
 
       Ash.Seed.update!(stale, %{inserted_at: old})
+      for item <- [stale, fresh], do: failed_strips!(item)
 
       log = capture_log(fn -> assert QuarantineReaper.run() == 1 end)
       assert log =~ "Reaping quarantined media #{stale.id}"
@@ -780,7 +838,7 @@ defmodule KilnCMS.Media.AVQuarantineTest do
           tenant: held.org_id
         )
 
-      log = capture_log(fn -> refute QuarantineReaper.reap(held) end)
+      log = capture_log(fn -> refute QuarantineReaper.reap(held, "test") end)
       assert log =~ "Could not purge quarantined media #{held.id}"
 
       assert {:ok, %{quarantined: false}} = CMS.get_media_item(held.id, actor: editor)
@@ -803,15 +861,19 @@ defmodule KilnCMS.Media.AVQuarantineTest do
       assert {:ok, _} = Storage.fetch_private(item.storage_key)
     end
 
-    test "reaps an item whose strip is only waiting to retry" do
+    # #3990: its outcome isn't known yet, however many failed before it.
+    test "keeps an item whose strip is waiting to run, and says so" do
       editor = user(%{role: :editor})
       item = quarantined_upload!(editor)
-      age!(item)
-      strip_job!(item, state: "retryable", attempted_at: DateTime.utc_now())
+      item |> age!() |> failed_strips!()
 
-      capture_log(fn -> assert QuarantineReaper.run() == 1 end)
+      for state <- ~w(available scheduled retryable suspended) do
+        strip_job!(item, state: state, attempted_at: DateTime.utc_now())
+        log = capture_log(fn -> assert QuarantineReaper.run() == 0 end)
+        assert log =~ "(media #{item.id}): their metadata strip is queued or running"
+      end
 
-      assert {:error, _} = CMS.get_media_item(item.id, actor: editor)
+      assert {:ok, %{quarantined: true}} = CMS.get_media_item(item.id, actor: editor)
     end
 
     # A large upload's strip may run up to `AVStripWorker.max_timeout_ms/0`
@@ -848,6 +910,7 @@ defmodule KilnCMS.Media.AVQuarantineTest do
           :millisecond
         )
 
+      failed_strips!(item)
       strip_job!(item, state: "executing", attempted_at: started)
 
       capture_log(fn -> assert QuarantineReaper.run() == 1 end)

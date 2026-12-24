@@ -402,12 +402,14 @@ Useful panels:
   when it first saw a DuckDuckBot address outside the list; `postgres` right
   after an upgrade usually means the migration has not run.
 
-Three warnings are also logged, each once per node: the first time the
+Four warnings are also logged, each once per node: the first time the
 concurrency limit turns a lookup away, after 20 lookups in a row got no DNS
 answer (that one names `KILN_CRAWLER_VERIFICATION=false`; an answered PTR query
-ends the run even when the forward query after it fails, unless the lookup hits
-its 3-second deadline, #2840, so a node on which only forward queries fail may
-show it only in `lookup`'s `result` and `reason`), and "Crawler
+ends the run even when the forward query after it fails or runs out of time,
+#2840, #4013, so a node on which only forward queries fail shows it only in
+`lookup`'s `result` and `reason`), "Crawler verification could not charge a
+lookup to the rate limiter ..." the first time the limiter fails while a lookup
+is being charged (#4013; the claim goes unchecked), and "Crawler
 verification could not refund a rate-limit charge ..." if a lookup turned away
 as busy could not give back its lookup-budget charge (#2588; it then keeps the
 charge, and requests are unaffected). The published IP lists (#2586) add three:
@@ -995,6 +997,7 @@ those lines repeating every hour. What to watch instead:
 |---|---|
 | `failed` above 0 in several runs in a row | The provider is failing, or refuses the credentials. On a single-site install an outage shows as `failed` 3, since that site's turn ends there |
 | The warning `billing reconcile: stopped early, with 4 more organization(s) not reached. …` | The run ended before every site was swept: refused credentials, an outage across sites, or the 20-minute limit. The rest of the line says which |
+| The warning `billing reconcile: skipped, no membership is checked until this is fixed: …` | Billing is set up, but a credential can't be read, so runs check nothing and emit no event. The line names the secret and the reason; it comes when the reason changes, then about once a day per node ([what to do](memberships.md#when-the-reconcile-cannot-read-its-credentials)) |
 | `ignored` staying above 0 | Rows only an operator can settle. A settled answer stands for about 6 hours, so each such row counts in about one run in six ([how to list them](memberships.md#see-what-the-reconcile-found)) |
 | `backlog` staying above 0 | A site has more due rows than its runs get through. Rows an early stop left out are not counted in it |
 | The job fails with `billing reconcile incomplete for orgs […]` | A site's rows could not be read, or a check could not be saved. The error gives the sites' ids, and a log line at `error` gives the cause |

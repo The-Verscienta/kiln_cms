@@ -39,7 +39,7 @@ defmodule KilnCMS.Accounts.Role do
   end
 
   actions do
-    defaults [:read, :destroy]
+    defaults [:read]
 
     default_accept [
       :name,
@@ -62,6 +62,9 @@ defmodule KilnCMS.Accounts.Role do
         :field_read_grants,
         :org_id
       ]
+
+      # Audit log (#3800), in the transaction: a role made with field grants.
+      change KilnCMS.Security.Changes.RecordRoleFieldGrants
     end
 
     update :update do
@@ -73,6 +76,23 @@ defmodule KilnCMS.Accounts.Role do
       # narrowing one narrows theirs — and their live sockets were authorized
       # under the old grant (#675).
       change {KilnCMS.Accounts.Changes.EvictRoleMembers, reason: :role_changed}
+
+      # A form read before a field rename moved its grants must not write the
+      # old key back (#3902).
+      change KilnCMS.Accounts.Changes.GrantsUnchangedSinceRead
+
+      # Audit log (#3800), in the transaction: only when a grant map changed.
+      change KilnCMS.Security.Changes.RecordRoleFieldGrants
+    end
+
+    # Not the atomic default: deleting a role lifts its field grants from every
+    # member holding it, which the audit log records (#3800). The row is
+    # re-read under a lock first, so the event counts the grants that went.
+    destroy :destroy do
+      primary? true
+      require_atomic? false
+      change get_and_lock_for_update()
+      change KilnCMS.Security.Changes.RecordRoleFieldGrants
     end
 
     read :for_org do

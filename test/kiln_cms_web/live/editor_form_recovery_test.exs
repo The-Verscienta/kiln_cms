@@ -608,6 +608,129 @@ defmodule KilnCMSWeb.EditorFormRecoveryTest do
     end
   end
 
+  # The old process lives until the server notices that its line dropped, and
+  # holds the lock of the field the person is in (#3978).
+  describe "the field lock of the page's old process" do
+    alias KilnCMS.Collab.FieldLock
+
+    @title ~s(input[name="form[title]"])
+
+    setup %{conn: conn} = ctx do
+      topic = KilnCMSWeb.Presence.topic("page", ctx.page.id)
+      old = session(conn, ctx.page, ctx.actor)
+      old |> element(@title) |> render_focus()
+      assert FieldLock.holder(topic, "title").pid == old.pid
+      %{old: old, topic: topic}
+    end
+
+    defp readonly?(lv), do: has_element?(lv, @title <> "[readonly]")
+
+    test "is not in the page's way, and goes to it with the focus", %{conn: conn} = ctx do
+      lv = session(conn, ctx.page, ctx.actor, stamp(ctx.old))
+      refute readonly?(lv)
+      refute render(lv) =~ "is editing"
+
+      render_hook(lv, "field_focus", %{"field" => "title"})
+      assert FieldLock.holder(ctx.topic, "title").pid == lv.pid
+
+      # What was still on its way to the old one.
+      render_hook(ctx.old, "field_focus", %{"field" => "title"})
+      render_hook(ctx.old, "validate", %{"form" => %{"title" => "Alpha"}})
+      ctx.old |> element(@title) |> render_blur()
+      GenServer.stop(ctx.old.pid)
+      assert FieldLock.holder(ctx.topic, "title").pid == lv.pid
+      refute readonly?(lv)
+    end
+
+    test "is not in the page's way once that process has ended either", %{conn: conn} = ctx do
+      stamp = stamp(ctx.old)
+      GenServer.stop(ctx.old.pid)
+      lv = session(conn, ctx.page, ctx.actor, stamp)
+      refute readonly?(lv)
+
+      render_hook(lv, "field_focus", %{"field" => "title"})
+      assert FieldLock.holder(ctx.topic, "title").pid == lv.pid
+    end
+
+    test "still keeps the person's second tab out", %{conn: conn} = ctx do
+      # One that dropped and came back itself, too.
+      for before <- [nil, "0123456789abcdef-0-"] do
+        tab = session(conn, ctx.page, ctx.actor, before)
+        assert readonly?(tab)
+        render_hook(tab, "field_focus", %{"field" => "title"})
+        assert FieldLock.holder(ctx.topic, "title").pid == ctx.old.pid
+        assert readonly?(tab)
+      end
+    end
+
+    test "is no other person's, whatever their page says", %{conn: conn} = ctx do
+      lv = session(conn, ctx.page, authed_user(), stamp(ctx.old))
+      assert readonly?(lv)
+      render_hook(lv, "field_focus", %{"field" => "title"})
+      assert FieldLock.holder(ctx.topic, "title").pid == ctx.old.pid
+    end
+
+    # The stamp of a held replay counts for the form alone.
+    test "is not to be had with a replay's stamp", %{conn: conn} = ctx do
+      lv = session(conn, ctx.page, ctx.actor)
+      replay(lv, in_conflict(stamp(ctx.old)), [@citation], ctx.typed)
+      assert conflict?(lv)
+      render_hook(lv, "field_focus", %{"field" => "title"})
+      assert FieldLock.holder(ctx.topic, "title").pid == ctx.old.pid
+    end
+
+    test "is freed when the person is in another field by then, or in none",
+         %{conn: conn} = ctx do
+      lv = session(conn, ctx.page, ctx.actor, stamp(ctx.old))
+      render_hook(lv, "field_focus", %{"field" => "excerpt"})
+      assert [{"excerpt", %{pid: pid}}] = ctx.topic |> FieldLock.locks() |> Map.to_list()
+      assert pid == lv.pid
+
+      last = session(conn, ctx.page, ctx.actor, stamp(lv))
+      render_hook(last, "field_blur", %{})
+      assert FieldLock.locks(ctx.topic) == %{}
+    end
+
+    # The old process is saving for the taker, who has the field next.
+    test "is shown as held while a takeover waits on it", %{conn: conn} = ctx do
+      stamp = stamp(ctx.old)
+      :sys.suspend(ctx.old.pid)
+      taker = %{id: Ash.UUID.generate(), name: "Bob"}
+      assert :pending = FieldLock.takeover(ctx.topic, "title", taker, self())
+
+      lv = session(conn, ctx.page, ctx.actor, stamp)
+      assert readonly?(lv)
+      render_hook(lv, "field_focus", %{"field" => "title"})
+      assert_receive {:lock_granted, _topic, "title"}, 10_000
+      # The lock map goes out after that message, before this is answered.
+      assert %{name: "Bob"} = FieldLock.holder(ctx.topic, "title")
+      assert render(lv) =~ "Bob is editing"
+      assert readonly?(lv)
+      :sys.resume(ctx.old.pid)
+    end
+
+    # The idle rule let the field go, and then the line drops.
+    test "is not taken by a page nobody is at, but by the next key", %{conn: conn} = ctx do
+      FieldLock.release(ctx.topic, "title", ctx.old.pid)
+      lv = session(conn, ctx.page, ctx.actor, stamp(ctx.old))
+      render_hook(lv, "field_focus", %{"field" => "title", "_resent" => "true"})
+      assert FieldLock.locks(ctx.topic) == %{}
+
+      render_hook(lv, "validate", %{
+        "_target" => ["form", "title"],
+        "_form_version" => stamp(lv),
+        "form" => %{"title" => "Typed"}
+      })
+
+      assert FieldLock.holder(ctx.topic, "title").pid == lv.pid
+    end
+
+    test "a late blur of another field costs nothing", ctx do
+      ctx.old |> element(~s(textarea[name="form[blocks][0][text]"])) |> render_blur()
+      assert FieldLock.holder(ctx.topic, "title").pid == ctx.old.pid
+    end
+  end
+
   describe "what can't come back is said" do
     test "blocks added, removed or moved", %{conn: conn} = ctx do
       for structure <- [[], [Ash.UUID.generate()]] do
@@ -808,6 +931,18 @@ defmodule KilnCMSWeb.EditorFormRecoveryTest do
         :sys.get_state(resumed(conn, ctx.page, ctx.actor, editor).pid).socket.assigns
 
       assert dates == %{scheduled_at: 0, proposed_publish_at: 0, unpublish_at: 4}
+    end
+
+    test "is on the inspector panel the page had open", %{conn: conn} = ctx do
+      for {tab, open} <- [
+            {"settings", :settings},
+            {"history", :history},
+            {"x", :preview},
+            {3, :preview}
+          ] do
+        lv = resumed(conn, ctx.page, ctx.actor, %{"nonces" => ["x"], "tab" => tab})
+        assert :sys.get_state(lv.pid).socket.assigns.inspector_tab == open
+      end
     end
 
     test "is not taken in by made-up counts", %{conn: conn} = ctx do

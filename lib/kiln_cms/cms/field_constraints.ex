@@ -277,7 +277,7 @@ defmodule KilnCMS.CMS.FieldConstraints do
 
   defp scalar(%{field_type: type} = def, validation, path, field, value)
        when is_binary(value) and type in [:string, :url, :text] do
-    if type == :text and Map.get(def, :format, :rich) != :plain do
+    if type == :text and KilnCMS.CMS.FieldDefinition.sanitized_text?(def) do
       []
     else
       length = String.length(value)

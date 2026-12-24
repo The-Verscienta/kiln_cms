@@ -17,7 +17,8 @@ defmodule KilnCMS.Media.DirectUpload do
   that file to `KilnCMS.Media.Ingest` exactly as `POST /api/media` does —
   byte-sniffing, the per-kind caps, the EXIF/PDF/A-V metadata strip (and its
   #1122 quarantine), variants, and the `MediaItem` create under the caller's
-  actor. The staged object is then deleted, whatever the outcome. Nothing a
+  actor. The staged object is then deleted, whatever the outcome (see "Single
+  use" for a store that fails before that). Nothing a
   client uploads this way is ever served from where it was uploaded to.
 
   That is also why the flow needs **private** storage, and is unavailable
@@ -59,8 +60,10 @@ defmodule KilnCMS.Media.DirectUpload do
   completion that found the staged object deletes it and leaves the claim in
   place, so the token is spent even if that delete failed (the job, now due,
   retries it). A completion that found nothing (it came before the client's
-  `PUT`), or couldn't ask the store (#3334), gives the claim back, so the
-  token can still be completed. Once the job has run, nothing is left to
+  `PUT`), couldn't ask the store (#3334), or lost the store while copying the
+  object down (#4019), gives the claim back and leaves the object, so the
+  token can still be completed. None of those has begun to create an item, so
+  a token never makes two. Once the job has run, nothing is left to
   claim, and the token is spent.
 
   ## A site's own store (#1559)
@@ -76,6 +79,8 @@ defmodule KilnCMS.Media.DirectUpload do
   alias KilnCMS.Media.{Ingest, StagedUploadClaim, StagedUploadCleanup, Upload}
   alias KilnCMS.Repo
   alias KilnCMS.Storage
+
+  require Logger
 
   @salt "media direct upload"
   @url_ttl 900
@@ -146,13 +151,14 @@ defmodule KilnCMS.Media.DirectUpload do
   @doc """
   Ingest the object a `begin/3` token staged, as `actor` on `org_id`, with
   `metadata` from `Upload.metadata/1`. A staged object that was found is
-  deleted however this ends.
+  deleted however this ends, unless it is `:storage_unavailable`.
 
   Errors: `{:error, :invalid_token}` (bad, expired, or someone else's),
   `{:error, :not_uploaded}` (nothing at the staging key — never PUT, already
   completed, being completed right now, or cleaned up),
   `{:error, :storage_unavailable}` (the store couldn't be asked whether the
-  object is there; the token is not spent, so complete it again),
+  object is there, its bucket is missing, or it failed while the object was
+  copied; the token is not spent, so complete it again),
   `{:error, :size_mismatch}`, `{:error, :claim_lost}` (the cleanup job's
   claim lapsed mid-completion; see "Single use"), or anything
   `Ingest.store_file/3` returns.
@@ -228,14 +234,25 @@ defmodule KilnCMS.Media.DirectUpload do
   end
 
   # `{consumed?, result}`: consumed once a staged object was found, which is
-  # also when it is deleted, whatever the ingest's outcome.
+  # also when it is deleted, whatever the ingest's outcome. The one exception
+  # is a store that failed during the copy (#4019): nothing was made of the
+  # object yet, so it stays and the claim is given back. A raise still deletes.
   defp consume(claims, claim, heartbeat, metadata, actor, org_id) do
     case find_staged(claims, claim, heartbeat, org_id) do
       {:ok, staged, size} ->
         try do
-          {true, ingest_staged(claims, staged, size, claim, metadata, actor, org_id)}
-        after
-          Storage.delete_private(claims.key, staged)
+          ingest_staged(claims, staged, size, claim, metadata, actor, org_id)
+        catch
+          kind, reason ->
+            Storage.delete_private(claims.key, staged)
+            :erlang.raise(kind, reason, __STACKTRACE__)
+        else
+          :store_failed ->
+            {false, {:error, :storage_unavailable}}
+
+          result ->
+            Storage.delete_private(claims.key, staged)
+            {true, result}
         end
 
       error ->
@@ -263,18 +280,42 @@ defmodule KilnCMS.Media.DirectUpload do
   # store's promise, and the check is one ranged read. A claim lost during the
   # copy means the cleanup job may have deleted the object under it, so the
   # copy is not ingested.
+  #
+  # `:store_failed` is a copy the store failed under a claim that still holds,
+  # and nothing else.
   defp ingest_staged(claims, staged, size, claim, metadata, actor, org_id) do
     tmp = Path.join(System.tmp_dir!(), "kiln-direct-#{Ecto.UUID.generate()}")
 
     try do
       with :ok <- same_size(size, claims.byte_size),
-           :ok <- Storage.copy_to_file(claims.key, tmp, private?: true, at: staged),
-           :ok <- still_claimed(claim) do
+           copied = Storage.copy_to_file(claims.key, tmp, private?: true, at: staged),
+           :ok <- still_claimed(claim),
+           :ok <- copy_result(copied, staged) do
         Upload.from_file(tmp, claims.filename, metadata, actor, org_id)
       end
     after
       rm(tmp)
     end
+  end
+
+  # The object was there a moment ago, so only a store that says it is gone is
+  # believed. A `404` that doesn't say what is missing, which the probe takes
+  # for "never uploaded", is what a proxy in front of a store that is away
+  # sends.
+  #
+  # Our own temp file failing is not the store's doing: the upload was
+  # interrupted, and is started again.
+  defp copy_result(:ok, _staged), do: :ok
+
+  defp copy_result({:error, {:temp_file, reason}}, _staged) do
+    Logger.error("Direct upload: the staged file could not be copied down: #{inspect(reason)}")
+    {:error, :storage_failed}
+  end
+
+  defp copy_result({:error, reason}, staged) do
+    if Storage.missing(reason, staged, :private) == :object,
+      do: {:error, :not_uploaded},
+      else: :store_failed
   end
 
   # Whatever failed, a lost claim is the reason: the object may have been
@@ -301,8 +342,10 @@ defmodule KilnCMS.Media.DirectUpload do
     end
   end
 
-  # Only a missing object is `:not_uploaded` (#3334). Any other failure of the
-  # probe (a 5xx, a throttle, a timeout) is `:storage_unavailable`: the claim
+  # Only a missing object is `:not_uploaded` (#3334), and so is a 404 that
+  # doesn't say what is missing. Any other failure of the probe (a 5xx, a
+  # throttle, a timeout, a bucket that isn't there, #3990) is
+  # `:storage_unavailable`: the claim
   # is given back like any refusal before the object is found, so the same
   # token completes on a retry. S3 answers 403 rather than 404 for a key never
   # PUT when the credentials lack `s3:ListBucket`, so such a store reads a
@@ -321,7 +364,7 @@ defmodule KilnCMS.Media.DirectUpload do
         {:ok, 0}
 
       {:error, reason} ->
-        if Storage.not_found?(reason),
+        if Storage.not_found?(reason) and Storage.missing(reason, staged, :private) != :store,
           do: {:error, :not_uploaded},
           else: {:error, :storage_unavailable}
     end

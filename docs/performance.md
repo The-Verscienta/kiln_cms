@@ -227,7 +227,7 @@ queues: [firing: 5, search: 5, mail: 3, newsletter: 3, billing: 3, media: 3, web
 | `search`     | `EmbeddingWorker`, `BlockEmbeddingWorker`, `MeilisearchWorker` |
 | `mail`       | `WorkflowMailWorker`, `Backups.ReportWorker` and `Backups.ReportMailWorker` (backup reports) |
 | `media`      | `VariantWorker`, `AVWorker`, `AVStripWorker`, `QuarantineReaper`, `StagedUploadCleanup` |
-| `media_maintenance` | `Media.DeriveSweepWorker`: every hour, asks again for the poster, duration or variants of media whose job was lost to a storage outage ([media-pipeline.md](media-pipeline.md#after-a-storage-outage)). It checks each store first and can wait up to 10 seconds on one that hangs, so it is apart from `media`, whose slots uploads need |
+| `media_maintenance` | `Media.DeriveSweepWorker`: every hour, asks again for the poster, duration or variants of media whose job was lost to a storage outage ([media-pipeline.md](media-pipeline.md#after-a-storage-outage)), and for the metadata strip of held uploads. It checks each store first and can wait up to 10 seconds on one that hangs, so it is apart from `media`, whose slots uploads need |
 | `webhooks`   | `DeliveryWorker`, `Backups.PingWorker` (a backup schedule's ping URL) |
 | `newsletter` | `SendWorker`, `MailWorker` (newsletter fan-out)        |
 | `billing`    | `WebhookWorker` (inbound payment webhooks)             |
@@ -356,14 +356,20 @@ content section fuses up to nine legs. Since #1712 it is built to share the pool
   scan to 0.04 ms.
 - **The compound and alias legs check names cheaply first** (#3760). The compound leg
   matches a query that writes a name spaced or joined differently (`huangqi` for Huang
-  Qi); the alias leg matches a query that contains a record's flagged name. Each tests a
-  row's names with one `EXISTS` per flagged field, which unpacks `custom_fields` every
-  time, so both put a check on the row's stored name lexemes in front of it. Two things
-  changed:
+  Qi); the alias leg matches a query that contains a record's flagged name. Testing a
+  row's names unpacks its `custom_fields`, so both put a check on the row's stored name
+  lexemes in front of it:
   - **The check runs first.** With two or more flagged fields, the SQL used to put it
     after the `EXISTS`, so it spared nothing: on one production install with three
     flagged fields, every row ran all three, about 0.5 s for one compound read over 2,000
     herbs that matched nothing. It now comes first.
+  - **A row's flagged fields are read together.** The rows that pass used to have
+    `custom_fields` read again for each flagged field. A large map is stored out of line,
+    so each read fetched and decompressed all of it. One `EXISTS` now covers every flagged
+    field. On 2,060 synthetic records with three flagged fields, about 47 KB of
+    `custom_fields` each and nearly every row passing the check, an alias read went from
+    33–77 ms to 28–59 ms. With maps of about 150 bytes there is nothing to save, and the
+    same alias reads take 1–3 ms longer (7–20 ms to 8–23 ms).
   - **The compound check is stricter.** It used to pass a row holding any one lexeme of
     any rewrite, which on a catalog of short pinyin syllables is most rows. Now a row
     passes only if it holds every lexeme of at least one rewrite, and the title half
@@ -383,6 +389,8 @@ content section fuses up to nine legs. Since #1712 it is built to share the pool
   time is the `gate` entry in `Server-Timing`, and `fuzzy` is the trigram reads alone, so
   a slow `fuzzy` and a slow gate no longer look the same
   ([api.md](api.md#search-budget-and-server-timing)).
+  A search over several content types splits the query into the gate's terms when the
+  first type needs them, and the other types reuse them instead of asking again.
 - **Analytics off the request.** The `search_queries` upsert runs on the task supervisor.
 - **A budget per search** (#2166). `query_budget` (`config :kiln_cms, KilnCMS.Search`,
   milliseconds, default **1500**, `:infinity` for none) caps how long one sweep may take.

@@ -35,6 +35,19 @@ defmodule KilnCMS.CMS.Validations.ContentPlacement do
   attribute is not stamped until the action runs. Reading it instead would
   resolve every scoped create under the default org and invert the control.
 
+  **Type.** Every admin-defined type's entries share one table, so the foreign
+  key accepts any entry as a parent. The ancestor walk is filtered to the
+  writer's `type_definition_id` (#3891), like the org a property of the lookup:
+  an entry of another type is "not a <type> in this site", whether or not the
+  caller could read it. A compiled type has a table of its own and no filter.
+
+  This judges a placement, not a change of type. An update that gives an entry
+  another `type_definition_id` leaves `parent_id` alone, its own and its
+  children's, so it can leave a parent and child of different types, as can a
+  row placed before the check existed. Nothing can be placed beneath the child
+  of such a pair until it is moved to a parent of its own type (or to the top
+  level), because the walk stops at the foreign one.
+
   **Readability.** Menu items are world-readable; content is not. The walk reads
   as the caller with `authorize_with: :error` (via
   `KilnCMS.CMS.Validations.Lookup`), so a refused read is a `Forbidden` rejection
@@ -66,15 +79,17 @@ defmodule KilnCMS.CMS.Validations.ContentPlacement do
     * what the walk learns of a trashed row is that it exists and where it
       sits, which is what the depth arithmetic needs and no more.
 
+  `:restore` changes no `parent_id`, so nothing is checked there; see
+  `KilnCMS.CMS.ContentTree`, "Restoring from the trash is not re-checked".
+
   `KilnCMS.CMS.ContentTree.candidate_parents/3` loads trashed rows the same way,
   so the picker offers exactly these placements.
   """
   use Ash.Resource.Validation
 
-  require Ash.Query
-
   alias Ash.Error.Changes.InvalidAttribute
   alias KilnCMS.CMS.ContentTree
+  alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.CMS.Validations.Lookup
 
   @impl true
@@ -138,7 +153,7 @@ defmodule KilnCMS.CMS.Validations.ContentPlacement do
     if length(acc) > ContentTree.max_depth() do
       {:error, "is nested too deeply"}
     else
-      case fetch(changeset.resource, read_opts, parent_id) do
+      case fetch(changeset, read_opts, parent_id) do
         nil -> through_trash(changeset, read_opts, parent_id, acc)
         %{parent_id: nil} = record -> {:ok, Enum.reverse([record | acc])}
         record -> ancestors(changeset, read_opts, record.parent_id, [record | acc])
@@ -187,18 +202,28 @@ defmodule KilnCMS.CMS.Validations.ContentPlacement do
     end
   end
 
-  defp fetch(resource, read_opts, id) do
+  # One live row of the writer's own type, as the caller, or `nil`. A list read
+  # rather than a `get_*` interface, which would raise on the miss this walk
+  # needs as an answer; `id` is the primary key, so it is one row at most.
+  defp fetch(%{resource: resource} = changeset, read_opts, id) do
+    filter =
+      [id: id] ++ ContentTree.type_filter(resource, ContentTree.type_definition_id(changeset))
+
     resource
-    |> Ash.Query.filter(id == ^id)
-    |> Ash.Query.select([:id, :parent_id])
-    |> Ash.read_one!(read_opts)
+    |> ContentTypes.list_stored!(
+      Keyword.put(read_opts, :query, filter: filter, select: [:id, :parent_id])
+    )
+    |> List.first()
   end
 
+  # NOT scoped to the writer's type, unlike `fetch/3`: a child of another type
+  # (left there by a change of type, or before #3891) moves with the subtree all the same, so leaving
+  # it out would read the height short and accept a move past the cap.
   defp child_ids(resource, read_opts, id) do
     resource
-    |> Ash.Query.filter(parent_id == ^id)
-    |> Ash.Query.select([:id])
-    |> Ash.read!(read_opts)
+    |> ContentTypes.list_stored!(
+      Keyword.put(read_opts, :query, filter: [parent_id: id], select: [:id])
+    )
     |> Enum.map(& &1.id)
   end
 
@@ -223,7 +248,7 @@ defmodule KilnCMS.CMS.Validations.ContentPlacement do
 
   # Names the type in the editor-facing message, resolving a dynamic entry to
   # its own type name rather than the generic "entry" the module alone yields.
-  defp label(changeset), do: KilnCMS.CMS.ContentTypes.type_name_for(changeset) || "document"
+  defp label(changeset), do: ContentTypes.type_name_for(changeset) || "document"
 
   # The writer's org. `to_tenant` is populated at changeset-build time, so it is
   # what a validation can trust; the `org_id` ATTRIBUTE is not stamped from the

@@ -135,10 +135,10 @@ defmodule KilnCMS.CMS.Content do
         locale = Ash.Query.get_argument(query, :locale)
         text = Ash.Query.get_argument(query, :query)
 
-        names
-        |> Enum.map(&name_match(&1, locale, text, KilnCMS.Search.HanGrams.han?(text)))
-        |> Enum.reduce(&Ash.Expr.expr(^&2 or ^&1))
-        |> then(&Ash.Query.do_filter(query, guard_first(names_guard(locale, text), &1)))
+        match = name_match(names, locale, text, KilnCMS.Search.HanGrams.han?(text))
+
+        query
+        |> Ash.Query.do_filter(guard_first(names_guard(locale, text), match))
         |> Ash.Query.sort([{:inserted_at, :desc}])
         |> cap_unbounded()
     end
@@ -146,13 +146,13 @@ defmodule KilnCMS.CMS.Content do
 
   # `guard AND match`, in that order in the SQL. Postgres evaluates a
   # boolean expression's operands as written, so the cheap name-lexeme guard
-  # must come first to spare the per-name `EXISTS`, which unpacks
-  # `custom_fields` once per flagged field per row. `Ash.Expr.expr(^guard and
-  # ^match)` does not keep that order: when `match` is itself an `or` (two or
-  # more flagged fields), Ash's `BooleanExpression.optimized_new/3` swaps the
-  # operands, and the guard ran after every `EXISTS` (#3760: `loops=2061` on
-  # each, the guard's InitPlan "never executed"). A fragment is rendered as
-  # written.
+  # must come first to spare the names' `EXISTS`, which unpacks
+  # `custom_fields`. `Ash.Expr.expr(^guard and ^match)` does not promise that
+  # order: when `match` is itself an `or`, Ash's
+  # `BooleanExpression.optimized_new/3` swaps the operands, and while the match
+  # was one `EXISTS` per flagged field, the guard ran after all of them (#3760:
+  # `loops=2061` on each, the guard's InitPlan "never executed"). A fragment is
+  # rendered as written.
   defp guard_first(guard, match) do
     Ash.Expr.expr(fragment("(? AND ?)", ^guard, ^match))
   end
@@ -163,7 +163,7 @@ defmodule KilnCMS.CMS.Content do
   # a Han query's exact name (`han_named/1`) shares its runs of Han instead.
   # `name_lexemes` holds both, generated from the names already stored
   # beside the title in `search_weighted`'s `A` bucket (see the column in
-  # the `postgres` block), so the per-name phrase match below, which unpacks
+  # the `postgres` block), so the phrase match below, which unpacks
   # `custom_fields` and builds a tsquery per name, runs only on the rows
   # that pass a short array overlap — 15 ms to 0.3 ms over 2,000 rows with
   # three name fields, measured on a synthetic catalogue shaped like the
@@ -233,17 +233,26 @@ defmodule KilnCMS.CMS.Content do
     )
   end
 
-  # One flagged field's match, with the Han exactness for a Han query.
-  defp name_match(name, locale, text, true = _han?) do
+  # The flagged fields' match: some value of some field in `names` names the
+  # record. One `EXISTS` for all the fields, over one `jsonb_each` of
+  # `custom_fields`, rather than one per field: a large map is stored out of
+  # line, and each per-field read of it fetched and decompressed the whole of it
+  # again (#3760). `field.name = ANY(names)` is what keeps every other field
+  # out: a value is expanded and compared only after its field's name has
+  # passed.
+  #
+  # A stored map that is not an object has no fields, where `jsonb_each` alone
+  # would raise and take the search down. A field that is a list is matched item
+  # by item, any other value as a one-item list; `null` names nothing.
+  #
+  # A Han query adds the Han exactness (`han_named/1`).
+  defp name_match(names, locale, text, true = _han?) do
     Ash.Expr.expr(
       fragment(
-        "EXISTS (SELECT 1 FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(? -> ?::text) = 'array' THEN ? -> ?::text ELSE jsonb_build_array(? ->> ?::text) END) AS name_alias(value) WHERE name_alias.value <> '' AND ((SELECT to_tsvector(kiln_regconfig(?), ?)) @@ phraseto_tsquery(kiln_regconfig(?), name_alias.value) OR kiln_han_runs(name_alias.value) = (SELECT kiln_han_runs(?))))",
+        "EXISTS (SELECT 1 FROM jsonb_each(CASE WHEN jsonb_typeof(?) = 'object' THEN ? ELSE '{}'::jsonb END) AS field(name, held), jsonb_array_elements_text(CASE WHEN jsonb_typeof(field.held) = 'array' THEN field.held ELSE jsonb_build_array(field.held) END) AS name_alias(value) WHERE field.name = ANY(?::text[]) AND name_alias.value <> '' AND ((SELECT to_tsvector(kiln_regconfig(?), ?)) @@ phraseto_tsquery(kiln_regconfig(?), name_alias.value) OR kiln_han_runs(name_alias.value) = (SELECT kiln_han_runs(?))))",
         custom_fields,
-        ^name,
         custom_fields,
-        ^name,
-        custom_fields,
-        ^name,
+        ^names,
         ^locale,
         ^text,
         ^locale,
@@ -252,16 +261,13 @@ defmodule KilnCMS.CMS.Content do
     )
   end
 
-  defp name_match(name, locale, text, false = _han?) do
+  defp name_match(names, locale, text, false = _han?) do
     Ash.Expr.expr(
       fragment(
-        "EXISTS (SELECT 1 FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(? -> ?::text) = 'array' THEN ? -> ?::text ELSE jsonb_build_array(? ->> ?::text) END) AS name_alias(value) WHERE name_alias.value <> '' AND (SELECT to_tsvector(kiln_regconfig(?), ?)) @@ phraseto_tsquery(kiln_regconfig(?), name_alias.value))",
+        "EXISTS (SELECT 1 FROM jsonb_each(CASE WHEN jsonb_typeof(?) = 'object' THEN ? ELSE '{}'::jsonb END) AS field(name, held), jsonb_array_elements_text(CASE WHEN jsonb_typeof(field.held) = 'array' THEN field.held ELSE jsonb_build_array(field.held) END) AS name_alias(value) WHERE field.name = ANY(?::text[]) AND name_alias.value <> '' AND (SELECT to_tsvector(kiln_regconfig(?), ?)) @@ phraseto_tsquery(kiln_regconfig(?), name_alias.value))",
         custom_fields,
-        ^name,
         custom_fields,
-        ^name,
-        custom_fields,
-        ^name,
+        ^names,
         ^locale,
         ^text,
         ^locale
@@ -396,34 +402,29 @@ defmodule KilnCMS.CMS.Content do
     |> cap_unbounded()
   end
 
-  # The compound leg's alias half: one match per flagged field, OR-ed, under
-  # the name-lexeme prefilter (`names_span_guard/2`) — none when no field is
-  # flagged.
+  # The compound leg's alias half: one match over every flagged field, unpacked
+  # as `name_match/4` does, under the name-lexeme prefilter
+  # (`names_span_guard/2`) — none when no field is flagged.
   defp compound_names([], _locale, _variants, _spans), do: []
 
   defp compound_names(names, locale, variants, spans) do
-    names
-    |> Enum.map(fn name ->
+    match =
       Ash.Expr.expr(
         fragment(
-          "EXISTS (SELECT 1 FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(? -> ?::text) = 'array' THEN ? -> ?::text ELSE jsonb_build_array(? ->> ?::text) END) AS name_alias(value), LATERAL (SELECT to_tsvector(kiln_regconfig(?), name_alias.value) AS nv, phraseto_tsquery(kiln_regconfig(?), name_alias.value) AS nq WHERE name_alias.value <> '' OFFSET 0) AS n, unnest((SELECT array_agg(to_tsvector(kiln_regconfig(?), u.q) ORDER BY u.n) FROM unnest(?::text[]) WITH ORDINALITY AS u(q, n)), (SELECT array_agg(phraseto_tsquery(kiln_regconfig(?), u.s) ORDER BY u.n) FROM unnest(?::text[]) WITH ORDINALITY AS u(s, n))) AS compound(qv, sq) WHERE compound.qv @@ n.nq AND n.nv @@ compound.sq)",
+          "EXISTS (SELECT 1 FROM jsonb_each(CASE WHEN jsonb_typeof(?) = 'object' THEN ? ELSE '{}'::jsonb END) AS field(name, held), jsonb_array_elements_text(CASE WHEN jsonb_typeof(field.held) = 'array' THEN field.held ELSE jsonb_build_array(field.held) END) AS name_alias(value), LATERAL (SELECT to_tsvector(kiln_regconfig(?), name_alias.value) AS nv, phraseto_tsquery(kiln_regconfig(?), name_alias.value) AS nq WHERE name_alias.value <> '' OFFSET 0) AS n, unnest((SELECT array_agg(to_tsvector(kiln_regconfig(?), u.q) ORDER BY u.n) FROM unnest(?::text[]) WITH ORDINALITY AS u(q, n)), (SELECT array_agg(phraseto_tsquery(kiln_regconfig(?), u.s) ORDER BY u.n) FROM unnest(?::text[]) WITH ORDINALITY AS u(s, n))) AS compound(qv, sq) WHERE field.name = ANY(?::text[]) AND compound.qv @@ n.nq AND n.nv @@ compound.sq)",
           custom_fields,
-          ^name,
           custom_fields,
-          ^name,
-          custom_fields,
-          ^name,
           ^locale,
           ^locale,
           ^locale,
           ^variants,
           ^locale,
-          ^spans
+          ^spans,
+          ^names
         )
       )
-    end)
-    |> Enum.reduce(&Ash.Expr.expr(^&2 or ^&1))
-    |> then(&[guard_first(names_span_guard(locale, spans), &1)])
+
+    [guard_first(names_span_guard(locale, spans), match)]
   end
 
   @doc false

@@ -30,6 +30,21 @@ defmodule KilnCMSWeb.Plugs.AshJsonApiParams do
   a nested shape in `ash_json_api` already (verified against the real router;
   they answer 400, not 500) — this plug only patches the specific gaps.
 
+  ## An unnumbered list of objects in a paginated request
+
+  `ash_json_api` builds the page links by decoding the request's query string
+  and encoding it again, and `Plug.Conn.Query.encode/2` raises on a list that
+  holds a map with more than one key. So any paginated request with such a list
+  (`junk[][a]=1&junk[][b]=2`), under any parameter name, was a 500 (#4011).
+
+  That request is not refused. The *raw query string*, which only the links are
+  built from, gets those lists numbered (`junk[0][a]=1&junk[0][b]=2`), one
+  position per item as Plug decoded it. Inside `filter` and `filter_included`,
+  where Ash reads positions under `or` / `and` only, a lone object elsewhere
+  loses its list instead (`filter[not][][a]` becomes `filter[not][a]`).
+  `query_params`, which the request itself is answered from, stays as sent.
+  Every other request keeps its query string.
+
   ## One authority for the codes
 
   The `code` each rejection answers with — `invalid_pagination`,
@@ -60,7 +75,7 @@ defmodule KilnCMSWeb.Plugs.AshJsonApiParams do
 
     case invalid(conn.query_params) do
       nil ->
-        conn
+        number_object_lists(conn)
 
       {code, detail, parameter} ->
         conn
@@ -113,6 +128,69 @@ defmodule KilnCMSWeb.Plugs.AshJsonApiParams do
   defp valid_page_value?("offset", value), do: match?({n, ""} when n >= 0, Integer.parse(value))
   defp valid_page_value?("count", value), do: value in ~w(true false)
   defp valid_page_value?(_cursor, _value), do: true
+
+  @page_names Enum.map(@page_keys, &elem(&1, 0))
+
+  # Only a request that names a page gets links built from its query (#4011).
+  # `invalid/1` has already established that `page` is a map.
+  defp number_object_lists(%{query_params: %{"page" => page} = params} = conn) do
+    numbered = if Enum.any?(@page_names, &is_map_key(page, &1)), do: number(params), else: params
+
+    if numbered == params,
+      do: conn,
+      else: %{conn | query_string: Plug.Conn.Query.encode(numbered)}
+  end
+
+  defp number_object_lists(conn), do: conn
+
+  # A list `Plug.Conn.Query.encode/2` can't write becomes a map keyed by
+  # position; every other list keeps its `[]`. Children first, because numbering
+  # an inner list can give its parent such an item.
+  defp number(params) do
+    {filters, rest} = Map.split(params, ["filter", "filter_included"])
+    rest |> number_value() |> Map.merge(number_filter(filters))
+  end
+
+  defp number_value(map) when is_map(map),
+    do: Map.new(map, fn {key, value} -> {key, number_value(value)} end)
+
+  defp number_value(list) when is_list(list),
+    do: list |> Enum.map(&number_value/1) |> number_items()
+
+  defp number_value(value), do: value
+
+  # Inside `filter` and `filter_included`, Ash reads positions under `or` / `and`
+  # only. Anywhere else (`not`, a relationship) it would take `0` for a field
+  # name, but it reads one object as it reads a list of one, so the object stands
+  # without its list. Plug puts every `[][key]` pair in one object, so a longer
+  # list always holds a bare value too, which Ash refuses before any link.
+  defp number_filter(map) when is_map(map) do
+    Map.new(map, fn
+      {key, members} when key in ["or", "and"] and is_list(members) ->
+        {key, members |> Enum.map(&number_filter/1) |> number_items()}
+
+      {key, value} ->
+        {key, number_filter(value)}
+    end)
+  end
+
+  defp number_filter([item]) do
+    case number_filter(item) do
+      object when is_map(object) and map_size(object) > 1 -> object
+      other -> [other]
+    end
+  end
+
+  defp number_filter(list) when is_list(list),
+    do: list |> Enum.map(&number_filter/1) |> number_items()
+
+  defp number_filter(value), do: value
+
+  defp number_items(items) do
+    if Enum.any?(items, &(is_map(&1) and map_size(&1) != 1)),
+      do: items |> Enum.with_index() |> Map.new(fn {item, i} -> {Integer.to_string(i), item} end),
+      else: items
+  end
 
   # `sort`/`include` are each a single comma-separated scalar in JSON:API —
   # `[{name, code}]` rather than a case per param, so a third one is a row.

@@ -74,7 +74,7 @@ defmodule KilnCMS.Keys do
   def fetch(name) when name in [:billing_secret_key, :billing_webhook_secret] do
     case KilnCMS.Billing.get_settings() do
       nil -> {:error, :not_configured}
-      settings -> fetch_billing(settings, name)
+      settings -> fetch_billing(settings, billing_secret(name))
     end
   end
 
@@ -165,14 +165,23 @@ defmodule KilnCMS.Keys do
 
   # Billing secrets follow the same shape, but each has its own provider/config/
   # ciphertext trio on the settings row (`KilnCMS.Billing.Settings.fields/1`).
-  #
-  # The result is trimmed: the `:file` provider returns whatever is on disk, and
-  # a mounted secret routinely ends in a newline — which inside an
-  # `Authorization: Bearer …` header produces an opaque provider rejection
-  # rather than anything an operator could diagnose.
-  defp fetch_billing(settings, name) do
-    {provider_field, config_field, encrypted_field} =
-      KilnCMS.Billing.Settings.fields(billing_secret(name))
+  @doc """
+  Resolve one billing secret from an already-loaded settings row, so a caller
+  that has read the singleton judges the row and the secret from one snapshot
+  (`KilnCMS.Billing.unreadable_secrets/0`).
+
+  `secret` is the resource's own name for it, `:secret_key` or
+  `:webhook_secret`. The result is trimmed: the `:file` provider returns
+  whatever is on disk, and a mounted secret routinely ends in a newline, which
+  inside an `Authorization: Bearer …` header produces an opaque provider
+  rejection rather than anything an operator could diagnose. A source that
+  holds only whitespace is `{:error, :empty_secret}`, told apart from
+  `:no_key_generated` (nothing stored).
+  """
+  @spec fetch_billing(KilnCMS.Billing.Settings.t(), :secret_key | :webhook_secret) ::
+          {:ok, binary()} | {:error, term()}
+  def fetch_billing(settings, secret) do
+    {provider_field, config_field, encrypted_field} = KilnCMS.Billing.Settings.fields(secret)
 
     provider = Map.fetch!(settings, provider_field)
 
@@ -182,9 +191,9 @@ defmodule KilnCMS.Keys do
         _env_or_file -> Map.get(settings, config_field) || %{}
       end
 
-    with {:ok, secret} <- provider!(provider).fetch(config) do
-      case String.trim(secret) do
-        "" -> {:error, :no_key_generated}
+    with {:ok, value} <- provider!(provider).fetch(config) do
+      case String.trim(value) do
+        "" -> {:error, :empty_secret}
         trimmed -> {:ok, trimmed}
       end
     end
@@ -336,6 +345,7 @@ defmodule KilnCMS.Keys do
   def describe_error(:not_an_rsa_private_key), do: "not an RSA private key"
   def describe_error(:not_an_rsa_public_key), do: "not an RSA public key"
   def describe_error(:no_key_generated), do: "no key has been generated yet"
+  def describe_error(:empty_secret), do: "the configured source exists but is empty"
 
   # Names the env var, not just the config key: this fires during a rotation,
   # and on a released image `:retired_keys` cannot be edited without a rebuild

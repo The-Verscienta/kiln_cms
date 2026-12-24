@@ -199,7 +199,13 @@ defmodule KilnCMSWeb.SiteSearchLive do
   defp error_message(error) do
     ash_error_message(error,
       forbidden: gettext("You don't have permission to change this site's search instance."),
-      fallback: gettext("The search instance could not be saved.")
+      fallback: gettext("The search instance could not be saved."),
+      labels: %{
+        enabled: gettext("Index this site into this instance"),
+        url: gettext("Instance URL"),
+        index: gettext("Index"),
+        api_key: gettext("API key")
+      }
     )
   end
 

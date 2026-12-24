@@ -284,6 +284,18 @@ defmodule KilnCMS.CMS.WebhookEndpoint do
       # Only an endpoint of the request's org (#2385).
       validate KilnCMS.CMS.Validations.WebhookEndpointInRequestOrg
       change KilnCMS.Security.Changes.NoticeWebhookSilenced
+
+      # The durable record (#3800), in this transaction: who and
+      # which endpoint, never its URL.
+      change {KilnCMS.Security.Changes.Record,
+              type: :webhook_endpoint_changed,
+              target: fn endpoint, _changeset -> {"webhook_endpoint", endpoint.id} end,
+              metadata: fn endpoint, _changeset ->
+                %{
+                  "change" => "removed",
+                  "format" => __MODULE__.format_name(endpoint.format)
+                }
+              end}
     end
 
     create :create do
@@ -319,6 +331,18 @@ defmodule KilnCMS.CMS.WebhookEndpoint do
       change set_attribute(:secret_encrypted, &__MODULE__.generate_encrypted_secret/0)
       validate KilnCMS.CMS.Validations.WebhookUrl
       validate KilnCMS.CMS.Validations.WebhookFormatEvents
+
+      # The durable record (#3800), in this transaction: who and
+      # which endpoint, never its URL.
+      change {KilnCMS.Security.Changes.Record,
+              type: :webhook_endpoint_changed,
+              target: fn endpoint, _changeset -> {"webhook_endpoint", endpoint.id} end,
+              metadata: fn endpoint, _changeset ->
+                %{
+                  "change" => "created",
+                  "format" => __MODULE__.format_name(endpoint.format)
+                }
+              end}
     end
 
     update :update do
@@ -345,6 +369,21 @@ defmodule KilnCMS.CMS.WebhookEndpoint do
 
       # Re-pointed, switched off or unsubscribed from security alerts (#2245).
       change KilnCMS.Security.Changes.NoticeWebhookSilenced
+
+      # The durable record (#3800), in this transaction: only a new
+      # URL, which can send drafts elsewhere. Never the URL, old or new.
+      change {KilnCMS.Security.Changes.Record,
+              type: :webhook_endpoint_changed,
+              when: fn _endpoint, changeset ->
+                Ash.Changeset.changing_attribute?(changeset, :url)
+              end,
+              target: fn endpoint, _changeset -> {"webhook_endpoint", endpoint.id} end,
+              metadata: fn endpoint, _changeset ->
+                %{
+                  "change" => "repointed",
+                  "format" => __MODULE__.format_name(endpoint.format)
+                }
+              end}
     end
 
     # Replace the signing secret (#2347). The old one stops working at once: no
@@ -361,6 +400,13 @@ defmodule KilnCMS.CMS.WebhookEndpoint do
       # Only an endpoint of the request's org (#2385): the admin check judges
       # that org, not the endpoint's.
       validate KilnCMS.CMS.Validations.WebhookEndpointInRequestOrg
+
+      # Slack checks no signature, so there is nobody to give a new secret to:
+      # the URL is the credential (#3807). Only `:slack`: a format this release
+      # does not know may well verify one.
+      validate attribute_does_not_equal(:format, :slack) do
+        message "Slack endpoints have no signing secret to rotate: regenerate the URL in Slack, then set it on this endpoint"
+      end
 
       change set_attribute(:secret_encrypted, &__MODULE__.generate_encrypted_secret/0)
 

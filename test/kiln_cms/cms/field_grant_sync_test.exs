@@ -110,6 +110,39 @@ defmodule KilnCMS.CMS.FieldGrantSyncTest do
     assert reload(role).field_grants["page"] == ["title"]
   end
 
+  test "an apply leaves one security event, a dry run none (#3800)", %{admin: admin, role: role} do
+    events = fn ->
+      KilnCMS.Security.list_events!(%{type: :role_field_grants_changed},
+        actor: admin,
+        tenant: Accounts.default_org_id()
+      )
+      |> Enum.filter(&(&1.target_id == role.id and &1.metadata["change"] == "updated"))
+    end
+
+    doc =
+      put_role(export!(admin), "Blog editor", fn r ->
+        put_in(r, ["field_grants", "page"], ["title"])
+      end)
+
+    assert {:ok, %{applied?: false}} = FieldGrantSync.import_doc(doc, actor: admin)
+    assert events.() == []
+
+    assert {:ok, %{applied?: true}} =
+             FieldGrantSync.import_doc(doc, actor: admin, apply?: true)
+
+    assert [event] = events.()
+    assert event.actor_id == admin.id
+
+    assert event.metadata == %{
+             "change" => "updated",
+             "added" => 1,
+             "removed" => 0,
+             "write_types" => 1,
+             "read_types" => 0,
+             "widened" => false
+           }
+  end
+
   test "removing a type key lifts a restriction, so it is blocked without allow_widening?", %{
     admin: admin,
     role: role
