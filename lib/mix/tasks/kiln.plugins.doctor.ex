@@ -1,6 +1,11 @@
 defmodule Mix.Tasks.Kiln.Plugins.Doctor do
   @shortdoc "Verify installed Kiln plugins against the host configuration"
 
+  # How long one plugin callback gets, and how long the checks of one module a
+  # plugin contributes (a block, a field type, ...) get together.
+  @callback_timeout_ms 1000
+  @module_timeout_ms 5000
+
   @moduledoc """
   Sanity-checks every plugin in `config :kiln_cms, :plugins` (decision D18),
   and the domain list a project's `config/project.exs` restates:
@@ -104,10 +109,28 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
       content (#2975). `mix kiln.staging.scrub` refuses to run while it
       exists, but a site that never stages is not broken by it.
 
-  Every line names a plugin by its `c:Kiln.Plugin.name/0`, read once per
-  plugin under a deadline of 1000 ms (#3846); a `name/0` that blocks past it,
-  raises, or answers something unusable names the plugin by its module name,
-  so it cannot hang the doctor.
+  Every line names a plugin by its `c:Kiln.Plugin.name/0`; one that can't be
+  read, or answers something unusable, names the plugin by its module name.
+
+  ## A plugin that blocks or crashes
+
+  Every callback read here is plugin code, so none runs in the task's own
+  process (#3846, #3854), and one that blocks or crashes is a problem line,
+  never a hung or crashed doctor:
+
+    * the manifest callbacks (`c:Kiln.Plugin.blocks/0`,
+      `c:Kiln.Plugin.plug_routes/0`, ...) are each read once, all at once,
+      within #{@callback_timeout_ms} ms: `my_plugin: blocks/0 did not answer within
+      #{@callback_timeout_ms} ms`. The checks then see an empty answer for that callback
+      alone, and leave out what it would have decided;
+    * each module a plugin contributes (a block, a field type, an image
+      backend, a backup destination, a verification provider) is checked in a
+      process of its own within #{@module_timeout_ms} ms. The line names the module and what
+      it was doing, and the rest of its checks are skipped.
+
+  The task compiles the project first, and compiling reads some of the same
+  callbacks (`blocks/0`, the routes, `field_types/0`) with no deadline: a
+  plugin that blocks there hangs `mix compile`, before the doctor starts.
 
   The final line names where each plugin came from: `projects/` (an overlay
   compiled inside the core), `project_deps` (the overlay's dependency list),
@@ -124,77 +147,35 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
   alias KilnCMS.JsonSchemaValidator
   alias KilnCMS.SchemaExport
   alias KilnCMS.Security.Posture.Registry
+  alias KilnCMS.Staging.PluginScrub
   alias Mix.Kiln.ProjectLock
 
   @requirements ["compile"]
 
+  # Every manifest callback this task reads, so `read_manifests/3` can read
+  # them up front. `security_checks/0` is not here: `security_check_problems/2`
+  # bounds its own read of it. A test holds this list to the contract's, so a
+  # callback added to `Kiln.Plugin` has to be read here or listed as not read.
+  @callbacks ~w(name summary domains blocks field_types image_backends challenge_providers
+                backup_destinations staging_scrub nav_items admin_routes editor_routes
+                public_routes plug_routes oban_queues)a
+
+  # The ones that answer something other than a list.
+  @not_lists [:name, :summary]
+
+  # What `KilnCMS.Staging.PluginScrub` reads of a plugin.
+  @scrub_callbacks [:name, :domains, :staging_scrub]
+
+  @route_callbacks [:admin_routes, :editor_routes, :public_routes, :plug_routes]
+
   @impl Mix.Task
   def run(_argv) do
     plugins = Application.get_env(:kiln_cms, :plugins, [])
-    # Every plugin's name, all at once under one deadline, before any line
-    # needs one: `name/0` is plugin code too.
-    plugin_names(plugins)
-    # `plugin.blocks()`/`plugin.field_types()` are plain function calls a
-    # plugin author can make arbitrarily expensive (a DB lookup, a hex.pm
-    # fetch — nothing forbids it); each is otherwise called twice below
-    # (once per check that needs it), so every check reads off these instead.
-    blocks_by_plugin = Map.new(plugins, &{&1, &1.blocks()})
-    field_types_by_plugin = Map.new(plugins, &{&1, &1.field_types()})
-
-    problems =
-      core_domain_problems(Application.get_env(:kiln_cms, :ash_domains, [])) ++
-        Enum.flat_map(plugins, &plugin_problems/1) ++
-        block_collisions(plugins, blocks_by_plugin) ++
-        field_type_problems(plugins, field_types_by_plugin) ++
-        queue_collisions(plugins) ++
-        plug_route_problems(plugins) ++
-        image_backend_problems(plugins, Application.get_env(:kiln_cms, :image_backend)) ++
-        backup_destination_problems(plugins) ++
-        challenge_provider_problems(
-          plugins,
-          selected_challenge_provider(System.get_env("CHALLENGE_PROVIDER"))
-        ) ++
-        security_check_problems(plugins) ++
-        staging_scrub_problems(plugins, Application.get_env(:kiln_cms, :ash_domains, [])) ++
-        block_schema_problems(plugins, blocks_by_plugin) ++
-        field_type_schema_problems(plugins, field_types_by_plugin) ++
-        field_type_hook_problems(plugins, field_types_by_plugin) ++
-        field_type_widget_problems(plugins, field_types_by_plugin) ++
-        field_type_list_problems(plugins, field_types_by_plugin) ++
-        sdk_requirement_problems(sdk_version(), sdk_requirements(declared_deps())) ++
-        project_lock_problems(File.cwd!())
-
-    # Printed before the verdict so a failing run still shows them, and never
-    # a problem: a missing description is a gap for operators, not a fault.
-    Enum.each(undescribed(plugins), fn plugin ->
-      Mix.shell().info(
-        "note: #{name(plugin)} has no summary/0 — add one line saying what it " <>
-          "adds; it's shown in System → Plugins and by mix kiln.plugins.list"
-      )
-    end)
-
-    plugins
-    |> field_type_list_notes(field_types_by_plugin)
-    |> Enum.each(&Mix.shell().info("note: " <> &1))
-
     project_deps = Mix.Project.config()[:kiln_project_deps] || []
+    {problems, notes} = report(plugins)
 
-    Enum.each(unregistered(project_deps, plugins), fn plugin ->
-      Mix.shell().info(
-        "note: #{inspect(plugin)} is installed from config/project_deps.exs but not " <>
-          "listed in config :kiln_cms, :plugins, so nothing it contributes is active"
-      )
-    end)
-
-    plugins
-    |> undeclared_scrub_tables(Application.get_env(:kiln_cms, :ash_domains, []))
-    |> Enum.each(fn table ->
-      Mix.shell().info(
-        "note: no staging_scrub/0 entry for #{table}. mix kiln.staging.scrub refuses " <>
-          "to run while the table exists: declare it {:purge, ...}, " <>
-          "{:rewrite, ..., set: [...]} or {:keep, ..., reason}"
-      )
-    end)
+    # Printed before the verdict so a failing run still shows them.
+    Enum.each(notes, &Mix.shell().info("note: " <> &1))
 
     case problems do
       [] ->
@@ -210,13 +191,214 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
   end
 
   @doc false
+  # Every problem and every note, as lines. Every callback of a plugin, and of
+  # a module it contributes, is plugin code that may block or crash (#3854), so
+  # none runs in this process: the manifest callbacks are read once, all at
+  # once (`read_manifests/3`), and each contributed module is checked in a
+  # process of its own (`run_steps/2`). Public so a test can shorten the two
+  # deadlines (`:timeout`, `:module_timeout`).
+  @spec report([module()], keyword()) :: {[String.t()], [String.t()]}
+  def report(plugins, opts \\ []) do
+    ash_domains = Application.get_env(:kiln_cms, :ash_domains, [])
+    # First: this loads the core's resources, which the module checks use, so
+    # loading them doesn't count against a plugin's deadline.
+    core_problems = core_domain_problems(ash_domains)
+    # Every plugin's name first, before any line needs one: `name/0` is plugin
+    # code too.
+    plugin_names(plugins, Keyword.take(opts, [:timeout]))
+    read = read_manifests(plugins, @callbacks, opts)
+    opts = Keyword.put(opts, :read, read)
+    {field_type_problems, field_type_notes} = field_type_report(plugins, read, opts)
+
+    problems =
+      core_problems ++
+        read.problems ++
+        Enum.flat_map(plugins, &plugin_problems(&1, read)) ++
+        block_problems(plugins, read, opts) ++
+        queue_collisions(plugins, read) ++
+        plug_route_problems(plugins, nil, opts) ++
+        image_backend_problems(plugins, Application.get_env(:kiln_cms, :image_backend), opts) ++
+        backup_destination_problems(plugins, opts) ++
+        challenge_provider_problems(
+          plugins,
+          selected_challenge_provider(System.get_env("CHALLENGE_PROVIDER")),
+          opts
+        ) ++
+        security_check_problems(plugins, Keyword.take(opts, [:timeout])) ++
+        staging_scrub_problems(plugins, ash_domains, opts) ++
+        field_type_problems ++
+        sdk_requirement_problems(sdk_version(), sdk_requirements(declared_deps())) ++
+        project_lock_problems(File.cwd!())
+
+    {problems, notes(plugins, read, field_type_notes, ash_domains, opts)}
+  end
+
+  # Never a problem: a missing description, say, is a gap for operators, not a
+  # fault.
+  defp notes(plugins, read, field_type_notes, ash_domains, opts) do
+    undescribed =
+      for plugin <- undescribed(plugins, read) do
+        "#{name(plugin)} has no summary/0 — add one line saying what it " <>
+          "adds; it's shown in System → Plugins and by mix kiln.plugins.list"
+      end
+
+    unregistered =
+      for plugin <- unregistered(Mix.Project.config()[:kiln_project_deps] || [], plugins) do
+        "#{inspect(plugin)} is installed from config/project_deps.exs but not " <>
+          "listed in config :kiln_cms, :plugins, so nothing it contributes is active"
+      end
+
+    undeclared =
+      for table <- undeclared_scrub_tables(plugins, ash_domains, opts) do
+        "no staging_scrub/0 entry for #{table}. mix kiln.staging.scrub refuses " <>
+          "to run while the table exists: declare it {:purge, ...}, " <>
+          "{:rewrite, ..., set: [...]} or {:keep, ..., reason}"
+      end
+
+    undescribed ++ field_type_notes ++ unregistered ++ undeclared
+  end
+
+  @doc false
+  # The manifest callbacks this task calls. Public for the test that compares
+  # them with `Kiln.Plugin`'s.
+  @spec callbacks() :: [atom()]
+  def callbacks, do: [:security_checks | @callbacks]
+
+  # ── bounded reads (#3854) ──────────────────────────────────────────────────
+
+  # `callbacks` of every plugin, each in a process of its own, all at once
+  # under one deadline, so one that blocks costs only itself:
+  #
+  #   * `answers` - `{plugin, callback}` to what it answered;
+  #   * `unread` - the `{plugin, callback}` pairs that didn't answer in time,
+  #     crashed, or answered something other than the list they must. A check
+  #     that would judge others by such an answer (is the selected backend
+  #     declared?) skips that part instead of reporting it twice;
+  #   * `problems` - one line for each of those.
+  #
+  # A callback the plugin doesn't export (built against an older SDK, or not a
+  # plugin at all) is in neither.
+  defp read_manifests(plugins, callbacks, opts) do
+    timeout = Keyword.get(opts, :timeout, @callback_timeout_ms)
+
+    asked =
+      for plugin <- plugins,
+          # Here, so loading it doesn't count against the deadline.
+          Code.ensure_loaded?(plugin),
+          callback <- callbacks,
+          function_exported?(plugin, callback, 0),
+          do: {plugin, callback}
+
+    asked
+    |> Enum.map(fn {plugin, callback} -> fn -> apply(plugin, callback, []) end end)
+    |> Registry.bounded_read(timeout)
+    |> Enum.zip(asked)
+    |> Enum.reduce(%{plugins: plugins, answers: %{}, unread: MapSet.new(), problems: []}, fn
+      {result, {plugin, callback} = key}, read ->
+        case manifest_answer(callback, result, timeout) do
+          {:ok, answer} ->
+            put_in(read.answers[key], answer)
+
+          {:error, why} ->
+            line = "#{name(plugin)}: #{callback}/0 #{why}"
+            %{read | unread: MapSet.put(read.unread, key), problems: read.problems ++ [line]}
+        end
+    end)
+  end
+
+  defp manifest_answer(callback, {:ok, answer}, _timeout) do
+    if callback in @not_lists or (is_list(answer) and not List.improper?(answer)),
+      do: {:ok, answer},
+      else: {:error, "must return a list, got #{inspect(answer)}"}
+  end
+
+  defp manifest_answer(_callback, {:error, why}, timeout), do: {:error, unanswered(why, timeout)}
+
+  defp unanswered(:timeout, timeout), do: "did not answer within #{timeout} ms"
+  defp unanswered({:crashed, why}, _timeout), do: "crashed (#{why})"
+
+  # The read `report/2` made, and no problem lines of its own (they are already
+  # listed); or, for a check called by itself (a test, a plugin's own suite),
+  # a read of what it needs, with its lines.
+  defp manifests(plugins, callbacks, opts) do
+    case Keyword.get(opts, :read) do
+      nil ->
+        read = read_manifests(plugins, callbacks, opts)
+        {read, read.problems}
+
+      read ->
+        {read, []}
+    end
+  end
+
+  defp answer(read, plugin, callback), do: Map.get(read.answers, {plugin, callback}, [])
+
+  defp contributed(plugins, read, callback),
+    do: for(plugin <- plugins, entry <- answer(read, plugin, callback), do: {plugin, entry})
+
+  defp unread?(read, plugins, callbacks),
+    do: Enum.any?(for(p <- plugins, c <- callbacks, do: {p, c}), &(&1 in read.unread))
+
+  # Runs each subject's steps, in order, in a process per subject, all subjects
+  # at once under one deadline. A subject is `{what it is, steps}` and a step
+  # `{key, what it does, fun}`. Answers, in order, `{done, problems}`: `done`
+  # maps each step that finished to what it returned, and `problems` is one line
+  # when one blocked or crashed. The steps after it are not run: they call the
+  # same module, and one line per blocker is enough.
+  #
+  # Each finished step is sent here at once, so what a module's earlier steps
+  # found is kept when a later one blocks.
+  defp run_steps(subjects, opts) do
+    timeout = Keyword.get(opts, :module_timeout, @module_timeout_ms)
+    caller = self()
+    # `name/1` reads this process's dictionary, not the reader's.
+    names = Process.get(__MODULE__, %{})
+    tagged = Enum.map(subjects, fn {subject, steps} -> {make_ref(), subject, steps} end)
+
+    tagged
+    |> Enum.map(fn {tag, _subject, steps} ->
+      fn ->
+        Process.put(__MODULE__, names)
+        Enum.each(steps, &run_step(&1, tag, caller))
+      end
+    end)
+    |> Registry.bounded_read(timeout)
+    |> Enum.zip_with(tagged, fn result, {tag, subject, steps} ->
+      {done, last} = finished(tag, %{}, nil)
+      {done, step_problems(result, subject, steps, last, timeout)}
+    end)
+  end
+
+  defp run_step({key, _doing, fun}, tag, caller) do
+    send(caller, {tag, :began, key})
+    send(caller, {tag, :done, key, fun.()})
+  end
+
+  # The reader has ended, so everything it sent is here.
+  defp finished(tag, done, last) do
+    receive do
+      {^tag, :began, key} -> finished(tag, done, key)
+      {^tag, :done, key, value} -> finished(tag, Map.put(done, key, value), last)
+    after
+      0 -> {done, last}
+    end
+  end
+
+  defp step_problems({:ok, _done}, _subject, _steps, _last, _timeout), do: []
+
+  defp step_problems({:error, why}, subject, steps, last, timeout) do
+    doing = Enum.find_value(steps, "its checks", fn {key, doing, _} -> key == last && doing end)
+    ["#{subject}: #{doing} #{unanswered(why, timeout)}"]
+  end
+
   # Plugins with no usable summary. The generator's `"TODO: …"` placeholder
   # counts as none — otherwise every scaffolded plugin would pass for described.
-  # Skips a module that isn't a plugin at all; `plugin_problems/1` reports it.
-  def undescribed(plugins) do
+  # Skips a module that isn't a plugin at all (`plugin_problems/2` reports it)
+  # and one whose summary/0 couldn't be read (`read_manifests/3` does).
+  defp undescribed(plugins, read) do
     Enum.filter(plugins, fn plugin ->
-      Code.ensure_loaded?(plugin) and function_exported?(plugin, :summary, 0) and
-        blank_summary?(plugin.summary())
+      match?({:ok, _}, Map.fetch(read.answers, {plugin, :summary})) and
+        blank_summary?(read.answers[{plugin, :summary}])
     end)
   end
 
@@ -235,7 +417,8 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
   # read names under a short deadline.
   @spec plugin_names([module()], keyword()) :: %{module() => String.t()}
   def plugin_names(plugins, opts \\ []) do
-    timeout = Keyword.get(opts, :timeout, 1000)
+    timeout = Keyword.get(opts, :timeout, @callback_timeout_ms)
+    Enum.each(plugins, &Code.ensure_loaded/1)
 
     names =
       plugins
@@ -336,20 +519,20 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
   # Collapsing to one line keeps every problem exactly one bulleted entry.
   defp bulleted(problem), do: "  * " <> String.replace(problem, "\n", " ")
 
-  defp plugin_problems(plugin) do
+  defp plugin_problems(plugin, read) do
     if Code.ensure_loaded?(plugin) and function_exported?(plugin, :domains, 0) do
-      domain_problems(plugin) ++ path_problems(plugin)
+      domain_problems(plugin, read) ++ path_problems(plugin, read)
     else
       ["#{inspect(plugin)} is not a Kiln.Plugin (module missing or contract not implemented)"]
     end
   end
 
   # Declared domains must be registered where Ash reads them from.
-  defp domain_problems(plugin) do
+  defp domain_problems(plugin, read) do
     ash = Application.get_env(:kiln_cms, :ash_domains, [])
     content = Application.get_env(:kiln_cms, :content_domains, [])
 
-    Enum.flat_map(plugin.domains(), fn domain ->
+    Enum.flat_map(answer(read, plugin, :domains), fn domain ->
       Enum.reject(
         [
           domain not in ash &&
@@ -449,26 +632,26 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
     String.contains?(source, "/lib/kiln_cms/")
   end
 
-  defp path_problems(plugin) do
+  defp path_problems(plugin, read) do
     nav =
-      for %{path: path} <- plugin.nav_items(), not String.starts_with?(path, "/") do
+      for %{path: path} <- answer(read, plugin, :nav_items), not String.starts_with?(path, "/") do
         "#{name(plugin)}: nav path #{inspect(path)} must be absolute"
       end
 
     routes =
-      for {path, _lv, _action} <- plugin.admin_routes(),
+      for {path, _lv, _action} <- answer(read, plugin, :admin_routes),
           not String.starts_with?(path, "/editor") do
         "#{name(plugin)}: admin route #{inspect(path)} must live under /editor"
       end
 
     editor_routes =
-      for {path, _lv, _action} <- plugin.editor_routes(),
+      for {path, _lv, _action} <- answer(read, plugin, :editor_routes),
           not String.starts_with?(path, "/editor") do
         "#{name(plugin)}: editor route #{inspect(path)} must live under /editor"
       end
 
     public_routes =
-      for {path, _lv, _action} <- plugin.public_routes(),
+      for {path, _lv, _action} <- answer(read, plugin, :public_routes),
           not String.starts_with?(path, "/") or
             Enum.any?(
               ["/editor", "/api", "/gql", "/mcp"],
@@ -482,14 +665,12 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
 
   @doc false
   # Plug routes (#2272). `core_roots` is injectable so a test can pass a table
-  # without compiling a router; by default it is read from the compiled
+  # without compiling a router; by default (`nil`) it is read from the compiled
   # `KilnCMSWeb.Router`, minus the routes plugins themselves mounted there.
-  def plug_route_problems(plugins, core_roots \\ core_route_roots()) do
-    claims =
-      for plugin <- plugins,
-          Code.ensure_loaded?(plugin),
-          route <- Kiln.Plugins.PlugRoute.of(plugin),
-          do: {plugin, route}
+  def plug_route_problems(plugins, core_roots \\ nil, opts \\ []) do
+    {read, unread_problems} = manifests(plugins, @route_callbacks, opts)
+    core_roots = core_roots || core_route_roots(read, opts)
+    claims = contributed(plugins, read, :plug_routes)
 
     {valid, shape_problems} =
       Enum.reduce(claims, {[], []}, fn {plugin, route} = claim, {valid, problems} ->
@@ -500,15 +681,13 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
       end)
 
     public =
-      for plugin <- plugins,
-          Code.ensure_loaded?(plugin),
-          function_exported?(plugin, :public_routes, 0),
-          {path, _lv, _action} <- plugin.public_routes(),
+      for {plugin, {path, _lv, _action}} <- contributed(plugins, read, :public_routes),
           do: {plugin, {:get, path, :public_route, nil}}
 
     valid = Enum.reverse(valid)
 
-    Enum.reverse(shape_problems) ++ plug_route_overlaps(valid ++ public)
+    unread_problems ++
+      Enum.reverse(shape_problems) ++ plug_route_overlaps(valid ++ public)
   end
 
   defp plug_route_problem(plugin, route, core_roots) do
@@ -544,18 +723,33 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
 
   # The static first segments of the compiled core route table. Routes a plugin
   # mounted itself are left out (they would collide with their own plugin), and
-  # the roots the endpoint answers outside the router are always included.
-  defp core_route_roots do
+  # the roots the endpoint answers outside the router are always included. The
+  # compiled plugins are `Kiln.Plugins.all/0`, normally the ones being checked;
+  # any other is read here, bounded the same way. When one of them can't say
+  # what it mounted, its routes can't be told from the core's, so only the
+  # reserved roots are used: that plugin fails the doctor already, and the
+  # check is whole again once it answers.
+  defp core_route_roots(read, opts) do
+    compiled = Kiln.Plugins.all()
+    others = read_manifests(compiled -- read.plugins, @route_callbacks, opts)
+
+    if unread?(read, compiled, @route_callbacks) or unread?(others, compiled, @route_callbacks) do
+      Kiln.Plugins.PlugRoute.reserved_roots()
+    else
+      mounted = %{read | answers: Map.merge(read.answers, others.answers)}
+      core_route_roots_without(compiled, mounted)
+    end
+  end
+
+  defp core_route_roots_without(compiled, mounted) do
+    # A malformed route is `plug_route_problem/3`'s to report.
     plugin_modules =
-      Kiln.Plugins.all()
-      |> Enum.flat_map(fn plugin ->
-        for {_verb, _path, mod, _opts} <- Kiln.Plugins.PlugRoute.of(plugin), do: mod
-      end)
+      for {_plugin, {_verb, _path, mod, _opts}} <- contributed(compiled, mounted, :plug_routes),
+          do: mod
 
     live_views =
-      for {_path, lv, _action} <-
-            Kiln.Plugins.admin_routes() ++
-              Kiln.Plugins.editor_routes() ++ Kiln.Plugins.public_routes(),
+      for callback <- [:admin_routes, :editor_routes, :public_routes],
+          {_plugin, {_path, lv, _action}} <- contributed(compiled, mounted, callback),
           do: lv
 
     roots =
@@ -578,13 +772,10 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
     route.plug in plugin_modules or live_view in live_views
   end
 
-  defp block_collisions(plugins, blocks_by_plugin) do
+  defp block_collisions(named) do
     core = KilnCMS.Blocks.core_types()
 
-    plugins
-    |> Enum.flat_map(fn plugin ->
-      for mod <- blocks_by_plugin[plugin], do: {Kiln.Block.Info.name(mod), name(plugin)}
-    end)
+    named
     |> Enum.group_by(&elem(&1, 0))
     |> Enum.flat_map(fn {name, owners} ->
       cond do
@@ -595,48 +786,89 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
     end)
   end
 
-  # Field types must implement the contract; names must be unique across core
-  # and all plugins (same stance as blocks).
-  defp field_type_problems(plugins, field_types_by_plugin) do
-    declared =
-      Enum.flat_map(plugins, fn plugin ->
-        for mod <- field_types_by_plugin[plugin], do: {plugin, mod}
-      end)
+  # Every check of every plugin's field types: `{problems, notes}`.
+  defp field_type_report(plugins, read, opts) do
+    declared = contributed(plugins, read, :field_types)
+    manifest = if Enum.any?(declared, &hooked?/1), do: colocated_manifest()
 
-    # `field_type_module?/1` (below) is the one place this contract check
-    # lives — it also carries the `rescue` a non-atom `field_types()` entry
-    # needs, so this can't safely duplicate the check inline without losing it.
-    contract =
-      for {plugin, mod} <- declared, not field_type_module?(mod) do
-        "#{name(plugin)}: field type #{inspect(mod)} does not implement Kiln.FieldType"
-      end
-
-    # Core types *and* the in-tree `Kiln.FieldType` implementations
-    # (`:geolocation`, `:computed`) are off limits — a plugin claiming either
-    # would shadow it in the registry.
-    reserved = KilnCMS.CMS.FieldTypes.reserved()
-
-    collisions =
+    results =
       declared
-      |> Enum.filter(fn {_plugin, mod} -> field_type_named?(mod) end)
-      |> Enum.group_by(fn {_plugin, mod} -> mod.name() end)
-      |> Enum.flat_map(fn {name, owners} ->
-        cond do
-          name in reserved -> ["field type #{inspect(name)} collides with a built-in field type"]
-          length(owners) > 1 -> ["field type #{inspect(name)} declared by multiple plugins"]
-          true -> []
-        end
+      |> Enum.map(fn {plugin, mod} ->
+        {field_type_subject(plugin, mod), field_type_steps(plugin, mod, manifest)}
       end)
+      |> run_steps(opts)
 
-    contract ++ collisions
+    names = for {pair, {%{name: name}, _}} <- Enum.zip(declared, results), do: {name, pair}
+
+    found =
+      for step <- [:schema, :hook, :widgets, :list],
+          {done, _problems} <- results,
+          problem <- Map.get(done, step, []),
+          do: problem
+
+    blocked = Enum.flat_map(results, &elem(&1, 1))
+    notes = Enum.flat_map(results, fn {done, _problems} -> Map.get(done, :notes, []) end)
+
+    {field_type_contract_problems(declared) ++
+       field_type_collisions(names) ++ blocked ++ found, notes}
   end
 
-  defp queue_collisions(plugins) do
+  defp field_type_subject(plugin, mod), do: "#{name(plugin)}: field type #{inspect(mod)}"
+
+  defp field_type_steps(plugin, mod, manifest) do
+    name =
+      if field_type_named?(mod), do: [{:name, "name/0", fn -> mod.name() end}], else: []
+
+    if field_type_module?(mod) do
+      name ++
+        [
+          {:schema, "checking cast/2", fn -> field_type_schema_problems(plugin, mod) end},
+          {:hook, "building its input_hook/1",
+           fn -> field_type_hook_problems(plugin, mod, manifest) end},
+          {:widgets, "listing its widgets/1", fn -> field_type_widget_problems(plugin, mod) end},
+          {:list, "checking it can hold a list", fn -> list_problems(plugin, mod) end},
+          {:notes, "checking its list callbacks", fn -> list_notes(plugin, mod) end}
+        ]
+    else
+      name
+    end
+  end
+
+  defp hooked?({_plugin, mod}),
+    do: field_type_module?(mod) and function_exported?(mod, :input_hook, 1)
+
+  # `field_type_module?/1` (below) is the one place this contract check lives —
+  # it also carries the `rescue` a non-atom `field_types()` entry needs.
+  defp field_type_contract_problems(declared) do
+    for {plugin, mod} <- declared, not field_type_module?(mod) do
+      "#{name(plugin)}: field type #{inspect(mod)} does not implement Kiln.FieldType"
+    end
+  end
+
+  # Names must be unique across core and all plugins (same stance as blocks).
+  # Core types *and* the in-tree `Kiln.FieldType` implementations
+  # (`:geolocation`, `:computed`) are off limits — a plugin claiming either
+  # would shadow it in the registry.
+  defp field_type_collisions(names) do
+    reserved = KilnCMS.CMS.FieldTypes.reserved()
+
+    names
+    |> Enum.group_by(&elem(&1, 0))
+    |> Enum.flat_map(fn {name, owners} ->
+      cond do
+        name in reserved -> ["field type #{inspect(name)} collides with a built-in field type"]
+        length(owners) > 1 -> ["field type #{inspect(name)} declared by multiple plugins"]
+        true -> []
+      end
+    end)
+  end
+
+  defp queue_collisions(plugins, read) do
     core =
       :kiln_cms |> Application.get_env(Oban, []) |> Keyword.get(:queues, []) |> Keyword.keys()
 
     Enum.flat_map(plugins, fn plugin ->
-      for {queue, _limit} <- plugin.oban_queues(), queue in core do
+      for {queue, _limit} <- answer(read, plugin, :oban_queues), queue in core do
         "#{name(plugin)}: queue #{inspect(queue)} redefines a core Oban queue"
       end
     end)
@@ -651,18 +883,9 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
   # straight into config works, but the System page and this check can't see
   # where it came from.
   @doc false
-  def image_backend_problems(plugins, selected) do
-    # `ensure_loaded?` first: `function_exported?/3` is false for a module
-    # that isn't loaded yet, which would report a plugin's backend as
-    # undeclared. Inside `mix kiln.plugins.doctor` an earlier check happens
-    # to load every plugin; a direct call (a plugin's own test) gets no such
-    # help.
-    declared =
-      for plugin <- plugins,
-          Code.ensure_loaded?(plugin),
-          function_exported?(plugin, :image_backends, 0),
-          mod <- plugin.image_backends(),
-          do: {plugin, mod}
+  def image_backend_problems(plugins, selected, opts \\ []) do
+    {read, unread_problems} = manifests(plugins, [:image_backends], opts)
+    declared = contributed(plugins, read, :image_backends)
 
     {backends, contract} =
       Enum.split_with(declared, fn {_plugin, mod} -> Kiln.ImageBackend.Registry.backend?(mod) end)
@@ -672,7 +895,19 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
         "#{name(plugin)}: image backend #{inspect(mod)} does not implement Kiln.ImageBackend"
       end
 
-    named = for {plugin, mod} <- backends, do: {plugin, mod, backend_name(mod)}
+    results =
+      backends
+      |> Enum.map(fn {plugin, mod} ->
+        {"#{name(plugin)}: image backend #{inspect(mod)}",
+         [{:name, "name/0", fn -> backend_name(mod) end}]}
+      end)
+      |> run_steps(opts)
+
+    blocked = Enum.flat_map(results, &elem(&1, 1))
+
+    named =
+      for {{plugin, mod}, {%{name: name}, _problems}} <- Enum.zip(backends, results),
+          do: {plugin, mod, name}
 
     names =
       for {plugin, mod, name} <- named, not usable_backend_name?(name) do
@@ -693,7 +928,16 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
           ["image backend name #{inspect(name)} is declared by more than one module"]
       end)
 
-    contract ++ names ++ collisions ++ selected_backend_problems(selected, backends)
+    unread_problems ++
+      contract ++
+      blocked ++
+      names ++
+      collisions ++
+      selected_backend_problems(
+        selected,
+        backends,
+        unread?(read, plugins, [:image_backends])
+      )
   end
 
   # ── backup destinations (#2220) ─────────────────────────────────────────────
@@ -703,12 +947,9 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
   # keeps the first module of a kind and drops the rest without a word; this
   # is where the operator hears about it.
   @doc false
-  def backup_destination_problems(plugins) do
-    declared =
-      for plugin <- plugins,
-          Code.ensure_loaded?(plugin),
-          mod <- Kiln.Plugins.backup_destinations_of(plugin),
-          do: {plugin, mod}
+  def backup_destination_problems(plugins, opts \\ []) do
+    {read, unread_problems} = manifests(plugins, [:backup_destinations], opts)
+    declared = contributed(plugins, read, :backup_destinations)
 
     {adapters, contract} =
       Enum.split_with(declared, fn {_plugin, mod} -> Destination.adapter?(mod) end)
@@ -719,9 +960,31 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
           "Kiln.BackupDestination"
       end
 
+    results =
+      adapters
+      |> Enum.map(fn {plugin, mod} ->
+        {"#{name(plugin)}: backup destination #{inspect(mod)}",
+         [
+           {:kind, "kind/0", fn -> Destination.kind_of(mod) end},
+           {:supports, "supports/0", fn -> declared_supports(mod) end}
+         ]}
+      end)
+      |> run_steps(opts)
+
+    blocked = Enum.flat_map(results, &elem(&1, 1))
+
+    supports =
+      for {{_plugin, mod}, {%{supports: supports}, _}} <- Enum.zip(adapters, results),
+          into: %{},
+          do: {mod, supports}
+
     {kinded, unkinded} =
       adapters
-      |> Enum.map(fn {plugin, mod} -> {plugin, mod, Destination.kind_of(mod)} end)
+      |> Enum.zip(results)
+      |> Enum.flat_map(fn
+        {{plugin, mod}, {%{kind: kind}, _problems}} -> [{plugin, mod, kind}]
+        _blocked -> []
+      end)
       |> Enum.split_with(fn {_plugin, _mod, kind} -> match?({:ok, _}, kind) end)
 
     kinds =
@@ -755,13 +1018,13 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
     # freed, so the core never resumes it; the operator hears why here.
     unabortable =
       for {plugin, mod, {:ok, _kind}} <- kinded,
-          :resume in declared_supports(mod),
+          :resume in Map.get(supports, mod, []),
           not function_exported?(mod, :abort_upload, 3) do
         "#{name(plugin)}: backup destination #{inspect(mod)} declares :resume in supports/0 " <>
           "but does not implement abort_upload/3, so its uploads are never resumed"
       end
 
-    contract ++ kinds ++ taken ++ collisions ++ unabortable
+    unread_problems ++ contract ++ blocked ++ kinds ++ taken ++ collisions ++ unabortable
   end
 
   # A plugin's `supports/0`, or `[]` when it has none or it misbehaves.
@@ -782,29 +1045,62 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
   # the ones that need the database (which tables exist, foreign keys), so a
   # bad declaration is heard about at precommit rather than mid-staging.
   @doc false
-  def staging_scrub_problems(plugins, ash_domains) do
-    plugins
-    |> Enum.filter(&Code.ensure_loaded?/1)
-    |> KilnCMS.Staging.PluginScrub.problems(ash_domains)
+  def staging_scrub_problems(plugins, ash_domains, opts \\ []) do
+    {read, unread_problems} = manifests(plugins, @scrub_callbacks, opts)
+    {found, blocked} = scrub_step(plugins, ash_domains, read, &PluginScrub.problems/2, opts)
+    unread_problems ++ found ++ blocked
   end
 
   @doc false
-  def undeclared_scrub_tables(plugins, ash_domains) do
-    plugins
-    |> Enum.filter(&Code.ensure_loaded?/1)
-    |> KilnCMS.Staging.PluginScrub.undeclared(ash_domains)
+  # Notes: a read that failed is `staging_scrub_problems/3`'s to report.
+  def undeclared_scrub_tables(plugins, ash_domains, opts \\ []) do
+    {read, _reported} = manifests(plugins, @scrub_callbacks, opts)
+    {found, _reported} = scrub_step(plugins, ash_domains, read, &PluginScrub.undeclared/2, opts)
+    found
   end
 
-  defp selected_backend_problems(nil, _backends), do: []
+  # `PluginScrub` reads each plugin's declaration again, for all of them at
+  # once, so a plugin with one that couldn't be read is left out, and its
+  # domains with it: they would read as an overlay's, with no plugin. When it
+  # is `domains/0` itself that didn't answer, no unclaimed domain can be told
+  # from that plugin's, so only the others' own are looked at.
+  defp scrub_step(plugins, ash_domains, read, fun, opts) do
+    {left_out, scrubbed} =
+      plugins
+      |> Enum.filter(&Code.ensure_loaded?/1)
+      |> Enum.split_with(&unread?(read, [&1], @scrub_callbacks))
 
-  defp selected_backend_problems(selected, backends) do
+    claimed = for {_plugin, domain} <- contributed(scrubbed, read, :domains), do: domain
+
+    domains =
+      if unread?(read, left_out, [:domains]),
+        do: Enum.filter(ash_domains, &(&1 in claimed)),
+        else: ash_domains -- for({_, domain} <- contributed(left_out, read, :domains), do: domain)
+
+    [{done, blocked}] =
+      run_steps(
+        [
+          {"the plugins' staging_scrub/0",
+           [{:scrub, "checking the declarations", fn -> fun.(scrubbed, domains) end}]}
+        ],
+        opts
+      )
+
+    {Map.get(done, :scrub, []), blocked}
+  end
+
+  # `unread?`: some plugin couldn't say what it declares, so whether one
+  # declares the selected backend isn't known.
+  defp selected_backend_problems(nil, _backends, _unread?), do: []
+
+  defp selected_backend_problems(selected, backends, unread?) do
     cond do
       not Kiln.ImageBackend.Registry.backend?(selected) ->
         [
           "config :kiln_cms, :image_backend — #{inspect(selected)} does not implement Kiln.ImageBackend"
         ]
 
-      not Enum.any?(backends, fn {_plugin, mod} -> mod == selected end) ->
+      not unread? and not Enum.any?(backends, fn {_plugin, mod} -> mod == selected end) ->
         [
           "config :kiln_cms, :image_backend — #{inspect(selected)} is not declared by any " <>
             "installed plugin's image_backends/0"
@@ -831,32 +1127,36 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
   # says so before deploy. A plugin id equal to a built-in's is a problem even
   # though the built-in wins: the plugin's provider can never be selected.
   @doc false
-  def challenge_provider_problems(plugins, selected) do
+  def challenge_provider_problems(plugins, selected, opts \\ []) do
     # The raw list, not the registry's tolerant reading of it: the registry
     # drops an entry that is not a module, which is right at run time and
     # exactly what an author needs to hear about here.
-    raw = for plugin <- plugins, do: {plugin, raw_challenge_providers(plugin)}
-
-    malformed =
-      for {plugin, {:error, message}} <- raw,
-          do: "#{name(plugin)}: challenge_providers/0 #{message}"
-
-    entries =
-      for {plugin, {:ok, list}} <- raw,
-          entry <- list,
-          do: {plugin, entry}
+    {read, unread_problems} = manifests(plugins, [:challenge_providers], opts)
+    entries = contributed(plugins, read, :challenge_providers)
 
     {declared, not_modules} = Enum.split_with(entries, fn {_plugin, entry} -> is_atom(entry) end)
 
     malformed =
-      malformed ++
-        for {plugin, entry} <- not_modules do
-          "#{name(plugin)}: challenge_providers/0 entry #{inspect(entry)} is not a module"
-        end
+      for {plugin, entry} <- not_modules do
+        "#{name(plugin)}: challenge_providers/0 entry #{inspect(entry)} is not a module"
+      end
+
+    results =
+      declared
+      |> Enum.map(fn {plugin, mod} ->
+        {"#{name(plugin)}: challenge provider #{inspect(mod)}",
+         [
+           {:id, "id/0", fn -> KilnCMS.Challenge.Registry.id_of(mod) end},
+           {:conformance, "reading what it declares",
+            fn -> Kiln.Challenge.Provider.conformance(mod) end}
+         ]}
+      end)
+      |> run_steps(opts)
+
+    blocked = Enum.flat_map(results, &elem(&1, 1))
 
     conformance =
-      for {plugin, mod} <- declared,
-          {:error, problems} <- [Kiln.Challenge.Provider.conformance(mod)],
+      for {{plugin, mod}, {%{conformance: {:error, problems}}, _}} <- Enum.zip(declared, results),
           problem <- problems do
         "#{name(plugin)}: challenge provider #{inspect(mod)}: #{problem}"
       end
@@ -864,10 +1164,15 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
     built_in_ids = Enum.map(KilnCMS.Challenge.Registry.built_in(), & &1.id())
 
     named =
-      for {plugin, mod} <- Enum.uniq_by(declared, &elem(&1, 1)),
-          id <- [KilnCMS.Challenge.Registry.id_of(mod)],
+      for {{plugin, mod}, {%{id: id}, _}} <-
+            declared |> Enum.zip(results) |> Enum.uniq_by(fn {{_plugin, mod}, _} -> mod end),
           is_binary(id),
           do: {plugin, mod, id}
+
+    # An id that couldn't be read may be the selected one.
+    unread? =
+      unread?(read, plugins, [:challenge_providers]) or
+        Enum.any?(results, fn {done, _problems} -> not is_map_key(done, :id) end)
 
     built_in_collisions =
       for {plugin, mod, id} <- named, id in built_in_ids do
@@ -889,41 +1194,28 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
 
     installed_ids = built_in_ids ++ Enum.map(named, fn {_plugin, _mod, id} -> id end)
 
-    malformed ++
+    unread_problems ++
+      malformed ++
+      blocked ++
       conformance ++
-      built_in_collisions ++ collisions ++ selected_provider_problems(selected, installed_ids)
+      built_in_collisions ++
+      collisions ++ selected_provider_problems(selected, installed_ids, unread?)
   end
 
-  # `{:ok, list}`, or `{:error, why}` for a callback that raises or answers
-  # something other than a list; `{:ok, []}` for a plugin built against an
-  # SDK without the callback.
-  defp raw_challenge_providers(plugin) do
-    if Code.ensure_loaded?(plugin) and function_exported?(plugin, :challenge_providers, 0) do
-      case plugin.challenge_providers() do
-        list when is_list(list) -> {:ok, list}
-        other -> {:error, "must return a list, got #{inspect(other)}"}
-      end
-    else
-      {:ok, []}
-    end
-  rescue
-    error -> {:error, "raised: " <> Exception.message(error)}
-  end
-
-  defp selected_provider_problems(nil, _installed_ids), do: []
+  defp selected_provider_problems(nil, _installed_ids, _unread?), do: []
 
   # Booting with it records the variable as unusable and selects nothing
   # from it (#2508): with no provider in a config file, that is verification
   # off, so a typo is a problem, not a pass.
-  defp selected_provider_problems({:malformed, raw}, _installed_ids) do
+  defp selected_provider_problems({:malformed, raw}, _installed_ids, _unread?) do
     [
       "CHALLENGE_PROVIDER is #{inspect(raw)}, which is not a provider id: turnstile, " <>
         "recaptcha or a plugin's (a-z, 0-9, _). Kiln ignores it, so it selects no provider"
     ]
   end
 
-  defp selected_provider_problems(id, installed_ids) do
-    if id in installed_ids,
+  defp selected_provider_problems(id, installed_ids, unread?) do
+    if unread? or id in installed_ids,
       do: [],
       else: ["CHALLENGE_PROVIDER names #{inspect(id)}, which no installed provider answers to"]
   end
@@ -952,7 +1244,7 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
   # application, and a callback that blocks is reported, not a hung doctor.
   @doc false
   def security_check_problems(plugins, opts \\ []) do
-    timeout = Keyword.get(opts, :timeout, 1000)
+    timeout = Keyword.get(opts, :timeout, @callback_timeout_ms)
 
     raw =
       plugins
@@ -1085,14 +1377,12 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
   # Two failure modes need guarding against before `JsonSchema.defs/1` runs:
   #
   #   * a plugin block's own `c:Kiln.Block.Renderer.json_schema/0` raising —
-  #     `for_module/1` calls it with no rescue of its own, unlike every other
-  #     call into plugin-authored code in this file (see `field_type_module?/1`
-  #     below), so unguarded it would take the whole doctor run down instead
-  #     of being reported as that plugin's own problem. Each plugin block's
-  #     callback is probed first; one that raises is excluded from the `$defs`
-  #     build entirely (core blocks aren't probed — a raise there is a core
-  #     bug, already covered by `test/kiln/block/json_schema_test.exs`, not a
-  #     plugin's).
+  #     or blocking — `for_module/1` calls it with no rescue of its own, so
+  #     unguarded it would cost every other block its check. Each plugin
+  #     block's callback is probed first, in a process of its own; one that
+  #     raises or blocks is excluded from the `$defs` build entirely (core
+  #     blocks aren't probed — a raise there is a core bug, already covered by
+  #     `test/kiln/block/json_schema_test.exs`, not a plugin's).
   #
   #   * two *different* plugins declaring a block with the same `_type` name —
   #     `JsonSchema.block_modules/1` (which `defs/1` calls) dedupes by `_type`
@@ -1101,44 +1391,73 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
   #     a plugin/core collision always resolves to the plugin's own schema
   #     rather than the core block's (needed so that check isn't silently
   #     validated against the wrong shape either). But which of *two* plugin
-  #     modules sharing a name comes first is decided by Erlang map iteration
-  #     order over `blocks_by_plugin`, not declaration order — nondeterministic.
+  #     modules sharing a name comes first is only the order they are listed in.
   #     `winners` is exactly the module set `JsonSchema.block_modules/1` kept,
   #     so only the module that actually produced the `$defs` entry for its
   #     name gets its render checked against it; the other is already flagged
   #     as a naming conflict by `block_collisions/1` and skipped here rather
   #     than validated against a schema that isn't its own.
-  defp block_schema_problems(plugins, blocks_by_plugin) do
-    probed =
-      for plugin <- plugins, module <- blocks_by_plugin[plugin] do
-        {plugin, module, probe_block_json_schema(module)}
-      end
+  defp block_problems(plugins, read, opts) do
+    declared = contributed(plugins, read, :blocks)
 
-    schema_raise_problems =
-      for {plugin, module, {:error, message}} <- probed do
+    results =
+      declared
+      |> Enum.map(fn {plugin, module} ->
+        {block_subject(plugin, module),
+         [
+           {:name, "reading its name", fn -> Info.name(module) end},
+           {:schema, "json_schema/0", fn -> probe_block_json_schema(module) end}
+         ]}
+      end)
+      |> run_steps(opts)
+
+    probed = Enum.zip(declared, results)
+    named = for {{plugin, _module}, {%{name: name}, _}} <- probed, do: {name, plugin}
+
+    raised =
+      for {{plugin, module}, {%{schema: {:error, message}}, _}} <- probed do
         "#{name(plugin)}: block #{inspect(module)}'s json_schema/0 raised (#{message})"
       end
 
-    unsound = MapSet.new(for {_plugin, module, {:error, _}} <- probed, do: module)
+    sound = for {pair, {%{name: _, schema: :ok}, _}} <- probed, do: pair
 
-    plugin_blocks =
-      blocks_by_plugin
-      |> Map.values()
-      |> List.flatten()
-      |> Enum.reject(&MapSet.member?(unsound, &1))
+    block_collisions(named) ++
+      Enum.flat_map(results, &elem(&1, 1)) ++ raised ++ block_schema_problems(sound, opts)
+  end
 
-    candidates = Enum.uniq(plugin_blocks ++ Blocks.core_modules())
-    defs = JsonSchema.defs(candidates)
-    winners = MapSet.new(JsonSchema.block_modules(candidates))
+  defp block_subject(plugin, module), do: "#{name(plugin)}: block #{inspect(module)}"
+
+  defp block_schema_problems([], _opts), do: []
+
+  # `blocks` are `{plugin, module}` pairs whose json_schema/0 just answered.
+  defp block_schema_problems(blocks, opts) do
+    candidates = Enum.uniq(Enum.map(blocks, &elem(&1, 1)) ++ Blocks.core_modules())
+    # Loaded here, so it doesn't count against the deadline.
+    Enum.each(candidates, &Code.ensure_loaded/1)
+
+    build = fn -> {JsonSchema.defs(candidates), JsonSchema.block_modules(candidates)} end
+
+    case run_steps([{"block schemas", [{:defs, "building them", build}]}], opts) do
+      [{%{defs: {defs, winners}}, _none}] ->
+        blocks
+        |> Enum.filter(fn {_plugin, module} -> module in winners end)
+        |> block_renders(defs, opts)
+
+      [{_none, blocked}] ->
+        blocked
+    end
+  end
+
+  defp block_renders(blocks, defs, opts) do
     document = %{"$defs" => defs}
 
-    schema_raise_problems ++
-      Enum.flat_map(plugins, fn plugin ->
-        blocks_by_plugin[plugin]
-        |> Enum.reject(&MapSet.member?(unsound, &1))
-        |> Enum.filter(&MapSet.member?(winners, &1))
-        |> Enum.flat_map(&block_render_problems(plugin, &1, defs, document))
-      end)
+    blocks
+    |> Enum.map(fn {plugin, module} ->
+      render = fn -> block_render_problems(plugin, module, defs, document) end
+      {block_subject(plugin, module), [{:render, "checking its :json render", render}]}
+    end)
+    |> run_steps(opts)
+    |> Enum.flat_map(fn {done, blocked} -> Map.get(done, :render, []) ++ blocked end)
   end
 
   defp probe_block_json_schema(module) do
@@ -1206,15 +1525,8 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
   # placeholder (a date format, an enum) answers `{:error, _}` and is skipped
   # rather than flagged — this catches a type that silently returns the wrong
   # *shape*, not one that merely dislikes the probe's sample value.
-  defp field_type_schema_problems(plugins, field_types_by_plugin) do
-    Enum.flat_map(plugins, fn plugin ->
-      field_types_by_plugin[plugin]
-      |> Enum.filter(&field_type_module?/1)
-      # `field_type_module?/1` already established `mod` is loaded, so this
-      # doesn't need to re-check — just read the callback off it.
-      |> Enum.reject(&function_exported?(&1, :json_schema, 1))
-      |> Enum.flat_map(&field_type_divergence(plugin, &1))
-    end)
+  defp field_type_schema_problems(plugin, mod) do
+    if function_exported?(mod, :json_schema, 1), do: [], else: field_type_divergence(plugin, mod)
   end
 
   # `plugin.field_types()` is unvalidated third-party input — a non-atom entry
@@ -1271,22 +1583,10 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
   # manifest is read as text — it is generated JS, one
   # `imp_…["<Module>.<Name>"] = …;` line per hook — because LiveView offers
   # no API listing the hooks it collected.
-  defp field_type_hook_problems(plugins, field_types_by_plugin) do
-    hooked =
-      for plugin <- plugins,
-          mod <- field_types_by_plugin[plugin],
-          field_type_module?(mod),
-          function_exported?(mod, :input_hook, 1),
-          do: {plugin, mod}
-
-    case hooked do
-      [] ->
-        []
-
-      hooked ->
-        manifest = colocated_manifest()
-        Enum.flat_map(hooked, fn {plugin, mod} -> hook_problems(plugin, mod, manifest) end)
-    end
+  defp field_type_hook_problems(plugin, mod, manifest) do
+    if function_exported?(mod, :input_hook, 1),
+      do: hook_problems(plugin, mod, manifest),
+      else: []
   end
 
   defp hook_problems(plugin, mod, manifest) do
@@ -1336,13 +1636,8 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
   # #2284: `widgets/1` is read by the host on every field-definition write and
   # editor render, where a malformed entry is dropped silently (a plugin must
   # not be able to fail a save). This is where it gets named instead.
-  defp field_type_widget_problems(plugins, field_types_by_plugin) do
-    for plugin <- plugins,
-        mod <- field_types_by_plugin[plugin],
-        field_type_module?(mod),
-        function_exported?(mod, :widgets, 1),
-        problem <- widget_problems(plugin, mod),
-        do: problem
+  defp field_type_widget_problems(plugin, mod) do
+    if function_exported?(mod, :widgets, 1), do: widget_problems(plugin, mod), else: []
   end
 
   defp widget_problems(plugin, mod) do
@@ -1381,13 +1676,25 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
   # lists must be a scalar for every editor input it offers, and cast a sample
   # to one string or number — the write path refuses a list whose items cast
   # to anything else. Public so a test can hand it inline modules.
-  @spec field_type_list_problems([module()], %{module() => [module()]}) :: [String.t()]
-  def field_type_list_problems(plugins, field_types_by_plugin) do
-    for plugin <- plugins,
-        mod <- Map.get(field_types_by_plugin, plugin, []),
-        field_type_module?(mod),
-        problem <- list_problems(plugin, mod),
-        do: problem
+  @spec field_type_list_problems([module()], %{module() => [module()]}, keyword()) ::
+          [String.t()]
+  def field_type_list_problems(plugins, field_types_by_plugin, opts \\ []) do
+    plugins
+    |> field_type_step(field_types_by_plugin, :list, opts)
+    |> Enum.flat_map(fn {done, blocked} -> Map.get(done, :list, []) ++ blocked end)
+  end
+
+  # One of `field_type_steps/3` alone, for each field type.
+  defp field_type_step(plugins, field_types_by_plugin, key, opts) do
+    for(
+      plugin <- plugins,
+      mod <- Map.get(field_types_by_plugin, plugin, []),
+      field_type_module?(mod),
+      do:
+        {field_type_subject(plugin, mod),
+         plugin |> field_type_steps(mod, nil) |> Enum.filter(&(elem(&1, 0) == key))}
+    )
+    |> run_steps(opts)
   end
 
   defp list_problems(plugin, mod) do
@@ -1509,11 +1816,9 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
   # should hear. Public for the same reason.
   @spec field_type_list_notes([module()], %{module() => [module()]}) :: [String.t()]
   def field_type_list_notes(plugins, field_types_by_plugin) do
-    for plugin <- plugins,
-        mod <- Map.get(field_types_by_plugin, plugin, []),
-        field_type_module?(mod),
-        note <- list_notes(plugin, mod),
-        do: note
+    plugins
+    |> field_type_step(field_types_by_plugin, :notes, [])
+    |> Enum.flat_map(fn {done, _blocked} -> Map.get(done, :notes, []) end)
   end
 
   defp list_notes(plugin, mod) do

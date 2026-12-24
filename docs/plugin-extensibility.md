@@ -135,9 +135,15 @@ policies or web layer is an overlay.
    `contributes: couldn't be read (it took too long)` or
    `security checks: couldn't be read (it failed)` under the plugin.
    `mix kiln.plugins.doctor` reads under the same one-second deadline
-   (#3812): a plugin whose `name/0` blocks is named by its module, and one
-   whose security checks or a check's `title/0` block is reported as a
-   problem instead of hanging the task.
+   (#3812, #3854): a manifest callback that blocks or raises is one problem
+   line (`my_plugin: blocks/0 did not answer within 1000 ms`), a plugin whose
+   `name/0` does is named by its module, and each module a plugin contributes
+   (a block, a field type, an image backend, a backup destination, a
+   verification provider) is checked under a deadline of five seconds, with a
+   line naming the module and the step that blocked. The other checks still
+   run. The task compiles the project first, and compiling reads some of the
+   same callbacks with no deadline, so a plugin that blocks there hangs
+   `mix compile` instead.
 5. **Keep checking it after it ships** — **Operations → System → Plugins**
    (platform admins) compares each plugin from Hex with hex.pm (has the
    package changed there since this build, is the release retired, has the
