@@ -306,7 +306,10 @@ defmodule KilnCMS.Search.TermGateTest do
       assert Enum.all?(Search.content_sections(), &(results[&1] == []))
 
       # The typo's correction, in the one section that has the name, is the
-      # one a direct call makes from terms of its own.
+      # one a direct call makes from terms of its own. Lexical legs only, as
+      # in "rank the corrected record first": with `NearEmbedder` the semantic
+      # ranks are arbitrary, and "Wu Wei Zi" can come first.
+      put_search_env(semantic: false)
       {%{pages: [hit | _]}, 1} = term_reads(fn -> Search.global("gui zi tang", opts) end)
       assert hit.title == "Gui Zhi Tang"
     end
