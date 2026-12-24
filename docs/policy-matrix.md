@@ -101,7 +101,8 @@ count that can't be told), `Accounts.Checks.PlatformAdmin` does not match:
   `OrgMembership` `destroy`; `Invitation` `revoke`; `DestinationConfig`
   `destroy` and `reorder`. A generic action that only reads operational
   state (`PluginHealthReport` `cached`, `Backups.Run` `check_download`) counts
-  as a read;
+  as a read, and `PluginHealthReport` `check`, the one entry of
+  `ConsoleOrigin.power_neutral/0`, stays allowed (#3863);
 - **any read** of `User`, `OrgMembership`, `Invitation`, `ApiKey`,
   `PushSubscription`, `Passkey`, `Mail.SuppressedRecipient`,
   `Billing.WebhookEvent` or `Security.InstanceEvent`. Except: the
@@ -2067,18 +2068,16 @@ Not on JSON:API, GraphQL or MCP: exposed only at
 `check` calls `Kiln.Plugins.Health.warm(force: true)`: it starts a forced
 check on the node in the background, which asks hex.pm and the notices feed,
 at most once a minute per node (a floor shared with System's **Check plugins
-now**), and answers at once with `started`, `in_flight`, `floored`,
-`disabled` or `nothing_to_check`. Each call is logged with the actor's id.
+now**), and answers at once with `started`, `in_flight`, `floored`, `busy`
+(nothing could be started; the endpoint's `503`), `disabled` or
+`nothing_to_check`. Each call is logged with the actor's id.
 The policy is `forbid_if Accounts.Checks.DraftWriteKey`, then
 `forbid_if Accounts.Checks.ApiKeyWithoutWriteAccess` (a `read` key is
 refused, since the call makes the server send requests), then
-`authorize_if Accounts.Checks.PlatformAdmin`. `check` is not in
-`KilnCMS.Accounts.ConsoleOrigin.operational_reads/0` (only `cached` is), so
-it counts as a write under
-[ADR 0093](decisions/0093-platform-admin-power-writes-only-what-reduces-power-and-reads-no-personal-data-while-the-console-shares-an-origin.md):
-while `KILN_CONSOLE_HOST` is unset on an installation with more than one
-organization (or whose count can't be read), `PlatformAdmin` does not match
-it and every caller is refused. No tenant. Not on JSON:API, GraphQL or MCP:
+`authorize_if Accounts.Checks.PlatformAdmin`. `check` is in
+`KilnCMS.Accounts.ConsoleOrigin.power_neutral/0` (#3863), so a platform
+administrator may call it while the console shares an origin too
+([ADR 0093](decisions/0093-platform-admin-power-writes-only-what-reduces-power-and-reads-no-personal-data-while-the-console-shares-an-origin.md)). No tenant. Not on JSON:API, GraphQL or MCP:
 exposed only at `POST /api/security/plugin-health/check`
 ([API guide](api.md#start-a-plugin-health-check)).
 

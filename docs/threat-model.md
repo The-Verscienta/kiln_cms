@@ -69,7 +69,7 @@ the router so preflights are answered before route matching).
 | MCP (LLM authoring) | `/mcp` | **API key required** | `:api` |
 | Security posture (monitoring) | `GET /api/security/posture` (#2521) | **JWT or API key of an administrator of the request's site required** (never a `:draft_write` key); behind the site's admin allowlist, checked first | `:api` |
 | Plugin health (monitoring) | `GET /api/security/plugin-health` (#2571) | **JWT or API key of a platform administrator required** (a site administrator is refused; never a `:draft_write` key); behind the host site's admin allowlist, checked first; answers from the node's cache and never makes an outbound request | `:api` |
-| Plugin health check (monitoring) | `POST /api/security/plugin-health/check` (#3136) | **JWT or `read_write` API key of a platform administrator required** (a site administrator, a `read` key and a `:draft_write` key are refused; a platform administrator too while the console shares an origin, ADR 0093); behind the host site's admin allowlist, checked first; starts a forced plugin health check on the node in the background (hex.pm and the notices feed), at most once a minute per node, a floor shared with **Check plugins now**; answers `202` at once and logs the caller's id | `:api` |
+| Plugin health check (monitoring) | `POST /api/security/plugin-health/check` (#3136) | **JWT or `read_write` API key of a platform administrator required** (a site administrator, a `read` key and a `:draft_write` key are refused; allowed while the console shares an origin, ADR 0093 `power_neutral/0`); behind the host site's admin allowlist, checked first; starts a forced plugin health check on the node in the background (hex.pm and the notices feed), at most once a minute per node, a floor shared with **Check plugins now**; answers `202` at once (`503` when nothing could be started) and logs the caller's id | `:api` |
 | Public forms | `GET /api/forms/:slug`, `POST /forms/:slug`, `POST /api/forms/:slug` | none (no CSRF by design) | `:form`; the autoresponder also has a per-address budget per site (`KilnCMS.Forms.AutoresponderThrottle`) and hourly ceilings per site and per deployment, its own pool; past them only the autoresponder is withheld |
 | Form embed | `GET /forms/:slug/embed` | none | `:delivery` (framing CSP) |
 | Form page | `GET /forms/:slug` (#2138): not a route, the last fallback of `/:type/:slug` delivery; active forms of the serving org only | none | `:delivery` (site CSP) |
@@ -3636,12 +3636,15 @@ policy is under "Security posture" in [policy-matrix.md](policy-matrix.md).
   - **Credential.** As `:cached`, plus `forbid_if ApiKeyWithoutWriteAccess`:
     a `read` key is refused, so the key that only reads plugin health
     cannot drive outbound traffic. A bearer JWT or a `read_write` key of a
-    platform administrator is needed. `:check` is not in
-    `ConsoleOrigin.operational_reads/0`, so while the console shares an
-    origin with several organizations' sites (ADR 0093) `PlatformAdmin`
-    does not match it and the call is a `403` naming `KILN_CONSOLE_HOST`:
-    script on an org's pages driving an admin's session cannot use it to
-    make the server call out.
+    platform administrator is needed.
+  - **Shared console origin.** Still available then (ADR 0093, #3863):
+    `:check` is the one entry of `ConsoleOrigin.power_neutral/0`. The
+    endpoint reads a bearer credential only, never the session, so script
+    on an org's pages has nothing of an admin's to send with it. And the
+    action gives such a script nothing: it chooses neither what is asked
+    nor where, learns only that a check started, and is under the floor
+    below. System's **Check plugins now**, which does run on the session,
+    stays refused there.
   - **Floor.** At most one forced round a minute per node, sharing
     `Kiln.Plugins.Health`'s `@force_key` with System's **Check plugins
     now**; a call under the floor answers `floored` and starts nothing (or,
