@@ -111,17 +111,18 @@ defmodule KilnCMS.Backups.Destination.Sftp.HostKeyAlert do
   this node still keeps on them (#3767): `host_key_refused_at` is the later
   of the stored one and a kept one of the key the row trusts. Writes
   nothing, so a decision made from the result counts a refusal whether or
-  not its stamp could be written.
+  not its stamp could be written. `pending` is what is kept now, or
+  `PendingRefusals.all/0` as read earlier.
   """
-  @spec with_pending([map()]) :: [map()]
-  def with_pending(rows) when is_list(rows) do
-    case PendingRefusals.all() do
+  @spec with_pending([map()], [PendingRefusals.refusal()]) :: [map()]
+  def with_pending(rows, pending \\ PendingRefusals.all()) when is_list(rows) do
+    case pending do
       [] -> rows
-      pending -> Enum.map(rows, &with_pending(&1, pending))
+      pending -> Enum.map(rows, &refused_row(&1, pending))
     end
   end
 
-  defp with_pending(%{id: id, host_key: %{"fingerprint" => trusted}} = row, pending) do
+  defp refused_row(%{id: id, host_key: %{"fingerprint" => trusted}} = row, pending) do
     stored = Map.get(row, :host_key_refused_at)
 
     case for {^id, ^trusted, at} <- pending, do: at do
@@ -130,7 +131,7 @@ defmodule KilnCMS.Backups.Destination.Sftp.HostKeyAlert do
     end
   end
 
-  defp with_pending(row, _pending), do: row
+  defp refused_row(row, _pending), do: row
 
   defp latest(kept, nil), do: Enum.max(kept, DateTime)
   defp latest(kept, stored), do: Enum.max([stored | kept], DateTime)

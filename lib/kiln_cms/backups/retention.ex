@@ -294,7 +294,7 @@ defmodule KilnCMS.Backups.Retention do
   }
 
   alias KilnCMS.Backups.Destination.Sftp
-  alias KilnCMS.Backups.Destination.Sftp.{HostKey, HostKeyAlert}
+  alias KilnCMS.Backups.Destination.Sftp.{HostKey, HostKeyAlert, PendingRefusals}
   alias KilnCMS.Backups.Retention.Policy
   alias KilnCMS.Types.UnknownAtom
 
@@ -1825,7 +1825,9 @@ defmodule KilnCMS.Backups.Retention do
   # Refusals this node met and couldn't stamp are stamped first (#3767),
   # since the rows alone would still prove two nested SFTP servers distinct,
   # and an SFTP destination is not pruned while one can't be. One met after
-  # that, or left by a dry run, which writes nothing, is laid over the rows.
+  # that, or left by a dry run, which writes nothing, is laid over the rows:
+  # what was kept before they were read (stamped since, the rows may miss it)
+  # and what is kept after.
   defp clear_to_prune(subject, config, opts) do
     with :ok <- refusals_recorded(config, Keyword.get(opts, :dry_run, false)),
          do: unblocked(subject, config)
@@ -1840,9 +1842,11 @@ defmodule KilnCMS.Backups.Retention do
   defp refusals_recorded(_config, _dry_run?), do: :ok
 
   defp unblocked(subject, config) do
+    pending = PendingRefusals.all()
+
     case Backups.list_backup_destinations(actor: Backups.system(), authorize_with: :error) do
       {:ok, rows} ->
-        rows = HostKeyAlert.with_pending(rows)
+        rows = rows |> HostKeyAlert.with_pending(pending) |> HostKeyAlert.with_pending()
 
         case prune_blocker(subject_for(subject, config), rows, Destination.env_location()) do
           nil -> :ok
