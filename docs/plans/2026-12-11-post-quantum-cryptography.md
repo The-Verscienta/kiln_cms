@@ -280,6 +280,10 @@ Document rotation (`docs/secrets-rotation.md` already covers the mechanics).
 `:crypto.generate_key(:mldsa65, …)` and PEM/PKCS#8 encoding. The OID handling
 must follow the IETF LAMPS documents for ML-DSA in X.509, not ad-hoc bytes.
 
+Built as `KilnCMS.Keys.Signing` (#3828). OTP writes the standard forms itself, so
+Kiln has no key encoding of its own. Deriving a public key from the seed needs OTP
+29.2. Nothing signs with ML-DSA until 3.2. DKIM and federation stay RSA only.
+
 **3.2 Dual-signed provenance manifests.** The manifest's `"alg": "rsa-sha256"`
 becomes a list of signatures, for example `[{alg: "rsa-sha256", kid}, {alg:
 "ml-dsa-65", kid}]`.
@@ -288,6 +292,16 @@ becomes a list of signatures, for example `[{alg: "rsa-sha256", kid}, {alg:
   Old verifiers keep working on the RSA signature.
 - Published verification keys gain the ML-DSA key.
 - The canonicalisation (`provenance/canonical.ex`) is unchanged.
+- Shape settled 2026-12-24: `signature` stays the RSA one that old verifiers read,
+  and the ML-DSA one goes inside it, under `additional`. Every verifier drops
+  `signature` before it checks the rest, so old ones still pass. A signed
+  `signed_with` list names each algorithm and its key, so a removed signature
+  or a swapped key id is noticed.
+- A trusted ML-DSA signature is enough once the RSA key is revoked. RSA alone is
+  enough only when `signed_with` doesn't name ML-DSA. A signature that fails
+  against a key Kiln holds is always tampering.
+- ML-DSA keys are published in their own list, `additional_keys`. Every entry in
+  `keys` has always been RSA, and some tools fail on any other kind.
 - `GenerateKeyWorker` creates both keys at `/setup`. Existing installs get an
   ML-DSA key on upgrade through the same worker.
 - Manifests are meant to be checked years later, so this is the one signature
