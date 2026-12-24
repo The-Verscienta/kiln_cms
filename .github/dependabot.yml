@@ -1,7 +1,7 @@
-# Keeps the commit-SHA pins on third-party Actions current (CodeQL
-# `actions/unpinned-tag`). Dependabot reads the `# vX.Y.Z` comment after each
-# pin and bumps both together. One grouped PR a month; npm, Hex and Docker
-# updates stay manual.
+# Keeps the commit-SHA pins on every Action current, GitHub's own included
+# (#3911; `test/scripts/workflow_pins_test.exs` fails on an unpinned one).
+# Dependabot reads the `# vX.Y.Z` comment after each pin and bumps both
+# together. One grouped PR a month; npm, Hex and Docker updates stay manual.
 version: 2
 updates:
   - package-ecosystem: github-actions

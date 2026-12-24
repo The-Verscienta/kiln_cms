@@ -88,7 +88,7 @@ runs:
     - name: Restore deps and _build (and save on a miss)
       id: cache
       if: inputs.save-cache == 'true'
-      uses: actions/cache@v6
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
           deps
@@ -101,7 +101,7 @@ runs:
     - name: Restore deps and _build
       id: restore
       if: inputs.save-cache != 'true'
-      uses: actions/cache/restore@v6
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
           deps
