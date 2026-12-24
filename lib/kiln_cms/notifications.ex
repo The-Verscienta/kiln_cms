@@ -148,8 +148,9 @@ defmodule KilnCMS.Notifications do
   Deliberately content-free messages (`:notifications_changed`) on a per-user
   topic: a subscriber re-reads under its **own** actor and tenant, so a user
   with two consoles open on two sites cannot be handed the other site's row by
-  a broadcast. Re-reading costs two indexed queries; getting the scoping wrong
-  costs a cross-tenant leak.
+  a broadcast. Re-reading costs a few indexed queries (on the inbox, one more
+  per other site of theirs); getting the scoping wrong costs a cross-tenant
+  leak.
   """
   @spec topic(String.t()) :: String.t()
   def topic(user_id) when is_binary(user_id), do: "notifications:user:#{user_id}"
@@ -288,6 +289,95 @@ defmodule KilnCMS.Notifications do
   end
 
   def unread_platform_alert_count(_user, _org), do: 0
+
+  @typedoc "One other site with unread notifications — see `unread_on_other_sites/2`."
+  @type other_site :: %{org: Accounts.Organization.t(), count: pos_integer()}
+
+  @doc """
+  The user's **other** sites, not `org`, where they have unread notifications.
+  A push reaches every device of theirs whichever site it is about, and opens
+  the site the device subscribed on; this is how that site's inbox says where
+  else to look.
+
+    * `{:named, sites}` — each site and its unread count, by name;
+    * `:unnamed` — there are some, and this console must not say where;
+    * `:none` — nothing unread elsewhere.
+
+  ## Which sites
+
+  Those the user holds an `:active` membership on **now**, read afresh as
+  themselves, with an editor's or admin's tier there: a viewer can't open the
+  inbox a link would lead to. So a removed member, a registration still
+  waiting and a lapsed temporary role all count for nothing, whatever unread
+  rows are left. A platform admin hears only of sites they are a member of,
+  not of every site.
+
+  Each site is counted by its own read, under that site's tenant and the
+  user's own self-only policy. There is no tenant-less read of notifications
+  here, and must not be one. A failed read counts for nothing, like
+  `unread_count/2`.
+
+  ## When it won't name them
+
+  While the console shares an origin with several organizations' sites
+  (`KilnCMSWeb.Tenant.console_origin_refusal/0`, threat model residual risk
+  16), script a site's admin injects can read this console as the user. Names
+  or counts would tell that admin where else the person works, so the answer
+  is `:unnamed`, decided here rather than in a template, and it fails closed.
+  Even with a console host, answer a site and a number, never a title, an
+  event or a time: the other site's own sign-in requirements were not applied
+  to this session.
+  """
+  @spec unread_on_other_sites(struct(), term()) :: {:named, [other_site()]} | :unnamed | :none
+  def unread_on_other_sites(%{id: _user_id} = user, org) do
+    current_org_id = Accounts.org_id(org)
+
+    sites =
+      for %{organization: %Accounts.Organization{} = site} = membership <- own_memberships(user),
+          site.id != current_org_id,
+          {tier, _source, _row} = Scoping.tier_source_for_membership(user, site.id, membership),
+          tier in [:admin, :editor],
+          count = unread_elsewhere(user, site.id, current_org_id),
+          count > 0,
+          do: %{org: site, count: count}
+
+    cond do
+      sites == [] -> :none
+      KilnCMSWeb.Tenant.console_origin_refusal() -> :unnamed
+      true -> {:named, Enum.sort_by(sites, &{String.downcase(&1.org.name), &1.org.slug})}
+    end
+  end
+
+  def unread_on_other_sites(_user, _org), do: :none
+
+  defp own_memberships(%{id: user_id} = user) do
+    active = Ash.Query.filter(KilnCMS.Accounts.OrgMembership, status == :active)
+
+    case Accounts.list_memberships_for_user(user_id,
+           actor: user,
+           query: active,
+           load: [:organization]
+         ) do
+      {:ok, memberships} ->
+        memberships
+
+      {:error, error} ->
+        Logger.warning("other sites' memberships could not be read: #{Exception.message(error)}")
+        []
+    end
+  end
+
+  # The default org also holds the platform alerts, which other consoles
+  # already show a platform admin as an entry of their own
+  # (`unread_platform_alert_count/2`), so they are not counted twice. Anyone
+  # else's leftover ones are counted: nothing else mentions them.
+  defp unread_elsewhere(user, org_id, viewing_org_id) do
+    count = unread_count(user, org_id)
+
+    if count > 0 and org_id == Accounts.default_org_id(),
+      do: Kernel.max(count - unread_platform_alert_count(user, viewing_org_id), 0),
+      else: count
+  end
 
   @doc """
   The `limit` most recent notifications for `user` on `org`, newest first —
