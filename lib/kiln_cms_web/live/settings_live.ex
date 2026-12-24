@@ -21,6 +21,7 @@ defmodule KilnCMSWeb.SettingsLive do
   alias KilnCMS.Accounts.Passkey
   alias KilnCMS.Accounts.Sessions
   alias KilnCMS.Accounts.WebAuthn
+  alias KilnCMS.Notifications.MailContents
   alias KilnCMS.Push
   alias KilnCMS.Push.Payload
   alias KilnCMSWeb.AuthPasswordInput
@@ -1333,6 +1334,11 @@ defmodule KilnCMSWeb.SettingsLive do
                       and `TaskDigestWorker` skip only an erased account (#3039). --%>
                 <span id="settings-task-mail-note">
                   {gettext("Task assignments and the daily task digest are always sent.")}
+                </span>
+                <span :if={MailContents.mode() == :minimal} id="settings-minimal-mail-note">
+                  {gettext(
+                    "Emails about reviews, publishing, comments and tasks say only that something is waiting, with a link to Kiln."
+                  )}
                 </span>
               </p>
 

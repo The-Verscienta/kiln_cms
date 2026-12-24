@@ -11617,6 +11617,11 @@ msgstr "E-mail à %{to}"
 msgid "Email — add an address under “Send to”"
 msgstr "E-mail — ajoutez une adresse sous « Envoyer à »"
 
+#: lib/kiln_cms_web/live/settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Emails about reviews, publishing, comments and tasks say only that something is waiting, with a link to Kiln."
+msgstr "Les e-mails concernant les relectures, les publications, les commentaires et les tâches indiquent seulement que quelque chose vous attend, avec un lien vers Kiln."
+
 #: lib/kiln_cms_web/live/form_settings_live.ex
 #, elixir-autogen, elixir-format
 msgid "Emails and webhooks already sent, and exports already downloaded, keep their copies."
@@ -17959,6 +17964,11 @@ msgstr "Nouveau nom"
 msgid "New notification"
 msgstr "Nouvelle notification"
 
+#: lib/kiln_cms/notifications/mail_contents.ex
+#, elixir-autogen, elixir-format
+msgid "New notification in Kiln"
+msgstr "Nouvelle notification dans Kiln"
+
 #: lib/kiln_cms_web/live/calendar_live.ex
 #, elixir-autogen, elixir-format
 msgid "New on %{date}"
@@ -20681,6 +20691,11 @@ msgstr "Ouvrez-les dans la console du site par défaut"
 #, elixir-autogen, elixir-format
 msgid "Open webhooks"
 msgstr "Ouvrir les webhooks"
+
+#: lib/kiln_cms/notifications/mail_contents.ex
+#, elixir-autogen, elixir-format
+msgid "Open your inbox"
+msgstr "Ouvrir votre boîte de réception"
 
 #: lib/kiln_cms_web/live/site_ai_live.ex
 #, elixir-autogen, elixir-format
@@ -31683,6 +31698,11 @@ msgstr "Cette modification touche un champ que votre site marque comme important
 msgid "This email address has already been used to send this form."
 msgstr "Cette adresse e-mail a déjà servi à envoyer ce formulaire."
 
+#: lib/kiln_cms/notifications/mail_contents.ex
+#, elixir-autogen, elixir-format
+msgid "This email leaves out the details. Sign in to read them."
+msgstr "Cet e-mail ne contient pas les détails. Connectez-vous pour les lire."
+
 #: lib/kiln_cms_web/live/webhook_live/readback_targets.ex
 #, elixir-autogen, elixir-format
 msgid "This endpoint isn't sent %{events}, so those changes are not checked."
@@ -34257,6 +34277,11 @@ msgstr "Voir le site (s'ouvre dans un nouvel onglet)"
 msgid "View your site"
 msgstr "Voir votre site"
 
+#: lib/kiln_cms/notifications/mail_contents.ex
+#, elixir-autogen, elixir-format
+msgid "View your tasks"
+msgstr "Voir vos tâches"
+
 #: lib/kiln_cms_web/components/role_display.ex
 #, elixir-autogen, elixir-format
 msgctxt "role"
@@ -35764,10 +35789,25 @@ msgstr[1] "Vous avez %{count} clés d’accès configurées."
 msgid "You have %{max} passkeys, the most an account can hold. Remove one to add another."
 msgstr "Vous avez %{max} clés d'accès, le maximum pour un compte. Supprimez-en une pour en ajouter une autre."
 
+#: lib/kiln_cms/notifications/mail_contents.ex
+#, elixir-autogen, elixir-format
+msgid "You have a notification in Kiln."
+msgstr "Vous avez une notification dans Kiln."
+
 #: lib/kiln_cms_web/controllers/auth_controller.ex
 #, elixir-autogen, elixir-format
 msgid "You have already signed in another way, but have not confirmed your account. You can confirm your account using the link we sent to you, or by resetting your password."
 msgstr "Vous vous êtes déjà connecté d'une autre manière, mais vous n'avez pas confirmé votre compte. Vous pouvez confirmer votre compte à l'aide du lien que nous vous avons envoyé, ou en réinitialisant votre mot de passe."
+
+#: lib/kiln_cms/notifications/mail_contents.ex
+#, elixir-autogen, elixir-format
+msgid "You have open tasks in Kiln"
+msgstr "Vous avez des tâches ouvertes dans Kiln"
+
+#: lib/kiln_cms/notifications/mail_contents.ex
+#, elixir-autogen, elixir-format
+msgid "You have tasks that are due soon or overdue."
+msgstr "Vous avez des tâches à échéance proche ou en retard."
 
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #: lib/kiln_cms_web/live/form_builder_live.ex

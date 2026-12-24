@@ -313,6 +313,16 @@ build if a resource is ever registered without that authorizer.
   event can sometimes be guessed; `full`, the default otherwise, names the
   event and the content type; and a node on an earlier release always sends
   that.
+- **What workflow and task mail says** — mail crosses relays whose key
+  exchange Kiln can't choose, so it can be recorded and decrypted later.
+  `KilnCMS.Notifications.MailContents` sends only a link to the inbox (or the
+  task list) under `KILN_WORKFLOW_MAIL_CONTENTS=minimal`, the default under
+  `KILN_CRYPTO_PROFILE=pq_required`: no title, name, comment, event, content
+  type or id, in the subject, either body or the Message-ID. **Residual:** the
+  relay sees the sender, the recipient, the time and the link's host, which
+  names the site; the digest reads differently from the rest; `full`, the
+  default otherwise, holds all of it; automation rules' email is not covered;
+  and a node on an earlier release always sends the full mail.
 - **Session cookies** — signed *and* encrypted, `SameSite=Lax`, `http_only`, and
   `secure` in production. Wherever `secure` is on, the cookie is also
   **`__Host-`-prefixed** (`__Host-_kiln_cms_key`), which is what makes it
