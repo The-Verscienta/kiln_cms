@@ -26,6 +26,7 @@ import {hooks as colocatedHooks} from "phoenix-colocated/kiln_cms"
 import topbar from "../vendor/topbar"
 import Sortable from "../vendor/sortable"
 import {FocusTrap} from "./focus_trap"
+import {afterDrag, keepDrag, watchDrags} from "./drag_patches"
 import {FormFocus, announceReplaced, carryFocusedValue, notePatchEnd, notePatchStart} from "./form_focus"
 import {
   FormUnsaved,
@@ -957,6 +958,7 @@ const Hooks = {
       this.init()
     },
     updated() {
+      if (afterDrag(this.el, () => this.updated())) return
       // Re-init so a newly added/removed column list gets (or drops) its sorter.
       this.destroySorters()
       this.init()
@@ -1051,6 +1053,7 @@ const Hooks = {
     },
 
     updated() {
+      if (afterDrag(this.el, () => this.updated())) return
       this.setup()
     },
 
@@ -1179,6 +1182,7 @@ syncNavGroups()
 // KilnCMSWeb.SharedCache). Those pages mount no LiveView, so the socket never
 // needs one there; reading it must not throw and stop the rest of this file.
 const csrfToken = document.querySelector("meta[name='csrf-token']")?.getAttribute("content")
+watchDrags(document)
 const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
   localStorage: localStore,
@@ -1218,6 +1222,8 @@ const liveSocket = new LiveSocket("/live", Socket, {
       if (from.hasAttribute("data-nav-group-toggle")) markNavGroup(to)
       // A focused editor input takes a rebuilt form's value (#3877).
       if (carryFocusedValue(from, to)) announceReplaced(from.form)
+      // An item being dragged stays where the person has it.
+      keepDrag(from, to)
       noteRendered(from, to)
       if (from.tagName === "DETAILS") {
         const serverOpen = to.hasAttribute("open")

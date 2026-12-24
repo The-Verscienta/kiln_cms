@@ -194,6 +194,9 @@ Every summary line below that was shortened links to its own entry there.
   ([#3788](https://github.com/The-Verscienta/kiln_cms/issues/3788) · [long form](docs/changelog/unreleased.md#webhook-buttons-name-their-delivery))
 - **Console error messages name the refused field by its translated label on every page that uses the shared message.**
   ([#3865](https://github.com/The-Verscienta/kiln_cms/issues/3865) · [long form](docs/changelog/unreleased.md#console-errors-name-the-field))
+- **Dragging a block, menu item or list row no longer fails when the page updates mid-drag.**
+  Before, a drag started right after typing in a field could do nothing, and an autosave could put the item back.
+  ([#4036](https://github.com/The-Verscienta/kiln_cms/issues/4036) · [long form](docs/changelog/unreleased.md#drag-survives-page-updates))
 
 ## [1.18.1] - 2026-12-23
 
