@@ -110,9 +110,10 @@ carries the reasoning.
 
 - **A held video or audio upload survives a storage outage (#3990).** With `KILN_AV_STRIP_MODE=deferred`, an upload is held privately until its metadata is stripped. If storage was away while the strip ran, the strip gave up within minutes, and the upload was deleted once it was 24 hours old.
   - **It is tried again.** The hourly media sweep (`KILN_MEDIA_DERIVE_SWEEP_CRON`) asks for the strip again while the upload's private store answers. This includes uploads already held when you upgrade.
-  - **What still deletes one.** `KILN_MEDIA_QUARANTINE_MAX_AGE_HOURS` is now a minimum age. Past it, an upload is deleted only when storage confirms its file is gone, or when its strip failed 5 times while storage was answering. A strip that refuses a file still deletes it at once.
+  - **What still deletes one.** `KILN_MEDIA_QUARANTINE_MAX_AGE_HOURS` is now a minimum age. Past it, an upload is deleted only when storage confirms its file is gone, or when its strip failed 5 times while storage was answering (ffmpeg hit its time limit, or the job was killed). A full temp disk doesn't count. A strip that refuses a file still deletes it at once.
   - **What you see.** While uploads wait, the reaper logs "Keeping (n) quarantined upload(s) in …" with the reason on every run. [What each reason means](../media-pipeline.md#a-held-upload-whose-strip-ran-out-of-attempts).
   - **Some uploads now stay until you delete them.** If storage can't confirm that a file is gone, the item stays: for example with S3 credentials that lack `s3:ListBucket`, or on local storage when the private directory holds no older file.
+  - **On local storage, keep the bare mount points empty.** With old files under an unmounted private volume's mount point, its uploads read as gone and are deleted from the library.
   - **With the sweep off,** no strip is tried again, and only uploads whose file is gone are deleted.
   - **API.** `POST …/uploads/complete` answers `503 storage_unavailable` instead of `422 not_uploaded` when the store's bucket is missing. The token isn't spent, so retry the same call.
   - **Staging.** A scrubbed clone drops its held uploads without touching their files.
