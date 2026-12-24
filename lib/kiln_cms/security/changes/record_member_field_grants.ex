@@ -118,14 +118,20 @@ defmodule KilnCMS.Security.Changes.RecordMemberFieldGrants do
   defp widened?(_user, _changeset, pairs),
     do: Enum.any?(pairs, fn {old, new} -> FieldGrantChange.widened?(old, new) end)
 
-  # authorize?: false - system reads of what the write itself resolves to, for
-  # one boolean; nothing read leaves this change. A failed read raises, and the
-  # write rolls back with it: the event is not written half-judged.
-  defp account(user_id),
-    do: Accounts.get_user!(user_id, authorize?: false, not_found_error?: false)
+  # Two system reads of what the write itself resolves to, for one boolean;
+  # nothing read leaves this change. A failed read raises, and the write rolls
+  # back with it: the event is not written half-judged.
+  defp account(user_id) do
+    # authorize?: false — judges the write's own event; nothing read is returned
+    Accounts.get_user!(user_id, authorize?: false, not_found_error?: false)
+  end
 
   defp role(nil), do: nil
-  defp role(id), do: Accounts.get_role!(id, authorize?: false, not_found_error?: false)
+
+  defp role(id) do
+    # authorize?: false — judges the write's own event; nothing read is returned
+    Accounts.get_role!(id, authorize?: false, not_found_error?: false)
+  end
 
   defp change_name(:create), do: "created"
   defp change_name(:update), do: "updated"
