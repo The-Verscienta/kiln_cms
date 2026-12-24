@@ -218,21 +218,23 @@ defmodule KilnCMS.Notifications.WorkflowMailWorker do
   end
 
   defp deliver_full(args, user, content, comment, %Oban.Job{id: id}) do
-    args
-    |> Map.merge(%{
-      "to" => to_string(user.email),
-      "title" => content.title,
-      "actor_name" => Notifications.actor_name_now(args["actor_id"]),
-      "excerpt" => comment && Notifications.snippet(comment.body)
-    })
-    |> build_email()
-    # This worker builds its email at perform time (not via Mail.enqueue!), so
-    # stamp a domain-correct Message-ID here too — keyed on the job id so all
-    # retries of this job carry the *same* ID rather than a fresh one each
-    # attempt (and so gen_smtp doesn't fill in one from the container hostname).
-    |> Mail.ensure_message_id("workflow-#{id}")
-    # Through the site's own relay when it has one (#1322).
-    |> Mail.deliver_for_worker(org_id: args["org_id"])
+    with {:ok, org} <- MailContents.site(args["org_id"]) do
+      args
+      |> Map.merge(%{
+        "to" => to_string(user.email),
+        "title" => content.title,
+        "actor_name" => Notifications.actor_name_now(args["actor_id"]),
+        "excerpt" => comment && Notifications.snippet(comment.body)
+      })
+      |> build_email(org)
+      # This worker builds its email at perform time (not via Mail.enqueue!), so
+      # stamp a domain-correct Message-ID here too — keyed on the job id so all
+      # retries of this job carry the *same* ID rather than a fresh one each
+      # attempt (and so gen_smtp doesn't fill in one from the container hostname).
+      |> Mail.ensure_message_id("workflow-#{id}")
+      # Through the site's own relay when it has one (#1322).
+      |> Mail.deliver_for_worker(org_id: args["org_id"])
+    end
   end
 
   # The preference that governs each event's mail — the one `dispatch/3` and
@@ -315,7 +317,8 @@ defmodule KilnCMS.Notifications.WorkflowMailWorker do
   def timeout(_job), do: Mail.attempt_timeout()
 
   defp build_email(
-         %{"event" => event, "to" => to, "title" => title, "kind" => kind, "id" => id} = args
+         %{"event" => event, "to" => to, "title" => title, "kind" => kind, "id" => id} = args,
+         org
        ) do
     template = Map.fetch!(@templates, event)
 
@@ -324,7 +327,9 @@ defmodule KilnCMS.Notifications.WorkflowMailWorker do
       kind: kind,
       actor_display: actor_display(event, args["actor_name"]),
       excerpt: args["excerpt"] || "",
-      url: editor_url(kind, id, args["block_id"])
+      # The same path as the in-app inbox row's link (#1320), `?comment=<block_id>`
+      # included, on the console of the site the content belongs to.
+      url: Link.editor_url(kind, id, args["block_id"], org)
     }
 
     new()
@@ -385,7 +390,7 @@ defmodule KilnCMS.Notifications.WorkflowMailWorker do
   # HTML-escape any editor/importer-controlled value before it lands in the
   # email body. Titles and actor names are author-supplied (and copied verbatim
   # by a downstream importer), so interpolating them raw would inject markup
-  # into a transactional email. `editor_url/3` values are server-generated
+  # into a transactional email. `Link.editor_url/4` values are server-generated
   # verified routes and don't need escaping.
   defp h(value) do
     value |> to_string() |> Phoenix.HTML.html_escape() |> Phoenix.HTML.safe_to_string()
@@ -398,12 +403,4 @@ defmodule KilnCMS.Notifications.WorkflowMailWorker do
 
   defp reviewer(nil), do: "A reviewer"
   defp reviewer(who), do: who
-
-  # One deep-link vocabulary for every channel (#1320): `KilnCMS.Notifications.Link`
-  # owns the page/post routes and the `?comment=<block_id>` thread anchor the
-  # editor reads at mount, so the link in this email is the same link the
-  # in-app inbox row resolves to. A comment notification therefore lands on
-  # the THREAD, not just the document — the same param the shared preview's
-  # pins use (#802).
-  defp editor_url(kind, id, block_id), do: Link.editor_url(kind, id, block_id)
 end

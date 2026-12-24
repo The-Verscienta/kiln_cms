@@ -367,7 +367,7 @@ defmodule KilnCMS.Notifications.NotificationTest do
     end
 
     test "the email's absolute URL is the same link" do
-      assert Link.editor_url("post", "abc", "b1") ==
+      assert Link.editor_url("post", "abc", "b1", nil) ==
                KilnCMSWeb.Endpoint.url() <> Link.editor_path("post", "abc", "b1")
     end
   end

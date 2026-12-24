@@ -9,7 +9,7 @@ defmodule KilnCMS.Notifications.MailContents do
     * `:full` — what `KilnCMS.Notifications.WorkflowMailWorker` and
       `KilnCMS.Notifications.TaskMailWorker` compose: the document's title, the
       names of the people involved, the comment or task note, and a link to the
-      document.
+      document on its site's own host (`site/1`).
     * `:minimal` — `minimal_email/2`: something happened, and a link to the
       inbox, where the detail is read over TLS.
 
@@ -101,10 +101,16 @@ defmodule KilnCMS.Notifications.MailContents do
     end
   end
 
-  # No site in the job: the default one, as everywhere else.
-  defp site(nil), do: {:ok, nil}
+  @doc """
+  The site a queued mail is about, whose host its links are on, in either mode.
+  `nil`, a job that names no site, stays `nil`: the default one, as everywhere
+  else. A site that cannot be read is an error, so the job retries rather than
+  linking to another site's console.
+  """
+  @spec site(String.t() | nil) :: {:ok, Accounts.Organization.t() | nil} | {:error, term()}
+  def site(nil), do: {:ok, nil}
 
-  defp site(org_id),
+  def site(org_id),
     do: Accounts.get_organization(org_id, actor: Accounts.system(), authorize_with: :error)
 
   defp path(:inbox), do: "/editor/inbox"
