@@ -1503,7 +1503,7 @@ is never due while the object is being read, however long that takes. Only
 one completion can claim a job, so a second, concurrent completion of the
 same token is refused with `422 not_uploaded`. When the completion ends:
 
-* **It found the staged object.** It deletes the object and makes the job due
+* **It read the staged object**, or found one of the wrong size. It deletes the object and makes the job due
   at once, keeping the claim, so the token stays spent. The job then deletes
   again: a no-op, or the retry of a delete that failed.
 * **It found nothing** (the client completed before its `PUT` landed, or the
@@ -1518,6 +1518,13 @@ same token is refused with `422 not_uploaded`. When the completion ends:
   `s3:ListBucket`, S3 answers `403` for an object never uploaded, which reads
   as `storage_unavailable` too; those retries end when the token expires and
   its cleanup runs. An empty staged object answers `422 size_mismatch`.
+* **The store failed during the copy** (#4019): a `5xx`, a timeout, throttling,
+  a missing bucket, or a `404` that doesn't say what is missing, after the object
+  was found. The object stays, the claim is
+  given back as above, and the client gets `503 storage_unavailable`, so
+  the same completion can be retried without uploading again. An object that is
+  gone by then answers `422 not_uploaded`, and a full temp disk on the server
+  `502 storage_failed`; both spend the token.
 * **It died** (the node went down mid-copy). The heartbeat dies with it, the
   lease lapses, and the job deletes the object.
 * **It lost the claim anyway** (the heartbeat stalled past the lease and the
