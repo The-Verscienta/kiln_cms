@@ -101,19 +101,32 @@ defmodule KilnCMS.Security.Event do
     # An admin replaced a webhook endpoint's signing secret (#2383). The
     # target is the endpoint; never the secret or the URL.
     :webhook_secret_rotated,
-    # A webhook endpoint added, given another URL or deleted (#3800): where
-    # the site's content is sent. The target is the endpoint; never the URL,
-    # old or new, nor the secret.
+    # A webhook endpoint added or deleted (#3800), or given another URL,
+    # switched on or off or subscribed to other events (#4031): where the
+    # site's content is sent, and which of it. The target is the endpoint;
+    # never the URL, old or new, nor the secret.
     :webhook_endpoint_changed,
     # A custom role's per-field grants changed (#3800): on the Team page, by a
     # grants import, or by making or deleting a role that carries some. The
     # target is the role. Never written for a write that left both maps as
     # they were, nor for a field rename that moves the entry naming it.
     :role_field_grants_changed,
+    # One person's own per-field grants changed (#4031), on their membership
+    # of the site or on their account. The target is the account. Never
+    # written for a write that left both maps as they were, nor for a field
+    # rename that moves the entry naming it.
+    :member_field_grants_changed,
     # A content-list download (#2377), `GET /editor/content/export.csv|json`:
     # written when the stream ends, finished or not. What was asked for and
     # how far it got; never a cell value or the filter text.
     :content_exported,
+    # A form's entries downloaded as CSV (#3816): written when the download
+    # ends, finished or not. The target is the form; never an entry's data.
+    :form_entries_exported,
+    # A content item's governance trail downloaded, or the site's content
+    # health list (#3816). The target is the item for a trail, none for the
+    # list.
+    :governance_exported,
     # Form entries deleted in bulk (#2265): by the daily retention prune, one
     # per form that lost any (no person), or by an admin's erasure request,
     # one per request even when nothing matched. Never the address asked
@@ -259,15 +272,25 @@ defmodule KilnCMS.Security.Event do
     socket_session_ended: ~w(surface),
     # `format`: the endpoint's delivery format, "kiln" or "slack".
     webhook_secret_rotated: ~w(format),
-    # `change`: "created", "repointed" (another URL) or "removed". `format`: as
-    # above.
-    webhook_endpoint_changed: ~w(change format),
+    # `change`: "created", "repointed" (another URL), "updated" (the switch or
+    # the events, same URL) or "removed". `format`: as above. `added` /
+    # `removed`: how many events, only when the set changed. `enabled`: only
+    # when an update switched it. `unpublished_events`: names of the events
+    # carrying unpublished content its URL receives now and did not before
+    # (`KilnCMS.Security.Changes.RecordWebhookEndpointChange`).
+    webhook_endpoint_changed: ~w(change format added removed enabled unpublished_events),
     # Counts, never a field, type or role name. `change`: "created", "updated"
     # or "deleted" (the role). `added` / `removed`: grant entries.
     # `write_types` / `read_types`: types whose write or read grant changed.
     # `widened`: whether the role allows anything it did not before
     # (`KilnCMS.Security.Changes.RecordRoleFieldGrants`).
     role_field_grants_changed: ~w(change added removed write_types read_types widened),
+    # As above, for one person's own grants. `change` is what was done to the
+    # membership ("updated" for an account). `level`: "site" (a membership) or
+    # "platform" (the account). `widened`: whether the grants allow anything
+    # they did not before; absent for a removed membership
+    # (`KilnCMS.Security.Changes.RecordMemberFieldGrants`).
+    member_field_grants_changed: ~w(change added removed write_types read_types widened level),
     # `type`: the export's type scope ("all" or a type's identifier).
     # `format`: "csv" or "json". `rows`: rows written. `columns`: the field
     # column names, comma-joined, whole names only up to the value cap;
@@ -276,6 +299,13 @@ defmodule KilnCMS.Security.Event do
     # "time_limit", "row_limit" or "failed". `selected`: how many ids an
     # `ids=` selection named; absent for a filtered export.
     content_exported: ~w(type format rows columns column_count include_private outcome selected),
+    # `rows`: entries written. `outcome`: "complete" or "disconnected".
+    # `state`: the status the download was filtered by; absent for all.
+    form_entries_exported: ~w(form_id form_slug rows outcome state),
+    # `kind`: "trail" (one content item) or "health" (the site's unhealthy
+    # content). `format`: "csv" or "json". `type`: the item's content type, for
+    # a trail. `rows`: items listed, for the health list.
+    governance_exported: ~w(kind format type rows),
     # `reason`: "retention" or "erasure". `form_id`/`form_slug`: the form a
     # retention prune deleted from; absent for an erasure, which spans the
     # site's forms.

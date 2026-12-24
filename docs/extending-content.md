@@ -1734,8 +1734,8 @@ fields included · columns: price,cost`.
 
 **Observing it.** Each download that ends, finished or not, also writes one
 Logger line, `content export`, and one telemetry event with measurement
-`%{rows: n}` and metadata `user_id`, `org_id`, `type`, `format`, `rows`,
-`columns` (a list of names), `include_private` (here: whether `private=1` was
+`%{rows: n}` and metadata `user_id`, `org_id`, `type` (`all` when no type was
+chosen), `format`, `rows`, `columns` (a list of names), `include_private` (here: whether `private=1` was
 asked for, as before) and `outcome` (an atom); the `:exception` event also
 carries `kind`, `reason` and `stacktrace`, as a `:telemetry` span's would:
 
