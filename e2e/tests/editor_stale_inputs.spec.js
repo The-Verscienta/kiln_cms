@@ -18,6 +18,7 @@ const {
   signInAsEditor,
   newDraftPage,
   newGuardedContext,
+  waitForLiveConnected,
   addBlock,
   save,
   deleteContentById,
@@ -27,6 +28,7 @@ const { controlLine } = require("./connection_line");
 
 const CITATION = 'input[name="form[blocks][0][citation]"]';
 const NESTED = 'input[name^="col_child["][name$="[citation]"]';
+const TEXT = 'textarea[name="form[blocks][0][text]"]';
 const TITLE = 'input[name="form[title]"]';
 const DROPPED = "This content was reloaded while your last edit was on its way";
 
@@ -106,6 +108,19 @@ test.describe("a focused input across another editor's save", () => {
     await save(peer.page);
   }
 
+  // B's text goes in first and is saved later: once this person is in the field
+  // its lock keeps B out (#3978, #4025). Quick enough to be ahead of B's
+  // autosave. A field inside a column has no lock to wait for.
+  async function peerWasIn(page, field, value) {
+    const locks = !field.startsWith('input[name^="col_child[');
+    const theirs = peer.page.locator(field).first();
+    await theirs.fill(value);
+    await theirs.blur();
+    if (locks) await expect(page.locator(`${field}[readonly]`)).toHaveCount(0);
+    await page.locator(field).first().click();
+    if (locks) await expect(peer.page.locator(`${field}[readonly]`)).toHaveCount(1);
+  }
+
   // What the database has, read by a page that was never part of the edit.
   async function saved(selector) {
     await peer.page.reload();
@@ -126,10 +141,10 @@ test.describe("a focused input across another editor's save", () => {
     test(`${name}: an idle caret sees the new text, and typing goes on from it`, async ({page}) => {
       await openPair(page, {nested});
       const input = page.locator(field).first();
-      await input.click();
+      await peerWasIn(page, field, "From B");
       const before = await stamp(page);
 
-      await peerSaves({field, value: "From B", title: "Title by B"});
+      await peerSaves({title: "Title by B"});
 
       await expect(input).toHaveValue("From B");
       await expect(input).toBeFocused();
@@ -149,13 +164,13 @@ test.describe("a focused input across another editor's save", () => {
     test(`${name}: typing not sent yet stays, and the banner says why`, async ({page}) => {
       await openPair(page, {nested});
       const input = page.locator(field).first();
-      await input.click();
       // Held, so the typing stays unsent for as long as the peer needs.
       line.hold("validate");
+      await peerWasIn(page, field, "From B");
       await page.keyboard.type("Typed by A");
       await expect.poll(() => line.held()).toBeGreaterThan(0);
 
-      await peerSaves({field, value: "From B"});
+      await save(peer.page);
 
       await expect(page.locator("#edit-conflict")).toBeVisible();
       await expect(input).toHaveValue("Typed by A");
@@ -250,9 +265,9 @@ test.describe("a focused input across another editor's save", () => {
   test("an idle caret sees what was saved while the line was down", async ({page}) => {
     await openPair(page);
     const input = page.locator(CITATION);
-    await input.click();
+    await peerWasIn(page, CITATION, "From B");
     const restore = await line.cut();
-    await peerSaves({field: CITATION, value: "From B"});
+    await save(peer.page);
     await expect(input).toHaveValue("");
     restore();
 
@@ -290,10 +305,10 @@ test.describe("a focused input across another editor's save", () => {
   test("typing done while the line was down is held over a field that changed", async ({page}) => {
     await openPair(page);
     const input = page.locator(CITATION);
-    await input.click();
+    await peerWasIn(page, CITATION, "From B");
     const restore = await line.cut();
     await page.keyboard.type("Typed offline");
-    await peerSaves({field: CITATION, value: "From B"});
+    await save(peer.page);
     restore();
 
     await expect(page.locator("#edit-conflict")).toBeVisible();
@@ -307,10 +322,10 @@ test.describe("a focused input across another editor's save", () => {
   test("typing held over a field that changed is held again after a second drop", async ({page}) => {
     await openPair(page);
     const input = page.locator(CITATION);
-    await input.click();
+    await peerWasIn(page, CITATION, "From B");
     const restore = await line.cut();
     await page.keyboard.type("Typed offline");
-    await peerSaves({field: CITATION, value: "From B"});
+    await save(peer.page);
     restore();
     await expect(page.locator("#edit-conflict")).toBeVisible();
     await page.keyboard.type(", and on");
@@ -365,14 +380,17 @@ test.describe("a focused input across another editor's save", () => {
     await openPair(page);
     const input = page.locator(CITATION);
     const [nonce, generation] = (await stamp(page)).split("-");
-    line.hold("presence_focus");
+    // Both of the click's pushes: the answer to the second would settle the first.
+    line.hold("presence_focus", "field_focus");
     await input.click();
-    await expect.poll(() => line.held()).toBeGreaterThan(0);
+    await expect.poll(() => line.held()).toBeGreaterThan(1);
     await peerSaves({title: "Title by B"});
     await expect.poll(() => line.received(`${nonce}-${Number(generation) + 1}`)).toBe(true);
     await expect(page.locator(TITLE)).toHaveValue("Title by B");
     const restore = await line.cut();
-    line.release();
+    // Lost with the line, so this person never got the field's lock.
+    line.hold();
+    line.drop();
     await peerSaves({field: CITATION, value: "From B"});
     restore();
     await expect(input).toHaveValue("From B");
@@ -426,9 +444,49 @@ test.describe("a focused input across another editor's save", () => {
   // LiveView locks the form from a change until its answer, so steady typing
   // keeps the new process's stamp off the page for seconds, and every change
   // meanwhile goes out under the old one's.
+  //
+  // Only in an input that sends every key. A block's own wait for a pause in
+  // the typing, as every field with a lock does (#4025), so this takes a custom
+  // field, which has no lock. One citation below covers the ones that wait.
+  let customField = null;
+  const custom = () => `input[name="form[custom_fields][${customField}]"]`;
+
+  async function openPairWithCustom(page) {
+    const name = `drop_${Date.now()}`;
+    await page.goto("/editor/fields?type=page");
+    await waitForLiveConnected(page);
+    const fields = page.locator("#new-field-form");
+    await fields.locator('input[name="field_definition[label]"]').fill(name);
+    await fields.locator('input[name="field_definition[name]"]').fill(name);
+    await fields.locator('select[name="field_definition[field_type]"]').selectOption("string");
+    await fields.locator("button[type=submit]").click();
+    await expect(page.locator(`code:text-is("${name}")`)).toBeVisible();
+    customField = name;
+
+    await openPair(page);
+    for (const at of [page, peer.page]) {
+      await waitForLiveConnected(at);
+      await at.locator("#inspector-tab-settings").click();
+      await expect(at.locator(custom())).toBeVisible();
+    }
+    // Were it to wait too, these tests would prove nothing.
+    await expect(page.locator(`${custom()}[phx-debounce]`)).toHaveCount(0);
+  }
+
+  test.afterEach(async ({page}) => {
+    if (!customField) return;
+    await page.goto("/editor/fields?type=page");
+    await waitForLiveConnected(page);
+    const row = page.locator("li").filter({has: page.locator(`code:text-is("${customField}")`)});
+    customField = null;
+    page.removeAllListeners("dialog");
+    page.once("dialog", dialog => dialog.accept());
+    await row.getByRole("button", {name: "Delete field"}).click();
+    await expect(row).toHaveCount(0);
+  });
 
   // A key every 60 ms for about 4 s, with the line down for 400 ms of it.
-  async function typeThroughDrop(page, {latency, meanwhile = async () => {}, field = CITATION}) {
+  async function typeThroughDrop(page, {latency, meanwhile = async () => {}, field = custom()}) {
     const input = page.locator(field);
     await input.click();
     const before = await stamp(page);
@@ -449,12 +507,12 @@ test.describe("a focused input across another editor's save", () => {
 
   for (const latency of [0, 60, 150]) {
     test(`typing through a short drop is saved, at ${latency} ms each way`, async ({page}) => {
-      await openPair(page);
+      await openPairWithCustom(page);
       const typed = await typeThroughDrop(page, {latency});
-      await expect(page.locator(CITATION)).toHaveValue(typed);
+      await expect(page.locator(custom())).toHaveValue(typed);
 
-      await expect.poll(() => saved(CITATION)).toBe(typed);
-      await expect(page.locator(CITATION)).toHaveValue(typed);
+      await expect.poll(() => saved(custom())).toBe(typed);
+      await expect(page.locator(custom())).toHaveValue(typed);
       await expect(page.locator("#edit-conflict")).toHaveCount(0);
       await expect(page.locator("#flash-error")).toHaveCount(0);
     });
@@ -462,50 +520,48 @@ test.describe("a focused input across another editor's save", () => {
     test(`typing through a short drop is held over a field that changed, at ${latency} ms`, async ({
       page,
     }) => {
-      await openPair(page);
-      await peer.page.fill(CITATION, "From B");
+      await openPairWithCustom(page);
+      await peer.page.fill(custom(), "From B");
       const typed = await typeThroughDrop(page, {latency, meanwhile: () => save(peer.page)});
 
       await expect(page.locator("#edit-conflict")).toBeVisible();
-      await holdsAcross(page, () => page.locator(CITATION).inputValue(), typed, {windowMs: 2500});
-      expect(await saved(CITATION)).toBe("From B");
+      await holdsAcross(page, () => page.locator(custom()).inputValue(), typed, {windowMs: 2500});
+      expect(await saved(custom())).toBe("From B");
     });
 
     test(`typing through a short drop keeps another person's other field, at ${latency} ms`, async ({
       page,
     }) => {
-      await openPair(page);
+      await openPairWithCustom(page);
       await peer.page.fill(TITLE, "Title by B");
       const typed = await typeThroughDrop(page, {latency, meanwhile: () => save(peer.page)});
 
       // Whether the changes got through under the new stamp is down to timing.
       // Either they are saved, or the banner is up and the text still there.
-      const input = page.locator(CITATION);
+      const input = page.locator(custom());
       const banner = page.locator("#edit-conflict");
       await expect
-        .poll(async () => (await banner.count()) > 0 || (await saved(CITATION)) === typed)
+        .poll(async () => (await banner.count()) > 0 || (await saved(custom())) === typed)
         .toBe(true);
       await holdsAcross(page, () => input.inputValue(), typed, {windowMs: 2500});
-      expect(await saved(CITATION)).toBe((await banner.count()) ? "" : typed);
+      expect(await saved(custom())).toBe((await banner.count()) ? "" : typed);
       expect(await saved(TITLE)).toBe("Title by B");
     });
   }
 
+  test("typing through a short drop is saved in a field that waits for a pause", async ({page}) => {
+    await openPair(page);
+    const typed = await typeThroughDrop(page, {latency: 60, field: CITATION});
+
+    await expect.poll(() => saved(CITATION)).toBe(typed);
+    await expect(page.locator(CITATION)).toHaveValue(typed);
+    await expect(page.locator("#edit-conflict")).toHaveCount(0);
+    await expect(page.locator("#flash-error")).toHaveCount(0);
+  });
+
   // The conflict in one field, the typing in another: only the old process and
   // the banner knew of it, and the page's inputs still hold this person's text
   // over the content the next process starts from.
-  const TEXT = 'textarea[name="form[blocks][0][text]"]';
-
-  // B's text goes in first and is saved later: once this person is in the field
-  // its lock keeps B out (#3978). Quick enough to be ahead of B's autosave.
-  async function peerWasIn(page, field, value) {
-    await peer.page.fill(field, value);
-    await peer.page.locator(field).blur();
-    await expect(page.locator(`${field}[readonly]`)).toHaveCount(0);
-    await page.locator(field).click();
-    await expect(peer.page.locator(`${field}[readonly]`)).toHaveCount(1);
-  }
-
   // Typing that the form rebuilt from B's save overtakes: never 300 ms apart, so
   // this debounced field sends none of it before the new form is on the page.
   async function typeOverRebuild(page) {
@@ -543,19 +599,19 @@ test.describe("a focused input across another editor's save", () => {
       test(`a conflict met ${how} outlives typing elsewhere through a drop, at ${latency} ms`, async ({
         page,
       }) => {
-        await openPair(page);
+        await openPairWithCustom(page);
         await conflict(page);
         await expect(page.locator("#edit-conflict")).toBeVisible();
         await page.keyboard.type("y");
         await page.waitForTimeout(1000);
 
-        await page.locator(CITATION).click();
+        await page.locator(custom()).click();
         await page.waitForTimeout(600);
-        const typed = await typeThroughDrop(page, {latency, field: CITATION});
+        const typed = await typeThroughDrop(page, {latency});
         // Past an autosave.
         await page.waitForTimeout(4000);
         line.slow(0);
-        await expect(page.locator(CITATION)).toHaveValue(typed);
+        await expect(page.locator(custom())).toHaveValue(typed);
         expect(await saved(TEXT)).toBe("From B");
         // The text gave way to B's, and the page says so.
         await expect(page.locator("#edit-conflict, #flash-error").first()).toBeVisible();
@@ -569,7 +625,7 @@ test.describe("a focused input across another editor's save", () => {
     test(`a drop just before the banner does not lose the conflict, at ${latency} ms`, async ({
       page,
     }) => {
-      await openPair(page);
+      await openPairWithCustom(page);
       line.hold("unsent_field", "validate");
       await typeOverRebuild(page);
       await expect(page.locator("#edit-conflict")).toHaveCount(0);
@@ -577,11 +633,11 @@ test.describe("a focused input across another editor's save", () => {
       // No answer from here on: one would give the field left B's text. What was
       // held goes with the line.
       line.slow(2000);
-      await page.locator(CITATION).click();
-      const typed = await typeThroughDrop(page, {latency, field: CITATION, meanwhile: async () => line.release()});
+      await page.locator(custom()).click();
+      const typed = await typeThroughDrop(page, {latency, meanwhile: async () => line.release()});
       await page.waitForTimeout(4000);
       line.slow(0);
-      await expect(page.locator(CITATION)).toHaveValue(typed);
+      await expect(page.locator(custom())).toHaveValue(typed);
       expect(await saved(TEXT)).toBe("From B");
       // The text gave way to B's, and the page says so.
       await expect(page.locator("#edit-conflict, #flash-error").first()).toBeVisible();

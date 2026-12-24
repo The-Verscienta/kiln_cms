@@ -317,6 +317,15 @@ rules above, so the *was not applied* message can appear here as well.
 
 ### When you take over a field
 
+A field someone else is in is read-only for you, with a ring around it and
+their name on it, until they leave it. That holds for the title, the excerpt,
+the SEO and URL fields, a rich-text block, and every text and number field of a
+block: a quote's citation, an image's alt text and caption, each question and
+answer of an FAQ, each caption of a gallery (#4025). Each field is held by
+itself, so two people can work in one block. Not held this way: a block's
+choices and checkboxes, custom fields, and the fields of a block inside a
+column.
+
 Clicking a field someone else is editing opens *Take over “…” from …?*. On a
 draft or a live document, what they had typed is saved first, and if you have
 no unsaved text of your own your editor then loads it. Your other unsaved work

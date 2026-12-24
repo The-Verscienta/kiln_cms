@@ -10628,6 +10628,8 @@ defmodule KilnCMSWeb.ContentEditorLive do
                       <.image_editor
                         :if={block_type_string(bf) == "image"}
                         bf={bf}
+                        locked_fields={@locked_fields}
+                        cursors={@cursors}
                         localization={@localization}
                         kind={@kind}
                       />
@@ -10660,12 +10662,31 @@ defmodule KilnCMSWeb.ContentEditorLive do
                             )}
                           </button>
                         </div>
-                        <.input
-                          field={bf[:title]}
-                          label={gettext("Title")}
-                          placeholder={bf[:filename].value}
-                        />
-                        <.input field={bf[:description]} label={gettext("Description")} />
+                        <.lockable_field
+                          name={bf[:title].name}
+                          locked_fields={@locked_fields}
+                          cursors={@cursors}
+                        >
+                          <.input
+                            field={bf[:title]}
+                            label={gettext("Title")}
+                            placeholder={bf[:filename].value}
+                            readonly={field_locked?(@locked_fields, bf[:title].name)}
+                            {field_attrs(bf[:title].name)}
+                          />
+                        </.lockable_field>
+                        <.lockable_field
+                          name={bf[:description].name}
+                          locked_fields={@locked_fields}
+                          cursors={@cursors}
+                        >
+                          <.input
+                            field={bf[:description]}
+                            label={gettext("Description")}
+                            readonly={field_locked?(@locked_fields, bf[:description].name)}
+                            {field_attrs(bf[:description].name)}
+                          />
+                        </.lockable_field>
                       </div>
                       <div :if={block_type_string(bf) == "fragment"} class="space-y-2">
                         <%!-- One `<select>`, because a reference is one choice.
@@ -10679,7 +10700,18 @@ defmodule KilnCMSWeb.ContentEditorLive do
                           prompt={gettext("Choose published content…")}
                           options={fragment_options_for(@fragment_options, bf)}
                         />
-                        <.input field={bf[:label]} label={gettext("Label (editor only)")} />
+                        <.lockable_field
+                          name={bf[:label].name}
+                          locked_fields={@locked_fields}
+                          cursors={@cursors}
+                        >
+                          <.input
+                            field={bf[:label]}
+                            label={gettext("Label (editor only)")}
+                            readonly={field_locked?(@locked_fields, bf[:label].name)}
+                            {field_attrs(bf[:label].name)}
+                          />
+                        </.lockable_field>
                         <p class="text-xs text-base-content/60">
                           {gettext(
                             "The target's blocks are inlined where this block sits. Editing the target updates every page that embeds it; an unpublished or restricted target renders nothing."
@@ -10689,16 +10721,25 @@ defmodule KilnCMSWeb.ContentEditorLive do
                       <.video_editor
                         :if={block_type_string(bf) == "video"}
                         bf={bf}
+                        locked_fields={@locked_fields}
+                        cursors={@cursors}
                         localization={@localization}
                         kind={@kind}
                       />
                       <.audio_editor
                         :if={block_type_string(bf) == "audio"}
                         bf={bf}
+                        locked_fields={@locked_fields}
+                        cursors={@cursors}
                         localization={@localization}
                         kind={@kind}
                       />
-                      <.gallery_editor :if={block_type_string(bf) == "gallery"} bf={bf} />
+                      <.gallery_editor
+                        :if={block_type_string(bf) == "gallery"}
+                        bf={bf}
+                        locked_fields={@locked_fields}
+                        cursors={@cursors}
+                      />
                       <.columns_editor
                         :if={block_type_string(bf) == "columns"}
                         bf={bf}
@@ -10727,8 +10768,17 @@ defmodule KilnCMSWeb.ContentEditorLive do
                           localization={@localization}
                           kind={@kind}
                         />
-                        <.item_rows_editor :if={row_editor_type?(block_type_string(bf))} bf={bf} />
-                        <.declared_rows_editor bf={bf} />
+                        <.item_rows_editor
+                          :if={row_editor_type?(block_type_string(bf))}
+                          bf={bf}
+                          locked_fields={@locked_fields}
+                          cursors={@cursors}
+                        />
+                        <.declared_rows_editor
+                          bf={bf}
+                          locked_fields={@locked_fields}
+                          cursors={@cursors}
+                        />
                       </div>
                       <%!-- Comments (#404) are rendered here, outside every
                           per-type branch above, so they apply to any block

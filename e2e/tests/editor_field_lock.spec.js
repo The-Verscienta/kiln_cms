@@ -19,6 +19,8 @@ const { controlLine } = require("./connection_line");
 
 const TITLE = 'input[name="form[title]"]';
 const SLUG = 'input[name="form[slug]"]';
+const CITATION = 'input[name="form[blocks][0][citation]"]';
+const TEXT = 'textarea[name="form[blocks][0][text]"]';
 const RICH = '[phx-hook="RichText"] .ProseMirror';
 // Longer than any test here: the server never sees the close.
 const UNNOTICED = 120_000;
@@ -54,6 +56,7 @@ test.describe("the lock of the field in use", () => {
   async function openPair(page, { block } = {}) {
     id = await newDraftPage(page);
     if (block) await addBlock(page, block);
+    if (block === "quote") await page.fill(TEXT, "Words");
     await page.fill(TITLE, "Before");
     await save(page);
     await page.reload();
@@ -141,6 +144,40 @@ test.describe("the lock of the field in use", () => {
 
     await page.locator(TITLE).click();
     await expect(theirs).toHaveCount(0);
+  });
+
+  // A block's second field, not only its first (#4025).
+  test("is a quote's citation's own, for one editor at a time", async ({ page }) => {
+    await openPair(page, { block: "quote" });
+    const mine = page.locator(CITATION);
+    const theirs = peer.page.locator(CITATION);
+    const badge = at => at.locator(CITATION).locator("xpath=ancestor::div[contains(@class,'ring-2')]//button");
+
+    await mine.click();
+    await expect(locked(peer.page, CITATION)).toHaveCount(1);
+    await expect(badge(peer.page)).toBeVisible();
+    // The quote itself is somebody else's to write.
+    await expect(locked(peer.page, TEXT)).toHaveCount(0);
+    await page.keyboard.type("By A");
+
+    // Refused to the keyboard, asked for with a click.
+    await theirs.focus();
+    await peer.page.keyboard.type("Not here");
+    await holdsAcross(peer.page, async () => (await theirs.inputValue()).includes("Not"), false);
+    await theirs.click();
+    await peer.page.locator("#takeover-confirm").click();
+    await expect(locked(peer.page, CITATION)).toHaveCount(0);
+    await expect(theirs).toHaveValue("By A");
+    await expect(theirs).toBeFocused();
+    await expect(locked(page, CITATION)).toHaveCount(1);
+    await expect(badge(page)).toBeVisible();
+
+    await peer.page.keyboard.press("End");
+    await peer.page.keyboard.type(", then B");
+    await theirs.blur();
+    await expect(locked(page, CITATION)).toHaveCount(0);
+    await expect(mine).toHaveValue("By A, then B");
+    await expect(page.locator("#edit-conflict")).toHaveCount(0);
   });
 
   test("stays the person's in Settings, whose panel stays open", async ({ page }) => {
