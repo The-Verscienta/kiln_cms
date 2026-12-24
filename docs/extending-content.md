@@ -723,6 +723,11 @@ A value sent in the same request is stored under the new type. A held working
 copy is treated the same way. The dropped values stay in version history, and
 restoring a version from before the move leaves them out again.
 
+The entry keeps its place in the content tree, and so do its children. A parent
+is meant to be of the same type, and nothing can be placed under an entry whose
+parent isn't. So move the entry, and each of its children, to a parent of its
+own type or to the top level.
+
 An editor with a `field_grants` list for either type needs
 `type_definition_id`, and every other field the request changes, in both
 types' lists ([granular-rbac.md](granular-rbac.md) → "per-field write grants").

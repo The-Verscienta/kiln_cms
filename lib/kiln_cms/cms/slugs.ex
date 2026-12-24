@@ -498,22 +498,31 @@ defmodule KilnCMS.CMS.Slugs do
   #
   # Both reads name the same org, so a tenant-less changeset cannot read the
   # live chain globally and the trashed one under the default org.
+  #
+  # The live read is NOT scoped to the entry's type, though a placement is
+  # (`Validations.ContentPlacement`, #3891): `ContentTree.chain/3` is not either,
+  # and an entry can end up under another type (it changed type where it sits).
+  # Scoping one of the two would give it a different path than its children get.
+  # They do differ once such a parent is TRASHED: the unauthorized trash read
+  # stays within the entry's type, and `chain/3` keeps that segment.
   defp ancestor(changeset, id) do
     org_id = KilnCMS.Accounts.org_id(changeset.to_tenant || changeset.tenant)
 
-    changeset.resource
-    |> Ash.Query.filter(id == ^id)
-    |> Ash.Query.select([:id, :parent_id, :slug])
-    |> Ash.read_one!(registry_opts(org_id))
-    |> case do
-      nil ->
+    opts =
+      Keyword.put(registry_opts(org_id), :query,
+        filter: [id: id],
+        select: [:id, :parent_id, :slug]
+      )
+
+    case ContentTypes.list_stored!(changeset.resource, opts) do
+      [] ->
         KilnCMS.CMS.ContentTree.trashed_row(changeset.resource, id,
           org_id: org_id,
           select: [:slug],
           type_definition_id: KilnCMS.CMS.ContentTree.type_definition_id(changeset)
         )
 
-      row ->
+      [row] ->
         row
     end
   end
