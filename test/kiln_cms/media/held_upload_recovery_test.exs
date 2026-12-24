@@ -221,7 +221,7 @@ defmodule KilnCMS.Media.HeldUploadRecoveryTest do
       # An upload made meanwhile lands in the bare mount point.
       held!(0)
       assert {0, log} = reap()
-      assert log =~ "as when its volume isn't mounted"
+      assert log =~ "Kiln has not confirmed yet"
 
       # The strip sees a missing file there. That isn't counted.
       Ash.Seed.update!(item, %{derive_attempts: 0})
@@ -275,14 +275,15 @@ defmodule KilnCMS.Media.HeldUploadRecoveryTest do
       item = held!(72, %{derive_attempts: 4})
       {:ok, _} = Oban.insert(Ingest.strip_job(item))
 
-      # The upload's own job is tried again; the sweep's fails, and isn't counted.
+      # The upload's own job is tried again, and isn't counted.
       {%{failure: 1}, log} = with_log(fn -> Oban.drain_queue(queue: :media) end)
-      assert log =~ "the public media directory is empty"
+      assert log =~ "the public media directory looks like the mount point"
       assert [%{state: "retryable"} = job] = KilnCMS.Repo.all(Oban.Job)
       Oban.cancel_job(job.id)
 
+      # Nor does the sweep ask, which would only lengthen the wait (#4021).
       for _run <- 1..3 do
-        assert %{discard: 1} = sweep_and_strip()
+        assert %{strips: 0, stores_skipped: 1} = sweep(now: later(48))
         assert %{quarantined: true, derive_attempts: 4} = reload(item)
         assert {0, _log} = reap()
       end
@@ -496,8 +497,9 @@ defmodule KilnCMS.Media.HeldUploadRecoveryTest do
   end
 
   describe "the reaper" do
-    test "takes an upload whose file is gone, without a failed strip" do
+    test "takes an upload whose file is gone, without a failed strip", ctx do
       item = held!(25)
+      mark_volume!(ctx)
       Storage.Local.delete_private(item.storage_key)
 
       assert {1, log} = reap()
@@ -510,6 +512,19 @@ defmodule KilnCMS.Media.HeldUploadRecoveryTest do
       Storage.Local.delete_private(item.storage_key)
       assert {0, ""} = reap()
       assert stored?(item)
+    end
+
+    # The directories are volumes, marked before any upload here.
+    defp mark_volume!(ctx) do
+      Application.put_env(:kiln_cms, KilnCMS.Storage.Local,
+        root: ctx.root,
+        private_root: ctx.private_root,
+        base_url: "/uploads",
+        on_volume?: fn _dir -> true end
+      )
+
+      :marked = KilnCMS.Storage.LocalVolume.establish(:private)
+      KilnCMS.Repo.query!("UPDATE storage_markers SET updated_at = $1", [hours_ago(1000)])
     end
 
     # What S3 says without `s3:ListBucket`, and a proxy whose backend is down.
@@ -568,7 +583,7 @@ defmodule KilnCMS.Media.HeldUploadRecoveryTest do
       assert log =~ "Keeping 1 quarantined upload(s)"
       assert stored?(bad)
 
-      for _ <- 1..3, do: held!(72, %{derive_attempts: 5})
+      for _ <- 1..12, do: held!(72, %{derive_attempts: 5})
       {:ok, probes} = Agent.start_link(fn -> 0 end)
 
       down = fn _key ->
@@ -578,8 +593,9 @@ defmodule KilnCMS.Media.HeldUploadRecoveryTest do
 
       HookedStorage.install(%{fetch_private_range: {:before, down}})
       assert {0, log} = reap()
-      assert log =~ "Keeping 4 quarantined upload(s)"
-      assert Agent.get(probes, & &1) == 2
+      assert log =~ "Keeping 13 quarantined upload(s)"
+      # One chunk, not all of them.
+      assert Agent.get(probes, & &1) == 10
     end
 
     test "says so when a strip's job was left running by a node that died" do
@@ -643,10 +659,10 @@ defmodule KilnCMS.Media.HeldUploadRecoveryTest do
       assert {:ok, "not really a video"} = Storage.fetch(item.storage_key)
     end
 
-    test "waits half the time from upload to last attempt, up to a day" do
-      # Attempted an hour after the upload, then ten days after it.
+    test "waits half the time from upload to last attempt, up to a week" do
+      # Attempted an hour after the upload, then 24 days after it.
       early = held!(10, %{derive_attempted_at: hours_ago(9)})
-      late = held!(24 * 11, %{derive_attempted_at: hours_ago(24)})
+      late = held!(24 * 31, %{derive_attempted_at: hours_ago(24 * 7)})
 
       due = fn at ->
         {:ok, rows} =

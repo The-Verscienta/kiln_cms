@@ -8,16 +8,19 @@ defmodule KilnCMS.Media.QuarantineReaper do
   unservable, and a private blob nobody will ever promote. This removes a held
   upload older than `max_age_hours/0`, and only when one of these is true:
 
-    * **its file is gone**: the store is there and says it doesn't have it.
-      The Local adapter's directory must also hold a file older than the
-      upload: one written to while its volume was away holds only newer ones;
+    * **its file is gone**: the store is there and says it doesn't have it, and
+      it is the store Kiln put it in: its marker is there, and was recorded
+      before the upload (`KilnCMS.Storage.Marker`, #4021). The release's own
+      private directory has no marker; it must hold a file older than the
+      upload;
     * **its strip keeps failing**: `max_failed_strips/0` strips that
       `KilnCMS.Media.DeriveSweepWorker` asked for failed although the stores
       answered, and none is waiting or running.
 
   Age alone removes nothing. An upload whose store doesn't answer waits,
   however long; so does one whose store won't say whether the file is there (a
-  `403`, a bare `404`), and one that hasn't failed often enough yet. Each run
+  `403`, a bare `404`), one whose store may be another than the one it was put
+  in, and one that hasn't failed often enough yet. Each run
   logs how many it kept in each store, and why. An upload that waited out an
   outage is tried again first, whichever of this job and the sweep runs first
   once the store is back: an attempt lost to a store is not counted, so its
@@ -43,17 +46,20 @@ defmodule KilnCMS.Media.QuarantineReaper do
   schedule off (`KILN_MEDIA_DERIVE_SWEEP_CRON=false`) no strip is tried again
   or counted, so only uploads whose file is gone are removed.
 
+  On the `:media_maintenance` queue, so that a long run holds no `:media` slot,
+  which uploads need. A store's uploads are asked about 10 at a time.
+
   One cross-org read (`CMS.list_expired_quarantined_media`, a `multitenancy
   :bypass` action — a tenant-less read of the primary action is refused under
   strict tenancy), then each row is purged under its own tenant. Both run as
   `KilnCMS.Media.system/0` (#1659), which may purge an item only while it is
   quarantined, through `:purge_quarantined` (#2610).
   """
-  use Oban.Worker, queue: :media, max_attempts: 1, unique: [period: 3_000]
+  use Oban.Worker, queue: :media_maintenance, max_attempts: 1, unique: [period: 3_000]
 
   alias KilnCMS.{CMS, Media, Storage}
   alias KilnCMS.Media.{AVStripWorker, StoreProbe, VariantFiles}
-  alias KilnCMS.Storage.Local
+  alias KilnCMS.Storage.{Local, Marker}
 
   import Ecto.Query, only: [from: 2]
 
@@ -61,6 +67,8 @@ defmodule KilnCMS.Media.QuarantineReaper do
 
   @max_age_hours 24
   @max_failed_strips 5
+  # How many uploads of one store are asked about at the same time.
+  @chunk 10
 
   # How far past the strip's longest timeout a running strip still holds off
   # the reaper: the same margin `AVStripWorker` keeps inside Lifeline's
@@ -85,6 +93,11 @@ defmodule KilnCMS.Media.QuarantineReaper do
   @spec running_window_ms() :: pos_integer()
   def running_window_ms, do: AVStripWorker.max_timeout_ms() + @running_margin_ms
 
+  # A run cut off between a purge and the delete of its files would leave them
+  # behind, so this is far past any run: 2,000 uploads that all time out.
+  @impl Oban.Worker
+  def timeout(_job), do: :timer.minutes(45)
+
   @impl Oban.Worker
   def perform(_job) do
     {:ok, run()}
@@ -103,43 +116,81 @@ defmodule KilnCMS.Media.QuarantineReaper do
     cutoff
     |> CMS.list_expired_quarantined_media!(actor: Media.system(), authorize_with: :error)
     |> Enum.group_by(&StoreProbe.store_of/1)
-    |> Enum.map(fn {_store, items} -> reap_store(items, 0, %{}, _away = 0) end)
+    |> Enum.map(fn {_store, items} -> reap_store(items) end)
     |> Enum.sum()
   end
 
-  # One store's items, one at a time. Two in a row that find the store away end
-  # them: the rest are behind the same store, and each would cost a timeout. Not
-  # the first, which may be about that one file (a Local file Kiln may not read).
-  # `kept` is reason => ids, for one line each: nothing is held without a word.
-  defp reap_store([item | rest] = items, reaped, kept, away) do
-    case decide(item) do
+  # One store's items. Two in a row that find the store away end them: the rest
+  # are behind the same store. Not the first, which may be about that one file
+  # (a Local file Kiln may not read). `kept` is reason => ids, for one line
+  # each: nothing is held without a word.
+  defp reap_store([first | _] = items) do
+    done =
+      items
+      |> Enum.chunk_every(@chunk)
+      |> Enum.reduce_while(
+        %{reaped: 0, kept: %{}, away: 0, left: items, confirmed: nil},
+        &reap_chunk/2
+      )
+
+    log_kept(first, done.kept)
+    done.reaped
+  end
+
+  # Asked about together, then decided one at a time. An answer may be some
+  # seconds old by then, so whatever could have changed meanwhile (the strip,
+  # its count, the row) is read again before anything goes.
+  defp reap_chunk(chunk, acc) do
+    verdicts = probe(chunk)
+
+    Enum.reduce_while(chunk, {:cont, acc}, fn item, {:cont, acc} ->
+      acc = confirm(acc, item, verdicts[item.id])
+
+      case acc |> settle(item, decide(item, verdicts[item.id], acc.confirmed)) do
+        %{away: 2} = acc -> {:halt, {:halt, %{acc | kept: keep_rest(acc)}}}
+        acc -> {:cont, {:cont, acc}}
+      end
+    end)
+  end
+
+  # A row that names no file has none to ask about, and one whose strip runs
+  # now is left alone.
+  defp probe(chunk) do
+    {asked, not_asked} =
+      Enum.split_with(chunk, &(not is_nil(&1.storage_key) and not strip_running?(&1)))
+
+    Map.merge(
+      Map.new(not_asked, &{&1.id, :not_asked}),
+      Map.new(StoreProbe.check(asked), fn {item, verdict} -> {item.id, verdict} end)
+    )
+  end
+
+  # Whether this is the store Kiln knows: asked once for a store and run, when
+  # its first file reads as gone.
+  defp confirm(%{confirmed: nil} = acc, item, :gone), do: %{acc | confirmed: Marker.confirm(item)}
+  defp confirm(acc, _item, _verdict), do: acc
+
+  defp settle(%{left: [_item | left]} = acc, item, decision) do
+    acc = %{acc | left: left}
+
+    case decision do
       {:reap, why} ->
-        next(items, rest, reaped + if(reap(item, why), do: 1, else: 0), kept)
+        %{acc | away: 0, reaped: acc.reaped + if(reap(item, why), do: 1, else: 0)}
 
       :moved_on ->
-        next(items, rest, reaped, kept)
+        %{acc | away: 0}
 
       {:keep, why} ->
-        next(items, rest, reaped, keep(kept, why, [item]))
+        %{acc | away: 0, kept: keep(acc.kept, why, [item])}
 
       {:unreachable, reason} ->
         why = "it did not answer (#{reason}); their metadata strip is tried again once it does"
-
-        if away == 1 or rest == [] do
-          log_kept(item, keep(kept, why, items))
-          reaped
-        else
-          reap_store(rest, reaped, keep(kept, why, [item]), away + 1)
-        end
+        Map.merge(acc, %{away: acc.away + 1, why_away: why, kept: keep(acc.kept, why, [item])})
     end
   end
 
-  defp next([item | _], [], reaped, kept) do
-    log_kept(item, kept)
-    reaped
-  end
-
-  defp next(_items, rest, reaped, kept), do: reap_store(rest, reaped, kept, 0)
+  defp keep_rest(%{left: []} = acc), do: acc.kept
+  defp keep_rest(acc), do: keep(acc.kept, acc.why_away, acc.left)
 
   defp keep(kept, why, items) do
     ids = Enum.map(items, & &1.id)
@@ -159,47 +210,56 @@ defmodule KilnCMS.Media.QuarantineReaper do
 
   # A row that names no file has none to lose: a scrubbed clone's
   # (`KilnCMS.Staging.Scrub`).
-  defp decide(%{storage_key: nil}), do: {:reap, "it names no file"}
+  defp decide(%{storage_key: nil}, _verdict, _confirmed), do: {:reap, "it names no file"}
 
-  defp decide(item) do
-    if strip_running?(item) do
-      log_running(item)
-      {:keep, "their metadata strip is queued or running"}
-    else
-      [{_item, verdict}] = StoreProbe.check([item])
-      decide(item, verdict)
-    end
+  defp decide(item, :not_asked, _confirmed) do
+    log_running(item)
+    {:keep, "their metadata strip is queued or running"}
   end
 
-  defp decide(item, :gone) do
-    cond do
-      # A strip that finished since the scan deletes the private file itself.
-      is_nil(failed_strips(item)) ->
-        :moved_on
-
-      on_local?(item) and not Local.holds_file_from_before?(:private, item.inserted_at) ->
-        {:keep,
-         "the private directory doesn't hold their files, nor any older one, as when its " <>
-           "volume isn't mounted"}
-
-      true ->
-        {:reap, "its file is gone from #{store(item)}"}
-    end
+  defp decide(item, :gone, confirmed) do
+    # A strip that finished since the scan deletes the private file itself.
+    if is_nil(failed_strips(item)), do: :moved_on, else: decide_gone(item, confirmed)
   end
 
   # Present, then: only a strip that keeps failing removes it. The count is
   # read after the check for a job, never taken from the scan: a job that ended
   # in between may have taken its own back (`AVStripWorker`).
-  defp decide(item, :present) do
+  defp decide(item, :present, _confirmed) do
     if strip_waiting?(item),
       do: {:keep, "their metadata strip is queued or running"},
       else: decide_by_failures(item, failed_strips(item))
   end
 
-  defp decide(_item, {:unsure, reason}),
+  defp decide(_item, {:unsure, reason}, _confirmed),
     do: {:keep, "the store would not say whether their files are there (#{reason})"}
 
-  defp decide(_item, {:unreachable, _reason} = verdict), do: verdict
+  defp decide(_item, {:unreachable, _reason} = verdict, _confirmed), do: verdict
+
+  # Gone from the store Kiln knows, if it was put there: an upload from before
+  # the marker may be in the store that was set then.
+  defp decide_gone(item, {:ok, since}) do
+    if DateTime.compare(item.inserted_at, since) == :gt do
+      {:reap, "its file is gone from #{store(item)}"}
+    else
+      {:keep,
+       "their files are not there, but they were uploaded before Kiln marked this store, so " <>
+         "they may be in another one. If they are gone for good, delete the items by hand"}
+    end
+  end
+
+  # The release's own directory (`KilnCMS.Storage.LocalVolume`).
+  defp decide_gone(item, :no_marker) do
+    if Local.holds_file_from_before?(:private, item.inserted_at) do
+      {:reap, "its file is gone from #{store(item)}"}
+    else
+      {:keep,
+       "the private directory doesn't hold their files, nor any older one, as when its " <>
+         "volume isn't mounted"}
+    end
+  end
+
+  defp decide_gone(_item, {:unsure, why}), do: {:keep, why}
 
   defp decide_by_failures(_item, nil), do: :moved_on
 
@@ -211,8 +271,6 @@ defmodule KilnCMS.Media.QuarantineReaper do
       do: {:keep, "their metadata strip was cut off, and its job is still marked running"},
       else: {:keep, "their metadata strip has not failed #{@max_failed_strips} times yet"}
   end
-
-  defp on_local?(item), do: is_nil(item.storage_profile_id) and Storage.adapter() == Local
 
   defp failed_strips(item) do
     case CMS.get_media_item(item.id,
