@@ -111,16 +111,56 @@ defmodule KilnCMS.Media.HeldUploadRecoveryTest do
     drain()
   end
 
-  # Free space reads as zero, so every strip fails with the file in hand.
+  # Free space reads as zero, so every strip stops with the file in hand.
   defp no_temp_space do
+    header = "Filesystem 1024-blocks Used Available Capacity Mounted"
+    stub_bin([{"ffmpeg", "exit 1"}, {"df", "echo '#{header}'; echo 'disk 1 1 0 100% /'"}])
+  end
+
+  # The sweep asks, and the strip's process is killed while ffmpeg runs, as a
+  # job's timeout or a dying node does.
+  defp sweep_and_kill_strip(tmp) do
+    assert %{strips: 1} = sweep(now: later(48))
+    assert [%Oban.Job{} = job] = strips()
+    started = Path.join(tmp, "started")
+    File.rm(started)
+
+    {pid, ref} = spawn_monitor(fn -> AVStripWorker.perform(job) end)
+    wait_for(fn -> File.exists?(started) end)
+    Process.exit(pid, :kill)
+    assert_receive {:DOWN, ^ref, :process, ^pid, :killed}
+    Oban.cancel_job(job.id)
+  end
+
+  defp wait_for(done?, tries \\ 500) do
+    cond do
+      done?.() -> :ok
+      tries == 0 -> flunk("ffmpeg never started")
+      true -> Process.sleep(20) && wait_for(done?, tries - 1)
+    end
+  end
+
+  # An ffmpeg that never ends. Its temp directory is the test's own: a killed
+  # strip leaves its download there.
+  defp hanging_ffmpeg do
+    tmp = tmp_dir("tmp")
+    before = System.get_env("TMPDIR")
+    System.put_env("TMPDIR", tmp)
+
+    on_exit(fn ->
+      if before, do: System.put_env("TMPDIR", before), else: System.delete_env("TMPDIR")
+      File.rm_rf!(tmp)
+    end)
+
+    stub_bin([{"ffmpeg", "touch '#{tmp}/started'; exec sleep 60"}])
+    tmp
+  end
+
+  defp stub_bin(programs) do
     bin = tmp_dir("bin")
     path = System.fetch_env!("PATH")
-    header = "Filesystem 1024-blocks Used Available Capacity Mounted"
 
-    for {name, body} <- [
-          {"ffmpeg", "exit 1"},
-          {"df", "echo '#{header}'; echo 'disk 1 1 0 100% /'"}
-        ] do
+    for {name, body} <- programs do
       File.write!(Path.join(bin, name), "#!/bin/sh\n#{body}\n")
       File.chmod!(Path.join(bin, name), 0o755)
     end
@@ -207,13 +247,13 @@ defmodule KilnCMS.Media.HeldUploadRecoveryTest do
   end
 
   describe "what counts as a failed strip" do
-    test "five that had the file; then the reaper takes it, and not before" do
-      no_temp_space()
+    test "five killed while ffmpeg ran; then the reaper takes it, and not before" do
       item = held!(72)
+      tmp = hanging_ffmpeg()
 
       for n <- 1..5 do
         assert {0, _log} = reap()
-        assert %{discard: 1} = sweep_and_strip()
+        sweep_and_kill_strip(tmp)
         assert reload(item).derive_attempts == n
       end
 
@@ -224,11 +264,30 @@ defmodule KilnCMS.Media.HeldUploadRecoveryTest do
     end
 
     test "not the upload's own job" do
-      no_temp_space()
       item = held!(72)
       {:ok, _} = Oban.insert(Ingest.strip_job(item))
-      assert %{failure: 1} = drain()
+      tmp = hanging_ffmpeg()
+      assert [job] = strips()
+
+      {pid, ref} = spawn_monitor(fn -> AVStripWorker.perform(job) end)
+      wait_for(fn -> File.exists?(Path.join(tmp, "started")) end)
       assert reload(item).derive_attempts == 0
+      Process.exit(pid, :kill)
+      assert_receive {:DOWN, ^ref, :process, ^pid, :killed}
+    end
+
+    test "not one that found the temp disk full, however often" do
+      no_temp_space()
+      item = held!(72, %{derive_attempts: 4})
+
+      for _run <- 1..6 do
+        assert %{discard: 1} = sweep_and_strip()
+        assert %{quarantined: true, derive_attempts: 4} = reload(item)
+        assert {0, log} = reap()
+        assert log =~ "has not failed 5 times yet"
+      end
+
+      assert file?(item)
     end
 
     test "not a private read that fails, raises or finds nothing" do

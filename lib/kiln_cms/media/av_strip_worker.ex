@@ -78,8 +78,8 @@ defmodule KilnCMS.Media.AVStripWorker do
   it: from when the whole file has been read until its copy goes to public
   storage. A transfer that fails, raises, hangs until the job's timeout or is
   cut off by a restart is never in the count, nor is a strip whose download
-  left it too little of the job's time. A remux that fails or is killed
-  with its node is.
+  left it too little of the job's time, nor one that found the temp disk full.
+  A remux that hits ffmpeg's time limit or is killed with its node is.
 
   Everything an Oban retry could double is idempotent: promotion is a `store`
   to a key that either has the stripped copy or nothing; release is a flag;
@@ -195,8 +195,9 @@ defmodule KilnCMS.Media.AVStripWorker do
   defp count(item, args, tenant),
     do: write_count(item, args, tenant, &CMS.count_media_strip_attempt/3)
 
-  # And out of it again, before anything is sent to public storage. A failure
-  # fails the job before that: the release would need the database too.
+  # And out of it again: before anything is sent to public storage, or when the
+  # temp disk was full. A failure fails the job before that: the release would
+  # need the database too.
   defp excuse(item, args, tenant),
     do: write_count(item, args, tenant, &CMS.excuse_media_strip_attempt/3)
 
@@ -269,16 +270,25 @@ defmodule KilnCMS.Media.AVStripWorker do
           rm(stripped)
         end
 
-      {:error, transient} when transient in [:insufficient_space, :timeout] ->
-        Logger.warning(
-          "Deferred metadata strip for media #{item.id} hit #{inspect(transient)}; will retry."
-        )
+      # A full temp disk is the host's, whatever the file: out of the count.
+      {:error, :insufficient_space} ->
+        log_transient(item, :insufficient_space)
 
-        {:error, transient}
+        with {:ok, _item} <- excuse(item, args, tenant), do: {:error, :insufficient_space}
+
+      {:error, :timeout} ->
+        log_transient(item, :timeout)
+        {:error, :timeout}
 
       {:error, reason} ->
         promote_unstripped_or_refuse(item, key, original, reason, args, tenant)
     end
+  end
+
+  defp log_transient(item, reason) do
+    Logger.warning(
+      "Deferred metadata strip for media #{item.id} hit #{inspect(reason)}; will retry."
+    )
   end
 
   defp promote_stripped(item, key, stripped, args, tenant) do

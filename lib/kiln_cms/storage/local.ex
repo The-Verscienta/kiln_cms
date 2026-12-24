@@ -168,7 +168,8 @@ defmodule KilnCMS.Storage.Local do
   `holds_files?/1` is fooled by a mount point that was written to while its
   volume was away. Those files are newer than an upload from before the
   outage, so this isn't, for a caller about to delete that upload's row
-  (`KilnCMS.Media.QuarantineReaper`).
+  (`KilnCMS.Media.QuarantineReaper`). Older files under the mount point do
+  fool it: an operator has to keep that directory empty.
   """
   @spec holds_file_from_before?(:public | :private, DateTime.t()) :: boolean()
   def holds_file_from_before?(copy, time) do
