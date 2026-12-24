@@ -63,6 +63,13 @@ defmodule KilnCMS.Notifications.WorkflowMailWorker do
   event happened. Upgrading from a release before 1.11 means stepping through
   one that reads both shapes first (`docs/releasing.md`, "Rolling back past
   workflow and task mail jobs that carry ids").
+
+  ## How much it says
+
+  All of the above holds in both modes of
+  `KilnCMS.Notifications.MailContents`. Under `:minimal` the mail that is then
+  sent is that module's: no title, name, excerpt, event or link to the
+  document. It is asked when the job runs, so queued mail follows the setting.
   """
   use Oban.Worker, queue: :mail, max_attempts: 8
   use KilnCMSWeb, :verified_routes
@@ -78,6 +85,7 @@ defmodule KilnCMS.Notifications.WorkflowMailWorker do
   alias KilnCMS.Mail
   alias KilnCMS.Notifications
   alias KilnCMS.Notifications.Link
+  alias KilnCMS.Notifications.MailContents
 
   @templates %{
     "submitted_for_review" => %{
@@ -161,14 +169,10 @@ defmodule KilnCMS.Notifications.WorkflowMailWorker do
              comment: comment
            }),
          :ok <- not_suppressed(to_string(user.email), tenant) do
-      args
-      |> Map.merge(%{
-        "to" => to_string(user.email),
-        "title" => content.title,
-        "actor_name" => Notifications.actor_name_now(args["actor_id"]),
-        "excerpt" => comment && Notifications.snippet(comment.body)
-      })
-      |> deliver(job)
+      case MailContents.mode() do
+        :minimal -> deliver_minimal(user, tenant, job)
+        :full -> deliver_full(args, user, content, comment, job)
+      end
     else
       {:skip, reason} -> skip(job, reason)
       {:error, error} -> {:error, error}
@@ -201,8 +205,26 @@ defmodule KilnCMS.Notifications.WorkflowMailWorker do
     :ok
   end
 
-  defp deliver(args, %Oban.Job{id: id}) do
+  # Given neither the content nor the comment, so it can't quote them. The
+  # Message-ID is a header a relay reads, so it doesn't say which kind of mail
+  # this is either: `TaskMailWorker` uses the same prefix.
+  defp deliver_minimal(user, tenant, %Oban.Job{id: id}) do
+    with {:ok, email} <- MailContents.minimal_email(tenant, :inbox) do
+      email
+      |> addressed(to_string(user.email))
+      |> Mail.ensure_message_id("notification-#{id}")
+      |> Mail.deliver_for_worker(org_id: tenant)
+    end
+  end
+
+  defp deliver_full(args, user, content, comment, %Oban.Job{id: id}) do
     args
+    |> Map.merge(%{
+      "to" => to_string(user.email),
+      "title" => content.title,
+      "actor_name" => Notifications.actor_name_now(args["actor_id"]),
+      "excerpt" => comment && Notifications.snippet(comment.body)
+    })
     |> build_email()
     # This worker builds its email at perform time (not via Mail.enqueue!), so
     # stamp a domain-correct Message-ID here too — keyed on the job id so all
@@ -305,7 +327,8 @@ defmodule KilnCMS.Notifications.WorkflowMailWorker do
       url: editor_url(kind, id, args["block_id"])
     }
 
-    base(to)
+    new()
+    |> addressed(to)
     |> subject(Tokens.expand(template.subject, plain_definitions(), context))
     |> html_body(Tokens.expand(template.body, html_definitions(), context))
   end
@@ -353,8 +376,8 @@ defmodule KilnCMS.Notifications.WorkflowMailWorker do
     ]
   end
 
-  defp base(to) do
-    new()
+  defp addressed(email, to) do
+    email
     |> from(Application.fetch_env!(:kiln_cms, :email_from))
     |> to(to)
   end

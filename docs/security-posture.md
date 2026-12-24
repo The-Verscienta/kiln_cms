@@ -577,14 +577,18 @@ server whether it offers `X25519MLKEM768`. A Postgres refusal shows only as
 a connection error in the log, so check Postgres before you switch. Webhooks
 and backups also refuse a plain `http://` URL.
 
-The profile also changes two defaults. Under `pq_required`, a form's
+The profile also changes three defaults. Under `pq_required`, a form's
 notification mail holds only a link to its entries instead of the submitted
 answers, unless that form is set to **The submitted answers** (#3826). Check
 who receives each form's mail before you switch: only an administrator of the
 site can open the link
 ([Choose what the notification contains](forms.md#choose-what-the-notification-contains)).
-And push notifications say only that something is new, unless
+Push notifications say only that something is new, unless
 `KILN_PUSH_PAYLOAD=full` ([Web Push](environment-variables.md#web-push-notifications-628), #3825).
+And mail about reviews, publishing, comments and tasks holds only a link to
+Kiln, with no title, name or comment, unless `KILN_WORKFLOW_MAIL_CONTENTS=full`
+([What workflow and task mail says](environment-variables.md#what-workflow-and-task-mail-says)).
+Automation rules' email isn't covered: it can still hold a title.
 
 Some links stay on the default profile, because Kiln can't expect their
 servers to support the hybrid:
