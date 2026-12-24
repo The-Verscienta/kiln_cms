@@ -6048,6 +6048,7 @@ is on the run's log:
 | "Retention on NAS skipped: another SFTP backup destination uses a folder inside or around this one's; the app can't tell whether it is the same server until both trust host keys of the same type that differ, and each has passed a Test of its trusted key since the later of the two was trusted, and since either last refused a contact; nothing was deleted" | Another SFTP destination's path is inside or around this one's, on any host, port or login ([Retention on an SFTP server](#retention-on-an-sftp-server)). If they are different servers, press **Test** on both ([Let two SFTP destinations on different servers both prune](#let-two-sftp-destinations-on-different-servers-both-prune)); otherwise give the two folders side by side, or untick retention on both. |
 | "Retention on Cloud skipped: another WebDAV backup destination uses a folder inside or around this one's on another host, port or account; the app can't tell whether it is the same server; nothing was deleted" | Another WebDAV destination's folder is inside or around this one's, on any host, port or username ([Retention on a WebDAV server](#retention-on-a-webdav-server)). Give the two folders side by side, or untick retention on both. No Test lifts it. |
 | "Retention on Store skipped: another plugin's backup destination, or one of this kind whose location can't be told, may write to the same place; the app can't compare them; nothing was deleted" | A plugin's destination whose plugin tells where it writes, while a destination of another plugin's kind (enabled or not, its plugin installed or not) or one of its own kind that can't tell is stored ([A plugin's destination](#retention-on-a-plugins-destination)). Delete the other destination if it is no longer used, or untick retention on this one. |
+| "Retention on Store skipped: its plugin didn't say in time where it writes; the next backup asks again; nothing was deleted" | The destination's plugin was asked where the destination writes and didn't answer within a second, so Kiln can't tell whether another one overlaps it. Nothing to do if it clears on the next backup. If it stays, the plugin blocks: update it or tell its author, or untick retention on this destination. |
 | "Retention on NAS skipped: can't confirm it doesn't overlap BACKUP_RCLONE_REMOTE; nothing was deleted" | A plugin's destination, whose location Kiln can't compare, or an S3, SFTP or WebDAV destination, which can't be compared with an rclone remote, while `BACKUP_RCLONE_REMOTE` is set ([Retention on an S3 bucket](#retention-on-an-s3-bucket), [Retention on an SFTP server](#retention-on-an-sftp-server), [Retention on a WebDAV server](#retention-on-a-webdav-server)). Untick retention on it and prune it yourself, or unset the env remote. |
 | "Retention on NAS skipped: couldn't list the destination (…); nothing was deleted" | The listing failed, or took longer than 10 minutes ("… timed out after 10 min"). Nothing is deleted on a guess. |
 | "Retention on NAS removed … , then stopped: couldn't delete … (…)" | A delete failed, or took longer than 60 seconds; the pass stopped there. The next backup tries again. A delete stopped at its time limit may still have removed that file at the store: the next pass no longer lists it, so nothing is lost. |
@@ -6175,6 +6176,8 @@ When saving (the form shows the message under the field, or above the form):
 | "this is, contains or is inside another destination; choose a place of its own" | It overlaps `BACKUP_RCLONE_REMOTE` or a stored destination. |
 | "at most 8 destinations can be enabled" | Disable or delete one first, or save this one unticked. |
 | "where a destination writes can't be changed; add a new destination instead" | A change to the location sent from outside the form. |
+| "with these settings the plugin can't tell where the destination writes, so Kiln can't check that it stays in the same place; add a new destination instead" | Your edit to a plugin's destination took away what its plugin needs to say where it writes ([A plugin's destination](#retention-on-a-plugins-destination)). Undo that change, or add a new destination. |
+| "the plugin didn't say in time where its destinations write; nothing was saved, try again" | The plugin didn't answer within a second, so Kiln couldn't check that the destination stays where it is and overlaps no other. Save again. If it stays, the plugin blocks: update it or tell its author. |
 | "the stored credentials can't be decrypted (was SECRET_KEY_BASE changed?); enter them again" | Enter every secret field again ([above](#keep-destination-credentials-outside-kiln)). |
 | "the other backup destinations couldn't be read; try again" | The checks for the cap and overlaps couldn't read the list. Nothing was saved. |
 | "This destination was changed since you opened it, so nothing was saved. …" | Someone saved it after you clicked **Edit** ([above](#send-backups-to-several-destinations)). Cancel, edit it again, and redo your change. |
@@ -6398,9 +6401,10 @@ A plugin's destination prunes as any other does, with these limits:
     kind can't be saved;
   - an edit can't move a destination: the Save says "where a destination
     writes can't be changed; add a new destination instead". A destination
-    saved before the plugin was upgraded is held from its first edit. Only
-    an edit to settings from which the plugin can't tell where it writes
-    gets through;
+    saved before the plugin was upgraded is held from its first edit. An
+    edit to settings from which the plugin can't tell where it writes is
+    refused too. Only a destination whose saved settings already don't tell
+    can be edited freely;
   - retention is skipped while another destination of the kind overlaps
     it, and also while a destination of **another plugin's** kind is
     stored, enabled or not, and whether or not its plugin is still

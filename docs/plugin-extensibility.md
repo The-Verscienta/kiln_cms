@@ -849,13 +849,18 @@ today** on a site with two plugins' destinations: without it, your
 destinations are pruned whenever `BACKUP_RCLONE_REMOTE` is unset. Kiln's own
 destinations never block yours, nor yours theirs.
 
-`location/1` gets the settings only (`config.secrets` is empty) and runs in
-Kiln's own process, on saves, on the Destinations tab and before each
-prune, so keep it pure: no network, no disk, never a secret in the answer.
+`location/1` gets the settings only (`config.secrets` is empty) and is asked
+on saves, on the Destinations tab and before each prune, so keep it pure: no
+network, no disk, never a secret in the answer. Kiln asks all the stored
+destinations at once, each in a process of its own, and waits one second for
+the lot (#3864). An answer that doesn't come in time is not `:unknown`: the
+destination, and any other plugin's destination beside it, isn't pruned on
+that pass, and a save that needs the answer is refused.
 A raise, a throw, an exit or an answer of another shape counts as
-`:unknown`, and an edit is let through when either side is `:unknown`, so
-answer `:unknown` only when the settings really don't say where the
-destination writes: an edit to such settings can move it. The
+`:unknown`. While the stored settings answer `:unknown`, any edit is let
+through and can move the destination, so answer `:unknown` only when the
+settings really don't say where it writes. An edit from settings that tell to
+ones that answer `:unknown` is refused (#3864). The
 key Kiln records sends under stays a fingerprint of the settings, so adding
 or changing `location/1` in an upgrade never makes Kiln send a backup
 again.
