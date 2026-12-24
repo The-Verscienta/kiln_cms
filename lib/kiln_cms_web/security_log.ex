@@ -520,6 +520,7 @@ defmodule KilnCMSWeb.SecurityLog do
   def metadata_key_label("components"), do: gettext("Components")
   def metadata_key_label("count"), do: gettext("Count")
   def metadata_key_label("created"), do: gettext("Created")
+  def metadata_key_label("custom_role"), do: gettext("Custom role")
   def metadata_key_label("data_loss"), do: gettext("Data loss confirmed")
   def metadata_key_label("days"), do: gettext("Days")
   def metadata_key_label("deleted"), do: gettext("Deleted")
@@ -685,6 +686,9 @@ defmodule KilnCMSWeb.SecurityLog do
 
   def metadata_value_label(:role_field_grants_changed, "change", "deleted"),
     do: gettext("role deleted")
+
+  def metadata_value_label(:invitation_accepted, "custom_role", "not_applied"),
+    do: gettext("not applied")
 
   def metadata_value_label(_type, "level", "site"), do: gettext("this site")
   def metadata_value_label(_type, "level", "platform"), do: gettext("platform")

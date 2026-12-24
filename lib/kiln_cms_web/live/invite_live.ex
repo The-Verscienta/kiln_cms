@@ -240,11 +240,14 @@ defmodule KilnCMSWeb.InviteLive do
   # membership needs saying differently there.
   defp accepted(%{outcome: :raised, role: role}, site), do: raised(role, site)
 
-  defp accepted(%{outcome: :already_member, role: role}, site),
+  defp accepted(%{outcome: :already_member, role: role} = accepted, site),
     do:
-      gettext("You're already a member of %{site} as %{tier}; nothing changed.",
-        site: site,
-        tier: tier(role)
+      with_dropped_role(
+        gettext("You're already a member of %{site} as %{tier}; nothing changed.",
+          site: site,
+          tier: tier(role)
+        ),
+        accepted
       )
 
   defp accepted(_joined, site),
@@ -268,16 +271,31 @@ defmodule KilnCMSWeb.InviteLive do
   defp password_outcome(%{outcome: :raised, role: role}, socket),
     do: raised(role, socket.assigns.site_name)
 
-  defp password_outcome(%{outcome: :already_member, role: role}, socket),
+  defp password_outcome(%{outcome: :already_member, role: role} = accepted, socket),
     do:
-      gettext(
-        "Your account is ready. You were already a member of %{site} as %{tier}, and that is unchanged.",
-        site: socket.assigns.site_name,
-        tier: tier(role)
+      with_dropped_role(
+        gettext(
+          "Your account is ready. You were already a member of %{site} as %{tier}, and that is unchanged.",
+          site: socket.assigns.site_name,
+          tier: tier(role)
+        ),
+        accepted
       )
 
   defp password_outcome(_joined, socket),
     do: gettext("Your account is ready — sign in to %{site}.", site: socket.assigns.site_name)
+
+  # The invitation's custom role is not applied to someone it changed nothing
+  # for (#3180). The role's name is left out: it is the site's own label.
+  defp with_dropped_role(message, %{custom_role_dropped?: true}),
+    do:
+      message <>
+        " " <>
+        gettext(
+          "The invitation also named a custom role, which was not applied; ask the administrator who invited you if you need it."
+        )
+
+  defp with_dropped_role(message, _accepted), do: message
 
   defp raised(role, site),
     do:

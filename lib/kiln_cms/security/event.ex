@@ -282,8 +282,10 @@ defmodule KilnCMS.Security.Event do
     form_entries_deleted: ~w(deleted form_id form_slug reason),
     # `outcome`: "joined", "raised" or "already_member". `role`: the tier the
     # invitee now holds on the site. `via`: how the address was proved,
-    # "link" (the mailed token) or "sso".
-    invitation_accepted: ~w(outcome role via),
+    # "link" (the mailed token) or "sso". `custom_role`: "not_applied" when the
+    # invitation named a custom role and changed nothing (#3180); absent
+    # otherwise.
+    invitation_accepted: ~w(outcome role via custom_role),
     # How many of each factor the reset removed: `totp` (0 or 1),
     # `recovery_codes` and `passkeys`. `via`: "release" when it was done on
     # the server (`KilnCMS.Release.reset_second_factor/2`, #3844); absent

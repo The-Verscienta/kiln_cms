@@ -92,10 +92,47 @@ defmodule KilnCMSWeb.TeamLiveTest do
       assert html =~
                "They were already an editor here, above the tier you picked; nothing was lowered."
 
+      refute html =~ "The custom role you picked was not applied."
+
       membership =
         Accounts.get_org_membership!(legacy.id, Accounts.default_org_id(), authorize?: false)
 
       assert membership.role == :editor
+    end
+
+    test "a custom role picked for a legacy editor kept above the pick is said to be dropped (#3180)",
+         %{conn: conn} do
+      legacy = authed_user(:editor)
+
+      role =
+        Accounts.create_role!(
+          %{
+            name: "Desk #{System.unique_integer([:positive])}",
+            org_id: Accounts.default_org_id()
+          },
+          actor: authed_user(:admin)
+        )
+
+      {:ok, view, _html} = live(conn, ~p"/editor/team")
+
+      html =
+        view
+        |> form("#add-member-form", %{
+          "member" => %{
+            "email" => to_string(legacy.email),
+            "role" => "viewer",
+            "role_id" => role.id
+          }
+        })
+        |> render_submit()
+
+      assert html =~ "They were already an editor here, above the tier you picked"
+      assert html =~ "The custom role you picked was not applied."
+
+      assert %{role: :editor, role_id: nil} =
+               Accounts.get_org_membership!(legacy.id, Accounts.default_org_id(),
+                 authorize?: false
+               )
     end
 
     test "a site admin with no membership is listed and counted, without site-tier controls",
