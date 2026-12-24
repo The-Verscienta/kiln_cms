@@ -58,7 +58,10 @@ defmodule KilnCMSWeb.NewsSitemapController do
   def index(conn, _params) do
     org = Tenant.current_org(conn)
 
-    xml = Cache.fetch(Cache.news_sitemap_key(org.id), @cache_ttl, fn -> build(org) end)
+    xml =
+      Cache.fetch(Cache.news_sitemap_key(org.id), @cache_ttl, fn -> build(org) end,
+        began: Tenant.resolution_began(conn)
+      )
 
     conn
     |> put_resp_content_type("application/xml")

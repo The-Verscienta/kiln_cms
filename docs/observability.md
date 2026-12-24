@@ -120,11 +120,13 @@ and `reason`). Each unmarked bust also logs a warning,
 A steady `busted` rate tracks how often rules, hosts, content and settings
 change; any `bust_unmarked` is worth a look at the node's cache processes.
 
-The guard works on the node it runs on. A bust reaches every node only where
-the cache sends it through `KilnCMS.Cache.ClusterBust` (code injection,
-branding, the feed policy, the `<head>` generation and a few others); a
-per-record content bust after a publish or an edit runs on the node that did
-the write, and other nodes serve their copy until its TTL. The content cache's
+The guard works on the node it runs on. Each bust counts once per node: the
+node that did the write doesn't act on its own cluster message (#3695). A bust
+reaches the other nodes where the cache sends it through
+`KilnCMS.Cache.ClusterBust`: a site's settings, and since 1.15.0 a publish, an
+unpublish or another change to published content. A re-fire wave or an
+automation rule clears a page on its own node only, and the others serve their
+copy until its TTL. The content cache's
 lookups are still counted by `kiln_cms.cache.content.count`, tagged `result`
 `hit`, `miss`, `coalesced` or `error`; a discarded fill counts as a `miss` or
 `coalesced` there and as `busted` here.
