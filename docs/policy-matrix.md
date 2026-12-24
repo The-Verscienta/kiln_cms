@@ -417,6 +417,13 @@ same way and also reads its `slug`: `KilnCMS.CMS.Slugs` derives a document's
 `[ancestors]` path through it, so the path keeps the trashed segment, as
 `ContentTree.chain/3` already does for its descendants.
 
+A dynamic entry can only be placed under an entry of the **same type** (#3891). All
+types share the `entries` table, so the walk is filtered to the entry's own
+`type_definition_id` as well as its org: an entry of another type is refused as
+"is not a <type> in this site", whether or not the caller can read it. An
+unreadable parent of the same type is still `Forbidden`. The check runs on a
+placement: changing an entry's type does not move it or its children.
+
 **Over MCP, `update` refuses a published record** (#3347). This is a
 validation on `update`, not a policy row: `KilnCMS.CMS.Validations.McpDraftOnly`
 refuses the write when the request came through `/mcp` (the
