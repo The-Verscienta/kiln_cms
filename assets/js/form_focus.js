@@ -59,9 +59,18 @@ const left = new Set()
 // as it starts. A patch that moves the form, as one that puts the banner above
 // it does, takes the focus away until the end.
 let focused = null
+
+// The same input, only while the patch is applied. It loses its focus and gets
+// it back then with nobody there, which is no reason to give up its field lock
+// or to take it (`FormFocus`). A patch that finds nothing to update ends
+// without a `phx:update`, hence `notePatchEnd`.
+let patching = null
 export const notePatchStart = () => {
-  focused = document.activeElement
+  focused = patching = document.activeElement
   behind = false
+}
+export const notePatchEnd = () => {
+  patching = null
 }
 
 // Whether an input the patch went over holds text typed over a value that has
@@ -261,12 +270,14 @@ export const FormFocus = {
     this.form = this.el.closest("form")
     this.onFocusIn = e => {
       noteFocus(e.target)
-      this.lock(lockOf(e.target))
+      if (e.target !== patching) this.lock(lockOf(e.target))
       this.report()
     }
     this.onInput = () => this.report()
     this.nonce = nonceOf(formStamp(this.form))
     this.onPatch = () => {
+      notePatchEnd()
+      this.unlockLost()
       noteSaved(document.activeElement)
       withholdContent(this.form)
       this.report()
@@ -287,7 +298,14 @@ export const FormFocus = {
     this.onLost = ({detail: {field, nonce}}) => this.push(field, `${nonce}-`).catch(() => {})
     this.onCleared = () => this.pushEvent("date_cleared", {}).catch(() => {})
     // After LiveView's own blur handling, which sends the typing first.
-    this.onFocusOut = ({target}) => {
+    this.onFocusOut = e => {
+      const {target} = e
+      // Some browsers send the blur of an input that a patch moves. LiveView
+      // listens on the window and would send the `phx-blur`.
+      if (target === patching && lockOf(target)) {
+        e.stopPropagation()
+        this.held = target
+      }
       if (fieldName(target) && !target.dataset?.caretField) left.add(target)
       setTimeout(() => this.report())
     }
@@ -339,6 +357,14 @@ export const FormFocus = {
     const field = lockOf(el) || text?.closest("[data-lock-field]").dataset.lockField
     this.lock(field, {_resent: "true"})
     return field
+  },
+  // The blur held back during a patch, for an input the patch did not give its
+  // focus back: it took it off the page, say.
+  unlockLost() {
+    const el = this.held
+    this.held = null
+    if (el && el !== document.activeElement)
+      this.pushEvent("field_blur", {field: lockOf(el), _resent: "true"}).catch(() => {})
   },
   // The new process never had the typing this page kept, and leaving the field
   // would send nothing, so it goes as if typed now: LiveView's debounce then

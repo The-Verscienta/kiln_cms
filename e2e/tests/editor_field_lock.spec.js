@@ -205,6 +205,39 @@ test.describe("the lock of the field in use", () => {
     await tab.close();
   });
 
+  // The banner goes in above the form, which moves it: the browser takes the
+  // caret away and LiveView puts it back, with nobody at the keyboard.
+  for (const { name, held } of [
+    { name: "is not taken by a banner's arrival once it was let go", held: false },
+    { name: "is not lost to a banner's arrival", held: true },
+  ]) {
+    test(name, async ({ page }) => {
+      await openPair(page);
+      const other = held ? SLUG : TITLE;
+      // Text of its own that waits for a Save: no title, no autosave.
+      await page.fill(TITLE, "");
+      await expect(page.locator("#page-editor")).toHaveAttribute("data-dirty", "true");
+      await expect(locked(peer.page, TITLE)).toHaveCount(1);
+      if (!held) {
+        // As the idle rule does it: free, with the caret still there.
+        await page.locator(TITLE).evaluate(el => {
+          el.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+        });
+        await expect(locked(peer.page, TITLE)).toHaveCount(0);
+      } else {
+        await peer.page.locator("#inspector-tab-settings").click();
+      }
+      await expect(page.locator(TITLE)).toBeFocused();
+
+      await peer.page.fill(other, `by-b-${Date.now()}`);
+      await peer.page.locator(other).blur();
+      await save(peer.page);
+      await expect(page.locator("#edit-conflict")).toBeVisible();
+      await expect(page.locator(TITLE)).toBeFocused();
+      await holdsAcross(page, () => locked(peer.page, TITLE).count(), held ? 1 : 0);
+    });
+  }
+
   // LiveView's `phx-focus` shares the debounce of the typing that follows it,
   // which takes its place.
   for (const { name, field, open } of [

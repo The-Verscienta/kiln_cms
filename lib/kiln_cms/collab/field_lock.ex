@@ -24,7 +24,7 @@ defmodule KilnCMS.Collab.FieldLock do
   notice for a while that the line is gone. A page therefore says which
   processes it was on before (`t:page/0`), and its new one takes the field over
   from them at once (`returns_to?/2`, #3978) and frees what else they held
-  (`release_earlier/3`). The person's own second tab is another page, and is
+  (`release_earlier/3`), which also makes the takeovers they asked for its own. The person's own second tab is another page, and is
   refused like anybody else.
 
   A held field can be taken over. The takeover asks the holder to flush first:
@@ -250,11 +250,14 @@ defmodule KilnCMS.Collab.FieldLock do
   The page `user` is on is in `field` now, or in none (`nil`): what else its
   earlier processes hold is free (#3978). The person may have moved on while the
   line was down, which nobody could tell the old process.
+
+  A takeover one of them asked for goes on, for the process the page is on now:
+  granted to the old one, the field would be held where nobody is.
   """
-  @spec release_earlier(String.t(), user(), String.t() | nil) :: :ok
-  def release_earlier(topic, user, field) do
+  @spec release_earlier(String.t(), user(), String.t() | nil, pid()) :: :ok
+  def release_earlier(topic, user, field, pid \\ self()) do
     case Registry.lookup(@registry, topic) do
-      [{lock, _}] -> call_or(lock, {:release_earlier, user, field}, fn -> :ok end)
+      [{lock, _}] -> call_or(lock, {:release_earlier, user, field, pid}, fn -> :ok end)
       [] -> :ok
     end
   end
@@ -273,14 +276,20 @@ defmodule KilnCMS.Collab.FieldLock do
   still had in its mailbox must not take the field back.
   """
   @spec returns_to?(holder(), user()) :: boolean()
-  def returns_to?(
-        %{user_id: id, asked?: false, page: %{opened_at: held_since} = held},
-        %{id: id, page: %{opened_at: opened_at, earlier: earlier}}
-      )
-      when held_since < opened_at,
-      do: Enum.any?(earlier, &(&1 == held.nonce or &1 in held.earlier))
+  def returns_to?(%{user_id: id, asked?: false, page: page}, user),
+    do: earlier?(%{id: id, page: page}, user)
 
   def returns_to?(_holder, _user), do: false
+
+  # Whether the first is `user` on an earlier process of the page they are on.
+  defp earlier?(
+         %{id: id, page: %{opened_at: since} = page},
+         %{id: id, page: %{opened_at: opened_at, earlier: earlier}}
+       )
+       when since < opened_at,
+       do: Enum.any?(earlier, &(&1 == page.nonce or &1 in page.earlier))
+
+  defp earlier?(_asker, _user), do: false
 
   # A lock process ends itself once its record is free, and a caller can
   # reach it a breath too late: the registry still names the pid, or the pid
@@ -387,7 +396,16 @@ defmodule KilnCMS.Collab.FieldLock do
     stop_reply(state)
   end
 
-  def handle_call({:release_earlier, user, kept}, _from, state) do
+  def handle_call({:release_earlier, user, kept, pid}, _from, state) do
+    pending =
+      Map.new(state.pending, fn {field, asker} ->
+        if earlier?(asker.user, user),
+          do: {field, %{asker | user: user, pid: pid}},
+          else: {field, asker}
+      end)
+
+    state = %{state | pending: pending}
+
     left =
       for {field, holder} <- public_locks(state),
           field != kept and returns_to?(holder, user),

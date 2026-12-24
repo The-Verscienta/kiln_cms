@@ -14,6 +14,7 @@ import {
   markResent,
   noteFocus,
   noteHeldDate,
+  notePatchEnd,
   notePatchStart,
   noteSaved,
   unsent,
@@ -709,4 +710,64 @@ test("in the background, or in no field, it says that it is in none", t => {
   page.hasFocus = () => false
   hook.reconnected()
   assert.deepEqual(locks, [["field_blur", again]])
+})
+
+// One patch that moves the form: the browser takes the focus away, and
+// LiveView gives it back before `phx:update`. True when the blur got out.
+const move = ({listeners, page, focus}, el, {back = true} = {}) => {
+  let out = true
+  notePatchStart()
+  page.activeElement = {tagName: "BODY"}
+  listeners.focusout({target: el, stopPropagation: () => (out = false)})
+  if (back) focus(el)
+  listeners["phx:update"]()
+  notePatchEnd()
+  return out
+}
+
+test("a patch that moves the form neither takes the lock nor gives it up", async t => {
+  const r = reporter(t)
+  r.hook.mounted()
+  const el = lockable(r.owner)
+  r.focus(el)
+  r.locks.length = 0
+  assert.equal(move(r, el), false)
+  assert.deepEqual(r.locks, [])
+
+  // The person's own blur and focus count again.
+  let out = true
+  r.listeners.focusout({target: el, stopPropagation: () => (out = false)})
+  assert.equal(out, true)
+  r.focus(el)
+  assert.deepEqual(r.locks, [["field_focus", {field: "title"}]])
+  await new Promise(resolve => setTimeout(resolve))
+})
+
+test("a field that lost its focus to a patch is given up", async t => {
+  const r = reporter(t)
+  r.hook.mounted()
+  const el = lockable(r.owner)
+  r.focus(el)
+  r.locks.length = 0
+  assert.equal(move(r, el, {back: false}), false)
+  assert.deepEqual(r.locks, [["field_blur", {field: "title", ...again}]])
+  move(r, input("x", {form: r.owner, getAttribute: () => null}), {back: false})
+  assert.equal(r.locks.length, 1)
+  await new Promise(resolve => setTimeout(resolve))
+})
+
+// It sends no `phx:update`.
+test("a patch with nothing to update holds back no later blur or focus", async t => {
+  const r = reporter(t)
+  r.hook.mounted()
+  const el = lockable(r.owner)
+  r.page.activeElement = el
+  notePatchStart()
+  notePatchEnd()
+  let out = true
+  r.listeners.focusout({target: el, stopPropagation: () => (out = false)})
+  assert.equal(out, true)
+  r.focus(el)
+  assert.equal(r.locks.length, 1)
+  await new Promise(resolve => setTimeout(resolve))
 })

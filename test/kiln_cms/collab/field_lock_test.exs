@@ -312,6 +312,27 @@ defmodule KilnCMS.Collab.FieldLockTest do
       assert map_size(FieldLock.locks(topic)) == 3
     end
 
+    test "is given what its earlier process asked to take over", %{topic: topic} do
+      start(topic, flush_ms: 60_000)
+      holder = holds(topic, "title", @bob, :holder)
+      other = holds(topic, "slug", @bob, :holder)
+      old = recorder(:old)
+      tab = recorder(:tab)
+      assert :pending = FieldLock.takeover(topic, "title", on(@alice, page("a", 1)), old)
+      assert :pending = FieldLock.takeover(topic, "slug", on(@alice, page("tab", 1)), tab)
+
+      assert :ok = FieldLock.release_earlier(topic, on(@alice, page("b", 2, ["a"])), nil)
+      FieldLock.flushed(topic, "title", holder)
+      assert_receive {:lock_granted, ^topic, "title"}
+      assert %{pid: me, page: %{nonce: "b"}} = FieldLock.holder(topic, "title")
+      assert me == self()
+
+      # Her other tab's stays its own.
+      FieldLock.flushed(topic, "slug", other)
+      assert_receive {:tab, {:lock_granted, ^topic, "slug"}}
+      refute_received {:old, _message}
+    end
+
     test "resuming passes the lock on as it stands, idle clock and all", %{topic: topic} do
       first = on(@alice, page("a", 1))
       back = on(@alice, page("b", 2, ["a"]))

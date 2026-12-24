@@ -26,7 +26,7 @@ import {hooks as colocatedHooks} from "phoenix-colocated/kiln_cms"
 import topbar from "../vendor/topbar"
 import Sortable from "../vendor/sortable"
 import {FocusTrap} from "./focus_trap"
-import {FormFocus, announceReplaced, carryFocusedValue, notePatchStart} from "./form_focus"
+import {FormFocus, announceReplaced, carryFocusedValue, notePatchEnd, notePatchStart} from "./form_focus"
 import {
   FormUnsaved,
   editorPage,
@@ -1187,6 +1187,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
   hooks: {...colocatedHooks, ...Hooks},
   dom: {
     onPatchStart: notePatchStart,
+    onPatchEnd: notePatchEnd,
     // <details> open/closed is client-side state the server template doesn't
     // track, so a patch (e.g. the editor's per-keystroke validate) would reset
     // every accordion to its rendered default. Keep the user's toggle unless
