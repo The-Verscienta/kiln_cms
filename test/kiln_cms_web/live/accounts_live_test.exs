@@ -894,6 +894,140 @@ defmodule KilnCMSWeb.AccountsLiveTest do
     end
   end
 
+  # The actions refuse every write that could give a tombstone access back, so
+  # its page offers none of them (#3023, #3034).
+  describe "an erased account" do
+    setup %{conn: conn} do
+      admin = authed_user(:admin)
+      %{conn: log_in(conn, admin), admin: admin}
+    end
+
+    @erased_note "This account was erased. It can't be given a platform role, a temporary role or audiences."
+    @erased_since "This account was erased after this page loaded, so nothing was changed."
+
+    defp erase!(user, admin), do: Accounts.anonymize_user!(reread(user), actor: admin)
+
+    defp assert_note_only(view) do
+      assert has_element?(view, "#account-erased", @erased_note)
+
+      for gone <- ["#access-form", "#site-audiences", "#temporary-role"] do
+        refute has_element?(view, gone)
+      end
+    end
+
+    test "shows one note instead of the three panels", %{conn: conn, admin: admin} do
+      subject = seeded(:editor)
+      member_of(subject, Accounts.default_org_id(), :editor)
+      erase!(subject, admin)
+
+      {:ok, view, html} = live(conn, ~p"/editor/accounts/#{subject.id}")
+
+      assert_note_only(view)
+      for label <- ["Save access", "Save audiences", "Grant role"], do: refute(html =~ label)
+      assert has_element?(view, ~s(button[phx-click="sign_out_everywhere"]))
+    end
+
+    test "a leftover temporary role has no button to end it", %{conn: conn, admin: admin} do
+      subject = seeded(:viewer)
+      erase!(subject, admin)
+
+      Ash.Seed.update!(reread(subject), %{
+        granted_role: :editor,
+        granted_role_expires_at: in_hours(5)
+      })
+
+      {:ok, view, _html} = live(conn, ~p"/editor/accounts/#{subject.id}")
+
+      assert_note_only(view)
+      refute has_element?(view, ~s(button[phx-click="revoke_grant"]))
+    end
+
+    test "with no memberships isn't said to use its platform role", %{conn: conn, admin: admin} do
+      subject = seeded(:editor)
+      erase!(subject, admin)
+
+      {:ok, view, _html} = live(conn, ~p"/editor/accounts/#{subject.id}")
+
+      assert has_element?(
+               view,
+               "#sites-none",
+               "No memberships. This account was erased, so it has no access to any site."
+             )
+
+      refute has_element?(view, "#sites-none", "uses its platform role")
+    end
+
+    test "a live account keeps the three panels and no note", %{conn: conn} do
+      subject = seeded(:editor)
+      {:ok, view, _html} = live(conn, ~p"/editor/accounts/#{subject.id}")
+
+      for shown <- ["#access-form", "#site-audiences", "#temporary-role"] do
+        assert has_element?(view, shown)
+      end
+
+      refute has_element?(view, "#account-erased")
+    end
+
+    for {name, member?, attrs} <- [
+          {"save_access", true, %{}},
+          {"save_audiences", true, %{}},
+          {"save_audiences without a membership here", false, %{}},
+          {"grant_role", true, %{}},
+          {"revoke_grant", true, %{granted_role: :admin}},
+          {"approve_restore_hold", true, %{held: true}}
+        ] do
+      test "a page from before the erasure reloads on #{name}", %{conn: conn, admin: admin} do
+        subject = stale_subject(unquote(Macro.escape(attrs)))
+        if unquote(member?), do: member_of(subject, Accounts.default_org_id())
+
+        {:ok, view, _html} = live(conn, ~p"/editor/accounts/#{subject.id}")
+        refute has_element?(view, "#account-erased")
+        erase!(subject, admin)
+        erased = reread(subject)
+
+        push_stale(view, unquote(name))
+
+        assert has_element?(view, "#flash-error", @erased_since)
+        assert_note_only(view)
+
+        now = reread(subject)
+
+        assert {now.role, now.granted_role, now.hashed_password} ==
+                 {erased.role, erased.granted_role, erased.hashed_password}
+
+        assert Enum.all?(
+                 Accounts.list_memberships_for_user!(subject.id, authorize?: false),
+                 &(&1.audiences == [])
+               )
+      end
+    end
+
+    defp stale_subject(%{granted_role: role}),
+      do: seeded(:viewer, %{granted_role: role, granted_role_expires_at: in_hours(5)})
+
+    defp stale_subject(%{held: true}) do
+      Ash.Seed.update!(seeded(:editor), %{
+        hashed_password: KilnCMS.Accounts.RestoreHold.sentinel(~U[2026-12-01 09:30:15Z])
+      })
+    end
+
+    defp stale_subject(_attrs), do: seeded(:viewer)
+
+    defp push_stale(view, "save_access"),
+      do: view |> form("#access-form", access: %{role: "editor"}) |> render_submit()
+
+    defp push_stale(view, "save_audiences" <> _), do: tick(view, @gated)
+
+    defp push_stale(view, "grant_role"),
+      do: view |> form("#grant-form", grant: %{role: "editor"}) |> render_submit()
+
+    defp push_stale(view, "approve_restore_hold"),
+      do: view |> element("#approve-restore-hold") |> render_click()
+
+    defp push_stale(view, "revoke_grant"),
+      do: view |> element(~s(button[phx-click="revoke_grant"])) |> render_click()
+  end
+
   # #2142: the role that applies now, once, up front; a live grant explained
   # under it; account status apart from the role.
   describe "role display" do

@@ -861,8 +861,9 @@ tier or setting its audiences is refused
 role or audiences (`User.:manage_access`) or granting or ending a temporary
 platform role (`User.:grant_temporary_role`, #3010); removing the membership
 still works. A document whose `:user` custom field names the erased person is
-refused with "must be a person on this site" on its next save that changes
-its custom fields, as for someone removed from the site; pick another person
+refused with "must be a person on this site (they may have been removed from
+it, or their account erased)" on its next save that changes its custom fields,
+the same words as for someone removed from the site; pick another person
 or clear the field. A field that holds several people keeps the erased person
 in the list, shown as *Unavailable*, and is not refused.
 

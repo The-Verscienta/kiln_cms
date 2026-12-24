@@ -2204,7 +2204,12 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
          true <- site_person?(id, read_opts[:tenant]) do
       {:ok, id}
     else
-      _ -> {:error, dgettext("errors", "must be a person on this site")}
+      _ ->
+        {:error,
+         dgettext(
+           "errors",
+           "must be a person on this site (they may have been removed from it, or their account erased)"
+         )}
     end
   end
 
@@ -2249,9 +2254,15 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
     end
   end
 
+  # Names both ways someone leaves a site's people, never which one applies:
+  # saying it would tell an editor what happened to an account.
   defp not_a_person(position),
     do:
-      dgettext("errors", "%{item} must be a person on this site", item: list_item(position, nil))
+      dgettext(
+        "errors",
+        "%{item} must be a person on this site (they may have been removed from it, or their account erased)",
+        item: list_item(position, nil)
+      )
 
   # The index of the first id the write adds that is not one of the site's
   # people; the roster is read only when the write adds someone.

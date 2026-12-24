@@ -1258,7 +1258,8 @@ How it behaves:
 
 - **Each person the write adds must be on the site**: an admin, or a member
   with any role, as for a single person field. The first one who is not is
-  named by position: `item 2 must be a person on this site`.
+  named by position: `item 2 must be a person on this site (they may have been
+  removed from it, or their account erased)`.
 - **Someone who has left stays.** A person the field already held is kept
   when they leave the site or their account is erased: saving the record
   without touching the field does not fail. The editor and the content list
