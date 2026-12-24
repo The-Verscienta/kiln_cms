@@ -130,7 +130,9 @@ defmodule KilnCMSWeb.BrandingLive do
       |> Map.new(fn field -> {field, blank_to_nil(params[field])} end)
       |> keep_unknown_theme(socket.assigns.row)
 
-    {icon_size, icon_problem} = measure_app_icon(attrs, socket.assigns.row)
+    # The row as it is now, not as this page loaded it: the nightly re-check may
+    # have cleared or updated the size since (#4058).
+    {icon_size, icon_problem} = measure_app_icon(attrs, current_row(socket))
 
     case CMS.save_site_branding(Map.put(attrs, "app_icon_size", icon_size),
            actor: socket.assigns.current_user,
@@ -389,8 +391,10 @@ defmodule KilnCMSWeb.BrandingLive do
 
       # Same URL, already measured — the bytes behind it could have changed, but
       # re-fetching on every unrelated branding save would make editing the site
-      # name depend on a third-party CDN being up.
-      row && row.app_icon_url == url && is_integer(row.app_icon_size) ->
+      # name depend on a third-party CDN being up. Not once a nightly re-check
+      # has failed: the save resets that count, so it has to measure.
+      row && row.app_icon_url == url && is_integer(row.app_icon_size) &&
+          row.app_icon_verify_failures == 0 ->
         {row.app_icon_size, nil}
 
       true ->

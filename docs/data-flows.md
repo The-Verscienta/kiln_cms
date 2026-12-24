@@ -420,6 +420,10 @@ default and run `:prune_expired` ([policy matrix](policy-matrix.md)).
 | Rate-limit and sign-in counters | the counter's window (one minute to six hours); a failed-sign-in tally one hour longer | `ThrottleCounter` `:prune` (`*/5 * * * *`) | — (fixed by each budget's window) |
 | Crawler first sightings | 48 hours since the client's last 404 miss | `CrawlerSighting` `:prune` (`41 * * * *`) | `config :kiln_cms, KilnCMS.CrawlerVerification, listing_ttl_ms:` (code config, no environment variable) |
 
+The fediverse delivery log's job deleted nothing in 1.18.1 and earlier (#4057),
+so its first run after an upgrade starts on every row older than 30 days. A
+large backlog can take more than one night.
+
 A compile-time key is baked into the trigger's filter, so changing it needs a
 rebuild; there is no environment variable for it. Some personal data is on no
 schedule at all and is kept until someone removes it: form submissions that

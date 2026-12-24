@@ -19,8 +19,15 @@ defmodule KilnCMS.CMS.Changes.ReverifyAppIcon do
   typed; clearing the size alone restores the stock icon until the next
   successful verify. The threshold exists for the same reason: one bad night
   must not yank a working icon.
+
+  The fetch takes seconds and runs outside the transaction, so the write is
+  conditional on the URL and the streak it started from (#4058). If a save
+  changed either meanwhile, its size stands: the job is cancelled, and the next
+  night re-checks what was saved.
   """
   use Ash.Resource.Change
+
+  import Ash.Expr
 
   alias KilnCMS.Branding.AppIcon
   alias KilnCMS.CMS.SiteBranding
@@ -30,6 +37,15 @@ defmodule KilnCMS.CMS.Changes.ReverifyAppIcon do
   @impl true
   def change(changeset, _opts, _context) do
     url = changeset.data.app_icon_url
+    streak = changeset.data.app_icon_verify_failures
+
+    # A settings save resets the streak (`Changes.PairAppIcon`), so the pair
+    # also catches a re-save of the same URL after a failure.
+    changeset =
+      Ash.Changeset.filter(
+        changeset,
+        expr(app_icon_url == ^url and app_icon_verify_failures == ^streak)
+      )
 
     case AppIcon.verify(url) do
       {:ok, edge} ->
@@ -38,7 +54,7 @@ defmodule KilnCMS.CMS.Changes.ReverifyAppIcon do
         |> Ash.Changeset.force_change_attribute(:app_icon_verify_failures, 0)
 
       {:error, reason} ->
-        failures = (changeset.data.app_icon_verify_failures || 0) + 1
+        failures = streak + 1
         threshold = SiteBranding.app_icon_failure_threshold()
 
         Logger.info(
