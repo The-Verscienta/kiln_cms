@@ -204,6 +204,10 @@ defmodule KilnCMS.Application do
       # apart from it so a restarted heartbeat still resumes them. Before
       # the heartbeat.
       KilnCMS.Backups.DirQueues.Paused,
+      # SFTP host key refusals this node met but couldn't stamp yet (#3767),
+      # for retention to stamp before it prunes. Before Oban, whose backup
+      # steps write it.
+      KilnCMS.Backups.Destination.Sftp.PendingRefusals,
       # The self-fence's watchdog (#2848): kills this node's steps when the
       # heartbeat has not beaten for 90 s, even while a tick is stuck.
       backup_fence(),

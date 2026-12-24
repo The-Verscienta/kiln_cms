@@ -78,13 +78,20 @@ defmodule KilnCMS.Backups.DestinationConfig.Audit do
   end
 
   @doc false
+  # `fingerprint`: the host key a passing SFTP Test verified (#3768); no key
+  # at all for a failed Test or another kind.
   def tested(record, _changeset) do
-    %{
+    metadata = %{
       "name" => record.name,
       "kind" => record.kind,
       "ok" => record.last_test_ok,
       "node" => record.last_test_node
     }
+
+    case record.last_test_fingerprint do
+      fingerprint when is_binary(fingerprint) -> Map.put(metadata, "fingerprint", fingerprint)
+      nil -> metadata
+    end
   end
 
   @doc false

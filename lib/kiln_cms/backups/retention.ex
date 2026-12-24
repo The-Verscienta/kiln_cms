@@ -219,7 +219,9 @@ defmodule KilnCMS.Backups.Retention do
     0. **Location.** Before anything is listed, where the destination writes
        is checked again (`prune_blocker/3`, the rule the Destinations tab's
        badge shows too), since a row was saved before the environment or
-       the other rows were what they are now. Nothing is pruned on a stored
+       the other rows were what they are now. On an SFTP destination, host
+       key refusals this node couldn't stamp are stamped first, and nothing
+       is pruned while one can't be (#3767). Nothing is pruned on a stored
        destination that is, contains or is inside `BACKUP_RCLONE_REMOTE`, or
        another stored destination; nor on one whose location can't be told
        (a plugin's kind) or can't be compared with an rclone remote (an S3
@@ -292,7 +294,7 @@ defmodule KilnCMS.Backups.Retention do
   }
 
   alias KilnCMS.Backups.Destination.Sftp
-  alias KilnCMS.Backups.Destination.Sftp.HostKey
+  alias KilnCMS.Backups.Destination.Sftp.{HostKey, HostKeyAlert, PendingRefusals}
   alias KilnCMS.Backups.Retention.Policy
   alias KilnCMS.Types.UnknownAtom
 
@@ -594,6 +596,11 @@ defmodule KilnCMS.Backups.Retention do
 
   def describe({:read_destination, reason}),
     do: "couldn't read the destination's settings (#{inspect(reason)})"
+
+  def describe({:record_refusals, reason}),
+    do:
+      "couldn't record that an SFTP server was refused for another host key " <>
+        "(#{inspect(reason)}); no SFTP destination is pruned until it is"
 
   def describe({:delete, name, reason}),
     do: "couldn't delete #{name} (#{Destination.format_reason(reason)})"
@@ -1766,7 +1773,7 @@ defmodule KilnCMS.Backups.Retention do
   def run_on_destination(dir, %Config{} = config, opts \\ []) do
     with {:ok, subject} <- prune_subject(config),
          :ok <- supported(config),
-         :ok <- clear_to_prune(subject, config),
+         :ok <- clear_to_prune(subject, config, opts),
          {:ok, {current, owners}} <- owners(dir, subject, opts),
          {:ok, plan} <- prepare_destination(dir, config, owners, opts) do
       if Keyword.get(opts, :dry_run, false),
@@ -1814,9 +1821,33 @@ defmodule KilnCMS.Backups.Retention do
   # must not reach files another destination was
   # sent. Every row, disabled ones too: a disabled destination's files are
   # still there. Settings are enough for `Destination.location/1`.
-  defp clear_to_prune(subject, config) do
+  #
+  # Refusals this node met and couldn't stamp are stamped first (#3767),
+  # since the rows alone would still prove two nested SFTP servers distinct,
+  # and an SFTP destination is not pruned while one can't be. One met after
+  # that, or left by a dry run, which writes nothing, is laid over the rows:
+  # what was kept before they were read (stamped since, the rows may miss it)
+  # and what is kept after.
+  defp clear_to_prune(subject, config, opts) do
+    with :ok <- refusals_recorded(config, Keyword.get(opts, :dry_run, false)),
+         do: unblocked(subject, config)
+  end
+
+  # Only an SFTP destination's pruning rests on host keys.
+  defp refusals_recorded(%Config{kind: "sftp"}, false) do
+    with {:error, reason} <- HostKeyAlert.flush_refusals(),
+         do: {:error, {:record_refusals, reason}}
+  end
+
+  defp refusals_recorded(_config, _dry_run?), do: :ok
+
+  defp unblocked(subject, config) do
+    pending = PendingRefusals.all()
+
     case Backups.list_backup_destinations(actor: Backups.system(), authorize_with: :error) do
       {:ok, rows} ->
+        rows = rows |> HostKeyAlert.with_pending(pending) |> HostKeyAlert.with_pending()
+
         case prune_blocker(subject_for(subject, config), rows, Destination.env_location()) do
           nil -> :ok
           reason -> {:error, reason}
@@ -2002,7 +2033,9 @@ defmodule KilnCMS.Backups.Retention do
   @doc """
   Each destination's pruning state, as a retention pass would find it
   (#3459): the one place the Destinations tab and `bin/backup prune` work it
-  out, so the two can't drift. Settings only, no secrets.
+  out, so the two can't drift. Settings only, no secrets. A host key refusal
+  this node met but couldn't stamp yet counts here too (#3767); on another
+  node it doesn't until it is stamped.
 
   `rows` is every stored destination, enabled or not (as `prune_blocker/3`
   takes them), or `:unreadable` when they couldn't be read. The result has
@@ -2050,6 +2083,8 @@ defmodule KilnCMS.Backups.Retention do
   defp row_states(:unreadable, _env_location), do: []
 
   defp row_states(rows, env_location) when is_list(rows) do
+    rows = HostKeyAlert.with_pending(rows)
+
     for row <- rows do
       config = %Config{id: row.id, key: "dest:" <> row.id, kind: row.kind, settings: row.settings}
 
@@ -2122,8 +2157,9 @@ defmodule KilnCMS.Backups.Retention do
   @doc """
   Whether pressing **Test** on the SFTP rows involved would clear
   `config`'s `:destination_overlap_possible_sftp` (#3428), so the
-  Destinations tab can say so. Pure, on the same `rows` and `env` as
-  `prune_blocker/3`, whose rule it reuses rather than restates.
+  Destinations tab can say so. On the same `rows` and `env` as
+  `prune_blocker/3`, whose rule it reuses rather than restates, and with the
+  refusals this node couldn't stamp yet, as `prune_states/2`.
 
   True only when `prune_blocker/3` gives `:destination_overlap_possible_sftp`
   and every SFTP row whose path may overlap this one's lacks nothing but
@@ -2138,6 +2174,7 @@ defmodule KilnCMS.Backups.Retention do
           boolean()
   def cleared_by_test?(%Config{} = config, rows, env) when is_list(rows) do
     location = Destination.location(config)
+    rows = HostKeyAlert.with_pending(rows)
 
     prune_blocker(config, rows, env) == :destination_overlap_possible_sftp and
       rows
