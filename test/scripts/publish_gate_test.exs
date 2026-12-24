@@ -127,11 +127,24 @@ defmodule KilnCMS.Scripts.PublishGateTest do
       assert Enum.map(["2", "1", ""], check) == [0, 1, 1]
     end
 
-    test "only the image job can write packages", %{workflow: workflow} do
+    # `id-token` and `attestations` sign the image's provenance (#3909).
+    test "only the image job can write packages or sign", %{workflow: workflow} do
       assert workflow["permissions"] == %{"contents" => "read"}
 
       assert for({name, %{"permissions" => perms}} <- workflow["jobs"], do: {name, perms}) ==
-               [{"image", %{"contents" => "read", "packages" => "write"}}]
+               [
+                 {"image",
+                  %{
+                    "contents" => "read",
+                    "packages" => "write",
+                    "id-token" => "write",
+                    "attestations" => "write"
+                  }}
+               ]
+    end
+
+    test "the image job waits for the release environment's approval", %{workflow: workflow} do
+      assert %{"environment" => %{"name" => "release"}} = workflow["jobs"]["image"]
     end
   end
 end
