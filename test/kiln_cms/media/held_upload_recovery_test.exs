@@ -221,7 +221,7 @@ defmodule KilnCMS.Media.HeldUploadRecoveryTest do
       # An upload made meanwhile lands in the bare mount point.
       held!(0)
       assert {0, log} = reap()
-      assert log =~ "Kiln has not confirmed yet"
+      assert log =~ "is not on a mounted volume"
 
       # The strip sees a missing file there. That isn't counted.
       Ash.Seed.update!(item, %{derive_attempts: 0})

@@ -2,7 +2,7 @@ defmodule KilnCMS.CMS.StorageMarker do
   @moduledoc """
   The marker Kiln expects in a media store (#4021, #4024): the random id in a
   volume's `.kiln-volume` file (`KilnCMS.Storage.LocalVolume`) or in a private
-  bucket's marker object (`KilnCMS.Storage.BucketMarker`). One row per store
+  bucket's marker object (`KilnCMS.Storage.Marker`). One row per store
   and copy.
 
   Kept in the database because the store can't say it on its own: without the

@@ -12,6 +12,9 @@ defmodule KilnCMS.Storage.Marker do
   `KilnCMS.CMS.StorageMarker` the id expected there. `seen/1` writes both once,
   after a held file has been read from the store. They are never written again:
   after a change of bucket, new uploads land in the new one, and would prove it.
+  A file read from a store without the marker instead moves the time the marker
+  was recorded: uploads from until then may be in either store, so none of them
+  is taken for gone once the setting is right again.
   An operator who moved on purpose says so with
   `KilnCMS.Release.trust_media_storage/1`.
   """
@@ -37,7 +40,11 @@ defmodule KilnCMS.Storage.Marker do
     if local?(item) do
       LocalVolume.establish(:private)
     else
-      with {:ok, nil} <- expected(item), do: establish(item)
+      case expected(item) do
+        {:ok, nil} -> establish(item)
+        {:ok, row} -> note_another(item, row)
+        _no_answer -> :ok
+      end
     end
 
     :ok
@@ -57,6 +64,7 @@ defmodule KilnCMS.Storage.Marker do
     cond do
       not local?(item) -> confirm_store(item)
       not Local.own_dir?(:private) -> :no_marker
+      not Local.on_volume?(:private) -> {:unsure, never_marked()}
       LocalVolume.status(:private) != :marked -> {:unsure, unconfirmed()}
       since = LocalVolume.since(:private) -> {:ok, since}
       true -> {:unsure, unconfirmed()}
@@ -86,6 +94,20 @@ defmodule KilnCMS.Storage.Marker do
            CMS.establish_storage_marker(store(item), :private, id, actor: Media.system()),
          {:ok, %{marker: theirs}} when theirs != id <- expected(item) do
       write(item, theirs)
+    end
+  end
+
+  # The same id with a new time (the moduledoc).
+  defp note_another(item, %{store: store, marker: id}) do
+    case read(item) do
+      {:ok, ^id} ->
+        :ok
+
+      {:unsure, _why} ->
+        :ok
+
+      _none_or_another ->
+        CMS.record_storage_marker(store, :private, id, actor: Media.system())
     end
   end
 
@@ -162,6 +184,12 @@ defmodule KilnCMS.Storage.Marker do
   defp unconfirmed do
     "their files are not there, and Kiln has not confirmed yet that this is the store it put " <>
       "them in. If the files are gone for good, delete the items by hand"
+  end
+
+  defp never_marked do
+    "their files are not there, and Kiln can't tell whether they ever were, because the private " <>
+      "media directory is not on a mounted volume. If one belongs there, mount it. If the files " <>
+      "are gone for good, delete the items by hand"
   end
 
   defp moved do

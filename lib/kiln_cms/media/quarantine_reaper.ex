@@ -219,7 +219,9 @@ defmodule KilnCMS.Media.QuarantineReaper do
 
   defp decide(item, :gone, confirmed) do
     # A strip that finished since the scan deletes the private file itself.
-    if is_nil(failed_strips(item)), do: :moved_on, else: decide_gone(item, confirmed)
+    if is_nil(failed_strips(item)),
+      do: :moved_on,
+      else: item |> decide_gone(confirmed) |> still_gone(item, confirmed)
   end
 
   # Present, then: only a strip that keeps failing removes it. The count is
@@ -235,6 +237,17 @@ defmodule KilnCMS.Media.QuarantineReaper do
     do: {:keep, "the store would not say whether their files are there (#{reason})"}
 
   defp decide(_item, {:unreachable, _reason} = verdict, _confirmed), do: verdict
+
+  # Asked again right before the purge, which deletes the file too: it may have
+  # read as gone while its volume was away, and the volume be back since.
+  defp still_gone({:reap, _why} = decision, item, confirmed) do
+    case StoreProbe.check([item]) do
+      [{_item, :gone}] -> decision
+      [{_item, verdict}] -> decide(item, verdict, confirmed)
+    end
+  end
+
+  defp still_gone(decision, _item, _confirmed), do: decision
 
   # Gone from the store Kiln knows, if it was put there: an upload from before
   # the marker may be in the store that was set then.

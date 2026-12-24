@@ -34,7 +34,9 @@ defmodule KilnCMS.Storage.LocalVolume do
 
   A marker that is missing proves nothing by itself: a copy made with `cp *`
   leaves dotfiles behind. So `status/1` marks a volume again when half of the
-  newest 5 files are there, or none is expected. The newest, because from the
+  newest 5 files are there. With no file expected, the other directory has to
+  prove the volume, unless nothing is expected there either: a mount point can
+  itself be on a mounted volume, and then looks like one. The newest, because from the
   first marker on Kiln stores nothing in a directory that isn't the marked one,
   while old files may lie under the mount point as well.
 
@@ -121,12 +123,16 @@ defmodule KilnCMS.Storage.LocalVolume do
 
   @doc """
   When the `copy` directory's marker was last recorded: a file stored before
-  that may be in another directory. `nil` with no marker, or no answer.
+  that may be in another directory. `nil` with no answer, or unless the
+  directory holds that very marker: `status/1` says `:marked` on the files'
+  word too, when the marker couldn't be written.
   """
   @spec since(copy()) :: DateTime.t() | nil
   def since(copy) do
-    case expected(copy) do
-      {:ok, %{updated_at: since}} -> since
+    with {:ok, %{marker: id, updated_at: since}} <- expected(copy),
+         {:ok, ^id} <- Local.read_marker(copy) do
+      since
+    else
       _none_or_unknown -> nil
     end
   end
@@ -177,7 +183,7 @@ defmodule KilnCMS.Storage.LocalVolume do
 
     case share_there(copy, :desc) do
       # Moved, marker left behind; or an empty mount point.
-      nil -> if volume?, do: mark(copy), else: :away
+      nil -> if volume? and other_agrees?(copy), do: mark(copy), else: :away
       share when share < 0.5 -> :away
       _proven -> if volume?, do: mark(copy), else: :unmarked
     end
@@ -231,16 +237,37 @@ defmodule KilnCMS.Storage.LocalVolume do
   end
 
   defp beside_the_other?(copy) do
-    other = if copy == :private, do: :public, else: :private
+    other = other(copy)
 
+    with {:ok, %{marker: id}} <- expected(other),
+         {:ok, ^id} <- Local.read_marker(other) do
+      same_volume?(copy, other)
+    else
+      _not_known -> false
+    end
+  end
+
+  # For a directory whose marker is missing and where no file is expected. The
+  # other one moved with it, so its marker may be missing as well.
+  defp other_agrees?(copy) do
+    other = other(copy)
+
+    case share_there(other, :desc) do
+      nil -> true
+      share -> beside_the_other?(copy) or (share >= 0.5 and same_volume?(copy, other))
+    end
+  end
+
+  defp other(:private), do: :public
+  defp other(:public), do: :private
+
+  defp same_volume?(copy, other) do
     with true <- Local.own_dir?(other),
-         {:ok, %{marker: id}} <- expected(other),
-         {:ok, ^id} <- Local.read_marker(other),
          {:ok, %{major_device: device}} <- File.stat(Local.dir(other)),
          {:ok, %{major_device: ^device}} <- File.stat(Local.dir(copy)) do
       true
     else
-      _not_known -> false
+      _not_the_same -> false
     end
   end
 

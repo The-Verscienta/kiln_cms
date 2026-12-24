@@ -41,6 +41,7 @@ defmodule KilnCMS.Media.StorageMarkerTest do
     def fetch_private(key) do
       case Application.get_env(:kiln_cms, __MODULE__) do
         nil -> key |> Local.fetch_private() |> answer()
+        fun when is_function(fun) -> fun.() && key |> Local.fetch_private() |> answer()
         status -> {:error, {:http_error, status, %{body: ""}}}
       end
     end
@@ -301,6 +302,33 @@ defmodule KilnCMS.Media.StorageMarkerTest do
       refute File.exists?(Path.join(ctx.root, item.storage_key))
     end
 
+    # The mount points themselves on another volume, so that each looks like one.
+    test "isn't taken for an emptied one while the other directory's files are missing", ctx do
+      item!(48)
+      gated = gated!(48)
+      marked!(:public)
+      %{marker: id} = marked!(:private)
+      Repo.query!("DELETE FROM media_items WHERE id = $1", [Ecto.UUID.dump!(gated.id)])
+      mount_point!(ctx.root)
+      mount_point!(ctx.private_root)
+
+      Application.put_env(:kiln_cms, Local,
+        root: ctx.root,
+        private_root: ctx.private_root,
+        base_url: "/uploads",
+        on_volume?: fn _dir -> true end
+      )
+
+      assert LocalVolume.status(:private) == :away
+      assert File.ls!(ctx.private_root) == []
+
+      # Moved together, both markers left behind: the public files prove it.
+      mount!(ctx.root)
+      File.rm!(Path.join(ctx.root, ".kiln-volume"))
+      assert LocalVolume.status(:private) == :marked
+      refute marker(:private).marker == id
+    end
+
     test "asks for no strip meanwhile", ctx do
       item!(48)
       held = held!(72)
@@ -424,6 +452,31 @@ defmodule KilnCMS.Media.StorageMarkerTest do
       assert File.exists?(Path.join(ctx.private_root, ".kiln-volume"))
     end
 
+    test "keeps one when the volume's marker couldn't be written", ctx do
+      for n <- 1..3, do: gated!(200 + n)
+      held = held!(50)
+      marked_since!(marked!(:private), 75)
+      drop_file!(held)
+      File.rm!(Path.join(ctx.private_root, ".kiln-volume"))
+      File.chmod!(ctx.private_root, 0o555)
+      on_exit(fn -> File.chmod(ctx.private_root, 0o755) end)
+
+      capture_log(fn -> assert LocalVolume.status(:private) == :marked end)
+      assert LocalVolume.since(:private) == nil
+      assert {0, _log} = reap()
+      assert stored?(held)
+    end
+
+    test "says that a plain directory never proves a file gone", ctx do
+      gated!(200)
+      held = held!(72)
+      drop_file!(held)
+      File.mkdir_p!(ctx.private_root <> "_volume")
+      assert {0, log} = reap()
+      assert log =~ "is not on a mounted volume"
+      assert stored?(held)
+    end
+
     # #4021, item 4.
     test "keeps the uploads of a volume that is away, old files under it or not", ctx do
       old = for n <- 1..6, do: gated!(1000 + n)
@@ -471,7 +524,10 @@ defmodule KilnCMS.Media.StorageMarkerTest do
       roots!(Local.root(), dir)
     end
 
-    defp seen!(item), do: assert(Marker.seen(item) == :ok) && marker(:private, inspect(Bucket))
+    defp seen!(item) do
+      :ok = Marker.seen(item)
+      marker(:private, inspect(Bucket))
+    end
 
     test "takes an upload that is gone from the bucket Kiln marked" do
       held = held!(72)
@@ -509,6 +565,30 @@ defmodule KilnCMS.Media.StorageMarkerTest do
       assert {0, log} = reap()
       assert log =~ "uploaded before Kiln marked this store"
       assert stored?(held)
+    end
+
+    test "keeps an upload made in the wrong bucket, once the setting is right again", ctx do
+      marked_since!(seen!(held!(200)), 150)
+      bucket!(Path.join(ctx.base, "other"))
+      wrong = held!(72)
+      seen!(wrong)
+      bucket!(ctx.private_root)
+
+      assert {0, log} = reap()
+      assert log =~ "uploaded before Kiln marked this store"
+      assert stored?(wrong)
+    end
+
+    test "keeps an upload whose file is back before the purge" do
+      held = held!(72)
+      marked_since!(seen!(held), 100)
+      path = Path.join(Local.private_root(), held.storage_key)
+      File.rm!(path)
+      Application.put_env(:kiln_cms, Bucket, fn -> File.write!(path, "bytes") == :ok end)
+
+      assert {0, _log} = reap()
+      assert stored?(held)
+      assert File.exists?(path)
     end
 
     test "keeps them while nothing is recorded, and when the store won't say" do
