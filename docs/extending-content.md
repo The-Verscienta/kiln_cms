@@ -737,10 +737,20 @@ A value sent in the same request is stored under the new type. A held working
 copy is treated the same way. The dropped values stay in version history, and
 restoring a version from before the move leaves them out again.
 
-The entry keeps its place in the content tree, and so do its children. A parent
-is meant to be of the same type, and nothing can be placed under an entry whose
-parent isn't. So move the entry, and each of its children, to a parent of its
-own type or to the top level.
+An entry with a place in the content tree keeps its type (#4028), because a
+parent has to be of its children's type. The request is refused, with an error on
+`type_definition_id`, while the entry has:
+
+- **A parent**, live or in the trash. In the editor, move the entry to the top
+  level, then change its type.
+- **Documents beneath it**, live or in the trash. Move the live ones out in the
+  editor. A document in the trash can't be moved: an admin restores it and then
+  moves it, or [deletes it permanently](trash.md#delete-permanently). The error doesn't say how many
+  there are or what they are called, as you may not be allowed to read them.
+
+Entries moved to another type before this check may still sit under a parent of
+another type. They can be edited, and moved to the top level or under a parent of
+their own type, but nothing can be placed beneath them until then.
 
 An editor with a `field_grants` list for either type needs
 `type_definition_id`, and every other field the request changes, in both
