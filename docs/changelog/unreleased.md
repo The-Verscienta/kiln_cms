@@ -31,7 +31,7 @@ carries the reasoning.
 
 <a id="media-storage-markers-upgrade"></a>
 
-- **Upgrade with your media volumes mounted (#4024).** Within an hour Kiln marks them, and from then on refuses uploads while one is away. If a deploy empties your media volume each time (a Kubernetes `emptyDir`, a tmpfs, an anonymous Docker volume), move media to a volume that lasts, or uploads fail after each deploy. On S3, keep lifecycle rules from expiring `kiln-store-marker` in the private bucket. A deployment with its own `queues:` list needs `media_maintenance`, which now also runs the held-upload reaper.
+- **Upgrade with your media volumes mounted (#4024).** Within an hour Kiln marks them, and from then on refuses uploads while one is away. If a deploy empties your media volume each time (a Kubernetes `emptyDir`, a tmpfs, an anonymous Docker volume), move media to a volume that lasts, or uploads fail after each deploy. On S3, keep lifecycle rules from expiring `kiln-store-marker` in the private bucket. When you move to another bucket, turn the held-upload reaper off from before the first sync until after the last one ([Bucket markers](../media-pipeline.md#bucket-markers)). A deployment with its own `queues:` list needs `media_maintenance`, which now also runs the held-upload reaper.
 
 ## Added
 
