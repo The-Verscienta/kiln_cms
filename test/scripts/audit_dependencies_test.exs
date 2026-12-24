@@ -44,7 +44,7 @@ defmodule KilnCMS.Scripts.AuditDependenciesTest do
     bin = Path.join(tmp, "bin")
 
     for lock <-
-          ~w[mix.lock sdk/one/mix.lock assets/package-lock.json clients/js/package-lock.json] do
+          ~w[mix.lock clients/one/mix.lock sdk/one/mix.lock assets/package-lock.json clients/js/package-lock.json] do
       path = Path.join(repo, lock)
       File.mkdir_p!(Path.dirname(path))
       File.write!(path, "")
@@ -97,6 +97,9 @@ defmodule KilnCMS.Scripts.AuditDependenciesTest do
                ": mix deps.get --check-locked",
                ": mix deps.audit --path .",
                ": mix hex.audit",
+               "clients/one: mix deps.get --check-locked",
+               ": mix deps.audit --path clients/one",
+               "clients/one: mix hex.audit",
                "sdk/one: mix deps.get --check-locked",
                ": mix deps.audit --path sdk/one",
                "sdk/one: mix hex.audit",
@@ -105,6 +108,13 @@ defmodule KilnCMS.Scripts.AuditDependenciesTest do
              ])
 
     assert File.read!(Path.join(ctx.out, "findings.txt")) == ""
+  end
+
+  # `mix deps.audit` is the root project's task, for every lock. With no cached
+  # deps/ it can't run until the root's own dependencies are downloaded.
+  test "--all downloads the root project's dependencies before any audit", ctx do
+    assert {_, 0, ["clone", ": mix deps.get --check-locked" | rest]} = audit(ctx, ["--all"])
+    assert ": mix deps.audit --path clients/one" in rest
   end
 
   test "--shipped audits the root lock, and assets without dev dependencies", ctx do

@@ -61,7 +61,11 @@ locks() {
   if [ "$scope" = shipped ]; then
     printf '%s\n' mix.lock assets/package-lock.json
   else
-    git ls-files -- ':(glob)**/mix.lock' ':(glob)**/package-lock.json'
+    # The root mix.lock first: every `mix deps.audit` below runs in the root
+    # project, whose dependencies that lock's check downloads. In git's order a
+    # clients/ lock comes before it, and with no cached deps/ its audit fails.
+    git ls-files -- ':(glob)**/mix.lock' ':(glob)**/package-lock.json' |
+      awk '$0 == "mix.lock" { print; next } { rest = rest $0 ORS } END { printf "%s", rest }'
   fi
 }
 

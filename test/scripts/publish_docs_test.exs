@@ -12,6 +12,10 @@ defmodule KilnCMS.Scripts.PublishDocsTest do
   """
   use ExUnit.Case, async: true
 
+  # Several tests here render every guide: about 25 s alone on a CI runner, and
+  # it shares one with the rest of its shard.
+  @moduletag timeout: 240_000
+
   alias KilnCMS.HTMLSanitizer
 
   @public_groups [
