@@ -447,6 +447,11 @@ stay signed in and reload under the new scope. A `mix kiln.fields.import
 --grants` dry run, or an import that rolls back, closes nobody's pages; an
 applied import closes them after it commits.
 
+A save, an import or a delete that changes a role's field grants is in the
+site's **Security log** as **Role field grants changed**, with who did it, how
+many entries and content types changed, and whether the role now allows more
+than before ([The security log](security-events.md#what-is-recorded)).
+
 ### Override one member's scope
 
 1. On `/editor/team`, click **Edit** on the member's row. A viewer with no

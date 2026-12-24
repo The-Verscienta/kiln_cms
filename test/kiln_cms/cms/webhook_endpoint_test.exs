@@ -234,6 +234,45 @@ defmodule KilnCMS.CMS.WebhookEndpointTest do
       assert rotation_events(endpoint) == []
     end
 
+    test "a Slack-format endpoint is refused, and nothing changes (#3807)" do
+      admin = admin()
+
+      slack =
+        CMS.create_webhook_endpoint!(
+          %{url: "https://hooks.slack.test/services/T0/B0/token", format: :slack},
+          actor: admin
+        )
+
+      notices = KilnCMS.Test.SecurityAlerts.dispatches()
+
+      assert {:error, %Ash.Error.Invalid{} = error} =
+               CMS.rotate_webhook_secret(slack, actor: admin)
+
+      assert Exception.message(error) =~ "Slack endpoints have no signing secret to rotate"
+
+      assert CMS.get_webhook_endpoint!(slack.id, actor: admin).secret_encrypted ==
+               slack.secret_encrypted
+
+      assert rotation_events(slack) == []
+      assert KilnCMS.Test.SecurityAlerts.dispatches() == notices
+    end
+
+    test "an endpoint of a format this release does not know can still be rotated (#3807)" do
+      admin = admin()
+      endpoint = endpoint!(admin)
+
+      KilnCMS.Repo.query!("UPDATE webhook_endpoints SET format = 'future' WHERE id = $1", [
+        Ecto.UUID.dump!(endpoint.id)
+      ])
+
+      future = CMS.get_webhook_endpoint!(endpoint.id, actor: admin)
+      assert %KilnCMS.Types.UnknownAtom{value: "future"} = future.format
+
+      rotated = CMS.rotate_webhook_secret!(future, actor: admin)
+      assert WebhookEndpoint.secret(rotated) != WebhookEndpoint.secret(endpoint)
+      assert [%{metadata: %{"format" => "future"}}] = rotation_events(endpoint)
+    end
+
     test "an endpoint whose ciphertext no longer opens can be rotated" do
       admin = admin()
       endpoint = endpoint!(admin)
