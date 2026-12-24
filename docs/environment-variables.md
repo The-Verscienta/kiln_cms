@@ -369,7 +369,7 @@ KilnCMS defaults. All four are read only under `:prod`; for dev or test, set
 
 | Variable | Default | Purpose | Where it's read |
 |----------|---------|---------|-----------------|
-| `KILN_CRYPTO_PROFILE` | `pq_preferred` | `pq_preferred` offers hybrid post-quantum key exchange first and falls back to classical. `pq_required` refuses classical key exchange on Postgres, the mail relays, backup destinations and webhooks, refuses plain `http://` webhooks and backups, and stops boot on a runtime that can't offer the hybrid. It also makes a form's notification mail hold only a link to its entries, unless the form is set to mail the answers ([forms.md](forms.md#choose-what-the-notification-contains)). Any other value stops boot. See [security-posture.md](security-posture.md#require-post-quantum-key-exchange). | [`config/runtime/prod/crypto.exs`](../config/runtime/prod/crypto.exs) |
+| `KILN_CRYPTO_PROFILE` | `pq_preferred` | `pq_preferred` offers hybrid post-quantum key exchange first and falls back to classical. `pq_required` refuses classical key exchange on Postgres, the mail relays, backup destinations and webhooks, refuses plain `http://` webhooks and backups, and stops boot on a runtime that can't offer the hybrid. It also makes a form's notification mail hold only a link to its entries, unless the form is set to mail the answers ([forms.md](forms.md#choose-what-the-notification-contains)), and push notifications leave out what happened, unless `KILN_PUSH_PAYLOAD=full`. Any other value stops boot. See [security-posture.md](security-posture.md#require-post-quantum-key-exchange). | [`config/runtime/prod/crypto.exs`](../config/runtime/prod/crypto.exs) |
 
 ### object storage (S3-compatible)
 
@@ -767,11 +767,23 @@ Rotating the pair invalidates every live subscription — the push service answe
 device. Notifications never carry draft content; see
 [`KilnCMS.Push`](../lib/kiln_cms/push.ex).
 
+`KILN_PUSH_PAYLOAD` decides how much a notification says:
+
+- **`full`**: what happened (waiting for review, published, returned to
+  draft), the content type's name, a link to a filtered list, and the site's
+  icon.
+- **`minimal`**: "New notification" and a link to the inbox, the same for
+  every event and site, in the installation's default language. Choose it
+  where a content type's name alone says too much. It doesn't say which
+  site it is about: tapping it opens the inbox of the site the device
+  subscribed on, which shows only that site's items.
+
 | Variable | Default | Purpose | Where it's read |
 |----------|---------|---------|-----------------|
 | `KILN_VAPID_PUBLIC_KEY` | unset | base64url, unpadded, uncompressed P-256 point (65 bytes). Handed to the browser as `applicationServerKey` when it subscribes, and published in the VAPID header so a push service can verify the signature. Must be the public half of `KILN_VAPID_PRIVATE_KEY` — a mismatched pair disables push and logs an error at the first send rather than failing per message months later. | [`config/runtime.exs`](../config/runtime.exs) |
 | `KILN_VAPID_PRIVATE_KEY` | unset | base64url, unpadded, the 32-byte scalar. **A secret**: anyone holding it can push a notification to every subscriber of this deployment. Keep it with the rest of the secret store, not in shell history or a committed `.env`. | [`config/runtime.exs`](../config/runtime.exs) |
 | `KILN_VAPID_SUBJECT` | the deployment's public base URL | A contactable `mailto:` or `https:` URL, so a push service operator can reach whoever is sending (RFC 8292 §2.1). | [`config/runtime.exs`](../config/runtime.exs) |
+| `KILN_PUSH_PAYLOAD` | `minimal` under `KILN_CRYPTO_PROFILE=pq_required`, else `full` | How much a push notification says: `full` or `minimal`, above. Read when a push is sent, so queued ones follow it. Any other value stops boot. | [`config/runtime/push.exs`](../config/runtime/push.exs) |
 
 ### events, the "what's on" index (#766)
 

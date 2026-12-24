@@ -36,4 +36,11 @@ if config_env() != :test do
       value -> config :kiln_cms, KilnCMS.Push, [{key, value}]
     end
   end
+
+  # KILN_PUSH_PAYLOAD (#3825): `full` or `minimal`, what a push says. Unset
+  # leaves it to KILN_CRYPTO_PROFILE. A typo raises, as it does there. See
+  # `KilnCMS.Push.Payload`.
+  if mode = KilnCMS.Push.Payload.env_mode!() do
+    config :kiln_cms, KilnCMS.Push, payload: mode
+  end
 end

@@ -17949,6 +17949,11 @@ msgstr "Nuevo menú"
 msgid "New name"
 msgstr "Nuevo nombre"
 
+#: lib/kiln_cms/push/payload.ex
+#, elixir-autogen, elixir-format
+msgid "New notification"
+msgstr "Nueva notificación"
+
 #: lib/kiln_cms_web/live/calendar_live.ex
 #, elixir-autogen, elixir-format
 msgid "New on %{date}"
@@ -19733,6 +19738,11 @@ msgstr "Las notificaciones están activadas en este dispositivo."
 msgid "Notifications never contain draft content — only that something is waiting, and what kind."
 msgstr "Las notificaciones nunca contienen contenido en borrador: solo que algo está esperando y de qué tipo es."
 
+#: lib/kiln_cms_web/live/settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Notifications say only that something is new, not what it is or which site it is on. Each site's inbox shows its own."
+msgstr "Las notificaciones solo dicen que hay algo nuevo, no qué es ni en qué sitio está. La bandeja de entrada de cada sitio muestra lo suyo."
+
 #: lib/kiln_cms_web/live/notification_bell.ex
 #, elixir-autogen, elixir-format
 msgid "Notifications, %{count} unread"
@@ -20543,6 +20553,11 @@ msgstr "Abrir Copias de seguridad"
 #, elixir-autogen, elixir-format
 msgid "Open Destinations"
 msgstr "Abrir Destinos"
+
+#: lib/kiln_cms/push/payload.ex
+#, elixir-autogen, elixir-format
+msgid "Open Kiln to see it."
+msgstr "Abre Kiln para verla."
 
 #: lib/kiln_cms_web/live/accounts_live.ex
 #, elixir-autogen, elixir-format

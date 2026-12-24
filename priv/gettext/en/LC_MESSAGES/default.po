@@ -17949,6 +17949,11 @@ msgstr ""
 msgid "New name"
 msgstr ""
 
+#: lib/kiln_cms/push/payload.ex
+#, elixir-autogen, elixir-format
+msgid "New notification"
+msgstr ""
+
 #: lib/kiln_cms_web/live/calendar_live.ex
 #, elixir-autogen, elixir-format
 msgid "New on %{date}"
@@ -19733,6 +19738,11 @@ msgstr ""
 msgid "Notifications never contain draft content — only that something is waiting, and what kind."
 msgstr ""
 
+#: lib/kiln_cms_web/live/settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Notifications say only that something is new, not what it is or which site it is on. Each site's inbox shows its own."
+msgstr ""
+
 #: lib/kiln_cms_web/live/notification_bell.ex
 #, elixir-autogen, elixir-format
 msgid "Notifications, %{count} unread"
@@ -20542,6 +20552,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Open Destinations"
+msgstr ""
+
+#: lib/kiln_cms/push/payload.ex
+#, elixir-autogen, elixir-format
+msgid "Open Kiln to see it."
 msgstr ""
 
 #: lib/kiln_cms_web/live/accounts_live.ex

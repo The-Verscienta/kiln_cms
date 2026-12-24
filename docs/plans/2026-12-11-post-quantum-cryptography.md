@@ -253,6 +253,11 @@ Audit what Kiln pushes. Add a `push_payload: :minimal` setting, on by default
 under the strict profile. In that mode the payload is only an id and a generic
 title, and the client fetches the detail over TLS.
 
+*As built (#3825):* `KILN_PUSH_PAYLOAD=minimal`, with no id and no fetch.
+Kiln's pushes never held an id, so adding one would disclose more, and
+fetching the detail would put it back on the lock screen. The notification
+opens the inbox instead.
+
 **2.3 Email: no PHI in notification bodies.** Form-submission notifications
 and similar mail travel through relays Kiln does not control. Add a
 per-form or site-wide "notify without contents" option ("New submission —

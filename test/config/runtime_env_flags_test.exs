@@ -47,7 +47,7 @@ defmodule KilnCMS.Config.RuntimeEnvFlagsTest do
   # docs/environment-variables.md instructs to set KILN_UPDATE_REPO, would
   # otherwise get a red suite for a reason unrelated to what is asserted.
   @vars ~w(
-            KILN_CRYPTO_PROFILE OIDC_ID_TOKEN_ALG
+            KILN_CRYPTO_PROFILE KILN_PUSH_PAYLOAD OIDC_ID_TOKEN_ALG
             DATABASE_SSL DATABASE_SSL_CACERTFILE ECTO_IPV6 PHX_SERVER
             VISUAL_EDITING_ENABLED KILN_UPDATE_CHECK KILN_ANALYTICS_REFERRERS
             KILN_ANALYTICS_LOW_COUNT_THRESHOLD
@@ -300,6 +300,26 @@ defmodule KilnCMS.Config.RuntimeEnvFlagsTest do
     test "any other value stops the node from booting" do
       assert_raise ArgumentError, ~r/KILN_CRYPTO_PROFILE="strict" is not a profile/, fn ->
         eval(%{"KILN_CRYPTO_PROFILE" => "strict"})
+      end
+    end
+  end
+
+  describe "KILN_PUSH_PAYLOAD (#3825)" do
+    defp push_payload(vars), do: vars |> eval() |> get_in([:kiln_cms, KilnCMS.Push, :payload])
+
+    test "unset or blank leaves it to the crypto profile" do
+      assert push_payload(%{}) == nil
+      assert push_payload(%{"KILN_PUSH_PAYLOAD" => " "}) == nil
+    end
+
+    test "full and minimal, in any case" do
+      assert push_payload(%{"KILN_PUSH_PAYLOAD" => "minimal"}) == :minimal
+      assert push_payload(%{"KILN_PUSH_PAYLOAD" => " Full "}) == :full
+    end
+
+    test "any other value stops the node from booting" do
+      assert_raise ArgumentError, ~r/KILN_PUSH_PAYLOAD="minimum" is not a payload/, fn ->
+        eval(%{"KILN_PUSH_PAYLOAD" => "minimum"})
       end
     end
   end
