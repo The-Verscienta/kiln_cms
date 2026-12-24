@@ -93,6 +93,18 @@ carries the reasoning.
   - **Who is affected.** The old fragment was over the complexity limit for any type with such a field, so only a client that trimmed the query by hand can have used the type. Update both together: in Kotlin, a trimmed query that still asks for `fields` can leave the new properties empty without an error.
   - Regenerating is not needed for this upgrade. No server field changed.
 
+<a id="federation-delivery-prune-upgrade"></a>
+
+- **The first night after the upgrade starts deleting old fediverse delivery log rows (#4057).** The 30-day limit was documented, but the job never deleted anything, so a site that federates still has every row since it was switched on. Only sites that use federation are affected.
+  - **To keep the old rows,** export `federation_deliveries` before you upgrade. To see how many will go: `SELECT count(*) FROM federation_deliveries WHERE inserted_at < now() - interval '30 days';`
+  - **What to expect.** The job starts at 03:40 UTC and queues one background job per row on the `default` queue, behind everything else there. On a development machine, queueing 100,000 rows took about 5 minutes' worth of work. A very large backlog can take more than one night. The finished jobs stay in `oban_jobs` for 7 days.
+  - **Disk space.** Postgres reuses the freed space but doesn't return it to the system by itself.
+  - No migration.
+
+<a id="app-icon-recheck-upgrade"></a>
+
+- **Check each site's app icon (#4058).** The nightly re-check now works. If an icon can't be fetched, is no longer a square PNG or JPEG of at least 512×512, or its host has left `CSP_IMG_SRC`, the site goes back to the stock icon after two failed nights in a row. Nobody is notified. The URL is kept, and the icon returns the next night it can be measured, or when someone saves `/editor/branding`. Your servers need outbound HTTPS to the hosts that serve these icons.
+
 ## Added
 
 <a id="release-image-provenance"></a>
@@ -633,6 +645,14 @@ carries the reasoning.
 <a id="expiry-badge-names-the-action"></a>
 
 - **The editor's expiry badge names what will happen (#3508).** It said "Unpublishes" for content set to be archived or flagged, too.
+
+<a id="federation-delivery-prune"></a>
+
+- **The nightly prune of the fediverse delivery log deletes rows older than 30 days (#4057).** `KilnCMS.Federation.Delivery` had a trigger but no policy that admits AshOban, so the scheduler found no rows and nothing was reported. A test now checks that every resource with a trigger admits its own jobs.
+
+<a id="app-icon-recheck"></a>
+
+- **The nightly app icon re-check runs and stores its result (#4058).** The bypass on `SiteBranding` came after the policy that refused the write. `KilnCMS.CMS.OrgSettings` now puts it first for any settings resource that uses AshOban. The re-check also leaves an icon alone if it was replaced while the old one was being fetched, still runs when a stored image host is no longer allowed, and changes page ETags only when the icon's size changed. A branding page left open overnight no longer puts back the old size.
 
 ## Security
 
