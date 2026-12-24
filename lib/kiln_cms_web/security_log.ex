@@ -279,6 +279,9 @@ defmodule KilnCMSWeb.SecurityLog do
   def type_label(:webhook_endpoint_changed), do: gettext("Webhook endpoint changed")
   def type_label(:role_field_grants_changed), do: gettext("Role field grants changed")
   def type_label(:member_field_grants_changed), do: gettext("Member field grants changed")
+  def type_label(:member_custom_role_changed), do: gettext("Member custom role changed")
+  def type_label(:translations_exported), do: gettext("Translation file exported")
+  def type_label(:security_log_exported), do: gettext("Security log exported")
   def type_label(:form_entries_exported), do: gettext("Form entries exported")
   def type_label(:governance_exported), do: gettext("Governance trail exported")
   def type_label(:content_exported), do: gettext("Content exported")
@@ -540,6 +543,7 @@ defmodule KilnCMSWeb.SecurityLog do
   def metadata_key_label("fetch_metadata"), do: gettext("Fetch Metadata sent")
   def metadata_key_label("file"), do: gettext("File")
   def metadata_key_label("fingerprint"), do: gettext("Fingerprint")
+  def metadata_key_label("form_events"), do: gettext("Form answer events added")
   def metadata_key_label("form_id"), do: gettext("Form ID")
   def metadata_key_label("form_slug"), do: gettext("Form")
   def metadata_key_label("format"), do: gettext("Format")
@@ -578,6 +582,7 @@ defmodule KilnCMSWeb.SecurityLog do
   def metadata_key_label("previous_effective_days"), do: gettext("Previous days in effect")
   def metadata_key_label("previous_fingerprint"), do: gettext("Previous fingerprint")
   def metadata_key_label("previous_required_for"), do: gettext("Previously required for")
+  def metadata_key_label("previous_role_id"), do: gettext("Previous custom role ID")
   def metadata_key_label("previous_role"), do: gettext("Previous role")
   def metadata_key_label("proof"), do: gettext("Proof")
   def metadata_key_label("provider"), do: gettext("Provider")
@@ -593,6 +598,7 @@ defmodule KilnCMSWeb.SecurityLog do
   def metadata_key_label("resume"), do: gettext("Resume")
   def metadata_key_label("revoked"), do: gettext("Revoked")
   def metadata_key_label("role"), do: gettext("Role")
+  def metadata_key_label("role_id"), do: gettext("Custom role ID")
   def metadata_key_label("rows"), do: gettext("Rows")
   def metadata_key_label("rule"), do: gettext("Rule")
   def metadata_key_label("scope"), do: gettext("Scope")
@@ -608,6 +614,7 @@ defmodule KilnCMSWeb.SecurityLog do
   def metadata_key_label("state"), do: gettext("State")
   def metadata_key_label("step"), do: gettext("Step")
   def metadata_key_label("surface"), do: gettext("Surface")
+  def metadata_key_label("target_locale"), do: gettext("Target language")
   def metadata_key_label("tier"), do: gettext("Tier")
   def metadata_key_label("time_of_day"), do: gettext("Time of day")
   def metadata_key_label("time_zone"), do: gettext("Time zone")
@@ -709,6 +716,21 @@ defmodule KilnCMSWeb.SecurityLog do
 
   def metadata_value_label(:member_field_grants_changed, "change", "deleted"),
     do: gettext("membership removed")
+
+  def metadata_value_label(:member_custom_role_changed, "change", "assigned"),
+    do: gettext("assigned")
+
+  def metadata_value_label(:member_custom_role_changed, "change", "changed"),
+    do: gettext("replaced by another")
+
+  def metadata_value_label(:member_custom_role_changed, "change", "removed"),
+    do: gettext("taken away")
+
+  def metadata_value_label(:member_custom_role_changed, "via", "membership_removed"),
+    do: gettext("membership removed")
+
+  def metadata_value_label(:member_custom_role_changed, "via", "role_deleted"),
+    do: gettext("role deleted")
 
   def metadata_value_label(_type, "level", "site"), do: gettext("this site")
   def metadata_value_label(_type, "level", "platform"), do: gettext("platform")
