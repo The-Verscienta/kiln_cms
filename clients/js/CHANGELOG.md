@@ -191,6 +191,11 @@ invocation`, so every request failed as a `KilnNetworkError` unless a
 
 ### Added
 
+- **`RestoreResult.left_out` (kiln_cms#3995).** Restoring a revision can land
+  without a value its field can't hold any more. The result lists each one as
+  a `RestoreLeftOut` (`field`, `reason`, `message`). The property is optional:
+  an older KilnCMS refuses such a restore and doesn't send it.
+
 - **`ArtifactDocument.updated_at` (part of kiln_cms#3951).** The `json`
   artifact `artifact()` returns now says when its document was last written,
   as an ISO 8601 string. It is optional: an `asOf` read never has it, and

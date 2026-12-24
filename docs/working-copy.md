@@ -620,9 +620,17 @@ keys a version changed in `changed_custom_fields` (see [api.md](api.md)).
    - It was saved before the field that has the name now was created or
      renamed, so it may be the value of a field deleted since. Into a public
      field only an admin's restore brings it back.
-5. Choose *Restore this version* to apply it, or *Cancel*. If the restore
+5. If a value can't come back, the dialog lists it under *These values can't
+   be brought back*, with the field, the part of it and the reason (#3995).
+   The rest of the version is restored without it, and the field is left blank
+   even if it is required. See
+   [What a restore leaves out](#what-a-restore-leaves-out).
+6. Choose *Restore this version* to apply it, or *Cancel*. If the restore
    would change nothing the dialog says *Restoring this version would not
    change anything.*
+
+   The message afterwards names the fields that came back without their
+   value: *Restored that version, without the values of 2 fields: Size, Venue.*
 
    A restore replaces the whole form, so settings you have not saved and text
    autosave has not saved yet are lost, and the dialog doesn't say so. Click
@@ -639,14 +647,11 @@ What can go wrong:
 - *That version changed since the preview. Review it again.* The document or
   the field definitions moved between the preview and the confirm; the dialog
   is redrawn with the fresh result and nothing was restored.
-- A version that cannot be restored (a category or media item since deleted)
-  opens the dialog with the reason and no confirm button.
-- A version that holds a custom field value its field can no longer hold, because
-  the field's [type was changed](extending-content.md#change-the-type-of-a-field)
-  since, can't be restored: the restore is refused with the field's error (*must
-  be a whole number*, for example). Compare the versions and copy what you need
-  by hand.
-- *Couldn't restore that version.* The history read failed.
+- A version that cannot be restored (its blocks no longer pass a check a save
+  would run, for example) opens the dialog with the reason and no confirm
+  button.
+- *Couldn't restore that version.* The history read failed, or the version
+  names a record you may not read.
 - *Save or discard the changes to the related records first.* The version
   does not list a record whose card has unsaved edits, so restoring it would
   take the card away with the edits in it (#3770). Nothing was restored. A
@@ -671,6 +676,37 @@ What can go wrong:
   soon as it happens (#2529); a restore clicked before that notice arrives
   gets the same message. Either way the banner offers **Back to content**
   instead ([trash.md](trash.md#if-someone-is-still-editing-it)).
+
+### What a restore leaves out
+
+A restore brings back every value today's fields can hold. A value a field no
+longer takes, because its
+[type was changed](extending-content.md#change-the-type-of-a-field) say, is
+converted when a change of type would convert it. What is left is not restored
+and is listed:
+
+| In that version | What comes back |
+| --- | --- |
+| A value the field can't hold, such as an option since removed | The field is blank. Its default is not filled in. |
+| A media item, document or person that no longer exists | The field is blank. In a gallery or a list, only that item is missing. |
+| A category or featured image that no longer exists | The document has none. |
+| A list with some items the field can't hold | The other items, even if that is fewer than the field's minimum |
+| A list in a field that now holds one value | The first item the field can hold |
+| A group or flexible content with one such value | The row without that value; not the row if the value is required in it |
+| A unique value another record has taken since | The field is blank. |
+| A required field that had no value | The field's default, or blank if it has none |
+
+The list names fields and positions, never the values. Compare the versions to
+read a value, and copy what you need by hand. A field left blank although it is
+required has to be filled in at the next save, and until then autosave can't
+save the document either.
+
+A record a value names that you may not read is not listed as missing: the
+restore is refused.
+
+On a live document this is about the live values the version holds. The
+unpublished changes it holds come back as they were saved, and **Publish
+changes** still refuses a value its field can't hold.
 
 A restore also counts as a save for every other open editor. An editor with
 nothing unsaved shows the restored text in place; one with unsaved work follows

@@ -916,6 +916,15 @@ export interface RevisionDetail extends Revision {
   snapshot: Record<string, unknown>;
 }
 
+/** A value a restore could not bring back. */
+export interface RestoreLeftOut {
+  /** The custom field's name, or `category_id` / `featured_image_id`. */
+  field: string;
+  reason: "invalid" | "gone" | "taken" | "missing" | "undeclared" | (string & {});
+  /** For people. Never holds the value. */
+  message: string;
+}
+
 /** The result of restoring a revision — the restore is itself a new revision. */
 export interface RestoreResult {
   id: string;
@@ -923,6 +932,8 @@ export interface RestoreResult {
   state: string;
   restored_version_id: string;
   revision: Revision;
+  /** What could not be brought back; `[]` for none. Absent before KilnCMS 1.19. */
+  left_out?: RestoreLeftOut[];
 }
 
 /** A content release (`/api/json/releases`), flattened. */

@@ -543,6 +543,10 @@ do {
 } while (cursor);
 ```
 
+A restore can land without some values, for example one whose field changed
+since. `left_out` on its result lists them (`field`, `reason`, `message`); an
+older KilnCMS doesn't send it.
+
 ## Writing content
 
 The write methods drive Kiln's JSON:API write surface (see

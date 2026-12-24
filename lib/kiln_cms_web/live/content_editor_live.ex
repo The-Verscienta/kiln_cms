@@ -4734,6 +4734,8 @@ defmodule KilnCMSWeb.ContentEditorLive do
         # Re-read rather than adopted: a restore can bring back a working
         # copy's held tags and related content (#1815), and the pickers show
         # those from what `fetch!/4` loads, not from the action's result.
+        # What was left out is on that result alone.
+        left_out = RestoreVersion.left_out(record)
         record = fetch!(socket.assigns.kind, record.id, socket.assigns.actor, record.org_id)
 
         socket
@@ -4746,7 +4748,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
         |> assign(:compare, nil)
         |> assign(:compare_pick, [])
         |> assign(:card_notice, nil)
-        |> put_flash(:info, gettext("Restored that version."))
+        |> put_flash(:info, restored_message(socket, left_out))
 
       # `:restore_version` carries the optimistic lock (#2532): a page changed
       # since this session loaded it is refused rather than restored onto a
@@ -4768,6 +4770,21 @@ defmodule KilnCMSWeb.ContentEditorLive do
         put_flash(socket, :error, gettext("Couldn't restore that version."))
     end
   end
+
+  defp restored_message(_socket, []), do: gettext("Restored that version.")
+
+  defp restored_message(socket, left_out) do
+    ngettext(
+      "Restored that version, without %{count} field's value: %{names}.",
+      "Restored that version, without the values of %{count} fields: %{names}.",
+      length(left_out),
+      names: Enum.map_join(left_out, ", ", &left_out_label(socket, &1.field))
+    )
+  end
+
+  defp left_out_label(_socket, "category_id"), do: gettext("Category")
+  defp left_out_label(_socket, "featured_image_id"), do: gettext("Featured image")
+  defp left_out_label(socket, name), do: custom_field_label(socket, name)
 
   # Whether this actor may restore a version of this record, or the message to
   # show instead. Mirrors what the action will do: the policy chain (`Ash.can?`)
@@ -4980,6 +4997,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
          display:
            FieldDisplay.context(socket.assigns.field_definitions, diff, actor, record.org_id),
          dropped: plan.dropped,
+         left_out: plan.left_out,
          error: nil
        }}
     else
@@ -4992,6 +5010,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
          definitions: %{},
          display: nil,
          dropped: [],
+         left_out: [],
          error: restore_error_message(plan.errors)
        }}
     end
@@ -5012,7 +5031,9 @@ defmodule KilnCMSWeb.ContentEditorLive do
   end
 
   defp same_restore?(shown, fresh),
-    do: shown.diff == fresh.diff and shown.dropped == fresh.dropped and is_nil(fresh.error)
+    do:
+      Map.take(shown, [:diff, :dropped, :left_out]) ==
+        Map.take(fresh, [:diff, :dropped, :left_out]) and is_nil(fresh.error)
 
   # Apply a picked media item to whatever the picker was opened for. Shared by
   # the "pick_image" handlers above and `route_picked_item/2` below (an
@@ -5903,8 +5924,8 @@ defmodule KilnCMSWeb.ContentEditorLive do
     end
   end
 
-  # A restore can fail for a reason the editor can act on — a category deleted or
-  # a media item trashed since the version was written (#691) — and collapsing
+  # A restore can fail for a reason the editor can act on — blocks that no longer
+  # pass a check a save would run — and collapsing
   # every failure into one flash left them with a dead end instead of a fix.
   defp restore_error_message(error) do
     error
