@@ -237,6 +237,42 @@ defmodule KilnCMS.Billing.PrivacyTest do
       assert is_integer(summary.memberships_scrubbed)
     end
 
+    # An account erased earlier is not erased again, so its memberships are
+    # this step's to clean, with or without a provider id.
+    test "cancels an already erased account's comped membership and clears its note" do
+      erased = user(%{anonymized_at: DateTime.utc_now()})
+      comped = %{status: :comped, provider_customer_id: nil, provider_subscription_id: nil}
+
+      noted = membership(erased, tier(), Map.put(comped, :note, "Jane's sister"))
+      bare = membership(erased, tier(), comped)
+      canceled = membership(erased, tier(), %{comped | status: :canceled} |> Map.put(:note, "x"))
+
+      assert KilnCMS.Staging.Scrub.run([]).memberships_scrubbed == 3
+
+      for m <- [noted, bare, canceled] do
+        assert {:ok, %{status: :canceled, note: nil}} =
+                 Billing.get_membership(m.id, authorize?: false, tenant: m.org_id)
+      end
+
+      assert KilnCMS.Staging.Scrub.run([]).memberships_scrubbed == 0
+    end
+
+    test "a note alone is cleared without canceling the membership" do
+      # No account behind it, so nothing says the owner is erased.
+      m =
+        membership(%{id: Ecto.UUID.generate()}, tier(), %{
+          status: :comped,
+          provider_customer_id: nil,
+          provider_subscription_id: nil,
+          note: "Jane's sister"
+        })
+
+      assert KilnCMS.Staging.Scrub.run([]).memberships_scrubbed == 1
+
+      assert {:ok, %{status: :comped, note: nil}} =
+               Billing.get_membership(m.id, authorize?: false, tenant: m.org_id)
+    end
+
     test "deactivates tiers and tombstones their price pointers" do
       t = tier()
 
