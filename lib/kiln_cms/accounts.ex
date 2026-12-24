@@ -261,6 +261,7 @@ defmodule KilnCMS.Accounts do
       define :reclaim_idempotent_request, action: :reclaim
       define :complete_idempotent_request, action: :complete
       define :destroy_idempotent_request, action: :destroy
+      define :release_idempotent_request, action: :release
     end
 
     # The shared auth budgets' counter table (#1619). Charged by

@@ -235,7 +235,13 @@ defmodule KilnCMS.NewerReleaseRows do
     "site_branding" => ~w(theme),
     "webhook_deliveries" => ~w(status),
     "federation_deliveries" => ~w(activity_type state),
-    "users" => ~w(nav_preset status_marks)
+    "users" => ~w(nav_preset status_marks),
+    "billing_webhook_events" => ~w(provider status),
+    "idempotent_requests" => ~w(status),
+    "content_releases" => ~w(state),
+    "pages" => ~w(expiry_action),
+    "posts" => ~w(expiry_action),
+    "entries" => ~w(expiry_action)
   }
 
   @doc """

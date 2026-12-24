@@ -1086,6 +1086,7 @@ defmodule KilnCMS.CMS do
       define :list_releases, action: :read
       define :list_editable_releases, action: :editable
       define :list_releases_by_state, action: :by_state, args: [:state]
+      define :list_releases_in_unknown_state, action: :in_unknown_state
       define :list_releases_in_window, action: :in_window, args: [:from, :to]
       define :schedule_release, action: :schedule
       define :unschedule_release, action: :unschedule
