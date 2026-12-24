@@ -872,6 +872,13 @@ msgid_plural "%{count} unknown"
 msgstr[0] "%{count} inconnue"
 msgstr[1] "%{count} inconnues"
 
+#: lib/kiln_cms_web/live/inbox_live.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} unread on %{site}"
+msgid_plural "%{count} unread on %{site}"
+msgstr[0] "%{count} non lue sur %{site}"
+msgstr[1] "%{count} non lues sur %{site}"
+
 #: lib/kiln_cms_web/live/notification_bell.ex
 #, elixir-autogen, elixir-format
 msgid "%{count} unread platform alert"
@@ -35396,6 +35403,11 @@ msgstr "Vous avez déjà cet abonnement."
 
 #: lib/kiln_cms_web/live/inbox_live.ex
 #, elixir-autogen, elixir-format
+msgid "You are all caught up on this site."
+msgstr "Vous êtes à jour sur ce site."
+
+#: lib/kiln_cms_web/live/inbox_live.ex
+#, elixir-autogen, elixir-format
 msgid "You are all caught up."
 msgstr "Vous êtes à jour."
 
@@ -35847,6 +35859,11 @@ msgstr "Vous avez des tâches ouvertes dans Kiln"
 #, elixir-autogen, elixir-format
 msgid "You have tasks that are due soon or overdue."
 msgstr "Vous avez des tâches à échéance proche ou en retard."
+
+#: lib/kiln_cms_web/live/inbox_live.ex
+#, elixir-autogen, elixir-format
+msgid "You have unread notifications on another of your sites. Open that site's inbox to read them."
+msgstr "Vous avez des notifications non lues sur un autre de vos sites. Ouvrez la boîte de réception de ce site pour les lire."
 
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #: lib/kiln_cms_web/live/form_builder_live.ex

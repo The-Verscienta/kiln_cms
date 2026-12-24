@@ -122,10 +122,18 @@ carries the reasoning.
   - **`full`** is what Kiln sent before: what happened, the content type's name, a link to a filtered list and the site's icon.
   - **Unset,** it is `minimal` under `KILN_CRYPTO_PROFILE=pq_required` and `full` otherwise. Any other value stops boot.
   - **When it applies.** The setting is read when a push is sent, so pushes that are queued or retrying follow it.
-  - **Several sites.** A notification doesn't say which site it is about, and tapping it opens the inbox of the site the device subscribed on. Each site's inbox shows only its own.
+  - **Several sites.** A notification doesn't say which site it is about, and tapping it opens the inbox of the site the device subscribed on. Each site's inbox lists only its own, and [says where else you have unread notifications](#inbox-other-sites).
   - **What still shows.** The push service still sees which server sent the push, to which device and when.
   - **For developers.** `KilnCMS.Push.Payload` decides, and `KilnCMS.Push.Worker` asks it just before encrypting. The service worker reads a new `renotify` key.
   - Upgrading: [the upgrade note](#minimal-push-payloads-upgrade).
+
+<a id="inbox-other-sites"></a>
+
+- **The inbox says when you have unread notifications on your other sites (#3825).** A push reaches all your devices whichever site it is about, and with `KILN_PUSH_PAYLOAD=minimal` it opens the inbox of the site the device subscribed on, which could be empty with no hint where to look. For example, `/editor/inbox` now shows "3 unread on Clinic B", with a link to that site's unread inbox.
+  - **Which sites.** Those you are an editor or admin of now, through a membership of the site. A site you were removed from isn't listed, even if notifications are still stored there. A platform admin is told only about sites they are a member of.
+  - **Without `KILN_CONSOLE_HOST`,** when there are several organizations, the inbox says only that another of your sites has unread notifications, not which or how many. The console then shares an address with the sites, and script that a site's admin adds could read it.
+  - **Only on the inbox.** The bell and its number still count the current site. If Kiln is already open on the device, tapping a push only brings it to the front, so open the inbox yourself.
+  - No migration and no new setting.
 
 <a id="minimal-workflow-mail"></a>
 

@@ -25,6 +25,13 @@ defmodule KilnCMSWeb.InboxLive do
   the inbox is a record of what happened, and a list that empties itself takes
   each item's deep link with it. Marking read is therefore reversible from the
   same row.
+
+  ## Other sites, as a count and a link
+
+  The list is one site's. A push is not: it reaches every device of a user's
+  and opens the site the device subscribed on, so this page also says which of
+  their other sites have something unread
+  (`KilnCMS.Notifications.unread_on_other_sites/2`), never what it is.
   """
   use KilnCMSWeb, :live_view
 
@@ -51,7 +58,8 @@ defmodule KilnCMSWeb.InboxLive do
      |> assign(:filter, :all)
      # The console this page is read on, which a row's link is compared
      # against (`Link.destination/2`): the same URI the bell compares.
-     |> assign(:host_uri, socket.host_uri)}
+     |> assign(:host_uri, socket.host_uri)
+     |> load_other_sites()}
   end
 
   @impl true
@@ -68,7 +76,7 @@ defmodule KilnCMSWeb.InboxLive do
   # is read in another session, instead of a `handle_info/2` clause — see that
   # module on why the hook halts.
   @impl KilnCMSWeb.LiveNotifications
-  def notifications_changed(socket), do: load_notifications(socket)
+  def notifications_changed(socket), do: socket |> load_notifications() |> load_other_sites()
 
   @impl true
   def handle_event("mark-read", %{"id" => id}, socket) when is_binary(id) do
@@ -143,6 +151,20 @@ defmodule KilnCMSWeb.InboxLive do
     |> assign(:platform_alerts_url, platform_alerts > 0 && Link.platform_alerts_url())
   end
 
+  # One count per other site, so not on the disconnected render, nor when the
+  # filter changes: at mount, and when this user's notifications change on any
+  # site (the topic is the user's, not the site's). `:unknown` until then, so
+  # an empty list doesn't claim there is nothing anywhere.
+  defp load_other_sites(socket) do
+    %{current_user: user, current_org: org} = socket.assigns
+
+    assign(
+      socket,
+      :other_sites,
+      if(connected?(socket), do: Notifications.unread_on_other_sites(user, org), else: :unknown)
+    )
+  end
+
   # The unread filter reads the unread action rather than filtering the window
   # in memory: a backlog longer than `@window` would otherwise hide the oldest
   # unread items behind newer read ones, which is precisely the case the filter
@@ -214,13 +236,15 @@ defmodule KilnCMSWeb.InboxLive do
           <.icon name="hero-arrow-top-right-on-square" class="size-4 shrink-0" />
         </a>
 
+        <.other_sites other_sites={@other_sites} />
+
         <.empty_state
           :if={@notifications == []}
           id="inbox-empty"
           icon={empty_icon(@filter)}
           title={empty_title(@filter)}
         >
-          {empty_message(@filter)}
+          {empty_message(@filter, @other_sites)}
           <:action :if={@filter == :unread}>
             <.link patch={filter_path(:all)} class="btn btn-sm btn-default">
               {gettext("Show all notifications")}
@@ -238,6 +262,59 @@ defmodule KilnCMSWeb.InboxLive do
     </Layouts.console>
     """
   end
+
+  attr :other_sites, :any,
+    required: true,
+    doc: "what `KilnCMS.Notifications.unread_on_other_sites/2` answered, or `:unknown`"
+
+  # A plain `href`: each link is another console's host.
+  defp other_sites(%{other_sites: {:named, sites}} = assigns) do
+    assigns =
+      assign(
+        assigns,
+        :sites,
+        for(%{org: org} = site <- sites, do: Map.put(site, :url, Link.unread_inbox_url(org)))
+      )
+
+    ~H"""
+    <ul id="inbox-other-sites" class="card divide-y divide-base-content/10">
+      <li :for={site <- @sites}>
+        <a
+          id={"inbox-other-site-#{site.org.id}"}
+          href={site.url}
+          class="flex items-center gap-3 p-4 transition-colors hover:bg-base-200"
+        >
+          <.icon name="hero-building-office-2" class="size-5 shrink-0 text-base-content/70" />
+          <span class="min-w-0 flex-1 space-y-0.5">
+            <span class="block text-sm font-medium break-words">
+              {ngettext("%{count} unread on %{site}", "%{count} unread on %{site}", site.count,
+                site: site.org.name
+              )}
+            </span>
+            <%!-- Two sites can share a name; no two share a host. --%>
+            <span class="block truncate text-xs text-base-content/70">
+              {URI.parse(site.url).host}
+            </span>
+          </span>
+          <.icon name="hero-arrow-top-right-on-square" class="size-4 shrink-0" />
+        </a>
+      </li>
+    </ul>
+    """
+  end
+
+  defp other_sites(%{other_sites: :unnamed} = assigns) do
+    ~H"""
+    <p id="inbox-other-sites" class="card flex items-center gap-3 p-4 text-sm">
+      <.icon name="hero-building-office-2" class="size-5 shrink-0 text-base-content/70" />
+      {gettext(
+        "You have unread notifications on another of your sites. Open that site's inbox to read them."
+      )}
+    </p>
+    """
+  end
+
+  defp other_sites(assigns), do: ~H""
 
   attr :notification, :map, required: true
 
@@ -322,8 +399,9 @@ defmodule KilnCMSWeb.InboxLive do
   defp empty_title(:unread), do: gettext("Nothing unread.")
   defp empty_title(_all), do: gettext("Your inbox is empty")
 
-  defp empty_message(:unread), do: gettext("You are all caught up.")
+  defp empty_message(:unread, :none), do: gettext("You are all caught up.")
+  defp empty_message(:unread, _elsewhere), do: gettext("You are all caught up on this site.")
 
-  defp empty_message(_all),
+  defp empty_message(_all, _other_sites),
     do: gettext("Review requests, comments, mentions and task assignments land here.")
 end
