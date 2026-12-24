@@ -5615,6 +5615,8 @@ On a Test or a backup:
 | "the server doesn't support WebDAV MOVE (HTTP 501)", or the same for another method | The server's WebDAV support is incomplete. |
 | "the file is locked on the server (HTTP 423)", "the server failed the request (HTTP 503)", "couldn't reach the server (…)", "the server didn't answer in time" | Retried within the step; check the server and the network if they persist. |
 | "two folders on the server named … differ only in Unicode composition; rename one of them" | As for SFTP ([What a path may hold](#what-an-sftp-path-may-hold)). |
+| "the server has no folder … spelled as Kiln stores it, and the account can't list the folder it belongs in, …" | A folder on the URL's path has a letter outside ASCII, isn't there as Kiln stores it, and the server won't list its parent, so Kiln can't see whether it is there in another spelling. It makes nothing (#4040). Let the account list the parent folder; create the folder yourself only if you are sure there is none of that name ([What a path may hold](#what-an-sftp-path-may-hold)). |
+| "the server's listing names other paths than the folder's" | The same check got a listing that isn't of the parent folder, often from a proxy that rewrites paths. Have the proxy pass WebDAV answers through with the paths Kiln asked for. |
 
 ### Manage destinations from a release console
 
