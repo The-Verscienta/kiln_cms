@@ -178,12 +178,51 @@ defmodule KilnCMS.Staging.ScrubProvenanceTest do
     refute KilnCMS.Keys.provenance_key_mounted?()
   end
 
-  test "a clone with no generated key loses nothing and queues nothing" do
+  # A run cannot tell "never had a key" from "an earlier run removed it", so it
+  # queues the job for both; the worker decides.
+  test "a clone with no generated key loses nothing and still gets one" do
     summary = Scrub.run([])
 
     assert summary.provenance_key_removed == 0
-    assert key_jobs() == []
+    assert key_jobs() == [%{}]
     refute Provenance.key_available?()
+  end
+
+  test "with provenance off and no key to remove, nothing is queued" do
+    config = Application.get_env(:kiln_cms, Provenance)
+    Application.put_env(:kiln_cms, Provenance, Keyword.put(config, :enabled, false))
+
+    assert Scrub.run([]).provenance_key_removed == 0
+    assert key_jobs() == []
+  end
+
+  # The key goes before the accounts are anonymized. A run that stops there
+  # queues nothing, and the next one finds no key left to remove.
+  test "a run that stops while anonymizing, then a second run, queues one key job" do
+    admin = platform_admin()
+    {:ok, :generated} = Provenance.ensure_key(admin)
+
+    # Another row holds the address this account's erasure needs.
+    in_the_way =
+      Ash.Seed.seed!(KilnCMS.Accounts.User, %{
+        email: "anonymized-#{admin.id}@deleted.invalid",
+        hashed_password: "erased",
+        anonymized_at: DateTime.utc_now(),
+        role: :viewer
+      })
+
+    assert_raise Ash.Error.Invalid, fn -> Scrub.run([]) end
+    assert {:error, _not_found} = KilnCMS.Firing.get_provenance_settings(authorize?: false)
+    assert key_jobs() == []
+
+    Repo.delete!(in_the_way)
+    summary = Scrub.run([])
+
+    assert summary.users_anonymized == 1
+    assert summary.provenance_key_removed == 0
+    assert key_jobs() == [%{}]
+    assert :ok = run_key_job()
+    assert Provenance.key_available?()
   end
 
   test "a re-scrub of a clone that has its own key removes it again" do

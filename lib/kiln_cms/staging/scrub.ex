@@ -41,10 +41,12 @@ defmodule KilnCMS.Staging.Scrub do
   `mix kiln.staging.scrub` boots Oban inert and `KilnCMS.Staging.scrub!/1`
   refuses a node whose queues are live.
 
-  One job is queued after the last purge, on purpose: when the scrub removed
-  production's content-signing key, `KilnCMS.Provenance.GenerateKeyWorker`,
-  which gives the staging application a key of its own once it serves. It
-  carries no args.
+  One job is queued after the last purge, on purpose:
+  `KilnCMS.Provenance.GenerateKeyWorker`, which gives the staging application a
+  content-signing key of its own once it serves. It is queued on every run
+  while provenance is on, whether or not this run removed a key: a run that
+  stopped part-way has already removed production's. It carries no args, and
+  does nothing where a key resolves.
 
   > This is destructive by design. It must only run against a throwaway clone,
   > never production — the guards live in `KilnCMS.Staging.scrub!/1`.
@@ -344,8 +346,11 @@ defmodule KilnCMS.Staging.Scrub do
     jobs_purged_last = purge_oban_jobs()
 
     # After that last purge, or it would take this job too: staging generates
-    # its own signing key, under its own SECRET_KEY_BASE, once it serves.
-    if identities.provenance_key_removed > 0, do: enqueue_key_generation()
+    # its own signing key, under its own SECRET_KEY_BASE, once it serves. Not
+    # only when this run removed a key: an earlier run may have removed it and
+    # stopped before it got here. The worker does nothing if a key resolves.
+    if identities.provenance_key_removed > 0 or KilnCMS.Provenance.enabled?(),
+      do: enqueue_key_generation()
 
     plugin_counts
     |> Map.merge(identities)
@@ -498,17 +503,37 @@ defmodule KilnCMS.Staging.Scrub do
   # must go is the live external reference — a clone holding real provider
   # subscription ids is exactly what this module exists to prevent. Belt to the
   # per-user cascade in `AnonymizeUser`, which has already run; this catches
-  # any row whose owner was already a tombstone.
+  # any row whose owner was already a tombstone, a comped one (no provider id)
+  # included.
+  #
+  # The note, which staff wrote, goes from every row. Two updates, so that a
+  # note alone never cancels a membership; no row is counted twice, since the
+  # first clears the note of each row it takes.
   defp rewrite(:memberships_scrubbed) do
-    {count, _} =
+    erased = from(u in User, where: not is_nil(u.anonymized_at), select: u.id)
+
+    {canceled, _} =
       Repo.update_all(
         from(m in KilnCMS.Billing.Membership,
-          where: not is_nil(m.provider_customer_id) or not is_nil(m.provider_subscription_id)
+          where:
+            not is_nil(m.provider_customer_id) or not is_nil(m.provider_subscription_id) or
+              (m.status != :canceled and m.user_id in subquery(erased))
         ),
-        set: [provider_customer_id: nil, provider_subscription_id: nil, status: :canceled]
+        set: [
+          provider_customer_id: nil,
+          provider_subscription_id: nil,
+          status: :canceled,
+          note: nil
+        ]
       )
 
-    count
+    {notes_cleared, _} =
+      Repo.update_all(
+        from(m in KilnCMS.Billing.Membership, where: not is_nil(m.note)),
+        set: [note: nil]
+      )
+
+    canceled + notes_cleared
   end
 
   # Tiers are DEACTIVATED rather than deleted (the `WebhookEndpoint` posture):
