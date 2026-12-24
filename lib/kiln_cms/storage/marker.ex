@@ -12,7 +12,8 @@ defmodule KilnCMS.Storage.Marker do
   `KilnCMS.CMS.StorageMarker` the id expected there. `seen/1` writes both once,
   after a held file has been read from the store. They are never written again:
   after a change of bucket, new uploads land in the new one, and would prove it.
-  A file read from a store without the marker instead moves the time the marker
+  A file read from a store that doesn't show the marker (it has none or another,
+  or refuses the read) instead moves the time the marker
   was recorded: uploads from until then may be in either store, so none of them
   is taken for gone once the setting is right again.
   An operator who moved on purpose says so with
@@ -97,17 +98,14 @@ defmodule KilnCMS.Storage.Marker do
     end
   end
 
-  # The same id with a new time (the moduledoc).
+  # The same id with a new time (the moduledoc). Also when the read is refused:
+  # a wrong bucket answers a missing marker with a 403 to credentials without
+  # `s3:ListBucket`. A passing error in the right one only makes the reaper keep
+  # more.
   defp note_another(item, %{store: store, marker: id}) do
     case read(item) do
-      {:ok, ^id} ->
-        :ok
-
-      {:unsure, _why} ->
-        :ok
-
-      _none_or_another ->
-        CMS.record_storage_marker(store, :private, id, actor: Media.system())
+      {:ok, ^id} -> :ok
+      _not_shown -> CMS.record_storage_marker(store, :private, id, actor: Media.system())
     end
   end
 

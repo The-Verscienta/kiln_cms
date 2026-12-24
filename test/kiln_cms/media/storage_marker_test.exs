@@ -579,6 +579,24 @@ defmodule KilnCMS.Media.StorageMarkerTest do
       assert stored?(wrong)
     end
 
+    # What S3 says for a missing object without `s3:ListBucket`, and an outage.
+    test "keeps it too when the wrong bucket refused to show its marker", ctx do
+      for status <- [403, 500] do
+        row = seen!(held!(200))
+        marked_since!(row, 150)
+        bucket!(Path.join(ctx.base, "other-#{status}"))
+        wrong = held!(72)
+        Application.put_env(:kiln_cms, Bucket, status)
+        assert seen!(wrong).marker == row.marker
+        Application.delete_env(:kiln_cms, Bucket)
+        bucket!(ctx.private_root)
+
+        assert {0, log} = reap()
+        assert log =~ "uploaded before Kiln marked this store"
+        assert stored?(wrong)
+      end
+    end
+
     test "keeps an upload whose file is back before the purge" do
       held = held!(72)
       marked_since!(seen!(held), 100)
