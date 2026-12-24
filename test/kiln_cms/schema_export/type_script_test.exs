@@ -350,8 +350,8 @@ defmodule KilnCMS.SchemaExport.TypeScriptTest do
       assert ts =~ "fragment PostCustomFields on Post {"
       assert ts =~ "  price: number | null;"
       assert ts =~ "  onSale: boolean | null;"
-      refute ts =~ "  fields(names: [\""
-      refute ts =~ "\n  fields: KilnCustomFieldValue[];"
+      refute ts =~ "fields(names: [\"price"
+      refute ts =~ "\n  price: KilnCustomFieldValue[];"
     end
 
     test "kinds without a scalar accessor go through fields(names:)" do
@@ -368,10 +368,12 @@ defmodule KilnCMS.SchemaExport.TypeScriptTest do
           })
         )
 
-      assert ts =~ ~s|fields(names: ["gallery", "seo", "venue"]) {|
+      assert ts =~ ~s|gallery: fields(names: ["gallery"]) {|
+      assert ts =~ ~s|seo: fields(names: ["seo"]) {|
+      assert ts =~ ~s|venue: fields(names: ["venue"]) {|
       assert ts =~ "... on GeolocationValue { lat lng label zoom }"
       assert ts =~ ~s|__typename: "GeolocationValue";|
-      assert ts =~ "\n  fields: KilnCustomFieldValue[];"
+      assert ts =~ "\n  gallery: KilnCustomFieldValue[];"
       assert ts =~ "... on ListValue {"
       assert ts =~ ~s|price: customFloat(name: "price")|
     end

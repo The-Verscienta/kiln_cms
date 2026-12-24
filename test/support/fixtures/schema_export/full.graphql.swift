@@ -1842,13 +1842,23 @@ public indirect enum JSONValue: Codable, Hashable, Sendable {
 // A string, integer, float, boolean, date or datetime field is read as an
 // alias of its accessor (`price: customFloat(name: "price")`) and is typed
 // here. Every other kind (list, group, reference, media, geolocation, json)
-// has no scalar accessor, so those names are read together through
-// `fields(names: [...])`, which returns `KilnCustomFieldValue`s. Values
-// arrive under per-kind aliases (`asString`, `asInt`, ...) because GraphQL
-// forbids one response key with several types. The fragment goes one level
-// into lists and groups, and into a flexible field's items
+// has no scalar accessor, so the field is read as an alias of
+// `fields(names: ["..."])`: a list of one `KilnCustomFieldValue`, or an empty
+// one. Values arrive under per-kind aliases (`asString`, `asInt`, ...)
+// because GraphQL forbids one response key with several types. The fragment
+// goes one level into lists and groups, and into a flexible field's items
 // (`.flexibleItem`: `id`, `type`, `settings` and `fields`) without following
 // a nested flexible field or group.
+//
+// It selects only the kinds a field could hold when this file was generated.
+// Any other value (a media value inside a flexible item, a sub-field of a
+// kind added since) decodes as `.unknown`.
+//
+// The server refuses a document over a complexity of 200. If a type's
+// fragment is over it, put some of its lines in a second query: each line
+// stands alone, and either result decodes, with `nil` for the fields it left
+// out. A flexible field that is over it alone can read `settings` in one
+// query and `fields` in the other.
 //
 // A field that is unknown, deleted, private to the reader or of another
 // kind than the accessor is `null` (or absent from `fields`), so the server
@@ -1872,7 +1882,8 @@ public enum KilnCustomFieldValue: Codable, Hashable, Sendable {
     case list(name: String, items: [KilnCustomFieldValue])
     case group(name: String, fields: [KilnCustomFieldValue])
     case flexibleItem(name: String, id: String?, type: String, settings: [KilnCustomFieldValue], fields: [KilnCustomFieldValue])
-    /// A value kind this schema does not know — one added since it was generated.
+    /// A value the fragment does not read: of a kind added since this file was
+    /// generated, or nested deeper than the fragment goes.
     case unknown(typename: String, name: String)
 
     /// The custom field's name.
@@ -1889,13 +1900,18 @@ public enum KilnCustomFieldValue: Codable, Hashable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case typename = "__typename"
-        case name, asString, asInt, asFloat, asBoolean, asDate, asDateTime, asJson, ids, items, fields, id, type, settings
+        case name, asString, asInt, asFloat, asBoolean, asDate, asDateTime, asJson, ids, items, fields, id, type, settings, lat
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let typename = try container.decode(String.self, forKey: .typename)
         let name = try container.decode(String.self, forKey: .name)
+        // Its type and name alone: the fragment does not select this kind here.
+        guard container.allKeys.contains(where: { $0 != .typename && $0 != .name }) else {
+            self = .unknown(typename: typename, name: name)
+            return
+        }
         switch typename {
         case "StringValue": self = .string(name: name, value: try container.decode(String.self, forKey: .asString))
         case "IntValue": self = .int(name: name, value: try container.decode(Int.self, forKey: .asInt))
@@ -1909,7 +1925,7 @@ public enum KilnCustomFieldValue: Codable, Hashable, Sendable {
         case "MediaValue": self = .media(name: name, value: try KilnMediaValue(from: decoder))
         case "ListValue": self = .list(name: name, items: try container.decode([KilnCustomFieldValue].self, forKey: .items))
         case "GroupValue": self = .group(name: name, fields: try container.decode([KilnCustomFieldValue].self, forKey: .fields))
-        case "FlexibleItemValue": self = .flexibleItem(name: name, id: try container.decodeIfPresent(String.self, forKey: .id), type: try container.decode(String.self, forKey: .type), settings: try container.decode([KilnCustomFieldValue].self, forKey: .settings), fields: try container.decode([KilnCustomFieldValue].self, forKey: .fields))
+        case "FlexibleItemValue": self = .flexibleItem(name: name, id: try container.decodeIfPresent(String.self, forKey: .id), type: try container.decode(String.self, forKey: .type), settings: try container.decodeIfPresent([KilnCustomFieldValue].self, forKey: .settings) ?? [], fields: try container.decodeIfPresent([KilnCustomFieldValue].self, forKey: .fields) ?? [])
         default: self = .unknown(typename: typename, name: name)
         }
     }
@@ -2051,9 +2067,25 @@ public struct PostCustomFields: Codable, Hashable, Sendable {
     public let subtitle: String?
     public let summary: String?
     public let tier: String?
-    public let fields: [KilnCustomFieldValue]
+    public let contacts: [KilnCustomFieldValue]?
+    public let dosages: [KilnCustomFieldValue]?
+    public let eventDates: [KilnCustomFieldValue]?
+    public let extra: [KilnCustomFieldValue]?
+    public let gallery: [KilnCustomFieldValue]?
+    public let office: [KilnCustomFieldValue]?
+    public let parent: [KilnCustomFieldValue]?
+    public let priceBand: [KilnCustomFieldValue]?
+    public let properties: [KilnCustomFieldValue]?
+    public let related: [KilnCustomFieldValue]?
+    public let scores: [KilnCustomFieldValue]?
+    public let sections: [KilnCustomFieldValue]?
+    public let seo: [KilnCustomFieldValue]?
+    public let source: [KilnCustomFieldValue]?
+    public let specs: [KilnCustomFieldValue]?
+    public let synonyms: [KilnCustomFieldValue]?
+    public let `where`: [KilnCustomFieldValue]?
 
-    public init(accent: String? = nil, codeSample: String? = nil, contactEmail: String? = nil, featured: Bool? = nil, handle: String? = nil, homepage: String? = nil, launchDate: String? = nil, opensAt: String? = nil, phone: String? = nil, customPublishedAt: String? = nil, rating: Double? = nil, readTime: Int? = nil, subtitle: String? = nil, summary: String? = nil, tier: String? = nil, fields: [KilnCustomFieldValue]) {
+    public init(accent: String? = nil, codeSample: String? = nil, contactEmail: String? = nil, featured: Bool? = nil, handle: String? = nil, homepage: String? = nil, launchDate: String? = nil, opensAt: String? = nil, phone: String? = nil, customPublishedAt: String? = nil, rating: Double? = nil, readTime: Int? = nil, subtitle: String? = nil, summary: String? = nil, tier: String? = nil, contacts: [KilnCustomFieldValue]? = nil, dosages: [KilnCustomFieldValue]? = nil, eventDates: [KilnCustomFieldValue]? = nil, extra: [KilnCustomFieldValue]? = nil, gallery: [KilnCustomFieldValue]? = nil, office: [KilnCustomFieldValue]? = nil, parent: [KilnCustomFieldValue]? = nil, priceBand: [KilnCustomFieldValue]? = nil, properties: [KilnCustomFieldValue]? = nil, related: [KilnCustomFieldValue]? = nil, scores: [KilnCustomFieldValue]? = nil, sections: [KilnCustomFieldValue]? = nil, seo: [KilnCustomFieldValue]? = nil, source: [KilnCustomFieldValue]? = nil, specs: [KilnCustomFieldValue]? = nil, synonyms: [KilnCustomFieldValue]? = nil, `where`: [KilnCustomFieldValue]? = nil) {
         self.accent = accent
         self.codeSample = codeSample
         self.contactEmail = contactEmail
@@ -2069,7 +2101,23 @@ public struct PostCustomFields: Codable, Hashable, Sendable {
         self.subtitle = subtitle
         self.summary = summary
         self.tier = tier
-        self.fields = fields
+        self.contacts = contacts
+        self.dosages = dosages
+        self.eventDates = eventDates
+        self.extra = extra
+        self.gallery = gallery
+        self.office = office
+        self.parent = parent
+        self.priceBand = priceBand
+        self.properties = properties
+        self.related = related
+        self.scores = scores
+        self.sections = sections
+        self.seo = seo
+        self.source = source
+        self.specs = specs
+        self.synonyms = synonyms
+        self.`where` = `where`
     }
 
     /// The GraphQL fragment to spread into a query; it decodes into this type.
@@ -2090,54 +2138,23 @@ public struct PostCustomFields: Codable, Hashable, Sendable {
           subtitle: customString(name: "subtitle")
           summary: customString(name: "summary")
           tier: customString(name: "tier")
-          fields(names: ["contacts", "dosages", "event_dates", "extra", "gallery", "office", "parent", "price_band", "properties", "related", "scores", "sections", "seo", "source", "specs", "synonyms", "where"]) {
-            __typename
-            name
-            ... on StringValue { asString: value }
-            ... on IntValue { asInt: value }
-            ... on FloatValue { asFloat: value }
-            ... on BooleanValue { asBoolean: value }
-            ... on DateValue { asDate: value }
-            ... on DateTimeValue { asDateTime: value }
-            ... on GeolocationValue { lat lng label zoom }
-            ... on JsonValue { asJson: value }
-            ... on ReferenceValue { ids }
-            ... on MediaValue { id url alt width height mimeType focal { x y } variants { label width height format url bytes cropped } }
-            ... on ListValue {
-              items {
-                __typename
-                name
-                ... on StringValue { asString: value }
-                ... on IntValue { asInt: value }
-                ... on FloatValue { asFloat: value }
-                ... on BooleanValue { asBoolean: value }
-                ... on DateValue { asDate: value }
-                ... on DateTimeValue { asDateTime: value }
-                ... on GeolocationValue { lat lng label zoom }
-                ... on JsonValue { asJson: value }
-                ... on ReferenceValue { ids }
-                ... on MediaValue { id url alt width height mimeType focal { x y } variants { label width height format url bytes cropped } }
-                ... on GroupValue { fields { __typename name ... on StringValue { asString: value } ... on IntValue { asInt: value } ... on FloatValue { asFloat: value } ... on BooleanValue { asBoolean: value } ... on DateValue { asDate: value } ... on DateTimeValue { asDateTime: value } ... on GeolocationValue { lat lng label zoom } ... on JsonValue { asJson: value } } }
-                ... on FlexibleItemValue { id type settings { __typename name ... on StringValue { asString: value } ... on IntValue { asInt: value } ... on FloatValue { asFloat: value } ... on BooleanValue { asBoolean: value } ... on DateValue { asDate: value } ... on DateTimeValue { asDateTime: value } ... on GeolocationValue { lat lng label zoom } ... on JsonValue { asJson: value } } fields { __typename name ... on StringValue { asString: value } ... on IntValue { asInt: value } ... on FloatValue { asFloat: value } ... on BooleanValue { asBoolean: value } ... on DateValue { asDate: value } ... on DateTimeValue { asDateTime: value } ... on GeolocationValue { lat lng label zoom } ... on JsonValue { asJson: value } } }
-              }
-            }
-            ... on GroupValue {
-              fields {
-                __typename
-                name
-                ... on StringValue { asString: value }
-                ... on IntValue { asInt: value }
-                ... on FloatValue { asFloat: value }
-                ... on BooleanValue { asBoolean: value }
-                ... on DateValue { asDate: value }
-                ... on DateTimeValue { asDateTime: value }
-                ... on GeolocationValue { lat lng label zoom }
-                ... on JsonValue { asJson: value }
-                ... on ReferenceValue { ids }
-                ... on MediaValue { id url alt width height mimeType focal { x y } variants { label width height format url bytes cropped } }
-              }
-            }
-          }
+          contacts: fields(names: ["contacts"]) { __typename name ... on ListValue { items { __typename name ... on StringValue { asString: value } } } }
+          dosages: fields(names: ["dosages"]) { __typename name ... on ListValue { items { __typename name ... on GroupValue { fields { __typename name ... on StringValue { asString: value } ... on FloatValue { asFloat: value } } } } } }
+          eventDates: fields(names: ["event_dates"]) { __typename name ... on ListValue { items { __typename name ... on DateValue { asDate: value } } } }
+          extra: fields(names: ["extra"]) { __typename name ... on JsonValue { asJson: value } }
+          gallery: fields(names: ["gallery"]) { __typename name ... on ListValue { items { __typename name ... on MediaValue { id url alt width height mimeType focal { x y } variants { label width height format url bytes cropped } } } } }
+          office: fields(names: ["office"]) { __typename name ... on JsonValue { asJson: value } }
+          parent: fields(names: ["parent"]) { __typename name ... on ReferenceValue { ids } }
+          priceBand: fields(names: ["price_band"]) { __typename name ... on JsonValue { asJson: value } }
+          properties: fields(names: ["properties"]) { __typename name ... on ListValue { items { __typename name ... on StringValue { asString: value } } } }
+          related: fields(names: ["related"]) { __typename name ... on ListValue { items { __typename name ... on ReferenceValue { ids } } } }
+          scores: fields(names: ["scores"]) { __typename name ... on ListValue { items { __typename name ... on IntValue { asInt: value } } } }
+          sections: fields(names: ["sections"]) { __typename name ... on ListValue { items { __typename name ... on FlexibleItemValue { id type settings { __typename name ... on StringValue { asString: value } } fields { __typename name ... on StringValue { asString: value } ... on IntValue { asInt: value } } } } } }
+          seo: fields(names: ["seo"]) { __typename name ... on GroupValue { fields { __typename name ... on StringValue { asString: value } ... on BooleanValue { asBoolean: value } } } }
+          source: fields(names: ["source"]) { __typename name ... on JsonValue { asJson: value } }
+          specs: fields(names: ["specs"]) { __typename name ... on JsonValue { asJson: value } }
+          synonyms: fields(names: ["synonyms"]) { __typename name ... on ListValue { items { __typename name ... on StringValue { asString: value } } } }
+          where: fields(names: ["where"]) { __typename name ... on GeolocationValue { lat lng label zoom } }
         }
         """
 }
@@ -2145,64 +2162,21 @@ public struct PostCustomFields: Codable, Hashable, Sendable {
 /// The result of `ReviewCustomFields.fragment` — the site's custom fields. On `Entry` with `typeName: "review"`.
 public struct ReviewCustomFields: Codable, Hashable, Sendable {
     public let verdict: String?
-    public let fields: [KilnCustomFieldValue]
+    public let score: [KilnCustomFieldValue]?
+    public let scores: [KilnCustomFieldValue]?
 
-    public init(verdict: String? = nil, fields: [KilnCustomFieldValue]) {
+    public init(verdict: String? = nil, score: [KilnCustomFieldValue]? = nil, scores: [KilnCustomFieldValue]? = nil) {
         self.verdict = verdict
-        self.fields = fields
+        self.score = score
+        self.scores = scores
     }
 
     /// The GraphQL fragment to spread into a query; it decodes into this type.
     public static let fragment = """
         fragment ReviewCustomFields on Entry {
           verdict: customString(name: "verdict")
-          fields(names: ["score", "scores"]) {
-            __typename
-            name
-            ... on StringValue { asString: value }
-            ... on IntValue { asInt: value }
-            ... on FloatValue { asFloat: value }
-            ... on BooleanValue { asBoolean: value }
-            ... on DateValue { asDate: value }
-            ... on DateTimeValue { asDateTime: value }
-            ... on GeolocationValue { lat lng label zoom }
-            ... on JsonValue { asJson: value }
-            ... on ReferenceValue { ids }
-            ... on MediaValue { id url alt width height mimeType focal { x y } variants { label width height format url bytes cropped } }
-            ... on ListValue {
-              items {
-                __typename
-                name
-                ... on StringValue { asString: value }
-                ... on IntValue { asInt: value }
-                ... on FloatValue { asFloat: value }
-                ... on BooleanValue { asBoolean: value }
-                ... on DateValue { asDate: value }
-                ... on DateTimeValue { asDateTime: value }
-                ... on GeolocationValue { lat lng label zoom }
-                ... on JsonValue { asJson: value }
-                ... on ReferenceValue { ids }
-                ... on MediaValue { id url alt width height mimeType focal { x y } variants { label width height format url bytes cropped } }
-                ... on GroupValue { fields { __typename name ... on StringValue { asString: value } ... on IntValue { asInt: value } ... on FloatValue { asFloat: value } ... on BooleanValue { asBoolean: value } ... on DateValue { asDate: value } ... on DateTimeValue { asDateTime: value } ... on GeolocationValue { lat lng label zoom } ... on JsonValue { asJson: value } } }
-              }
-            }
-            ... on GroupValue {
-              fields {
-                __typename
-                name
-                ... on StringValue { asString: value }
-                ... on IntValue { asInt: value }
-                ... on FloatValue { asFloat: value }
-                ... on BooleanValue { asBoolean: value }
-                ... on DateValue { asDate: value }
-                ... on DateTimeValue { asDateTime: value }
-                ... on GeolocationValue { lat lng label zoom }
-                ... on JsonValue { asJson: value }
-                ... on ReferenceValue { ids }
-                ... on MediaValue { id url alt width height mimeType focal { x y } variants { label width height format url bytes cropped } }
-              }
-            }
-          }
+          score: fields(names: ["score"]) { __typename name ... on JsonValue { asJson: value } }
+          scores: fields(names: ["scores"]) { __typename name ... on ListValue { items { __typename name ... on JsonValue { asJson: value } } } }
         }
         """
 }

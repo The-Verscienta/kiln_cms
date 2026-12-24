@@ -550,7 +550,7 @@ defmodule KilnCMS.SchemaExport do
         {name,
          property
          |> Map.put("x-kiln-graphql-kind", graphql_kind(definition))
-         |> put_graphql_item_kind(definition)}
+         |> put_graphql_inner_kinds(definition)}
       end)
     end)
     |> Map.put("x-kiln-graphql", graphql_target(ct))
@@ -559,14 +559,48 @@ defmodule KilnCMS.SchemaExport do
   defp graphql_kind(definition),
     do: definition |> KilnCMS.CMS.FieldKind.kind_for() |> Atom.to_string()
 
-  # A flexible field is a `list` like any `multiple` one; its items have a
-  # kind of their own, which is what the typed GraphQL selection keys on.
-  defp put_graphql_item_kind(property, definition) do
-    case KilnCMS.CMS.FieldKind.item_kind_for(definition) do
-      :flexible_item -> Map.put(property, "x-kiln-graphql-item-kind", "flexible_item")
-      _other -> property
-    end
+  # What is inside a value that is not a scalar, so the generated selection can
+  # name the kinds the field can hold and no others (#3346): a list's item kind,
+  # and the kinds of a group's sub-fields. A flexible field reports its item
+  # types together, its setting sub-fields apart from the rest. Every definition
+  # here is one the document already describes: no private field reaches it.
+  defp put_graphql_inner_kinds(property, definition) do
+    property
+    |> then(fn property ->
+      if definition.multiple,
+        do: Map.put(property, "x-kiln-graphql-item-kind", graphql_item_kind(definition)),
+        else: property
+    end)
+    |> put_graphql_sub_kinds(definition)
   end
+
+  defp put_graphql_sub_kinds(property, %{field_type: :group} = definition) do
+    Map.put(
+      property,
+      "x-kiln-graphql-sub-kinds",
+      graphql_kinds(FieldDefinition.group_fields(definition))
+    )
+  end
+
+  defp put_graphql_sub_kinds(property, %{field_type: :flexible} = definition) do
+    {settings, content} =
+      definition
+      |> item_types_of()
+      |> Enum.flat_map(&FieldDefinition.group_fields/1)
+      |> Enum.split_with(& &1.item_setting)
+
+    property
+    |> Map.put("x-kiln-graphql-sub-kinds", graphql_kinds(content))
+    |> Map.put("x-kiln-graphql-setting-kinds", graphql_kinds(settings))
+  end
+
+  defp put_graphql_sub_kinds(property, _definition), do: property
+
+  defp graphql_kinds(definitions),
+    do: definitions |> Enum.map(&graphql_kind/1) |> Enum.uniq() |> Enum.sort()
+
+  defp graphql_item_kind(definition),
+    do: definition |> KilnCMS.CMS.FieldKind.item_kind_for() |> Atom.to_string()
 
   defp graphql_target(%{source: :dynamic} = ct),
     do: %{"type" => "Entry", "type_name" => to_string(ct.type)}
