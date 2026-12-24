@@ -105,7 +105,7 @@ defmodule KilnCMSWeb.BreachedPasswordHintTest do
       {:ok, view, html} = live(conn, ~p"/auth/invite/#{invite!(:editor)}")
 
       assert has_element?(view, "#invite-breach-hint")
-      assert has_element?(view, ~s(#invite-password[aria-describedby="invite-breach-hint"]))
+      assert has_element?(view, ~s(#invite-password[aria-describedby~="invite-breach-hint"]))
       assert html =~ @flagged
       refute html =~ @refused
     end

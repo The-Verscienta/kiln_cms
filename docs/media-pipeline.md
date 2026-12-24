@@ -803,7 +803,9 @@ of that happens on the request:
    **stores the stripped copy at the public key, releases the quarantine
    (a system-only action), deletes the private blob, and only then enqueues
    derivation** (`AVWorker` — probe, poster), which fetches from public storage
-   and must not run before promotion.
+   and must not run before promotion. The public copy is read back, and its size
+   checked, before the release, so the credentials must be able to read the
+   public store as well as write to it.
 4. Failure outcomes are the table's, one step later:
    - **The private blob can't be read.** If the store is there and says it
      doesn't have the file (S3's `NoSuchKey`, `:not_found`, or a missing file
@@ -818,6 +820,10 @@ of that happens on the request:
      [sweep asks again](#a-held-upload-whose-strip-ran-out-of-attempts). The
      derivation job the release enqueues reads by the same rule
      ([When a media job cannot read the original](#when-a-media-job-cannot-read-the-original)).
+   - **The public copy can't be stored or read back**, or the public
+     directory's volume isn't mounted: retried the same way. The upload stays
+     held and its private blob is kept
+     ([An empty public directory](#an-empty-public-directory)).
    - **The strip fails for a passing reason** (`insufficient_space`,
      `timeout`): retried the same way.
    - **The strip fails for a standing reason** (no ffmpeg, a container that
@@ -988,7 +994,7 @@ others): (reason)."
 | "the private directory doesn't hold their files, nor any older one, as when its volume isn't mounted" | Mount the volume. |
 | "their metadata strip is queued or running" | Nothing, unless it repeats for hours: then check that the `media` queue isn't paused and a node polls it. |
 | "their metadata strip was cut off, and its job is still marked running" | The node running it died, and nothing is tried again while the job looks alive. Oban's rescue ends it after `KILN_OBAN_RESCUE_AFTER_MINUTES`. If you turned that off, cancel the job by hand. |
-| "their metadata strip has not failed 5 times yet" | Nothing after an outage: the sweep tries again. If it repeats for days, look for "Deferred metadata strip for media (id)" lines. They name the cause, such as a public store that refuses the copy, or `:insufficient_space` for a full temp disk. |
+| "their metadata strip has not failed 5 times yet" | Nothing after an outage: the sweep tries again. If it repeats for days, look for "Deferred metadata strip for media (id)" lines. They name the cause, such as a public store that refuses the copy or can't be read, [a public volume that isn't mounted](#an-empty-public-directory), or `:insufficient_space` for a full temp disk. |
 
 If a file is really gone and the store can't say so, delete the item in the
 media library and then from its trash. Two cases need that:
@@ -1018,16 +1024,49 @@ right bucket. Set `KILN_MEDIA_QUARANTINE_REAPER_CRON=false` while you move
 buckets.
 
 On the Local adapter, keep the bare mount points of the media directories empty:
-with the volumes unmounted, nothing should be in them. Two cases aren't covered:
+with the volumes unmounted, nothing should be in them. Four cases aren't covered:
 
 - **Old files under the private mount point**, from before the volume was
   added or from an earlier outage. The reaper takes any file older than the
   upload as proof that the volume is mounted. With such files there, an unmounted
   volume reads as "the file is gone", and uploads past the minimum age are
   deleted from the media library, while their files stay on the volume.
-- **A *public* directory whose volume isn't mounted** accepts the stripped copy
-  into the bare mount point. The strip then succeeds and deletes the private
-  copy, and the file disappears behind the volume when it is mounted again.
+- **Any file under the public mount point** makes it look mounted. An ordinary
+  upload made while the volume is away is enough: Kiln still accepts it, into
+  the bare mount point. A strip that finishes after that stores its copy there
+  too and deletes the private one, and both files disappear behind the volume
+  when it is mounted again. Unmount the volume and look in the bare directory to
+  get them back.
+- **An empty public mount point when no other item should have a file there**,
+  because every other item is held, or restricted to an audience. It can't be
+  told from a new installation's, so the copy is stored there.
+- **Restricting an item to an audience while the *private* volume isn't
+  mounted** moves its file into that bare mount point, and deletes the public
+  one.
+
+### An empty public directory
+
+On the Local adapter, an empty public directory is either a new installation's
+or the mount point of a volume that isn't mounted. Kiln tells them apart by the
+media library: if another item, on any site and in the trash or not, should have
+its file there, the volume is taken to be away (#4020). Files whose name starts
+with a dot, and `lost+found`, don't count as files. While it looks away:
+
+- a held upload isn't released and its private copy isn't deleted. Its job fails
+  with the error "Deferred metadata strip for media (id): the public media
+  directory is empty, although other media items have their files there, as when
+  its volume isn't mounted.", and is tried again like after any storage outage.
+  The attempt doesn't count toward the reaper's 5;
+- an item can't be made public again, since that moves its file the same way. The
+  editor sees "couldn't relocate storage: the public media directory is empty…".
+
+Mount the volume, and the next attempt goes through. If it is mounted and the
+directory is empty all the same, the library's files are missing: the database
+was restored or copied without its media, the site moved from S3 to local
+storage without its files, or `KILN_MEDIA_ROOT` isn't set and an upgrade
+replaced the release directory that held them. Put the files back. If they are
+gone for good, put any file whose name doesn't start with a dot in the
+directory; from then on it counts as mounted.
 
 ### Bounding ffmpeg
 
@@ -1464,7 +1503,7 @@ is never due while the object is being read, however long that takes. Only
 one completion can claim a job, so a second, concurrent completion of the
 same token is refused with `422 not_uploaded`. When the completion ends:
 
-* **It found the staged object.** It deletes the object and makes the job due
+* **It read the staged object**, or found one of the wrong size. It deletes the object and makes the job due
   at once, keeping the claim, so the token stays spent. The job then deletes
   again: a no-op, or the retry of a delete that failed.
 * **It found nothing** (the client completed before its `PUT` landed, or the
@@ -1479,6 +1518,13 @@ same token is refused with `422 not_uploaded`. When the completion ends:
   `s3:ListBucket`, S3 answers `403` for an object never uploaded, which reads
   as `storage_unavailable` too; those retries end when the token expires and
   its cleanup runs. An empty staged object answers `422 size_mismatch`.
+* **The store failed during the copy** (#4019): a `5xx`, a timeout, throttling,
+  a missing bucket, or a `404` that doesn't say what is missing, after the object
+  was found. The object stays, the claim is
+  given back as above, and the client gets `503 storage_unavailable`, so
+  the same completion can be retried without uploading again. An object that is
+  gone by then answers `422 not_uploaded`, and a full temp disk on the server
+  `502 storage_failed`; both spend the token.
 * **It died** (the node went down mid-copy). The heartbeat dies with it, the
   lease lapses, and the job deletes the object.
 * **It lost the claim anyway** (the heartbeat stalled past the lease and the

@@ -23,6 +23,12 @@ carries the reasoning.
   - **What was not sent.** The canceled jobs are listed on `/editor/mail` and the site's `/editor/site-mail`. The in-app notifications were written when the events happened, and tasks are on `/editor/tasks`.
   - **Rolling back** cannot resend them, because the address and text are dropped. [Rolling back past workflow and task mail jobs that carry ids](../releasing.md#rolling-back-past-workflow-and-task-mail-jobs-that-carry-ids) has the SQL for the drain check and for finding what was not sent.
 
+<a id="unmounted-public-volume-upgrade"></a>
+
+- **Check that held uploads can still be published (#4020).** Before the private copy of an audio or video upload, or of an item made public again, is deleted, its public copy is now read back.
+  - **S3:** the credentials must be able to read the public bucket, not only write to it. If they can't, held uploads stay held and making a restricted item public is refused.
+  - **Local storage:** a public media directory that is empty although the library has items holds new audio and video uploads. That happens with a database restored without its media, a move from S3 without its files, or `KILN_MEDIA_ROOT` left unset across an upgrade. Put the files back, or put any file whose name doesn't start with a dot in the directory.
+
 ## Added
 
 <a id="backup-setup-encryption-step"></a>
@@ -68,6 +74,10 @@ carries the reasoning.
   - **The job.** It is canceled with the reason "queued by a release before 1.11", and those keys are dropped from its row. They stay registered in `KilnCMS.Jobs.PrivateArgs`, so the daily scrub and the Sentry filter still cover rows that hold them.
   - **Where it is listed.** Marked jobs appear on `/editor/site-mail` as well as `/editor/mail`, badged "not sent". Form mail jobs already canceled by 1.16.0 to 1.18.1 have no marker, so they stay on `/editor/mail` only.
   - Upgrade path: [upgrade note](#legacy-notification-mail-args-removed-upgrade).
+
+<a id="openapi-custom-where-spelling"></a>
+
+- **The OpenAPI document says how to spell `custom_where` in a query string (#4012).** OpenAPI has no way to express an array of objects there, so a generated client has to build this parameter itself; its description now gives the spelling and an example. An `in` list may also be numbered: `custom_where[0][int][in][0]=10&custom_where[0][int][in][1]=20` used to be a 400 and now means the same as `[in][]=10&[in][]=20`. Use one of the two in a list, not both. See [Typed conditions](../json-api.md#typed-conditions-custom_where).
 
 ## Fixed
 
@@ -119,3 +129,46 @@ carries the reasoning.
   - **Staging.** A scrubbed clone drops its held uploads without touching their files.
   - **Rolling back.** Earlier releases delete every held upload past the maximum age. If uploads are waiting, set `KILN_MEDIA_QUARANTINE_REAPER_CRON=false` before you roll back.
   - No migration and no new setting.
+
+<a id="input-hints-announced"></a>
+
+- **Screen readers announce a field's help text (#3804).** The console's shared `<.input>` showed its `hint` under the field without linking the two, so a screen reader didn't read it with the field. The control now names the hint, any `aria-describedby` its caller passes, and its errors, in that order. Before, a caller's own `aria-describedby` was lost whenever the field had errors. The hint's id is the field's id plus `-hint`. An input without an id shows its hint but can't be linked to it.
+
+<a id="checkbox-hints"></a>
+
+- **Checkboxes show their help text (#4022).** `<.input type="checkbox">` ignored `hint`, so an editor never saw the description of a boolean block field, such as "Also ask for a name." on the newsletter sign-up block. It now shows under the checkbox and is linked to it. Overlays and plugins that describe a boolean block field will see that text appear.
+
+<a id="editor-phone-width"></a>
+
+- **The content editor no longer scrolls sideways on a phone (#3935).** Below the desktop breakpoint, the inspector's Preview, Settings and History tabs set a minimum width for the whole editor, so with a wider font the page was wider than a 375px screen. The columns now keep to the screen's width, the tabs wrap when they don't fit, and a long unbroken title wraps in the preview.
+
+<a id="unmounted-public-volume"></a>
+
+- **An unmounted public media volume no longer swallows uploads (#4020).** On local storage, if the public volume wasn't mounted when a held audio or video upload's metadata strip finished, the stripped copy went into the bare mount point and the private copy was deleted. Now, when the public directory is empty although other media items should have files there, the upload stays held, its private copy is kept, and the strip is tried again until the volume is back. These attempts don't count toward the limit after which an upload is removed. Making a restricted item public again is refused in the same situation. On every store, the private copy is now deleted only after the public one has been read back at its full size. A new installation's empty directory works as before. Not covered: a mount point that already holds another file, such as one uploaded during the outage.
+
+<a id="direct-upload-copy-failure"></a>
+
+- **A storage failure while a direct upload is copied is retryable (#4019).** `POST /api/media/uploads/complete` now answers `503 storage_unavailable` with `retry-after`, keeps the staged file, and leaves the token usable, so the same call can be repeated without uploading again. A server that runs out of temp disk during the copy answers `502 storage_failed` instead of `415 unsupported_media_type`.
+
+<a id="trashed-media-remaining-writes"></a>
+
+- **Nothing tags or edits a trashed media item any more (#3900).** 1.16.1 made a trashed media item refuse edits (#2891) but left three gaps.
+  - **APIs.** A JSON:API `PATCH /api/json/media-items/:id` or GraphQL `updateMediaItem` that carried only tag arguments, and raced someone trashing the item, still changed its tags. It now answers not-found and writes nothing. A write that supplies a tag argument also moves the item's `updated_at`, which a tag-only write did not do before.
+  - **Bulk tagging in the media library.** It tagged and untagged items someone had trashed since the page loaded. Those now keep the tags they had and are counted as failed (*Tagged 2; 1 couldn't be updated.*). The library then reloads without them, and the details panel closes if it showed one.
+  - **Rotate and flip.** The edited file is stored before the item is written, so a refused edit left a file nothing used. It is now deleted. If the store refuses the delete, a warning in the log names the file.
+  - **Overlays.** An update action of your own that manages a relationship from an argument needs `optimistic_lock` or `KilnCMS.CMS.Changes.TouchOnManagedArguments`, or an API write that changes only the relationship can still reach a trashed record. See [the overlay contract](../overlay-contract.md).
+
+<a id="paginated-unnumbered-object-lists"></a>
+
+- **A paginated JSON:API request with an unnumbered list of objects no longer answers 500 (#4011).** `page[limit]=1&custom_where[][name]=price&custom_where[][int][gt]=10` failed while its page links were built, and so did any other parameter spelled that way, even one Kiln doesn't read. It now answers 200, and the links carry the list numbered (`custom_where[0][name]=…`), or without its `[]` under `not` and a relationship in a filter. They mean the same as what was sent. See [Pagination](../json-api.md#pagination).
+
+<a id="editor-lock-after-reconnect"></a>
+
+- **In the content editor, the field you were typing in stays yours after a short connection drop (#3978).** When a connection dropped for a moment without the server noticing, the page came back on a new process while the old one still held the field's lock. Your own field was then read-only until you left it and came back later.
+  - **After a drop.** The page takes its own lock back at once, in input fields and rich-text blocks, and the inspector stays on the panel you had open. If you left the field while the line was down, colleagues can use it as soon as you are back.
+  - **Other people.** A colleague who had already asked to take the field over still gets it. Your own second tab still counts as another editor.
+  - **Quick typing.** Typing within 0.3 seconds of clicking into a field skipped the lock, so two people could type in one field without being told. It no longer does.
+
+<a id="editor-messages-off-banner"></a>
+
+- **In the content editor, a message no longer covers the conflict banner's buttons (#3979).** While the *Someone else saved changes* banner or the strip about unsaved related records is showing, messages and connection notices appear at the bottom of the window. This also works on narrow screens and when editing in place.

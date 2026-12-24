@@ -28,6 +28,12 @@ defmodule KilnCMSWeb.ContentEditor.Session do
   text reloads the record so the flushed text is what it edits. Its unsaved
   Settings and record cards are kept, or the reload is held back for them.
 
+  After a reconnect the page is on a new process while the old one may not have
+  noticed yet, and still holds the field. The new one knows it for its own
+  (`FieldLock.returns_to?/2`, #3978): its locks do not count here, and the
+  `field_focus` the page sends as it comes back takes the field over from it and
+  frees any other. In no field, the page sends `field_blur`, which frees all.
+
   ## Trash, purge and restore
 
   `{:content_lifecycle, event, id}` arrives on the collab topic when the
@@ -324,11 +330,21 @@ defmodule KilnCMSWeb.ContentEditor.Session do
   # No record, no lock topic: see the matching `info/2` guard above.
   defp event(_event, _params, %{assigns: %{record: nil}} = socket), do: {:cont, socket}
 
-  defp event("field_focus", %{"field" => field}, socket) when is_binary(field) do
-    {:halt, focus_field(socket, field)}
+  # Said again by the page as it comes back, it keeps a lock but takes none: a
+  # tab left open must not hold a field past the idle rule (#3978).
+  defp event("field_focus", %{"field" => field} = params, socket) when is_binary(field) do
+    ask = if IdleSession.resent?(params), do: &FieldLock.resume/4, else: &FieldLock.acquire/4
+    {:halt, focus_field(socket, field, ask)}
   end
 
+  # An input's blur names its field. One this session has already moved on from
+  # is no news, and must not cost it the field it is in now.
+  defp event("field_blur", %{"field" => field}, %{assigns: %{self_field: current}} = socket)
+       when field != current,
+       do: {:halt, socket}
+
   defp event("field_blur", _params, socket) do
+    release_earlier(socket, nil)
     {:halt, blur_field(socket)}
   end
 
@@ -687,8 +703,15 @@ defmodule KilnCMSWeb.ContentEditor.Session do
   # ── field locks ─────────────────────────────────────────────────────────────
 
   # The lock map, and the badges derived from it, in one move — so the two
-  # can never disagree about who holds what.
+  # can never disagree about who holds what. Without what an earlier process of
+  # this very page still holds (#3978): shown as somebody's, the field would be
+  # readonly under the person typing in it.
   def assign_locks(socket, locks) do
+    user = lock_user(socket)
+
+    locks =
+      Map.reject(locks, fn {_field, holder} -> FieldLock.returns_to?(holder, user) end)
+
     socket
     |> assign(:field_locks, locks)
     |> assign(:cursors, cursors_from_locks(locks, self()))
@@ -696,19 +719,35 @@ defmodule KilnCMSWeb.ContentEditor.Session do
 
   def lock_topic(socket), do: Presence.topic(socket.assigns.kind, socket.assigns.record.id)
 
-  defp lock_user(socket),
-    do: %{id: socket.assigns.actor.id, name: Presence.display_name(socket.assigns.actor)}
+  defp lock_user(%{assigns: assigns}) do
+    %{
+      id: assigns.actor.id,
+      name: Presence.display_name(assigns.actor),
+      page: %{
+        nonce: assigns.form_nonce,
+        earlier: assigns.earlier_pages,
+        opened_at: assigns.opened_at
+      }
+    }
+  end
 
   # Focus: ask for the field. A `{:held, _}` answer changes nothing here — the
   # input is readonly through the lock map already, and the dialog is opened
   # by a click, not by focus, so tabbing through a locked field stays quiet.
   # A focus that arrives without the blur before it (a browser quirk, a
   # dropped event) still lets go of the previous field first.
-  defp focus_field(socket, field) do
+  defp focus_field(socket, field, ask) do
     socket = if socket.assigns.self_field in [nil, field], do: socket, else: blur_field(socket)
-    FieldLock.acquire(lock_topic(socket), field, lock_user(socket), self())
+    ask.(lock_topic(socket), field, lock_user(socket), self())
+    release_earlier(socket, field)
     socket |> assign(:self_field, field) |> assign(:caret_field, field)
   end
+
+  # Nothing to ask for on a page that never lost its line.
+  defp release_earlier(%{assigns: %{earlier_pages: []}}, _field), do: :ok
+
+  defp release_earlier(socket, field),
+    do: FieldLock.release_earlier(lock_topic(socket), lock_user(socket), field)
 
   # A blur lets go of the lock but leaves `caret_field`: switching windows or
   # tabs blurs the input too, while it stays the document's active element,

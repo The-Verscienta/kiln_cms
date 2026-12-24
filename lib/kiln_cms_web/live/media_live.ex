@@ -341,10 +341,15 @@ defmodule KilnCMSWeb.MediaLive do
         # and if the open drawer's item was in the selection, its tags just
         # changed, so re-read it rather than rendering the stale struct. The
         # grid itself can only have changed when a tag filter is active
-        # (membership), so skip the reload otherwise — a tag write touches
-        # only the join table.
+        # (membership) or an item failed, most likely because someone trashed
+        # it (#3900). Skip the reload otherwise — a tag write touches only the
+        # join table.
         socket = socket |> bulk_tag_flash(op, ok, failed) |> refresh_open_drawer()
-        socket = if socket.assigns.filters.tag_id, do: reload_media(socket), else: socket
+
+        socket =
+          if socket.assigns.filters.tag_id || failed > 0,
+            do: reload_media(socket),
+            else: socket
 
         {:noreply, socket}
     end
@@ -1036,8 +1041,9 @@ defmodule KilnCMSWeb.MediaLive do
   # charge the reference-graph fan-out (`References.usages/3` — edges read
   # plus up to 25 whole-document loads) to every chained tag pass, and a tag
   # write cannot change usages (same cost this file already dodges on
-  # variant broadcasts, #1314). A miss (item deleted concurrently) leaves
-  # the socket alone rather than flashing over the tag pass's own report.
+  # variant broadcasts, #1314). An item trashed or purged meanwhile closes the
+  # drawer, with no flash of its own: the tag pass's report stays. Any other
+  # failed read leaves the socket alone.
   defp refresh_open_drawer(socket) do
     with %{id: id} <- socket.assigns.selected,
          true <- MapSet.member?(socket.assigns.selected_ids, id),
@@ -1049,7 +1055,12 @@ defmodule KilnCMSWeb.MediaLive do
            ) do
       put_selected(socket, item)
     else
-      _miss_or_closed -> socket
+      # Trashed or purged meanwhile: the drawer has nothing left to edit (#3900).
+      {:error, %Ash.Error.Invalid{errors: [%Ash.Error.Query.NotFound{} | _]}} ->
+        push_patch(socket, to: media_path(socket.assigns.filters, nil))
+
+      _miss_or_closed ->
+        socket
     end
   end
 

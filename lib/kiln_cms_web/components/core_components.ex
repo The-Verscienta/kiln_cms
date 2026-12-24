@@ -731,7 +731,11 @@ defmodule KilnCMSWeb.CoreComponents do
   attr :id, :any, default: nil
   attr :name, :any
   attr :label, :string, default: nil
-  attr :hint, :string, default: nil, doc: "help text shown under the field"
+
+  attr :hint, :string,
+    default: nil,
+    doc: "help text shown under the field, and named in the control's `aria-describedby`"
+
   attr :required, :boolean, default: false, doc: "marks the label and the input required"
   attr :value, :any
 
@@ -801,13 +805,14 @@ defmodule KilnCMSWeb.CoreComponents do
             checked={@checked}
             required={@required}
             aria-invalid={@errors != [] && "true"}
-            aria-describedby={@errors != [] && error_id(@id)}
+            aria-describedby={described_by(@id, @hint, @rest, @errors)}
             class={@class || "size-4 rounded border border-base-content/30 accent-primary"}
-            {@rest}
+            {Map.delete(@rest, :"aria-describedby")}
           />{@label}
         </span>
       </label>
       <.field_errors id={error_id(@id)} errors={@errors} />
+      <.field_hint id={hint_id(@id)} hint={@hint} />
     </div>
     """
   end
@@ -820,13 +825,13 @@ defmodule KilnCMSWeb.CoreComponents do
         name={@name}
         required={@required}
         aria-invalid={@errors != [] && "true"}
-        aria-describedby={@errors != [] && error_id(@id)}
+        aria-describedby={described_by(@id, @hint, @rest, @errors)}
         class={[
           @class || input_base() <> " cursor-pointer",
           @errors != [] && (@error_class || input_error_class())
         ]}
         multiple={@multiple}
-        {@rest}
+        {Map.delete(@rest, :"aria-describedby")}
       >
         <option :if={@prompt} value="">{@prompt}</option>
         {Phoenix.HTML.Form.options_for_select(@options, @value)}
@@ -843,12 +848,12 @@ defmodule KilnCMSWeb.CoreComponents do
         name={@name}
         required={@required}
         aria-invalid={@errors != [] && "true"}
-        aria-describedby={@errors != [] && error_id(@id)}
+        aria-describedby={described_by(@id, @hint, @rest, @errors)}
         class={[
           @class || input_base() <> " min-h-24",
           @errors != [] && (@error_class || input_error_class())
         ]}
-        {@rest}
+        {Map.delete(@rest, :"aria-describedby")}
       >{Phoenix.HTML.Form.normalize_value("textarea", @value)}</textarea>
     </.field_wrapper>
     """
@@ -871,13 +876,13 @@ defmodule KilnCMSWeb.CoreComponents do
           value={Phoenix.HTML.Form.normalize_value("password", @value)}
           required={@required}
           aria-invalid={@errors != [] && "true"}
-          aria-describedby={@errors != [] && error_id(@id)}
+          aria-describedby={described_by(@id, @hint, @rest, @errors)}
           class={[
             @class || input_base(),
             "pr-10",
             @errors != [] && (@error_class || input_error_class())
           ]}
-          {@rest}
+          {Map.delete(@rest, :"aria-describedby")}
         />
         <.password_reveal for={@id} />
       </div>
@@ -896,24 +901,43 @@ defmodule KilnCMSWeb.CoreComponents do
         value={Phoenix.HTML.Form.normalize_value(@type, @value)}
         required={@required}
         aria-invalid={@errors != [] && "true"}
-        aria-describedby={@errors != [] && error_id(@id)}
+        aria-describedby={described_by(@id, @hint, @rest, @errors)}
         class={[
           @class || input_base(),
           @errors != [] && (@error_class || input_error_class())
         ]}
-        {@rest}
+        {Map.delete(@rest, :"aria-describedby")}
       />
     </.field_wrapper>
     """
   end
 
-  # The id of a field's error container, for `aria-describedby` (#172).
+  # The ids of a field's error container and hint, for `aria-describedby` (#172,
+  # #3804). A control without an id gets neither: `"-error"` would name whichever
+  # such field came first on the page.
+  defp error_id(nil), do: nil
   defp error_id(id), do: "#{id}-error"
+
+  defp hint_id(nil), do: nil
+  defp hint_id(id), do: "#{id}-hint"
+
+  # Everything that describes a control, in reading order: its hint, whatever
+  # the caller named, its errors. The caller's `aria-describedby` arrives in
+  # `rest`; the clauses above drop it from there, since a browser ignores the
+  # second of two attributes with one name. `nil` (no attribute) when empty.
+  defp described_by(id, hint, rest, errors) do
+    [hint && hint_id(id), rest[:"aria-describedby"], errors != [] && error_id(id)]
+    |> Enum.filter(& &1)
+    |> case do
+      [] -> nil
+      ids -> Enum.join(ids, " ")
+    end
+  end
 
   # Renders a field's validation errors inside an id'd container so the input can
   # reference them via aria-describedby. Screen readers announce them on
   # validate/submit failure (the input is also marked aria-invalid). #172
-  attr :id, :string, required: true
+  attr :id, :any, required: true, doc: "nil when the control has no id"
   attr :errors, :list, default: []
 
   defp field_errors(assigns) do
@@ -941,12 +965,14 @@ defmodule KilnCMSWeb.CoreComponents do
     """
   end
 
-  # Help text under a field (Theme D field chrome).
+  # Help text under a field (Theme D field chrome), id'd so the control can name
+  # it in `aria-describedby` (#3804).
+  attr :id, :any, required: true, doc: "nil when the control has no id"
   attr :hint, :string, default: nil
 
   defp field_hint(assigns) do
     ~H"""
-    <p :if={@hint} class="mt-1 text-xs text-base-content/70">{@hint}</p>
+    <p :if={@hint} id={@id} class="mt-1 text-xs text-base-content/70">{@hint}</p>
     """
   end
 
@@ -968,7 +994,7 @@ defmodule KilnCMSWeb.CoreComponents do
         {render_slot(@inner_block)}
       </label>
       <.field_errors id={error_id(@id)} errors={@errors} />
-      <.field_hint hint={@hint} />
+      <.field_hint id={hint_id(@id)} hint={@hint} />
     </div>
     """
   end

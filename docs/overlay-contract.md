@@ -398,6 +398,13 @@ Stated rather than discovered later.
   The last two mean `mix kiln.fields.convert` and `mix kiln.media.resnapshot`
   also write your content types' trashed records (#2533).
 
+  If your action manages a relationship from an argument, also give it
+  `change optimistic_lock(:lock_version)`, as core's do, or
+  `KilnCMS.CMS.Changes.TouchOnManagedArguments`. Without one of them, a
+  JSON:API or GraphQL write that changes only the relationship changes no
+  column, Ash skips the `UPDATE` and the trash check with it, and the
+  relationship of a record trashed mid-request is still written (#3900).
+
   An action of your own that must write trashed rows on purpose, such as a
   maintenance pass that has to reach the trash or a restored record would
   come back stale, carries `KilnCMS.CMS.Changes.AllowTrashedWrites` in its own

@@ -497,12 +497,18 @@ from the restored document.
   of the documents that use it, no variant job. Over JSON:API and GraphQL
   that race answers not-found, as a trashed id always did, because both run
   the write as a bulk update that drops a record whose `UPDATE` matched
-  nothing. A write there that carries only tag arguments is the exception:
-  it changes no column, so the bulk update skips the filtered `UPDATE` and
-  still tags the trashed item. So does the media library's bulk tagging
-  (`KilnCMS.Media.Bulk`), which writes the tags directly. A rotate or flip (`KilnCMS.Media.Transform.apply/3`) stores the
-  edited file before the write, so a refused one leaves that copy
-  unreferenced.
+  nothing. That holds for a write that carries only tag arguments too
+  (#3900): both actions stamp `updated_at` when one is supplied
+  (`KilnCMS.CMS.Changes.TouchOnManagedArguments`), because a bulk update
+  that changes no column skips the filtered `UPDATE` and would write the
+  tags anyway. The media library's bulk tagging (`KilnCMS.Media.Bulk`)
+  writes the tags directly, so it first reads which of the selected items
+  are still in the library and locks them until the tags are written. A
+  trashed or purged one keeps the tags it had and counts as failed (*Tagged
+  2; 1 couldn't be updated.*), for adding and removing alike. A rotate or
+  flip (`KilnCMS.Media.Transform.apply/3`) stores the edited file before the
+  write, and deletes that copy again when the write is refused. If the store
+  won't delete it, a warning in the log names the file.
 - `KilnCMS.CMS.ContentTypes.can_restore?/4` and
   `KilnCMS.CMS.ContentTypes.can_purge?/4` ask the `:restore` and `:purge`
   policies for one record, like `can_destroy?/4` above. The Trash page asks

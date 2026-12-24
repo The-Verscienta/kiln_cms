@@ -72,6 +72,9 @@ Every summary line below that was shortened links to its own entry there.
 - **Upgrading from 1.10 or earlier: step through a release from 1.12.0 to 1.15.1 first, and let the `mail` and `default` queues drain there.**
   This release cancels workflow and task mail queued by a release before 1.11 instead of sending it, and rolling back cannot resend it.
   ([#3888](https://github.com/The-Verscienta/kiln_cms/issues/3888) · [long form](docs/changelog/unreleased.md#legacy-notification-mail-args-removed-upgrade))
+- **Check that held uploads can still be published: S3 credentials must be able to read the public bucket, and local storage's public directory must hold its files.**
+  Otherwise new audio and video uploads stay held, and a restricted item can't be made public.
+  ([#4020](https://github.com/The-Verscienta/kiln_cms/issues/4020) · [long form](docs/changelog/unreleased.md#unmounted-public-volume-upgrade))
 
 ### Added
 
@@ -99,6 +102,9 @@ Every summary line below that was shortened links to its own entry there.
 - **Workflow and task mail jobs queued by a release before 1.11 are canceled instead of sent.**
   These and old form mail jobs are listed on `/editor/mail` and the site's `/editor/site-mail` as "not sent" rather than "hard bounce".
   ([#3888](https://github.com/The-Verscienta/kiln_cms/issues/3888) · [long form](docs/changelog/unreleased.md#legacy-notification-mail-args-removed))
+- **The OpenAPI document says how to spell `custom_where` in a query string.**
+  An `in` list may also be numbered: `custom_where[0][int][in][0]=10`.
+  ([#4012](https://github.com/The-Verscienta/kiln_cms/issues/4012) · [long form](docs/changelog/unreleased.md#openapi-custom-where-spelling))
 
 ### Fixed
 
@@ -126,6 +132,33 @@ Every summary line below that was shortened links to its own entry there.
 - **A held video or audio upload survives a storage outage.**
   With `KILN_AV_STRIP_MODE=deferred`, one whose metadata strip failed because storage was away was deleted after 24 hours. It now waits and is tried again.
   ([#3990](https://github.com/The-Verscienta/kiln_cms/issues/3990) · [long form](docs/changelog/unreleased.md#held-uploads-survive-storage-outage))
+- **Screen readers announce a console field's help text with the field.**
+  The text was on the page, but not linked to its field.
+  ([#3804](https://github.com/The-Verscienta/kiln_cms/issues/3804) · [long form](docs/changelog/unreleased.md#input-hints-announced))
+- **Checkboxes show their help text.**
+  A boolean block field's description now appears in the editor.
+  ([#4022](https://github.com/The-Verscienta/kiln_cms/issues/4022) · [long form](docs/changelog/unreleased.md#checkbox-hints))
+- **The content editor no longer scrolls sideways on a phone.**
+  The inspector's tabs set a minimum width for the whole page.
+  ([#3935](https://github.com/The-Verscienta/kiln_cms/issues/3935) · [long form](docs/changelog/unreleased.md#editor-phone-width))
+- **An audio or video upload is no longer lost when local storage's public volume isn't mounted.**
+  It stays held, with its private copy kept, until the volume is back. On every store, the private copy goes only once the public one reads back whole.
+  ([#4020](https://github.com/The-Verscienta/kiln_cms/issues/4020) · [long form](docs/changelog/unreleased.md#unmounted-public-volume))
+- **A direct upload keeps its token when storage fails during the copy.**
+  Completing it answers `503 storage_unavailable`; repeat the same call without uploading again.
+  ([#4019](https://github.com/The-Verscienta/kiln_cms/issues/4019) · [long form](docs/changelog/unreleased.md#direct-upload-copy-failure))
+- **Nothing tags or edits a trashed media item any more.**
+  API writes that carry only tags, and bulk tagging in the media library, refuse an item someone trashed meanwhile. A refused rotate or flip leaves no stray file.
+  ([#3900](https://github.com/The-Verscienta/kiln_cms/issues/3900) · [long form](docs/changelog/unreleased.md#trashed-media-remaining-writes))
+- **A paginated JSON:API request with an unnumbered list of objects no longer answers 500.**
+  `custom_where[][name]=…` with `page[limit]` answers 200, and its page links work.
+  ([#4011](https://github.com/The-Verscienta/kiln_cms/issues/4011) · [long form](docs/changelog/unreleased.md#paginated-unnumbered-object-lists))
+- **In the content editor, the field you were typing in stays yours after a short connection drop.**
+  It used to turn read-only. Typing right after you click into a field now always reserves it.
+  ([#3978](https://github.com/The-Verscienta/kiln_cms/issues/3978) · [long form](docs/changelog/unreleased.md#editor-lock-after-reconnect))
+- **In the content editor, a message no longer covers **Reload latest** and the other buttons of the conflict banner.**
+  While such a banner shows, messages appear at the bottom of the window.
+  ([#3979](https://github.com/The-Verscienta/kiln_cms/issues/3979) · [long form](docs/changelog/unreleased.md#editor-messages-off-banner))
 
 ## [1.18.1] - 2026-12-23
 

@@ -221,8 +221,6 @@ test.describe("text typed while the connection was down", () => {
     await expect(page.locator(TEXT)).toHaveValue(/More/);
     expect(await saved(CITATION)).toBe("");
 
-    // The message that came with the banner lies over its button.
-    await page.locator("#flash-group").getByRole("button", { name: "close" }).first().click();
     page.once("dialog", dialog => dialog.accept());
     await page.getByRole("button", { name: "Reload latest" }).click();
     await expect(page.locator(TITLE)).toHaveValue("Title by B");

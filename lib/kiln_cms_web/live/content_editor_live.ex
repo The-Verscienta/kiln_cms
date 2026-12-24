@@ -202,22 +202,34 @@ defmodule KilnCMSWeb.ContentEditorLive do
       %{"editor" => %{"nonces" => [_one | _more] = nonces} = page} ->
         dates = if is_map(page["dates"]), do: page["dates"], else: %{}
 
+        nonces = nonces |> Enum.filter(&is_binary/1) |> Enum.take(5)
+
         # Counted on from the page's own, so the inputs and rich-text editors
         # LiveView does not patch keep their element ids, and what is in them:
         # from zero, one rebuilt earlier would be mounted anew.
         socket
-        |> assign(:recovered_from, nonces |> Enum.filter(&is_binary/1) |> Enum.take(5))
+        |> assign(:recovered_from, nonces)
+        # Its field locks, read before this was known (#3978).
+        |> assign(:earlier_pages, nonces)
+        |> then(&assign_locks(&1, &1.assigns.field_locks))
         |> assign(:editor_version, version_count(page["editor"]))
         |> assign(:markdown_generation, version_count(page["markdown"]))
         |> assign(
           :dates_version,
           Map.new(@schedule_fields, &{&1, version_count(dates[Atom.to_string(&1)])})
         )
+        |> resume_inspector(page["tab"])
 
       _first_visit ->
         socket
     end
   end
+
+  # The panel that was open: hiding it takes the caret out of its field (#3978).
+  defp resume_inspector(socket, tab) when tab in ["settings", "history"],
+    do: show_inspector_tab(socket, String.to_existing_atom(tab))
+
+  defp resume_inspector(socket, _first_or_unknown), do: socket
 
   # Client-sent, and rendered back into element ids.
   defp version_count(count) when is_integer(count) and count in 0..1_000_000, do: count
@@ -503,6 +515,13 @@ defmodule KilnCMSWeb.ContentEditorLive do
     |> assign(:nested_child_types, nested_child_types())
     |> assign(:editors, Presence.editors(kind, id))
     |> assign(:preview_open?, Presence.previews_open?(kind, id))
+    # Which page this is, for its own field locks (`FieldLock.returns_to?/2`,
+    # #3978) and its form's stamp (`form_stamp/4`). `:earlier_pages` are the
+    # processes it says it was on before, as it connects (`resume_page/1`).
+    # Not `:recovered_from`, which a replay adds to.
+    |> assign(:form_nonce, 8 |> :crypto.strong_rand_bytes() |> Base.encode16(case: :lower))
+    |> assign(:earlier_pages, [])
+    |> assign(:opened_at, System.system_time())
     # Advisory field locks (KilnCMS.Collab.FieldLock): the record's lock
     # map as it stands, the field this session is focused on, the open
     # takeover dialog, and the fields a takeover is waiting on us to flush.
@@ -611,7 +630,6 @@ defmodule KilnCMSWeb.ContentEditorLive do
     # collaboration leaves alone so TipTap is not remounted. The nonce is this
     # mount's own: a counter alone would start again at a value an earlier
     # mount's inputs may still carry.
-    |> assign(:form_nonce, 8 |> :crypto.strong_rand_bytes() |> Base.encode16(case: :lower))
     |> assign(:form_version, 0)
     # What was saved when this process took over (`own_generation/2`).
     |> assign(:mounted_from, saved_digest(record))
@@ -9948,7 +9966,8 @@ defmodule KilnCMSWeb.ContentEditorLive do
             Jason.encode!(%{
               editor: @editor_version,
               markdown: @markdown_generation,
-              dates: @dates_version
+              dates: @dates_version,
+              tab: @inspector_tab
             })
           }
         />
@@ -10196,8 +10215,12 @@ defmodule KilnCMSWeb.ContentEditorLive do
           error?={@severity_error?}
         />
 
+        <%!-- `grid-cols-1` is `minmax(0, 1fr)`. Without it the one track below
+              `lg` is `auto`, which never shrinks below its content's min-content
+              width, so the inspector's tab strip in a wider font scrolled the
+              whole page sideways on a phone (#3935). --%>
         <div class={[
-          "grid gap-6",
+          "grid grid-cols-1 gap-6",
           if(@preview_layout == :split,
             do: "lg:grid-cols-2",
             else: "lg:grid-cols-[minmax(0,1fr)_22rem]"
@@ -10844,7 +10867,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
                 tab toggles CSS visibility only, never `:if`. On mobile the rail
                 stacks below the content column; on desktop it's a sticky sidebar
                 that scrolls internally when the settings run long. --%>
-          <div class="space-y-3 lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:self-start lg:overflow-y-auto lg:pr-0.5">
+          <div class="min-w-0 space-y-3 lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:self-start lg:overflow-y-auto lg:pr-0.5">
             <.inspector_tabs
               tab={@inspector_tab}
               settings_alert={url_error_field(@form) != nil}

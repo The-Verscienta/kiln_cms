@@ -938,25 +938,143 @@ defmodule KilnCMSWeb.WriteApiTest do
       assert [nil, nil, _updated_at, archived_at] = media_row(ctx.item)
       assert archived_at
     end
+
+    # #3900: a write that carries only tags changes no column, and Ash's bulk
+    # path then skipped the filtered `UPDATE` and wrote the tags anyway. Each
+    # attribute set below is one that used to change the trashed item's tags.
+    test "a PATCH carrying only tags, trashed after the read, is a 404 and writes no tag",
+         ctx do
+      %{kept: kept, other: other} = tags = tagged(ctx)
+
+      for attributes <- [
+            %{add_tag_ids: [other.id]},
+            %{remove_tag_ids: [kept.id]},
+            %{tag_ids: [other.id]},
+            %{tag_ids: []},
+            %{tag_ids: nil}
+          ] do
+        trash_after_the_request_reads(ctx.item)
+        before = media_row(ctx.item)
+
+        assert {404, %{"errors" => [%{"code" => "not_found"}]}} =
+                 patch_json("/api/json/media-items/#{ctx.item.id}", ctx.item.id, attributes,
+                   type: "media_item",
+                   bearer: ctx.key
+                 ),
+               "#{inspect(attributes)} was not refused"
+
+        assert Enum.take(media_row(ctx.item), 3) == Enum.take(before, 3)
+        assert tag_ids_of(ctx.item) == [tags.kept.id], "#{inspect(attributes)} wrote tags"
+        untrash(ctx.item)
+      end
+    end
+
+    test "updateMediaItem carrying only tags, trashed after the read, writes no tag", ctx do
+      %{kept: kept, other: other} = tagged(ctx)
+      trash_after_the_request_reads(ctx.item)
+
+      query = """
+      mutation ($id: ID!, $input: UpdateMediaItemInput!) {
+        updateMediaItem(id: $id, input: $input) { result { id } errors { code } }
+      }
+      """
+
+      body = gql(query, %{id: ctx.item.id, input: %{addTagIds: [other.id]}}, bearer: ctx.key)
+
+      assert %{"updateMediaItem" => %{"result" => nil, "errors" => [%{"code" => "not_found"}]}} =
+               body["data"]
+
+      assert tag_ids_of(ctx.item) == [kept.id]
+    end
+
+    # The control: the same request on a live item tags it.
+    test "a PATCH carrying only tags still tags a live item, and stamps updated_at", ctx do
+      %{kept: kept, other: other} = tagged(ctx)
+      [_, _, updated_at, _] = media_row(ctx.item)
+
+      assert {200, _} =
+               patch_json(
+                 "/api/json/media-items/#{ctx.item.id}",
+                 ctx.item.id,
+                 %{add_tag_ids: [other.id]},
+                 type: "media_item",
+                 bearer: ctx.key
+               )
+
+      assert tag_ids_of(ctx.item) == Enum.sort([kept.id, other.id])
+      assert [_, _, later, nil] = media_row(ctx.item)
+      assert NaiveDateTime.compare(later, updated_at) == :gt
+    end
+
+    defp tagged(ctx) do
+      [kept, other] =
+        for name <- ["Kept", "Other"],
+            do: CMS.create_tag!(%{name: name, slug: slug()}, actor: ctx.admin)
+
+      CMS.update_media_item!(ctx.item, %{tag_ids: [kept.id]}, actor: ctx.admin)
+      %{kept: kept, other: other}
+    end
+  end
+
+  # #3900 asked whether content has the media gap above. It doesn't: `:update`
+  # carries `optimistic_lock`, which changes `lock_version` on every write, so
+  # the filtered `UPDATE` always runs. This pins it.
+  test "a tag-only PATCH of a post trashed after the request read it writes no tag" do
+    admin = user(:admin)
+    post = CMS.create_post!(%{title: "Raced", slug: slug()}, actor: admin)
+    tag = CMS.create_tag!(%{name: "Raced", slug: slug()}, actor: admin)
+    trash_after_the_request_reads(post)
+
+    assert {status, _} =
+             patch_json("/api/json/posts/#{post.id}", post.id, %{add_tag_ids: [tag.id]},
+               type: "post",
+               bearer: mint(admin, :read_write)
+             )
+
+    assert status == 404
+    assert tag_ids_of(post) == []
+
+    # The trash did land mid-request, not before or never.
+    assert %{rows: [[true]]} =
+             KilnCMS.Repo.query!("SELECT archived_at IS NOT NULL FROM posts WHERE id = $1", [
+               Ecto.UUID.dump!(post.id)
+             ])
+  end
+
+  # Raw: the join rows themselves, whatever a read would hide.
+  defp tag_ids_of(%{id: id}) do
+    %{rows: rows} =
+      KilnCMS.Repo.query!("SELECT tag_id FROM taggings WHERE subject_id = $1", [
+        Ecto.UUID.dump!(id)
+      ])
+
+    rows |> Enum.map(fn [tag_id] -> Ecto.UUID.load!(tag_id) end) |> Enum.sort()
+  end
+
+  defp untrash(item) do
+    KilnCMS.Repo.query!("UPDATE media_items SET archived_at = NULL WHERE id = $1", [
+      Ecto.UUID.dump!(item.id)
+    ])
   end
 
   # Trash the row once the request has read it: JSON:API runs a PATCH as a
   # bulk update that streams the record through `:read`, then writes it. Raw
   # SQL, so nothing of the trash action runs inside the request. The request
-  # runs in this process, and only its first media read counts.
-  defp trash_after_the_request_reads(item) do
+  # runs in this process, and only its first read of the resource counts.
+  defp trash_after_the_request_reads(%resource{} = item) do
     test_pid = self()
-    handler = "trash-mid-request-#{item.id}"
+    handler = "trash-mid-request-#{System.unique_integer([:positive])}"
+    table = AshPostgres.DataLayer.Info.table(resource)
 
     :telemetry.attach(
       handler,
       [:ash, Ash.Domain.Info.short_name(CMS), :read, :stop],
       fn _event, _measurements, metadata, _config ->
-        if self() == test_pid and metadata.resource == KilnCMS.CMS.MediaItem and
+        if self() == test_pid and metadata.resource == resource and
              !Process.get(handler) do
           Process.put(handler, true)
 
-          KilnCMS.Repo.query!("UPDATE media_items SET archived_at = now() WHERE id = $1", [
+          KilnCMS.Repo.query!("UPDATE #{table} SET archived_at = now() WHERE id = $1", [
             Ecto.UUID.dump!(item.id)
           ])
         end

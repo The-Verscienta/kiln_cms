@@ -14,6 +14,7 @@ import {
   markResent,
   noteFocus,
   noteHeldDate,
+  notePatchEnd,
   notePatchStart,
   noteSaved,
   unsent,
@@ -257,9 +258,10 @@ const reporter = t => {
     closest: () => null,
     hasAttribute: () => false,
     querySelectorAll: () => [],
+    contains: el => el?.form === owner,
     addEventListener: (name, fn) => (listeners[name] = fn),
   }
-  const page = {activeElement: {tagName: "BODY"}}
+  const page = {activeElement: {tagName: "BODY"}, hasFocus: () => true}
   Object.assign(globalThis, {
     document: page,
     window: {addEventListener: (name, fn) => (listeners[name] = fn)},
@@ -269,10 +271,12 @@ const reporter = t => {
     delete globalThis.window
   })
   const sent = []
+  const locks = []
   const hook = Object.assign(Object.create(FormFocus), {
     el: {closest: () => owner},
     pushEvent: (event, payload) => {
-      sent.push([event, payload.field, payload.stamp])
+      if (event === "unsent_field") sent.push([event, payload.field, payload.stamp])
+      else locks.push([event, payload])
       return hook.offline ? Promise.reject(new Error("offline")) : Promise.resolve()
     },
   })
@@ -280,7 +284,7 @@ const reporter = t => {
     page.activeElement = el
     listeners.focusin({target: el})
   }
-  return {hook, listeners, owner, page, sent, focus}
+  return {hook, listeners, owner, page, sent, locks, focus}
 }
 
 test("the reporter names the field once typing starts, and once it is sent", t => {
@@ -658,4 +662,112 @@ test("a date lost with the old process's input is reported under its stamp", t =
   hook.mounted()
   listeners["kiln:unsent-lost"]({detail: {field: "form[unpublish_at]", nonce: "n"}})
   assert.deepEqual(sent.at(-1), ["unsent_field", "form[unpublish_at]", "n-"])
+})
+
+// ── The field lock (#3978) ──────────────────────────────────────────────────
+
+const lockable = (form, attrs = {}) => {
+  const bindings = {"phx-focus": "field_focus", "phx-value-field": "title"}
+  return input("Alpha", {form, getAttribute: name => bindings[name], closest: () => null, ...attrs})
+}
+const again = {_resent: "true"}
+
+test("a field that takes a lock asks for it at once, as the person's doing", t => {
+  const {hook, owner, locks, focus} = reporter(t)
+  hook.mounted()
+  assert.deepEqual(locks, [])
+  focus(lockable(owner))
+  assert.deepEqual(locks, [["field_focus", {field: "title"}]])
+  focus(lockable(owner, {getAttribute: () => null}))
+  assert.equal(locks.length, 1)
+})
+
+test("a page that comes back says which field it is in, as its own doing", t => {
+  const {hook, owner, page, locks} = reporter(t)
+  hook.mounted()
+  page.activeElement = lockable(owner)
+  hook.reconnected()
+  assert.deepEqual(locks.pop(), ["field_focus", {field: "title", ...again}])
+
+  // The text of a rich-text block, but not a button beside it.
+  const host = {dataset: {lockField: "form[blocks][0][body]"}}
+  const prose = {closest: () => host}
+  const inside = found => lockable(owner, {getAttribute: () => null, closest: () => found})
+  page.activeElement = inside(prose)
+  hook.reconnected()
+  assert.deepEqual(locks.pop(), ["field_focus", {field: "form[blocks][0][body]", ...again}])
+  page.activeElement = inside(null)
+  hook.reconnected()
+  assert.deepEqual(locks.pop(), ["field_blur", again])
+})
+
+test("in the background, or in no field, it says that it is in none", t => {
+  const {hook, owner, page, locks} = reporter(t)
+  hook.mounted()
+  hook.reconnected()
+  assert.deepEqual(locks.pop(), ["field_blur", again])
+  page.activeElement = lockable(owner)
+  page.hasFocus = () => false
+  hook.reconnected()
+  assert.deepEqual(locks, [["field_blur", again]])
+})
+
+// One patch that moves the form: the browser takes the focus away, and
+// LiveView gives it back before `phx:update`. True when the blur got out.
+const move = ({listeners, page, focus}, el, {back = true} = {}) => {
+  let out = true
+  notePatchStart()
+  page.activeElement = {tagName: "BODY"}
+  listeners.focusout({target: el, stopPropagation: () => (out = false)})
+  if (back) focus(el)
+  listeners["phx:update"]()
+  notePatchEnd()
+  return out
+}
+
+test("a patch that moves the form neither takes the lock nor gives it up", async t => {
+  const r = reporter(t)
+  r.hook.mounted()
+  const el = lockable(r.owner)
+  r.focus(el)
+  r.locks.length = 0
+  assert.equal(move(r, el), false)
+  assert.deepEqual(r.locks, [])
+
+  // The person's own blur and focus count again.
+  let out = true
+  r.listeners.focusout({target: el, stopPropagation: () => (out = false)})
+  assert.equal(out, true)
+  r.focus(el)
+  assert.deepEqual(r.locks, [["field_focus", {field: "title"}]])
+  await new Promise(resolve => setTimeout(resolve))
+})
+
+test("a field that lost its focus to a patch is given up", async t => {
+  const r = reporter(t)
+  r.hook.mounted()
+  const el = lockable(r.owner)
+  r.focus(el)
+  r.locks.length = 0
+  assert.equal(move(r, el, {back: false}), false)
+  assert.deepEqual(r.locks, [["field_blur", {field: "title", ...again}]])
+  move(r, input("x", {form: r.owner, getAttribute: () => null}), {back: false})
+  assert.equal(r.locks.length, 1)
+  await new Promise(resolve => setTimeout(resolve))
+})
+
+// It sends no `phx:update`.
+test("a patch with nothing to update holds back no later blur or focus", async t => {
+  const r = reporter(t)
+  r.hook.mounted()
+  const el = lockable(r.owner)
+  r.page.activeElement = el
+  notePatchStart()
+  notePatchEnd()
+  let out = true
+  r.listeners.focusout({target: el, stopPropagation: () => (out = false)})
+  assert.equal(out, true)
+  r.focus(el)
+  assert.equal(r.locks.length, 1)
+  await new Promise(resolve => setTimeout(resolve))
 })

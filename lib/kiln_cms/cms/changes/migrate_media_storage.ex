@@ -73,7 +73,7 @@ defmodule KilnCMS.CMS.Changes.MigrateMediaStorage do
   use Ash.Resource.Change
 
   alias KilnCMS.CMS.Changes.LockMediaRow
-  alias KilnCMS.Media.VariantFiles
+  alias KilnCMS.Media.{StoreProbe, VariantFiles}
   alias KilnCMS.Storage
 
   require Logger
@@ -288,18 +288,53 @@ defmodule KilnCMS.CMS.Changes.MigrateMediaStorage do
       # Both ends are the item's own store (#1559): moving between its public
       # and private buckets never moves it to another site's or the operator's.
       with {:ok, site} <- Storage.locate(item),
+           :ok <- target_ready(item, private_source?),
            :ok <- Storage.copy_to_file(old_key, tmp, private?: private_source?, at: site),
            :ok <- copying(new_key, if(private_source?, do: :public, else: :private)),
-           {:ok, ^new_key} <- store.(new_key, tmp, site) do
+           {:ok, ^new_key} <- store.(new_key, tmp, site),
+           :ok <- confirm_copy(item, new_key, tmp, private_source?) do
         {:ok,
          %{key: new_key, url: url_fn && url_fn.(new_key, site), private?: not private_source?}}
       else
-        {:error, reason} -> {:error, "couldn't relocate storage: #{inspect(reason)}"}
+        {:error, reason} when is_binary(reason) ->
+          {:error, "couldn't relocate storage: #{reason}"}
+
+        {:error, reason} ->
+          {:error, "couldn't relocate storage: #{inspect(reason)}"}
       end
     after
       File.rm(tmp)
     end
   end
+
+  # Un-gating stores a public copy and deletes the private one, so it is refused
+  # while the public directory's volume looks unmounted (#4020).
+  defp target_ready(item, true = _to_public) do
+    with {:error, :public_volume_away} <- StoreProbe.public_dir_ready(item) do
+      {:error,
+       "the public media directory is empty, although other media items have their files " <>
+         "there, as when its volume isn't mounted"}
+    end
+  end
+
+  defp target_ready(_item, _to_private), do: :ok
+
+  # And the private original goes only once its public copy reads back whole.
+  # sobelow_skip ["Traversal.FileModule"]
+  defp confirm_copy(item, key, tmp, true = _to_public) do
+    with {:ok, %{size: size}} <- File.stat(tmp),
+         {:error, reason} <- StoreProbe.confirm_public(item, key, size) do
+      # The log only: a store's answer can name its credentials' account.
+      Logger.error(
+        "Media #{item.id}: its new copy in #{Storage.describe(item, :public)} could not be " <>
+          "read back, so its audience was not changed: #{inspect(reason)}"
+      )
+
+      {:error, "its public copy could not be read back"}
+    end
+  end
+
+  defp confirm_copy(_item, _key, _tmp, _to_private), do: :ok
 
   # Notes that the store is about to be given a copy under `key`, from when on
   # there may be one, whatever the store answers. In the process, which runs
