@@ -18618,6 +18618,11 @@ msgstr "Aún no tienes suscripción"
 
 #: lib/kiln_cms_web/live/accounts_live.ex
 #, elixir-autogen, elixir-format
+msgid "No memberships. This account was erased, so it has no access to any site."
+msgstr "Sin membresías. Esta cuenta se borró, así que no tiene acceso a ningún sitio."
+
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
 msgid "No memberships: on the default site this account uses its platform role."
 msgstr "Sin membresías: en el sitio predeterminado, esta cuenta usa su rol de plataforma."
 
@@ -31117,8 +31122,18 @@ msgstr "Esta cuenta no es miembro de este sitio. Restablece su inicio de sesión
 
 #: lib/kiln_cms_web/live/accounts_live.ex
 #, elixir-autogen, elixir-format
+msgid "This account was erased after this page loaded, so nothing was changed."
+msgstr "Esta cuenta se borró después de cargar esta página, así que no se cambió nada."
+
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
 msgid "This account was erased on %{when}. Nothing personal remains on it."
 msgstr "Esta cuenta se borró el %{when}. No queda nada personal en ella."
+
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "This account was erased. It can't be given a platform role, a temporary role or audiences."
+msgstr "Esta cuenta se borró. No se le puede asignar un rol de plataforma, un rol temporal ni audiencias."
 
 #: lib/kiln_cms_web/live/team_live.ex
 #, elixir-autogen, elixir-format
@@ -37969,6 +37984,12 @@ msgstr "sin configurar"
 #, elixir-autogen, elixir-format
 msgid "not published"
 msgstr "no publicado"
+
+#: lib/kiln_cms_web/live/mail_settings_live.ex
+#: lib/kiln_cms_web/live/site_mail_live.ex
+#, elixir-autogen, elixir-format
+msgid "not sent"
+msgstr "no enviado"
 
 #: lib/kiln_cms_web/live/settings_live.ex
 #, elixir-autogen, elixir-format
