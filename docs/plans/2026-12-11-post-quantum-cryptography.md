@@ -295,7 +295,13 @@ becomes a list of signatures, for example `[{alg: "rsa-sha256", kid}, {alg:
 - Shape settled 2026-12-24: `signature` stays the RSA one that old verifiers read,
   and the ML-DSA one goes inside it, under `additional`. Every verifier drops
   `signature` before it checks the rest, so old ones still pass. A signed
-  `signed_with` list names both algorithms, so a removed signature is noticed.
+  `signed_with` list names each algorithm and its key, so a removed signature
+  or a swapped key id is noticed.
+- A trusted ML-DSA signature is enough once the RSA key is revoked. RSA alone is
+  enough only when `signed_with` doesn't name ML-DSA. A signature that fails
+  against a key Kiln holds is always tampering.
+- ML-DSA keys are published in their own list, `additional_keys`. Every entry in
+  `keys` has always been RSA, and some tools fail on any other kind.
 - `GenerateKeyWorker` creates both keys at `/setup`. Existing installs get an
   ML-DSA key on upgrade through the same worker.
 - Manifests are meant to be checked years later, so this is the one signature
