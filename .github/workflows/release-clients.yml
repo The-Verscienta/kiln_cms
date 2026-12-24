@@ -84,8 +84,9 @@ jobs:
       # already passed it on its pull request; running it again here is what
       # lets this workflow stand alone if someone tags a commit that never
       # went through one.
+      # A flag and not an `.npmrc`: see the same step in `ci.yml`.
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Lint (eslint + prettier)
         run: npm run lint
@@ -247,7 +248,7 @@ jobs:
 
       # The same gate as `ci.yml`'s `client` job.
       - name: Install dependencies
-        run: mix deps.get
+        run: mix deps.get --check-locked
 
       - name: Check formatting
         run: mix format --check-formatted
@@ -323,7 +324,7 @@ jobs:
 
       - name: Install dependencies
         # Dev deps included: `mix hex.publish` builds the HexDocs with ex_doc.
-        run: mix deps.get
+        run: mix deps.get --check-locked
 
       - name: Prove the publish builds the attested bytes
         # Unlike npm, Hex has no "publish this tarball" task — `mix
@@ -398,7 +399,7 @@ jobs:
       # The same gate as `ci.yml`'s `plugin_sdk` job, for a tag on a commit
       # that never went through a pull request.
       - name: Install dependencies
-        run: mix deps.get
+        run: mix deps.get --check-locked
 
       - name: Check formatting
         run: mix format --check-formatted
@@ -412,7 +413,7 @@ jobs:
       - name: Compile the fixture plugin against only the SDK
         working-directory: sdk/fixtures/dep_plugin
         run: |
-          mix deps.get
+          mix deps.get --check-locked
           mix compile --warnings-as-errors
 
       - name: Build the Hex tarball
@@ -481,7 +482,7 @@ jobs:
 
       - name: Install dependencies
         # Dev deps included: `mix hex.publish` builds the HexDocs with ex_doc.
-        run: mix deps.get
+        run: mix deps.get --check-locked
 
       - name: Prove the publish builds the attested bytes
         # See kiln_client's identical step: Hex tarballs are reproducible, so a

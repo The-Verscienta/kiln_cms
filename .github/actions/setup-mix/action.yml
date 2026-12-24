@@ -123,7 +123,7 @@ runs:
 
     - name: Install dependencies
       shell: bash
-      run: mix deps.get
+      run: mix deps.get --check-locked
 
     # A cache miss (every mix.lock bump) compiles the deps, which downloads
     # the precompiled NIFs (y_ex, lazy_html, vix) and vix's libvips tarball

@@ -91,6 +91,12 @@ The core's own Dockerfile copies `config/project_deps.exs` and
 A downstream Dockerfile that runs `mix deps.get` itself has to copy them (and
 `config/project_deps_hook.exs`, which `mix.exs` requires) before that step.
 
+The build holds to the lock it is given (`mix deps.get --check-locked`) and
+fails with "Your mix.lock is out of date" when `config/project.lock` doesn't
+match your dependencies: run `mix deps.get` in the core checkout and commit the
+lock. Only a build with a `project_deps.exs` and no `project.lock` resolves
+versions as it goes.
+
 ## Staying up to date
 
 Updating Kiln means moving the pin to a newer upstream release, rebuilding, and

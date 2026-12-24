@@ -795,7 +795,7 @@ jobs:
             ${{ runner.os }}-docs-mix-${{ hashFiles('.tool-versions') }}-
 
       - name: Install dependencies
-        run: mix deps.get
+        run: mix deps.get --check-locked
 
       # A cold _build downloads NIFs and libvips from GitHub's release CDN;
       # see the same step in .github/actions/setup-mix (#2804).
@@ -938,7 +938,7 @@ jobs:
             ${{ runner.os }}-client-mix-${{ hashFiles('.tool-versions') }}-
 
       - name: Install dependencies
-        run: mix deps.get
+        run: mix deps.get --check-locked
 
       - name: Check formatting
         run: mix format --check-formatted
@@ -999,7 +999,7 @@ jobs:
             ${{ runner.os }}-plugin-sdk-${{ hashFiles('.tool-versions') }}-
 
       - name: Install dependencies
-        run: mix deps.get
+        run: mix deps.get --check-locked
 
       - name: Check formatting
         run: mix format --check-formatted
@@ -1023,7 +1023,7 @@ jobs:
         env:
           MIX_ENV: dev
         run: |
-          mix deps.get
+          mix deps.get --check-locked
           mix docs --warnings-as-errors
 
       - name: Build the Hex package
@@ -1043,7 +1043,7 @@ jobs:
         # `deps.compile kiln_plugin` compiles the SDK before Spark exists and
         # fails "module Spark.Dsl.Verifier is not loaded" (#2927).
         run: |
-          mix deps.get
+          mix deps.get --check-locked
           mix format --check-formatted
           mix deps.compile kiln_plugin --include-children
           mix compile --warnings-as-errors
@@ -1069,8 +1069,11 @@ jobs:
             clients/js/package-lock.json
             examples/astro-blog/package-lock.json
 
+      # `--ignore-scripts` as a flag, where the other npm projects have an
+      # `.npmrc` (#3910): in this package the setting would also switch off
+      # `prepublishOnly`, the gate on a publish from a checkout.
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Lint (eslint + prettier)
         run: npm run lint
@@ -1172,7 +1175,7 @@ jobs:
           key: ${{ runner.os }}-playwright-chromium-webkit-firefox-${{ hashFiles('e2e/package.json') }}
 
       - name: Install Elixir dependencies
-        run: mix deps.get
+        run: mix deps.get --check-locked
 
       - name: Install E2E dependencies + browsers
         working-directory: e2e
@@ -1375,7 +1378,7 @@ jobs:
         run: |
           mix local.hex --force
           mix local.rebar --force
-          mix deps.get
+          mix deps.get --check-locked
 
       # A cold _build downloads NIFs and libvips from GitHub's release CDN;
       # see the same step in .github/actions/setup-mix (#2804).
@@ -1497,7 +1500,7 @@ jobs:
         run: |
           mix local.hex --force
           mix local.rebar --force
-          mix deps.get
+          mix deps.get --check-locked
 
       - name: Check unused deps are unlocked
         # The full tree, so this is the one leg that can tell an unused lock
@@ -1645,7 +1648,7 @@ jobs:
         run: |
           mix local.hex --force
           mix local.rebar --force
-          mix deps.get
+          mix deps.get --check-locked
 
       - name: Activate the example overlay
         # Mirrors the Dockerfile's PROJECT=example activation: the
@@ -1930,7 +1933,7 @@ jobs:
             ${{ runner.os }}-trixie-mix-${{ hashFiles('.tool-versions') }}-
 
       - name: Install dependencies
-        run: mix deps.get
+        run: mix deps.get --check-locked
 
       # A cold _build downloads NIFs and libvips from GitHub's release CDN;
       # see the same step in .github/actions/setup-mix (#2804).
@@ -2066,7 +2069,7 @@ jobs:
         run: |
           mix local.hex --force
           mix local.rebar --force
-          mix deps.get
+          mix deps.get --check-locked
 
       - name: Compile dependencies (retrying a failed download)
         run: sh rel/docker/retry_download.sh mix deps.loadpaths

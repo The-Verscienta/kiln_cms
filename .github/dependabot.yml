@@ -1,7 +1,18 @@
 # Keeps the commit-SHA pins on every Action current, GitHub's own included
 # (#3911; `test/scripts/workflow_pins_test.exs` fails on an unpinned one).
 # Dependabot reads the `# vX.Y.Z` comment after each pin and bumps both
-# together. One grouped PR a month; npm, Hex and Docker updates stay manual.
+# together. One grouped PR a month.
+#
+# npm gets a PR for a security advisory and nothing else (#3910).
+# `open-pull-requests-limit: 0` turns off the routine version updates; it does
+# not count security updates, which have a limit of their own. `schedule` is
+# required and has nothing left to schedule. A new package-lock.json needs its
+# directory here (`test/scripts/lockfile_discipline_test.exs`).
+#
+# No `mix` or `docker` entry: for those two Dependabot has version updates
+# only, no security updates, so an entry would bring routine PRs or nothing.
+# Their updates stay manual. The nightly dependency audit
+# (dependency-audit-nightly.yml) is what reports a Hex advisory.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -15,3 +26,19 @@ updates:
         patterns: ["*"]
     commit-message:
       prefix: "ci"
+
+  - package-ecosystem: npm
+    directories:
+      - "/assets"
+      - "/clients/js"
+      - "/e2e"
+      - "/examples/astro-blog"
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 0
+    groups:
+      npm-security:
+        applies-to: security-updates
+        patterns: ["*"]
+    commit-message:
+      prefix: "fix(deps)"

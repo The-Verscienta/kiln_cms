@@ -128,7 +128,7 @@ jobs:
         run: |
           mix local.hex --force
           mix local.rebar --force
-          mix deps.get
+          mix deps.get --check-locked
 
       - name: Activate the RankScore overlay
         # Mirrors the Dockerfile. These copies exist only in this checkout and
