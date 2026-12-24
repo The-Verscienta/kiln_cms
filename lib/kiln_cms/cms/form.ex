@@ -41,6 +41,7 @@ defmodule KilnCMS.CMS.Form do
       :success_message,
       :redirect_url,
       :notify_email,
+      :notify_contents,
       :submit_label,
       :autoresponder_enabled,
       :autoresponder_subject,
@@ -225,6 +226,17 @@ defmodule KilnCMS.CMS.Form do
     attribute :notify_email, :string,
       public?: true,
       constraints: [max_length: KilnCMS.Limits.line()]
+
+    # Whether that mail holds the submitted answers or only a link to the
+    # entry (#3826). `:default` follows the installation's crypto profile, read
+    # through `KilnCMS.Forms.NotificationContents`. `KnownAtom`, not `:atom`: a
+    # choice a later release adds must not fail this release's read of the form.
+    attribute :notify_contents, KilnCMS.Types.KnownAtom do
+      constraints one_of: [:default, :include, :omit]
+      default :default
+      allow_nil? false
+      public? true
+    end
 
     # Submit-button text; nil falls back to the translated "Submit".
     attribute :submit_label, :string,
