@@ -18,7 +18,8 @@ defmodule KilnCMS.Backups.DestinationRetentionTest do
   alias KilnCMS.Backups.Destination.{Rclone, Sftp}
   alias KilnCMS.Backups.Destination.Sftp.{HostKeyAlert, PendingRefusals}
   alias KilnCMS.Backups.Retention.Policy
-  alias KilnCMS.Test.{BackupChain, BackupSchedules, SftpServer}
+  alias KilnCMS.Test.{BackupChain, BackupSchedules, MuteDestinations, SftpServer}
+  alias KilnCMS.Test.MuteDestinations.{Chatty, Mute}
 
   @moduletag :capture_log
 
@@ -443,6 +444,43 @@ defmodule KilnCMS.Backups.DestinationRetentionTest do
       assert {:error, :not_prunable} = prune(dir, config)
       refute_received {:fake_destination, :list, _, _}
       assert deletes() == []
+    end
+  end
+
+  # -- a plugin that doesn't answer (#4043) --------------------------------------
+
+  describe "run_on_destination/3 while a plugin doesn't say what its adapter can do (#4043)" do
+    defp mute_config(key), do: %Config{key: key, id: nil, kind: "mute_test", settings: %{}}
+
+    setup %{key: key} do
+      MuteDestinations.install!([Mute], entries: listed(@a) ++ listed(@b))
+      run!(@a, [key])
+      run!(@b, [key])
+      :ok
+    end
+
+    test "nothing is listed, deleted or marked pruned, whichever way it fails", %{
+      dir: dir,
+      key: key
+    } do
+      for callback <- [:kind, :supports],
+          mode <- [:sleep, :raise, :exit, :malformed] do
+        MuteDestinations.mute!(Mute, callback, mode)
+
+        assert prune(dir, mute_config(key)) == {:error, :plugin_unanswered}, "#{callback} #{mode}"
+        MuteDestinations.mute!(Mute, callback, nil)
+      end
+
+      assert MuteDestinations.did() == []
+      assert [%{destinations: %{^key => %{"status" => "ok"}}}] = stored(@a).artifacts
+      assert [%{destinations: %{^key => %{"status" => "ok"}}}] = stored(@b).artifacts
+    end
+
+    test "the same pass prunes once it answers", %{dir: dir, key: key} do
+      assert {:ok, %{units: 1, stopped: nil}} = prune(dir, mute_config(key))
+      assert [{Mute, :list} | deletes] = MuteDestinations.did()
+      assert deletes == [{Mute, :delete}, {Mute, :delete}]
+      assert [%{destinations: %{^key => %{"status" => "pruned"}}}] = stored(@a).artifacts
     end
   end
 
@@ -2073,6 +2111,71 @@ defmodule KilnCMS.Backups.DestinationRetentionTest do
         BackupChain.drain()
         BackupChain.settled(chain)
       end)
+    end
+
+    defp plugin!(name, kind, position) do
+      Backups.create_backup_destination!(
+        %{name: name, kind: kind, position: position, settings: %{}},
+        actor: BackupSchedules.platform_admin()
+      )
+    end
+
+    defp destination_of(run, row), do: Enum.find(run.destinations, &(&1.key == "dest:" <> row.id))
+
+    # Each way `supports/0` can go missing after the files were sent (#4043).
+    for mode <- [:sleep, :raise, :exit, :malformed] do
+      test "a plugin whose supports/0 goes wrong (#{mode}) during the uploads: nothing aborted, " <>
+             "listed, deleted or recorded as pruned, and the skip is said" do
+        MuteDestinations.install!([Mute], entries: listed(@a) ++ listed(@b))
+        row = plugin!("Store", "mute_test", 0)
+        key = "dest:" <> row.id
+        run!(@a, [key])
+        run!(@b, [key])
+        # It says it can when the destination is reached, and not once a file is sent.
+        MuteDestinations.mute_after_put!(Mute, :supports, unquote(mode))
+
+        assert :ok = BackupChain.run()
+        run = current_run()
+
+        assert MuteDestinations.did() |> Enum.uniq() == [{Mute, :put}]
+        assert %{status: :ok} = sent = destination_of(run, row)
+        assert sent.pruned in [nil, 0]
+        assert [%{destinations: %{^key => %{"status" => "ok"}}}] = stored(@a).artifacts
+
+        assert Enum.any?(
+                 run.log,
+                 &(&1.level == :error and
+                     &1.message =~ "Retention on Store skipped: a plugin didn't say in time" and
+                     &1.message =~ "nothing was deleted")
+               )
+
+        # Not cleared, as it is where there is no retention.
+        assert [%{outcome: :skipped}] =
+                 Backups.list_backup_notices!(actor: Backups.system())
+                 |> Enum.filter(&(&1.scope == key))
+      end
+    end
+
+    test "a plugin that doesn't say its kind: tried again, then that destination fails, and " <>
+           "one listed before it is still sent to" do
+      MuteDestinations.install!([Chatty, Mute])
+      mute = plugin!("Mute", "mute_test", 0)
+      chatty = plugin!("Chatty", "chatty_test", 1)
+      MuteDestinations.mute!(Mute, :kind, :sleep)
+
+      assert :ok = BackupChain.run()
+      run = current_run()
+
+      assert MuteDestinations.did() |> Enum.map(&elem(&1, 0)) |> Enum.uniq() == [Chatty]
+      assert %{status: :ok} = destination_of(run, chatty)
+      assert %{status: :failed, permanent: false, error: error} = destination_of(run, mute)
+      assert error =~ "a plugin didn't answer in time"
+      refute error =~ "not installed"
+
+      assert Enum.any?(
+               run.log,
+               &(&1.message =~ "Mute: a plugin didn't" and &1.message =~ "retrying")
+             )
     end
 
     @tag :tmp_dir

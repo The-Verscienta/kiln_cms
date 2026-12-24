@@ -67,7 +67,7 @@ defmodule KilnCMS.Backups.PluginLocationTest do
     Application.put_env(
       :kiln_cms,
       Destination,
-      Keyword.put(settings, :location_timeout_ms, ms)
+      Keyword.put(settings, :callback_timeout_ms, ms)
     )
   end
 
