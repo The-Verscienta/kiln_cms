@@ -761,16 +761,23 @@ published document on every site at once, or on one site:
 
    It counts every pending `:firing` job, your editors' publishes included.
 6. **The CDN is purged for you**, with `notify: true` and
-   `KILN_CDN_PURGE_URL` set: once a site's sweep fires have all finished
-   (the fires the sweep queued itself: a fire that was already pending for
-   a document may land after the purge, and that copy refreshes within its
-   cache lifetime), that site gets one purge (`KilnCMS.Firing.SweepPurgeWorker`, checking
-   every 30 seconds). It waits at most 6 hours; past that it purges anyway,
-   logs `Re-fire sweep of org … still has fires queued`, and stops, so fires
-   that finish later are served fresh only once their cached copies expire
-   (300 seconds for a fired artifact) or the site's next publish purges.
-   Both times are config (`config :kiln_cms, KilnCMS.Firing.Sweep,
-   purge_poll_seconds: 30, purge_wait_seconds: 21_600`).
+   `KILN_CDN_PURGE_URL` set: once a site's sweep fires have all finished,
+   that site gets one purge (`KilnCMS.Firing.SweepPurgeWorker`, checking
+   every 30 seconds). The sweep queues a fire of its own for every published
+   document, including one that already has a fire waiting (it inserts its
+   jobs in bulk, which skips the check for duplicates), so the purge waits
+   for a new body of each. It does not wait for other fires: an edit
+   published during the sweep sends its own purge.
+
+   It waits at most 6 hours. Past that it purges anyway, logs `Re-fire sweep
+   of org … still has fires queued`, and keeps checking for up to 6 hours
+   more, to purge once again when the remaining fires finish. If they
+   outlast that too, it purges a last time, logs that it stops (`and no
+   more`), and fires that finish later are served fresh only once their
+   cached copies expire (300 seconds for a fired artifact) or the site's
+   next publish purges. Both times are config (`config :kiln_cms,
+   KilnCMS.Firing.Sweep, purge_poll_seconds: 30, purge_wait_seconds:
+   21_600`; the second wait is as long as the first).
 
    A silent sweep purges nothing. To purge after one, or without
    `KILN_CDN_PURGE_URL`, purge the `kiln` surrogate key (every Kiln API
