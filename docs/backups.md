@@ -5084,9 +5084,15 @@ Every refused connection, not only the hourly one, is also recorded on the
 destination (#3427). That is what stops two SFTP destinations proven to be
 different servers from pruning
 ([Let two SFTP destinations on different servers both prune](#let-two-sftp-destinations-on-different-servers-both-prune)).
-If that write fails, the log says "Backups: an SFTP host key refusal was
-not stamped (…)", and the pair may keep pruning until either row is tested
-or trusted again.
+If that write fails (the database didn't answer), the log says "Backups: an
+SFTP host key refusal was not stamped (…)", and the server that met the
+refusal remembers it (#3767). Before it next prunes an SFTP destination, it
+records the refusal with the time it happened; while it can't, it prunes no
+SFTP destination and says "couldn't record that an SFTP server was refused
+for another host key". Only that one server remembers it, and only until it
+restarts: on a cluster another node may still prune the pair, and after a
+restart so may this one, until the destination is contacted again or either
+row is tested or trusted again.
 
 Find out why before trusting the new one: a reinstalled server or a
 regenerated key is routine, an unexplained change is not. When you know it
@@ -5154,9 +5160,16 @@ that has a letter outside ASCII:
   them". Rename or remove one on the server;
 - if it holds none, Kiln creates the folder as stored.
 
-If the account can't list the parent folder (a NAS volume root often
-can't be), Kiln can't see another spelling and creates the folder as
-stored.
+If the server doesn't have it as stored and the account can't list the
+parent folder (a NAS volume root often can't be), Kiln can't see whether
+another spelling is there. It then creates nothing, and every call fails with
+"the server has no folder … spelled as Kiln stores it, and the account can't
+list the folder it belongs in, …" (#3766). Let the account list the parent
+folder. If you are sure no folder of that name is there in either form,
+you can create it instead, from a system that keeps the name in NFC (a
+folder made on a Mac may be in NFD, and Kiln still won't find it). A folder
+the server has exactly as stored needs no listing, and neither does a path
+of plain ASCII letters.
 
 An S3 destination's **Prefix** is not widened: it still takes only ASCII
 letters, digits, dots, hyphens and underscores.
@@ -5293,7 +5306,9 @@ From then on the pair is blocked again, and both rows show **Press Test on
 both destinations to let them prune.** Find out why the key changed, trust
 the new key if it is expected, then press **Test** on both rows. A
 refusal recorded before the row's key was trusted again doesn't count
-against the new key.
+against the new key. A refusal that couldn't be recorded still blocks the
+pair on the server that met it
+([When the server's host key changes](#when-the-servers-host-key-changes)).
 
 **What it doesn't see:**
 
@@ -5356,6 +5371,7 @@ On **Check host key**, a Test or a backup:
 | "…: permission denied on the server", "…: the server is out of space or over its quota", "creating the path: the server refused (SFTP failure)" | The account can't write there, or the disk is full. These fail the destination at once. |
 | "db on the server is a symbolic link; Kiln doesn't follow links there" | Replace the link with a real folder, or point **Path** at the folder the link names. |
 | "two folders on the server named … differ only in Unicode composition; rename one of them" | The server has two spellings of a folder in **Path** and neither is the one Kiln stores, so it can't tell which you mean. Rename or remove one on the server ([What a path may hold](#what-an-sftp-path-may-hold)). |
+| "the server has no folder … spelled as Kiln stores it, and the account can't list the folder it belongs in, …" | A folder in **Path** with a letter outside ASCII may be there in another Unicode form, unseen. Let the account list its parent folder; create the folder only if there is none ([What a path may hold](#what-an-sftp-path-may-hold)). |
 
 ### Back up to a WebDAV server
 
@@ -6046,6 +6062,7 @@ is on the run's log:
 | "Retention on NAS skipped: it overlaps another backup destination; nothing was deleted" | Two destinations share a place. Delete one. |
 | "Retention on Bucket skipped: another S3 backup destination uses a bucket of the same name; the app can't tell whether it is the same store; nothing was deleted" | Another S3 destination names a bucket of the same name on another endpoint host or port, with a prefix inside or around this one ([Retention on an S3 bucket](#retention-on-an-s3-bucket)). Give the two separate prefixes, or untick retention on both. |
 | "Retention on NAS skipped: another SFTP backup destination uses a folder inside or around this one's; the app can't tell whether it is the same server until both trust host keys of the same type that differ, and each has passed a Test of its trusted key since the later of the two was trusted, and since either last refused a contact; nothing was deleted" | Another SFTP destination's path is inside or around this one's, on any host, port or login ([Retention on an SFTP server](#retention-on-an-sftp-server)). If they are different servers, press **Test** on both ([Let two SFTP destinations on different servers both prune](#let-two-sftp-destinations-on-different-servers-both-prune)); otherwise give the two folders side by side, or untick retention on both. |
+| "Retention on NAS skipped: couldn't record that an SFTP server was refused for another host key (…); no SFTP destination is pruned until it is" | The database didn't answer when a changed host key was met, nor when retention tried again. Nothing was deleted. Fix the database; the next backup records the refusal and goes on ([When the server's host key changes](#when-the-servers-host-key-changes)). |
 | "Retention on Cloud skipped: another WebDAV backup destination uses a folder inside or around this one's on another host, port or account; the app can't tell whether it is the same server; nothing was deleted" | Another WebDAV destination's folder is inside or around this one's, on any host, port or username ([Retention on a WebDAV server](#retention-on-a-webdav-server)). Give the two folders side by side, or untick retention on both. No Test lifts it. |
 | "Retention on Store skipped: another plugin's backup destination, or one of this kind whose location can't be told, may write to the same place; the app can't compare them; nothing was deleted" | A plugin's destination whose plugin tells where it writes, while a destination of another plugin's kind (enabled or not, its plugin installed or not) or one of its own kind that can't tell is stored ([A plugin's destination](#retention-on-a-plugins-destination)). Delete the other destination if it is no longer used, or untick retention on this one. |
 | "Retention on NAS skipped: can't confirm it doesn't overlap BACKUP_RCLONE_REMOTE; nothing was deleted" | A plugin's destination, whose location Kiln can't compare, or an S3, SFTP or WebDAV destination, which can't be compared with an rclone remote, while `BACKUP_RCLONE_REMOTE` is set ([Retention on an S3 bucket](#retention-on-an-s3-bucket), [Retention on an SFTP server](#retention-on-an-sftp-server), [Retention on a WebDAV server](#retention-on-a-webdav-server)). Untick retention on it and prune it yourself, or unset the env remote. |
