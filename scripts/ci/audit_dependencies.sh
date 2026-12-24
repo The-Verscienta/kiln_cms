@@ -61,7 +61,10 @@ locks() {
   if [ "$scope" = shipped ]; then
     printf '%s\n' mix.lock assets/package-lock.json
   else
-    git ls-files -- ':(glob)**/mix.lock' ':(glob)**/package-lock.json'
+    # The root lock first: `mix deps.audit` runs in the root project for every
+    # lock, so its packages have to be there before the first other one.
+    git ls-files -- mix.lock
+    git ls-files -- ':(glob)**/mix.lock' ':(glob)**/package-lock.json' | sed '/^mix\.lock$/d'
   fi
 }
 
