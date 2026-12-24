@@ -5,7 +5,8 @@
   code as it is now, which includes the two backfill exemptions #2533 added.
   Amended 2026-12-11 by #2530, which gave overlays an opt-out at the action,
   and 2026-12-15 by #2891, which settled `MediaItem`: its two editor writes
-  refuse a trashed row too.
+  refuse a trashed row too. Amended 2026-12-24 by #3900, which closed the ways
+  tags still reached a trashed media item.
 - **References** — [#2332](https://github.com/The-Verscienta/kiln_cms/issues/2332)
   and [#2528](https://github.com/The-Verscienta/kiln_cms/pull/2528), which
   built it; [#2534](https://github.com/The-Verscienta/kiln_cms/issues/2534),
@@ -115,7 +116,12 @@ instead (#2621).
   changes nothing returns the record without consulting the filter, so a
   no-op bulk write on a trashed row is not reported as refused. It writes
   none of the row's own columns, but an action that manages a relationship
-  (tags) still writes that, found with #2891.
+  (tags) would still write that, found with #2891. No core action does: each
+  one that manages a relationship always changes a column (#3900), content's
+  through `optimistic_lock` and `MediaItem`'s through
+  `KilnCMS.CMS.Changes.TouchOnManagedArguments`, and
+  `trashed_row_guard_test.exs` checks it. An overlay's own action that manages
+  a relationship needs one of the two.
 - **The rule covers content, and media's editor writes.** Two other
   resources are soft-deleted with AshArchival, and neither carries the
   change:
@@ -138,10 +144,12 @@ instead (#2621).
     /api/json/media-items/:id`) and GraphQL (`updateMediaItem`) the race
     answers not-found, not a `409`: both run the write as a bulk update, and
     Ash's stream strategy drops a record whose `UPDATE` matched nothing
-    instead of raising, so the route sees no record. One case still gets
-    through over the APIs: a write that carries only tag arguments changes
-    no column, so the bulk path skips the filtered `UPDATE` (the gap above)
-    and still writes the tags onto the trashed item. `:restore` and `:purge` keep their opposite filter. The
+    instead of raising, so the route sees no record. A write that carries
+    only tag arguments answers the same (#3900): both actions stamp
+    `updated_at` when a tag argument is supplied, so the filtered `UPDATE`
+    runs. `KilnCMS.Media.Bulk`, which writes the library's bulk tags straight
+    to the join, reads and locks the live items first and counts the others
+    as failed. `:restore` and `:purge` keep their opposite filter. The
     system writes (`:record_processing`, `:release_quarantine`,
     `:increment_downloads`, `:adopt_into_image_backend`) are a separate
     matter and carry no filter: the media workers load the item through the
