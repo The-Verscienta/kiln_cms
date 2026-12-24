@@ -186,6 +186,8 @@ defmodule KilnCMSWeb.Router do
     # Headless draft mode (#1887): a preview token becomes a read grant for the
     # one record it names. After the auth plugs, so it adds to the actor.
     plug KilnCMSWeb.Plugs.PreviewGrant
+    # Which API this is, for the answer to a write that lost a race (409).
+    plug KilnCMSWeb.Plugs.JsonApiSurface
     # `If-Match` on a single-record write → the action's version check (412).
     plug KilnCMSWeb.Plugs.IfMatch
     # `X-Kiln-On-Behalf-Of` on a create: provenance for a draft-write key (#2273).

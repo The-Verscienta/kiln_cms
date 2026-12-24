@@ -536,7 +536,7 @@ writes alike. Branch on `:reason`:
 | `:unauthorized` / `:forbidden` | 401 (no/invalid/expired key) / 403 (the key's owner lacks the right) |
 | `:not_found` | 404, or `one/3` matched nothing (reported as 404 too) |
 | `:validation` | 400 / 422 — `KilnClient.Error.pointers/1`, `field_errors/1`. AshJsonApi answers most attribute errors with 400, not 422 |
-| `:conflict` | 409 — a transition from the wrong state (`code: "invalid_state_transition"`, `KilnClient.Error.current_state/1`) or a lost race |
+| `:conflict` | 409 — a transition from the wrong state (`code: "invalid_state_transition"`, `KilnClient.Error.current_state/1`) or a lost race (`code: "conflict"`) |
 | `:rate_limited` | 429 — wait `:retry_after` seconds |
 | `:server` | 5xx (a 503 may carry `:retry_after`) |
 | `:transport` | no response (DNS, refused, TLS, timeout); the exception is in `:exception` |

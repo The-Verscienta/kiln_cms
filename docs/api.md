@@ -3533,7 +3533,8 @@ workflow routes included, and on `POST /gql`.
   (validation errors, 404, 412). A 401 or 403 is not stored, so fixing a
   credential and retrying with the same key works; neither are 409, 429, any
   5xx, or a response body over 1 MB. For those, retrying with the same key runs
-  the request again.
+  the request again. GraphQL reports an error of a mutation with a 200, so it is
+  stored: to retry after a `conflict` or `precondition_failed`, use a new key.
 - A request that crashes before it answers leaves its key in progress; after
   60 seconds a retry takes it over and runs.
 
@@ -3554,7 +3555,11 @@ string (`"422"`, never `"unprocessable_entity"`) — safe to `parseInt` — and
 widget details on a sign-in's `challenge_required`
 ([Human verification](#human-verification)); ignore members you do not use.
 
-You get it from the headless sign-in, fired-artifact (`not_found` /
+The JSON:API content writes answer a lost race the same way, with a `409`
+`conflict`, and a failed `If-Match` with a `412` `precondition_failed`
+([Concurrency](json-api.md#concurrency-etag-and-if-match)).
+
+You get this shape from the headless sign-in, fired-artifact (`not_found` /
 `artifact_compiling`), related-content, provenance, form-schema and
 form-submission, visual-editing (`not_found`, `ambiguous_locale`,
 `invalid_preview`, `temporarily_unavailable`;

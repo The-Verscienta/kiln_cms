@@ -3052,6 +3052,8 @@ defmodule KilnCMS.CMS.Content do
           # read. A no-op without either.
           argument :expected_lock_version, :integer
           change KilnCMS.CMS.Changes.CheckExpectedVersion
+          # Over the APIs, a lost race is a conflict, not a not-found (#4030).
+          change KilnCMS.CMS.Changes.ReportWriteConflict
           # Optimistic concurrency: only apply if the in-memory `lock_version`
           # still matches the row, incrementing it on success. Two editors saving
           # the same draft no longer silently clobber each other — the loser gets
@@ -3456,6 +3458,8 @@ defmodule KilnCMS.CMS.Content do
           # read. A no-op without either.
           argument :expected_lock_version, :integer
           change KilnCMS.CMS.Changes.CheckExpectedVersion
+          # Over the APIs, a lost race is a conflict, not a not-found (#4030).
+          change KilnCMS.CMS.Changes.ReportWriteConflict
           # A workflow transition takes no content input, and its UPDATE is a
           # compare-and-swap on the current state — see `:return_to_draft` for the
           # full rationale (#873); this closes the same two gaps on the other three
@@ -3474,6 +3478,8 @@ defmodule KilnCMS.CMS.Content do
           # read. A no-op without either.
           argument :expected_lock_version, :integer
           change KilnCMS.CMS.Changes.CheckExpectedVersion
+          # Over the APIs, a lost race is a conflict, not a not-found (#4030).
+          change KilnCMS.CMS.Changes.ReportWriteConflict
           # A workflow transition takes no content input. Without this the action
           # inherits `default_accept` (17 attributes), so `PATCH
           # /:id/return-to-draft` with a populated `attributes` object would write
@@ -3519,6 +3525,8 @@ defmodule KilnCMS.CMS.Content do
           # read. A no-op without either.
           argument :expected_lock_version, :integer
           change KilnCMS.CMS.Changes.CheckExpectedVersion
+          # Over the APIs, a lost race is a conflict, not a not-found (#4030).
+          change KilnCMS.CMS.Changes.ReportWriteConflict
           # The row's own custom fields and the current definitions, under the
           # row's lock (#3876): this action takes no optimistic lock, so the
           # struct may predate a field rename. BEFORE the gates that read them.
@@ -3717,6 +3725,8 @@ defmodule KilnCMS.CMS.Content do
           # read. A no-op without either.
           argument :expected_lock_version, :integer
           change KilnCMS.CMS.Changes.CheckExpectedVersion
+          # Over the APIs, a lost race is a conflict, not a not-found (#4030).
+          change KilnCMS.CMS.Changes.ReportWriteConflict
           # No content input, and a compare-and-swap on state (#879) — see
           # `:return_to_draft`.
           accept []
