@@ -1036,7 +1036,13 @@ headline (part of #2231):
   can run here; "Next backup in 3 hours; media isn't scheduled here" when
   only some have; "The in-app schedule isn't running here" when a schedule
   is enabled but the scheduler is off or backups can't run on this server;
-  "No in-app schedule (host cron, if set up)" when there is none;
+  "No in-app schedule (host cron, if set up)" when there is none; "The backup
+  schedules couldn't be read" when this server couldn't read them from the
+  database. Until it can, the alarm uses `BACKUP_STALE_AFTER_HOURS` instead of
+  a schedule's threshold. Check that this server reaches its database, and look
+  in its log for "Backup status ignores the in-app schedules: they could not be
+  read (…)", which names the kind of error and is written at most every 15
+  minutes on each server;
 - **the last verified backup**: "Last verified backup 2 days ago", taken
   from the part backed up longest ago, so it never looks fresher than the
   weaker of the two; or "No verified backup yet" / "No verified media backup

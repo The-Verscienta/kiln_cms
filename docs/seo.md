@@ -851,7 +851,11 @@ how many are still waiting, and the engine's answer when it refused.
   answers with the key shown on the page, and that nothing in front of Kiln
   blocks it or caches an old answer (Kiln sends it with `no-cache`).
 - **400** and **422** (URLs not on the key's host) mean the same request can
-  never succeed, so that batch is dropped.
+  never succeed, so that batch is dropped, as it is for any other **4xx**. The
+  page then says so under the error: "The search engine refused this batch, so
+  its 12 URLs were dropped and won't be sent again. A page is queued again when
+  it next changes." These URLs are not in the **Dropped** count, which is for
+  the two cases below.
 - URLs queued for a host the site no longer answers on (after a custom-domain
   change) are dropped and counted on the page.
 - URLs still waiting after a week are dropped and counted on the page.

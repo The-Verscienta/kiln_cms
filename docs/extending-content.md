@@ -3303,6 +3303,11 @@ What the editor can see go wrong:
   before the parent. Wait, then click again.
 - *Save or discard the changes to this record before closing it.* The card
   has unsaved edits.
+- A dropdown goes back to the record it had. You chose another record in a
+  field shown as a dropdown while the current record's card has unsaved edits,
+  so the change was refused. No message is visible; a screen reader hears
+  *Save or discard the changes to this record before removing it.* Save the
+  card or discard its changes, then choose again.
 - *Save or discard the changes to the related records first.* You chose
   **Restore** or **Restore this version** on one of the parent's versions, or
   **Reload latest**, and the page it would bring no longer lists a record

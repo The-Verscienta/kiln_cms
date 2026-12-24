@@ -888,6 +888,61 @@ defmodule KilnCMSWeb.FormBuilderLiveTest do
     refute html =~ "Cross-site embedding is off"
   end
 
+  describe "what the Embed tab says an inactive form's embed shows (#3984)" do
+    @not_found "#form-embed-not-found"
+    @closed_message "#form-embed-closed-message"
+
+    test "nothing for an active form", %{conn: conn} do
+      {_form, [], lv, _html} = builder(conn, authed_user(:admin), %{closed_message: "Back soon."})
+      open_embed_tab(lv)
+
+      refute has_element?(lv, @not_found)
+      refute has_element?(lv, @closed_message)
+    end
+
+    test "“Form not found” without a closed message, as the embed does", %{conn: conn} do
+      {form, [], lv, _html} = builder(conn, authed_user(:admin), %{active: false})
+      open_embed_tab(lv)
+
+      assert has_element?(lv, @not_found, "the embed shows “Form not found”")
+      refute has_element?(lv, @closed_message)
+
+      assert build_conn() |> get("/forms/#{form.slug}/embed") |> html_response(404) =~
+               "Form not found"
+    end
+
+    test "the closed message when it has one, as the embed does", %{conn: conn} do
+      {form, [], lv, _html} =
+        builder(conn, authed_user(:admin), %{active: false, closed_message: "Back in spring."})
+
+      open_embed_tab(lv)
+
+      assert has_element?(
+               lv,
+               @closed_message,
+               "This form is inactive — the embed shows your message while closed."
+             )
+
+      refute has_element?(lv, @not_found)
+
+      assert build_conn() |> get("/forms/#{form.slug}/embed") |> html_response(200) =~
+               "Back in spring."
+    end
+
+    test "in French", %{conn: conn} do
+      {_form, [], lv, _html} =
+        conn
+        |> Phoenix.ConnTest.init_test_session(%{"locale" => "fr"})
+        |> builder(authed_user(:admin), %{active: false})
+
+      open_embed_tab(lv)
+      assert has_element?(lv, @not_found, "Ce formulaire est inactif")
+    end
+
+    defp open_embed_tab(lv),
+      do: lv |> element(~s(#form-builder-tabs button[phx-value-tab="embed"])) |> render_click()
+  end
+
   test "the embed snippet points at the org's own host on a tenant subdomain (#557)",
        %{conn: conn} do
     admin = authed_user(:admin)
