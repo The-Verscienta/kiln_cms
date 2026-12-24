@@ -185,9 +185,9 @@ seven are described under [Menus and redirects](#menus-and-redirects),
 > - `custom_where` is a list of typed conditions, `{"name": …, <kind>:
 >   {operators}}` with exactly one kind, or a group (`_or` / `_and` of a list of
 >   conditions, `_not` of one), nesting 4 deep and 50 conditions in all. See
->   [Typed conditions](json-api.md#typed-conditions-custom_where). Unlike a
->   JSON:API query string, it takes several conditions: at most 10 at the top
->   of the list (a group counts as one), and 50 values in an `in`:
+>   [Typed conditions](json-api.md#typed-conditions-custom_where). It takes at
+>   most 10 conditions at the top of the list (a group counts as one), and 50
+>   values in an `in`:
 >
 >   ```json
 >   {"name": "read_posts", "arguments": {"input": {

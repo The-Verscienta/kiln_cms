@@ -596,23 +596,34 @@ spell them snake_case here (`date_time`, `not_eq`, `starts_with`, `is_null`).
 A refusal spells them the same way: `is a date_time field, not date; use the
 date_time condition`.
 
-A query string carries **one condition**, with as many operators as you like:
+Number the conditions from `0`. A record has to meet all of them, and each can
+carry as many operators as you like:
 
 ```
-GET /api/json/posts?custom_where[][name]=price&custom_where[][int][gt]=10
-GET /api/json/posts?custom_where[][name]=price&custom_where[][int][gt]=10&custom_where[][int][lte]=50
-GET /api/json/posts?custom_where[][name]=price&custom_where[][int][in][]=10&custom_where[][int][in][]=20
+GET /api/json/posts?custom_where[0][name]=price&custom_where[0][int][gt]=10
+GET /api/json/posts?custom_where[0][name]=price&custom_where[0][int][gt]=10&custom_where[1][name]=color&custom_where[1][string][eq]=red
+GET /api/json/posts?custom_where[0][name]=price&custom_where[0][int][in][]=10&custom_where[0][int][in][]=20
+GET /api/json/posts?custom_where[0][_or][0][name]=price&custom_where[0][_or][0][int][lt]=10&custom_where[0][_or][1][name]=color&custom_where[0][_or][1][string][eq]=red
 ```
 
-- Every `custom_where[][…]` pair lands in the same list item, so a second
-  `[name]` replaces the first and its operators join the first condition. For
-  conditions on several fields, use `custom_filter`: it takes the same
-  operators (there the null test is `null`, not `is_null`), and groups too.
-  This is how the query-string decoder (Plug) reads repeated `[]` keys, which
-  Plug itself calls unspecified; a test pins it, but prefer `custom_filter`.
-- The indexed form (`custom_where[0][name]=price`) is a `400`
-  `invalid_query`. The query string decodes it to a map, and the parameter is
-  a list.
+- It works on every read route that takes `custom_where`: the list, the
+  published feed, the search routes and `/{id}` (a record that doesn't meet the
+  conditions is a `404` there).
+- The numbers only set the order. Gaps are fine, and `2` comes before `10`.
+- Number the members of `_or` and `_and` too. Only the values of `in` take `[]`:
+  a numbered `in` (`[int][in][0]=10`) is a `400` `invalid_argument`.
+- At most 10 conditions at the top of the list (a group counts as one); an
+  eleventh is a `400` `invalid_argument`. The same field may appear in several.
+- The unnumbered form, `custom_where[][name]=price&custom_where[][int][gt]=10`,
+  still works but holds **one condition**: every `custom_where[][…]` pair lands
+  in the same list item, so a second `[name]` replaces the first and its
+  operators join the first condition. Prefer the numbered form.
+- **Use one form, not both.** The query-string decoder (Plug) can't combine
+  them: `[]` before `[0]` is a `400`, and `[0]` before `[]` silently drops the
+  numbered conditions before Kiln sees them.
+- A key that isn't an integer (`custom_where[a][name]=…`) is a `400`
+  `invalid_query`. A condition that isn't an object (`custom_where[0]=price`) is
+  a `400` `invalid_argument`.
 - A wrong kind, an unknown operator or a bad operand is a `400`
   `invalid_argument`, as in `custom_filter`. A wrong kind's `detail` names the
   field's own kind.
@@ -826,8 +837,8 @@ GET /api/json/posts?filter[tags][has_none][]=<tag id>
   `count` work natively on `tags` and `related_<type>s`
   (`filter[related_posts][has_none]=<id>`). `filter[tags][slug]=x` stays the
   derived relationship filter.
-- **Only index routes.** Get-by-id, relationship routes and writes are not
-  rewritten.
+- **Only index routes.** `filter` and `sort` are not rewritten on get-by-id,
+  relationship routes or writes.
 - **OpenAPI.** The `sort` parameter's `format` lists built-in fields only. A
   client that validates `sort` strictly against it rejects `sort=price`; use
   `custom_sort` there.
