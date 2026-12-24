@@ -365,6 +365,7 @@ Every type below goes to a site's log except `backup_canceled`, the three
 `sign_in_velocity_exceeded`, which go to the
 [instance log](#the-instance-log). `second_factor_reset` goes to both: the
 log of the site whose console it was done on, and the instance log.
+`security_log_exported` goes to the log that was downloaded.
 
 Every event has a time, a type, the person who acted (an email snapshot and
 their id, only for a known account), an optional target (a user, an API key, a

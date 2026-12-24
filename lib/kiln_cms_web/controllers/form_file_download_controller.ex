@@ -52,7 +52,7 @@ defmodule KilnCMSWeb.FormFileDownloadController do
     end
   end
 
-  # At most 5 MB (`KilnCMS.Forms.Files.max_bytes/0`), so read whole.
+  # At most 10 MB as stored (`KilnCMS.Forms.Files`), so read whole.
   defp fetch(file) do
     with {:error, _reason} <- Storage.fetch_private(file.storage_key, file) do
       # Not the reason: a store's answer can name the key.

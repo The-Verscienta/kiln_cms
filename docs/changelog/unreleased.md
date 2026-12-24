@@ -220,7 +220,7 @@ carries the reasoning.
 
 <a id="malware-scanner"></a>
 
-- **A malware scanner, ahead of file uploads on forms** (part of #2263). `KilnCMS.AntiVirus` sends a file to the operator's ClamAV daemon over TCP or a Unix socket. Nothing in Kiln calls it yet. A file is clean only when all of it was sent and the daemon answered exactly `stream: OK`; not configured, down, slow, busy, over a limit, a cut or unknown answer and a crash all refuse it. One deadline (`CLAMAV_TIMEOUT_MS`, 30 seconds) covers the whole scan, and at most 4 run at once on a node. `CLAMAV_HOST` and `CLAMAV_SOCKET` together are refused, not resolved. Security posture has a new **Malware scanner** line: not applicable until a scanner is set up, then Review when it doesn't answer or its signatures are more than 7 days old. The compose files have an `antivirus` profile, which needs 3 to 4 GB of memory. `clamd` has no password and no encryption, and by default answers `OK` for files it gave up on: keep it on a private network and set the `clamd.conf` options in the environment variables guide.
+- **A malware scanner, ahead of file uploads on forms** (part of #2263). `KilnCMS.AntiVirus` sends a file to the operator's ClamAV daemon over TCP or a Unix socket. No file reaches it until forms take files. A file is clean only when all of it was sent and the daemon answered exactly `stream: OK`; not configured, down, slow, busy, over a limit, a cut or unknown answer and a crash all refuse it. One deadline (`CLAMAV_TIMEOUT_MS`, 30 seconds) covers the whole scan, and at most 4 run at once on a node. `CLAMAV_HOST` and `CLAMAV_SOCKET` together are refused, not resolved. Security posture has a new **Malware scanner** line: not applicable until a scanner is set up, then Review when it doesn't answer or its signatures are more than 7 days old. The compose files have an `antivirus` profile, which needs 3 to 4 GB of memory. `clamd` has no password and no encryption, and by default answers `OK` for files it gave up on: keep it on a private network and set the `clamd.conf` options in the environment variables guide.
 
 <a id="custom-role-and-download-events"></a>
 
@@ -626,7 +626,7 @@ carries the reasoning.
   - **Branding.** An unknown theme shows as the standard theme. Saving another setting keeps the stored one.
   - **Accounts.** An unknown sidebar setting shows every screen, and an unknown status mark setting shows words. An expired temporary role is still removed.
   - **Held mail and deliveries don't wait forever.** Their jobs retry on the usual schedule: about 81 minutes for form mail, about two minutes for most webhooks, about a day for a retraction. After that they are not sent, and rolling forward doesn't queue them again.
-  - **Not covered yet.** Other columns of records that background jobs work on still fail on an unknown value. Among them are roles, membership status, audiences, content states, expiry actions, release states and billing events. They are converted in later parts of #3508.
+  - **Not covered yet.** Other columns of records that background jobs work on still fail on an unknown value. Among them are roles, membership status, audiences and content states. They are converted in a later part of #3508.
   - No migration. This helps rollbacks to this release or later; earlier releases still fail on such a value. See [New values in an atom column](../releasing.md#new-values-in-an-atom-column).
 
 <a id="generated-graphql-fragment-cost"></a>
