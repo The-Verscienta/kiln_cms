@@ -678,6 +678,16 @@ defmodule KilnCMS.Backups.Destination.WebdavTest do
       assert Webdav.delete(config(), %{subdir: "db", name: @db}) == :ok
     end
 
+    test "a file whose folder is gone is not counted as deleted (#4041)" do
+      fake()
+
+      assert {:error, message} = Webdav.delete(config(), %{subdir: "db", name: @db})
+
+      assert message ==
+               "the db folder is no longer on the server " <>
+                 "(renamed, or its volume unmounted?), so db/#{@db} was not counted as deleted"
+    end
+
     test "a folder of a backup file's name is never deleted" do
       fake = fake()
       FakeWebdav.put_file(fake, "#{@base}/db/#{@db}/inside.txt", "keep me")
