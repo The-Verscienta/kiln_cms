@@ -299,7 +299,7 @@ defmodule KilnCMSWeb.FieldSectionAdminTest do
 
       # A field of the type this release cannot load (#3062, #3293): the
       # delete's prune can't read the type's fields, so the layout can't go.
-      KilnCMS.NewerReleaseRows.field_width!(other.id)
+      KilnCMS.NewerReleaseRows.unloadable_field!(other.id)
 
       html = render_click(lv, "delete", %{"id" => latin.id})
 
@@ -702,7 +702,7 @@ defmodule KilnCMSWeb.FieldSectionAdminTest do
 
       # A field of the type this release cannot load: the prune's read of the
       # type's fields fails, so the layout can't be kept in step.
-      KilnCMS.NewerReleaseRows.field_width!(other.id)
+      KilnCMS.NewerReleaseRows.unloadable_field!(other.id)
 
       html =
         lv

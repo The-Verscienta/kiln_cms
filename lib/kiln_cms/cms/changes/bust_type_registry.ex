@@ -193,13 +193,17 @@ defmodule KilnCMS.CMS.Changes.BustTypeRegistry do
   # them. Between `:localized` and `:shared` nothing renders differently: a
   # shared value is copied into the variants when the source publishes. Not on
   # create: a new field holds no value anywhere, so there is nothing to inherit.
+  #
+  # Leaving a mode a newer release wrote (#3890) re-fires too: the artifacts
+  # may be the ones that release fired, under a mode nothing here can tell.
   defp refallback?(changeset, record) do
     (changeset.action_type == :update and
        Ash.Changeset.changing_attribute?(changeset, :localization) and
-       :fallback in [
-         Ash.Changeset.get_data(changeset, :localization),
-         Map.get(record, :localization)
-       ]) or
+       (:fallback in [
+          Ash.Changeset.get_data(changeset, :localization),
+          Map.get(record, :localization)
+        ] or
+          :localization in KilnCMS.CMS.FieldDefinition.unknown_settings(changeset.data))) or
       (changeset.action_type == :destroy and Map.get(record, :localization) == :fallback)
   end
 

@@ -686,7 +686,7 @@ defmodule KilnCMSWeb.FlexibleFieldsAdminTest do
 
       # A field of the type this release cannot load (#3062, #3293): the
       # delete's prune can't read the type's fields, so the layout can't go.
-      KilnCMS.NewerReleaseRows.field_width!(other.id)
+      KilnCMS.NewerReleaseRows.unloadable_field!(other.id)
 
       html = lv |> element("#item-delete-#{sections.id}-confirm") |> render_click()
 
