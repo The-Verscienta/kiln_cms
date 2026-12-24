@@ -17,17 +17,26 @@ defmodule KilnCMS.CMS.Changes.ClearLinkFieldOptions do
   """
   use Ash.Resource.Change
 
+  alias KilnCMS.CMS.FieldDefinition
+
   @impl true
   def change(changeset, _opts, _context) do
-    if KilnCMS.CMS.FieldDefinition.top_level?(changeset) do
+    if FieldDefinition.top_level?(changeset) do
       changeset
     else
       changeset
       |> Ash.Changeset.force_change_attribute(:searchable, false)
       |> Ash.Changeset.force_change_attribute(:names_record, false)
-      |> Ash.Changeset.force_change_attribute(:localization, :localized)
+      |> reset(:localization, :localized)
       |> Ash.Changeset.force_change_attribute(:section, nil)
-      |> Ash.Changeset.force_change_attribute(:width, :full)
+      |> reset(:width, :full)
     end
+  end
+
+  # Never over a value a newer release wrote (#3890), unless the type changes.
+  defp reset(changeset, attribute, value) do
+    if FieldDefinition.keeps_unknown?(changeset, attribute),
+      do: changeset,
+      else: Ash.Changeset.force_change_attribute(changeset, attribute, value)
   end
 end

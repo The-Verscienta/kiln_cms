@@ -105,6 +105,26 @@ defmodule KilnCMSWeb.FieldDefinitionSyncRefusedTest do
     assert stored(ctx.post)[ctx.name] == "Kept"
   end
 
+  test "a rename what names the field can't follow is refused with its own flash", ctx do
+    # A table of this test's own connection hides the real one, so moving the
+    # saved views fails (`subject: :references`, #3902).
+    KilnCMS.Repo.query!("CREATE TEMP TABLE saved_views (id uuid) ON COMMIT DROP")
+    ctx.lv |> element("#field-#{ctx.field.id} button[phx-click=edit]") |> render_click()
+
+    html =
+      render_submit(ctx.lv, "save_edit", %{
+        "field_definition" => %{
+          "field_type" => "string",
+          "label" => "Subtitle",
+          "name" => ctx.name <> "_moved"
+        }
+      })
+
+    assert html =~ "the permissions, saved views, list columns and patterns that name it"
+    refute html =~ "the values stored under it"
+    assert CMS.get_field_definition!(ctx.field.id, authorize?: false).name == ctx.name
+  end
+
   test "a delete the values can't follow is refused with a flash", ctx do
     html = render_click(ctx.lv, "delete", %{"id" => ctx.field.id})
 

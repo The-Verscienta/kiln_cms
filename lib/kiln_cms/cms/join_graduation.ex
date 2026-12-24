@@ -56,6 +56,8 @@ defmodule KilnCMS.CMS.JoinGraduation do
     * `:keep` becomes `on_delete: :delete` too. A foreign key cannot point at
       nothing, so a broken reference is no longer possible; the generator
       says so.
+    * A rule this release does not know (#3890) graduates as `:restrict`, which
+      is how it acts here.
     * `max_sources` becomes `KilnCMS.CMS.JoinGraduation.SourceCap` on the
       resource's create: the same count, under the same advisory lock, as
       `KilnCMS.CMS.ContentLinks.reconcile/1`.
@@ -165,7 +167,7 @@ defmodule KilnCMS.CMS.JoinGraduation do
          table: "#{type}_#{name}_links",
          base: "#{type}_#{name}_link",
          org_id: org_id,
-         on_target_delete: definition.on_target_delete || :keep,
+         on_target_delete: FieldDefinition.target_delete_of(definition),
          max_sources: definition.max_sources
        }}
     end

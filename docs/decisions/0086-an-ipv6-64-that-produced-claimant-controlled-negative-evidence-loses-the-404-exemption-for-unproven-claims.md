@@ -207,7 +207,9 @@ An unanswered PTR query still marks nothing while the resolver is failing.
 Nor does a lookup killed at its deadline, which counts as unanswered. A
 forward query that times out with the time running out can end either way
 (ADR 0054's amendment says why), so for the second kind the mark is likely
-rather than certain.
+rather than certain. *Certain since 2026-12-24
+([#4013](https://github.com/The-Verscienta/kiln_cms/issues/4013)): such a
+query now always ends as answered (ADR 0054's amendment of that date).*
 
 The owner accepted this (2026-12-23) rather than reorder the two steps or
 leave the lookup's own answer out of the check. Either would have a lookup

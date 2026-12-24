@@ -33,7 +33,9 @@ defmodule KilnCMS.CMS.FieldSync do
   holding `"group_fields"`, so a flexible sub-field nests its own
   `"item_types"` down to the depth cap). A key a hand-written file
   leaves out takes the attribute's default, so a file means the same thing to
-  every environment. Role and membership field *grants* are not field
+  every environment, except where the stored value is one a newer release wrote
+  and this one does not know (#3890): that one is kept unless the file names
+  another. Role and membership field *grants* are not field
   attributes — they live on roles and are not part of this document; a
   role's travel in a document of their own (`KilnCMS.CMS.FieldGrantSync`).
 
@@ -548,15 +550,12 @@ defmodule KilnCMS.CMS.FieldSync do
         {:error, ["#{here}: unknown key(s) #{Enum.join(unknown, ", ")}"]}
 
       true ->
-        parse_children(
-          fill(
-            field |> Map.drop(child_keys) |> flexible_default(),
-            FieldDefinition,
-            field_keys()
-          ),
-          field,
-          here
-        )
+        given = field |> Map.drop(child_keys) |> flexible_default()
+
+        given
+        |> fill(FieldDefinition, field_keys())
+        |> Map.put(:omitted, field_keys() -- Map.keys(given))
+        |> parse_children(field, here)
     end
   end
 
@@ -953,7 +952,12 @@ defmodule KilnCMS.CMS.FieldSync do
       Enum.flat_map(file_fields, fn field ->
         here = "#{path}.#{field["name"]}"
         record = Map.get(by_name, field["name"])
-        attrs = Map.drop(field, Enum.map(@child_lists, &elem(&1, 0)))
+        {omitted, field} = Map.pop(field, :omitted, [])
+
+        attrs =
+          field
+          |> Map.drop(Enum.map(@child_lists, &elem(&1, 0)))
+          |> Map.drop(kept_unknown(record, field, omitted))
 
         own =
           case record do
@@ -993,6 +997,30 @@ defmodule KilnCMS.CMS.FieldSync do
       end
 
     present ++ extra
+  end
+
+  # The keys the file leaves out whose stored value this release does not know
+  # (#3890): the default it would otherwise take is this release's, and writing
+  # it over an unknown delete rule, say, would let targets be purged. The
+  # settings that depend on such a value are kept with it, unless the file
+  # changes the field's type.
+  @beside %{
+    "format" => ~w(widget validation deliver_portable),
+    "default_source" => ~w(default default_field)
+  }
+
+  defp kept_unknown(nil, _field, _omitted), do: []
+
+  defp kept_unknown(record, field, omitted) do
+    unknown = for setting <- FieldDefinition.unknown_settings(record), do: to_string(setting)
+    kept = Enum.filter(unknown, &(&1 in omitted))
+
+    beside =
+      if field["field_type"] == to_string(record.field_type),
+        do: Enum.flat_map(kept, &Map.get(@beside, &1, [])),
+        else: []
+
+    kept ++ Enum.filter(beside, &(&1 in omitted))
   end
 
   defp child_ops({key, _type}, field, record, here, children_of, prune?) do

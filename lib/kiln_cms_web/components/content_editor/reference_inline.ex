@@ -66,6 +66,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferenceInline do
   alias KilnCMS.CMS.Changes.ApplyCustomFields
   alias KilnCMS.CMS.Conditions
   alias KilnCMS.CMS.ContentTypes
+  alias KilnCMS.CMS.DynamicDefaults
   alias KilnCMS.CMS.FieldAccess
   alias KilnCMS.CMS.FieldDefinition
   alias KilnCMS.CMS.HiddenFields
@@ -329,12 +330,13 @@ defmodule KilnCMSWeb.ContentEditor.ReferenceInline do
           FieldDefinition.top_level?(definition),
           definition.field_type in @plain_types,
           definition.name not in hidden,
-          is_nil(Map.get(definition, :default_source)) do
+          not DynamicDefaults.dynamic?(definition) do
         %{
           definition: definition,
           editable?:
             FieldAccess.writable?(grant, [definition.name]) and
-              not (definition.localization == :shared and not FieldLocalization.source?(record))
+              not (FieldDefinition.localization_of(definition) == :shared and
+                     not FieldLocalization.source?(record))
         }
       end
 
@@ -374,7 +376,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferenceInline do
     Enum.any?(all, fn definition ->
       FieldDefinition.top_level?(definition) and definition.name not in hidden and
         (definition.field_type not in @plain_types or
-           not is_nil(Map.get(definition, :default_source)))
+           DynamicDefaults.dynamic?(definition))
     end)
   end
 

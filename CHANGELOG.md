@@ -159,6 +159,20 @@ Every summary line below that was shortened links to its own entry there.
 - **In the content editor, a message no longer covers **Reload latest** and the other buttons of the conflict banner.**
   While such a banner shows, messages appear at the bottom of the window.
   ([#3979](https://github.com/The-Verscienta/kiln_cms/issues/3979) · [long form](docs/changelog/unreleased.md#editor-messages-off-banner))
+- **A custom-field setting from a newer release no longer breaks its content type after a rollback.**
+  An unknown width, text format, delete rule, Schema.org property, localization mode or default source acts as a safe fallback and is kept.
+  ([#3890](https://github.com/The-Verscienta/kiln_cms/issues/3890) · [long form](docs/changelog/unreleased.md#field-settings-from-a-newer-release))
+- **Renaming a custom field now also updates its dynamic type's patterns and saved views stored without a type.**
+  A role or member form opened before the rename can no longer write the old name back.
+  ([#3902](https://github.com/The-Verscienta/kiln_cms/issues/3902) · [long form](docs/changelog/unreleased.md#field-rename-carries-its-references))
+- **An entry of an admin-defined type can no longer be placed under an entry of another type.**
+  Entries already placed that way stay where they are.
+  ([#3891](https://github.com/The-Verscienta/kiln_cms/issues/3891) · [long form](docs/changelog/unreleased.md#entry-parent-of-its-own-type))
+- **A backup re-send no longer drops the record that retention deleted a file.**
+  History could show a deleted off-site copy as present when retention ran during the re-send.
+  ([#3448](https://github.com/The-Verscienta/kiln_cms/issues/3448) · [long form](docs/changelog/unreleased.md#resend-keeps-pruned-marks))
+- **Crawler verification: a DNS lookup that runs out of time always ends the same way, and a failing rate limiter is logged.**
+  ([#4013](https://github.com/The-Verscienta/kiln_cms/issues/4013) · [long form](docs/changelog/unreleased.md#crawler-lookup-deadline))
 
 ## [1.18.1] - 2026-12-23
 

@@ -1049,6 +1049,41 @@ as `KnownAtom`; an unknown value reads as `:failures`),
 below) and `Backups.OperationHold.operation`, `status` and `components`
 (#2228, new as `KnownAtom`; `components` is a `{:array, KnownAtom}`, and an
 unknown `status` still holds the backup, below) are already `KnownAtom`.
+So are six settings of a custom field, `FieldDefinition.width`, `format`,
+`on_target_delete`, `schema_org_property`, `localization` and
+`default_source` (#3890, below).
+
+**A setting whose value readers branch on** needs one documented fallback, and
+one function that answers it. A reader that tests for the value it leaves out
+(`format != :plain`, `not is_nil(default_source)`) takes an `UnknownAtom` for
+whatever is left, which may be the unsafe side. The custom field settings are
+the example (#3890). Each is read through `KilnCMS.CMS.FieldDefinition`:
+
+| Setting | A value this release doesn't know | Read it through |
+| --- | --- | --- |
+| `width` | is the full row | `width_of/1` |
+| `format` | is sanitized when the field is written, and shown as text, never as HTML | `sanitized_text?/1`, `rich_text?/1` |
+| `on_target_delete` | refuses the purge, as `:restrict` does; the nightly purge leaves the record out | `target_delete_of/1` |
+| `schema_org_property` | names nobody in the structured data | `schema_org_property_of/1` |
+| `localization` | is `:localized`: each translation keeps its own value | `localization_of/1` |
+| `default_source` | fills nothing in | `default_source_of/1` |
+
+- **The stored value is kept.** Editing another setting, a field sync import
+  that doesn't name the key, and saving the field under **Fields** all leave
+  it, with the options that depend on it (a widget, constraints, the Portable
+  Text switch, a default). Choosing a value this release knows replaces it.
+  Changing the field's type clears the settings that spoke about the old type.
+- **The field stays visible**, unlike one of an unknown `field_type`. Fields
+  marks it "newer setting" and shows the stored text in the form.
+- **APIs answer the stored text.** `format`, `on_target_delete`,
+  `schema_org_property` and `default_source` are public, so JSON:API and MCP
+  may return a string outside the documented list. The schema export reports
+  the fallback instead.
+- **Input stays strict.** A write that names the unknown value is refused, by
+  API and by field sync alike. An export from the newer release imports into
+  this one only where the field already holds that value.
+- **A field can't be made private** while its `localization` is unknown, since
+  the mode may be one that lets other translations inherit the value.
 
 **A column an AshOban trigger reads** needs its trigger to name the values it
 handles, too. `KnownAtom` lets the worker load the row, but a trigger whose

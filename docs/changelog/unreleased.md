@@ -172,3 +172,39 @@ carries the reasoning.
 <a id="editor-messages-off-banner"></a>
 
 - **In the content editor, a message no longer covers the conflict banner's buttons (#3979).** While the *Someone else saved changes* banner or the strip about unsaved related records is showing, messages and connection notices appear at the bottom of the window. This also works on narrow screens and when editing in place.
+
+<a id="field-settings-from-a-newer-release"></a>
+
+- **A custom-field setting from a newer release no longer breaks its content type after a rollback (#3890).** If a newer release had stored a value this one doesn't know in one of six settings of a custom field, reading any field of that type failed after a rollback, so its documents could not be created or saved. Such a value now loads and acts as a fallback:
+  - **Width:** the full row. **Localization:** a separate value per translation. **Default source** and **Schema.org property:** none.
+  - **Text format:** sanitized when saved, and shown as text with its tags.
+  - **Delete rule:** a linked record can't be deleted for good.
+  - The Fields page marks the field "newer setting" and shows the stored text. Editing something else keeps the stored value, and so does a field sync file that doesn't mention it, so rolling forward restores the behavior. Writes that name an unknown value are still refused.
+  - JSON:API and MCP return the stored text, which can be outside the documented list.
+  - This helps rollbacks to this release or later; earlier releases still fail on such a value. See [New values in an atom column](../releasing.md#new-values-in-an-atom-column).
+
+<a id="field-rename-carries-its-references"></a>
+
+- **Renaming a custom field carries the references it used to leave behind (#3902).** Since 1.16.1 (#3374) a rename moved grants, saved views with a type, and list columns.
+  - **Patterns of a dynamic type.** `[field:<name>]` tokens in the slug, path alias, SEO title and SEO description patterns, and `{{ field.<name> }}` in the title template, now follow. They used to expand to nothing. If the longer name makes a pattern too long, the rename is refused and the error says which pattern. A compiled type's patterns are code: change its `use` line yourself.
+  - **Saved views without a type**, saved where the content list has only one type, now follow, unless another field of the site has the old name.
+  - **Archived types.** Renaming a field of an archived type moves its references too, so they are right when the type is restored.
+  - **Team page.** Saving a role or member whose field grants changed since you clicked **Edit** is refused, and the form closes with a message. In code, `Accounts.update_role/3` and `Accounts.update_org_membership/3` return `Ash.Error.Changes.StaleRecord` in that case.
+  - **Clearer message.** When what names the field can't be updated, the Fields page says that, instead of blaming the stored values. `KilnCMS.CMS.Errors.FieldValuesNotSynced` has a new `subject`, `:values` or `:references`.
+  - **Still not updated:** computed formulas, defaults that copy another field, and a reference field's selection filters. Also, a content type's own form opened before the rename can still write the old name back if you change that pattern in it (#4027).
+  - No migration. References left behind by an earlier rename are not repaired: edit the pattern or save the view again. See [Patterns follow a rename](../extending-content.md#patterns-follow-a-rename).
+
+<a id="entry-parent-of-its-own-type"></a>
+
+- **An entry's parent has to be of its own type (#3891).** Entries of every admin-defined type share one table, so code that calls `move_entry` could place a recipe under an article. The parent is now looked up among entries of the same type, and any other is refused with "is not a <type> in this site". The console only ever offered the same type. Entries already under another type stay where they are and can be edited, but nothing can be placed beneath them until they are moved to a parent of their own type or to the top level. Restoring a document from the trash still doesn't check the depth limit again; [trash.md](../trash.md) says why.
+
+<a id="resend-keeps-pruned-marks"></a>
+
+- **A backup re-send no longer drops the record that retention deleted a file (#3448).** A re-send of a partly off-site backup wrote back the per-file outcomes it had read when it started. If retention deleted one of that backup's files meanwhile, the re-send erased its "pruned" mark, and History showed a copy that was gone. The re-send now merges its outcomes into the current record. A "pruned" mark gives way only to a copy whose upload began after the mark.
+  - The time recorded with a file's off-site copy is now when that file's upload began, not when all the files were done.
+  - Marks lost before this upgrade are not restored.
+  - No migration and no new setting. During a rolling deploy, a re-send on a node that still runs the old release can still drop a mark.
+
+<a id="crawler-lookup-deadline"></a>
+
+- **Crawler verification: a lookup that runs out of time always ends the same way (#4013).** When the forward query used up a lookup's 3 seconds, the resolver's own timeout and the lookup's deadline fell about a millisecond apart, and which came first decided whether the lookup counted as proof that this node's resolver works. The resolver's time now ends 100 ms before the deadline. If the reverse (PTR) query was answered, the lookup counts as answered; if the PTR query itself ran out, it does not. A node whose PTR queries work and whose forward queries all fail therefore doesn't log the "20 DNS lookups in a row" warning; the `lookup` telemetry event still shows it. Also, when the rate limiter fails while a lookup is being charged, the node now logs one warning. Before, claims went unchecked with nothing in the log. [ADR 0054](../decisions/0054-in-crawler-verification-a-silence-the-claimant-controls-counts-against-it-and-one-the-vendor-controls-does-not.md) has the reasoning.

@@ -16,17 +16,29 @@ defmodule KilnCMS.CMS.Changes.ClearWidget do
   """
   use Ash.Resource.Change
 
+  alias KilnCMS.CMS.FieldDefinition
   alias KilnCMS.CMS.FieldWidgets
 
   @impl true
   def change(changeset, _opts, _context) do
     widget = Ash.Changeset.get_attribute(changeset, :widget)
 
-    if is_nil(widget) or given?(changeset) or widget in allowed(changeset) do
+    if is_nil(widget) or given?(changeset) or widget in allowed(changeset) or
+         unknown_format?(changeset) do
       changeset
     else
       Ash.Changeset.force_change_attribute(changeset, :widget, nil)
     end
+  end
+
+  @doc false
+  # What a text field of a format a newer release wrote (#3890) offers is not
+  # known here, so its widget stays. The editor ignores it meanwhile
+  # (`FieldWidgets.resolve/1`).
+  @spec unknown_format?(Ash.Changeset.t()) :: boolean()
+  def unknown_format?(changeset) do
+    Ash.Changeset.get_attribute(changeset, :field_type) == :text and
+      FieldDefinition.keeps_unknown?(changeset, :format)
   end
 
   @doc false

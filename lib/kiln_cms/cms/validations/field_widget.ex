@@ -7,7 +7,10 @@ defmodule KilnCMS.CMS.Validations.FieldWidget do
 
   `KilnCMS.CMS.Changes.ClearWidget` runs first and drops a stored widget the
   write's other settings no longer offer, so what reaches this is a widget the
-  write names, or one stored on a field nothing changed.
+  write names, or one stored on a field nothing changed. The stored widget of a
+  text field whose format a newer release wrote (#3890) passes: what that
+  format offers is not known here, and every edit would be refused over it. A
+  different one is still refused.
   """
   use Ash.Resource.Validation
   use Gettext, backend: KilnCMSWeb.Gettext
@@ -19,7 +22,8 @@ defmodule KilnCMS.CMS.Validations.FieldWidget do
   def validate(changeset, _opts, _context) do
     widget = Ash.Changeset.get_attribute(changeset, :widget)
 
-    if is_nil(widget) do
+    if is_nil(widget) or
+         (widget == changeset.data.widget and ClearWidget.unknown_format?(changeset)) do
       :ok
     else
       check(changeset, widget, ClearWidget.allowed(changeset))

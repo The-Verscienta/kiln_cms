@@ -182,6 +182,10 @@ save the type, not discovered in a search result:
 | `[yyyy]` `[mm]` `[dd]` | Publish date, else scheduled date, else created |
 | `[field:<name>]` | A custom field's value, as written: text or a number. A list field expands to nothing here |
 
+Renaming a custom field in the console updates its token in a dynamic type's
+patterns. In a compiled type's `use` line you change it yourself
+([Patterns follow a rename](extending-content.md#patterns-follow-a-rename)).
+
 Unlike a slug, nothing is slugified: this is prose, and the separators are
 whatever you typed between the brackets. A token that expands to nothing takes
 its neighbouring separator with it, so `[title] | [category]` on an

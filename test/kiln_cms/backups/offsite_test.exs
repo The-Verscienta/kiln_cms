@@ -517,7 +517,7 @@ defmodule KilnCMS.Backups.OffsiteTest do
     end
   end
 
-  describe "Recorder.put_destination/4" do
+  describe "Recorder.put_destination/5" do
     test "attaches a result to a part by file name, not by the logical artifact name" do
       rec = recorder(land_entries())
       rec = Recorder.put_destination(rec, Artifact.part_name(@stamp, 2), "rclone:r", :ok)

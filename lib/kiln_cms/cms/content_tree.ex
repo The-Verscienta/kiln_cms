@@ -35,6 +35,9 @@ defmodule KilnCMS.CMS.ContentTree do
   foreign key per table rather than a bare UUID. Cross-type parenting would mean
   giving up referential integrity for a relationship whose whole value is that it
   is structural (D4 prefers the strongly-modelled option where there is one).
+  Dynamic entries of every type share one table, so there the foreign key alone
+  would let a recipe sit under an article: `KilnCMS.CMS.Validations.ContentPlacement`
+  resolves the parent within the entry's own type as well (#3891).
   Cross-type *relations* already have a home: `KilnCMS.CMS.ContentLink`.
 
   Deleting a parent never deletes its children. The FK nilifies, so a purged
@@ -70,6 +73,21 @@ defmodule KilnCMS.CMS.ContentTree do
   The first bulk reader was the move itself: `subtree/3` and `chain/3` are those
   CTEs, and a subtree move reads its subtree with them rather than the whole
   type (#1903). The measured cost of a large move is in `docs/benchmarks.md`.
+
+  ## Restoring from the trash is not re-checked
+
+  `:restore` changes no `parent_id`, so `ContentPlacement` does not run on it,
+  and does not need to (#3891): a trashed row counts toward the cap while it is
+  in the trash, so every placement made meanwhile already left room for it to
+  come back, and a restore puts back a shape that was allowed.
+
+  Two trees can still come back deeper than the cap: one nested past it while
+  trashed rows did not count yet (before 1.16.1), and one with a trashed entry
+  whose type is not its parent's (an entry can change type where it sits), which
+  the height does not count because the unauthorized trash read stays within one
+  type. That is accepted: refusing would hold the document in the trash over a
+  shape no one can correct from there. Such a tree stays readable and editable,
+  and the next move in it is checked.
   """
 
   # Five levels. `/docs/guides/advanced/flags` is four and already a deep site;
@@ -78,8 +96,6 @@ defmodule KilnCMS.CMS.ContentTree do
   # convention (the reasoning `KilnCMS.CMS.MenuItem` gives for its own, shallower
   # cap — three, because a menu is a navigation aid and not a sitemap).
   @max_depth 5
-
-  require Ash.Query
 
   @doc """
   Deepest level a document may sit at; a root document is depth 1.
@@ -369,13 +385,9 @@ defmodule KilnCMS.CMS.ContentTree do
   def trashed_row(resource, id, scope) do
     extra = scope |> Keyword.get(:select, []) |> Enum.filter(&(&1 == :slug))
 
-    resource
-    |> trashed_query(scope, extra)
-    |> Ash.Query.filter(id == ^id)
-    |> Ash.read_one!(trashed_opts(scope))
-    |> case do
-      nil -> nil
-      row -> Map.take(row, [:id, :parent_id | extra])
+    case read_trashed(resource, scope, [id: id], extra) do
+      [] -> nil
+      [row] -> Map.take(row, [:id, :parent_id | extra])
     end
   end
 
@@ -386,9 +398,7 @@ defmodule KilnCMS.CMS.ContentTree do
   @spec trashed_child_ids(module(), Ecto.UUID.t(), keyword()) :: [Ecto.UUID.t()]
   def trashed_child_ids(resource, id, scope) do
     resource
-    |> trashed_query(scope, [])
-    |> Ash.Query.filter(parent_id == ^id)
-    |> Ash.read!(trashed_opts(scope))
+    |> read_trashed(scope, [parent_id: id], [])
     |> Enum.map(& &1.id)
   end
 
@@ -403,22 +413,35 @@ defmodule KilnCMS.CMS.ContentTree do
       do: Ash.Changeset.get_attribute(changeset, :type_definition_id)
   end
 
-  # `id` and `parent_id` always; `extra` is `[:slug]` for the `[ancestors]`
-  # climb alone.
-  defp trashed_query(resource, scope, extra) do
-    query =
-      resource
-      |> Ash.Query.for_read(:trashed, %{}, trashed_opts(scope))
-      |> Ash.Query.select([:id, :parent_id | extra])
+  @doc """
+  The filter that keeps a read of `resource` to one dynamic type: `[]` on a compiled type, whose table
+  holds nothing else.
 
-    case Keyword.get(scope, :type_definition_id) do
-      nil -> query
-      type_id -> Ash.Query.filter(query, type_definition_id == ^type_id)
+  On the entry tier a `nil` type matches **no** row (the column is `NOT NULL`),
+  so a changeset that names no type finds no parent rather than every type's.
+  """
+  @spec type_filter(module(), Ecto.UUID.t() | nil) :: keyword()
+  def type_filter(resource, type_definition_id) do
+    cond do
+      is_nil(Ash.Resource.Info.attribute(resource, :type_definition_id)) -> []
+      is_nil(type_definition_id) -> [type_definition_id: [is_nil: true]]
+      true -> [type_definition_id: type_definition_id]
     end
   end
 
-  # authorize?: false — `:trashed` is admin-only; one org, one type for an entry, ids (+ slug for [ancestors]) (#3378)
-  defp trashed_opts(scope), do: [authorize?: false, tenant: Keyword.fetch!(scope, :org_id)]
+  # `id` and `parent_id` always; `extra` is `[:slug]` for the `[ancestors]`
+  # climb alone.
+  defp read_trashed(resource, scope, filter, extra) do
+    KilnCMS.CMS.ContentTypes.list_stored_trashed!(resource,
+      # authorize?: false — `:trashed` is admin-only; one org, one entry type, ids (+ slug for [ancestors]) (#3378)
+      authorize?: false,
+      tenant: Keyword.fetch!(scope, :org_id),
+      query: [
+        filter: filter ++ type_filter(resource, Keyword.get(scope, :type_definition_id)),
+        select: [:id, :parent_id | extra]
+      ]
+    )
+  end
 
   defp table(resource), do: AshPostgres.DataLayer.Info.table(resource)
 
