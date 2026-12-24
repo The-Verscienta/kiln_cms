@@ -13,11 +13,19 @@ defmodule KilnCMSWeb.GovernanceController do
   (docs/content-lifecycles.md), which is org-wide rather than per item and
   exists because the dashboard panel shows ten rows and an audit wants all of
   them.
+
+  Each download leaves a `governance_exported` entry in the site's security log
+  (#3816): who, from where, the content item (or the health list) and the
+  format, never what the file said. Written once the answer is sent, or
+  breaks off (part of the file may have left), best-effort: a failed audit write is logged and counted
+  (`[:kiln_cms, :security, :event_failed]`), never turned into a failed
+  download. A refusal (403, 404) and a HEAD record nothing.
   """
   use KilnCMSWeb, :controller
 
   alias KilnCMS.CMS.HealthSummary
   alias KilnCMS.Governance
+  alias KilnCMS.Security.Recorder
   alias KilnCMSWeb.CSV
 
   @csv_header ~w(kind at action who publish changed reference note
@@ -29,17 +37,15 @@ defmodule KilnCMSWeb.GovernanceController do
   def export(conn, %{"type" => type, "id" => id}) do
     with_trail(conn, type, id, fn conn, trail ->
       conn
+      |> put_resp_content_type("application/json")
       |> put_resp_header(
         "content-disposition",
         ~s(attachment; filename="governance-#{type}-#{id}.json")
       )
-      |> json(payload(trail))
+      |> send_trail(Jason.encode_to_iodata!(payload(trail)), trail, "json")
     end)
   end
 
-  # Not HTML: the body is a text/csv attachment (content type + disposition
-  # set below), so browsers never render it as a document.
-  # sobelow_skip ["XSS.SendResp"]
   def export_csv(conn, %{"type" => type, "id" => id}) do
     with_trail(conn, type, id, fn conn, trail ->
       conn
@@ -48,7 +54,7 @@ defmodule KilnCMSWeb.GovernanceController do
         "content-disposition",
         ~s(attachment; filename="governance-#{type}-#{id}.csv")
       )
-      |> send_resp(200, csv(trail))
+      |> send_trail(csv(trail), trail, "csv")
     end)
   end
 
@@ -61,6 +67,43 @@ defmodule KilnCMSWeb.GovernanceController do
     else
       conn |> put_status(:forbidden) |> json(%{error: "admin_required"})
     end
+  end
+
+  # The type and id are the resolved item's, not the URL's.
+  defp send_trail(conn, body, %{item: item}, format) do
+    send_recorded(conn, body, [target_type: "content", target_id: item.id], %{
+      "kind" => "trail",
+      "format" => format,
+      "type" => item.type
+    })
+  end
+
+  # Send a finished file and record that it left. `after`, because the server
+  # raises when the client drops mid-answer, with much of the file delivered.
+  #
+  # Not HTML: every caller sends an attachment, so browsers never render it as a
+  # document.
+  # sobelow_skip ["XSS.SendResp"]
+  defp send_recorded(conn, body, target, metadata) do
+    send_resp(conn, 200, body)
+  after
+    record(conn, target, metadata)
+  end
+
+  # `Plug.Head` has turned a HEAD into a GET by now; the endpoint kept the
+  # fact. Its answer has no body, so nothing left the server.
+  defp record(%{private: %{kiln_head?: true}}, _target, _metadata), do: :ok
+
+  defp record(conn, target, metadata) do
+    Recorder.record_after_commit(
+      :governance_exported,
+      [
+        tenant: KilnCMSWeb.Tenant.current_org_id(conn),
+        user: conn.assigns[:current_user],
+        request: Recorder.request_context(conn),
+        metadata: metadata
+      ] ++ target
+    )
   end
 
   # JSON-safe payload: the timeline's `{old, new}` diff tuples become
@@ -279,10 +322,6 @@ defmodule KilnCMSWeb.GovernanceController do
   defp chain_status(status), do: to_string(status)
 
   # Every piece of content past (or approaching) its review cadence, org-wide.
-  #
-  # Not HTML: the body is a text/csv attachment, so browsers never render it as
-  # a document.
-  # sobelow_skip ["XSS.SendResp"]
   def export_health_csv(conn, _params) do
     if KilnCMSWeb.LiveUserAuth.effective_tier(conn) == :admin do
       rows =
@@ -299,7 +338,11 @@ defmodule KilnCMSWeb.GovernanceController do
         "content-disposition",
         ~s(attachment; filename="content-health.csv")
       )
-      |> send_resp(200, Enum.map_join([header | rows], &CSV.line/1))
+      |> send_recorded(Enum.map_join([header | rows], &CSV.line/1), [], %{
+        "kind" => "health",
+        "format" => "csv",
+        "rows" => length(rows)
+      })
     else
       conn |> put_status(:forbidden) |> json(%{error: "admin_required"})
     end

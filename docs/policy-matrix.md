@@ -101,7 +101,8 @@ count that can't be told), `Accounts.Checks.PlatformAdmin` does not match:
   `OrgMembership` `destroy`; `Invitation` `revoke`; `DestinationConfig`
   `destroy` and `reorder`. A generic action that only reads operational
   state (`PluginHealthReport` `cached`, `Backups.Run` `check_download`) counts
-  as a read;
+  as a read, and `PluginHealthReport` `check`, the one entry of
+  `ConsoleOrigin.power_neutral/0`, stays allowed (#3863);
 - **any read** of `User`, `OrgMembership`, `Invitation`, `ApiKey`,
   `PushSubscription`, `Passkey`, `Mail.SuppressedRecipient`,
   `Billing.WebhookEvent` or `Security.InstanceEvent`. Except: the
@@ -352,6 +353,7 @@ three, and to any content type a downstream project defines.
 | `return_to_draft` | ✅ | ❌ | ❌ | ❌ |
 | `reindex_search_text`, `set_embedding`, `set_next_occurrence` | ✅ | ❌ | ❌ | ❌ |
 | `destroy` (soft-delete), `purge` (hard) | ✅ | ❌ | ❌ | ❌ |
+| `sweep_untitled` (soft-delete), `purge_expired` (hard) | ✅ | ❌ | ❌ | ❌ |
 | `trashed` (read), `restore` (untrash) | ✅ | ❌ | ❌ | ❌ |
 
 The three derived-column writes are the system's own (search text, embedding,
@@ -368,6 +370,11 @@ overwritten. A direct call, which the policy rows above admit, gets the same
 check: on a record that isn't due yet it fails with a `StaleRecord` and
 changes nothing; see
 [Content lifecycles](content-lifecycles.md#expiry-one-timestamp-three-outcomes).
+
+`purge_expired` and `sweep_untitled` are the nightly trash purge's and the
+untitled-draft sweep's own actions (#3132), run by the same scheduler under the
+same bypass and with the same check. No API key may run them, an admin's
+`:read_write` key included.
 
 ⚙️ **Editors can publish, per site.** `SiteEditorialSettings.editors_can_publish`
 (`Checks.EditorMayPublish`) lets an org's editors publish directly. `/setup`
@@ -830,7 +837,8 @@ admin's check. **Check host key** (`Backups.scan_destination_host_key/2`)
 reads the row as the admin and asks `can_trust_backup_destination_host_key?`
 before any network I/O, and sends the server no credential. A contact
 refused for another key stamps `host_key_refused_at` through
-`record_host_key_refused`, the `:backups` system actor's alone, which
+`record_host_key_refused`, the `:backups` system actor's alone (with the
+time of the refusal, never earlier than one already stored), which
 changes no trust and sends nothing anywhere
 ([ADR 0079](decisions/0079-an-sftp-destinations-host-key-is-trusted-once-by-a-platform-admin-and-a-changed-key-fails-the-destination.md)).
 Not exposed through GraphQL, JSON:API or MCP.
@@ -2067,18 +2075,16 @@ Not on JSON:API, GraphQL or MCP: exposed only at
 `check` calls `Kiln.Plugins.Health.warm(force: true)`: it starts a forced
 check on the node in the background, which asks hex.pm and the notices feed,
 at most once a minute per node (a floor shared with System's **Check plugins
-now**), and answers at once with `started`, `in_flight`, `floored`,
-`disabled` or `nothing_to_check`. Each call is logged with the actor's id.
+now**), and answers at once with `started`, `in_flight`, `floored`, `busy`
+(nothing could be started; the endpoint's `503`), `disabled` or
+`nothing_to_check`. Each call is logged with the actor's id.
 The policy is `forbid_if Accounts.Checks.DraftWriteKey`, then
 `forbid_if Accounts.Checks.ApiKeyWithoutWriteAccess` (a `read` key is
 refused, since the call makes the server send requests), then
-`authorize_if Accounts.Checks.PlatformAdmin`. `check` is not in
-`KilnCMS.Accounts.ConsoleOrigin.operational_reads/0` (only `cached` is), so
-it counts as a write under
-[ADR 0093](decisions/0093-platform-admin-power-writes-only-what-reduces-power-and-reads-no-personal-data-while-the-console-shares-an-origin.md):
-while `KILN_CONSOLE_HOST` is unset on an installation with more than one
-organization (or whose count can't be read), `PlatformAdmin` does not match
-it and every caller is refused. No tenant. Not on JSON:API, GraphQL or MCP:
+`authorize_if Accounts.Checks.PlatformAdmin`. `check` is in
+`KilnCMS.Accounts.ConsoleOrigin.power_neutral/0` (#3863), so a platform
+administrator may call it while the console shares an origin too
+([ADR 0093](decisions/0093-platform-admin-power-writes-only-what-reduces-power-and-reads-no-personal-data-while-the-console-shares-an-origin.md)). No tenant. Not on JSON:API, GraphQL or MCP:
 exposed only at `POST /api/security/plugin-health/check`
 ([API guide](api.md#start-a-plugin-health-check)).
 

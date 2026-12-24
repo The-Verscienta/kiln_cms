@@ -823,6 +823,63 @@ defmodule KilnCMS.CMS.Content do
     archive_worker = Module.concat([resource, Workers, ArchiveScheduled])
     archive_scheduler = Module.concat([resource, Schedulers, ArchiveScheduled])
 
+    # The two trigger predicates below are written once and used twice: as the
+    # trigger's `where` and as the filter on the action it runs (ADR 0074).
+    # AshOban checks the `where` when its worker reads the record, not when the
+    # action writes, so the action has to repeat it word for word (#3132).
+    purge_due =
+      quote do
+        expr(^ref(:archived_at) <= ago(unquote(@trash_retention_days), :day))
+      end
+
+    sweep_due =
+      quote do
+        expr(
+          ^ref(:state) == :draft and
+            like(^ref(:title), "Untitled %") and
+            fragment("coalesce(cardinality(?), 0) = 0", ^ref(:blocks)) and
+            ^ref(:updated_at) <= ago(unquote(@untitled_sweep_days), :day)
+        )
+      end
+
+    # What every trashing does, by a person (`:destroy`) or by the nightly
+    # sweep (`:sweep_untitled`).
+    trash_changes =
+      quote do
+        # Compare-and-swap on the row (#2332): a second trash of a struct
+        # loaded before the first is refused (`StaleRecord`), so it neither
+        # re-runs `DeleteArtifacts` nor sends a second `deleted`.
+        change filter(expr(is_nil(^ref(:archived_at))))
+        change KilnCMS.CMS.Changes.DeleteArtifacts
+        # A mirror has to hear about a deletion or it keeps serving the
+        # document. A tombstone, not the body: a trashed draft was never
+        # delivered, and its content is not a default subscriber's business.
+        change {KilnCMS.CMS.Changes.NotifyWebhooks, event: "deleted", payload: :tombstone}
+        # Open editors hear it now rather than on their next write (#2529).
+        change {KilnCMS.CMS.Changes.BroadcastContentLifecycle, event: :trashed}
+        change KilnCMS.CMS.Changes.BroadcastCalendar
+      end
+
+    # What every hard delete does, by a person (`:purge`) or by the nightly
+    # purge (`:purge_expired`).
+    purge_changes =
+      quote do
+        # Only a row still in the trash (#2531). AshArchival leaves both
+        # actions unfiltered (`exclude_destroy_actions`), so a held struct
+        # whose row someone restored meanwhile hard-deleted live content — no
+        # `deleted` webhook, no artifact cleanup. A miss is a `StaleRecord`,
+        # and the hooks below roll back with it. The mirror of `:restore`.
+        change filter(expr(not is_nil(^ref(:archived_at))))
+        # No FK can reach the chunk table from every content table (#1940).
+        change KilnCMS.CMS.Changes.DeleteChunkEmbeddings
+        # Each connecting `:reference` field's `on_target_delete` rule (R5):
+        # `:restrict` refuses the purge, `:clear` takes this record out of
+        # every referrer's value. `:keep` leaves the broken reference.
+        change KilnCMS.CMS.Changes.ApplyTargetDeleteRules
+        # An editor still open on the trashed row goes to the gone state (#2529).
+        change {KilnCMS.CMS.Changes.BroadcastContentLifecycle, event: :purged}
+      end
+
     accept =
       [:title, :slug, :path_alias] ++
         if(excerpt?, do: [:excerpt], else: []) ++
@@ -2544,7 +2601,9 @@ defmodule KilnCMS.CMS.Content do
           end
 
           trigger :purge_trashed do
-            action :purge
+            # Not `:purge`, which ignores the retention window for "Empty
+            # trash": this one deletes only a row still past it (#3132).
+            action :purge_expired
             # `:purgeable`, not `:trashed`: a record a `:restrict` reference
             # field still links to (R5) would refuse its purge every night.
             # It stays in the trash, unscheduled, until it is unlinked; the
@@ -2557,7 +2616,7 @@ defmodule KilnCMS.CMS.Content do
             # Strict-tenancy prep (#419): schedulers scan per org, not globally.
             list_tenants KilnCMS.Accounts.ListOrgIds
 
-            where expr(^ref(:archived_at) <= ago(unquote(@trash_retention_days), :day))
+            where unquote(purge_due)
 
             worker_module_name unquote(purge_worker)
             scheduler_module_name unquote(purge_scheduler)
@@ -2569,18 +2628,15 @@ defmodule KilnCMS.CMS.Content do
           # @untitled_sweep_days into the trash (soft delete — restorable for
           # the retention window above).
           trigger :sweep_untitled do
-            action :destroy
+            # Not `:destroy`, which trashes any live row: this one takes only a
+            # draft that is still an abandoned scaffold (#3132).
+            action :sweep_untitled
             queue :default
             scheduler_cron "45 3 * * *"
             # Strict-tenancy prep (#419): schedulers scan per org, not globally.
             list_tenants KilnCMS.Accounts.ListOrgIds
 
-            where expr(
-                    ^ref(:state) == :draft and
-                      like(^ref(:title), "Untitled %") and
-                      fragment("coalesce(cardinality(?), 0) = 0", ^ref(:blocks)) and
-                      ^ref(:updated_at) <= ago(unquote(@untitled_sweep_days), :day)
-                  )
+            where unquote(sweep_due)
 
             worker_read_action :read
             worker_module_name unquote(sweep_worker)
@@ -2589,10 +2645,11 @@ defmodule KilnCMS.CMS.Content do
         end
       end
 
-      # Let `:trashed` see soft-deleted rows and `:purge` actually hard-delete.
+      # Let `:trashed` see soft-deleted rows, and `:purge` and `:purge_expired`
+      # actually hard-delete. `:sweep_untitled` stays off the list: it trashes.
       archive do
         exclude_read_actions([:trashed, :purgeable])
-        exclude_destroy_actions([:purge])
+        exclude_destroy_actions([:purge, :purge_expired])
       end
 
       postgres do
@@ -2887,18 +2944,18 @@ defmodule KilnCMS.CMS.Content do
           # read. A no-op without either.
           argument :expected_lock_version, :integer
           change KilnCMS.CMS.Changes.CheckExpectedVersion
-          # Compare-and-swap on the row (#2332): a second trash of a struct
-          # loaded before the first is refused (`StaleRecord`), so it neither
-          # re-runs `DeleteArtifacts` nor sends a second `deleted`.
-          change filter(expr(is_nil(^ref(:archived_at))))
-          change KilnCMS.CMS.Changes.DeleteArtifacts
-          # A mirror has to hear about a deletion or it keeps serving the
-          # document. A tombstone, not the body: a trashed draft was never
-          # delivered, and its content is not a default subscriber's business.
-          change {KilnCMS.CMS.Changes.NotifyWebhooks, event: "deleted", payload: :tombstone}
-          # Open editors hear it now rather than on their next write (#2529).
-          change {KilnCMS.CMS.Changes.BroadcastContentLifecycle, event: :trashed}
-          change KilnCMS.CMS.Changes.BroadcastCalendar
+          unquote(trash_changes)
+        end
+
+        # The `sweep_untitled` trigger's own trashing (#3132): `:destroy`, but
+        # only of a row that is still a scaffold nobody touched. A draft edited
+        # or published after the worker read it is a `StaleRecord`, which
+        # AshOban answers by canceling the job. No API routes it.
+        destroy :sweep_untitled do
+          require_atomic? false
+          accept []
+          change filter(unquote(sweep_due))
+          unquote(trash_changes)
         end
 
         create :create do
@@ -3941,24 +3998,23 @@ defmodule KilnCMS.CMS.Content do
           change KilnCMS.CMS.Changes.BroadcastCalendar
         end
 
-        # Permanent hard delete (bypasses archival). Used by "Empty trash" and the
-        # nightly auto-purge; admin/system only via the destroy policy.
+        # Permanent hard delete (bypasses archival), whatever the row's age:
+        # "Empty trash" and *Delete permanently*. Admin only via the destroy
+        # policy. The nightly purge runs `:purge_expired`.
         destroy :purge do
           require_atomic? false
-          # Only a row still in the trash (#2531). AshArchival leaves `:purge`
-          # unfiltered (`exclude_destroy_actions`), so a held struct whose row
-          # someone restored meanwhile hard-deleted live content — no
-          # `deleted` webhook, no artifact cleanup. A miss is a `StaleRecord`,
-          # and the hooks below roll back with it. The mirror of `:restore`.
-          change filter(expr(not is_nil(^ref(:archived_at))))
-          # No FK can reach the chunk table from every content table (#1940).
-          change KilnCMS.CMS.Changes.DeleteChunkEmbeddings
-          # Each connecting `:reference` field's `on_target_delete` rule (R5):
-          # `:restrict` refuses the purge, `:clear` takes this record out of
-          # every referrer's value. `:keep` leaves the broken reference.
-          change KilnCMS.CMS.Changes.ApplyTargetDeleteRules
-          # An editor still open on the trashed row goes to the gone state (#2529).
-          change {KilnCMS.CMS.Changes.BroadcastContentLifecycle, event: :purged}
+          unquote(purge_changes)
+        end
+
+        # The `purge_trashed` trigger's own hard delete (#3132): `:purge`, but
+        # only of a row still past the retention window. One restored and
+        # trashed again after the worker read it starts a new window, so it is a
+        # `StaleRecord` and AshOban cancels the job. No API routes it.
+        destroy :purge_expired do
+          require_atomic? false
+          accept []
+          change filter(unquote(purge_due))
+          unquote(purge_changes)
         end
 
         # Internal (R5): takes a purged record out of this record's
@@ -4468,11 +4524,13 @@ defmodule KilnCMS.CMS.Content do
           authorize_if always()
         end
 
-        # Hard delete (`:purge`) is never available to any API key, whatever its
+        # Hard delete is never available to any API key, whatever its
         # scope or the owning user's role — an automation credential has no
         # business permanently destroying content (the write API doesn't route
         # it either). Reversible removals (soft-delete/unpublish/archive) remain.
-        policy action(:purge) do
+        # `:purge_expired` and `:sweep_untitled` are the nightly triggers' own
+        # actions (#3132): no key runs those either.
+        policy action([:purge, :purge_expired, :sweep_untitled]) do
           forbid_if AshAuthentication.Checks.UsingApiKey
           authorize_if always()
         end

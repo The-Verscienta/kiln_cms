@@ -153,14 +153,22 @@ defmodule KilnCMS.Accounts.Invitations do
   Honour `invitation` for `user`, inside the caller's transaction: the
   membership it names (`grant_membership/4`), the row consumed, and an
   `invitation_accepted` event in the invited site's log (#2575). Returns
-  `{:ok, %{outcome: outcome, role: tier}}`, `tier` being the one `user` now
-  holds on the site.
+  `{:ok, %{outcome: outcome, role: tier, custom_role_dropped?: dropped?}}`,
+  `tier` being the one `user` now holds on the site.
+
+  `dropped?` is `true` when the accept was swallowed (`:already_member`) and the
+  invitation named a custom role the member does not hold (#3180). It is not
+  applied, because a custom role can narrow what an account may do and an
+  invitation never lowers anyone; the accept page and the event say so. A
+  custom role deleted before the accept is no longer on the invitation, so
+  nothing is reported for it.
 
   The event is recorded whatever the outcome, `:already_member` included, so an
   accept that changed nothing is still on the record. It is in addition to the
   `role_granted` or `registration_approved` the membership write records. Its
   person is the invitee, its target the invitation, and its metadata `outcome`,
-  `role` (the tier now held) and `via`. It is written with
+  `role` (the tier now held) and `via`, plus `custom_role` `"not_applied"` when
+  `dropped?`. It is written with
   `KilnCMS.Security.Recorder.record/2` in the same transaction, so an accept
   that rolls back records nothing, and a failed write is returned as an error
   that rolls the accept back.
@@ -177,7 +185,12 @@ defmodule KilnCMS.Accounts.Invitations do
       this same transaction just created.
   """
   @spec honour(Accounts.User.t(), Invitation.t(), map(), keyword()) ::
-          {:ok, %{outcome: :joined | :raised | :already_member, role: atom()}}
+          {:ok,
+           %{
+             outcome: :joined | :raised | :already_member,
+             role: atom(),
+             custom_role_dropped?: boolean()
+           }}
           | {:error, term()}
   def honour(user, %Invitation{} = invitation, context, opts) do
     via = Keyword.fetch!(opts, :via)
@@ -186,11 +199,24 @@ defmodule KilnCMS.Accounts.Invitations do
     with :ok <- check_via(via),
          {:ok, %{outcome: outcome, membership: membership}} <-
            grant_membership(user, invitation, context, grant_opts),
+         accepted = %{
+           outcome: outcome,
+           role: membership.role,
+           custom_role_dropped?: custom_role_dropped?(outcome, invitation, membership)
+         },
          :ok <- consume(invitation),
-         :ok <- record_accepted(user, invitation, context, outcome, membership.role, via) do
-      {:ok, %{outcome: outcome, role: membership.role}}
+         :ok <- record_accepted(user, invitation, context, accepted, via) do
+      {:ok, accepted}
     end
   end
+
+  # Only a swallowed accept leaves the invitation's custom role unwritten: a
+  # join and a raise both write it.
+  defp custom_role_dropped?(:already_member, %{role_id: role_id}, membership)
+       when not is_nil(role_id),
+       do: role_id != membership.role_id
+
+  defp custom_role_dropped?(_outcome, _invitation, _membership), do: false
 
   # A typo would record a `via` no reader knows, so it raises.
   defp check_via(via) when via in [:link, :sso], do: :ok
@@ -205,22 +231,31 @@ defmodule KilnCMS.Accounts.Invitations do
     Accounts.consume_invitation(invitation, authorize?: false)
   end
 
-  defp record_accepted(user, invitation, context, outcome, role, via) do
+  defp record_accepted(user, invitation, context, accepted, via) do
     case Recorder.record(:invitation_accepted,
            tenant: invitation.organization_id,
            user: user,
            target_type: "invitation",
            target_id: invitation.id,
-           metadata: %{
-             "outcome" => Atom.to_string(outcome),
-             "role" => Atom.to_string(role),
-             "via" => Atom.to_string(via)
-           },
+           metadata: accepted_metadata(accepted, via),
            request: context[Recorder.context_key()]
          ) do
       {:error, error} -> {:error, error}
       _recorded_or_skipped -> :ok
     end
+  end
+
+  # `custom_role` only when one was dropped, and never the role's name.
+  defp accepted_metadata(accepted, via) do
+    metadata = %{
+      "outcome" => Atom.to_string(accepted.outcome),
+      "role" => Atom.to_string(accepted.role),
+      "via" => Atom.to_string(via)
+    }
+
+    if accepted.custom_role_dropped?,
+      do: Map.put(metadata, "custom_role", "not_applied"),
+      else: metadata
   end
 
   @doc """
@@ -242,7 +277,8 @@ defmodule KilnCMS.Accounts.Invitations do
     * `:already_member` — an active membership there at the invited tier or a
       higher one, or below it when the invitation may not raise (a site
       admin sent it, or its sender is gone). Nothing is written: an
-      invitation never lowers anyone.
+      invitation never lowers anyone. That includes a custom role the
+      invitation names, which `honour/4` reports as dropped (#3180).
 
   `membership` is the row as it now stands, so its `role` is the tier the
   invitee holds there. The tiers compared are standing ones: a live temporary
@@ -258,8 +294,7 @@ defmodule KilnCMS.Accounts.Invitations do
   tier is a plain `:joined` at the invited tier, with no carry. Only the
   standing `User.role` is protected, read fresh under the account's row lock; a
   live temporary grant above it is not (it is carried with its expiry only when
-  the standing tier is carried). An invited custom role on a swallowed lower
-  tier is not applied.
+  the standing tier is carried).
 
   `context` is the Ash context to write with (the request's client address, for
   the audit event). Approving a registration or raising a membership evicts the

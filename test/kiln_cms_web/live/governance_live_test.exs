@@ -300,6 +300,99 @@ defmodule KilnCMSWeb.GovernanceLiveTest do
     assert forbidden.status == 403
   end
 
+  describe "the security log (#3816)" do
+    defp governance_exports(admin) do
+      KilnCMS.Security.list_events!(%{type: :governance_exported},
+        actor: admin,
+        tenant: KilnCMS.Accounts.default_org_id()
+      )
+      |> Enum.reverse()
+    end
+
+    test "each trail download records who, from where, the item and the format", %{conn: conn} do
+      admin = authed_user(:admin)
+      post = CMS.create_post!(%{title: "Audited", slug: slug()}, actor: admin)
+      conn = conn |> log_in(admin) |> put_req_header("user-agent", "trail-test-agent")
+
+      assert conn |> get(~p"/editor/governance/post/#{post.id}/export.json") |> json_response(200)
+      assert conn |> get(~p"/editor/governance/post/#{post.id}/export.csv") |> response(200)
+
+      assert [json, csv] = events = governance_exports(admin)
+      assert json.metadata == %{"kind" => "trail", "format" => "json", "type" => "post"}
+      assert csv.metadata == %{"kind" => "trail", "format" => "csv", "type" => "post"}
+
+      for event <- events do
+        assert event.actor_id == admin.id
+        assert {event.target_type, event.target_id} == {"content", post.id}
+        assert is_binary(event.ip)
+        assert event.user_agent == "trail-test-agent"
+      end
+    end
+
+    # What the server does when a client drops mid-answer.
+    defmodule GoneAdapter do
+      def send_resp(_payload, _status, _headers, _body), do: raise("client gone")
+    end
+
+    test "a download the client broke off is recorded too", %{conn: conn} do
+      admin = authed_user(:admin)
+      post = CMS.create_post!(%{title: "Broken off", slug: slug()}, actor: admin)
+      params = %{"type" => "post", "id" => post.id}
+      served = conn |> log_in(admin) |> get(~p"/editor/governance/post/#{post.id}/export.csv")
+      assert [_complete] = governance_exports(admin)
+
+      for action <- [:export, :export_csv, :export_health_csv] do
+        seen = length(governance_exports(admin))
+        gone = %{build_conn() | assigns: served.assigns, adapter: {GoneAdapter, nil}}
+
+        assert_raise RuntimeError, "client gone", fn ->
+          apply(KilnCMSWeb.GovernanceController, action, [gone, params])
+        end
+
+        assert length(governance_exports(admin)) == seen + 1
+      end
+    end
+
+    test "an entry of an admin-defined type is recorded under its own type", %{conn: conn} do
+      admin = authed_user(:admin)
+      name = "govx#{System.unique_integer([:positive])}"
+      type = CMS.create_type_definition!(%{name: name, label: "Gov"}, actor: admin)
+
+      entry =
+        CMS.create_entry!(%{title: "Entry", slug: slug(), type_definition_id: type.id},
+          actor: admin
+        )
+
+      assert conn
+             |> log_in(admin)
+             |> get(~p"/editor/governance/#{name}/#{entry.id}/export.csv")
+             |> response(200)
+
+      assert [event] = governance_exports(admin)
+      assert event.metadata["type"] == name
+      assert event.target_id == entry.id
+    end
+
+    test "a refusal, an unknown item and a HEAD record nothing", %{conn: conn} do
+      admin = authed_user(:admin)
+      post = CMS.create_post!(%{title: "Quiet", slug: slug()}, actor: admin)
+      signed_in = log_in(conn, admin)
+      editor = log_in(conn, authed_user(:editor))
+
+      for format <- ["json", "csv"] do
+        path = "/editor/governance/post/#{post.id}/export.#{format}"
+        assert editor |> get(path) |> json_response(403)
+        assert head(signed_in, path).status == 200
+
+        assert signed_in
+               |> get("/editor/governance/post/#{Ecto.UUID.generate()}/export.#{format}")
+               |> json_response(404)
+      end
+
+      assert governance_exports(admin) == []
+    end
+  end
+
   test "the timeline shows who made each change (#352)", %{conn: conn} do
     admin = authed_user(:admin)
     post = CMS.create_post!(%{title: "Who Post", slug: slug()}, actor: admin)

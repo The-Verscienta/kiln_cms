@@ -36,6 +36,7 @@ defmodule KilnCMS.Backups.Destination do
   alias KilnCMS.Backups
   alias KilnCMS.Backups.{Artifact, DestinationConfig, RcloneRemote, Redact, RunDestination}
   alias KilnCMS.Backups.Destination.{Local, Rclone, S3, Sftp, Webdav}
+  alias KilnCMS.Security.Posture.Registry
 
   require Logger
 
@@ -56,6 +57,11 @@ defmodule KilnCMS.Backups.Destination do
 
   # A runner the caller died before starting gives up after this long.
   @start_timeout :timer.seconds(5)
+
+  # How long the plugins' `location/1` get to say where they write, however
+  # many rows are asked about (#3864): it is pure and offline by contract,
+  # and a save and the Destinations tab wait for it.
+  @location_timeout_ms 1000
 
   @kind ~r/\A[a-z0-9_]{1,32}\z/
 
@@ -396,6 +402,13 @@ defmodule KilnCMS.Backups.Destination do
           | {:webdav, String.t(), non_neg_integer(), String.t(), [String.t()]}
           | {:plugin, String.t(), String.t(), [String.t()]}
           | :unknown
+          | :timed_out
+
+  @typedoc """
+  What `plugin_locations/1` read, by kind and settings: a location is a
+  function of those two alone.
+  """
+  @type plugin_locations :: %{{String.t(), map() | nil} => location()}
 
   @doc """
   Whether `name` is a whole backup file: an artifact or a checksum sidecar,
@@ -429,17 +442,88 @@ defmodule KilnCMS.Backups.Destination do
   adapter implements the optional `c:Kiln.BackupDestination.location/1`
   (kiln_plugin 1.8, #3118) and answers `{:ok, {namespace, segments}}`, a
   string and a list of strings. It is called with the settings only (the
-  config's secrets are dropped first), in this process. Anything else is
-  `:unknown`: an adapter that isn't installed or has no `location/1`, an
-  answer of `:unknown` or of any other shape, and a raise, throw or exit,
-  so a broken plugin can't break a save, a prune or the Destinations tab.
+  config's secrets are dropped first), in a process of its own that is
+  killed after #{@location_timeout_ms} ms (#3864). Anything else is `:unknown`: an adapter
+  that isn't installed or has no `location/1`, an answer of `:unknown` or of
+  any other shape, and a raise, throw or exit, so a broken plugin can't
+  break a save, a prune or the Destinations tab.
+
+  A plugin that doesn't answer in time, or whose own wait for something runs
+  out (an exit with `{:timeout, _}`, its own or that of a task it awaits), is `:timed_out`, never `:unknown`: a
+  plugin that says it can't tell is pruned as one without `location/1`,
+  while one that might have named an overlap, had it had the time, must not
+  be. Retention doesn't prune it, and a save is refused.
+
+  To read several, use `plugin_locations/1` and `location/2`: one call per
+  row would wait for each in turn.
 
   Retention's `KilnCMS.Backups.Retention.prune_blocker/3` decides from
   these whether a destination may be pruned.
   """
   @spec location(Config.t()) :: location()
-  def location(%Config{kind: kind} = config) do
-    if kind in core_kinds(), do: core_location(config), else: plugin_location(config)
+  def location(%Config{} = config), do: location(config, plugin_locations([config]))
+
+  @doc """
+  `location/1`, with a plugin's answer taken from `read`
+  (`plugin_locations/1`) instead of asked for again. A config that wasn't in
+  that read is asked now.
+  """
+  @spec location(Config.t(), plugin_locations()) :: location()
+  def location(%Config{kind: kind, settings: settings} = config, read) when is_map(read) do
+    if kind in core_kinds(),
+      do: core_location(config),
+      else: Map.get_lazy(read, {kind, settings}, fn -> location(config) end)
+  end
+
+  @doc """
+  Where the plugins' destinations among `configs` write, each distinct kind
+  and settings asked once, all at the same time and under one deadline
+  (#{@location_timeout_ms} ms, `KilnCMS.Security.Posture.Registry.bounded_read/2`, #3864): a
+  pass over many rows waits no longer than for one. Configs of Kiln's own
+  kinds are left out; `location/2` works those out itself.
+  """
+  @spec plugin_locations([Config.t()]) :: plugin_locations()
+  def plugin_locations(configs) when is_list(configs) do
+    core = core_kinds()
+
+    asked =
+      configs
+      |> Enum.reject(&(&1.kind in core))
+      |> Enum.uniq_by(&{&1.kind, &1.settings})
+
+    modules = asked |> Enum.map(& &1.kind) |> Enum.uniq() |> Map.new(&{&1, locating_module(&1)})
+    {askable, untold} = Enum.split_with(asked, &modules[&1.kind])
+
+    answers =
+      askable
+      |> Enum.map(fn %Config{kind: kind, settings: settings} ->
+        module = modules[kind]
+        # Built here, so the secrets never reach the plugin's process.
+        config = %Config{kind: kind, settings: settings, secrets: %{}}
+        fn -> plugin_location(module, config) end
+      end)
+      |> Registry.bounded_read(location_timeout())
+
+    told =
+      Enum.zip_with(askable, answers, fn config, answer ->
+        {{config.kind, config.settings}, told(config.kind, answer)}
+      end)
+
+    Map.new(told ++ Enum.map(untold, &{{&1.kind, &1.settings}, :unknown}))
+  end
+
+  defp told(kind, {:ok, {namespace, segments}}), do: {:plugin, kind, namespace, segments}
+  defp told(_kind, {:ok, untold}) when untold in [:unknown, :timed_out], do: untold
+  defp told(_kind, {:error, :timeout}), do: :timed_out
+  # Killed from outside (`plugin_location/2` catches everything else): it never
+  # got to say.
+  defp told(_kind, {:error, {:crashed, _why}}), do: :timed_out
+
+  # The deadline, which only a test shortens.
+  defp location_timeout do
+    :kiln_cms
+    |> Application.get_env(__MODULE__, [])
+    |> Keyword.get(:location_timeout_ms, @location_timeout_ms)
   end
 
   defp core_location(%Config{kind: "rclone"} = config), do: Rclone.place(config)
@@ -449,20 +533,28 @@ defmodule KilnCMS.Backups.Destination do
   defp core_location(%Config{kind: "webdav"} = config), do: Webdav.place(config)
   defp core_location(%Config{}), do: :unknown
 
-  defp plugin_location(%Config{kind: kind} = config) do
+  # The installed adapter of `kind` when it implements `location/1`.
+  defp locating_module(kind) do
     with {:ok, module} <- adapter(kind),
-         true <- Code.ensure_loaded?(module) and function_exported?(module, :location, 1),
-         {namespace, segments} <- plugin_location(module, %{config | secrets: %{}}) do
-      {:plugin, kind, namespace, segments}
+         true <- Code.ensure_loaded?(module) and function_exported?(module, :location, 1) do
+      module
     else
-      _unknown -> :unknown
+      _untold -> nil
     end
   end
 
   # Plugin code: a raise, a throw or an exit is `:unknown`, never a crash,
-  # and so is an answer of any other shape. The shape is checked in here,
-  # under the rescue, so an improper list can't raise past it either.
+  # and so is an answer of any other shape. Run in the bounded reader; the
+  # shape is checked in here, under the rescue, so an improper list can't
+  # raise past it either.
+  #
+  # Exits are trapped so a helper the plugin linked can't take the reader down
+  # before the `catch`: what the plugin then sees (`Task.await/2` exiting with
+  # the task's reason) says whether it was a timeout. One that waits for a dead
+  # helper for ever runs into the deadline.
   defp plugin_location(module, config) do
+    Process.flag(:trap_exit, true)
+
     case module.location(config) do
       {:ok, {namespace, segments}} when is_binary(namespace) and is_list(segments) ->
         if Enum.all?(segments, &is_binary/1), do: {namespace, segments}, else: :unknown
@@ -473,8 +565,16 @@ defmodule KilnCMS.Backups.Destination do
   rescue
     _error -> :unknown
   catch
+    :exit, reason -> if own_timeout?(reason), do: :timed_out, else: :unknown
     _kind, _reason -> :unknown
   end
+
+  # Its own wait ran out before ours: `GenServer.call/3` and `Task.await/2`
+  # exit with `{:timeout, call}`, and awaiting a task that did wraps it once
+  # more each time.
+  defp own_timeout?({:timeout, _call}), do: true
+  defp own_timeout?({inner, _call}), do: own_timeout?(inner)
+  defp own_timeout?(_reason), do: false
 
   @doc """
   The settings that make up where a destination of `kind` writes: the ones
@@ -495,7 +595,7 @@ defmodule KilnCMS.Backups.Destination do
   compared by whole path segments. Two destinations that overlap would see
   each other's files, and retention on one could delete what the other was
   sent (critic change 2), so a new destination must overlap none. An
-  `:unknown` location overlaps nothing that can be told, and a plugin's
+  `:unknown` or `:timed_out` location overlaps nothing that can be told, and a plugin's
   overlaps only one of the same kind and namespace (#3118). An S3 location
   whose endpoint host is itself a bucket's name on a known store is read
   as each place it may write, and overlaps if any of them does (#3141).

@@ -534,37 +534,55 @@ defmodule KilnCMSWeb.PluginHealthControllerTest do
       assert_nothing_asked()
     end
 
-    # ADR 0093: two organizations and no console host declared.
-    test "a platform administrator while the console shares an origin, saying why", %{
-      site: site
-    } do
-      conn = check(site, token(user(:admin)))
-
-      assert conn.status == 403
-      assert code(conn) == "forbidden"
-      assert conn.resp_body =~ "KILN_CONSOLE_HOST"
-      assert_nothing_asked()
-    end
-
     # Minting is a write the shared origin refuses: mint first, then share it.
     @tag :console_host_declared
-    test "a platform administrator's read key is not told about the console origin", %{
-      site: site
-    } do
-      key = mint(user(:admin), :read)
-      KilnCMS.ConsoleOriginHelpers.forget_console_host()
-      conn = check(site, key)
+    test "the same callers while the console shares an origin", %{site: site} do
+      {draft_key, _owner} = platform_admin_draft_write_key()
 
-      assert conn.status == 403
-      assert code(conn) == "forbidden"
-      refute conn.resp_body =~ "KILN_CONSOLE_HOST"
+      credentials = [
+        mint(user(:admin), :read),
+        draft_key,
+        token(site_admin(site)),
+        token(user(:editor))
+      ]
+
+      KilnCMS.ConsoleOriginHelpers.forget_console_host()
+      assert KilnCMS.Accounts.ConsoleOrigin.refuses?(%{})
+
+      for credential <- credentials do
+        conn = check(site, credential)
+        assert conn.status == 403
+        assert code(conn) == "forbidden"
+        # The origin isn't why.
+        refute conn.resp_body =~ "KILN_CONSOLE_HOST"
+      end
+
+      assert_nothing_asked()
+    end
+  end
+
+  # ADR 0093, #3863: two organizations and no console host declared.
+  describe "POST /check while the console shares an origin with sites" do
+    test "starts a check for a platform administrator's token", %{site: site} do
+      assert KilnCMS.Accounts.ConsoleOrigin.refuses?(%{})
+      conn = check(site, token(user(:admin)))
+
+      assert conn.status == 202
+      assert body(conn) == %{"version" => 1, "state" => "started"}
+      round_done()
+      assert_received {:request, _host, _path}
     end
 
-    test "a site administrator is not told about the console origin", %{site: site} do
-      conn = check(site, token(site_admin(site)))
+    @tag :console_host_declared
+    test "starts a check for a platform administrator's read_write key", %{site: site} do
+      key = mint(user(:admin), :read_write)
+      KilnCMS.ConsoleOriginHelpers.forget_console_host()
+      assert KilnCMS.Accounts.ConsoleOrigin.refuses?(%{})
 
-      assert conn.status == 403
-      refute conn.resp_body =~ "KILN_CONSOLE_HOST"
+      conn = check(site, key)
+      assert conn.status == 202
+      assert body(conn)["state"] == "started"
+      round_done()
     end
   end
 
@@ -620,6 +638,25 @@ defmodule KilnCMSWeb.PluginHealthControllerTest do
       end
 
       refute_received {:request, _host, _path}
+    end
+
+    # #3863: a 202 here would leave the monitor polling for a round that never
+    # runs. The supervisor is this test's own; the node's is never filled.
+    test "answers 503, retry shortly, when nothing could be started", %{site: site} do
+      full = start_supervised!({Task.Supervisor, max_children: 0})
+
+      Application.put_env(
+        :kiln_cms,
+        Health,
+        Keyword.put(Application.get_env(:kiln_cms, Health, []), :task_supervisor, full)
+      )
+
+      conn = check(site, token(user(:admin)))
+      assert conn.status == 503
+      assert code(conn) == "temporarily_unavailable"
+      assert get_resp_header(conn, "retry-after") == ["5"]
+      assert no_store?(conn)
+      assert_nothing_asked()
     end
 
     test "answers disabled when checks are off, asking nothing", %{site: site} do
