@@ -99,6 +99,9 @@ Every summary line below that was shortened links to its own entry there.
 - **Check that your backup destination plugins answer at once.**
   What a plugin says about itself now gets one second. **Backups → Destinations** names any plugin that didn't answer.
   ([#4043](https://github.com/The-Verscienta/kiln_cms/issues/4043) · [long form](docs/changelog/unreleased.md#plugin-callbacks-deadline-upgrade))
+- **Building Kiln yourself now needs Elixir 1.20.5 on OTP 29.2.1.**
+  The Dockerfile brings its own, so an image build needs nothing. An overlay that builds from source should move its `.tool-versions` too. No migration.
+  ([long form](docs/changelog/unreleased.md#toolchain-otp-29-2-upgrade))
 
 ### Added
 
@@ -114,6 +117,9 @@ Every summary line below that was shortened links to its own entry there.
 - **Push notifications can say nothing about what happened: `KILN_PUSH_PAYLOAD=minimal` sends the same line for every event and opens the inbox.**
   Unless `KILN_CRYPTO_PROFILE=pq_required` is set, they go on naming the event and the content type.
   ([#3825](https://github.com/The-Verscienta/kiln_cms/issues/3825) · [long form](docs/changelog/unreleased.md#minimal-push-payloads))
+- **The inbox says when you have unread notifications on your other sites, such as "3 unread on Clinic B", with a link to that site's inbox.**
+  For editors and admins of several sites. Without `KILN_CONSOLE_HOST` it doesn't say which site or how many.
+  ([#3825](https://github.com/The-Verscienta/kiln_cms/issues/3825) · [long form](docs/changelog/unreleased.md#inbox-other-sites))
 - **Mail about reviews, publishing, comments and tasks can leave out titles, names and comments: `KILN_WORKFLOW_MAIL_CONTENTS=minimal` sends only a link to Kiln.**
   Unless `KILN_CRYPTO_PROFILE=pq_required` is set, this mail stays as it was.
   ([long form](docs/changelog/unreleased.md#minimal-workflow-mail))
@@ -141,6 +147,8 @@ Every summary line below that was shortened links to its own entry there.
 
 ### Changed
 
+- **The release image runs OTP 29.2.1 and Elixir 1.20.5, which carry upstream security fixes, on Debian packages from 2026-12-18.**
+  ([long form](docs/changelog/unreleased.md#toolchain-otp-29-2))
 - **Crawler verification counts an answered reverse (PTR) lookup as the DNS resolver working.**
   With the smart 404 guard on, more unproven crawler claims can count during a partial DNS failure.
   ([#2840](https://github.com/The-Verscienta/kiln_cms/issues/2840) · [long form](docs/changelog/unreleased.md#crawler-resolver-health))

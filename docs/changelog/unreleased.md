@@ -75,6 +75,18 @@ carries the reasoning.
 
 - **Check your backup destination plugins answer at once (#4043).** An adapter whose `kind/0` or `fields/0` takes more than a second can't have destinations added or their settings changed, and one whose `kind/0` or plugin list does isn't sent to either. An adapter whose `supports/0` is late, raises or answers something other than a list is still sent to, but isn't pruned, and now shows a retention notice where it used to be treated as unable to prune. A plugin whose list or `kind/0` is missing also stops pruning on the destinations of plugins registered after it. Run `mix kiln.plugins.doctor` before you deploy. No migration and no environment variable.
 
+<a id="toolchain-otp-29-2-upgrade"></a>
+
+- **Building Kiln yourself now needs Elixir 1.20.5 on OTP 29.2.1**, up from
+  1.20.4 on 29.1.1. `.tool-versions` has the exact pair. If you run the release
+  image, or build it from the Dockerfile, there is nothing to install. An
+  overlay that builds Kiln from source should move its own `.tool-versions` to
+  match. There is no migration, and rolling back needs no extra step.
+
+  An SFTP backup destination may notice one thing: OTP's SSH client now decodes
+  host keys and signatures more strictly, as OpenSSH does. A server that sends a
+  malformed one is refused.
+
 ## Added
 
 <a id="release-image-provenance"></a>
@@ -114,10 +126,18 @@ carries the reasoning.
   - **`full`** is what Kiln sent before: what happened, the content type's name, a link to a filtered list and the site's icon.
   - **Unset,** it is `minimal` under `KILN_CRYPTO_PROFILE=pq_required` and `full` otherwise. Any other value stops boot.
   - **When it applies.** The setting is read when a push is sent, so pushes that are queued or retrying follow it.
-  - **Several sites.** A notification doesn't say which site it is about, and tapping it opens the inbox of the site the device subscribed on. Each site's inbox shows only its own.
+  - **Several sites.** A notification doesn't say which site it is about, and tapping it opens the inbox of the site the device subscribed on. Each site's inbox lists only its own, and [says where else you have unread notifications](#inbox-other-sites).
   - **What still shows.** The push service still sees which server sent the push, to which device and when.
   - **For developers.** `KilnCMS.Push.Payload` decides, and `KilnCMS.Push.Worker` asks it just before encrypting. The service worker reads a new `renotify` key.
   - Upgrading: [the upgrade note](#minimal-push-payloads-upgrade).
+
+<a id="inbox-other-sites"></a>
+
+- **The inbox says when you have unread notifications on your other sites (#3825).** A push reaches all your devices whichever site it is about, and with `KILN_PUSH_PAYLOAD=minimal` it opens the inbox of the site the device subscribed on, which could be empty with no hint where to look. For example, `/editor/inbox` now shows "3 unread on Clinic B", with a link to that site's unread inbox.
+  - **Which sites.** Those you are an editor or admin of now, through a membership of the site. A site you were removed from isn't listed, even if notifications are still stored there. A platform admin is told only about sites they are a member of.
+  - **Without `KILN_CONSOLE_HOST`,** when there are several organizations, the inbox says only that another of your sites has unread notifications, not which or how many. The console then shares an address with the sites, and script that a site's admin adds could read it.
+  - **Only on the inbox.** The bell and its number still count the current site. If Kiln is already open on the device, tapping a push only brings it to the front, so open the inbox yourself.
+  - No migration and no new setting.
 
 <a id="minimal-workflow-mail"></a>
 
@@ -185,6 +205,22 @@ carries the reasoning.
 - **A malware scanner, ahead of file uploads on forms** (part of #2263). `KilnCMS.AntiVirus` sends a file to the operator's ClamAV daemon over TCP or a Unix socket. Nothing in Kiln calls it yet. A file is clean only when all of it was sent and the daemon answered exactly `stream: OK`; not configured, down, slow, busy, over a limit, a cut or unknown answer and a crash all refuse it. One deadline (`CLAMAV_TIMEOUT_MS`, 30 seconds) covers the whole scan, and at most 4 run at once on a node. `CLAMAV_HOST` and `CLAMAV_SOCKET` together are refused, not resolved. Security posture has a new **Malware scanner** line: not applicable until a scanner is set up, then Review when it doesn't answer or its signatures are more than 7 days old. The compose files have an `antivirus` profile, which needs 3 to 4 GB of memory. `clamd` has no password and no encryption, and by default answers `OK` for files it gave up on: keep it on a private network and set the `clamd.conf` options in the environment variables guide.
 
 ## Changed
+
+<a id="toolchain-otp-29-2"></a>
+
+- **The release image runs OTP 29.2.1 and Elixir 1.20.5**, up from 29.1.1 and
+  1.20.4, and CI tests on the same pair. Both carry upstream security fixes;
+  see the [OTP 29.2 notes](https://github.com/erlang/otp/releases/tag/OTP-29.2)
+  and the [Elixir 1.20.5 changelog](https://github.com/elixir-lang/elixir/blob/v1.20.5/CHANGELOG.md).
+  The builder and runner bases move to Debian's trixie-20261218.
+
+  OTP 29.2 can also derive an ML-DSA public key from its 32-byte seed, which
+  29.1.1 could not. Post-quantum signing keys
+  ([#3828](https://github.com/The-Verscienta/kiln_cms/issues/3828)) need that;
+  nothing in Kiln signs with one yet.
+
+  `:httpc` still caps response headers at 10240 bytes in 29.2.1, so the
+  build-time patch for GitHub's release downloads stays.
 
 <a id="crawler-resolver-health"></a>
 
