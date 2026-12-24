@@ -5,6 +5,8 @@ defmodule KilnCMS.Firing.SweepTest do
   use KilnCMS.DataCase, async: false
   use Oban.Testing, repo: KilnCMS.Repo
 
+  import Ecto.Query, only: [from: 2]
+  import ExUnit.CaptureLog
   import KilnCMS.TypedFixtures
 
   alias KilnCMS.CMS
@@ -265,13 +267,127 @@ defmodule KilnCMS.Firing.SweepTest do
       assert_enqueued(worker: KilnCMS.CDN.PurgeWorker, args: %{"org_id" => org})
     end
 
-    test "past its deadline it purges anyway, once", %{org: org} do
+    defp past, do: DateTime.utc_now() |> DateTime.add(-1, :second) |> DateTime.to_iso8601()
+
+    # A watcher as Oban runs it: a stored job, `:executing`, so the unique
+    # check on what it inserts sees the row it would see in production.
+    defp run_watcher(args) do
+      job = Oban.insert!(SweepPurgeWorker.new(args, unique: false))
+
+      {1, _} =
+        KilnCMS.Repo.update_all(
+          from(j in Oban.Job, where: j.id == ^job.id),
+          set: [state: "executing"]
+        )
+
+      result = SweepPurgeWorker.perform(%{job | state: "executing"})
+
+      KilnCMS.Repo.update_all(from(j in Oban.Job, where: j.id == ^job.id),
+        set: [state: "completed"]
+      )
+
+      result
+    end
+
+    defp purges(org), do: all_enqueued(worker: KilnCMS.CDN.PurgeWorker, args: %{"org_id" => org})
+
+    defp clear(worker),
+      do: KilnCMS.Repo.delete_all(from(j in Oban.Job, where: j.worker == ^worker))
+
+    # The sweep's own watcher gone (it is the one the test runs), its fires left.
+    defp sweep_without_watcher do
       Sweep.run(notify: true)
+      clear("KilnCMS.Firing.SweepPurgeWorker")
+    end
+
+    # #3933: fires that finish after the cap get one more purge, once.
+    test "past its deadline it purges anyway, and once more when the fires finish",
+         %{org: org} do
+      sweep_without_watcher()
       assert SweepPurgeWorker.unfinished?(org)
 
-      past = DateTime.utc_now() |> DateTime.add(-1, :second) |> DateTime.to_iso8601()
-      assert :ok = perform_job(SweepPurgeWorker, %{"org_id" => org, "deadline" => past})
-      assert_enqueued(worker: KilnCMS.CDN.PurgeWorker, args: %{"org_id" => org})
+      log =
+        capture_log(fn ->
+          assert :ok = run_watcher(%{"org_id" => org, "deadline" => past()})
+        end)
+
+      assert log =~ "still has fires queued"
+      assert [_one] = purges(org)
+      clear("KilnCMS.CDN.PurgeWorker")
+
+      assert [%{args: %{"org_id" => ^org, "follow_up" => true} = follow_up}] =
+               all_enqueued(worker: SweepPurgeWorker)
+
+      # It has a wait of its own, not the one that just ran out.
+      {:ok, deadline, _} = DateTime.from_iso8601(follow_up["deadline"])
+      assert DateTime.diff(deadline, DateTime.utc_now()) > 3600
+
+      clear("KilnCMS.Firing.SweepPurgeWorker")
+      assert {:snooze, _seconds} = run_watcher(follow_up)
+      assert purges(org) == []
+
+      Oban.drain_queue(queue: :firing, with_recursion: true, with_limit: 1)
+
+      assert :ok = run_watcher(follow_up)
+      assert [_one] = purges(org)
+      refute_enqueued(worker: SweepPurgeWorker)
+    end
+
+    test "a follow-up past its own deadline purges and stops", %{org: org} do
+      sweep_without_watcher()
+
+      log =
+        capture_log(fn ->
+          assert :ok =
+                   run_watcher(%{"org_id" => org, "deadline" => past(), "follow_up" => true})
+        end)
+
+      assert log =~ "and no more"
+      assert [_one] = purges(org)
+      refute_enqueued(worker: SweepPurgeWorker)
+    end
+
+    test "a newer sweep takes over a waiting follow-up, with a first watcher's wait",
+         %{org: org} do
+      sweep_without_watcher()
+
+      capture_log(fn ->
+        assert :ok = run_watcher(%{"org_id" => org, "deadline" => past()})
+      end)
+
+      assert [%{args: %{"follow_up" => true}}] = all_enqueued(worker: SweepPurgeWorker)
+
+      Sweep.run(notify: true)
+
+      assert [%{args: args}] = all_enqueued(worker: SweepPurgeWorker)
+      refute Map.has_key?(args, "follow_up")
+    end
+
+    test "a follow-up leaves a newer sweep's waiting watcher as it is", %{org: org} do
+      # The newer sweep's watcher, waiting while the older one gives up.
+      Sweep.run(notify: true)
+      assert [%{id: id, args: args}] = all_enqueued(worker: SweepPurgeWorker)
+
+      capture_log(fn ->
+        assert :ok = run_watcher(%{"org_id" => org, "deadline" => past()})
+      end)
+
+      assert [%{id: ^id, args: ^args}] = all_enqueued(worker: SweepPurgeWorker)
+    end
+
+    # #3933: the sweep inserts in bulk, which skips the unique check, so a
+    # document with an ordinary fire waiting still gets a fire the purge
+    # waits for.
+    test "a document whose ordinary fire is pending still gets the sweep's own",
+         %{org: org, page: page} do
+      Oban.insert!(FireWorker.new(%{"org_id" => org, "type" => "page", "id" => page.id}))
+
+      Sweep.run(notify: true)
+
+      assert Enum.sort(for job <- all_enqueued(worker: FireWorker), do: job.args["announce"]) ==
+               Enum.sort([nil, "delivery"])
+
+      assert SweepPurgeWorker.unfinished?(org)
     end
 
     test "with no purge URL a notifying sweep queues no purge" do
