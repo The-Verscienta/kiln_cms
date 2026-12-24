@@ -529,6 +529,10 @@ defmodule KilnCMSWeb.RoleExpiryTest do
       assert has_element?(lv, "#{card.(typed)}-card[data-inline-status=dirty]")
       # Someone saved it since: nothing is written over that unseen.
       assert has_element?(lv, "#{card.(moved)}-card[data-inline-status=stale]")
+      # What was typed there still holds its row, so a removal is refused.
+      lv |> element("#custom-field-linked") |> render_hook("ref_remove", %{"id" => moved.id})
+      assert has_element?(lv, "#custom-field-linked-refusal", "This record changed since you")
+      assert has_element?(lv, "#{card.(moved)}-card")
 
       lv |> element("#{card.(typed)}-save") |> render_click()
       saved = CMS.get_page!(typed.id, actor: admin)

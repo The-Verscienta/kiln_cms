@@ -1159,7 +1159,14 @@ defmodule KilnCMSWeb.ContentEditorLive do
   def handle_info({KilnCMSWeb.ContentEditor.ReferencePicker, {:item, at, sub, op, arg}}, socket)
       when is_binary(at) and is_binary(sub) and op in [:put, :remove] do
     value = if op == :put and is_binary(arg), do: arg, else: ""
-    {:noreply, put_item_value(socket, at, sub, :reference, value)}
+
+    if item_value_editable?(socket, at, sub, :reference) do
+      {:noreply, put_item_value(socket, at, sub, :reference, value)}
+    else
+      {name, _segments} = FlexibleItems.parse(at)
+      key = FlexibleItems.dom_key(at) <> "-" <> sub
+      {:noreply, refuse_reference(socket, name, key)}
+    end
   end
 
   def handle_info(
@@ -5999,10 +6006,25 @@ defmodule KilnCMSWeb.ContentEditorLive do
 
     if editable?,
       do: put_custom_field_param(socket, name, if(op == :put, do: arg, else: "")),
-      else: socket
+      else: refuse_reference(socket, name, name)
   end
 
   defp edit_single_reference(socket, _op, _name, _arg), do: socket
+
+  # Nothing was written, so nothing would re-render the picker keyed `key` and
+  # its dropdown would keep the refused option: it is told, and says why
+  # (#4033). One that has left the page hears nothing.
+  defp refuse_reference(socket, name, key) do
+    readable_only? =
+      not socket.assigns.may_write? or name in Map.get(socket.assigns, :read_only_fields, [])
+
+    send_update(KilnCMSWeb.ContentEditor.ReferencePicker,
+      id: "reference-picker-" <> key,
+      refused: if(readable_only?, do: :forbidden, else: :locked)
+    )
+
+    socket
+  end
 
   # Swap `id` with its neighbour; at either end it stays where it is.
   defp move_id(ids, id, dir) do
