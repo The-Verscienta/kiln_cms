@@ -106,7 +106,7 @@ carries the reasoning.
 
 <a id="data-export-custom-role"></a>
 
-- **The personal-data export names the custom role on each site membership (#3033).** Each entry under `site_memberships` in **Export my data** has a new `custom_role`: the role's name, or `null` when the membership has none. The role's description and grants are not included. People still can't read roles; the export reads only the names of the roles on the person's own memberships. See [Access / portability](../data-flows.md#access--portability-gdpr-art-1520).
+- **The personal-data export names the custom role on each site membership (#3033).** Each entry under `site_memberships` in **Export my data** has a new `custom_role`: the role's name, or `null` when the membership has none. The role's description and grants are not included. People still can't read roles; the export reads only the names of the roles on the person's own memberships. See *Access / portability* in [data-flows.md](../data-flows.md).
 
 ## Changed
 
