@@ -15,6 +15,7 @@ defmodule KilnCMSWeb.FormLive do
   alias KilnCMS.Backups.Before
   alias KilnCMS.Backups.Before.Operations
   alias KilnCMS.CMS
+  alias KilnCMS.Forms.Availability
   alias KilnCMS.Forms.Duplicate
   alias KilnCMSWeb.FormBuilderLive
   alias KilnCMSWeb.FormRedirectMessages
@@ -438,7 +439,7 @@ defmodule KilnCMSWeb.FormLive do
                     backup shows none of this: nobody should copy an embed
                     for a form about to disappear. --%>
               <div
-                :if={answers_publicly?(form) and not Map.has_key?(@deleting, form.id)}
+                :if={Availability.answers_publicly?(form) and not Map.has_key?(@deleting, form.id)}
                 id={"form-links-#{form.id}"}
                 class="space-y-2 text-xs text-base-content/70"
               >
@@ -488,7 +489,7 @@ defmodule KilnCMSWeb.FormLive do
                 </p>
               </div>
               <p
-                :if={!answers_publicly?(form) and not Map.has_key?(@deleting, form.id)}
+                :if={!Availability.answers_publicly?(form) and not Map.has_key?(@deleting, form.id)}
                 id={"form-links-#{form.id}"}
                 class="text-xs text-base-content/70"
               >
@@ -503,9 +504,4 @@ defmodule KilnCMSWeb.FormLive do
     </Layouts.console>
     """
   end
-
-  # Whether `/forms/<slug>` answers: an active form, or an inactive one with a
-  # saved closed message (`Form`'s `:closed_by_slug`, #2264).
-  defp answers_publicly?(%{active: true}), do: true
-  defp answers_publicly?(form), do: Map.get(form, :closed_message) not in [nil, ""]
 end

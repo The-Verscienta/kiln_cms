@@ -624,10 +624,10 @@ defmodule KilnCMSWeb.FormBuilderLive do
   # named only when it answers after the save.
   defp saved_message(%{slug: old} = before, %{slug: new} = form) when old != new do
     cond do
-      not answers_publicly?(before) ->
+      not Availability.answers_publicly?(before) ->
         gettext("Saved.")
 
-      answers_publicly?(form) ->
+      Availability.answers_publicly?(form) ->
         gettext(
           "Saved. The form's address is now /forms/%{new}. Links and embed code that use /forms/%{old} no longer work: Kiln does not redirect them.",
           new: new,
@@ -646,11 +646,6 @@ defmodule KilnCMSWeb.FormBuilderLive do
 
   # The form's public page (#2138), on the org's own host like the snippet.
   defp public_url(form, org), do: KilnCMSWeb.Tenant.base_url(org) <> "/forms/" <> form.slug
-
-  # Whether `/forms/<slug>` answers: an active form, or an inactive one with a
-  # saved closed message (`Form`'s `:closed_by_slug`).
-  defp answers_publicly?(%{active: true}), do: true
-  defp answers_publicly?(form), do: Map.get(form, :closed_message) not in [nil, ""]
 
   # Whether a form on this site can ask for human verification (#2249), whose
   # settings decide that (#2505), and whether its provider makes visitors
@@ -2359,7 +2354,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
                   which shows the message (#2264, #3813); any other inactive
                   form says so instead of showing an address that 404s. --%>
             <a
-              :if={answers_publicly?(@form)}
+              :if={Availability.answers_publicly?(@form)}
               id="form-public-url"
               href={public_url(@form, @current_org)}
               target="_blank"
@@ -2370,14 +2365,14 @@ defmodule KilnCMSWeb.FormBuilderLive do
               <span class="sr-only">{gettext("(opens in a new tab)")}</span>
             </a>
             <p
-              :if={!@form.active && answers_publicly?(@form)}
+              :if={!@form.active && Availability.answers_publicly?(@form)}
               id="form-public-closed"
               class="text-xs text-base-content/70"
             >
               {gettext("Inactive: its page shows your message while closed.")}
             </p>
             <p
-              :if={!answers_publicly?(@form)}
+              :if={!Availability.answers_publicly?(@form)}
               id="form-public-url"
               class="text-xs text-base-content/60"
             >
@@ -3683,10 +3678,23 @@ defmodule KilnCMSWeb.FormBuilderLive do
           <section :if={@tab == :embed} class="card card-pad max-w-2xl space-y-2">
             <label class="text-sm font-medium">{gettext("Embed on another site")}</label>
 
-            <p :if={!@form.active} class="text-xs text-warning">
+            <%!-- The saved form, not the draft: an unsaved closed message is
+                 not what the embed shows yet. --%>
+            <p
+              :if={!Availability.answers_publicly?(@form)}
+              id="form-embed-not-found"
+              class="text-xs text-warning"
+            >
               {gettext(
                 "This form is inactive — the embed shows “Form not found” until you activate it."
               )}
+            </p>
+            <p
+              :if={!@form.active && Availability.answers_publicly?(@form)}
+              id="form-embed-closed-message"
+              class="text-xs text-base-content/70"
+            >
+              {gettext("This form is inactive — the embed shows your message while closed.")}
             </p>
 
             <p :if={is_nil(@embed_origins_label)} class="text-xs text-warning">

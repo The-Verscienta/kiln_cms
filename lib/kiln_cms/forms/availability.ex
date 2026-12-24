@@ -60,6 +60,17 @@ defmodule KilnCMS.Forms.Availability do
     do: not is_nil(Map.get(form, :opens_at)) or not is_nil(Map.get(form, :closes_at))
 
   @doc """
+  Whether `/forms/<slug>` and the form's embed answer with the form or its
+  closed message, rather than "Form not found": an active form, or an inactive
+  one with a saved closed message (`KilnCMS.CMS.Form`'s `:closed_by_slug`).
+  The schedule plays no part, so this isn't whether the form is open; that is
+  `status/2`.
+  """
+  @spec answers_publicly?(map()) :: boolean()
+  def answers_publicly?(%{active: true}), do: true
+  def answers_publicly?(form), do: Map.get(form, :closed_message) not in [nil, ""]
+
+  @doc """
   What a visitor reads while `form` is closed: its `closed_message`, or a
   translated default that fits `reason`.
   """
