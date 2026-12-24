@@ -1202,7 +1202,7 @@ see [bot-budgets.md](bot-budgets.md).
   clears it. A lookup whose PTR query was answered and whose forward query
   was not marks even after a canary has found the resolver failing, because
   its own PTR answer counts as the resolver answering (#2840, accepted),
-  unless the lookup was killed at its deadline. That
+  also when the forward query used up the lookup's time (#4013). That
   covers a name that is not a documented crawl host, and any engine's name,
   Google's included, when a slow PTR answer cut the forward query short, as an
   overloaded resolver can. For the next minute every `:silent` mark on the

@@ -26,6 +26,32 @@ defmodule KilnCMS.CrawlerVerificationTest do
 
   doctest KilnCMS.CrawlerVerification.Engines
 
+  # A resolver that takes all the time it is given, then gives up, as
+  # `:inet_res` does when a nameserver stays silent. `:ptr_names` in
+  # `:resolver_opts` answers the PTR query at once; without it the PTR query
+  # is the one that runs out. Reports the time each query was given.
+  defmodule RunsOut do
+    @moduledoc false
+    @behaviour KilnCMS.CrawlerVerification.Resolver
+
+    @impl true
+    def ptr(ip, opts) do
+      case opts[:ptr_names] do
+        nil -> run_out(:ptr, ip, opts)
+        names -> {:ok, names}
+      end
+    end
+
+    @impl true
+    def addresses(host, _family, opts), do: run_out(:addresses, host, opts)
+
+    defp run_out(kind, key, opts) do
+      send(opts[:test], {__MODULE__, kind, key, opts[:timeout]})
+      Process.sleep(opts[:timeout])
+      {:error, :timeout}
+    end
+  end
+
   @lookup [:kiln_cms, :crawler_verification, :lookup]
   @skipped [:kiln_cms, :crawler_verification, :skipped]
   @sighting_unavailable [:kiln_cms, :crawler_verification, :sighting_unavailable]
@@ -673,6 +699,29 @@ defmodule KilnCMS.CrawlerVerificationTest do
 
       assert CrawlerVerification.check(:google, ip, opts) == {:unverified, :skipped}
       assert :ets.lookup(InFlight.table(), ip) == []
+    end
+
+    test "is logged once per node, naming no client (#4013)", %{opts: opts} do
+      CrawlerVerification.reset_warnings()
+      on_exit(&CrawlerVerification.reset_warnings/0)
+      # The failure's message carries a network's key, as Hammer's can.
+      raising = fn _window -> raise ArgumentError, "bad row for 203.0.113.0/24" end
+      exiting = fn _window -> exit(:noproc) end
+      message = "could not charge a lookup to the rate limiter"
+      {first, second} = {v4(), v4()}
+
+      log =
+        capture_log(fn ->
+          for {ip, window_index} <- [{first, raising}, {second, raising}, {first, exiting}] do
+            assert CrawlerVerification.check(:google, ip, [window_index: window_index] ++ opts) ==
+                     {:unverified, :skipped}
+          end
+        end)
+
+      assert length(String.split(log, message)) == 2
+      refute log =~ "203.0.113.0"
+      refute_names_client(log, first)
+      refute_names_client(log, second)
     end
   end
 
@@ -1587,6 +1636,70 @@ defmodule KilnCMS.CrawlerVerificationTest do
 
       assert finish(:google, ip, Keyword.put(opts, :deadline_ms, 200)) == {:unverified, :error}
       assert Stub.calls(:addresses, host) == 1
+      assert InFlight.health(:last_answer_at) == nil
+    end
+
+    # #4013: the resolver's time ends before the kill, so the two never race.
+    # Ten lookups each, since one could end the expected way by chance.
+    test "a forward query that uses all the time left always leaves an answered lookup",
+         %{opts: opts} do
+      host = unique_host("crawl.googlebot.com")
+
+      opts =
+        Keyword.merge(opts,
+          deadline_ms: 400,
+          resolver: RunsOut,
+          resolver_opts: [test: self(), ptr_names: [host]]
+        )
+
+      ips = for _ <- 1..10, do: v4_own_24()
+
+      for ip <- ips do
+        assert CrawlerVerification.check(:google, ip, opts) == {:unverified, :pending}
+      end
+
+      for ip <- ips do
+        assert finish(:google, ip, opts) == {:unverified, :error}
+        assert_receive {RunsOut, :addresses, ^host, given} when given <= 300
+
+        assert {:ok, {:ptr, %{errors: [{^host, :timeout}]}}} =
+                 Cachex.get(CrawlerVerification.cache_name(), ip)
+      end
+
+      assert is_integer(InFlight.health(:last_answer_at))
+    end
+
+    test "a forward query that uses all the time left, but had its full budget, " <>
+           "is the engine's silence",
+         %{opts: opts} do
+      ip = v4()
+      host = unique_host("crawl.googlebot.com")
+
+      opts =
+        Keyword.merge(opts,
+          deadline_ms: 400,
+          query_timeout_ms: 100,
+          resolver: RunsOut,
+          resolver_opts: [test: self(), ptr_names: [host]]
+        )
+
+      assert finish(:google, ip, opts) == {:unverified, :forward_error}
+      assert is_integer(InFlight.health(:last_answer_at))
+    end
+
+    test "a PTR query that uses all the time is not an answer", %{opts: opts} do
+      ip = v4()
+
+      opts =
+        Keyword.merge(opts,
+          deadline_ms: 400,
+          resolver: RunsOut,
+          resolver_opts: [test: self()]
+        )
+
+      assert finish(:google, ip, opts) == {:unverified, :error}
+      assert_receive {RunsOut, :ptr, ^ip, given} when given <= 300
+      assert {:ok, {:error, :timeout}} = Cachex.get(CrawlerVerification.cache_name(), ip)
       assert InFlight.health(:last_answer_at) == nil
     end
 

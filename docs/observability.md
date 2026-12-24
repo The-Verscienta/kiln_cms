@@ -402,12 +402,14 @@ Useful panels:
   when it first saw a DuckDuckBot address outside the list; `postgres` right
   after an upgrade usually means the migration has not run.
 
-Three warnings are also logged, each once per node: the first time the
+Four warnings are also logged, each once per node: the first time the
 concurrency limit turns a lookup away, after 20 lookups in a row got no DNS
 answer (that one names `KILN_CRAWLER_VERIFICATION=false`; an answered PTR query
-ends the run even when the forward query after it fails, unless the lookup hits
-its 3-second deadline, #2840, so a node on which only forward queries fail may
-show it only in `lookup`'s `result` and `reason`), and "Crawler
+ends the run even when the forward query after it fails or runs out of time,
+#2840, #4013, so a node on which only forward queries fail shows it only in
+`lookup`'s `result` and `reason`), "Crawler verification could not charge a
+lookup to the rate limiter ..." the first time the limiter fails while a lookup
+is being charged (#4013; the claim goes unchecked), and "Crawler
 verification could not refund a rate-limit charge ..." if a lookup turned away
 as busy could not give back its lookup-budget charge (#2588; it then keeps the
 charge, and requests are unaffected). The published IP lists (#2586) add three:

@@ -46,8 +46,8 @@ defmodule KilnCMS.CrawlerVerification do
     * `{:unverified, :forward_error}`: the PTR record named a host under the
       engine's domain, and that host's forward query could not get an answer
       (#2588), though it was given at least `:query_timeout_ms` before the
-      deadline. Cached and read like `:error`, but the silence is in the
-      engine's own zone, which the address's owner does not control. A
+      resolver's time ran out. Cached and read like `:error`, but the silence
+      is in the engine's own zone, which the address's owner does not control. A
       forward query left less time by a slow PTR answer is plain `:error`.
       The reason covers any host under the engine's suffixes, unchanged;
       `crawl_host_silence/3` says whether the host is one the vendor
@@ -73,8 +73,11 @@ defmodule KilnCMS.CrawlerVerification do
   One lookup is at most three queries: one PTR query, then a forward query
   (A for an IPv4 client, AAAA for IPv6) for at most two of the first three
   PTR names that fall under any engine's domain. The whole lookup has a
-  deadline (`:deadline_ms`, 3 s); at the deadline it is killed and recorded as
-  a timeout.
+  deadline (`:deadline_ms`, 3 s), and the resolver's own time ends 100 ms
+  before it (#4013), so a lookup that runs out of time ends as the resolver's
+  timeout: a PTR query left unanswered, or an answered one whose forward query
+  was not. A resolver that overruns its time is killed at the deadline, and the
+  whole lookup is recorded as a timeout.
 
   Lookups are single-flight per address (`KilnCMS.CrawlerVerification.InFlight`),
   run at most `:max_concurrency` (16) at a time per node, and are rate limited
@@ -219,8 +222,10 @@ defmodule KilnCMS.CrawlerVerification do
   `KilnCMS.Security.ScannerGuard` (#2588). It is `false` while some lookup got
   an answer within `:health_window_ms` (1 min). An answered PTR query is an
   answer, "no such record" included, whatever became of the forward queries
-  after it (#2840); a lookup killed at its deadline is not, even if only its
-  forward query was still running. With no such answer it starts one
+  after it (#2840), a forward query that used up the lookup's time included
+  (#4013). A lookup killed at its deadline, because its resolver overran the
+  time it was given, is not an answer, even if only its forward query was
+  still running. With no such answer it starts one
   *canary* per window, a PTR query for `:canary_address` (`8.8.8.8`), whose
   reverse zone always answers; and answers what the last canary found,
   `false` until one has. The canary runs on a one-slot supervisor of its own,
@@ -234,8 +239,9 @@ defmodule KilnCMS.CrawlerVerification do
     * `:resolver` (`KilnCMS.CrawlerVerification.InetResolver`)
     * `:query_timeout_ms` (1,000): the wait for one nameserver's reply to one
       attempt; the resolver may try more than one nameserver, always within
-      the deadline
-    * `:deadline_ms` (3,000): the whole lookup
+      the lookup's time
+    * `:deadline_ms` (3,000): the whole lookup; the resolver is given 100 ms
+      less
     * `:verified_ttl_ms`, `:rejected_ttl_ms`, `:error_ttl_ms`
     * `:lookups_per_minute` (600): new lookups per node
     * `:prefix_lookups_per_minute`: new lookups per network, as
@@ -285,15 +291,16 @@ defmodule KilnCMS.CrawlerVerification do
       `:postgres` (Postgres refused the statement: a missing table or grant
       among them) or `:other`.
 
-  Two warnings are logged once per node: the first time the concurrency limit
-  turns a lookup away, and after `:error_warning_after` lookups in a row got no
-  answer (a node with no DNS egress), naming
+  Four warnings are logged once per node: the first time the concurrency limit
+  turns a lookup away; the first time the rate limiter fails while a lookup's
+  caps are charged, so the claim goes unchecked (#4013); the first time a
+  charge cannot be refunded (#2588); and after `:error_warning_after` lookups
+  in a row got no answer (a node with no DNS egress), naming
   `KILN_CRAWLER_VERIFICATION=false`. "Answer" means what it does for
   `resolver_failing?/1`, so a node whose PTR queries work and whose forward
-  queries all fail logs no warning, unless they run its lookups into the
-  deadline; its `:lookup` events show the errors either way. An unanswered first-sighting question is
-  logged at `:error` at most once a minute per node (see "List-only
-  evidence").
+  queries all fail does not log the last one; its `:lookup` events show the
+  errors. An unanswered first-sighting question is logged at `:error` at most
+  once a minute per node (see "List-only evidence").
   """
 
   require Logger
@@ -322,6 +329,11 @@ defmodule KilnCMS.CrawlerVerification do
   # take it over. The lookup always ends at the deadline; this only covers a
   # lookup process that died before releasing.
   @claim_grace_ms 1_000
+
+  # How long before the lookup's deadline the resolver's own time ends (#4013).
+  # Without a gap, the resolver's timeout and the kill race, and the resolver
+  # health signal reads the two differently (ADR 0054).
+  @resolver_margin_ms 100
 
   @defaults [
     enabled: true,
@@ -940,13 +952,26 @@ defmodule KilnCMS.CrawlerVerification do
   # and the address would answer `:pending` until the claim lapsed (#2840).
   # The failure goes on to `guarded_check/3`, which answers `:skipped`. What
   # was charged before it stays charged: a limiter that just raised is not
-  # asked to refund.
+  # asked to refund. Logged once per node (#4013), since every request then
+  # tries again and nothing else would show it.
   defp within_caps_or_release(ip, claim, config) do
     within_caps(ip, config)
   catch
     kind, reason ->
       InFlight.release(claim)
+      warn_caps_failed()
       :erlang.raise(kind, reason, __STACKTRACE__)
+  end
+
+  # Neither the address nor the failure's message is logged: the message can
+  # carry the key, which names a network.
+  defp warn_caps_failed do
+    if InFlight.latch(:caps_failed) do
+      Logger.warning(
+        "Crawler verification could not charge a lookup to the rate limiter (the " <>
+          "limiter failed); new search-engine claims go unchecked until it works again"
+      )
+    end
   end
 
   # A lookup that could not start gives back what it charged (#2588), or a
@@ -1083,19 +1108,19 @@ defmodule KilnCMS.CrawlerVerification do
   end
 
   # The lookup in a process of its own, killed at the deadline. The resolver
-  # is handed the time left and should return on its own; the kill is the
-  # backstop for one that does not. Monitored, not linked: a resolver that
-  # crashes is an error result, not a crash of the caller.
+  # is handed the time left, less a margin, and should return on its own; the
+  # kill is the backstop for one that does not. Monitored, not linked: a
+  # resolver that crashes is an error result, not a crash of the caller.
   defp lookup(ip, config) do
     deadline_ms = config[:deadline_ms]
-    deadline_at = now() + deadline_ms
+    ends_at = now() + deadline_ms - resolver_margin(deadline_ms)
     parent = self()
     ref = make_ref()
 
     {pid, monitor} =
       spawn_monitor(fn ->
         Process.put(:"$callers", [parent | Process.get(:"$callers", [])])
-        send(parent, {ref, resolve(ip, config, deadline_at)})
+        send(parent, {ref, resolve(ip, config, ends_at)})
       end)
 
     receive do
@@ -1120,21 +1145,25 @@ defmodule KilnCMS.CrawlerVerification do
     end
   end
 
+  # At most half of a deadline too short for the whole margin.
+  defp resolver_margin(deadline_ms), do: min(@resolver_margin_ms, div(deadline_ms, 2))
+
   # What is cached for an address: `:no_ptr`, `{:error, reason}`, or
   # `{:ptr, %{names, confirmed, errors, budgeted}}` — the readable PTR names,
   # the ones a forward query confirmed, `{name, reason}` for each forward
   # query that got no answer, and the names among those whose query was given
-  # at least `:query_timeout_ms` before the deadline (#2588). `judge/2` reads it for one engine.
-  defp resolve(ip, config, deadline_at) do
-    case call(config, deadline_at, &config[:resolver].ptr(ip, &1)) do
+  # at least `:query_timeout_ms` before the resolver's time ran out (#2588).
+  # `judge/2` reads it for one engine.
+  defp resolve(ip, config, ends_at) do
+    case call(config, ends_at, &config[:resolver].ptr(ip, &1)) do
       {:ok, []} -> :no_ptr
-      {:ok, names} -> confirm(ip, names, config, deadline_at)
+      {:ok, names} -> confirm(ip, names, config, ends_at)
       {:error, :nxdomain} -> :no_ptr
       {:error, reason} -> {:error, reason}
     end
   end
 
-  defp confirm(ip, raw_names, config, deadline_at) do
+  defp confirm(ip, raw_names, config, ends_at) do
     names =
       raw_names
       |> Enum.take(@max_names)
@@ -1151,7 +1180,7 @@ defmodule KilnCMS.CrawlerVerification do
         if forwarded >= @max_forward or covered?(host, acc.confirmed) do
           {acc, forwarded}
         else
-          {forward(acc, host, ip, config, deadline_at), forwarded + 1}
+          {forward(acc, host, ip, config, ends_at), forwarded + 1}
         end
       end)
 
@@ -1169,11 +1198,11 @@ defmodule KilnCMS.CrawlerVerification do
   # `:query_timeout_ms`: one the PTR answer left less time (or none, so
   # `call/3` never asked) may have failed for want of time, which the
   # address's own reverse zone can arrange by answering late.
-  defp forward(acc, host, ip, config, deadline_at) do
+  defp forward(acc, host, ip, config, ends_at) do
     family = if tuple_size(ip) == 4, do: :inet, else: :inet6
-    full_budget? = deadline_at - now() >= config[:query_timeout_ms]
+    full_budget? = ends_at - now() >= config[:query_timeout_ms]
 
-    case call(config, deadline_at, &config[:resolver].addresses(host, family, &1)) do
+    case call(config, ends_at, &config[:resolver].addresses(host, family, &1)) do
       {:ok, addresses} ->
         if Enum.any?(addresses, &(normalize_ip(&1) == ip)),
           do: %{acc | confirmed: acc.confirmed ++ [host]},
@@ -1192,8 +1221,8 @@ defmodule KilnCMS.CrawlerVerification do
 
   # One resolver call with the time left, or a timeout without calling when
   # none is left.
-  defp call(config, deadline_at, fun) do
-    case deadline_at - now() do
+  defp call(config, ends_at, fun) do
+    case ends_at - now() do
       left when left > 0 ->
         fun.(
           [timeout: left, query_timeout_ms: config[:query_timeout_ms]] ++ config[:resolver_opts]

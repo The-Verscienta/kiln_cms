@@ -15,7 +15,11 @@
   documented crawl hosts (see "Amendment (2026-11-30, #3451)"). Amended
   2026-12-23 by [#2840](https://github.com/The-Verscienta/kiln_cms/issues/2840):
   an answered PTR query is an answer for the resolver-health signal, whatever
-  the forward query did (see "Amendment (2026-12-23, #2840)"). An
+  the forward query did (see "Amendment (2026-12-23, #2840)"). Amended
+  2026-12-24 by [#4013](https://github.com/The-Verscienta/kiln_cms/issues/4013):
+  the resolver's time ends 100 ms before the lookup's deadline, so a lookup
+  that runs out of time always ends the same way (see "Amendment (2026-12-24,
+  #4013)"). An
   unverifiable claim no longer keeps it without limit either
   ([ADR 0095](0095-a-search-engine-claim-nothing-can-prove-counts-toward-the-404-guard-only-on-evidence-a-real-crawler-cannot-produce.md),
   #3450, #3503).
@@ -243,7 +247,8 @@ is in the zone the name belongs to, whoever controls it.
   leaves nothing but a timeout to read. When the time runs out this is close
   to chance: the resolver's own timeout and the kill fall within about a
   millisecond of each other, and a resolver that returns first is read as
-  answered. Both outcomes were "unanswered" before; now they differ.
+  answered. Both outcomes were "unanswered" before; now they differ. *No
+  longer chance since 2026-12-24: see the amendment below.*
 - **What the claim itself is read as does not change.** `check/3` still
   answers `:forward_error` or `:error` as decided above.
 
@@ -274,3 +279,38 @@ the guard count more, not less.
 **Rejected:** keeping the warning on the old rule while the health signal
 takes the new one. One node would then log that DNS is failing while the
 guard treats its resolver as working.
+
+## Amendment (2026-12-24, #4013): the resolver's time ends before the kill
+
+The previous amendment left one outcome close to chance: a lookup whose
+forward query used all the time left ended either as the resolver's own
+timeout (answered) or as the kill (unanswered), about a millisecond apart.
+
+- **The rule.** The resolver's time ends 100 ms before the lookup's deadline:
+  2.9 of the 3 seconds. The margin is fixed, not a setting; a deadline under
+  200 ms gives up half of itself instead. The kill stays, for a resolver that
+  does not return in the time it was given.
+- **The outcome.** A lookup that runs out of time ends as the resolver's
+  timeout, and what that means depends only on the PTR query:
+  - *The PTR query was answered and a forward query ran out:* **answered**.
+    It refreshes the last-answer time and resets the consecutive-errors
+    count. The claim reads as `:forward_error` if the forward query had its
+    full budget and `:error` if it did not, as decided above.
+  - *The PTR query itself ran out:* **unanswered**, and `:error`. No PTR
+    answer came, so nothing vouches for the resolver.
+- **A full budget is measured to the end of the resolver's time,** not to the
+  deadline, because that is the time the forward query really gets. The PTR
+  answer must now arrive within 1.9 seconds, not 2, for a forward silence to
+  be the engine's.
+- **A killed lookup is still unanswered,** but it now means a resolver that
+  overran its time, not a slow zone.
+
+**The costs.** A lookup has 100 ms less for DNS. And where PTR queries are
+answered and every forward query fails, no lookup is killed any more, so the
+warning is never logged there; the `:lookup` telemetry event still shows the
+failure. The previous amendment's other costs, which held for some of the
+lookups that ran out of time, now hold for all of them.
+
+**Rejected:** reading a killed lookup as answered when its PTR query had been.
+The kill would have to recover what the dead process knew, and a resolver that
+overruns its time is not evidence of one that works.
