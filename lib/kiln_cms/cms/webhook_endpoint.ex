@@ -287,15 +287,7 @@ defmodule KilnCMS.CMS.WebhookEndpoint do
 
       # The durable record (#3800), in this transaction: who and
       # which endpoint, never its URL.
-      change {KilnCMS.Security.Changes.Record,
-              type: :webhook_endpoint_changed,
-              target: fn endpoint, _changeset -> {"webhook_endpoint", endpoint.id} end,
-              metadata: fn endpoint, _changeset ->
-                %{
-                  "change" => "removed",
-                  "format" => __MODULE__.format_name(endpoint.format)
-                }
-              end}
+      change KilnCMS.Security.Changes.RecordWebhookEndpointChange
     end
 
     create :create do
@@ -334,15 +326,7 @@ defmodule KilnCMS.CMS.WebhookEndpoint do
 
       # The durable record (#3800), in this transaction: who and
       # which endpoint, never its URL.
-      change {KilnCMS.Security.Changes.Record,
-              type: :webhook_endpoint_changed,
-              target: fn endpoint, _changeset -> {"webhook_endpoint", endpoint.id} end,
-              metadata: fn endpoint, _changeset ->
-                %{
-                  "change" => "created",
-                  "format" => __MODULE__.format_name(endpoint.format)
-                }
-              end}
+      change KilnCMS.Security.Changes.RecordWebhookEndpointChange
     end
 
     update :update do
@@ -370,20 +354,10 @@ defmodule KilnCMS.CMS.WebhookEndpoint do
       # Re-pointed, switched off or unsubscribed from security alerts (#2245).
       change KilnCMS.Security.Changes.NoticeWebhookSilenced
 
-      # The durable record (#3800), in this transaction: only a new
-      # URL, which can send drafts elsewhere. Never the URL, old or new.
-      change {KilnCMS.Security.Changes.Record,
-              type: :webhook_endpoint_changed,
-              when: fn _endpoint, changeset ->
-                Ash.Changeset.changing_attribute?(changeset, :url)
-              end,
-              target: fn endpoint, _changeset -> {"webhook_endpoint", endpoint.id} end,
-              metadata: fn endpoint, _changeset ->
-                %{
-                  "change" => "repointed",
-                  "format" => __MODULE__.format_name(endpoint.format)
-                }
-              end}
+      # The durable record (#3800, #4031), in this transaction: another URL,
+      # switched on or off, or other events, each of which can send drafts
+      # somewhere they did not go. Never the URL, old or new.
+      change KilnCMS.Security.Changes.RecordWebhookEndpointChange
     end
 
     # Replace the signing secret (#2347). The old one stops working at once: no

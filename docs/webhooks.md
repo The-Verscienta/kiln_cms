@@ -197,10 +197,14 @@ need the admin role; `/editor/webhooks` is admin-only.
    URL as it is and change only **Active** or the events. The page says
    "Saved."
 
-Adding an endpoint, changing its URL and deleting it are each recorded in the
-site's **Security log** (`/editor/security-log`) as **Webhook endpoint
-changed**, with who did it and the endpoint's id, never the URL
-([The security log](security-events.md#what-is-recorded)).
+Adding an endpoint, changing its URL, switching it on or off, changing its
+events and deleting it are each recorded in the site's **Security log**
+(`/editor/security-log`) as **Webhook endpoint changed**, with who did it and
+the endpoint's id, never the URL. When its URL starts receiving events that
+carry unpublished content, the entry names them
+([The security log](security-events.md#what-is-recorded)). Kiln switching an
+endpoint off after repeated failures ([Auto-disable](#auto-disable)) is not
+recorded there.
 
 Leaving the field empty does not count as a URL change, so saving an endpoint
 subscribed to security alerts without typing a URL sends no

@@ -467,6 +467,10 @@ defmodule KilnCMS.Accounts.User do
 
       # Audit log (#2241), in the transaction: a raised or lowered role.
       change KilnCMS.Security.Changes.RecordRoleChange
+
+      # And changed field grants (#4031); a write that leaves them alone
+      # records nothing.
+      change KilnCMS.Security.Changes.RecordMemberFieldGrants
     end
 
     # Time-boxed elevation (`KilnCMS.Accounts.RoleGrant`) — "admin until Friday".

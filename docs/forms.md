@@ -507,6 +507,10 @@ So after the rename above, the two earlier entries show their value in that
 box under `string`, and new entries show it under the field's label, with
 `full_name` beside it.
 
+Each **Export CSV** download is in the site's **Security log** as **Form
+entries exported**, with who took it, the form and how many entries it held,
+never what they say ([The security log](security-events.md#what-is-recorded)).
+
 **Export CSV** on the same tab keeps the old keys too. After the current
 fields' columns, in form order, it adds one column per old key the exported
 entries carry, headed with the key and ` (renamed or removed)`, sorted by key,

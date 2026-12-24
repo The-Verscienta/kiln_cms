@@ -353,7 +353,8 @@ the same stale document is exactly what the review exists to question.
 `/editor/governance` carries a **Content health** section: counts across
 `:due_soon` / `:due` / `:overdue` / `:expired`, the ten most urgent records, and
 an **Export CSV** of all of them (`GET /editor/governance/health.csv`,
-admin-only). Most urgent means worst state first (expired, overdue, due, due
+admin-only; each download is in the site's
+[security log](security-events.md#what-is-recorded)). Most urgent means worst state first (expired, overdue, due, due
 soon), then the earliest due date. Within a state, a record with no due date
 (an expiry, which has no review deadline) comes first.
 

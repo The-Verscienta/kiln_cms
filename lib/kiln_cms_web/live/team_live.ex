@@ -137,8 +137,8 @@ defmodule KilnCMSWeb.TeamLive do
            gettext("Their registration on this site is approved, and they are now a member.")
          )}
 
-      {:ok, %{outcome: :kept_legacy_tier, membership: membership}} ->
-        {:noreply, added(socket, membership, kept_legacy_tier_message(membership.role))}
+      {:ok, %{outcome: :kept_legacy_tier, membership: membership} = kept} ->
+        {:noreply, added(socket, membership, kept_message(kept))}
 
       {:ok, %{outcome: :approved_over_rejection, membership: membership}} ->
         {:noreply,
@@ -795,6 +795,15 @@ defmodule KilnCMSWeb.TeamLive do
         )
     end
   end
+
+  # The custom role picked goes with the tier picked, so neither is applied
+  # (#3180).
+  defp kept_message(%{custom_role_dropped?: true, membership: membership}),
+    do:
+      kept_legacy_tier_message(membership.role) <>
+        " " <> gettext("The custom role you picked was not applied.")
+
+  defp kept_message(%{membership: membership}), do: kept_legacy_tier_message(membership.role)
 
   # An account with no membership kept its higher legacy tier rather than take
   # the one picked (#3178). Only a tier above the pick is kept, so never a

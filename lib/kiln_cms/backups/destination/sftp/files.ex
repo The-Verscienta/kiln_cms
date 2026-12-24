@@ -56,8 +56,10 @@ defmodule KilnCMS.Backups.Destination.Sftp.Files do
   its parent's entries by NFC: exactly one entry that reads the same is
   used under its own spelling, so no twin is made beside it; none leaves
   the stored spelling, for `ensure_dir/3` to create; more than one is a
-  permanent error, since the app can't tell which is meant. Once a folder
-  is missing, nothing below it is looked up.
+  permanent error, since the app can't tell which is meant. So is a parent
+  the account can't list (#3766): another spelling may be there unseen, and
+  creating the stored one would make its twin. Once a folder is missing,
+  nothing below it is looked up.
 
   Every call resolves the base this way before it builds a path, so a
   listing, a read and a delete find what a send wrote.
@@ -89,7 +91,7 @@ defmodule KilnCMS.Backups.Destination.Sftp.Files do
   # below it are left as stored, for `ensure_dir/3` to create.
   defp look_up(session, parent, [segment | rest] = segments, acc) do
     with false <- ascii?(segment),
-         {:ok, names} <- parent_names(session, parent),
+         {:ok, names} <- parent_names(session, parent, segment),
          {:ok, spelling} <- spelling(names, segment) do
       resolve(session, parent <> "/" <> spelling, rest, [spelling | acc])
     else
@@ -106,15 +108,36 @@ defmodule KilnCMS.Backups.Destination.Sftp.Files do
     end
   end
 
-  # A parent that can't be listed (permission denied on a NAS's volume
-  # root, say) is no other spelling found.
-  defp parent_names(session, parent) do
+  # Never "no other spelling" when the parent can't be listed (a NAS's
+  # volume root often can't be): that it isn't there under the stored one is
+  # all that is known. A dropped connection stays worth retrying.
+  defp parent_names(session, parent, segment) do
     dir = if parent == "", do: "/", else: parent
 
     case Session.sftp(session, :list_dir, [String.to_charlist(dir)]) do
-      {:ok, names} -> {:ok, Enum.map(names, &to_string/1)}
-      {:error, _reason} -> :unlisted
+      {:ok, names} ->
+        {:ok, Enum.map(names, &to_string/1)}
+
+      {:error, reason} when reason in [:permission_denied, :op_unsupported] ->
+        {:error, {:permanent, unlisted(segment)}}
+
+      # What some servers answer for a permission too: said the same, but
+      # as any other `FAILURE` on a read, retried.
+      {:error, :failure} ->
+        {:error, unlisted(segment)}
+
+      {:error, reason} ->
+        {:error, Errors.op(:read, "looking for the folder #{inspect(segment)}", reason)}
     end
+  end
+
+  # Access first: creating a folder that is there in another spelling is the
+  # twin this refuses to make.
+  defp unlisted(segment) do
+    "the server has no folder #{inspect(segment)} spelled as Kiln stores it, and the account " <>
+      "can't list the folder it belongs in, where one that looks the same may exist in " <>
+      "another Unicode form; let the account list that folder, or, only if there is none, " <>
+      "create it"
   end
 
   @doc """
@@ -416,9 +439,33 @@ defmodule KilnCMS.Backups.Destination.Sftp.Files do
   """
   @spec delete(Session.t(), String.t(), String.t()) :: :ok | {:error, term()}
   def delete(session, path, what) do
+    with :gone <- delete_or_gone(session, path, what), do: :ok
+  end
+
+  @doc """
+  Removes the backup file `name` in `subdir`, as `delete/3` does, but one
+  already gone is `:ok` only while `subdir` is still a folder on the server
+  (#4041). When the base folder was renamed or its volume unmounted, every
+  path under it answers "no such file": that is no proof the file was
+  deleted, and retention must not record it as pruned.
+  """
+  @spec delete_in(Session.t(), Target.t(), String.t(), String.t()) :: :ok | {:error, term()}
+  def delete_in(session, target, subdir, name) do
+    what = "#{subdir}/#{name}"
+
+    with :ok <- subdir_not_linked(session, target, subdir),
+         :gone <- delete_or_gone(session, Target.file(target, subdir, name), what),
+         do: subdir_present(session, target, subdir, what)
+  end
+
+  defp delete_or_gone(session, path, what) do
     case lstat(session, path, what) do
       {:ok, %File.Stat{type: :regular}} ->
-        remove(session, path, what)
+        case Session.sftp(session, :delete, [String.to_charlist(path)]) do
+          :ok -> :ok
+          {:error, reason} when reason in [:no_such_file, :no_such_path] -> :gone
+          {:error, reason} -> {:error, Errors.op(:change, "deleting #{what}", reason)}
+        end
 
       {:ok, %File.Stat{type: :symlink}} ->
         {:error, link(what)}
@@ -427,12 +474,30 @@ defmodule KilnCMS.Backups.Destination.Sftp.Files do
         {:error, "#{what} on the server is not a regular file; it was left alone"}
 
       :absent ->
-        :ok
+        :gone
 
       {:error, _reason} = error ->
         error
     end
   end
+
+  # Checked after the file answered "gone", so a folder that vanished
+  # between the two is caught.
+  defp subdir_present(session, target, subdir, what) do
+    case lstat(session, Target.dir(target, subdir), subdir) do
+      {:ok, %File.Stat{type: :directory}} -> :ok
+      {:ok, %File.Stat{type: :symlink}} -> {:error, link(subdir)}
+      {:error, _reason} = error -> error
+      _absent_or_not_a_folder -> {:error, folder_gone(subdir, what)}
+    end
+  end
+
+  @doc "Why a file that answers \"gone\" is not counted as deleted: its folder is gone too."
+  @spec folder_gone(String.t(), String.t()) :: String.t()
+  def folder_gone(subdir, what),
+    do:
+      "the #{subdir} folder is no longer on the server (renamed, or its volume unmounted?), " <>
+        "so #{what} was not counted as deleted"
 
   @doc "Removes `path` with no check: a path this call made itself."
   @spec remove(Session.t(), String.t(), String.t()) :: :ok | {:error, term()}

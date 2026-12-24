@@ -1105,9 +1105,11 @@ defmodule KilnCMSWeb.OpenApi do
               "cache, so behind a load balancer repeat the call until every node has " <>
               "answered. Floored at one forced check a minute per node, shared with " <>
               "System's **Check plugins now**. Needs a bearer JWT or a `read_write` API " <>
-              "key of a platform administrator (not a `read` or `draft_write` key), and " <>
-              "is refused while the console shares an origin with several organizations' " <>
-              "sites (set `KILN_CONSOLE_HOST`). Behind the host site's admin allowlist. " <>
+              "key of a platform administrator (not a `read` or `draft_write` key). " <>
+              "Behind the host site's admin allowlist. To see whether the check has ended " <>
+              "on a node that already had an answer, compare `checked_at` with the one " <>
+              "before: a later one is a new answer, but an unchanged one proves nothing, " <>
+              "since it is the older of the hex.pm and notices-feed fetch times. " <>
               "`state` is an open set: treat a value you do not know like `started`. " <>
               "Every answer is `Cache-Control: private, no-store`.",
           security: [%{"apiKeyAuth" => []}, %{"bearerAuth" => []}],
@@ -1124,15 +1126,16 @@ defmodule KilnCMSWeb.OpenApi do
               ),
             403 =>
               error_response(
-                "Not a platform administrator, a `read` or `draft_write` key, or the console " <>
-                  "shares an origin (`forbidden`); or an address outside the site's admin " <>
-                  "allowlist (`network_not_allowed`)"
+                "Not a platform administrator, or a `read` or `draft_write` key " <>
+                  "(`forbidden`); or an address outside the site's admin allowlist " <>
+                  "(`network_not_allowed`)"
               ),
             429 => error_response("`api` bucket spent — see `Retry-After`"),
             503 =>
               error_response(
                 "`temporarily_unavailable`: the site's admin allowlist could not be read " <>
-                  "(`Retry-After: 30`)"
+                  "(`Retry-After: 30`), or the node had no free task to run a check in and " <>
+                  "none is running (`Retry-After: 5`); nothing was started"
               )
           }
         }

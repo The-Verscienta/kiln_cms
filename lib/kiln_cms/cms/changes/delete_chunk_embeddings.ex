@@ -1,6 +1,6 @@
 defmodule KilnCMS.CMS.Changes.DeleteChunkEmbeddings do
   @moduledoc """
-  On a hard `:purge`, deletes the document's chunk embeddings (#1940,
+  On a hard delete (`:purge`, `:purge_expired`), deletes the document's chunk embeddings (#1940,
   `KilnCMS.Search.DocumentChunkEmbedding`) — the cascade a foreign key would
   give them if one could point into every content table at once.
 

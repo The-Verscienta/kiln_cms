@@ -118,7 +118,8 @@ defmodule KilnCMS.Security.InstanceEvent do
     backup_destination_changed: ~w(changed name kind enabled prune secrets_changed),
     backup_destination_deleted: ~w(name kind enabled),
     # `node`: the node the Test ran on (a Local destination is that node's disk).
-    backup_destination_tested: ~w(name kind ok node),
+    # `fingerprint`: the host key a passing SFTP Test verified (#3768).
+    backup_destination_tested: ~w(name kind ok node fingerprint),
     # `adopted` / `removed`: backup-directory ids, comma-joined, or "none".
     backup_destination_adoptions_changed: ~w(name kind adopted removed),
     backup_destination_host_key_trusted:

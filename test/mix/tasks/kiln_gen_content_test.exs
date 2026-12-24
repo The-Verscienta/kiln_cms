@@ -22,6 +22,9 @@ defmodule Mix.Tasks.Kiln.Gen.ContentTest do
       assert :publish_product in names
       assert :restore_product_version in names
       assert :purge_product in names
+      # The nightly triggers' own actions (#3132).
+      assert :purge_expired_product in names
+      assert :sweep_untitled_product in names
       # No `:published` read unless requested.
       refute :list_published_products in names
     end

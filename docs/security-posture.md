@@ -175,9 +175,8 @@ own cache. To fill it from the script, call
 (#3136) first: it starts a check on the server that answers and replies at
 once, and the script then polls the `GET` on that server until `state` is
 no longer `not_checked`, for up to 90 seconds. Behind a load balancer, repeat
-the `POST` so every server fills its own. It is refused to a `read` key, and
-to every account while the console shares an origin with several
-organizations' sites (`KILN_CONSOLE_HOST` unset). Opening System or this
+the `POST` so every server fills its own. It is refused to a `read` key.
+Opening System or this
 page, or a platform administrator's call to
 [`GET /api/security/posture`](#monitor-the-posture-from-a-script), also
 fills that server's cache, a `read` key's call included.
