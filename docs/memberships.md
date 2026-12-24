@@ -461,6 +461,14 @@ from undoing a later change.
 
 Not covered by the sweeper:
 
+- An event whose `status` or `provider` a newer release of Kiln wrote, met after
+  a rollback (#3508). It isn't applied, re-enqueued or given up on, so
+  `gave_up_at` stays empty. The server logs
+  `billing webhook evt_…: not applied, …is not known to this release` for each
+  attempt of its job, and a redelivery of an event in an unknown status gets a
+  `500`. Go back to the newer release. Its sweeper picks up an event that is still
+  `received` or `failed`; resend one in any other status from the provider's
+  dashboard if its job has used its attempts.
 - A membership with no ordering stamp (`last_provider_event_at`, set by every
   event applied since 1.12) has nothing to order a redriven event against.
   Within the 3 days, a redriven event older than a change made since can
@@ -700,7 +708,8 @@ once they are older than the retention period (#3303):
   that were received more than `KILN_BILLING_WEBHOOK_EVENT_RETENTION_DAYS`
   days ago (30 by default, at least 7).
 - **What is kept:** an event that is still `received`, `processing` or
-  `failed`, and one the sweeper gave up on, whatever its age. Each is the
+  `failed`, one the sweeper gave up on, and one in a status this release
+  doesn't know, whatever its age. Each is the
   record of an event that was never applied, so it stays until an operator
   resolves it ([The webhook sweeper](#the-webhook-sweeper)). Once a resend
   settles it, it is deleted with the rest when it is past the period.

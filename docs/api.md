@@ -3546,6 +3546,7 @@ workflow routes included, and on `POST /gql`.
 | The same key and the same request, after the first finished | The stored response, byte for byte, with `idempotency-replayed: true`. Nothing runs again |
 | The same key with a different request | `422 idempotency_key_reused` |
 | The same key while the first request is still running | `409 idempotency_request_in_progress`, with `retry-after: 1` |
+| The same key, when a newer release stored a result this one can't read (after a rollback, or during a rolling deploy) | `409 idempotency_request_in_progress`, with `retry-after: 60`. The request isn't run again; the answer stays the same until the key is pruned or the newer release is back |
 | A key that is empty, longer than 255 characters, or not printable ASCII | `400 idempotency_key_invalid` |
 
 - **"The same request"** means the same method, path, query string and body.
@@ -3553,7 +3554,8 @@ workflow routes included, and on `POST /gql`.
   with different key order or whitespace still matches.
 - **Keys are scoped to the authenticated user.** Two callers can't replay, or
   collide with, each other's keys. Anonymous requests ignore the header.
-- **Kept for 24 hours**, then pruned. A key reused after that runs as new.
+- **Kept for 24 hours**, then pruned. A key reused after that runs as new, and
+  is kept for another 24 hours from then.
 - **What is stored:** every 2xx, and the 4xx that describe the request itself
   (validation errors, 404, 412). A 401 or 403 is not stored, so fixing a
   credential and retrying with the same key works; neither are 409, 429, any

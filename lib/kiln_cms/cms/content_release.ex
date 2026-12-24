@@ -91,6 +91,38 @@ defmodule KilnCMS.CMS.ContentRelease do
   # never ship with it. `KilnCMS.CMS.StrandedReleaseItemSweep` frees those.
   @closed_states [:published, :rolled_back, :archived]
 
+  # Every state, for the declared `state` attribute: `AshStateMachine` refuses to
+  # compile when this is not exactly the states its transitions name.
+  @states [
+    :open,
+    :scheduled,
+    :publishing,
+    :published,
+    :failed,
+    :rolling_back,
+    :rolled_back,
+    :archived
+  ]
+
+  # Not mid-flight. `published_at` rules out the ones that shipped.
+  @deletable_states @states -- [:publishing, :rolling_back]
+
+  # From which an editor who is no admin may archive or delete: composing, and
+  # not an admin's scheduled plan.
+  @editor_closable_states [:open, :failed]
+
+  @doc """
+  Every state this release knows. A row in any other (a newer release wrote it,
+  #3508) loads its `state` as a `KilnCMS.Types.UnknownAtom`; nothing schedules,
+  ships, rolls back, archives or deletes it.
+  """
+  @spec states() :: [atom()]
+  def states, do: @states
+
+  @doc "States from which a release that never shipped may be deleted."
+  @spec deletable_states() :: [atom()]
+  def deletable_states, do: @deletable_states
+
   @doc "States in which a release's items still reserve their content records."
   @spec pending_states() :: [atom()]
   def pending_states, do: @pending_states
@@ -109,6 +141,15 @@ defmodule KilnCMS.CMS.ContentRelease do
   """
   @spec going_live_states() :: [atom()]
   def going_live_states, do: @going_live_states
+
+  @doc """
+  The states this release knows in which a release is NOT set to go live by
+  itself: every state but `going_live_states/0`. A guard that protects a record
+  about to go live excludes these rather than naming the others, so a state a
+  newer release wrote (#3508) counts as going live.
+  """
+  @spec not_going_live_states() :: [atom()]
+  def not_going_live_states, do: @states -- @going_live_states
 
   @doc "States in which a release's item list can still be edited."
   @spec editable_states() :: [atom()]
@@ -156,11 +197,7 @@ defmodule KilnCMS.CMS.ContentRelease do
 
   admin do
     resource_group :content
-    # `:state` is deliberately absent: AshStateMachine adds that attribute in a
-    # transformer that AshAdmin's table-column validator does not see, so naming
-    # it here fails a CLEAN compile while passing an incremental one. The content
-    # resources' own `table_columns` leave it out for the same reason.
-    table_columns [:name, :scheduled_at, :published_at, :inserted_at]
+    table_columns [:name, :state, :scheduled_at, :published_at, :inserted_at]
   end
 
   state_machine do
@@ -489,7 +526,7 @@ defmodule KilnCMS.CMS.ContentRelease do
       # `ReleaseDeletable` judges the struct; this judges the row (#2745). A
       # page loaded while the release was open must not delete it once a worker
       # has claimed or shipped it — its items are rollback's only record.
-      change filter(expr(state not in [:publishing, :rolling_back] and is_nil(published_at)))
+      change filter(expr(state in ^@deletable_states and is_nil(published_at)))
       change KilnCMS.CMS.Changes.BroadcastCalendar
     end
 
@@ -504,6 +541,12 @@ defmodule KilnCMS.CMS.ContentRelease do
       argument :state, :atom, allow_nil?: false
 
       filter expr(state == ^arg(:state))
+      prepare build(sort: [inserted_at: :desc])
+    end
+
+    read :in_unknown_state do
+      description "Releases in a state this release of Kiln does not know (#3508), newest first."
+      filter expr(state not in ^@states)
       prepare build(sort: [inserted_at: :desc])
     end
 
@@ -584,7 +627,7 @@ defmodule KilnCMS.CMS.ContentRelease do
     policy action(:archive) do
       forbid_unless KilnCMS.CMS.Checks.OrgEditor
       authorize_if KilnCMS.CMS.Checks.OrgAdmin
-      authorize_if expr(is_nil(published_at) and state != :scheduled)
+      authorize_if expr(is_nil(published_at) and state in ^@editor_closable_states)
     end
 
     # Same shape for delete: `ReleaseDeletable` already refuses anything that
@@ -593,7 +636,7 @@ defmodule KilnCMS.CMS.ContentRelease do
     policy action_type(:destroy) do
       forbid_unless KilnCMS.CMS.Checks.OrgEditor
       authorize_if KilnCMS.CMS.Checks.OrgAdmin
-      authorize_if expr(state != :scheduled)
+      authorize_if expr(state in ^(@editor_closable_states ++ [:archived]))
     end
   end
 
@@ -668,6 +711,15 @@ defmodule KilnCMS.CMS.ContentRelease do
     end
 
     timestamps()
+
+    # Declared rather than left to `AshStateMachine`, to make it a `KnownAtom`
+    # (#3508). Last, where that put it, so the API's field order holds.
+    attribute :state, KilnCMS.Types.KnownAtom do
+      allow_nil? false
+      default :open
+      public? true
+      constraints one_of: @states
+    end
   end
 
   relationships do

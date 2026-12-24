@@ -1132,7 +1132,7 @@ as `KnownAtom`; an unknown value reads as `:failures`),
 below) and `Backups.OperationHold.operation`, `status` and `components`
 (#2228, new as `KnownAtom`; `components` is a `{:array, KnownAtom}`, and an
 unknown `status` still holds the backup, below) are already `KnownAtom`.
-So are eleven columns of AshOban-triggered resources (#3508, below), and
+So are sixteen columns of AshOban-triggered resources (#3508, below), and
 six settings of a custom field, `FieldDefinition.width`, `format`,
 `on_target_delete`, `schema_org_property`, `localization` and
 `default_source` (#3890, below).
@@ -1206,28 +1206,47 @@ so far:
 | `WebhookDelivery.status` | is not sent (its job retries), pruned, scrubbed or offered for redelivery. **Webhooks** and the governance trail show the stored text. |
 | `Federation.Delivery.activity_type` | is delivered as stored. |
 | `Federation.Delivery.state` | is not sent (its job retries). |
+| `Billing.WebhookEvent.status` and `provider` | is not applied (its job retries), and the sweeper neither re-enqueues it nor gives up on it. A redelivery that finds an unknown status is answered `500`, not acknowledged. An unknown status is never purged; an unknown provider doesn't stop the purge of a settled event. |
+| `IdempotentRequest.status` | is neither run again nor replayed: a retry with the key gets a `409` until the hourly prune deletes the row. |
+| `ContentRelease.state` | is not scheduled, shipped, rolled back, archived or deleted, and its items can't be edited. They keep holding their records. **Releases** lists it under **Planned** with the stored text. An `/mcp` edit of a record it holds is refused, since it may be about to go live. |
+| `expiry_action` of every content type | acts as `:flag`: nothing takes the record down when `unpublish_at` passes, and its health is `:expired`. The content list and the editor show the stored text; the calendar plots it as an expiry. |
 | `User.nav_preset` | gets the full sidebar, as `:everything` does. |
 | `User.status_marks` | gets status marks in words, as `:words` does. |
 
 - **A held job doesn't wait forever.** It retries on its usual schedule: five
   attempts for form mail (about 81 minutes) and for most webhook deliveries
   (about two minutes), about a day for a retraction, twelve attempts for a
-  federation delivery. During a rolling deploy, a node that knows the value
-  can take it until then. Once the attempts run out, nothing is sent. The row
-  stays as it was, and rolling forward doesn't queue the job again.
-- **A trigger that goes by age alone still runs.** The nightly deletes of
-  referrer buckets and propagation records read none of these columns, and
-  the retention they enforce holds for any value. The end of an expired
-  temporary role goes by its date too: an unknown sidebar preference must not
-  leave a role in place.
+  federation delivery, eight for a payment event (about 15 hours). A content
+  release's job is put back for ten minutes, then fails. During a rolling
+  deploy, a node that knows the value can take it until then. Once the attempts
+  run out, nothing is sent. The row stays as it was, and rolling forward doesn't
+  queue the job again, with one exception: the newer release's sweeper picks up
+  a payment event that is still `received` or `failed`
+  ([The webhook sweeper](memberships.md#the-webhook-sweeper)).
+- **A trigger that goes by age alone still runs.** The deletes of referrer
+  buckets, propagation records and idempotency keys read none of these
+  columns, and the retention they enforce holds for any value. A scheduled
+  publish goes by its own date, whatever the `expiry_action`. The end of an
+  expired temporary role goes by its date too: an unknown sidebar preference
+  must not leave a role in place.
 - **A delivery with an unknown status outlives the webhook log's 30 days**,
   payload included, because it may be a failed retraction, or something else
   its release keeps. A release that knows the status decides when it goes.
 - **An entry limit can be exceeded** by the entries this release doesn't
   count. A form that was full may take entries again.
-- **The APIs don't change.** None of these columns is in the JSON:API or
-  GraphQL schema. The CSV export of a form's entries and the governance
-  trail's exports give the stored text.
+- **Content past its date stays public** when its `expiry_action` is unknown.
+  After a rollback, look for published records past their `unpublish_at` and
+  take down by hand any that must not be read.
+- **One of these tables also has a database check.** `billing_webhook_events`
+  refuses a status or provider that isn't in its `CHECK` constraints, so a
+  release that adds one needs a migration that widens the constraint, too. A
+  rollback leaves the wider constraint in place.
+- **The API schemas don't change.** `expiry_action` (JSON:API, GraphQL and MCP)
+  and a release's `state` (JSON:API) answer the stored text, which is outside
+  the documented list. A write that names it is refused; a filter that
+  names it matches the stored text. None of the other columns is in the
+  JSON:API or GraphQL schema. The CSV export of a form's entries and the
+  governance trail's exports give the stored text.
 
 **A column that decides what may be deleted** needs every reader to treat an
 `UnknownAtom` as "not mine, leave it". `Backups.Run.origin` is the example

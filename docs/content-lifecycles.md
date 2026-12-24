@@ -53,6 +53,10 @@ There is no separate `expires_at`. `unpublish_at` is the expiry timestamp, and
   `:expired` from then on. For content that must not silently vanish from a live
   site but does need a human told its stated shelf life has run out.
 
+An action a newer release wrote, met after a rollback, acts as `:flag` (#3508):
+the record stays published and reads `:expired`. The content list and the
+editor show the stored name, and the calendar plots it as an expiry. Take the page down by hand if it must not be read past its date.
+
 The first two run as AshOban triggers on the same minute cron as scheduled
 publishing, partitioned in SQL by `expiry_action` so neither can pick up the
 other's rows — or a `:flag` row, which belongs to neither. `:flag` needs no

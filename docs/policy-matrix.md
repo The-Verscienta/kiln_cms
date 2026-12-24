@@ -444,7 +444,8 @@ read is `:published`, whoever the actor is, admins included. The same
 validation, on `create` and `update`, refuses an `/mcp` write that sets,
 moves or clears `scheduled_at`, and refuses an `/mcp` `update` of a row that
 has a `scheduled_at` or is pending in a content release that is `:scheduled`
-or `:publishing` (`KilnCMS.CMS.Checks.LiveOrScheduled.live_scheduled_or_released?/2`;
+or `:publishing`, or in a state this release of Kiln does not know
+(`KilnCMS.CMS.Checks.LiveOrScheduled.live_scheduled_or_released?/2`;
 a `:failed` release does not count). Being a validation, the `OrgAdmin` rule
 does not skip it. The MCP tools
 `save_page_working_copy`, `save_post_working_copy` and
