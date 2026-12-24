@@ -126,6 +126,15 @@ Every summary line below that was shortened links to its own entry there.
 - **A held video or audio upload survives a storage outage.**
   With `KILN_AV_STRIP_MODE=deferred`, one whose metadata strip failed because storage was away was deleted after 24 hours. It now waits and is tried again.
   ([#3990](https://github.com/The-Verscienta/kiln_cms/issues/3990) · [long form](docs/changelog/unreleased.md#held-uploads-survive-storage-outage))
+- **Screen readers announce a console field's help text with the field.**
+  The text was on the page, but not linked to its field.
+  ([#3804](https://github.com/The-Verscienta/kiln_cms/issues/3804) · [long form](docs/changelog/unreleased.md#input-hints-announced))
+- **Checkboxes show their help text.**
+  A boolean block field's description now appears in the editor.
+  ([#4022](https://github.com/The-Verscienta/kiln_cms/issues/4022) · [long form](docs/changelog/unreleased.md#checkbox-hints))
+- **The content editor no longer scrolls sideways on a phone.**
+  The inspector's tabs set a minimum width for the whole page.
+  ([#3935](https://github.com/The-Verscienta/kiln_cms/issues/3935) · [long form](docs/changelog/unreleased.md#editor-phone-width))
 
 ## [1.18.1] - 2026-12-23
 

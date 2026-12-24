@@ -119,3 +119,15 @@ carries the reasoning.
   - **Staging.** A scrubbed clone drops its held uploads without touching their files.
   - **Rolling back.** Earlier releases delete every held upload past the maximum age. If uploads are waiting, set `KILN_MEDIA_QUARANTINE_REAPER_CRON=false` before you roll back.
   - No migration and no new setting.
+
+<a id="input-hints-announced"></a>
+
+- **Screen readers announce a field's help text (#3804).** The console's shared `<.input>` showed its `hint` under the field without linking the two, so a screen reader didn't read it with the field. The control now names the hint, any `aria-describedby` its caller passes, and its errors, in that order. Before, a caller's own `aria-describedby` was lost whenever the field had errors. The hint's id is the field's id plus `-hint`. An input without an id shows its hint but can't be linked to it.
+
+<a id="checkbox-hints"></a>
+
+- **Checkboxes show their help text (#4022).** `<.input type="checkbox">` ignored `hint`, so an editor never saw the description of a boolean block field, such as "Also ask for a name." on the newsletter sign-up block. It now shows under the checkbox and is linked to it. Overlays and plugins that describe a boolean block field will see that text appear.
+
+<a id="editor-phone-width"></a>
+
+- **The content editor no longer scrolls sideways on a phone (#3935).** Below the desktop breakpoint, the inspector's Preview, Settings and History tabs set a minimum width for the whole editor, so with a wider font the page was wider than a 375px screen. The columns now keep to the screen's width, the tabs wrap when they don't fit, and a long unbroken title wraps in the preview.
