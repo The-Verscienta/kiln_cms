@@ -30,6 +30,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
   alias KilnCMS.Forms.EmbedPolicy
   alias KilnCMS.Forms.FieldOrder
   alias KilnCMS.Forms.Logic
+  alias KilnCMS.Forms.NotificationContents
   alias KilnCMS.Forms.Redirect
   alias KilnCMS.Forms.Retention
   alias KilnCMS.Forms.RetentionWorker
@@ -67,6 +68,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
     "closed_message" => :general,
     "retention_days" => :general,
     "notify_email" => :notifications,
+    "notify_contents" => :notifications,
     "success_message" => :confirmations,
     "redirect_url" => :confirmations,
     "autoresponder_enabled" => :confirmations,
@@ -101,7 +103,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
   }
 
   @impl true
-  def mount(%{"id" => id}, _session, socket) do
+  def mount(%{"id" => id} = params, _session, socket) do
     actor = socket.assigns.current_user
 
     case CMS.get_form(id, actor: actor, tenant: socket.assigns.current_org) do
@@ -114,6 +116,8 @@ defmodule KilnCMSWeb.FormBuilderLive do
          |> assign(:tab, :fields)
          |> select_field(nil)
          |> assign(:submissions, [])
+         # Opened on Entries by a link, before the socket has loaded them.
+         |> assign(:entries_pending, false)
          # The entries `max_entries` counts (#2264), read with the Entries tab
          # when the form has a limit; nil otherwise.
          |> assign(:accepted_count, nil)
@@ -154,13 +158,29 @@ defmodule KilnCMSWeb.FormBuilderLive do
          |> assign_challenge()
          |> assign_embed_policy(form)
          |> assign_redirect_status(form)
-         |> reload_fields()}
+         |> reload_fields()
+         |> open_tab(params["tab"])}
 
       {:error, _error} ->
         {:ok,
          socket
          |> put_flash(:error, gettext("That form doesn't exist."))
          |> push_navigate(to: ~p"/editor/forms")}
+    end
+  end
+
+  # `?tab=entries`: a notification mail without the answers links here
+  # (#3826). Entries are loaded only once the socket is connected, so the
+  # page's first HTML, which a browser may keep on disk, never holds what
+  # visitors submitted.
+  defp open_tab(socket, tab) do
+    case Map.get(@tabs, tab, :fields) do
+      :entries ->
+        socket = socket |> assign(:tab, :entries) |> assign(:entries_pending, true)
+        if connected?(socket), do: reload_submissions(socket), else: socket
+
+      tab ->
+        assign(socket, :tab, tab)
     end
   end
 
@@ -780,6 +800,13 @@ defmodule KilnCMSWeb.FormBuilderLive do
   defp stored_value(form, "active"), do: to_string(form.active)
   defp stored_value(form, "challenge"), do: to_string(form.challenge)
   defp stored_value(form, "autoresponder_enabled"), do: to_string(form.autoresponder_enabled)
+
+  # A choice a later release stored shows as "omit", which is how this release
+  # treats it, so saving the tab stores `:omit` in its place: the answers stay
+  # out of the mail either way.
+  defp stored_value(form, "notify_contents"),
+    do: form |> NotificationContents.choice() |> to_string()
+
   defp stored_value(form, "embed_mode"), do: embed_mode(form)
   defp stored_value(form, "embed_origins"), do: embed_origins_value(form)
   defp stored_value(form, "opens_at"), do: local_input(form.opens_at, DateLimits.time_zone(form))
@@ -863,6 +890,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
   defp draft_label("closed_message"), do: gettext("Message while closed")
   defp draft_label("retention_days"), do: gettext("Keep entries")
   defp draft_label("notify_email"), do: gettext("Notify email")
+  defp draft_label("notify_contents"), do: gettext("What the email contains")
   defp draft_label("success_message"), do: gettext("Success message")
   defp draft_label("redirect_url"), do: gettext("Redirect after submission (optional)")
   defp draft_label("autoresponder_enabled"), do: gettext("Email the submitter a confirmation")
@@ -1349,6 +1377,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
 
     socket
     |> assign(:submissions, submissions)
+    |> assign(:entries_pending, false)
     |> assign(:accepted_count, accepted_count(socket))
     |> assign(:held_wrong_host, held_wrong_host(socket))
   end
@@ -1927,6 +1956,36 @@ defmodule KilnCMSWeb.FormBuilderLive do
       labels: field_labels()
     )
   end
+
+  defp notify_contents_options do
+    default =
+      if NotificationContents.include_by_default?(),
+        do: gettext("This installation's default (the submitted answers)"),
+        else: gettext("This installation's default (only a link to the form's entries)")
+
+    [
+      {default, "default"},
+      {gettext("The submitted answers"), "include"},
+      {gettext("Only a link to the form's entries in Kiln"), "omit"}
+    ]
+  end
+
+  # Whether the choice the select shows leaves the answers out.
+  defp omits_answers?("omit"), do: true
+  defp omits_answers?("default"), do: not NotificationContents.include_by_default?()
+  defp omits_answers?(_choice), do: false
+
+  # Whether the confirmation mail copies answers into itself, as saved. One
+  # goes out only on a form with an email field (`Autoresponder.eligible?/3`).
+  defp mails_answers_to_submitter?(%{autoresponder_enabled: true} = form, fields) do
+    Enum.any?(fields, &(&1.field_type == :email)) and
+      Enum.any?(
+        [form.autoresponder_subject, form.autoresponder_body],
+        &String.contains?(&1 || "", "[field:")
+      )
+  end
+
+  defp mails_answers_to_submitter?(_form, _fields), do: false
 
   @doc false
   # A form field's attributes as the field settings label them (#3865), for a
@@ -3502,6 +3561,50 @@ defmodule KilnCMSWeb.FormBuilderLive do
                   {gettext("Each submission is mailed here. Leave blank for no notification.")}
                 </p>
               </div>
+              <%!-- With the answers, or only a link to them (#3826). --%>
+              <div>
+                <label for="nf-contents" class="text-sm font-medium">
+                  {gettext("What the email contains")}
+                </label>
+                <select
+                  id="nf-contents"
+                  name="form[notify_contents]"
+                  aria-describedby="nf-contents-help"
+                  class="field-input mt-1"
+                >
+                  {Phoenix.HTML.Form.options_for_select(
+                    notify_contents_options(),
+                    shown(@form_draft, "notify_contents", stored_value(@form, "notify_contents"))
+                  )}
+                </select>
+                <div id="nf-contents-help" class="mt-1 space-y-1 text-xs text-base-content/70">
+                  <p>
+                    {gettext(
+                      "Email passes through servers Kiln doesn't control. If this form collects health or other sensitive data, send only a link. That email names your site, not the form, and only an administrator of this site can open the entries."
+                    )}
+                    <.learn_more
+                      id="nf-contents-docs"
+                      section="choose-what-the-notification-contains"
+                    />
+                  </p>
+                  <p
+                    :if={
+                      omits_answers?(
+                        shown(
+                          @form_draft,
+                          "notify_contents",
+                          stored_value(@form, "notify_contents")
+                        )
+                      ) and mails_answers_to_submitter?(@form, @fields)
+                    }
+                    id="nf-contents-autoresponder"
+                  >
+                    {gettext(
+                      "This form's confirmation email still sends the visitor the answers its text names with [field:…]. Change that on the Confirmations tab."
+                    )}
+                  </p>
+                </div>
+              </div>
               <.draft_conflict conflicts={@draft_conflicts} tab={:notifications} />
               <.button type="submit" variant="primary">{gettext("Save")}</.button>
             </form>
@@ -4009,8 +4112,17 @@ defmodule KilnCMSWeb.FormBuilderLive do
               </button>
             </div>
 
+            <p
+              :if={@entries_pending}
+              id="form-submissions-loading"
+              role="status"
+              class="text-sm text-base-content/70"
+            >
+              {gettext("Loading entries…")}
+            </p>
+
             <.empty_state
-              :if={@submissions == []}
+              :if={@submissions == [] and not @entries_pending}
               id="form-submissions-empty"
               icon="hero-inbox-arrow-down"
               title={gettext("No submissions yet")}

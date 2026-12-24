@@ -1,8 +1,9 @@
 defmodule KilnCMS.Forms.NotificationWorker do
   @moduledoc """
-  Mails a form's `notify_email` a summary of one accepted submission (queued
-  by `KilnCMS.Forms.submit/3`, off the visitor's request path). Every value is
-  visitor-supplied, so the whole table is HTML-escaped. Delivery + backoff
+  Mails a form's `notify_email` about one accepted submission (queued by
+  `KilnCMS.Forms.submit/3`, off the visitor's request path): a table of the
+  answers, or only a link to them (below). Every value is visitor-supplied, so
+  the whole table is HTML-escaped. Delivery + backoff
   mirror the workflow mails (`Mail.deliver_for_worker/2`).
 
   The job carries the form's and the submission's ids, never the submitted
@@ -19,6 +20,19 @@ defmodule KilnCMS.Forms.NotificationWorker do
   first (`docs/releasing.md`, "Rolling back past form mail jobs that carry
   ids").
 
+  ## Without the contents (#3826)
+
+  When `KilnCMS.Forms.NotificationContents.include?/2` says no, the mail says
+  only that a site has a new form submission and links to the form's Entries
+  tab, which the site's admins can open. It holds no answer, field name or
+  submitter address, and not the form's name either: "HIV clinic intake" in a
+  subject line says as much as an answer. `link_mail/2` is never given the
+  submission, so it can't put one in.
+
+  The link needs the site's own host, so this mail reads the organization. If
+  that fails the job fails and retries. The mail with the answers reads
+  nothing more than before.
+
   ## Suppressed addresses (#3051)
 
   A `notify_email` on the instance-wide suppression list, or on the site's
@@ -33,8 +47,10 @@ defmodule KilnCMS.Forms.NotificationWorker do
 
   import Swoosh.Email
 
-  alias KilnCMS.{CMS, Forms, Mail}
+  alias KilnCMS.{Accounts, CMS, Forms, Mail}
+  alias KilnCMS.Forms.NotificationContents
   alias KilnCMS.Jobs.PrivateArgs
+  alias KilnCMSWeb.Plugs.ConsoleHost
 
   # The cancel reason of a pre-1.11 job, shown on /editor/mail (first line,
   # at most 240 characters with Oban's prefix; no address).
@@ -49,8 +65,9 @@ defmodule KilnCMS.Forms.NotificationWorker do
 
     with {:ok, form} <- notifying_form(form_id, tenant),
          {:ok, submission} <- Forms.delivery_submission(submission_id, tenant),
-         :ok <- Mail.check_suppression(form.notify_email, org_id: tenant) do
-      deliver(job, form, submission.data, tenant)
+         :ok <- Mail.check_suppression(form.notify_email, org_id: tenant),
+         {:ok, mail} <- compose(form, submission) do
+      deliver(job, form, mail, tenant)
     else
       :skip -> :ok
       {:skip, :suppressed} -> suppressed(job, form_id, tenant)
@@ -122,12 +139,43 @@ defmodule KilnCMS.Forms.NotificationWorker do
     :ok
   end
 
-  defp deliver(%Oban.Job{id: id}, form, data, tenant) do
+  defp compose(form, submission) do
+    if NotificationContents.include?(form) do
+      {:ok, contents_mail(form, submission.data)}
+    else
+      with {:ok, org} <-
+             Accounts.get_organization(form.org_id,
+               actor: Accounts.system(),
+               authorize_with: :error
+             ) do
+        {:ok, link_mail(form, org)}
+      end
+    end
+  end
+
+  defp contents_mail(form, data) do
     new()
-    |> from(Application.fetch_env!(:kiln_cms, :email_from))
-    |> to(form.notify_email)
     |> subject("New submission: #{form.name}")
     |> html_body(body(form, data))
+  end
+
+  # Takes no submission, on purpose, and names no form: see the moduledoc.
+  defp link_mail(form, org) do
+    url = ConsoleHost.org_url("/editor/forms/#{form.id}?tab=entries", org)
+
+    new()
+    |> subject("New form submission on #{org.name}")
+    |> html_body("""
+    <p><strong>#{h(org.name)}</strong> received a new form submission.</p>
+    <p><a href="#{h(url)}">View it in Kiln</a></p>
+    <p>The answers are not in this email. To read them, sign in as an administrator of the site.</p>
+    """)
+  end
+
+  defp deliver(%Oban.Job{id: id}, form, mail, tenant) do
+    mail
+    |> from(Application.fetch_env!(:kiln_cms, :email_from))
+    |> to(form.notify_email)
     |> Mail.ensure_message_id("form-#{id}")
     # Through the site's own relay when it has one (#1322).
     |> Mail.deliver_for_worker(org_id: tenant)
