@@ -205,6 +205,34 @@ defmodule KilnCMS.Media.StorageMarkerTest do
       assert LocalVolume.establish(:private) == :marked
     end
 
+    test "counts the files of form entries too, all private (part of #2263)", ctx do
+      form = CMS.create_form!(%{name: "F", slug: "marker-files"}, authorize?: false)
+      entry = CMS.create_form_submission!(%{form_id: form.id, data: %{}}, authorize?: false)
+
+      seed = fn key, entry_id ->
+        Ash.Seed.seed!(KilnCMS.CMS.FormFile, %{
+          org_id: form.org_id,
+          form_id: form.id,
+          form_submission_id: entry_id,
+          field_name: key,
+          filename: "cv.pdf",
+          content_type: "application/pdf",
+          byte_size: 1,
+          sha256: "abc",
+          storage_key: key,
+          scanned_at: DateTime.utc_now()
+        })
+      end
+
+      # No entry has it: it may never have been stored, and says nothing.
+      seed.("form-loose.pdf", nil)
+      seed.("form-kept.pdf", entry.id)
+      assert LocalVolume.establish(:private) == :unmarked
+
+      File.write!(Path.join(ctx.private_root, "form-kept.pdf"), "x")
+      assert LocalVolume.establish(:private) == :marked
+    end
+
     test "writes nothing inside a transaction", ctx do
       item!(48)
       Repo.transaction(fn -> assert LocalVolume.establish(:public) == :unmarked end)

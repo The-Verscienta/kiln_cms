@@ -92,6 +92,7 @@ so that nothing on the clone does so later on production's behalf.
 | **Newsletter subscribers** | purged (`newsletter_subscribers_purged`) | Readers' addresses and names, with live confirm and unsubscribe tokens. |
 | **Newsletter segment memberships** | purged (`newsletter_segment_memberships_purged`) | Which subscriber is in which segment. Deleted before the subscribers; the segments themselves stay. |
 | **Form submissions** | purged (`form_submissions_purged`) | Free-form visitor input: whatever a contact form asked for, names and addresses included. The forms and their fields stay. |
+| **Files attached to form submissions** | purged (`form_files_purged`) | The rows only (part of #2263). They hold the file names visitors gave, and name files in production's private storage, which the clone must never delete. If you copied production's private media directory or bucket to staging, the files are still in the copy: delete those whose names begin with `form-`. |
 | **Form notification addresses** | cleared (`form_notify_emails_cleared`) | Each form's `notify_email` is a production inbox. The form stays, with no address to mail. |
 | **Mail suppression list** | purged (`suppressed_recipients_purged`) | The instance's list of addresses not to mail: recipients' addresses and nothing else. |
 | **Per-site mail suppression lists** | purged (`site_suppressed_recipients_purged`) | The same, per site. |

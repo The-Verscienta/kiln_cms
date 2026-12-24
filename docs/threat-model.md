@@ -2277,6 +2277,34 @@ for providers.
      longer `window` only the current window is read, and installation-wide
      pressure ends when the window it was over in ends.
 
+#### Files attached to form entries
+
+Part of #2263: storage, deletion and download exist; the form field and the
+public upload don't, so no visitor can send a file yet.
+`KilnCMS.Forms.Files`, `KilnCMS.CMS.FormFile`, `KilnCMS.Forms.FileSweepWorker`,
+`KilnCMSWeb.FormFileDownloadController`.
+
+- **What is taken.** PDF, `.docx`, `.xlsx`, `.pptx`, JPEG, PNG, GIF and WebP, by
+  the file's bytes, up to 5 MB. Macros, encryption and the old Office formats
+  are refused. A malware scan is required: with no scanner, or one that gives no
+  answer, every file is refused. The scan runs before `qpdf` or libvips opens the
+  file, and again on the bytes that are stored, which `store/3` compares by
+  SHA-256.
+- **What an admin gets.** Always a download, with `nosniff`, `no-store` and a
+  `sandbox` policy; never a page or a preview. A clean scan is no promise:
+  signatures lag, and a document can still carry a link to a phishing page.
+- **Who gets it.** Admins of the site. All others get a 404, as for an id that
+  doesn't exist. Every download is recorded, best effort.
+- **A row is a capability**: it names a private file to serve and to delete. So
+  no person can write one, and the pipeline that takes uploads can't delete.
+- **Left over.** A macro-free Word file can name a template at another address,
+  which Word may fetch, macros included, when an admin opens it. Ordinary files
+  made from a company template do the same, so it isn't refused.
+  Author and company names inside Office files are not removed.
+  Copies in backups and in a versioned bucket outlive an erasure (see
+  [Data flows](data-flows.md)). A file missing from a store Kiln can't confirm
+  keeps its row, with the visitor's file name cleared.
+
 #### Human verification on public forms
 
 `KilnCMS.Challenge.Gate.form/3`, `KilnCMS.CMS.Validations.ChallengeAvailable`,
