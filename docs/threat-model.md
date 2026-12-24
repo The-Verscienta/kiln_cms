@@ -289,15 +289,17 @@ build if a resource is ever registered without that authorizer.
   the TLS and SSH connections Kiln opens (Postgres, storage, webhooks, mail,
   SSO, SFTP backups) offer hybrid ML-KEM-768 + X25519 first, and the image
   build fails if that goes missing. Their options come from one module,
-  `KilnCMS.Crypto.TLS`, whose only profile today adds nothing, so a peer
-  without the hybrid still gets classical key exchange
+  `KilnCMS.Crypto.TLS`. Its default profile, `pq_preferred`, adds nothing,
+  so a peer without the hybrid still gets classical key exchange;
+  `KILN_CRYPTO_PROFILE=pq_required` refuses it on the links to Postgres,
+  mail relays, backup destinations and webhooks (#3822)
   ([ADR 0109](decisions/0109-key-exchange-goes-hybrid-post-quantum-first-on-otps-own-crypto-and-refusing-classical-is-opt-in.md)).
   The posture line `core.post_quantum` reports what a node offers, and
   `mix kiln.crypto.check` what each peer accepts
   ([security-posture.md](security-posture.md#post-quantum-key-exchange)).
-  **Residual:** a fallback to classical key exchange is silent, so traffic
-  to a peer without the hybrid stays open to record-now, decrypt-later
-  until refusing classical becomes opt-in (#3822); inbound HTTPS is
+  **Residual:** under `pq_preferred`, and on the links `pq_required` leaves
+  out, a fallback to classical key exchange is silent, so traffic to a peer
+  without the hybrid stays open to record-now, decrypt-later; inbound HTTPS is
   whatever terminates TLS in front of Kiln; and every symmetric key Kiln
   derives is only as strong as `SECRET_KEY_BASE`, which a production boot
   now warns about when it looks weak (#3827).
@@ -1406,6 +1408,20 @@ see [bot-budgets.md](bot-budgets.md).
   overlay would harvest — and grants nothing across the tenant boundary.
 - **Submission contents** — treat as untrusted PII; retention is covered in
   [`data-flows.md`](data-flows.md).
+- **Answers in notification mail** (#3826) — mail crosses relays whose key
+  exchange Kiln can't choose. A form's `notify_contents` decides whether its
+  notification holds the answers or only a link to the entries;
+  `KilnCMS.Forms.NotificationContents` resolves it when the mail is sent. The
+  default is the link under `KILN_CRYPTO_PROFILE=pq_required` and the answers
+  otherwise, and a stored value this release doesn't know means the link. The
+  link mail is built without the submission and names the site, not the form.
+  The link grants nothing: the page needs a signed-in administrator of the
+  site, and entries load only once its socket is connected, so the first HTML
+  holds none. **Residual:** under the default profile a new form mails its
+  answers; an autoresponder's `[field:…]` tokens and the `form.submitted`
+  webhook carry answers under either profile; and a node on an earlier release
+  ignores the setting
+  ([Rolling back past form mail without the answers](releasing.md#rolling-back-past-form-mail-without-the-answers)).
 - **Smuggling through a hidden field** (#2262) — a field's condition can hide
   it, and the browser's form script disables a hidden field's inputs, but a
   visitor can re-enable them and a script can post anything. So the server

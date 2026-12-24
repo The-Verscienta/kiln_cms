@@ -33,7 +33,8 @@ defmodule KilnCMS.Forms do
       scored against the `Kiln.Forms.SpamCheck` registry (#477);
     * **notification** — when the form has a `notify_email` and the
       submission wasn't scored `:spam`, an Oban job on the `:mail` queue
-      delivers a summary. The job carries the submission's id, never its
+      mails that address the answers, or only a link to the form's entries
+      (`KilnCMS.Forms.NotificationContents`). The job carries the submission's id, never its
       data (#2992): the worker reads the submission back when it runs
       (`delivery_submission/2`), so a submission deleted or marked spam in
       the meantime sends nothing;

@@ -63,6 +63,9 @@ Every summary line below that was shortened links to its own entry there.
 
 ### Upgrade notes
 
+- **With `KILN_CRYPTO_PROFILE=pq_required`, form notification mail stops holding the submitted answers: it holds only a link, which only an administrator of the site can open. Before you upgrade, check who receives each form's mail.**
+  To mail a form's answers again, choose "The submitted answers" on it. Older servers ignore the setting: finish the deploy before relying on it, and read the long form before a rollback. One expand-only migration.
+  ([#3826](https://github.com/The-Verscienta/kiln_cms/issues/3826) · [long form](docs/changelog/unreleased.md#form-mail-link-upgrade))
 - **Decide whether site admins may add a human-verification provider to their own forms.**
   They can after this upgrade, even where you set up no provider; `CHALLENGE_FORMS=false` rules it out. One migration, which only adds a table.
   ([#2505](https://github.com/The-Verscienta/kiln_cms/issues/2505) · [long form](docs/changelog/unreleased.md#site-own-human-verification-keys-upgrade))
@@ -84,6 +87,9 @@ Every summary line below that was shortened links to its own entry there.
 - **Backup setup has an Encryption step: it checks a key you made offline, or makes one and shows it once, then says what to set on each server.**
   Recommended, not required; encryption is still turned on by the `BACKUP_ENCRYPTION_*` variables and a restart. No migration.
   ([#3824](https://github.com/The-Verscienta/kiln_cms/issues/3824) · [long form](docs/changelog/unreleased.md#backup-setup-encryption-step))
+- **A form's notification email can leave the submitted answers out and hold only a link to the form's entries: "What the email contains", on the form's Notifications tab.**
+  Only an administrator of the site can open the link. Unless `KILN_CRYPTO_PROFILE=pq_required` is set, forms go on mailing the answers until you change them.
+  ([#3826](https://github.com/The-Verscienta/kiln_cms/issues/3826) · [long form](docs/changelog/unreleased.md#form-mail-without-answers))
 - **A JSON:API query string can carry several `custom_where` conditions.**
   Number them: `custom_where[0][name]=price&custom_where[0][int][gt]=10&custom_where[1][name]=color&custom_where[1][string][eq]=red`.
   ([#2912](https://github.com/The-Verscienta/kiln_cms/issues/2912) · [long form](docs/changelog/unreleased.md#custom-where-several-conditions))
@@ -125,6 +131,9 @@ Every summary line below that was shortened links to its own entry there.
 - **Retention no longer records off-site backup files as pruned when their folder has disappeared (SFTP and WebDAV).**
   If the base folder was renamed, or a NAS volume unmounted, during a retention pass, every remaining file answered "not found" and was counted as deleted although it still existed. A file that is gone now counts only while its folder is still on the server; otherwise the pass stops with an error and the files stay unpruned.
   ([#4041](https://github.com/The-Verscienta/kiln_cms/issues/4041))
+- **A count of what a field type change would lose stops at its 10-minute limit.**
+  The database statement could be started again, up to three more times, each with the full limit.
+  ([#3881](https://github.com/The-Verscienta/kiln_cms/issues/3881) · [long form](docs/changelog/unreleased.md#timed-out-statement-not-resent))
 - **Removing a member on Team now warns that they may stay listed under Rejected on the Registrations page.**
   That happens when it was their last membership and the default site requires approval. The guides also use the single sign-on approval switch's current label.
   ([#4008](https://github.com/The-Verscienta/kiln_cms/pull/4008))
