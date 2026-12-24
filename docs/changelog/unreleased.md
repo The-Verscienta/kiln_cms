@@ -24,6 +24,15 @@ carries the reasoning.
   - **Rolling deploy and rollback.** A node on the previous release ignores the setting and names the event and the content type, in pushes already queued too. No push has ever held a title.
   - No migration.
 
+<a id="minimal-workflow-mail-upgrade"></a>
+
+- **With `KILN_CRYPTO_PROFILE=pq_required`, workflow and task mail stops saying what it is about after this upgrade.** Review requests, published and changes-requested notices, comments, mentions and task assignments all read "New notification in Kiln" and link to the inbox. The daily task digest reads "You have open tasks in Kiln" and links to the task list. Under `pq_preferred`, the default profile, nothing changes.
+  - **To keep today's mail,** set `KILN_WORKFLOW_MAIL_CONTENTS=full` before you upgrade.
+  - **Tell your team.** Mail filters that match "Review requested" or a title stop matching.
+  - **Check your automation rules.** Their email isn't covered and can still hold a title. [Running Kiln for health data](../post-quantum.md#running-kiln-for-health-data), step 6, says how to keep it out.
+  - **Rolling deploy and rollback.** A node on the previous release ignores the setting and sends the full mail, queued and retrying mail included. Don't rely on the setting until every node runs this release. Before a rollback, let the `mail` queue drain; mail queued after it holds the title again.
+  - No migration.
+
 <a id="site-own-human-verification-keys-upgrade"></a>
 
 - **Decide whether site admins may add a human-verification provider to their forms (#2505).** After the upgrade a site admin can add a provider's script (Cloudflare's or Google's) to their own public pages, even where you configured no provider, unless you set `CHALLENGE_FORMS=false`. It also makes your servers call that provider. `CHALLENGE_FORMS=false` also stops every form that asks for a check today. Otherwise allow outbound HTTPS to `challenges.cloudflare.com` and `www.recaptcha.net`. The migration only adds a table, `site_challenge_settings`. Ask site admins to save keys only once every node runs the new release. Rolling back is safe: the older release ignores the table, and every site's forms use your provider again, or ask for nothing if you have none.
@@ -49,6 +58,14 @@ carries the reasoning.
 <a id="media-storage-markers-upgrade"></a>
 
 - **Upgrade with your media volumes mounted (#4024).** Within an hour Kiln marks them, and from then on refuses uploads while one is away. If a deploy empties your media volume each time (a Kubernetes `emptyDir`, a tmpfs, an anonymous Docker volume), move media to a volume that lasts, or uploads fail after each deploy. On S3, keep lifecycle rules from expiring `kiln-store-marker` in the private bucket. When you move to another bucket, turn the held-upload reaper off from before the first sync until after the last one ([Bucket markers](../media-pipeline.md#bucket-markers)). A deployment with its own `queues:` list needs `media_maintenance`, which now also runs the held-upload reaper.
+
+<a id="api-write-conflict-upgrade"></a>
+
+- **Check API clients that treat not-found on a write as "gone" (#4030).** If a client deletes its copy, or creates the record again, when an update answers `404` / `not_found`, a lost race no longer lands there. Handle `409` / `conflict` as "read the record again and retry". With `Idempotency-Key`, JSON:API runs the same key again, because a 409 is not stored. GraphQL needs a new key, because its conflict is an HTTP 200, which is stored and replayed.
+
+<a id="project-lock-check-upgrade"></a>
+
+- **An overlay with its own dependencies needs an up-to-date `config/project.lock` to build its image (#3910).** The image build now runs `mix deps.get --check-locked`, so it fails with "Your mix.lock is out of date" instead of choosing versions during the build. If you ship `config/project_deps.exs`, run `mix deps.get` in the core checkout and commit `config/project.lock` in your overlay before you rebuild. A build with a `project_deps.exs` and no `project.lock` still resolves versions as before. Without a `project_deps.exs` there is nothing to do, unless you changed the core's `mix.exs` without its lock.
 
 <a id="site-registration-closed-upgrade"></a>
 
@@ -110,6 +127,20 @@ carries the reasoning.
   - **For developers.** `KilnCMS.Push.Payload` decides, and `KilnCMS.Push.Worker` asks it just before encrypting. The service worker reads a new `renotify` key.
   - Upgrading: [the upgrade note](#minimal-push-payloads-upgrade).
 
+<a id="minimal-workflow-mail"></a>
+
+- **Workflow and task mail can leave out what it is about.** Mail crosses relays whose key exchange Kiln can't choose, so one recorded today could be read by a future quantum computer. `KILN_WORKFLOW_MAIL_CONTENTS=minimal` sends the same mail for every event: "New notification in Kiln", with a link to the reader's inbox, where the detail is read over TLS. The daily task digest has no inbox row, so it says "You have open tasks in Kiln" and links to the task list.
+  - **`full`** is what Kiln sent before: the document's title, who acted, the start of the comment or the task's note, and a link to the document.
+  - **Unset,** it is `minimal` under `KILN_CRYPTO_PROFILE=pq_required` and `full` otherwise. Any other value stops boot.
+  - **When it applies.** The setting is read when a mail is sent, so queued and retrying mail follows it. Who gets the mail doesn't change.
+  - **Why the link goes to the inbox.** A document's address names its content type, and "hiv-intake" says enough.
+  - **What still shows.** The relay sees the sender, the recipient, the time and the link's host, which names the site.
+  - **Language.** Minimal mail is in the installation's default language and has a plain-text part. Full mail is still in English.
+  - **Not covered.** Automation rules' email, whose address an administrator chose. Registration, webhook, security and backup mail is unchanged too.
+  - **On the settings page.** `/editor/settings` says so under **Email notifications** when mail is minimal.
+  - **For developers.** `KilnCMS.Notifications.MailContents` decides, and `WorkflowMailWorker` and `TaskMailWorker` ask it after their recipient checks.
+  - Upgrading: [the upgrade note](#minimal-workflow-mail-upgrade). Details: [What workflow and task mail says](../environment-variables.md#what-workflow-and-task-mail-says).
+
 <a id="custom-where-several-conditions"></a>
 
 - **A JSON:API query string can carry several `custom_where` conditions (#2912).** Number them from `0`: `custom_where[0][name]=price&custom_where[0][int][gt]=10&custom_where[1][name]=color&custom_where[1][string][eq]=red`. This form used to be a `400`. A record has to meet every condition. It works on the list, the published feed, the search routes and `/{id}`, takes `_or` / `_and` / `_not` groups, and keeps the same limits as GraphQL's `customWhere` (10 conditions at the top of the list). The numbers only set the order, so gaps are fine. The unnumbered `custom_where[][…]` form still works and still holds one condition; don't mix the two in one request. See [Typed conditions](../json-api.md#typed-conditions-custom_where).
@@ -152,6 +183,10 @@ carries the reasoning.
   - **Form entries exported** (`form_entries_exported`): who, which form, the status filter, how many entries were sent, and whether the browser stayed to the end.
   - **Governance trail exported** (`governance_exported`): who, the content item and the format, for a JSON or CSV trail. A download of the content health list is recorded with the number of items.
   - Never what a file said. Refused downloads and `HEAD` requests record nothing. Neither raises a security alert. No migration. After a rollback, the older release lists the new events as "Unrecognized event". See [The security log](../security-events.md#what-is-recorded).
+
+<a id="data-export-custom-role"></a>
+
+- **The personal-data export names the custom role on each site membership (#3033).** Each entry under `site_memberships` in **Export my data** has a new `custom_role`: the role's name, or `null` when the membership has none. The role's description and grants are not included. People still can't read roles; the export reads only the names of the roles on the person's own memberships. See *Access / portability* in [data-flows.md](../data-flows.md).
 
 ## Changed
 
@@ -231,6 +266,18 @@ carries the reasoning.
 <a id="plugin-location-untold-edit"></a>
 
 - **An edit after which a backup plugin can't tell where its destination writes is refused (#3864).** Blanking a setting the plugin needed used to turn off the rule that a destination can't be moved. A destination whose saved settings already don't tell can still be edited.
+
+<a id="api-write-conflict"></a>
+
+- **A JSON:API or GraphQL write that loses a race to another write answers a conflict instead of not-found (#4030).** The server reads a record and then writes it. When someone saved, published, unpublished or archived it in between, nothing was written, but the client got a `404` `not_found` for a record that was still there. JSON:API now answers `409` with code `conflict`, and GraphQL an error with that code. `meta` (or `vars`) holds the record's current `etag`, `lock_version`, `state` and `current_state`.
+  - It covers updates and the submit, return, publish and unpublish calls of every content type. A publish that meets a mere save still succeeds.
+  - A record that was trashed or deleted meanwhile, or that the caller can no longer read, is still not-found. A failed `If-Match` or `expectedLockVersion` is still `precondition_failed`.
+  - GraphQL's `add*References`, `remove*References` and `move*Reference` answered `invalid_state_transition` in this case. They now answer `conflict` or `not_found` too.
+  - An overlay's own API-routed action keeps answering not-found unless it declares `KilnCMS.CMS.Changes.ReportWriteConflict` ([overlay contract](../overlay-contract.md)).
+
+<a id="restore-leaves-out"></a>
+
+- **Restoring a version brings back everything it can and lists what it left out (#3995).** One value a field could no longer hold used to refuse the whole restore. The value is now converted where changing the field's type would convert it, and left out otherwise; the rest is restored. The preview lists what can't come back and why, under *These values can't be brought back*, and the message after the restore names the fields. This covers options since removed, media, documents and people that no longer exist, unique values another record has taken, and a category or featured image that is gone. In a list or a group only the part that doesn't fit is missing. A required field can be blank after a restore; the next save asks for it. **Publish changes** still refuses such a value. `POST /api/content/:type/:id/revisions/:version_id/restore` answers with `left_out`, one entry per field with `field`, `reason` and `message`, and `[]` when everything came back. A release rollback lands the same way and logs the fields it left out.
 
 ## Fixed
 
@@ -474,3 +521,28 @@ carries the reasoning.
 
 - **`POST /api/security/plugin-health/check` answers `503` when the server couldn't start a check (#3863).** With no free background task it answered `202` `in_flight`, and a monitor polled for a check that never ran. It now answers `temporarily_unavailable` with `retry-after: 5`, and the attempt doesn't use up the once-a-minute limit.
 
+<a id="own-cache-bust"></a>
+
+- **A page or setting read just after a save is cached the first time (#3695).** A save clears its cached values on its own node and tells the other nodes to do the same. The message also came back to the node that sent it, which cleared them again a moment later and refused to store anything read in between, so the next request read the database once more. That node now ignores its own message. It still acts on it if the first clear ran inside a transaction or couldn't be recorded. Other nodes behave as before, and a cluster can run old and new releases together.
+  - **Old addresses.** A sitemap, news sitemap, feed, calendar or `llms.txt` requested while a site's slug or domain was being changed could be cached with the old address for up to five minutes. It is now served once and not stored.
+  - **Metrics.** Expect `kiln_cms.cache.fill_discarded.count` with `reason="busted"` to drop on nodes that take writes.
+
+<a id="billing-webhook-unreadable-keys"></a>
+
+- **Refused payment webhooks are logged when the billing keys can't be read, and Disconnect is offered then (#4035).** When a billing secret was set up but unreadable, for example after a `SECRET_KEY_BASE` change or with a variable gone, the webhook endpoint answered the provider `404` and logged nothing. It still answers `404`, and now logs a warning that names the secret and the reason, never the key: when the reason changes, then about once a day per node. The billing sweep's warning (#3992) is limited separately, so requests to the public endpoint can't silence it. On `/editor/billing`, **Disconnect** was hidden unless both secrets could be read; it now shows whenever either is set up. It also clears a secret another admin stored after the page was opened, which used to stay in place. Disconnect deletes the stored secrets for good, so after a `SECRET_KEY_BASE` change follow the [rotation procedure](../secrets-rotation.md#secret_key_base) instead. See [When the reconcile cannot read its credentials](../memberships.md#when-the-reconcile-cannot-read-its-credentials).
+
+<a id="restore-keeps-unsaved"></a>
+
+- **Restoring a version no longer drops unsaved text and settings (#3969).** The editor saves text that is waiting for autosave before it shows the preview, and again before it restores, so the text is in the history. If it can't be saved, nothing is restored. Unsaved settings on a live document stay on screen, unless the version would change settings: the editor then asks you to save them first. **Reload latest** now says that unsaved changes to related records are kept, and the message about a related record that couldn't be saved names the field it is in.
+
+## Security
+
+<a id="dependency-audit-release-gate"></a>
+
+- **A release image isn't published while its dependency audit fails, and the audit runs every night (#3908, #3910, #3911).** The audit ran only when someone pushed, and nothing stopped a release while it was red.
+  - **Coverage.** Every `mix.lock` in the repository is checked against two advisory databases, and every `package-lock.json` with `npm audit` for high and critical advisories. Before, two of the five Mix lockfiles were checked and no npm one.
+  - **Nightly.** A run on `main` keeps one issue open while the audit fails and closes it when it passes.
+  - **Releases.** The release workflow audits the root `mix.lock` and the production dependencies in `assets/` on the tagged commit, and publishes no image when that fails. A maintainer can override it with a stated reason, which the run records. On a pull request the audit still only reports.
+  - **Installs.** CI and the image build hold to the committed lockfiles, and npm runs no install scripts.
+  - **npm advisories.** Dependabot groups its pull requests for them, and opens no routine npm updates.
+  - **Actions.** Every GitHub Action, GitHub's own included, is pinned to a commit, and a test fails on one that isn't.

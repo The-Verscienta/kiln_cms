@@ -193,7 +193,19 @@ COPY config/ml_flag.exs config/strict_test_flag.exs config/project_deps_hook.exs
 # needs its source. Only the package itself: `sdk/fixtures/` is a test-only
 # dependency that a prod `deps.get` never reads.
 COPY sdk/kiln_plugin sdk/kiln_plugin
-RUN mix deps.get --only $MIX_ENV
+# `--check-locked`: the image is built from the lock it was given, never from
+# versions resolved during the build (#3910). An overlay that lists its own
+# dependencies but ships no lock for them has none to hold to: mix.exs seeds
+# `config/project.lock` from `mix.lock` as it loads, and this step adds the
+# overlay's entries. So that one case resolves, as it always has. Commit
+# `config/project.lock` to pin it. The test runs before `mix` does, because
+# loading mix.exs is what creates the file.
+RUN if [ -f config/project_deps.exs ] && [ ! -f config/project.lock ]; then \
+  echo "config/project.lock is missing: resolving the overlay's dependencies now"; \
+  mix deps.get --only $MIX_ENV; \
+  else \
+  mix deps.get --only $MIX_ENV --check-locked; \
+  fi
 
 COPY config/config.exs config/${MIX_ENV}.exs config/
 

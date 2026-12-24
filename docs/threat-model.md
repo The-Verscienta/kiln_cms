@@ -313,6 +313,16 @@ build if a resource is ever registered without that authorizer.
   event can sometimes be guessed; `full`, the default otherwise, names the
   event and the content type; and a node on an earlier release always sends
   that.
+- **What workflow and task mail says** — mail crosses relays whose key
+  exchange Kiln can't choose, so it can be recorded and decrypted later.
+  `KilnCMS.Notifications.MailContents` sends only a link to the inbox (or the
+  task list) under `KILN_WORKFLOW_MAIL_CONTENTS=minimal`, the default under
+  `KILN_CRYPTO_PROFILE=pq_required`: no title, name, comment, event, content
+  type or id, in the subject, either body or the Message-ID. **Residual:** the
+  relay sees the sender, the recipient, the time and the link's host, which
+  names the site; the digest reads differently from the rest; `full`, the
+  default otherwise, holds all of it; automation rules' email is not covered;
+  and a node on an earlier release always sends the full mail.
 - **Session cookies** — signed *and* encrypted, `SameSite=Lax`, `http_only`, and
   `secure` in production. Wherever `secure` is on, the cookie is also
   **`__Host-`-prefixed** (`__Host-_kiln_cms_key`), which is what makes it
@@ -432,8 +442,9 @@ build if a resource is ever registered without that authorizer.
   `X-Content-Type-Options: nosniff`.
 - **Static analysis & dependencies** — Credo, Sobelow, Dialyzer, and two
   dependency audits (`mix deps.audit` against mirego's advisory mirror,
-  `mix hex.audit` against Hex's own feed) in CI and `mix precommit`, failing
-  the build on a known-vulnerable locked dependency. CodeQL code scanning
+  `mix hex.audit` against Hex's own feed) in CI and `mix precommit`, plus
+  `npm audit` on the JavaScript locks in CI. They run every night too, and no
+  release image is published while the audit of its locks fails. CodeQL code scanning
   covers the JavaScript/TypeScript (editor, client, embed scripts) and the
   workflows in CI; it can't read Elixir.
 
@@ -5714,16 +5725,24 @@ run, because the two databases are not the same: on 2026-09-18 the mirror
 knew none of the 89 advisories — six CRITICAL, all in `ash_authentication` —
 that Hex listed against the v0.9.0 lock. They run:
 
-- in CI, as its own **Dependency audit** job in
-  [`.github/workflows/ci.yml`](../.github/workflows/ci.yml), and
-- locally as part of `mix precommit`.
+- in CI, as its own **Dependency audit** job, on every `mix.lock` in the
+  repository. That job also runs `npm audit` on every `package-lock.json`, for
+  high and critical advisories;
+- every night on `main`
+  ([`dependency-audit-nightly.yml`](../.github/workflows/dependency-audit-nightly.yml)),
+  which keeps an issue open while the audit fails;
+- on every release tag, for the root `mix.lock` and the production
+  dependencies in `assets/`. A failure there stops the image from being
+  published, unless a maintainer runs the workflow by hand with a reason
+  ([releasing.md](releasing.md#cutting-a-release)); and
+- locally as part of `mix precommit` (the two Mix audits).
 
-A new advisory affecting a locked dependency fails the build — including on a PR
-that changed no dependencies, since the advisory database moves independently of
-this repo. It is a separate job so that failure does not bury the lint and test
-results of an unrelated change. Remediate by upgrading the dependency; if no
-fixed version exists, document the accepted risk and acknowledge the advisory
-(mix_audit's ignore options; the `:hex` section of `mix.exs` for `hex.audit`)
+A new advisory affecting a locked dependency fails the CI job — including on a
+PR that changed no dependencies, since the advisory database moves independently
+of this repo. It is a separate job, and not a required one, so that failure
+neither buries the lint and test results of an unrelated change nor blocks it.
+Remediate by upgrading the dependency; if no fixed version exists, document the
+accepted risk and acknowledge the advisory (mix_audit's ignore options; the `:hex` section of `mix.exs` for `hex.audit`)
 rather than dropping the check.
 
 The CI job fetches the advisory database explicitly before auditing. mix_audit

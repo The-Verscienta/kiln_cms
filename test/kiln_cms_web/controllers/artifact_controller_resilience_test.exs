@@ -3,15 +3,23 @@ defmodule KilnCMSWeb.ArtifactControllerResilienceTest do
   "Stays up when the database doesn't" — end-to-end delivery resilience (#341).
 
   The outage is genuine: the request is dispatched from a bare spawned process
-  which, in the async (non-shared) sandbox, has no connection allowance, so any
+  which, in a private (non-shared) sandbox, has no connection allowance, so any
   database access raises exactly as a Postgres outage would. A warm request
   served through that proves delivery never needed the database.
+
+  `async: false`, because the caches it warms are node-wide and any async test
+  that saves a media item clears the content cache
+  (`KilnCMS.CMS.Changes.BustMediaCache`): between the warm-up and the outage
+  that turned a warm 200 into a 503 (#4038). `:private_sandbox` keeps the
+  outage real, which the shared sandbox of a sync test would not.
   """
-  use KilnCMSWeb.ConnCase, async: true
+  use KilnCMSWeb.ConnCase, async: false
 
   import KilnCMS.TypedFixtures
 
   alias KilnCMS.CMS
+
+  @moduletag :private_sandbox
 
   defp admin do
     Ash.Seed.seed!(KilnCMS.Accounts.User, %{
@@ -52,23 +60,16 @@ defmodule KilnCMSWeb.ArtifactControllerResilienceTest do
   # machine, and flaked under full-suite scheduler contention (#1145, same
   # shape as the three budget bugs #1125 fixed). The loop returns on the first
   # message, so a generous deadline costs nothing when it passes.
-  defp without_db(fun, retries \\ 3) do
+  defp without_db(fun) do
     warm_tenant_resolution()
 
     parent = self()
     spawn(fn -> send(parent, {:without_db, fun.()}) end)
 
-    resp =
-      receive do
-        {:without_db, result} -> result
-      after
-        30_000 -> flunk("timed out")
-      end
-
-    if host_refused?(resp) and retries > 0 do
-      without_db(fun, retries - 1)
-    else
-      resp
+    receive do
+      {:without_db, result} -> result
+    after
+      30_000 -> flunk("timed out")
     end
   end
 
@@ -85,61 +86,23 @@ defmodule KilnCMSWeb.ArtifactControllerResilienceTest do
   # traffic when Postgres went away would have it primed. It used to be primed
   # only incidentally, by whichever test happened to issue the first request, so
   # the cold-content test below failed whenever it ran first.
-  # The primed entry can also be wiped in the instant between priming and
-  # reading it back — the same wholesale clears the dispatch-time retry below
-  # exists for — so priming re-runs until the read-back sees it, on a deadline
-  # rather than a try-count (see ConnCase.eventually/4's docstring for why).
-  # `fetch_org/1` must still succeed on every attempt: an `:error` there is not
-  # the wipe race, and retrying it away would hide #1124.
   defp warm_tenant_resolution do
     host = build_conn().host
-    prime_host_resolution(host, System.monotonic_time(:millisecond) + 5_000)
-  end
-
-  defp prime_host_resolution(host, deadline) do
     assert {:ok, _org} = KilnCMSWeb.Tenant.fetch_org(host)
-
-    case Cachex.get(KilnCMS.Cache.Hosts.cache_name(), host) do
-      {:ok, nil} ->
-        if System.monotonic_time(:millisecond) >= deadline do
-          flunk("host resolution for #{host} would not stay cached, so the outage will 404")
-        else
-          Process.sleep(25)
-          prime_host_resolution(host, deadline)
-        end
-
-      {:ok, _cached} ->
-        :ok
-    end
+    # Cached either way: as an org, or as a host that names none (`:unresolved`).
+    assert {:ok, cached} = Cachex.get(KilnCMS.Cache.Hosts.cache_name(), host)
+    assert cached != nil
   end
-
-  # The host cache is global and other suites clear it wholesale
-  # (`live_host_uri_test`), so the entry warmed above can still be dropped
-  # between the warm-up and the dispatch. Matched on the refusal `SetTenant`
-  # actually sends rather than on any 404, so a delivery path that genuinely
-  # starts answering 404 fails the assertion instead of being retried away.
-  defp host_refused?(%Plug.Conn{status: 404} = resp),
-    do: resp.resp_body =~ "does not serve the requested host"
-
-  defp host_refused?(_resp), do: false
 
   # Warm the caches (resolution + fired body) while the DB is up, then dispatch
-  # the same GET from a process with no DB access. The content cache is global
-  # and other suites bust it WIDE mid-run (media/form/promotion writes call
-  # `Cache.bust_published/0`), so a concurrent async test can wipe our warm
-  # entry between warm-up and the outage dispatch — when that race hits (503),
-  # re-warm and try again. The property under test — a WARM entry is served
-  # without Postgres — is unaffected by the retry.
-  defp warm_then_get_without_db(path, retries \\ 3) do
+  # the same GET from a process with no DB access.
+  defp warm_then_get_without_db(path) do
     assert json_response(get(build_conn(), path), 200)
+    without_db(fn -> get(build_conn(), path) end)
+  end
 
-    resp = without_db(fn -> get(build_conn(), path) end)
-
-    if resp.status == 503 and retries > 0 do
-      warm_then_get_without_db(path, retries - 1)
-    else
-      resp
-    end
+  test "the harness really has no database" do
+    assert :error = without_db(fn -> KilnCMS.Accounts.default_org() end)
   end
 
   test "serves warm content through a full database outage" do
@@ -182,22 +145,12 @@ defmodule KilnCMSWeb.ArtifactControllerResilienceTest do
     assert json_response(warm_then_get_from_cold_host(path), 200)["slug"] == slug
   end
 
-  # `warm_then_get_without_db/2` for a host whose *resolution* is cold too, with
-  # the same retry and for the same reason: a concurrent async test busting the
-  # content cache between the warm-up and the dispatch shows up as a 503, which
-  # says nothing about the host. Each attempt invents a new host, so no attempt
-  # can be answered by the entry a previous one wrote.
-  defp warm_then_get_from_cold_host(path, retries \\ 3) do
+  # `warm_then_get_without_db/1` for a host whose *resolution* is cold too.
+  defp warm_then_get_from_cold_host(path) do
     assert json_response(get(build_conn(), path), 200)
 
     host = "outage-e2e-#{System.unique_integer([:positive])}.#{KilnCMSWeb.Tenant.base_host()}"
-    resp = without_db(fn -> get(%{build_conn() | host: host}, path) end)
-
-    if resp.status == 503 and retries > 0 do
-      warm_then_get_from_cold_host(path, retries - 1)
-    else
-      resp
-    end
+    without_db(fn -> get(%{build_conn() | host: host}, path) end)
   end
 
   test "degrades to a retryable 503 for cold content during an outage" do

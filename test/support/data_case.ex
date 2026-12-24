@@ -96,9 +96,24 @@ defmodule KilnCMS.DataCase do
 
   @doc """
   Sets up the sandbox based on the test tags, and isolates the shared cache.
+
+  `@moduletag :private_sandbox` gives an `async: false` test a connection of its
+  own that only processes it allows can use, as an async test has. For a test
+  that simulates a database outage in a bare process and also needs the
+  node-wide caches to itself (`KilnCMS.Firing.DeliveryTest`, #4038): in the
+  shared mode a sync test otherwise gets, that process would reach the database.
   """
   def setup_sandbox(tags) do
-    pid = Ecto.Adapters.SQL.Sandbox.start_owner!(KilnCMS.Repo, shared: not tags[:async])
+    private? = tags[:private_sandbox] == true
+
+    # The sync module before this one leaves the sandbox shared, and its owner
+    # may still be on its way down.
+    if private?, do: Ecto.Adapters.SQL.Sandbox.mode(KilnCMS.Repo, :manual)
+
+    pid =
+      Ecto.Adapters.SQL.Sandbox.start_owner!(KilnCMS.Repo,
+        shared: not tags[:async] and not private?
+      )
 
     bust_default_org_aggregates()
 

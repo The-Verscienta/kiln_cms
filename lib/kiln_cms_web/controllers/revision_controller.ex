@@ -66,6 +66,7 @@ defmodule KilnCMSWeb.RevisionController do
 
   require Ash.Expr
 
+  alias KilnCMS.CMS.Changes.RestoreVersion
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.CMS.VersionFields
   alias KilnCMS.CMS.VersionSnapshot
@@ -134,6 +135,9 @@ defmodule KilnCMSWeb.RevisionController do
   Runs the type's own `:restore_version` action, so workflow state is left
   alone and the restore is itself recorded as a new revision — which is what the
   response carries, alongside the document's id and state.
+
+  A value today's fields can't hold is left out, not a refusal (#3995):
+  `left_out` lists each field with the reason, `[]` when everything came back.
   """
   def restore(conn, %{"type" => type, "id" => id, "version_id" => version_id}) do
     with {:ok, scope} <- authorize(conn, type, id),
@@ -147,6 +151,7 @@ defmodule KilnCMSWeb.RevisionController do
           type: to_string(scope.ct.type),
           state: record.state,
           restored_version_id: version.id,
+          left_out: RestoreVersion.left_out(record),
           revision: newest |> List.first() |> summary(scope)
         }
       })
@@ -377,15 +382,17 @@ defmodule KilnCMSWeb.RevisionController do
       conn,
       :forbidden,
       "forbidden",
-      "This credential may not change this document (a read-only API key, or no write access to the type)."
+      "This credential may not change this document (a read-only API key, or no write access to the type), or the version names a record it may not read."
     )
   end
 
   # The restore carries the optimistic lock (#2532): a write that landed
   # between this request's read and its restore lost the race. That is a 409
-  # with the code JSON:API gives every other `StaleRecord`
-  # (`KilnCMSWeb.AshStateMachineErrors`), which the clients already treat as
-  # "reload and decide", not a 422 the request could fix by changing.
+  # the clients treat as "reload and decide", not a 422 the request could fix by
+  # changing. Its code is the one JSON:API gives a `StaleRecord`
+  # (`KilnCMSWeb.AshStateMachineErrors`), and stays that for the clients that
+  # match on it, though a content write that loses a race now answers `conflict`
+  # (#4030).
   #
   # `meta` carries StaleRecord's `resource`, plus the `current_state` the
   # clients read off this code (`KilnConflictError.currentState`,
@@ -406,8 +413,8 @@ defmodule KilnCMSWeb.RevisionController do
   defp refuse(conn, _not_found),
     do: ApiError.send(conn, :not_found, "not_found", "Revision not found.")
 
-  # A restore can fail for a reason the caller can act on — a category deleted
-  # or a media item trashed since the version was written (#691) — so the field
+  # A restore can fail for a reason the caller can act on — blocks that no longer
+  # pass a check a save would run — so the field
   # errors are named, as the editor's flash names them.
   defp restore_detail(error) do
     error

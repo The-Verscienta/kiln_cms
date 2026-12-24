@@ -24,7 +24,8 @@ defmodule KilnCMS.CMS.Changes.RestoreHiddenFields do
   `authorize?: false` read `Changes.FoldWorkingCopy` also makes: the row the
   caller's write was already authorized for, selecting two columns, none of it
   leaving the changeset). A read that fails or finds no row fails the write
-  closed.
+  closed. A row trashed or deleted since the request read it is a not-found over
+  the APIs, as it is for a writer nothing is hidden from (#4030).
 
   A write that changes an entry's type gets back what the old type hid as well;
   `Changes.LeaveOldTypeFields`, next, then decides what the entry takes along.
@@ -48,6 +49,7 @@ defmodule KilnCMS.CMS.Changes.RestoreHiddenFields do
   alias KilnCMS.Accounts.Scoping
   alias KilnCMS.CMS.Changes.EnforceCustomFieldGrants
   alias KilnCMS.CMS.Changes.LeaveOldTypeFields
+  alias KilnCMS.CMS.Changes.ReportWriteConflict
 
   @impl true
   def change(changeset, _opts, %{actor: %KilnCMS.SystemActor{}}), do: changeset
@@ -102,13 +104,19 @@ defmodule KilnCMS.CMS.Changes.RestoreHiddenFields do
       {:ok, %{} = row} ->
         %{changeset | data: patch(changeset.data, row, hidden)}
 
-      _unreadable ->
-        Ash.Changeset.add_error(changeset,
-          field: :custom_fields,
-          message: "could not be checked against your field access"
+      {:ok, nil} ->
+        Ash.Changeset.add_error(
+          changeset,
+          ReportWriteConflict.not_found(changeset) || unchecked()
         )
+
+      _unreadable ->
+        Ash.Changeset.add_error(changeset, unchecked())
     end
   end
+
+  defp unchecked,
+    do: [field: :custom_fields, message: "could not be checked against your field access"]
 
   # Below editor the record in hand is only ever a masked view of the row.
   defp patch(data, row, :all) do

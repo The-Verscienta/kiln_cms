@@ -483,6 +483,14 @@ Otherwise rollback runs in one transaction with the same all-or-nothing
 guarantee: if any item can't be restored, the release stays **Published** and
 nothing moves.
 
+A custom field value its field no longer takes doesn't stop a rollback. The item
+goes back without it ([what a restore leaves
+out](working-copy.md#what-a-restore-leaves-out)), and a warning in the server log
+names the item and the fields, not the values. There is one exception: an item
+the release unpublished has to be published again, which needs every required
+field filled in. If a value left out was a required one, the rollback fails as
+above. Restore that document by hand, fill in the field, then roll back again.
+
 ## Calendar and events
 
 Scheduled, shipped and **failed** releases appear on the editorial calendar

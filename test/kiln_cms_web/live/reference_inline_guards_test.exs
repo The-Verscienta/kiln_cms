@@ -658,6 +658,7 @@ defmodule KilnCMSWeb.ReferenceInlineGuardsTest do
       settle(lv)
 
       assert error_flash(lv) =~ "Fix it below"
+      assert error_flash(lv) =~ "It is in “"
       refute has_element?(lv, "#card-notice")
     end
   end

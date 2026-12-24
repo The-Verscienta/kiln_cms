@@ -263,6 +263,10 @@ and similar mail travel through relays Kiln does not control. Add a
 per-form or site-wide "notify without contents" option ("New submission —
 view it in Kiln"), on by default under the strict profile.
 
+*As built:* a choice on each form (#3826), and `KILN_WORKFLOW_MAIL_CONTENTS`
+for the whole installation's review, publishing, comment and task mail.
+Automation rules' email is left to the administrator who writes the rule.
+
 **2.4 `SECRET_KEY_BASE` strength.** The vault, cookies and tokens are only as
 strong as this secret. Warn at boot if it has less than 256 bits of entropy
 (for example, it is shorter than 64 characters or was obviously not random).

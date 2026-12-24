@@ -112,7 +112,7 @@ The example consumes `@kiln-cms/client` from this repo via a `file:`
 dependency (it is not on npm yet), so build it once first:
 
 ```bash
-cd clients/js && npm install && npm run build
+cd clients/js && npm install --ignore-scripts && npm run build
 ```
 
 Then:

@@ -26,7 +26,9 @@
   nightly purge and the untitled sweep run actions of their own, so the
   trigger half of the rule now holds for every trigger on
   `KilnCMS.CMS.Content`, and a test enforces it. The description of AshOban's
-  worker is updated to 0.10.3.
+  worker is updated to 0.10.3. The same day
+  ([#4030](https://github.com/The-Verscienta/kiln_cms/issues/4030)): what an API
+  client is told when the row moves during its request.
 
 ## The problem
 
@@ -167,12 +169,19 @@ show where it stands now, and tell the person their action did not apply:
 - Headless clients: `KilnCMSWeb.AshStateMachineErrors` gives
   `NoMatchingTransition` and `StaleRecord` a 409 with the stable code
   `invalid_state_transition` (#923), not the opaque 400 and logged
-  stacktrace the missing protocol implementation produced.
+  stacktrace the missing protocol implementation produced. *Amended
+  2026-12-24 (#4030):* on a content update or transition the `StaleRecord`
+  never got that far, because both APIs run it as a bulk update, which drops
+  it, and the client was told not-found. A row that moves during such a request
+  is now a 409 with code `conflict`
+  (`KilnCMS.CMS.Changes.ReportWriteConflict`).
 
 `NoMatchingTransition` and `StaleRecord` are the same race seen at two
 moments: the first when the held struct was already out of date at request
 time, the second when the row moved during the request. Both get the same
-answer, and a caller should not tell them apart.
+answer in a LiveView, and a caller should not tell them apart. Over the APIs
+both are a 409 that says to read the record again; only the code differs
+(`invalid_state_transition` and `conflict`, #4030).
 
 ## Where the rule holds, and where it does not
 

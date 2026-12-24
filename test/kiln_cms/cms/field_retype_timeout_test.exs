@@ -71,6 +71,47 @@ defmodule KilnCMS.CMS.FieldRetypeTimeoutTest do
     assert stored.field_type == :string
   end
 
+  # What a busy host does to it now and then: the pool asks for the statement to
+  # be cancelled and closes its socket, and the caller finds the socket closed
+  # before it hears of the cancellation. `DBConnection` takes that for a lost
+  # connection and sends the statement again, which production would run with the
+  # whole limit once more and `unboxed/1` refuses ("DBConnection.OwnershipError
+  # was raised"). A statement slow to stop when cancelled does it every time.
+  test "a count whose connection closes before the cancellation is heard", ctx do
+    posts!([%{ctx.count.name => "five"}], ctx.opts)
+    {:ok, top, place} = Place.locate(ctx.count)
+    {:ok, table, filter, params} = SyncFieldValues.target(top)
+    sleep = stubborn_sleep!()
+    slow = &"#{filter.(&1)} AND (SELECT #{sleep}(5)) IS NOT NULL"
+    to = %{ctx.count | field_type: :integer}
+    count = fn -> Store.count(ctx.count, to, place, {table, slow, params}) end
+
+    assert {:error, reason} = unboxed(fn -> Repo.with_timeout(100, count) end)
+
+    assert reason =~ "the conversion took too long"
+  end
+
+  # `pg_sleep/1` that goes on for a second after it is cancelled.
+  defp stubborn_sleep! do
+    name = "kiln_test_stubborn_sleep_#{System.unique_integer([:positive])}"
+
+    unboxed(fn ->
+      Repo.query!("""
+      CREATE FUNCTION #{name}(seconds float) RETURNS text LANGUAGE plpgsql AS $$
+      BEGIN
+        PERFORM pg_sleep(seconds);
+        RETURN 'slept';
+      EXCEPTION WHEN query_canceled THEN
+        PERFORM pg_sleep(1);
+        RETURN 'cancelled';
+      END $$
+      """)
+    end)
+
+    on_exit(fn -> unboxed(fn -> Repo.query!("DROP FUNCTION #{name}(float)") end) end)
+    name
+  end
+
   test "statement_options/0 is empty outside with_timeout/2" do
     assert Repo.statement_options() == []
     assert Repo.with_timeout(5, &Repo.statement_options/0)[:timeout] == 5

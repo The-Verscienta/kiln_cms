@@ -172,6 +172,7 @@ end
 
 fragment.("provenance_claims.exs")
 fragment.("push.exs")
+fragment.("notifications.exs")
 
 # Last before the warning flush, so it can override the mailer and federation
 # blocks above it — see runtime/demo.exs.

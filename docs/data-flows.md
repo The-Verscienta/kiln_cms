@@ -230,7 +230,12 @@ These kinds of email leave the system via the configured Swoosh adapter:
   comment or task when it sends (#3019): mail queued before the account was
   erased is not sent, mail goes to the address the account holds at that
   moment, and nothing is sent for content trashed or deleted, a comment
-  deleted, or a task completed, deleted or reassigned in the meantime. See
+  deleted, or a task completed, deleted or reassigned in the meantime.
+  Under `KILN_WORKFLOW_MAIL_CONTENTS=minimal`, the default under
+  `KILN_CRYPTO_PROFILE=pq_required`, it holds no title, name, comment or note,
+  only a link to the reader's inbox or task list
+  ([What workflow and task mail says](environment-variables.md#what-workflow-and-task-mail-says)).
+  See
   [Who workflow and task mail goes to](#who-workflow-and-task-mail-goes-to)
   for the rule each event re-checks when it sends.
 - **Registration email** (#2251), about a site's registration approval queue:
@@ -735,16 +740,20 @@ request arrived on. Programmatically this is
 any status (`active`, `pending` or `rejected`): a registration waiting for
 approval, or a rejected one that was kept, is data about the person too. Each
 entry has `org_id`, `site` (the site's name), `status`, `role`,
-`granted_role`, `granted_role_expires_at`, `audiences`, `editable_types`,
+`custom_role`, `granted_role`, `granted_role_expires_at`, `audiences`, `editable_types`,
 `readable_types`, `field_grants`, `field_read_grants`, `inserted_at`,
 `decided_at` and `expired_at`, oldest first. `expired_at` is when the site's
 [registration expiry](account-administration.md#turn-away-unconfirmed-registrations-automatically)
 turned the registration away (#2515), and `null` on every other row,
-including once the registration is re-queued or approved. A membership's custom role is not in the export
-yet. The memberships are read as the account itself, since its own rows are
+including once the registration is re-queued or approved. `custom_role`
+(#3033) is the name of the membership's custom role, and `null` when it has
+none; the role's description and grants are not in the export. A person can't
+read roles, so Kiln reads the names for them, only for the roles on the
+person's own memberships ([policy matrix](policy-matrix.md)). The memberships are read as the account itself, since its own rows are
 the only ones it may read; if that read fails, the section is `[]` and the
 failure is logged as an error. If the site names can't be read, the rows
-still go out with `site` set to `null`.
+still go out with `site` set to `null`, and likewise `custom_role` if the role
+names can't be read; either failure is logged as an error.
 
 ### Erasure (GDPR Art. 17) — anonymization
 

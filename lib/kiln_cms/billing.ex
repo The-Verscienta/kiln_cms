@@ -258,6 +258,17 @@ defmodule KilnCMS.Billing do
     end
   end
 
+  @doc """
+  Whether `settings` holds anything to disconnect: a secret that is stored, or
+  that points at an environment variable or a file, readable or not (#4035).
+
+  Unlike `configured?/0`, true when only one of the two is set up, or when one
+  can't be read.
+  """
+  @spec any_secret_set_up?(Settings.t()) :: boolean()
+  def any_secret_set_up?(settings),
+    do: Enum.any?(Settings.secrets(), &secret_set_up?(settings, &1))
+
   defp secret_set_up?(settings, secret) do
     {provider_field, _config_field, encrypted_field} = Settings.fields(secret)
 

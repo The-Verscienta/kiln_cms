@@ -47,7 +47,7 @@ defmodule KilnCMS.Config.RuntimeEnvFlagsTest do
   # docs/environment-variables.md instructs to set KILN_UPDATE_REPO, would
   # otherwise get a red suite for a reason unrelated to what is asserted.
   @vars ~w(
-            KILN_CRYPTO_PROFILE KILN_PUSH_PAYLOAD OIDC_ID_TOKEN_ALG
+            KILN_CRYPTO_PROFILE KILN_PUSH_PAYLOAD KILN_WORKFLOW_MAIL_CONTENTS OIDC_ID_TOKEN_ALG
             DATABASE_SSL DATABASE_SSL_CACERTFILE ECTO_IPV6 PHX_SERVER
             VISUAL_EDITING_ENABLED KILN_UPDATE_CHECK KILN_ANALYTICS_REFERRERS
             KILN_ANALYTICS_LOW_COUNT_THRESHOLD
@@ -320,6 +320,27 @@ defmodule KilnCMS.Config.RuntimeEnvFlagsTest do
     test "any other value stops the node from booting" do
       assert_raise ArgumentError, ~r/KILN_PUSH_PAYLOAD="minimum" is not a payload/, fn ->
         eval(%{"KILN_PUSH_PAYLOAD" => "minimum"})
+      end
+    end
+  end
+
+  describe "KILN_WORKFLOW_MAIL_CONTENTS" do
+    defp mail_contents(vars),
+      do: vars |> eval() |> get_in([:kiln_cms, KilnCMS.Notifications.MailContents, :mode])
+
+    test "unset or blank leaves it to the crypto profile" do
+      assert mail_contents(%{}) == nil
+      assert mail_contents(%{"KILN_WORKFLOW_MAIL_CONTENTS" => " "}) == nil
+    end
+
+    test "full and minimal, in any case" do
+      assert mail_contents(%{"KILN_WORKFLOW_MAIL_CONTENTS" => "minimal"}) == :minimal
+      assert mail_contents(%{"KILN_WORKFLOW_MAIL_CONTENTS" => " Full "}) == :full
+    end
+
+    test "any other value stops the node from booting" do
+      assert_raise ArgumentError, ~r/KILN_WORKFLOW_MAIL_CONTENTS="none" is not a setting/, fn ->
+        eval(%{"KILN_WORKFLOW_MAIL_CONTENTS" => "none"})
       end
     end
   end

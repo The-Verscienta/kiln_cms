@@ -108,7 +108,9 @@ policies or web layer is an overlay.
    locks into `config/project.lock`, seeded from `mix.lock` so the core's
    dependencies stay at the release's versions. Both files are git-ignored
    in the core and committed in the overlay, like `config/project.exs`, and
-   `mix kiln.update` re-seeds the lock when it moves the pin. An entry may
+   `mix kiln.update` re-seeds the lock when it moves the pin. The image build
+   holds to that lock and fails when it is out of date: run `mix deps.get` and
+   commit it. An entry may
    not set `override: true`. As an overlay: copy, `git subtree` or
    `git submodule` the plugin's repository into `projects/<name>/` in your
    overlay, pinned to a tag.
