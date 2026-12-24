@@ -1173,6 +1173,15 @@ defmodule KilnCMSWeb.JsonApiTest do
                  "&custom_where[0][int][in][]=30&custom_where[1][_not][name]=#{price}" <>
                  "&custom_where[1][_not][int][eq]=9"
              ) == [posts.dear_red.id]
+
+      # A numbered `in` is the same list (#4012), beside either form.
+      for where <- ["custom_where[0]", "custom_where[]", "custom_where[0][_or][0]"] do
+        numbered = "#{where}[name]=#{price}&#{where}[int][in][0]=9&#{where}[int][in][1]=30"
+        both = Enum.sort([posts.cheap_red.id, posts.dear_red.id])
+
+        assert where_ids(numbered) == both
+        assert Enum.sort(follow_pages("/api/json/posts?page[limit]=1&#{numbered}")) == both
+      end
     end
 
     # Plug drops the numbered conditions before Kiln sees them, so this order
@@ -1360,13 +1369,25 @@ defmodule KilnCMSWeb.JsonApiTest do
 
       assert err["detail"] =~ "at most 10 conditions are allowed"
 
-      # `in` takes a `[]` list, not a numbered one.
-      assert {400, %{"errors" => [%{"code" => "invalid_argument"} = err | _]}} =
-               api_get(
-                 "/api/json/posts?custom_where[0][name]=#{price}&custom_where[0][int][in][0]=1"
-               )
+      # An `in` list is `[]` or numbered, and either way holds at most 50 values.
+      # A key that is no position, or a value that is no scalar, is refused.
+      numbered_in = fn count ->
+        "custom_where[0][name]=#{price}&" <>
+          Enum.map_join(1..count, "&", &"custom_where[0][int][in][#{&1}]=#{&1}")
+      end
 
-      assert err["detail"] =~ "must be a list"
+      assert {200, _} = api_get("/api/json/posts?" <> numbered_in.(50))
+
+      for {query, detail} <- [
+            {numbered_in.(51), "at most 50"},
+            {"custom_where[0][name]=#{price}&custom_where[0][int][in][x]=1", "must be a list"},
+            {"custom_where[0][name]=#{price}&custom_where[0][int][in][0][a]=1", price}
+          ] do
+        assert {400, %{"errors" => [%{"code" => "invalid_argument"} = err | _]}} =
+                 api_get("/api/json/posts?" <> query)
+
+        assert err["detail"] =~ detail
+      end
 
       # Content: a private field in the second condition reads as an unknown one.
       [private, unknown] =

@@ -37,7 +37,11 @@ defmodule KilnCMSWeb.CustomFieldAliases do
       `10`), gaps ignored. Any other key leaves the parameter as written (a
       native 400); that includes the blank key Plug gives `custom_where[][…]`
       followed by `custom_where[0][…]`. The other order can't be seen here:
-      Plug keeps the `[]` entry alone. What the list holds is not looked at.
+      Plug keeps the `[]` entry alone.
+    * Inside `custom_where`, in either form and at any depth of `_or` / `_and` /
+      `_not`, a numbered `in` list (`[int][in][0]=10`) becomes a list the same
+      way (#4012), so the engine counts it against its cap. Nothing else a
+      condition holds is looked at.
     * A **built-in** name always wins and keeps its meaning. For `filter[x]` that
       is a public attribute, calculation, aggregate or relationship (or
       `and` / `or` / `not`); for `sort=x` a public attribute, calculation or
@@ -89,8 +93,8 @@ defmodule KilnCMSWeb.CustomFieldAliases do
 
   @doc """
   The query parameters with custom-field names in `filter` / `sort` moved to
-  `custom_filter` / `custom_sort`, and an indexed `custom_where` turned into a
-  list, per the module doc. Pure.
+  `custom_filter` / `custom_sort`, and an indexed `custom_where` (and any
+  numbered `in` list inside it) turned into a list, per the module doc. Pure.
   """
   @spec rewrite(map(), module(), map()) :: map()
   def rewrite(query_params, resource, route) when is_map(query_params) do
@@ -145,16 +149,50 @@ defmodule KilnCMSWeb.CustomFieldAliases do
 
   # --- custom_where (#2912) -----------------------------------------------------
 
-  defp rewrite_where(%{"custom_where" => where} = params, action) when is_map(where) do
+  defp rewrite_where(%{"custom_where" => where} = params, action)
+       when is_map(where) or is_list(where) do
     with true <- has_argument?(action, :custom_where),
-         {:ok, conditions} <- by_position(where) do
-      %{params | "custom_where" => conditions}
+         {:ok, conditions} <- where_conditions(where) do
+      %{params | "custom_where" => Enum.map(conditions, &list_in_values/1)}
     else
       _ -> params
     end
   end
 
   defp rewrite_where(params, _action), do: params
+
+  defp where_conditions(where) when is_list(where), do: {:ok, where}
+  defp where_conditions(where), do: by_position(where)
+
+  # One condition with every numbered `in` list as a list. The members of a group
+  # stay in the container they came in: the engine reads both.
+  defp list_in_values(condition) when is_map(condition) do
+    Map.new(condition, fn
+      {group, members} when group in ["_or", "_and"] -> {group, list_member_values(members)}
+      {"_not", member} -> {"_not", list_in_values(member)}
+      {kind, %{"in" => in_values} = ops} -> {kind, %{ops | "in" => in_list(in_values)}}
+      other -> other
+    end)
+  end
+
+  defp list_in_values(other), do: other
+
+  defp list_member_values(members) when is_list(members),
+    do: Enum.map(members, &list_in_values/1)
+
+  defp list_member_values(members) when is_map(members),
+    do: Map.new(members, fn {position, member} -> {position, list_in_values(member)} end)
+
+  defp list_member_values(other), do: other
+
+  defp in_list(values) when is_map(values) do
+    case by_position(values) do
+      {:ok, list} -> list
+      :error -> values
+    end
+  end
+
+  defp in_list(values), do: values
 
   # --- filter -------------------------------------------------------------------
 

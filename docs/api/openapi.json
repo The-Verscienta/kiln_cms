@@ -18868,6 +18868,7 @@
             "style": "deepObject"
           },
           {
+            "description": "Typed conditions on custom fields; a record has to meet all of them. OpenAPI can't express how this array of objects is spelled in a query string, so a generated client has to build it itself: number the conditions from 0, with one bracket per key.\n\n`custom_where[0][name]=price&custom_where[0][int][gt]=10&custom_where[1][name]=color&custom_where[1][string][in][]=red&custom_where[1][string][in][]=blue`\n\nEach condition has a `name` and exactly one of `string`, `int`, `float`, `boolean`, `date` or `date_time`, holding the operators; or it is one group, `_or` / `_and` (numbered conditions) or `_not` (one condition). At most 10 conditions at the top. Full reference: `docs/json-api.md`, \"Typed conditions\".",
             "in": "query",
             "name": "custom_where",
             "required": false,
@@ -19916,6 +19917,7 @@
             "style": "deepObject"
           },
           {
+            "description": "Typed conditions on custom fields; a record has to meet all of them. OpenAPI can't express how this array of objects is spelled in a query string, so a generated client has to build it itself: number the conditions from 0, with one bracket per key.\n\n`custom_where[0][name]=price&custom_where[0][int][gt]=10&custom_where[1][name]=color&custom_where[1][string][in][]=red&custom_where[1][string][in][]=blue`\n\nEach condition has a `name` and exactly one of `string`, `int`, `float`, `boolean`, `date` or `date_time`, holding the operators; or it is one group, `_or` / `_and` (numbered conditions) or `_not` (one condition). At most 10 conditions at the top. Full reference: `docs/json-api.md`, \"Typed conditions\".",
             "in": "query",
             "name": "custom_where",
             "required": false,
@@ -20159,6 +20161,7 @@
             "style": "deepObject"
           },
           {
+            "description": "Typed conditions on custom fields; a record has to meet all of them. OpenAPI can't express how this array of objects is spelled in a query string, so a generated client has to build it itself: number the conditions from 0, with one bracket per key.\n\n`custom_where[0][name]=price&custom_where[0][int][gt]=10&custom_where[1][name]=color&custom_where[1][string][in][]=red&custom_where[1][string][in][]=blue`\n\nEach condition has a `name` and exactly one of `string`, `int`, `float`, `boolean`, `date` or `date_time`, holding the operators; or it is one group, `_or` / `_and` (numbered conditions) or `_not` (one condition). At most 10 conditions at the top. Full reference: `docs/json-api.md`, \"Typed conditions\".",
             "in": "query",
             "name": "custom_where",
             "required": false,
@@ -20393,6 +20396,7 @@
             "style": "deepObject"
           },
           {
+            "description": "Typed conditions on custom fields; a record has to meet all of them. OpenAPI can't express how this array of objects is spelled in a query string, so a generated client has to build it itself: number the conditions from 0, with one bracket per key.\n\n`custom_where[0][name]=price&custom_where[0][int][gt]=10&custom_where[1][name]=color&custom_where[1][string][in][]=red&custom_where[1][string][in][]=blue`\n\nEach condition has a `name` and exactly one of `string`, `int`, `float`, `boolean`, `date` or `date_time`, holding the operators; or it is one group, `_or` / `_and` (numbered conditions) or `_not` (one condition). At most 10 conditions at the top. Full reference: `docs/json-api.md`, \"Typed conditions\".",
             "in": "query",
             "name": "custom_where",
             "required": false,
@@ -20636,6 +20640,7 @@
             "style": "deepObject"
           },
           {
+            "description": "Typed conditions on custom fields; a record has to meet all of them. OpenAPI can't express how this array of objects is spelled in a query string, so a generated client has to build it itself: number the conditions from 0, with one bracket per key.\n\n`custom_where[0][name]=price&custom_where[0][int][gt]=10&custom_where[1][name]=color&custom_where[1][string][in][]=red&custom_where[1][string][in][]=blue`\n\nEach condition has a `name` and exactly one of `string`, `int`, `float`, `boolean`, `date` or `date_time`, holding the operators; or it is one group, `_or` / `_and` (numbered conditions) or `_not` (one condition). At most 10 conditions at the top. Full reference: `docs/json-api.md`, \"Typed conditions\".",
             "in": "query",
             "name": "custom_where",
             "required": false,
@@ -20870,6 +20875,7 @@
             "style": "deepObject"
           },
           {
+            "description": "Typed conditions on custom fields; a record has to meet all of them. OpenAPI can't express how this array of objects is spelled in a query string, so a generated client has to build it itself: number the conditions from 0, with one bracket per key.\n\n`custom_where[0][name]=price&custom_where[0][int][gt]=10&custom_where[1][name]=color&custom_where[1][string][in][]=red&custom_where[1][string][in][]=blue`\n\nEach condition has a `name` and exactly one of `string`, `int`, `float`, `boolean`, `date` or `date_time`, holding the operators; or it is one group, `_or` / `_and` (numbered conditions) or `_not` (one condition). At most 10 conditions at the top. Full reference: `docs/json-api.md`, \"Typed conditions\".",
             "in": "query",
             "name": "custom_where",
             "required": false,
@@ -21067,6 +21073,7 @@
             "style": "deepObject"
           },
           {
+            "description": "Typed conditions on custom fields; a record has to meet all of them. OpenAPI can't express how this array of objects is spelled in a query string, so a generated client has to build it itself: number the conditions from 0, with one bracket per key.\n\n`custom_where[0][name]=price&custom_where[0][int][gt]=10&custom_where[1][name]=color&custom_where[1][string][in][]=red&custom_where[1][string][in][]=blue`\n\nEach condition has a `name` and exactly one of `string`, `int`, `float`, `boolean`, `date` or `date_time`, holding the operators; or it is one group, `_or` / `_and` (numbered conditions) or `_not` (one condition). At most 10 conditions at the top. Full reference: `docs/json-api.md`, \"Typed conditions\".",
             "in": "query",
             "name": "custom_where",
             "required": false,
@@ -23253,6 +23260,7 @@
             "style": "deepObject"
           },
           {
+            "description": "Typed conditions on custom fields; a record has to meet all of them. OpenAPI can't express how this array of objects is spelled in a query string, so a generated client has to build it itself: number the conditions from 0, with one bracket per key.\n\n`custom_where[0][name]=price&custom_where[0][int][gt]=10&custom_where[1][name]=color&custom_where[1][string][in][]=red&custom_where[1][string][in][]=blue`\n\nEach condition has a `name` and exactly one of `string`, `int`, `float`, `boolean`, `date` or `date_time`, holding the operators; or it is one group, `_or` / `_and` (numbered conditions) or `_not` (one condition). At most 10 conditions at the top. Full reference: `docs/json-api.md`, \"Typed conditions\".",
             "in": "query",
             "name": "custom_where",
             "required": false,
@@ -24276,6 +24284,7 @@
             "style": "deepObject"
           },
           {
+            "description": "Typed conditions on custom fields; a record has to meet all of them. OpenAPI can't express how this array of objects is spelled in a query string, so a generated client has to build it itself: number the conditions from 0, with one bracket per key.\n\n`custom_where[0][name]=price&custom_where[0][int][gt]=10&custom_where[1][name]=color&custom_where[1][string][in][]=red&custom_where[1][string][in][]=blue`\n\nEach condition has a `name` and exactly one of `string`, `int`, `float`, `boolean`, `date` or `date_time`, holding the operators; or it is one group, `_or` / `_and` (numbered conditions) or `_not` (one condition). At most 10 conditions at the top. Full reference: `docs/json-api.md`, \"Typed conditions\".",
             "in": "query",
             "name": "custom_where",
             "required": false,
@@ -24519,6 +24528,7 @@
             "style": "deepObject"
           },
           {
+            "description": "Typed conditions on custom fields; a record has to meet all of them. OpenAPI can't express how this array of objects is spelled in a query string, so a generated client has to build it itself: number the conditions from 0, with one bracket per key.\n\n`custom_where[0][name]=price&custom_where[0][int][gt]=10&custom_where[1][name]=color&custom_where[1][string][in][]=red&custom_where[1][string][in][]=blue`\n\nEach condition has a `name` and exactly one of `string`, `int`, `float`, `boolean`, `date` or `date_time`, holding the operators; or it is one group, `_or` / `_and` (numbered conditions) or `_not` (one condition). At most 10 conditions at the top. Full reference: `docs/json-api.md`, \"Typed conditions\".",
             "in": "query",
             "name": "custom_where",
             "required": false,
@@ -24753,6 +24763,7 @@
             "style": "deepObject"
           },
           {
+            "description": "Typed conditions on custom fields; a record has to meet all of them. OpenAPI can't express how this array of objects is spelled in a query string, so a generated client has to build it itself: number the conditions from 0, with one bracket per key.\n\n`custom_where[0][name]=price&custom_where[0][int][gt]=10&custom_where[1][name]=color&custom_where[1][string][in][]=red&custom_where[1][string][in][]=blue`\n\nEach condition has a `name` and exactly one of `string`, `int`, `float`, `boolean`, `date` or `date_time`, holding the operators; or it is one group, `_or` / `_and` (numbered conditions) or `_not` (one condition). At most 10 conditions at the top. Full reference: `docs/json-api.md`, \"Typed conditions\".",
             "in": "query",
             "name": "custom_where",
             "required": false,
@@ -24996,6 +25007,7 @@
             "style": "deepObject"
           },
           {
+            "description": "Typed conditions on custom fields; a record has to meet all of them. OpenAPI can't express how this array of objects is spelled in a query string, so a generated client has to build it itself: number the conditions from 0, with one bracket per key.\n\n`custom_where[0][name]=price&custom_where[0][int][gt]=10&custom_where[1][name]=color&custom_where[1][string][in][]=red&custom_where[1][string][in][]=blue`\n\nEach condition has a `name` and exactly one of `string`, `int`, `float`, `boolean`, `date` or `date_time`, holding the operators; or it is one group, `_or` / `_and` (numbered conditions) or `_not` (one condition). At most 10 conditions at the top. Full reference: `docs/json-api.md`, \"Typed conditions\".",
             "in": "query",
             "name": "custom_where",
             "required": false,
@@ -25230,6 +25242,7 @@
             "style": "deepObject"
           },
           {
+            "description": "Typed conditions on custom fields; a record has to meet all of them. OpenAPI can't express how this array of objects is spelled in a query string, so a generated client has to build it itself: number the conditions from 0, with one bracket per key.\n\n`custom_where[0][name]=price&custom_where[0][int][gt]=10&custom_where[1][name]=color&custom_where[1][string][in][]=red&custom_where[1][string][in][]=blue`\n\nEach condition has a `name` and exactly one of `string`, `int`, `float`, `boolean`, `date` or `date_time`, holding the operators; or it is one group, `_or` / `_and` (numbered conditions) or `_not` (one condition). At most 10 conditions at the top. Full reference: `docs/json-api.md`, \"Typed conditions\".",
             "in": "query",
             "name": "custom_where",
             "required": false,
@@ -25427,6 +25440,7 @@
             "style": "deepObject"
           },
           {
+            "description": "Typed conditions on custom fields; a record has to meet all of them. OpenAPI can't express how this array of objects is spelled in a query string, so a generated client has to build it itself: number the conditions from 0, with one bracket per key.\n\n`custom_where[0][name]=price&custom_where[0][int][gt]=10&custom_where[1][name]=color&custom_where[1][string][in][]=red&custom_where[1][string][in][]=blue`\n\nEach condition has a `name` and exactly one of `string`, `int`, `float`, `boolean`, `date` or `date_time`, holding the operators; or it is one group, `_or` / `_and` (numbered conditions) or `_not` (one condition). At most 10 conditions at the top. Full reference: `docs/json-api.md`, \"Typed conditions\".",
             "in": "query",
             "name": "custom_where",
             "required": false,
@@ -26777,6 +26791,7 @@
             "style": "deepObject"
           },
           {
+            "description": "Typed conditions on custom fields; a record has to meet all of them. OpenAPI can't express how this array of objects is spelled in a query string, so a generated client has to build it itself: number the conditions from 0, with one bracket per key.\n\n`custom_where[0][name]=price&custom_where[0][int][gt]=10&custom_where[1][name]=color&custom_where[1][string][in][]=red&custom_where[1][string][in][]=blue`\n\nEach condition has a `name` and exactly one of `string`, `int`, `float`, `boolean`, `date` or `date_time`, holding the operators; or it is one group, `_or` / `_and` (numbered conditions) or `_not` (one condition). At most 10 conditions at the top. Full reference: `docs/json-api.md`, \"Typed conditions\".",
             "in": "query",
             "name": "custom_where",
             "required": false,
@@ -27810,6 +27825,7 @@
             "style": "deepObject"
           },
           {
+            "description": "Typed conditions on custom fields; a record has to meet all of them. OpenAPI can't express how this array of objects is spelled in a query string, so a generated client has to build it itself: number the conditions from 0, with one bracket per key.\n\n`custom_where[0][name]=price&custom_where[0][int][gt]=10&custom_where[1][name]=color&custom_where[1][string][in][]=red&custom_where[1][string][in][]=blue`\n\nEach condition has a `name` and exactly one of `string`, `int`, `float`, `boolean`, `date` or `date_time`, holding the operators; or it is one group, `_or` / `_and` (numbered conditions) or `_not` (one condition). At most 10 conditions at the top. Full reference: `docs/json-api.md`, \"Typed conditions\".",
             "in": "query",
             "name": "custom_where",
             "required": false,
@@ -28053,6 +28069,7 @@
             "style": "deepObject"
           },
           {
+            "description": "Typed conditions on custom fields; a record has to meet all of them. OpenAPI can't express how this array of objects is spelled in a query string, so a generated client has to build it itself: number the conditions from 0, with one bracket per key.\n\n`custom_where[0][name]=price&custom_where[0][int][gt]=10&custom_where[1][name]=color&custom_where[1][string][in][]=red&custom_where[1][string][in][]=blue`\n\nEach condition has a `name` and exactly one of `string`, `int`, `float`, `boolean`, `date` or `date_time`, holding the operators; or it is one group, `_or` / `_and` (numbered conditions) or `_not` (one condition). At most 10 conditions at the top. Full reference: `docs/json-api.md`, \"Typed conditions\".",
             "in": "query",
             "name": "custom_where",
             "required": false,
@@ -28287,6 +28304,7 @@
             "style": "deepObject"
           },
           {
+            "description": "Typed conditions on custom fields; a record has to meet all of them. OpenAPI can't express how this array of objects is spelled in a query string, so a generated client has to build it itself: number the conditions from 0, with one bracket per key.\n\n`custom_where[0][name]=price&custom_where[0][int][gt]=10&custom_where[1][name]=color&custom_where[1][string][in][]=red&custom_where[1][string][in][]=blue`\n\nEach condition has a `name` and exactly one of `string`, `int`, `float`, `boolean`, `date` or `date_time`, holding the operators; or it is one group, `_or` / `_and` (numbered conditions) or `_not` (one condition). At most 10 conditions at the top. Full reference: `docs/json-api.md`, \"Typed conditions\".",
             "in": "query",
             "name": "custom_where",
             "required": false,
@@ -28530,6 +28548,7 @@
             "style": "deepObject"
           },
           {
+            "description": "Typed conditions on custom fields; a record has to meet all of them. OpenAPI can't express how this array of objects is spelled in a query string, so a generated client has to build it itself: number the conditions from 0, with one bracket per key.\n\n`custom_where[0][name]=price&custom_where[0][int][gt]=10&custom_where[1][name]=color&custom_where[1][string][in][]=red&custom_where[1][string][in][]=blue`\n\nEach condition has a `name` and exactly one of `string`, `int`, `float`, `boolean`, `date` or `date_time`, holding the operators; or it is one group, `_or` / `_and` (numbered conditions) or `_not` (one condition). At most 10 conditions at the top. Full reference: `docs/json-api.md`, \"Typed conditions\".",
             "in": "query",
             "name": "custom_where",
             "required": false,
@@ -28764,6 +28783,7 @@
             "style": "deepObject"
           },
           {
+            "description": "Typed conditions on custom fields; a record has to meet all of them. OpenAPI can't express how this array of objects is spelled in a query string, so a generated client has to build it itself: number the conditions from 0, with one bracket per key.\n\n`custom_where[0][name]=price&custom_where[0][int][gt]=10&custom_where[1][name]=color&custom_where[1][string][in][]=red&custom_where[1][string][in][]=blue`\n\nEach condition has a `name` and exactly one of `string`, `int`, `float`, `boolean`, `date` or `date_time`, holding the operators; or it is one group, `_or` / `_and` (numbered conditions) or `_not` (one condition). At most 10 conditions at the top. Full reference: `docs/json-api.md`, \"Typed conditions\".",
             "in": "query",
             "name": "custom_where",
             "required": false,
@@ -28961,6 +28981,7 @@
             "style": "deepObject"
           },
           {
+            "description": "Typed conditions on custom fields; a record has to meet all of them. OpenAPI can't express how this array of objects is spelled in a query string, so a generated client has to build it itself: number the conditions from 0, with one bracket per key.\n\n`custom_where[0][name]=price&custom_where[0][int][gt]=10&custom_where[1][name]=color&custom_where[1][string][in][]=red&custom_where[1][string][in][]=blue`\n\nEach condition has a `name` and exactly one of `string`, `int`, `float`, `boolean`, `date` or `date_time`, holding the operators; or it is one group, `_or` / `_and` (numbered conditions) or `_not` (one condition). At most 10 conditions at the top. Full reference: `docs/json-api.md`, \"Typed conditions\".",
             "in": "query",
             "name": "custom_where",
             "required": false,

@@ -16,7 +16,9 @@ defmodule KilnCMSWeb.OpenApi do
       running host;
     * relaxing the global security requirement so the spec reflects reality —
       published content is world-readable, a bearer token only *widens* access
-      to drafts.
+      to drafts;
+    * how to spell `custom_where` in a query string, which OpenAPI has no
+      parameter style for (#4012).
 
   The result is published at `/api/json/open_api` wherever `:api_docs` is on (#567) and is
   the spec backing the Swagger UI at `/api/json/swaggerui`.
@@ -122,6 +124,7 @@ defmodule KilnCMSWeb.OpenApi do
       spec
       | paths:
           spec.paths
+          |> describe_custom_where()
           |> Map.merge(auth_paths())
           |> Map.merge(delivery_paths())
           |> Map.merge(media_paths())
@@ -148,6 +151,45 @@ defmodule KilnCMSWeb.OpenApi do
         security: [%{}, %{"apiKeyAuth" => []}, %{"bearerAuth" => []}]
     }
   end
+
+  # The generated parameter is an array of objects with `style: form`, and
+  # OpenAPI defines no query-string spelling for that, so a client generated
+  # from the document can't build one. The description says it in words (#4012).
+  @custom_where_description """
+  Typed conditions on custom fields; a record has to meet all of them. OpenAPI \
+  can't express how this array of objects is spelled in a query string, so a \
+  generated client has to build it itself: number the conditions from 0, with \
+  one bracket per key.
+
+  `custom_where[0][name]=price&custom_where[0][int][gt]=10&custom_where[1][name]=color&custom_where[1][string][in][]=red&custom_where[1][string][in][]=blue`
+
+  Each condition has a `name` and exactly one of `string`, `int`, `float`, \
+  `boolean`, `date` or `date_time`, holding the operators; or it is one group, \
+  `_or` / `_and` (numbered conditions) or `_not` (one condition). At most 10 \
+  conditions at the top. Full reference: `docs/json-api.md`, "Typed conditions".
+  """
+
+  defp describe_custom_where(paths) do
+    Map.new(paths, fn {path, item} ->
+      {path, Map.update!(item, :get, &describe_custom_where_parameter/1)}
+    end)
+  end
+
+  defp describe_custom_where_parameter(%OpenApiSpex.Operation{parameters: [_ | _]} = operation) do
+    parameters =
+      Enum.map(operation.parameters, fn
+        %OpenApiSpex.Parameter{name: name} = parameter
+        when name in [:custom_where, "custom_where"] ->
+          %{parameter | description: String.trim(@custom_where_description)}
+
+        other ->
+          other
+      end)
+
+    %{operation | parameters: parameters}
+  end
+
+  defp describe_custom_where_parameter(operation), do: operation
 
   # AshJsonApi declares one scheme, the user JWT. API keys ride the same
   # `Authorization: Bearer` header (`KilnCMSWeb.Plugs.ApiKeyAuth` tells them
