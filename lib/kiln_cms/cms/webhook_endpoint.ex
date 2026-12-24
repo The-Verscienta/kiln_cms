@@ -401,6 +401,13 @@ defmodule KilnCMS.CMS.WebhookEndpoint do
       # that org, not the endpoint's.
       validate KilnCMS.CMS.Validations.WebhookEndpointInRequestOrg
 
+      # Slack checks no signature, so there is nobody to give a new secret to:
+      # the URL is the credential (#3807). Only `:slack`: a format this release
+      # does not know may well verify one.
+      validate attribute_does_not_equal(:format, :slack) do
+        message "Slack endpoints have no signing secret to rotate: regenerate the URL in Slack, then set it on this endpoint"
+      end
+
       change set_attribute(:secret_encrypted, &__MODULE__.generate_encrypted_secret/0)
 
       # A receiver of security alerts stops verifying them until it has the

@@ -161,7 +161,9 @@ What can go wrong:
 
 - **"Couldn't rotate that signing secret."**: the endpoint was not found
   (another admin deleted it after your page loaded) or the rotation was
-  refused. Reload the page to see the current list.
+  refused: you are no longer an admin of the site, or the endpoint is
+  Slack-format, which the action itself refuses too, whoever calls it (#3807).
+  Reload the page to see the current list.
 - **No Rotate secret button**: your role can't rotate secrets (ask an
   admin), or the endpoint is Slack-format, which has no secret to give a
   receiver ([Slack-format endpoints](#slack-format-endpoints)).
@@ -1336,5 +1338,9 @@ record read without a tenant gives a write with none.
   default site when there is no tenant), never the endpoint's, so each action
   also refuses an endpoint that is not in the request's site, with "is not a
   webhook endpoint of this site". Reads are not covered: in that build a
-  tenant-less read of any admin-only resource crosses sites, so keep it
-  strict.
+  tenant-less read of any admin-only resource crosses sites, so such a build
+  is supported for a single site only
+  ([Fail-open builds are single-site only](multi-tenancy.md#fail-open-builds-are-single-site-only)).
+- **`rotate_webhook_secret/2` refuses a Slack-format endpoint** with "Slack
+  endpoints have no signing secret to rotate: regenerate the URL in Slack,
+  then set it on this endpoint" (#3807).
