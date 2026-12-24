@@ -234,11 +234,6 @@ defmodule KilnCMS.Backups.DestinationConfig do
               when: &Audit.adoptions_changed?/2}
     end
 
-    # A Test's outcome (`KilnCMS.Backups.test_destination/2`), recorded after
-    # the adapter call and outside its transaction. The `:backups` system
-    # actor's alone, so no person can mark a destination as tested. The
-    # platform admin who pressed Test is the event's actor, passed in the
-    # changeset context by `test_destination/2`.
     # A platform admin trusting an SFTP server's host key (#2222, ADR 0079),
     # from a scan (`KilnCMS.Backups.scan_destination_host_key/2`).
     # `previous_fingerprint` is what was stored when the scan began: the
@@ -269,6 +264,11 @@ defmodule KilnCMS.Backups.DestinationConfig do
               metadata: &Audit.host_key_trusted/2}
     end
 
+    # A Test's outcome (`KilnCMS.Backups.test_destination/2`), recorded after
+    # the adapter call and outside its transaction. The `:backups` system
+    # actor's alone, so no person can mark a destination as tested. The
+    # platform admin who pressed Test is the event's actor, passed in the
+    # changeset context by `test_destination/2`.
     update :record_test_result do
       accept []
       require_atomic? false
