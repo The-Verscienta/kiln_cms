@@ -121,6 +121,54 @@ defmodule Mix.Tasks.Kiln.Plugins.DoctorBlockingTest do
     assert Enum.any?(found, &(&1 =~ "must live under /editor"))
   end
 
+  describe "a plugin with a hand-written @behaviour" do
+    {required, may_be_missing} = Doctor.contract()
+
+    # Every callback but one, for each one.
+    for left_out <- required ++ may_be_missing do
+      defmodule Module.concat([__MODULE__, Without, Macro.camelize(to_string(left_out))]) do
+        @moduledoc false
+        for callback <- required ++ may_be_missing, callback != left_out do
+          case callback do
+            :name -> def name, do: "handwritten"
+            :summary -> def summary, do: "Does nothing"
+            nilable when nilable in [:version, :homepage] -> def unquote(nilable)(), do: nil
+            list -> def unquote(list)(), do: []
+          end
+        end
+      end
+    end
+
+    defp without(callback),
+      do: Module.concat([__MODULE__, Without, Macro.camelize(to_string(callback))])
+
+    test "is held to the whole contract, but for what may be missing" do
+      {required, may_be_missing} = Doctor.contract()
+      contract = for {name, 0} <- Kiln.Plugin.behaviour_info(:callbacks), do: name
+      assert Enum.sort(required ++ may_be_missing) == Enum.sort(contract)
+    end
+
+    # `domains/0` is how a plugin is told from any other module.
+    for callback <- required, callback != :domains do
+      test "that leaves out #{callback}/0 is one problem line" do
+        plugin = without(unquote(callback))
+        name = if unquote(callback) == :name, do: inspect(plugin), else: "handwritten"
+        assert problems([plugin]) == ["#{name}: #{unquote(callback)}/0 is missing"]
+      end
+    end
+
+    test "that leaves out domains/0 is not a plugin" do
+      assert [problem] = problems([without(:domains)])
+      assert problem =~ "is not a Kiln.Plugin"
+    end
+
+    for callback <- may_be_missing do
+      test "may leave out #{callback}/0" do
+        assert problems([without(unquote(callback))]) == []
+      end
+    end
+  end
+
   test "a module that isn't a plugin is reported, not a crash" do
     assert [problem] = problems([Kiln.NoSuchPlugin])
     assert problem =~ "Kiln.NoSuchPlugin is not a Kiln.Plugin"
@@ -168,6 +216,24 @@ defmodule Mix.Tasks.Kiln.Plugins.DoctorBlockingTest do
                )
 
       assert problem =~ "public_routes/0 did not answer"
+    end
+
+    test "a compiled plugin that isn't one of those checked, whose routes can't be read" do
+      blocked = plugin(Blocks, :public_routes)
+      opts = [timeout: 300, compiled: [KilnCMS.FixturePlugin, blocked, blocked]]
+
+      # Its line is here, since nothing else read it...
+      assert [problem] = Doctor.plug_route_problems([KilnCMS.FixturePlugin], nil, opts)
+      assert problem =~ "public_routes/0 did not answer within 300 ms"
+
+      # ...and only once when it is among those checked.
+      assert [_one] = Doctor.plug_route_problems([KilnCMS.FixturePlugin, blocked], nil, opts)
+
+      {found, _notes} = Doctor.report([blocked], opts)
+      assert Enum.count(found, &(&1 =~ "public_routes/0 did not answer")) == 1
+
+      {found, _notes} = Doctor.report([], opts)
+      assert Enum.count(found, &(&1 =~ "public_routes/0 did not answer")) == 1
     end
 
     test "the domains of a plugin whose scrub declaration couldn't be read" do
