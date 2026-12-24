@@ -336,10 +336,44 @@ defmodule KilnCMS.Billing do
     do: String.contains?(secret_key, "_live_")
 
   @doc """
+  The memberships an erasure has to end: every one the account holds, on
+  every site and in any status (`opts` are the code interface's, for
+  `KilnCMS.Accounts.ErasureBackfill` to narrow the read with a `:query`).
+
+  Read as `system/0` with `authorize_with: :error`, so a refused read raises
+  rather than answering `[]`, which would read as "no memberships" and let the
+  erasure report success (#3991). A failure is logged, then travels on
+  unchanged, as in `anonymize_membership/1`. The read spans every site, so the
+  log has none to name.
+  """
+  @spec memberships_to_anonymize!(Ash.UUID.t(), keyword()) :: [struct()]
+  def memberships_to_anonymize!(user_id, opts \\ []) do
+    memberships_for_export!(
+      user_id,
+      Keyword.merge(opts, actor: system_actor(), authorize_with: :error)
+    )
+  catch
+    kind, reason ->
+      Logger.error(
+        "billing could not read the memberships to anonymize, across every site: " <>
+          describe_anonymize_failure(kind, reason)
+      )
+
+      :erlang.raise(kind, reason, __STACKTRACE__)
+  end
+
+  @doc """
   Terminate a membership for GDPR erasure, re-scoped to its own organization.
 
   Local only — see `KilnCMS.Accounts.Changes.AnonymizeUser` for why this does not
   cancel at the payment provider.
+
+  **Fails closed** (#3991): a refused or failed update is logged with the site
+  it happened on, then travels on unchanged. Inside the erasure's transaction
+  Ash reports a failed write by rolling back (a throw, not an exception), and
+  that has to reach the transaction it unwinds; catching it here is only to
+  say where it began. The log names the error's module and never its message:
+  Postgres quotes the failing row, provider ids included.
   """
   @spec anonymize_membership(struct()) :: :ok
   def anonymize_membership(membership) do
@@ -348,9 +382,28 @@ defmodule KilnCMS.Billing do
     # (#1402). The caller is `Accounts.Changes.AnonymizeUser` — an
     # admin-policied erasure with no actor to hand down. `accept []`, tenant
     # re-scoped to the row's own org.
-    anonymize_membership_row(membership, actor: system_actor(), tenant: membership.org_id)
+    anonymize_membership_row!(membership, actor: system_actor(), tenant: membership.org_id)
     :ok
+  catch
+    kind, reason ->
+      Logger.error(
+        "billing anonymize_membership failed for org #{membership.org_id}: " <>
+          describe_anonymize_failure(kind, reason)
+      )
+
+      :erlang.raise(kind, reason, __STACKTRACE__)
   end
+
+  defp describe_anonymize_failure(:error, %{__struct__: module}), do: inspect(module)
+
+  # One row's failed write rolls back with its changeset, which holds the row.
+  defp describe_anonymize_failure(:throw, {_conn, _ref, %Ash.Changeset{errors: errors}}),
+    do: "rolled back (#{Enum.map_join(errors, ", ", &inspect(&1.__struct__))})"
+
+  defp describe_anonymize_failure(:throw, {_conn, _ref, %{__struct__: module}}),
+    do: "rolled back (#{inspect(module)})"
+
+  defp describe_anonymize_failure(kind, _reason), do: inspect(kind)
 
   @doc """
   Clear the acting admin from every membership event they caused (GDPR erasure).

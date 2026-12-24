@@ -5,7 +5,7 @@ defmodule KilnCMS.Accounts.ErasureBackfill do
   Erasure (`KilnCMS.Accounts.Changes.AnonymizeUser`) gains steps over time,
   and an account erased before a step existed keeps whatever that step would
   have removed. This pass finds those accounts and runs the missing steps on
-  them. Today there are four:
+  them. Today there are five:
 
     * **Site memberships that still grant (#2774).** Erasure left the
       account's memberships as they were, so a tombstone kept its site tier,
@@ -21,6 +21,15 @@ defmodule KilnCMS.Accounts.ErasureBackfill do
       `KilnCMS.Newsletter.forget_member/1` deletes them, on every site.
       Only linked rows (`newsletter_subscribers.user_id`), as erasure itself:
       a row added by hand at the same address was never the account's.
+    * **Paid memberships (#3991).** Erasure did not notice when canceling the
+      account's paid memberships was refused, so a tombstone could keep an
+      active membership and the payment provider's identifiers. Every
+      membership of an erased account that is not canceled, or still holds a
+      provider customer id, a provider subscription id or an operator's note,
+      is anonymized with `KilnCMS.Billing.anonymize_membership/1`, as erasure
+      does: locally only, never at the provider. The rows stay. One that was
+      not canceled and had a subscription is logged at warning with its site
+      and id, since the provider may still be charging for it.
     * **What erasure deletes since #2514.** An account erased before then
       kept its Web Push subscriptions (a way to reach the person's device),
       its private saved views, the notifications addressed to it, and the
@@ -54,10 +63,9 @@ defmodule KilnCMS.Accounts.ErasureBackfill do
   Only the orgs where an account still has rows are visited, not every org
   for every account.
 
-  An account whose memberships could not be demoted, whose rows could not
-  be deleted, or whose audiences or API keys could not be cleared or
-  revoked, is logged (at warning) and
-  counted under `:failed`, and the pass goes on to the next one. A run with
+  An account whose memberships could not be demoted or anonymized, whose
+  rows could not be deleted, or whose audiences or API keys could not be
+  cleared or revoked, is logged (at warning) and counted under `:failed`, and the pass goes on to the next one. A run with
   any failure ends the job in error, so Oban retries it with backoff, up to
   three attempts; the uniqueness window covers the job's own retries, not
   just new inserts, so a boot meanwhile does not queue a second one. A retry
@@ -86,7 +94,8 @@ defmodule KilnCMS.Accounts.ErasureBackfill do
   alias KilnCMS.Accounts.User
 
   @typedoc """
-  What a run changed: how many memberships of erased accounts were demoted;
+  What a run changed: how many site memberships of erased accounts were
+  demoted; how many paid memberships were anonymized (`billing_memberships`);
   how many erased accounts had their newsletter rows deleted and how many
   rows that was; how many erased accounts had their audiences cleared; how
   many push subscriptions, private saved views and notifications were
@@ -96,6 +105,7 @@ defmodule KilnCMS.Accounts.ErasureBackfill do
   """
   @type result :: %{
           memberships: non_neg_integer(),
+          billing_memberships: non_neg_integer(),
           newsletter_accounts: non_neg_integer(),
           newsletter_subscribers: non_neg_integer(),
           audiences: non_neg_integer(),
@@ -131,6 +141,7 @@ defmodule KilnCMS.Accounts.ErasureBackfill do
 
     empty = %{
       memberships: 0,
+      billing_memberships: 0,
       newsletter_accounts: 0,
       newsletter_subscribers: 0,
       audiences: 0,
@@ -160,6 +171,7 @@ defmodule KilnCMS.Accounts.ErasureBackfill do
     |> remove_push_subscriptions(repo)
     |> forget_per_org(erased_with_rows(repo, :saved_views), :saved_views)
     |> forget_per_org(erased_with_rows(repo, :notifications), :notifications)
+    |> anonymize_billing_memberships(repo)
   end
 
   # The memberships of erased accounts that still grant something. Global
@@ -197,6 +209,82 @@ defmodule KilnCMS.Accounts.ErasureBackfill do
       )
 
       %{acc | failed: acc.failed + 1}
+  end
+
+  defp anonymize_billing_memberships(acc, repo) do
+    repo
+    |> erased_with_billing_memberships()
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Enum.sort_by(fn {user_id, _ids} -> user_id end)
+    |> Enum.reduce(acc, &anonymize_billing/2)
+  end
+
+  # The paid memberships of erased accounts that still hold something
+  # `Billing.Membership.:anonymize` takes away. Read through Ecto across every
+  # org, as `erased_with_subscribers/1` below; each write goes through the Ash
+  # action, in its own row's org.
+  defp erased_with_billing_memberships(repo) do
+    repo.all(
+      from(m in "billing_memberships",
+        join: u in "users",
+        on: u.id == m.user_id,
+        where:
+          not is_nil(u.anonymized_at) and
+            (m.status != "canceled" or not is_nil(m.provider_customer_id) or
+               not is_nil(m.provider_subscription_id) or not is_nil(m.note)),
+        select: {type(m.user_id, Ecto.UUID), type(m.id, Ecto.UUID)}
+      )
+    )
+  end
+
+  # Every row is read and written on its own, unlike in the erasure's
+  # transaction: one that keeps failing, on the read or the write, must not
+  # keep the person's other sites from being repaired.
+  defp anonymize_billing({user_id, ids}, acc) do
+    failed = Enum.count(ids, &(not billing_membership_anonymized?(user_id, &1)))
+    acc = %{acc | billing_memberships: acc.billing_memberships + length(ids) - failed}
+
+    if failed == 0, do: acc, else: billing_failed(acc, user_id, failed)
+  end
+
+  # `Billing` has logged a failure, an update's with its site.
+  defp billing_membership_anonymized?(user_id, id) do
+    query = Ash.Query.filter(KilnCMS.Billing.Membership, id == ^id)
+
+    user_id
+    |> KilnCMS.Billing.memberships_to_anonymize!(query: query)
+    |> Enum.each(fn membership ->
+      :ok = KilnCMS.Billing.anonymize_membership(membership)
+      warn_maybe_billed(membership)
+    end)
+
+    true
+  rescue
+    _error -> false
+  end
+
+  # The row was the last link to a subscription the provider may still charge
+  # for, and the account's address is long gone. Its own id is not: checkout
+  # stamped it on the subscription (`membership_id` in the metadata), so an
+  # operator can find the subscription by it.
+  defp warn_maybe_billed(%{status: status, provider_subscription_id: id} = membership)
+       when status != :canceled and is_binary(id) do
+    Logger.warning(
+      "erasure backfill canceled paid membership #{membership.id} of org " <>
+        "#{membership.org_id} locally; its subscription may still be billed: find it at " <>
+        "the payment provider by the membership_id in its metadata and cancel it there"
+    )
+  end
+
+  defp warn_maybe_billed(_membership), do: :ok
+
+  defp billing_failed(acc, user_id, failed) do
+    Logger.warning(
+      "erasure backfill could not anonymize the paid memberships of #{user_id}: " <>
+        "#{failed} failed"
+    )
+
+    %{acc | failed: acc.failed + 1}
   end
 
   # Each erased account's linked subscriber rows, counted per org. Read

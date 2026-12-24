@@ -766,7 +766,8 @@ Either way, it:
    was revoked, with the same answer as any revoked key. (An account erased by
    a release that did not revoke its keys can still hold unrevoked ones;
    **API keys** on `/editor/api-keys` shows each as "Expired" until the
-   erasure backfill below revokes it.)
+   erasure backfill below revokes it.) If the tokens cannot be revoked, the
+   erasure fails and changes nothing, so it can be run again.
 6. **Nulls `actor_id`** on the user's `document_events` and
    `billing_membership_events`, so both audit trails keep the *what* without the
    *who*.
@@ -779,7 +780,14 @@ Either way, it:
    the next recompute.
 8. **Cancels every paid membership** and drops the stored provider customer and
    subscription ids. Without this, a late webhook or the nightly reconcile would
-   recompute entitlements and re-grant access to the erased account.
+   recompute entitlements and re-grant access to the erased account. An
+   operator's note on the membership goes too, and one that had already ended
+   keeps the date it ended. If the memberships cannot be read, or any one of
+   them cannot be canceled, on any site, the erasure fails and changes nothing,
+   so it can be run again (#3991); the log names the site whose membership
+   could not be canceled, never a provider id. Before this, a refused
+   cancellation went unnoticed: the erasure reported success and left the
+   membership as it was.
 9. **Blanks their name in other people's in-app notifications** — nulls
    `actor_name` and `actor_id` on every `notifications` row the user caused, on
    every site. The name was copied into each recipient's inbox when the event
@@ -889,7 +897,8 @@ step removes: before #2514, their Web Push subscriptions, their private saved
 views and the notifications addressed to them (steps 11 to 13), and possibly
 audiences on their own row, which step 7 could miss until then; before step 14, their linked newsletter
 rows; before step 15, memberships that still grant a tier, a temporary tier
-or audiences; and API keys that were never revoked (step 5). A background job,
+or audiences; before #3991, any paid membership that step 8 failed to cancel
+without saying so; and API keys that were never revoked (step 5). A background job,
 `KilnCMS.Accounts.ErasureBackfill`, finishes
 each of those steps the way erasure now does, about 10 minutes after the
 first boot of the release that added it; see
