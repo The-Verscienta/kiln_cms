@@ -104,6 +104,9 @@ defmodule KilnCMS.Staging.Scrub do
           social_accounts_deactivated: non_neg_integer(),
           automation_rules_disabled: non_neg_integer(),
           media_derivations_cleared: non_neg_integer(),
+          comment_bodies_redacted: non_neg_integer(),
+          task_notes_redacted: non_neg_integer(),
+          content_consents_cleared: non_neg_integer(),
           storage_credentials_scrubbed: non_neg_integer(),
           site_storages_disabled: non_neg_integer(),
           provenance_key_removed: non_neg_integer(),
@@ -259,8 +262,15 @@ defmodule KilnCMS.Staging.Scrub do
     {:form_notify_emails_cleared, :scrubbed, KilnCMS.CMS.Form},
     {:social_accounts_deactivated, :deactivated, KilnCMS.Social.Account},
     {:automation_rules_disabled, :deactivated, KilnCMS.Automation.Rule},
-    {:media_derivations_cleared, :scrubbed, KilnCMS.CMS.MediaItem}
+    {:media_derivations_cleared, :scrubbed, KilnCMS.CMS.MediaItem},
+    {:comment_bodies_redacted, :scrubbed, KilnCMS.CMS.Comment},
+    {:task_notes_redacted, :scrubbed, KilnCMS.CMS.Task},
+    {:content_consents_cleared, :scrubbed, KilnCMS.CMS.Consent}
   ]
+
+  # What a comment body or a task note reads on the clone (#2976). Stored data,
+  # not interface text, so it is not translated.
+  @redacted_text "[removed by the staging scrub]"
 
   # What a scrubbed storage profile's access key id reads (#2973). The column
   # is NOT NULL, and a tombstone says on the settings page why the profile
@@ -583,6 +593,48 @@ defmodule KilnCMS.Staging.Scrub do
               m.derive_attempts != 0
         ),
         set: [derive_pending_since: nil, derive_attempted_at: nil, derive_attempts: 0]
+      )
+
+    count
+  end
+
+  # Staff free text (#2976) can name anyone, and anonymizing its author does
+  # not reach into it. The rows stay, so a thread keeps its replies and its
+  # resolved state, and a task its assignee and due date. What automation wrote
+  # goes too: it is rendered from staff text. `updated_at` is left alone, here
+  # and below: a scrub is not an edit.
+  defp rewrite(:comment_bodies_redacted) do
+    {count, _} =
+      Repo.update_all(
+        from(c in KilnCMS.CMS.Comment, where: c.body != ^@redacted_text),
+        set: [body: @redacted_text]
+      )
+
+    count
+  end
+
+  # A task with no note keeps none (`NULL != '…'` is not true, so SQL skips it).
+  defp rewrite(:task_notes_redacted) do
+    {count, _} =
+      Repo.update_all(
+        from(t in KilnCMS.CMS.Task, where: t.note != ^@redacted_text),
+        set: [note: @redacted_text]
+      )
+
+    count
+  end
+
+  # A consent keeps its row, kind, date and `reference`: the publish gate
+  # (`KilnCMS.CMS.Validations.RequiredConsent`) looks for a consent of each
+  # required kind, so content cleared on production stays publishable here.
+  # Who granted it, and the note, are cleared.
+  defp rewrite(:content_consents_cleared) do
+    {count, _} =
+      Repo.update_all(
+        from(c in KilnCMS.CMS.Consent,
+          where: not is_nil(c.grantor) or not is_nil(c.note)
+        ),
+        set: [grantor: nil, note: nil]
       )
 
     count
