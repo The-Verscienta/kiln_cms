@@ -97,7 +97,10 @@ defmodule KilnCMS.Test.LocatedDestinations do
       defp answer("bad_shape", _settings), do: {:ok, "store/path"}
       defp answer("bad_segments", settings), do: {:ok, {settings["store"], [1, 2]}}
       defp answer("bad_namespace", _settings), do: {:ok, {:store, ["kiln"]}}
-      defp answer("improper", settings), do: {:ok, {settings["store"], ["kiln" | "prod"]}}
+
+      # `["kiln" | "prod"]`, built at runtime: Dialyzer refuses it as a literal.
+      defp answer("improper", settings),
+        do: {:ok, {settings["store"], List.foldr(["kiln"], "prod", &[&1 | &2])}}
 
       defp answer(_mode, settings),
         do: {:ok, {settings["store"], String.split(settings["path"] || "", "/", trim: true)}}
