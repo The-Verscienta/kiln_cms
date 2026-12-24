@@ -139,6 +139,17 @@ defmodule KilnCMS.CMS.TypeDefinition do
       validate KilnCMS.CMS.Validations.TitleTemplate
       change KilnCMS.CMS.Changes.EnqueueTitleRegeneration
       validate KilnCMS.CMS.Validations.SeoPatternTokens
+
+      # A field rename rewrites these (`Changes.RenameFieldReferences`), so an
+      # edit of one from a struct read before it is refused as stale (#4027).
+      change {KilnCMS.CMS.Changes.AttributesUnchangedSinceRead,
+              attributes: [
+                :slug_pattern,
+                :alias_pattern,
+                :title_template,
+                :seo_title_pattern,
+                :seo_description_pattern
+              ]}
     end
 
     # Soft-delete (AshArchival): the type disappears from the registry but its

@@ -4950,6 +4950,16 @@ msgstr "Any number of items."
 msgid "Any number of rows."
 msgstr ""
 
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "Any of its content already archived stays archived."
+msgstr ""
+
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "Any of its content already moved to the trash stays there."
+msgstr ""
+
 #: lib/kiln_cms_web/components/conditions_builder_components.ex
 #, elixir-autogen, elixir-format
 msgid "Any of these is true"
@@ -8981,7 +8991,7 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
-msgid "Couldn't save the field: the permissions, saved views, list columns and patterns that name it couldn't be updated, so nothing was changed. The server log says why."
+msgid "Couldn't save the field: the permissions, saved views, list columns, patterns and other fields that name it couldn't be updated, so nothing was changed. The server log says why."
 msgstr ""
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
@@ -27259,6 +27269,11 @@ msgstr ""
 msgid "Someone else changed the field you are in. It now shows their version."
 msgstr ""
 
+#: lib/kiln_cms_web/live/type_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "Someone else changed this content type while you were editing it, so nothing was changed. Open it again to see how it is now."
+msgstr ""
+
 #: lib/kiln_cms_web/live/seo_bulk_live.ex
 #, elixir-autogen, elixir-format
 msgid "Someone else changed this document since the page loaded. Its latest version is shown, with your edits kept on top: check them and save again."
@@ -29225,6 +29240,16 @@ msgstr ""
 msgid "The account is erased: the email is replaced with a tombstone, the password destroyed, passkeys and sign-in links deleted, every session revoked. The row itself stays, because the audit trail and every byline reference it — nothing personal is left on it."
 msgstr ""
 
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "The account wasn't erased (%{error}). You can run the deletion again."
+msgstr ""
+
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "The account wasn't erased: step %{step} failed (%{error}). The server log shows where. You can run the deletion again."
+msgstr ""
+
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "The account's email address changed, or the account was erased, after the link was sent."
@@ -30505,6 +30530,13 @@ msgstr ""
 msgid "The schedules already set keep running."
 msgstr ""
 
+#: lib/kiln_cms_web/live/index_now_live.ex
+#, elixir-autogen, elixir-format
+msgid "The search engine refused this batch, so its URL was dropped and won't be sent again. A page is queued again when it next changes."
+msgid_plural "The search engine refused this batch, so its %{count} URLs were dropped and won't be sent again. A page is queued again when it next changes."
+msgstr[0] ""
+msgstr[1] ""
+
 #: lib/kiln_cms_web/live/site_search_live.ex
 #, elixir-autogen, elixir-format
 msgid "The search instance could not be saved."
@@ -31664,6 +31696,11 @@ msgstr ""
 #: lib/kiln_cms_web/controllers/form_html.ex
 #, elixir-autogen, elixir-format
 msgid "This form is closed"
+msgstr ""
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "This form is inactive — the embed shows your message while closed."
 msgstr ""
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
@@ -37615,6 +37652,11 @@ msgstr ""
 #: lib/kiln_cms/cms/titles.ex
 #, elixir-autogen, elixir-format
 msgid "is too long (at most %{count} characters)"
+msgstr ""
+
+#: lib/kiln_cms/cms/changes/rename_field_references.ex
+#, elixir-autogen, elixir-format
+msgid "is too long for the formula of %{field}, which names this field and can hold at most %{count} characters. Choose a shorter name, or shorten the formula first."
 msgstr ""
 
 #: lib/kiln_cms/cms/changes/rename_field_references.ex

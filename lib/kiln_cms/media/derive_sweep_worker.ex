@@ -37,11 +37,20 @@ defmodule KilnCMS.Media.DeriveSweepWorker do
   A held audio or video upload (`KilnCMS.Media.AVStripWorker`) whose metadata
   strip ran out of attempts is asked for again the same way (#3990): from an
   hour after its upload, at most 50 per site and run, only while its private
-  store answers, each wait half as long as the upload has been held, up to 24
-  hours. Each strip enqueued here has one attempt, and the worker counts it on
+  store answers, each wait half as long as the upload has been held, up to 7
+  days. Each strip enqueued here has one attempt, and the worker counts it on
   the row if it had the file and failed. Nothing is given up on here:
   `KilnCMS.Media.QuarantineReaper` removes an upload whose file is gone or
   whose strip keeps failing.
+
+  None is asked for while the Local adapter's public directory looks away
+  (`KilnCMS.Media.StoreProbe.public_dir_ready/1`): the strip could not store
+  its copy, and the attempt would only lengthen the wait.
+
+  ## Volume markers
+
+  Each run marks the Local adapter's volumes that have no marker yet, and logs
+  one that is away (`KilnCMS.Storage.LocalVolume`).
 
   ## Temporary files
 
@@ -111,6 +120,7 @@ defmodule KilnCMS.Media.DeriveSweepWorker do
   def run(opts \\ []) do
     now = Keyword.get_lazy(opts, :now, &DateTime.utc_now/0)
     remove_stale_temp_files()
+    Storage.LocalVolume.establish_all()
     org_ids = KilnCMS.Accounts.list_org_ids()
 
     {given_up, failed} = each_site(org_ids, [], &give_up(&1, now))
@@ -123,7 +133,14 @@ defmodule KilnCMS.Media.DeriveSweepWorker do
       |> unreachable_stores(Keyword.take(opts, [:probe_timeout_ms]))
 
     {enqueued, failed} = each_site(with_samples(due), failed, &enqueue_due(&1, now, down))
-    {strips, failed} = each_site(with_samples(held), failed, &enqueue_strips(&1, now, down))
+    unpublishable = unpublishable_stores(held)
+
+    {strips, failed} =
+      each_site(
+        with_samples(held),
+        failed,
+        &enqueue_strips(&1, now, MapSet.union(down, unpublishable))
+      )
 
     if failed != [] do
       raise "media derive sweep incomplete for sites #{inspect(failed |> Enum.uniq() |> Enum.reverse())}"
@@ -133,7 +150,7 @@ defmodule KilnCMS.Media.DeriveSweepWorker do
       enqueued: total(enqueued),
       given_up: total(given_up),
       strips: total(strips),
-      stores_skipped: MapSet.size(down)
+      stores_skipped: down |> MapSet.union(unpublishable) |> MapSet.size()
     }
   end
 
@@ -227,6 +244,28 @@ defmodule KilnCMS.Media.DeriveSweepWorker do
       )
 
       StoreProbe.store_of(item)
+    end
+  end
+
+  # The private stores whose uploads couldn't be published now: the operator's,
+  # while the Local public directory is away. Asked once, as the directory is
+  # one for all sites.
+  defp unpublishable_stores(held) do
+    operators =
+      Enum.find_value(held, fn {_org_id, samples} ->
+        Enum.find(samples, &is_nil(&1.storage_profile_id))
+      end)
+
+    with %{} <- operators,
+         {:error, :public_volume_away} <- StoreProbe.public_dir_ready(operators) do
+      Logger.warning(
+        "Media derive sweep: #{Storage.describe(operators, :public)} looks like the mount " <>
+          "point of a volume that isn't mounted; held uploads wait for the next run."
+      )
+
+      MapSet.new([StoreProbe.store_of(operators)])
+    else
+      _ready -> MapSet.new()
     end
   end
 

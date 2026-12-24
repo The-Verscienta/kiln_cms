@@ -576,10 +576,11 @@ defmodule KilnCMS.CMS.MediaItem do
     # One site's held uploads whose strip the sweep should ask for again: held
     # since before `requested_before` (the upload's own job gets that long),
     # and with no strip waiting or running. Each wait is half of the time from
-    # the upload to the last attempt, up to 24 hours: it grows whether or not
-    # attempts are counted, so a store that is away for days isn't sent the
-    # same large file every hour. No upper age or count: `QuarantineReaper`
-    # decides when one goes. A trashed item is not among them.
+    # the upload to the last attempt, up to 7 days: it grows whether or not
+    # attempts are counted, so a file whose transfer never fits the strip's
+    # time limit (#4021) ends up being moved about once a week. No upper
+    # age or count: `QuarantineReaper` decides when one goes. A trashed item is
+    # not among them.
     read :strip_due do
       argument :requested_before, :utc_datetime_usec, allow_nil?: false
       argument :now, :utc_datetime_usec, allow_nil?: false
@@ -589,7 +590,7 @@ defmodule KilnCMS.CMS.MediaItem do
                  inserted_at < ^arg(:requested_before) and
                  (is_nil(derive_attempted_at) or
                     fragment(
-                      "? + least((? - ?) / 2, interval '24 hours') <= ?",
+                      "? + least((? - ?) / 2, interval '7 days') <= ?",
                       derive_attempted_at,
                       derive_attempted_at,
                       inserted_at,

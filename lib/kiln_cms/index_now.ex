@@ -89,6 +89,16 @@ defmodule KilnCMS.IndexNow do
   @spec max_urls() :: pos_integer()
   def max_urls, do: Keyword.get(config(), :max_urls, 10_000)
 
+  @doc """
+  Whether a failed submission's URLs stay queued, from the engine's HTTP
+  `status` (`nil` when no answer came): the same request can succeed later
+  after a network error, a `403`, a `429` or a `5xx`. Any other refusal is for
+  good, and `KilnCMS.IndexNow.FlushWorker` drops the batch.
+  """
+  @spec keeps_batch?(pos_integer() | nil) :: boolean()
+  def keeps_batch?(nil), do: true
+  def keeps_batch?(status), do: status in [403, 429] or status >= 500
+
   @doc "The path of the key file on every site (`KilnCMSWeb.IndexNowController`)."
   @spec key_path() :: String.t()
   def key_path, do: "/indexnow.txt"

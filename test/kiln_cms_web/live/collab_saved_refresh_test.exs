@@ -872,6 +872,20 @@ defmodule KilnCMSWeb.CollabSavedRefreshTest do
       await(lv_a, &(&1 =~ ~s(id="edit-conflict")))
     end
 
+    test "Reload latest takes the conflict's message away with the banner", context do
+      %{lv_a: lv_a, lv_b: lv_b} = context
+      report_unsent(lv_a, "form[title]")
+      edit(lv_b, "title", "From B")
+      autosave(lv_b)
+      await(lv_a, &(&1 =~ ~s(id="edit-conflict")))
+      assert has_element?(lv_a, "#flash-error", "This content changed elsewhere")
+
+      render_click(lv_a, "reload_conflict", %{})
+      refute conflict?(lv_a)
+      refute has_element?(lv_a, "#flash-error")
+      assert has_element?(lv_a, "#flash-info", "Reloaded the latest version.")
+    end
+
     # The report and the rebuild crossed. This session is already on the peer's
     # lock version then, so nothing but the pause keeps the typing from being
     # saved over it.

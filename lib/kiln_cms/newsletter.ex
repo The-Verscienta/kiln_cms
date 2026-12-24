@@ -19,6 +19,7 @@ defmodule KilnCMS.Newsletter do
   require Ash.Query
   require Logger
 
+  alias KilnCMS.ErrorSummary
   alias KilnCMS.Firing
   alias KilnCMS.Newsletter.NewsletterSend
   alias KilnCMS.Newsletter.Segment
@@ -176,8 +177,10 @@ defmodule KilnCMS.Newsletter do
 
   # Logs a failure with the org it happened in, then re-raises it unchanged.
   # Inside a transaction Ash reports a failed bulk write by rolling back (a
-  # throw, not an exception), and that has to keep travelling up to the
-  # transaction it unwinds; catching it here is only to say where it began.
+  # throw, not an exception), and that has to keep travelling up to a caller
+  # that ends the transaction; catching it here is only to say where it began.
+  # The log names the kind of error and never its message, which can quote a
+  # subscriber's address.
   defp forget_in_org!(user_id, org_id) do
     KilnCMS.Newsletter.Subscriber
     |> Ash.Query.filter(user_id == ^user_id)
@@ -196,18 +199,12 @@ defmodule KilnCMS.Newsletter do
   catch
     kind, reason ->
       Logger.error(
-        "newsletter forget_member failed for org #{org_id}: #{describe_failure(kind, reason)}"
+        "newsletter forget_member failed for org #{org_id}: " <>
+          ErrorSummary.describe(kind, reason)
       )
 
       :erlang.raise(kind, reason, __STACKTRACE__)
   end
-
-  defp describe_failure(:error, error) when is_exception(error), do: Exception.message(error)
-
-  defp describe_failure(:throw, {_conn, _ref, error}) when is_exception(error),
-    do: Exception.message(error)
-
-  defp describe_failure(_kind, reason), do: inspect(reason, limit: 5)
 
   @doc """
   Send a published document to subscribers as a newsletter.

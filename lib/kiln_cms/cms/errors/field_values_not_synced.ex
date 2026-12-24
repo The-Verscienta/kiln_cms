@@ -6,8 +6,8 @@ defmodule KilnCMS.CMS.Errors.FieldValuesNotSynced do
   names the field could not follow it (`KilnCMS.CMS.Changes.RenameFieldReferences`).
 
   `subject` tells the two apart (#3902): `:values` (the default) or
-  `:references`, the grants, saved views, list columns and type patterns that
-  name the field.
+  `:references`, the grants, saved views, list columns, type patterns and other
+  fields that name the field.
 
   The rewrite runs in the definition's own transaction (#3372), so the write
   rolls back with it: the definition, every record's live and held values,
@@ -23,8 +23,8 @@ defmodule KilnCMS.CMS.Errors.FieldValuesNotSynced do
 
   @impl true
   def message(%{subject: :references, operation: operation, reason: reason}) do
-    "could not move the grants, saved views, list columns and type patterns naming " <>
-      "the field (#{operation}): #{describe(reason)}; nothing was changed"
+    "could not move the grants, saved views, list columns, type patterns and other " <>
+      "fields naming the field (#{operation}): #{describe(reason)}; nothing was changed"
   end
 
   def message(%{operation: operation, reason: reason}) do

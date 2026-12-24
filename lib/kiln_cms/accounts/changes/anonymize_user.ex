@@ -46,8 +46,18 @@ defmodule KilnCMS.Accounts.Changes.AnonymizeUser do
 
   Every step fails closed: one that is refused or fails (a token that could
   not be revoked and a paid membership that could not be read or canceled
-  included, #3991) rolls the whole erasure back, so it comes back as an error
-  and can be run again.
+  included, #3991) stops the erasure and rolls all of it back, so it can be
+  run again. Whatever the step raised or threw, `Accounts.anonymize_user/2`
+  returns `{:error, _}` holding a `KilnCMS.Accounts.Errors.ErasureFailed`
+  (#4018), which names the step and the kind of error and quotes no value, and
+  the same is logged. A refusal of the erasure itself (the last admin, the
+  registration guard) keeps its own error.
+
+  Two exceptions. Inside a caller's transaction
+  (`Changes.EraseRejectedAccount`) Ash rolls back with a throw to that
+  transaction, which then returns the `{:error, _}`. And a transaction that
+  cannot be opened or committed raises from `DBConnection`, as no step ran or
+  all of them did.
 
   Account mail still waiting to run is withheld (#3035,
   `KilnCMS.Mail.withhold_pending/2`): it loses its address and message and is
@@ -64,12 +74,15 @@ defmodule KilnCMS.Accounts.Changes.AnonymizeUser do
 
   require Ash.Expr
   require Ash.Query
+  require Logger
 
   alias KilnCMS.Accounts
   alias KilnCMS.Accounts.AccountLock
+  alias KilnCMS.Accounts.Errors.ErasureFailed
   alias KilnCMS.Accounts.OrgMembership
   alias KilnCMS.Accounts.User
   alias KilnCMS.AfterCommit
+  alias KilnCMS.ErrorSummary
   alias KilnCMS.History
 
   # The plaintext columns too: a row the backfill has
@@ -88,9 +101,12 @@ defmodule KilnCMS.Accounts.Changes.AnonymizeUser do
     id = Ash.Changeset.get_attribute(changeset, :id)
 
     changeset
-    |> Ash.Changeset.before_action(&lock_account/1)
-    |> Ash.Changeset.before_action(&clear_totp/1)
-    |> Ash.Changeset.before_action(&remember_address/1)
+    |> Ash.Changeset.around_action(&around_row/2)
+    |> Ash.Changeset.before_action(&before_step(&1, :lock_account, fn c -> lock_account(c) end))
+    |> Ash.Changeset.before_action(&before_step(&1, :clear_totp, fn c -> clear_totp(c) end))
+    |> Ash.Changeset.before_action(
+      &before_step(&1, :remember_address, fn c -> remember_address(c) end)
+    )
     |> Ash.Changeset.force_change_attributes(%{
       email: "anonymized-#{id}@deleted.invalid",
       name: nil,
@@ -115,41 +131,115 @@ defmodule KilnCMS.Accounts.Changes.AnonymizeUser do
     |> Ash.Changeset.after_action(&erase_related/2)
   end
 
-  # Every step raises when it fails. An Ash error raised in a hook would leave
-  # `Accounts.anonymize_user/2` as an exception, where its callers
-  # (`AccountRemoval`, the accounts page) match on `{:error, _}`, so it is
-  # returned as one (#3991); Ash rolls the erasure back either way. A failed
-  # bulk write already arrives there as a rollback (a throw, let through).
+  # The steps after the row is written, in order. The first failure ends the
+  # erasure and Ash rolls it back. `KilnCMS.Accounts.Errors.ErasureFailed`
+  # documents the names, which the log and the accounts page show.
   defp erase_related(changeset, user) do
-    revoke_tokens(user)
-    remove_identities(user)
-    remove_passkeys(user)
-    revoke_api_keys(user)
-    clear_audiences(user)
-    clear_account_grant(user)
-    demote_memberships(user)
-    cancel_memberships(user)
-    # After the cancel above, so a membership transition it triggers cannot
-    # re-link a row this deletes (#2991).
-    :ok = KilnCMS.Newsletter.forget_member(user.id)
-    remove_push_subscriptions(user)
-    # Private ones only; shared views are the team's (#2514).
-    :ok = KilnCMS.CMS.SavedViews.forget_private_views(user.id, Accounts.list_org_ids())
-    :ok = KilnCMS.Notifications.forget_recipient(user.id)
-    # Account mail still waiting to run is withheld (#3035), and finished
-    # mail jobs lose the address they were sent to (#3019); the address
-    # comes off the suppression lists (#3036).
-    :ok = forget_mail(changeset, user)
-    :ok = History.anonymize_actor(user.id)
-    :ok = KilnCMS.Billing.anonymize_actor(user.id)
-    # Their name, snapshotted into other people's inboxes (#1320).
-    :ok = KilnCMS.Notifications.anonymize_actor(user.id)
-    # Security audit log (#2241): events they acted in or were the target of.
-    :ok = KilnCMS.Security.anonymize_actor(user.id)
-    {:ok, user}
-  rescue
-    error in [Ash.Error.Forbidden, Ash.Error.Invalid, Ash.Error.Framework, Ash.Error.Unknown] ->
-      {:error, error}
+    steps = [
+      revoke_tokens: fn -> revoke_tokens(user) end,
+      remove_identities: fn -> remove_identities(user) end,
+      remove_passkeys: fn -> remove_passkeys(user) end,
+      revoke_api_keys: fn -> revoke_api_keys(user) end,
+      clear_audiences: fn -> clear_audiences(user) end,
+      clear_account_grant: fn -> clear_account_grant(user) end,
+      demote_memberships: fn -> demote_memberships(user) end,
+      cancel_memberships: fn -> cancel_memberships(user) end,
+      # After the cancel above, so a membership transition it triggers cannot
+      # re-link a row this deletes (#2991).
+      newsletter: fn -> KilnCMS.Newsletter.forget_member(user.id) end,
+      push_subscriptions: fn -> remove_push_subscriptions(user) end,
+      # Private ones only; shared views are the team's (#2514).
+      saved_views: fn ->
+        KilnCMS.CMS.SavedViews.forget_private_views(user.id, Accounts.list_org_ids())
+      end,
+      notifications_received: fn -> KilnCMS.Notifications.forget_recipient(user.id) end,
+      # Account mail still waiting to run is withheld (#3035), and finished
+      # mail jobs lose the address they were sent to (#3019); the address
+      # comes off the suppression lists (#3036).
+      mail: fn -> forget_mail(changeset, user) end,
+      history: fn -> History.anonymize_actor(user.id) end,
+      billing_events: fn -> KilnCMS.Billing.anonymize_actor(user.id) end,
+      # Their name, snapshotted into other people's inboxes (#1320).
+      notifications_caused: fn -> KilnCMS.Notifications.anonymize_actor(user.id) end,
+      # Security audit log (#2241): events they acted in or were the target of.
+      security_log: fn -> KilnCMS.Security.anonymize_actor(user.id) end
+    ]
+
+    Enum.reduce_while(steps, {:ok, user}, fn {step, fun}, ok ->
+      case run_step(step, user.id, fun) do
+        {:error, _failed} = error -> {:halt, error}
+        _done -> {:cont, ok}
+      end
+    end)
+  end
+
+  # A step before the row is written, whose failure goes on the changeset.
+  defp before_step(changeset, step, fun) do
+    case run_step(step, changeset.data.id, fn -> fun.(changeset) end) do
+      {:error, failed} -> Ash.Changeset.add_error(changeset, failed)
+      changeset -> changeset
+    end
+  end
+
+  # Runs one step, and answers any failure as `{:error, ErasureFailed}`.
+  #
+  # Throws are caught too: inside a transaction Ash reports a failed bulk write
+  # with `Ecto.Repo.rollback/1`, which only throws. Ash rolls the erasure back
+  # on the returned error. The transaction may already be aborted when a
+  # failure is caught, so nothing here may run a query.
+  defp run_step(step, user_id, fun) do
+    case fun.() do
+      {:error, error} -> failed(step, user_id, ErrorSummary.describe(error))
+      result -> result
+    end
+  catch
+    kind, reason -> failed(step, user_id, ErrorSummary.describe(kind, reason), __STACKTRACE__)
+  end
+
+  # Wraps the action's `before_action` hooks (the two guards declared before
+  # this change included), the write of the account's row and its
+  # `after_action` hooks. Postgres quotes the row a write failed on, which here
+  # holds the address, so a failure whose message can quote it becomes an
+  # `ErasureFailed`. A refusal (the last admin, the registration guard, an
+  # invalid value) and a step's own `ErasureFailed` go on unchanged.
+  #
+  # The write's failure arrives as a rollback throw holding the changeset. As
+  # in `run_step/3`, nothing after the catch may run a query.
+  defp around_row(changeset, callback) do
+    case callback.(changeset) do
+      {:error, error} = result ->
+        if ErrorSummary.foreign?(error),
+          do: failed(:account_row, changeset.data.id, ErrorSummary.describe(error)),
+          else: result
+
+      result ->
+        result
+    end
+  catch
+    kind, reason ->
+      if refusal?(kind, reason),
+        do: :erlang.raise(kind, reason, __STACKTRACE__),
+        else:
+          failed(
+            :account_row,
+            changeset.data.id,
+            ErrorSummary.describe(kind, reason),
+            __STACKTRACE__
+          )
+  end
+
+  defp refusal?(:error, error), do: not ErrorSummary.foreign?(error)
+  defp refusal?(:throw, {DBConnection, _ref, error}), do: not ErrorSummary.foreign?(error)
+  defp refusal?(_kind, _reason), do: false
+
+  # The stack trace says where, since the error's own message is not logged.
+  defp failed(step, user_id, description, stacktrace \\ []) do
+    Logger.error(
+      "account erasure failed at step #{step} for account #{user_id}: #{description}\n" <>
+        ErrorSummary.stacktrace(stacktrace)
+    )
+
+    {:error, ErasureFailed.exception(step: step, error: description)}
   end
 
   # Locally cancel every paid membership and drop the provider identifiers
@@ -171,7 +261,7 @@ defmodule KilnCMS.Accounts.Changes.AnonymizeUser do
   # each write is re-scoped to its own row's `org_id`.
   #
   # Fails closed (#3991): a refused or failed read or update raises, and the
-  # first one stops the loop, as nothing a later one did would be kept. The erasure rolls back and can be run again.
+  # first one stops the loop, as nothing a later one did would be kept.
   defp cancel_memberships(user) do
     user.id
     |> KilnCMS.Billing.memberships_to_anonymize!()
@@ -242,7 +332,7 @@ defmodule KilnCMS.Accounts.Changes.AnonymizeUser do
         Ash.Changeset.force_change_attributes(changeset, @totp_cleared)
 
       {:error, error} ->
-        Ash.Changeset.add_error(changeset, error)
+        {:error, error}
     end
   end
 
@@ -265,7 +355,7 @@ defmodule KilnCMS.Accounts.Changes.AnonymizeUser do
         changeset
 
       {:error, error} ->
-        Ash.Changeset.add_error(changeset, error)
+        {:error, error}
     end
   end
 
