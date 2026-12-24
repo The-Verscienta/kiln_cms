@@ -75,6 +75,10 @@ carries the reasoning.
   - **Where it is listed.** Marked jobs appear on `/editor/site-mail` as well as `/editor/mail`, badged "not sent". Form mail jobs already canceled by 1.16.0 to 1.18.1 have no marker, so they stay on `/editor/mail` only.
   - Upgrade path: [upgrade note](#legacy-notification-mail-args-removed-upgrade).
 
+<a id="openapi-custom-where-spelling"></a>
+
+- **The OpenAPI document says how to spell `custom_where` in a query string (#4012).** OpenAPI has no way to express an array of objects there, so a generated client has to build this parameter itself; its description now gives the spelling and an example. An `in` list may also be numbered: `custom_where[0][int][in][0]=10&custom_where[0][int][in][1]=20` used to be a 400 and now means the same as `[in][]=10&[in][]=20`. Use one of the two in a list, not both. See [Typed conditions](../json-api.md#typed-conditions-custom_where).
+
 ## Fixed
 
 <a id="crawler-claim-release"></a>
@@ -153,3 +157,7 @@ carries the reasoning.
   - **Bulk tagging in the media library.** It tagged and untagged items someone had trashed since the page loaded. Those now keep the tags they had and are counted as failed (*Tagged 2; 1 couldn't be updated.*). The library then reloads without them, and the details panel closes if it showed one.
   - **Rotate and flip.** The edited file is stored before the item is written, so a refused edit left a file nothing used. It is now deleted. If the store refuses the delete, a warning in the log names the file.
   - **Overlays.** An update action of your own that manages a relationship from an argument needs `optimistic_lock` or `KilnCMS.CMS.Changes.TouchOnManagedArguments`, or an API write that changes only the relationship can still reach a trashed record. See [the overlay contract](../overlay-contract.md).
+
+<a id="paginated-unnumbered-object-lists"></a>
+
+- **A paginated JSON:API request with an unnumbered list of objects no longer answers 500 (#4011).** `page[limit]=1&custom_where[][name]=price&custom_where[][int][gt]=10` failed while its page links were built, and so did any other parameter spelled that way, even one Kiln doesn't read. It now answers 200, and the links carry the list numbered (`custom_where[0][name]=…`), or without its `[]` under `filter[not]` and a relationship. They mean the same as what was sent. See [Pagination](../json-api.md#pagination).

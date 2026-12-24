@@ -102,6 +102,9 @@ Every summary line below that was shortened links to its own entry there.
 - **Workflow and task mail jobs queued by a release before 1.11 are canceled instead of sent.**
   These and old form mail jobs are listed on `/editor/mail` and the site's `/editor/site-mail` as "not sent" rather than "hard bounce".
   ([#3888](https://github.com/The-Verscienta/kiln_cms/issues/3888) · [long form](docs/changelog/unreleased.md#legacy-notification-mail-args-removed))
+- **The OpenAPI document says how to spell `custom_where` in a query string.**
+  An `in` list may also be numbered: `custom_where[0][int][in][0]=10`.
+  ([#4012](https://github.com/The-Verscienta/kiln_cms/issues/4012) · [long form](docs/changelog/unreleased.md#openapi-custom-where-spelling))
 
 ### Fixed
 
@@ -147,6 +150,9 @@ Every summary line below that was shortened links to its own entry there.
 - **Nothing tags or edits a trashed media item any more.**
   API writes that carry only tags, and bulk tagging in the media library, refuse an item someone trashed meanwhile. A refused rotate or flip leaves no stray file.
   ([#3900](https://github.com/The-Verscienta/kiln_cms/issues/3900) · [long form](docs/changelog/unreleased.md#trashed-media-remaining-writes))
+- **A paginated JSON:API request with an unnumbered list of objects no longer answers 500.**
+  `custom_where[][name]=…` with `page[limit]` answers 200, and its page links work.
+  ([#4011](https://github.com/The-Verscienta/kiln_cms/issues/4011) · [long form](docs/changelog/unreleased.md#paginated-unnumbered-object-lists))
 
 ## [1.18.1] - 2026-12-23
 
