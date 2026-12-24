@@ -22,7 +22,9 @@ defmodule KilnCMS.Backups.Destination.Sftp.HostKeyAlert do
 
   `refused/2` stamps the refusal on the destination (#3427) on every
   mismatch, outside the hourly claim: retention needs the latest one to
-  stop treating two nested SFTP destinations as proven distinct.
+  stop treating two nested SFTP destinations as proven distinct. One that
+  can't be written is kept on this node (`Sftp.PendingRefusals`, #3767), and
+  retention stamps it with `flush_refusals/0` before it prunes anything.
   """
 
   require Logger
@@ -30,6 +32,7 @@ defmodule KilnCMS.Backups.Destination.Sftp.HostKeyAlert do
   alias KilnCMS.Accounts
   alias KilnCMS.Accounts.ThrottleStore
   alias KilnCMS.Backups
+  alias KilnCMS.Backups.Destination.Sftp.PendingRefusals
   alias KilnCMS.Backups.Redact
   alias KilnCMS.Repo
   alias KilnCMS.Security.{AlertGate, Alerts, Recorder}
@@ -65,29 +68,99 @@ defmodule KilnCMS.Backups.Destination.Sftp.HostKeyAlert do
   `:backups` system actor, while it still trusts `trusted` (a fingerprint).
   On every refused contact, never throttled. `:ok` whether it wrote, the
   row trusts another key or is gone, or the write failed (logged).
+
+  The refusal is kept in `Sftp.PendingRefusals` before the first database
+  call and dropped once there is nothing left to stamp (#3767), so one that
+  fails here, or whose process is killed on the way, waits for
+  `flush_refusals/0`.
   """
   @spec refused(String.t() | nil, String.t()) :: :ok
   def refused(nil, _trusted), do: :ok
 
   def refused(id, trusted) when is_binary(id) and is_binary(trusted) do
+    at = DateTime.utc_now()
+    PendingRefusals.keep(id, trusted, at)
+
+    with {:error, error} <- stamp(id, trusted, at), do: refused_failed(error)
+  end
+
+  @doc """
+  Stamps every refusal this node still keeps (#3767), each with the time it
+  was met. `:ok` when none is left to stamp; `{:error, kind}`, an error's
+  module or an exit's reason, at the first that can't be written, which stays
+  kept. Never raises. `KilnCMS.Backups.Retention` calls it before it reads the
+  rows it decides from, and prunes nothing on an error.
+  """
+  @spec flush_refusals() :: :ok | {:error, term()}
+  def flush_refusals do
+    Enum.reduce_while(PendingRefusals.all(), :ok, fn {id, trusted, at}, :ok ->
+      case stamp(id, trusted, at) do
+        :ok ->
+          {:cont, :ok}
+
+        {:error, error} ->
+          refused_failed(error)
+          {:halt, {:error, error_kind(error)}}
+      end
+    end)
+  end
+
+  @doc """
+  `rows` (stored destinations, or anything shaped as
+  `KilnCMS.Backups.Retention.prune_blocker/3` takes them) with the refusals
+  this node still keeps on them (#3767): `host_key_refused_at` is the later
+  of the stored one and a kept one of the key the row trusts. Writes
+  nothing, so a decision made from the result counts a refusal whether or
+  not its stamp could be written.
+  """
+  @spec with_pending([map()]) :: [map()]
+  def with_pending(rows) when is_list(rows) do
+    case PendingRefusals.all() do
+      [] -> rows
+      pending -> Enum.map(rows, &with_pending(&1, pending))
+    end
+  end
+
+  defp with_pending(%{id: id, host_key: %{"fingerprint" => trusted}} = row, pending) do
+    stored = Map.get(row, :host_key_refused_at)
+
+    case for {^id, ^trusted, at} <- pending, do: at do
+      [] -> row
+      kept -> Map.put(row, :host_key_refused_at, latest(kept, stored))
+    end
+  end
+
+  defp with_pending(row, _pending), do: row
+
+  defp latest(kept, nil), do: Enum.max(kept, DateTime)
+  defp latest(kept, stored), do: Enum.max([stored | kept], DateTime)
+
+  # `:ok` once the row says so or there is nothing to stamp: it is gone,
+  # trusts another key, or holds a later refusal. The refusal is then no
+  # longer pending.
+  defp stamp(id, trusted, at) do
     with {:ok, %{} = row} <-
            Backups.get_backup_destination(id, actor: Backups.system(), authorize_with: :error),
          {:ok, _row} <-
-           Backups.record_backup_destination_host_key_refused(row, trusted,
+           Backups.record_backup_destination_host_key_refused(row, trusted, %{refused_at: at},
              actor: Backups.system()
            ) do
-      :ok
+      PendingRefusals.drop(id, trusted, at)
     else
-      {:ok, nil} -> :ok
-      {:error, error} -> if stale?(error), do: :ok, else: refused_failed(error)
+      {:ok, nil} ->
+        PendingRefusals.drop(id, trusted, at)
+
+      {:error, error} ->
+        if stale?(error), do: PendingRefusals.drop(id, trusted, at), else: {:error, error}
     end
   rescue
-    error -> refused_failed(error)
+    error -> {:error, error}
   catch
-    :exit, reason -> refused_failed(reason)
+    :exit, reason -> {:error, reason}
   end
 
-  # Re-trusted since the contact began: that key's proof stands.
+  # Re-trusted since the contact began (that key's proof stands), or a later
+  # refusal is already stored.
   defp stale?(%Ash.Error.Invalid{errors: errors}),
     do: Enum.any?(errors, &match?(%Ash.Error.Changes.StaleRecord{}, &1))
 

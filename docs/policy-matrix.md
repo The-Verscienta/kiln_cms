@@ -830,7 +830,8 @@ admin's check. **Check host key** (`Backups.scan_destination_host_key/2`)
 reads the row as the admin and asks `can_trust_backup_destination_host_key?`
 before any network I/O, and sends the server no credential. A contact
 refused for another key stamps `host_key_refused_at` through
-`record_host_key_refused`, the `:backups` system actor's alone, which
+`record_host_key_refused`, the `:backups` system actor's alone (with the
+time of the refusal, never earlier than one already stored), which
 changes no trust and sends nothing anywhere
 ([ADR 0079](decisions/0079-an-sftp-destinations-host-key-is-trusted-once-by-a-platform-admin-and-a-changed-key-fails-the-destination.md)).
 Not exposed through GraphQL, JSON:API or MCP.
