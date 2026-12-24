@@ -161,3 +161,14 @@ carries the reasoning.
 <a id="paginated-unnumbered-object-lists"></a>
 
 - **A paginated JSON:API request with an unnumbered list of objects no longer answers 500 (#4011).** `page[limit]=1&custom_where[][name]=price&custom_where[][int][gt]=10` failed while its page links were built, and so did any other parameter spelled that way, even one Kiln doesn't read. It now answers 200, and the links carry the list numbered (`custom_where[0][name]=…`), or without its `[]` under `filter[not]` and a relationship. They mean the same as what was sent. See [Pagination](../json-api.md#pagination).
+
+<a id="editor-lock-after-reconnect"></a>
+
+- **In the content editor, the field you were typing in stays yours after a short connection drop (#3978).** When a connection dropped for a moment without the server noticing, the page came back on a new process while the old one still held the field's lock. Your own field was then read-only until you left it and came back later.
+  - **After a drop.** The page takes its own lock back at once, in input fields and rich-text blocks, and the inspector stays on the panel you had open. If you left the field while the line was down, colleagues can use it as soon as you are back.
+  - **Other people.** A colleague who had already asked to take the field over still gets it. Your own second tab still counts as another editor.
+  - **Quick typing.** Typing within 0.3 seconds of clicking into a field skipped the lock, so two people could type in one field without being told. It no longer does.
+
+<a id="editor-messages-off-banner"></a>
+
+- **In the content editor, a message no longer covers the conflict banner's buttons (#3979).** While the *Someone else saved changes* banner or the strip about unsaved related records is showing, messages and connection notices appear at the bottom of the window. This also works on narrow screens and when editing in place.

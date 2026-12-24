@@ -153,6 +153,12 @@ Every summary line below that was shortened links to its own entry there.
 - **A paginated JSON:API request with an unnumbered list of objects no longer answers 500.**
   `custom_where[][name]=…` with `page[limit]` answers 200, and its page links work.
   ([#4011](https://github.com/The-Verscienta/kiln_cms/issues/4011) · [long form](docs/changelog/unreleased.md#paginated-unnumbered-object-lists))
+- **In the content editor, the field you were typing in stays yours after a short connection drop.**
+  It used to turn read-only. Typing right after you click into a field now always reserves it.
+  ([#3978](https://github.com/The-Verscienta/kiln_cms/issues/3978) · [long form](docs/changelog/unreleased.md#editor-lock-after-reconnect))
+- **In the content editor, a message no longer covers **Reload latest** and the other buttons of the conflict banner.**
+  While such a banner shows, messages appear at the bottom of the window.
+  ([#3979](https://github.com/The-Verscienta/kiln_cms/issues/3979) · [long form](docs/changelog/unreleased.md#editor-messages-off-banner))
 
 ## [1.18.1] - 2026-12-23
 
