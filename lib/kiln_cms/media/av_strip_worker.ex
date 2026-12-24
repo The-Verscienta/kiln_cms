@@ -370,10 +370,25 @@ defmodule KilnCMS.Media.AVStripWorker do
     end
   end
 
+  # Asked once: only a row that is certainly gone ends the job. Anything else
+  # keeps the store's error, so the job fails and is tried again.
   defp withdraw_or_retry(item, key, error) do
-    if match?({:ok, true}, key_in_use?(item, key)),
-      do: error,
-      else: withdraw_if_gone(item, key)
+    case key_in_use?(item, key) do
+      {:ok, true} ->
+        error
+
+      {:ok, false} ->
+        withdraw(item, key)
+
+      {:error, reason} ->
+        Logger.error(
+          "Media #{item.id}: storing its public copy failed, and whether its row still exists " <>
+            "could not be checked (#{inspect(reason)}); will retry. If the item is gone, " <>
+            "delete #{key} by hand from #{Storage.describe(item, :public)}."
+        )
+
+        error
+    end
   end
 
   defp log_volume_away(item) do

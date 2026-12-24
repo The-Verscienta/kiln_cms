@@ -754,6 +754,32 @@ defmodule KilnCMS.Media.AVQuarantineTest do
       assert {:ok, _} = Storage.fetch_private(item.storage_key)
     end
 
+    test "a store that fails is still the job's error when the row can't be checked" do
+      editor = user(%{role: :editor})
+      item = quarantined_upload!(editor)
+
+      HookedStorage.install(%{
+        store: fn ->
+          # As above: every later query on `media_items` fails.
+          KilnCMS.Repo.query!("SET LOCAL search_path TO pg_catalog")
+          {:error, :eio}
+        end
+      })
+
+      log =
+        capture_log(fn ->
+          assert {:error, reason} =
+                   AVStripWorker.perform(%Oban.Job{args: strip_job_args(item)})
+
+          assert reason in [:eio, {:error, :eio}]
+        end)
+
+      assert log =~ "delete #{item.storage_key} by hand"
+      refute log =~ "release was stale"
+      refute log =~ "withdrew"
+      assert {:ok, _} = Storage.fetch_private(item.storage_key)
+    end
+
     test "release_quarantine is system-only: an editor cannot release their own upload" do
       editor = user(%{role: :editor})
       item = quarantined_upload!(editor)
