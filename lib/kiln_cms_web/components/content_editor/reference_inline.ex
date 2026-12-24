@@ -78,6 +78,13 @@ defmodule KilnCMSWeb.ContentEditor.ReferenceInline do
   # The field types the card shows: those the "Add new" form renders.
   @plain_types [:string, :text, :integer, :float, :boolean, :date, :datetime, :url, :select]
 
+  @typedoc """
+  Why a card holds its row in the field: unsaved edits, a save its record's
+  checks or its permissions refused, a save that failed for another reason, or
+  a record that changed since the card read it.
+  """
+  @type held :: :unsaved | :invalid | :forbidden | :failed | :stale
+
   @doc "The field types a card shows (the ones the \"Add new\" form renders)."
   @spec plain_types() :: [atom()]
   def plain_types, do: @plain_types
@@ -148,7 +155,8 @@ defmodule KilnCMSWeb.ContentEditor.ReferenceInline do
   # ── the component ────────────────────────────────────────────────────────
 
   @impl true
-  def mount(socket), do: {:ok, socket |> assign(:loaded?, false) |> assign(:dirty?, false)}
+  def mount(socket),
+    do: {:ok, socket |> assign(:loaded?, false) |> assign(:dirty?, false) |> assign(:held, false)}
 
   @impl true
   # The parent's Save asking this card to save first (#2283, I3). The card
@@ -538,7 +546,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferenceInline do
         refuse(socket)
 
       moved_on?(current, held) ->
-        assign(socket, :status, :stale)
+        stale(socket)
 
       true ->
         write(socket, held, title, cf)
@@ -610,18 +618,18 @@ defmodule KilnCMSWeb.ContentEditor.ReferenceInline do
 
     cond do
       Enum.any?(errors, &stale?/1) ->
-        assign(socket, :status, :stale)
+        stale(socket)
 
       Enum.any?(errors, &match?(%Ash.Error.Forbidden.Policy{}, &1)) or
           match?(%Ash.Error.Forbidden{}, error) ->
         socket
         |> assign(:errors, %{base: [gettext("You can't change this record.")]})
-        |> failed()
+        |> failed(:forbidden)
 
       true ->
         socket
         |> assign(:errors, sort_errors(errors, socket.assigns.shown, socket.assigns.hidden))
-        |> failed()
+        |> failed(if(match?(%Ash.Error.Invalid{}, error), do: :invalid, else: :failed))
     end
   end
 
@@ -662,9 +670,13 @@ defmodule KilnCMSWeb.ContentEditor.ReferenceInline do
   defp text(error),
     do: error |> Exception.message() |> ApplyCustomFields.strip_working_copy()
 
-  defp failed(socket) do
+  # What was typed stays, unsaved, until the card is reloaded or discarded.
+  defp stale(socket), do: socket |> assign(:status, :stale) |> notify_dirty(:stale)
+
+  defp failed(socket, held \\ :invalid) do
     socket
     |> assign(:status, :error)
+    |> notify_dirty(held)
     |> push_event("inline_focus", %{id: first_invalid_id(socket)})
   end
 
@@ -686,18 +698,23 @@ defmodule KilnCMSWeb.ContentEditor.ReferenceInline do
 
   # ── dirty state, for the picker (and the parent in the next step) ────────
 
-  defp sync_dirty(socket), do: notify_dirty(socket, socket.assigns.status == :dirty)
+  defp sync_dirty(%{assigns: %{status: :dirty}} = socket), do: notify_dirty(socket, :unsaved)
+  defp sync_dirty(%{assigns: %{status: :stale}} = socket), do: notify_dirty(socket, :stale)
+  defp sync_dirty(socket), do: notify_dirty(socket, false)
 
-  defp notify_dirty(socket, dirty?) do
-    if socket.assigns[:dirty?] == dirty? do
+  # `held` (`t:held/0`, or false) goes to the picker, which says it when the
+  # row is asked to leave (#4044).
+  @spec notify_dirty(Phoenix.LiveView.Socket.t(), held() | false) :: Phoenix.LiveView.Socket.t()
+  defp notify_dirty(socket, held) do
+    if socket.assigns.held == held do
       socket
     else
       send_update(KilnCMSWeb.ContentEditor.ReferencePicker,
         id: socket.assigns.picker_id,
-        inline_event: {:dirty, socket.assigns.key, dirty?}
+        inline_event: {:dirty, socket.assigns.key, held}
       )
 
-      assign(socket, :dirty?, dirty?)
+      socket |> assign(:held, held) |> assign(:dirty?, held != false)
     end
   end
 

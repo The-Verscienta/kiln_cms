@@ -3346,11 +3346,37 @@ What the editor can see go wrong:
   before the parent. Wait, then click again.
 - *Save or discard the changes to this record before closing it.* The card
   has unsaved edits.
-- A dropdown goes back to the record it had. You chose another record in a
-  field shown as a dropdown while the current record's card has unsaved edits,
-  so the change was refused. No message is visible; a screen reader hears
-  *Save or discard the changes to this record before removing it.* Save the
-  card or discard its changes, then choose again.
+- **A dropdown goes back to the record it had, and the reason shows under it.**
+  You chose another record in a field shown as a dropdown, or removed a row,
+  and the change was refused. The message is in the console's language, a screen
+  reader reads it out once, and it goes when the next choice goes through or
+  the card it is about is saved, discarded or reloaded. It is one of:
+  - *Save or discard the changes to this record before removing it.* The
+    current record's card has unsaved edits. Save the card or discard its
+    changes, then choose again.
+  - *This record has problems and was not saved. Fix them or discard the
+    changes before removing it.* The card was saved and a check failed. The
+    messages are under its inputs.
+  - *This record could not be saved. Try again, or discard the changes before
+    removing it.* The save failed on the server's side, not on what you typed.
+  - *This record changed since you opened it, so your changes were not saved.
+    Reload it before removing it.* It was saved somewhere else: by someone
+    else, in another tab or in another card. Choose **Reload this record** in
+    the card; your edits in it are dropped.
+  - *You can't change this record. Discard the changes before removing it.*
+    The record's own permissions refused the card's save.
+
+  A dropdown without record cards refuses too, and says so in the same place:
+  - *That record is full: N of N connected. Choose another.* It reached the
+    field's `max_sources`.
+  - *That record is no longer one you can choose here. Choose another.* It was
+    deleted or trashed, or stopped matching what the field accepts, after the
+    list was read.
+  - *There are now too many records to list, so your choice was not made.* The
+    field passed 100 records and shows the search from here on.
+  - *This field is shared between translations and can't be changed here, so
+    your choice was not made.* Change it in the source version.
+  - *Your role can see this field but not change it.*
 - *Save or discard the changes to the related records first.* You chose
   **Restore** or **Restore this version** on one of the parent's versions, or
   **Reload latest**, and the page it would bring no longer lists a record
