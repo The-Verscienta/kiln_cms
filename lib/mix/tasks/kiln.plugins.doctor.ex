@@ -13,7 +13,11 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
     * every core domain is still registered in `:ash_domains` — a project's
       list replaces the core's, so a domain a later release adds is missing
       until the project adds it (#1540);
-    * the module implements `Kiln.Plugin`;
+    * the module implements `Kiln.Plugin`, with every callback the core calls
+      without checking for it first (`my_plugin: oban_queues/0 is missing`):
+      `use Kiln.Plugin` gives each a default, and a hand-written
+      `@behaviour Kiln.Plugin` that leaves one out stops the build, the boot
+      or the console's plugin list;
     * every declared domain is registered in **both** `:ash_domains` and
       `:content_domains` (plugins can't auto-wire those — Ash's own mix tasks
       read them straight from config, so the install step must add them);
@@ -160,6 +164,25 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
                 backup_destinations staging_scrub nav_items admin_routes editor_routes
                 public_routes plug_routes oban_queues)a
 
+  # What `use Kiln.Plugin` defaults and a hand-written `@behaviour Kiln.Plugin`
+  # may leave out without the doctor failing: `summary/0`'s absence was never a
+  # problem here, and the others came with a later SDK than some plugin was
+  # built against. A test holds these two lists to the contract's.
+  @may_be_missing [
+    :summary,
+    :image_backends,
+    :challenge_providers,
+    :security_checks,
+    :backup_destinations,
+    :staging_scrub,
+    :plug_routes
+  ]
+
+  # The rest: `Kiln.Plugins` calls them on every plugin with no guard, some at
+  # boot, the ones this task doesn't otherwise read (`children/0`, ...) too.
+  @required ~w(name version homepage domains blocks field_types advisories spam_checks nav_items
+               admin_routes editor_routes public_routes children oban_queues)a
+
   # The ones that answer something other than a list.
   @not_lists [:name, :summary]
 
@@ -264,6 +287,12 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
   @spec callbacks() :: [atom()]
   def callbacks, do: [:security_checks | @callbacks]
 
+  @doc false
+  # `{required, may be missing}`, for the test that compares them with
+  # `Kiln.Plugin`'s callbacks.
+  @spec contract() :: {[atom()], [atom()]}
+  def contract, do: {@required, @may_be_missing}
+
   # ── bounded reads (#3854) ──────────────────────────────────────────────────
 
   # `callbacks` of every plugin, each in a process of its own, all at once
@@ -276,8 +305,8 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
   #     declared?) skips that part instead of reporting it twice;
   #   * `problems` - one line for each of those.
   #
-  # A callback the plugin doesn't export (built against an older SDK, or not a
-  # plugin at all) is in neither.
+  # A callback the plugin doesn't export is in none of them: one the core needs
+  # is `missing_problems/1`'s to report.
   defp read_manifests(plugins, callbacks, opts) do
     timeout = Keyword.get(opts, :timeout, @callback_timeout_ms)
 
@@ -521,9 +550,15 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
 
   defp plugin_problems(plugin, read) do
     if Code.ensure_loaded?(plugin) and function_exported?(plugin, :domains, 0) do
-      domain_problems(plugin, read) ++ path_problems(plugin, read)
+      missing_problems(plugin) ++ domain_problems(plugin, read) ++ path_problems(plugin, read)
     else
       ["#{inspect(plugin)} is not a Kiln.Plugin (module missing or contract not implemented)"]
+    end
+  end
+
+  defp missing_problems(plugin) do
+    for callback <- @required, not function_exported?(plugin, callback, 0) do
+      "#{name(plugin)}: #{callback}/0 is missing"
     end
   end
 
@@ -669,7 +704,10 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
   # `KilnCMSWeb.Router`, minus the routes plugins themselves mounted there.
   def plug_route_problems(plugins, core_roots \\ nil, opts \\ []) do
     {read, unread_problems} = manifests(plugins, @route_callbacks, opts)
-    core_roots = core_roots || core_route_roots(read, opts)
+
+    {core_roots, other_problems} =
+      if core_roots, do: {core_roots, []}, else: core_route_roots(read, opts)
+
     claims = contributed(plugins, read, :plug_routes)
 
     {valid, shape_problems} =
@@ -687,6 +725,7 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
     valid = Enum.reverse(valid)
 
     unread_problems ++
+      other_problems ++
       Enum.reverse(shape_problems) ++ plug_route_overlaps(valid ++ public)
   end
 
@@ -725,20 +764,26 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
   # mounted itself are left out (they would collide with their own plugin), and
   # the roots the endpoint answers outside the router are always included. The
   # compiled plugins are `Kiln.Plugins.all/0`, normally the ones being checked;
-  # any other is read here, bounded the same way. When one of them can't say
-  # what it mounted, its routes can't be told from the core's, so only the
-  # reserved roots are used: that plugin fails the doctor already, and the
-  # check is whole again once it answers.
+  # any other is read here, bounded the same way, and the lines for what that
+  # read couldn't get are answered too: no other read has them. When one of the
+  # compiled plugins can't say what it mounted, its routes can't be told from
+  # the core's, so only the reserved roots are used, and the line says why; the
+  # check is whole again once it answers. `:compiled` is for a test.
   defp core_route_roots(read, opts) do
-    compiled = Kiln.Plugins.all()
-    others = read_manifests(compiled -- read.plugins, @route_callbacks, opts)
+    compiled = opts |> Keyword.get_lazy(:compiled, &Kiln.Plugins.all/0) |> Enum.uniq()
 
-    if unread?(read, compiled, @route_callbacks) or unread?(others, compiled, @route_callbacks) do
-      Kiln.Plugins.PlugRoute.reserved_roots()
-    else
-      mounted = %{read | answers: Map.merge(read.answers, others.answers)}
-      core_route_roots_without(compiled, mounted)
-    end
+    others =
+      compiled |> Enum.reject(&(&1 in read.plugins)) |> read_manifests(@route_callbacks, opts)
+
+    roots =
+      if unread?(read, compiled, @route_callbacks) or unread?(others, compiled, @route_callbacks) do
+        Kiln.Plugins.PlugRoute.reserved_roots()
+      else
+        mounted = %{read | answers: Map.merge(read.answers, others.answers)}
+        core_route_roots_without(compiled, mounted)
+      end
+
+    {roots, others.problems}
   end
 
   defp core_route_roots_without(compiled, mounted) do
