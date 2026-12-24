@@ -1003,8 +1003,8 @@ When you paginate, the response carries pagination metadata and links:
 
 The links spell your query their own way. A list of objects you sent unnumbered
 (`custom_where[][name]=…&custom_where[][int][gt]=…`) comes back numbered
-(`custom_where[0][name]=…`), or without its `[]` under `filter[not]` and a
-relationship, and means the same. Follow a link as it is instead of
+(`custom_where[0][name]=…`), or without its `[]` under `not` and a
+relationship in a filter, and means the same. Follow a link as it is instead of
 comparing it with what you sent.
 
 Example — page through a category newest-first, with a total count:

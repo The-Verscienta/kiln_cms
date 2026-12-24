@@ -50,9 +50,20 @@ defmodule KilnCMSWeb.Plugs.AshJsonApiParamsTest do
           {"filter[or][][a]=1&filter[or][][b]=2", %{"or" => %{"0" => %{"a" => "1", "b" => "2"}}}},
           {"filter[not][][a]=1&filter[not][][b]=2", %{"not" => %{"a" => "1", "b" => "2"}}},
           {"filter[and][][not][][a]=1&filter[and][][not][][b]=2",
-           %{"and" => [%{"not" => %{"a" => "1", "b" => "2"}}]}}
+           %{"and" => [%{"not" => %{"a" => "1", "b" => "2"}}]}},
+          {"filter[not][][][a]=1&filter[not][][][b]=2", %{"not" => %{"a" => "1", "b" => "2"}}},
+          {"filter[or][][][a]=1&filter[or][][][b]=2",
+           %{"or" => %{"0" => %{"a" => "1", "b" => "2"}}}},
+          # Plug itself merges these into one object.
+          {"filter[not][][a]=1&filter[not][][b]=2&filter[not][][a]=3",
+           %{"not" => %{"a" => "3", "b" => "2"}}}
         ] do
       assert Query.decode(call("page[limit]=1&" <> sent).query_string)["filter"] == written
+
+      included = String.replace(sent, "filter[", "filter_included[tags][")
+
+      assert Query.decode(call("page[limit]=1&" <> included).query_string)["filter_included"] ==
+               %{"tags" => written}
     end
   end
 

@@ -39,10 +39,11 @@ defmodule KilnCMSWeb.Plugs.AshJsonApiParams do
 
   That request is not refused. The *raw query string*, which only the links are
   built from, gets those lists numbered (`junk[0][a]=1&junk[0][b]=2`), one
-  position per item as Plug decoded it. Inside `filter`, where Ash reads
-  positions under `or` / `and` only, a lone object elsewhere loses its list
-  instead (`filter[not][][a]` becomes `filter[not][a]`). `query_params`, which the request itself
-  is answered from, stays as sent. Every other request keeps its query string.
+  position per item as Plug decoded it. Inside `filter` and `filter_included`,
+  where Ash reads positions under `or` / `and` only, a lone object elsewhere
+  loses its list instead (`filter[not][][a]` becomes `filter[not][a]`).
+  `query_params`, which the request itself is answered from, stays as sent.
+  Every other request keeps its query string.
 
   ## One authority for the codes
 
@@ -145,11 +146,10 @@ defmodule KilnCMSWeb.Plugs.AshJsonApiParams do
   # A list `Plug.Conn.Query.encode/2` can't write becomes a map keyed by
   # position; every other list keeps its `[]`. Children first, because numbering
   # an inner list can give its parent such an item.
-  defp number(%{"filter" => filter} = params) do
-    params |> Map.delete("filter") |> number_value() |> Map.put("filter", number_filter(filter))
+  defp number(params) do
+    {filters, rest} = Map.split(params, ["filter", "filter_included"])
+    rest |> number_value() |> Map.merge(number_filter(filters))
   end
-
-  defp number(params), do: number_value(params)
 
   defp number_value(map) when is_map(map),
     do: Map.new(map, fn {key, value} -> {key, number_value(value)} end)
@@ -159,17 +159,26 @@ defmodule KilnCMSWeb.Plugs.AshJsonApiParams do
 
   defp number_value(value), do: value
 
-  # Inside `filter`, Ash reads positions under `or` / `and` only. Anywhere else
-  # (`not`, a relationship) it would take `0` for a field name, but it reads one
-  # object as it reads a list of one, so the object stands without its list.
+  # Inside `filter` and `filter_included`, Ash reads positions under `or` / `and`
+  # only. Anywhere else (`not`, a relationship) it would take `0` for a field
+  # name, but it reads one object as it reads a list of one, so the object stands
+  # without its list. Plug puts every `[][key]` pair in one object, so a longer
+  # list always holds a bare value too, which Ash refuses before any link.
   defp number_filter(map) when is_map(map) do
     Map.new(map, fn
-      {key, [item]} when is_map(item) and map_size(item) > 1 and key not in ["or", "and"] ->
-        {key, number_filter(item)}
+      {key, members} when key in ["or", "and"] and is_list(members) ->
+        {key, members |> Enum.map(&number_filter/1) |> number_items()}
 
       {key, value} ->
         {key, number_filter(value)}
     end)
+  end
+
+  defp number_filter([item]) do
+    case number_filter(item) do
+      object when is_map(object) and map_size(object) > 1 -> object
+      other -> [other]
+    end
   end
 
   defp number_filter(list) when is_list(list),
