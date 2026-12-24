@@ -431,10 +431,6 @@ carries the reasoning.
   - **Old addresses.** A sitemap, news sitemap, feed, calendar or `llms.txt` requested while a site's slug or domain was being changed could be cached with the old address for up to five minutes. It is now served once and not stored.
   - **Metrics.** Expect `kiln_cms.cache.fill_discarded.count` with `reason="busted"` to drop on nodes that take writes.
 
-<a id="timed-out-statement-not-resent"></a>
-
-- **A count of what a field type change would lose stops at its 10-minute limit (#3881).** The connection pool ends a statement that runs out of time by closing its connection. Now and then the caller saw only the closed connection, took it for a lost one, and sent the statement again: up to three more times, each with the full 10 minutes. Every statement under `KilnCMS.Repo.with_timeout/2` is now sent once. The reason shown was right before and hasn't changed. In return, these statements fail, instead of moving to another connection, when the database had already closed the one they were given.
-
 <a id="billing-webhook-unreadable-keys"></a>
 
 - **Refused payment webhooks are logged when the billing keys can't be read, and Disconnect is offered then (#4035).** When a billing secret was set up but unreadable, for example after a `SECRET_KEY_BASE` change or with a variable gone, the webhook endpoint answered the provider `404` and logged nothing. It still answers `404`, and now logs a warning that names the secret and the reason, never the key: when the reason changes, then about once a day per node. The billing sweep's warning (#3992) is limited separately, so requests to the public endpoint can't silence it. On `/editor/billing`, **Disconnect** was hidden unless both secrets could be read; it now shows whenever either is set up. It also clears a secret another admin stored after the page was opened, which used to stay in place. Disconnect deletes the stored secrets for good, so after a `SECRET_KEY_BASE` change follow the [rotation procedure](../secrets-rotation.md#secret_key_base) instead. See [When the reconcile cannot read its credentials](../memberships.md#when-the-reconcile-cannot-read-its-credentials).

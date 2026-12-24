@@ -167,7 +167,8 @@ export class KilnValidationError extends KilnHttpError {
 /**
  * 409 — a workflow transition from the wrong state (`invalid_state_transition`,
  * with the record's actual state in `currentState`), or a write that lost a
- * race to a concurrent one (`conflict`, which reports `currentState` too).
+ * race to a concurrent one (`conflict`, which reports `currentState` too; a
+ * revision restore that loses one keeps `invalid_state_transition`).
  * Reload and decide; retrying blindly repeats it.
  */
 export class KilnConflictError extends KilnHttpError {

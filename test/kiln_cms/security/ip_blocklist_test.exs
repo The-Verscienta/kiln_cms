@@ -183,8 +183,6 @@ defmodule KilnCMS.Security.IpBlocklistTest do
   describe "the cache" do
     test "a warm check runs no database query" do
       add!("203.0.113.9")
-      # The rule's bust reaches this node twice; `warm_up/1` lets the second
-      # land before the warm-up, not after it.
       QueryCounting.warm_up(fn -> assert IpBlocklist.blocked?(org_id(), {203, 0, 113, 9}) end)
 
       {_, queries} =

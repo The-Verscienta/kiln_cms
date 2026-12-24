@@ -388,9 +388,11 @@ defmodule KilnCMSWeb.RevisionController do
 
   # The restore carries the optimistic lock (#2532): a write that landed
   # between this request's read and its restore lost the race. That is a 409
-  # with the code JSON:API gives every other `StaleRecord`
-  # (`KilnCMSWeb.AshStateMachineErrors`), which the clients already treat as
-  # "reload and decide", not a 422 the request could fix by changing.
+  # the clients treat as "reload and decide", not a 422 the request could fix by
+  # changing. Its code is the one JSON:API gives a `StaleRecord`
+  # (`KilnCMSWeb.AshStateMachineErrors`), and stays that for the clients that
+  # match on it, though a content write that loses a race now answers `conflict`
+  # (#4030).
   #
   # `meta` carries StaleRecord's `resource`, plus the `current_state` the
   # clients read off this code (`KilnConflictError.currentState`,

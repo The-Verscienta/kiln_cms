@@ -149,7 +149,7 @@ Every summary line below that was shortened links to its own entry there.
 - **An edit after which a backup plugin can't tell where its destination writes is refused.**
   Add a new destination instead.
   ([#3864](https://github.com/The-Verscienta/kiln_cms/issues/3864) · [long form](docs/changelog/unreleased.md#plugin-location-untold-edit))
-- **A JSON:API or GraphQL write that loses a race to another write answers `409` / `conflict` instead of not-found.**
+- **A JSON:API or GraphQL content write that loses a race to another write answers `409` / `conflict` instead of not-found.**
   The error carries the record's current version and state. A trashed record is still not-found.
   ([#4030](https://github.com/The-Verscienta/kiln_cms/issues/4030) · [long form](docs/changelog/unreleased.md#api-write-conflict))
 - **Restoring a version brings back everything it can and lists what it left out.**
@@ -282,9 +282,6 @@ Every summary line below that was shortened links to its own entry there.
 - **A page or setting read just after a save is cached the first time.**
   The node that made the save cleared its cache twice, and the second clear threw away what had just been read.
   ([#3695](https://github.com/The-Verscienta/kiln_cms/issues/3695) · [long form](docs/changelog/unreleased.md#own-cache-bust))
-- **A count of what a field type change would lose stops at its 10-minute limit.**
-  The database statement could be started again, up to three more times, each with the full limit.
-  ([#3881](https://github.com/The-Verscienta/kiln_cms/issues/3881) · [long form](docs/changelog/unreleased.md#timed-out-statement-not-resent))
 - **Refused payment webhooks are logged when the billing keys can't be read, and Disconnect is offered then.**
   ([#4035](https://github.com/The-Verscienta/kiln_cms/issues/4035) · [long form](docs/changelog/unreleased.md#billing-webhook-unreadable-keys))
 - **Restoring a version no longer drops unsaved text and settings.**

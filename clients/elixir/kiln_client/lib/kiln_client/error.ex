@@ -13,7 +13,7 @@ defmodule KilnClient.Error do
   | `:forbidden` | 403 — the key's owner lacks the right (a `:read` key writing, an editor publishing). |
   | `:not_found` | 404 — no such record, or one the credential cannot see. |
   | `:validation` | 400 / 422 — refused as invalid. AshJsonApi answers most attribute errors with **400**, not 422, so both land here; `pointers/1` names the fields. |
-  | `:conflict` | 409 — a workflow transition from the wrong state (`code: "invalid_state_transition"`, see `current_state/1`), or a write that lost a race (`code: "conflict"`). Reload and decide. |
+  | `:conflict` | 409 — a workflow transition from the wrong state (`code: "invalid_state_transition"`, see `current_state/1`), or a write that lost a race (`code: "conflict"`; a revision restore that loses one keeps `invalid_state_transition`). Reload and decide. |
   | `:rate_limited` | 429 — wait `:retry_after` seconds. |
   | `:server` | 5xx — a server fault or a cold cache (503, which may carry `:retry_after`). |
   | `:http` | Any other non-2xx status. |
