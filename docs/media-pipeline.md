@@ -971,12 +971,12 @@ The reaper deletes an upload only when it is older than
 - **Its file is gone.** The store is there and says it doesn't have it.
 - **Its strip failed 5 times while storage was answering.** Only a strip the
   sweep asked for counts, and only if it had read the whole file and then
-  failed for a reason that isn't storage's: no room on the temp disk, ffmpeg
-  hitting its time limit, or a job killed while it ran. A download or an upload
-  of the stripped copy that fails, hangs or is cut off by a restart is not
-  counted.
+  ffmpeg hit its time limit or the job was killed while it ran. A download or an
+  upload of the stripped copy that fails, hangs or is cut off by a restart is not
+  counted, and neither is a strip that found no room on the temp disk.
 
-So an upload never goes because its store was away, however long. While it
+So an upload never goes because its store was away or the temp disk was full,
+however long. While it
 waits, the reaper logs one warning per store and reason on every run:
 "Keeping (n) quarantined upload(s) in (store) past (hours)h (media (id) and
 others): (reason)."
@@ -988,7 +988,7 @@ others): (reason)."
 | "the private directory doesn't hold their files, nor any older one, as when its volume isn't mounted" | Mount the volume. |
 | "their metadata strip is queued or running" | Nothing, unless it repeats for hours: then check that the `media` queue isn't paused and a node polls it. |
 | "their metadata strip was cut off, and its job is still marked running" | The node running it died, and nothing is tried again while the job looks alive. Oban's rescue ends it after `KILN_OBAN_RESCUE_AFTER_MINUTES`. If you turned that off, cancel the job by hand. |
-| "their metadata strip has not failed 5 times yet" | Nothing after an outage: the sweep tries again. If it repeats for days, look for "Deferred metadata strip for media (id)" lines. They name the cause, such as a public store that refuses the copy. |
+| "their metadata strip has not failed 5 times yet" | Nothing after an outage: the sweep tries again. If it repeats for days, look for "Deferred metadata strip for media (id)" lines. They name the cause, such as a public store that refuses the copy, or `:insufficient_space` for a full temp disk. |
 
 If a file is really gone and the store can't say so, delete the item in the
 media library and then from its trash. Two cases need that:
@@ -1015,10 +1015,19 @@ waiting.
 bucket exists: the store then says the files aren't there, and uploads past the
 minimum age are deleted from the media library, while their files stay in the
 right bucket. Set `KILN_MEDIA_QUARANTINE_REAPER_CRON=false` while you move
-buckets. And on the Local adapter, a *public* directory whose volume isn't
-mounted accepts the stripped copy into the bare mount point. The strip then
-succeeds and deletes the private copy, and the file disappears behind the volume
-when it is mounted again.
+buckets.
+
+On the Local adapter, keep the bare mount points of the media directories empty:
+with the volumes unmounted, nothing should be in them. Two cases aren't covered:
+
+- **Old files under the private mount point**, from before the volume was
+  added or from an earlier outage. The reaper takes any file older than the
+  upload as proof that the volume is mounted. With such files there, an unmounted
+  volume reads as "the file is gone", and uploads past the minimum age are
+  deleted from the media library, while their files stay on the volume.
+- **A *public* directory whose volume isn't mounted** accepts the stripped copy
+  into the bare mount point. The strip then succeeds and deletes the private
+  copy, and the file disappears behind the volume when it is mounted again.
 
 ### Bounding ffmpeg
 
