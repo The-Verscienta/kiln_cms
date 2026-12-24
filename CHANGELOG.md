@@ -72,6 +72,9 @@ Every summary line below that was shortened links to its own entry there.
 - **Upgrading from 1.10 or earlier: step through a release from 1.12.0 to 1.15.1 first, and let the `mail` and `default` queues drain there.**
   This release cancels workflow and task mail queued by a release before 1.11 instead of sending it, and rolling back cannot resend it.
   ([#3888](https://github.com/The-Verscienta/kiln_cms/issues/3888) · [long form](docs/changelog/unreleased.md#legacy-notification-mail-args-removed-upgrade))
+- **Check that held uploads can still be published: S3 credentials must be able to read the public bucket, and local storage's public directory must hold its files.**
+  Otherwise new audio and video uploads stay held, and a restricted item can't be made public.
+  ([#4020](https://github.com/The-Verscienta/kiln_cms/issues/4020) · [long form](docs/changelog/unreleased.md#unmounted-public-volume-upgrade))
 
 ### Added
 
@@ -135,6 +138,12 @@ Every summary line below that was shortened links to its own entry there.
 - **The content editor no longer scrolls sideways on a phone.**
   The inspector's tabs set a minimum width for the whole page.
   ([#3935](https://github.com/The-Verscienta/kiln_cms/issues/3935) · [long form](docs/changelog/unreleased.md#editor-phone-width))
+- **An audio or video upload is no longer lost when local storage's public volume isn't mounted.**
+  It stays held, with its private copy kept, until the volume is back. On every store, the private copy goes only once the public one reads back whole.
+  ([#4020](https://github.com/The-Verscienta/kiln_cms/issues/4020) · [long form](docs/changelog/unreleased.md#unmounted-public-volume))
+- **A direct upload keeps its token when storage fails during the copy.**
+  Completing it answers `503 storage_unavailable`; repeat the same call without uploading again.
+  ([#4019](https://github.com/The-Verscienta/kiln_cms/issues/4019) · [long form](docs/changelog/unreleased.md#direct-upload-copy-failure))
 
 ## [1.18.1] - 2026-12-23
 

@@ -23,6 +23,12 @@ carries the reasoning.
   - **What was not sent.** The canceled jobs are listed on `/editor/mail` and the site's `/editor/site-mail`. The in-app notifications were written when the events happened, and tasks are on `/editor/tasks`.
   - **Rolling back** cannot resend them, because the address and text are dropped. [Rolling back past workflow and task mail jobs that carry ids](../releasing.md#rolling-back-past-workflow-and-task-mail-jobs-that-carry-ids) has the SQL for the drain check and for finding what was not sent.
 
+<a id="unmounted-public-volume-upgrade"></a>
+
+- **Check that held uploads can still be published (#4020).** Before the private copy of an audio or video upload, or of an item made public again, is deleted, its public copy is now read back.
+  - **S3:** the credentials must be able to read the public bucket, not only write to it. If they can't, held uploads stay held and making a restricted item public is refused.
+  - **Local storage:** a public media directory that is empty although the library has items holds new audio and video uploads. That happens with a database restored without its media, a move from S3 without its files, or `KILN_MEDIA_ROOT` left unset across an upgrade. Put the files back, or put any file whose name doesn't start with a dot in the directory.
+
 ## Added
 
 <a id="backup-setup-encryption-step"></a>
@@ -131,3 +137,11 @@ carries the reasoning.
 <a id="editor-phone-width"></a>
 
 - **The content editor no longer scrolls sideways on a phone (#3935).** Below the desktop breakpoint, the inspector's Preview, Settings and History tabs set a minimum width for the whole editor, so with a wider font the page was wider than a 375px screen. The columns now keep to the screen's width, the tabs wrap when they don't fit, and a long unbroken title wraps in the preview.
+
+<a id="unmounted-public-volume"></a>
+
+- **An unmounted public media volume no longer swallows uploads (#4020).** On local storage, if the public volume wasn't mounted when a held audio or video upload's metadata strip finished, the stripped copy went into the bare mount point and the private copy was deleted. Now, when the public directory is empty although other media items should have files there, the upload stays held, its private copy is kept, and the strip is tried again until the volume is back. These attempts don't count toward the limit after which an upload is removed. Making a restricted item public again is refused in the same situation. On every store, the private copy is now deleted only after the public one has been read back at its full size. A new installation's empty directory works as before. Not covered: a mount point that already holds another file, such as one uploaded during the outage.
+
+<a id="direct-upload-copy-failure"></a>
+
+- **A storage failure while a direct upload is copied is retryable (#4019).** `POST /api/media/uploads/complete` now answers `503 storage_unavailable` with `retry-after`, keeps the staged file, and leaves the token usable, so the same call can be repeated without uploading again. A server that runs out of temp disk during the copy answers `502 storage_failed` instead of `415 unsupported_media_type`.
