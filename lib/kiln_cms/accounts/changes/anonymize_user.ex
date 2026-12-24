@@ -40,6 +40,15 @@ defmodule KilnCMS.Accounts.Changes.AnonymizeUser do
   receiving newsletters. A row added by hand at the same address and never
   linked is not the account's and is kept.
 
+  Its paid memberships are canceled and lose the payment provider's
+  identifiers, on every site (#337); see `cancel_memberships/1` for why that is
+  local only.
+
+  Every step fails closed: one that is refused or fails (a token that could
+  not be revoked and a paid membership that could not be read or canceled
+  included, #3991) rolls the whole erasure back, so it comes back as an error
+  and can be run again.
+
   Account mail still waiting to run is withheld (#3035,
   `KilnCMS.Mail.withhold_pending/2`): it loses its address and message and is
   completed unsent, and a job queued with the old address after this ran is
@@ -103,34 +112,44 @@ defmodule KilnCMS.Accounts.Changes.AnonymizeUser do
       notify_on_backup: :failures,
       anonymized_at: DateTime.utc_now()
     })
-    |> Ash.Changeset.after_action(fn changeset, user ->
-      revoke_tokens(user)
-      remove_identities(user)
-      remove_passkeys(user)
-      revoke_api_keys(user)
-      clear_audiences(user)
-      clear_account_grant(user)
-      demote_memberships(user)
-      cancel_memberships(user)
-      # After the cancel above, so a membership transition it triggers cannot
-      # re-link a row this deletes (#2991).
-      :ok = KilnCMS.Newsletter.forget_member(user.id)
-      remove_push_subscriptions(user)
-      # Private ones only; shared views are the team's (#2514).
-      :ok = KilnCMS.CMS.SavedViews.forget_private_views(user.id, Accounts.list_org_ids())
-      :ok = KilnCMS.Notifications.forget_recipient(user.id)
-      # Account mail still waiting to run is withheld (#3035), and finished
-      # mail jobs lose the address they were sent to (#3019); the address
-      # comes off the suppression lists (#3036).
-      :ok = forget_mail(changeset, user)
-      :ok = History.anonymize_actor(user.id)
-      :ok = KilnCMS.Billing.anonymize_actor(user.id)
-      # Their name, snapshotted into other people's inboxes (#1320).
-      :ok = KilnCMS.Notifications.anonymize_actor(user.id)
-      # Security audit log (#2241): events they acted in or were the target of.
-      :ok = KilnCMS.Security.anonymize_actor(user.id)
-      {:ok, user}
-    end)
+    |> Ash.Changeset.after_action(&erase_related/2)
+  end
+
+  # Every step raises when it fails. An Ash error raised in a hook would leave
+  # `Accounts.anonymize_user/2` as an exception, where its callers
+  # (`AccountRemoval`, the accounts page) match on `{:error, _}`, so it is
+  # returned as one (#3991); Ash rolls the erasure back either way. A failed
+  # bulk write already arrives there as a rollback (a throw, let through).
+  defp erase_related(changeset, user) do
+    revoke_tokens(user)
+    remove_identities(user)
+    remove_passkeys(user)
+    revoke_api_keys(user)
+    clear_audiences(user)
+    clear_account_grant(user)
+    demote_memberships(user)
+    cancel_memberships(user)
+    # After the cancel above, so a membership transition it triggers cannot
+    # re-link a row this deletes (#2991).
+    :ok = KilnCMS.Newsletter.forget_member(user.id)
+    remove_push_subscriptions(user)
+    # Private ones only; shared views are the team's (#2514).
+    :ok = KilnCMS.CMS.SavedViews.forget_private_views(user.id, Accounts.list_org_ids())
+    :ok = KilnCMS.Notifications.forget_recipient(user.id)
+    # Account mail still waiting to run is withheld (#3035), and finished
+    # mail jobs lose the address they were sent to (#3019); the address
+    # comes off the suppression lists (#3036).
+    :ok = forget_mail(changeset, user)
+    :ok = History.anonymize_actor(user.id)
+    :ok = KilnCMS.Billing.anonymize_actor(user.id)
+    # Their name, snapshotted into other people's inboxes (#1320).
+    :ok = KilnCMS.Notifications.anonymize_actor(user.id)
+    # Security audit log (#2241): events they acted in or were the target of.
+    :ok = KilnCMS.Security.anonymize_actor(user.id)
+    {:ok, user}
+  rescue
+    error in [Ash.Error.Forbidden, Ash.Error.Invalid, Ash.Error.Framework, Ash.Error.Unknown] ->
+      {:error, error}
   end
 
   # Locally cancel every paid membership and drop the provider identifiers
@@ -150,16 +169,13 @@ defmodule KilnCMS.Accounts.Changes.AnonymizeUser do
   #
   # Cross-org by necessity: the person may hold memberships on several sites, and
   # each write is re-scoped to its own row's `org_id`.
+  #
+  # Fails closed (#3991): a refused or failed read or update raises, and the
+  # first one stops the loop, as nothing a later one did would be kept. The erasure rolls back and can be run again.
   defp cancel_memberships(user) do
-    # authorize?: false — erasure is already authorized as `:anonymize`, and no
-    # actor may read another person's memberships across every org.
-    case KilnCMS.Billing.memberships_for_export(user.id, authorize?: false) do
-      {:ok, memberships} ->
-        Enum.each(memberships, &KilnCMS.Billing.anonymize_membership(&1))
-
-      _error ->
-        :ok
-    end
+    user.id
+    |> KilnCMS.Billing.memberships_to_anonymize!()
+    |> Enum.each(&KilnCMS.Billing.anonymize_membership/1)
   end
 
   # Revoke every live API key. A key is a whole credential — `:sign_in_with_api_key`
@@ -415,7 +431,8 @@ defmodule KilnCMS.Accounts.Changes.AnonymizeUser do
   end
 
   # Revoke (mark as `revocation`) every stored token for this subject, mirroring
-  # AshAuthentication's `log_out_everywhere` add-on.
+  # AshAuthentication's `log_out_everywhere` add-on. A failure raises, as every
+  # other step's does (#3991): a token left live signs the tombstone in.
   defp revoke_tokens(user) do
     subject = AshAuthentication.user_to_subject(user)
 
@@ -425,7 +442,7 @@ defmodule KilnCMS.Accounts.Changes.AnonymizeUser do
     # this user's id; the private `ash_authentication?` context is what the token
     # resource requires of any revocation.
     KilnCMS.Accounts.Token
-    |> Ash.bulk_update(:revoke_all_stored_for_subject, %{subject: subject},
+    |> Ash.bulk_update!(:revoke_all_stored_for_subject, %{subject: subject},
       authorize?: false,
       context: %{private: %{ash_authentication?: true}},
       strategy: [:atomic, :atomic_batches, :stream],

@@ -13,11 +13,15 @@ defmodule KilnCMS.Billing.PrivacyTest do
   """
   use KilnCMS.DataCase, async: false
 
+  import ExUnit.CaptureLog
+
   alias KilnCMS.Accounts
   alias KilnCMS.Accounts.Organization
   alias KilnCMS.Accounts.User
   alias KilnCMS.Billing
   alias KilnCMS.CMS.Audiences
+  alias KilnCMS.SystemActor
+  alias KilnCMS.Test.ShadowTable
 
   @gated hd(Audiences.gated())
 
@@ -200,6 +204,151 @@ defmodule KilnCMS.Billing.PrivacyTest do
       assert {:error, %Ash.Error.Forbidden{}} =
                Billing.anonymize_membership_row(m, actor: admin(), tenant: m.org_id)
     end
+  end
+
+  # A refused cancellation used to be dropped, so an erasure could report
+  # success and leave the tombstone an active membership and the provider's
+  # identifiers (#3991).
+  describe "erasure fails closed (#3991)" do
+    setup do
+      u = user()
+      m = membership(u, tier(), %{note: "comped for the gala"})
+
+      {:ok, key} =
+        Accounts.mint_api_key(u.id, "ci", DateTime.add(DateTime.utc_now(), 1, :day),
+          authorize?: false
+        )
+
+      %{admin: admin(), subject: u, membership: m, key: key}
+    end
+
+    test "a refused read fails and rolls back the erasure", ctx do
+      # `nil` holds no grant. Under the default `:filter` it would read `[]`.
+      log = refute_erased(ctx, &Billing.with_actor(nil, &1))
+
+      assert log =~ "billing could not read the memberships to anonymize"
+      assert_erases(ctx)
+    end
+
+    test "a failed read fails and rolls back the erasure", ctx do
+      make_readable = ShadowTable.unreadable_membership!(ctx.membership.id)
+      log = refute_erased(ctx, & &1.(), make_readable)
+
+      assert log =~ "billing could not read the memberships to anonymize"
+      assert_erases(ctx)
+    end
+
+    test "a refused update fails and rolls back the erasure", ctx do
+      # `:accounts` may read a membership and may not anonymize one.
+      log = refute_erased(ctx, &Billing.with_actor(SystemActor.new(:accounts), &1))
+
+      assert log =~ "billing anonymize_membership failed for org #{ctx.membership.org_id}"
+      assert_erases(ctx)
+    end
+
+    # The erasure's later billing step needs the same grant, so the test above
+    # would come back an error without this. A grant lost for `:anonymize`
+    # alone has only this to stop it.
+    test "anonymize_membership/1 raises when refused, rather than answering :ok", ctx do
+      capture_log(fn ->
+        assert_raise Ash.Error.Forbidden, fn ->
+          Billing.with_actor(SystemActor.new(:accounts), fn ->
+            Billing.anonymize_membership(ctx.membership)
+          end)
+        end
+      end)
+
+      assert reload(ctx.membership).status == :active
+    end
+
+    test "a failed update fails and rolls back the erasure", ctx do
+      ShadowTable.shadow!("billing_memberships", "status <> 'canceled'")
+      # Still shadowed when it checks: the erasure's writes went to the copy.
+      log = refute_erased(ctx, & &1.())
+      ShadowTable.unshadow!()
+
+      assert log =~
+               "billing anonymize_membership failed for org #{ctx.membership.org_id}: " <>
+                 "rolled back (Ash.Error."
+
+      assert_erases(ctx)
+    end
+
+    @tag :console_host_declared
+    test "the first failure stops the loop, and no site's membership is changed", ctx do
+      other =
+        Ash.Seed.seed!(Organization, %{
+          name: "Other",
+          slug: "o-#{System.unique_integer([:positive])}"
+        })
+
+      there = membership(ctx.subject, tier(other.id), %{}, other.id)
+
+      log = refute_erased(ctx, &Billing.with_actor(SystemActor.new(:accounts), &1))
+
+      assert length(Regex.scan(~r/billing anonymize_membership failed for org/, log)) == 1
+      assert reload(there).provider_subscription_id == there.provider_subscription_id
+
+      assert_erases(ctx)
+      assert reload(there).status == :canceled
+      refute reload(there).provider_subscription_id
+    end
+
+    # Runs the erasure inside `wrap`, which makes it fail, then checks that
+    # nothing it does was kept. `restore` undoes the failure first, where the
+    # rows could not be read back otherwise. Returns the log.
+    defp refute_erased(ctx, wrap, restore \\ fn -> :ok end) do
+      {result, log} =
+        with_log(fn ->
+          wrap.(fn -> Accounts.anonymize_user(ctx.subject, actor: ctx.admin) end)
+        end)
+
+      restore.()
+
+      assert {:error, _error} = result
+
+      account = Accounts.get_user!(ctx.subject.id, authorize?: false)
+      assert account.anonymized_at == nil
+      assert to_string(account.email) == to_string(ctx.subject.email)
+
+      # Revoked earlier in the same after_action, so rolled back with it.
+      assert Accounts.get_api_key!(ctx.key.id, authorize?: false).revoked_at == nil
+
+      kept = reload(ctx.membership)
+      assert kept.status == :active
+      assert kept.provider_customer_id == ctx.membership.provider_customer_id
+      assert kept.provider_subscription_id == ctx.membership.provider_subscription_id
+
+      refute_personal_data(log, ctx)
+      log
+    end
+
+    defp refute_personal_data(log, ctx) do
+      for value <- [
+            to_string(ctx.subject.email),
+            ctx.membership.provider_customer_id,
+            ctx.membership.provider_subscription_id,
+            ctx.membership.note
+          ] do
+        refute log =~ value
+      end
+    end
+
+    defp assert_erases(ctx) do
+      assert {:ok, %{anonymized_at: %DateTime{}}} =
+               Accounts.anonymize_user(ctx.subject, actor: ctx.admin)
+
+      assert %{
+               status: :canceled,
+               provider_customer_id: nil,
+               provider_subscription_id: nil,
+               note: nil
+             } = reload(ctx.membership)
+
+      assert Accounts.get_api_key!(ctx.key.id, authorize?: false).revoked_at
+    end
+
+    defp reload(m), do: Billing.get_membership!(m.id, authorize?: false, tenant: m.org_id)
   end
 
   describe "staging scrub" do
