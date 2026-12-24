@@ -621,6 +621,28 @@ defmodule KilnCMS.Media.HeldUploadRecoveryTest do
       assert %{strips: 0} = sweep()
     end
 
+    # #3901: the upload's own strip ends quietly while the item is in the
+    # trash, and nothing is enqueued on restore.
+    test "strips an upload that was trashed before its strip ran, once it is restored" do
+      item = held!(0)
+      {:ok, _} = Oban.insert(Ingest.strip_job(item))
+      :ok = CMS.destroy_media_item(item, authorize?: false)
+
+      assert %{success: 1} = drain()
+      assert %{strips: 0} = sweep(now: later(48))
+
+      assert [%{quarantined: true} = trashed] = CMS.list_trashed_media_items!(authorize?: false)
+      {:ok, _} = CMS.restore_media_item(trashed, authorize?: false)
+      assert strips() == []
+      assert file?(item)
+
+      assert %{success: 1} = sweep_and_strip()
+
+      refute reload(item).quarantined
+      refute file?(item)
+      assert {:ok, "not really a video"} = Storage.fetch(item.storage_key)
+    end
+
     test "waits half the time from upload to last attempt, up to a day" do
       # Attempted an hour after the upload, then ten days after it.
       early = held!(10, %{derive_attempted_at: hours_ago(9)})

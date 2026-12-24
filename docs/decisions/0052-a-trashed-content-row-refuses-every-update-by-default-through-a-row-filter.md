@@ -6,7 +6,9 @@
   Amended 2026-12-11 by #2530, which gave overlays an opt-out at the action,
   and 2026-12-15 by #2891, which settled `MediaItem`: its two editor writes
   refuse a trashed row too. Amended 2026-12-24 by #3900, which closed the ways
-  tags still reached a trashed media item.
+  tags still reached a trashed media item, and by #3901, which corrected what
+  the APIs answer in the race and gave `TypeDefinition`'s `:restore` its
+  filter.
 - **References** — [#2332](https://github.com/The-Verscienta/kiln_cms/issues/2332)
   and [#2528](https://github.com/The-Verscienta/kiln_cms/pull/2528), which
   built it; [#2534](https://github.com/The-Verscienta/kiln_cms/issues/2534),
@@ -41,11 +43,22 @@ compare-and-swap the workflow transitions use for their states. When the row
 is trashed, the write matches nothing and raises
 `Ash.Error.Changes.StaleRecord`, and nothing after it runs: no artifacts, no
 webhook, no job. The editors read that error as "moved to the trash or
-deleted". Over the APIs, a write caught in the race answers like any other
-compare-and-swap miss, a `409` with code `invalid_state_transition` on
-JSON:API and the same code on GraphQL (`KilnCMSWeb.AshStateMachineErrors`).
-A row trashed before the request's own read answers not-found, because that
-read finds nothing.
+deleted". Over the APIs, a write caught in the race answers not-found: a
+`404` with code `not_found` on JSON:API, and a null `result` with an error of
+the same code on GraphQL. That is also the answer for a row trashed before the
+request's own read, which finds nothing. In the race the read did find the
+row, but both APIs run an update as a bulk update, and Ash's stream strategy
+drops a record whose `UPDATE` matched nothing instead of raising, so the route
+is left with no record (#3901; until then this record said `409`).
+
+The same goes for every row filter on these routes, not only this one: a live
+document that someone saved, or moved to another workflow state, between the
+request's read and its write answers not-found too. A `StaleRecord` reaches an
+API client as a `409` with code `invalid_state_transition`
+(`KilnCMSWeb.AshStateMachineErrors`) only where something other than that
+`UPDATE` raises it. For content that is a version restore, which is not a bulk
+update, and a first value for a custom field whose definition is being changed.
+`KilnCMSWeb.WriteApiTest` pins the not-found answers.
 
 ## Rejected
 
@@ -56,7 +69,7 @@ read finds nothing.
   wherever policies are: `authorize?: false` callers and the AshOban bypass,
   which runs the scheduled transitions. And the refusal would be a `403`,
   which tells a client it lacks permission. The row filter gives the answer
-  every other lost race gets: the record changed since it was read.
+  every other lost race gets.
 - **A database trigger.** Postgres sees an `UPDATE`, not the Ash action, so a
   trigger cannot tell `:restore` from `:autosave`. It would also be SQL that
   `mix ash.codegen` does not generate, in a repository whose migrations are
@@ -128,7 +141,9 @@ instead (#2621).
   - `KilnCMS.CMS.TypeDefinition` need not. Only admins write it, its
     `:update` writes presentational settings and busts the type registry
     cache, and the registry stops resolving a trashed type. Nothing is fired
-    or announced, and a restore brings back the row as last saved.
+    or announced, and a restore brings back the row as last saved. Its
+    `:restore` does carry the opposite filter, as content's and media's do
+    (#3901): restoring a type that is not in the trash is a `StaleRecord`.
   - `KilnCMS.CMS.MediaItem` refuses a trashed row in its two editor writes,
     `:update` and `:update_metadata` ([#2891](https://github.com/The-Verscienta/kiln_cms/issues/2891)).
     Each carries the same row filter, `is_nil(archived_at)`, written on the
@@ -142,10 +157,8 @@ instead (#2621).
     `StaleRecord`, nothing after it runs, and the drawer says *This item
     was moved to the trash or deleted.* Over JSON:API (`PATCH
     /api/json/media-items/:id`) and GraphQL (`updateMediaItem`) the race
-    answers not-found, not a `409`: both run the write as a bulk update, and
-    Ash's stream strategy drops a record whose `UPDATE` matched nothing
-    instead of raising, so the route sees no record. A write that carries
-    only tag arguments answers the same (#3900): both actions stamp
+    answers not-found, as it does for content. A write that carries only
+    tag arguments answers the same (#3900): both actions stamp
     `updated_at` when a tag argument is supplied, so the filtered `UPDATE`
     runs. `KilnCMS.Media.Bulk`, which writes the library's bulk tags straight
     to the join, reads and locks the live items first and counts the others
