@@ -1,6 +1,8 @@
 defmodule KilnCMS.Provenance.Signer do
   @moduledoc """
-  RSA signing/verification for provenance manifests (#340).
+  RSA signing/verification for provenance manifests (#340) and everything
+  governance signs. RSA only: a manifest's ML-DSA-65 signature is checked by
+  `KilnCMS.Provenance.Verdict`.
 
   Reuses the DKIM signing infrastructure (`KilnCMS.Keys`): the same RSA key
   handling that signs outbound mail signs content manifests. The key source is
@@ -60,18 +62,25 @@ defmodule KilnCMS.Provenance.Signer do
   @doc """
   The public key material consumers need to verify manifests offline.
 
-  Returns `{:ok, %{alg, key_id, public_key_pem, public_key_b64, keys, revoked}}`.
+  Returns `{:ok, %{alg, key_id, public_key_pem, public_key_b64, keys,
+  additional_keys, revoked}}`.
   The top-level fields describe the **active** key; `keys` lists every key that
   can still verify something we published — the active one plus each
   registered retired key — so a consumer holding a manifest signed before a
   rotation looks its `signature.key_id` up here instead of failing.
 
+  `additional_keys` lists the ML-DSA-65 keys the same way, for the signatures a
+  manifest carries beside its RSA one (#3829). Apart from `keys`, because a
+  consumer that loads each of those as an RSA key would fail on one.
+
   `revoked` lists the ids of revoked keys (ids only), so a consumer that cached
-  one of them learns to stop trusting it. A revoked key is never in `keys`, and
+  one of them learns to stop trusting it. A revoked key is in neither list, and
   a revoked active key is `{:error, {:revoked_key_id, id}}`.
   """
   @spec public_key_info() :: {:ok, map()} | {:error, term()}
-  def public_key_info do
+  def public_key_info, do: KeyRegistry.with_cache(&read_public_key_info/0)
+
+  defp read_public_key_info do
     with {:ok, current} <- KeyRegistry.current() do
       {:ok,
        %{
@@ -80,8 +89,11 @@ defmodule KilnCMS.Provenance.Signer do
          "public_key_pem" => current.pem,
          "public_key_b64" => current.der_b64,
          "keys" => [
-           describe(current, "active") | Enum.map(KeyRegistry.retired(), &describe(&1, "retired"))
+           describe(current, "rsa-sha256", "active")
+           | Enum.map(KeyRegistry.retired(), &describe(&1, "rsa-sha256", "retired"))
          ],
+         "additional_keys" =>
+           Enum.map(KeyRegistry.additional(), &describe(&1, &1.alg, Atom.to_string(&1.status))),
          "revoked" => KeyRegistry.revoked() |> MapSet.to_list() |> Enum.sort()
        }}
     end
@@ -100,10 +112,10 @@ defmodule KilnCMS.Provenance.Signer do
       |> Keys.rsa_public_key_der_b64()
       |> KeyRegistry.key_id()
 
-  defp describe(entry, status) do
+  defp describe(entry, alg, status) do
     %{
       "key_id" => entry.key_id,
-      "alg" => "rsa-sha256",
+      "alg" => alg,
       "status" => status,
       "public_key_pem" => entry.pem,
       "public_key_b64" => entry.der_b64

@@ -39,6 +39,17 @@ defmodule KilnCMS.Provenance.KeyRegistry do
   for its public one. A private key PEM is accepted too (its public half is
   derived), but publishing the public half is the better habit.
 
+  ## ML-DSA-65 keys
+
+  A manifest may carry an ML-DSA-65 signature beside its RSA one (#3829). Those
+  keys come from `KilnCMS.Provenance.SigningKey` rows that pass their check
+  (`KilnCMS.Provenance.StoredKeys`), and from the two retired lists, which take
+  an ML-DSA-65 public PEM as well as an RSA one. They have lookups of their
+  own: `additional/0`, and `manifest_verifier/2`, which takes the algorithm
+  too. `current/0`, `retired/0` and `verifier/1` are RSA only, because history
+  anchors, checkpoints and version signatures are: to `verifier/1` an ML-DSA-65
+  key's id is one it doesn't know. Revocation covers both kinds.
+
   Entries that can't be resolved are logged and skipped: one unreadable path
   must not take down verification for the keys that *are* readable.
 
@@ -60,7 +71,8 @@ defmodule KilnCMS.Provenance.KeyRegistry do
     * never verifies: `verifier/1` answers `{:error, {:revoked_key_id, id}}`,
       distinct from `{:unknown_key_id, id}`, whether it is the active key or a
       retired one;
-    * is never published: `retired/0` leaves it out, and `current/0` answers
+    * is never published: `retired/0` and `additional/0` leave it out, and
+      `current/0` answers
       the same error when the active key is the revoked one;
     * never signs: `KilnCMS.Provenance.Signer.sign/1` refuses it.
 
@@ -79,8 +91,8 @@ defmodule KilnCMS.Provenance.KeyRegistry do
 
   What there is, is `with_cache/1`: a caller that resolves the registry many
   times in a tight loop over one consistent view of the config wraps that loop,
-  and `current/0` / `retired/0` resolve **once** inside it, reusing the result
-  for the rest of the block. The cache lives in the process dictionary and dies
+  and `current/0`, `retired/0` and `additional/0` resolve **once** inside it,
+  reusing the result for the rest of the block. The cache lives in the process dictionary and dies
   with the block (`try/after`), so it cannot outlast the work it was scoped to —
   a fresh `mix kiln.audit.verify` run, or a single governance request, each
   re-reads from disk. Content rotated between runs is picked up on the next one,
@@ -95,12 +107,14 @@ defmodule KilnCMS.Provenance.KeyRegistry do
   require Logger
 
   alias KilnCMS.Keys
+  alias KilnCMS.Keys.Signing
+  alias KilnCMS.Provenance.StoredKeys
 
   @cache_key __MODULE__.Cache
 
   @doc """
-  Resolve `current/0` and `retired/0` at most once each for the duration of
-  `fun`, reusing the result within it (#643).
+  Resolve `current/0`, `retired/0` and `additional/0` at most once each for the
+  duration of `fun`, reusing the result within it (#643).
 
   For a batch that verifies many signatures against one config snapshot — the
   `mix kiln.audit.verify` sweep, a governance trail render — this collapses N
@@ -135,10 +149,8 @@ defmodule KilnCMS.Provenance.KeyRegistry do
   # document of a sweep is retried rather than relabelling every current-key
   # signature `:unverifiable` for the whole run.
   #
-  # `compute.()` must NOT itself resolve the sibling cached function: this is a
-  # plain read-modify-write against the map snapshot taken before the compute,
-  # so a nested resolution's write would be clobbered here. Today neither
-  # `current/0` nor `retired/0` calls the other; keep it that way.
+  # The map is read again after `compute.()`, which may itself resolve another
+  # cached value: written to the snapshot from before, that one would be lost.
   defp cached(key, compute, store? \\ fn _ -> true end) do
     case Process.get(@cache_key) do
       nil ->
@@ -147,9 +159,12 @@ defmodule KilnCMS.Provenance.KeyRegistry do
       %{^key => value} ->
         value
 
-      cache ->
+      _not_yet ->
         value = compute.()
-        if store?.(value), do: Process.put(@cache_key, Map.put(cache, key, value))
+
+        if store?.(value),
+          do: Process.put(@cache_key, Map.put(Process.get(@cache_key), key, value))
+
         value
     end
   end
@@ -161,6 +176,16 @@ defmodule KilnCMS.Provenance.KeyRegistry do
   @type entry :: %{
           key_id: String.t(),
           public_key: tuple(),
+          pem: binary(),
+          der_b64: String.t()
+        }
+
+  @typedoc "An ML-DSA-65 key that can verify manifests. `alg` is as a manifest names it."
+  @type additional_entry :: %{
+          key_id: String.t(),
+          alg: String.t(),
+          status: :active | :retired,
+          public_key: Signing.public(),
           pem: binary(),
           der_b64: String.t()
         }
@@ -184,7 +209,7 @@ defmodule KilnCMS.Provenance.KeyRegistry do
       fn ->
         with {:ok, pem} <- Keys.fetch(:provenance),
              {:ok, private_key} <- Keys.rsa_private_key(pem) do
-          {:ok, describe(Keys.rsa_public_key(private_key))}
+          {:ok, describe({:rsa, Keys.rsa_public_key(private_key)})}
         end
       end,
       &ok?/1
@@ -211,18 +236,24 @@ defmodule KilnCMS.Provenance.KeyRegistry do
   # `resolve_current/0`.
   defp resolve_retired do
     cached(:retired, fn ->
-      config = Application.get_env(:kiln_cms, KilnCMS.Provenance, [])
-
-      from(config, :retired_keys)
-      |> Kernel.++(from(config, :retired_key_files))
-      |> Enum.map(fn {from, source} -> resolve(from, source) end)
-      |> Enum.reject(&is_nil/1)
+      for({:rsa, _key} = public <- configured_retired(), do: describe(public))
       |> Kernel.++(stored_but_replaced())
       # The same key can legitimately be registered both ways for a deploy or two
       # while an operator moves a retired key out of source config and into the
       # env var. Publishing it twice on /api/provenance/public-key would just tell
       # consumers we hold a key we don't.
       |> Enum.uniq_by(& &1.key_id)
+    end)
+  end
+
+  # The public half of every key in the two retired lists, of either type.
+  defp configured_retired do
+    cached(:configured_retired, fn ->
+      config = Application.get_env(:kiln_cms, KilnCMS.Provenance, [])
+
+      from(config, :retired_keys)
+      |> Kernel.++(from(config, :retired_key_files))
+      |> Enum.flat_map(fn {from, source} -> resolve(from, source) end)
     end)
   end
 
@@ -235,7 +266,7 @@ defmodule KilnCMS.Provenance.KeyRegistry do
   defp stored_but_replaced do
     with {:ok, pem} <- KilnCMS.Provenance.stored_key(),
          {:ok, private_key} <- Keys.rsa_private_key(pem) do
-      stored = describe(Keys.rsa_public_key(private_key))
+      stored = describe({:rsa, Keys.rsa_public_key(private_key)})
 
       case resolve_current() do
         {:ok, %{key_id: key_id}} when key_id == stored.key_id -> []
@@ -243,6 +274,56 @@ defmodule KilnCMS.Provenance.KeyRegistry do
       end
     else
       _none -> []
+    end
+  end
+
+  @doc """
+  Every ML-DSA-65 key that can verify a manifest: the stored ones, the active
+  one first, then those in the two retired lists. Revoked keys are left out,
+  and a stored row that fails its check was never in.
+
+  Empty when the table can't be read, like a key that isn't there.
+  """
+  @spec additional() :: [additional_entry()]
+  def additional do
+    revoked = revoked()
+    Enum.reject(resolve_additional(), &MapSet.member?(revoked, &1.key_id))
+  end
+
+  # Revoked ones included, like `resolve_retired/0`.
+  defp resolve_additional do
+    # Only a read that worked is kept, for the reason `current/0`'s is.
+    stored =
+      case cached(:stored_additional, &StoredKeys.load/0, &ok?/1) do
+        {:ok, keys} -> Enum.map(keys, &describe_additional(&1.public, &1.status))
+        {:error, _unavailable} -> []
+      end
+
+    configured =
+      for {:mldsa65, _key} = public <- configured_retired(),
+          do: describe_additional(public, :retired)
+
+    # A stored key also registered by its public half is published once, with
+    # the stored row's status.
+    Enum.uniq_by(stored ++ configured, & &1.key_id)
+  end
+
+  @doc """
+  The public key for a manifest's signature by algorithm `alg` and key
+  `key_id`, with the errors `verifier/1` gives. A key id of the other
+  algorithm's is an unknown one.
+  """
+  @spec manifest_verifier(String.t(), String.t()) :: {:ok, Signing.public()} | {:error, term()}
+  def manifest_verifier("rsa-sha256", key_id) when is_binary(key_id) do
+    with {:ok, public_key} <- verifier(key_id), do: {:ok, {:rsa, public_key}}
+  end
+
+  def manifest_verifier(alg, key_id) when is_binary(alg) and is_binary(key_id) do
+    with :ok <- check_revoked(key_id) do
+      case Enum.find(additional(), &(&1.key_id == key_id and &1.alg == alg)) do
+        %{public_key: public_key} -> {:ok, public_key}
+        nil -> {:error, {:unknown_key_id, key_id}}
+      end
     end
   end
 
@@ -357,25 +438,28 @@ defmodule KilnCMS.Provenance.KeyRegistry do
   The boot report on revocation, as `{source, message}` pairs for
   `KilnCMS.Config.Report.warn/2`: the active key is revoked, so nothing signs;
   and each revoked id that names none of this instance's keys (the active one,
-  a retired one, or the one `/setup` generated), most often a typo. Reported
+  a retired one, the one `/setup` generated, or an ML-DSA-65 one), most often a
+  typo. Reported
   once at boot; KeyRegistry itself logs nothing about revocation per call.
   """
   @spec revocation_report() :: [{String.t(), String.t()}]
   def revocation_report do
     revoked = revoked()
 
-    if MapSet.size(revoked) == 0 do
-      []
-    else
-      active =
-        case resolve_current() do
-          {:ok, %{key_id: key_id}} -> key_id
-          {:error, _none} -> nil
-        end
+    if MapSet.size(revoked) == 0,
+      do: [],
+      else: with_cache(fn -> revocation_report(revoked) end)
+  end
 
-      known = MapSet.new([active | Enum.map(resolve_retired(), & &1.key_id)])
-      active_report(active, revoked) ++ unmatched_report(revoked, known)
-    end
+  defp revocation_report(revoked) do
+    active =
+      case resolve_current() do
+        {:ok, %{key_id: key_id}} -> key_id
+        {:error, _none} -> nil
+      end
+
+    others = Enum.map(resolve_retired() ++ resolve_additional(), & &1.key_id)
+    active_report(active, revoked) ++ unmatched_report(revoked, MapSet.new([active | others]))
   end
 
   defp active_report(active, revoked) do
@@ -414,13 +498,26 @@ defmodule KilnCMS.Provenance.KeyRegistry do
     "sha256:" <> Base.encode16(digest, case: :lower)
   end
 
-  defp describe(public_key) do
+  defp describe({:rsa, public_key}) do
     der_b64 = Keys.rsa_public_key_der_b64(public_key)
 
     %{
       key_id: key_id(der_b64),
       public_key: public_key,
       pem: Keys.rsa_public_key_pem(public_key),
+      der_b64: der_b64
+    }
+  end
+
+  defp describe_additional(public, status) do
+    der_b64 = Signing.spki_b64(public)
+
+    %{
+      key_id: key_id(der_b64),
+      alg: Signing.alg(public),
+      status: status,
+      public_key: public,
+      pem: Signing.public_to_pem(public),
       der_b64: der_b64
     }
   end
@@ -439,8 +536,8 @@ defmodule KilnCMS.Provenance.KeyRegistry do
   # a path from KILN_PROVENANCE_RETIRED_KEY_FILES is not in :retired_keys.
   defp resolve(from, source) do
     with {:ok, pem} <- fetch_source(source),
-         {:ok, public_key} <- Keys.rsa_public_key_from_pem(pem) do
-      describe(public_key)
+         {:ok, public} <- public_from_pem(pem) do
+      [public]
     else
       {:error, reason} ->
         Logger.warning(
@@ -448,8 +545,25 @@ defmodule KilnCMS.Provenance.KeyRegistry do
             Keys.describe_error(reason)
         )
 
-        nil
+        []
     end
+  end
+
+  # RSA first and by its own parser, so every file read before ML-DSA-65 keys
+  # existed is read the same way. The second one's reason is reported: it knows
+  # both types.
+  defp public_from_pem(pem) do
+    with {:error, rsa_reason} <- rsa_from_pem(pem) do
+      case Signing.public_from_pem(pem) do
+        {:ok, {:mldsa65, _key} = public} -> {:ok, public}
+        {:ok, {:rsa, _key}} -> {:error, rsa_reason}
+        {:error, reason} -> {:error, reason}
+      end
+    end
+  end
+
+  defp rsa_from_pem(pem) do
+    with {:ok, public_key} <- Keys.rsa_public_key_from_pem(pem), do: {:ok, {:rsa, public_key}}
   end
 
   # Names the entry without printing it: an inline entry is the key material

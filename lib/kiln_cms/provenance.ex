@@ -28,6 +28,7 @@ defmodule KilnCMS.Provenance do
   alias KilnCMS.Firing.Engine
   alias KilnCMS.Provenance.Canonical
   alias KilnCMS.Provenance.Signer
+  alias KilnCMS.Provenance.Verdict
 
   @manifest_version "1.0"
   @disclosures ~w(human ai_assisted ai_generated)
@@ -109,9 +110,10 @@ defmodule KilnCMS.Provenance do
   # Tests that generate and drop keys; the staging scrub, which removes the key
   # on a clone (`KilnCMS.Staging.Scrub`, #2974); and the worker that generates
   # staging's own. Node-local: other nodes keep their cache until restarted.
-  # Also re-arms the undecryptable-key warning, so a key that goes bad again
-  # after this is reported again.
+  # Also re-arms the undecryptable-key warning, and the ones about ignored
+  # `SigningKey` rows, so a key that goes bad again after this is reported again.
   def forget_stored_key do
+    KilnCMS.Provenance.StoredKeys.forget_logged()
     :persistent_term.erase({__MODULE__, :undecryptable_logged})
     :persistent_term.erase({__MODULE__, :stored_key})
   end
@@ -209,28 +211,39 @@ defmodule KilnCMS.Provenance do
 
     * `:verified` — the body hashes to the manifest's hash and the signature
       verifies against the key it names;
-    * `:tampered` — either check fails against a key we hold;
+    * `:tampered` — either check fails against a key we hold, or the
+      signatures are not the ones the manifest says it was made with;
     * `:unsigned` — no manifest was stored (fired before 1.7, or with no key);
     * `:unverifiable` — signed with a key this instance no longer holds
       (`{:unknown_key_id, _}`), or with a revoked one (`{:revoked_key_id, _}`).
       Not holding or not trusting a key says nothing about the content, so it
-      is never reported as tampering. The result is `%{"reason" => reason}`:
-      `"unknown_key"`, `"revoked_key"`, or `nil` for anything else.
+      is never reported as tampering. The result is `%{"reason" => reason,
+      "signatures" => signatures}`, the reason being `"unknown_key"`,
+      `"revoked_key"`, or `nil` for anything else.
+
+  `KilnCMS.Provenance.Verdict` has the rules for a manifest with two
+  signatures.
   """
   @spec verdict(%{manifest: map() | nil, body: map()}) ::
           {:verified | :tampered | :unsigned | :unverifiable, map() | nil}
   def verdict(%{manifest: nil}), do: {:unsigned, nil}
 
   def verdict(%{manifest: manifest, body: body}) do
-    case verify(manifest, body) do
-      {:ok, %{"verified" => true} = result} -> {:verified, result}
-      {:ok, result} -> {:tampered, result}
-      {:error, {:unknown_key_id, _}} -> {:unverifiable, %{"reason" => "unknown_key"}}
-      {:error, {:revoked_key_id, _}} -> {:unverifiable, %{"reason" => "revoked_key"}}
-      {:error, :malformed_manifest} -> {:tampered, nil}
-      {:error, _other} -> {:unverifiable, %{"reason" => nil}}
+    case Verdict.evaluate(manifest, body) do
+      {:ok, status, result} ->
+        {status, result}
+
+      {:error, :malformed_manifest, _signatures} ->
+        {:tampered, nil}
+
+      {:error, reason, signatures} ->
+        {:unverifiable, %{"reason" => reason_code(reason), "signatures" => signatures}}
     end
   end
+
+  defp reason_code({:unknown_key_id, _key_id}), do: "unknown_key"
+  defp reason_code({:revoked_key_id, _key_id}), do: "revoked_key"
+  defp reason_code(_other), do: nil
 
   @doc """
   Parse a comma-separated list of PEM **file paths**, for
@@ -416,27 +429,35 @@ defmodule KilnCMS.Provenance do
   retired key's public half is registered. An unregistered `key_id` is an
   error, not a `false` verdict: we cannot check it, which is not the same as
   it being wrong.
+
+  A manifest that says it was made with an ML-DSA-65 signature too
+  (`signed_with`) is judged on both; see `KilnCMS.Provenance.Verdict`. The
+  result's `"signatures"` lists what came of each, `"key_id"` stays the RSA
+  one, and `"authentic"` is `nil` when an altered body is all there is to go on.
   """
   @spec verify(map(), map()) :: {:ok, map()} | {:error, term()}
-  def verify(%{"signature" => %{"value" => signature} = signed} = manifest, body) do
-    unsigned = Map.delete(manifest, "signature")
-    expected_hash = get_in(manifest, ["artifact", "hash", "value"])
-    unaltered = expected_hash == Canonical.digest(body)
-
-    with {:ok, authentic} <-
-           Signer.verify(Canonical.encode(unsigned), signature, signed["key_id"]) do
-      {:ok,
-       %{
-         "verified" => unaltered and authentic,
-         "unaltered" => unaltered,
-         "authentic" => authentic,
-         "key_id" => signed["key_id"],
-         "claim" => manifest["claim"]
-       }}
+  def verify(manifest, body) do
+    case Verdict.evaluate(manifest, body) do
+      {:ok, _status, result} -> {:ok, result}
+      {:error, reason, _signatures} -> {:error, reason}
     end
   end
 
-  def verify(_manifest, _body), do: {:error, :malformed_manifest}
+  @doc """
+  The ids of the keys a manifest says it was signed with, the RSA one first, or
+  `nil` for no manifest (or one that names no key). Stored beside the manifest
+  (`published_artifacts.manifest_key_ids`) for `coverage/1` to count from.
+  """
+  @spec manifest_key_ids(term()) :: [String.t()] | nil
+  def manifest_key_ids(%{"signature" => %{"key_id" => key_id} = signature})
+      when is_binary(key_id) do
+    additional =
+      for %{"key_id" => id} when is_binary(id) <- List.wrap(signature["additional"]), do: id
+
+    [key_id | additional]
+  end
+
+  def manifest_key_ids(_none), do: nil
 
   @doc """
   The number 1.7 has to produce (#1929): the share of published artifacts
@@ -444,9 +465,14 @@ defmodule KilnCMS.Provenance do
 
   Counted over the `:json` surface, one row per published document (every
   surface is fired and signed together). `verifiable` is a stored manifest
-  whose `key_id` this instance can resolve — the active key or a registered
-  retired one; a manifest naming a key we no longer hold is `signed` but not
-  `verifiable`. `org_id` scopes it to one site; `nil` counts the instance.
+  whose keys this instance can judge it by (`KilnCMS.Provenance.Verdict`) —
+  the active key or a registered retired one; a manifest naming a key we no
+  longer hold is `signed` but not `verifiable`. No signature is checked here.
+  `org_id` scopes it to one site; `nil` counts the instance.
+
+  The key ids come from `manifest_key_ids`. Reading them out of the manifest
+  means fetching each one from where Postgres keeps large values, so that is
+  only for the rows fired before the column existed.
   """
   @spec coverage(Ecto.UUID.t() | nil) :: %{
           total: non_neg_integer(),
@@ -464,7 +490,16 @@ defmodule KilnCMS.Provenance do
     %{rows: rows} =
       KilnCMS.Repo.query!(
         """
-        SELECT manifest -> 'signature' ->> 'key_id', count(*)
+        SELECT
+          CASE
+            WHEN manifest IS NULL THEN NULL
+            WHEN manifest_key_ids IS NOT NULL THEN manifest_key_ids
+            WHEN manifest -> 'signature' ->> 'key_id' IS NULL THEN NULL
+            ELSE (manifest -> 'signature' ->> 'key_id') || ARRAY(
+              SELECT jsonb_path_query(manifest, '$.signature.additional[*].key_id') #>> '{}'
+            )
+          END,
+          count(*)
         FROM published_artifacts
         WHERE surface = 'json' #{scope}
         GROUP BY 1
@@ -483,16 +518,13 @@ defmodule KilnCMS.Provenance do
     }
   end
 
-  # One `coverage/1` row: `[key_id | nil, count]` into `{total, signed, verifiable}`.
+  # One `coverage/1` row: `[key_ids | nil, count]` into `{total, signed, verifiable}`.
   defp tally([nil, n], {total, signed, verifiable}), do: {total + n, signed, verifiable}
 
-  defp tally([key_id, n], {total, signed, verifiable}) do
-    known = if key_known?(key_id), do: n, else: 0
-    {total + n, signed + n, verifiable + known}
+  defp tally([key_ids, n], {total, signed, verifiable}) do
+    judged = if Verdict.verifiable?(key_ids), do: n, else: 0
+    {total + n, signed + n, verifiable + judged}
   end
-
-  defp key_known?(key_id),
-    do: match?({:ok, _}, KilnCMS.Provenance.KeyRegistry.verifier(key_id))
 
   @doc """
   `[:kiln_cms, :provenance, :coverage]` with `coverage/1`'s numbers for the

@@ -2091,6 +2091,8 @@ jobs:
             test/kiln_cms/backups/restore/decrypt_test.exs \
             test/kiln_cms/crypto \
             test/kiln_cms/keys/signing_test.exs \
+            test/kiln_cms/provenance/signing_key_test.exs \
+            test/kiln_cms/provenance/verdict_test.exs \
             test/kiln_cms/security/posture/checks/post_quantum_test.exs \
             test/kiln_cms/accounts/operator_sso \
             test/kiln_cms_web/operator_sso_ml_dsa_test.exs

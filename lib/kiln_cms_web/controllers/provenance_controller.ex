@@ -11,7 +11,9 @@ defmodule KilnCMSWeb.ProvenanceController do
     convenience: re-runs that verification against the current artifact and
     returns a verdict plus the attested claim.
   - `GET /api/provenance/public-key` — the signing key's public half (PEM +
-    base64 SPKI DER + fingerprint) for offline verification.
+    base64 SPKI DER + fingerprint) for offline verification, with every other
+    key that still verifies: RSA ones in `keys`, ML-DSA-65 ones in
+    `additional_keys` (#3829).
   - `GET /api/provenance/verify/:type/:slug?surface=json` (#1929) — the
     served artifact checked against the manifest stored when it was fired:
     `verified`, `tampered`, `unsigned` (nothing was signed) or `unverifiable`
@@ -20,6 +22,9 @@ defmodule KilnCMSWeb.ProvenanceController do
     cacheable, and it answers for every published document, signed or not.
     Unlike `…/verify` above, it can fail: that one re-derives the manifest
     from the body it then checks.
+
+  Both verdicts list what came of each signature in `signatures`
+  (`t:KilnCMS.Provenance.Verdict.signature/0`).
 
   All routes 404 when provenance is disabled (`KilnCMS.Provenance.enabled?/0`).
   """
@@ -101,17 +106,23 @@ defmodule KilnCMSWeb.ProvenanceController do
         "surface" => Atom.to_string(artifact.surface),
         "version" => artifact.source_version_id,
         "fired_at" => artifact.fired_at,
-        "key_id" => get_in(manifest, ["signature", "key_id"]),
+        "key_id" => signing_key_id(manifest),
         # Why an `unverifiable` artifact could not be checked: "unknown_key"
         # (a key this instance does not hold) or "revoked_key" (one it no
         # longer trusts). `null` for every other status.
         "reason" => result && result["reason"],
         "unaltered" => result && result["unaltered"],
         "authentic" => result && result["authentic"],
+        # Each signature's own outcome. Empty when there is no manifest, or
+        # none that can be read.
+        "signatures" => (result && result["signatures"]) || [],
         "claim" => manifest["claim"]
       })
     end)
   end
+
+  defp signing_key_id(%{"signature" => %{"key_id" => key_id}}), do: key_id
+  defp signing_key_id(_none), do: nil
 
   defp stored_or_derived(%{manifest: %{} = manifest}, _record), do: {:ok, manifest}
   defp stored_or_derived(artifact, record), do: Provenance.manifest_for(artifact, record)

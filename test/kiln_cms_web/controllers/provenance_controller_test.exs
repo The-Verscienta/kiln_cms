@@ -4,6 +4,7 @@ defmodule KilnCMSWeb.ProvenanceControllerTest do
   use KilnCMSWeb.ConnCase, async: false
 
   import ExUnit.CaptureLog, only: [with_log: 1]
+  import KilnCMS.Test.ProvenanceKeys, only: [key_id: 1, public_only: 0, store!: 1]
   import KilnCMS.TypedFixtures
 
   alias KilnCMS.CMS
@@ -89,6 +90,9 @@ defmodule KilnCMSWeb.ProvenanceControllerTest do
     assert verdict["unaltered"] == true
     assert verdict["authentic"] == true
     assert verdict["claim"]["signer"] == "Kiln Editorial"
+
+    assert [%{"alg" => "rsa-sha256", "result" => "valid", "key_id" => id}] = verdict["signatures"]
+    assert id == verdict["key_id"]
   end
 
   test "publishes the signing key for offline verification", %{conn: conn} do
@@ -98,6 +102,31 @@ defmodule KilnCMSWeb.ProvenanceControllerTest do
     assert info["key_id"] =~ ~r/^sha256:[0-9a-f]{64}$/
     assert info["public_key_pem"] =~ "BEGIN PUBLIC KEY"
     assert is_binary(info["public_key_b64"])
+    assert info["additional_keys"] == []
+  end
+
+  test "publishes ML-DSA-65 keys apart from the RSA ones (#3829)", %{conn: conn} do
+    [active, retired] = [public_only(), public_only()]
+    store!(active)
+    cfg = Application.get_env(:kiln_cms, KilnCMS.Provenance)
+
+    Application.put_env(
+      :kiln_cms,
+      KilnCMS.Provenance,
+      Keyword.put(cfg, :retired_keys, [KilnCMS.Keys.Signing.public_to_pem(retired)])
+    )
+
+    info = conn |> get(~p"/api/provenance/public-key") |> json_response(200)
+    assert [%{"alg" => "rsa-sha256", "status" => "active"} = rsa] = info["keys"]
+
+    assert [%{"status" => "active"} = first, %{"status" => "retired"} = second] =
+             info["additional_keys"]
+
+    assert Map.keys(first) == Map.keys(rsa)
+    assert [first["key_id"], second["key_id"]] == [key_id(active), key_id(retired)]
+    assert first["alg"] == "ml-dsa-65"
+    assert first["public_key_pem"] == KilnCMS.Keys.Signing.public_to_pem(active)
+    assert first["public_key_b64"] == KilnCMS.Keys.Signing.spki_b64(active)
   end
 
   describe "revoking a key you no longer trust" do
@@ -317,6 +346,11 @@ defmodule KilnCMSWeb.ProvenanceControllerTest do
       assert body["surface"] == "json"
       assert body["unaltered"] == true and body["authentic"] == true
       assert body["key_id"] =~ ~r/^sha256:/
+
+      assert body["signatures"] == [
+               %{"alg" => "rsa-sha256", "key_id" => body["key_id"], "result" => "valid"}
+             ]
+
       assert body["claim"]["signer"] == "Kiln Editorial"
       assert ["public, max-age=60"] = get_resp_header(conn, "cache-control")
     end
@@ -351,8 +385,47 @@ defmodule KilnCMSWeb.ProvenanceControllerTest do
       body = conn |> status(slug) |> json_response(200)
       assert body["status"] == "unsigned"
       assert body["key_id"] == nil
+      assert body["signatures"] == []
       # And the content itself is still served.
       assert conn |> get(~p"/api/content/page/#{slug}") |> json_response(200)
+    end
+
+    test "a second signature by a key we don't hold is unverifiable, and named", %{conn: conn} do
+      slug = published_page()
+      {:ok, rsa_pem} = KilnCMS.Keys.fetch(:provenance)
+      {:ok, rsa} = KilnCMS.Keys.Signing.private_from_pem(rsa_pem)
+      public = public_only()
+
+      %{rows: [[body]]} =
+        KilnCMS.Repo.query!(
+          "SELECT a.body FROM published_artifacts a JOIN pages p ON p.id = a.document_id WHERE p.slug = $1 AND a.surface = 'json'",
+          [slug]
+        )
+
+      manifest = Jason.encode!(KilnCMS.Test.ProvenanceKeys.sign([rsa, public], body))
+      artifact_sql!("manifest = '#{manifest}'::jsonb", slug)
+
+      body = conn |> status(slug) |> json_response(200)
+      assert body["status"] == "unverifiable"
+      assert body["reason"] == "unknown_key"
+      assert body["key_id"] == key_id(rsa)
+
+      assert [%{"result" => "valid"}, %{"result" => "unknown_key", "alg" => "ml-dsa-65"} = second] =
+               body["signatures"]
+
+      assert second["key_id"] == key_id(public)
+    end
+
+    test "a stored manifest of any shape is a verdict, not a 500", %{conn: conn} do
+      slug = published_page()
+
+      for manifest <- [~s({}), ~s({"signature": 1}), ~s({"signature": {"additional": 1}})] do
+        artifact_sql!("manifest = '#{manifest}'::jsonb", slug)
+        body = conn |> status(slug) |> json_response(200)
+        assert body["status"] == "tampered"
+        assert body["signatures"] == []
+        assert body["key_id"] == nil
+      end
     end
 
     test "a manifest from a key this instance no longer holds is unverifiable", %{conn: conn} do
