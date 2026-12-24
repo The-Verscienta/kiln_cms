@@ -521,8 +521,10 @@ the member paid. An hourly sweep repairs that from the provider (#3304,
 - **When the provider does not answer at all:** the sweep stops early instead
   of spending the run on timeouts ([below](#when-a-reconcile-run-stops-early)).
 - **When:** at minute 25 of every hour, `KILN_BILLING_RECONCILE_CRON`;
-  `false` turns it off. It does nothing until billing is configured, or while
-  a stored credential can't be read, and logs nothing then. Runs never
+  `false` turns it off. It does nothing, and logs nothing, until billing is
+  configured. While a credential that is set up can't be read it checks
+  nothing either, and logs a warning that says so
+  ([below](#when-the-reconcile-cannot-read-its-credentials)). Runs never
   overlap. Each run that checked a row logs one summary line, and every
   run with billing configured emits `[:kiln_cms, :billing, :reconcile]`
   ([observability.md](observability.md#billing-webhooks)).
@@ -595,6 +597,35 @@ When only one site's turn ends there is no such line, only the warnings about
 its rows. So on a single-site install an outage shows as `failed 3` in the
 summary line, not as a stopped run. Rows that were not reached stay due, and
 come first when their site's turn comes.
+
+### When the reconcile cannot read its credentials
+
+```text
+billing reconcile: skipped, no membership is checked until this is fixed: billing is set up, but the API key can't be read (environment variable STRIPE_SECRET_KEY is not set)
+```
+
+Billing is set up, but Kiln can't read the API key, the webhook signing
+secret, or both; the line names which, and never shows the key. Until it is
+fixed, memberships whose events were lost are not checked. The rest of billing
+is off too: no tiers are offered, checkout and the webhook route answer `404`,
+so new provider events are refused.
+
+| Reason in the line | What to do |
+|---|---|
+| `stored key cannot be decrypted …` | `SECRET_KEY_BASE` changed without the re-encryption step. Follow the [rotation procedure](secrets-rotation.md#secret_key_base) with the old value, or paste the secret again in `/editor/billing`. |
+| `environment variable … is not set` | Set the variable again and restart Kiln, or choose another source in `/editor/billing`. |
+| `cannot read … (enoent)` or another file error | Put the file back, or fix its mount or permissions. |
+| `the configured source exists but is empty` | The variable or file holds only whitespace. Put the secret in it. |
+
+The warning comes when the reason changes, then about once a day while it stays
+the same, on each node that runs the sweep, and again after a restart. The job
+itself succeeds, and emits no telemetry event. Nothing is logged when billing
+was never set up, was disconnected, or has one secret stored and the other
+never entered.
+
+Once the credentials can be read, the next run sweeps as usual. Afterwards,
+look in the provider's dashboard for events it could not deliver meanwhile, and
+resend them.
 
 ### See what the reconcile found
 

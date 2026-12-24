@@ -235,6 +235,36 @@ defmodule KilnCMS.Billing do
   def configured?, do: match?({:ok, _credentials}, credentials())
 
   @doc """
+  The secrets that are set up but can't be read, each with its `KilnCMS.Keys`
+  error; never the secret itself.
+
+  Tells the two reasons `configured?/0` is false apart (#3992): a secret counts
+  as set up when it is stored, or points at an environment variable or a file.
+  One that is merely missing (no settings row, the empty row the console
+  creates, or after a disconnect) is not listed.
+  """
+  @spec unreadable_secrets() :: [{:secret_key | :webhook_secret, term()}]
+  def unreadable_secrets do
+    case get_settings() do
+      nil ->
+        []
+
+      settings ->
+        for secret <- Settings.secrets(),
+            secret_set_up?(settings, secret),
+            {:error, reason} <- [KilnCMS.Keys.fetch_billing(settings, secret)],
+            do: {secret, reason}
+    end
+  end
+
+  defp secret_set_up?(settings, secret) do
+    {provider_field, _config_field, encrypted_field} = Settings.fields(secret)
+
+    Map.fetch!(settings, provider_field) != :database or
+      not is_nil(Map.fetch!(settings, encrypted_field))
+  end
+
+  @doc """
   Confirm the stored credentials work, and record which account they belong to.
 
   Backs the console's "Test connection" so a mistyped key fails at save time
