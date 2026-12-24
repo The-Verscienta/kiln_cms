@@ -228,13 +228,43 @@ defmodule KilnCMS.NewerReleaseRows do
     field_id
   end
 
+  @triggered_columns %{
+    "referrer_days" => ~w(source),
+    "form_submissions" => ~w(status challenge),
+    "propagations" => ~w(kind cdn_status),
+    "site_branding" => ~w(theme),
+    "webhook_deliveries" => ~w(status),
+    "federation_deliveries" => ~w(activity_type state),
+    "users" => ~w(nav_preset status_marks)
+  }
+
+  @doc """
+  Set the stored `column` of row `id` in `table`, one of the atom columns of
+  the AshOban-triggered resources (#3508), to `value` (default `unknown/0`),
+  as a newer release that added a value would have written it. Returns `id`.
+  """
+  @spec triggered_column!(String.t(), Ecto.UUID.t(), String.t(), String.t()) :: Ecto.UUID.t()
+  def triggered_column!(table, id, column, value \\ @unknown) do
+    true = column in Map.fetch!(@triggered_columns, table)
+
+    %{num_rows: 1} =
+      KilnCMS.Repo.query!("UPDATE #{table} SET #{column} = $1 WHERE id = $2", [value, dump(id)])
+
+    id
+  end
+
+  @doc "The columns `triggered_column!/4` writes, as `%{table => [column]}`."
+  @spec triggered_columns() :: %{String.t() => [String.t()]}
+  def triggered_columns, do: @triggered_columns
+
   @doc """
   A row as stored, read past every Ash type: a map of column name to raw
   value (uuids as 16-byte binaries).
   """
   @spec stored_row(String.t(), Ecto.UUID.t()) :: %{String.t() => term()}
   def stored_row(table, id)
-      when table in ~w(security_events notifications api_keys field_definitions) do
+      when table in ~w(security_events notifications api_keys field_definitions) or
+             is_map_key(@triggered_columns, table) do
     %{columns: columns, rows: [row]} =
       KilnCMS.Repo.query!("SELECT * FROM #{table} WHERE id = $1", [dump(id)])
 
