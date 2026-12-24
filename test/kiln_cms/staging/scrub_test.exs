@@ -15,6 +15,7 @@ defmodule KilnCMS.Staging.ScrubTest do
   alias KilnCMS.Staging.Scrub
 
   defp uniq, do: System.unique_integer([:positive])
+  defp uuid, do: Ecto.UUID.generate()
 
   defp admin do
     Ash.Seed.seed!(Accounts.User, %{
@@ -58,6 +59,16 @@ defmodule KilnCMS.Staging.ScrubTest do
     |> Oban.Job.new(worker: "KilnCMS.Mail.DeliveryWorker", queue: :mail)
     |> Ecto.Changeset.put_change(:state, state)
     |> Repo.insert!()
+  end
+
+  @redacted "[removed by the staging scrub]"
+
+  # The columns as the database holds them, by id, on every site.
+  defp rows(table, columns) do
+    %{rows: rows} =
+      Repo.query!("SELECT id::text, #{Enum.join(columns, ", ")} FROM #{table} ORDER BY id")
+
+    Map.new(rows, fn [id | values] -> {id, values} end)
   end
 
   describe "Scrub.run/1" do
@@ -644,6 +655,100 @@ defmodule KilnCMS.Staging.ScrubTest do
       assert_no_email_sent()
     end
 
+    # #2976: staff free text can name anyone; the author's erasure does not
+    # reach into it.
+    test "redacts every comment body, keeping the threads" do
+      other_org = KilnCMS.OrgFixtures.org("scrub-comments-#{uniq()}")
+      block_id = uuid()
+      base = %{org_id: org_id(), content_type: "page", content_id: uuid()}
+      root = seed!(CMS.Comment, Map.merge(base, %{block_id: block_id, body: "Ask Jane Doe"}))
+
+      seed!(
+        CMS.Comment,
+        Map.merge(base, %{block_id: block_id, thread_id: root.id, body: "Jane said yes"})
+      )
+
+      seed!(
+        CMS.Comment,
+        Map.merge(base, %{
+          block_id: uuid(),
+          body: "Call 555 0100",
+          resolved_at: DateTime.utc_now()
+        })
+      )
+
+      # Written by an automation rule, on the document rather than a block.
+      seed!(CMS.Comment, Map.merge(base, %{body: "For Jane", created_by_rule_id: uuid()}))
+      seed!(CMS.Comment, %{base | org_id: other_org.id} |> Map.put(:body, "Another site"))
+
+      columns = ~w(org_id content_id block_id thread_id created_by_rule_id resolved_at updated_at)
+      before = rows("comments", columns)
+
+      summary = Scrub.run([])
+
+      assert summary.comment_bodies_redacted == 5
+      assert rows("comments", columns) == before
+      assert "comments" |> rows(["body"]) |> Map.values() |> Enum.uniq() == [[@redacted]]
+    end
+
+    test "redacts every task note, and leaves a task without one alone" do
+      other_org = KilnCMS.OrgFixtures.org("scrub-tasks-#{uniq()}")
+
+      base = %{
+        org_id: org_id(),
+        content_type: "page",
+        content_id: uuid(),
+        assignee_id: admin().id
+      }
+
+      noted = seed!(CMS.Task, Map.merge(base, %{note: "Chase Jane", due_on: ~D[2026-01-02]}))
+      done = seed!(CMS.Task, Map.merge(base, %{note: "Rang Jane", status: :done}))
+      elsewhere = seed!(CMS.Task, %{base | org_id: other_org.id} |> Map.put(:note, "Jane too"))
+      auto = seed!(CMS.Task, Map.merge(base, %{note: "Review", created_by_rule_id: uuid()}))
+      bare = seed!(CMS.Task, base)
+
+      columns = ~w(org_id content_id assignee_id due_on status created_by_rule_id updated_at)
+      before = rows("tasks", columns)
+
+      summary = Scrub.run([])
+
+      assert summary.task_notes_redacted == 4
+      assert rows("tasks", columns) == before
+
+      notes = rows("tasks", ["note"])
+      for task <- [noted, done, elsewhere, auto], do: assert(notes[task.id] == [@redacted])
+      assert notes[bare.id] == [nil]
+    end
+
+    test "clears who granted a content consent and its note, keeping the record" do
+      other_org = KilnCMS.OrgFixtures.org("scrub-consents-#{uniq()}")
+
+      base = %{
+        org_id: org_id(),
+        content_type: "page",
+        content_id: uuid(),
+        kind: :reviewer_signoff,
+        reference: "REVIEW-1234",
+        granted_at: ~U[2026-01-02 03:04:05.000000Z]
+      }
+
+      seed!(CMS.Consent, Map.merge(base, %{grantor: "Dr. Ada", note: "By phone"}))
+      seed!(CMS.Consent, Map.put(base, :grantor, "Dr. Ada"))
+      seed!(CMS.Consent, %{base | org_id: other_org.id} |> Map.put(:note, "Ada, by phone"))
+      seed!(CMS.Consent, base)
+
+      columns = ~w(org_id content_type content_id kind reference granted_at updated_at)
+      before = rows("content_consents", columns)
+
+      summary = Scrub.run([])
+
+      assert summary.content_consents_cleared == 3
+      assert rows("content_consents", columns) == before
+
+      assert "content_consents" |> rows(["grantor", "note"]) |> Map.values() |> Enum.uniq() ==
+               [[nil, nil]]
+    end
+
     test "provisions one usable pre-confirmed admin when credentials are given" do
       _real = admin()
 
@@ -683,8 +788,16 @@ defmodule KilnCMS.Staging.ScrubTest do
         config: %{"to" => "editor@example.com"}
       })
 
+      anchor = %{org_id: org_id(), content_type: "page", content_id: uuid()}
+      seed!(CMS.Comment, Map.put(anchor, :body, "Ask Jane"))
+      seed!(CMS.Task, Map.merge(anchor, %{assignee_id: admin().id, note: "Chase Jane"}))
+      seed!(CMS.Consent, Map.merge(anchor, %{kind: :licensing, grantor: "Jane"}))
+
       first = Scrub.run([])
       assert first.users_anonymized >= 1
+      assert first.comment_bodies_redacted == 1
+      assert first.task_notes_redacted == 1
+      assert first.content_consents_cleared == 1
       assert first.form_notify_emails_cleared == 1
       assert first.social_accounts_deactivated == 1
       assert first.automation_rules_disabled == 1

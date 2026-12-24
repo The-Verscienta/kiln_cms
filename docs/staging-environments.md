@@ -104,6 +104,9 @@ so that nothing on the clone does so later on production's behalf.
 | **Social accounts** | deactivated (`social_accounts_deactivated`) | Switched off and their stored credential removed, so the clone cannot post as production. Not deleted, because deleting an account deletes its post history with it. |
 | **Automation rules** | deactivated (`automation_rules_disabled`) | Every rule is switched off, and a `send_email` rule loses its `to` address, a production inbox. The rules stay so you can see them. |
 | **Unfinished media processing** | cleared (`media_derivations_cleared`) | A media item still waiting for its poster, duration or variants no longer asks for them, so the clone doesn't redo production's work. The items and their files stay. |
+| **Comments** | scrubbed (`comment_bodies_redacted`) | Staff free text can name anyone. Each body, including one automation wrote, becomes `[removed by the staging scrub]`. The threads, their replies and their resolved state stay (#2976). |
+| **Task notes** | scrubbed (`task_notes_redacted`) | The same placeholder replaces each note. A task without a note stays without one, and the task keeps its status and due date (#2976). |
+| **Content consents** | scrubbed (`content_consents_cleared`) | The `grantor`, who gave the consent, and the note are cleared. The record, its kind, its date and its `reference` stay, so content cleared on production still passes the [publish gate](editorial-consent.md#the-publish-gate) on the clone (#2976). |
 | **Storage profiles** (a site's own object storage) | scrubbed (`storage_credentials_scrubbed`) | Each profile's access key id becomes `scrubbed` and its encrypted secret is emptied, so nothing on the clone can write to, read through or delete from production's buckets, even with production's `SECRET_KEY_BASE`. The endpoint, bucket and public URL stay: the files production uploaded keep loading from there (#2973, [Media on a scrubbed clone](#media-on-a-scrubbed-clone)). |
 | **Site storage settings** | deactivated (`site_storages_disabled`) | Each site's own object storage is switched off, so new uploads go to the staging host's storage until you give staging a bucket of its own (#2973). |
 | **Content-signing key** | purged (`provenance_key_removed`) | The generated provenance key is production's signing identity. The scrub deletes it and queues a job that generates the clone's own once the staging application runs it, under staging's own `SECRET_KEY_BASE`, with no one having to press anything. Staging then signs versions, anchors and manifests as itself: nothing it signs verifies against production's public key (#2974). A key **mounted** in the environment (`KILN_PROVENANCE_PRIVATE_KEY`, `KILN_PROVENANCE_KEY_FILE`) wins over the database and is out of the scrub's reach: never give the staging application production's ([Serving the clone](#serving-the-clone)). The scrub prints a warning when one resolves where it runs. |
@@ -212,9 +215,14 @@ A scrubbed clone still holds a few things to know about before you share it:
   production address that is neither listed nor the clone's main address
   isn't used, and visitors see the success message. Before testing, change or
   clear redirects that go to live sites, and remove those sites from the list.
-- **Free text written by staff.** Comment bodies, task notes and the `grantor` of a
-  content consent are kept with the content they belong to. The accounts that wrote
-  them are anonymized, but a name or address typed into the text is not.
+- **Consent references.** Comment bodies, task notes, and who granted a content
+  consent are removed, but each consent keeps its `reference`: the ticket id, URL or
+  document name your team typed in. Check these if your team puts names in them.
+- **Other free text written by staff.** Notes in the membership history, notes on IP
+  block rules, reasons on federation blocks, release descriptions, change notes in the
+  version history, and an automation rule's description and templates are kept as they
+  were typed. The accounts that wrote them are anonymized, but a name or
+  address in the text is not.
 - **Plugin tables a plugin keeps.** A plugin's `{:keep, …}` entries, and its content
   tables, stay as production had them ([Plugin tables](#plugin-tables)).
 
