@@ -18,6 +18,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
 
   @behaviour KilnCMSWeb.RoleExpiry
 
+  alias KilnCMS.Challenge.SiteSettings
   alias KilnCMS.CMS
   alias KilnCMS.CMS.Conditions
   alias KilnCMS.CMS.Errors.FormEntryLimit
@@ -670,16 +671,43 @@ defmodule KilnCMSWeb.FormBuilderLive do
   defp answers_publicly?(%{active: true}), do: true
   defp answers_publicly?(form), do: Map.get(form, :closed_message) not in [nil, ""]
 
-  # Whether a form on this deployment can ask for human verification (#2249),
-  # and whether its provider makes visitors interact (#2508), read from the
-  # configuration in effect now.
+  # Whether a form on this site can ask for human verification (#2249), whose
+  # settings decide that (#2505), and whether its provider makes visitors
+  # interact (#2508), read from the configuration in effect now.
   defp assign_challenge(socket) do
-    config = KilnCMS.Challenge.config()
+    {status, config} = SiteSettings.resolve(socket.assigns.current_org.id)
 
     socket
+    |> assign(:challenge_status, status)
+    |> assign(:challenge_broken, status == :held or secret_unreadable?(status, config))
     |> assign(:challenge_available, KilnCMS.Challenge.forms_available?(config))
     |> assign(:challenge_interactive, interactive?(config))
   end
+
+  # The site's own secret no longer decrypts, so everything its forms are sent
+  # is held while the page still looks fine.
+  defp secret_unreadable?(:site, config),
+    do: SiteSettings.secret(config) == {:error, :unreadable}
+
+  defp secret_unreadable?(_status, _config), do: false
+
+  defp challenge_unavailable_text(:none),
+    do:
+      gettext(
+        "No human-verification provider is set up. A site admin can add this site's own keys, or the operator can set one up for every site."
+      )
+
+  defp challenge_unavailable_text(:site_off),
+    do: gettext("Human verification is turned off for every form on this site.")
+
+  defp challenge_unavailable_text(:held),
+    do: gettext("This site's human-verification settings can't be used right now.")
+
+  defp challenge_unavailable_text(_not_allowed),
+    do:
+      gettext(
+        "Human verification isn't available on this deployment. Ask the operator to configure it."
+      )
 
   defp interactive?(%{descriptor: %{interactive: interactive}}), do: interactive == true
   defp interactive?(_config), do: false
@@ -1191,10 +1219,10 @@ defmodule KilnCMSWeb.FormBuilderLive do
   defp challenge_title(:missing), do: gettext("Held: sent without completing the check.")
 
   defp challenge_title(:wrong_host),
-    do: gettext("Held: the check was completed on a site this deployment doesn't serve.")
+    do: gettext("Held: the check was completed on a hostname this form doesn't accept.")
 
   defp challenge_title(:unavailable),
-    do: gettext("Held: the verification service couldn't be reached.")
+    do: gettext("Held: the check couldn't be verified.")
 
   # Why a stored field's name is reserved, for its settings panel.
   defp reserved_name_note(name) do
@@ -1359,8 +1387,8 @@ defmodule KilnCMSWeb.FormBuilderLive do
 
   defp held_count_cap, do: @held_count_cap
 
-  # Spam entries held because their check was solved on a host this
-  # deployment doesn't serve (#2503): the sign of a headless site missing from
+  # Spam entries held because their check was solved on a host the form's keys
+  # don't cover (#2503): the sign of a headless site missing from
   # `CHALLENGE_HOSTNAMES`, whose every submission lands here and is deleted
   # with the rest of Spam. A refused read counts none. Such a site sends every
   # submission here, so the read stops past `@held_count_cap` ids and the
@@ -3275,9 +3303,15 @@ defmodule KilnCMSWeb.FormBuilderLive do
                   id="gf-challenge-help"
                   class="text-xs text-base-content/70"
                 >
-                  {gettext(
-                    "Human verification isn't available on this deployment. Ask the operator to configure it."
-                  )}
+                  {challenge_unavailable_text(@challenge_status)}
+                  <.link
+                    :if={@challenge_status != :not_allowed}
+                    id="gf-challenge-settings"
+                    navigate={~p"/editor/human-verification"}
+                    class="link font-medium text-primary-ink"
+                  >
+                    {gettext("Human verification settings")}
+                  </.link>
                   <.learn_more
                     id="gf-challenge-docs"
                     doc="human-verification.md"
@@ -3895,6 +3929,27 @@ defmodule KilnCMSWeb.FormBuilderLive do
                 {gettext("Deactivate this form")}
               </button>
             </div>
+            <%!-- #2505: only a site admin can fix this, and Spam is deleted. --%>
+            <div
+              :if={@challenge_broken and @form.challenge == :always}
+              id="entries-challenge-broken"
+              role="alert"
+              class="flex items-start gap-2 rounded border border-error/40 bg-error/10 p-3 text-sm"
+            >
+              <.icon name="hero-exclamation-triangle" class="mt-0.5 size-4 shrink-0 text-error-ink" />
+              <p>
+                {gettext(
+                  "This site's human-verification settings can't be used, so every entry to this form is held in Spam, even when the visitor completed the check. Held entries are deleted with the rest of Spam, so review them before then."
+                )}
+                <.link
+                  id="entries-challenge-settings"
+                  navigate={~p"/editor/human-verification"}
+                  class="link font-medium text-primary-ink"
+                >
+                  {gettext("Human verification settings")}
+                </.link>
+              </p>
+            </div>
             <div
               :if={@held_wrong_host > 0}
               id="entries-held-wrong-host"
@@ -3905,12 +3960,12 @@ defmodule KilnCMSWeb.FormBuilderLive do
               <p>
                 <%= if @held_wrong_host > held_count_cap() do %>
                   {gettext(
-                    "More than 1,000 entries in Spam were held because their human-verification check was completed on a site this deployment doesn't serve. If a headless site sends this form, ask the operator to add its hostname to CHALLENGE_HOSTNAMES. Held entries are deleted with the rest of Spam, so review them before then."
+                    "More than 1,000 entries in Spam were held because their human-verification check was completed on a hostname this form doesn't accept. If a headless site sends this form, ask the operator to add its hostname to CHALLENGE_HOSTNAMES. Held entries are deleted with the rest of Spam, so review them before then."
                   )}
                 <% else %>
                   {ngettext(
-                    "%{count} entry in Spam was held because its human-verification check was completed on a site this deployment doesn't serve. If a headless site sends this form, ask the operator to add its hostname to CHALLENGE_HOSTNAMES. Held entries are deleted with the rest of Spam, so review them before then.",
-                    "%{count} entries in Spam were held because their human-verification check was completed on a site this deployment doesn't serve. If a headless site sends this form, ask the operator to add its hostname to CHALLENGE_HOSTNAMES. Held entries are deleted with the rest of Spam, so review them before then.",
+                    "%{count} entry in Spam was held because its human-verification check was completed on a hostname this form doesn't accept. If a headless site sends this form, ask the operator to add its hostname to CHALLENGE_HOSTNAMES. Held entries are deleted with the rest of Spam, so review them before then.",
+                    "%{count} entries in Spam were held because their human-verification check was completed on a hostname this form doesn't accept. If a headless site sends this form, ask the operator to add its hostname to CHALLENGE_HOSTNAMES. Held entries are deleted with the rest of Spam, so review them before then.",
                     @held_wrong_host
                   )}
                 <% end %>

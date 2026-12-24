@@ -1092,33 +1092,207 @@ defmodule KilnCMSWeb.JsonApiTest do
                )
     end
 
-    # #2856: `custom_where` is on the route, but a query string carries one
-    # condition. Plug merges every `custom_where[][...]` pair into one list
-    # item, and an indexed `custom_where[0][...]` decodes to a map, which the
-    # route's schema (an array) refuses.
-    test "custom_where takes one condition in the [] form; the indexed form is a 400" do
+    # #2856, #2912: Plug merges every `custom_where[][...]` pair into one list
+    # item, so the `[]` form carries one condition. The indexed form decodes to
+    # a map, which `KilnCMSWeb.CustomFieldAliases` turns into the list the
+    # route's schema wants, so it carries several.
+    defp where_fields(admin) do
+      n = System.unique_integer([:positive])
+      {price, color} = {"price#{n}", "color#{n}"}
+
+      for {name, type} <- [{price, :integer}, {color, :string}] do
+        CMS.create_field_definition!(
+          %{content_type: :post, name: name, label: name, field_type: type},
+          actor: admin
+        )
+      end
+
+      {price, color}
+    end
+
+    defp where_posts(admin, title \\ "P") do
+      {price, color} = where_fields(admin)
+
+      post = fn p, c ->
+        published_post(%{title: title, custom_fields: %{price => p, color => c}}, admin)
+      end
+
+      %{
+        price: price,
+        color: color,
+        cheap_red: post.(9, "red"),
+        dear_red: post.(30, "red"),
+        dear_blue: post.(40, "blue")
+      }
+    end
+
+    defp where_ids(query, path \\ "/api/json/posts") do
+      assert {200, body} = api_get("#{path}?#{query}")
+      Enum.sort(ids(body))
+    end
+
+    test "custom_where[] takes one condition; the indexed form takes several" do
+      %{price: price, color: color} = posts = where_posts(user(:admin))
+
+      assert where_ids("custom_where[][name]=#{price}&custom_where[][int][gt]=10") ==
+               Enum.sort([posts.dear_red.id, posts.dear_blue.id])
+
+      assert where_ids("custom_where[0][name]=#{price}&custom_where[0][int][gt]=10") ==
+               Enum.sort([posts.dear_red.id, posts.dear_blue.id])
+
+      two =
+        "custom_where[0][name]=#{price}&custom_where[0][int][gt]=10" <>
+          "&custom_where[1][name]=#{color}&custom_where[1][string][eq]=red"
+
+      assert where_ids(two) == [posts.dear_red.id]
+      assert where_ids(two, "/api/json/posts/published") == [posts.dear_red.id]
+
+      # The same field twice is ANDed.
+      assert where_ids(
+               "custom_where[0][name]=#{price}&custom_where[0][int][gt]=10" <>
+                 "&custom_where[1][name]=#{price}&custom_where[1][int][lt]=35"
+             ) == [posts.dear_red.id]
+
+      # Positions may be sparse and out of order.
+      assert where_ids(
+               "custom_where[10][name]=#{price}&custom_where[10][int][gt]=10" <>
+                 "&custom_where[2][name]=#{color}&custom_where[2][string][eq]=blue"
+             ) == [posts.dear_blue.id]
+    end
+
+    test "an indexed custom_where holds groups and in lists" do
+      %{price: price, color: color} = posts = where_posts(user(:admin))
+
+      assert where_ids(
+               "custom_where[0][_or][0][name]=#{price}&custom_where[0][_or][0][int][lt]=10" <>
+                 "&custom_where[0][_or][1][name]=#{color}&custom_where[0][_or][1][string][eq]=blue"
+             ) == Enum.sort([posts.cheap_red.id, posts.dear_blue.id])
+
+      assert where_ids(
+               "custom_where[0][name]=#{price}&custom_where[0][int][in][]=9" <>
+                 "&custom_where[0][int][in][]=30&custom_where[1][_not][name]=#{price}" <>
+                 "&custom_where[1][_not][int][eq]=9"
+             ) == [posts.dear_red.id]
+    end
+
+    # Plug drops the numbered conditions before Kiln sees them, so this order
+    # can't be refused; docs/json-api.md says to use one form.
+    test "custom_where[0] followed by custom_where[] keeps only the [] condition" do
+      %{price: price, color: color} = posts = where_posts(user(:admin))
+
+      assert where_ids(
+               "custom_where[0][name]=#{price}&custom_where[0][int][gt]=35" <>
+                 "&custom_where[][name]=#{color}&custom_where[][string][eq]=red"
+             ) == Enum.sort([posts.cheap_red.id, posts.dear_red.id])
+    end
+
+    test "an indexed custom_where on a search route and on get-by-id" do
+      term = "wherequery#{System.unique_integer([:positive])}"
+      %{price: price, color: color} = posts = where_posts(user(:admin), term)
+
+      query =
+        "custom_where[0][name]=#{price}&custom_where[0][int][gt]=10" <>
+          "&custom_where[1][name]=#{color}&custom_where[1][string][eq]=red"
+
+      for path <- ["/api/json/posts/search", "/api/json/posts/search/published"] do
+        assert where_ids("query=#{term}&locale=en&" <> query, path) == [posts.dear_red.id]
+      end
+
+      assert {200, %{"data" => %{"id" => id}}} =
+               api_get("/api/json/posts/#{posts.dear_red.id}?#{query}")
+
+      assert id == posts.dear_red.id
+      assert {404, _} = api_get("/api/json/posts/#{posts.dear_blue.id}?#{query}")
+    end
+
+    test "page links keep every condition of an indexed custom_where" do
+      %{price: price, color: color} = posts = where_posts(user(:admin))
+
+      query =
+        "custom_where[0][name]=#{price}&custom_where[0][int][lt]=35" <>
+          "&custom_where[1][name]=#{color}&custom_where[1][string][eq]=red"
+
+      assert {200, page1} = api_get("/api/json/posts?page[limit]=1&#{query}")
+      assert [first] = ids(page1)
+
+      %URI{path: path, query: next} = URI.parse(page1["links"]["next"])
+
+      assert Plug.Conn.Query.decode(next)["custom_where"] ==
+               Plug.Conn.Query.decode(query)["custom_where"]
+
+      assert {200, page2} = api_get("#{path}?#{next}")
+      assert [second] = ids(page2)
+
+      assert Enum.sort([first, second]) == Enum.sort([posts.cheap_red.id, posts.dear_red.id])
+    end
+
+    test "an indexed custom_where is refused for its shape, its size or its content" do
       admin = user(:admin)
-      price = "price#{System.unique_integer([:positive])}"
+      {price, _color} = where_fields(admin)
+      secret = "secret#{System.unique_integer([:positive])}"
 
       CMS.create_field_definition!(
-        %{content_type: :post, name: price, label: "Price", field_type: :integer},
+        %{content_type: :post, name: secret, label: "S", field_type: :string, private: true},
         actor: admin
       )
 
-      _cheap = published_post(%{title: "Cheap", custom_fields: %{price => 9}}, admin)
-      dear = published_post(%{title: "Dear", custom_fields: %{price => 30}}, admin)
+      one = "custom_where[0][name]=#{price}&custom_where[0][int][gt]=1"
 
-      assert {200, body} =
-               api_get("/api/json/posts?custom_where[][name]=#{price}&custom_where[][int][gt]=10")
+      # Shape: a key that is no position, `[]` before `[0]`.
+      for query <- [
+            "#{one}&custom_where[x][name]=#{price}&custom_where[x][int][gt]=1",
+            "custom_where[][name]=#{price}&#{one}"
+          ] do
+        assert {400, %{"errors" => [%{"code" => "invalid_query"} = err | _]}} =
+                 api_get("/api/json/posts?" <> query)
 
-      assert ids(body) == [dear.id]
+        assert err["source"]["pointer"] =~ "custom_where"
+      end
 
-      assert {400, %{"errors" => [%{"code" => "invalid_query"} = err | _]}} =
+      # A condition that is no object.
+      for query <- ["#{one}&custom_where[1]=#{price}", "#{one}&custom_where[1][]=#{price}"] do
+        assert {400, %{"errors" => [%{"code" => "invalid_argument"} = err | _]}} =
+                 api_get("/api/json/posts?" <> query)
+
+        assert err["detail"] == "every condition must be an object"
+      end
+
+      # Size: ten conditions are allowed, eleven are not.
+      many = fn count ->
+        Enum.map_join(0..(count - 1), "&", fn i ->
+          "custom_where[#{i}][name]=#{price}&custom_where[#{i}][int][gt]=1"
+        end)
+      end
+
+      assert {200, _} = api_get("/api/json/posts?" <> many.(10))
+
+      assert {400, %{"errors" => [%{"code" => "invalid_argument"} = err | _]}} =
+               api_get("/api/json/posts?" <> many.(11))
+
+      assert err["detail"] =~ "at most 10 conditions are allowed"
+
+      # `in` takes a `[]` list, not a numbered one.
+      assert {400, %{"errors" => [%{"code" => "invalid_argument"} = err | _]}} =
                api_get(
-                 "/api/json/posts?custom_where[0][name]=#{price}&custom_where[0][int][gt]=10"
+                 "/api/json/posts?custom_where[0][name]=#{price}&custom_where[0][int][in][0]=1"
                )
 
-      assert err["source"]["pointer"] =~ "custom_where"
+      assert err["detail"] =~ "must be a list"
+
+      # Content: a private field in the second condition reads as an unknown one.
+      [private, unknown] =
+        for name <- [secret, "ghost#{System.unique_integer([:positive])}"] do
+          assert {400, %{"errors" => [%{"code" => "invalid_argument"} = err | _]}} =
+                   api_get(
+                     "/api/json/posts?#{one}&custom_where[1][name]=#{name}" <>
+                       "&custom_where[1][string][eq]=x"
+                   )
+
+          String.replace(err["detail"], name, "NAME")
+        end
+
+      assert private == unknown
+      assert unknown =~ "NAME"
     end
 
     # #2913: the query string takes snake_case keys, and the refusal names them.

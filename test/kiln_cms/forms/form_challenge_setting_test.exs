@@ -96,7 +96,7 @@ defmodule KilnCMS.Forms.FormChallengeSettingTest do
       assert {:error, %Ash.Error.Invalid{} = error} =
                CMS.update_form(form, %{challenge: :always}, actor: FormFixtures.admin())
 
-      assert Exception.message(error) =~ "isn't available on this deployment"
+      assert Exception.message(error) =~ "isn't available for this site's forms"
     end
 
     test "creating a form with it on is refused" do

@@ -687,6 +687,16 @@ defmodule KilnCMSWeb.ConsoleNav do
             icon: "hero-sparkles",
             description: gettext("The AI account and models this site's AI features use."),
             keywords: ["llm", "model", "api key", "openai", "anthropic", "assist", "ask"]
+          },
+          # A site's own human-verification account for its public forms (#2505).
+          # Not under Sign-in & access: it never touches sign-in.
+          %{
+            key: :site_challenge,
+            label: gettext("Human verification"),
+            path: ~p"/editor/human-verification",
+            icon: "hero-shield-check",
+            description: gettext("The check this site's public forms ask visitors to complete."),
+            keywords: ["captcha", "turnstile", "recaptcha", "challenge", "bot", "spam", "forms"]
           }
         ]
       },

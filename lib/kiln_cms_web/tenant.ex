@@ -812,6 +812,38 @@ defmodule KilnCMSWeb.Tenant do
   def deployment_host?(_host), do: false
 
   @doc """
+  Whether `host` is one of the site `org_id`'s own: its custom domain, its
+  subdomain, its console host, and for the default org the base and console
+  hosts. Never the lenient fallback, as in `deployment_host?/1`, which asks the
+  same of any site.
+
+  Raises when the host could not be looked up: "no" would be a guess, and the
+  caller holds an entry as sent from a stranger's page on it.
+
+  For a site's own human-verification keys (#2505), which vouch only for a
+  check solved on that site.
+  """
+  @spec serves_org?(String.t() | nil, Ash.UUID.t()) :: boolean()
+  def serves_org?(host, org_id) when is_binary(host) and is_binary(org_id) do
+    case known_org(host) do
+      %Accounts.Organization{id: ^org_id} -> true
+      :error -> raise "the site this host belongs to could not be looked up"
+      _another_or_none -> false
+    end
+  end
+
+  def serves_org?(_host, _org_id), do: false
+
+  @doc """
+  The hosts `org` answers on, for showing to its admin: those of
+  `host_cache_keys/1` that resolve to it.
+  """
+  @spec org_hosts(Accounts.Organization.t()) :: [String.t()]
+  def org_hosts(%Accounts.Organization{} = org),
+    do:
+      org |> host_cache_keys() |> Enum.filter(&match?(%{id: id} when id == org.id, known_org(&1)))
+
+  @doc """
   `fetch_org/1` for a socket's connect info, whose host lives at `[:uri, :host]`.
 
   Sockets bypass the plug pipeline, so each one has to resolve its own tenant,

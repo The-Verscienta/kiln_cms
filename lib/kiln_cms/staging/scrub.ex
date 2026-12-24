@@ -41,10 +41,12 @@ defmodule KilnCMS.Staging.Scrub do
   `mix kiln.staging.scrub` boots Oban inert and `KilnCMS.Staging.scrub!/1`
   refuses a node whose queues are live.
 
-  One job is queued after the last purge, on purpose: when the scrub removed
-  production's content-signing key, `KilnCMS.Provenance.GenerateKeyWorker`,
-  which gives the staging application a key of its own once it serves. It
-  carries no args.
+  One job is queued after the last purge, on purpose:
+  `KilnCMS.Provenance.GenerateKeyWorker`, which gives the staging application a
+  content-signing key of its own once it serves. It is queued on every run
+  while provenance is on, whether or not this run removed a key: a run that
+  stopped part-way has already removed production's. It carries no args, and
+  does nothing where a key resolves.
 
   > This is destructive by design. It must only run against a throwaway clone,
   > never production — the guards live in `KilnCMS.Staging.scrub!/1`.
@@ -104,6 +106,9 @@ defmodule KilnCMS.Staging.Scrub do
           social_accounts_deactivated: non_neg_integer(),
           automation_rules_disabled: non_neg_integer(),
           media_derivations_cleared: non_neg_integer(),
+          comment_bodies_redacted: non_neg_integer(),
+          task_notes_redacted: non_neg_integer(),
+          content_consents_cleared: non_neg_integer(),
           storage_credentials_scrubbed: non_neg_integer(),
           site_storages_disabled: non_neg_integer(),
           provenance_key_removed: non_neg_integer(),
@@ -112,6 +117,7 @@ defmodule KilnCMS.Staging.Scrub do
           sso_providers_purged: non_neg_integer(),
           ai_providers_purged: non_neg_integer(),
           meilisearch_sites_purged: non_neg_integer(),
+          challenge_settings_purged: non_neg_integer(),
           throttle_counters_purged: non_neg_integer(),
           crawler_sightings_purged: non_neg_integer(),
           idempotent_requests_purged: non_neg_integer(),
@@ -234,6 +240,9 @@ defmodule KilnCMS.Staging.Scrub do
     {:sso_providers_purged, KilnCMS.CMS.SiteSsoProvider},
     {:ai_providers_purged, KilnCMS.CMS.SiteAiProvider},
     {:meilisearch_sites_purged, KilnCMS.CMS.SiteMeilisearch},
+    # A site's own human-verification keys (#2505): production's account, whose
+    # provider would refuse the staging host anyway.
+    {:challenge_settings_purged, KilnCMS.CMS.SiteChallengeSettings},
     # Rate-limit counters and cached idempotent responses: keyed on hashed
     # client identifiers, and the cached bodies are production's responses.
     {:throttle_counters_purged, KilnCMS.Accounts.ThrottleCounter},
@@ -259,8 +268,15 @@ defmodule KilnCMS.Staging.Scrub do
     {:form_notify_emails_cleared, :scrubbed, KilnCMS.CMS.Form},
     {:social_accounts_deactivated, :deactivated, KilnCMS.Social.Account},
     {:automation_rules_disabled, :deactivated, KilnCMS.Automation.Rule},
-    {:media_derivations_cleared, :scrubbed, KilnCMS.CMS.MediaItem}
+    {:media_derivations_cleared, :scrubbed, KilnCMS.CMS.MediaItem},
+    {:comment_bodies_redacted, :scrubbed, KilnCMS.CMS.Comment},
+    {:task_notes_redacted, :scrubbed, KilnCMS.CMS.Task},
+    {:content_consents_cleared, :scrubbed, KilnCMS.CMS.Consent}
   ]
+
+  # What a comment body or a task note reads on the clone (#2976). Stored data,
+  # not interface text, so it is not translated.
+  @redacted_text "[removed by the staging scrub]"
 
   # What a scrubbed storage profile's access key id reads (#2973). The column
   # is NOT NULL, and a tombstone says on the settings page why the profile
@@ -330,8 +346,11 @@ defmodule KilnCMS.Staging.Scrub do
     jobs_purged_last = purge_oban_jobs()
 
     # After that last purge, or it would take this job too: staging generates
-    # its own signing key, under its own SECRET_KEY_BASE, once it serves.
-    if identities.provenance_key_removed > 0, do: enqueue_key_generation()
+    # its own signing key, under its own SECRET_KEY_BASE, once it serves. Not
+    # only when this run removed a key: an earlier run may have removed it and
+    # stopped before it got here. The worker does nothing if a key resolves.
+    if identities.provenance_key_removed > 0 or KilnCMS.Provenance.enabled?(),
+      do: enqueue_key_generation()
 
     plugin_counts
     |> Map.merge(identities)
@@ -484,17 +503,37 @@ defmodule KilnCMS.Staging.Scrub do
   # must go is the live external reference — a clone holding real provider
   # subscription ids is exactly what this module exists to prevent. Belt to the
   # per-user cascade in `AnonymizeUser`, which has already run; this catches
-  # any row whose owner was already a tombstone.
+  # any row whose owner was already a tombstone, a comped one (no provider id)
+  # included.
+  #
+  # The note, which staff wrote, goes from every row. Two updates, so that a
+  # note alone never cancels a membership; no row is counted twice, since the
+  # first clears the note of each row it takes.
   defp rewrite(:memberships_scrubbed) do
-    {count, _} =
+    erased = from(u in User, where: not is_nil(u.anonymized_at), select: u.id)
+
+    {canceled, _} =
       Repo.update_all(
         from(m in KilnCMS.Billing.Membership,
-          where: not is_nil(m.provider_customer_id) or not is_nil(m.provider_subscription_id)
+          where:
+            not is_nil(m.provider_customer_id) or not is_nil(m.provider_subscription_id) or
+              (m.status != :canceled and m.user_id in subquery(erased))
         ),
-        set: [provider_customer_id: nil, provider_subscription_id: nil, status: :canceled]
+        set: [
+          provider_customer_id: nil,
+          provider_subscription_id: nil,
+          status: :canceled,
+          note: nil
+        ]
       )
 
-    count
+    {notes_cleared, _} =
+      Repo.update_all(
+        from(m in KilnCMS.Billing.Membership, where: not is_nil(m.note)),
+        set: [note: nil]
+      )
+
+    canceled + notes_cleared
   end
 
   # Tiers are DEACTIVATED rather than deleted (the `WebhookEndpoint` posture):
@@ -583,6 +622,48 @@ defmodule KilnCMS.Staging.Scrub do
               m.derive_attempts != 0
         ),
         set: [derive_pending_since: nil, derive_attempted_at: nil, derive_attempts: 0]
+      )
+
+    count
+  end
+
+  # Staff free text (#2976) can name anyone, and anonymizing its author does
+  # not reach into it. The rows stay, so a thread keeps its replies and its
+  # resolved state, and a task its assignee and due date. What automation wrote
+  # goes too: it is rendered from staff text. `updated_at` is left alone, here
+  # and below: a scrub is not an edit.
+  defp rewrite(:comment_bodies_redacted) do
+    {count, _} =
+      Repo.update_all(
+        from(c in KilnCMS.CMS.Comment, where: c.body != ^@redacted_text),
+        set: [body: @redacted_text]
+      )
+
+    count
+  end
+
+  # A task with no note keeps none (`NULL != '…'` is not true, so SQL skips it).
+  defp rewrite(:task_notes_redacted) do
+    {count, _} =
+      Repo.update_all(
+        from(t in KilnCMS.CMS.Task, where: t.note != ^@redacted_text),
+        set: [note: @redacted_text]
+      )
+
+    count
+  end
+
+  # A consent keeps its row, kind, date and `reference`: the publish gate
+  # (`KilnCMS.CMS.Validations.RequiredConsent`) looks for a consent of each
+  # required kind, so content cleared on production stays publishable here.
+  # Who granted it, and the note, are cleared.
+  defp rewrite(:content_consents_cleared) do
+    {count, _} =
+      Repo.update_all(
+        from(c in KilnCMS.CMS.Consent,
+          where: not is_nil(c.grantor) or not is_nil(c.note)
+        ),
+        set: [grantor: nil, note: nil]
       )
 
     count

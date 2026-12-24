@@ -199,14 +199,15 @@ defmodule KilnCMS.Forms do
   def challenge_field, do: @challenge_field
 
   @doc """
-  The human-verification token `params` carry: `challenge_field/0`; when that
-  is absent or blank, the configured provider's own field (reCAPTCHA's
+  The human-verification token `params` carry for `form`: `challenge_field/0`;
+  when that is absent or blank, the own field of the provider the form's site
+  uses (reCAPTCHA's
   `g-recaptcha-response`, which its widget adds inside the form); and last
   Turnstile's `cf-turnstile-response`.
   """
-  @spec challenge_token(map()) :: term()
-  def challenge_token(params) when is_map(params) do
-    [@challenge_field, provider_field(), @challenge_alias]
+  @spec challenge_token(map(), map() | nil) :: term()
+  def challenge_token(params, form) when is_map(params) do
+    [@challenge_field, provider_field(form), @challenge_alias]
     |> Enum.reject(&is_nil/1)
     |> Enum.find_value(fn field ->
       case Map.get(params, field) do
@@ -216,8 +217,8 @@ defmodule KilnCMS.Forms do
     end)
   end
 
-  defp provider_field do
-    case KilnCMS.Challenge.config().descriptor do
+  defp provider_field(form) do
+    case KilnCMS.Challenge.SiteSettings.for_form(form).descriptor do
       %{response_field: field} when is_binary(field) -> field
       _none -> nil
     end
@@ -475,7 +476,7 @@ defmodule KilnCMS.Forms do
 
   # `nil` when the form asks for no check; the outcome to store otherwise.
   defp verify(form, params, opts) do
-    case Gate.form(form, challenge_token(params), remote_ip: Keyword.get(opts, :remote_ip)) do
+    case Gate.form(form, challenge_token(params, form), remote_ip: Keyword.get(opts, :remote_ip)) do
       :not_required -> {:ok, nil}
       {:accept, outcome} -> {:ok, outcome}
       {:refuse, :failed} -> {:error, %{@challenge_field => @challenge_refused}}

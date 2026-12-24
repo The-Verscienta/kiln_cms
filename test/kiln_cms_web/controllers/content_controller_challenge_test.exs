@@ -314,6 +314,20 @@ defmodule KilnCMSWeb.ContentControllerChallengeTest do
       assert html =~ ~s(action="/en/forms/#{required.slug}")
       assert html =~ "data-kiln-challenge"
       assert csp(conn) =~ @provider
+
+      # And with the site's own keys (#2505), whose provider is another one.
+      on_exit(fn -> KilnCMS.Cache.bust_site_challenge(page.org_id) end)
+
+      CMS.save_site_challenge_settings!(
+        %{provider: "turnstile", site_key: "own-site-key", secret_key: "own-secret"},
+        actor: admin,
+        tenant: page.org_id
+      )
+
+      own = fetch(page.slug)
+      assert html_response(own, 200) =~ ~s(data-sitekey="own-site-key")
+      assert csp(own) =~ "https://challenges.cloudflare.com"
+      refute csp(own) =~ @provider
     end
   end
 

@@ -269,6 +269,7 @@ is neither that type nor explained, so the list cannot fall behind the code.
 | `private_key_encrypted` | `KilnCMS.CMS.SiteVapidKey` (one per site that generated its own push key) | That site's push notifications are **held**, and its settings page stops offering a key to new devices. They are never signed with the deployment's `KILN_VAPID_*` key instead | `/editor/site-push` on each such site: *Rotate key*. Every device subscribed with the old key has to turn notifications on again |
 | `api_key_encrypted` | `KilnCMS.CMS.SiteMeilisearch` (one per site that set its own search instance) | That site's indexing is **held**: the jobs retry for ~16 hours and then give up, and its search falls back to the built-in Postgres search. Its content is never sent to the operator's instance instead | `/editor/site-search` on each such site: enter the API key again (the save reindexes the site) |
 | `api_key_encrypted` | `KilnCMS.CMS.SiteAiProvider` (one per site that set its own AI provider) | That site's SEO suggestions, block assist and `/api/ask` answers are **refused**: the editor says the key can't be read, and `/api/ask` answers retrieval-only with `"generation": "failed"`. They are never sent to the operator's AI provider instead | `/editor/site-ai` on each such site: enter the API key again |
+| `secret_encrypted` | `KilnCMS.CMS.SiteChallengeSettings` (one per site that set its own human-verification keys) | Entries to that site's forms that ask for a check are **held** in Spam, even when the visitor completed it. They are never checked with the operator's keys instead. Sign-in is unaffected | `/editor/human-verification` on each such site: enter the secret key again, then review the held entries before Spam is pruned |
 | `secret_encrypted` | `KilnCMS.CMS.WebhookEndpoint` (one per endpoint) | Outbound webhook deliveries are refused — the ledger says `"delivery failed: signing secret unreadable"` and the endpoint row reports the secret unreadable | `/editor/webhooks`: *Rotate secret* on each endpoint (the old ciphertext is never opened), then give its receiver the new secret |
 | `secret_access_key_encrypted` | `KilnCMS.CMS.StorageProfile` (one per bucket a site has stored files in) | That site's uploads are **refused**, and its files in that bucket can't be read, derived or deleted (downloads 404, variant jobs retry). Nothing is written to, or read from, the operator's storage instead | `/editor/site-storage` on each such site: enter the secret access key again. A profile the site has since moved away from has no form; move the site back to that bucket, re-enter the key, then move it forward again |
 | `private_key_encrypted` | `KilnCMS.Federation.SiteFederation` | The site can no longer sign ActivityPub deliveries | `/editor/federation` → *Re-key*, or `mix kiln.federation rekey`. See [Re-keying the ActivityPub actor](#re-keying-the-activitypub-actor) |
@@ -360,6 +361,12 @@ fails at boot and nothing sends an alert:
   told the same, and each refused request logs `"Refusing AI requests for
   site …: … its API key could not be decrypted"`. Nothing is sent through the
   operator's provider instead.
+- **A site's own human-verification keys** (#2505):
+  `/editor/human-verification` shows *"The saved secret key can't be read.
+  Re-enter it."*, the **Entries** tab of each form that asks says every entry
+  is held, and submissions log `"Human verification for site …: its secret key
+  for … was refused by the provider, could not be read, or had just been
+  changed"`. The widget is still drawn, so visitors notice nothing.
 - **Provenance** (#1929): with no key mounted, each fire stores no manifest
   and the artifact is served `unsigned`. Each node logs `Provenance: the
   generated signing key cannot be decrypted` once, and the console overview
@@ -549,20 +556,24 @@ password to rotate):
    in `/editor/site-search` on that site.
 8. **A site's AI provider key** (`KilnCMS.CMS.SiteAiProvider`): roll it at
    the provider, then enter it in `/editor/site-ai` on that site.
-9. **Webhook signing secrets** (`KilnCMS.CMS.WebhookEndpoint`):
-   `/editor/webhooks` → *Rotate secret* on each endpoint, then give its
-   receiver the new secret.
-10. **A site's storage key** (`KilnCMS.CMS.StorageProfile`): create a new
+9. **A site's human-verification secret key**
+   (`KilnCMS.CMS.SiteChallengeSettings`): create a new secret at the site's
+   provider account and retire the old one there, then enter it in
+   `/editor/human-verification` on that site.
+10. **Webhook signing secrets** (`KilnCMS.CMS.WebhookEndpoint`):
+    `/editor/webhooks` → *Rotate secret* on each endpoint, then give its
+    receiver the new secret.
+11. **A site's storage key** (`KilnCMS.CMS.StorageProfile`): create a new
     access key at the storage provider, enter it in `/editor/site-storage` on
     that site, then delete the old key at the provider.
-11. **The ActivityPub actor key** (`KilnCMS.Federation.SiteFederation`):
+12. **The ActivityPub actor key** (`KilnCMS.Federation.SiteFederation`):
     re-key, as described in
     [Re-keying the ActivityPub actor](#re-keying-the-activitypub-actor).
-12. **Backup destination credentials** (`KilnCMS.Backups.DestinationConfig`):
+13. **Backup destination credentials** (`KilnCMS.Backups.DestinationConfig`):
     replace each S3-compatible storage destination's key and each SFTP
     destination's password or private key, as in
     [Backup destination keys](#backup-destination-keys).
-13. **Authenticator app seeds** (`KilnCMS.Accounts.User`): with a seed, anyone
+14. **Authenticator app seeds** (`KilnCMS.Accounts.User`): with a seed, anyone
     who also has that person's password passes the code prompt. Ask everyone
     with an authenticator app to replace it: under **Two-factor
     authentication** in their settings, **Disable** it with a current code,
@@ -572,7 +583,7 @@ password to rotate):
     **Disable** is not offered: they add a passkey first
     ([the last-factor rule](two-factor-auth.md#your-last-second-factor-stays-while-a-site-requires-one)).
     No one else can do it for them.
-14. **The generated provenance key** (`KilnCMS.Provenance.Settings`): mount a
+15. **The generated provenance key** (`KilnCMS.Provenance.Settings`): mount a
     key of your own (`KILN_PROVENANCE_KEY_FILE`) and, in the same deploy,
     revoke the generated key by listing its id
     (`SELECT key_id FROM provenance_settings;`) in
@@ -582,7 +593,7 @@ password to rotate):
     signed with the new key, and keep the id listed for good: removing it, or
     rolling back to a release without the variable, trusts the key again
     ([Revoke a key you no longer trust](provenance.md#revoke-a-key-you-no-longer-trust)).
-15. **Emailed links in queued mail.** A queued mail job in the copy can hold
+16. **Emailed links in queued mail.** A queued mail job in the copy can hold
     a password-reset or magic link, which `TOKEN_SIGNING_SECRET` signs and
     which stays valid until it expires (up to 3 days). Revoke every unused
     one with the statement in
@@ -912,6 +923,7 @@ verify the feature.
 | `KILN_GOVERNANCE_WITNESS_TOKEN` | Set and restart; rotate at the witness endpoint in the same window | Endpoint-dependent | The next checkpoint posts successfully |
 | `UNSPLASH_ACCESS_KEY` | Set and restart | None needed — read-only, no stored state | The Unsplash tab in the media library returns results |
 | `CHALLENGE_SECRET_KEY` (or the file `CHALLENGE_SECRET_KEY_FILE` names) | Create the new secret at the provider, then set it. The variable needs a restart on every node; the file is read at each verification, so replacing its contents takes effect with no restart. Rotate `CHALLENGE_SITE_KEY` with it if the provider issued a new pair (that one needs a restart) | Provider-dependent. While a node holds a secret the provider no longer accepts, Turnstile verifications count as the provider being unavailable (sign-ins are let through within [the outage bounds](human-verification.md#when-the-provider-is-down)), and reCAPTCHA refuses every challenged sign-in, registration and form | Trigger a challenge (a few failed sign-ins on one address) and complete it |
+| A site's human-verification secret key (`KilnCMS.CMS.SiteChallengeSettings`) | Per-site, in the database, vault-encrypted. Create the new secret at the site's provider account, enter it in `/editor/human-verification` on that site and save. No restart | Until it is saved, once the provider no longer accepts the old one: Turnstile entries are held in Spam, and with reCAPTCHA every visitor gets the form back | Send a real entry: it carries a **Verified** badge |
 | Off-site backup credentials (`RCLONE_CONFIG_<NAME>_*`, a mounted `rclone.conf`, or a connection-string `BACKUP_RCLONE_REMOTE`; also what **Rclone remote** destinations read) | Create the new key at the storage provider, set it in the app's environment (and in the cron entry, for `backup.sh`), restart, then revoke the old key. A mounted `rclone.conf` is read each time a backup starts `rclone`, so replacing it needs no restart. An S3-compatible storage destination's key is rotated in the app instead ([Backup destination keys](#backup-destination-keys)) | Yes, while both provider keys are valid | Click **Test** on each affected row of Backups → **Destinations**, then take a backup from **Backups** (`/editor/backups`): it ends `Succeeded` with no **Partly off-site** badge, and **Last in-app backup off-site** under **Where backups go** lists each destination as `ok`. A rejected key fails that destination with the rclone error beside it; it fails the run, in the **Last run failed** box, only when no destination was reached |
 | Backup encryption key (`BACKUP_ENCRYPTION_KEY` or `BACKUP_ENCRYPTION_KEY_FILE`; an offline key in `BACKUP_ENCRYPTION_RECIPIENT`) | Make a new key, put it on every node and on cron's line as a new file, restart, and keep the old key as long as a backup encrypted to it is left ([Backup encryption keys](#backup-encryption-keys)) | Yes: old backups open with the old key, new ones with the new key | **Backups → Settings** shows the new short id, and `bin/backup verify` on a new backup prints an `ok decrypt` line |
 | `ADMIN_PASSWORD` / `EDITOR_PASSWORD` | Seed-only; change the password in the app, not the variable | — | — |

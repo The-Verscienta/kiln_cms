@@ -557,7 +557,7 @@ site's mail relay changed).
   `security.blocked_ip` (a request refused by a block rule an admin added;
   the scanner guard's temporary rules send nothing) reaches an endpoint, Slack-format ones included, only once someone ticks it.
   So does `security.form_held_wrong_host` (#2503: a form's first entry held
-  because its check was completed on a host this deployment does not serve;
+  because its check was completed on a host the form doesn't accept;
   its event names the form by `form_id` and `form_slug`, never the visitor).
   So does `security.registration_pending` (#2515: someone waiting for
   approval confirmed their address), which is sent by webhook only: the

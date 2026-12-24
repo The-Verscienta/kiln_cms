@@ -887,6 +887,16 @@ defmodule KilnCMS.CMS do
       define :reset_site_ai_provider, action: :destroy
     end
 
+    # A site's own human-verification keys for its public forms (#2505). Read
+    # through `KilnCMS.Challenge.SiteSettings`, which owns the precedence rule
+    # and the fail direction — never directly.
+    resource KilnCMS.CMS.SiteChallengeSettings do
+      define :list_site_challenge_settings, action: :read
+      define :save_site_challenge_settings, action: :save
+      define :update_site_challenge_settings, action: :update
+      define :reset_site_challenge_settings, action: :destroy
+    end
+
     # The version twin: "who added that script, and when". Registered because
     # AshPaperTrail generates it into this domain.
     resource KilnCMS.CMS.SiteCodeInjection.Version do

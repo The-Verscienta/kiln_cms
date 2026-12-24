@@ -271,6 +271,26 @@ defmodule KilnCMS.Accounts.AnonymizeUserTest do
     end
   end
 
+  describe "a token that cannot be revoked (#3991)" do
+    alias KilnCMS.Test.ShadowTable
+
+    # A tombstone with a live session token is still signed in.
+    test "fails and rolls back the erasure, which completes when run again" do
+      admin = user(:admin)
+      subject = user(:editor)
+      token = token_for(subject)
+
+      ShadowTable.shadow!("tokens", "purpose <> 'revocation'")
+      assert {:error, _error} = Accounts.anonymize_user(subject, actor: admin)
+      assert is_nil(Accounts.get_user!(subject.id, authorize?: false).anonymized_at)
+      assert Ash.get!(Token, token.jti, authorize?: false).purpose == "user"
+      ShadowTable.unshadow!()
+
+      assert {:ok, %{anonymized_at: %DateTime{}}} = Accounts.anonymize_user(subject, actor: admin)
+      assert Ash.get!(Token, token.jti, authorize?: false).purpose == "revocation"
+    end
+  end
+
   describe "export_user_data/1" do
     test "returns the account's own profile and notification preferences" do
       u = user(:editor, %{name: "Export Me", notify_on_publish: false})

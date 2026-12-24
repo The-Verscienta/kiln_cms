@@ -526,8 +526,8 @@ outcome as the **Verified** or **Held** badge on the **Entries** tab:
 |---|---|
 | `passed` | The visitor passed the check. The entry is marked **Verified**. |
 | `missing` | The submission carried no token. Held in Spam. |
-| `wrong_host` | The check was solved on a host this site does not serve, usually a headless site missing from `CHALLENGE_HOSTNAMES`. Held in Spam. |
-| `unavailable` | The provider could not answer, or this server could not run the check. Held in Spam. |
+| `wrong_host` | The check was solved on a host the form doesn't accept, usually a headless site missing from `CHALLENGE_HOSTNAMES`. Held in Spam. |
+| `unavailable` | The check couldn't be verified: the provider could not answer, this server could not run the check, or the site's own settings can't be used. Held in Spam. |
 | *(empty)* | The form asked for no check. |
 
 It comes after `submitted_at` so that an import or script reading the
@@ -2379,22 +2379,25 @@ couldn't carry a token). Instead:
 - server-side validation of every declared field (unknown keys dropped);
 - **human verification** (#2249), per form and off by default: with the
   form's **General** tab's "Ask visitors to complete a human-verification
-  check" ticked, the form draws the operator's provider's widget
-  (Cloudflare Turnstile, Google reCAPTCHA v2 or a plugin's) and every
+  check" ticked, the form draws the widget of the operator's provider, or of
+  the site's own when a site admin has set
+  [the site's own keys](human-verification.md#a-sites-own-keys)
+  (Cloudflare Turnstile, Google reCAPTCHA v2 or a plugin's), and every
   submission must carry its token. Only after the fields validate and the
   honeypot is empty is the token checked. A refused token gets the form back
-  (`422`); a submission with no token, one solved on a host the deployment
-  does not serve, or one that could not be checked (the provider could not be
-  asked, or the server could not run the check) is **held**: stored as
+  (`422`); a submission with no token, one solved on a host the form doesn't
+  accept, or one that could not be checked (the provider could not be asked,
+  the server could not run the check, or the site's own settings can't be
+  used) is **held**: stored as
   `:spam` and never acted on. With a widget the visitor has to click
   (reCAPTCHA's checkbox), the first click on submit without a token asks
   them to complete it ("Complete the check above, then send again.") and the
   second sends. With such a provider the **General** tab says so under the
   box: "Visitors will tick a checkbox before sending. Without it,
-  submissions are held in Spam for review." Needs the operator's provider;
-  the box's **Learn more** link opens
+  submissions are held in Spam for review." Needs a provider, the operator's
+  or the site's; the box's **Learn more** link opens
   [Public forms](human-verification.md#public-forms). When Spam holds
-  entries solved on a host the deployment doesn't serve, the **Entries** tab
+  entries solved on a host the form doesn't accept, the **Entries** tab
   says how many and names `CHALLENGE_HOSTNAMES`; see
   [Review held submissions](human-verification.md#review-held-submissions).
   The first such entry on a form also raises the site's
