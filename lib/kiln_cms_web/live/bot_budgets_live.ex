@@ -208,9 +208,12 @@ defmodule KilnCMSWeb.BotBudgetsLive do
   defp error_message(error) do
     ash_error_message(error,
       forbidden: forbidden_message(),
-      fallback: gettext("The bot budgets could not be saved.")
+      fallback: gettext("The bot budgets could not be saved."),
+      labels: Map.new(BotBudgets.fields(), fn {class, field} -> {field, field_label(class)} end)
     )
   end
+
+  defp field_label(class), do: class_label(class) <> " (%)"
 
   defp class_label(:search_engine), do: gettext("Search engines")
   defp class_label(:ai_crawler), do: gettext("AI crawlers")
@@ -321,7 +324,7 @@ defmodule KilnCMSWeb.BotBudgetsLive do
             type="number"
             min="1"
             max={max(@effective[class].operator_percent, @effective[class].site_percent || 0)}
-            label={class_label(class) <> " (%)"}
+            label={field_label(class)}
             placeholder={to_string(@effective[class].operator_percent)}
           />
           <p id={"bot-budget-#{class}-hint"} class="-mt-1 text-xs text-base-content/70">

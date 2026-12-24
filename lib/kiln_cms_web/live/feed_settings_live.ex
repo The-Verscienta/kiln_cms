@@ -188,7 +188,8 @@ defmodule KilnCMSWeb.FeedSettingsLive do
   defp error_message(error) do
     ash_error_message(error,
       forbidden: gettext("You don't have permission to change this site's feed settings."),
-      fallback: gettext("Feed settings could not be saved.")
+      fallback: gettext("Feed settings could not be saved."),
+      labels: %{excluded_types: gettext("In feeds"), full_content_types: gettext("Full content")}
     )
   end
 

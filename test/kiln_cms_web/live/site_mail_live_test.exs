@@ -145,6 +145,25 @@ defmodule KilnCMSWeb.SiteMailLiveTest do
       assert {:ok, []} = CMS.list_site_mail_relay(tenant: org, authorize?: false)
     end
 
+    # One page per locale for #3865; the Spanish one is Site search.
+    test "in French, refused fields carry their French labels (#3865)", %{conn: conn, org: org} do
+      lv = conn |> Phoenix.ConnTest.init_test_session(%{"locale" => "fr"}) |> mount_as_admin(org)
+
+      # A missing required attribute (`Required`), and a refused one.
+      assert save(lv, %{@valid | "port" => ""}) =~ "Port : est obligatoire."
+
+      # Two fields required together (`InvalidChanges`).
+      html = save(lv, %{@valid | "from_email" => ""})
+
+      assert html =~
+               "Serveur SMTP : est obligatoire. Adresse d&#39;expéditeur : est obligatoire."
+
+      refute html =~ "must be present"
+      refute html =~ "From email"
+      refute html =~ "attribute port"
+      assert {:ok, []} = CMS.list_site_mail_relay(tenant: org, authorize?: false)
+    end
+
     test "Remove puts the site back on the deployment's relay", %{conn: conn, org: org} do
       lv = mount_as_admin(conn, org)
       save(lv, @valid)

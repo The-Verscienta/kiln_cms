@@ -16,6 +16,7 @@ defmodule KilnCMSWeb.FormLive do
   alias KilnCMS.Backups.Before.Operations
   alias KilnCMS.CMS
   alias KilnCMS.Forms.Duplicate
+  alias KilnCMSWeb.FormBuilderLive
   alias KilnCMSWeb.FormRedirectMessages
 
   @impl true
@@ -48,7 +49,8 @@ defmodule KilnCMSWeb.FormLive do
            socket,
            :error,
            ash_error_message(error,
-             forbidden: gettext("You don't have permission to create forms.")
+             forbidden: gettext("You don't have permission to create forms."),
+             labels: FormBuilderLive.setting_labels()
            )
          )}
     end
@@ -78,7 +80,7 @@ defmodule KilnCMSWeb.FormLive do
              "Couldn't duplicate “%{form}”, so nothing was created. Fix the field “%{field}” in this form and try again: %{reason}",
              form: form_name(socket, id),
              field: name,
-             reason: ash_error_message(error)
+             reason: ash_error_message(error, labels: FormBuilderLive.field_labels())
            )
          )}
 
@@ -150,7 +152,8 @@ defmodule KilnCMSWeb.FormLive do
       nil ->
         ash_error_message(error,
           forbidden: gettext("You don't have permission to duplicate forms."),
-          fallback: gettext("Couldn't duplicate that form.")
+          fallback: gettext("Couldn't duplicate that form."),
+          labels: FormBuilderLive.setting_labels()
         )
 
       reason ->

@@ -256,7 +256,12 @@ defmodule KilnCMSWeb.TeamLive do
          |> put_flash(:info, message)}
 
       {:error, error} ->
-        {:noreply, put_flash(socket, :error, ash_error_message(error))}
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           ash_error_message(error, labels: %{editors_can_publish: gettext("Publishing")})
+         )}
     end
   end
 
@@ -896,7 +901,14 @@ defmodule KilnCMSWeb.TeamLive do
 
       _other ->
         ash_error_message(error,
-          fallback: gettext("Couldn't add or invite that address.")
+          fallback: gettext("Couldn't add or invite that address."),
+          labels: %{
+            email: gettext("Email"),
+            user_id: gettext("Email"),
+            organization_id: gettext("Email"),
+            role: gettext("Site tier"),
+            role_id: gettext("Custom role")
+          }
         )
     end
   end

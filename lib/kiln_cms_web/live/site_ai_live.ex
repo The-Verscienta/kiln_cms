@@ -210,7 +210,16 @@ defmodule KilnCMSWeb.SiteAiLive do
   defp error_message(error) do
     ash_error_message(error,
       forbidden: gettext("You don't have permission to change this site's AI provider."),
-      fallback: gettext("The AI provider could not be saved.")
+      fallback: gettext("The AI provider could not be saved."),
+      labels: %{
+        enabled: gettext("Use this site's own AI provider"),
+        provider: gettext("Provider"),
+        api_key: gettext("API key"),
+        base_url: gettext("Endpoint URL"),
+        seo_model: gettext("SEO suggestions"),
+        assist_model: gettext("Block assist"),
+        ask_model: gettext("Answers")
+      }
     )
   end
 

@@ -453,7 +453,8 @@ defmodule KilnCMSWeb.FormBuilderLive do
            socket,
            :error,
            ash_error_message(error,
-             forbidden: gettext("You don't have permission to change this form.")
+             forbidden: gettext("You don't have permission to change this form."),
+             labels: setting_labels()
            )
          )}
     end
@@ -846,7 +847,10 @@ defmodule KilnCMSWeb.FormBuilderLive do
 
   # A settings input's name, as its label says it.
   # Each setting's label, by attribute, for a refused save's flash (#3859).
-  defp setting_labels,
+  @doc false
+  # Public for the Forms page, which creates and duplicates forms (#3865).
+  @spec setting_labels() :: %{atom() => String.t()}
+  def setting_labels,
     do:
       Map.new(@draft_tabs, fn {key, _tab} -> {String.to_existing_atom(key), draft_label(key)} end)
 
@@ -1472,7 +1476,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
     |> put_flash(
       :error,
       gettext("Couldn't save the new order, so nothing was moved: %{reason}",
-        reason: ash_error_message(error)
+        reason: ash_error_message(error, labels: field_labels())
       )
     )
   end
@@ -1924,8 +1928,41 @@ defmodule KilnCMSWeb.FormBuilderLive do
   # builder's own sentence for a policy refusal.
   defp field_error_message(error) do
     ash_error_message(error,
-      forbidden: gettext("You don't have permission to edit form fields.")
+      forbidden: gettext("You don't have permission to edit form fields."),
+      labels: field_labels()
     )
+  end
+
+  @doc false
+  # A form field's attributes as the field settings label them (#3865), for a
+  # flash about a refused one. The Forms page names them too, when a field
+  # can't be duplicated.
+  @spec field_labels() :: %{atom() => String.t()}
+  def field_labels do
+    %{
+      label: gettext("Label"),
+      name: gettext("Machine name"),
+      # A field's name is unique per form, and that collision reports on
+      # `form_id`.
+      form_id: gettext("Machine name"),
+      field_type: gettext("Type"),
+      width: gettext("Width"),
+      required: gettext("Required"),
+      options: gettext("Options"),
+      min_value: gettext("Min"),
+      max_value: gettext("Max"),
+      step: gettext("Step"),
+      no_past: gettext("No past dates"),
+      earliest_date: gettext("Earliest date"),
+      latest_date: gettext("Latest date"),
+      earliest_time: gettext("Earliest time"),
+      latest_time: gettext("Latest time"),
+      slot_minutes: gettext("Slot length (minutes)"),
+      placeholder: gettext("Placeholder"),
+      default_value: gettext("Default value"),
+      help_text: gettext("Help text"),
+      condition: gettext("Conditional logic")
+    }
   end
 
   defp autoresponder_token_hint(form, fields) do

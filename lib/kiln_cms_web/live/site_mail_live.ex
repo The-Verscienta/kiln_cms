@@ -305,7 +305,17 @@ defmodule KilnCMSWeb.SiteMailLive do
   defp error_message(error) do
     ash_error_message(error,
       forbidden: gettext("You don't have permission to change this site's outgoing mail."),
-      fallback: gettext("Outgoing mail could not be saved.")
+      fallback: gettext("Outgoing mail could not be saved."),
+      labels: %{
+        enabled: gettext("Send this site's mail through this relay"),
+        host: gettext("SMTP host"),
+        port: gettext("Port"),
+        security: gettext("Encryption"),
+        username: gettext("Username"),
+        password: gettext("Password"),
+        from_email: gettext("From address"),
+        from_name: gettext("From name")
+      }
     )
   end
 

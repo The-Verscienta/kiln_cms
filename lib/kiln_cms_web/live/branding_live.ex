@@ -513,7 +513,20 @@ defmodule KilnCMSWeb.BrandingLive do
   defp error_message(error) do
     ash_error_message(error,
       forbidden: gettext("You don't have permission to change this site's branding."),
-      fallback: gettext("Branding could not be saved.")
+      fallback: gettext("Branding could not be saved."),
+      labels: %{
+        site_name: gettext("Site name"),
+        logo_url: gettext("Logo"),
+        favicon_url: gettext("Favicon"),
+        social_image_url: gettext("Default social image"),
+        twitter_site: gettext("X (Twitter) username"),
+        app_icon_url: gettext("App icon"),
+        show_attribution: gettext("Show the \"Powered by\" line in the public footer"),
+        brand_color: gettext("Primary colour"),
+        theme: gettext("Theme"),
+        header_menu_key: gettext("Header menu"),
+        footer_menu_key: gettext("Footer menu")
+      }
     )
   end
 

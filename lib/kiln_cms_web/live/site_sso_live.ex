@@ -207,14 +207,22 @@ defmodule KilnCMSWeb.SiteSsoLive do
   defp error_message(error) do
     ash_error_message(error,
       forbidden: gettext("You don't have permission to change this site's single sign-on."),
-      fallback: gettext("Single sign-on could not be saved.")
+      fallback: gettext("Single sign-on could not be saved."),
+      labels: %{
+        enabled: gettext("Offer this provider on the sign-in page"),
+        issuer: gettext("Issuer URL"),
+        client_id: gettext("Client ID"),
+        client_secret: gettext("Client secret"),
+        label: gettext("Button label")
+      }
     )
   end
 
   defp domain_error_message(error) do
     ash_error_message(error,
       forbidden: gettext("You don't have permission to change this site's domains."),
-      fallback: gettext("The domain could not be saved.")
+      fallback: gettext("The domain could not be saved."),
+      labels: %{domain: gettext("Domain")}
     )
   end
 

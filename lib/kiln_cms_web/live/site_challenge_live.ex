@@ -240,7 +240,13 @@ defmodule KilnCMSWeb.SiteChallengeLive do
   defp error_message(error) do
     ash_error_message(error,
       forbidden: gettext("You don't have permission to change this site's human verification."),
-      fallback: gettext("Human verification could not be saved.")
+      fallback: gettext("Human verification could not be saved."),
+      labels: %{
+        mode: gettext("Checks on this site's forms"),
+        provider: gettext("Provider"),
+        site_key: gettext("Site key"),
+        secret_key: gettext("Secret key")
+      }
     )
   end
 
