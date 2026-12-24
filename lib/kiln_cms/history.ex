@@ -35,6 +35,7 @@ defmodule KilnCMS.History do
 
   alias KilnCMS.Blocks
   alias KilnCMS.CMS.TypedBlocks
+  alias KilnCMS.ErrorSummary
   alias KilnCMS.History.DocumentEvent
 
   # See `with_actor/2`.
@@ -114,7 +115,11 @@ defmodule KilnCMS.History do
         rescue
           error ->
             require Logger
-            Logger.error("anonymize_actor failed for org #{org_id}: #{inspect(error)}")
+
+            Logger.error(
+              "anonymize_actor failed for org #{org_id}: #{ErrorSummary.describe(error)}"
+            )
+
             [org_id | failed]
         end
       end)

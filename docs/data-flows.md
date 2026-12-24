@@ -799,7 +799,7 @@ Either way, it:
     event itself (type and time) stays. The instance security log
     (`instance_security_events`, #2541) is scrubbed the same way in the same
     sweep. If any site's sweep, or the instance log's, fails, the erasure
-    raises so it can be retried. See [Security log](security-events.md#privacy-ip-addresses-erasure-and-staging).
+    fails and changes nothing, so it can be run again. See [Security log](security-events.md#privacy-ip-addresses-erasure-and-staging).
 11. **Deletes its Web Push subscriptions** (#2514): each is a way to reach the
     person's device, and nothing needs it once they are gone.
 12. **Deletes its private saved views** (#2514), on every site. Shared views
@@ -807,14 +807,15 @@ Either way, it:
     the anonymized account, which names nobody.
 13. **Deletes the notifications addressed to it** (#2514), on every site: its
     own inbox, which nobody can sign in to read any more. If any site's delete
-    fails, the erasure raises so it can be retried.
+    fails, the erasure fails and changes nothing, so it can be run again.
 14. **Deletes the newsletter subscriptions linked to it** (#2991), on every
     site and in any status (pending, confirmed or unsubscribed), with their
     segment memberships. Before this, a confirmed subscription kept mailing the
     person's real address after the erasure. A newsletter delivery already
     queued to one of those rows is canceled when it comes to run, and the
     billing sync never links an erased account to a list again. If any site's
-    delete fails, the erasure raises so it can be retried.
+    delete fails, the erasure fails and changes nothing, so it can be run
+    again.
 15. **Demotes every site membership** (#2774). Each `org_memberships` row of
     the account stays, as the record of who belonged where, but grants
     nothing: its tier drops to `:viewer`, and its temporary tier and its
@@ -847,10 +848,14 @@ Either way, it:
     the account's can be mailed once it is erased. If the address is mailed
     again by anything that checks the lists, a relay that still rejects it
     bounces it at most once more, and that bounce lists it again. If any
-    list's delete fails, the erasure raises so it can be retried; the log
-    names the list, never the address. Why the rows are deleted rather than
+    list's delete fails, the erasure fails and changes nothing, so it can be
+    run again; the log names the list, never the address. Why the rows are deleted rather than
     kept or hashed:
     [ADR 0091](decisions/0091-erasure-drops-the-erased-address-from-the-suppression-lists.md).
+
+If any step fails, none of them is kept:
+[When an erasure fails](#when-an-erasure-fails) has what you get back and what
+each step is called in the log.
 
 Once erased, the account is on no site's roster and has no tier or audience
 anywhere, whatever a row it left still holds: it is not offered as a task
@@ -939,6 +944,68 @@ stays referentially intact, and so are site memberships, demoted (step 15).
 > through at the provider. Kiln keeps no
 > invoices; invoice retention is the provider's obligation as controller of its
 > own records.
+
+### When an erasure fails
+
+An erasure is all or nothing. The first step that fails stops it, and
+everything it had already changed on the account is rolled back, so it can be
+run again. `KilnCMS.Accounts.anonymize_user/2` then returns `{:error, error}`,
+whatever the step raised or threw (#4018), and
+`KilnCMS.Accounts.Errors.ErasureFailed.find(error)` gives the failure, with
+the `step` and the kind of `error` as text:
+
+```elixir
+{:error, error} = KilnCMS.Accounts.anonymize_user(user, actor: admin)
+failed = KilnCMS.Accounts.Errors.ErasureFailed.find(error)
+failed.step   #=> :cancel_memberships
+failed.error  #=> "rolled back (Ash.Error.Unknown.UnknownError)"
+```
+
+The same is logged at error level, with a stack trace when the step raised or
+threw:
+
+```text
+account erasure failed at step cancel_memberships for account <id>: rolled back (Ash.Error.Unknown.UnknownError)
+```
+
+Neither quotes a value from a row, because the database's own message can
+hold the address or a provider id. They name the kind of error and, for an
+error straight from Postgres, its code, constraint and table. Most steps
+that work site by site also log the site that failed, on a line of their own
+just before.
+
+| Step | What it was doing |
+|---|---|
+| `lock_account` | Locking the account's row |
+| `clear_totp` | Reading the two-step sign-in columns to clear |
+| `remember_address` | Reading the address the `mail` step looks for |
+| `account_row` | The last-admin and registration checks, and the write of the account's own row |
+| `revoke_tokens` | Revoking sessions and other stored tokens |
+| `remove_identities` | Deleting single sign-on links |
+| `remove_passkeys` | Deleting passkeys |
+| `revoke_api_keys` | Revoking API keys |
+| `clear_audiences` | Clearing the audiences on the account |
+| `clear_account_grant` | Clearing a temporary platform role |
+| `demote_memberships` | Demoting site memberships |
+| `cancel_memberships` | Canceling paid memberships |
+| `newsletter` | Deleting linked newsletter subscriptions |
+| `push_subscriptions` | Deleting Web Push subscriptions |
+| `saved_views` | Deleting private saved views |
+| `notifications_received` | Deleting the account's own inbox |
+| `mail` | Withholding waiting mail jobs, stripping finished ones, and clearing the suppression lists |
+| `history` | Removing the actor from content history events |
+| `billing_events` | Removing the actor from paid membership events |
+| `notifications_caused` | Blanking the name in other people's inboxes |
+| `security_log` | Scrubbing the security logs |
+
+The steps are listed in the order they run, which is not the order of the
+numbered list above. The checks under `account_row` are the exception: they
+run first.
+
+A refusal is not a failed step and keeps its own error: the last admin, for
+example, or an actor who may not erase the account. If the transaction itself
+can't be opened or committed, because the database is unreachable, say,
+`anonymize_user/2` still raises, from `DBConnection`.
 
 ### What erasure does not reach
 

@@ -9,6 +9,7 @@ defmodule KilnCMSWeb.AccountsLiveTest do
   alias KilnCMS.Accounts
   alias KilnCMS.Accounts.{Scoping, User}
   alias KilnCMS.Test.AccessibleNames
+  alias KilnCMS.Test.ShadowTable
 
   @password "password123456"
 
@@ -881,6 +882,77 @@ defmodule KilnCMSWeb.AccountsLiveTest do
 
       refute html =~ "removal-confirm"
       assert is_nil(Accounts.get_user!(subject.id, authorize?: false).anonymized_at)
+    end
+
+    # #4018: the page names the step and the kind of error. The error's own
+    # message quotes the row it failed on, here a payment provider's id.
+    test "a failed erasure names its step and quotes no row", %{conn: conn, subject: subject} do
+      marker = "marker-#{System.unique_integer([:positive])}"
+      org_id = Accounts.default_org_id()
+
+      tier =
+        KilnCMS.Billing.create_tier!(
+          %{
+            name: "Removal tier",
+            slug: "removal-#{marker}",
+            audience: @gated,
+            provider_price_id: "price_#{marker}"
+          },
+          authorize?: false,
+          tenant: org_id
+        )
+
+      Ash.Seed.seed!(KilnCMS.Billing.Membership, %{
+        org_id: org_id,
+        user_id: subject.id,
+        tier_id: tier.id,
+        status: :active,
+        provider_customer_id: marker
+      })
+
+      ShadowTable.shadow_refusing!("billing_memberships", "UPDATE", "provider_customer_id")
+      {:ok, view, _html} = live(conn, ~p"/editor/accounts/#{subject.id}")
+
+      html = render_hook(view, "remove_account", %{"disposition" => "keep"})
+
+      refute html =~ marker
+      assert html =~ "wasn&#39;t erased: step cancel_memberships failed"
+      assert html =~ "(rolled back (Ash.Error.Unknown.UnknownError))"
+      assert html =~ "You can run the deletion again."
+      refute html =~ "Any of its content"
+      assert is_nil(reread(subject).anonymized_at)
+    end
+
+    # No step reports a foreign error any more, so the clause is asked directly.
+    test "an error that isn't a refusal is named by its kind only" do
+      error =
+        "UPDATE refused for ada@private.example"
+        |> RuntimeError.exception()
+        |> Ash.Error.to_error_class()
+
+      for {disposition, content} <- [
+            {"keep", ""},
+            {"archive", " Any of its content already archived stays archived."},
+            {"trash", " Any of its content already moved to the trash stays there."}
+          ] do
+        assert KilnCMSWeb.AccountsLive.removal_error(error, disposition) ==
+                 "The account wasn't erased (Ash.Error.Unknown.UnknownError). " <>
+                   "You can run the deletion again." <> content
+      end
+    end
+
+    test "the last admin is still refused in the guard's own words", %{conn: conn} do
+      admin = authed_user(:admin)
+      {:ok, view, _html} = conn |> log_in(admin) |> live(~p"/editor/accounts/#{admin.id}")
+
+      for other <- Accounts.list_users!(authorize?: false),
+          other.role == :admin and other.id != admin.id,
+          do: Ash.Seed.update!(other, %{role: :viewer})
+
+      html = render_hook(view, "remove_account", %{"disposition" => "keep"})
+
+      assert html =~ "no admin"
+      refute html =~ "wasn&#39;t erased"
     end
 
     test "an already-erased account offers no delete", %{conn: conn, subject: subject} do

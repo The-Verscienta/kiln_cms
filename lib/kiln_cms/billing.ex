@@ -33,6 +33,7 @@ defmodule KilnCMS.Billing do
   require Logger
 
   alias KilnCMS.Billing.Settings
+  alias KilnCMS.ErrorSummary
 
   # The checkout path, the webhook receiver, the reconcile sweep and GDPR
   # erasure all reach billing with no actor of their own. `Settings` admits
@@ -386,7 +387,7 @@ defmodule KilnCMS.Billing do
     kind, reason ->
       Logger.error(
         "billing could not read the memberships to anonymize, across every site: " <>
-          describe_anonymize_failure(kind, reason)
+          ErrorSummary.describe(kind, reason)
       )
 
       :erlang.raise(kind, reason, __STACKTRACE__)
@@ -401,9 +402,10 @@ defmodule KilnCMS.Billing do
   **Fails closed** (#3991): a refused or failed update is logged with the site
   it happened on, then travels on unchanged. Inside the erasure's transaction
   Ash reports a failed write by rolling back (a throw, not an exception), and
-  that has to reach the transaction it unwinds; catching it here is only to
-  say where it began. The log names the error's module and never its message:
-  Postgres quotes the failing row, provider ids included.
+  that has to reach a caller that ends the transaction; catching it here is
+  only to say where it began. The log names the kind of error
+  (`KilnCMS.ErrorSummary`) and never its message: Postgres quotes the failing
+  row, provider ids included.
   """
   @spec anonymize_membership(struct()) :: :ok
   def anonymize_membership(membership) do
@@ -418,22 +420,11 @@ defmodule KilnCMS.Billing do
     kind, reason ->
       Logger.error(
         "billing anonymize_membership failed for org #{membership.org_id}: " <>
-          describe_anonymize_failure(kind, reason)
+          ErrorSummary.describe(kind, reason)
       )
 
       :erlang.raise(kind, reason, __STACKTRACE__)
   end
-
-  defp describe_anonymize_failure(:error, %{__struct__: module}), do: inspect(module)
-
-  # One row's failed write rolls back with its changeset, which holds the row.
-  defp describe_anonymize_failure(:throw, {_conn, _ref, %Ash.Changeset{errors: errors}}),
-    do: "rolled back (#{Enum.map_join(errors, ", ", &inspect(&1.__struct__))})"
-
-  defp describe_anonymize_failure(:throw, {_conn, _ref, %{__struct__: module}}),
-    do: "rolled back (#{inspect(module)})"
-
-  defp describe_anonymize_failure(kind, _reason), do: inspect(kind)
 
   @doc """
   Clear the acting admin from every membership event they caused (GDPR erasure).
@@ -477,7 +468,11 @@ defmodule KilnCMS.Billing do
           true
         rescue
           error ->
-            Logger.error("billing anonymize_actor failed for org #{org_id}: #{inspect(error)}")
+            Logger.error(
+              "billing anonymize_actor failed for org #{org_id}: " <>
+                ErrorSummary.describe(error)
+            )
+
             false
         end
       end)

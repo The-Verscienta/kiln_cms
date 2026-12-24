@@ -336,36 +336,36 @@ defmodule KilnCMS.Accounts.ErasureBackfillTest do
 
     @gated hd(KilnCMS.CMS.Audiences.gated())
 
-    defp push_subscription(user) do
+    defp push_subscription(user, label \\ "iOS · Safari") do
       Ash.Seed.seed!(PushSubscription, %{
         user_id: user.id,
         org_id: Accounts.default_org_id(),
         endpoint: "https://push.example.com/x/#{System.unique_integer([:positive])}",
         p256dh: "key",
         auth: "auth",
-        label: "iOS · Safari",
+        label: label,
         vapid_public_key: "vapid"
       })
     end
 
-    defp saved_view(user, org_id, shared?) do
+    defp saved_view(user, org_id, shared?, name \\ "Mine") do
       Ash.Seed.seed!(CMS.SavedView, %{
         owner_id: user.id,
         org_id: org_id,
-        name: if(shared?, do: "Team", else: "Mine"),
+        name: if(shared?, do: "Team", else: name),
         params: %{},
         shared: shared?
       })
     end
 
-    defp notification(user, org_id) do
+    defp notification(user, org_id, title \\ "A draft") do
       Notifications.record_notification!(
         %{
           user_id: user.id,
           event: :comment_mention,
           content_type: "page",
           content_id: Ecto.UUID.generate(),
-          title: "A draft"
+          title: title
         },
         tenant: org_id
       )
@@ -754,5 +754,109 @@ defmodule KilnCMS.Accounts.ErasureBackfillTest do
   test "the test build does not enqueue it on boot" do
     # A boot-time enqueue commits outside every sandbox (see config/test.exs).
     assert Application.get_env(:kiln_cms, :erasure_backfill_on_boot) == false
+  end
+
+  # #4018: each step's failure is counted and logged by its kind. The marker is
+  # a value of the row the write failed on, which the error's message quotes.
+  describe "a failed step's log quotes no row" do
+    alias KilnCMS.Test.ShadowTable
+
+    defp quoted_tombstone(attrs \\ %{}) do
+      attrs |> user() |> Ash.Seed.update!(%{anonymized_at: DateTime.utc_now()})
+    end
+
+    defp assert_quiet_failure(prefix, kind, marker) do
+      log = capture_log(fn -> assert %{failed: 1} = ErasureBackfill.run() end)
+
+      refute log =~ marker
+      assert log =~ ~r/#{Regex.escape(prefix)}[^\n]*: #{Regex.escape(kind)}\n/
+    end
+
+    @unknown "Ash.Error.Unknown.UnknownError"
+
+    setup do
+      %{marker: "marker-#{System.unique_integer([:positive])}"}
+    end
+
+    test "site memberships", %{marker: marker} do
+      membership(quoted_tombstone(), Accounts.default_org_id(),
+        role: :editor,
+        editable_types: [marker]
+      )
+
+      ShadowTable.shadow_refusing!("org_memberships", "UPDATE", "editable_types")
+
+      assert_quiet_failure(
+        "erasure backfill could not demote the memberships of",
+        @unknown,
+        marker
+      )
+    end
+
+    # Newsletter, saved views and notifications raise a `RuntimeError` of their
+    # own once every org was tried, and log each org's failure themselves.
+    test "newsletter subscriptions", %{marker: marker} do
+      user = user(%{email: "#{marker}@example.com"})
+      link(user, Accounts.default_org_id())
+      Ash.Seed.update!(user, %{anonymized_at: DateTime.utc_now()})
+      ShadowTable.shadow_refusing!("newsletter_subscribers", "DELETE", "email")
+
+      assert_quiet_failure(
+        "erasure backfill could not forget newsletter rows for",
+        "RuntimeError",
+        marker
+      )
+    end
+
+    test "the account's audiences", %{marker: marker} do
+      quoted_tombstone(%{name: marker, audiences: [@gated]})
+      ShadowTable.shadow_refusing!("users", "UPDATE", "name")
+      assert_quiet_failure("erasure backfill could not clear the audiences of", @unknown, marker)
+    end
+
+    test "push subscriptions", %{marker: marker} do
+      push_subscription(quoted_tombstone(), marker)
+      ShadowTable.shadow_refusing!("push_subscriptions", "DELETE", "label")
+
+      assert_quiet_failure(
+        "erasure backfill could not delete the push subscriptions of",
+        @unknown,
+        marker
+      )
+    end
+
+    test "API keys", %{marker: marker} do
+      user = user()
+
+      Accounts.mint_api_key!(user.id, marker, DateTime.add(DateTime.utc_now(), 1, :day),
+        authorize?: false
+      )
+
+      Ash.Seed.update!(user, %{anonymized_at: DateTime.utc_now()})
+      ShadowTable.shadow_refusing!("api_keys", "UPDATE", "name")
+      assert_quiet_failure("erasure backfill could not revoke the API keys of", @unknown, marker)
+    end
+
+    test "private saved views", %{marker: marker} do
+      saved_view(quoted_tombstone(), Accounts.default_org_id(), false, marker)
+      ShadowTable.shadow_refusing!("saved_views", "DELETE", "name")
+
+      assert_quiet_failure(
+        "erasure backfill could not delete the saved_views of",
+        "RuntimeError",
+        marker
+      )
+    end
+
+    test "its own notifications", %{marker: marker} do
+      notification(quoted_tombstone(), Accounts.default_org_id(), marker)
+      ShadowTable.shadow_refusing!("notifications", "DELETE", "title")
+
+      assert_quiet_failure(
+        "erasure backfill could not delete the notifications of",
+        "RuntimeError",
+        marker
+      )
+    end
   end
 end

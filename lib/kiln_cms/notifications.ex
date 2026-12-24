@@ -113,6 +113,7 @@ defmodule KilnCMS.Notifications do
   alias KilnCMS.Accounts.User
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.CMS.EditorialReadScope
+  alias KilnCMS.ErrorSummary
   alias KilnCMS.Notifications.Notification
   alias KilnCMS.Notifications.WorkflowMailWorker
   alias KilnCMS.Push
@@ -439,7 +440,8 @@ defmodule KilnCMS.Notifications do
         rescue
           error ->
             Logger.error(
-              "notification anonymize_actor failed for org #{org_id}: #{inspect(error)}"
+              "notification anonymize_actor failed for org #{org_id}: " <>
+                ErrorSummary.describe(error)
             )
 
             false
@@ -492,7 +494,8 @@ defmodule KilnCMS.Notifications do
         rescue
           error ->
             Logger.error(
-              "notification forget_recipient failed for org #{org_id}: #{inspect(error)}"
+              "notification forget_recipient failed for org #{org_id}: " <>
+                ErrorSummary.describe(error)
             )
 
             false
