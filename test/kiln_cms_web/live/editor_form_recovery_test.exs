@@ -702,6 +702,8 @@ defmodule KilnCMSWeb.EditorFormRecoveryTest do
       assert readonly?(lv)
       render_hook(lv, "field_focus", %{"field" => "title"})
       assert_receive {:lock_granted, _topic, "title"}, 10_000
+      # The lock map goes out after that message, before this is answered.
+      assert %{name: "Bob"} = FieldLock.holder(ctx.topic, "title")
       assert render(lv) =~ "Bob is editing"
       assert readonly?(lv)
       :sys.resume(ctx.old.pid)
