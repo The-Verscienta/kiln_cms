@@ -1100,10 +1100,14 @@ tmpfs or an anonymous Docker volume, is marked like any other. After the redeplo
 its files are gone, and uploads are refused until you run the command above. Use a
 volume that lasts.
 
-**What never gets a marker**, and so never refuses an upload: the release's own
-`priv/uploads` (`KILN_MEDIA_ROOT` unset), and a directory on the same file system
-as the release or as `/`. That one can't be unmounted. A container
-directory with no volume attached is one of these.
+**What never gets a marker**: the release's own `priv/uploads` (`KILN_MEDIA_ROOT`
+unset), and a directory on the same file system as the release or as `/`, which
+can't be unmounted. A container directory with no volume attached is one of these.
+Neither refuses an upload, with one exception: if a volume was marked for that
+media directory before, a plain directory in its place refuses uploads until it
+holds at least half of the newest five files. If you replaced the volume on
+purpose, run `KilnCMS.Release.trust_media_storage(:public)` and the same with
+`:private` (above).
 
 The public marker can be fetched at `/uploads/.kiln-volume`. The id means nothing
 anywhere else.
@@ -1123,14 +1127,20 @@ anywhere else.
 A private bucket setting that names the wrong bucket, if that bucket exists,
 answers "no such file" for every held upload. So Kiln leaves a small object,
 `kiln-store-marker`, in the private bucket after it has read a held upload from
-it, and records its id (#4021). It is written once. The reaper deletes an upload
+it, and records its id and the time (#4021). It is written once. The reaper deletes an upload
 as gone only when the marker is there, and was recorded before the upload.
 Otherwise it keeps the upload and logs why.
 
 - Don't let a lifecycle rule expire `kiln-store-marker`. Without it nothing is
   lost, but uploads whose file is gone are no longer cleaned up.
 - **Moving to another bucket with its files:** copy the marker too. A sync of the
-  whole bucket does.
+  whole bucket does. Turn the reaper off for the whole move, or an upload that
+  the first sync missed is deleted as gone:
+  1. Set `KILN_MEDIA_QUARANTINE_REAPER_CRON=false` and restart (or stop uploads).
+  2. Sync the bucket.
+  3. Switch the setting to the new bucket and restart.
+  4. Sync again, for what was uploaded in between.
+  5. Remove `KILN_MEDIA_QUARANTINE_REAPER_CRON` and restart.
 - **Moving without them:** held uploads from before the move are kept until you
   delete them by hand. Run `KilnCMS.Release.trust_media_storage(:private)`
   (above), and the next held upload marks the new bucket. This is for the
@@ -1139,6 +1149,10 @@ Otherwise it keeps the upload and logs why.
   bucket was set has its file there. Copy such files over before you change the
   setting back. The reaper keeps a held one if Kiln had read any held upload from
   the wrong bucket after it was made; otherwise it takes it for gone.
+- When Kiln reads a held upload but the store doesn't show the marker (it has
+  none, or refuses the read), the recorded time moves to now. That can also happen
+  in the right bucket, after a passing error. Uploads from before then whose file
+  is gone are kept until you delete them by hand.
 
 ### An empty public directory
 
