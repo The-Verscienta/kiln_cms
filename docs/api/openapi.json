@@ -33770,7 +33770,7 @@
                 }
               }
             },
-            "description": "`storage_unavailable` (the object store couldn't be asked whether the upload is there; the token is not spent, so retry this completion — see `Retry-After`), `insufficient_storage` (out of temp disk to strip a video — see `Retry-After`) or `site_storage_unavailable` (the site's own object storage can't be used right now)"
+            "description": "`storage_unavailable` (the object store couldn't be asked whether the upload is there, or it failed while the upload was being copied; the token is not spent, so retry this completion — see `Retry-After`), `insufficient_storage` (out of temp disk to strip a video — see `Retry-After`) or `site_storage_unavailable` (the site's own object storage can't be used right now)"
           }
         },
         "security": [

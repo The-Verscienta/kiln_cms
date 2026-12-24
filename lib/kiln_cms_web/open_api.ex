@@ -926,7 +926,8 @@ defmodule KilnCMSWeb.OpenApi do
               503 =>
                 media_unavailable_response(
                   "`storage_unavailable` (the object store couldn't be asked whether " <>
-                    "the upload is there; the token is not spent, so retry this " <>
+                    "the upload is there, or it failed while the upload was being " <>
+                    "copied; the token is not spent, so retry this " <>
                     "completion — see `Retry-After`)"
                 )
             })
