@@ -252,3 +252,9 @@ carries the reasoning.
 <a id="console-errors-name-the-field"></a>
 
 - **Console error messages use the page's own field labels, translated (#3865).** A refused value on Accounts, Site SSO, Outgoing mail, Object storage, Branding, the form pages and the other settings pages used to be named in English from the attribute ("Granted role expires at: …"). It now shows the label the page shows, in the admin's language. A missing field reads "Port: is required." instead of "attribute port is required", and a refused action argument no longer repeats the value that was typed. French messages have a space before the colon.
+
+<a id="drag-survives-page-updates"></a>
+
+- **Dragging a block, menu item or list row no longer fails when the page updates mid-drag (#4036).** Pressing a drag handle takes the focus out of the field you were typing in, and the server answers that with a page update. If the update arrived before the pointer moved, the browser never started the drag. If one arrived later, such as an autosave, the item jumped back, and letting go without moving again kept the old order.
+  - This affected the drag-and-drop lists across the console: blocks, nested blocks in columns, galleries, custom field rows, menus, form fields and the calendar.
+  - An item being dragged now stays where you have it, and the rest of the update still applies. The up and down buttons were never affected.
