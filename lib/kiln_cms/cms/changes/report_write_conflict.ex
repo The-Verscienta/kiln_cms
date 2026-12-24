@@ -77,7 +77,7 @@ defmodule KilnCMS.CMS.Changes.ReportWriteConflict do
     query = Ash.Query.filter(resource, id == ^id)
     query = if filter, do: Ash.Query.do_filter(query, filter), else: query
 
-    # authorize?: false: the caller has already been authorized for this very
+    # authorize?: false — the caller has already been authorized for this very
     # write on this record. Only whether the row matched is used.
     query
     |> Ash.Query.select([:id])

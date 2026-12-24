@@ -88,7 +88,8 @@ defmodule KilnCMS.CMS.Changes.CheckExpectedVersion do
 
   # What the refusal may say. A trusted caller (`authorize?: false`) has no read
   # policy to ask.
-  defp told(_changeset, current, %{authorize?: false}), do: current
+  defp told(_changeset, current, %{authorize?: authorize?}) when authorize? == false,
+    do: current
 
   defp told(changeset, _current, context) do
     case CallerVersion.read(changeset, context.actor) do
