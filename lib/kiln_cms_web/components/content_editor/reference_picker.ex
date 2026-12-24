@@ -161,6 +161,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
   alias KilnCMS.Accounts.Scoping
   alias KilnCMS.CMS
   alias KilnCMS.CMS.ContentTypes
+  alias KilnCMS.CMS.DynamicDefaults
   alias KilnCMS.CMS.FieldAccess
   alias KilnCMS.CMS.FieldDefinition
   alias KilnCMS.CMS.FieldWidgets
@@ -879,12 +880,14 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
   end
 
   defp plain_field?(%{field_type: :computed}), do: false
-  defp plain_field?(%{default_source: source}) when not is_nil(source), do: false
 
-  defp plain_field?(%{validation: %{} = validation}),
-    do: Map.get(validation, "unique", Map.get(validation, :unique)) not in [true, "true"]
+  defp plain_field?(definition),
+    do: not DynamicDefaults.dynamic?(definition) and not unique?(definition)
 
-  defp plain_field?(_definition), do: true
+  defp unique?(%{validation: %{} = validation}),
+    do: Map.get(validation, "unique", Map.get(validation, :unique)) in [true, "true"]
+
+  defp unique?(_definition), do: false
 
   defp prefill_writable?(%{ct: ct, prefill: {:ok, values}}, actor, tenant) do
     grant = Scoping.field_grant(actor, tenant, to_string(ct.type))

@@ -162,22 +162,38 @@ defmodule KilnCMS.NewerReleaseRows do
   end
 
   @doc """
-  Set the stored `width` of field definition `field_id` to `width` (default
-  `unknown/0`), as a newer release that added a width would have written it.
-  `FieldDefinition.width` is still a plain `:atom`, so every read of that
-  field's owner then fails outright: the tests of the section layout code's
-  failure paths use it to make a layout prune fail (#3293), since a layout a
-  newer release wrote now loads. If `width` becomes a
-  `KilnCMS.Types.KnownAtom`, those tests need another row this release
-  cannot load. Returns `field_id`.
+  Set the stored `setting` of field definition `field_id` (one of the six
+  `FieldDefinition.unknown_settings/1` speaks about) to `value` (default
+  `unknown/0`), as a newer release that added a value would have written it
+  (#3890). Returns `field_id`.
   """
-  @spec field_width!(Ecto.UUID.t(), String.t()) :: Ecto.UUID.t()
-  def field_width!(field_id, width \\ @unknown) do
+  @spec field_setting!(Ecto.UUID.t(), atom(), String.t()) :: Ecto.UUID.t()
+  def field_setting!(field_id, setting, value \\ @unknown)
+      when setting in ~w(width format on_target_delete schema_org_property localization
+                         default_source)a do
     %{num_rows: 1} =
-      KilnCMS.Repo.query!("UPDATE field_definitions SET width = $1 WHERE id = $2", [
-        width,
+      KilnCMS.Repo.query!("UPDATE field_definitions SET #{setting} = $1 WHERE id = $2", [
+        value,
         dump(field_id)
       ])
+
+    field_id
+  end
+
+  @doc """
+  Make field definition `field_id` a row no read can load: its `validation`
+  holds a JSON string where the attribute is a map. Every read of the field's
+  owner then fails outright, which the tests of the section layout code's
+  failure paths need (#3293). No release writes such a row: a setting a newer
+  one wrote loads (#3890). Returns `field_id`.
+  """
+  @spec unloadable_field!(Ecto.UUID.t()) :: Ecto.UUID.t()
+  def unloadable_field!(field_id) do
+    %{num_rows: 1} =
+      KilnCMS.Repo.query!(
+        "UPDATE field_definitions SET validation = '\"broken\"'::jsonb WHERE id = $1",
+        [dump(field_id)]
+      )
 
     field_id
   end
@@ -217,7 +233,8 @@ defmodule KilnCMS.NewerReleaseRows do
   value (uuids as 16-byte binaries).
   """
   @spec stored_row(String.t(), Ecto.UUID.t()) :: %{String.t() => term()}
-  def stored_row(table, id) when table in ~w(security_events notifications api_keys) do
+  def stored_row(table, id)
+      when table in ~w(security_events notifications api_keys field_definitions) do
     %{columns: columns, rows: [row]} =
       KilnCMS.Repo.query!("SELECT * FROM #{table} WHERE id = $1", [dump(id)])
 

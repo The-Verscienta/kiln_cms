@@ -425,7 +425,9 @@ UI" workflow, scoped to fields.
   admin the rule is asked as "When a linked *Type* is deleted for good…";
   the schema export reports a non-default rule as
   `x-kiln-on-target-delete`. Both options clear on any field type but
-  `:reference`.
+  `:reference`. A rule written by a newer release, met after a rollback, acts
+  as `:restrict` until an admin picks one of these
+  ([New values in an atom column](releasing.md#new-values-in-an-atom-column)).
 - **Several types at once**: tick more than one content type and the form
   creates one definition per type under the same machine name. They are
   separate rows: each is edited, renamed or deleted on its own. The machine

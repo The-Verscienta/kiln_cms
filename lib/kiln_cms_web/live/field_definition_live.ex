@@ -104,6 +104,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
   alias KilnCMS.CMS.FlexiblePath
   alias KilnCMS.CMS.SectionLayouts
   alias KilnCMS.CMS.Validations.FieldCondition
+  alias KilnCMS.Types.UnknownAtom
   alias KilnCMSWeb.ComputedBuilder
   alias KilnCMSWeb.ConditionsBuilder
   alias KilnCMSWeb.CustomFieldAliases
@@ -2278,12 +2279,46 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
     |> Map.put("default", default)
     |> blank_source()
     |> unpack_validation(record)
+    |> keep_unknown(record)
     |> unpack_targets()
     |> unpack_selection(catalog)
     |> unpack_sources_limit()
     |> unpack_inverse()
     |> unpack_widget()
     |> unpack_scope(scope)
+  end
+
+  # A setting a newer release wrote (#3890) is shown with its stored text
+  # selected, and that text posted back is no input: the write is strict, and
+  # what is left out of it keeps its stored value. So are the settings whose
+  # inputs that value hides or decides: the constraints of an unknown text
+  # format, and the default beside an unknown source. Choosing a value this
+  # release knows, or another type, posts all of them as ever.
+  defp keep_unknown(params, nil), do: params
+
+  defp keep_unknown(params, record) do
+    record
+    |> FieldDefinition.unknown_settings()
+    |> Enum.reduce(params, fn setting, params ->
+      key = Atom.to_string(setting)
+      stored = to_string(Map.get(record, setting))
+
+      if Map.get(params, key, stored) == stored,
+        do: params |> Map.delete(key) |> keep_beside(setting, record),
+        else: params
+    end)
+  end
+
+  defp keep_beside(params, setting, record) do
+    same_type? = Map.get(params, "field_type") in [nil, to_string(record.field_type)]
+
+    cond do
+      not same_type? -> params
+      # Only a text field's constraints depend on its format.
+      setting == :format and record.field_type == :text -> Map.delete(params, "validation")
+      setting == :default_source -> Map.drop(params, ["default", "default_field"])
+      true -> params
+    end
   end
 
   # The default widget's card (#2284) posts `""`, which is no widget stored.
@@ -3149,6 +3184,11 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
             </span>
           </label>
         </div>
+        <.newer_setting_note
+          field={@form[:on_target_delete]}
+          id={"#{@id}-delete-newer"}
+          acts_as={gettext("Until you choose one of these, nothing linked can be deleted for good.")}
+        />
         <p class="mt-1 text-xs text-base-content/60">
           {gettext(
             "Moving a record to the trash never changes anything here — restoring it brings everything back. These only apply when it is deleted for good."
@@ -3158,6 +3198,35 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
     </div>
     """
   end
+
+  attr :field, Phoenix.HTML.FormField, required: true
+  attr :id, :string, required: true
+  attr :acts_as, :string, required: true, doc: "what the value does here, as a sentence"
+
+  # Beside a set of radios, none of which is the stored value because a newer
+  # release wrote it (#3890).
+  defp newer_setting_note(assigns) do
+    ~H"""
+    <p
+      :if={match?(%UnknownAtom{}, @field.value)}
+      id={@id}
+      class="mt-2 flex items-start gap-1.5 text-xs text-base-content/70"
+    >
+      <.icon name="hero-information-circle" class="mt-px size-4 shrink-0" />
+      <span>
+        {gettext("Set to “%{value}” by a newer version of Kiln.", value: @field.value)} {@acts_as}
+      </span>
+    </p>
+    """
+  end
+
+  # A select's options, with the stored value first when a newer release wrote
+  # it (#3890): without one to match, the browser would pick the first option
+  # and the next save would store it.
+  defp with_newer_option(options, %{value: %UnknownAtom{value: value}}),
+    do: [{gettext("%{value} (from a newer version)", value: value), value} | options]
+
+  defp with_newer_option(options, _field), do: options
 
   defp delete_legend(target) when is_binary(target),
     do: gettext("When a linked %{type} is deleted for good…", type: target)
@@ -3285,7 +3354,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
       |> Enum.map(&type_label_for(target_types, &1))
       |> types_phrase() || gettext("record")
 
-    case definition.on_target_delete do
+    case FieldDefinition.target_delete_of(definition) do
       :clear ->
         gettext(
           "%{type} records deleted for good are removed from the records linking to them.",
@@ -3510,7 +3579,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
         type="select"
         label={gettext("For search engines, the linked records are")}
         prompt={gettext("Nothing in particular")}
-        options={schema_org_property_options()}
+        options={with_newer_option(schema_org_property_options(), @form[:schema_org_property])}
         hint={
           gettext(
             "Pick Authors for a byline: each linked record is then named as an author of the page in its structured data, and in the By line on the site's own pages."
@@ -4204,6 +4273,13 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
           </span>
         </label>
       </div>
+      <.newer_setting_note
+        field={@form[:format]}
+        id={"#{@id}-newer"}
+        acts_as={
+          gettext("Until you choose one of these, editors see the stored text, tags included.")
+        }
+      />
     </fieldset>
     """
   end
@@ -4932,7 +5008,9 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
         field={@form[:default_source]}
         type="select"
         label={gettext("Default comes from")}
-        options={[{gettext("A fixed value"), ""} | @choices]}
+        options={
+          with_newer_option([{gettext("A fixed value"), ""} | @choices], @form[:default_source])
+        }
         hint={gettext("Applied when a new record leaves this field empty — never on later edits.")}
       />
       <.input
@@ -5363,6 +5441,18 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
                         class="rounded bg-base-200 px-1.5 py-0.5 text-xs text-base-content/70"
                       >
                         {gettext("unformatted")}
+                      </span>
+                      <span
+                        :if={FieldDefinition.unknown_settings(definition) != []}
+                        id={"field-#{definition.id}-newer"}
+                        title={
+                          gettext(
+                            "A newer version of Kiln set an option here that this one doesn't know. Edit the field to see it."
+                          )
+                        }
+                        class="rounded bg-base-200 px-1.5 py-0.5 text-xs text-base-content/70"
+                      >
+                        {gettext("newer setting")}
                       </span>
                       <span
                         :if={widget_badge(definition)}
@@ -6633,11 +6723,16 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
       field={@field}
       type="select"
       label={gettext("Across locales")}
-      options={[
-        {gettext("Translated per locale"), "localized"},
-        {gettext("Shared: one value, set in the default locale"), "shared"},
-        {gettext("Inherited when a translation leaves it empty"), "fallback"}
-      ]}
+      options={
+        with_newer_option(
+          [
+            {gettext("Translated per locale"), "localized"},
+            {gettext("Shared: one value, set in the default locale"), "shared"},
+            {gettext("Inherited when a translation leaves it empty"), "fallback"}
+          ],
+          @field
+        )
+      }
       hint={
         gettext(
           "Shared values are copied to every translation when the default-locale version publishes."
@@ -6754,11 +6849,16 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
       field={@field}
       type="select"
       label={gettext("Width")}
-      options={[
-        {gettext("Full row"), "full"},
-        {gettext("Half a row"), "half"},
-        {gettext("A third of a row"), "third"}
-      ]}
+      options={
+        with_newer_option(
+          [
+            {gettext("Full row"), "full"},
+            {gettext("Half a row"), "half"},
+            {gettext("A third of a row"), "third"}
+          ],
+          @field
+        )
+      }
       hint={
         gettext(
           "Narrow fields of the same section sit side by side in the editor; on a small screen each takes the full row."

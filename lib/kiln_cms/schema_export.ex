@@ -788,9 +788,9 @@ defmodule KilnCMS.SchemaExport do
     |> put_target_rules(definition)
     |> put_inverse(definition)
     |> put_link_fields(definition)
-    |> put_localization(Map.get(definition, :localization))
+    |> put_localization(FieldDefinition.localization_of(definition))
     |> put_section(Map.get(definition, :section), section_displays)
-    |> put_width(Map.get(definition, :width))
+    |> put_width(FieldDefinition.width_of(definition))
     |> put_widget(definition)
     |> put_number_options(definition)
   end
@@ -916,10 +916,15 @@ defmodule KilnCMS.SchemaExport do
   # only (`put_live_selection/2`), tag and category as ids.
   # Annotations for the reason the item bounds are: they govern writes and
   # purges, and tightening the cap leaves stored connections alone.
+  # A delete rule a newer release wrote (#3890) is exported as what it does
+  # here, `restrict`.
   defp put_target_rules(schema, %{field_type: :reference} = definition) do
     schema
     |> put_bound("x-kiln-max-sources", Map.get(definition, :max_sources))
-    |> put_bound("x-kiln-on-target-delete", delete_rule(Map.get(definition, :on_target_delete)))
+    |> put_bound(
+      "x-kiln-on-target-delete",
+      delete_rule(FieldDefinition.target_delete_of(definition))
+    )
     |> put_bound("x-kiln-selection", Map.get(definition, :selection))
     |> put_edit_inline(definition)
   end
@@ -1153,7 +1158,7 @@ defmodule KilnCMS.SchemaExport do
   # A rich `:text` field (the default `format`) holds sanitized HTML; saying
   # so lets a client pick its renderer without guessing. A plain one is text.
   defp base_custom_field_schema(:text, d) do
-    if Map.get(d, :format, :rich) == :rich,
+    if FieldDefinition.rich_text?(d),
       do: %{"type" => ["string", "null"], "contentMediaType" => "text/html"},
       else: %{"type" => ["string", "null"]}
   end
