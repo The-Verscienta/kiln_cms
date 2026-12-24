@@ -1,7 +1,7 @@
 defmodule KilnCMS.StorageTest do
   @moduledoc false
   # async: false — these tests mutate the global Storage.Local config (root).
-  use ExUnit.Case, async: false
+  use KilnCMS.DataCase, async: false
 
   alias KilnCMS.Storage
 

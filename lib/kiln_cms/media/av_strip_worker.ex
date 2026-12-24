@@ -235,6 +235,9 @@ defmodule KilnCMS.Media.AVStripWorker do
 
     case download(item, key, ext) do
       {:ok, original} ->
+        # The store has the file, so it is the right one (#4021).
+        Storage.Marker.seen(item)
+
         # A download that used up the job's time leaves the remux to be killed
         # for it: such a strip is not counted.
         left = deadline - System.monotonic_time(:millisecond)
@@ -362,7 +365,7 @@ defmodule KilnCMS.Media.AVStripWorker do
     with :ok <- StoreProbe.public_dir_ready(item),
          {:ok, %{size: size}} <- File.stat(path) do
       with {:ok, ^key} <- Storage.store(key, path, item),
-           :ok <- StoreProbe.confirm_public(item, key, size) do
+           :ok <- StoreProbe.confirm_copy(item, key, size, :public) do
         {:ok, key}
       else
         {:error, _reason} = error -> withdraw_or_retry(item, key, error)
@@ -393,10 +396,10 @@ defmodule KilnCMS.Media.AVStripWorker do
 
   defp log_volume_away(item) do
     Logger.error(
-      "Deferred metadata strip for media #{item.id}: the public media directory is empty, " <>
-        "although other media items have their files there, as when its volume isn't mounted. " <>
-        "The upload stays held; will retry. If the directory is meant to be empty, put any " <>
-        "file in it whose name doesn't start with a dot."
+      "Deferred metadata strip for media #{item.id}: the public media directory looks like the " <>
+        "mount point of a volume that isn't mounted: other media items have their files " <>
+        "there, and they are missing. The upload stays held; will retry. Mount the volume. If the " <>
+        "files are gone for good, see \"An empty public directory\" in docs/media-pipeline.md."
     )
   end
 

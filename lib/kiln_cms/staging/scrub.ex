@@ -126,6 +126,7 @@ defmodule KilnCMS.Staging.Scrub do
           backup_notices_purged: non_neg_integer(),
           backup_uploads_purged: non_neg_integer(),
           backup_operation_holds_purged: non_neg_integer(),
+          storage_markers_purged: non_neg_integer(),
           oban_jobs_purged: non_neg_integer(),
           admin_provisioned: String.t() | nil
         }
@@ -254,7 +255,10 @@ defmodule KilnCMS.Staging.Scrub do
     # send production's queue. Deleting the row turns IndexNow off.
     {:index_now_pending_purged, KilnCMS.CMS.IndexNowPending},
     {:index_now_settings_purged, KilnCMS.CMS.SiteIndexNow},
-    {:idempotent_requests_purged, KilnCMS.Accounts.IdempotentRequest}
+    {:idempotent_requests_purged, KilnCMS.Accounts.IdempotentRequest},
+    # Which volume and bucket hold the media (#4021, #4024) are production's. A
+    # clone with a directory of its own would refuse every upload over them.
+    {:storage_markers_purged, KilnCMS.CMS.StorageMarker}
   ]
 
   # In-place rewrites: rows the clone keeps, with what reaches outward or names

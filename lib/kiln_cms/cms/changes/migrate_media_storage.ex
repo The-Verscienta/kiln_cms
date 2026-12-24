@@ -93,9 +93,17 @@ defmodule KilnCMS.CMS.Changes.MigrateMediaStorage do
       |> Ash.Changeset.after_transaction(&cleanup_old_blob/2)
       |> Ash.Changeset.after_transaction(&discard_copy/2)
       |> Ash.Changeset.after_transaction(&requeue_poster_if_ungated/2)
+      |> Ash.Changeset.after_transaction(&mark_volume/2)
     else
       changeset
     end
+  end
+
+  # The checks inside the transaction mark nothing (`Storage.LocalVolume`), and
+  # an installation may restrict files without ever holding an upload.
+  defp mark_volume(_changeset, result) do
+    if match?({:ok, _record}, result), do: Storage.LocalVolume.establish_all()
+    result
   end
 
   defp copy_key(item), do: Storage.generate_key(item.filename || item.storage_key || "")
@@ -307,34 +315,38 @@ defmodule KilnCMS.CMS.Changes.MigrateMediaStorage do
     end
   end
 
-  # Un-gating stores a public copy and deletes the private one, so it is refused
-  # while the public directory's volume looks unmounted (#4020).
+  # The original is deleted after the move, so a move is refused while the
+  # directory it goes to looks like an unmounted volume's (#4020, #4024).
   defp target_ready(item, true = _to_public) do
     with {:error, :public_volume_away} <- StoreProbe.public_dir_ready(item) do
       {:error,
-       "the public media directory is empty, although other media items have their files " <>
-         "there, as when its volume isn't mounted"}
+       "the public media directory doesn't hold the files other media items have there, as " <>
+         "when its volume isn't mounted"}
     end
   end
 
-  defp target_ready(_item, _to_private), do: :ok
+  defp target_ready(item, _to_private) do
+    with {:error, :private_volume_away} <- StoreProbe.private_dir_ready(item) do
+      {:error, "the private media directory isn't the volume Kiln keeps restricted files in"}
+    end
+  end
 
-  # And the private original goes only once its public copy reads back whole.
+  # And the original goes only once its copy reads back whole.
   # sobelow_skip ["Traversal.FileModule"]
-  defp confirm_copy(item, key, tmp, true = _to_public) do
+  defp confirm_copy(item, key, tmp, to_public?) do
+    copy = if to_public?, do: :public, else: :private
+
     with {:ok, %{size: size}} <- File.stat(tmp),
-         {:error, reason} <- StoreProbe.confirm_public(item, key, size) do
+         {:error, reason} <- StoreProbe.confirm_copy(item, key, size, copy) do
       # The log only: a store's answer can name its credentials' account.
       Logger.error(
-        "Media #{item.id}: its new copy in #{Storage.describe(item, :public)} could not be " <>
+        "Media #{item.id}: its new copy in #{Storage.describe(item, copy)} could not be " <>
           "read back, so its audience was not changed: #{inspect(reason)}"
       )
 
-      {:error, "its public copy could not be read back"}
+      {:error, "its #{copy} copy could not be read back"}
     end
   end
-
-  defp confirm_copy(_item, _key, _tmp, _to_private), do: :ok
 
   # Notes that the store is about to be given a copy under `key`, from when on
   # there may be one, whatever the store answers. In the process, which runs

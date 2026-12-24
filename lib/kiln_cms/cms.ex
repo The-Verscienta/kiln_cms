@@ -688,6 +688,19 @@ defmodule KilnCMS.CMS do
       define :purge_quarantined_media_item, action: :purge_quarantined
     end
 
+    # Which volume or bucket the media files are in (#4021, #4024):
+    # system-only, no API surface.
+    resource KilnCMS.CMS.StorageMarker do
+      define :get_storage_marker,
+        action: :for_store,
+        args: [:store, :copy],
+        not_found_error?: false
+
+      define :establish_storage_marker, action: :establish, args: [:store, :copy, :marker]
+      define :record_storage_marker, action: :record, args: [:store, :copy, :marker]
+      define :forget_storage_marker, action: :forget
+    end
+
     # Cached on-the-fly transforms (`KilnCMS.Media.Derivatives`) — system-only,
     # no API surface.
     resource KilnCMS.CMS.MediaDerivative do
