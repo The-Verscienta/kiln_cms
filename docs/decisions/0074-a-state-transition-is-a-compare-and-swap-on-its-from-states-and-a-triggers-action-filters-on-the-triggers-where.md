@@ -21,6 +21,12 @@
   #2746 in v1.11.0
   ([scheduled content](../changelog/v1.11.0.md#scheduled-content-on-the-row)).
   This record adds no behavior.
+- **Amended** — 2026-12-24
+  ([#3132](https://github.com/The-Verscienta/kiln_cms/issues/3132)): the
+  nightly purge and the untitled sweep run actions of their own, so the
+  trigger half of the rule now holds for every trigger on
+  `KilnCMS.CMS.Content`, and a test enforces it. The description of AshOban's
+  worker is updated to 0.10.3.
 
 ## The problem
 
@@ -92,6 +98,12 @@ again when the worker re-reads the record to run the action
 compliance checks before its write can take a long time. A change in that
 window is not seen by the read.
 
+AshOban 0.10.3 reads the record once more inside the action's transaction,
+`FOR UPDATE`, through the same read action, but by primary key only: without
+the trigger's `where` (`get_and_lock` in `define_schedulers.ex`). That catches
+a record the read action itself no longer returns, such as a trashed one. It
+does not catch one that merely stopped matching the `where`.
+
 So the action carries the same predicate as the trigger, and the trigger and
 the action are written to agree: `:go_live` and `:start_scheduled` on
 `ContentRelease` (`state == :scheduled and not is_nil(scheduled_at) and
@@ -113,7 +125,7 @@ applies": an `Ash.Error.Invalid` whose `errors` list is a single
 `AshOban.Errors.TriggerNoLongerApplies`, or a read that returns nothing). It
 returns `{:cancel, :trigger_no_longer_applies}`, so the job is canceled, not
 retried and not raised (`deps/ash_oban`, its scheduler transformer (`define_schedulers.ex`),
-version 0.8.14 here). That is the answer wanted for a scheduled action:
+version 0.10.3 here). That is the answer wanted for a scheduled action:
 somebody decided differently, and re-running the job would undo their
 decision. Nothing fires on a canceled job, because the side effects of these
 actions (webhooks, artifacts, embedding, subscriber mail) are changes that
@@ -129,7 +141,7 @@ Two consequences for whoever writes the action:
 All of the above is AshOban's path for an action with
 `require_atomic? false`, as every action named above has. For a trigger
 update action whose `require_atomic?` is true (Ash's default when the action
-does not set it), its worker (`deps/ash_oban` 0.8.14) runs the action as a
+does not set it), its worker (`deps/ash_oban` 0.10.3) runs the action as a
 bulk update over a query for the row's primary key, the trigger's `where`
 included, so a row that stopped matching is a zero-row `UPDATE`: the job
 completes, having written nothing, and no `StaleRecord` is raised. The filter
@@ -174,13 +186,18 @@ returns are error and message modules, helper modules and comments:
   `:archive_scheduled`, `:archive`, `:unarchive` and
   `:restore_imported_state` (the ten in the `transitions` block), plus `:autosave`, which is not a transition but
   refuses a published row by the same filter. The triggers' filters match
-  their `where` as above. `:purge_trashed`'s `:purge` filters on the row
-  still being trashed (`not is_nil(archived_at)`), which is the mirror of
-  `:restore`, but not on the retention window the trigger's `where` names.
-  `:sweep_untitled`'s `:destroy` filters on `archived_at` being nil, not on
-  the draft/untitled/idle predicate the trigger's `where` names. Neither is a
-  state transition, so neither is changed here, but both are the trigger
-  half of the rule not holding. See the gap below.
+  their `where` as above. **The two triggers that delete hold since
+  [#3132](https://github.com/The-Verscienta/kiln_cms/issues/3132).** When this
+  record was written `:purge_trashed` ran `:purge`, which checks only that the
+  row is still trashed, so a record restored and trashed again as the job ran
+  was deleted for good with a new retention window ahead of it.
+  `:sweep_untitled` ran `:destroy`, which takes any live row, so a draft
+  edited or published as the job ran was trashed. Neither `where` could go on
+  the shared action: "Empty trash" ignores the window on purpose, and people
+  trash drafts that have titles. Each trigger now runs its own action,
+  `:purge_expired` and `:sweep_untitled`, with the shared action's changes and
+  the trigger's `where` as a filter. The macro writes each of the two
+  predicates once and puts it in both places.
 - **`KilnCMS.CMS.ContentRelease`**. Holds. Every transition, and `:destroy`,
   filters on its from-states (#2745), including the system actions
   `:mark_published`, `:mark_failed`, `:reopen`, `:start_rollback`,
@@ -236,7 +253,9 @@ returns are error and message modules, helper modules and comments:
   filter state the same from-states in two places, and a trigger's `where`
   and its action's filter in two more. Nothing here derives one from the
   other, and a hand-written copy can drift. Comments on the actions name the
-  other half.
+  other half. On the content types a trigger's copy cannot drift unnoticed:
+  `test/kiln_cms/cms/trigger_action_filter_test.exs` (#3132) fails unless
+  every trigger's action carries a filter equal to the trigger's `where`.
 - **`StaleRecord` does not say what the row is now.** It carries only the
   resource, so a caller that wants the current state must re-read, which the
   LiveViews do.
@@ -244,11 +263,5 @@ returns are error and message modules, helper modules and comments:
   `test/kiln_cms/state_transition_filter_test.exs` (#3122) fails when a
   transition action has no filter change. It cannot tell a filter that
   matches the `transitions` block from a wrong one; review does that.
-- **The trigger half is not met everywhere.** `:purge` and `:destroy` on
-  `KilnCMS.CMS.Content` filter on the row's trash state, not on the whole
-  trigger `where`, as above.
-
-## Follow-ups
-
-- Whether the two non-transition trigger actions above should filter on the
-  whole `where`: [#3132](https://github.com/The-Verscienta/kiln_cms/issues/3132).
+- **The trigger half is enforced on the content types only.** Triggers on
+  other resources are not walked by that test.

@@ -29,7 +29,7 @@ defmodule KilnCMS.Firing.PointInTime do
   alias KilnCMS.Firing.Engine
 
   @publish_actions [:publish, :publish_scheduled]
-  # Archive and soft-delete (:destroy, AshArchival) leave the published state
+  # Archive and soft-delete (`@trash_actions`, AshArchival) leave the published state
   # too — a removed document must stop appearing in the historical index from
   # that moment. (Hard purges are filtered at entry time: their version rows
   # survive, but re-exposing deliberately erased content would be a privacy
@@ -37,7 +37,11 @@ defmodule KilnCMS.Firing.PointInTime do
   # `:archive_scheduled` (an embargo end whose expiry action is `:archive`)
   # withdraws exactly as `:archive` does; leaving it out served the last publish
   # as live from the moment the document was taken down (#1928).
-  @unpublish_actions [:unpublish, :unpublish_scheduled, :archive, :archive_scheduled, :destroy]
+  # The soft deletes: a person's, and the nightly sweep of untitled drafts
+  # (#3132), which writes its own action name onto the version row.
+  @trash_actions [:destroy, :sweep_untitled]
+  @unpublish_actions [:unpublish, :unpublish_scheduled, :archive, :archive_scheduled] ++
+                       @trash_actions
   @state_actions @publish_actions ++ @unpublish_actions
 
   @doc """
@@ -51,6 +55,11 @@ defmodule KilnCMS.Firing.PointInTime do
   @doc "The version actions that take a document off the delivery path."
   @spec withdraw_actions() :: [atom()]
   def withdraw_actions, do: @unpublish_actions
+
+  @doc "The withdraw actions that put a document in the trash, where `:restore` finds it."
+  @spec trash_actions() :: [atom()]
+  def trash_actions, do: @trash_actions
+
   # The one audience an anonymous reader holds, as stored: the `audience`
   # column is text, and a version's `changes` map carries it as a string.
   @anonymous_audience "public"

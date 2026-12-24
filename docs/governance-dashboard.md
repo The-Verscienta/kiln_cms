@@ -19,8 +19,8 @@ history (#338) together per content item. Admin-only.
   - **What readers saw** ([#1928](https://github.com/The-Verscienta/kiln_cms/issues/1928))
     — one row per publish or withdrawal (`publish`, `publish_scheduled`,
     `unpublish`, `unpublish_scheduled`, `archive`, `archive_scheduled`,
-    `destroy`, and a `restore` of a document that was live when it was
-    trashed), newest first. Times are UTC. Each row carries:
+    `destroy`, `sweep_untitled`, and a `restore` of a document that was live
+    when it was trashed), newest first. Times are UTC. Each row carries:
     - **Approver** — the admin on the write. A scheduled transition runs as
       the scheduler, so its approver is whoever last set the schedule it ran
       on (`scheduled_at`, or `unpublish_at` for an embargo end).

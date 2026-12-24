@@ -404,8 +404,8 @@ from the restored document.
 - `KilnCMS.CMS.Changes.BroadcastContentLifecycle` announces
   `{:content_lifecycle, event, id}`, with `event` one of `:trashed`, `:purged`
   or `:restored`, on `KilnCMS.Collab.topic(kind, id)` (#2529). It is attached
-  to the `:destroy`, `:purge` and `:restore` actions of every resource built
-  with `use KilnCMS.CMS.Content`, so every surface that runs those actions
+  to the `:destroy`, `:sweep_untitled`, `:purge`, `:purge_expired` and
+  `:restore` actions of every resource built with `use KilnCMS.CMS.Content`, so every surface that runs those actions
   sends it, once per record, bulk paths included. `kind` is
   `KilnCMS.Firing.Engine.public_type/1`: the compiled type's name (`"page"`),
   or a dynamic entry's type definition name, archived types included. It is
@@ -496,6 +496,22 @@ from the restored document.
   `storage_key` as well as the public deletes; record the key before the
   purge. Only call it for such an item: a store with no private bucket, or an
   image backend, refuses it.
+- The two nightly jobs run actions of their own (#3132,
+  [ADR 0074](decisions/0074-a-state-transition-is-a-compare-and-swap-on-its-from-states-and-a-triggers-action-filters-on-the-triggers-where.md)),
+  which do what the shared ones do but write only while the row still matches
+  the job's condition:
+
+  | Job | Action | Takes a row only while |
+  |-----|--------|------------------------|
+  | `purge_trashed` | `:purge_expired` (`CMS.purge_expired_page` and the like) | it has been in the trash for the whole retention window |
+  | `sweep_untitled` | `:sweep_untitled` (`CMS.sweep_untitled_page` and the like) | it is a live draft titled `Untitled …`, with no blocks and no edit for 7 days (`config :kiln_cms, :drafts, untitled_sweep_days: 7`, compile-time) |
+
+  A record restored and trashed again, edited or published after the job read
+  it is left alone, and the job ends as canceled. A direct call on any other
+  row fails with a `StaleRecord` and changes nothing. Use `:purge` and
+  `:destroy` in your own code. No API key may run the two actions, whatever its
+  scope, and no API routes them. In version history a swept draft's action is
+  `sweep_untitled`, not `destroy`; its action type is still `destroy`.
 - `KilnCMS.CMS.MediaItem`'s `:restore` (`CMS.restore_media_item`) takes only
   a row that is still trashed (#2611), like content's. A struct loaded while
   the item was in the trash gets the same `StaleRecord` once someone has
