@@ -151,8 +151,14 @@ defmodule KilnCMS.Test.AgeStub do
 
   defp log_line(_name, nil), do: ":"
 
-  defp log_line(name, log),
-    do: ~s({ printf '#{name}'; printf '|%s' "$@"; echo; } >> '#{log}')
+  # Built first, then appended with one write: the scripts run two of these at
+  # once, and a line written in pieces mixes with the other's (#3974).
+  defp log_line(name, log) do
+    """
+    log_line="$(printf '#{name}'; printf '|%s' "$@")"
+    printf '%s\\n' "$log_line" >> '#{log}'\
+    """
+  end
 
   defp age_script(log) do
     ~S"""
