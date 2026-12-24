@@ -289,6 +289,9 @@ Every summary line below that was shortened links to its own entry there.
 - **`POST /api/security/plugin-health/check` answers `503` when the server couldn't start a check.**
   It used to say a check was running.
   ([#3863](https://github.com/The-Verscienta/kiln_cms/issues/3863) · [long form](docs/changelog/unreleased.md#plugin-check-busy))
+- **Workflow and task mail for a site other than the default one links to that site's console.**
+  Its links opened the default site's console, where the document isn't. The default site's links are unchanged.
+  ([long form](docs/changelog/unreleased.md#site-mail-links))
 
 ## [1.18.1] - 2026-12-23
 

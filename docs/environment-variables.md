@@ -570,7 +570,7 @@ digest.
 
 - **`full`**: the document's title (in the subject too), the name of whoever
   acted, the start of the comment or the task's note, and a link to the
-  document. In English.
+  document on its site's own host. In English.
 - **`minimal`**: the subject "New notification in Kiln" and a link to the
   reader's inbox, the same for every event. The digest says "You have open
   tasks in Kiln" and links to the task list. In the installation's default

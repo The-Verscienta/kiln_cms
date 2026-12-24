@@ -169,28 +169,32 @@ defmodule KilnCMS.Notifications.TaskMailWorker do
   defp deliver_assigned(args, task, user, %Oban.Job{id: id}) do
     tenant = args["org_id"]
 
-    %{
-      "to" => to_string(user.email),
-      "task_id" => task.id,
-      "content_type" => task.content_type,
-      "content_id" => task.content_id,
-      "block_id" => task.block_id,
-      "org_id" => tenant,
-      "due_on" => task.due_on && Date.to_iso8601(task.due_on),
-      "note" => task.note,
-      "actor_name" => Notifications.actor_name_now(args["actor_id"])
-    }
-    |> build_assigned_email()
-    |> Mail.ensure_message_id("task-#{id}")
-    # Through the site's own relay when it has one (#1322).
-    |> Mail.deliver_for_worker(org_id: tenant)
+    with {:ok, org} <- MailContents.site(tenant) do
+      %{
+        "to" => to_string(user.email),
+        "task_id" => task.id,
+        "content_type" => task.content_type,
+        "content_id" => task.content_id,
+        "block_id" => task.block_id,
+        "org_id" => tenant,
+        "due_on" => task.due_on && Date.to_iso8601(task.due_on),
+        "note" => task.note,
+        "actor_name" => Notifications.actor_name_now(args["actor_id"])
+      }
+      |> build_assigned_email(org)
+      |> Mail.ensure_message_id("task-#{id}")
+      # Through the site's own relay when it has one (#1322).
+      |> Mail.deliver_for_worker(org_id: tenant)
+    end
   end
 
   defp deliver_digest(args, %Oban.Job{id: id}) do
-    args
-    |> build_digest_email()
-    |> Mail.ensure_message_id("task-digest-#{id}")
-    |> Mail.deliver_for_worker(org_id: args["org_id"])
+    with {:ok, org} <- MailContents.site(args["org_id"]) do
+      args
+      |> build_digest_email(org)
+      |> Mail.ensure_message_id("task-digest-#{id}")
+      |> Mail.deliver_for_worker(org_id: args["org_id"])
+    end
   end
 
   # The task as it is now, read as the notifier's system actor, which
@@ -290,12 +294,13 @@ defmodule KilnCMS.Notifications.TaskMailWorker do
   @impl Oban.Worker
   def timeout(_job), do: Mail.attempt_timeout()
 
-  defp build_assigned_email(args) do
+  defp build_assigned_email(args, org) do
     title = content_title(args["content_type"], args["content_id"], args["org_id"])
     block_id = args["block_id"]
 
-    url =
-      editor_url(args["content_type"], args["content_id"], block_id)
+    # `?comment=<block_id>` is the editor's landing param (the shared preview's
+    # pins use it), so a block task's email opens the same drawer a pin does.
+    url = Link.editor_url(args["content_type"], args["content_id"], block_id, org)
 
     body = """
     <p>#{h(actor_display(args["actor_name"]))} assigned you a task on <strong>#{h(title)}</strong>.</p>
@@ -349,13 +354,13 @@ defmodule KilnCMS.Notifications.TaskMailWorker do
     _unknown_type -> ""
   end
 
-  defp build_digest_email(args) do
+  defp build_digest_email(args, org) do
     items = args["items"] || []
 
     rows =
       Enum.map_join(items, "\n", fn item ->
         title = content_title(item["content_type"], item["content_id"], args["org_id"])
-        url = editor_url(item["content_type"], item["content_id"])
+        url = Link.editor_url(item["content_type"], item["content_id"], nil, org)
         status = if overdue?(item["due_on"]), do: "overdue", else: "due soon"
 
         """
@@ -370,7 +375,7 @@ defmodule KilnCMS.Notifications.TaskMailWorker do
     <ul>
     #{rows}
     </ul>
-    <p><a href="#{url(~p"/editor/tasks")}">View your tasks</a>.</p>
+    <p><a href="#{Link.site_url(~p"/editor/tasks", org)}">View your tasks</a>.</p>
     """
 
     new()
@@ -441,11 +446,4 @@ defmodule KilnCMS.Notifications.TaskMailWorker do
   # WorkflowMailWorker.plain/1: an editor-supplied title reaching subject/2
   # unescaped is a header-injection risk, see #468).
   defp plain(value), do: value |> to_string() |> String.replace(~r/[\r\n]+/, " ")
-
-  # `?comment=<block_id>` is the editor's existing landing param (the shared
-  # preview's pins already use it), so a block task's email opens the same
-  # drawer a pin does rather than needing a second deep-link vocabulary. Owned
-  # by `KilnCMS.Notifications.Link` since #1320, so this email, the workflow
-  # email and the in-app inbox row all resolve to the same URL.
-  defp editor_url(kind, id, block_id \\ nil), do: Link.editor_url(kind, id, block_id)
 end

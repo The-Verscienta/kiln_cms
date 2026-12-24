@@ -469,3 +469,11 @@ carries the reasoning.
 
 - **`POST /api/security/plugin-health/check` answers `503` when the server couldn't start a check (#3863).** With no free background task it answered `202` `in_flight`, and a monitor polled for a check that never ran. It now answers `temporarily_unavailable` with `retry-after: 5`, and the attempt doesn't use up the once-a-minute limit.
 
+<a id="site-mail-links"></a>
+
+- **Workflow and task mail for a site other than the default one links to that site's console.** The console shows the site its host belongs to, but every link in this mail used the installation's main address. On an installation with several sites, a review request, a published or changes-requested notice, a comment, a mention, a task assignment or a task digest from a second site opened the default site's console, where the document isn't.
+  - **Where the links go now.** To the site's own domain, or `<slug>.<base host>` if it has none. With `KILN_CONSOLE_HOST` set, to the site's console host, `<slug>.<console host>`. Invitations already link this way. Someone signed in only on the main address has to sign in on the site's host.
+  - **The default site's links are unchanged,** and so is minimal mail, which already linked to the site's own host.
+  - **When it applies.** The link is built when a mail is sent, so queued and retrying mail gets the right one. If the site can't be read then, the job fails and is retried. Mail already sent keeps its old link.
+  - **For developers.** `KilnCMS.Notifications.Link.editor_url` now takes the organization as its fourth argument, `nil` for the default site, and the two- and three-argument forms are gone. `Link.site_url/2` builds the URL of any console path on a site's console.
+  - No migration, no setting.
