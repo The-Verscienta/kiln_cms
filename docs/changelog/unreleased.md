@@ -371,7 +371,7 @@ carries the reasoning.
 
 <a id="plugins-doctor-deadlines"></a>
 
-- **`mix kiln.plugins.doctor` reports a plugin callback that blocks or crashes instead of hanging (#3854).** Every manifest callback gets one second, all at once: `my_plugin: blocks/0 did not answer within 1000 ms`. Each block, field type, image backend, backup destination and verification provider is checked on its own within five seconds, and the line names the module and the step. The other checks still run. The task compiles the project first, and a plugin that blocks during compilation still hangs `mix compile`.
+- **`mix kiln.plugins.doctor` reports a plugin callback that blocks or crashes instead of hanging (#3854).** Every manifest callback gets one second, all at once: `my_plugin: blocks/0 did not answer within 1000 ms`. Each block, field type, image backend, backup destination and verification provider is checked on its own within five seconds, and the line names the module and the step. The other plugins and modules are still checked. A callback the core needs that a hand-written `@behaviour Kiln.Plugin` leaves out is a line too. The task compiles the project first, and a plugin that blocks during compilation still hangs `mix compile`.
 
 <a id="plugin-check-busy"></a>
 
