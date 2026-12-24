@@ -1347,6 +1347,14 @@ defmodule KilnCMSWeb.CoreComponents do
     end
   end
 
+  @invalid_field_errors [
+    Ash.Error.Changes.InvalidAttribute,
+    Ash.Error.Changes.InvalidArgument,
+    Ash.Error.Action.InvalidArgument,
+    Ash.Error.Query.InvalidArgument
+  ]
+  @required_errors [Ash.Error.Changes.Required, Ash.Error.Query.Required]
+
   @doc """
   One sentence for an Ash write error, for a settings page's flash (#1080).
 
@@ -1372,6 +1380,13 @@ defmodule KilnCMSWeb.CoreComponents do
   A validation that translated its own message (with `gettext` in the admin's
   locale) passes through unchanged.
 
+  An `InvalidArgument` is rendered the same way, and a `Required` as
+  `"<Label>: is required."` (#3865), so neither shows Ash's English sentence,
+  the raw field name or the refused value. A validation that several fields are
+  all present says so of each of them. An error of these types without a
+  message says "is invalid". The label and message are joined by a translated
+  string, since French puts a space before the colon.
+
   Options:
 
     * `:forbidden` — the sentence for `%Ash.Error.Forbidden{}` (the caller
@@ -1379,8 +1394,8 @@ defmodule KilnCMSWeb.CoreComponents do
     * `:fallback` — the sentence when the error class carries no message at
       all. Defaults to a generic "could not be saved".
     * `:labels` — a map of attribute to its translated label, as the page
-      shows it (`%{script_src: gettext("Script sources")}`), for an
-      `InvalidAttribute`'s subject. An attribute not in it is humanised;
+      shows it (`%{script_src: gettext("Script sources")}`), for the subject
+      of a refused attribute or argument. An attribute not in it is humanised;
       one mapped to `false` gets no subject, for a message that is already a
       whole sentence (a publish gate's, on `:state`).
   """
@@ -1408,19 +1423,41 @@ defmodule KilnCMSWeb.CoreComponents do
     end
   end
 
-  # An attribute's refusal: "<Label>: <its own message>.", without Ash's
-  # English "Invalid value provided for <field>:" or "Value: …" (#3859).
-  defp error_text(%Ash.Error.Changes.InvalidAttribute{message: message} = error, labels)
-       when is_binary(message) and message != "" do
-    text = translated_with(message, error_vars(error))
+  # A refused attribute or argument: "<Label>: <its own message>.", without
+  # Ash's English "Invalid value provided for <field>:" or the value it prints
+  # after it, which for an argument may be a password (#3859, #3865).
+  defp error_text(%struct{} = error, labels) when struct in @invalid_field_errors do
+    message =
+      if is_binary(error.message) and error.message != "",
+        do: error.message,
+        else: "is invalid"
 
-    case field_label(error.field, labels) do
-      nil -> text |> capitalized() |> with_period()
-      label -> with_period(label <> ": " <> text)
-    end
+    labelled(error.field, translated_with(message, error_vars(error)), labels)
+  end
+
+  # Ash's own sentence is "attribute <field> is required", in English.
+  defp error_text(%struct{} = error, labels) when struct in @required_errors,
+    do: labelled(error.field, translated_with("is required", []), labels)
+
+  # `validate present([:host, :from_email])` with one of them blank: Ash's
+  # sentence is "host, from_email: exactly 2 of host,from_email must be
+  # present". Every one of them is required, so each is said by its label.
+  defp error_text(%Ash.Error.Changes.InvalidChanges{fields: [_ | _] = fields} = error, labels) do
+    if Keyword.get(error_vars(error), :exactly) == length(fields),
+      do: Enum.map_join(fields, " ", &labelled(&1, translated_with("is required", []), labels)),
+      else: Exception.message(error)
   end
 
   defp error_text(error, _labels), do: Exception.message(error)
+
+  # The separator is in the translated string: French puts a space before the
+  # colon.
+  defp labelled(field, text, labels) do
+    case field_label(field, labels) do
+      nil -> text |> capitalized() |> with_period()
+      label -> with_period(gettext("%{label}: %{message}", label: label, message: text))
+    end
+  end
 
   defp field_label(nil, _labels), do: nil
 

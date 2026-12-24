@@ -197,7 +197,12 @@ defmodule KilnCMSWeb.TwoFactorPolicyLive do
             ash_error_message(error,
               forbidden:
                 gettext("You don't have permission to change this site's two-step sign-in."),
-              fallback: gettext("The two-step sign-in settings could not be saved.")
+              fallback: gettext("The two-step sign-in settings could not be saved."),
+              labels: %{
+                required_for: gettext("Require two-step sign-in for"),
+                grace_days: gettext("Grace period"),
+                code: gettext("Code from your authenticator app")
+              }
             )
           )
         )

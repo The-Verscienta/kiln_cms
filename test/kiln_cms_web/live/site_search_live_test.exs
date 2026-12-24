@@ -154,6 +154,22 @@ defmodule KilnCMSWeb.SiteSearchLiveTest do
       assert {:ok, []} = CMS.list_site_meilisearch(tenant: org, authorize?: false)
     end
 
+    # One page per locale for #3865; the French one is Outgoing mail.
+    test "in Spanish, refused fields carry their Spanish labels (#3865)", %{
+      conn: conn,
+      org: org
+    } do
+      lv = conn |> Phoenix.ConnTest.init_test_session(%{"locale" => "es"}) |> mount_as_admin(org)
+
+      html = save(lv, %{@valid | "api_key" => ""})
+      assert html =~ "Clave de API: es obligatorio."
+      refute html =~ "Api key"
+
+      html = save(lv, %{@valid | "url" => ""})
+      assert html =~ "URL de la instancia: es obligatorio. Índice: es obligatorio."
+      refute html =~ "must be present"
+    end
+
     test "Reindex now enqueues a reindex of this site", %{conn: conn, org: org} do
       lv = mount_as_admin(conn, org)
       save(lv, @valid)

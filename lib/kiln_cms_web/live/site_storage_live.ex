@@ -265,7 +265,17 @@ defmodule KilnCMSWeb.SiteStorageLive do
   defp error_message(error) do
     ash_error_message(error,
       forbidden: gettext("You don't have permission to change this site's object storage."),
-      fallback: gettext("Object storage could not be saved.")
+      fallback: gettext("Object storage could not be saved."),
+      labels: %{
+        enabled: gettext("Store this site's new uploads in this bucket"),
+        endpoint: gettext("Endpoint"),
+        region: gettext("Region"),
+        bucket: gettext("Bucket"),
+        private_bucket: gettext("Private bucket"),
+        public_base_url: gettext("Public URL"),
+        access_key_id: gettext("Access key ID"),
+        secret_access_key: gettext("Secret access key")
+      }
     )
   end
 
