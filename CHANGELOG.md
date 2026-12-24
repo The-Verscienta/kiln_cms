@@ -61,6 +61,12 @@ Long form: [docs/changelog/unreleased.md](docs/changelog/unreleased.md) —
 the Unreleased entries as they were written when each change merged.
 Every summary line below that was shortened links to its own entry there.
 
+### Added
+
+- **Backup setup has an Encryption step: it checks a key you made offline, or makes one and shows it once, then says what to set on each server.**
+  Recommended, not required; encryption is still turned on by the `BACKUP_ENCRYPTION_*` variables and a restart. No migration.
+  ([#3824](https://github.com/The-Verscienta/kiln_cms/issues/3824) · [long form](docs/changelog/unreleased.md#backup-setup-encryption-step))
+
 ### Fixed
 
 - **Removing a member on Team now warns that they may stay listed under Rejected on the Registrations page.**

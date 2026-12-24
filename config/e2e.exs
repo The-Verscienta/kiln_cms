@@ -182,3 +182,9 @@ config :kiln_cms, KilnCMS.Accounts.BreachedPassword, enabled: false
 # cursors as JSON, which the untyped key of a reference or media field sort
 # (`CustomFieldQuery.Relations.sort_key/2`) cannot be. Production derives its own from SECRET_KEY_BASE (runtime/prod/web.exs).
 config :ash, keyset_signing_secret: "jYej/ofZdIEHVOvfnGVSthLTDsuKYDVWMrdqTUh3Fmc"
+
+# The backup setup page offers to make a key only where this node can encrypt,
+# and CI's OpenSSL has no ML-KEM. Making and downloading one needs neither
+# (#3824): say it can, so e2e/tests/backup_setup.spec.js covers the download.
+config :kiln_cms, KilnCMSWeb.BackupSetupLive,
+  encryption_reader: fn -> %{mode: :off, key_ids: [], ml_kem?: true} end

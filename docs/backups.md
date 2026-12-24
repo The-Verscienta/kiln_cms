@@ -1060,10 +1060,11 @@ While the setup page wouldn't yet say the backups are protected (a part of
 this server isn't on a schedule, there is no off-site destination, or the
 one there is hasn't passed its Test), the quiet line also links to it:
 **Finish setting up backups →** (see [Set up backups](#set-up-backups)).
-**Not now** on the off-site step isn't remembered, so a server that keeps
-its backups on this machine only keeps the link. If the check takes more
-than 5 seconds (it reads the backup directory again, as the setup page
-does) or fails, the line shows without the link (#3847).
+Encryption being off doesn't bring the link back: it is recommended, not
+part of being protected. **Not now** on the off-site step isn't remembered,
+so a server that keeps its backups on this machine only keeps the link. If
+the check takes more than 5 seconds (it reads the backup directory again, as
+the setup page does) or fails, the line shows without the link (#3847).
 
 Like the strips, the facts and the quiet line are for platform admins only.
 They give counts and times, never a destination's name, its rclone remote or
@@ -1075,11 +1076,13 @@ shares an origin with the sites
 
 The setup page (`/editor/backups/setup`, part of #2231) takes a new
 deployment from "nothing is backed up" to a scheduled, off-site, verified
-backup in four steps: **Schedule**, **Off-site copy**, **Test** and **First
-backup**. Each step is a shortcut to what the Backups tabs already do, so
-everything it sets up can be changed there afterwards. Like the rest of the
-Backups pages it is for platform admins only; anyone else is sent to the
-access-denied page.
+backup in five steps: **Schedule**, **Off-site copy**, **Test**,
+**Encryption** and **First backup**. All but **Encryption** are shortcuts to
+what the Backups tabs already do, so everything they set up can be changed
+there afterwards. **Encryption** (#3824) is recommended, not required: it
+helps you make a key and says which environment variable to set. Like the
+rest of the Backups pages it is for platform admins only; anyone else is
+sent to the access-denied page.
 
 **Where to find it.** The page is not a tab. Three places link to it:
 
@@ -1101,23 +1104,24 @@ after setup is done.
 **Nothing about setup is stored.** Each time the page opens, and after each
 thing you do on it, it works out every step's state from the server: the
 schedules, the destinations and their last Test, whether
-`BACKUP_RCLONE_REMOTE` is set, and the backups on record (the same status
-the Backups tab reads). A reload, a restart or another admin sees the same
-steps. The only choices it keeps are in the address: `?step=<step>` (which
-step's panel is open) and `?offsite=later` (**Not now** on the off-site
+`BACKUP_RCLONE_REMOTE` is set, whether this node encrypts its backups, and
+the backups on record (the same status the Backups tab reads). A reload, a
+restart or another admin sees the same steps. The only choices it keeps are
+in the address: `?step=<step>` (which step's panel is open) and `?offsite=later` (**Not now** on the off-site
 step). **Skip setup** goes to the Backups tab, which keeps its banner until
 there is a schedule or a recent backup.
 
 **Before you start:** a platform admin account, and `KILN_CONSOLE_HOST` set or
 a single organization (otherwise the presets, adding and testing
-destinations and **Back up now** are off; see
+destinations, generating a backup key and **Back up now** are off; see
 [While the console shares an origin](#while-the-console-shares-an-origin)).
 
 1. On **Backups**, click **Set up backups**. The page is headed **Set up
-   backups**. Under the heading, a row of the four steps shows each one as
-   **Done**, **Next**, **To do** or **Skipped**, and a line above it reads
-   "Step 1 of 4: Schedule" (the first step not done). The panel below is the
-   current step's; click any step to look at its panel instead.
+   backups**. Under the heading, a row of the five steps shows each one as
+   **Done**, **Next**, **To do**, **Skipped** or, for Encryption while it is
+   off, **Recommended**. A line above it reads "Step 1 of 5: Schedule" (the
+   first step not done; Encryption is never that step). The panel below is
+   the current step's; click any step to look at its panel instead.
 2. **Schedule.** The panel reads "Nothing backs this server up on a
    schedule yet. Pick one:" and offers two presets, both in the deployment's
    default time zone (`Etc/UTC` unless
@@ -1178,7 +1182,17 @@ destinations and **Back up now** are off; see
    counts as tested without one ("BACKUP_RCLONE_REMOTE needs no test here:
    every backup is copied to it. You can test it on the Destinations
    tab.").
-5. **First backup.** Click **Back up now**. It is the Backups tab's
+5. **Encryption** (recommended). The page goes from Test straight to First
+   backup, so click **Encryption** in the row of steps to open it. Do it
+   before the first backup if you want that one encrypted: nothing
+   re-encrypts a backup later. The step makes a key and says what to set;
+   you set it on the server and restart
+   ([Make a backup key on the setup page](#make-a-backup-key-on-the-setup-page)).
+   It reads **Done** once the node serving the page runs with a key or a
+   recipient, and shows the mode and each key's short id. It can't see your
+   other nodes, and every node needs the same setting. You can leave it at
+   **Recommended**: it holds nothing up.
+6. **First backup.** Click **Back up now**. It is the Backups tab's
    **Back up now**: the same lock and queue, recorded the same way. The page
    flashes "Backup started — this page updates when it finishes." and shows
    "A backup is running. This page updates when it finishes." You can leave
@@ -1190,7 +1204,9 @@ When every step is done and the **Backups** tab shows no alarm, the page
 says "Backups are set up: on a schedule, with an off-site destination and a
 verified backup." With the off-site steps skipped it says "Backups are set
 up on this server only: scheduled and verified, but not copied off-site."
-The page never says either while the Backups tab's status is red (a
+While encryption is off, either one adds "They aren't encrypted: encrypting
+them is recommended." with a link to the **Encryption** step. The page never
+says either while the Backups tab's status is red (a
 component stale or failed, an off-site copy that failed, a destination no
 backup has reached lately, or retention skipped or stopped): it says
 "Every step is done, but the Backups tab reports a problem." with **See
@@ -1198,11 +1214,13 @@ what's wrong** instead.
 
 **While the console shares an origin** (`KILN_CONSOLE_HOST` unset and more
 than one organization), the page shows the shared-origin notice ("On this
-page, the schedule presets, adding and testing destinations, and Back up now
-are off. What is already set up keeps running."). The preset, **Test** and
-**Back up now** buttons are disabled, the off-site step has no add buttons,
+page, the schedule presets, adding and testing destinations, generating a
+backup key, and Back up now are off. What is already set up keeps
+running."). The preset, **Test**, **Generate a key here** and **Back up
+now** buttons are disabled, the off-site step has no add buttons,
 and a click that gets through is refused with the same flash as the other
-Backups pages. The check is made again at each click.
+Backups pages. The check is made again at each click. **Check a
+recipient** still works: a recipient is public, and nothing is stored.
 
 **With the in-app scheduler off** (`KILN_BACKUP_SCHEDULER_CRON=false`,
 [The scheduler job](#the-scheduler-job)), a schedule can't run on this server,
@@ -7191,7 +7209,7 @@ is refused by the server then:
 * on the Schedule tab: adding, editing, pausing, resuming and deleting a
   schedule (the schedules already set keep running);
 * on the setup page: the schedule presets, adding and testing destinations,
-  and **Back up now** ([Set up backups](#set-up-backups));
+  generating a backup key, and **Back up now** ([Set up backups](#set-up-backups));
 * the [instance security log](security-events.md#the-instance-log) page and its CSV download.
 
 These are part of a wider rule: under a shared origin a platform admin's
@@ -7390,13 +7408,52 @@ There are two modes:
   `bin/backup preflight` blocks. Give them the key for one run with
   `--identity-file` ([below](#check-an-encrypted-backup-before-you-restore-it)).
 
-The recommended setup combines them: a key on the server, plus a recipient
-whose key you keep offline. Every backup goes to both, and either key
-restores it.
+Which to choose depends on what matters most:
+
+| Priority | Set on the server | What you give up |
+|---|---|---|
+| **Maximum security (recommended)** | Only the public recipient of a key you keep offline (recipient mode) | The server can't check what is inside its own backups, or restore them, without the offline key. |
+| **Operational simplicity** | A key, plus the public recipient of a second, offline key (key mode). Every backup goes to both, and either key restores it. | Whoever takes over the server can read every backup encrypted to its key, old ones included. |
+
+Kiln recommends the first, and the setup page leads with it. That is Kiln's
+own design decision, security before convenience
+([ADR 0112](decisions/0112-backups-are-encrypted-as-age-files-to-post-quantum-recipients-and-only-the-ml-kem-key-expansion-is-kilns-own-code.md),
+decision 3).
+
+**What it costs is verification.** With only the public recipient, the server
+still checks a dump with `pg_restore --list` before it encrypts it, and
+`bin/backup verify` still checks the encrypted files' checksums. Neither
+shows that a finished backup decrypts, or that you hold the right key. Only
+a check with the offline key does, and nothing on the server reminds you to
+run one. If you won't do that regularly, a key on the server may suit you
+better.
+
+With the public recipient only, also:
+
+- **Keep a second copy of the offline key,** in another secure place. It is
+  the only key that opens these backups.
+- **Keep an off-site copy the server can't delete.** Encryption hides a
+  backup's contents; it doesn't stop a compromised server deleting the
+  copies it can reach. Use storage with versioning or a retention lock, and
+  control who can delete there separately from the server.
+- **Check backups on a separate machine** that has the offline key, not on
+  the server: `scripts/restore.sh` with `RESTORE_IDENTITY_FILE` restores one
+  there ([Restoring an encrypted backup](#restoring-an-encrypted-backup)).
+  Do it regularly, as the [restore drill](#restore-drill-quarterly).
+
+Neither choice protects live data on a compromised server, or the backups it
+makes from then on: it could write them wrongly, or not at all.
 
 A backup goes to at most 16 keys: the recipients given, each counted once,
 plus the server key's own in key mode. More stops the boot (and
 `scripts/backup.sh`), since a backup records at most 16 key ids.
+
+To start, a platform admin can open the **Encryption** step of the setup page
+(`/editor/backups/setup?step=encryption`), which makes or checks a key and
+shows the lines to set
+([below](#make-a-backup-key-on-the-setup-page)). Encryption itself is set
+only through the environment variables: the page stores nothing. Without the
+page, follow [Turn encryption on](#turn-encryption-on).
 
 <a id="before-you-turn-encryption-on"></a>
 
@@ -7433,6 +7490,71 @@ plus the server key's own in key mode. More stops the boot (and
   with a **Back up now**. Before migrations, encrypting counts against the
   same `BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES` as the dump.
 
+<a id="make-a-backup-key-on-the-setup-page"></a>
+
+#### Make a backup key on the setup page
+
+Starting point: you are a platform admin, you can set environment variables
+on every node, and you have read
+[Before you turn encryption on](#before-you-turn-encryption-on).
+
+1. Open `/editor/backups/setup?step=encryption`. The **Set up backups**
+   button on the Backups tab leads to the same page, but shows only while
+   nothing is backed up; there, click the **Encryption** step.
+2. Make a key, in one of two ways:
+   - **Generate the key offline (recommended).** On a machine that never
+     touches the server, with `age` 1.3 or later:
+
+     ```sh
+     age-keygen -pq -o backup.key
+     ```
+
+     It prints `Public key: age1pq1…`. Keep `backup.key` there, and paste
+     only the `age1pq1…` part, the recipient, into **Check a recipient**.
+     The secret never reaches the server.
+   - **Generate a key here.** The key goes through the server's memory and
+     your browser, so a server already compromised at that moment could
+     keep a copy. Click **Download the key file** (it saves
+     `kiln-backup-<short id>.key`, the file `age-keygen -pq` would write) or
+     **Copy**. Kiln doesn't keep the key and can't show it again: reloading,
+     leaving the page or losing the connection before you continue loses it.
+     Move the file somewhere safe, away from this server, and clear what is
+     left in your Downloads folder and clipboard. Tick **I saved the key
+     somewhere other than this server** and click **Continue**. The key
+     leaves the page; its recipient stays.
+3. **Next: set it on every node** appears, with the key's short id, the
+   recipient and the lines to set. For recipient mode, save the recipient in
+   a file on every node and set:
+
+   ```sh
+   BACKUP_ENCRYPTION_RECIPIENT_FILE=/etc/kiln/backup.recipient
+   ```
+
+   A recipient is about 1,950 characters, so a file is easier than
+   `BACKUP_ENCRYPTION_RECIPIENT`. Set one of the two, never both: with both,
+   the server doesn't start. For key mode, or both modes together, follow
+   steps 2 and 3 of [Turn encryption on](#turn-encryption-on).
+4. Set the same variable on cron's line if cron runs `scripts/backup.sh`.
+   Those backups stay plaintext without it, whatever the app does.
+5. Restart every node and open the step again. It reads **Done**, with the
+   key's short id. Then check a backup, as in steps 6 and 7 of
+   [Turn encryption on](#turn-encryption-on).
+
+With encryption already on, the same step makes the new key for a rotation
+(**Generate a new key (rotation)**), and its instructions follow the mode the
+node is in
+([Change a backup encryption key](#change-a-backup-encryption-key)).
+
+| Message | Meaning |
+|---|---|
+| "This server's OpenSSL has no ML-KEM-768, so it can't encrypt backups: …" | A key or recipient set here would stop the node booting, so the page offers no **Generate a key here**. **Check a recipient** still checks one, and says not to set it yet. Run a release built against OpenSSL 3.5 or later. |
+| "Tick the box once the key is saved somewhere other than this server." | **Continue** was clicked without the tick. The key is still shown. Generating again shows a different key, with its own box to tick. |
+| "That is a secret key, not a recipient. …" | An `AGE-SECRET-KEY-…` was pasted into **Check a recipient**. The page doesn't show or keep it, but it has reached the server: make a new key and don't use that one. |
+| "That isn't a post-quantum recipient: it should start with age1pq1." | A classical `age1…` recipient, made without `-pq`. |
+| "That recipient has the wrong length: it may be cut short.", or "That isn't a recipient: check it was copied whole, from age1pq1 to the end." | Part of it is missing or mistyped. Copy it again. |
+| "Paste one recipient at a time." | The box checks one. The variable itself takes several. |
+| "Your browser did not allow copying. The text is selected: …" | The browser refused the clipboard. Press Ctrl+C (⌘C on a Mac), or download the file. |
+
 <a id="turn-encryption-on"></a>
 
 #### Turn encryption on
@@ -7449,15 +7571,17 @@ with shell access to each server.
    ```
 
    Store `offline-backup-key.txt` the way you store other recovery secrets.
-2. For key mode, make the server's key the same way, put the file on the
-   server readable only by the user Kiln runs as, and point
-   `BACKUP_ENCRYPTION_KEY_FILE` at it, on every node. Prefer the `_FILE`
-   form to `BACKUP_ENCRYPTION_KEY`, so the key stays out of the process
-   environment.
-3. Set `BACKUP_ENCRYPTION_RECIPIENT` to the offline key's `age1pq1…`
-   recipient, on every node: in recipient mode alone, or beside the key.
+   Keep a second copy in another secure place.
+2. Save its `age1pq1…` recipient in a file on every node, and point
+   `BACKUP_ENCRYPTION_RECIPIENT_FILE` at it. For recipient mode, the
+   recommended choice, that is all the server needs.
+3. Only for key mode: make a second key the same way for the server, put the
+   file on the server readable only by the user Kiln runs as, and point
+   `BACKUP_ENCRYPTION_KEY_FILE` at it, on every node, beside the recipient.
+   Prefer the `_FILE` form to `BACKUP_ENCRYPTION_KEY`, so the key stays out
+   of the process environment.
 4. If cron runs `scripts/backup.sh`, set the same variables on its line,
-   and check that the user it runs as can read the key file. Cron's
+   and check that the user it runs as can read the files. Cron's
    backups stay plaintext without them, while the app's are encrypted:
 
    ```cron
@@ -7465,27 +7589,30 @@ with shell access to each server.
      MEDIA_DIR=/data/kiln/uploads \
      BACKUP_DIR=/var/backups/kiln \
      BACKUP_RCLONE_REMOTE=r2:kiln-backups \
-     BACKUP_ENCRYPTION_KEY_FILE=/etc/kiln/backup-key.txt \
-     BACKUP_ENCRYPTION_RECIPIENT=age1pq1… \
+     BACKUP_ENCRYPTION_RECIPIENT_FILE=/etc/kiln/backup.recipient \
      /opt/kiln_cms/scripts/backup.sh all >> /var/log/kiln-backup.log 2>&1
    ```
 
-   Its next run logs `==> Encrypting this backup with age to 2 recipient(s)`
-   before the dump.
-5. Restart every node, then open **Backups → Settings**. **Encryption key
-   (can restore)** and **Encryption recipients (encrypt only)** read
-   **Set**, with each key's short id (a public fingerprint) and the note
-   **Applied to new backups**. The page never shows a key.
+   For key mode, add `BACKUP_ENCRYPTION_KEY_FILE=…` too. Its next run logs
+   `==> Encrypting this backup with age to 1 recipient(s)` before the dump
+   (2 in key mode with an offline recipient).
+5. Restart every node, then open **Backups → Settings**. **Encryption
+   recipients (encrypt only)** reads **Set**, and in key mode **Encryption
+   key (can restore)** does too, with each key's short id (a public
+   fingerprint) and the note **Applied to new backups**. The page never
+   shows a key.
 6. On **Backups**, click **Back up now**, then **View log** on its row. The
    log's first lines include
-   `Encrypting this backup's files to 2 key(s): 3f1c0a9e5b7d2c44, 9a0b…`,
-   the short ids **Settings** shows. When it has finished, `BACKUP_DIR/db`
+   `Encrypting this backup's files to 1 key(s): 3f1c0a9e5b7d2c44`, the
+   short id **Settings** shows (two in key mode with an offline recipient). When it has finished, `BACKUP_DIR/db`
    holds `kiln-db-<stamp>.dump.age` beside `kiln-db-<stamp>.sha256`.
-7. Check that the backup decrypts:
-   `bin/backup verify <stamp>` in key mode, or with
-   `--identity-file` and the offline key
+7. Check that the backup decrypts. In recipient mode, copy it to a separate
+   machine that has the offline key and restore it there, so the key never
+   reaches the server
+   ([Restoring an encrypted backup](#restoring-an-encrypted-backup)). In key
+   mode, run `bin/backup verify <stamp>`
    ([Check an encrypted backup before you restore it](#check-an-encrypted-backup-before-you-restore-it)).
-   Each encrypted file gets an `ok decrypt` line.
+   Each encrypted file gets an `ok decrypt` line there.
 
 A backup that is already running when you change the setting keeps what it
 started with. One that stopped part way and is resumed after the change is
@@ -7508,6 +7635,9 @@ to be resumed (a resume after the change is refused).
    age-keygen -pq -o backup-key-2027.txt
    ```
 
+   The setup page's **Encryption** step can make one too
+   ([Make a backup key on the setup page](#make-a-backup-key-on-the-setup-page)).
+
 2. Store the old key with your recovery secrets if it isn't there already,
    labeled with the dates it was in use. Keep it until the last backup
    encrypted to it is gone, off-site copies included.
@@ -7515,7 +7645,9 @@ to be resumed (a resume after the change is refused).
    readable only by the user Kiln runs as, and point
    `BACKUP_ENCRYPTION_KEY_FILE` at it. Don't overwrite the old file: the app
    reads its key at boot, so until the restart it would go on encrypting to
-   the old key while the file already held the new one.
+   the old key while the file already held the new one. Adding a new recipient
+   beside the old key rotates nothing: every new backup still goes to the old
+   key as well.
 4. Change cron's line the same way. `scripts/backup.sh` reads the variable on
    every run, so its next backup uses the new key.
 5. Restart every node, then open **Backups → Settings**. **Encryption key
@@ -7539,7 +7671,9 @@ to be resumed (a resume after the change is refused).
 
 **To change an offline key,** make a new one the same way, put its
 `age1pq1…` recipient in `BACKUP_ENCRYPTION_RECIPIENT` in place of the old one
-(or beside it, for a while) on every node and in cron's line, and restart.
+on every node and in cron's line, and restart. In a routine change the old
+recipient may stay listed beside the new one for a while; if the old key may
+have leaked, remove it at once.
 The old offline key still opens the backups made while it was listed.
 
 **If a key leaked,** changing it protects new backups only. Whoever has the

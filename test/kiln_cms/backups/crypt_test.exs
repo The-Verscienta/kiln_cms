@@ -314,6 +314,61 @@ defmodule KilnCMS.Backups.CryptTest do
     end
   end
 
+  describe "generating keys (#3824)" do
+    # Not gated on ML-KEM: generation uses Kiln's own ML-KEM key generation,
+    # so it works, and is tested, on every node.
+
+    test "a generated identity round-trips through its encoded form and its file" do
+      {:ok, identity} = Crypt.generate_identity()
+      recipient = Crypt.to_recipient(identity)
+      key = Crypt.encode_identity(identity)
+
+      assert key =~ ~r/\AAGE-SECRET-KEY-PQ-1[0-9A-Z]+\z/
+      assert {:ok, parsed} = Crypt.parse_identity(key)
+      assert Crypt.to_recipient(parsed) == recipient
+
+      assert {:ok, from_file} = Crypt.parse_identity(Crypt.identity_file(identity))
+      assert Crypt.to_recipient(from_file) == recipient
+    end
+
+    test "the identity file is age-keygen's layout, its public key line the recipient" do
+      {:ok, identity} = Crypt.generate_identity()
+      recipient = identity |> Crypt.to_recipient() |> to_string()
+
+      assert [created, public_key, key, ""] =
+               identity |> Crypt.identity_file() |> String.split("\n")
+
+      assert "# created: " <> at = created
+      assert {:ok, _at, 0} = DateTime.from_iso8601(at)
+      assert public_key == "# public key: " <> recipient
+      assert String.starts_with?(recipient, "age1pq1")
+      assert {:ok, _} = Crypt.parse_recipient(recipient)
+      assert key == Crypt.encode_identity(identity)
+    end
+
+    test "two calls give different keys" do
+      {:ok, a} = Crypt.generate_identity()
+      {:ok, b} = Crypt.generate_identity()
+
+      assert Crypt.encode_identity(a) != Crypt.encode_identity(b)
+      assert Crypt.key_id(a) != Crypt.key_id(b)
+    end
+
+    test "inspect never shows the generated key" do
+      {:ok, identity} = Crypt.generate_identity()
+      key = Crypt.encode_identity(identity)
+      {:ok, "age-secret-key-pq-", seed} = Bech32.decode(key)
+
+      shown = inspect(identity, limit: :infinity, printable_limit: :infinity)
+
+      assert shown == "#KilnCMS.Backups.Crypt.Identity<redacted>"
+      refute shown =~ key
+      refute shown =~ String.downcase(key)
+      refute shown =~ inspect(seed, limit: :infinity)
+      assert inspect(identity.key) == "#KilnCMS.Backups.Crypt.XWing.PrivateKey<redacted>"
+    end
+  end
+
   describe "without ML-KEM" do
     @describetag skip: @ml_kem? && "this node has ML-KEM-768"
 
@@ -374,6 +429,27 @@ defmodule KilnCMS.Backups.CryptTest do
 
       assert :ok = Crypt.decrypt_file(Path.join(dir, "age.age"), Path.join(dir, "out2"), identity)
       assert File.read!(Path.join(dir, "out2")) == plaintext
+    end
+
+    test "age decrypts with a generated identity file (#3824)", %{tmp_dir: dir} do
+      {:ok, identity} = Crypt.generate_identity()
+      key_file = Path.join(dir, "generated.key")
+      File.write!(key_file, Crypt.identity_file(identity))
+      plaintext = :crypto.strong_rand_bytes(100_000)
+      ciphertext = encrypt(plaintext, Crypt.to_recipient(identity))
+      File.write!(Path.join(dir, "kiln.age"), ciphertext)
+
+      assert {_, 0} =
+               System.cmd(@age, [
+                 "-d",
+                 "-i",
+                 key_file,
+                 "-o",
+                 Path.join(dir, "out"),
+                 Path.join(dir, "kiln.age")
+               ])
+
+      assert File.read!(Path.join(dir, "out")) == plaintext
     end
   end
 end

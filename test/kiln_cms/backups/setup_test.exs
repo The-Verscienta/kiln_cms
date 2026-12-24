@@ -73,7 +73,13 @@ defmodule KilnCMS.Backups.SetupTest do
   describe "a server never backed up" do
     test "the schedule is the current step and the rest are to do" do
       assert states(input(%{})) ==
-               [schedule: :current, destination: :todo, test: :todo, backup: :todo]
+               [
+                 schedule: :current,
+                 destination: :todo,
+                 test: :todo,
+                 encryption: :recommended,
+                 backup: :todo
+               ]
 
       assert step(input(%{}), :schedule).reason == :none
       assert Setup.current(Setup.steps(input(%{}))) == :schedule
@@ -250,7 +256,7 @@ defmodule KilnCMS.Backups.SetupTest do
     end
 
     test "every step done and the alarm quiet is :yes" do
-      i = healthy()
+      i = healthy(%{encryption: %{mode: :recipient, key_ids: ["sha256:ab"], ml_kem?: true}})
       assert Enum.all?(Setup.steps(i), &(&1.state == :done))
       assert Setup.current(Setup.steps(i)) == nil
       assert Setup.protected(Setup.steps(i), i) == :yes
@@ -286,6 +292,57 @@ defmodule KilnCMS.Backups.SetupTest do
     test "never while a step is open" do
       i = healthy(%{env_remote?: false})
       assert Setup.protected(Setup.steps(i), i) == :no
+    end
+  end
+
+  describe "the encryption step" do
+    defp encryption(mode, ml_kem? \\ true), do: %{mode: mode, key_ids: [], ml_kem?: ml_kem?}
+
+    test "is done in key or recipient mode, the mode its reason" do
+      for mode <- [:key, :recipient] do
+        assert %{state: :done, reason: ^mode} =
+                 step(input(%{encryption: encryption(mode)}), :encryption)
+      end
+    end
+
+    test "off is recommended, never current, before the first backup" do
+      i = input(%{encryption: encryption(:off)})
+      assert %{state: :recommended, reason: :off} = step(i, :encryption)
+      assert Setup.keys() == [:schedule, :destination, :test, :encryption, :backup]
+
+      # Everything before it done: the first backup is current, not encryption.
+      healthy_but_backup =
+        input(%{
+          status: status(%{components: %{db: component(%{next_at: @now})}}),
+          env_remote?: true,
+          encryption: encryption(:off)
+        })
+
+      assert Setup.current(Setup.steps(healthy_but_backup)) == :backup
+    end
+
+    test "off on a node without ML-KEM says so" do
+      assert %{state: :recommended, reason: :no_ml_kem} =
+               step(input(%{encryption: encryption(:off, false)}), :encryption)
+    end
+
+    test "absent (a hand-built input) is off, and never raises" do
+      assert %{state: :recommended, reason: :off} = step(input(%{}), :encryption)
+    end
+
+    test "the four other steps done with encryption off is protected, with no current step" do
+      i = healthy(%{encryption: encryption(:off)})
+      steps = Setup.steps(i)
+
+      assert Enum.all?(steps, &(&1.state == :done or &1.key == :encryption))
+      assert Setup.current(steps) == nil
+      assert Setup.protected(steps, i) == :yes
+      assert Setup.protected(Setup.steps(healthy()), healthy()) == :yes
+    end
+
+    test "off-site skipped with encryption off is still :local_only" do
+      i = healthy(%{env_remote?: false, offsite_later?: true, encryption: encryption(:off)})
+      assert Setup.protected(Setup.steps(i), i) == :local_only
     end
   end
 

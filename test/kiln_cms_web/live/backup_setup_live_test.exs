@@ -4,7 +4,8 @@ defmodule KilnCMSWeb.BackupSetupLiveTest do
   admins only, at every callback; each step's state from what the server
   reads, the same after a reload; the schedule presets; the hand-off to the
   Destinations tab and "Not now"; Test; Back up now's refusals; and the
-  shared-origin refusals.
+  shared-origin refusals; and the encryption step (#3824): a key generated
+  here is shown once, never sent back, and dropped on Continue.
 
   `async: false`: the backup config, the default time zone and this page's
   status reader are VM-wide `Application` env.
@@ -19,6 +20,7 @@ defmodule KilnCMSWeb.BackupSetupLiveTest do
   import Phoenix.LiveViewTest
 
   alias KilnCMS.Backups
+  alias KilnCMS.Backups.Crypt
   alias KilnCMSWeb.BackupSetupLive
 
   @path "/editor/backups/setup"
@@ -61,7 +63,22 @@ defmodule KilnCMSWeb.BackupSetupLiveTest do
   # real.
   defp stub_status(attrs) do
     status = fake_status(attrs)
-    Application.put_env(:kiln_cms, BackupSetupLive, status_reader: fn -> status end)
+    put_live(status_reader: fn -> status end)
+  end
+
+  # This node's backup encryption, as this page sees it (`Setup.encryption/0`
+  # replaced): ML-KEM on and encryption off unless `attrs` says otherwise.
+  defp stub_encryption(attrs) do
+    encryption = Map.merge(%{mode: :off, key_ids: [], ml_kem?: true}, attrs)
+    put_live(encryption_reader: fn -> encryption end)
+  end
+
+  defp put_live(opts) do
+    Application.put_env(
+      :kiln_cms,
+      BackupSetupLive,
+      Keyword.merge(Application.get_env(:kiln_cms, BackupSetupLive, []), opts)
+    )
   end
 
   defp fake_status(attrs) do
@@ -233,7 +250,9 @@ defmodule KilnCMSWeb.BackupSetupLiveTest do
     test "every event, and nothing is written", %{sockets: sockets} do
       params = %{"preset" => "daily", "id" => Ecto.UUID.generate()}
 
-      for socket <- sockets, event <- ~w(preset cron refresh test backup_now) do
+      for socket <- sockets,
+          event <-
+            ~w(preset cron refresh test backup_now generate_key key_saved check_recipient copied) do
         assert_denied(BackupSetupLive.handle_event(event, params, socket))
       end
 
@@ -257,7 +276,7 @@ defmodule KilnCMSWeb.BackupSetupLiveTest do
     } do
       admin = platform_admin()
 
-      for event <- ~w(preset cron refresh test backup_now) do
+      for event <- ~w(preset cron refresh test backup_now generate_key) do
         lv = mount(conn, admin)
         demote(lv, admin)
 
@@ -310,7 +329,7 @@ defmodule KilnCMSWeb.BackupSetupLiveTest do
       assert state_of(lv, :test) == "todo"
       assert state_of(lv, :backup) == "todo"
       assert has_element?(lv, "#setup-panel[data-step=schedule]")
-      assert has_element?(lv, "#setup-progress", "Step 1 of 4: Schedule")
+      assert has_element?(lv, "#setup-progress", "Step 1 of 5: Schedule")
       assert has_element?(lv, "#setup-preset-daily")
       # No media directory: only the one preset.
       refute has_element?(lv, "#setup-preset-split")
@@ -620,6 +639,339 @@ defmodule KilnCMSWeb.BackupSetupLiveTest do
       assert state_of(lv, :backup) == "done"
       assert has_element?(lv, "#setup-backup [data-role=done]", "Database")
       refute has_element?(lv, "#setup-backup-now")
+    end
+  end
+
+  describe "the encryption step" do
+    @secret "AGE-SECRET-KEY"
+
+    defp encryption_lv(conn, attrs \\ %{}) do
+      stub_status(%{})
+      stub_encryption(attrs)
+      mount(conn, platform_admin(), @path <> "?step=encryption")
+    end
+
+    defp generate(lv) do
+      html = render_click(lv, "generate_key", %{})
+
+      [identity_file] =
+        Regex.run(~r/<textarea id="setup-key-text"[^>]*>([^<]*)</, html, capture: :all_but_first)
+
+      identity_file = String.trim_leading(identity_file, "\n")
+
+      [recipient] =
+        Regex.run(~r/# public key: (age1pq1[0-9a-z]+)/, identity_file, capture: :all_but_first)
+
+      {identity_file, recipient}
+    end
+
+    defp assigns(lv), do: :sys.get_state(lv.pid).socket.assigns
+
+    # config/test.exs logs warnings and up, and `capture_log`'s level can't
+    # lower that. This module is `async: false`.
+    defp debug_log(fun) do
+      Logger.configure(level: :debug)
+      ExUnit.CaptureLog.capture_log(fun)
+    after
+      Logger.configure(level: :warning)
+    end
+
+    test "off is recommended, never the current step, and explains itself", %{conn: conn} do
+      lv = encryption_lv(conn)
+
+      assert state_of(lv, :encryption) == "recommended"
+      assert has_element?(lv, "#setup-step-schedule a[aria-current=step]")
+      assert has_element?(lv, "#setup-panel[data-step=encryption]")
+      assert has_element?(lv, "#setup-encryption [data-role=reason]", "Lose that key")
+      assert has_element?(lv, "#setup-encryption-offline", "age-keygen -pq -o backup.key")
+      assert has_element?(lv, "#setup-generate-key", "Generate a key here")
+      refute has_element?(lv, "#setup-encryption-no-ml-kem")
+    end
+
+    test "Generate shows a parseable identity whose recipient and key id are shown with it",
+         %{conn: conn} do
+      lv = encryption_lv(conn)
+      {identity_file, recipient} = generate(lv)
+
+      assert {:ok, identity} = Crypt.parse_identity(identity_file)
+      assert to_string(Crypt.to_recipient(identity)) == recipient
+      short = identity |> Crypt.key_id() |> Crypt.short_key_id()
+      assert has_element?(lv, "#setup-key-reveal [data-role=key-id]", short)
+      assert has_element?(lv, "#setup-key-reveal[data-filename='kiln-backup-#{short}.key']")
+      assert has_element?(lv, "#setup-key-reveal", "It won't be shown again")
+      assert has_element?(lv, "#setup-key-reveal", "a lost connection")
+
+      # The reveal is no form field: no name, inside no form.
+      refute has_element?(lv, "form textarea#setup-key-text")
+      refute has_element?(lv, "#setup-key-text[name]")
+      # Redacted wherever the assigns are inspected.
+      assert assigns(lv).key_reveal.identity_file =~ @secret
+      everything = [limit: :infinity, printable_limit: :infinity]
+      refute inspect(assigns(lv).key_reveal, everything) =~ @secret
+      refute inspect(assigns(lv), everything) =~ @secret
+    end
+
+    test "a second Generate gives a different key", %{conn: conn} do
+      lv = encryption_lv(conn)
+      {first, first_recipient} = generate(lv)
+      {second, second_recipient} = generate(lv)
+
+      assert first != second
+      assert first_recipient != second_recipient
+    end
+
+    # The admin saved the first key only: confirming the second with the
+    # first one's tick would lose it, with every backup encrypted to it.
+    test "a tick for an earlier key never confirms the one that replaced it", %{conn: conn} do
+      lv = encryption_lv(conn)
+      generate(lv)
+      first_id = assigns(lv).key_reveal.key_id
+      first_box = "#setup-key-saved-#{Crypt.short_key_id(first_id)}"
+      assert has_element?(lv, first_box)
+
+      generate(lv)
+      second_id = assigns(lv).key_reveal.key_id
+      # A new element, so the browser can't keep the old tick.
+      refute has_element?(lv, first_box)
+      assert has_element?(lv, "#setup-key-saved-#{Crypt.short_key_id(second_id)}")
+
+      for params <- [%{"saved" => "true", "key_id" => first_id}, %{"saved" => "true"}] do
+        assert render_submit(lv, "key_saved", params) =~ "Tick the box once the key is saved"
+        assert assigns(lv).key_reveal.key_id == second_id
+      end
+
+      lv |> form("#setup-key-reveal form", %{"saved" => "true"}) |> render_submit()
+      assert assigns(lv).key_reveal == nil
+      assert assigns(lv).new_recipient.key_id == second_id
+    end
+
+    test "Continue without the box ticked is refused, and the key stays shown", %{conn: conn} do
+      lv = encryption_lv(conn)
+      generate(lv)
+
+      html = lv |> form("#setup-key-reveal form") |> render_submit()
+
+      assert html =~ "Tick the box once the key is saved"
+      assert has_element?(lv, "#setup-key-text")
+      refute has_element?(lv, "#setup-encryption-next")
+    end
+
+    test "Continue carries no secret, and drops the key from the page and the assigns",
+         %{conn: conn} do
+      lv = encryption_lv(conn)
+      test = self()
+      handler = "setup-continue-#{System.unique_integer([:positive])}"
+
+      :telemetry.attach(
+        handler,
+        [:phoenix, :live_view, :handle_event, :start],
+        fn _name, _measurements, %{event: event, params: params}, _config ->
+          send(test, {:event, event, params})
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      log =
+        debug_log(fn ->
+          {_identity_file, recipient} = generate(lv)
+
+          short =
+            recipient
+            |> Crypt.parse_recipient()
+            |> elem(1)
+            |> Crypt.key_id()
+            |> Crypt.short_key_id()
+
+          html = lv |> form("#setup-key-reveal form", %{"saved" => "true"}) |> render_submit()
+
+          assert_receive {:event, "key_saved", params}
+          assert Map.keys(params) == ["key_id", "saved"]
+          refute inspect(params) =~ @secret
+
+          refute html =~ @secret
+          refute has_element?(lv, "#setup-key-text")
+
+          assert has_element?(
+                   lv,
+                   "#setup-encryption-next[data-mode=off] [data-role=key-id]",
+                   short
+                 )
+
+          assert has_element?(lv, "#setup-new-recipient", recipient)
+
+          assigns = assigns(lv)
+          assert assigns.key_reveal == nil
+          refute :erlang.term_to_binary(assigns) =~ @secret
+        end)
+
+      # LiveView's own event log was captured, so its silence means something.
+      assert log =~ ~s(HANDLE EVENT "key_saved")
+      refute log =~ @secret
+    end
+
+    test "Generate is refused while the console shares an origin", %{conn: conn} do
+      second_org!()
+      lv = encryption_lv(conn)
+
+      assert has_element?(lv, "#setup-generate-key[disabled]")
+      assert render_click(lv, "generate_key", %{}) =~ @refused
+      refute has_element?(lv, "#setup-key-text")
+      assert assigns(lv).key_reveal == nil
+    end
+
+    test "a node without ML-KEM explains, and offers no Generate", %{conn: conn} do
+      lv = encryption_lv(conn, %{ml_kem?: false})
+
+      assert state_of(lv, :encryption) == "recommended"
+      assert has_element?(lv, "#setup-encryption-no-ml-kem", "stops it booting")
+      assert has_element?(lv, "#setup-encryption-no-ml-kem a[href$='system-requirements.md']")
+      refute has_element?(lv, "#setup-generate-key")
+
+      assert render_click(lv, "generate_key", %{}) =~ "doesn&#39;t generate keys"
+      refute has_element?(lv, "#setup-key-text")
+      # Checking a recipient needs no ML-KEM, but setting it would stop the
+      # boot: no instructions to follow.
+      {:ok, identity} = Crypt.generate_identity()
+      recipient = to_string(Crypt.to_recipient(identity))
+
+      lv
+      |> form("#setup-recipient-check", %{"recipient_or_secret" => recipient})
+      |> render_change()
+
+      assert has_element?(lv, "#setup-encryption-next", "Don't set it yet")
+      refute has_element?(lv, "#setup-env-file")
+      refute has_element?(lv, "#setup-env-inline")
+    end
+
+    test "Check a recipient shows its key id and the lines to set, and refuses a truncated one",
+         %{conn: conn} do
+      {:ok, identity} = Crypt.generate_identity()
+      recipient = to_string(Crypt.to_recipient(identity))
+      short = identity |> Crypt.key_id() |> Crypt.short_key_id()
+      lv = encryption_lv(conn)
+
+      lv
+      |> form("#setup-recipient-check", %{"recipient_or_secret" => "  #{recipient}\n"})
+      |> render_change()
+
+      refute has_element?(lv, "#setup-recipient-error")
+      assert has_element?(lv, "#setup-encryption-next [data-role=key-id]", short)
+      assert has_element?(lv, "#setup-env-file", "BACKUP_ENCRYPTION_RECIPIENT_FILE=")
+      assert has_element?(lv, "#setup-env-inline", "BACKUP_ENCRYPTION_RECIPIENT=" <> recipient)
+
+      lv
+      |> form("#setup-recipient-check", %{
+        "recipient_or_secret" => String.slice(recipient, 0, 200)
+      })
+      |> render_change()
+
+      assert has_element?(lv, "#setup-recipient-error")
+      refute has_element?(lv, "#setup-encryption-next")
+    end
+
+    test "a secret key pasted into the check is called out, never echoed", %{conn: conn} do
+      {:ok, identity} = Crypt.generate_identity()
+      lv = encryption_lv(conn)
+
+      log =
+        debug_log(fn ->
+          html =
+            lv
+            |> form("#setup-recipient-check", %{
+              "recipient_or_secret" => Crypt.encode_identity(identity)
+            })
+            |> render_change()
+
+          send(self(), {:html, html})
+        end)
+
+      assert_receive {:html, html}
+      assert log =~ ~s(HANDLE EVENT "check_recipient")
+      refute log =~ @secret
+      assert has_element?(lv, "#setup-recipient-error", "That is a secret key")
+      refute html =~ Crypt.encode_identity(identity)
+      refute has_element?(lv, "#setup-encryption-next")
+    end
+
+    test "done in recipient or key mode: the mode, the key ids, and Generate is rotation",
+         %{conn: conn} do
+      for {mode, text} <- [recipient: "recipient mode", key: "key mode"] do
+        lv =
+          encryption_lv(build_conn(), %{
+            mode: mode,
+            key_ids: [
+              "sha256:" <> String.duplicate("ab", 32),
+              "sha256:" <> String.duplicate("cd", 32)
+            ]
+          })
+
+        assert state_of(lv, :encryption) == "done"
+        assert has_element?(lv, "#setup-encryption-on", text)
+        assert has_element?(lv, "#setup-encryption-on [data-role=key-id]", "abababababababab")
+        assert has_element?(lv, "#setup-encryption-on [data-role=key-id]", "cdcdcdcdcdcdcdcd")
+
+        assert has_element?(
+                 lv,
+                 "#setup-encryption-on",
+                 "a node without it still writes plaintext"
+               )
+
+        assert has_element?(lv, "#setup-encryption-on [data-role=cron-note]", "backup.sh")
+        assert has_element?(lv, "#setup-generate-key", "Generate a new key (rotation)")
+      end
+
+      _ = conn
+    end
+
+    test "what Next says depends on the current mode", %{conn: conn} do
+      {:ok, identity} = Crypt.generate_identity()
+      recipient = to_string(Crypt.to_recipient(identity))
+
+      for {mode, text} <- [
+            off: "point BACKUP_ENCRYPTION_RECIPIENT_FILE at it",
+            recipient: "after a compromise, remove it now",
+            key: "the old key still gets every new backup"
+          ] do
+        lv = encryption_lv(build_conn(), %{mode: mode, key_ids: ["sha256:00"]})
+
+        lv
+        |> form("#setup-recipient-check", %{"recipient_or_secret" => recipient})
+        |> render_change()
+
+        assert has_element?(lv, "#setup-encryption-next[data-mode=#{mode}]", text)
+
+        assert has_element?(lv, "#setup-encryption-next [data-role=one-of-pair]", "never both")
+        assert has_element?(lv, "#setup-encryption-next [data-role=cron-note]", "backup.sh")
+
+        if mode == :key,
+          do: assert(has_element?(lv, "#setup-encryption-next", "Don't overwrite the old file"))
+
+        if mode == :off,
+          do: assert(has_element?(lv, "#setup-encryption-next", "BACKUP_ENCRYPTION_KEY_FILE")),
+          else:
+            assert(has_element?(lv, "#setup-encryption-next", "--identity-file /path/to/old.key"))
+      end
+
+      _ = conn
+    end
+
+    test "every other step done with encryption off is protected, and says it is recommended",
+         %{conn: conn} do
+      stub_status(%{components: verified(), stale?: false})
+      stub_encryption(%{})
+      put_backups(rclone_remote: ":local:/tmp/kiln-setup-remote")
+      lv = mount(conn)
+
+      assert state_of(lv, :encryption) == "recommended"
+
+      assert has_element?(
+               lv,
+               "#setup-done[data-protected=yes] [data-role=encryption-recommended]"
+             )
+
+      assert has_element?(lv, "#setup-progress", "Encrypting them is recommended.")
     end
   end
 

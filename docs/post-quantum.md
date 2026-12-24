@@ -174,19 +174,20 @@ it. Each item names what is done and what is still open in this release.
      `BACKUP_RCLONE_REMOTE` run the `rclone` program, which negotiates its
      own TLS. Neither does it cover media storage, `MAIL_MODE=direct`, or
      outside services such as single sign-on and AI providers.
-5. **Encrypt backups.** Set `BACKUP_ENCRYPTION_KEY_FILE` (or
-   `BACKUP_ENCRYPTION_KEY`) and `BACKUP_ENCRYPTION_RECIPIENT`, and every
-   new backup is written as an age file to post-quantum recipients
-   (ML-KEM-768 + X25519): the in-app dump and media parts, the pre-migrate
-   dump, and `scripts/backup.sh` (#3824). Then a copy that leaves the
+5. **Encrypt backups.** Make a key offline and set only its public
+   recipient on the server (`BACKUP_ENCRYPTION_RECIPIENT_FILE`), so a
+   compromised server can't read old backups. Every new backup is then
+   written as an age file to post-quantum recipients (ML-KEM-768 + X25519):
+   the in-app dump and media parts, the pre-migrate dump, and
+   `scripts/backup.sh` (#3824). Then a copy that leaves the
    server, by rclone or any destination, is ciphertext, which also protects
    it from a recorded transfer whose key exchange is outside the profile.
    Set it only once every node runs 1.18 or later (an older node ignores
    it and writes plaintext), give each host that runs `scripts/backup.sh` `age`
-   1.3 or later, and keep the key, or an offline key the backups also go
-   to, somewhere that does not depend on the server
-   ([Backups](backups.md#encrypting-backups)). Backups taken before stay
-   plaintext: send those only to destinations you control.
+   1.3 or later, and keep two copies of the key, neither on the server. A
+   key on the server as well is simpler to run and less safe
+   ([Backups](backups.md#encrypting-backups) compares the two). Backups
+   taken before stay plaintext: send those only to destinations you control.
 6. **Keep health data out of mail and webhooks.** Mail crosses relays whose
    key exchange Kiln can't choose. For a form that collects health data:
    - leave **Notify email** empty: the notification contains every value

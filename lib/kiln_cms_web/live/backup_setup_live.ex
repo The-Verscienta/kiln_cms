@@ -1,8 +1,9 @@
 defmodule KilnCMSWeb.BackupSetupLive do
   @moduledoc """
   The backup setup page (`/editor/backups/setup`, part of #2231): a stepper
-  through a schedule, an off-site destination, a test of it and the first
-  backup, from wherever this server stands.
+  through a schedule, an off-site destination, a test of it, encryption
+  (#3824, recommended, never required) and the first backup, from wherever
+  this server stands.
 
   ## Where it stands is worked out, never stored
 
@@ -10,7 +11,8 @@ defmodule KilnCMSWeb.BackupSetupLive do
   this page reads: `Backups.status/0` (the source the alarm strips use),
   whether host cron backed each component up lately
   (`Backups.cron_backup_seen/1`), the stored destinations (read as the
-  admin) and whether `BACKUP_RCLONE_REMOTE` is set. A reload, a restart or
+  admin), whether `BACKUP_RCLONE_REMOTE` is set and this node's backup
+  encryption (`Setup.encryption/0`). A reload, a restart or
   another admin sees the same steps. The only choices kept are in the URL,
   each an allowlisted value: `?offsite=later` ("Not now" for an off-site
   copy) and `?step=<key>` (which step's panel is shown). "Skip setup" is a
@@ -51,15 +53,38 @@ defmodule KilnCMSWeb.BackupSetupLive do
     * **Test**: each enabled stored destination's Test
       (`Backups.test_destination/2`) in a `start_async/3` task, one at a
       time per destination, as on the Destinations tab.
+    * **Encryption**: explains, and offers two ways to a new key, the
+      offline one first. **Check a recipient** parses an `age1pq1…` line the
+      admin generated elsewhere (`Crypt.parse_recipient/1`; public, stored
+      nowhere). **Generate a key here** makes one in this process
+      (`Crypt.generate_identity/0`), hidden on a node without ML-KEM-768.
+      Either way, the panel then says what to set on every node, by the
+      current mode, and to restart: the page can't set an environment
+      variable, and the step turns done once this node reads one. It is
+      never the current step and never decides "protected" (`Setup`).
     * **First backup**: Back up now asks `Backups.request/2` as the admin,
       the one request path the Backups tab uses. Progress messages
       (`KilnCMS.Backups.Progress`) and a poll while a backup runs re-read
       the steps.
 
+  ## A generated key is shown once
+
+  The secret lives only in a `KeyReveal` assign, whose `inspect/2` is
+  redacted, until the admin ticks "I saved the key" and continues; then the
+  assign and the element showing it are dropped, and only the public
+  recipient stays for the next step. It is never a form field (the reveal
+  has no `name` and sits outside every form, so no event carries it back),
+  never in the URL, a flash, a log or a message. Download builds the file in
+  the browser from the element's own text (a colocated hook, a `Blob` and
+  an object URL revoked a minute later): no route can serve the key again.
+  A reload, leaving the page or a lost connection loses an unconfirmed key,
+  and the page says so.
+
   ## While the console shares an origin (threat model, residual 16)
 
   The shared notice is shown up front, and the presets, adding and testing
-  destinations and Back up now are refused with a flash, asking
+  destinations, generating a key (a same-origin script could read it off
+  the page) and Back up now are refused with a flash, asking
   `Backups.console_origin_refusal/1` again at each click. A preset the
   policy refuses (`Ash.Error.Forbidden`) while the refusal is on says the
   same. What is already set up keeps running.
@@ -81,9 +106,27 @@ defmodule KilnCMSWeb.BackupSetupLive do
     ]
 
   alias KilnCMS.Backups
-  alias KilnCMS.Backups.{Progress, Setup}
+  alias KilnCMS.Backups.{Crypt, Progress, Setup}
   alias KilnCMSWeb.BackupDestinationsLive
   alias KilnCMSWeb.ConsoleOriginComponents
+  alias Phoenix.LiveView.ColocatedHook
+
+  defmodule KeyReveal do
+    @moduledoc """
+    A generated backup key, held only until the admin confirms they saved
+    it: the identity file's text (the secret), its recipient and key id.
+    `inspect/2` never shows any of it, so a crash report or an
+    `inspect(socket)` can't carry the key.
+    """
+    @enforce_keys [:identity_file, :recipient, :key_id]
+    defstruct @enforce_keys
+
+    @type t :: %__MODULE__{identity_file: String.t(), recipient: String.t(), key_id: String.t()}
+
+    defimpl Inspect do
+      def inspect(_reveal, _opts), do: "#KilnCMSWeb.BackupSetupLive.KeyReveal<redacted>"
+    end
+  end
 
   @load_timeout_ms 5_000
   @poll_ms 3_000
@@ -114,6 +157,9 @@ defmodule KilnCMSWeb.BackupSetupLive do
        |> assign(:step_param, nil)
        |> assign(:cron_chosen?, false)
        |> assign(:testing, MapSet.new())
+       |> assign(:key_reveal, nil)
+       |> assign(:new_recipient, nil)
+       |> assign(:recipient_error, nil)
        |> assign(:origin_refusal, nil)}
     else
       {:ok, push_navigate(socket, to: KilnCMSWeb.AccessDenied.path(:platform))}
@@ -137,8 +183,8 @@ defmodule KilnCMSWeb.BackupSetupLive do
     end
   end
 
-  @events ~w(preset cron refresh test backup_now)
-  @origin_gated ~w(preset test backup_now)
+  @events ~w(preset cron refresh test backup_now generate_key key_saved check_recipient copied)
+  @origin_gated ~w(preset test backup_now generate_key)
 
   # Every event asks again, whatever it is. An event this page doesn't have
   # falls to the catch-all every Kiln LiveView gets
@@ -225,6 +271,103 @@ defmodule KilnCMSWeb.BackupSetupLive do
 
   defp event("test", _params, socket), do: {:noreply, socket}
 
+  # Only where this node can encrypt: setting a key on one without ML-KEM
+  # stops its boot. Never logged; the reveal replaces any earlier one.
+  defp event("generate_key", _params, socket) do
+    if ml_kem?(socket.assigns.data) do
+      case Crypt.generate_identity() do
+        {:ok, identity} ->
+          recipient = Crypt.to_recipient(identity)
+
+          reveal = %KeyReveal{
+            identity_file: Crypt.identity_file(identity),
+            recipient: to_string(recipient),
+            key_id: Crypt.key_id(recipient)
+          }
+
+          {:noreply,
+           socket
+           |> assign(:key_reveal, reveal)
+           |> assign(:new_recipient, nil)}
+
+        {:error, :invalid_key} ->
+          {:noreply,
+           put_flash(socket, :error, gettext("Couldn't generate a key here. Try again."))}
+      end
+    else
+      {:noreply,
+       put_flash(
+         socket,
+         :error,
+         gettext("This server can't encrypt backups, so it doesn't generate keys.")
+       )}
+    end
+  end
+
+  # Carries the checkbox and the public key id it was ticked for: a tick for
+  # an earlier key must not confirm the one that replaced it, which nobody
+  # saved. The secret leaves the assigns here; only its public recipient
+  # stays, for the next step.
+  defp event(
+         "key_saved",
+         %{"saved" => "true", "key_id" => key_id},
+         %{assigns: %{key_reveal: %KeyReveal{key_id: key_id}}} = socket
+       ) do
+    %KeyReveal{recipient: recipient} = socket.assigns.key_reveal
+
+    {:noreply,
+     socket
+     |> assign(:key_reveal, nil)
+     |> assign(:new_recipient, %{recipient: recipient, key_id: key_id})}
+  end
+
+  defp event("key_saved", _params, %{assigns: %{key_reveal: %KeyReveal{}}} = socket) do
+    {:noreply,
+     put_flash(
+       socket,
+       :error,
+       gettext("Tick the box once the key is saved somewhere other than this server.")
+     )}
+  end
+
+  defp event("key_saved", _params, socket), do: {:noreply, socket}
+
+  # A public recipient, parsed and shown back; nothing is stored. A secret
+  # key pasted here by mistake is called out, never echoed.
+  # The param's name holds "secret" so the log filter masks it
+  # (`:filter_parameters`): LiveView logs event params at debug level.
+  defp event("check_recipient", %{"recipient_or_secret" => text}, socket) when is_binary(text) do
+    text = String.trim(text)
+
+    cond do
+      text == "" ->
+        {:noreply, assign(socket, :recipient_error, nil)}
+
+      secret_key?(text) ->
+        {:noreply, socket |> assign(:recipient_error, :secret) |> assign(:new_recipient, nil)}
+
+      true ->
+        case Crypt.parse_recipient(text) do
+          {:ok, recipient} ->
+            {:noreply,
+             socket
+             |> assign(:recipient_error, nil)
+             |> assign(:new_recipient, %{
+               recipient: to_string(recipient),
+               key_id: Crypt.key_id(recipient)
+             })}
+
+          {:error, reason} ->
+            {:noreply, socket |> assign(:recipient_error, reason) |> assign(:new_recipient, nil)}
+        end
+    end
+  end
+
+  defp event("check_recipient", _params, socket), do: {:noreply, socket}
+
+  defp event("copied", _params, socket),
+    do: {:noreply, put_flash(socket, :info, gettext("Copied."))}
+
   # Through the lock, as the admin: the request path the Backups tab uses.
   defp event("backup_now", _params, socket) do
     socket =
@@ -248,6 +391,11 @@ defmodule KilnCMSWeb.BackupSetupLive do
 
     {:noreply, reload(socket)}
   end
+
+  defp ml_kem?(%{encryption: %{ml_kem?: true}}), do: true
+  defp ml_kem?(_data), do: false
+
+  defp secret_key?(text), do: text |> String.upcase() |> String.contains?("AGE-SECRET-KEY")
 
   # Created one after another, as the admin, with no transaction: the first
   # refusal stops the rest and is said, along with what was already added.
@@ -501,10 +649,11 @@ defmodule KilnCMSWeb.BackupSetupLive do
     end
   end
 
-  # `Setup.read_input/2`, shared with the Overview's backup line (#3847).
+  # `Setup.read_input/3`, shared with the Overview's backup line (#3847).
   defp reader(user) do
     status_reader = status_reader()
-    fn -> Setup.read_input(user, status_reader) end
+    encryption_reader = encryption_reader()
+    fn -> Setup.read_input(user, status_reader, encryption_reader) end
   end
 
   defp poll(socket, %{in_flight: in_flight}) when not is_nil(in_flight) do
@@ -534,7 +683,8 @@ defmodule KilnCMSWeb.BackupSetupLive do
       destinations: data.destinations,
       env_remote?: data.env_remote?,
       offsite_later?: later?,
-      offsite_alarm?: offsite_headline(data.status.offsite) != nil
+      offsite_alarm?: offsite_headline(data.status.offsite) != nil,
+      encryption: data.encryption
     }
   end
 
@@ -548,9 +698,13 @@ defmodule KilnCMSWeb.BackupSetupLive do
   end
 
   # `config :kiln_cms, KilnCMSWeb.BackupSetupLive, load_timeout_ms: ...,
-  # status_reader: ...`: seams for the tests.
+  # status_reader: ..., encryption_reader: ...`: seams for the tests.
   defp load_timeout_ms, do: Keyword.get(live_config(), :load_timeout_ms, @load_timeout_ms)
   defp status_reader, do: Keyword.get(live_config(), :status_reader, &Backups.status/0)
+
+  defp encryption_reader,
+    do: Keyword.get(live_config(), :encryption_reader, &Setup.encryption/0)
+
   defp live_config, do: Application.get_env(:kiln_cms, __MODULE__, [])
 
   ## Rendering
@@ -585,7 +739,7 @@ defmodule KilnCMSWeb.BackupSetupLive do
 
         <ConsoleOriginComponents.notice :if={@origin_refusal} id="console-origin-notice">
           {gettext(
-            "On this page, the schedule presets, adding and testing destinations, and Back up now are off. What is already set up keeps running."
+            "On this page, the schedule presets, adding and testing destinations, generating a backup key, and Back up now are off. What is already set up keeps running."
           )}
         </ConsoleOriginComponents.notice>
 
@@ -607,7 +761,7 @@ defmodule KilnCMSWeb.BackupSetupLive do
         <ol
           :if={@data}
           id="setup-steps"
-          class="grid gap-2 sm:grid-cols-4"
+          class="grid gap-2 sm:grid-cols-5"
           aria-label={gettext("Setup steps")}
         >
           <li
@@ -633,7 +787,12 @@ defmodule KilnCMSWeb.BackupSetupLive do
               ]}>
                 <.icon :if={step.state == :done} name="hero-check-mini" class="size-4" />
                 <.icon :if={step.state == :skipped} name="hero-minus-mini" class="size-4" />
-                <span :if={step.state not in [:done, :skipped]}>{n}</span>
+                <.icon
+                  :if={step.state == :recommended}
+                  name="hero-lock-open-mini"
+                  class="size-4"
+                />
+                <span :if={step.state not in [:done, :skipped, :recommended]}>{n}</span>
               </span>
               <span class="min-w-0">
                 <span class="block font-medium">{step_title(step.key)}</span>
@@ -674,6 +833,15 @@ defmodule KilnCMSWeb.BackupSetupLive do
             testing={@testing}
             refused?={@origin_refusal != nil}
           />
+          <.encryption_panel
+            :if={@shown == :encryption}
+            step={step_of(@steps, :encryption)}
+            encryption={@data.encryption}
+            refused?={@origin_refusal != nil}
+            key_reveal={@key_reveal}
+            new_recipient={@new_recipient}
+            recipient_error={@recipient_error}
+          />
           <.backup_panel
             :if={@shown == :backup}
             step={step_of(@steps, :backup)}
@@ -682,7 +850,12 @@ defmodule KilnCMSWeb.BackupSetupLive do
           />
         </section>
 
-        <.done_panel :if={@data} protected={@protected} steps={@steps} />
+        <.done_panel
+          :if={@data}
+          protected={@protected}
+          steps={@steps}
+          offsite_later?={@offsite_later?}
+        />
       </div>
     </Layouts.console>
     """
@@ -1057,12 +1230,479 @@ defmodule KilnCMSWeb.BackupSetupLive do
     """
   end
 
+  attr :step, :map, required: true
+  attr :encryption, :map, required: true
+  attr :refused?, :boolean, required: true
+  attr :key_reveal, :any, required: true
+  attr :new_recipient, :any, required: true
+  attr :recipient_error, :any, required: true
+
+  defp encryption_panel(assigns) do
+    assigns =
+      assigns
+      |> assign(:done?, assigns.step.state == :done)
+      |> assign(:ml_kem?, assigns.step.reason != :no_ml_kem)
+      |> assign(:mode, assigns.encryption.mode)
+
+    ~H"""
+    <div id="setup-encryption" class="space-y-5 text-sm">
+      <div :if={@done?} id="setup-encryption-on" data-role="done" class="space-y-1">
+        <p>
+          {encryption_mode_text(@mode)}
+          <span
+            :for={key_id <- @encryption.key_ids}
+            data-role="key-id"
+            title={gettext("Key id (a public fingerprint, not the key)")}
+            class="ml-1 font-mono text-xs text-base-content/70"
+          >
+            {Crypt.short_key_id(key_id)}
+          </span>
+        </p>
+        <p class="text-base-content/70">
+          {gettext(
+            "Every node needs the same setting: a node without it still writes plaintext backups."
+          )}
+          <a
+            href={docs_url("backups.md#change-a-backup-encryption-key")}
+            target="_blank"
+            rel="noopener"
+            class="link ml-1 inline-flex items-center gap-1"
+          >
+            {gettext("Rotating backup keys")}
+            <.icon name="hero-arrow-top-right-on-square" class="size-3" />
+            <span class="sr-only">{gettext("(opens in a new tab)")}</span>
+          </a>
+        </p>
+        <.cron_encryption_note />
+      </div>
+
+      <div :if={not @done?} data-role="reason" class="space-y-2 text-base-content/70">
+        <p>
+          {gettext(
+            "Recommended: each backup is then written as an age file, encrypted to a post-quantum public key (a recipient). Whoever holds the matching secret key can read every backup. Lose that key and nobody can restore the encrypted backups, Kiln included."
+          )}
+        </p>
+        <p>
+          {gettext(
+            "With only the recipient on this server, a compromised server can't read its old backups. Restoring, and checking what a backup holds, then need the key on the machine that restores (restore.sh, bin/backup verify --identity-file)."
+          )}
+        </p>
+      </div>
+
+      <div
+        :if={not @ml_kem?}
+        id="setup-encryption-no-ml-kem"
+        class="rounded-lg border border-warning/30 bg-warning/10 p-3 text-warning-ink"
+      >
+        {gettext(
+          "This server's OpenSSL has no ML-KEM-768, so it can't encrypt backups: setting a backup key or recipient here stops it booting. It needs OpenSSL 3.5 or later."
+        )}
+        <a
+          href={docs_url("system-requirements.md")}
+          target="_blank"
+          rel="noopener"
+          class="link ml-1 inline-flex items-center gap-1"
+        >
+          {gettext("System requirements")}
+          <.icon name="hero-arrow-top-right-on-square" class="size-3" />
+          <span class="sr-only">{gettext("(opens in a new tab)")}</span>
+        </a>
+      </div>
+
+      <section id="setup-encryption-offline" class="space-y-2">
+        <h3 class="font-medium">
+          {if @done?,
+            do: gettext("Rotate: generate a new key offline (recommended)"),
+            else: gettext("Generate the key offline (recommended)")}
+        </h3>
+        <p class="text-base-content/70">
+          {gettext(
+            "On a machine that never touches this server, with age 1.3 or later, run the command below. Keep backup.key there, and paste only the age1pq1… public key it prints. The secret never reaches this server."
+          )}
+        </p>
+        <pre
+          tabindex="0"
+          role="group"
+          aria-label={gettext("The command that makes the key")}
+          class="overflow-x-auto rounded-lg bg-base-200 px-3 py-2 font-mono text-xs"
+        ><code>age-keygen -pq -o backup.key</code></pre>
+        <form
+          id="setup-recipient-check"
+          phx-change="check_recipient"
+          phx-submit="check_recipient"
+          phx-auto-recover="ignore"
+          class="space-y-2"
+        >
+          <.input
+            type="textarea"
+            name="recipient_or_secret"
+            id="setup-recipient-input"
+            value=""
+            rows="3"
+            label={gettext("Check a recipient")}
+            placeholder="age1pq1…"
+            autocomplete="off"
+            spellcheck="false"
+            phx-debounce="300"
+            class="w-full rounded-lg border border-base-content/20 bg-base-100 px-3 py-2 font-mono text-xs"
+          />
+        </form>
+        <p
+          :if={@recipient_error}
+          id="setup-recipient-error"
+          role="alert"
+          class="text-error-ink"
+        >
+          {recipient_error_text(@recipient_error)}
+        </p>
+      </section>
+
+      <section :if={@ml_kem?} id="setup-encryption-generate" class="space-y-2">
+        <h3 class="font-medium">{gettext("Or generate one here")}</h3>
+        <p class="text-base-content/70">
+          {gettext(
+            "Convenient, but the key passes through this server's memory and your browser once: a server already compromised at that moment could keep a copy."
+          )}
+        </p>
+        <button
+          type="button"
+          id="setup-generate-key"
+          phx-click="generate_key"
+          phx-disable-with={gettext("Generating…")}
+          disabled={@refused?}
+          class="btn btn-default btn-sm"
+        >
+          <.icon name="hero-key-mini" class="size-4" />
+          {if @done?,
+            do: gettext("Generate a new key (rotation)"),
+            else: gettext("Generate a key here")}
+        </button>
+      </section>
+
+      <.key_reveal :if={@key_reveal} reveal={@key_reveal} />
+
+      <.encryption_next
+        :if={@new_recipient}
+        next={@new_recipient}
+        mode={@mode}
+        ml_kem?={@ml_kem?}
+      />
+    </div>
+    """
+  end
+
+  attr :reveal, KeyReveal, required: true
+
+  # No `name` and outside every form: no event carries the key back.
+  defp key_reveal(assigns) do
+    assigns = assign(assigns, :short, Crypt.short_key_id(assigns.reveal.key_id))
+
+    ~H"""
+    <section
+      id="setup-key-reveal"
+      phx-hook=".DownloadKey"
+      data-filename={"kiln-backup-#{@short}.key"}
+      class="space-y-3 rounded-lg border border-warning/30 bg-warning/10 p-3"
+    >
+      <p class="font-medium text-warning-ink">
+        {gettext("Kiln doesn't keep this key. It won't be shown again.")}
+      </p>
+      <p class="text-base-content/70">
+        {gettext("Key id:")}
+        <code data-role="key-id" class="font-mono text-xs">{@short}</code>
+      </p>
+      <textarea
+        id="setup-key-text"
+        data-role="identity"
+        readonly
+        rows="4"
+        autocomplete="off"
+        spellcheck="false"
+        aria-label={gettext("The new backup key")}
+        class="w-full resize-none rounded-lg border border-base-content/20 bg-base-100 px-3 py-2 font-mono text-xs"
+      >{@reveal.identity_file}</textarea>
+      <div class="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          id="setup-key-download"
+          data-action="download"
+          class="btn btn-primary btn-sm"
+        >
+          <.icon name="hero-arrow-down-tray-mini" class="size-4" />
+          {gettext("Download the key file")}
+        </button>
+        <button type="button" id="setup-key-copy" data-action="copy" class="btn btn-ghost btn-sm">
+          <.icon name="hero-clipboard-document-mini" class="size-4" />
+          {gettext("Copy")}
+        </button>
+      </div>
+      <p class="text-xs text-base-content/70">
+        {gettext(
+          "A download may land in a synced Downloads folder, and a copy may stay in clipboard history or sync to your other devices: move the key somewhere safe and clear what's left."
+        )}
+      </p>
+      <p class="text-xs text-warning-ink">
+        {gettext(
+          "Reloading, leaving this page, or a lost connection (sleep, a deploy) loses this key before you continue."
+        )}
+      </p>
+      <%!-- Ids carry the key id, so a second Generate gets a fresh, unticked box. --%>
+      <form
+        id={"setup-key-confirm-#{@short}"}
+        phx-submit="key_saved"
+        phx-auto-recover="ignore"
+        class="flex flex-wrap items-center gap-3"
+      >
+        <input type="hidden" name="key_id" value={@reveal.key_id} />
+        <.input
+          type="checkbox"
+          name="saved"
+          id={"setup-key-saved-#{@short}"}
+          value={false}
+          label={gettext("I saved the key somewhere other than this server")}
+        />
+        <button type="submit" id="setup-key-continue" class="btn btn-default btn-sm">
+          {gettext("Continue")}
+        </button>
+      </form>
+    </section>
+    <script :type={ColocatedHook} name=".DownloadKey">
+      // Builds the key file in the browser from the reveal's own text: no
+      // route serves it. The object URL is revoked after a minute, not at
+      // once: a browser may read the blob after the click, and the key is
+      // shown only once.
+      export default {
+        mounted() {
+          this.el.addEventListener("click", (e) => {
+            const button = e.target.closest("[data-action]")
+            const field = this.el.querySelector("[data-role=identity]")
+            if (!button || !field) return
+            const text = field.value
+
+            if (button.dataset.action === "download") {
+              const url = URL.createObjectURL(new Blob([text], {type: "application/octet-stream"}))
+              const link = document.createElement("a")
+              link.href = url
+              link.download = this.el.dataset.filename || "kiln-backup.key"
+              document.body.appendChild(link)
+              link.click()
+              link.remove()
+              setTimeout(() => URL.revokeObjectURL(url), 60_000)
+            } else if (button.dataset.action === "copy") {
+              const selectIt = () => {
+                field.focus()
+                field.select()
+                this.pushEvent("copy_failed", {selected: true})
+              }
+              if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(text).then(() => this.pushEvent("copied", {}), selectIt)
+              } else {
+                selectIt()
+              }
+            }
+          })
+        },
+      }
+    </script>
+    """
+  end
+
+  # `scripts/backup.sh` reads the variables from cron's environment, not the
+  # app's, so the app's setting alone leaves those backups in plaintext.
+  defp cron_encryption_note(assigns) do
+    ~H"""
+    <p data-role="cron-note" class="text-base-content/70">
+      {gettext(
+        "Backups from host cron (scripts/backup.sh) are separate: set the same variable in cron's own environment, and install age 1.3 or later with age-keygen on that host. Without the variable they stay in plaintext."
+      )}
+    </p>
+    """
+  end
+
+  attr :next, :map, required: true
+  attr :mode, :atom, required: true
+  attr :ml_kem?, :boolean, required: true
+
+  # A valid recipient on a node that can't encrypt: following the steps below
+  # would stop its boot, so they aren't shown.
+  defp encryption_next(%{ml_kem?: false} = assigns) do
+    assigns = assign(assigns, :short, Crypt.short_key_id(assigns.next.key_id))
+
+    ~H"""
+    <section
+      id="setup-encryption-next"
+      data-mode="unsupported"
+      class="space-y-2 rounded-lg border border-base-content/10 bg-base-200/40 p-3"
+    >
+      <p>
+        {gettext("That recipient is valid. Key id:")}
+        <code data-role="key-id" class="font-mono text-xs">{@short}</code>
+      </p>
+      <p data-role="instructions">
+        {gettext(
+          "Don't set it yet: this server can't encrypt, and wouldn't start. Give it OpenSSL 3.5 or later first."
+        )}
+      </p>
+    </section>
+    """
+  end
+
+  # What to set, by this node's current mode. The recipient is public.
+  defp encryption_next(assigns) do
+    assigns =
+      assigns
+      |> assign(:short, Crypt.short_key_id(assigns.next.key_id))
+      |> assign(:inline, "BACKUP_ENCRYPTION_RECIPIENT=" <> assigns.next.recipient)
+
+    ~H"""
+    <section
+      id="setup-encryption-next"
+      data-mode={@mode}
+      class="space-y-3 rounded-lg border border-base-content/10 bg-base-200/40 p-3"
+    >
+      <h3 class="font-medium">
+        {gettext("Next: set it on every node")}
+        <span class="ml-1 font-normal text-base-content/70">
+          {gettext("Key id:")}
+          <code data-role="key-id" class="font-mono text-xs">{@short}</code>
+        </span>
+      </h3>
+
+      <p :if={@mode == :off} data-role="instructions">
+        {gettext(
+          "Save the recipient below in a file on every node and point BACKUP_ENCRYPTION_RECIPIENT_FILE at it (the value is about 1,950 characters), or set BACKUP_ENCRYPTION_RECIPIENT to it. Then restart each node: this step turns Done once this server reads it."
+        )}
+      </p>
+      <p :if={@mode == :recipient} data-role="instructions">
+        {gettext(
+          "Replace the current recipient with this one, on every node, then restart each. In a routine rotation the old one may stay listed beside it for a while; after a compromise, remove it now."
+        )}
+      </p>
+      <p :if={@mode == :key} data-role="instructions">
+        {gettext(
+          "On every node, save the new key as a new file beside the old one, readable only by the user Kiln runs as, and point BACKUP_ENCRYPTION_KEY_FILE at it. Don't overwrite the old file: older backups need it. Or switch to recipient mode: unset BACKUP_ENCRYPTION_KEY and BACKUP_ENCRYPTION_KEY_FILE and set the recipient below, beside any offline one already listed. Then restart each node. Until you do, the old key still gets every new backup."
+        )}
+      </p>
+
+      <div class="space-y-1">
+        <p class="text-xs font-medium">{gettext("Recommended: a file holding the recipient")}</p>
+        <pre
+          id="setup-env-file"
+          tabindex="0"
+          role="group"
+          aria-label={gettext("The variable for a recipient file")}
+          class="overflow-x-auto rounded-lg bg-base-200 px-3 py-2 font-mono text-xs"
+        ><code>BACKUP_ENCRYPTION_RECIPIENT_FILE=/etc/kiln/backup.recipient</code></pre>
+        <textarea
+          id="setup-new-recipient"
+          data-role="recipient"
+          readonly
+          rows="3"
+          spellcheck="false"
+          aria-label={gettext("The recipient (public key)")}
+          class="w-full resize-none rounded-lg border border-base-content/20 bg-base-100 px-3 py-2 font-mono text-xs"
+        >{@next.recipient}</textarea>
+        <button
+          type="button"
+          id="setup-copy-recipient"
+          phx-hook="Clipboard"
+          data-clipboard-text={@next.recipient}
+          data-clipboard-select="#setup-new-recipient"
+          class="btn btn-default btn-sm"
+        >
+          <.icon name="hero-clipboard-document-mini" class="size-4" />
+          {gettext("Copy the recipient")}
+        </button>
+      </div>
+
+      <div class="space-y-1">
+        <p class="text-xs font-medium">{gettext("Or inline")}</p>
+        <pre
+          id="setup-env-inline"
+          class="overflow-x-auto whitespace-pre-wrap break-all rounded-lg bg-base-200 px-3 py-2 font-mono text-xs"
+        ><code>{@inline}</code></pre>
+      </div>
+
+      <p data-role="one-of-pair" class="font-medium">
+        {gettext(
+          "Set a variable or its _FILE twin, never both: with both set, the server doesn't start."
+        )}
+      </p>
+      <.cron_encryption_note />
+
+      <p :if={@mode == :off} class="text-base-content/70">
+        {gettext(
+          "To let this server check backups on its own, set BACKUP_ENCRYPTION_KEY_FILE to a key file (mode 0600, owned by the user Kiln runs as). A compromised server can then read every backup encrypted to that key. Set the recipient of a second key, kept offline, beside it: you can then still restore if the server is lost."
+        )}
+      </p>
+      <p :if={@mode != :off} class="text-base-content/70">
+        {gettext(
+          "Older backups still need the old key until they age out: check them with bin/backup verify --identity-file /path/to/old.key, and don't delete the old key before then."
+        )}
+      </p>
+      <p class="text-base-content/70">
+        {gettext("Every node needs Kiln 1.18 or later first: an older one writes plaintext backups.")}
+        <a
+          href={docs_url("backups.md#encrypting-backups")}
+          target="_blank"
+          rel="noopener"
+          class="link ml-1 inline-flex items-center gap-1"
+        >
+          {gettext("Encrypting backups")}
+          <.icon name="hero-arrow-top-right-on-square" class="size-3" />
+          <span class="sr-only">{gettext("(opens in a new tab)")}</span>
+        </a>
+      </p>
+    </section>
+    """
+  end
+
+  defp encryption_mode_text(:key),
+    do:
+      gettext(
+        "New backups this app makes are encrypted, and this server holds the key (key mode). Key ids:"
+      )
+
+  defp encryption_mode_text(_recipient),
+    do:
+      gettext(
+        "New backups this app makes are encrypted to a recipient, without the key on this server (recipient mode). Key ids:"
+      )
+
+  defp recipient_error_text(:secret),
+    do:
+      gettext(
+        "That is a secret key, not a recipient. Paste only the age1pq1… public key. The secret has now passed through this page: generate a new key rather than use that one."
+      )
+
+  defp recipient_error_text(:not_one_key),
+    do: gettext("Paste one recipient at a time.")
+
+  defp recipient_error_text(:wrong_type),
+    do: gettext("That isn't a post-quantum recipient: it should start with age1pq1.")
+
+  defp recipient_error_text(:wrong_length),
+    do: gettext("That recipient has the wrong length: it may be cut short.")
+
+  defp recipient_error_text(:invalid_key),
+    do: gettext("That recipient isn't a usable key.")
+
+  defp recipient_error_text(_not_bech32_or_empty),
+    do: gettext("That isn't a recipient: check it was copied whole, from age1pq1 to the end.")
+
   attr :protected, :atom, required: true
   attr :steps, :list, required: true
 
+  attr :offsite_later?, :boolean, required: true
+
   defp done_panel(assigns) do
     assigns =
-      assign(assigns, :all_done?, Enum.all?(assigns.steps, &(&1.state in [:done, :skipped])))
+      assigns
+      |> assign(
+        :all_done?,
+        Enum.all?(assigns.steps, &(&1.state in [:done, :skipped, :recommended]))
+      )
+      |> assign(:encrypt?, encryption_recommended?(assigns.steps))
 
     ~H"""
     <section
@@ -1076,6 +1716,12 @@ defmodule KilnCMSWeb.BackupSetupLive do
           "Backups are set up: on a schedule, with an off-site destination and a verified backup."
         )}
       </p>
+      <p :if={@encrypt?} data-role="encryption-recommended">
+        {gettext("They aren't encrypted: encrypting them is recommended.")}
+        <.link patch={setup_path(@offsite_later?, :encryption)} class="link ml-1">
+          {gettext("Encryption")}
+        </.link>
+      </p>
       <.link navigate={~p"/editor/backups"} class="link">{gettext("Open Backups")}</.link>
     </section>
     <section
@@ -1088,6 +1734,12 @@ defmodule KilnCMSWeb.BackupSetupLive do
         {gettext(
           "Backups are set up on this server only: scheduled and verified, but not copied off-site."
         )}
+      </p>
+      <p :if={@encrypt?} data-role="encryption-recommended">
+        {gettext("They aren't encrypted: encrypting them is recommended.")}
+        <.link patch={setup_path(@offsite_later?, :encryption)} class="link ml-1">
+          {gettext("Encryption")}
+        </.link>
       </p>
       <.link navigate={~p"/editor/backups"} class="link">{gettext("Open Backups")}</.link>
     </section>
@@ -1106,6 +1758,9 @@ defmodule KilnCMSWeb.BackupSetupLive do
 
   defp step_of(steps, key), do: Enum.find(steps, &(&1.key == key))
 
+  defp encryption_recommended?(steps),
+    do: match?(%{state: :recommended}, step_of(steps, :encryption))
+
   defp enabled_rows(rows) when is_list(rows), do: Enum.filter(rows, & &1.enabled)
   defp enabled_rows(_unreadable), do: []
 
@@ -1117,12 +1772,14 @@ defmodule KilnCMSWeb.BackupSetupLive do
   defp step_title(:schedule), do: gettext("Schedule")
   defp step_title(:destination), do: gettext("Off-site copy")
   defp step_title(:test), do: gettext("Test")
+  defp step_title(:encryption), do: gettext("Encryption")
   defp step_title(:backup), do: gettext("First backup")
 
   defp step_state_label(:done), do: gettext("Done")
   defp step_state_label(:current), do: gettext("Next")
   defp step_state_label(:todo), do: gettext("To do")
   defp step_state_label(:skipped), do: gettext("Skipped")
+  defp step_state_label(:recommended), do: gettext("Recommended")
 
   defp step_marker_class(:done), do: "bg-success text-success-content"
   defp step_marker_class(:current), do: "bg-primary text-primary-content"
@@ -1130,10 +1787,17 @@ defmodule KilnCMSWeb.BackupSetupLive do
 
   defp progress_text(nil, _steps, _current, _protected), do: nil
 
-  defp progress_text(_data, _steps, _current, :yes), do: gettext("Backups are set up.")
+  defp progress_text(_data, steps, _current, :yes) do
+    if encryption_recommended?(steps),
+      do: gettext("Backups are set up. Encrypting them is recommended."),
+      else: gettext("Backups are set up.")
+  end
 
-  defp progress_text(_data, _steps, _current, :local_only),
-    do: gettext("Backups are set up on this server only.")
+  defp progress_text(_data, steps, _current, :local_only) do
+    if encryption_recommended?(steps),
+      do: gettext("Backups are set up on this server only. Encrypting them is recommended."),
+      else: gettext("Backups are set up on this server only.")
+  end
 
   defp progress_text(_data, _steps, nil, _protected),
     do: gettext("Every step is done.")

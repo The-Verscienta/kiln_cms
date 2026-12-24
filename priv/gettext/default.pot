@@ -2392,6 +2392,11 @@ msgstr ""
 msgid "A directory on this server can be added once BACKUP_LOCAL_DESTINATION_ROOTS lists where it may write."
 msgstr ""
 
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "A download may land in a synced Downloads folder, and a copy may stay in clipboard history or sync to your other devices: move the key somewhere safe and clear what's left."
+msgstr ""
+
 #: lib/kiln_cms_web/live/overview_live.ex
 #, elixir-autogen, elixir-format
 msgid "A draft is waiting — replace the starter text with your own."
@@ -5921,12 +5926,22 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
+msgid "Backups are set up on this server only. Encrypting them is recommended."
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
 msgid "Backups are set up on this server only: scheduled and verified, but not copied off-site."
 msgstr ""
 
 #: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Backups are set up."
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Backups are set up. Encrypting them is recommended."
 msgstr ""
 
 #: lib/kiln_cms_web/live/backup_setup_live.ex
@@ -5947,6 +5962,11 @@ msgstr ""
 #: lib/kiln_cms/security/posture/checks/pre_operation_backups.ex
 #, elixir-autogen, elixir-format
 msgid "Backups before risky operations"
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Backups from host cron (scripts/backup.sh) are separate: set the same variable in cron's own environment, and install age 1.3 or later with age-keygen on that host. Without the variable they stay in plaintext."
 msgstr ""
 
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
@@ -6815,6 +6835,11 @@ msgstr ""
 #: lib/kiln_cms/cms/computed/recipes.ex
 #, elixir-autogen, elixir-format
 msgid "Characters"
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Check a recipient"
 msgstr ""
 
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
@@ -8148,6 +8173,7 @@ msgstr ""
 #: lib/kiln_cms_web/components/content_editor/advisory_panel_components.ex
 #: lib/kiln_cms_web/controllers/form_controller.ex
 #: lib/kiln_cms_web/controllers/form_html.ex
+#: lib/kiln_cms_web/live/backup_setup_live.ex
 #: lib/kiln_cms_web/live/setup_live.ex
 #: lib/kiln_cms_web/live/two_factor_setup_live.ex
 #, elixir-autogen, elixir-format
@@ -8196,6 +8222,11 @@ msgstr ""
 msgid "Control"
 msgstr ""
 
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Convenient, but the key passes through this server's memory and your browser once: a server already compromised at that moment could keep a copy."
+msgstr ""
+
 #: lib/kiln_cms_web/live/experiment_live.ex
 #, elixir-autogen, elixir-format
 msgid "Conversions"
@@ -8219,6 +8250,12 @@ msgstr ""
 msgid "Copied to clipboard."
 msgstr ""
 
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Copied."
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
 #: lib/kiln_cms_web/live/content_editor/inspector_settings_component.ex
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #: lib/kiln_cms_web/live/form_builder_live.ex
@@ -8252,6 +8289,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/webhook_live.ex
 #, elixir-autogen, elixir-format
 msgid "Copy signing secret for %{url}"
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Copy the recipient"
 msgstr ""
 
 #: lib/kiln_cms_web/live/api_key_live.ex
@@ -8599,6 +8641,11 @@ msgstr ""
 #: lib/kiln_cms/branding/app_icon.ex
 #, elixir-autogen, elixir-format
 msgid "Couldn't fetch that URL. Check it is publicly reachable, then save again."
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Couldn't generate a key here. Try again."
 msgstr ""
 
 #: lib/kiln_cms_web/live/content_editor_live.ex
@@ -10614,6 +10661,11 @@ msgstr ""
 msgid "Don't allow it"
 msgstr ""
 
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Don't set it yet: this server can't encrypt, and wouldn't start. Give it OpenSSL 3.5 or later first."
+msgstr ""
+
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
 msgid "Don't use a path, or a full address on this site, that redirects to a different host or port. Some browsers block that after the entry is saved, and the visitor may send the form again. Enter the final address in full instead, and list its site in Form settings unless it's this site's main address."
@@ -10694,6 +10746,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/backup_log_live.ex
 #, elixir-autogen, elixir-format
 msgid "Download log"
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Download the key file"
 msgstr ""
 
 #: lib/kiln_cms_web/live/field_sync_live.ex
@@ -11626,6 +11683,12 @@ msgstr ""
 msgid "Enabling mints this site's permanent actor identity. The handle cannot be renamed once other servers know it — pick the username with care."
 msgstr ""
 
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Encrypting backups"
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
 #: lib/kiln_cms_web/live/site_mail_live.ex
 #, elixir-autogen, elixir-format
 msgid "Encryption"
@@ -12130,6 +12193,16 @@ msgstr ""
 #: lib/kiln_cms_web/components/backup_components.ex
 #, elixir-autogen, elixir-format
 msgid "Every month on day %{day} at %{time} (%{zone})"
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Every node needs Kiln 1.18 or later first: an older one writes plaintext backups."
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Every node needs the same setting: a node without it still writes plaintext backups."
 msgstr ""
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
@@ -13541,9 +13614,19 @@ msgstr ""
 msgid "Generate a key"
 msgstr ""
 
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Generate a key here"
+msgstr ""
+
 #: lib/kiln_cms_web/live/index_now_live.ex
 #, elixir-autogen, elixir-format
 msgid "Generate a new key"
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Generate a new key (rotation)"
 msgstr ""
 
 #: lib/kiln_cms_web/live/index_now_live.ex
@@ -13557,11 +13640,17 @@ msgstr ""
 msgid "Generate key"
 msgstr ""
 
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Generate the key offline (recommended)"
+msgstr ""
+
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format
 msgid "Generated from the template on save"
 msgstr ""
 
+#: lib/kiln_cms_web/live/backup_setup_live.ex
 #: lib/kiln_cms_web/live/overview_live.ex
 #, elixir-autogen, elixir-format
 msgid "Generating…"
@@ -14474,6 +14563,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/overview_live.ex
 #, elixir-autogen, elixir-format
 msgid "I have a team — review before publishing"
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "I saved the key somewhere other than this server"
 msgstr ""
 
 #: lib/kiln_cms_web/live/backup_setup_live.ex
@@ -15645,8 +15739,14 @@ msgid "Key generated. New devices on this site use it."
 msgstr ""
 
 #: lib/kiln_cms_web/live/backup_settings_live.ex
+#: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Key id (a public fingerprint, not the key)"
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Key id:"
 msgstr ""
 
 #: lib/kiln_cms_web/live/mail_settings_live.ex
@@ -15713,6 +15813,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/admin_allowlist_live.ex
 #, elixir-autogen, elixir-format
 msgid "Kiln can't see your real address."
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Kiln doesn't keep this key. It won't be shown again."
 msgstr ""
 
 #: lib/kiln_cms_web/controllers/admin_allowlist_controller.ex
@@ -17606,6 +17711,16 @@ msgstr ""
 msgid "New admin"
 msgstr ""
 
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "New backups this app makes are encrypted to a recipient, without the key on this server (recipient mode). Key ids:"
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "New backups this app makes are encrypted, and this server holds the key (key mode). Key ids:"
+msgstr ""
+
 #: lib/kiln_cms_web/components/content_editor/inspector_components.ex
 #, elixir-autogen, elixir-format
 msgid "New category"
@@ -17838,6 +17953,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/calendar_live.ex
 #, elixir-autogen, elixir-format
 msgid "Next week"
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Next: set it on every node"
 msgstr ""
 
 #: lib/kiln_cms_web/components/computed_builder_components.ex
@@ -19617,6 +19737,11 @@ msgstr ""
 msgid "Offline — not saving"
 msgstr ""
 
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Older backups still need the old key until they age out: check them with bin/backup verify --identity-file /path/to/old.key, and don't delete the old key before then."
+msgstr ""
+
 #: lib/kiln_cms_web/controllers/content_html/blog_index.html.heex
 #, elixir-autogen, elixir-format
 msgid "Older posts →"
@@ -19648,6 +19773,16 @@ msgstr ""
 #: lib/kiln_cms_web/components/layouts.ex
 #, elixir-autogen, elixir-format
 msgid "On a Mac, use ⌘ (Command) where Windows and Linux use Ctrl."
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "On a machine that never touches this server, with age 1.3 or later, run the command below. Keep backup.key there, and paste only the age1pq1… public key it prints. The secret never reaches this server."
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "On every node, save the new key as a new file beside the old one, readable only by the user Kiln runs as, and point BACKUP_ENCRYPTION_KEY_FILE at it. Don't overwrite the old file: older backups need it. Or switch to recipient mode: unset BACKUP_ENCRYPTION_KEY and BACKUP_ENCRYPTION_KEY_FILE and set the recipient below, beside any offline one already listed. Then restart each node. Until you do, the old key still gets every new backup."
 msgstr ""
 
 #: lib/kiln_cms_web/components/version_diff_components.ex
@@ -19698,7 +19833,7 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
-msgid "On this page, the schedule presets, adding and testing destinations, and Back up now are off. What is already set up keeps running."
+msgid "On this page, the schedule presets, adding and testing destinations, generating a backup key, and Back up now are off. What is already set up keeps running."
 msgstr ""
 
 #: lib/kiln_cms_web/live/accounts_live.ex
@@ -20411,6 +20546,16 @@ msgstr ""
 msgid "Options — one per line"
 msgstr ""
 
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Or generate one here"
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Or inline"
+msgstr ""
+
 #: lib/kiln_cms_web/live/safety_fields_live.ex
 #, elixir-autogen, elixir-format
 msgid "Or only these fields"
@@ -20892,6 +21037,11 @@ msgstr ""
 #: lib/kiln_cms_web/components/core_components.ex
 #, elixir-autogen, elixir-format
 msgid "Past its unpublish date and still published"
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Paste one recipient at a time."
 msgstr ""
 
 #: lib/kiln_cms_web/live/content_editor/markdown_mode.ex
@@ -22304,6 +22454,11 @@ msgstr ""
 msgid "Recipes using this ingredient"
 msgstr ""
 
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Recommended"
+msgstr ""
+
 #: lib/kiln_cms_web/live/mail_settings_live.ex
 #, elixir-autogen, elixir-format
 msgid "Recommended for production. Reads a PEM file — the natural fit for Docker/Kubernetes mounted secrets."
@@ -22322,6 +22477,16 @@ msgstr ""
 #: lib/kiln_cms_web/live/billing_live.ex
 #, elixir-autogen, elixir-format
 msgid "Recommended for production. Reads the secret from an environment variable."
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Recommended: a file holding the recipient"
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Recommended: each backup is then written as an age file, encrypted to a post-quantum public key (a recipient). Whoever holds the matching secret key can read every backup. Lose that key and nobody can restore the encrypted backups, Kiln included."
 msgstr ""
 
 #: lib/kiln_cms_web/live/governance_live.ex
@@ -22861,6 +23026,11 @@ msgstr ""
 msgid "Reloaded the latest version."
 msgstr ""
 
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Reloading, leaving this page, or a lost connection (sleep, a deploy) loses this key before you continue."
+msgstr ""
+
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Remaining"
@@ -23370,6 +23540,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/content_editor/inspector_settings_component.ex
 #, elixir-autogen, elixir-format
 msgid "Replace passphrase"
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Replace the current recipient with this one, on every node, then restart each. In a routine rotation the old one may stay listed beside it for a while; after a compromise, remove it now."
 msgstr ""
 
 #: lib/kiln_cms_web/live/governance_live/readback_panel.ex
@@ -24050,6 +24225,11 @@ msgstr[1] ""
 msgid "Rotate this site's push key? No devices use the current one, so nothing stops working."
 msgstr ""
 
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Rotate: generate a new key offline (recommended)"
+msgstr ""
+
 #: lib/kiln_cms_web/live/api_key_live.ex
 #, elixir-autogen, elixir-format
 msgid "Rotated"
@@ -24068,6 +24248,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/api_key_live.ex
 #, elixir-autogen, elixir-format
 msgid "Rotates itself until %{date}"
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Rotating backup keys"
 msgstr ""
 
 #: lib/kiln_cms_web/live/webhook_live.ex
@@ -24509,6 +24694,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/editor_live.ex
 #, elixir-autogen, elixir-format
 msgid "Save the corrected filters as a new view"
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Save the recipient below in a file on every node and point BACKUP_ENCRYPTION_RECIPIENT_FILE at it (the value is about 1,950 characters), or set BACKUP_ENCRYPTION_RECIPIENT to it. Then restart each node: this step turns Done once this server reads it."
 msgstr ""
 
 #: lib/kiln_cms_web/live/billing_live.ex
@@ -25682,6 +25872,11 @@ msgstr ""
 #: lib/kiln_cms_web/components/content_editor/inspector_components.ex
 #, elixir-autogen, elixir-format
 msgid "Set a value"
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Set a variable or its _FILE twin, never both: with both set, the server doesn't start."
 msgstr ""
 
 #: lib/kiln_cms_web/live/locale_settings_live.ex
@@ -27641,6 +27836,11 @@ msgstr ""
 msgid "System"
 msgstr ""
 
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "System requirements"
+msgstr ""
+
 #: lib/kiln_cms_web/live/system_live.ex
 #, elixir-autogen, elixir-format
 msgid "TENANT_STRICT_HOST=false is being ignored"
@@ -28413,9 +28613,24 @@ msgstr ""
 msgid "That image is no longer in the media library."
 msgstr ""
 
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "That is a secret key, not a recipient. Paste only the age1pq1… public key. The secret has now passed through this page: generate a new key rather than use that one."
+msgstr ""
+
 #: lib/kiln_cms_web/live/calendar_live.ex
 #, elixir-autogen, elixir-format
 msgid "That is not a date this calendar can move something to."
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "That isn't a post-quantum recipient: it should start with age1pq1."
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "That isn't a recipient: check it was copied whole, from age1pq1 to the end."
 msgstr ""
 
 #: lib/kiln_cms_web/controllers/auth_controller.ex
@@ -28540,6 +28755,21 @@ msgstr ""
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format
 msgid "That re-send can't be canceled."
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "That recipient has the wrong length: it may be cut short."
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "That recipient is valid. Key id:"
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "That recipient isn't a usable key."
 msgstr ""
 
 #: lib/kiln_cms_web/live/account_live.ex
@@ -28948,6 +29178,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/system_live.ex
 #, elixir-autogen, elixir-format
 msgid "The command reports new migrations and any required upgrade steps before it changes the pin. It does not deploy."
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "The command that makes the key"
 msgstr ""
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
@@ -29596,6 +29831,11 @@ msgstr ""
 msgid "The new admin allowlist is confirmed and now applies."
 msgstr ""
 
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "The new backup key"
+msgstr ""
+
 #: lib/kiln_cms_web/live/admin_allowlist_live.ex
 #, elixir-autogen, elixir-format
 msgid "The new list doesn't include your address %{ip}, so you can't confirm it from here."
@@ -29871,6 +30111,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/mail_settings_live.ex
 #, elixir-autogen, elixir-format
 msgid "The receiving mail server refused %{to}. Check the address."
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "The recipient (public key)"
 msgstr ""
 
 #: lib/kiln_cms_web/components/content_editor/reference_inline.ex
@@ -30363,6 +30608,11 @@ msgstr ""
 msgid "The values this group holds together — a width, a height, a weight. Plain values only: a group can't hold an image, a link to a record or another group."
 msgstr ""
 
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "The variable for a recipient file"
+msgstr ""
+
 #: lib/kiln_cms_web/live/editor_live.ex
 #, elixir-autogen, elixir-format
 msgid "The view “%{name}” named a field that no longer applies and something else that no longer exists, so both were left out."
@@ -30541,6 +30791,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/governance_live.ex
 #, elixir-autogen, elixir-format
 msgid "These webhook consumers were never told this content was withdrawn, and may still be serving it. Fix the receiver, then redeliver."
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "They aren't encrypted: encrypting them is recommended."
 msgstr ""
 
 #: lib/kiln_cms_web/live/registrations_live.ex
@@ -31503,6 +31758,11 @@ msgstr ""
 msgid "This segment has no confirmed subscribers. Pick another segment, or add and confirm subscribers first."
 msgstr ""
 
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "This server can't encrypt backups, so it doesn't generate keys."
+msgstr ""
+
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format
 msgid "This server can't read that file."
@@ -31531,6 +31791,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/governance_live/readback_panel.ex
 #, elixir-autogen, elixir-format
 msgid "This server was too busy to make the request."
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "This server's OpenSSL has no ML-KEM-768, so it can't encrypt backups: setting a backup key or recipient here stops it booting. It needs OpenSSL 3.5 or later."
 msgstr ""
 
 #: lib/kiln_cms_web/live/backup_live.ex
@@ -31947,6 +32212,11 @@ msgstr ""
 msgid "Tick none to offer records in any state the editor can read."
 msgstr ""
 
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Tick the box once the key is saved somewhere other than this server."
+msgstr ""
+
 #: lib/kiln_cms_web/components/conditions_builder_components.ex
 #, elixir-autogen, elixir-format
 msgid "Ticked"
@@ -32114,6 +32384,11 @@ msgstr ""
 #: lib/kiln_cms_web/controllers/page_html/access_denied.html.heex
 #, elixir-autogen, elixir-format
 msgid "To get access, ask the person who administers this installation."
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "To let this server check backups on its own, set BACKUP_ENCRYPTION_KEY_FILE to a key file (mode 0600, owned by the user Kiln runs as). A compromised server can then read every backup encrypted to that key. Set the recipient of a second key, kept offline, beside it: you can then still restore if the server is lost."
 msgstr ""
 
 #: lib/kiln_cms_web/live/content_editor/inspector_settings_component.ex
@@ -34366,6 +34641,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/compliance_live.ex
 #, elixir-autogen, elixir-format
 msgid "With it on, the editor gains a Compliance panel that quotes back the phrases a document contains from a claims vocabulary — \"clinically proven\", \"risk-free\", \"guaranteed results\". It is advice: a match is a prompt to look, not a verdict, and nothing is blocked unless you separately turn on the publish gate."
+msgstr ""
+
+#: lib/kiln_cms_web/live/backup_setup_live.ex
+#, elixir-autogen, elixir-format
+msgid "With only the recipient on this server, a compromised server can't read its old backups. Restoring, and checking what a backup holds, then need the key on the machine that restores (restore.sh, bin/backup verify --identity-file)."
 msgstr ""
 
 #: lib/kiln_cms_web/live/governance_live/readback_panel.ex
