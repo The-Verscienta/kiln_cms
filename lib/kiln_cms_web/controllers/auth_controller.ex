@@ -6,6 +6,7 @@ defmodule KilnCMSWeb.AuthController do
   alias KilnCMS.Accounts.Errors.AlreadyRegistered
   alias KilnCMS.Accounts.Errors.ChallengeRequired
   alias KilnCMS.Accounts.Errors.PasswordResetRequired
+  alias KilnCMS.Accounts.Errors.RegistrationRefused
   alias KilnCMS.Accounts.PasswordNotice
   alias KilnCMS.Accounts.PendingSignIn
   alias KilnCMS.Accounts.SessionEviction
@@ -405,6 +406,13 @@ defmodule KilnCMSWeb.AuthController do
       phase == :register and AlreadyRegistered.in?(reason) ->
         registration_requested(conn)
 
+      # The site takes no registrations. Said to anyone: the page says so
+      # too, and nothing about the address was looked up.
+      phase == :register and RegistrationRefused.reason(reason) == :closed ->
+        conn
+        |> put_flash(:error, gettext("Registration is closed on this site."))
+        |> redirect(to: ~p"/sign-in")
+
       true ->
         rejected(conn, activity, reason)
     end
@@ -417,8 +425,17 @@ defmodule KilnCMSWeb.AuthController do
   # verifies it before the action runs), so a made-up or spent one still lands
   # on sign-in like any other refusal: this tells the holder of a valid link,
   # and no one else, that the password was wrong.
+  #
+  # A site that closed registration since the account signed up refuses the
+  # confirmation too (`Changes.RefuseClosedConfirmation`), after the token
+  # and password checked out, so only the applicant is told.
   def failure(conn, {:confirm_new_user, :confirm} = activity, reason) do
+    closed? = RegistrationRefused.reason(reason) == :closed
+
     case {password_refused?(reason), confirm_token(conn.params)} do
+      _closed when closed? ->
+        registration_closed(conn)
+
       {true, token} when is_binary(token) ->
         conn
         |> put_flash(
@@ -448,6 +465,24 @@ defmodule KilnCMSWeb.AuthController do
     require Logger
     Logger.info("Magic-link request refused: #{inspect(error_kind(reason))}")
     magic_link_requested(conn)
+  end
+
+  # A reset finished on an unconfirmed account whose site has closed
+  # registration: it would confirm the account, so it is refused. The reset
+  # token was valid, so only its holder is told.
+  def failure(conn, {:password, :reset} = activity, reason) do
+    if RegistrationRefused.reason(reason) == :closed,
+      do: registration_closed(conn),
+      else: rejected(conn, activity, reason)
+  end
+
+  # A magic link followed to an unconfirmed account whose site has closed
+  # registration: the takeover that would confirm it is refused, and the
+  # sign-in with it. The link was valid, so only its holder is told.
+  def failure(conn, {:magic_link, :sign_in} = activity, reason) do
+    if RegistrationRefused.reason(reason) == :closed,
+      do: registration_closed(conn),
+      else: rejected(conn, activity, reason)
   end
 
   def failure(conn, activity, reason), do: rejected(conn, activity, reason)
@@ -537,6 +572,18 @@ defmodule KilnCMSWeb.AuthController do
       :info,
       gettext(
         "If this user exists in our database, you will be contacted with a sign-in link shortly."
+      )
+    )
+    |> redirect(to: ~p"/sign-in")
+  end
+
+  defp registration_closed(conn) do
+    conn
+    |> put_flash(
+      :error,
+      gettext(
+        "Registration is closed on the site this account signed up on, so its email address " <>
+          "can't be confirmed. Ask an administrator of the site for an invitation."
       )
     )
     |> redirect(to: ~p"/sign-in")

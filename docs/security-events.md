@@ -790,8 +790,10 @@ target**: it is recorded after the erasure, and a target would only point at
 an account that no longer identifies anyone. The person is still the admin who
 rejected, not the system actor that ran the erasure. Neither the queued row
 nor any approval writes a `role_granted` as well. Changing any of the
-Registrations settings (either approval switch, or what rejecting does to the
-account) is `org_setting_changed` with `setting` `site_registration`.
+Registrations settings (closing registration, either approval switch, or what
+rejecting does to the account) is `org_setting_changed` with `setting`
+`site_registration`. A refusal by a closed site has no event of its own;
+its single sign-on refusals are in the server log.
 
 For `ip_auto_blocked`, `reason` is `miss_threshold` or `bait_path`, `count` is
 the threshold that was crossed, and `window_minutes` and `block_minutes` are the

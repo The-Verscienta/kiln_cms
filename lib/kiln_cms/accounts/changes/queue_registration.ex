@@ -12,8 +12,10 @@ defmodule KilnCMS.Accounts.Changes.QueueRegistration do
 
   ## Two hooks
 
-    * `before_transaction`: reads the site's setting
-      (`KilnCMS.Accounts.RegistrationPolicy`) once, when the action runs —
+    * `before_transaction`: takes the site's setting as
+      `Changes.RefuseClosedRegistration` read it earlier in the same action,
+      or reads it (`KilnCMS.Accounts.RegistrationPolicy`) when that change is
+      not declared, once, when the action runs —
       not in the change body, which `AshPhoenix.Form.validate/2` runs per
       keystroke — and before the transaction opens, so no connection is held
       for it. An unreadable setting refuses the registration
@@ -35,6 +37,7 @@ defmodule KilnCMS.Accounts.Changes.QueueRegistration do
   use Ash.Resource.Change
 
   alias KilnCMS.Accounts
+  alias KilnCMS.Accounts.Changes.RefuseClosedRegistration
   alias KilnCMS.Accounts.Errors.RegistrationRefused
   alias KilnCMS.Accounts.RegistrationPolicy
   alias KilnCMS.Security.Recorder
@@ -51,10 +54,8 @@ defmodule KilnCMS.Accounts.Changes.QueueRegistration do
   defp read_setting(%{valid?: false} = changeset), do: changeset
 
   defp read_setting(changeset) do
-    org_id = Accounts.org_id(changeset.tenant)
-
-    case RegistrationPolicy.approval_required(org_id) do
-      {:ok, required?} ->
+    case approval_required(changeset) do
+      {:ok, org_id, required?} ->
         Ash.Changeset.set_context(changeset, %{@verdict_key => {org_id, required?}})
 
       {:error, :unavailable} ->
@@ -62,6 +63,19 @@ defmodule KilnCMS.Accounts.Changes.QueueRegistration do
           changeset,
           RegistrationRefused.exception(field: :email, reason: :settings_unavailable)
         )
+    end
+  end
+
+  defp approval_required(changeset) do
+    case RefuseClosedRegistration.settings(changeset) do
+      {org_id, settings} ->
+        {:ok, org_id, settings.approval_required}
+
+      nil ->
+        org_id = Accounts.org_id(changeset.tenant)
+
+        with {:ok, required?} <- RegistrationPolicy.approval_required(org_id),
+             do: {:ok, org_id, required?}
     end
   end
 
