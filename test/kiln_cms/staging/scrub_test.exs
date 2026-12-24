@@ -71,6 +71,32 @@ defmodule KilnCMS.Staging.ScrubTest do
     Map.new(rows, fn [id | values] -> {id, values} end)
   end
 
+  # Runs `fun` in this process, once, right after the scrub's first write to
+  # `users`: past the first `oban_jobs` purge, with anonymization under way.
+  # Telemetry swallows a handler's exception, so `fun` reports by message.
+  defp when_anonymization_starts(fun) do
+    id = "scrub-anonymize-#{uniq()}"
+    Process.put(id, :armed)
+
+    :ok =
+      :telemetry.attach(
+        id,
+        [:kiln_cms, :repo, :query],
+        &__MODULE__.run_at_first_user_update/4,
+        {self(), id, fun}
+      )
+
+    on_exit(fn -> :telemetry.detach(id) end)
+  end
+
+  @doc false
+  def run_at_first_user_update(_event, _measurements, %{query: query}, {pid, id, fun}) do
+    if self() == pid and Process.get(id) == :armed and query =~ ~s(UPDATE "users") do
+      Process.put(id, :fired)
+      fun.()
+    end
+  end
+
   describe "Scrub.run/1" do
     test "anonymizes accounts, keeping the row but scrubbing the PII" do
       user = admin()
@@ -636,6 +662,28 @@ defmodule KilnCMS.Staging.ScrubTest do
       assert count(Oban.Job) == 0
     end
 
+    # #2979: nothing the scrub does queues a job today, so one is put in the
+    # table part-way, where a job queued by an erasure change would land.
+    test "purges jobs before anonymizing, and again for one queued meanwhile" do
+      admin()
+      seed_job!("available")
+      test = self()
+
+      when_anonymization_starts(fn ->
+        send(test, {:jobs_when_anonymization_starts, count(Oban.Job)})
+        seed_job!("available")
+        send(test, :job_queued)
+      end)
+
+      summary = Scrub.run([])
+
+      assert_received {:jobs_when_anonymization_starts, 0}
+      assert_received :job_queued
+      assert count(Oban.Job) == 0
+      # The one production had, and the one queued during the scrub.
+      assert summary.oban_jobs_purged == 2
+    end
+
     test "a mail queued on production is not delivered from the clone" do
       :ok =
         Swoosh.Email.new(
@@ -906,6 +954,17 @@ defmodule KilnCMS.Staging.ScrubTest do
     test "the test build's Oban is not live (it executes no jobs)" do
       refute Staging.oban_live?()
       refute Staging.oban_live?(:"oban-#{uniq()}-not-started")
+    end
+
+    # #2979: a release `eval` starts the repo alone. A bare VM stands in for
+    # it, since this one's registry is shared by every other test.
+    test "with no Oban registry, as in a release eval, Oban is not live" do
+      args = Enum.flat_map(:code.get_path(), &[~c"-pa", &1])
+      {:ok, peer, _} = :peer.start(%{connection: :standard_io, args: args, wait_boot: 60_000})
+      on_exit(fn -> if Process.alive?(peer), do: :peer.stop(peer) end)
+
+      assert :peer.call(peer, Process, :whereis, [Oban.Registry]) == nil
+      assert :peer.call(peer, Staging, :oban_live?, [], 60_000) == false
     end
 
     test "an inline Oban is live: it runs a job the moment one is inserted" do
