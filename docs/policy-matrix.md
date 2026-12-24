@@ -352,6 +352,7 @@ three, and to any content type a downstream project defines.
 | `return_to_draft` | ✅ | ❌ | ❌ | ❌ |
 | `reindex_search_text`, `set_embedding`, `set_next_occurrence` | ✅ | ❌ | ❌ | ❌ |
 | `destroy` (soft-delete), `purge` (hard) | ✅ | ❌ | ❌ | ❌ |
+| `sweep_untitled` (soft-delete), `purge_expired` (hard) | ✅ | ❌ | ❌ | ❌ |
 | `trashed` (read), `restore` (untrash) | ✅ | ❌ | ❌ | ❌ |
 
 The three derived-column writes are the system's own (search text, embedding,
@@ -368,6 +369,11 @@ overwritten. A direct call, which the policy rows above admit, gets the same
 check: on a record that isn't due yet it fails with a `StaleRecord` and
 changes nothing; see
 [Content lifecycles](content-lifecycles.md#expiry-one-timestamp-three-outcomes).
+
+`purge_expired` and `sweep_untitled` are the nightly trash purge's and the
+untitled-draft sweep's own actions (#3132), run by the same scheduler under the
+same bypass and with the same check. No API key may run them, an admin's
+`:read_write` key included.
 
 ⚙️ **Editors can publish, per site.** `SiteEditorialSettings.editors_can_publish`
 (`Checks.EditorMayPublish`) lets an org's editors publish directly. `/setup`

@@ -114,7 +114,7 @@ defmodule KilnCMS.Search.DocumentChunkIndexer do
 
   @doc """
   Delete every stored chunk of `record`. What a passphrase lock (#496) and a
-  hard `:purge` do: the document must stop being reachable through any of its
+  hard delete (`:purge`, `:purge_expired`) do: the document must stop being reachable through any of its
   vectors, whatever `chunk_long_documents` says now — it may have been on
   when the rows were written.
   """

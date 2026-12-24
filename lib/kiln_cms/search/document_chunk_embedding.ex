@@ -49,7 +49,7 @@ defmodule KilnCMS.Search.DocumentChunkEmbedding do
   FK can cascade, which is why `block_embeddings` has none either. Rows are
   removed by the paths that remove the document's vector: a re-embed replaces
   them (a shorter document leaves none), a passphrase lock clears them
-  (`EmbeddingWorker`), and the hard `:purge` destroys them
+  (`EmbeddingWorker`), and a hard delete (`:purge`, `:purge_expired`) destroys them
   (`KilnCMS.CMS.Changes.DeleteChunkEmbeddings`). A soft delete keeps them, as
   it keeps the document's own `embedding`: trash can be restored, and the
   block leg reads documents through the caller's own read, which never

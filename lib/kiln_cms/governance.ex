@@ -785,7 +785,8 @@ defmodule KilnCMS.Governance do
             {[{event, :publish, live?}], {true, false}}
 
           :withdraw ->
-            {[{event, :withdraw, live?}], {false, event.action == :destroy and live?}}
+            {[{event, :withdraw, live?}],
+             {false, event.action in PointInTime.trash_actions() and live?}}
 
           nil when event.action == @restore_action and trashed_live? ->
             {[{event, :publish, live?}], {true, false}}
