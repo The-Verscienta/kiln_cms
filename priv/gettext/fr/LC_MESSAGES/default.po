@@ -8981,8 +8981,8 @@ msgstr "Impossible d'enregistrer cette règle."
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
-msgid "Couldn't save the field: the permissions, saved views, list columns and patterns that name it couldn't be updated, so nothing was changed. The server log says why."
-msgstr "Impossible d'enregistrer le champ : les autorisations, les vues enregistrées, les colonnes de la liste et les modèles qui le nomment n'ont pas pu être mis à jour, donc rien n'a été modifié. Le journal du serveur en donne la raison."
+msgid "Couldn't save the field: the permissions, saved views, list columns, patterns and other fields that name it couldn't be updated, so nothing was changed. The server log says why."
+msgstr "Impossible d'enregistrer le champ : les autorisations, les vues enregistrées, les colonnes de la liste, les modèles et les autres champs qui le nomment n'ont pas pu être mis à jour, donc rien n'a été modifié. Le journal du serveur en donne la raison."
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
@@ -27259,6 +27259,11 @@ msgstr "Quelqu’un d’autre a déjà restauré cet élément."
 msgid "Someone else changed the field you are in. It now shows their version."
 msgstr "Quelqu’un d’autre a modifié le champ où vous vous trouvez. Il affiche maintenant sa version."
 
+#: lib/kiln_cms_web/live/type_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "Someone else changed this content type while you were editing it, so nothing was changed. Open it again to see how it is now."
+msgstr "Quelqu'un d'autre a modifié ce type de contenu pendant que vous le modifiiez, donc rien n'a été changé. Rouvrez-le pour voir son état actuel."
+
 #: lib/kiln_cms_web/live/seo_bulk_live.ex
 #, elixir-autogen, elixir-format
 msgid "Someone else changed this document since the page loaded. Its latest version is shown, with your edits kept on top: check them and save again."
@@ -30505,6 +30510,13 @@ msgstr "Le planificateur est désactivé sur ce déploiement (KILN_BACKUP_SCHEDU
 msgid "The schedules already set keep running."
 msgstr "Les planifications déjà définies continuent de s'exécuter."
 
+#: lib/kiln_cms_web/live/index_now_live.ex
+#, elixir-autogen, elixir-format
+msgid "The search engine refused this batch, so its URL was dropped and won't be sent again. A page is queued again when it next changes."
+msgid_plural "The search engine refused this batch, so its %{count} URLs were dropped and won't be sent again. A page is queued again when it next changes."
+msgstr[0] "Le moteur de recherche a refusé ce lot : son URL a été abandonnée et ne sera pas renvoyée. Une page est remise en file d'attente à sa prochaine modification."
+msgstr[1] "Le moteur de recherche a refusé ce lot : ses %{count} URL ont été abandonnées et ne seront pas renvoyées. Une page est remise en file d'attente à sa prochaine modification."
+
 #: lib/kiln_cms_web/live/site_search_live.ex
 #, elixir-autogen, elixir-format
 msgid "The search instance could not be saved."
@@ -31665,6 +31677,11 @@ msgstr "Ce formulaire a reçu toutes les réponses qu'il peut accepter."
 #, elixir-autogen, elixir-format
 msgid "This form is closed"
 msgstr "Ce formulaire est fermé"
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "This form is inactive — the embed shows your message while closed."
+msgstr "Ce formulaire est inactif — l'intégration affiche votre message tant qu'il est fermé."
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
@@ -37616,6 +37633,11 @@ msgstr "est trop volumineux (%{kb} Ko maximum)"
 #, elixir-autogen, elixir-format
 msgid "is too long (at most %{count} characters)"
 msgstr "est trop long (%{count} caractères au maximum)"
+
+#: lib/kiln_cms/cms/changes/rename_field_references.ex
+#, elixir-autogen, elixir-format
+msgid "is too long for the formula of %{field}, which names this field and can hold at most %{count} characters. Choose a shorter name, or shorten the formula first."
+msgstr "est trop long pour la formule de %{field}, qui nomme ce champ et accepte au plus %{count} caractères. Choisissez un nom plus court ou raccourcissez d'abord la formule."
 
 #: lib/kiln_cms/cms/changes/rename_field_references.ex
 #, elixir-autogen, elixir-format
