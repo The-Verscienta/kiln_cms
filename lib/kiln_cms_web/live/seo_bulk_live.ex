@@ -583,6 +583,8 @@ defmodule KilnCMSWeb.SeoBulkLive do
   defp status_label("in_review"), do: gettext("In review")
   defp status_label("published"), do: gettext("Published")
   defp status_label("archived"), do: gettext("Archived")
+  # A state a newer release wrote (#3508), by its stored text.
+  defp status_label(stored), do: stored
 
   defp type_options(types), do: Enum.map(types, &{&1.label, ListScope.type_value(&1)})
 

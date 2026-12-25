@@ -67,29 +67,66 @@ defmodule KilnCMS.Accounts.RoleGrant do
 
   @doc """
   The tier that applies to `record` right now: `granted_role` while the grant is
-  live, the row's own `role` otherwise.
+  live, the row's own `role` otherwise. `nil` when that `role` is not a tier
+  this release knows (`tier/1`): an unknown role grants nothing.
 
   Takes a `User`, an `OrgMembership`, or any map carrying the three fields — a
   bare `%{role: :admin}` system actor included, which has no grant and so answers
   its `role`.
   """
-  @spec effective_role(map() | nil) :: atom() | nil
+  @spec effective_role(map() | nil) :: :admin | :editor | :viewer | nil
   def effective_role(nil), do: nil
 
   def effective_role(record) do
-    if live?(record), do: Map.get(record, :granted_role), else: Map.get(record, :role)
+    if live?(record), do: Map.get(record, :granted_role), else: tier(Map.get(record, :role))
   end
+
+  @doc """
+  `role` when it is one of `tiers/0`, `nil` otherwise.
+
+  `role` and `granted_role` are `KilnCMS.Types.KnownAtom` columns (#3508): a
+  value a newer release wrote loads as a `KilnCMS.Types.UnknownAtom`, which
+  equals no tier but is not `nil` either, so `role || :none` and
+  `role != :viewer` would both take it for a tier. This is the one place that
+  answers: a role this release does not know is **no tier**.
+  """
+  @spec tier(term()) :: :admin | :editor | :viewer | nil
+  def tier(role) when role in @tiers, do: role
+  def tier(_unknown_or_absent), do: nil
 
   @doc """
   Whether `record` carries a grant that has not expired.
 
   Both fields must be concrete values: a record read with a narrowed `select`
   carries `%Ash.NotLoaded{}` there and is answered `false` — the standing tier,
-  never the elevated one, is the safe thing to assume from missing data.
+  never the elevated one, is the safe thing to assume from missing data. A
+  `granted_role` this release does not know (a `KilnCMS.Types.UnknownAtom`,
+  #3508) is answered `false` for the same reason: the grant elevates to
+  nothing, and the standing tier holds. `expression/1` says the same in SQL.
   """
   @spec live?(map()) :: boolean()
   def live?(record) do
     with role when role in @tiers <- Map.get(record, :granted_role),
+         %DateTime{} = expires_at <- Map.get(record, :granted_role_expires_at) do
+      DateTime.after?(expires_at, DateTime.utc_now())
+    else
+      _ -> false
+    end
+  end
+
+  @doc """
+  Whether `record` holds a grant, of **any** `granted_role`, whose expiry is
+  still ahead: `live?/1` without asking whether this release knows the tier.
+
+  For code that **takes a grant away** (the removal of an account's last
+  membership): a grant a newer release wrote elevates nobody here (`live?/1`),
+  but it would again on a release that knows it, so what ends the known grants
+  ends that one too. Never for deciding what someone may do.
+  """
+  @spec unexpired?(map()) :: boolean()
+  def unexpired?(record) do
+    with role when not is_nil(role) and not is_struct(role, Ash.NotLoaded) <-
+           Map.get(record, :granted_role),
          %DateTime{} = expires_at <- Map.get(record, :granted_role_expires_at) do
       DateTime.after?(expires_at, DateTime.utc_now())
     else
@@ -139,12 +176,32 @@ defmodule KilnCMS.Accounts.RoleGrant do
     # the standing `role` decides; a live grant → `granted_role` does. An
     # expiry-less `granted_role` (which the write-time validation refuses) counts
     # as no grant, so a row that somehow holds one still authorizes as its
-    # standing tier.
+    # standing tier. So does a `granted_role` this release does not know
+    # (#3508): `live?/1` answers `false` for it, and here it is in no list
+    # of tiers, so it fails the second branch, and it passes the `not in` of
+    # the first. A `role` this release does not know is in no list either.
+    #
+    # Only tiers this release knows are compared: anything else in `tiers`
+    # (there is none today) could never match a row `effective_role/1` answers.
+    tiers = Enum.filter(tiers, &(&1 in @tiers))
+    no_live_grant = no_live_grant()
+
+    # The second branch tests `is_nil` first: in SQL `NULL in (...)` is
+    # `NULL`, not false, and a caller that negates this expression
+    # (`not (^admin_tier)`) would drop every row it is `NULL` for. It needs no
+    # `in ^@tiers` of its own, since `tiers` holds nothing else.
     Ash.Expr.expr(
-      ((is_nil(granted_role) or is_nil(granted_role_expires_at) or
-          granted_role_expires_at <= now()) and role in ^tiers) or
-        (not is_nil(granted_role) and granted_role_expires_at > now() and
-           granted_role in ^tiers)
+      (^no_live_grant and role in ^tiers) or
+        (not is_nil(granted_role) and not is_nil(granted_role_expires_at) and
+           granted_role_expires_at > now() and granted_role in ^tiers)
+    )
+  end
+
+  # `not live?/1`, in SQL. `is_nil` comes first, so this is never `NULL`.
+  defp no_live_grant do
+    Ash.Expr.expr(
+      is_nil(granted_role) or is_nil(granted_role_expires_at) or
+        granted_role not in ^@tiers or granted_role_expires_at <= now()
     )
   end
 end

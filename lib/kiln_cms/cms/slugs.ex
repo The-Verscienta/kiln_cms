@@ -126,7 +126,7 @@ defmodule KilnCMS.CMS.Slugs do
       resource
       |> Ash.Query.filter(
         path_alias == ^alias_path and locale == ^locale and state == :published and
-          audience != :public
+          audience in ^KilnCMS.CMS.Audiences.gated()
       )
       |> Ash.Query.select(teaser_columns(resource))
       |> first_with_descriptor(org_id)

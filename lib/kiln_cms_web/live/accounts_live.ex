@@ -1282,7 +1282,7 @@ defmodule KilnCMSWeb.AccountsLive do
           value={to_string(@account.role)}
           type="select"
           label={gettext("Platform role")}
-          options={role_options()}
+          options={RoleDisplay.role_options(@account.role)}
         />
         <.button type="submit" variant="primary" disabled={@origin_refusal != nil}>
           {gettext("Save access")}

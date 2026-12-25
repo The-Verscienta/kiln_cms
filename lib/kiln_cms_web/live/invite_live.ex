@@ -368,8 +368,11 @@ defmodule KilnCMSWeb.InviteLive do
 
   defp right_kind_of_host?(socket, role) do
     case ConsoleHost.console_host() do
-      nil -> true
-      _gate_on -> ConsoleHost.console_host_name?(socket.host_uri.host) == (role != :viewer)
+      nil ->
+        true
+
+      _gate_on ->
+        ConsoleHost.console_host_name?(socket.host_uri.host) == role in [:editor, :admin]
     end
   end
 

@@ -335,12 +335,17 @@ defmodule KilnCMS.Organize.Terms do
     )
   end
 
-  def apply_tags(type, record, tag_ids, actor) do
+  # Every other state this release knows. One it doesn't (#3508) has no
+  # clause on purpose, and the `:update` would refuse it anyway.
+  def apply_tags(type, %{state: state} = record, tag_ids, actor)
+      when state in [:draft, :in_review, :archived] do
     ContentTypes.update(type, record, %{add_tag_ids: tag_ids},
       actor: actor,
       tenant: record.org_id
     )
   end
+
+  def apply_tags(_type, _record, _tag_ids, _actor), do: {:error, :unknown_state}
 
   defp to_term(record, kind),
     do: %{id: record.id, kind: kind, name: record.name, slug: record.slug}

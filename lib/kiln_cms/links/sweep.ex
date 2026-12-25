@@ -171,7 +171,9 @@ defmodule KilnCMS.Links.Sweep do
   end
 
   defp audiences_for(%{audience: audience}) when audience in [nil, :public], do: []
-  defp audiences_for(%{audience: audience}), do: [audience]
+  defp audiences_for(%{audience: audience}) when is_atom(audience), do: [audience]
+  # One this release doesn't know (#3508): no reader holds it.
+  defp audiences_for(_document), do: []
 
   defp observe(occurrence, document, org_id) do
     attrs = %{

@@ -235,14 +235,32 @@ defmodule KilnCMS.NewerReleaseRows do
     "site_branding" => ~w(theme),
     "webhook_deliveries" => ~w(status),
     "federation_deliveries" => ~w(activity_type state),
-    "users" => ~w(nav_preset status_marks),
+    "users" => ~w(nav_preset status_marks role granted_role),
+    "org_memberships" => ~w(role granted_role status),
+    "invitations" => ~w(role),
     "billing_webhook_events" => ~w(provider status),
     "idempotent_requests" => ~w(status),
     "content_releases" => ~w(state),
-    "pages" => ~w(expiry_action),
-    "posts" => ~w(expiry_action),
-    "entries" => ~w(expiry_action)
+    "pages" => ~w(expiry_action audience state),
+    "posts" => ~w(expiry_action audience state),
+    "entries" => ~w(expiry_action audience state)
   }
+
+  @audience_tables ~w(users org_memberships)
+
+  @doc """
+  Set the stored `audiences` of row `id` in `users` or `org_memberships` to
+  `values` (default `[unknown/0]`), as a newer release that added an audience,
+  or this one before the audience was taken out of its configured list, would
+  have written it (#3508). Returns `id`.
+  """
+  @spec audiences!(String.t(), Ecto.UUID.t(), [String.t()]) :: Ecto.UUID.t()
+  def audiences!(table, id, values \\ [@unknown]) when table in @audience_tables do
+    %{num_rows: 1} =
+      KilnCMS.Repo.query!("UPDATE #{table} SET audiences = $1 WHERE id = $2", [values, dump(id)])
+
+    id
+  end
 
   @doc """
   Set the stored `column` of row `id` in `table`, one of the atom columns of

@@ -78,6 +78,45 @@ defmodule KilnCMS.CMS.Content do
   @doc false
   def use_options, do: @use_options
 
+  # Exactly the states the transitions below name: `AshStateMachine` refuses
+  # to compile a declared `state` attribute whose `one_of` is anything else.
+  @states [:draft, :in_review, :published, :archived]
+
+  @doc """
+  Every workflow state of a content record that this release knows. A row in
+  any other (a newer release wrote it, #3508) loads its `state` as a
+  `KilnCMS.Types.UnknownAtom`: it is never public, no transition leaves it, and
+  the authoring writes refuse it.
+  """
+  @spec states() :: [atom()]
+  def states, do: @states
+
+  @unknown_state_writes [
+    :clear_reference_target,
+    :convert_custom_field,
+    :refresh_computed,
+    :reindex_search_text,
+    :resnapshot_media,
+    :set_embedding,
+    :set_published_version_id,
+    :sync_shared_fields,
+    :set_next_occurrence,
+    :set_oembed_metadata,
+    :purge_expired,
+    :sweep_untitled
+  ]
+
+  @doc """
+  The writes that still run on a record whose `state` this release does not
+  know (#3508): the system's own bookkeeping (search text, embeddings, a
+  cleared reference, computed and shared fields, a recurrence's next date,
+  oEmbed metadata), none of which reads the state or has a person as its
+  caller, and the two deletes that go by date alone. Every other update and
+  destroy is refused, so a new action is refused until it is added here.
+  """
+  @spec unknown_state_writes() :: [atom()]
+  def unknown_state_writes, do: @unknown_state_writes
+
   # A `noindex_default:` / `nofollow_default:` option: a boolean, or absent
   # (false). Anything else fails the build at the caller's `use` line.
   defp robots_default!(value, _key) when is_boolean(value), do: value
@@ -1529,8 +1568,11 @@ defmodule KilnCMS.CMS.Content do
             # Requires a NON-public audience, so this action can never stand in
             # for `:public_by_slug` — and never returns a row a plain visitor was
             # already entitled to see.
+            # It names the gated audiences this release knows (#3508): one it
+            # does not know may have no teaser at all.
             filter expr(
-                     ^ref(:state) == :published and ^ref(:audience) != :public and
+                     ^ref(:state) == :published and
+                       ^ref(:audience) in ^KilnCMS.CMS.Audiences.gated() and
                        ^ref(:slug) == ^arg(:slug) and ^ref(:locale) == ^arg(:locale) and
                        ^ref(:type_definition_id) == ^arg(:type_definition_id)
                    )
@@ -1672,7 +1714,8 @@ defmodule KilnCMS.CMS.Content do
             argument :locale, :string, allow_nil?: false
 
             filter expr(
-                     ^ref(:state) == :published and ^ref(:audience) != :public and
+                     ^ref(:state) == :published and
+                       ^ref(:audience) in ^KilnCMS.CMS.Audiences.gated() and
                        ^ref(:slug) == ^arg(:slug) and ^ref(:locale) == ^arg(:locale)
                    )
 
@@ -2362,11 +2405,8 @@ defmodule KilnCMS.CMS.Content do
 
         # Friendly datatable: identity + timing. Internal columns (search_text,
         # embedding, embedded_at, lock_version, published_version_id) are
-        # deliberately omitted. `:state` is omitted too: it's added by the
-        # AshStateMachine transformer, which on a clean compile runs *after*
-        # AshAdmin's ValidateTableColumns — so listing it raises "Invalid table
-        # columns: [:state]". `:published_at` conveys publish status here, and the
-        # full `:state` is still shown/editable on the record page.
+        # deliberately omitted. `:state` is omitted too: `:published_at` conveys
+        # publish status here, and the full `:state` is shown on the record page.
         table_columns [:title, :slug, :audience, :locale, :published_at, :updated_at]
 
         format_fields published_at: {KilnCMS.CMS.Admin, :format_datetime, []},
@@ -3864,7 +3904,7 @@ defmodule KilnCMS.CMS.Content do
           # (#879). `from: [:draft, :in_review, :published]`, so the CAS predicate
           # is "not already archived".
           accept []
-          change filter(expr(^ref(:state) != :archived))
+          change filter(expr(^ref(:state) in [:draft, :in_review, :published]))
           change transition_state(:archived)
           # A published record's pending working copy folds into the row, as
           # on `:unpublish` (docs/working-copy.md); a no-op for every other
@@ -4520,6 +4560,21 @@ defmodule KilnCMS.CMS.Content do
           where changing(:slug)
           message "must be lowercase letters, digits and single hyphens between them"
         end
+
+        # A record in a state a newer release wrote (#3508) is not written by
+        # this one. Each authoring write decides between "a draft, write the
+        # row" and "live, write the working copy" by asking whether the state
+        # is `:published`, and an unknown state would take the draft path on a
+        # record that may be live to the release that knows it. Trashing,
+        # restoring and purging it are refused for the same reason.
+        #
+        # Every update and destroy is refused but the ones named in
+        # `Content.unknown_state_writes/0`, so an action added later is
+        # refused until someone decides otherwise.
+        validate KilnCMS.CMS.Validations.KnownState do
+          on [:update, :destroy]
+          where negate(action_is(KilnCMS.CMS.Content.unknown_state_writes()))
+        end
       end
 
       policies do
@@ -4974,7 +5029,13 @@ defmodule KilnCMS.CMS.Content do
         # restricts published reads to signed-in users who belong to it (see the
         # read policy). Public on the API so headless clients can label gated
         # content — the policy, not field hiding, is the access boundary.
-        attribute :audience, :atom do
+        #
+        # A `KnownAtom` (#3508): an audience this release doesn't know (a newer
+        # release's, or one since taken out of `config :kiln_cms, :audiences`)
+        # loads, is never `:public`, and is in no reader's audiences
+        # (`KilnCMS.Accounts.Scoping.audiences/2`), so staff alone read the
+        # record.
+        attribute :audience, KilnCMS.Types.KnownAtom do
           constraints one_of: KilnCMS.CMS.Audiences.all()
           default :public
           allow_nil? false
@@ -5209,6 +5270,19 @@ defmodule KilnCMS.CMS.Content do
         # errored before this). Still non-writable; `published_at` remains the
         # editorial recency field for published feeds.
         timestamps(public?: true)
+
+        # Declared rather than left to `AshStateMachine`, to make it a
+        # `KnownAtom` (#3508). Last, where that put it, so the API's field
+        # order holds. A state this release doesn't know is never
+        # `:published`: no delivery read, policy or trigger matches the row,
+        # no transition leaves it, and the authoring writes refuse it (the
+        # validation below).
+        attribute :state, KilnCMS.Types.KnownAtom do
+          allow_nil? false
+          default :draft
+          public? true
+          constraints one_of: KilnCMS.CMS.Content.states()
+        end
       end
 
       relationships do
