@@ -2,22 +2,24 @@ defmodule KilnCMS.Collab do
   @moduledoc """
   Collaborative block editing over the one event substrate (Kiln v2 — D5/D14/F).
 
-  Coarse-grained block operations (add/remove/update/reorder) and fine-grained
-  prose patches are applied server-side, **persisted as `DocumentEvent`s** (so
-  collaboration, history, and audit share one mechanism), and broadcast over
-  PubSub to other editors' LiveViews. `KilnCMS.Collab.Locks` guards concurrent
-  block edits.
+  `apply_op/4` takes a coarse-grained block operation (add/remove/update/
+  reorder), **persists it as a `DocumentEvent`** and broadcasts it over PubSub.
+  `KilnCMS.Collab.Locks` guards concurrent block edits.
 
-  The editor LiveView subscribes via `subscribe/2` and applies ops via
-  `apply_op/4`; the JS prose-sync hook turns TipTap changes into
-  `{:update_block, …}` ops carrying Portable Text. (Presence avatars + the client
-  hook are the browser-side layer wired with the editor rewrite.)
+  Nothing calls `apply_op/4` yet. The editor subscribes via `subscribe/2` for
+  the other messages below and saves through the content actions, and it is
+  those saves that write the event log: every write that changes a page's or
+  post's live blocks records what changed
+  (`KilnCMS.CMS.Changes.RecordBlockEvents`). An event `apply_op/4` appended
+  carries no `"head"` digest, so the next save of that document starts its log
+  over from a snapshot of the stored blocks.
 
   ## What `topic/2` carries
 
   Today a subscriber receives:
 
-    * `{:block_op, %{op: op, seq: seq, actor_id: actor_id}}` from `apply_op/4`;
+    * `{:block_op, %{op: op, seq: seq, actor_id: actor_id}}` from `apply_op/4`,
+      which nothing calls yet;
     * `{:typing, user_id, name, block_id}`, a comment composer's typing
       indicator;
     * `{:block_thread_changed, block_id}` and `{:block_task_changed, block_id}`

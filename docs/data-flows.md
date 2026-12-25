@@ -1076,7 +1076,18 @@ KilnCMS keeps two overlapping history substrates, both of which can reference a
 user:
 
 - **`document_events`** — append-only block-level events powering fine-grained
-  history and time-travel. Each event carries `actor_id`.
+  history and time-travel. Every save that changes the live blocks of a page
+  or post appends what changed: a snapshot of the block list, or one event per
+  block added, removed, updated or moved. The payloads are block content,
+  drafts included, so only the organization's admins read them. Each event
+  carries `actor_id`, the user who made the save (the owner, for a save
+  through an API key), or nothing for a save no user made. Purging a document
+  deletes its events with it. A daily job (`KilnCMS.History.PruneWorker`,
+  `10 4 * * *`; `KILN_DOCUMENT_EVENT_PRUNE_CRON`) deletes each document's
+  events below its newest snapshot older than 90 days
+  (`KILN_DOCUMENT_EVENT_RETENTION_DAYS`; `0` keeps everything). That snapshot
+  and everything after it are kept, so a document nobody has saved since
+  keeps its last short log whatever its age.
 - **AshPaperTrail versions** — the publish/restore snapshot anchor, which records
   the acting user and the full content at each version.
 

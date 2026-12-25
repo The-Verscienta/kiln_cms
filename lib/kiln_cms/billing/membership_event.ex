@@ -121,7 +121,9 @@ defmodule KilnCMS.Billing.MembershipEvent do
     end
 
     # Append-only for people — no person may write one and there is no
-    # `destroy` action at all. Same shape as `KilnCMS.History.DocumentEvent`.
+    # `destroy` action at all. `KilnCMS.History.DocumentEvent` has the same
+    # create and update shape (its two destroys, a document's purge and the
+    # retention prune, are the system actor's).
     # The entitlement trail is written by the billing pipeline and redacted by
     # GDPR erasure (`:anonymize_actor`), both of which now say so here (#1402)
     # rather than bypassing the block.

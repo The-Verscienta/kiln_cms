@@ -233,3 +233,21 @@ end
 if cron = System.get_env("KILN_MEDIA_DERIVE_SWEEP_CRON") do
   config :kiln_cms, :media_derive_sweep_cron, cron
 end
+
+# ## Block event retention
+#
+# At the end of the file: docs/environment-variables.md links to lines here,
+# and an insertion above shifts every anchor below it.
+#
+# When a document's block events (`document_events`) below its newest snapshot
+# older than the retention window are deleted (`KilnCMS.History.PruneWorker`).
+# Daily by default; `false` turns it off, and every event is then kept.
+if cron = System.get_env("KILN_DOCUMENT_EVENT_PRUNE_CRON") do
+  config :kiln_cms, :document_event_prune_cron, cron
+end
+
+# The window, in days. 90 when unset; `0` keeps every event forever. A value
+# outside 0..36500 warns and keeps the default.
+with {:ok, days} <- Env.integer_in("KILN_DOCUMENT_EVENT_RETENTION_DAYS", 0, 36_500) do
+  config :kiln_cms, :document_event_retention_days, days
+end

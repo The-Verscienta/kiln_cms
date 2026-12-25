@@ -75,6 +75,14 @@ Each PR:
 - **Acceptance:** manual browser: two windows editing same doc see each other, block lock message, typing in one appears in other after debounce.
 
 ### PR3 — G wiring: emit events from the editor
+
+> **Superseded (2026-12).** Events are not emitted from collab ops. Every
+> write that changes a page's or post's live `blocks` column records the
+> difference between the stored blocks before and after it, in the write's own
+> transaction (`KilnCMS.CMS.Changes.RecordBlockEvents`), so the API, MCP,
+> scheduled and restore paths are covered as well as the editor.
+> `Collab.apply_op/4` is still uncalled. The steps below are kept as written.
+
 - **Goal:** every mutation that F broadcasts is also persisted as `DocumentEvent`.
 - **Files:** `lib/kiln_cms/history.ex`, `lib/kiln_cms/collab.ex`, `lib/kiln_cms_web/live/content_editor_live.ex`.
 - **Steps:** call `History.record/5` (monotonic `seq`) from each block op + prose patch path; document `PaperTrail` vs event log division (snapshots = publish/restore anchor; events = inter-snapshot history — guide §G).

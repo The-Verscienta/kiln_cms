@@ -559,6 +559,12 @@ prose patches sync. No CRDT (explicitly deferred).
 > with Phase F (the collaborative editor). Branching drafts remain a noted design
 > deferral.
 >
+> **Since (2026-12):** events are recorded from saves, not from collab ops.
+> Every write that changes a page's or post's live `blocks` appends the
+> difference to the log in its own transaction
+> (`KilnCMS.CMS.Changes.RecordBlockEvents`); entries and generated types are
+> not recorded yet.
+>
 > Files: `lib/kiln_cms/history.ex`, `lib/kiln_cms/history/document_event.ex`,
 > migration `add_document_events`; test `test/kiln_cms/history/history_test.exs`.
 

@@ -143,6 +143,15 @@ carries the reasoning.
 
 ## Changed
 
+<a id="block-events-recorded-on-save"></a>
+
+- **Saving a page or post now writes the block event log.** The log (`document_events`, `KilnCMS.History`) was there, but nothing wrote to it, so `History.replay/3` answered an empty document. Every write that changes the live blocks of a page or post now appends what changed, in the same transaction: the editor's save and autosave, the APIs, MCP, a publish of pending changes, a version restore, an unpublish that folds a working copy, a scheduled transition, a resolved embed.
+  - **What is written.** One event per top-level block added, removed, updated or moved, or one snapshot of the whole list: when the document is created, when no block id survives the write (a `body_markdown` write, a client that sends no ids), and on every 50th event. A save that leaves the blocks as they were writes nothing. A document that predates this release gets a snapshot of its stored blocks at its first changed save.
+  - **Who reads it.** The site's admins only, where an editor could read it before. An event holds block content, drafts included, and the log is not divided by content type as an editor's access can be. Nothing in the console reads the log yet.
+  - **Attribution and erasure.** An event names the user who saved (the key's owner, for an API key), or nobody for a save no user made. Erasing an account still clears it from its events. Purging a document deletes its events; trashing keeps them.
+  - **Not recorded yet:** entries and generated content types, and the working copy of a published document until it is published.
+  - **For operators.** `document_events` grows with every save that changes blocks, so a daily job (`10 4 * * *`, `KILN_DOCUMENT_EVENT_PRUNE_CRON`) prunes it: for each document it deletes the events below the newest snapshot older than 90 days, and keeps that snapshot and everything after it. The current state always replays, and history back to that snapshot; going back further returns an empty document. A document nobody has saved since keeps its last log whatever its age. Set `KILN_DOCUMENT_EVENT_RETENTION_DAYS` to change the 90 days (`0` keeps everything), or the cron to `false` to turn the job off. A scrubbed staging clone keeps the table, as it keeps the content it mirrors. If the log cannot be written the save fails. One expand-only migration, `document_event_snapshot_index`, adds an index for the prune, built `CONCURRENTLY`.
+
 <a id="crawler-resolver-health"></a>
 
 - **Crawler verification: an answered PTR query means the resolver works (#2840).** The 404 guard needs to know whether a DNS silence is one address's doing or this node's own resolver failing. A lookup whose PTR query was answered but whose forward query was not used to count as "no answer", though the resolver had just answered. It now counts as an answer, for the health check, for its canary and for the "20 DNS lookups in a row" warning. A PTR query that errors, or a lookup killed at its 3-second deadline, is still no answer.
