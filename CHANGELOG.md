@@ -117,6 +117,9 @@ Every summary line below that was shortened links to its own entry there.
 - **The release image carries a signed statement of where it was built, and publishing it waits for a maintainer's approval.**
   `gh attestation verify` checks an image against this repository's release workflow and the version's tag. Images up to 1.18.1 have none.
   ([#3909](https://github.com/The-Verscienta/kiln_cms/issues/3909) · [long form](docs/changelog/unreleased.md#release-image-provenance))
+- **Each release image carries a signed release manifest, a release can be withdrawn with a signed statement, and the System page marks a newer release that is a security fix.**
+  Nothing acts on the manifest yet. A patch release may no longer carry a contract-phase migration.
+  ([long form](docs/changelog/unreleased.md#release-manifest))
 - **Backup setup has an Encryption step: it checks a key you made offline, or makes one and shows it once, then says what to set on each server.**
   Recommended, not required; encryption is still turned on by the `BACKUP_ENCRYPTION_*` variables and a restart. No migration.
   ([#3824](https://github.com/The-Verscienta/kiln_cms/issues/3824) · [long form](docs/changelog/unreleased.md#backup-setup-encryption-step))

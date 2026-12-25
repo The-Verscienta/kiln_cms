@@ -329,6 +329,19 @@ agents and stops before committing. The steps:
    git grep -nE '(^|[^0-9.])v?0\.9\.0([^0-9.]|$)'   # the version you just left
    ```
 
+   Then write the release's entry in
+   [`rel/release_manifest.exs`](https://github.com/The-Verscienta/kiln_cms/blob/main/rel/release_manifest.exs)
+   and build the manifest, which is what the release workflow will do with
+   the tag ([The release manifest](#the-release-manifest)):
+
+   ```bash
+   mix kiln.release.manifest
+   mix kiln.migrations.check --patch-release   # checks nothing unless this is a patch
+   ```
+
+   A minor or major release with no entry fails here, and would fail in the
+   release workflow after the tag is public.
+
 5. **Commit, tag, push.** Don't tag while the `shipped` audit from step 1 is
    red, and run it again if `mix.lock` or `assets/package-lock.json` changed
    since. This is the check that counts: `mix kiln.update` offers a tag as soon
@@ -359,6 +372,12 @@ agents and stops before committing. The steps:
    **Review deployments**). A `gh run watch` started before the approval
    waits with it. After the push the job signs a statement of where the
    image was built, and its summary prints the image's digest.
+
+   Before the approval is asked for, a `manifest` job builds the
+   [release manifest](#the-release-manifest) and, for a patch, checks that
+   it carries no contract-phase migration. If that job fails nothing is
+   published: fix the tree and cut the next patch, as for a failed audit.
+   After the push the image job signs the manifest for the same digest.
 
    **Then verify the statement**, with the command in
    [Verifying the published image](deploy.md#verifying-the-published-image).
@@ -562,6 +581,115 @@ The client SDKs follow the same rule: a `client-js-vX.Y.Z-rc.N` tag publishes
 to npm under the `next` dist-tag rather than `latest`, and Hex never resolves
 a `kiln_client` pre-release unless a requirement names one.
 
+## The release manifest
+
+Every release image carries a second signed statement beside its build
+provenance: the release manifest. It tells an updater what it may do with
+the release without asking anyone ([ADR 0121](decisions/0121-a-running-kiln-only-asks-for-an-upgrade-and-an-updater-outside-it-verifies-the-signed-release-and-swaps-the-image.md)). No updater
+exists yet, so today the manifest is read by nobody. It is written from the
+first release on so that every release an updater will ever meet has one.
+
+`mix kiln.release.manifest` prints it for the version in `mix.exs`:
+
+```json
+{
+  "schema": 1,
+  "version": "1.19.1",
+  "released_at": "2027-01-06T14:00:00Z",
+  "security": {"fix": true, "advisories": ["GHSA-xxxx-xxxx-xxxx"]},
+  "auto_apply": {"from": ">= 1.19.0 and < 1.19.1", "not_before": "2027-01-06T20:00:00Z"},
+  "rollback_to": ">= 1.19.0 and < 1.19.1",
+  "operator_action": [],
+  "notes_url": "https://github.com/The-Verscienta/kiln_cms/releases/tag/v1.19.1"
+}
+```
+
+It is built from two files in the tagged tree:
+
+- **`CHANGELOG.md`.** `security.fix` is true when the release's section has
+  a `### Security` heading, and `security.advisories` are the `GHSA-…`
+  identifiers that section names. Nothing to write.
+- **`rel/release_manifest.exs`**, a map of version to what a person declares
+  about that release. The file's header has an example of every key.
+
+What to declare:
+
+| Key | Write it when | If you leave it out |
+| --- | --- | --- |
+| `operator_action` | Always, for a minor or major release and its candidates. A list with one line per thing an operator must do beyond swapping the image, taken from the release's Upgrade notes. `[]` says there is nothing. | The build fails for a minor or major. A patch means `[]`. |
+| `rollback_to` | You have read the release's "Rolling back past …" notes and the previous release runs on this release's database. A version requirement, like `">= 1.19.0 and < 1.19.1"`. | An updater has no automatic way back and says so before it upgrades. |
+| `auto_apply` | A final patch that is a security fix and asks nothing of the operator. `true` means every earlier patch of its minor, six hours after publishing. `%{from: "…", delay_hours: 1}` changes either. | The release is never applied unattended. |
+| `security`, `advisories` | The changelog is wrong for this purpose: a `### Security` section that holds hardening and no fix (`security: false`), or an advisory the section does not name. | The changelog decides. |
+
+Every default is the careful one: a forgotten key makes an updater do less.
+The build refuses a declaration that contradicts itself, such as
+`auto_apply` on a minor release, on a release that is not a security fix,
+or on one with an `operator_action` of its own.
+
+`operator_action` is cumulative. The manifest lists every declared action
+from the first release of the previous minor on, each with the version that
+introduced it, because a site may be several releases behind the one it
+upgrades to. So keep the entries of the current and the previous minor in
+the file.
+
+In the release workflow the manifest is built before the approval and
+signed after it. `released_at` and `auto_apply.not_before` are moved to the
+moment of publishing, so the hours an approval waits are not taken out of
+the delay.
+
+To read a published release's manifest:
+
+```bash
+gh attestation verify oci://ghcr.io/the-verscienta/kiln_cms:X.Y.Z \
+  --repo The-Verscienta/kiln_cms \
+  --signer-workflow The-Verscienta/kiln_cms/.github/workflows/release.yml \
+  --source-ref refs/tags/vX.Y.Z \
+  --deny-self-hosted-runners \
+  --predicate-type https://kilncms.dev/attestations/release-manifest/v1 \
+  --format json --jq '.[].verificationResult.statement.predicate'
+```
+
+Releases up to 1.18.1 have none.
+
+## Withdrawing a release
+
+For a release that turns out to be broken while sites are still taking it
+automatically. A withdrawal is a signed statement for the release image's
+digest that tells an updater not to apply it unattended. It does nothing
+else: the image stays published, a site already on the release stays on it,
+and an admin can still choose it. To replace the release, cut the next
+patch.
+
+Run it from the release's own tag, with one line an admin will read:
+
+```bash
+gh workflow run withdraw-release.yml --ref vX.Y.Z -f reason="Breaks sign-in on sites with SSO"
+```
+
+Then approve the run, as for a release. It needs the same `release`
+environment, which only deploys from `v*.*.*` tags, so a run from a branch
+is refused. The job finds the digest behind the registry's `X.Y.Z` tag,
+checks that digest has the provenance `release.yml` signed for `vX.Y.Z`,
+and signs
+`{"schema": 1, "version": "X.Y.Z", "withdrawn_at": "…", "scope": "auto_apply", "reason": "…"}`
+for it, under the predicate type
+`https://kilncms.dev/attestations/release-withdrawal/v1`.
+
+- **Only a final release** can be withdrawn. A candidate is never applied
+  automatically.
+- **Only a release whose tag has the workflow.** Releases up to 1.18.1
+  cannot be withdrawn this way, and have no manifest for an updater to act
+  on either.
+- **There is no undo.** A statement in a transparency log cannot be taken
+  back. Cut the next patch.
+- **It is not an advisory.** A release with a security flaw gets a GitHub
+  security advisory, which is what sites show their admins
+  ([Security notices for Kiln](security-posture.md#security-notices-for-kiln)).
+
+Why this is a signed statement and not a field on the kilncms.dev release
+feed: the feed is content written with an API key, and whoever held that
+key could stop security patches on every site at once.
+
 ## Patch releases and backports
 
 [`.github/SECURITY.md`](https://github.com/The-Verscienta/kiln_cms/blob/main/.github/SECURITY.md#supported-versions)
@@ -572,6 +700,16 @@ after 1.0.0's release date, so there is no `0.12.x` backport once 1.0.0 is
 out. There are no long-lived maintenance branches. Each patch is cut from a
 short-lived branch off the line's newest tag, and the branch is deleted
 afterwards. v0.9.1 was the first patch cut this way.
+
+**A patch carries no contract-phase migration.** No drop, rename, retype
+or `NOT NULL`, whether or not it is marked `kiln:contract-ok`
+([ADR 0121](decisions/0121-a-running-kiln-only-asks-for-an-upgrade-and-an-updater-outside-it-verifies-the-signed-release-and-swaps-the-image.md)). A patch is the release an
+updater may apply unattended and undo by putting the previous image back,
+and the previous patch must still run on the database afterwards. `mix
+kiln.migrations.check --patch-release` compares the tree with the previous
+patch's tag and fails on one; the release workflow runs it before anything
+is published. A fix that needs a contract step ships its expand half in the
+patch and the contract in the next minor.
 
 **When `main` will do.** A patch carries fixes only. If everything on `main`
 since the line's newest tag is a fix, cut the patch from `main` as in
@@ -620,7 +758,10 @@ for the previous minor, use a branch:
 
 4. **Cut it on the branch**: steps 2 to 4 of
    [Cutting a release](#cutting-a-release), with a `## [1.0.3]` section,
-   `--condense`, and the `mix.exs` and API spec bump. For a patch on the
+   `--condense`, the `mix.exs` and API spec bump, and the two manifest
+   commands that end step 4. A security patch that asks nothing of the
+   operator may declare `auto_apply`
+   ([The release manifest](#the-release-manifest)). For a patch on the
    previous minor, leave the deploy templates and the README's version line
    alone: they follow the latest line, and `main` owns them.
 
@@ -1066,6 +1207,14 @@ marker above it covers every op inside. For an index build that is safe for
 another reason, such as a table that is small everywhere, use
 `# kiln:lock-ok — <reason>`. A malformed marker is itself a failure. So is
 a marker that names an unshipped release, or one that excuses nothing.
+
+`--patch-release` is the release-time form. It compares the tree with the
+previous patch's tag (`v1.19.0` when `mix.exs` says `1.19.1`) and fails on
+any contract-phase step among the migrations added since, marked or not. A
+`kiln:lock-ok` marker still excuses a lock. It checks nothing when the
+version is a minor, a major or a pre-release, and it fails when the
+previous patch's tag is not in the checkout, so fetch tags first. See
+[Patch releases and backports](#patch-releases-and-backports).
 
 ### Columns the reporting views pin
 

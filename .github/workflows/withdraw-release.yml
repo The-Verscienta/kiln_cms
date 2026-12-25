@@ -1,0 +1,160 @@
+# Withdraws a release from automatic application (ADR 0121): signs a statement
+# for the release image's digest saying an updater must not apply it
+# unattended. For a release that turns out to be broken while it is still
+# spreading to sites that take security patches automatically.
+#
+# It stops the spread and nothing else. A site already on the release stays
+# on it, the image stays published, and an admin can still choose it. To
+# replace a bad release, cut the next patch.
+#
+# ## Run it from the release's own tag
+#
+#     gh workflow run withdraw-release.yml --ref v1.19.1 \
+#       -f reason="Breaks sign-in on sites with SSO"
+#
+# The version withdrawn is the tag the run was started from; there is no
+# input for it. Two reasons:
+#
+#   - The `release` environment deploys from `v*.*.*` tags only, so a run from
+#     a branch is refused by GitHub before this job starts. The approval that
+#     publishes a release is the approval that withdraws it.
+#   - The signing certificate records the ref. A verifier requires this
+#     workflow's path, the ref `refs/tags/vX.Y.Z` and the environment
+#     `release`, and that the statement's `version` is that same X.Y.Z, so a
+#     withdrawal signed for one release cannot be presented for another.
+#
+# A release cut before this workflow existed has no copy of it at its tag and
+# cannot be withdrawn this way. No updater reads those releases: they carry no
+# release manifest either.
+#
+# Why a signed statement and not a field on the kilncms.dev release feed: the
+# feed is content written with an API key, and an unsigned flag there would
+# let whoever holds the key stop security patches on every site at once.
+name: Withdraw a release
+
+on:
+  workflow_dispatch:
+    inputs:
+      reason:
+        description: "One line a site's admin will read: why this release should not be applied automatically"
+        required: true
+        type: string
+
+# One withdrawal per release at a time.
+concurrency:
+  group: withdraw-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  withdraw:
+    name: Sign the withdrawal
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    permissions:
+      contents: read
+      # Store the statement beside the image in the registry.
+      packages: write
+      # The OIDC token Sigstore exchanges for the signing certificate.
+      id-token: write
+      # And in this repository's attestation store.
+      attestations: write
+
+    # The same approval that publishes a release (see `release.yml`).
+    environment:
+      name: release
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Read the version from the ref
+        id: version
+        # A final release only: a candidate is never applied automatically,
+        # so there is nothing to withdraw. The ref is free text: `env`, never
+        # `${{ }}` in the script.
+        shell: bash
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          if ! [[ "$REF" =~ ^refs/tags/v((0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))$ ]]; then
+            echo "::error::Run this from the release's tag (gh workflow run withdraw-release.yml --ref vX.Y.Z -f reason=...). It was run from $REF."
+            exit 1
+          fi
+          echo "version=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+
+      - name: Write the statement
+        # Before anything is looked up: a reason that is refused should fail
+        # here, not after the registry was asked.
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          REASON: ${{ inputs.reason }}
+        run: |
+          scripts/release/withdrawal.sh "$VERSION" "$REASON" > "$RUNNER_TEMP/withdrawal.json"
+          cat "$RUNNER_TEMP/withdrawal.json"
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Find the release image, and check it is the release
+        id: image
+        # The statement is signed for a digest. The registry's tag says which
+        # digest, and a registry's word is not enough: the digest must carry
+        # the provenance `release.yml` signed for this same tag, or this
+        # would sign a withdrawal for whatever the tag was moved to.
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          image=ghcr.io/the-verscienta/kiln_cms
+          digest=$(docker buildx imagetools inspect "$image:$VERSION" --format '{{json .Manifest}}' | jq -r '.digest')
+
+          if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::Could not read a digest for $image:$VERSION (got: $digest)."
+            exit 1
+          fi
+
+          gh attestation verify "oci://$image@$digest" \
+            --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+            --source-ref "refs/tags/v$VERSION" \
+            --deny-self-hosted-runners
+
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Attest the withdrawal
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ghcr.io/the-verscienta/kiln_cms
+          subject-digest: ${{ steps.image.outputs.digest }}
+          predicate-type: https://kilncms.dev/attestations/release-withdrawal/v1
+          predicate-path: ${{ runner.temp }}/withdrawal.json
+          push-to-registry: true
+
+      - name: Summarize
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          {
+            echo "### Withdrawn from automatic application: $VERSION"
+            echo
+            echo "Image: \`ghcr.io/the-verscienta/kiln_cms@$DIGEST\`"
+            echo
+            echo '```json'
+            cat "$RUNNER_TEMP/withdrawal.json"
+            echo '```'
+            echo
+            echo "The image is still published and a site already on $VERSION stays on it. Cut the next patch to replace it."
+          } >> "$GITHUB_STEP_SUMMARY"

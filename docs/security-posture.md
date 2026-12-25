@@ -955,6 +955,13 @@ You need to be a platform administrator.
    its line. A notice that can't be matched has an **Unknown** badge. A clean
    version has no badge. **How notices are matched** opens this section of
    the guide.
+
+   A red **Security fix** badge beside "Update available" is a different
+   thing. It repeats what the release list on kilncms.dev says about the
+   newer release (**Includes security fixes** when an earlier release you
+   have not taken was the fix). It does not say this installation is
+   affected, and it is missing when the release list could not be read. The
+   **Security notices** line is the one that answers that.
 3. To ask past the cache, select **Check now**. It checks for updates and
    asks the notices feed again; a second press within a minute shows the
    answer already cached.

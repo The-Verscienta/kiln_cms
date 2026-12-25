@@ -15214,6 +15214,11 @@ msgstr "Incluido en las salidas legibles por IA (Markdown y datos estructurados)
 
 #: lib/kiln_cms_web/live/system_live.ex
 #, elixir-autogen, elixir-format
+msgid "Includes security fixes"
+msgstr "Incluye correcciones de seguridad"
+
+#: lib/kiln_cms_web/live/system_live.ex
+#, elixir-autogen, elixir-format
 msgid "Incompatible with this Kiln"
 msgstr "Incompatible con este Kiln"
 
@@ -25815,6 +25820,11 @@ msgstr "Contacto de seguridad"
 #, elixir-autogen, elixir-format
 msgid "Security events about this whole installation rather than one site, such as a canceled backup. Only platform administrators can see it; site administrators cannot."
 msgstr "Eventos de seguridad de toda la instalación, no de un sitio, como una copia de seguridad cancelada. Solo los administradores de la plataforma pueden verlo; los administradores de sitio no."
+
+#: lib/kiln_cms_web/live/system_live.ex
+#, elixir-autogen, elixir-format
+msgid "Security fix"
+msgstr "Corrección de seguridad"
 
 #: lib/kiln_cms/security/posture/checks/release.ex
 #, elixir-autogen, elixir-format
