@@ -441,6 +441,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
       {:noreply,
        socket
        |> assign(:form, form)
+       |> assign_uploads_off()
        |> drop_saved_draft(params)
        |> assign_embed_policy(form)
        |> assign_redirect_status(form)
@@ -699,11 +700,6 @@ defmodule KilnCMSWeb.FormBuilderLive do
     |> assign(:challenge_status, status)
     |> assign(:challenge_broken, status == :held or secret_unreadable?(status, config))
     |> assign(:challenge_available, KilnCMS.Challenge.forms_available?(config))
-    # Whether a form set to ask for the check is held to it right now.
-    |> assign(
-      :challenge_enforced,
-      KilnCMS.Challenge.form_required?(config, %{challenge: :always})
-    )
     |> assign(:challenge_interactive, interactive?(config))
   end
 
@@ -889,6 +885,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
     |> assign(:draft_base, rebased)
     |> assign(:draft_conflicts, Map.put(socket.assigns.draft_conflicts, tab, message))
     |> assign(:form, fresh)
+    |> assign_uploads_off()
     |> assign_embed_policy(fresh)
     |> assign_redirect_status(fresh)
     |> assign(:page_title, fresh.name)
@@ -1408,14 +1405,20 @@ defmodule KilnCMSWeb.FormBuilderLive do
     socket
     |> assign(:all_fields, all)
     |> assign(:fields, fields)
-    |> assign(:uploads_off, uploads_off(socket, fields))
+    |> assign_uploads_off()
   end
 
-  # Why this site can't take files now (#2263), asked only for a form that
-  # has a file field; nil when it can.
-  defp uploads_off(socket, fields) do
-    if Enum.any?(fields, &Uploads.file_field?/1),
-      do: Uploads.off_reason(socket.assigns.current_org.id)
+  # Why this form can't take files now (#2263), asked only for a form that
+  # has a file field; nil when it can. Asked again whenever the fields or the
+  # form's own settings (its human check) change.
+  defp assign_uploads_off(socket) do
+    fields = socket.assigns[:fields] || []
+
+    reason =
+      if Enum.any?(fields, &Uploads.file_field?/1),
+        do: Uploads.form_off_reason(socket.assigns.form)
+
+    assign(socket, :uploads_off, reason)
   end
 
   # For the builder alone: the public form says only that it is closed.
@@ -1428,12 +1431,11 @@ defmodule KilnCMSWeb.FormBuilderLive do
   defp uploads_off_text(:no_private_storage),
     do: gettext("File uploads are off: the site's storage has no private area.")
 
-  defp megabytes(bytes), do: div(bytes, 1_000_000)
+  # The form's own reason: a file is read only after a passed human check.
+  defp uploads_off_text(:no_human_check),
+    do: gettext("File uploads are off: file uploads need a human check on this form.")
 
-  # A form that takes files and is not held to a human check (#2263).
-  defp files_unchecked?(fields, form, enforced?) do
-    Enum.any?(fields, &Uploads.file_field?/1) and not (form.challenge == :always and enforced?)
-  end
+  defp megabytes(bytes), do: div(bytes, 1_000_000)
 
   defp reload_submissions(socket) do
     submissions =
@@ -2685,19 +2687,6 @@ defmodule KilnCMSWeb.FormBuilderLive do
             <section class="card card-pad" aria-label={gettext("Form preview")}>
               <p :if={@form.description} class="mb-3 text-sm text-base-content/70">
                 {@form.description}
-              </p>
-
-              <%!-- Files are the costly thing to take from a script (#2263). --%>
-              <p
-                :if={files_unchecked?(@fields, @form, @challenge_enforced)}
-                id="canvas-files-unchecked"
-                role="note"
-                class="mb-3 flex items-start gap-1 text-xs text-warning-ink"
-              >
-                <.icon name="hero-exclamation-triangle" class="mt-px size-4 shrink-0" />
-                {gettext(
-                  "This form takes files without a human check. Turn on human verification to make automated uploads harder."
-                )}
               </p>
 
               <p

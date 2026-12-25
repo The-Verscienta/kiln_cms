@@ -121,7 +121,7 @@ script, `challenge_static.js`, is loaded by these, and nowhere else:
   and without the script a form over 8 MB gets the plain "The files are too
   large" page (HTTP 413). The form adds its own `<script type="module">`
   only when neither a condition nor the steps already load the bundle, and
-  a form whose file field is not drawn (the site can't take files) loads
+  a form whose file field is not drawn (the form can't take files) loads
   nothing for it. `public.js` and `app.js` are unchanged.
 
 CDN delivery was considered and **rejected**:

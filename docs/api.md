@@ -2436,7 +2436,9 @@ additive like the rest:
   schedule and its active flag. A form that holds its maximum number of
   entries still reads `true`: Kiln counts entries only when a submission
   arrives, and refuses that one. A form with a required file field reads
-  `false` while its site can't take files (#2263).
+  `false` while it can't take files (#2263): its site can't, or the form
+  is not held to a human check
+  ([When the site cannot take files](forms.md#when-the-site-cannot-take-files)).
 - `closed_message`: the text to show in place of the fields while
   `accepting` is `false` (the form's own message, or Kiln's default), and
   `null` while it is `true`.
@@ -2543,7 +2545,8 @@ A form whose file fields are all optional is taken without them. A value
 sent under such a field's name is refused on that field, so nobody believes
 a file arrived: `{"ok": false, "errors": {"cv": "can't be sent through the
 API"}}` for a file in a multipart body, and `"must be a file"` for text.
-While the site can't take files at all, the schema of a form with a required
+While the form can't take files at all (its site can't, or the form is not
+held to a human check), the schema of a form with a required
 file field reads `"accepting": false`; a submission to it answers the same
 `file_upload_unsupported`.
 

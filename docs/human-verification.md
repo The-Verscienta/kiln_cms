@@ -1035,7 +1035,8 @@ the widget gets nothing mailed, forwarded or counted. See
 [ADR 0021](decisions/0021-a-form-opts-in-to-human-verification-and-an-unverified-submission-is-held-not-refused.md).
 
 The one exception is a submission that carries a file (#2263): it is
-refused unless the check was passed. See
+refused unless the check was passed, and a form that is not held to a check
+takes no file at all. See
 [Submissions with a file](#submissions-with-a-file).
 
 ### Ask for a check on a form
@@ -1156,12 +1157,24 @@ The file is never read in the last three cases. A submission to the same
 form **without** a file (an optional file field left empty) is held as in
 the table above.
 
-A form with a file field and no check takes files from anyone, up to the
-[file limits](forms.md#file-limits). The builder warns on such a form:
-"This form takes files without a human check. Turn on human verification to
-make automated uploads harder." It shows the same warning when the form
-asks for a check that isn't enforced right now, for example because the
-operator turned forms' checks off.
+A form with a file field that is not held to a check takes no files at
+all. That is a form whose box is not ticked, and also one that asks for a
+check no visitor can complete right now: the operator turned forms' checks
+off, a site admin [turned it off for the site](#turn-it-off-for-the-whole-site),
+no provider is set up, or the site's own settings leave no widget to draw
+(the last two rows of
+[When the settings cannot be used](#when-the-settings-cannot-be-used)). An
+optional file field
+is then not shown, a file sent for it anyway is refused without being read,
+and a form with a required file field is closed
+([When the site cannot take files](forms.md#when-the-site-cannot-take-files)).
+The form still saves. The builder says on the file field: "File uploads are
+off: file uploads need a human check on this form." Kiln asks again when a
+page is drawn and when a submission arrives, so files come back as soon as
+the form is held to a check, with nothing to save again.
+
+The [file limits](forms.md#file-limits), the two byte budgets included,
+apply on top of the check: only a submission that passed it is counted.
 
 ### Review held submissions
 
@@ -1351,6 +1364,15 @@ restarting puts them back. It covers forms that use
 has the same effect on forms. An operator's provider that is not fully
 configured has it only on sites without keys of their own.
 
+**Forms with a file field take no files meanwhile** (#2263): a file is read
+only after a passed check, and there is none to pass. Their optional file
+fields are not shown, and a form with a required file field is closed with
+"This form can't take files right now, so it is closed. Try again later."
+Before you set the variable, open **Security posture**:
+[File uploads on forms](security-posture.md#file-uploads-on-forms) is
+**Not applicable** when no form has a file field. See
+[When the site cannot take files](forms.md#when-the-site-cannot-take-files).
+
 ### What can go wrong with forms
 
 | You see | Meaning |
@@ -1365,6 +1387,7 @@ configured has it only on sites without keys of their own.
 | An embedded form draws no widget, and its entries are all **Held** | The embed's script `/assets/js/challenge_static.js` is missing: a custom asset build that skipped the `kiln_challenge_embed` esbuild profile. |
 | A form on a delivered page or at `/forms/<slug>` draws no widget, and its entries are all **Held** | The page's script did not run. Those pages load `/assets/js/public.js`, which mounts the widget, or `/assets/js/app.js` when `public.js` was not built (see [Which script a page loads](frontend-assets.md#which-script-a-page-loads)). Look in the browser's network tab for which one the page asked for and whether it loaded. A release that gained `public.js` after boot keeps serving `app.js` until it restarts, which still mounts the widget. |
 | A burst of **Held** entries right after switching the check on | Pages loaded (or cached) before the switch; see above. |
+| A form's file field is gone from the page, or a form that requires a file reads "This form can't take files right now, so it is closed. Try again later." | The form is not held to a check a visitor can complete, so it takes no files. Open the form in the builder: the file field says why. See [Submissions with a file](#submissions-with-a-file). |
 | A visitor who attached a file gets the form back with "The human-verification check didn't pass…" or "This couldn't be checked right now…", where the same form without a file would have been accepted and held | Expected: a file is taken only with a passed check. See [Submissions with a file](#submissions-with-a-file). |
 
 <a id="a-sites-own-keys"></a>
@@ -1494,7 +1517,11 @@ by default), so review it before then.
 
 In the last two rows, `challenge` in `GET /api/forms/<slug>` is `null`, because
 there is no widget to describe, while the answer to a submission still says
-`"challenge": "held"`.
+`"challenge": "held"`. With no widget there is no check to pass, so in those
+two rows the site's forms take no files either (#2263): see
+[Submissions with a file](#submissions-with-a-file). In the first two rows the
+widget is drawn and a file field with it, and every submission with a file is
+refused, because none can pass.
 
 A wrong reCAPTCHA secret key is different: Google answers it like a bad token,
 so every visitor who completes the check gets the form back with "The

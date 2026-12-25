@@ -70,6 +70,7 @@ defmodule KilnCMS.Security.Posture.Registry do
     Checks.CoreSecurityNotices,
     Checks.PreOperationBackups,
     Checks.AntiVirus,
+    Checks.FormFileUploads,
     Checks.PluginHealth
   ]
 

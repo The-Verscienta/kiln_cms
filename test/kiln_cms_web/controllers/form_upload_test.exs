@@ -18,7 +18,7 @@ defmodule KilnCMSWeb.FormUploadTest do
   setup :uploads_on
 
   defp entries(form), do: CMS.recent_form_submissions!(form.id, authorize?: false)
-  defp post_form(conn, path, params), do: conn |> unique_ip() |> post(path, params)
+  defp post_form(conn, path, params), do: conn |> unique_ip() |> post(path, checked(params))
 
   describe "the public form" do
     test "is multipart and draws one file input with its limits", %{conn: conn} do
@@ -63,8 +63,8 @@ defmodule KilnCMSWeb.FormUploadTest do
         assert html =~ ~s(enctype="multipart/form-data")
         assert html =~ ~s(type="file")
         assert html =~ "data-kiln-steps"
-        # The steps load the script already.
-        assert length(String.split(html, "challenge_static.js")) == 2
+        # The steps load the script already; the embed's check names it too.
+        assert html =~ "challenge_static.js"
       end
 
       assert conn
@@ -166,7 +166,11 @@ defmodule KilnCMSWeb.FormUploadTest do
       form = form_with([file_field()], %{challenge: :always})
       recording_scanner()
 
-      conn = post_form(build_conn(), "/forms/#{form.slug}", %{"cv" => upload(ctx, docx())})
+      conn =
+        post_form(build_conn(), "/forms/#{form.slug}", %{
+          "cv" => upload(ctx, docx()),
+          "_kiln_challenge" => ""
+        })
 
       assert html_response(conn, 422)
       refute_received {:scanned, _path}
@@ -175,7 +179,10 @@ defmodule KilnCMSWeb.FormUploadTest do
 
       # Without a file the same submission is held, as before.
       plain = form_with([%{name: "note", field_type: :string}], %{challenge: :always})
-      conn = post_form(build_conn(), "/forms/#{plain.slug}", %{"note" => "hi"})
+
+      conn =
+        post_form(build_conn(), "/forms/#{plain.slug}", %{"note" => "hi", "_kiln_challenge" => ""})
+
       assert html_response(conn, 200)
       assert [%{challenge: :missing, status: :spam}] = entries(plain)
     end
@@ -306,6 +313,76 @@ defmodule KilnCMSWeb.FormUploadTest do
     end
   end
 
+  describe "a form that is not held to a human check" do
+    # Three ways to have no check a visitor can complete: the form asks for
+    # none, the operator turned it off for forms, no provider is set up.
+    # The last two after the form is saved: a form can't be set to ask for a
+    # check that isn't there.
+    defp unchecked(:form_asks_for_none), do: %{challenge: :off}
+    defp unchecked(_later), do: %{}
+
+    defp take_check_away(:form_asks_for_none), do: :ok
+    defp take_check_away(:off_for_forms), do: KilnCMS.ChallengeFixtures.enable!(forms: false)
+
+    defp take_check_away(:no_provider) do
+      Application.put_env(:kiln_cms, KilnCMS.Challenge, [])
+      KilnCMS.Challenge.reset_cache()
+    end
+
+    for state <- [:form_asks_for_none, :off_for_forms, :no_provider] do
+      test "#{state}: a required file field closes the form, and nothing is read", ctx do
+        form = form_with([file_field()], unchecked(unquote(state)))
+        take_check_away(unquote(state))
+        recording_scanner()
+
+        html = build_conn() |> unique_ip() |> get("/forms/#{form.slug}") |> html_response(200)
+        assert html =~ "data-kiln-form-closed"
+        assert html =~ "can&#39;t take files right now"
+        refute html =~ ~s(type="file")
+
+        conn =
+          post_form(build_conn(), "/forms/#{form.slug}", %{"cv" => upload(ctx, docx())})
+
+        assert html_response(conn, 200) =~ "can&#39;t take files right now"
+        refute_received {:scanned, _path}
+        assert entries(form) == []
+        assert file_rows() == []
+      end
+
+      test "#{state}: an optional file field is hidden; a file sent anyway is never read",
+           ctx do
+        form =
+          form_with(
+            [file_field("cv", %{required: false}), %{name: "note", field_type: :string}],
+            unchecked(unquote(state))
+          )
+
+        take_check_away(unquote(state))
+        recording_scanner()
+
+        html = build_conn() |> unique_ip() |> get("/forms/#{form.slug}") |> html_response(200)
+        refute html =~ ~s(type="file")
+        refute html =~ "enctype"
+        assert html =~ ~s(name="note")
+
+        conn = post_form(build_conn(), "/forms/#{form.slug}", %{"note" => "hi"})
+        assert html_response(conn, 200)
+        assert [%{data: %{"note" => "hi"}}] = entries(form)
+
+        conn =
+          post_form(build_conn(), "/forms/#{form.slug}", %{
+            "note" => "again",
+            "cv" => upload(ctx, docx())
+          })
+
+        assert html_response(conn, 422) =~ "Send the form without the file."
+        refute_received {:scanned, _path}
+        assert [_only_the_first] = entries(form)
+        assert file_rows() == []
+      end
+    end
+  end
+
   describe "the headless API" do
     test "the schema lists a file field as one it can't take", %{conn: conn} do
       form = form_with([file_field(), %{name: "note", field_type: :string}])
@@ -371,7 +448,10 @@ defmodule KilnCMSWeb.FormUploadTest do
         "--#{boundary}\r\n" <>
           ~s(content-disposition: form-data; name="cv"; filename="cv.docx"\r\n) <>
           "content-type: application/octet-stream\r\n\r\n" <>
-          bytes <> "\r\n--#{boundary}--\r\n"
+          bytes <>
+          "\r\n--#{boundary}\r\n" <>
+          ~s(content-disposition: form-data; name="_kiln_challenge"\r\n\r\n) <>
+          "pass\r\n--#{boundary}--\r\n"
 
       {"multipart/form-data; boundary=#{boundary}", body}
     end

@@ -19,9 +19,10 @@ defmodule KilnCMS.Forms.Availability do
 
   ## A form that needs a file it can't take (#2263)
 
-  A form with a **required** file field is closed while its site can't take
-  files (`KilnCMS.Forms.Uploads.available?/1`: no malware scanner, no private
-  storage, or no tool to clean a PDF): `uploads_status/1`, reason
+  A form with a **required** file field is closed while it can't take files
+  (`KilnCMS.Forms.Uploads.available_for?/1`: no malware scanner, no private
+  storage, no tool to clean a PDF, or the form is not held to a human check a
+  visitor can complete): `uploads_status/1`, reason
   `:uploads_off`. It is not part of `status/2`, which stays a function of the
   form and the clock and is asked about forms whose fields are not loaded.
   A page asks it when it renders, and a page from the cache may be out of
@@ -68,11 +69,11 @@ defmodule KilnCMS.Forms.Availability do
 
   @doc """
   `{:closed, :uploads_off}` when `form` (fields loaded) has a required file
-  field and its site can't take files now, else `:open`. See the moduledoc.
+  field and can't take files now, else `:open`. See the moduledoc.
   """
   @spec uploads_status(map()) :: :open | {:closed, :uploads_off}
   def uploads_status(form) do
-    if Uploads.required_file_field?(form) and not Uploads.available?(Map.get(form, :org_id)),
+    if Uploads.required_file_field?(form) and not Uploads.available_for?(form),
       do: {:closed, :uploads_off},
       else: :open
   end

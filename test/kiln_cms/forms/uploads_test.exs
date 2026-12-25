@@ -28,7 +28,7 @@ defmodule KilnCMS.Forms.UploadsTest do
   defp key, do: "test-#{System.unique_integer([:positive])}"
 
   defp submit(form, params, opts \\ []),
-    do: Forms.submit(form, params, [client_key: key()] ++ opts)
+    do: Forms.submit(form, checked(params), [client_key: key()] ++ opts)
 
   defp stored(%{private: private}), do: private |> File.ls!() |> Enum.reject(&(&1 =~ "marker"))
 
@@ -407,11 +407,13 @@ defmodule KilnCMS.Forms.UploadsTest do
       assert byte_size(file) in div(@per_address, 2)..@per_address
       one = key()
 
-      assert {:ok, _entry} = Forms.submit(form, %{"cv" => upload(ctx, file)}, client_key: one)
+      assert {:ok, _entry} =
+               Forms.submit(form, checked(%{"cv" => upload(ctx, file)}), client_key: one)
 
       recording_scanner()
 
-      assert {:error, errors} = Forms.submit(form, %{"cv" => upload(ctx, file)}, client_key: one)
+      assert {:error, errors} =
+               Forms.submit(form, checked(%{"cv" => upload(ctx, file)}), client_key: one)
 
       assert errors == %{
                Forms.files_field() => "too many files were sent recently, try again later"
@@ -419,7 +421,53 @@ defmodule KilnCMS.Forms.UploadsTest do
 
       refute_received {:scanned, _path}
 
-      assert {:ok, _entry} = Forms.submit(form, %{"cv" => upload(ctx, file)}, client_key: key())
+      assert {:ok, _entry} =
+               Forms.submit(form, checked(%{"cv" => upload(ctx, file)}), client_key: key())
+    end
+
+    test "a file sent to a form with no human check is never charged or scanned", ctx do
+      file = docx()
+      one = key()
+      recording_scanner()
+
+      # A form that asks for no check, then forms that ask for one the
+      # operator has since turned off for forms.
+      for attrs <- [%{challenge: :off}, %{}] do
+        if attrs == %{}, do: KilnCMS.ChallengeFixtures.enable!()
+
+        unchecked =
+          form_with(
+            [file_field("cv", %{required: false}), %{name: "note", field_type: :string}],
+            attrs
+          )
+
+        needs_file = form_with([file_field()], attrs)
+        if attrs == %{}, do: KilnCMS.ChallengeFixtures.enable!(forms: false)
+
+        refute Uploads.available_for?(unchecked)
+        assert Uploads.form_off_reason(unchecked) == :no_human_check
+
+        for _n <- 1..3 do
+          assert {:error, %{"cv" => _refused}} =
+                   Forms.submit(unchecked, checked(%{"cv" => upload(ctx, file)}), client_key: one)
+        end
+
+        assert Availability.uploads_status(needs_file) == {:closed, :uploads_off}
+
+        assert {:error, {:closed, :uploads_off}} =
+                 Forms.submit(needs_file, checked(%{"cv" => upload(ctx, file)}), client_key: one)
+      end
+
+      refute_received {:scanned, _path}
+      assert file_rows() == []
+
+      # Nothing was charged to the address: its one file still fits.
+      KilnCMS.ChallengeFixtures.enable!(forms: true)
+      form = form_with([file_field()])
+      assert Uploads.available_for?(form)
+
+      assert {:ok, _entry} =
+               Forms.submit(form, checked(%{"cv" => upload(ctx, file)}), client_key: one)
     end
 
     test "a form over its bytes refuses every address; bytes that are no file are not charged",
@@ -445,7 +493,8 @@ defmodule KilnCMS.Forms.UploadsTest do
       file = docx()
 
       results =
-        for _n <- 1..3, do: Forms.submit(form, %{"cv" => upload(ctx, file)}, client_key: nil)
+        for _n <- 1..3,
+            do: Forms.submit(form, checked(%{"cv" => upload(ctx, file)}), client_key: nil)
 
       assert Enum.count(results, &match?({:ok, _entry}, &1)) == div(@per_address, byte_size(file))
     end
