@@ -666,6 +666,20 @@ reads the row as the system (`authorize?: false` via
 `KilnCMS.Provenance.stored_key/0`), as the billing checkout reads its
 credentials.
 
+## Provenance signing keys — `Provenance.SigningKey`
+
+| Action | platform admin | site admin (not platform admin) | editor | viewer | anonymous |
+|--------|:-----:|:-----:|:------:|:------:|:---------:|
+| read, `generate` | ✅ | ❌ | ❌ | ❌ | ❌ |
+
+The stored ML-DSA-65 content-signing keys (#3829) are platform-admin-only, for
+the same reason as `Provenance.Settings`: the rows are tenant-less. Nothing in
+Kiln runs `generate` yet: no screen, task or job calls it, and nothing signs
+with these keys. It takes no input, and it fails while another key of the same
+algorithm is active, so an active key is never replaced. There is no update or
+destroy. Verification reads the public halves as the system
+(`authorize?: false` via `KilnCMS.Provenance.StoredKeys`).
+
 ## Billing settings — `Billing.Settings`
 
 | Action | admin | editor | viewer | anonymous |

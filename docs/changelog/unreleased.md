@@ -241,6 +241,16 @@ carries the reasoning.
   - **New setting.** [`KILN_FORM_FILE_SWEEP_CRON`](../environment-variables.md), default `20 * * * *`. `false` turns the hourly job off. It runs on the `media_maintenance` queue.
   - **Backups.** Deleting an entry doesn't remove its files from a backup or from a bucket that keeps old versions.
 
+<a id="ml-dsa-content-signing-keys"></a>
+
+- **Groundwork for post-quantum content signatures: Kiln can store, publish and check ML-DSA-65 signing keys (part of #3829).** Published content is signed with RSA, which a large enough quantum computer could forge, and a manifest is meant to be checked for years. A manifest will be able to carry an ML-DSA-65 signature beside its RSA one. **Nothing generates such a key or signs with one yet**: manifests keep their shape and their single RSA signature, and there is nothing to turn on. The checking half ships first, so that servers and verifiers can read the second signature before any content has one.
+  - **`GET /api/provenance/public-key`** has a new `additional_keys`: the ML-DSA-65 keys, with the same fields as `keys`. `keys` stays RSA only, because some tools fail on any other kind. It is `[]` unless you registered such a key. If the stored keys can't be read, the field is left out and the answer isn't cacheable.
+  - **Both verify endpoints** have a new `signatures`: the algorithm, key id and `result` of each signature. `status` keeps its four values, and existing manifests get the verdict they always got.
+  - **If you wrote your own verifier,** ignore fields you don't know but leave them in the bytes you verify, and compare a manifest's `signed_with` list with the signatures it carries. [Manifests with two signatures](../provenance.md#manifests-with-two-signatures) has the shape, the verdict rules and [what a second signature does not protect against yet](../provenance.md#what-a-second-signature-does-not-protect-against-yet).
+  - **Settings.** `KILN_PROVENANCE_RETIRED_KEY_FILES` and `:retired_keys` also take ML-DSA-65 public keys, and `KILN_PROVENANCE_REVOKED_KEY_IDS` covers them. No new variable.
+  - **Upgrading.** One expand-only migration, `add_provenance_signing_keys`, adds an empty table and a nullable column, `published_artifacts.manifest_key_ids`. The ordinary migrate step is all it needs: nothing to backfill or re-fire. The staging scrub empties the new table, and `mix kiln.vault.reencrypt` covers its two sealed columns.
+  - **Rolling back is safe.** The older release ignores the table and the column, and skips an ML-DSA-65 file in the retired list with a warning. Artifacts it fires are counted by their earlier keys in `mix kiln.provenance.coverage` after you upgrade again, until they are next fired.
+
 ## Changed
 
 <a id="toolchain-otp-29-2"></a>

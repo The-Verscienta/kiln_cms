@@ -40,8 +40,8 @@ defmodule KilnCMS.Provenance.Verdict do
 
   Someone who can forge RSA can leave `signed_with` out and sign alone, and that
   is `:verified`, as every manifest made before `signed_with` has to be. The
-  second signature protects against a broken RSA only once the RSA key is
-  revoked, or a rule says since when no key signs alone.
+  second signature protects against a broken RSA only once a rule says since
+  when no key signs alone: revoking the RSA key helps until the next one.
   """
 
   alias KilnCMS.Keys.Signing

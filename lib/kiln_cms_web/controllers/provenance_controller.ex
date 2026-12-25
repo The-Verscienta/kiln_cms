@@ -103,7 +103,7 @@ defmodule KilnCMSWeb.ProvenanceController do
       manifest = artifact.manifest || %{}
 
       conn
-      |> put_resp_header("cache-control", "public, max-age=#{@status_max_age_seconds}")
+      |> put_resp_header("cache-control", status_cache_control(result))
       |> json(%{
         "status" => Atom.to_string(status),
         "type" => Engine.public_type(record),
@@ -126,6 +126,15 @@ defmodule KilnCMSWeb.ProvenanceController do
       })
     end)
   end
+
+  # Keys that can't be read just now may be readable for the next caller.
+  defp status_cache_control(%{"signatures" => signatures}) do
+    if Enum.any?(signatures, &(&1["result"] == "key_unavailable")),
+      do: "no-store",
+      else: "public, max-age=#{@status_max_age_seconds}"
+  end
+
+  defp status_cache_control(_no_signatures), do: "public, max-age=#{@status_max_age_seconds}"
 
   defp signing_key_id(%{"signature" => %{"key_id" => key_id}}), do: key_id
   defp signing_key_id(_none), do: nil

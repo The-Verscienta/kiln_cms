@@ -367,6 +367,35 @@ defmodule KilnCMSWeb.ProvenanceControllerTest do
       assert ["public, max-age=60"] = get_resp_header(conn, "cache-control")
     end
 
+    test "a verdict that couldn't look a key up is not cached", %{conn: conn} do
+      slug = published_page()
+      manifest = conn |> get(~p"/api/provenance/page/#{slug}") |> json_response(200)
+      rsa = Map.take(manifest["signature"], ["alg", "key_id"])
+      other = %{"alg" => "ml-dsa-65", "key_id" => key_id(public_only())}
+      unsigned = manifest |> Map.delete("signature") |> Map.put("signed_with", [rsa, other])
+
+      {:ok, value} =
+        unsigned |> KilnCMS.Provenance.Canonical.encode() |> KilnCMS.Provenance.Signer.sign()
+
+      signature =
+        Map.merge(rsa, %{"value" => value, "additional" => [Map.put(other, "value", "AAAA")]})
+
+      json = unsigned |> Map.put("signature", signature) |> Jason.encode!()
+      artifact_sql!("manifest = $json$#{json}$json$::jsonb", slug)
+
+      known = status(conn, slug)
+      assert %{"status" => "unverifiable", "reason" => "unknown_key"} = json_response(known, 200)
+      assert get_resp_header(known, "cache-control") == ["public, max-age=60"]
+
+      KilnCMS.Repo.query!(
+        "ALTER TABLE provenance_signing_keys RENAME TO provenance_signing_keys_gone"
+      )
+
+      unread = status(conn, slug)
+      assert %{"status" => "unverifiable", "reason" => nil} = json_response(unread, 200)
+      assert get_resp_header(unread, "cache-control") == ["no-store"]
+    end
+
     test "a body changed after it was fired is tampered", %{conn: conn} do
       slug = published_page()
       artifact_sql!("body = jsonb_set(a.body, '{title}', '\"Forged\"')", slug)

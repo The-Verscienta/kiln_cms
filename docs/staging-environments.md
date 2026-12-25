@@ -111,7 +111,7 @@ so that nothing on the clone does so later on production's behalf.
 | **Storage profiles** (a site's own object storage) | scrubbed (`storage_credentials_scrubbed`) | Each profile's access key id becomes `scrubbed` and its encrypted secret is emptied, so nothing on the clone can write to, read through or delete from production's buckets, even with production's `SECRET_KEY_BASE`. The endpoint, bucket and public URL stay: the files production uploaded keep loading from there (#2973, [Media on a scrubbed clone](#media-on-a-scrubbed-clone)). |
 | **Site storage settings** | deactivated (`site_storages_disabled`) | Each site's own object storage is switched off, so new uploads go to the staging host's storage until you give staging a bucket of its own (#2973). |
 | **Content-signing key** | purged (`provenance_key_removed`) | The generated provenance key is production's signing identity. The scrub deletes it and, on every run while provenance is on, queues a job that generates the clone's own once the staging application runs it, under staging's own `SECRET_KEY_BASE`, with no one having to press anything. Staging then signs versions, anchors and manifests as itself: nothing it signs verifies against production's public key (#2974). A key **mounted** in the environment (`KILN_PROVENANCE_PRIVATE_KEY`, `KILN_PROVENANCE_KEY_FILE`) wins over the database and is out of the scrub's reach: never give the staging application production's ([Serving the clone](#serving-the-clone)). The scrub prints a warning when one resolves where it runs. |
-| **ML-DSA-65 signing keys** | purged (`provenance_signing_keys_removed`) | Production's post-quantum signing identity, retired keys included, so the clone neither signs with nor publishes them (#3829). |
+| **ML-DSA-65 signing keys** | purged (`provenance_signing_keys_removed`) | Production's post-quantum signing identity, retired keys included, so the clone neither signs with nor publishes them (#3829). Production has none yet, because this release doesn't generate them, so expect `0`. Public halves registered with `KILN_PROVENANCE_RETIRED_KEY_FILES` are in the environment, out of the scrub's reach. |
 | **Per-site mail relays** | purged (`mail_relays_purged`) | Production's relay host, username, encrypted password and From address. A site with no row falls back to the staging host's own mail configuration, as the mail settings purge does. |
 | **Per-site SSO providers** | purged (`sso_providers_purged`) | Production's identity provider (issuer, client id) and its encrypted client secret. |
 | **IndexNow settings** | purged (`index_now_settings_purged`) | Each site's IndexNow key is production's identity with the search engines. Without the row IndexNow is off on the clone; a site that turns it on there gets a key of its own. |
@@ -659,14 +659,14 @@ the gaps the *data* carries — the *config* is already inert:
   password, SSO client secret, storage secret key, AI provider and Meilisearch API keys,
   human-verification secret key, and push (VAPID) private key, webhook signing secrets,
   each site's ActivityPub key,
-  the instance's content-signing key (provenance), social account credentials, and
+  the instance's content-signing keys (provenance), social account credentials, and
   every account's authenticator-app (TOTP) secret. A
   clone with its own `SECRET_KEY_BASE` cannot decrypt any of them, as long as
   `PREVIOUS_SECRET_KEY_BASE` is not production's: leave it unset on staging. The scrub
   also deletes the DKIM key, the billing keys (before anything else), each site's
   ActivityPub key, VAPID keys, mail relay, SSO and AI provider and Meilisearch settings,
   human-verification settings,
-  each site's storage credentials, the generated content-signing key, and social account
+  each site's storage credentials, the generated content-signing keys, and social account
   credentials outright, and clears every account's authenticator
   app, recovery codes and passkeys as it anonymizes the account (`KilnCMS.Accounts.Changes.AnonymizeUser`).
 - **A distinct `SECRET_KEY_BASE`** invalidates every cloned session cookie and every
