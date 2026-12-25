@@ -54,6 +54,7 @@ defmodule KilnCMSWeb.TwoFactorPolicyLive do
   alias KilnCMS.CMS.Changes.SaverVerifiedSecondFactor
   alias KilnCMS.CMS.SiteSecondFactorPolicy
   alias KilnCMSWeb.SecondFactorGate
+  alias KilnCMSWeb.SecurityLog
   alias KilnCMSWeb.TotpEnrolment
 
   @grace_presets [0, 7, 14, 30, 90]
@@ -389,10 +390,14 @@ defmodule KilnCMSWeb.TwoFactorPolicyLive do
         "Changing this setting needs a second factor from the last 15 minutes. A passkey can't confirm it at this address: add an authenticator app, then enter its code here."
       )
 
-  defp choice_label(:off), do: gettext("Off")
-  defp choice_label(:admins), do: gettext("Administrators")
-  defp choice_label(:editors), do: gettext("Editors and administrators")
-  defp choice_label(:everyone), do: gettext("Everyone")
+  # The choices' names, the last change's previous choice and "the server
+  # operator" are the security log's labels (#3943), so this page and the log
+  # line for the same change can't word them differently.
+  defp choice_label(choice) when choice in @choices,
+    do: policy_label("required_for", Atom.to_string(choice))
+
+  defp policy_label(key, value),
+    do: SecurityLog.metadata_value_label(:second_factor_policy_changed, key, value)
 
   defp choice_help(:off), do: gettext("Nobody has to set up a second factor.")
   defp choice_help(:admins), do: gettext("People who can change this site's settings.")
@@ -420,16 +425,17 @@ defmodule KilnCMSWeb.TwoFactorPolicyLive do
 
   defp on_date(%DateTime{} = at), do: Calendar.strftime(at, "%Y-%m-%d %H:%M UTC")
 
-  defp who(%{metadata: %{"via" => "console"}}), do: gettext("the server operator")
+  # A person's save names the person; the log's `via: "admin"` label ("an
+  # admin") is for a line that already has an actor column beside it.
+  defp who(%{metadata: %{"via" => "console" = via}}), do: policy_label("via", via)
   defp who(%{actor_label: label}) when is_binary(label) and label != "", do: label
   defp who(_event), do: gettext("an administrator")
 
-  defp previous_label(%{metadata: %{"previous_required_for" => previous}}) do
-    case Enum.find(@choices, &(Atom.to_string(&1) == previous)) do
-      nil -> nil
-      choice -> choice_label(choice)
-    end
-  end
+  # A value this release does not know (a later release's choice, read after
+  # a rollback) shows as stored, as it does in the log.
+  defp previous_label(%{metadata: %{"previous_required_for" => previous}})
+       when is_binary(previous) and previous != "",
+       do: policy_label("previous_required_for", previous)
 
   defp previous_label(_event), do: nil
 
