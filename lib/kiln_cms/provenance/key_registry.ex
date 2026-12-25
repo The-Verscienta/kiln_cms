@@ -471,11 +471,8 @@ defmodule KilnCMS.Provenance.KeyRegistry do
     {read, additional} = resolve_additional()
     others = Enum.map(resolve_retired() ++ additional, & &1.key_id)
 
-    # With the stored keys unread, an id that matches nothing may be one of them.
-    unmatched =
-      if read == :ok, do: unmatched_report(revoked, MapSet.new([active | others])), else: []
-
-    active_report(active, revoked) ++ unmatched
+    active_report(active, revoked) ++
+      unmatched_report(revoked, MapSet.new([active | others]), read)
   end
 
   defp active_report(active, revoked) do
@@ -490,12 +487,19 @@ defmodule KilnCMS.Provenance.KeyRegistry do
     end
   end
 
-  defp unmatched_report(revoked, known) do
+  # Said even with the stored keys unread: a typo leaves a key trusted that was
+  # meant to be revoked.
+  defp unmatched_report(revoked, known, read) do
+    unread =
+      if read == :incomplete,
+        do: " The stored ML-DSA-65 keys could not be read just now, so it may be one of those.",
+        else: ""
+
     for key_id <- Enum.sort(MapSet.to_list(revoked)), not MapSet.member?(known, key_id) do
       {"provenance_revoked_key_unmatched",
        "The revoked provenance key id #{key_id} names none of this instance's keys. " <>
          "Unless it is a key you have since unmounted, check it for a typo " <>
-         "(KILN_PROVENANCE_REVOKED_KEY_IDS or :revoked_key_ids)."}
+         "(KILN_PROVENANCE_REVOKED_KEY_IDS or :revoked_key_ids)." <> unread}
     end
   end
 

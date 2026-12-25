@@ -544,9 +544,9 @@ retired one, the generated one, or an ML-DSA-65 one) logs a warning at each boot
 `The revoked provenance key id sha256:… names none of this instance's keys.
 Unless it is a key you have since unmounted, check it for a typo
 (KILN_PROVENANCE_REVOKED_KEY_IDS or :revoked_key_ids).` After you unmount a
-revoked key, that warning is expected. Leave the id listed. A node that can't
-read the stored ML-DSA-65 keys at boot doesn't log it, because the id may be one
-of theirs.
+revoked key, that warning is expected. Leave the id listed. If a node can't
+read the stored ML-DSA-65 keys at boot, the warning says so, because the id may
+be one of theirs.
 
 ### Caches keep answering for a while
 

@@ -166,7 +166,8 @@ defmodule KilnCMS.Provenance.SigningKeyTest do
     manifest = sign([rsa, public], body)
     revoked = "sha256:" <> String.duplicate("0", 64)
     configure_keys!(revoked_key_ids: [revoked])
-    assert [{"provenance_revoked_key_unmatched", _}] = KeyRegistry.revocation_report()
+    assert [{"provenance_revoked_key_unmatched", message}] = KeyRegistry.revocation_report()
+    refute message =~ "could not be read"
 
     Repo.query!("ALTER TABLE provenance_signing_keys RENAME TO provenance_signing_keys_gone")
 
@@ -175,8 +176,9 @@ defmodule KilnCMS.Provenance.SigningKeyTest do
     assert {:ok, %{"keys" => [_rsa]} = info} = Signer.public_key_info()
     refute Map.has_key?(info, "additional_keys")
 
-    # The revoked id may be one of the unread keys, not a typo.
-    assert KeyRegistry.revocation_report() == []
+    # Still reported: it may be a typo as well as one of the unread keys.
+    assert [{"provenance_revoked_key_unmatched", message}] = KeyRegistry.revocation_report()
+    assert message =~ "could not be read"
 
     # The RSA signature is sound, but the other might not be: no verdict.
     assert {:unverifiable, %{"reason" => nil, "signatures" => signatures}} =
