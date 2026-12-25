@@ -1,6 +1,7 @@
 defmodule KilnCMS.Storage.Marker do
   @moduledoc """
-  Whether a held upload's private store is the one Kiln put it in (#4021).
+  Whether a held upload's private store is the one Kiln put it in (#4021), or
+  that of a file attached to a form entry (`KilnCMS.Forms.FileSweepWorker`).
 
   A private bucket setting that names another bucket, if that bucket exists,
   answers "no such file" like the right one does. So before
@@ -10,7 +11,8 @@ defmodule KilnCMS.Storage.Marker do
   The Local adapter's directories are `KilnCMS.Storage.LocalVolume`'s. Any other
   store holds a small object, `kiln-store-marker`, with a random id, and
   `KilnCMS.CMS.StorageMarker` the id expected there. `seen/1` writes both once,
-  after a held file has been read from the store. They are never written again:
+  after a held file has been read from the store, or a file attached to a form
+  entry was stored in it (part of #2263). They are never written again:
   after a change of bucket, new uploads land in the new one, and would prove it.
   A file read from a store that doesn't show the marker (it has none or another,
   or refuses the read) instead moves the time the marker
@@ -33,7 +35,7 @@ defmodule KilnCMS.Storage.Marker do
   def key, do: @key
 
   @doc """
-  Notes that `item`'s file was just read from its private store. Marks the
+  Notes that `item`'s file was just read from its private store, or stored there. Marks the
   store if it has no marker yet. Never fails its caller.
   """
   @spec seen(struct()) :: :ok

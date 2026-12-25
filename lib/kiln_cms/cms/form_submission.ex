@@ -33,6 +33,13 @@ defmodule KilnCMS.CMS.FormSubmission do
   `KilnCMS.Forms.RetentionWorker` runs daily. `:erase_by_email` deletes a
   site's entries that hold one address, for an erasure request. Both record a
   `form_entries_deleted` security event.
+
+  ## Files (part of #2263)
+
+  A file attached to an entry (`KilnCMS.CMS.FormFile`) is deleted with it,
+  whichever way the entry goes: the row outlives the entry, unlinked, and
+  `KilnCMS.Forms.FileSweepWorker` deletes its file. Each deletion here queues
+  that at once.
   """
   use Ash.Resource,
     domain: KilnCMS.CMS,
@@ -318,6 +325,10 @@ defmodule KilnCMS.CMS.FormSubmission do
       authorize_if {KilnCMS.Checks.SystemActor,
                     subsystem: :form_retention, action: :prune_expired}
     end
+  end
+
+  changes do
+    change KilnCMS.CMS.Changes.SweepFormFiles, on: [:destroy]
   end
 
   # Multi-tenancy (epic #336): a submission belongs to the same site as its form.

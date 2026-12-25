@@ -101,7 +101,10 @@ defmodule KilnCMS.Security.InstanceEvent do
     # one window (`KilnCMS.Accounts.SignInVelocity`). No actor and no
     # address. At most once per window across the cluster; raises the
     # platform alert `sign_in_velocity`.
-    :sign_in_velocity_exceeded
+    :sign_in_velocity_exceeded,
+    # A platform admin downloaded this log as CSV (#4042). A site log's
+    # download is an event of the same name in that site's log.
+    :security_log_exported
   ]
 
   @metadata_keys %{
@@ -148,7 +151,9 @@ defmodule KilnCMS.Security.InstanceEvent do
     # `installation_challenge`: whether browser sign-ins are now challenged
     # installation-wide.
     sign_in_velocity_exceeded:
-      ~w(failures distinct window_minutes challenge installation_challenge)
+      ~w(failures distinct window_minutes challenge installation_challenge),
+    # As in a site's log (`KilnCMS.Security.Event`).
+    security_log_exported: ~w(format type rows outcome)
   }
 
   # Alerts: `backup_destination_host_key_mismatch` and

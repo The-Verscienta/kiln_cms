@@ -200,6 +200,28 @@ defmodule KilnCMSWeb.InstanceSecurityLogLiveTest do
       end
     end
 
+    test "the download is recorded in the instance log, never a site's (#4042)", %{conn: conn} do
+      record!(%{actor_label: "ops@example.com"})
+      admin = authed_user(:admin)
+      path = ~p"/editor/instance-security-log/export.csv"
+
+      assert conn |> log_in(admin) |> get(path) |> response(200)
+      assert build_conn() |> log_in(admin) |> head(path) |> response(200)
+      assert build_conn() |> log_in(default_site_admin()) |> get(path) |> json_response(403)
+
+      assert [event] =
+               Security.list_instance_events!(%{type: :security_log_exported}, authorize?: false)
+
+      assert event.metadata == %{"format" => "csv", "rows" => 1, "outcome" => "complete"}
+      assert event.actor_id == admin.id
+      assert is_binary(event.ip)
+
+      assert Security.list_events!(%{type: :security_log_exported},
+               authorize?: false,
+               tenant: Accounts.default_org_id()
+             ) == []
+    end
+
     test "the site CSV does not carry an instance event", %{conn: conn} do
       record!(%{actor_label: "ops-secret@example.com"})
 

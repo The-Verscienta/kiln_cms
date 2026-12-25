@@ -87,6 +87,24 @@ carries the reasoning.
   host keys and signatures more strictly, as OpenSSH does. A server that sends a
   malformed one is refused.
 
+<a id="generated-graphql-fields-upgrade"></a>
+
+- **The generated `<Type>CustomFields` types have a property per field (#3346).** This affects the `typescript-graphql`, `swift-graphql` and `kotlin-graphql` formats, when you next regenerate. A list, group, reference, image, geolocation, JSON or flexible field used to arrive in one `fields` array; now `synonyms` is `post.synonyms`, a list of one value or an empty one. It is optional in Swift (`post.synonyms?.first`). In TypeScript, a flexible item's `settings` and `fields` are optional too.
+  - **Who is affected.** The old fragment was over the complexity limit for any type with such a field, so only a client that trimmed the query by hand can have used the type. Update both together: in Kotlin, a trimmed query that still asks for `fields` can leave the new properties empty without an error.
+  - Regenerating is not needed for this upgrade. No server field changed.
+
+<a id="federation-delivery-prune-upgrade"></a>
+
+- **The first night after the upgrade starts deleting old fediverse delivery log rows (#4057).** The 30-day limit was documented, but the job never deleted anything, so a site that federates still has every row since it was switched on. Only sites that use federation are affected.
+  - **To keep the old rows,** export `federation_deliveries` before you upgrade. To see how many will go: `SELECT count(*) FROM federation_deliveries WHERE inserted_at < now() - interval '30 days';`
+  - **What to expect.** The job starts at 03:40 UTC and queues one background job per row on the `default` queue, behind everything else there. On a development machine, queueing 100,000 rows took about 5 minutes' worth of work. A very large backlog can take more than one night. The finished jobs stay in `oban_jobs` for 7 days.
+  - **Disk space.** Postgres reuses the freed space but doesn't return it to the system by itself.
+  - No migration.
+
+<a id="app-icon-recheck-upgrade"></a>
+
+- **Check each site's app icon (#4058).** The nightly re-check now works. If an icon can't be fetched, is no longer a square PNG or JPEG of at least 512×512, or its host has left `CSP_IMG_SRC`, the site goes back to the stock icon after two failed nights in a row. Nobody is notified. The URL is kept, and the icon returns the next night it can be measured, or when someone saves `/editor/branding`. Your servers need outbound HTTPS to the hosts that serve these icons.
+
 ## Added
 
 <a id="release-image-provenance"></a>
@@ -202,7 +220,26 @@ carries the reasoning.
 
 <a id="malware-scanner"></a>
 
-- **A malware scanner, ahead of file uploads on forms** (part of #2263). `KilnCMS.AntiVirus` sends a file to the operator's ClamAV daemon over TCP or a Unix socket. Nothing in Kiln calls it yet. A file is clean only when all of it was sent and the daemon answered exactly `stream: OK`; not configured, down, slow, busy, over a limit, a cut or unknown answer and a crash all refuse it. One deadline (`CLAMAV_TIMEOUT_MS`, 30 seconds) covers the whole scan, and at most 4 run at once on a node. `CLAMAV_HOST` and `CLAMAV_SOCKET` together are refused, not resolved. Security posture has a new **Malware scanner** line: not applicable until a scanner is set up, then Review when it doesn't answer or its signatures are more than 7 days old. The compose files have an `antivirus` profile, which needs 3 to 4 GB of memory. `clamd` has no password and no encryption, and by default answers `OK` for files it gave up on: keep it on a private network and set the `clamd.conf` options in the environment variables guide.
+- **A malware scanner, ahead of file uploads on forms** (part of #2263). `KilnCMS.AntiVirus` sends a file to the operator's ClamAV daemon over TCP or a Unix socket. No file reaches it until forms take files. A file is clean only when all of it was sent and the daemon answered exactly `stream: OK`; not configured, down, slow, busy, over a limit, a cut or unknown answer and a crash all refuse it. One deadline (`CLAMAV_TIMEOUT_MS`, 30 seconds) covers the whole scan, and at most 4 run at once on a node. `CLAMAV_HOST` and `CLAMAV_SOCKET` together are refused, not resolved. Security posture has a new **Malware scanner** line: not applicable until a scanner is set up, then Review when it doesn't answer or its signatures are more than 7 days old. The compose files have an `antivirus` profile, which needs 3 to 4 GB of memory. `clamd` has no password and no encryption, and by default answers `OK` for files it gave up on: keep it on a private network and set the `clamd.conf` options in the environment variables guide.
+
+<a id="custom-role-and-download-events"></a>
+
+- **The security log records custom role changes and two more downloads (#4042).** A custom role decides what a member may edit and read, and changing it left no record.
+  - **Member custom role changed** (`member_custom_role_changed`): a member was given a custom role, another one, or none. It is written for a change on **Team** or over the API, an accepted invitation, single sign-on, a removed membership, and a deleted role, which records one entry for each member who held it. It holds the roles' ids, never their names. If the entry can't be written, the change isn't made.
+  - **Translation file exported** (`translations_exported`): who downloaded an XLIFF file, how many items, their content types and the target language. The file can hold unpublished text.
+  - **Security log exported** (`security_log_exported`): who downloaded the log as CSV, the type filter, how many rows and whether the download finished. It never says which person the log was filtered by. The instance log records its own downloads.
+  - **Webhook endpoint changed** now names `form.submitted` when an endpoint's URL starts receiving it, because it carries what visitors typed. New endpoints are subscribed to it by default.
+  - Analytics, redirect and field definition downloads are still not recorded; [The security log](../security-events.md) gives the reasons.
+  - None of the new events raises a security alert. No migration. After a rollback, the older release lists them as "Unrecognized event".
+
+<a id="form-entry-files"></a>
+
+- **Files attached to form entries: storage, deletion and download** (part of #2263). Nothing creates such a file yet; the form field and the public upload come later.
+  - **What will be accepted.** PDF, Word, Excel, PowerPoint, JPEG, PNG, GIF and WebP up to 5 MB, told by the file's bytes. Macros, encrypted files and the old `.doc`, `.xls` and `.ppt` are refused, and so is every file when no malware scanner answers. Metadata is removed from images and PDFs, not from Office files.
+  - **Private.** The file goes to the site's private storage, and only an admin of the site can download it. Each download is a `form_file_downloaded` event in the security log: ids, never the file name.
+  - **Deleted with its entry**, whether by hand, the spam prune, retention, erasure by address or deleting the form, by a job queued with the deletion. An hourly job deletes what is left and uploads that never became an entry.
+  - **New setting.** [`KILN_FORM_FILE_SWEEP_CRON`](../environment-variables.md), default `20 * * * *`. `false` turns the hourly job off. It runs on the `media_maintenance` queue.
+  - **Backups.** Deleting an entry doesn't remove its files from a backup or from a bucket that keeps old versions.
 
 ## Changed
 
@@ -598,8 +635,42 @@ carries the reasoning.
   - **Branding.** An unknown theme shows as the standard theme. Saving another setting keeps the stored one.
   - **Accounts.** An unknown sidebar setting shows every screen, and an unknown status mark setting shows words. An expired temporary role is still removed.
   - **Held mail and deliveries don't wait forever.** Their jobs retry on the usual schedule: about 81 minutes for form mail, about two minutes for most webhooks, about a day for a retraction. After that they are not sent, and rolling forward doesn't queue them again.
-  - **Not covered yet.** Other columns of records that background jobs work on still fail on an unknown value. Among them are roles, membership status, audiences, content states, expiry actions, release states and billing events. They are converted in later parts of #3508.
+  - **Not covered yet.** Other columns of records that background jobs work on still fail on an unknown value. Among them are roles, membership status, audiences and content states. They are converted in a later part of #3508.
   - No migration. This helps rollbacks to this release or later; earlier releases still fail on such a value. See [New values in an atom column](../releasing.md#new-values-in-an-atom-column).
+
+<a id="generated-graphql-fragment-cost"></a>
+
+- **Generated GraphQL fragments fit the complexity limit (#3346).** The fragment for a type with even one list field cost 631 against a limit of 200, so the server refused it. Two things changed. The server now prices a custom-field value at the most expensive type the query covers, because a value has only one type; it used to add all of them up. No query costs more than before. The fragment now reads each field on its own line and selects only the kinds that field holds. Ten simple fields, a list of strings, a group and a flexible field with settings fit in one query for one record, and that mix is tested. The limit is still 200: the [GraphQL guide](../headless-graphql-api.md#generate-types-and-fragments-for-your-site) lists what each field costs and how to split a larger type.
+
+<a id="generated-models-unread-values"></a>
+
+- **Generated Swift and Kotlin models read a value they don't know (#3346).** The models failed on a whole response when a flexible item held an image, a reference or a nested flexible field, which the fragment doesn't read. Such a value now decodes as unknown, and so does a sub-field of a kind added after you generated the file.
+
+<a id="billing-release-and-expiry-values-from-a-newer-release"></a>
+
+- **After a rollback, a value only the newer release knows no longer breaks billing events, idempotency keys, releases or content with an expiry action (#3508).** Every read of such a row failed on the older release. The row now loads, and this release does the following with it:
+  - **Payment events.** An event whose status or provider is unknown isn't applied, so it grants and cancels nothing. Its job retries for about 15 hours, and a redelivery of an event in an unknown status is answered `500` so that the provider tries again. The server logs each attempt.
+  - **Idempotency keys.** A retry with a key whose status is unknown gets `409 idempotency_request_in_progress` with `retry-after: 60`. Before, the write ran a second time.
+  - **Releases.** One in an unknown state isn't shipped, rolled back, archived or deleted, and its items can't be changed. **Releases** lists it under **Planned** with the stored state.
+  - **Expiry actions.** Content with an unknown one stays published past its date and is marked expired. After a rollback, check for content that must not be read past its date and take it down by hand.
+  - **APIs.** `expiry_action` and a release's `state` answer the stored text.
+  - No migration. This helps rollbacks to this release or later. Roles, audiences, membership status and content states are converted in the last part of #3508. See [New values in an atom column](../releasing.md#new-values-in-an-atom-column).
+
+<a id="idempotency-key-racing-retries"></a>
+
+- **An `Idempotency-Key` no longer lets racing retries run a write twice (#3508).** Two retries could both take over an abandoned request, and a slow request could overwrite the record of the one that replaced it. A key reused after its 24 hours ran the write again on every retry until the hourly cleanup; it now runs once and is kept for another 24 hours.
+
+<a id="expiry-badge-names-the-action"></a>
+
+- **The editor's expiry badge names what will happen (#3508).** It said "Unpublishes" for content set to be archived or flagged, too.
+
+<a id="federation-delivery-prune"></a>
+
+- **The nightly prune of the fediverse delivery log deletes rows older than 30 days (#4057).** `KilnCMS.Federation.Delivery` had a trigger but no policy that admits AshOban, so the scheduler found no rows and nothing was reported. A test now checks that every resource with a trigger admits its own jobs.
+
+<a id="app-icon-recheck"></a>
+
+- **The nightly app icon re-check runs and stores its result (#4058).** The bypass on `SiteBranding` came after the policy that refused the write. `KilnCMS.CMS.OrgSettings` now puts it first for any settings resource that uses AshOban. The re-check also leaves an icon alone if it was replaced while the old one was being fetched, still runs when a stored image host is no longer allowed, and changes page ETags only when the icon's size changed. A branding page left open overnight no longer puts back the old size.
 
 ## Security
 

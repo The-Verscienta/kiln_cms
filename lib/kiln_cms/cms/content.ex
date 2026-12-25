@@ -5133,7 +5133,10 @@ defmodule KilnCMS.CMS.Content do
         # `:flag` is the reason the two scheduler triggers below both exclude
         # it in their `where` — a flagged record is never picked up by either,
         # so no worker has to know how to do nothing.
-        attribute :expiry_action, :atom do
+        #
+        # A `KnownAtom` (#3508): an action this release doesn't know is in
+        # neither `where` either, so it acts as `:flag` does.
+        attribute :expiry_action, KilnCMS.Types.KnownAtom do
           allow_nil? false
           default :unpublish
           public? true

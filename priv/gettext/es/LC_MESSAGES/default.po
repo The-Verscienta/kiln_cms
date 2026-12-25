@@ -9639,6 +9639,11 @@ msgstr "Campos personalizados que pueden leer"
 msgid "Custom role"
 msgstr "Rol personalizado"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Custom role ID"
+msgstr "ID del rol personalizado"
+
 #: lib/kiln_cms_web/live/accounts_live.ex
 #: lib/kiln_cms_web/live/team_live.ex
 #, elixir-autogen, elixir-format
@@ -13044,6 +13049,11 @@ msgstr "Archivo"
 msgid "File path"
 msgstr "Ruta del archivo"
 
+#: lib/kiln_cms_web/live/form_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Files attached to those entries are deleted too, but an address inside a file is not found."
+msgstr "Los archivos adjuntos a esas respuestas también se eliminan, pero no se busca la dirección dentro de los archivos."
+
 #: lib/kiln_cms/cms/computed/recipes.ex
 #, elixir-autogen, elixir-format
 msgid "Fill in what to compare with."
@@ -13421,6 +13431,11 @@ msgstr "Formulario"
 msgid "Form ID"
 msgstr "ID del formulario"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Form answer events added"
+msgstr "Eventos de respuestas de formulario añadidos"
+
 #: lib/kiln_cms_web/live/form_live.ex
 #, elixir-autogen, elixir-format
 msgid "Form created — add its fields."
@@ -13455,6 +13470,11 @@ msgstr "Respuestas de formularios exportadas"
 #, elixir-autogen, elixir-format
 msgid "Form entries held for another host"
 msgstr "Entradas de formulario retenidas por otro host"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Form entry file downloaded"
+msgstr "Archivo de una respuesta de formulario descargado"
 
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
@@ -17165,6 +17185,11 @@ msgstr "Canal de procesamiento de medios"
 #, elixir-autogen, elixir-format
 msgid "Member added to this site."
 msgstr "Miembro añadido a este sitio."
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Member custom role changed"
+msgstr "Rol personalizado del miembro modificado"
 
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
@@ -21993,6 +22018,11 @@ msgstr "Audiencias anteriores"
 
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
+msgid "Previous custom role ID"
+msgstr "ID del rol personalizado anterior"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
 msgid "Previous days"
 msgstr "Días anteriores"
 
@@ -25799,6 +25829,11 @@ msgstr "Registro de seguridad"
 
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
+msgid "Security log exported"
+msgstr "Registro de seguridad exportado"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
 msgid "Security log retention changed"
 msgstr "Retención del registro de seguridad cambiada"
 
@@ -28409,6 +28444,11 @@ msgstr "También saca el sitio de las respuestas de búsqueda de IA y pide a los
 #, elixir-autogen, elixir-format
 msgid "Target"
 msgstr "Objetivo"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Target language"
+msgstr "Idioma de destino"
 
 #: lib/kiln_cms_web/live/translations_live.ex
 #, elixir-autogen, elixir-format
@@ -33216,6 +33256,11 @@ msgstr "Transición"
 msgid "Translated per locale"
 msgstr "Traducido en cada idioma"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Translation file exported"
+msgstr "Archivo de traducción exportado"
+
 #: lib/kiln_cms_web/live/translations_live.ex
 #, elixir-autogen, elixir-format
 msgid "Translation vendors (XLIFF)"
@@ -33755,7 +33800,6 @@ msgstr "Despublicar al lanzarse"
 msgid "Unpublished content events added"
 msgstr "Eventos de contenido no publicado añadidos"
 
-#: lib/kiln_cms_web/components/content_editor/chrome_components.ex
 #: lib/kiln_cms_web/components/core_components.ex
 #, elixir-autogen, elixir-format
 msgid "Unpublishes"
@@ -36850,6 +36894,11 @@ msgstr "como tarea para %{person}"
 msgid "as related content"
 msgstr "como contenido relacionado"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "assigned"
+msgstr "asignado"
+
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
 msgid "at least %{min}"
@@ -38938,6 +38987,11 @@ msgstr "renombrado"
 msgid "repeating"
 msgstr "repetido"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "replaced by another"
+msgstr "sustituido por otro"
+
 #: lib/kiln_cms_web/components/block_components.ex
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
@@ -39286,6 +39340,11 @@ msgstr "tags_any no puede incluir más de %{max} ids"
 #, elixir-autogen, elixir-format
 msgid "tags_any must be a list of ids"
 msgstr "tags_any debe ser una lista de ids"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "taken away"
+msgstr "retirado"
 
 #: lib/kiln_cms_web/live/governance_live.ex
 #, elixir-autogen, elixir-format

@@ -73,7 +73,15 @@ defmodule KilnCMS.Accounts.IdempotentRequest do
     # taken over by a retry, or an expired row reused for a fresh request.
     update :reclaim do
       accept [:fingerprint]
+      require_atomic? false
+      change KilnCMS.Accounts.IdempotentRequest.Changes.AsRead
       change set_attribute(:status, :in_progress)
+      # A fresh claim, so a fresh 24 hours. Left as it was, an expired row would
+      # stay expired after the takeover: every retry would run the write again,
+      # and the prune could delete the claim while its request runs. It also
+      # makes the write a change, so `updated_at` moves and a second takeover
+      # of the same read misses.
+      change set_attribute(:inserted_at, &DateTime.utc_now/0)
       change set_attribute(:response_status, nil)
       change set_attribute(:response_headers, %{})
       change set_attribute(:response_body, nil)
@@ -81,7 +89,16 @@ defmodule KilnCMS.Accounts.IdempotentRequest do
 
     update :complete do
       accept [:response_status, :response_headers, :response_body]
+      require_atomic? false
+      change KilnCMS.Accounts.IdempotentRequest.Changes.AsRead
       change set_attribute(:status, :completed)
+    end
+
+    # Gives a claim up, for a response that is not kept. Its own action: the
+    # prune's `:destroy` goes by age alone.
+    destroy :release do
+      require_atomic? false
+      change KilnCMS.Accounts.IdempotentRequest.Changes.AsRead
     end
   end
 
@@ -118,7 +135,10 @@ defmodule KilnCMS.Accounts.IdempotentRequest do
     attribute :key, :string, allow_nil?: false, constraints: [max_length: 255]
     attribute :fingerprint, :string, allow_nil?: false, constraints: [max_length: 64]
 
-    attribute :status, :atom do
+    # A `KnownAtom` (#3508): with a status this release does not know the row
+    # still loads, and `KilnCMSWeb.Plugs.Idempotency` neither runs the write
+    # again nor replays a response.
+    attribute :status, KilnCMS.Types.KnownAtom do
       allow_nil? false
       default :in_progress
       constraints one_of: [:in_progress, :completed]

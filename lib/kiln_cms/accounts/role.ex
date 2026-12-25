@@ -93,6 +93,10 @@ defmodule KilnCMS.Accounts.Role do
       require_atomic? false
       change get_and_lock_for_update()
       change KilnCMS.Security.Changes.RecordRoleFieldGrants
+
+      # The foreign key takes the role off every member who holds it, with no
+      # membership action to record that (#4042). After the lock above.
+      change KilnCMS.Security.Changes.RecordCustomRoleDeletion
     end
 
     read :for_org do

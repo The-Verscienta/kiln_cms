@@ -369,6 +369,37 @@ defmodule KilnCMS.CMS.FormSubmissionTest do
       assert stored(entry) == %{"email" => "a@x"}
     end
 
+    test "the files of the moved entries move with them, a skipped entry's don't (#2263)" do
+      admin = admin()
+      form = form!(admin)
+      field = form |> field!("cv") |> rename_field!("resume")
+
+      [moved, skipped] =
+        for data <- [%{"cv" => "a.pdf"}, %{"cv" => "b.pdf", "resume" => "kept"}] do
+          entry = keyed_submission!(form, data)
+
+          Ash.Seed.seed!(KilnCMS.CMS.FormFile, %{
+            org_id: form.org_id,
+            form_id: form.id,
+            form_submission_id: entry.id,
+            field_name: "cv",
+            filename: "a.pdf",
+            content_type: "application/pdf",
+            byte_size: 1,
+            sha256: "abc",
+            storage_key: "form-#{Ecto.UUID.generate()}.pdf",
+            scanned_at: DateTime.utc_now(),
+            attached_at: DateTime.utc_now()
+          })
+        end
+
+      assert {:ok, %{renamed: 1, skipped: 1}} =
+               CMS.rename_form_submission_key(form.id, field.id, "cv", "resume", actor: admin)
+
+      assert Ash.reload!(moved, authorize?: false).field_name == "resume"
+      assert Ash.reload!(skipped, authorize?: false).field_name == "cv"
+    end
+
     test "is refused for anyone but an admin" do
       admin = admin()
       form = form!(admin)

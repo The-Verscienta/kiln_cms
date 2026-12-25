@@ -969,6 +969,34 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
     end
 
     @tag :console_host_declared
+    test "an approval that applies the invitation's custom role records it too (#4042)", ctx do
+      {applicant, row} = applicant(ctx.site.id)
+      name = "Desk #{System.unique_integer([:positive])}"
+      role = Accounts.create_role!(%{name: name, org_id: ctx.site.id}, actor: ctx.admin)
+
+      invitation =
+        Accounts.invite_to_org!(
+          %{
+            organization_id: ctx.site.id,
+            email: to_string(applicant.email),
+            role: :editor,
+            role_id: role.id
+          },
+          actor: ctx.admin
+        )
+
+      drain_oban()
+
+      assert {:ok, %{outcome: :joined}} = accept_existing(invitation)
+
+      assert reload(row).role_id == role.id
+      assert [_approved] = approvals(ctx.site.id, applicant)
+      assert [event] = events(ctx.site.id, :member_custom_role_changed)
+      assert event.target_id == applicant.id
+      assert event.metadata == %{"change" => "assigned", "role_id" => role.id}
+    end
+
+    @tag :console_host_declared
     test "an unconfirmed applicant setting a password through the invitation is confirmed and approved, and nobody is told they wait",
          ctx do
       {applicant, row} = applicant(ctx.site.id, confirmed?: false)

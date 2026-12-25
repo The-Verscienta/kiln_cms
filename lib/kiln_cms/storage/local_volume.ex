@@ -27,8 +27,8 @@ defmodule KilnCMS.Storage.LocalVolume do
   also means that a bare mount point, as a rule, is never marked.
 
   `establish/1` marks a volume for the first time, when the files the media
-  library expects in it are there: more than half of the oldest 5 and of the
-  newest 5. A mount point with files from before its volume was added has only
+  library and the form entries expect in it are there: more than half of the
+  oldest 5 and of the newest 5. A mount point with files from before its volume was added has only
   old ones, and one that was written to during an outage only new ones. With no
   file expected, it takes a volume that also holds the other directory, marked.
 
@@ -222,6 +222,13 @@ defmodule KilnCMS.Storage.LocalVolume do
   # directory, and trashed ones, which keep their files. Only keys, which are
   # looked for on disk and go nowhere else.
   defp keys(copy, direction) do
+    (media_keys(copy, direction) ++ form_file_keys(copy, direction))
+    |> Enum.sort_by(fn {inserted_at, _key} -> inserted_at end, {direction, NaiveDateTime})
+    |> Enum.take(@sample)
+    |> Enum.map(fn {_inserted_at, key} -> key end)
+  end
+
+  defp media_keys(copy, direction) do
     private? = copy == :private
 
     Repo.all(
@@ -231,7 +238,23 @@ defmodule KilnCMS.Storage.LocalVolume do
             is_nil(m.image_backend) and (m.quarantined or m.audience != "public") == ^private?,
         order_by: [{^direction, m.inserted_at}, {^direction, m.id}],
         limit: @sample,
-        select: m.storage_key
+        select: {m.inserted_at, m.storage_key}
+      )
+    )
+  end
+
+  # Files attached to form entries are all private (part of #2263). Only those
+  # of an entry: any other row may name a file that was never stored, or that
+  # is being deleted.
+  defp form_file_keys(:public, _direction), do: []
+
+  defp form_file_keys(:private, direction) do
+    Repo.all(
+      from(f in "form_files",
+        where: not is_nil(f.form_submission_id) and is_nil(f.storage_profile_id),
+        order_by: [{^direction, f.inserted_at}, {^direction, f.id}],
+        limit: @sample,
+        select: {f.inserted_at, f.storage_key}
       )
     )
   end

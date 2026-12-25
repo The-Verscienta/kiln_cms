@@ -78,6 +78,8 @@ defmodule KilnCMS.Accounts.OrgMembership do
       change KilnCMS.Security.Changes.RecordAudienceChange
       # Or with field grants of its own (#4031).
       change KilnCMS.Security.Changes.RecordMemberFieldGrants
+      # Or with a custom role (#4042).
+      change KilnCMS.Security.Changes.RecordMemberCustomRole
     end
 
     # Explicit, so removing someone from an org drops the sockets that were
@@ -110,6 +112,8 @@ defmodule KilnCMS.Accounts.OrgMembership do
       change KilnCMS.Security.Changes.RecordRoleChange
       # And the field grants that went with it (#4031).
       change KilnCMS.Security.Changes.RecordMemberFieldGrants
+      # And the custom role (#4042).
+      change KilnCMS.Security.Changes.RecordMemberCustomRole
     end
 
     # Explicit (not a default) so the grant-shape validation — which inspects
@@ -158,6 +162,10 @@ defmodule KilnCMS.Accounts.OrgMembership do
       # A form read before a field rename moved its grants must not write the
       # old key back (#3902).
       change KilnCMS.Accounts.Changes.GrantsUnchangedSinceRead
+
+      # Audit log (#4042): another custom role. Last, as its hook locks this
+      # row, after the account's and the invitation's.
+      change KilnCMS.Security.Changes.RecordMemberCustomRole
     end
 
     # The audiences console's save and billing's recompute (#3394): add and
@@ -465,6 +473,8 @@ defmodule KilnCMS.Accounts.OrgMembership do
               reason: :registration_approved, user_id: :user_id, after_commit?: true}
 
       change KilnCMS.Security.Changes.RecordRegistration
+      # And the custom role the invitation names (#4042).
+      change KilnCMS.Security.Changes.RecordMemberCustomRole
     end
 
     # An invitation accepted by someone already on its site (#2452,
@@ -512,6 +522,8 @@ defmodule KilnCMS.Accounts.OrgMembership do
       # Audit log (#2241), in the transaction: `role_granted`, with the
       # previous role.
       change KilnCMS.Security.Changes.RecordRoleChange
+      # And the custom role, when the invitation names another (#4042).
+      change KilnCMS.Security.Changes.RecordMemberCustomRole
     end
 
     # A site admin turns the applicant away. The row is kept (`:rejected`), and

@@ -103,9 +103,10 @@ defmodule KilnCMS.SchemaExport.Kotlin do
   Per content type `<Type>CustomFields` is the shape of the fragment's result
   and `<Type>CustomFields.FRAGMENT` the fragment to spread. A string, integer,
   float, boolean, date or datetime field is a nullable property under the alias
-  it is read as; every other kind arrives in `fields` as
-  `KilnCustomFieldValue`s (`GeolocationValue` and `MediaValue` among them). A
-  value kind this build does not know decodes as `KilnCustomFieldValue.Unknown`.
+  it is read as; a field of any other kind is a list of at most one
+  `KilnCustomFieldValue` (`GeolocationValue` and `MediaValue` among them). A
+  value of a kind this build does not know, or the fragment does not select,
+  decodes as `KilnCustomFieldValue.Unknown`.
   """
   @spec emit_graphql(map(), keyword()) :: String.t()
   def emit_graphql(document, opts \\ []), do: render(document, opts, true)
@@ -185,11 +186,9 @@ defmodule KilnCMS.SchemaExport.Kotlin do
       Enum.map(scalars, fn field ->
         "#{@indent}public val #{ident(field.alias)}: #{scalar_type(field.graphql_kind)}? = null,"
       end) ++
-        if(others == [],
-          do: [],
-          else: [
-            "#{@indent}public val fields: List<KilnCustomFieldValue> = emptyList(),"
-          ]
+        Enum.map(
+          others,
+          &"#{@indent}public val #{ident(&1.alias)}: List<KilnCustomFieldValue> = emptyList(),"
         )
 
     comment =
@@ -290,13 +289,23 @@ defmodule KilnCMS.SchemaExport.Kotlin do
      * A string, integer, float, boolean, date or datetime field is read as an
      * alias of its accessor (`price: customFloat(name: "price")`) and is typed
      * here. Every other kind (list, group, reference, media, geolocation, json)
-     * has no scalar accessor, so those names are read together through
-     * `fields(names: [...])`, which returns `KilnCustomFieldValue`s. Values
-     * arrive under per-kind aliases (`asString`, `asInt`, ...) because GraphQL
-     * forbids one response key with several types. The fragment goes one level
-     * into lists and groups, and into a flexible field's items
+     * has no scalar accessor, so the field is read as an alias of
+     * `fields(names: ["..."])`: a list of one `KilnCustomFieldValue`, or an empty
+     * one. Values arrive under per-kind aliases (`asString`, `asInt`, ...)
+     * because GraphQL forbids one response key with several types. The fragment
+     * goes one level into lists and groups, and into a flexible field's items
      * (`FlexibleItemValue`: `id`, `type`, `settings` and `fields`) without
      * following a nested flexible field or group.
+     *
+     * It selects only the kinds a field could hold when this file was generated.
+     * Any other value (a media value inside a flexible item, a sub-field of a
+     * kind added since) decodes as `Unknown`.
+     *
+     * The server refuses a document over a complexity of 200. If a type's
+     * fragment is over it, put some of its lines in a second query: each line
+     * stands alone, and either result decodes, with an empty list or `null` for
+     * what it left out. A flexible field that is over it alone can read
+     * `settings` in one query and `fields` in the other.
      *
      * A field that is unknown, deleted, private to the reader or of another
      * kind than the accessor is `null` (or absent from `fields`), so the server
@@ -326,7 +335,7 @@ defmodule KilnCMS.SchemaExport.Kotlin do
     #{i1}@Serializable
     #{i1}public data class JsonValue(
     #{i2}public override val name: String,
-    #{i2}@SerialName("asJson") public val value: String? = null,
+    #{i2}@SerialName("asJson") public val value: String?,
     #{i1}) : KilnCustomFieldValue
 
     #{i1}@Serializable
@@ -379,11 +388,14 @@ defmodule KilnCMS.SchemaExport.Kotlin do
     #{i2}public override val name: String,
     #{i2}public val id: String? = null,
     #{i2}public val type: String,
-    #{i2}public val settings: List<KilnCustomFieldValue>,
-    #{i2}public val fields: List<KilnCustomFieldValue>,
+    #{i2}public val settings: List<KilnCustomFieldValue> = emptyList(),
+    #{i2}public val fields: List<KilnCustomFieldValue> = emptyList(),
     #{i1}) : KilnCustomFieldValue
 
-    #{i1}/** A value kind this schema does not know — one added since it was generated. */
+    #{i1}/**
+    #{i1} * A value the fragment does not read: of a kind added since this file was
+    #{i1} * generated, or nested deeper than the fragment goes.
+    #{i1} */
     #{i1}public data class Unknown(
     #{i2}public override val name: String,
     #{i2}public val typename: String,
@@ -399,9 +411,13 @@ defmodule KilnCMS.SchemaExport.Kotlin do
     #{i2}val input = decoder as? JsonDecoder ?: throw SerializationException("KilnCustomFieldValue decodes from JSON only")
     #{i2}val raw = input.decodeJsonElement().jsonObject
     #{i2}val fields = JsonObject(raw - "__typename")
-    #{i2}return when (val typename = (raw["__typename"] as? JsonPrimitive)?.contentOrNull) {
+    #{i2}val typename = (raw["__typename"] as? JsonPrimitive)?.contentOrNull
+    #{i2}val unknown = KilnCustomFieldValue.Unknown((raw["name"] as? JsonPrimitive)?.contentOrNull.orEmpty(), typename.orEmpty(), raw)
+    #{i2}// Its type and name alone: the fragment does not select this kind here.
+    #{i2}if (fields.keys.all { it == "name" }) return unknown
+    #{i2}return when (typename) {
     #{decode_rows}
-    #{i3}else -> KilnCustomFieldValue.Unknown((raw["name"] as? JsonPrimitive)?.contentOrNull.orEmpty(), typename.orEmpty(), raw)
+    #{i3}else -> unknown
     #{i2}}
     #{i1}}
 

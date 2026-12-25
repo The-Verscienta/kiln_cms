@@ -108,9 +108,10 @@ defmodule KilnCMS.SchemaExport.Swift do
   Per content type `<Type>CustomFields` is the shape of the fragment's result
   and `<Type>CustomFields.fragment` the fragment to spread. A string, integer,
   float, boolean, date or datetime field is an optional property under the alias
-  it is read as; every other kind arrives in `fields` as
-  `KilnCustomFieldValue`s, which carry the `GeolocationValue` and `MediaValue`
-  payloads. A value kind this build does not know decodes as `.unknown`.
+  it is read as; a field of any other kind is an optional list of at most one
+  `KilnCustomFieldValue`, which carries the `GeolocationValue` and `MediaValue`
+  payloads. A value of a kind this build does not know, or the fragment does not
+  select, decodes as `.unknown`.
   """
   @spec emit_graphql(map()) :: String.t()
   def emit_graphql(document) do
@@ -149,12 +150,14 @@ defmodule KilnCMS.SchemaExport.Swift do
           optional?: true
         }
       end) ++
-        if(others == [],
-          do: [],
-          else: [
-            %{name: "fields", key: "fields", type: "[KilnCustomFieldValue]", optional?: false}
-          ]
-        )
+        Enum.map(others, fn field ->
+          %{
+            name: unquotable(field.alias),
+            key: field.alias,
+            type: "[KilnCustomFieldValue]",
+            optional?: true
+          }
+        end)
 
     comment =
       case type.type_name do
@@ -224,13 +227,23 @@ defmodule KilnCMS.SchemaExport.Swift do
     // A string, integer, float, boolean, date or datetime field is read as an
     // alias of its accessor (`price: customFloat(name: "price")`) and is typed
     // here. Every other kind (list, group, reference, media, geolocation, json)
-    // has no scalar accessor, so those names are read together through
-    // `fields(names: [...])`, which returns `KilnCustomFieldValue`s. Values
-    // arrive under per-kind aliases (`asString`, `asInt`, ...) because GraphQL
-    // forbids one response key with several types. The fragment goes one level
-    // into lists and groups, and into a flexible field's items
+    // has no scalar accessor, so the field is read as an alias of
+    // `fields(names: ["..."])`: a list of one `KilnCustomFieldValue`, or an empty
+    // one. Values arrive under per-kind aliases (`asString`, `asInt`, ...)
+    // because GraphQL forbids one response key with several types. The fragment
+    // goes one level into lists and groups, and into a flexible field's items
     // (`.flexibleItem`: `id`, `type`, `settings` and `fields`) without following
     // a nested flexible field or group.
+    //
+    // It selects only the kinds a field could hold when this file was generated.
+    // Any other value (a media value inside a flexible item, a sub-field of a
+    // kind added since) decodes as `.unknown`.
+    //
+    // The server refuses a document over a complexity of 200. If a type's
+    // fragment is over it, put some of its lines in a second query: each line
+    // stands alone, and either result decodes, with `nil` for the fields it left
+    // out. A flexible field that is over it alone can read `settings` in one
+    // query and `fields` in the other.
     //
     // A field that is unknown, deleted, private to the reader or of another
     // kind than the accessor is `null` (or absent from `fields`), so the server
@@ -254,7 +267,8 @@ defmodule KilnCMS.SchemaExport.Swift do
         case list(name: String, items: [KilnCustomFieldValue])
         case group(name: String, fields: [KilnCustomFieldValue])
         case flexibleItem(name: String, id: String?, type: String, settings: [KilnCustomFieldValue], fields: [KilnCustomFieldValue])
-        /// A value kind this schema does not know — one added since it was generated.
+        /// A value the fragment does not read: of a kind added since this file was
+        /// generated, or nested deeper than the fragment goes.
         case unknown(typename: String, name: String)
 
         /// The custom field's name.
@@ -271,13 +285,18 @@ defmodule KilnCMS.SchemaExport.Swift do
 
         private enum CodingKeys: String, CodingKey {
             case typename = "__typename"
-            case name, asString, asInt, asFloat, asBoolean, asDate, asDateTime, asJson, ids, items, fields, id, type, settings
+            case name, asString, asInt, asFloat, asBoolean, asDate, asDateTime, asJson, ids, items, fields, id, type, settings, lat
         }
 
         public init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             let typename = try container.decode(String.self, forKey: .typename)
             let name = try container.decode(String.self, forKey: .name)
+            // Its type and name alone: the fragment does not select this kind here.
+            guard container.allKeys.contains(where: { $0 != .typename && $0 != .name }) else {
+                self = .unknown(typename: typename, name: name)
+                return
+            }
             switch typename {
             case "StringValue": self = .string(name: name, value: try container.decode(String.self, forKey: .asString))
             case "IntValue": self = .int(name: name, value: try container.decode(Int.self, forKey: .asInt))
@@ -291,7 +310,7 @@ defmodule KilnCMS.SchemaExport.Swift do
             case "MediaValue": self = .media(name: name, value: try KilnMediaValue(from: decoder))
             case "ListValue": self = .list(name: name, items: try container.decode([KilnCustomFieldValue].self, forKey: .items))
             case "GroupValue": self = .group(name: name, fields: try container.decode([KilnCustomFieldValue].self, forKey: .fields))
-            case "FlexibleItemValue": self = .flexibleItem(name: name, id: try container.decodeIfPresent(String.self, forKey: .id), type: try container.decode(String.self, forKey: .type), settings: try container.decode([KilnCustomFieldValue].self, forKey: .settings), fields: try container.decode([KilnCustomFieldValue].self, forKey: .fields))
+            case "FlexibleItemValue": self = .flexibleItem(name: name, id: try container.decodeIfPresent(String.self, forKey: .id), type: try container.decode(String.self, forKey: .type), settings: try container.decodeIfPresent([KilnCustomFieldValue].self, forKey: .settings) ?? [], fields: try container.decodeIfPresent([KilnCustomFieldValue].self, forKey: .fields) ?? [])
             default: self = .unknown(typename: typename, name: name)
             }
         }

@@ -925,13 +925,23 @@ public object DocumentSerializer : KSerializer<Document> {
  * A string, integer, float, boolean, date or datetime field is read as an
  * alias of its accessor (`price: customFloat(name: "price")`) and is typed
  * here. Every other kind (list, group, reference, media, geolocation, json)
- * has no scalar accessor, so those names are read together through
- * `fields(names: [...])`, which returns `KilnCustomFieldValue`s. Values
- * arrive under per-kind aliases (`asString`, `asInt`, ...) because GraphQL
- * forbids one response key with several types. The fragment goes one level
- * into lists and groups, and into a flexible field's items
+ * has no scalar accessor, so the field is read as an alias of
+ * `fields(names: ["..."])`: a list of one `KilnCustomFieldValue`, or an empty
+ * one. Values arrive under per-kind aliases (`asString`, `asInt`, ...)
+ * because GraphQL forbids one response key with several types. The fragment
+ * goes one level into lists and groups, and into a flexible field's items
  * (`FlexibleItemValue`: `id`, `type`, `settings` and `fields`) without
  * following a nested flexible field or group.
+ *
+ * It selects only the kinds a field could hold when this file was generated.
+ * Any other value (a media value inside a flexible item, a sub-field of a
+ * kind added since) decodes as `Unknown`.
+ *
+ * The server refuses a document over a complexity of 200. If a type's
+ * fragment is over it, put some of its lines in a second query: each line
+ * stands alone, and either result decodes, with an empty list or `null` for
+ * what it left out. A flexible field that is over it alone can read
+ * `settings` in one query and `fields` in the other.
  *
  * A field that is unknown, deleted, private to the reader or of another
  * kind than the accessor is `null` (or absent from `fields`), so the server
@@ -995,7 +1005,7 @@ public sealed interface KilnCustomFieldValue {
     @Serializable
     public data class JsonValue(
         public override val name: String,
-        @SerialName("asJson") public val value: String? = null,
+        @SerialName("asJson") public val value: String?,
     ) : KilnCustomFieldValue
 
     @Serializable
@@ -1048,11 +1058,14 @@ public sealed interface KilnCustomFieldValue {
         public override val name: String,
         public val id: String? = null,
         public val type: String,
-        public val settings: List<KilnCustomFieldValue>,
-        public val fields: List<KilnCustomFieldValue>,
+        public val settings: List<KilnCustomFieldValue> = emptyList(),
+        public val fields: List<KilnCustomFieldValue> = emptyList(),
     ) : KilnCustomFieldValue
 
-    /** A value kind this schema does not know — one added since it was generated. */
+    /**
+     * A value the fragment does not read: of a kind added since this file was
+     * generated, or nested deeper than the fragment goes.
+     */
     public data class Unknown(
         public override val name: String,
         public val typename: String,
@@ -1068,7 +1081,11 @@ public object KilnCustomFieldValueSerializer : KSerializer<KilnCustomFieldValue>
         val input = decoder as? JsonDecoder ?: throw SerializationException("KilnCustomFieldValue decodes from JSON only")
         val raw = input.decodeJsonElement().jsonObject
         val fields = JsonObject(raw - "__typename")
-        return when (val typename = (raw["__typename"] as? JsonPrimitive)?.contentOrNull) {
+        val typename = (raw["__typename"] as? JsonPrimitive)?.contentOrNull
+        val unknown = KilnCustomFieldValue.Unknown((raw["name"] as? JsonPrimitive)?.contentOrNull.orEmpty(), typename.orEmpty(), raw)
+        // Its type and name alone: the fragment does not select this kind here.
+        if (fields.keys.all { it == "name" }) return unknown
+        return when (typename) {
             "StringValue" -> input.json.decodeFromJsonElement(KilnCustomFieldValue.StringValue.serializer(), fields)
             "IntValue" -> input.json.decodeFromJsonElement(KilnCustomFieldValue.IntValue.serializer(), fields)
             "FloatValue" -> input.json.decodeFromJsonElement(KilnCustomFieldValue.FloatValue.serializer(), fields)
@@ -1082,7 +1099,7 @@ public object KilnCustomFieldValueSerializer : KSerializer<KilnCustomFieldValue>
             "ListValue" -> input.json.decodeFromJsonElement(KilnCustomFieldValue.ListValue.serializer(), fields)
             "GroupValue" -> input.json.decodeFromJsonElement(KilnCustomFieldValue.GroupValue.serializer(), fields)
             "FlexibleItemValue" -> input.json.decodeFromJsonElement(KilnCustomFieldValue.FlexibleItemValue.serializer(), fields)
-            else -> KilnCustomFieldValue.Unknown((raw["name"] as? JsonPrimitive)?.contentOrNull.orEmpty(), typename.orEmpty(), raw)
+            else -> unknown
         }
     }
 
@@ -1129,7 +1146,23 @@ public data class PostCustomFields(
     public val subtitle: String? = null,
     public val summary: String? = null,
     public val tier: String? = null,
-    public val fields: List<KilnCustomFieldValue> = emptyList(),
+    public val contacts: List<KilnCustomFieldValue> = emptyList(),
+    public val dosages: List<KilnCustomFieldValue> = emptyList(),
+    public val eventDates: List<KilnCustomFieldValue> = emptyList(),
+    public val extra: List<KilnCustomFieldValue> = emptyList(),
+    public val gallery: List<KilnCustomFieldValue> = emptyList(),
+    public val office: List<KilnCustomFieldValue> = emptyList(),
+    public val parent: List<KilnCustomFieldValue> = emptyList(),
+    public val priceBand: List<KilnCustomFieldValue> = emptyList(),
+    public val properties: List<KilnCustomFieldValue> = emptyList(),
+    public val related: List<KilnCustomFieldValue> = emptyList(),
+    public val scores: List<KilnCustomFieldValue> = emptyList(),
+    public val sections: List<KilnCustomFieldValue> = emptyList(),
+    public val seo: List<KilnCustomFieldValue> = emptyList(),
+    public val source: List<KilnCustomFieldValue> = emptyList(),
+    public val specs: List<KilnCustomFieldValue> = emptyList(),
+    public val synonyms: List<KilnCustomFieldValue> = emptyList(),
+    public val where: List<KilnCustomFieldValue> = emptyList(),
 ) {
     public companion object {
         /** The GraphQL fragment to spread into a query; it decodes into [PostCustomFields]. */
@@ -1150,54 +1183,23 @@ public data class PostCustomFields(
               subtitle: customString(name: "subtitle")
               summary: customString(name: "summary")
               tier: customString(name: "tier")
-              fields(names: ["contacts", "dosages", "event_dates", "extra", "gallery", "office", "parent", "price_band", "properties", "related", "scores", "sections", "seo", "source", "specs", "synonyms", "where"]) {
-                __typename
-                name
-                ... on StringValue { asString: value }
-                ... on IntValue { asInt: value }
-                ... on FloatValue { asFloat: value }
-                ... on BooleanValue { asBoolean: value }
-                ... on DateValue { asDate: value }
-                ... on DateTimeValue { asDateTime: value }
-                ... on GeolocationValue { lat lng label zoom }
-                ... on JsonValue { asJson: value }
-                ... on ReferenceValue { ids }
-                ... on MediaValue { id url alt width height mimeType focal { x y } variants { label width height format url bytes cropped } }
-                ... on ListValue {
-                  items {
-                    __typename
-                    name
-                    ... on StringValue { asString: value }
-                    ... on IntValue { asInt: value }
-                    ... on FloatValue { asFloat: value }
-                    ... on BooleanValue { asBoolean: value }
-                    ... on DateValue { asDate: value }
-                    ... on DateTimeValue { asDateTime: value }
-                    ... on GeolocationValue { lat lng label zoom }
-                    ... on JsonValue { asJson: value }
-                    ... on ReferenceValue { ids }
-                    ... on MediaValue { id url alt width height mimeType focal { x y } variants { label width height format url bytes cropped } }
-                    ... on GroupValue { fields { __typename name ... on StringValue { asString: value } ... on IntValue { asInt: value } ... on FloatValue { asFloat: value } ... on BooleanValue { asBoolean: value } ... on DateValue { asDate: value } ... on DateTimeValue { asDateTime: value } ... on GeolocationValue { lat lng label zoom } ... on JsonValue { asJson: value } } }
-                    ... on FlexibleItemValue { id type settings { __typename name ... on StringValue { asString: value } ... on IntValue { asInt: value } ... on FloatValue { asFloat: value } ... on BooleanValue { asBoolean: value } ... on DateValue { asDate: value } ... on DateTimeValue { asDateTime: value } ... on GeolocationValue { lat lng label zoom } ... on JsonValue { asJson: value } } fields { __typename name ... on StringValue { asString: value } ... on IntValue { asInt: value } ... on FloatValue { asFloat: value } ... on BooleanValue { asBoolean: value } ... on DateValue { asDate: value } ... on DateTimeValue { asDateTime: value } ... on GeolocationValue { lat lng label zoom } ... on JsonValue { asJson: value } } }
-                  }
-                }
-                ... on GroupValue {
-                  fields {
-                    __typename
-                    name
-                    ... on StringValue { asString: value }
-                    ... on IntValue { asInt: value }
-                    ... on FloatValue { asFloat: value }
-                    ... on BooleanValue { asBoolean: value }
-                    ... on DateValue { asDate: value }
-                    ... on DateTimeValue { asDateTime: value }
-                    ... on GeolocationValue { lat lng label zoom }
-                    ... on JsonValue { asJson: value }
-                    ... on ReferenceValue { ids }
-                    ... on MediaValue { id url alt width height mimeType focal { x y } variants { label width height format url bytes cropped } }
-                  }
-                }
-              }
+              contacts: fields(names: ["contacts"]) { __typename name ... on ListValue { items { __typename name ... on StringValue { asString: value } } } }
+              dosages: fields(names: ["dosages"]) { __typename name ... on ListValue { items { __typename name ... on GroupValue { fields { __typename name ... on StringValue { asString: value } ... on FloatValue { asFloat: value } } } } } }
+              eventDates: fields(names: ["event_dates"]) { __typename name ... on ListValue { items { __typename name ... on DateValue { asDate: value } } } }
+              extra: fields(names: ["extra"]) { __typename name ... on JsonValue { asJson: value } }
+              gallery: fields(names: ["gallery"]) { __typename name ... on ListValue { items { __typename name ... on MediaValue { id url alt width height mimeType focal { x y } variants { label width height format url bytes cropped } } } } }
+              office: fields(names: ["office"]) { __typename name ... on JsonValue { asJson: value } }
+              parent: fields(names: ["parent"]) { __typename name ... on ReferenceValue { ids } }
+              priceBand: fields(names: ["price_band"]) { __typename name ... on JsonValue { asJson: value } }
+              properties: fields(names: ["properties"]) { __typename name ... on ListValue { items { __typename name ... on StringValue { asString: value } } } }
+              related: fields(names: ["related"]) { __typename name ... on ListValue { items { __typename name ... on ReferenceValue { ids } } } }
+              scores: fields(names: ["scores"]) { __typename name ... on ListValue { items { __typename name ... on IntValue { asInt: value } } } }
+              sections: fields(names: ["sections"]) { __typename name ... on ListValue { items { __typename name ... on FlexibleItemValue { id type settings { __typename name ... on StringValue { asString: value } } fields { __typename name ... on StringValue { asString: value } ... on IntValue { asInt: value } } } } } }
+              seo: fields(names: ["seo"]) { __typename name ... on GroupValue { fields { __typename name ... on StringValue { asString: value } ... on BooleanValue { asBoolean: value } } } }
+              source: fields(names: ["source"]) { __typename name ... on JsonValue { asJson: value } }
+              specs: fields(names: ["specs"]) { __typename name ... on JsonValue { asJson: value } }
+              synonyms: fields(names: ["synonyms"]) { __typename name ... on ListValue { items { __typename name ... on StringValue { asString: value } } } }
+              where: fields(names: ["where"]) { __typename name ... on GeolocationValue { lat lng label zoom } }
             }
             """.trimIndent()
     }
@@ -1207,60 +1209,16 @@ public data class PostCustomFields(
 @Serializable
 public data class ReviewCustomFields(
     public val verdict: String? = null,
-    public val fields: List<KilnCustomFieldValue> = emptyList(),
+    public val score: List<KilnCustomFieldValue> = emptyList(),
+    public val scores: List<KilnCustomFieldValue> = emptyList(),
 ) {
     public companion object {
         /** The GraphQL fragment to spread into a query; it decodes into [ReviewCustomFields]. */
         public val FRAGMENT: String = """
             fragment ReviewCustomFields on Entry {
               verdict: customString(name: "verdict")
-              fields(names: ["score", "scores"]) {
-                __typename
-                name
-                ... on StringValue { asString: value }
-                ... on IntValue { asInt: value }
-                ... on FloatValue { asFloat: value }
-                ... on BooleanValue { asBoolean: value }
-                ... on DateValue { asDate: value }
-                ... on DateTimeValue { asDateTime: value }
-                ... on GeolocationValue { lat lng label zoom }
-                ... on JsonValue { asJson: value }
-                ... on ReferenceValue { ids }
-                ... on MediaValue { id url alt width height mimeType focal { x y } variants { label width height format url bytes cropped } }
-                ... on ListValue {
-                  items {
-                    __typename
-                    name
-                    ... on StringValue { asString: value }
-                    ... on IntValue { asInt: value }
-                    ... on FloatValue { asFloat: value }
-                    ... on BooleanValue { asBoolean: value }
-                    ... on DateValue { asDate: value }
-                    ... on DateTimeValue { asDateTime: value }
-                    ... on GeolocationValue { lat lng label zoom }
-                    ... on JsonValue { asJson: value }
-                    ... on ReferenceValue { ids }
-                    ... on MediaValue { id url alt width height mimeType focal { x y } variants { label width height format url bytes cropped } }
-                    ... on GroupValue { fields { __typename name ... on StringValue { asString: value } ... on IntValue { asInt: value } ... on FloatValue { asFloat: value } ... on BooleanValue { asBoolean: value } ... on DateValue { asDate: value } ... on DateTimeValue { asDateTime: value } ... on GeolocationValue { lat lng label zoom } ... on JsonValue { asJson: value } } }
-                  }
-                }
-                ... on GroupValue {
-                  fields {
-                    __typename
-                    name
-                    ... on StringValue { asString: value }
-                    ... on IntValue { asInt: value }
-                    ... on FloatValue { asFloat: value }
-                    ... on BooleanValue { asBoolean: value }
-                    ... on DateValue { asDate: value }
-                    ... on DateTimeValue { asDateTime: value }
-                    ... on GeolocationValue { lat lng label zoom }
-                    ... on JsonValue { asJson: value }
-                    ... on ReferenceValue { ids }
-                    ... on MediaValue { id url alt width height mimeType focal { x y } variants { label width height format url bytes cropped } }
-                  }
-                }
-              }
+              score: fields(names: ["score"]) { __typename name ... on JsonValue { asJson: value } }
+              scores: fields(names: ["scores"]) { __typename name ... on ListValue { items { __typename name ... on JsonValue { asJson: value } } } }
             }
             """.trimIndent()
     }

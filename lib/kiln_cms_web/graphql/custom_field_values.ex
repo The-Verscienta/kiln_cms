@@ -101,7 +101,7 @@ defmodule KilnCMSWeb.Graphql.CustomFieldValues do
     field :name, non_null(:string)
 
     field :items, non_null(list_of(non_null(:custom_field_value))) do
-      complexity &GraphqlLimits.list_complexity/3
+      complexity &GraphqlLimits.custom_values_complexity/3
     end
   end
 
@@ -114,7 +114,7 @@ defmodule KilnCMSWeb.Graphql.CustomFieldValues do
     field :name, non_null(:string)
 
     field :fields, non_null(list_of(non_null(:custom_field_value))) do
-      complexity &GraphqlLimits.list_complexity/3
+      complexity &GraphqlLimits.custom_values_complexity/3
     end
   end
 
@@ -132,11 +132,11 @@ defmodule KilnCMSWeb.Graphql.CustomFieldValues do
     field :type, non_null(:string)
 
     field :settings, non_null(list_of(non_null(:custom_field_value))) do
-      complexity &GraphqlLimits.list_complexity/3
+      complexity &GraphqlLimits.custom_values_complexity/3
     end
 
     field :fields, non_null(list_of(non_null(:custom_field_value))) do
-      complexity &GraphqlLimits.list_complexity/3
+      complexity &GraphqlLimits.custom_values_complexity/3
     end
   end
 

@@ -638,6 +638,9 @@ defmodule KilnCMSWeb.FormSettingsLive do
             {gettext(
               "Emails and webhooks already sent, and exports already downloaded, keep their copies."
             )}
+            {gettext(
+              "Files attached to those entries are deleted too, but an address inside a file is not found."
+            )}
             <.learn_more id="form-erase-docs" section="erase-entries-by-email-address" />
           </p>
 

@@ -241,6 +241,7 @@ everyone, the anonymous visitor included (published `:public` content, a
 | `CMS.Form` | `read` **only** | `read`: `:forms`, `:form_retention` | The form pipeline, as `Forms.system/0` (#1659). `NotificationWorker` and `AutoresponderWorker` re-read the form a submission was queued for, active or not, with `authorize_with: :error`: a refused read would filter to "form deleted" and the mail would silently never go out, so it fails the job instead. The retention prune (#2265), as `:form_retention`, lists each site's forms (`Forms.RetentionWorker`) and reads the one it prunes (`FormSubmission` `prune_expired`), both with `authorize_with: :error`. Building, editing or deleting a form stays admin-only. |
 | `CMS.FormField` | `for_form` **only** | `for_form`: `:forms` | The submission is validated against the form's fields; `AutoresponderWorker` and the autoresponder-template validation (`Forms.Autoresponder.definitions_for_form/4`, which a seed or template instantiation reaches with no editor session) read them too. Every one runs with `authorize_with: :error`: a refused read filtering to `[]` would accept a submission with every required field skipped and every value dropped. |
 | `CMS.FormSubmission` | `create`, `for_delivery`, `prune_expired` **only** | `create`, `for_delivery`: `:forms` · `prune_expired`: `:form_retention` | `Forms.submit/3` records a visitor's validated submission. `NotificationWorker` and `AutoresponderWorker` read back the one submission their job names through `for_delivery` (#2992), a `get?` read whose own filter is the job's id, so their jobs carry ids instead of the visitor's data; with `authorize_with: :error`, so a lost grant fails the job instead of reading as "deleted" and dropping the mail. Visitor data stays admin eyes only otherwise: the system cannot list submissions (`read`, `recent_for_form`, `for_export`), re-mark one, delete one or count them (`count_with_key`, admin-only). The spam prune is the AshOban trigger's own bypass, unchanged. Retention (#2265) is a separate subsystem, `:form_retention`, admitted to `prune_expired` alone: a generic action that reads the form and the site default itself and deletes only that form's entries past its retention, so the prune can never name a cutoff, list an entry or delete one by id. `erase_by_email` stays admin-only. |
+| `CMS.FormFile` | `due`, `register`, `mark_stored`, `attach`, `claim`, `start_delete`, `remove` **only** | `register`, `mark_stored`, `attach`: `:forms` · `due`, `claim`, `start_delete`, `remove`: `:form_file_sweep` | Files attached to form entries (part of #2263). `Forms.Files` writes the row before it stores the file and links it to its entry. `Forms.FileSweepWorker` lists the rows with no entry, claims one, deletes its file and then the row; it can't list or claim a row whose entry is there. The two are separate subsystems, so the code that takes a visitor's upload can't name a file to delete. Neither can read a row that has an entry (`read`, `for_download`): that is for site admins. No person, platform admin included, can write one. |
 | `CMS.SiteEmbedSettings` | `read` **only** | `read`: `:forms` | The embed route resolves a site's framing default on a visitor's request (`Forms.EmbedPolicy.org_default/1`). The read runs with `authorize_with: :error`, and a failure resolves to `[]` (same-origin only) — never to "no row", which would inherit the deployment's `EMBED_ORIGINS`, wider than a site default of `[]` it may be hiding. Saving the default stays an admin act. Granted through `OrgSettings`' `system_actions:` option. |
 | `CMS.SiteFormRedirects` | `read` **only** | `read`: `:forms` | Form saves and submissions read this site's allowed redirect origins as `Forms.system/0`, with `authorize_with: :error`. If the list can't be read, a save that needs it is refused. After an entry is saved, Kiln shows the normal success message instead of redirecting. Changing the list stays an admin act. Granted through `OrgSettings`' `system_actions:` option. |
 | `CMS.FormRetentionSettings` | `read` **only** | `read`: `:form_retention` | How long a site keeps form entries by default (#2265). The retention prune reads it as its own subsystem, `:form_retention`, never as `Forms.system/0`: the actor that records visitors' submissions is not the one that decides when they are deleted. Changing the default stays an admin act. Granted through `OrgSettings`' `system_actions:` option. |
@@ -290,7 +291,7 @@ everyone, the anonymous visitor included (published `:public` content, a
 | `Newsletter.NewsletterSend` | `create`, `read`, `mark_sending`, `mark_sent`, `mark_segment_gone`, `record_sent`, `record_failed`, `record_skipped` **only** | `create`: `:automation` · `read`, `mark_sending`, `mark_sent`, `mark_segment_gone`, `record_sent`, `record_failed`, `record_skipped`: `:newsletter` | The "on publish → send the newsletter" automation (`Automation.RuleWorker`) records the campaign it queues (#1655), and only that: it never reads or rewrites the ledger (dedupe is the unique index, not a read). The send pipeline (`SendWorker`, `MailWorker`, as `Newsletter.system/0`, #1659) re-reads the campaign it was enqueued for, failing closed (a refusal retries rather than cancelling as "not found"), and keeps the fan-out and per-recipient counters (`record_skipped`, #3366, counts a recipient who unsubscribed, was erased or was suppressed between fan-out and delivery), but cannot open a campaign. `mark_segment_gone` (#3586) fails a `:pending` or `:sending` campaign whose segment was deleted before fan-out, and only those: it is a compare-and-swap on the status, so it cannot rewrite a campaign that went out. A counter write that fails after delivery is logged, not retried, so nobody is mailed twice. `mark_failed` and `destroy` stay admin acts: the row is the record of what went out and the automation's dedupe key. Narrowed inside the blanket admin policy, with `action:` splitting the two callers. |
 | `Newsletter.SegmentMembership` | all | `destroy`, `read`, `create`: `:newsletter` | The join row between a subscriber and a tier segment. The sync genuinely reads, creates and destroys them as entitlements change, and the row carries nothing beyond the two ids. |
 | `Federation.Follower` | all (`read`, `deliverable`, `at_inbox`, `follow`, `record_failure`, `record_success`, `destroy`) | `destroy`, `follow`, `record_failure`, `record_success`: `:federation` · `read`, `deliverable`, `at_inbox`: `:federation`, `:operator` | The follower list is kept by the system, not by a person (#1659): the inbox records a signed remote `Follow` (no Kiln user is behind it) and removes it on `Undo`, the fan-out reads who to deliver to (`deliverable`), the delivery worker keeps the failure count and drops a dead follower (a delivery to a shared inbox resolves the followers behind it with `at_inbox`, the inverse of `Follower.delivery_inbox/1`, #2753), and a block removes the followers it covers. The tenant filter still applies. |
-| `Federation.Delivery` | `read`, `create`, `settle` **only** | `read`, `create`, `settle`: `:federation` | The fan-out writes one ledger row per distinct inbox (#2753) and the inbox's `Accept` one row for its follower; the delivery worker re-reads and settles it. `destroy` is **not** admitted — the ledger is pruned by its AshOban trigger, and a system actor cannot erase the record of whether a POST went out. |
+| `Federation.Delivery` | `read`, `create`, `settle` **only** | `read`, `create`, `settle`: `:federation` | The fan-out writes one ledger row per distinct inbox (#2753) and the inbox's `Accept` one row for its follower; the delivery worker re-reads and settles it. `destroy` is **not** admitted — the ledger is pruned by its AshOban trigger, under the `AshObanInteraction` bypass (#4057), and a system actor cannot erase the record of whether a POST went out. |
 | `Federation.Block` | `read` **only** | `read`: `:federation` | The inbox asks whether an actor or its instance is blocked before it records a `Follow`. Deciding what to block stays an admin act. |
 | `Federation.SiteFederation` | `read`, `record_delivery`, `enable`, `disable`, `rekey` **only** | `read`: `:federation`, `:operator` · `enable`, `rekey`, `disable`: `:operator` · `record_delivery`: `:federation` | Every federation path starts from the site's settings (`Federation.active_settings/2`); the delivery worker stamps "last federated"; and `mix kiln.federation` (`enable`, `disable`, `rekey`) is an operator at a shell on the host, the deployment's own authority. The settings form's `save` and `destroy` are not admitted — editing the site's public identity stays an admin act. Granted through `OrgSettings`' `system_actions:` option, which narrows inside the macro's read and write policies. |
 | `Federation.FederatedObject` | all (`read`, `for_documents`, `tombstone`, `mint`) | `read`, `for_documents`, `tombstone`, `mint`: `:federation` | Which object id a withdrawn document federates under next (#3712). `AnnounceWorker` records a tombstone when a `Delete` passes its gates and mints a new suffix on the next `Create`, so a re-published document reaches Mastodon, which refuses a `Create` of a URI it tombstoned; the outbox and the object route read the current suffix. Writes are the system actor's alone — no admin grant: a row records what remote servers were told. Nothing destroys a row (never pruned). |
@@ -444,7 +445,8 @@ read is `:published`, whoever the actor is, admins included. The same
 validation, on `create` and `update`, refuses an `/mcp` write that sets,
 moves or clears `scheduled_at`, and refuses an `/mcp` `update` of a row that
 has a `scheduled_at` or is pending in a content release that is `:scheduled`
-or `:publishing` (`KilnCMS.CMS.Checks.LiveOrScheduled.live_scheduled_or_released?/2`;
+or `:publishing`, or in a state this release of Kiln does not know
+(`KilnCMS.CMS.Checks.LiveOrScheduled.live_scheduled_or_released?/2`;
 a `:failed` release does not count). Being a validation, the `OrgAdmin` rule
 does not skip it. The MCP tools
 `save_page_working_copy`, `save_post_working_copy` and
@@ -1444,7 +1446,7 @@ AshAuthentication's own OAuth machinery passes, via its interaction bypass,
 and the invitations system actor, to `for_user` and `forget_on_takeover`
 only, for an invitation taking over an unconfirmed account (#2453).
 
-## Forms — `Form`, `FormField`, `FormSubmission`
+## Forms — `Form`, `FormField`, `FormSubmission`, `FormFile`
 
 `Form`:
 
@@ -1515,6 +1517,18 @@ in the delete's transaction; `prune_expired` deletes in batches of 1,000, each
 its own transaction, and records one event per form per run, after the last
 batch (#3813).
 
+`FormFile` (part of #2263), a file attached to a submission:
+
+| Action | admin | editor | viewer | anonymous |
+|--------|:-----:|:------:|:------:|:---------:|
+| read (`read`, `for_download`, `due`) | ✅ | ❌ | ❌ | ❌ |
+| `register`, `mark_stored`, `attach`, `claim`, `start_delete`, `remove` | ❌ | ❌ | ❌ | ❌ |
+
+No person may write a row, an admin included: it names a file in private storage,
+to serve and to delete. The form pipeline and the sweep do (see "The system
+actor"). The download (`GET /editor/forms/:id/entries/:entry_id/files/:file_id`)
+answers 404 to everyone but an admin of the site.
+
 ## Redirects & branding — `Redirect`, `SiteBranding`, `SiteSecurityTxt`, `SiteRobots`
 
 | Resource | read | writes |
@@ -1529,7 +1543,11 @@ anyone who hits an old URL, branding tokens render on every public page, and a
 site's `security.txt` row is the file `/.well-known/security.txt` serves (#1873),
 and a site's `SiteRobots` row is the rules `/robots.txt` serves (#2469).
 The reads are tenant-scoped, so a request sees only its own site's rows. The
-slug-change hook that writes redirects runs as the **system**.
+slug-change hook that writes redirects runs as the **system**. The nightly
+`reverify_app_icon` AshOban trigger on `SiteBranding`, which re-measures each
+site's app icon, runs under the `AshObanInteraction` bypass. `OrgSettings` puts
+that bypass above the shared policies of any settings resource with a trigger
+(#4058); no other settings resource has one.
 
 The `destroy` widening is for the content editor, which lists the redirects
 standing under the record being edited with a Delete on each:
