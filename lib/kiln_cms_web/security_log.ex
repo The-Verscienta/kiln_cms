@@ -524,6 +524,10 @@ defmodule KilnCMSWeb.SecurityLog do
   @doc """
   The label for a metadata key (#2843). A key with no label here (one a newer
   type added) reads as its name with spaces.
+
+  Every key the two logs' allowlists name has a clause of its own (#3943):
+  `KilnCMSWeb.SecurityLogMetadataTest` reads this file for them, because the
+  fallback's text can equal a real label and so can't tell the two apart.
   """
   @spec metadata_key_label(String.t()) :: String.t()
   def metadata_key_label("action"), do: gettext("Action")
@@ -555,10 +559,13 @@ defmodule KilnCMSWeb.SecurityLog do
   def metadata_key_label("distinct"), do: gettext("Distinct addresses")
   def metadata_key_label("effective_days"), do: gettext("Days in effect")
   def metadata_key_label("enabled"), do: gettext("Enabled")
+  def metadata_key_label("entry_id"), do: gettext("Entry ID")
   def metadata_key_label("except_self"), do: gettext("Kept own session")
+  def metadata_key_label("expired"), do: gettext("Turned away by the expiry")
   def metadata_key_label("failures"), do: gettext("Failures")
   def metadata_key_label("fetch_metadata"), do: gettext("Fetch Metadata sent")
   def metadata_key_label("file"), do: gettext("File")
+  def metadata_key_label("file_id"), do: gettext("File ID")
   def metadata_key_label("fingerprint"), do: gettext("Fingerprint")
   def metadata_key_label("form_events"), do: gettext("Form answer events added")
   def metadata_key_label("form_id"), do: gettext("Form ID")
@@ -611,6 +618,7 @@ defmodule KilnCMSWeb.SecurityLog do
   def metadata_key_label("remaining"), do: gettext("Remaining")
   def metadata_key_label("removed"), do: gettext("Removed")
   def metadata_key_label("request_id"), do: gettext("Request ID")
+  def metadata_key_label("requeued"), do: gettext("Waiting again")
   def metadata_key_label("required_for"), do: gettext("Required for")
   def metadata_key_label("resend"), do: gettext("Re-send")
   def metadata_key_label("resent"), do: gettext("Resent")
@@ -661,18 +669,26 @@ defmodule KilnCMSWeb.SecurityLog do
     do: key |> String.replace("_", " ") |> String.capitalize()
 
   @doc """
-  The text for one metadata value of a `type` event (#2843): `via`, `change`
-  and `level` values this release knows are translated, booleans read Yes or
-  No, and anything else is shown as stored.
+  The text for one metadata value of a `type` event (#2843): `via`, `change`,
+  `level`, `required_for`, an allowlist event's `state` and a refused key's
+  `surface` are translated where this release knows the value, booleans read
+  Yes or No, and anything else is shown as stored.
+
+  A value's meaning can depend on the type, so those clauses name it: `state`
+  is an allowlist's here, and a form export's status filter elsewhere.
   """
+  @policy_keys ~w(required_for previous_required_for)
+  @allowlist_types [:admin_allowlist_changed, :admin_allowlist_confirmed]
+
   @spec metadata_value_label(atom() | UnknownAtom.t(), String.t(), term()) :: String.t()
   def metadata_value_label(_type, _key, true), do: gettext("Yes")
   def metadata_value_label(_type, _key, false), do: gettext("No")
 
   # `via: "console"` means the server's release console here, but the
-  # audiences panel on `audiences_changed`.
+  # audiences panel on `audiences_changed`. Worded as a person, because the
+  # two-step sign-in page reads "changed by …" with it (#3943).
   def metadata_value_label(:second_factor_policy_changed, "via", "console"),
-    do: gettext("server console")
+    do: gettext("the server operator")
 
   def metadata_value_label(:audiences_changed, "via", "console"),
     do: gettext("audiences panel")
@@ -757,6 +773,47 @@ defmodule KilnCMSWeb.SecurityLog do
 
   def metadata_value_label(:member_custom_role_changed, "via", "role_deleted"),
     do: gettext("role deleted")
+
+  # Who has to set up a second factor (#3943), in the words of the two-step
+  # sign-in page, which takes its choices' labels from here.
+  def metadata_value_label(:second_factor_policy_changed, key, "off") when key in @policy_keys,
+    do: gettext("Off")
+
+  def metadata_value_label(:second_factor_policy_changed, key, "admins")
+      when key in @policy_keys,
+      do: gettext("Administrators")
+
+  def metadata_value_label(:second_factor_policy_changed, key, "editors")
+      when key in @policy_keys,
+      do: gettext("Editors and administrators")
+
+  def metadata_value_label(:second_factor_policy_changed, key, "everyone")
+      when key in @policy_keys,
+      do: gettext("Everyone")
+
+  # An admin allowlist's `state` (#3943). `form_entries_exported` has a
+  # `state` too, the status its download was filtered by, shown as stored.
+  def metadata_value_label(type, "state", "on") when type in @allowlist_types,
+    do: gettext("on")
+
+  def metadata_value_label(type, "state", "off") when type in @allowlist_types,
+    do: gettext("off")
+
+  def metadata_value_label(type, "state", "pending") when type in @allowlist_types,
+    do: gettext("new list waiting for confirmation")
+
+  def metadata_value_label(type, "state", "discarded") when type in @allowlist_types,
+    do: gettext("new list discarded")
+
+  # Where a key was refused outside its networks (#3943). Other types'
+  # surfaces ("browser", "socket", "mcp", ...) are shown as stored.
+  def metadata_value_label(:api_key_network_refused, "surface", "api"), do: gettext("API")
+
+  def metadata_value_label(:api_key_network_refused, "surface", "rotate"),
+    do: gettext("key rotation")
+
+  def metadata_value_label(:api_key_network_refused, "surface", "bridge"),
+    do: gettext("live preview connection")
 
   def metadata_value_label(_type, "level", "site"), do: gettext("this site")
   def metadata_value_label(_type, "level", "platform"), do: gettext("platform")
