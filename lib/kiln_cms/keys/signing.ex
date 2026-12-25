@@ -5,7 +5,8 @@ defmodule KilnCMS.Keys.Signing do
 
   A key is generated or read from a PEM here, and `sign/2` and `verify/3` pick
   the algorithm from the key's own type. Nothing signs with ML-DSA-65 yet:
-  provenance manifests are to carry both signatures (#3829). DKIM and
+  provenance manifests are to carry both signatures (#3829), and
+  `KilnCMS.Provenance.Verdict` already checks the second one. DKIM and
   federation take RSA only and go on calling the `rsa_*` functions of
   `KilnCMS.Keys`, which refuse anything else.
 
@@ -148,6 +149,11 @@ defmodule KilnCMS.Keys.Signing do
   def alg({type, _key}), do: alg(type)
   def alg(:rsa), do: "rsa-sha256"
   def alg(:mldsa65), do: "ml-dsa-65"
+
+  @doc "Whether this runtime can check a signature by this type of key."
+  @spec can_verify?(type()) :: boolean()
+  def can_verify?(:rsa), do: true
+  def can_verify?(:mldsa65), do: :mldsa65 in :crypto.supports(:public_keys)
 
   @doc "Sign `payload`. The result is raw bytes: 3309 of them for ML-DSA-65."
   @spec sign(PrivateKey.t(), binary()) :: {:ok, binary()} | {:error, term()}

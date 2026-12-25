@@ -106,6 +106,8 @@ defmodule KilnCMS.Keys.VaultRotationTest do
       {KilnCMS.Federation.SiteFederation, :private_key_encrypted},
       {KilnCMS.Mail.Settings, :dkim_private_key_encrypted},
       {KilnCMS.Provenance.Settings, :private_key_encrypted},
+      {KilnCMS.Provenance.SigningKey, :private_key_encrypted},
+      {KilnCMS.Provenance.SigningKey, :sealed_public_key},
       {KilnCMS.Social.Account, :credential_encrypted},
       # `Vault.EncryptedBinary`: plaintext in memory, ciphertext in the column.
       {KilnCMS.Accounts.User, :totp_secret},
