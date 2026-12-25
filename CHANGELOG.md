@@ -114,6 +114,18 @@ Every summary line below that was shortened links to its own entry there.
 - **Check each site's app icon: the nightly re-check now works.**
   A site whose icon can't be fetched goes back to the stock icon after two failed nights. Your servers need outbound HTTPS to the icon hosts.
   ([#4058](https://github.com/The-Verscienta/kiln_cms/issues/4058) · [long form](docs/changelog/unreleased.md#app-icon-recheck-upgrade))
+- **Before anyone adds a File upload field to a form: set up ClamAV (`CLAMAV_HOST` or `CLAMAV_SOCKET`), qpdf 11.10 or newer and private storage, and turn on human verification for the form.**
+  Without them uploads are off. Add file fields only once every node runs this release; before a rollback, switch off the forms that need a file. No migration.
+  ([#2263](https://github.com/The-Verscienta/kiln_cms/issues/2263) · [long form](docs/changelog/unreleased.md#form-file-field-upgrade))
+- **If `config/project.exs` forces TLS 1.2 on the mailer (`tls_options: [versions: [:"tlsv1.2"]]`), remove that override before you upgrade.**
+  With it, every send through the operator's SMTP relay fails with `tls_failed`. A `middlebox_comp_mode: false` override there may go too; leaving it is harmless.
+  ([#4053](https://github.com/The-Verscienta/kiln_cms/issues/4053) · [long form](docs/changelog/unreleased.md#smtp-tls-override-upgrade))
+- **A backup key without `s3:DeleteObject` no longer produces a retention failure notice: the pass ends "ok" with a warning in the run's log.**
+  Watch `kiln_cms_backups_retention_store_kept_count` instead. In a bucket that keeps versions, grant `s3:ListBucketVersions` and `s3:DeleteObjectVersion` together, or neither.
+  ([#3918](https://github.com/The-Verscienta/kiln_cms/issues/3918) · [long form](docs/changelog/unreleased.md#s3-retention-versions-upgrade))
+- **API clients that validate against the OpenAPI document strictly: after a rollback to this release, `state` and `audience` can answer a value outside the documented list.**
+  Accounts and records holding such a value then need an admin; a role chosen or an audience dropped here is not put back by rolling forward. No migration.
+  ([#3508](https://github.com/The-Verscienta/kiln_cms/issues/3508) · [long form](docs/changelog/unreleased.md#roles-audiences-and-states-upgrade))
 
 ### Added
 
@@ -166,13 +178,13 @@ Every summary line below that was shortened links to its own entry there.
 - **The personal-data export names the custom role on each site membership.**
   ([#3033](https://github.com/The-Verscienta/kiln_cms/issues/3033) · [long form](docs/changelog/unreleased.md#data-export-custom-role))
 - **A malware scanner for file uploads to come: Kiln can talk to ClamAV's `clamd`, set with `CLAMAV_HOST` or `CLAMAV_SOCKET`.**
-  Off by default, and nothing uses it until forms can take files.
+  Off by default. The File upload field on forms needs it.
   ([#2263](https://github.com/The-Verscienta/kiln_cms/issues/2263) · [long form](docs/changelog/unreleased.md#malware-scanner))
 - **The security log records changes to a member's custom role, and who downloaded a translation file or the security log itself.**
   Role ids, never names. A webhook endpoint that starts receiving form answers has that named.
   ([#4042](https://github.com/The-Verscienta/kiln_cms/issues/4042) · [long form](docs/changelog/unreleased.md#custom-role-and-download-events))
 - **Groundwork for file uploads on forms: private storage for a file attached to an entry, deleted with its entry.**
-  Only site admins can download it. Forms can't take files yet. One migration, which only adds a table.
+  Only site admins can download it. The File upload field stores its files here. One migration, which only adds a table.
   ([#2263](https://github.com/The-Verscienta/kiln_cms/issues/2263) · [long form](docs/changelog/unreleased.md#form-entry-files))
 - **Kiln can store, publish and check ML-DSA-65 content-signing keys.**
   New in the API: `additional_keys` on `/api/provenance/public-key`, and `signatures`, the outcome of each signature, on both verify endpoints. One expand-only migration.
@@ -180,6 +192,9 @@ Every summary line below that was shortened links to its own entry there.
 - **Published content is signed with post-quantum ML-DSA-65 as well as RSA, and `KILN_PROVENANCE_REQUIRE_BOTH_SIGNATURES` can require both.**
   Off by default, and then an RSA signature alone still counts. Re-fire all content before you turn it on. `KILN_PROVENANCE_ML_DSA_KEY_FILE` mounts a key of your own.
   ([#3829](https://github.com/The-Verscienta/kiln_cms/issues/3829) · [long form](docs/changelog/unreleased.md#ml-dsa-signed-manifests))
+- **A form can take a file: the new File upload field.**
+  One file per field on Kiln's HTML forms, taken only after a passed human check, then scanned, cleaned and kept private. Site admins download it from the Entries tab.
+  ([#2263](https://github.com/The-Verscienta/kiln_cms/issues/2263) · [long form](docs/changelog/unreleased.md#form-file-field))
 
 ### Changed
 
@@ -233,6 +248,15 @@ Every summary line below that was shortened links to its own entry there.
 - **An entry with a parent or documents beneath it can no longer be changed to another type.**
   Move it to the top level, and what is beneath it out, first. Documents in the trash count.
   ([#4028](https://github.com/The-Verscienta/kiln_cms/issues/4028) · [long form](docs/changelog/unreleased.md#entry-type-held-by-the-tree))
+- **Retention on an S3 destination removes the versions of the backups it prunes, in a bucket that keeps versions.**
+  A backup the store won't delete (Object Lock, a no-delete key) is kept and named in the run's log. The guide gains a ransomware-resistant setup, not yet tested on real buckets.
+  ([#3918](https://github.com/The-Verscienta/kiln_cms/issues/3918) · [long form](docs/changelog/unreleased.md#s3-retention-versions))
+- **In the content list, a condition on a person field is chosen from a searchable list of the site's people instead of typed as an id, and its chip shows the person's name.**
+  Links and saved views that name an id keep working; an id that is not one of the site's people shows as "Unknown person".
+  ([#3937](https://github.com/The-Verscienta/kiln_cms/issues/3937) · [long form](docs/changelog/unreleased.md#person-filter-picker))
+- **The security log shows more stored values as words, and every metadata key has a label.**
+  A two-step sign-in requirement changed from the server console reads "the server operator"; the two-step sign-in page uses the log's wording. The CSV is unchanged.
+  ([#3943](https://github.com/The-Verscienta/kiln_cms/issues/3943) · [long form](docs/changelog/unreleased.md#security-log-value-labels))
 
 ### Fixed
 
@@ -383,7 +407,7 @@ Every summary line below that was shortened links to its own entry there.
   When a folder with an accented letter isn't found and the server won't list its parent, Kiln stops and says so.
   ([#4040](https://github.com/The-Verscienta/kiln_cms/issues/4040) · [long form](docs/changelog/unreleased.md#webdav-unlisted-folder))
 - **After a rollback, a value only the newer release knows no longer breaks form entries, deliveries, analytics, branding or accounts.**
-  Eleven columns load such a value. Entries and deliveries whose status is unknown are held. Roles and content states are still to be converted.
+  Eleven columns load such a value. Entries and deliveries whose status is unknown are held. Roles, audiences and content states have their own entry below.
   ([#3508](https://github.com/The-Verscienta/kiln_cms/issues/3508) · [long form](docs/changelog/unreleased.md#background-job-values-from-a-newer-release))
 - **The GraphQL fragments `GET /api/schema` generates for custom fields now run under the server's complexity limit.**
   Ten simple fields, a list, a group and a flexible field fit in one query. A larger type splits its query.
@@ -404,6 +428,15 @@ Every summary line below that was shortened links to its own entry there.
 - **The nightly app icon re-check runs and stores its result.**
   Every run had been refused.
   ([#4058](https://github.com/The-Verscienta/kiln_cms/issues/4058) · [long form](docs/changelog/unreleased.md#app-icon-recheck))
+- **After a rollback, a role, audience, membership status or content state only the newer release knows no longer breaks accounts or content.**
+  Such a value gives no access and publishes nothing. This completes the work: every such column now loads an unknown value.
+  ([#3508](https://github.com/The-Verscienta/kiln_cms/issues/3508) · [long form](docs/changelog/unreleased.md#roles-audiences-and-states-from-a-newer-release))
+- **Mail through an SMTP relay that leaves out TLS 1.3's middlebox-compatibility message no longer fails with `tls_failed`.**
+  Exim built with GnuTLS, the stock Debian and Ubuntu package, is one. It applies to the operator's relay and to a site's own.
+  ([#4053](https://github.com/The-Verscienta/kiln_cms/issues/4053) · [long form](docs/changelog/unreleased.md#smtp-relay-middlebox))
+- **A retention pass on an SFTP destination looks up a path with accented folder names once, not for every file.**
+  A folder renamed during the pass is found again, and a missing folder never reads as "nothing to prune".
+  ([#3765](https://github.com/The-Verscienta/kiln_cms/issues/3765) · [long form](docs/changelog/unreleased.md#sftp-retention-one-lookup))
 
 ### Security
 
