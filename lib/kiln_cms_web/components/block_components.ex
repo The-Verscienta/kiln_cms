@@ -454,7 +454,7 @@ defmodule KilnCMSWeb.BlockComponents do
     # A page break (#2266) is not drawn as a field: it splits the form into
     # `steps`, drawn only when there is more than one.
     #
-    # A file field (#2263) is not drawn while the site can't take files: an
+    # A file field (#2263) is not drawn while the form can't take files: an
     # optional one is left out here (a required one closed the form above),
     # and with no file field drawn the form is not `multipart`. A form with
     # one loads the form script for its size check (`file_script`), unless a
@@ -713,7 +713,7 @@ defmodule KilnCMSWeb.BlockComponents do
   # The form's fields without the file fields it can't take now (#2263). Asked
   # only of a form that has one: the answer needs the site's storage settings.
   defp drawn_fields(form) do
-    if Uploads.file_fields(form) != [] and not Uploads.available?(Map.get(form, :org_id)),
+    if Uploads.file_fields(form) != [] and not Uploads.available_for?(form),
       do: Enum.reject(form.fields, &Uploads.file_field?/1),
       else: form.fields
   end
@@ -1181,7 +1181,7 @@ defmodule KilnCMSWeb.BlockComponents do
   # field (`"form"`, when the form was switched off) has no anchor to link to
   # and goes last.
   #
-  # A field that is not drawn (a file field while the site can't take files,
+  # A field that is not drawn (a file field while the form can't take files,
   # #2263) has nothing to link to either.
   defp error_items(_form, errors, _drawn) when errors == %{}, do: []
 

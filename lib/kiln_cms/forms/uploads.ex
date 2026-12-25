@@ -11,12 +11,20 @@ defmodule KilnCMS.Forms.Uploads do
 
   ## On or off
 
-  Uploads are **on** for a site only when all of this holds, and off
-  otherwise (`available?/1`, `off_reason/1`):
+  Uploads are **on** for a form only when all of this holds, and off
+  otherwise (`available_for?/1`, `form_off_reason/1`):
 
     * a malware scanner is set up (`KilnCMS.AntiVirus.configured?/0`);
     * the server can remove a PDF's metadata (`KilnCMS.DocumentProcessor.available?/0`);
-    * the store the site's uploads go to has private storage.
+    * the store the site's uploads go to has private storage;
+    * the form is held to a human check a visitor can complete
+      (`human_check_enforced?/1`): it asks for one, the operator has not
+      turned the check off for forms, and a provider is set up and usable.
+
+  The first three are the site's (`available?/1`, `off_reason/1`); the last
+  is the form's. A file is read only after a **passed** check, so a form
+  with none takes none: nothing a script sends reaches the scanner, the
+  store or the byte budget.
 
   While they are off a form with a **required** file field is closed
   (`KilnCMS.Forms.Availability.uploads_status/1`) and an optional file field
@@ -43,6 +51,8 @@ defmodule KilnCMS.Forms.Uploads do
   """
 
   alias KilnCMS.AntiVirus
+  alias KilnCMS.Challenge
+  alias KilnCMS.Challenge.SiteSettings
   alias KilnCMS.CMS.FormFile
   alias KilnCMS.DocumentProcessor
   alias KilnCMS.Forms.Files
@@ -55,6 +65,9 @@ defmodule KilnCMS.Forms.Uploads do
 
   @typedoc "Why a site can't take files."
   @type off_reason :: :no_scanner | :no_pdf_tool | :no_private_storage
+
+  @typedoc "Why a form can't take files: its site's reason, or its own."
+  @type form_off_reason :: off_reason() | :no_human_check
 
   @typedoc "A file field's upload that passed the cheap checks: `{field name, upload, bytes}`."
   @type candidate :: {String.t(), Plug.Upload.t(), pos_integer()}
@@ -104,6 +117,35 @@ defmodule KilnCMS.Forms.Uploads do
       true -> nil
     end
   end
+
+  @doc "Whether `form` can take files now. See the moduledoc."
+  @spec available_for?(map()) :: boolean()
+  def available_for?(form), do: is_nil(form_off_reason(form))
+
+  @doc """
+  Why `form` can't take files, or `nil` when it can: its site's reason
+  (`off_reason/1`) first, then `:no_human_check`.
+  """
+  @spec form_off_reason(map()) :: form_off_reason() | nil
+  def form_off_reason(form) do
+    case off_reason(Map.get(form, :org_id)) do
+      nil -> if human_check_enforced?(form), do: nil, else: :no_human_check
+      reason -> reason
+    end
+  end
+
+  @doc """
+  Whether `form` is held to a human check a visitor can complete: it asks
+  for one (`challenge: :always`) and its site's configuration can draw the
+  widget (`KilnCMS.Challenge.forms_available?/1`). False while the operator
+  has the check off for forms, while no provider is set up, and while the
+  site's own settings can't be used: there is then no check to pass.
+  """
+  @spec human_check_enforced?(map()) :: boolean()
+  def human_check_enforced?(%{challenge: :always} = form),
+    do: Challenge.forms_available?(SiteSettings.for_form(form))
+
+  def human_check_enforced?(_form), do: false
 
   # A site whose own store is set but can't be used has nowhere to put a file.
   defp private_storage?(org_id) do

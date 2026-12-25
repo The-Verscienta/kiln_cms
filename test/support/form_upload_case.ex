@@ -2,7 +2,12 @@ defmodule KilnCMS.FormUploadCase do
   @moduledoc """
   What a test of form file uploads (#2263) needs: a malware scanner that
   answers what the test says (`KilnCMS.AntiVirusStub`), a private store in the
-  test's own directory, and files to send.
+  test's own directory, human verification on (`KilnCMS.ChallengeFixtures`,
+  whose fake provider passes the token `"pass"`), and files to send.
+
+  A form takes a file only when it is held to a human check, so `form_with/2`
+  gives a form with a file field `challenge: :always` unless told otherwise,
+  and `checked/1` adds a passing token to a submission's params.
 
       use KilnCMS.DataCase, async: false
       import KilnCMS.FormUploadCase
@@ -25,6 +30,7 @@ defmodule KilnCMS.FormUploadCase do
 
     scanner(:clean)
     pdf_tool(true)
+    KilnCMS.ChallengeFixtures.enable!()
     private = Path.join(tmp, "private")
     File.mkdir_p!(private)
 
@@ -108,10 +114,17 @@ defmodule KilnCMS.FormUploadCase do
 
   @doc "A form with the fields given (maps for `CMS.create_form_field!/2`), loaded."
   def form_with(fields, attrs \\ %{}) do
+    challenge = if Enum.any?(fields, &(&1[:field_type] == :file)), do: :always, else: :off
+
     form =
       CMS.create_form!(
         Map.merge(
-          %{name: "Jobs", slug: "up-#{System.unique_integer([:positive])}", active: true},
+          %{
+            name: "Jobs",
+            slug: "up-#{System.unique_integer([:positive])}",
+            active: true,
+            challenge: challenge
+          },
           attrs
         ),
         authorize?: false
@@ -128,6 +141,12 @@ defmodule KilnCMS.FormUploadCase do
 
     KilnCMS.Forms.get_active(form.slug, form.org_id)
   end
+
+  @doc """
+  `params` with a human-check token that passes, unless they carry one
+  already (`""` is no token).
+  """
+  def checked(params), do: Map.put_new(params, KilnCMS.Forms.challenge_field(), "pass")
 
   @doc "A file field's attributes."
   def file_field(name \\ "cv", attrs \\ %{}),

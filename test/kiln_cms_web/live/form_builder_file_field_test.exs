@@ -279,7 +279,9 @@ defmodule KilnCMSWeb.FormBuilderFileFieldTest do
       end
     end
 
-    test "and says nothing while it can", %{conn: conn, admin: admin, form: form, cv: cv} do
+    test "and says nothing while it can", %{conn: conn, admin: admin} do
+      enable!()
+      {form, [cv, _letter]} = form!(admin, [@cv, @letter], %{challenge: :always})
       lv = open(conn, admin, form)
       select(lv, cv)
 
@@ -298,15 +300,22 @@ defmodule KilnCMSWeb.FormBuilderFileFieldTest do
     end
   end
 
-  describe "a form that takes files without a human check" do
-    test "is told so, until it asks for one", %{conn: conn} do
+  describe "a form with a file field and no human check a visitor can complete" do
+    @no_check "File uploads are off: file uploads need a human check on this form."
+
+    test "is told files are off, until it asks for a check", %{conn: conn} do
       enable!()
       admin = user(:admin)
-      {form, [_cv]} = form!(admin, [@cv])
+      {form, [cv]} = form!(admin, [@cv])
       lv = open(conn, admin, form)
 
-      assert lv |> element("#canvas-files-unchecked") |> render() =~
-               "This form takes files without a human check. Turn on human verification"
+      card = lv |> element("#canvas-field-uploads-off-#{cv.id}") |> render()
+      assert card =~ @no_check
+      assert card =~ "a form with a required file field is closed"
+
+      select(lv, cv)
+      assert lv |> element("#fs-file-uploads-off") |> render() =~ @no_check
+      refute has_element?(lv, "#canvas-files-unchecked")
 
       lv |> element(~s(#form-builder-tabs button[phx-value-tab="general"])) |> render_click()
 
@@ -317,23 +326,35 @@ defmodule KilnCMSWeb.FormBuilderFileFieldTest do
       |> render_submit()
 
       lv |> element(~s(#form-builder-tabs button[phx-value-tab="fields"])) |> render_click()
-      refute has_element?(lv, "#canvas-files-unchecked")
+      refute has_element?(lv, "#canvas-field-uploads-off-#{cv.id}")
     end
 
-    test "is told so when its check is on but no provider is set up", %{conn: conn} do
+    test "is told so when it asks for a check the operator turned off for forms", ctx do
       enable!()
       admin = user(:admin)
-      {form, [_cv]} = form!(admin, [@cv], %{challenge: :always})
+      {form, [cv]} = form!(admin, [@cv], %{challenge: :always})
       KilnCMS.ChallengeFixtures.enable!(forms: false)
 
-      assert conn |> open(admin, form) |> has_element?("#canvas-files-unchecked")
+      lv = open(ctx.conn, admin, form)
+      assert lv |> element("#canvas-field-uploads-off-#{cv.id}") |> render() =~ @no_check
     end
 
-    test "a form without a file field is not", %{conn: conn} do
+    test "the site's own reason comes first", %{conn: conn} do
+      uploads(:no_scanner)
+      admin = user(:admin)
+      {form, [cv]} = form!(admin, [@cv])
+      lv = open(conn, admin, form)
+
+      card = lv |> element("#canvas-field-uploads-off-#{cv.id}") |> render()
+      assert card =~ "no malware scanner is set up"
+      refute card =~ "human check"
+    end
+
+    test "a form without a file field is told nothing", %{conn: conn} do
       admin = user(:admin)
       {form, [_letter]} = form!(admin, [@letter])
 
-      refute conn |> open(admin, form) |> has_element?("#canvas-files-unchecked")
+      refute render(open(conn, admin, form)) =~ "File uploads are off"
     end
 
     test "the notice comes with the first file field", %{conn: conn} do
@@ -342,7 +363,7 @@ defmodule KilnCMSWeb.FormBuilderFileFieldTest do
       lv = open(conn, admin, form)
 
       lv |> element(~s(button[phx-click="add_field"][phx-value-type="file"])) |> render_click()
-      assert has_element?(lv, "#canvas-files-unchecked")
+      assert render(lv) =~ "File uploads are off: file uploads need a human check on this form."
     end
   end
 

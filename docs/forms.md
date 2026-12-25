@@ -1319,18 +1319,27 @@ and in the embed. The JSON route, `POST /api/forms/<slug>`, takes none (see
 
 ### What the server needs first
 
-A site takes files only while all three of these hold. An operator sets
-them up; the builder tells you which one is missing.
+A form takes files only while all four of these hold. An operator sets up
+the first three for the site; the fourth is the form's own, and an admin
+turns it on. The builder tells you which one is missing.
 
 | Needed | How |
 | --- | --- |
 | A malware scanner | ClamAV's daemon, named by `CLAMAV_HOST` or `CLAMAV_SOCKET` ([Malware scanner](environment-variables.md#malware-scanner-clamav-2263)). The Compose files have an `antivirus` profile for it ([Deploy](deploy.md)). |
 | `qpdf` 11.10 or newer | It removes a PDF's metadata. The official image has it ([System requirements](system-requirements.md)). |
 | Private storage | Local storage always has it. On S3, set `S3_PRIVATE_BUCKET`; a site that uses its own bucket needs a private bucket of its own. |
+| A human check on the form | A human-verification provider, the operator's (`CHALLENGE_PROVIDER`, `CHALLENGE_SITE_KEY` and a secret) or [the site's own keys](human-verification.md#a-sites-own-keys), and the form's **Ask visitors to complete a human-verification check** box ticked ([Ask for a check on a form](human-verification.md#ask-for-a-check-on-a-form)). |
+
+The check is needed because a file is read only from a visitor who passed
+it: scanning and storing a file costs the server far more than storing
+text, so a form that isn't held to a check takes no file at all, and a
+script gets nothing scanned or stored.
 
 After setting them up, open **Security posture**: the
 [Malware scanner](security-posture.md#malware-scanner) line says whether the
-scanner answers and how old its signatures are.
+scanner answers and how old its signatures are, and the
+[File uploads on forms](security-posture.md#file-uploads-on-forms) line says
+whether every form with a file field asks for a check.
 
 ### Add a file upload field
 
@@ -1345,14 +1354,17 @@ scanner answers and how old its signatures are.
    range, so the panel doesn't offer them.
 4. Read the notes under **Required**. They say what the field takes and
    what happens to a file (see [What is cleaned and what is not](#what-is-cleaned-and-what-is-not)).
-   When the site can't take files, a warning above them says why (see
+   When the form can't take files, a warning above them says why (see
    [When the site cannot take files](#when-the-site-cannot-take-files)).
 5. Turn on human verification for the form: on the **General** tab, tick
    **Ask visitors to complete a human-verification check** and click
-   **Save**. Until the form is held to a check, the canvas warns: *This form
-   takes files without a human check. Turn on human verification to make
-   automated uploads harder.* The form works without one, but a script can
-   then send files as fast as the [limits](#file-limits) allow.
+   **Save**. Until you do, the field carries the warning *File uploads are
+   off: file uploads need a human check on this form.*, on the canvas and
+   in its settings. The form saves either way, but it takes no file: the
+   field is not shown to visitors, or, if it is **Required**, the form is
+   closed. The warning goes when the save puts the check on. If the box is
+   greyed out, the line under it says what is missing
+   ([Ask for a check on a form](human-verification.md#ask-for-a-check-on-a-form)).
 
 Things the builder won't do:
 
@@ -1392,10 +1404,10 @@ sentences.
 | This file has macros, which aren't accepted. Save it without macros and try again. | An Office file with macros. |
 | This file is protected by a password or restricted. Remove the protection and try again. | An encrypted Office file or PDF, or a PDF that limits what may be done with it. |
 | This file couldn't be accepted. It may be damaged or unsafe. | The scanner refused it, or its metadata could not be removed. The two read the same on purpose: the answer doesn't say what the scanner knows. |
-| This couldn't be checked right now. Try again in a few minutes. | The scanner didn't answer or was busy, the file could not be stored, or, on a form with a human check, the check's provider could not be asked. The form stays open. |
+| This couldn't be checked right now. Try again in a few minutes. | The scanner didn't answer or was busy, the file could not be stored, or the human check's provider could not be asked. The form stays open. |
 | Too many files were sent recently. Try again in a few minutes. | A byte budget is spent (see [File limits](#file-limits)). |
-| The human-verification check didn't pass. Complete it again, then send the form. | On a form that asks for a check, a submission with a file must pass it. Without a file, such a submission would be held in Spam; with one, it is refused. |
-| Files can't be taken right now. Send the form without the file. | The site stopped taking files after the page was drawn (see [When the site cannot take files](#when-the-site-cannot-take-files)). |
+| The human-verification check didn't pass. Complete it again, then send the form. | A submission with a file must pass the form's check. Without a file, such a submission would be held in Spam; with one, it is refused. |
+| Files can't be taken right now. Send the form without the file. | The form stopped taking files after the page was drawn (see [When the site cannot take files](#when-the-site-cannot-take-files)). |
 
 ### Download a file from an entry
 
@@ -1461,7 +1473,8 @@ again at the next.
 | Bytes to one form | 2 GB in ten minutes, whoever sends them |
 
 The last two are budgets in bytes, on top of the 20 submissions a minute an
-address may send ([Abuse protection](#abuse-protection)). They are counted on
+address may send ([Abuse protection](#abuse-protection)). Only a submission
+that passed the human check is charged to them. They are counted on
 each node, so a cluster admits that much per node. A file that is too large
 or of no accepted type is never charged to them. None of these limits is a
 setting of the form. The two budgets can be changed in an overlay's config,
@@ -1475,7 +1488,8 @@ check has passed. In order:
 2. Every other field is valid, and each file is one file, not empty, within
    5 MB and of an accepted type by its first bytes; together they are within
    8 MB.
-3. The human check is passed, when the form asks for one.
+3. The human check is passed. A form that takes files always has one: see
+   [When the site cannot take files](#when-the-site-cannot-take-files).
 4. The form is not already full ([Maximum entries](#how-maximum-entries-counts)).
 5. The byte budgets have room.
 6. Every file is checked, scanned and cleaned. Only when all of them pass is
@@ -1502,8 +1516,17 @@ PowerPoint files keep their author and company names.*
 
 ### When the site cannot take files
 
-Uploads are off for a site while it has no malware scanner, no usable
-`qpdf`, or no private storage. Then:
+Uploads are off for every form of a site while the site has no malware
+scanner, no usable `qpdf`, or no private storage. They are off for one form
+while that form is not held to a human check a visitor can complete: its
+**Ask visitors to complete a human-verification check** box is not ticked,
+the operator has turned the check off for forms (`CHALLENGE_FORMS=false` or
+`KILN_CHALLENGE_DISABLED=1`), a site admin has turned it off for the site,
+no provider is set up for the site, or the site's own verification settings
+leave no widget to draw (its provider is gone, or the settings can't be
+read: [When the settings cannot be used](human-verification.md#when-the-settings-cannot-be-used)).
+A file is read only after a passed check, so where there is no check to
+pass, no file is taken. Either way:
 
 - **A form with a required file field is closed.** In place of its fields,
   and after a submission, visitors read *This form can't take files right
@@ -1513,9 +1536,11 @@ Uploads are off for a site while it has no malware scanner, no usable
   file field that is required only when its condition shows it closes the
   form too.
 - **An optional file field is not drawn**, and the rest of the form works.
-  A file sent for it from a page drawn earlier is refused with *Files can't
-  be taken right now. Send the form without the file.*, so no visitor
-  believes a file arrived that didn't.
+  A file sent for it anyway, from a page drawn earlier or by a script, is
+  refused with *Files can't be taken right now. Send the form without the
+  file.*, so no visitor believes a file arrived that didn't. The file is
+  not read: it reaches neither the scanner nor the store, and is not
+  charged to a byte budget.
 - **The builder says why**, on the field in the canvas and in its settings:
 
   | The builder says | What to do |
@@ -1523,15 +1548,22 @@ Uploads are off for a site while it has no malware scanner, no usable
   | File uploads are off: no malware scanner is set up. | Set `CLAMAV_HOST` or `CLAMAV_SOCKET`. |
   | File uploads are off: the server can't clean PDFs (qpdf is missing or too old). | Install `qpdf` 11.10 or newer on the server. |
   | File uploads are off: the site's storage has no private area. | Set `S3_PRIVATE_BUCKET`, or give the site's own bucket a private one. |
+  | File uploads are off: file uploads need a human check on this form. | On the form's **General** tab, tick **Ask visitors to complete a human-verification check** and click **Save**. If the box is ticked already, or greyed out, the line under it says why the check can't be used ([Ask for a check on a form](human-verification.md#ask-for-a-check-on-a-form)). |
 
   Each is followed by *While they are off, a form with a required file field
-  is closed, and an optional file field is not shown.*
+  is closed, and an optional file field is not shown.* The builder shows
+  one reason at a time, the site's first: fix it and the next one, if any,
+  appears. The form saves whatever the warning says.
 
 A scanner that is set up but doesn't answer does **not** turn uploads off:
 the form stays open, and each submission with a file hears *This couldn't be
 checked right now. Try again in a few minutes.* The **Security posture**
 page shows that as *The malware scanner doesn't answer, so every file would
-be refused.*
+be refused.* A human check whose provider is down does not turn them off
+either: a submission with a file hears the same sentence.
+
+The **Security posture** page counts the forms this leaves without files,
+under [File uploads on forms](security-posture.md#file-uploads-on-forms).
 
 A delivered page may be served from a cache for up to six minutes, so a
 page can show a file field just after uploads went off, or a closed form
@@ -1560,8 +1592,10 @@ just after they came back. The submission decides each time.
 - A form with an **optional** file field is taken without it. Anything sent
   under the field's name is refused on that field: `can't be sent through
   the API` for a file in a multipart body, `must be a file` for text.
-- While the site can't take files, a form with a required file field reads
-  `"accepting": false` in the schema, with Kiln's text as its
+- While the form can't take files
+  ([When the site cannot take files](#when-the-site-cannot-take-files),
+  which includes a form with no human check), a form with a required file
+  field reads `"accepting": false` in the schema, with Kiln's text as its
   `closed_message`
   ([Closed forms over the API](#closed-forms-over-the-api)). A submission
   to it still answers `file_upload_unsupported`, as above: the API could
@@ -2160,8 +2194,8 @@ so a theme can style it.
 
 - `accepting`: `true` while the form takes entries by its schedule and its
   **Active** flag. A full form reads `true` until a submission is refused.
-  A form with a required file field reads `false` while its site can't take
-  files (#2263).
+  A form with a required file field reads `false` while it can't take
+  files (#2263): its site can't, or the form is not held to a human check.
 - `closed_message`: the text to show while `accepting` is `false` (the form's
   own, or Kiln's default), and `null` while it is `true`.
 - `opens_at` and `closes_at`: ISO 8601 in UTC, such as

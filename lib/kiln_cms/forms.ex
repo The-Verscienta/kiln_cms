@@ -348,7 +348,8 @@ defmodule KilnCMS.Forms do
     * `{:error, {:closed, reason}}` — the form takes no submissions now
       (#2264): `:not_open_yet` or `:ended` by its schedule, checked first, so
       a bot reads the same answer as a person; `:uploads_off` when it has a
-      required file field and its site can't take files (#2263), checked
+      required file field and can't take files (#2263: its site can't, or
+      the form is not held to a human check), checked
       next; `:full` once it holds `max_entries` entries, decided when the
       entry is stored (`KilnCMS.CMS.Changes.EnforceFormEntryLimits`);
     * `{:error, {:unsupported, :file_upload}}` — `uploads: false` and the
@@ -417,14 +418,14 @@ defmodule KilnCMS.Forms do
   defp no_files(:off), do: {:closed, :uploads_off}
   defp no_files(:headless), do: {:unsupported, :file_upload}
 
-  # Whether this submission may carry files: `:on`; `:off` while the site
-  # can't take any (`Uploads.available?/1`); `:headless` on a route that never
+  # Whether this submission may carry files: `:on`; `:off` while the form
+  # can't take any (`Uploads.available_for?/1`); `:headless` on a route that never
   # does. Not asked for a form with no file field.
   defp uploads_mode(form, form_fields, opts) do
     cond do
       not Enum.any?(form_fields, &Uploads.file_field?/1) -> :on
       Keyword.get(opts, :uploads, true) == false -> :headless
-      Uploads.available?(form.org_id) -> :on
+      Uploads.available_for?(form) -> :on
       true -> :off
     end
   end
@@ -455,9 +456,10 @@ defmodule KilnCMS.Forms do
   # passed (no token, another host, a provider that is down): stored as spam
   # for an admin to look at. One with files may not: holding it would scan and
   # store whatever anyone sends without solving the check, for as long as spam
-  # is kept. Only a passed check, or a form that asks for none, reads a file.
+  # is kept. Only a passed check reads a file: a form that is not held to one
+  # takes none at all (`Uploads.available_for?/1`).
   defp verified_for_files(_challenge, []), do: :ok
-  defp verified_for_files(challenge, _candidates) when challenge in [nil, :passed], do: :ok
+  defp verified_for_files(:passed, _candidates), do: :ok
 
   defp verified_for_files(:unavailable, _candidates),
     do: {:error, %{@challenge_field => @challenge_unavailable}}

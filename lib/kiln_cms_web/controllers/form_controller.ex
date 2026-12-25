@@ -107,7 +107,8 @@ defmodule KilnCMSWeb.FormController do
       with a required file field is refused with a 422 and
       `code: "file_upload_unsupported"`; a file sent for an optional one is an
       error on that field.
-    * While the site can't take files, a form with a required file field is
+    * While the form can't take files (its site can't, or the form is not
+      held to a human check), a form with a required file field is
       closed on the HTML routes (`{:closed, :uploads_off}`), and the schema's
       `accepting` is false. `POST /api/forms/:slug` never answers that
       reason: it refuses such a form as above, open or not.

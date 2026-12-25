@@ -2297,18 +2297,25 @@ public HTML form ([Take a file on a form](forms.md#take-a-file-on-a-form)).
   submission; the human check; whether the form is already full; the byte
   budgets. Only then is a file scanned. Every file is checked and scanned
   before the first is stored, so a refused second file leaves no first one.
-- **A file needs a passed check where the form asks for one.** A submission
-  without a file may be held when its check was not passed (ADR 0021); one
-  with a file is refused instead, also when the provider could not be asked.
-  Holding it would scan and store whatever anyone sends without solving the
-  check, for as long as Spam is kept. A form with the check off takes files
-  unchecked, and the builder warns its admin.
+- **A file needs a passed check, always.** A form takes a file only while
+  it is held to a human check a visitor can complete
+  (`Uploads.human_check_enforced?/1`): the form asks for one, the operator
+  has not turned the check off for forms, and a provider is set up and
+  usable. A submission without a file may be held when its check was not
+  passed (ADR 0021); one with a file is refused instead, also when the
+  provider could not be asked. Holding it would scan and store whatever
+  anyone sends without solving the check, for as long as Spam is kept. A
+  form that is not held to a check takes no file: uploads are off for it,
+  as below. So no file reaches the scanner, the store or a byte budget from
+  a sender who has not passed a check. The form saves in that state, the
+  builder says so on the file field, and the Security posture check
+  `core.form_file_uploads` counts such forms.
 - **Volume.** The endpoint reads at most 8 MB of files per request and
   answers 413 past it. `:form` admits 20 requests a minute per address, which
   alone would be 160 MB a minute of scanning, so bytes have budgets of their
   own: 40 MB a minute per address (`form_upload_bytes`) and 2 GB in ten
   minutes per form (`form_upload_form_bytes`), charged with real sizes before
-  anything is read. Both are node-local flood ceilings: a cluster admits
+  anything is read, and only after the check is passed. Both are node-local flood ceilings: a cluster admits
   that much per node. The scanner's own cap (4 scans at once, 16 waiting,
   per node) still applies.
 - **Attached in the entry's own transaction.** The files are stored first
@@ -2316,15 +2323,17 @@ public HTML form ([Take a file on a form](forms.md#take-a-file-on-a-form)).
   (`FormFile`'s `:release`, the `:forms` actor only), and the sweep deletes
   them about a minute later. The form pipeline still can't delete a file.
 - **Uploads off.** With no scanner, no usable `qpdf` or no private storage,
-  an optional file field is not drawn and a form with a required one is
-  closed. A scanner that is set up and down closes nothing: each file is
+  and on a form that is not held to a human check, an optional file field
+  is not drawn and a form with a required one is closed. A file posted for
+  the optional field anyway is refused unread. Asked when the form is
+  drawn and again at the submission, which decides. A scanner that is set up and down closes nothing: each file is
   refused with "try again later".
 - **What an answer gives away.** A file the scanner refused reads like a
   damaged one ("couldn't be accepted. It may be damaged or unsafe"), and no
-  signature name reaches the visitor. A form closed because its site can't
+  signature name reaches the visitor. A form closed because it can't
   take files says so, with a fixed text that doesn't say what is missing:
-  so a visitor learns that this site can't take files now, and not whether
-  it lacks a scanner, `qpdf` or storage. The reason is shown in the builder
+  so a visitor learns that this form can't take files now, and not whether
+  it lacks a scanner, `qpdf`, storage or a human check. The reason is shown in the builder
   only. Accepted: the alternative, a form that looks open and refuses every
   file, costs every real visitor an upload.
 - **What leaves with the entry.** The file's cleaned name, in `data`. The
