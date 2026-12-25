@@ -1,11 +1,11 @@
 defmodule KilnCMS.AntiVirus do
   @moduledoc """
-  Scans a file for malware with the operator's ClamAV daemon (part of #2263).
+  Scans a file for malware with the operator's ClamAV daemon (#2263).
 
-  **No file reaches this yet.** It is the first part of file uploads on public
-  forms: the scanner, its settings and its health check. Only
-  `KilnCMS.Forms.Files.accept/2` calls it, which nothing calls until those file
-  fields ship.
+  It scans the files visitors send through a public form's file field, and
+  nothing else: only `KilnCMS.Forms.Files.accept/2` calls it, for
+  `KilnCMS.Forms.Uploads`, after every cheaper refusal of the submission
+  (`KilnCMS.Forms.submit/3`). Without a scanner no form takes a file.
 
   Off unless `CLAMAV_HOST` or `CLAMAV_SOCKET` is set (`config/runtime/media.exs`).
   Kiln boots, and runs, whether or not the daemon answers.

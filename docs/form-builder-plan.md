@@ -10,7 +10,9 @@ types did not. Phase 4's per-field show/hide shipped in #2262 (see
 conditional confirmations and notifications did not. Phase 5's
 multi-page forms shipped in #2266 as a `page_break` field type (see
 [Split a form into steps](forms.md#split-a-form-into-steps)); the progress
-indicator is a "Step 2 of 3" line, not a configurable bar. Templates don't
+indicator is a "Step 2 of 3" line, not a configurable bar. A `file` field
+type, first left out of scope, shipped in #2263 (see
+[Take a file on a form](forms.md#take-a-file-on-a-form)). Templates don't
 exist yet.
 
 Goal: evolve Kiln's form editor from the current flat "add a field row" admin page into a
@@ -37,11 +39,16 @@ Both products share the same core builder model, which is what we adopt:
 7. **Conditional logic** per field (show/hide when rules match).
 8. **Multi-page forms** via a page-break field with a progress indicator.
 
-Deliberately **not** copied (out of scope, at least initially): payments, file uploads
-(anonymous-upload risk — existing design decision in `form_field.ex`), third-party
+Deliberately **not** copied (out of scope, at least initially): payments, third-party
 CAPTCHA (honeypot + rate limit already in place; optional Turnstile could come later),
 marketing/CRM integrations (webhooks already cover this), Formidable "Views"
 (frontend display of entries), conversational forms, save-and-resume.
+
+> **File uploads were on that list and have since shipped (#2263)**, as a
+> `file` field type: one file per field, scanned for malware, cleaned and
+> kept in private storage, on the HTML form only. The anonymous-upload risk
+> that kept them out is what the scanner, the limits and the order of checks
+> answer. See [Take a file on a form](forms.md#take-a-file-on-a-form).
 
 ## Current state (baseline)
 

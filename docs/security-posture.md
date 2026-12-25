@@ -307,7 +307,7 @@ Each check has an id, used in logs, telemetry and by plugins. A check with no
 | Kiln version (`core.release`) | This installation | The cached answer of the update check | | A newer release exists | Unknown: no answer yet, or the update check failed. N/A: `KILN_UPDATE_CHECK=false` | **Operations → System** (`/editor/system`) |
 | Security notices for Kiln (`core.security_notices`) | This installation | The cached security notices feed, against the running Kiln's version and the plugin SDK (`kiln_plugin`) it bundles | A notice of any severity covers this version or the SDK's | | Unknown: no answer yet, the feed didn't answer or its URL is invalid, a notice names Kiln or the SDK but can't be matched, or the version it names can't be read. N/A: `KILN_UPDATE_CHECK=false`, or the notices feed is off | **Operations → System** (`/editor/system`) |
 | Backups before risky operations (`core.pre_operation_backups`) | This installation | `BACKUP_ENABLED`, `BACKUP_BEFORE_MIGRATE`, `BACKUP_BEFORE_EMPTY_TRASH`, `BACKUP_BEFORE_DELETE_FORM` and `BACKUP_BEFORE_ALLOW_FAILURE` | | `BACKUP_BEFORE_ALLOW_FAILURE` names an operation whose backup is on | N/A: `BACKUP_ENABLED=false`, or all three `BACKUP_BEFORE_*` operation settings are false | Environment |
-| Malware scanner (`core.antivirus`) | This installation | The `CLAMAV_*` settings, and the answer of the ClamAV daemon they name | | The settings contradict each other, the daemon doesn't answer, or its signatures are more than 7 days old or undated | N/A: no scanner is set up | Environment |
+| Malware scanner (`core.antivirus`) | This installation | The `CLAMAV_*` settings, the answer of the ClamAV daemon they name and, with no scanner set up, whether any form has a file upload field | | The settings contradict each other, the daemon doesn't answer, its signatures are more than 7 days old or undated, or no scanner is set up while a form has a file upload field | N/A: no scanner is set up and no form has a file upload field | Environment |
 | Installed plugins (`core.plugin_health`) | This installation | The cached answer of the plugin health check: each plugin against hex.pm and the security notices feed | A plugin's package changed on Hex since this build, a high, critical or unrated security notice covers it, or Hex retired it for security | A low or medium notice, not on Hex, retired for another reason, no release on Hex for 24 months, or a `kiln_plugin` requirement this Kiln doesn't meet | Unknown: no answer yet, or Hex or the notices feed didn't answer. N/A: no plugin from Hex, git or a path, or plugin checks are off | **Operations → System** (`/editor/system`) |
 
 One more line, **Plugin security checks** (`core.plugin_checks_unread`),
@@ -1015,8 +1015,10 @@ reads as unset here.
 ### Malware scanner
 
 Whether the ClamAV daemon that `CLAMAV_HOST` or `CLAMAV_SOCKET` names is ready
-to scan files (#2263). Nothing in Kiln scans files yet: this is for file
-uploads on public forms, which are still to come. When a scan can't be made the
+to scan files (#2263). It scans the files visitors send through a **File
+upload** field on a public form
+([Take a file on a form](forms.md#take-a-file-on-a-form)), and nothing else
+in Kiln uses it. When a scan can't be made the
 file is refused, so none of these lines means that files got through unchecked.
 
 | Line | When |
@@ -1026,7 +1028,8 @@ file is refused, so none of these lines means that files got through unchecked.
 | **Review**: "The malware scanner answers, but doesn't say how old its signatures are." | Usually a daemon that has no signatures yet. |
 | **Review**: "The malware scanner doesn't answer, so every file would be refused." | Nothing at that address, something that isn't `clamd`, or no answer within 3 seconds. A daemon that has just started takes a minute or more to load its signatures. |
 | **Review**: "The malware scanner's settings can't be used, so it is off. ..." | `CLAMAV_HOST` and `CLAMAV_SOCKET` are both set, or the socket's path is not a full path. |
-| **Not applicable**: "No malware scanner is set up. Nothing in Kiln uses one yet." | Neither is set. |
+| **Review**: "No malware scanner is set up, so forms can't take files: a form with a required file upload is closed." | Neither is set, and at least one form on the installation, on any site, has a file upload field. Until a scanner is set up, those forms' optional file fields are not shown, and a form that requires a file is closed. |
+| **Not applicable**: "No malware scanner is set up. No form has a file upload field, so nothing uses one." | Neither is set, and no form on any site has a file upload field. |
 
 This check asks the daemon each time it runs, from the node serving the page.
 It can't see how the daemon is configured: `clamd` has no command for that, so

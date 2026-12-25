@@ -34,8 +34,10 @@ defmodule KilnCMSWeb.FormBuilderLive do
   alias KilnCMS.Forms.Redirect
   alias KilnCMS.Forms.Retention
   alias KilnCMS.Forms.RetentionWorker
+  alias KilnCMS.Forms.Uploads
   alias KilnCMSWeb.BackupComponents
   alias KilnCMSWeb.FormConditionsBuilder
+  alias KilnCMSWeb.FormEntryFiles
   alias KilnCMSWeb.FormRedirectMessages
   alias KilnCMSWeb.FormRetentionOptions
 
@@ -116,6 +118,9 @@ defmodule KilnCMSWeb.FormBuilderLive do
          |> assign(:tab, :fields)
          |> select_field(nil)
          |> assign(:submissions, [])
+         # The files of the entries on screen (#2263), by entry and by the
+         # field name each was sent under; empty for anyone but a site admin.
+         |> assign(:entry_files, %{})
          # Opened on Entries by a link, before the socket has loaded them.
          |> assign(:entries_pending, false)
          # The entries `max_entries` counts (#2264), read with the Entries tab
@@ -221,9 +226,16 @@ defmodule KilnCMSWeb.FormBuilderLive do
       %{type: :url, label: gettext("Web address"), icon: "hero-link"},
       %{type: :number, label: gettext("Number (range)"), icon: "hero-calculator"},
       %{type: :rating, label: gettext("Rating"), icon: "hero-star"},
-      %{type: :hidden, label: gettext("Hidden field"), icon: "hero-eye-slash"}
+      %{type: :hidden, label: gettext("Hidden field"), icon: "hero-eye-slash"},
+      %{type: :file, label: gettext("File upload"), icon: "hero-paper-clip"}
     ]
   end
+
+  # The types the settings panel offers for a field of `type`. A file upload
+  # (#2263) and any other kind are never changed into each other (the
+  # resource refuses it): what is stored for one means nothing to the other.
+  defp type_choices(:file), do: Enum.filter(palette(), &(&1.type == :file))
+  defp type_choices(_type), do: Enum.reject(palette(), &(&1.type == :file))
 
   # Types whose value is picked from `options`.
   @choice_types [:select, :radio, :checkboxes]
@@ -231,9 +243,16 @@ defmodule KilnCMSWeb.FormBuilderLive do
   # Types with no free-text input to put a placeholder in. A browser's time
   # and date-and-time pickers never show one.
   defp no_placeholder?(type),
-    do: type in [:boolean, :select, :radio, :checkboxes, :rating, :hidden, :time, :datetime]
+    do:
+      type in [:boolean, :select, :radio, :checkboxes, :rating, :hidden, :time, :datetime, :file]
 
   defp starter_options, do: [gettext("Option 1"), gettext("Option 2")]
+
+  # What a new field of `type` starts with beyond its name and label. A file
+  # upload (#2263) carries no options, placeholder, default or range at all.
+  defp starter_attrs(:file), do: %{}
+  defp starter_attrs(type) when type in @choice_types, do: %{options: starter_options()}
+  defp starter_attrs(_type), do: %{options: []}
 
   # --- tabs --------------------------------------------------------------------
 
@@ -252,14 +271,17 @@ defmodule KilnCMSWeb.FormBuilderLive do
     entry = Enum.find(palette(), &(Atom.to_string(&1.type) == type))
 
     if entry do
-      attrs = %{
-        form_id: socket.assigns.form.id,
-        name: KilnCMS.Forms.unique_field_name(Atom.to_string(entry.type), fields),
-        label: entry.label,
-        field_type: entry.type,
-        options: if(entry.type in @choice_types, do: starter_options(), else: []),
-        position: next_position(fields)
-      }
+      attrs =
+        Map.merge(
+          %{
+            form_id: socket.assigns.form.id,
+            name: KilnCMS.Forms.unique_field_name(Atom.to_string(entry.type), fields),
+            label: entry.label,
+            field_type: entry.type,
+            position: next_position(fields)
+          },
+          starter_attrs(entry.type)
+        )
 
       case CMS.create_form_field(attrs, actor_opts(socket)) do
         {:ok, field} ->
@@ -677,6 +699,11 @@ defmodule KilnCMSWeb.FormBuilderLive do
     |> assign(:challenge_status, status)
     |> assign(:challenge_broken, status == :held or secret_unreadable?(status, config))
     |> assign(:challenge_available, KilnCMS.Challenge.forms_available?(config))
+    # Whether a form set to ask for the check is held to it right now.
+    |> assign(
+      :challenge_enforced,
+      KilnCMS.Challenge.form_required?(config, %{challenge: :always})
+    )
     |> assign(:challenge_interactive, interactive?(config))
   end
 
@@ -1376,9 +1403,36 @@ defmodule KilnCMSWeb.FormBuilderLive do
   defp reload_fields(socket) do
     all = CMS.form_fields_for!(socket.assigns.form.id, actor_opts(socket))
 
+    fields = KilnCMS.Forms.known_fields(all)
+
     socket
     |> assign(:all_fields, all)
-    |> assign(:fields, KilnCMS.Forms.known_fields(all))
+    |> assign(:fields, fields)
+    |> assign(:uploads_off, uploads_off(socket, fields))
+  end
+
+  # Why this site can't take files now (#2263), asked only for a form that
+  # has a file field; nil when it can.
+  defp uploads_off(socket, fields) do
+    if Enum.any?(fields, &Uploads.file_field?/1),
+      do: Uploads.off_reason(socket.assigns.current_org.id)
+  end
+
+  # For the builder alone: the public form says only that it is closed.
+  defp uploads_off_text(:no_scanner),
+    do: gettext("File uploads are off: no malware scanner is set up.")
+
+  defp uploads_off_text(:no_pdf_tool),
+    do: gettext("File uploads are off: the server can't clean PDFs (qpdf is missing or too old).")
+
+  defp uploads_off_text(:no_private_storage),
+    do: gettext("File uploads are off: the site's storage has no private area.")
+
+  defp megabytes(bytes), do: div(bytes, 1_000_000)
+
+  # A form that takes files and is not held to a human check (#2263).
+  defp files_unchecked?(fields, form, enforced?) do
+    Enum.any?(fields, &Uploads.file_field?/1) and not (form.challenge == :always and enforced?)
   end
 
   defp reload_submissions(socket) do
@@ -1391,9 +1445,31 @@ defmodule KilnCMSWeb.FormBuilderLive do
 
     socket
     |> assign(:submissions, submissions)
+    |> assign(
+      :entry_files,
+      FormEntryFiles.for_entries(
+        socket.assigns.form.id,
+        Enum.map(submissions, & &1.id),
+        socket.assigns.actor,
+        socket.assigns.current_org.id
+      )
+    )
     |> assign(:entries_pending, false)
     |> assign(:accepted_count, accepted_count(socket))
     |> assign(:held_wrong_host, held_wrong_host(socket))
+  end
+
+  defp entry_file(entry_files, submission, key), do: get_in(entry_files, [submission.id, key])
+
+  # An entry's files that none of its values stands for: the key they were
+  # stored under was renamed in the entry since.
+  defp unlisted_files(entry_files, submission) do
+    data = if is_map(submission.data), do: submission.data, else: %{}
+
+    entry_files
+    |> Map.get(submission.id, %{})
+    |> Enum.reject(fn {key, _file} -> Map.has_key?(data, key) end)
+    |> Enum.sort_by(&elem(&1, 0))
   end
 
   @held_count_cap 1000
@@ -2127,6 +2203,77 @@ defmodule KilnCMSWeb.FormBuilderLive do
     """
   end
 
+  # One value of an entry. A file field's value is its file's name (#2263):
+  # with the file's row, which only a site admin's read returns, the name is a
+  # link that saves the file. Never a preview: a stranger sent it.
+  attr :value, :any, required: true
+  attr :file, :map, default: nil
+
+  defp entry_value(assigns) do
+    ~H"""
+    <a
+      :if={@file}
+      href={~p"/editor/forms/#{@file.form_id}/entries/#{@file.form_submission_id}/files/#{@file.id}"}
+      download
+      class="link inline-flex items-center gap-1 text-primary-ink"
+    >
+      <.icon name="hero-paper-clip" class="size-3.5 shrink-0" />
+      {KilnCMS.Forms.display_value(@value)}
+      <span class="sr-only">{gettext("(download)")}</span>
+    </a>
+    <span :if={!@file}>{KilnCMS.Forms.display_value(@value)}</span>
+    """
+  end
+
+  # What an admin has to know about a file upload field (#2263), and why the
+  # site can't take files when it can't.
+  attr :uploads_off, :atom, default: nil
+
+  defp file_field_notes(assigns) do
+    ~H"""
+    <div id="fs-file-notes" class="space-y-1.5">
+      <p
+        :if={@uploads_off}
+        id="fs-file-uploads-off"
+        role="note"
+        class="flex items-start gap-1 text-xs text-warning-ink"
+      >
+        <.icon name="hero-exclamation-triangle" class="mt-px size-4 shrink-0" />
+        <span>{uploads_off_text(@uploads_off)} {uploads_off_effect()}</span>
+      </p>
+      <p id="fs-file-limits" class="text-xs text-base-content/70">
+        {gettext(
+          "One file per field: PDF, Word, Excel, PowerPoint or an image. Up to %{file} MB per file and %{total} MB for all the files of one submission.",
+          file: megabytes(Uploads.max_bytes()),
+          total: megabytes(Uploads.max_total_bytes())
+        )}
+      </p>
+      <p class="text-xs text-base-content/70">
+        {gettext("A signed PDF loses its signature: its metadata is removed.")}
+      </p>
+      <p class="text-xs text-base-content/70">
+        {gettext("Word, Excel and PowerPoint files keep their author and company names.")}
+      </p>
+      <p class="text-xs text-base-content/70">
+        {gettext(
+          "Not available to API (headless) submissions: a form with a required file field can't be submitted through the API."
+        )}
+      </p>
+      <p class="text-xs text-base-content/70">
+        {gettext(
+          "During an upgrade, add file fields only once every server runs the new release: an older one skips the field."
+        )}
+      </p>
+    </div>
+    """
+  end
+
+  defp uploads_off_effect,
+    do:
+      gettext(
+        "While they are off, a form with a required file field is closed, and an optional file field is not shown."
+      )
+
   # The field settings' "Conditional logic" section (#2262): show or hide the
   # field, all/any, and one row per test. Its own form, so its events never
   # reach `update_field`. Rows name only `targets`, the fields before it.
@@ -2540,6 +2687,19 @@ defmodule KilnCMSWeb.FormBuilderLive do
                 {@form.description}
               </p>
 
+              <%!-- Files are the costly thing to take from a script (#2263). --%>
+              <p
+                :if={files_unchecked?(@fields, @form, @challenge_enforced)}
+                id="canvas-files-unchecked"
+                role="note"
+                class="mb-3 flex items-start gap-1 text-xs text-warning-ink"
+              >
+                <.icon name="hero-exclamation-triangle" class="mt-px size-4 shrink-0" />
+                {gettext(
+                  "This form takes files without a human check. Turn on human verification to make automated uploads harder."
+                )}
+              </p>
+
               <p
                 :if={@fields == []}
                 class="rounded border border-dashed border-base-300 p-6 text-center text-sm text-base-content/60"
@@ -2674,6 +2834,15 @@ defmodule KilnCMSWeb.FormBuilderLive do
                     {gettext("Reserved name")}
                   </p>
                   <.condition_badge field={field} fields={@fields} />
+                  <%!-- A file field the site can't take files for (#2263). --%>
+                  <p
+                    :if={field.field_type == :file and @uploads_off}
+                    id={"canvas-field-uploads-off-#{field.id}"}
+                    class="mt-1 flex items-start gap-1 text-xs font-medium text-warning-ink"
+                  >
+                    <.icon name="hero-exclamation-triangle" class="mt-px size-3.5 shrink-0" />
+                    <span>{uploads_off_text(@uploads_off)} {uploads_off_effect()}</span>
+                  </p>
                 </div>
               </div>
 
@@ -2851,7 +3020,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
                         class="field-select mt-1"
                       >
                         <option
-                          :for={entry <- palette()}
+                          :for={entry <- type_choices(selected.field_type)}
                           value={entry.type}
                           selected={
                             to_string(entry.type) ==
@@ -2890,6 +3059,8 @@ defmodule KilnCMSWeb.FormBuilderLive do
                     />
                     {gettext("Required")}
                   </label>
+
+                  <.file_field_notes :if={selected.field_type == :file} uploads_off={@uploads_off} />
 
                   <div :if={selected.field_type in [:select, :radio, :checkboxes]}>
                     <label for="fs-options" class="font-medium">
@@ -3119,7 +3290,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
                     <.setting_errors key="placeholder" errors={@field_errors} />
                   </div>
 
-                  <div>
+                  <div :if={selected.field_type != :file}>
                     <label for="fs-default" class="font-medium">{gettext("Default value")}</label>
                     <input
                       id="fs-default"
@@ -4218,7 +4389,10 @@ defmodule KilnCMSWeb.FormBuilderLive do
                       </span>
                     </dt>
                     <dd class="min-w-0 break-words text-base-content/80">
-                      {KilnCMS.Forms.display_value(value)}
+                      <.entry_value
+                        value={value}
+                        file={entry_file(@entry_files, submission, field.name)}
+                      />
                     </dd>
                   </div>
                 </dl>
@@ -4234,7 +4408,28 @@ defmodule KilnCMSWeb.FormBuilderLive do
                     <div :for={{key, value} <- orphaned} class="flex gap-2">
                       <dt class="font-mono text-xs">{key}</dt>
                       <dd class="min-w-0 break-words text-base-content/80">
-                        {KilnCMS.Forms.display_value(value)}
+                        <.entry_value
+                          value={value}
+                          file={entry_file(@entry_files, submission, key)}
+                        />
+                      </dd>
+                    </div>
+                  </dl>
+                </div>
+                <% unlisted = unlisted_files(@entry_files, submission) %>
+                <div
+                  :if={unlisted != []}
+                  id={"submission-#{submission.id}-files"}
+                  class="mt-2 rounded border border-dashed border-base-content/20 p-2"
+                >
+                  <p class="text-xs font-medium text-base-content/70">
+                    {gettext("Files sent under a field name this entry no longer has")}
+                  </p>
+                  <dl class="mt-1 grid gap-x-4 gap-y-0.5 sm:grid-cols-2">
+                    <div :for={{key, file} <- unlisted} class="flex gap-2">
+                      <dt class="font-mono text-xs">{key}</dt>
+                      <dd class="min-w-0 break-words text-base-content/80">
+                        <.entry_value value={file.filename} file={file} />
                       </dd>
                     </div>
                   </dl>

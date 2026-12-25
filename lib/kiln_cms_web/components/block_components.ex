@@ -17,6 +17,7 @@ defmodule KilnCMSWeb.BlockComponents do
   alias KilnCMS.Forms.Availability
   alias KilnCMS.Forms.DateLimits
   alias KilnCMS.Forms.Logic
+  alias KilnCMS.Forms.Uploads
   alias KilnCMS.HTMLSanitizer
   alias KilnCMS.I18n
   alias KilnCMSWeb.ChallengeComponents
@@ -421,7 +422,10 @@ defmodule KilnCMSWeb.BlockComponents do
     # its schedule. Decided here, at render time, from the form this page
     # holds, so a page from the cache opens and closes on time. A full form
     # is not known here: its fields render until a submission is refused.
-    case Availability.status(assigns.form) do
+    #
+    # A form that needs a file its site can't take (#2263) is closed the same
+    # way (`Availability.uploads_status/1`); the submission decides again.
+    case Availability.render_status(assigns.form) do
       :open ->
         open_public_form(assigns)
 
@@ -449,15 +453,39 @@ defmodule KilnCMSWeb.BlockComponents do
     # drawn (#2262); each field comes with the condition this release applies.
     # A page break (#2266) is not drawn as a field: it splits the form into
     # `steps`, drawn only when there is more than one.
-    fields = assigns.form.fields |> KilnCMS.Forms.input_fields() |> Logic.effective_all()
-    steps = step_groups(assigns.form.fields, fields)
+    #
+    # A file field (#2263) is not drawn while the site can't take files: an
+    # optional one is left out here (a required one closed the form above),
+    # and with no file field drawn the form is not `multipart`. A form with
+    # one loads the form script for its size check (`file_script`), unless a
+    # condition or the steps already do.
+    #
+    # Conditions are worked out over every field, the undrawn file fields
+    # included: a later field whose rule names one keeps its rule, and the
+    # form script reads the file as empty (`absent`), as the server does.
+    drawn = drawn_fields(assigns.form)
+    drawn_names = MapSet.new(drawn, & &1.name)
+    all = assigns.form.fields |> KilnCMS.Forms.input_fields() |> Logic.effective_all()
+    fields = Enum.filter(all, fn {field, _condition} -> field.name in drawn_names end)
+
+    absent =
+      if Enum.any?(fields, &(elem(&1, 1) != nil)),
+        do: for({field, _condition} <- all, field.name not in drawn_names, do: field.name),
+        else: []
+
+    steps = step_groups(drawn, fields)
+    files? = Enum.any?(fields, fn {field, _condition} -> Uploads.file_field?(field) end)
 
     assigns =
       assigns
       |> assign(:id_prefix, "kiln-form-" <> assigns.form.slug)
       |> assign(:action, assigns.action || "/forms/" <> assigns.form.slug)
-      |> assign(:error_items, error_items(assigns.form, assigns.errors))
+      |> assign(:error_items, error_items(assigns.form, assigns.errors, fields))
+      |> assign(:multipart, files? && "multipart/form-data")
+      |> assign(:file_script, files? and steps == [] and Enum.all?(fields, &is_nil(elem(&1, 1))))
+      |> assign(:reselect, files? and assigns.errors != %{})
       |> assign(:fields, fields)
+      |> assign(:absent, absent)
       |> assign(:now, DateLimits.local_now(assigns.form))
       |> assign(:conditional, Enum.any?(fields, &(elem(&1, 1) != nil)))
       |> assign(:script_field, Enum.find_value(fields, fn {f, c} -> c && f.name end))
@@ -474,6 +502,7 @@ defmodule KilnCMSWeb.BlockComponents do
     <form
       method="post"
       action={@action}
+      enctype={@multipart}
       class="kiln-form space-y-4 rounded-lg border border-base-300 p-4"
       data-kiln-enhance={@conditional}
       data-kiln-steps={@steps != []}
@@ -540,7 +569,7 @@ defmodule KilnCMSWeb.BlockComponents do
           {gettext("Leave this field empty")}
           <input type="text" name={KilnCMS.Forms.honeypot_field()} tabindex="-1" autocomplete="off" />
         </label>
-      </div>
+      </div><span :for={name <- @absent} hidden data-kiln-field={name}></span>
 
       <.stepped_fields
         :if={@steps != []}
@@ -551,6 +580,7 @@ defmodule KilnCMSWeb.BlockComponents do
         values={@values}
         errors={@errors}
         now={@now}
+        reselect={@reselect}
       /><div :if={@steps == []} class="grid grid-cols-1 gap-4 sm:grid-cols-6">
         <div
           :for={{field, condition} <- @fields}
@@ -566,9 +596,11 @@ defmodule KilnCMSWeb.BlockComponents do
             error={Map.get(@errors, field.name)}
             native_required={is_nil(condition)}
             now={@now}
+            reselect={@reselect}
           /><.condition_extras :if={condition} script?={field.name == @script_field} />
         </div>
-      </div>
+      </div><script :if={@file_script} type="module" src={~p"/assets/js/challenge_static.js"}>
+      </script>
 
       <%!-- Human verification (#2249): nothing unless this form asks for it.
             The token is never echoed back — a re-render draws a fresh one. --%>
@@ -599,6 +631,7 @@ defmodule KilnCMSWeb.BlockComponents do
   attr :values, :map, required: true
   attr :errors, :map, required: true
   attr :now, :any, required: true
+  attr :reselect, :boolean, default: false
 
   defp stepped_fields(assigns) do
     ~H"""
@@ -645,6 +678,7 @@ defmodule KilnCMSWeb.BlockComponents do
             error={Map.get(@errors, field.name)}
             native_required={is_nil(condition)}
             now={@now}
+            reselect={@reselect}
           />
           <.condition_extras :if={condition} script?={false} />
         </div>
@@ -674,6 +708,14 @@ defmodule KilnCMSWeb.BlockComponents do
     <script type="module" src={~p"/assets/js/challenge_static.js"}>
     </script>
     """
+  end
+
+  # The form's fields without the file fields it can't take now (#2263). Asked
+  # only of a form that has one: the answer needs the site's storage settings.
+  defp drawn_fields(form) do
+    if Uploads.file_fields(form) != [] and not Uploads.available?(Map.get(form, :org_id)),
+      do: Enum.reject(form.fields, &Uploads.file_field?/1),
+      else: form.fields
   end
 
   # The steps to draw (#2266), each with its fields as `{field, condition}`
@@ -823,6 +865,10 @@ defmodule KilnCMSWeb.BlockComponents do
   # `min` comes from. `nil` uses the deployment's zone.
   attr :now, :any, default: nil
 
+  # A file field after a refused submission (#2263): a browser never keeps a
+  # chosen file, so the field says to choose it again.
+  attr :reselect, :boolean, default: false
+
   # A page break (#2266) asks nothing, so it has no control, label or help:
   # the public form draws it as a step, the builder as a divider.
   def public_form_field(%{field: %{field_type: :page_break}} = assigns), do: ~H""
@@ -838,11 +884,8 @@ defmodule KilnCMSWeb.BlockComponents do
         value -> value
       end
 
-    described_by =
-      case Enum.reject([error_id, help_id], &is_nil/1) do
-        [] -> nil
-        ids -> Enum.join(ids, " ")
-      end
+    limits_id = if assigns.field.field_type == :file, do: field_id <> "-limits"
+    described_by = id_list([error_id, help_id, limits_id])
 
     assigns =
       assign(assigns,
@@ -852,6 +895,7 @@ defmodule KilnCMSWeb.BlockComponents do
         field_id: field_id,
         error_id: error_id,
         help_id: help_id,
+        limits_id: limits_id,
         current: current,
         described_by: described_by,
         limits: input_limits(assigns.field, assigns.now),
@@ -1006,6 +1050,35 @@ defmodule KilnCMSWeb.BlockComponents do
         </fieldset>
       <% :hidden -> %>
         <input id={@field_id} type="hidden" name={@field.name} value={@current} />
+      <% :file -> %>
+        <%!-- One file (#2263). Never a value: a browser sets none on a file
+              input. The data attributes are the form script's size check
+              (`assets/js/form_files.js`); the server checks either way. --%>
+        <input
+          id={@field_id}
+          type="file"
+          name={@field.name}
+          required={@native_required}
+          data-kiln-required={@kiln_required}
+          accept={Uploads.accept_attribute()}
+          data-kiln-max-bytes={Uploads.max_bytes()}
+          data-kiln-max-total-bytes={Uploads.max_total_bytes()}
+          data-kiln-too-large={form_error_message(Uploads.too_large_message())}
+          data-kiln-total-too-large={form_error_message(KilnCMS.Forms.files_too_large_message())}
+          aria-invalid={@error && "true"}
+          aria-describedby={@described_by}
+          class="field-input w-full"
+        />
+        <p id={@limits_id} class="mt-1 text-xs text-base-content/70">
+          {gettext(
+            "One file: PDF, Word, Excel, PowerPoint or an image. Up to %{file} MB per file, and %{total} MB for all the files of this form.",
+            file: megabytes(Uploads.max_bytes()),
+            total: megabytes(Uploads.max_total_bytes())
+          )}
+        </p>
+        <p :if={@reselect} class="mt-1 text-xs text-base-content/70" data-kiln-file-reselect>
+          {gettext("Choose your file again: it was not kept.")}
+        </p>
       <% :number -> %>
         <input
           id={@field_id}
@@ -1089,6 +1162,16 @@ defmodule KilnCMSWeb.BlockComponents do
   defp input_limits(field, nil), do: input_limits(field, DateLimits.local_now(nil))
   defp input_limits(field, now), do: DateLimits.input_attrs(field, now)
 
+  # The ids that are there, as an `aria-describedby` value, or nil for none.
+  defp id_list(ids) do
+    case Enum.reject(ids, &is_nil/1) do
+      [] -> nil
+      ids -> Enum.join(ids, " ")
+    end
+  end
+
+  defp megabytes(bytes), do: div(bytes, 1_000_000)
+
   defp range_attr(nil), do: nil
   defp range_attr(number), do: KilnCMS.Forms.display_value(number)
 
@@ -1097,9 +1180,14 @@ defmodule KilnCMSWeb.BlockComponents do
   # admin's machine key, not something a visitor has ever seen). An error on no
   # field (`"form"`, when the form was switched off) has no anchor to link to
   # and goes last.
-  defp error_items(_form, errors) when errors == %{}, do: []
+  #
+  # A field that is not drawn (a file field while the site can't take files,
+  # #2263) has nothing to link to either.
+  defp error_items(_form, errors, _drawn) when errors == %{}, do: []
 
-  defp error_items(form, errors) do
+  defp error_items(form, errors, drawn) do
+    drawn = MapSet.new(drawn, fn {field, _condition} -> field.name end)
+
     fields =
       form.fields |> KilnCMS.Forms.input_fields() |> Enum.filter(&Map.has_key?(errors, &1.name))
 
@@ -1108,7 +1196,7 @@ defmodule KilnCMSWeb.BlockComponents do
     field_items =
       Enum.map(fields, fn field ->
         %{
-          anchor: error_anchor(field),
+          anchor: if(MapSet.member?(drawn, field.name), do: error_anchor(field)),
           text:
             gettext("%{label}: %{message}",
               label: field.label,
@@ -1148,6 +1236,53 @@ defmodule KilnCMSWeb.BlockComponents do
   # page's locale, so the known ones become whole translated sentences here.
   # Anything unrecognised (a message added later) still shows, as-is.
   defp form_error_message("is required"), do: gettext("This field is required.")
+
+  # File fields (#2263, `KilnCMS.Forms.Uploads`).
+  defp form_error_message("must be a file"), do: gettext("Choose a file.")
+  defp form_error_message("is empty"), do: gettext("This file is empty.")
+  defp form_error_message("takes one file only"), do: gettext("Choose one file only.")
+
+  defp form_error_message("is too large"),
+    do:
+      gettext("This file is too large: %{max} MB at most.",
+        max: megabytes(Uploads.max_bytes())
+      )
+
+  defp form_error_message("are too large together"),
+    do:
+      gettext("The files are too large together: %{max} MB at most for the whole form.",
+        max: megabytes(Uploads.max_total_bytes())
+      )
+
+  defp form_error_message("is not a type of file this form takes"),
+    do:
+      gettext(
+        "This kind of file isn't accepted. Send a PDF, a Word, Excel or PowerPoint file, or an image."
+      )
+
+  defp form_error_message("has macros, which are not accepted"),
+    do:
+      gettext(
+        "This file has macros, which aren't accepted. Save it without macros and try again."
+      )
+
+  defp form_error_message("is protected by a password or restricted"),
+    do:
+      gettext(
+        "This file is protected by a password or restricted. Remove the protection and try again."
+      )
+
+  defp form_error_message("could not be accepted, it may be damaged or unsafe"),
+    do: gettext("This file couldn't be accepted. It may be damaged or unsafe.")
+
+  defp form_error_message("could not be checked right now, try again later"),
+    do: gettext("This couldn't be checked right now. Try again in a few minutes.")
+
+  defp form_error_message("too many files were sent recently, try again later"),
+    do: gettext("Too many files were sent recently. Try again in a few minutes.")
+
+  defp form_error_message("can't take a file right now, send the form without it"),
+    do: gettext("Files can't be taken right now. Send the form without the file.")
 
   defp form_error_message("must be an email address"),
     do: gettext("Enter an email address, like name@example.com.")

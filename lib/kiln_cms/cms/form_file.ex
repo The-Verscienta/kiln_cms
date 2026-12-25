@@ -5,8 +5,8 @@ defmodule KilnCMS.CMS.FormFile do
   `storage_key`; nothing links to them, and a site admin downloads them through
   `KilnCMSWeb.FormFileDownloadController`.
 
-  Nothing creates one yet: the form field and the public upload come later.
-  `KilnCMS.Forms.Files` is the only writer.
+  `KilnCMS.Forms.Files` is the only writer, for a form's `:file` fields
+  (`KilnCMS.Forms.Uploads`).
 
   ## The row outlives its entry
 
@@ -18,7 +18,8 @@ defmodule KilnCMS.CMS.FormFile do
   `attached_at` is set once, when the row is linked to its entry, and tells the
   two kinds of unlinked row apart:
 
-    * **set**: the entry is gone, whatever deleted it. The file is due now;
+    * **set**: the entry is gone, whatever deleted it, or was refused after
+      the file was stored (`:release`). The file is due now;
     * **not set**: an upload in progress, or one whose entry was never stored.
       It is due an hour after it began (`@abandoned_after`).
 
@@ -170,6 +171,21 @@ defmodule KilnCMS.CMS.FormFile do
       change set_attribute(:attached_at, &DateTime.utc_now/0)
     end
 
+    # Given up by the form pipeline: the entry this file came with was refused
+    # after the file was stored (a full form, a second file that failed). Due
+    # now instead of in an hour, like the file of a deleted entry.
+    update :release do
+      accept []
+
+      change filter(
+               expr(
+                 is_nil(attached_at) and is_nil(form_submission_id) and is_nil(sweep_claimed_at)
+               )
+             )
+
+      change set_attribute(:attached_at, &DateTime.utc_now/0)
+    end
+
     # Taken by the sweep before it deletes the file. Repeats the conditions of
     # `:due`: the row was read a moment ago. Claiming a claimed row again is
     # how a run that failed is retried.
@@ -217,13 +233,14 @@ defmodule KilnCMS.CMS.FormFile do
                       :register,
                       :mark_stored,
                       :attach,
+                      :release,
                       :claim,
                       :start_delete,
                       :remove
                     ])
 
       authorize_if {KilnCMS.Checks.SystemActor,
-                    subsystem: :forms, action: [:register, :mark_stored, :attach]}
+                    subsystem: :forms, action: [:register, :mark_stored, :attach, :release]}
 
       authorize_if {KilnCMS.Checks.SystemActor,
                     subsystem: :form_file_sweep, action: [:claim, :start_delete, :remove]}

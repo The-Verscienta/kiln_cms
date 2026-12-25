@@ -465,7 +465,13 @@ export interface FormField {
     | "url"
     | "hidden"
     | "number"
-    | "rating";
+    | "rating"
+    /**
+     * A file upload. The API takes no file (`supported` is `false`): leave
+     * the field out, and send the visitor to the form's own page when it is
+     * `required`, since such a form can't be submitted through the API.
+     */
+    | "file";
   required: boolean;
   /** A `select`, `radio` or `checkboxes` field's choices; `[]` for every other type. */
   options: string[];
@@ -493,6 +499,23 @@ export interface FormField {
    * dropped (`FormSubmitResult.discarded`).
    */
   condition?: FormCondition | null;
+  /**
+   * `false` for a `file` field: the API takes no file. A value sent for it is
+   * refused, and a form with a required one can't be submitted through the
+   * API. `true`, or absent from older servers, for every other field.
+   */
+  supported?: boolean;
+  /**
+   * The file extensions a `file` field takes, as an `<input accept>` value
+   * (`".pdf,.docx,.png"`); `null` for every other type (absent from older
+   * servers).
+   */
+  accept?: string | null;
+  /**
+   * The largest file a `file` field takes, in bytes; `null` for every other
+   * type (absent from older servers).
+   */
+  max_bytes?: number | null;
 }
 
 /**
