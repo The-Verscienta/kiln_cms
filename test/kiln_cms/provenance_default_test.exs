@@ -251,7 +251,10 @@ defmodule KilnCMS.ProvenanceDefaultTest do
       artifact
     end
 
+    # Signed with RSA alone: beside a valid ML-DSA-65 signature a revoked RSA key
+    # doesn't stop a manifest verifying (`Provenance.VerdictTest`).
     test "once replaced by a mounted key, a revoked generated key stops verifying" do
+      KilnCMS.Test.ProvenanceKeys.ml_dsa_supported!(false)
       actor = admin()
       {:ok, _} = Provenance.ensure_key(actor)
       page = publish!(actor)
@@ -362,7 +365,9 @@ defmodule KilnCMS.ProvenanceDefaultTest do
       {:ok, _} = Provenance.ensure_key(actor)
       page = publish!(actor)
       {:ok, %{key_id: key_id}} = KeyRegistry.current()
-      assert key_ids(page) == [[false, [key_id]]]
+      # And the ML-DSA-65 key's, where this runtime could make one.
+      ml_dsa_ids = Enum.map(KeyRegistry.additional(), & &1.key_id)
+      assert key_ids(page) == [[false, [key_id | ml_dsa_ids]]]
 
       cfg = Application.get_env(:kiln_cms, Provenance)
       Application.put_env(:kiln_cms, Provenance, Keyword.put(cfg, :revoked_key_ids, [key_id]))
@@ -378,6 +383,9 @@ defmodule KilnCMS.ProvenanceDefaultTest do
       {:ok, _} = Provenance.ensure_key(actor)
       page = publish!(actor)
       {:ok, %{key_id: rsa_id}} = KeyRegistry.current()
+      # The ML-DSA-65 key `ensure_key/1` made, where this runtime has one: one
+      # nobody holds the private half of takes its place.
+      KilnCMS.Repo.delete_all(KilnCMS.Provenance.SigningKey)
       public = public_only()
       id = KilnCMS.Test.ProvenanceKeys.key_id(public)
 

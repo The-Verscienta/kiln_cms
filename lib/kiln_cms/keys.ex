@@ -46,6 +46,11 @@ defmodule KilnCMS.Keys do
   When the configured variable is unset, the key `/setup` generated and
   stored encrypted (`KilnCMS.Provenance.Settings`, #1929) is used instead.
 
+  `:provenance_ml_dsa` — the mounted ML-DSA-65 content-signing key (#3829):
+  `ml_dsa_signing_key: {:env, …} | {:file, …}` in the same config, from
+  `KILN_PROVENANCE_ML_DSA_KEY_FILE`. The mounted key only:
+  `KilnCMS.Provenance.MlDsaKey` knows the generated one.
+
   `:billing_secret_key` / `:billing_webhook_secret` — the payment-provider API
   key and inbound-webhook signing secret (#337 Phase 2). Provider choice and
   config live on the `KilnCMS.Billing.Settings` singleton, one pair of columns
@@ -59,6 +64,7 @@ defmodule KilnCMS.Keys do
   @spec fetch(
           :dkim
           | :provenance
+          | :provenance_ml_dsa
           | :billing_secret_key
           | :billing_webhook_secret
           | :challenge_secret
@@ -113,16 +119,32 @@ defmodule KilnCMS.Keys do
     end
   end
 
+  # The mounted ML-DSA-65 key (#3829). Unlike `:provenance` it has no fallback
+  # and an unset variable is an error: a source is only there because an
+  # operator configured one. The generated key is a database row that
+  # `KilnCMS.Provenance.MlDsaKey` checks as it reads it, so the database
+  # provider is refused here.
+  def fetch(:provenance_ml_dsa) do
+    case Application.get_env(:kiln_cms, KilnCMS.Provenance, [])[:ml_dsa_signing_key] do
+      {provider, config} when provider in [:env, :file] -> provider!(provider).fetch(config)
+      nil -> {:error, :not_configured}
+      other -> {:error, {:invalid_key_source, other}}
+    end
+  end
+
   @doc """
   Whether a provenance signing key is **mounted** in this environment and
-  resolves: `KILN_PROVENANCE_PRIVATE_KEY`, `KILN_PROVENANCE_KEY_FILE`, or a
-  configured `{:env, …}` / `{:file, …}` source. A mounted key wins over the
-  generated one (`fetch(:provenance)`), so the staging scrub warns when one
-  resolves: a staging application given production's would sign as
-  production whatever the scrub did to the database (#2974).
+  resolves: `KILN_PROVENANCE_PRIVATE_KEY`, `KILN_PROVENANCE_KEY_FILE`,
+  `KILN_PROVENANCE_ML_DSA_KEY_FILE`, or a configured `{:env, …}` / `{:file, …}`
+  source. A mounted key wins over the generated one of its type, so the staging
+  scrub warns when one resolves: a staging application given production's would
+  sign as production whatever the scrub did to the database (#2974).
   """
   @spec provenance_key_mounted?() :: boolean()
-  def provenance_key_mounted? do
+  def provenance_key_mounted?,
+    do: rsa_provenance_key_mounted?() or match?({:ok, _pem}, fetch(:provenance_ml_dsa))
+
+  defp rsa_provenance_key_mounted? do
     case Application.get_env(:kiln_cms, KilnCMS.Provenance, [])[:signing_key] do
       {provider, config} when provider in [:env, :file] ->
         match?({:ok, _pem}, provider!(provider).fetch(config))
@@ -366,6 +388,11 @@ defmodule KilnCMS.Keys do
   def describe_error(:ml_dsa_key_mismatch),
     do: "the ML-DSA-65 key file holds a seed and a key that don't belong together"
 
+  def describe_error(:not_an_ml_dsa_private_key),
+    do:
+      "not an ML-DSA-65 private key — generate one with: " <>
+        "openssl genpkey -algorithm ML-DSA-65 -out key.pem"
+
   def describe_error(:ml_dsa_unavailable),
     do: "this Erlang/OTP can't use ML-DSA-65 keys — it needs OTP 29.2 on OpenSSL 3.5"
 
@@ -393,6 +420,21 @@ defmodule KilnCMS.Keys do
         "so it neither signs nor verifies; if it is the signing key, mount a new one " <>
         "with KILN_PROVENANCE_KEY_FILE"
 
+  # A manifest `KilnCMS.Provenance.Verdict` can't settle, no key being at fault.
+  def describe_error(:keys_unavailable),
+    do: "the keys that would check the signature could not be read just now"
+
+  def describe_error(:signature_required),
+    do:
+      "the manifest has no ML-DSA-65 signature and " <>
+        "KILN_PROVENANCE_REQUIRE_BOTH_SIGNATURES is on — a manifest gets one when it is " <>
+        "fired while there is an ML-DSA-65 key to sign with"
+
+  def describe_error(:signature_not_checked),
+    do:
+      "KILN_PROVENANCE_REQUIRE_BOTH_SIGNATURES is on and this server can't check the " <>
+        "manifest's ML-DSA-65 signature — it needs OTP 29.2 on OpenSSL 3.5"
+
   def describe_error(:decrypt_failed),
     do:
       "stored key cannot be decrypted (was SECRET_KEY_BASE rotated without mix kiln.vault.reencrypt?) — regenerate or switch provider"
@@ -408,6 +450,11 @@ defmodule KilnCMS.Keys do
   def describe_error({:invalid_key_source, source}),
     do:
       "the configured key source #{source_shape(source)}, not a " <>
+        ~s({:file, %{"path" => …}} or {:env, %{"var" => …}} source)
+
+  def describe_error(:not_a_key_source),
+    do:
+      "the configured key source is not a " <>
         ~s({:file, %{"path" => …}} or {:env, %{"var" => …}} source)
 
   # Same rule for anything unforeseen: name the error's tag, never its terms.

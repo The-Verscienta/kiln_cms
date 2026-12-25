@@ -66,8 +66,9 @@ defmodule KilnCMS.Firing do
     end
 
     # Generated ML-DSA-65 keys (#3829). Read by
-    # `KilnCMS.Provenance.StoredKeys` as the system. Nothing calls the generate
-    # action yet.
+    # `KilnCMS.Provenance.StoredKeys` and `MlDsaKey` as the system; generating
+    # is platform-admin, and `KilnCMS.Provenance.GenerateMlDsaKeyWorker` does it
+    # as the system.
     resource KilnCMS.Provenance.SigningKey do
       define :generate_provenance_signing_key, action: :generate
       define :list_provenance_signing_keys, action: :read

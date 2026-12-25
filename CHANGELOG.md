@@ -108,6 +108,9 @@ Every summary line below that was shortened links to its own entry there.
 - **The first night after the upgrade starts deleting fediverse delivery log rows older than 30 days.**
   Only sites that use federation are affected. Export `federation_deliveries` first if you want to keep them.
   ([#4057](https://github.com/The-Verscienta/kiln_cms/issues/4057) · [long form](docs/changelog/unreleased.md#federation-delivery-prune-upgrade))
+- **Kiln generates an ML-DSA-65 signing key about ten minutes after the first boot and stores it encrypted in your database, also where you mounted your RSA key.**
+  It can't vouch for content without your RSA key, unless you revoke that one. To use your own instead, set `KILN_PROVENANCE_ML_DSA_KEY_FILE` in the same deploy.
+  ([#3829](https://github.com/The-Verscienta/kiln_cms/issues/3829) · [long form](docs/changelog/unreleased.md#ml-dsa-signing-key-upgrade))
 - **Check each site's app icon: the nightly re-check now works.**
   A site whose icon can't be fetched goes back to the stock icon after two failed nights. Your servers need outbound HTTPS to the icon hosts.
   ([#4058](https://github.com/The-Verscienta/kiln_cms/issues/4058) · [long form](docs/changelog/unreleased.md#app-icon-recheck-upgrade))
@@ -165,9 +168,12 @@ Every summary line below that was shortened links to its own entry there.
 - **Groundwork for file uploads on forms: private storage for a file attached to an entry, deleted with its entry.**
   Only site admins can download it. Forms can't take files yet. One migration, which only adds a table.
   ([#2263](https://github.com/The-Verscienta/kiln_cms/issues/2263) · [long form](docs/changelog/unreleased.md#form-entry-files))
-- **Groundwork for post-quantum content signatures: Kiln can store, publish and check ML-DSA-65 signing keys. Nothing signs with one yet, so manifests don't change.**
+- **Kiln can store, publish and check ML-DSA-65 content-signing keys.**
   New in the API: `additional_keys` on `/api/provenance/public-key`, and `signatures`, the outcome of each signature, on both verify endpoints. One expand-only migration.
   ([#3829](https://github.com/The-Verscienta/kiln_cms/issues/3829) · [long form](docs/changelog/unreleased.md#ml-dsa-content-signing-keys))
+- **Published content is signed with post-quantum ML-DSA-65 as well as RSA, and `KILN_PROVENANCE_REQUIRE_BOTH_SIGNATURES` can require both.**
+  Off by default, and then an RSA signature alone still counts. Re-fire all content before you turn it on. `KILN_PROVENANCE_ML_DSA_KEY_FILE` mounts a key of your own.
+  ([#3829](https://github.com/The-Verscienta/kiln_cms/issues/3829) · [long form](docs/changelog/unreleased.md#ml-dsa-signed-manifests))
 
 ### Changed
 

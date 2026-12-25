@@ -3,7 +3,10 @@
 - **Status** — accepted (2026-12-12); amended 2026-12-22 by
   [#4002](https://github.com/The-Verscienta/kiln_cms/issues/4002) (operator
   single sign-on may accept ID tokens signed with ML-DSA-65, see "Amendment
-  (2026-12-22, #4002)").
+  (2026-12-22, #4002)"); amended 2026-12-25 by
+  [#3829](https://github.com/The-Verscienta/kiln_cms/issues/3829) (provenance
+  manifests have two signatures, and requiring both is opt-in, see "Amendment
+  (2026-12-25, #3829)").
 - **References** — [#3819](https://github.com/The-Verscienta/kiln_cms/issues/3819),
   which asked for this record; the plan behind it,
   [docs/plans/2026-12-11-post-quantum-cryptography.md](https://github.com/The-Verscienta/kiln_cms/blob/main/docs/plans/2026-12-11-post-quantum-cryptography.md)
@@ -178,3 +181,36 @@ whose policy allows no new classical-only signature can now set
   still run on such a node.
 - **Per-site providers are not included.** They stay `RS256` only. Nothing in the
   reasoning rules them out; no site has asked.
+
+## Amendment (2026-12-25, #3829): manifests have two signatures, and requiring both is opt-in
+
+Decision 2 moves provenance manifests first among the signatures. A manifest now
+has an ML-DSA-65 signature beside its RSA one, made with OTP's `:crypto`
+(decision 3), and names both in a signed list. What was left to decide is when an
+RSA signature alone stops counting. Until it does, someone who can forge RSA only
+has to leave the second signature out.
+
+- **The operator decides, with a setting that is off by default.** Every manifest
+  made before this has RSA alone. Refusing those by default would make an honest
+  archive unverifiable on upgrade.
+  `KILN_PROVENANCE_REQUIRE_BOTH_SIGNATURES=true` is for an install that has fired
+  its content again, and `mix kiln.provenance.coverage` says when that is done.
+  This is decision 6 applied to signatures: prefer both, refuse classical on
+  request.
+- **Not a date.** A rule such as "signed after this day needs both" would rest on
+  a date inside the manifest, which a forger writes too.
+- **An RSA-only manifest is then `unverifiable`, not `tampered`.** Honest older
+  ones look exactly the same.
+- **Both signatures have to be right, with one exception.** A valid ML-DSA-65
+  signature is enough beside an RSA key the operator has revoked. That is the way
+  on if RSA breaks, and the operator chose it. A key id the instance has never held
+  is no such choice, so it doesn't pass. With RSA revoked, those manifests rest on
+  ML-DSA-65 alone, which decision 1 avoids for key exchange. A signature doesn't
+  expose recorded data if the scheme fails later, and the content can be signed
+  again.
+- **No key never means no page.** Without a usable ML-DSA-65 key the manifest has
+  RSA alone and says so. A generated key that exists is never replaced on its own,
+  because that would strand what it signed.
+- **History stays RSA.** Anchors, checkpoints and version signatures ignore the
+  setting. They can't be made again, so a second signature there needs a design of
+  its own.

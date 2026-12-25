@@ -13,15 +13,17 @@ defmodule KilnCMSWeb.ProvenanceController do
   - `GET /api/provenance/public-key` — the signing key's public half (PEM +
     base64 SPKI DER + fingerprint) for offline verification, with every other
     key that still verifies: RSA ones in `keys`, ML-DSA-65 ones in
-    `additional_keys` (#3829).
+    `additional_keys` (#3829). `required_signatures` names the algorithms a
+    manifest needs a signature by to be verified here
+    (`KilnCMS.Provenance.required_signatures/0`).
   - `GET /api/provenance/verify/:type/:slug?surface=json` (#1929) — the
     served artifact checked against the manifest stored when it was fired:
     `verified`, `tampered`, `unsigned` (nothing was signed) or `unverifiable`
-    (signed with a key this instance no longer holds or has revoked; `reason`
-    says which, `unknown_key` or `revoked_key`). Anonymous and
-    cacheable, and it answers for every published document, signed or not.
-    Unlike `…/verify` above, it can fail: that one re-derives the manifest
-    from the body it then checks.
+    (signed with a key this instance no longer holds or has revoked, or, with
+    both signatures required, without an ML-DSA-65 signature it can check;
+    `reason` says which). Anonymous and cacheable, and it answers for every
+    published document, signed or not. Unlike `…/verify` above, it can fail:
+    that one re-derives the manifest from the body it then checks.
 
   Both verdicts list what came of each signature in `signatures`
   (`t:KilnCMS.Provenance.Verdict.signature/0`).
@@ -43,6 +45,12 @@ defmodule KilnCMSWeb.ProvenanceController do
   @surfaces KilnCMS.Firing.Surfaces.name_map()
   @max_age_seconds 300
 
+  # What the 503 log lines below were last said about. Two, because the public
+  # key can be answered while no manifest Kiln makes would be verified: one
+  # would be cleared by every request for the key.
+  @latch {__MODULE__, :unavailable_logged}
+  @verdict_latch {__MODULE__, :unverified_logged}
+
   def public_key(conn, _params) do
     if Provenance.enabled?() do
       case Provenance.Signer.public_key_info() do
@@ -56,12 +64,12 @@ defmodule KilnCMSWeb.ProvenanceController do
         # The active key is revoked and nothing replaces it yet. Still a 503
         # (the active-key fields have nothing true to say), but a consumer that
         # cached the old key learns to stop trusting it, and when to ask again.
+        # What was signed with ML-DSA-65 too still verifies, so it also gets
+        # those keys.
         {:error, {:revoked_key_id, _key_id} = reason} ->
-          revoked = KilnCMS.Provenance.KeyRegistry.revoked() |> MapSet.to_list() |> Enum.sort()
-
           conn
           |> put_resp_header("retry-after", "#{@max_age_seconds}")
-          |> unavailable(reason, %{revoked: revoked})
+          |> unavailable(reason, Provenance.Signer.trust_info())
 
         {:error, reason} ->
           unavailable(conn, reason)
@@ -113,9 +121,12 @@ defmodule KilnCMSWeb.ProvenanceController do
         "version" => artifact.source_version_id,
         "fired_at" => artifact.fired_at,
         "key_id" => signing_key_id(manifest),
-        # Why an `unverifiable` artifact could not be checked: "unknown_key"
-        # (a key this instance does not hold) or "revoked_key" (one it no
-        # longer trusts). `null` for every other status.
+        # Why an `unverifiable` artifact could not be verified: "unknown_key"
+        # (a key this instance does not hold), "revoked_key" (one it no
+        # longer trusts), or with both signatures required
+        # "signature_required" (there is no ML-DSA-65 one) or
+        # "signature_not_checked" (this server can't check it). `null` when the
+        # keys could not be read just now, and for every other status.
         "reason" => result && result["reason"],
         "unaltered" => result && result["unaltered"],
         "authentic" => result && result["authentic"],
@@ -147,8 +158,11 @@ defmodule KilnCMSWeb.ProvenanceController do
       with {:ok, manifest} <- Provenance.manifest_for(artifact, record),
            {:ok, verdict} <- Provenance.verify(manifest, artifact.body) do
         signing_recovered()
+        signing_recovered(@verdict_latch)
         json(conn, verdict)
       else
+        # Also when Kiln can only make a manifest it would not accept itself:
+        # both signatures are required and there is no ML-DSA-65 key.
         {:error, reason} -> unavailable(conn, reason)
       end
     end)
@@ -227,25 +241,30 @@ defmodule KilnCMSWeb.ProvenanceController do
     |> json(body)
   end
 
-  @latch {__MODULE__, :unavailable_logged}
-
   # Once per distinct cause on this node, not once per request: an endpoint
   # answering 503 to every caller would otherwise repeat the same line for
   # each of them. The stored value changes only when the cause does.
   defp log_unavailable(reason) do
     detail = KilnCMS.Keys.describe_error(reason)
+    latch = latch(reason)
 
-    if :persistent_term.get(@latch, nil) != detail do
-      :persistent_term.put(@latch, detail)
+    if :persistent_term.get(latch, nil) != detail do
+      :persistent_term.put(latch, detail)
       Logger.warning("Provenance endpoint answered 503, signing key unavailable: " <> detail)
     end
   end
 
+  defp latch(reason)
+       when reason in [:signature_required, :signature_not_checked, :keys_unavailable],
+       do: @verdict_latch
+
+  defp latch(_key_unresolved), do: @latch
+
   # The key resolved again: a later return of the same cause is news and is
   # logged again. Erased only when set, because every `:persistent_term`
   # write is felt by the whole node.
-  defp signing_recovered do
-    if :persistent_term.get(@latch, nil), do: :persistent_term.erase(@latch)
+  defp signing_recovered(latch \\ @latch) do
+    if :persistent_term.get(latch, nil), do: :persistent_term.erase(latch)
     :ok
   end
 end

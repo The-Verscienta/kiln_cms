@@ -747,6 +747,12 @@ config :kiln_cms, :section_layout_sweep_on_boot, true
 # cancels nothing.
 config :kiln_cms, :stranded_release_item_sweep_on_boot, true
 
+# Whether booting enqueues the generation of an ML-DSA-65 content-signing key
+# (`KilnCMS.Provenance.GenerateMlDsaKeyWorker`, #3829), for an install that has
+# an RSA one and no ML-DSA-65 one. Ten minutes after boot; not queued where a
+# key exists, or on a runtime without ML-DSA-65.
+config :kiln_cms, :ml_dsa_key_generation_on_boot, true
+
 # Enterprise SSO via OpenID Connect (#331). Compile-time gate (like
 # :registration_enabled's route conditional): `enabled: false` (default) means
 # no SSO strategy is compiled — no sign-in button, no OAuth routes, zero
@@ -957,6 +963,15 @@ config :kiln_cms, KilnCMS.Provenance,
   # :human | :ai_assisted | :ai_generated.
   ai_disclosure: :human,
   signing_key: {:env, %{"var" => "KILN_PROVENANCE_PRIVATE_KEY"}},
+  # A mounted ML-DSA-65 key for the manifests' second signature (#3829), as an
+  # `{:env, …}` or `{:file, …}` source (KILN_PROVENANCE_ML_DSA_KEY_FILE sets the
+  # latter). nil signs with the generated one.
+  ml_dsa_signing_key: nil,
+  # Whether a manifest needs both signatures to be `verified` (#3829); one that
+  # rests on RSA alone is then `unverifiable`. Off, because everything fired
+  # before there was an ML-DSA-65 key rests on RSA alone: re-fire it first.
+  # KILN_PROVENANCE_REQUIRE_BOTH_SIGNATURES sets it.
+  require_both_signatures: false,
   # Keys that no longer sign but must still VERIFY: manifests and history
   # anchors (#356) record the key that signed them, so without this a rotation
   # would blind everything signed before it. Register the retired key's

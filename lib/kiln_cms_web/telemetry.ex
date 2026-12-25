@@ -513,6 +513,10 @@ defmodule KilnCMSWeb.Telemetry do
       last_value("kiln_cms.provenance.coverage.verifiable",
         description: "Published artifacts carrying a verifiable manifest"
       ),
+      # What `verifiable` would be with both signatures required (#3829).
+      last_value("kiln_cms.provenance.coverage.both_signed",
+        description: "Published artifacts whose manifest has both signatures"
+      ),
       last_value("kiln_cms.provenance.coverage.total",
         description: "Published artifacts (one per document)"
       ),

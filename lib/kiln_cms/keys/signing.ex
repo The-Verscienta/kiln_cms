@@ -4,10 +4,9 @@ defmodule KilnCMS.Keys.Signing do
   post-quantum signature NIST standardised as FIPS 204 (#3828).
 
   A key is generated or read from a PEM here, and `sign/2` and `verify/3` pick
-  the algorithm from the key's own type. Nothing signs with ML-DSA-65 yet:
-  provenance manifests are to carry both signatures (#3829), and
-  `KilnCMS.Provenance.Verdict` already checks the second one. DKIM and
-  federation take RSA only and go on calling the `rsa_*` functions of
+  the algorithm from the key's own type. Provenance manifests are what is signed
+  with both (`KilnCMS.Provenance.manifest_for/2`, #3829). DKIM, federation and
+  governance take RSA only and go on calling the `rsa_*` functions of
   `KilnCMS.Keys`, which refuse anything else.
 
   ## The ML-DSA-65 file
@@ -154,6 +153,16 @@ defmodule KilnCMS.Keys.Signing do
   @spec can_verify?(type()) :: boolean()
   def can_verify?(:rsa), do: true
   def can_verify?(:mldsa65), do: :mldsa65 in :crypto.supports(:public_keys)
+
+  @doc """
+  Whether this runtime can sign with this type of key. More than
+  `can_verify?/1` asks: before OTP 29.2 a key can't be derived from its seed.
+  """
+  @spec can_sign?(type()) :: boolean()
+  def can_sign?(:rsa), do: true
+
+  def can_sign?(:mldsa65),
+    do: can_verify?(:mldsa65) and match?({:ok, _key}, expand(<<0::size(@seed_bytes)-unit(8)>>))
 
   @doc "Sign `payload`. The result is raw bytes: 3309 of them for ML-DSA-65."
   @spec sign(PrivateKey.t(), binary()) :: {:ok, binary()} | {:error, term()}

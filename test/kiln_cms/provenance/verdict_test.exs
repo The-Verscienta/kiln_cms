@@ -9,35 +9,10 @@ defmodule KilnCMS.Provenance.VerdictTest do
   alias KilnCMS.Provenance
   alias KilnCMS.Provenance.Canonical
   alias KilnCMS.Provenance.KeyRegistry
-  alias KilnCMS.Provenance.Signer
   alias KilnCMS.Provenance.Verdict
 
   @body %{"title" => "Trusted", "rating" => 4.5}
   @altered %{"title" => "Forged", "rating" => 4.5}
-
-  # `Provenance.verify/2` as it was before `signed_with`, frozen: what a node of
-  # the release before, or a consumer who wrote their own, makes of a manifest.
-  defmodule Before3829 do
-    def verify(%{"signature" => %{"value" => signature} = signed} = manifest, body) do
-      unsigned = Map.delete(manifest, "signature")
-      expected_hash = get_in(manifest, ["artifact", "hash", "value"])
-      unaltered = expected_hash == Canonical.digest(body)
-
-      with {:ok, authentic} <-
-             Signer.verify(Canonical.encode(unsigned), signature, signed["key_id"]) do
-        {:ok,
-         %{
-           "verified" => unaltered and authentic,
-           "unaltered" => unaltered,
-           "authentic" => authentic,
-           "key_id" => signed["key_id"],
-           "claim" => manifest["claim"]
-         }}
-      end
-    end
-
-    def verify(_manifest, _body), do: {:error, :malformed_manifest}
-  end
 
   setup do
     %{rsa: configure!()}
@@ -66,6 +41,14 @@ defmodule KilnCMS.Provenance.VerdictTest do
 
   defp additional_value, do: ["signature", "additional", Access.at(0), "value"]
 
+  # Off, then on.
+  defp in_both_modes(fun) do
+    for both? <- [false, true] do
+      require_both!(both?)
+      fun.()
+    end
+  end
+
   describe "a manifest with no signed_with" do
     test "is judged as it was before, errors included", %{rsa: rsa} do
       manifest = sign_rsa_only(rsa, @body)
@@ -93,13 +76,13 @@ defmodule KilnCMS.Provenance.VerdictTest do
           with {:ok, result} <- Provenance.verify(manifest, body),
                do: {:ok, Map.delete(result, "signatures")}
 
-        assert now == Before3829.verify(manifest, body)
+        assert now == verify_as_1_18_1(manifest, body)
       end
 
       revoke!([rsa])
       id = key_id(rsa)
       assert {:error, {:revoked_key_id, ^id}} = Provenance.verify(manifest, @body)
-      assert Provenance.verify(manifest, @body) == Before3829.verify(manifest, @body)
+      assert Provenance.verify(manifest, @body) == verify_as_1_18_1(manifest, @body)
     end
 
     test "gains the outcome of its one signature", %{rsa: rsa} do
@@ -174,7 +157,7 @@ defmodule KilnCMS.Provenance.VerdictTest do
                %{"alg" => "ml-dsa-65", "key_id" => key_id(ctx.ml_dsa), "result" => "valid"}
              ]
 
-      assert {:ok, %{"verified" => true, "key_id" => id}} = Before3829.verify(ctx.manifest, @body)
+      assert {:ok, %{"verified" => true, "key_id" => id}} = verify_as_1_18_1(ctx.manifest, @body)
       assert id == key_id(ctx.rsa)
     end
 
@@ -251,17 +234,63 @@ defmodule KilnCMS.Provenance.VerdictTest do
       end
     end
 
-    test "a valid ML-DSA signature is enough with the RSA key revoked or unknown", ctx do
-      revoke!([ctx.rsa])
-      verdict = Provenance.verdict(%{manifest: ctx.manifest, body: @body})
-      assert {:verified, %{"authentic" => true}} = verdict
-      assert results(verdict) == %{"rsa-sha256" => "revoked_key", "ml-dsa-65" => "valid"}
+    test "valid is verified with both required as well", ctx do
+      require_both!(true)
 
-      configure_keys!(revoked_key_ids: [])
+      assert {:verified, %{"verified" => true, "signatures" => [_rsa, _ml_dsa]}} =
+               Provenance.verdict(%{manifest: ctx.manifest, body: @body})
+    end
+
+    test "a valid ML-DSA one beside a revoked RSA key is verified in both modes", ctx do
+      revoke!([ctx.rsa])
+
+      in_both_modes(fn ->
+        verdict = Provenance.verdict(%{manifest: ctx.manifest, body: @body})
+        assert {:verified, %{"authentic" => true}} = verdict
+        assert results(verdict) == %{"rsa-sha256" => "revoked_key", "ml-dsa-65" => "valid"}
+      end)
+    end
+
+    test "a valid ML-DSA one beside an unknown RSA key is unverifiable in both modes", ctx do
       forget_rsa!()
-      verdict = Provenance.verdict(%{manifest: ctx.manifest, body: @body})
-      assert {:verified, _} = verdict
-      assert results(verdict)["rsa-sha256"] == "unknown_key"
+      id = key_id(ctx.rsa)
+
+      in_both_modes(fn ->
+        verdict = Provenance.verdict(%{manifest: ctx.manifest, body: @body})
+        assert {:unverifiable, %{"reason" => "unknown_key"}} = verdict
+        assert results(verdict) == %{"rsa-sha256" => "unknown_key", "ml-dsa-65" => "valid"}
+        assert {:error, {:unknown_key_id, ^id}} = Provenance.verify(ctx.manifest, @body)
+      end)
+    end
+
+    # The ML-DSA key signed this one: only the RSA key id is made up, so nothing
+    # vouches for the RSA half.
+    test "an invented RSA key id doesn't let the ML-DSA key vouch alone", ctx do
+      {:ok, stranger} = Signing.generate(:rsa)
+      manifest = sign([stranger, ctx.ml_dsa], @body)
+
+      in_both_modes(fn ->
+        assert {:unverifiable, %{"reason" => "unknown_key"}} =
+                 Provenance.verdict(%{manifest: manifest, body: @body})
+      end)
+    end
+
+    test "an altered body or a failing signature is tampered with both required", ctx do
+      require_both!(true)
+
+      assert {:tampered, %{"unaltered" => false, "authentic" => true}} =
+               Provenance.verdict(%{manifest: ctx.manifest, body: @altered})
+
+      for path <- [["signature", "value"], additional_value()] do
+        assert {:tampered, %{"authentic" => false}} =
+                 Provenance.verdict(%{manifest: corrupt(ctx.manifest, path), body: @body})
+      end
+
+      # Nor does revoking the RSA key hide a changed body.
+      revoke!([ctx.rsa])
+
+      assert {:tampered, %{"unaltered" => false}} =
+               Provenance.verdict(%{manifest: ctx.manifest, body: @altered})
     end
 
     test "a valid RSA signature is not, with the ML-DSA key revoked or unknown", ctx do
@@ -304,24 +333,94 @@ defmodule KilnCMS.Provenance.VerdictTest do
     else
       assert {:verified, _} = verdict
       assert results(verdict)["ml-dsa-65"] == "not_checked"
+
+      require_both!(true)
+      manifest = sign([rsa, public], @body)
+      verdict = Provenance.verdict(%{manifest: manifest, body: @body})
+      assert {:unverifiable, %{"reason" => "signature_not_checked"}} = verdict
+      assert results(verdict)["ml-dsa-65"] == "not_checked"
+      assert {:error, :signature_not_checked} = Provenance.verify(manifest, @body)
+      assert {:tampered, _} = Provenance.verdict(%{manifest: manifest, body: @altered})
     end
   end
 
-  describe "an algorithm this release doesn't know" do
-    defp sign_with_unknown(rsa, additional) do
-      unknown = %{"alg" => "slh-dsa-128s", "key_id" => "sha256:future"}
-
-      unsigned =
-        @body
-        |> unsigned()
-        |> Map.put("signed_with", [Map.take(entry(rsa, ""), ["alg", "key_id"]), unknown])
-
-      signature =
-        rsa |> entry(Canonical.encode(unsigned)) |> Map.put("additional", additional)
-
-      Map.put(unsigned, "signature", signature)
+  describe "RSA alone, with both signatures required" do
+    setup %{rsa: rsa} do
+      require_both!(true)
+      %{manifests: [sign_rsa_only(rsa, @body), sign([rsa], @body)]}
     end
 
+    test "is unverifiable, and says which signature is not there", ctx do
+      for manifest <- ctx.manifests do
+        assert {:unverifiable, %{"reason" => "signature_required", "signatures" => signatures}} =
+                 Provenance.verdict(%{manifest: manifest, body: @body})
+
+        assert signatures == [
+                 %{"alg" => "rsa-sha256", "key_id" => key_id(ctx.rsa), "result" => "valid"},
+                 %{"alg" => "ml-dsa-65", "key_id" => nil, "result" => "not_signed"}
+               ]
+
+        assert {:error, :signature_required} = Provenance.verify(manifest, @body)
+      end
+    end
+
+    test "is tampered with the body altered or the signature failing", ctx do
+      for manifest <- ctx.manifests do
+        assert {:tampered, %{"unaltered" => false, "authentic" => nil, "verified" => false}} =
+                 Provenance.verdict(%{manifest: manifest, body: @altered})
+
+        verdict =
+          Provenance.verdict(%{
+            manifest: corrupt(manifest, ["signature", "value"]),
+            body: @body
+          })
+
+        assert {:tampered, %{"authentic" => false}} = verdict
+        assert results(verdict) == %{"rsa-sha256" => "invalid"}
+      end
+    end
+
+    # The key is the thing to fix first, so it is the reason given.
+    test "names a revoked or unknown key before the missing signature", ctx do
+      forget_rsa!()
+
+      for manifest <- ctx.manifests do
+        verdict = Provenance.verdict(%{manifest: manifest, body: @body})
+        assert {:unverifiable, %{"reason" => "unknown_key"}} = verdict
+        assert results(verdict) == %{"rsa-sha256" => "unknown_key"}
+      end
+
+      revoke!([ctx.rsa])
+
+      for manifest <- ctx.manifests do
+        assert {:unverifiable, %{"reason" => "revoked_key"}} =
+                 Provenance.verdict(%{manifest: manifest, body: @body})
+      end
+    end
+
+    test "is not made up for by an algorithm this release doesn't know", ctx do
+      manifest = sign_with_unknown(ctx.rsa, [])
+      verdict = Provenance.verdict(%{manifest: manifest, body: @body})
+      assert {:unverifiable, %{"reason" => "signature_required"}} = verdict
+      assert results(verdict)["slh-dsa-128s"] == "not_checked"
+    end
+  end
+
+  defp sign_with_unknown(rsa, additional) do
+    unknown = %{"alg" => "slh-dsa-128s", "key_id" => "sha256:future"}
+
+    unsigned =
+      @body
+      |> unsigned()
+      |> Map.put("signed_with", [Map.take(entry(rsa, ""), ["alg", "key_id"]), unknown])
+
+    signature =
+      rsa |> entry(Canonical.encode(unsigned)) |> Map.put("additional", additional)
+
+    Map.put(unsigned, "signature", signature)
+  end
+
+  describe "an algorithm this release doesn't know" do
     test "is not checked and doesn't decide", %{rsa: rsa} do
       for entry <- [%{"value" => "…"}, %{"value" => %{"a" => 1}}, %{}] do
         entry = Map.merge(%{"alg" => "slh-dsa-128s", "key_id" => "sha256:future"}, entry)
@@ -410,12 +509,13 @@ defmodule KilnCMS.Provenance.VerdictTest do
     end
   end
 
-  describe "rank/1" do
-    # {RSA's outcome, ML-DSA-65's (nil: not named), the verdict}
+  describe "rank/2" do
+    # {RSA's outcome, ML-DSA-65's (nil: not named), the verdict, and the one with
+    # both signatures required where that differs}
     @table [
-      {"valid", nil, :verified},
+      {"valid", nil, :verified, :unverifiable},
       {"valid", "valid", :verified},
-      {"valid", "not_checked", :verified},
+      {"valid", "not_checked", :verified, :unverifiable},
       {"valid", "unknown_key", :unverifiable},
       {"valid", "revoked_key", :unverifiable},
       {"valid", "key_unavailable", :unverifiable},
@@ -424,37 +524,45 @@ defmodule KilnCMS.Provenance.VerdictTest do
       {"valid", "unexpected", :tampered},
       {"valid", "key_mismatch", :tampered},
       {"unknown_key", nil, :unverifiable},
-      {"unknown_key", "valid", :verified},
+      {"unknown_key", "valid", :unverifiable},
       {"unknown_key", "not_checked", :unverifiable},
       {"unknown_key", "unknown_key", :unverifiable},
       {"unknown_key", "revoked_key", :unverifiable},
+      {"unknown_key", "key_unavailable", :unverifiable},
       {"unknown_key", "invalid", :tampered},
       {"revoked_key", nil, :unverifiable},
       {"revoked_key", "valid", :verified},
       {"revoked_key", "not_checked", :unverifiable},
+      {"revoked_key", "unknown_key", :unverifiable},
       {"revoked_key", "revoked_key", :unverifiable},
       {"revoked_key", "key_unavailable", :unverifiable},
+      {"revoked_key", "invalid", :tampered},
       {"revoked_key", "missing", :tampered},
       {"invalid", nil, :tampered},
       {"invalid", "valid", :tampered},
       {"invalid", "not_checked", :tampered},
       {"invalid", "unknown_key", :tampered},
+      {"missing", "valid", :tampered},
       {"key_mismatch", "valid", :tampered}
     ]
 
     test "gives every row of the table, whatever an unknown algorithm says" do
-      for {rsa, ml_dsa, verdict} <- @table, unknown <- [[], [{"slh-dsa-128s", "not_checked"}]] do
+      for row <- @table, unknown <- [[], [{"slh-dsa-128s", "not_checked"}]] do
+        {rsa, ml_dsa, off, on} =
+          with {rsa, ml_dsa, same} <- row, do: {rsa, ml_dsa, same, same}
+
         signatures =
           for {alg, result} <- [{"rsa-sha256", rsa}, {"ml-dsa-65", ml_dsa} | unknown],
               result,
               do: %{"alg" => alg, "key_id" => "k", "result" => result}
 
-        assert Verdict.rank(signatures) == verdict, "#{rsa} and #{inspect(ml_dsa)}"
+        assert Verdict.rank(signatures, false) == off, "#{rsa} and #{inspect(ml_dsa)}, off"
+        assert Verdict.rank(signatures, true) == on, "#{rsa} and #{inspect(ml_dsa)}, on"
       end
     end
   end
 
-  test "verifiable?/1 follows the same rules from key ids alone", %{rsa: rsa} do
+  test "verifiable?/2 follows the same rules from key ids alone", %{rsa: rsa} do
     public = public_only()
     [rsa_id, ml_dsa_id] = Enum.map([rsa, public], &key_id/1)
     # What a sound ML-DSA signature proves here, by itself.
@@ -469,7 +577,16 @@ defmodule KilnCMS.Provenance.VerdictTest do
 
     store!(public)
     assert Verdict.verifiable?([rsa_id, ml_dsa_id])
-    assert Verdict.verifiable?(["sha256:gone", ml_dsa_id]) == checks?
+    refute Verdict.verifiable?(["sha256:gone", ml_dsa_id])
+
+    # With both required, by the argument or by the setting.
+    refute Verdict.verifiable?([rsa_id], true)
+    assert Verdict.verifiable?([rsa_id, ml_dsa_id], true) == checks?
+    require_both!(true)
+    refute Verdict.verifiable?([rsa_id])
+    assert Verdict.verifiable?([rsa_id], false)
+    assert Verdict.verifiable?([rsa_id, ml_dsa_id]) == checks?
+    require_both!(false)
 
     revoke!([rsa])
     refute Verdict.verifiable?([rsa_id])

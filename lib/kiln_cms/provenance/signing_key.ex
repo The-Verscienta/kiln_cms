@@ -8,8 +8,10 @@ defmodule KilnCMS.Provenance.SigningKey do
   rotation. One row per algorithm is `:active`; the others are `:retired` and
   only verify.
 
-  Nothing generates one of these yet, and nothing signs with one: this release
-  stores, publishes and verifies with them.
+  `/setup` makes one beside the RSA key, and an install that already has its
+  RSA key gets one from `KilnCMS.Provenance.GenerateMlDsaKeyWorker`.
+  `KilnCMS.Provenance.MlDsaKey` decides whether the active one signs: a mounted
+  key takes its place.
 
   ## What a row is trusted for
 
@@ -24,8 +26,8 @@ defmodule KilnCMS.Provenance.SigningKey do
   Writing a row that passes takes `SECRET_KEY_BASE`.
 
   The seal covers the public half and its algorithm. It says nothing about
-  `status`, nor about the private half: whatever signs with that has to check
-  that it derives the sealed public key.
+  `status`, nor about the private half: `KilnCMS.Provenance.MlDsaKey` checks
+  that it derives the sealed public key before anything is signed with it.
 
   Instance-wide and tenant-less, so platform-admin only, like
   `KilnCMS.Provenance.Settings`. The staging scrub deletes every row.

@@ -4,7 +4,10 @@ defmodule KilnCMSWeb.ProvenanceControllerTest do
   use KilnCMSWeb.ConnCase, async: false
 
   import ExUnit.CaptureLog, only: [with_log: 1]
-  import KilnCMS.Test.ProvenanceKeys, only: [key_id: 1, public_only: 0, store!: 1]
+
+  import KilnCMS.Test.ProvenanceKeys,
+    only: [key_id: 1, public_only: 0, require_both!: 1, store!: 1, store_pair!: 1]
+
   import KilnCMS.TypedFixtures
 
   alias KilnCMS.CMS
@@ -25,6 +28,7 @@ defmodule KilnCMSWeb.ProvenanceControllerTest do
 
     # The 503's server-log line is said once per distinct cause per node.
     :persistent_term.erase({KilnCMSWeb.ProvenanceController, :unavailable_logged})
+    :persistent_term.erase({KilnCMSWeb.ProvenanceController, :unverified_logged})
 
     on_exit(fn ->
       if prev, do: Application.put_env(:kiln_cms, KilnCMS.Provenance, prev)
@@ -103,6 +107,67 @@ defmodule KilnCMSWeb.ProvenanceControllerTest do
     assert info["public_key_pem"] =~ "BEGIN PUBLIC KEY"
     assert is_binary(info["public_key_b64"])
     assert info["additional_keys"] == []
+    assert info["required_signatures"] == ["rsa-sha256"]
+  end
+
+  describe "with both signatures required (#3829)" do
+    setup do
+      %{slug: published_page()}
+    end
+
+    test "the public key says so", %{conn: conn} do
+      require_both!(true)
+      info = conn |> get(~p"/api/provenance/public-key") |> json_response(200)
+      assert info["required_signatures"] == ["rsa-sha256", "ml-dsa-65"]
+    end
+
+    test "content signed with RSA alone is unverifiable, and says why", ctx do
+      path = "/api/provenance/verify/page/#{ctx.slug}"
+      assert %{"status" => "verified"} = ctx.conn |> get(path) |> json_response(200)
+
+      require_both!(true)
+      body = ctx.conn |> get(path) |> json_response(200)
+      assert %{"status" => "unverifiable", "reason" => "signature_required"} = body
+      assert body["authentic"] == nil
+
+      assert [%{"result" => "valid"}, missing] = body["signatures"]
+      assert missing == %{"alg" => "ml-dsa-65", "key_id" => nil, "result" => "not_signed"}
+    end
+
+    test "server-side verify is a 503 with no ML-DSA-65 key, logged once", ctx do
+      require_both!(true)
+
+      {_, log} =
+        with_log(fn ->
+          for _ <- 1..2 do
+            assert %{"errors" => [%{"code" => "provenance_unavailable", "detail" => detail}]} =
+                     ctx.conn
+                     |> get(~p"/api/provenance/page/#{ctx.slug}/verify")
+                     |> json_response(503)
+
+            assert detail == "Signing key unavailable."
+            # Which still answers, and must not make the next one news.
+            assert ctx.conn |> get(~p"/api/provenance/public-key") |> json_response(200)
+          end
+        end)
+
+      assert length(String.split(log, "KILN_PROVENANCE_REQUIRE_BOTH_SIGNATURES")) == 2
+    end
+
+    @tag :ml_dsa
+    test "content and server-side verify are verified with both keys", ctx do
+      {:ok, ml_dsa} = KilnCMS.Keys.Signing.generate(:mldsa65)
+      store_pair!(ml_dsa)
+      require_both!(true)
+      slug = published_page()
+
+      for path <- ["/api/provenance/verify/page/#{slug}", "/api/provenance/page/#{slug}/verify"] do
+        body = ctx.conn |> get(path) |> json_response(200)
+        assert Enum.map(body["signatures"], & &1["result"]) == ["valid", "valid"]
+        assert Enum.at(body["signatures"], 1)["key_id"] == key_id(ml_dsa)
+        assert body["status"] == "verified" or body["verified"]
+      end
+    end
   end
 
   test "publishes ML-DSA-65 keys apart from the RSA ones (#3829)", %{conn: conn} do
@@ -204,12 +269,35 @@ defmodule KilnCMSWeb.ProvenanceControllerTest do
       # Additive beside the error: the ids a consumer must stop trusting, and
       # when to ask again.
       assert body["revoked"] == [active]
+      assert body["additional_keys"] == []
+      assert body["required_signatures"] == ["rsa-sha256"]
       assert get_resp_header(resp, "retry-after") == ["300"]
 
       assert log =~ "#{active} is revoked"
       assert log =~ "KILN_PROVENANCE_KEY_FILE"
       # Described, not `inspect`ed.
       refute log =~ "{:revoked_key_id"
+    end
+
+    # What was signed with ML-DSA-65 too still verifies with the RSA key revoked,
+    # so a consumer needs that key.
+    test "the 503 for a revoked active key has the ML-DSA-65 ones, when they were read",
+         %{conn: conn} do
+      public = public_only()
+      store!(public)
+      {:ok, %{key_id: active}} = KilnCMS.Provenance.KeyRegistry.current()
+      revoke!(active)
+      require_both!(true)
+
+      body = conn |> get(~p"/api/provenance/public-key") |> json_response(503)
+      assert [%{"key_id" => id, "alg" => "ml-dsa-65"}] = body["additional_keys"]
+      assert id == key_id(public)
+      assert body["required_signatures"] == ["rsa-sha256", "ml-dsa-65"]
+
+      KilnCMS.Test.ProvenanceKeys.lose_signing_keys_table!()
+      body = conn |> get(~p"/api/provenance/public-key") |> json_response(503)
+      refute Map.has_key?(body, "additional_keys")
+      assert body["revoked"] == [active]
     end
 
     test "a manifest signed with a revoked key is unverifiable, with reason revoked_key",

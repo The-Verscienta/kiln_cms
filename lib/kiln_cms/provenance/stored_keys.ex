@@ -10,6 +10,8 @@ defmodule KilnCMS.Provenance.StoredKeys do
   `SECRET_KEY_BASE` no longer opens.
 
   Private halves are neither read nor decrypted here.
+  `KilnCMS.Provenance.MlDsaKey` does that for the key that signs, on top of
+  `check/1`.
   """
   require Logger
 
@@ -66,7 +68,14 @@ defmodule KilnCMS.Provenance.StoredKeys do
     end
   end
 
-  defp check(row) do
+  @doc """
+  The public key in `row`, if it is the one Kiln sealed with it.
+  `:undecryptable` when the sealed copy doesn't open, `:mismatch` when it says
+  something else.
+  """
+  @spec check(KilnCMS.Provenance.SigningKey.t()) ::
+          {:ok, Signing.public()} | {:error, :undecryptable | :mismatch}
+  def check(row) do
     with {:ok, {:mldsa65, _key} = public} <- Signing.public_from_pem(row.public_key_pem),
          {:ok, sealed} <- Vault.decrypt(row.sealed_public_key),
          true <- sealed == sealed_form(public),

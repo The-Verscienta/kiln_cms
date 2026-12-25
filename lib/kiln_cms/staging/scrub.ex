@@ -46,7 +46,8 @@ defmodule KilnCMS.Staging.Scrub do
   content-signing key of its own once it serves. It is queued on every run
   while provenance is on, whether or not this run removed a key: a run that
   stopped part-way has already removed production's. It carries no args, and
-  does nothing where a key resolves.
+  does nothing where a key resolves. `KilnCMS.Provenance.GenerateMlDsaKeyWorker`
+  is queued with it, for the ML-DSA-65 key (#3829).
 
   > This is destructive by design. It must only run against a throwaway clone,
   > never production — the guards live in `KilnCMS.Staging.scrub!/1`.
@@ -365,7 +366,7 @@ defmodule KilnCMS.Staging.Scrub do
     jobs_purged_last = purge_oban_jobs()
 
     # After that last purge, or it would take this job too: staging generates
-    # its own signing key, under its own SECRET_KEY_BASE, once it serves. Not
+    # its own signing keys, under its own SECRET_KEY_BASE, once it serves. Not
     # only when this run removed a key: an earlier run may have removed it and
     # stopped before it got here. The worker does nothing if a key resolves.
     if identities.provenance_key_removed > 0 or KilnCMS.Provenance.enabled?(),
@@ -769,7 +770,7 @@ defmodule KilnCMS.Staging.Scrub do
 
   # The ML-DSA-65 keys (#3829), for the same reason: retired ones too, whose
   # public halves the clone would otherwise publish as its own. Nothing caches
-  # these, and nothing generates staging one yet.
+  # these. `KilnCMS.Provenance.GenerateMlDsaKeyWorker` generates staging's own.
   defp rewrite(:provenance_signing_keys_removed) do
     {count, _} = Repo.delete_all(KilnCMS.Provenance.SigningKey)
     count
@@ -780,9 +781,11 @@ defmodule KilnCMS.Staging.Scrub do
   defp enqueue_key_generation do
     prefix = :kiln_cms |> Application.get_env(Oban, []) |> Keyword.get(:prefix, "public")
 
-    %{}
-    |> KilnCMS.Provenance.GenerateKeyWorker.new()
-    |> Repo.insert!(prefix: prefix)
+    for worker <- [
+          KilnCMS.Provenance.GenerateKeyWorker,
+          KilnCMS.Provenance.GenerateMlDsaKeyWorker
+        ],
+        do: %{} |> worker.new() |> Repo.insert!(prefix: prefix)
 
     :ok
   end

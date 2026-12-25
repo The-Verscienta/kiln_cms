@@ -27,18 +27,20 @@ every fire signs, and an install with no key is at 0% and shows a banner.
 
 ### How it is measured
 
-`KilnCMS.Provenance.coverage/1` counts `published_artifacts` rows on the
+`KilnCMS.Provenance.coverage/2` counts `published_artifacts` rows on the
 `json` surface (one per published document): every row, the rows with a
 stored manifest, and the rows whose manifest names a key the instance can
 resolve (active or registered retired). The share is the last over the first.
 
 ```bash
 mix kiln.provenance.coverage
-/app/bin/kiln_cms rpc "IO.inspect(KilnCMS.Provenance.coverage())"
+/app/bin/kiln_cms rpc "IO.inspect(KilnCMS.Provenance.coverage(nil, key_ids: :manifest))"
 ```
 
-The same three numbers are emitted every five minutes as
-`kiln_cms.provenance.coverage.{share,verifiable,total}` telemetry.
+These numbers are emitted every five minutes as
+`kiln_cms.provenance.coverage.{share,verifiable,both_signed,total}` telemetry.
+`both_signed` is how many manifests have an RSA and an ML-DSA-65 signature
+([provenance.md](provenance.md#how-much-is-signed)).
 
 ## Live delivery: unpublish to last endpoint
 

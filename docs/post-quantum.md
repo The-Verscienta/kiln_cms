@@ -145,6 +145,21 @@ It is a separate switch from `KILN_CRYPTO_PROFILE`, which is about key exchange:
 neither turns the other on. The connection to the provider still offers the
 hybrid and accepts classical key exchange.
 
+## Signatures on published content
+
+A [provenance manifest](provenance.md) says who published a page and what it said,
+and is meant to be checked for years. A later quantum computer could undermine that
+by forging one for content you never published. Each manifest therefore has an ML-DSA-65 signature beside its RSA one,
+from a key Kiln generates or
+[one you mount](provenance.md#mount-an-ml-dsa-65-key-of-your-own).
+
+The second signature counts for little until you ask for it, because older content
+has RSA alone. Once everything has been fired again,
+[require both signatures](provenance.md#require-both-signatures) with
+`KILN_PROVENANCE_REQUIRE_BOTH_SIGNATURES=true`. It is a separate switch from
+`KILN_CRYPTO_PROFILE`: neither turns the other on. The signatures on a document's
+history (anchors, checkpoints, versions) stay RSA.
+
 ## Running Kiln for health data
 
 A checklist for a site that collects health information, in the order to do
@@ -244,14 +259,16 @@ Postgres, the mail relays, backup destinations on S3, WebDAV or SFTP, and
 webhooks ([the links it leaves on the default](security-posture.md#require-post-quantum-key-exchange)).
 It is not a compliance guarantee.
 
-- **It is about key exchange, not signatures.** Kiln makes no post-quantum
-  signature yet, and checks two kinds:
+- **It is about key exchange, not signatures.** Most signatures stay classical:
+  DKIM, passkeys, federation and the signatures on a document's history, for
+  example. Two kinds are post-quantum:
   - The operator's single sign-on ID token, only if you
     [turn it on](#single-sign-on-signatures). It is ML-DSA-65 alone, not paired
     with a classical signature.
-  - The ML-DSA-65 signature a provenance manifest can carry beside its RSA one.
-    No manifest has one yet, so published content still rests on RSA
-    ([provenance.md](provenance.md#manifests-with-two-signatures)).
+  - The ML-DSA-65 signature on a provenance manifest, beside its RSA one. Kiln
+    makes it for all content fired once there is a key. By default a manifest
+    with RSA alone still counts, so it protects against a forged RSA signature only
+    once you [require both](#signatures-on-published-content).
 - **HIPAA's Security Rule doesn't require post-quantum cryptography.**
   Transmission security (§164.312(e)) and encryption are judged as
   reasonable and appropriate against current guidance. HHS's proposed

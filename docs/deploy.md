@@ -172,7 +172,9 @@ Four things about the build worth knowing before you size a build host:
   SFTP) falls back to classical key exchange with no error. The runner stage
   checks the shipped release and fails the build when ML-KEM, the TLS group
   `x25519mlkem768` or the SSH key exchange `mlkem768x25519-sha256` is
-  missing. It also fails without ML-DSA-65, which operator single sign-on needs
+  missing. It also fails without ML-DSA-65, which signs
+  [published content](provenance.md#manifests-with-two-signatures) beside RSA and
+  which operator single sign-on needs
   for [`OIDC_ID_TOKEN_ALG=ML-DSA-65`](sso.md#accept-id-tokens-signed-with-ml-dsa-65).
   The step prints `post-quantum key exchange verified on <OpenSSL version>;
   ML-DSA-65 available` when it passes. If you move `DEBIAN_VERSION` or build from your

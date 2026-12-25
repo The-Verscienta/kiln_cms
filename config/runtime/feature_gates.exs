@@ -87,6 +87,25 @@ if config_env() != :test do
     config :kiln_cms, KilnCMS.Provenance, signing_key: {:file, %{"path" => provenance_key_file}}
   end
 
+  # The same for the ML-DSA-65 key that signs manifests beside the RSA one
+  # (#3829): a path, and no inline variable. Unset leaves the generated key
+  # signing. Set, it is the only one that does, readable or not
+  # (`KilnCMS.Provenance.MlDsaKey`).
+  ml_dsa_key_file = "KILN_PROVENANCE_ML_DSA_KEY_FILE" |> System.get_env("") |> String.trim()
+
+  if ml_dsa_key_file != "" do
+    config :kiln_cms, KilnCMS.Provenance,
+      ml_dsa_signing_key: {:file, %{"path" => ml_dsa_key_file}}
+  end
+
+  # Whether a manifest needs both signatures to be `verified` (#3829). Off until
+  # an operator says so: what was fired before there was an ML-DSA-65 key has
+  # one, and would turn `unverifiable` (`mix kiln.provenance.coverage` counts
+  # what has both).
+  with {:ok, both?} <- Env.fetch("KILN_PROVENANCE_REQUIRE_BOTH_SIGNATURES") do
+    config :kiln_cms, KilnCMS.Provenance, require_both_signatures: both?
+  end
+
   # Public halves of keys that no longer sign but must still VERIFY — a
   # comma-separated list of PEM paths. Manifests (#340) and history anchors
   # (#356) record the key_id that signed them, so without this a rotation blinds
