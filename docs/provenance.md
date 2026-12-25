@@ -120,6 +120,7 @@ GET /api/provenance/public-key
       { "key_id": "sha256:…", "status": "active",  "public_key_pem": "…", … },
       { "key_id": "sha256:…", "status": "retired", "public_key_pem": "…", … }
     ],
+    "additional_keys": [],                            ← ML-DSA-65 keys, same entry shape as keys[]
     "revoked": ["sha256:…"]                           ← ids this instance no longer trusts
   }
 ```
@@ -128,9 +129,26 @@ Match a manifest's `signature.key_id` against `keys[]` — that is what keeps
 manifests published before a key rotation verifiable (see
 [Key rotation](#key-rotation)). `revoked` lists the ids of keys the operator
 has revoked, ids only, sorted, and `[]` when there are none. A revoked key is
-never in `keys[]`; a consumer that cached one should stop trusting what it
-signed (see [Revoke a key you no longer trust](#revoke-a-key-you-no-longer-trust)).
+in neither `keys[]` nor `additional_keys[]`; a consumer that cached one should
+stop trusting what it signed (see
+[Revoke a key you no longer trust](#revoke-a-key-you-no-longer-trust)).
 Served with `Cache-Control: public, max-age=300`.
+
+`keys[]` holds RSA keys only, because a tool that loads every entry as an RSA
+key would fail on another kind. `additional_keys[]` lists
+the ML-DSA-65 keys that can verify a manifest's second signature
+([Manifests with two signatures](#manifests-with-two-signatures)). Its entries
+have the same five fields, with `"alg": "ml-dsa-65"`:
+
+```json
+{ "key_id": "sha256:…", "alg": "ml-dsa-65", "status": "active", "public_key_pem": "…", "public_key_b64": "…" }
+```
+
+It is `[]` unless you registered such a key as retired, because Kiln doesn't
+generate one yet. If the stored keys can't be read, the field is **left out**
+and the answer has `Cache-Control: no-store`. A missing field means "ask again
+later"; `[]` means there are none. Don't drop a key you already have because the
+field is missing.
 
 **Is this what was signed?** — the question a reader actually has, answered
 for every published document whether it was signed or not:
@@ -143,6 +161,9 @@ GET /api/provenance/verify/post/my-post?surface=json
     "version": "…", "fired_at": "…", "key_id": "sha256:…",
     "reason": null,                  ← "unknown_key" or "revoked_key" when unverifiable
     "unaltered": true, "authentic": true,
+    "signatures": [                  ← what came of each signature
+      { "alg": "rsa-sha256", "key_id": "sha256:…", "result": "valid" }
+    ],
     "claim": { … }
   }
 ```
@@ -152,8 +173,8 @@ fired**:
 
 | `status` | Meaning |
 |---|---|
-| `verified` | The body hashes to the manifest's hash, and the signature verifies against the key it names |
-| `tampered` | Either check fails against a key this instance holds: the body was changed after it was signed, or the manifest was |
+| `verified` | The body hashes to the manifest's hash, and the signature verifies against the key it names. With two signatures, see [the rules](#manifests-with-two-signatures) |
+| `tampered` | Either check fails against a key this instance holds: the body was changed after it was signed, or the manifest was. Also a manifest whose signatures aren't the ones it says it was made with, or that can't be read as a manifest |
 | `unsigned` | No manifest was stored: fired before 1.7, or while no key resolved. Fire it again to sign it |
 | `unverifiable` | Signed with a key this instance no longer holds, or with one it has revoked; `reason` says which. This is never reported as tampering |
 
@@ -164,10 +185,34 @@ fired**:
 |---|---|---|
 | `unknown_key` | The manifest names a key this instance does not hold | Register the key's public half as retired ([Key rotation](#key-rotation)) |
 | `revoked_key` | The manifest names a key the operator revoked | Re-fire the document to sign it with the current key ([Revoke a key you no longer trust](#revoke-a-key-you-no-longer-trust)) |
-| `null` | Any other status, or a key that could not be resolved for another reason | — |
+| `null` | Any other status, or a key that could not be resolved for another reason | If a signature's `result` is `key_unavailable`, ask again later |
 
-`reason` is an additive field: `status` keeps its four values, so a client
-that reads only `status` is unaffected.
+With a revoked key and an unknown one, `reason` is `revoked_key`.
+
+`signatures` has one entry for each signature, with its algorithm, the key it
+names and a `result`. It is `[]` when the artifact is `unsigned` or its manifest
+can't be read:
+
+| `result` | Meaning |
+|---|---|
+| `valid` | It verifies against the key it names |
+| `invalid` | It fails against a key this instance holds |
+| `missing` | `signed_with` names it, and the manifest doesn't carry it |
+| `unexpected` | The manifest carries it, and `signed_with` doesn't name it |
+| `key_mismatch` | The manifest carries it under another key id than `signed_with` gives |
+| `unknown_key` | This instance doesn't hold the key |
+| `revoked_key` | The operator revoked the key |
+| `key_unavailable` | The stored ML-DSA-65 keys can't be read just now, so whether this instance holds the key isn't known |
+| `not_checked` | This release doesn't know the algorithm, or this server can't check it |
+
+`missing`, `unexpected`, `key_mismatch` and `key_unavailable` appear only for a
+manifest with `signed_with`.
+
+`reason` and `signatures` are additive fields: `status` keeps its four values,
+so a client that reads only `status` is unaffected. `key_id` is always the RSA
+key's. `authentic` can be `null` beside a `tampered` status: the body was
+changed, and the signatures alone don't settle anything. An answer in which a
+`result` is `key_unavailable` has `Cache-Control: no-store`.
 
 Anonymous, `Cache-Control: public, max-age=60`, and covered by the 1.0 API
 contract ([overlay-contract.md](overlay-contract.md)).
@@ -177,7 +222,11 @@ manifest from the live body and so cannot report tampering:
 
 ```
 GET /api/provenance/post/my-post/verify
-→ { "verified": true, "unaltered": true, "authentic": true, "claim": { … } }
+→ {
+    "verified": true, "unaltered": true, "authentic": true, "key_id": "sha256:…",
+    "signatures": [ { "alg": "rsa-sha256", "key_id": "sha256:…", "result": "valid" } ],
+    "claim": { … }
+  }
 ```
 
 **When no signing key resolves**, the endpoints that need one (the public
@@ -198,6 +247,78 @@ cause on each node: `Provenance endpoint answered 503, signing key
 unavailable: …`. The `…/verify/:type/:slug` status endpoint never answers
 `503`; it reports `unsigned` or `unverifiable` instead.
 
+## Manifests with two signatures
+
+RSA signatures could be forged by a large enough quantum computer, and a
+manifest is meant to be checked for years. So a manifest can also carry an
+ML-DSA-65 signature (FIPS 204), which is designed to withstand one.
+
+**Kiln doesn't make such manifests yet.** This release can store, publish and
+verify with ML-DSA-65 keys. Nothing generates one or signs with one, so every
+manifest your instance makes still has one RSA signature, in the shape shown
+[above](#using-it). What follows is for reading manifests, and for anyone
+writing a verifier now ([#3829](https://github.com/The-Verscienta/kiln_cms/issues/3829)).
+
+### The two shapes
+
+- **One signature.** `signature` holds an RSA signature, and there is no
+  `signed_with`. Every manifest made so far has this shape.
+- **Every signature named.** The top-level `signed_with` lists each signature
+  the manifest was made with. `signature` is still the RSA one, and any others
+  are inside it, in `additional`:
+
+```json
+{
+  "kiln_provenance": "1.0",
+  "artifact": { … },
+  "claim": { … },
+  "signed_with": [
+    { "alg": "rsa-sha256", "key_id": "sha256:…" },
+    { "alg": "ml-dsa-65", "key_id": "sha256:…" }
+  ],
+  "signature": {
+    "alg": "rsa-sha256", "key_id": "sha256:…", "value": "…base64…",
+    "additional": [
+      { "alg": "ml-dsa-65", "key_id": "sha256:…", "value": "…base64…" }
+    ]
+  }
+}
+```
+
+Both signatures cover the same bytes: the whole manifest without `signature`.
+That includes `signed_with`, so a signature that was removed, added or put under
+another key id is noticed. A verifier that knows only the first shape still
+works, because the RSA signature is where it always was.
+
+### How the verdict is reached
+
+A manifest without `signed_with` is judged on its RSA signature alone, as it
+always was. Otherwise every signature is checked first, and then the first rule
+that fits decides:
+
+1. **`tampered`** if the body's hash differs, if any signature is `invalid`,
+   `missing`, `unexpected` or `key_mismatch`, or if the manifest is malformed.
+   Malformed includes a `signed_with` that doesn't name `rsa-sha256`, names an
+   algorithm twice or isn't a list of `alg` and `key_id` pairs, and `additional`
+   signatures with no `signed_with`.
+2. **`verified`** if the ML-DSA-65 signature is `valid`, whatever became of the
+   RSA key. Also if the RSA signature is `valid` and `signed_with` names no
+   ML-DSA-65 signature, or this server can't check one (`not_checked`).
+3. **`unverifiable`** otherwise. A `valid` RSA signature beside an ML-DSA-65 one
+   whose key is `unknown_key`, `revoked_key` or `key_unavailable` ends up here.
+
+An algorithm this release doesn't know, named in `signed_with`, is reported
+`not_checked` and never decides.
+
+### What a second signature does not protect against yet
+
+Someone who can forge RSA signatures can leave `signed_with` out and sign with
+RSA alone. That manifest is `verified`, as every manifest made before
+`signed_with` existed has to be. Revoking the RSA key closes the gap for that key
+only, because Kiln needs another RSA key to go on signing. The second signature
+protects against a broken RSA only once a rule says since when no key signs
+alone, and there is no such rule yet.
+
 ## Verifying independently
 
 A consumer (browser, edge cache, air-gapped mirror — see #341/#353) with a copy
@@ -211,9 +332,25 @@ of the artifact bytes verifies without trusting our server:
    `key_id` the manifest names → **authentic**. A `key_id` listed in the public
    key's `revoked` array is not to be trusted, whatever a copy of the key you
    kept says.
+3. If the manifest has `signed_with`, check it against the signatures it
+   carries: `signature` and each entry of `signature.additional`. Every entry of
+   `signed_with` whose algorithm you know needs a signature with that `alg` and
+   `key_id`, and no signature may be there that `signed_with` doesn't name. Then verify the ML-DSA-65 one
+   over the same bytes as in step 2, with the empty context string, against the
+   key in `additional_keys[]`.
 
-Both passing proves the content is exactly what we signed, at the stated version,
-with the stated AI disclosure.
+If you write your own verifier, two rules keep it working with later releases:
+
+- **Ignore fields you don't know, but keep them in what you verify.** Remove
+  only `signature` from the manifest you received. Don't rebuild it from the
+  fields you know: the signature covers the others too, and would fail.
+- **Don't fail on an algorithm you don't know** when `signed_with` names it.
+  Don't count it as a valid signature either.
+
+When every check passes, the content is exactly what we signed, at the stated
+version, with the stated AI disclosure. A manifest with an RSA signature alone proves as
+much as RSA does
+([the limit](#what-a-second-signature-does-not-protect-against-yet)).
 
 ## Key rotation
 
@@ -266,6 +403,13 @@ the better habit. Get the public half of a key you still hold with:
 openssl rsa -in provenance.pem -pubout -out provenance.pub.pem
 ```
 
+**ML-DSA-65 public keys are accepted too,** in both lists, as a
+`BEGIN PUBLIC KEY` PEM. They are published in `additional_keys[]` with the
+status `retired`, and verify a manifest's second signature only: history
+anchors, checkpoints and version signatures are RSA. Your own instance has no
+such key to retire yet. The other ML-DSA sizes (44 and 87) are not accepted. A
+release older than this one logs a warning for the entry and skips it.
+
 An entry that can't be read is logged and skipped, so one bad path can't take
 down verification for the keys that do resolve. A `key_id` matching nothing is
 reported as *unverifiable* — never as a failed signature: not holding a key
@@ -281,20 +425,22 @@ verify. Revoking a key by its id stops that. A revoked key:
 
 - **verifies nothing.** A manifest it signed reads `unverifiable` with
   `"reason": "revoked_key"`, never `verified`.
-- **is never published.** It is left out of `keys[]` on
+- **is never published.** It is left out of `keys[]` and `additional_keys[]` on
   `/api/provenance/public-key`, and its id is listed in `revoked` instead.
 - **never signs.** If it is the active key, nothing is signed until a new key
   is mounted.
 
 That holds however the key is registered: a retired key file, the key
 `/setup` generated (which is otherwise trusted as retired once a mounted key
-replaces it), or the mounted key itself. You need to be able to change the
+replaces it), or the mounted key itself. It holds for ML-DSA-65 keys as well: a
+manifest with two signatures whose ML-DSA-65 key is revoked reads
+`unverifiable`, even if its RSA signature is valid. You need to be able to change the
 deployment's environment and restart it. Nothing in the console revokes a key.
 
 1. **Find the key's id.** An id is `sha256:` and 64 hex digits. Look it up
    in one of these places:
-   - `keys[].key_id` on `GET /api/provenance/public-key`, or
-     `signature.key_id` in a manifest the key signed.
+   - `keys[].key_id` on `GET /api/provenance/public-key` (`additional_keys[]`
+     for an ML-DSA-65 key), or `signature.key_id` in a manifest the key signed.
    - For the key `/setup` generated, run `SELECT key_id FROM provenance_settings;`.
    - From the key's public half:
      `openssl pkey -pubin -in old.pub.pem -outform DER | openssl dgst -sha256`
@@ -336,6 +482,7 @@ deployment's environment and restart it. Nothing in the console revokes a key.
      "keys": [
        { "key_id": "sha256:b2d8…", "alg": "rsa-sha256", "status": "active", "public_key_pem": "…", "public_key_b64": "…" }
      ],
+     "additional_keys": [],
      "revoked": ["sha256:4f1c…"]
    }
    ```
@@ -393,11 +540,13 @@ retired. So keep the id listed for as long as anything it signed may exist:
   needs the same variable.
 
 A revoked id that names none of the instance's keys (not the active key, a
-retired one, or the generated one) logs a warning at each boot:
+retired one, the generated one, or an ML-DSA-65 one) logs a warning at each boot:
 `The revoked provenance key id sha256:… names none of this instance's keys.
 Unless it is a key you have since unmounted, check it for a typo
 (KILN_PROVENANCE_REVOKED_KEY_IDS or :revoked_key_ids).` After you unmount a
-revoked key, that warning is expected. Leave the id listed.
+revoked key, that warning is expected. Leave the id listed. If a node can't
+read the stored ML-DSA-65 keys at boot, the warning says so, because the id may
+be one of theirs.
 
 ### Caches keep answering for a while
 
@@ -502,17 +651,33 @@ mix kiln.provenance.coverage
 It is also emitted every five minutes as `kiln_cms.provenance.coverage.share`
 (with `.verifiable` and `.total`) telemetry, and exported with the other
 metrics when `KILN_METRICS_ENABLED` is on. A manifest whose key this instance
-no longer holds, or has revoked, counts as signed but not verifiable.
+no longer holds, or has revoked, counts as signed but not verifiable. One with
+two signatures is judged by [the same rules](#how-the-verdict-is-reached) as its
+verdict. No signature is checked for this count, only which keys are named.
+
+The key ids are stored beside each manifest when it is fired
+(`published_artifacts.manifest_key_ids`). Artifacts fired before that column
+existed are counted from their manifest, so there is nothing to re-fire. After a
+rollback, the older release replaces manifests without updating the ids. Once
+you upgrade again, those artifacts are counted by their earlier keys until they
+are next fired. Verdicts are not affected.
 
 - `KilnCMS.Provenance` — config + manifest build/verify.
 - `KilnCMS.Provenance.Canonical` — deterministic JSON + SHA-256 digest.
 - `KilnCMS.Provenance.Signer` — RSA sign/verify + public-key info via `KilnCMS.Keys`.
+- `KilnCMS.Provenance.Verdict` — what a manifest's signatures add up to.
 - `KilnCMS.Provenance.KeyRegistry` — resolves which key verifies a given `key_id`.
+- `KilnCMS.Provenance.SigningKey` — the stored ML-DSA-65 keys. The table is empty
+  until a later release generates one.
+- `KilnCMS.Provenance.StoredKeys` — checks each stored key before anything trusts it.
 - `KilnCMSWeb.ProvenanceController` — the public endpoints.
 
 ## Scope & Phase 2
 
 Multi-key verification shipped (see [Key rotation](#key-rotation)). Still open:
 
+- **Signing with ML-DSA-65.** Verification is in place; generating a key, signing
+  with it and rotating it are not
+  ([#3829](https://github.com/The-Verscienta/kiln_cms/issues/3829)).
 - **Signer identity** is a configured string. Tying it to the authenticated
   publisher (per-user keys) is future work.

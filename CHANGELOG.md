@@ -165,6 +165,9 @@ Every summary line below that was shortened links to its own entry there.
 - **Groundwork for file uploads on forms: private storage for a file attached to an entry, deleted with its entry.**
   Only site admins can download it. Forms can't take files yet. One migration, which only adds a table.
   ([#2263](https://github.com/The-Verscienta/kiln_cms/issues/2263) · [long form](docs/changelog/unreleased.md#form-entry-files))
+- **Groundwork for post-quantum content signatures: Kiln can store, publish and check ML-DSA-65 signing keys. Nothing signs with one yet, so manifests don't change.**
+  New in the API: `additional_keys` on `/api/provenance/public-key`, and `signatures`, the outcome of each signature, on both verify endpoints. One expand-only migration.
+  ([#3829](https://github.com/The-Verscienta/kiln_cms/issues/3829) · [long form](docs/changelog/unreleased.md#ml-dsa-content-signing-keys))
 
 ### Changed
 

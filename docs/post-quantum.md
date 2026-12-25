@@ -244,10 +244,14 @@ Postgres, the mail relays, backup destinations on S3, WebDAV or SFTP, and
 webhooks ([the links it leaves on the default](security-posture.md#require-post-quantum-key-exchange)).
 It is not a compliance guarantee.
 
-- **It is about key exchange, not signatures.** The one post-quantum signature
-  Kiln checks today is the operator's single sign-on ID token, and only if you
-  [turn it on](#single-sign-on-signatures). It is ML-DSA-65 alone, not paired
-  with a classical signature.
+- **It is about key exchange, not signatures.** Kiln makes no post-quantum
+  signature yet, and checks two kinds:
+  - The operator's single sign-on ID token, only if you
+    [turn it on](#single-sign-on-signatures). It is ML-DSA-65 alone, not paired
+    with a classical signature.
+  - The ML-DSA-65 signature a provenance manifest can carry beside its RSA one.
+    No manifest has one yet, so published content still rests on RSA
+    ([provenance.md](provenance.md#manifests-with-two-signatures)).
 - **HIPAA's Security Rule doesn't require post-quantum cryptography.**
   Transmission security (§164.312(e)) and encryption are judged as
   reasonable and appropriate against current guidance. HHS's proposed
