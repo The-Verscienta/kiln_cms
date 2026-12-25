@@ -34,21 +34,12 @@ defmodule KilnCMS.TriggeredAtomColumnsTest do
     KilnCMS.Security
   ]
 
-  # Still plain `:atom`, to be converted by the two parts of #3508 that follow.
-  # This list only shrinks: a new column belongs in `KnownAtom`, not here.
+  # Still plain `:atom`, to be converted by the last part of #3508. This list
+  # only shrinks: a new column belongs in `KnownAtom`, not here.
   #
-  #   * `:part_c` — each needs its readers audited first (a deny-list reads an
-  #     unknown value as "not that one"), and some are public API enums.
   #   * `:part_d` — grants authority or visibility: each needs the proof that
   #     an unknown value grants nothing.
   @exceptions %{
-    "KilnCMS.Accounts.IdempotentRequest.status" => :part_c,
-    "KilnCMS.Billing.WebhookEvent.provider" => :part_c,
-    "KilnCMS.Billing.WebhookEvent.status" => :part_c,
-    "KilnCMS.CMS.ContentRelease.state" => :part_c,
-    "KilnCMS.CMS.Entry.expiry_action" => :part_c,
-    "KilnCMS.CMS.Page.expiry_action" => :part_c,
-    "KilnCMS.CMS.Post.expiry_action" => :part_c,
     "KilnCMS.Accounts.Invitation.role" => :part_d,
     "KilnCMS.Accounts.OrgMembership.audiences" => :part_d,
     "KilnCMS.Accounts.OrgMembership.granted_role" => :part_d,
@@ -117,7 +108,7 @@ defmodule KilnCMS.TriggeredAtomColumnsTest do
   end
 
   test "an exception says which part of #3508 converts it" do
-    assert Enum.all?(Map.values(@exceptions), &(&1 in [:part_c, :part_d]))
+    assert Enum.all?(Map.values(@exceptions), &(&1 == :part_d))
   end
 
   defmodule Fixture do

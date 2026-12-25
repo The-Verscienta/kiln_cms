@@ -1,6 +1,6 @@
 defmodule KilnCMS.Security.Changes.RecordWebhookEndpointChange do
   @moduledoc """
-  The `:webhook_endpoint_changed` audit event (#3800, #4031): who decided where
+  The `:webhook_endpoint_changed` audit event (#3800, #4031, #4042): who decided where
   the site's content is sent, and which of it. Built on
   `KilnCMS.Security.Changes.Record`, in the transaction, so the event commits
   or rolls back with the endpoint.
@@ -29,11 +29,14 @@ defmodule KilnCMS.Security.Changes.RecordWebhookEndpointChange do
       now and did not before, names comma-joined
       (`KilnCMS.Security.Changes.RecordAudienceChange.join/1`). An endpoint
       that is off receives none, so switching one on names those it already
-      had, and so does another URL. Left out when there are none.
+      had, and so does another URL. Left out when there are none;
+    * `form_events` - on the same terms, the events carrying what visitors
+      typed into a form (`KilnCMS.CMS.WebhookEndpoint.carries_submissions?/1`):
+      `form.submitted`.
 
   Only what the write itself changed counts. An admin's page may have been read
   before the pipeline switched the endpoint off: saving another field there
-  does not say the admin did. Such a save may name unpublished events the
+  does not say the admin did. Such a save may name events the
   endpoint, being off, does not receive until it is switched on.
   """
   use Ash.Resource.Change
@@ -83,7 +86,7 @@ defmodule KilnCMS.Security.Changes.RecordWebhookEndpointChange do
   end
 
   defp metadata(:create, _before, endpoint),
-    do: %{"change" => "created", "unpublished_events" => draft_names(endpoint, [])}
+    do: Map.put(sensitive_events(endpoint, nil), "change", "created")
 
   defp metadata(:destroy, _before, _endpoint), do: %{"change" => "removed"}
 
@@ -93,24 +96,33 @@ defmodule KilnCMS.Security.Changes.RecordWebhookEndpointChange do
     new = events(endpoint)
     repointed? = before.url != endpoint.url
 
-    %{
+    endpoint
+    |> sensitive_events(if(repointed?, do: nil, else: before))
+    |> Map.merge(%{
       "change" => if(repointed?, do: "repointed", else: "updated"),
       "added" => if(old != new, do: length(new -- old)),
       "removed" => if(old != new, do: length(old -- new)),
-      "enabled" => if(before.active != endpoint.active, do: endpoint.active == true),
-      "unpublished_events" => draft_names(endpoint, if(repointed?, do: [], else: drafts(before)))
+      "enabled" => if(before.active != endpoint.active, do: endpoint.active == true)
+    })
+  end
+
+  # The events worth naming that `endpoint`'s URL receives now and did not
+  # `before` (nil: it received nothing from this endpoint).
+  defp sensitive_events(endpoint, before) do
+    gained = received(endpoint) -- received(before)
+
+    %{
+      "unpublished_events" => names(gained, &WebhookEndpoint.carries_drafts?/1),
+      "form_events" => names(gained, &WebhookEndpoint.carries_submissions?/1)
     }
   end
 
-  defp draft_names(endpoint, received_before) do
-    RecordAudienceChange.join(drafts(endpoint) -- received_before)
-  end
+  defp names(events, carries?),
+    do: events |> Enum.filter(carries?) |> RecordAudienceChange.join()
 
-  # The events carrying unpublished content that `endpoint` receives as it is.
-  defp drafts(%{active: true} = endpoint),
-    do: endpoint |> events() |> Enum.filter(&WebhookEndpoint.carries_drafts?/1)
-
-  defp drafts(_inactive), do: []
+  # The events an endpoint receives as it is.
+  defp received(%{active: true} = endpoint), do: events(endpoint)
+  defp received(_inactive_or_nil), do: []
 
   # Sorted and without repeats, so two lists are equal when the sets are.
   defp events(endpoint), do: endpoint.events |> List.wrap() |> Enum.uniq() |> Enum.sort()

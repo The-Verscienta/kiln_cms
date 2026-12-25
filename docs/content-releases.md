@@ -440,6 +440,17 @@ aborted: ..." at `error`. `release.failed` is sent once in both cases. If you
 alert on those error lines, an abandon is now visible only in the info log and
 in the release's own history.
 
+### A release in a state from a newer version
+
+After Kiln itself is rolled back to an older version, a release can be in a
+state that version doesn't know (#3508). It is listed under **Planned** with the
+stored name as its state. Nothing ships it, rolls it back, archives or deletes
+it, its items can't be changed, and they still hold their records. Going back to
+the newer version of Kiln is the way out. A go-live or rollback that was under
+way may still need an admin there to
+[release the stuck claim](#a-stuck-claim), because its job gives up after ten
+minutes.
+
 ## Preview as of a release
 
 `/preview/release/:token` renders the site as the release would leave it: each

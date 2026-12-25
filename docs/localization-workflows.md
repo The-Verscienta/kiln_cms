@@ -276,7 +276,10 @@ thin plugin on top of this seam rather than a second content pipeline.
 On `/editor/translations`: pick a **Target locale**, tick the rows to send, and
 **Export N selected** downloads one XLIFF document with a `<file>` per record.
 A row with no default-locale source has its checkbox disabled ("No en source
-to translate from", naming your default locale). Upload the
+to translate from", naming your default locale). Each download is in the site's
+**Security log** as **Translation file exported**, with who took it, how many
+items and the target language, since the file can hold unpublished text
+([The security log](security-events.md#what-is-recorded)). Upload the
 returned file with **Import XLIFF** and it is applied to the target-locale
 draft — created through the same one-click path if it does not exist yet.
 

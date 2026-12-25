@@ -1042,6 +1042,8 @@ are easy to miss because nothing visible waits on them:
   ([Media pipeline](media-pipeline.md#after-a-storage-outage)), and the hourly
   reaper that removes [held uploads that can't be
   stripped](media-pipeline.md#a-held-upload-whose-strip-ran-out-of-attempts).
+  Also the job that deletes the files of deleted form entries: without the
+  queue those files are never deleted. (Forms can't take files yet.)
   Without it their jobs wait for ever, and such an item stays without them until
   you [ask by hand](media-pipeline.md#process-media-again-by-hand).
 

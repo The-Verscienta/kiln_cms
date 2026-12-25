@@ -36,9 +36,10 @@ defmodule KilnCMSWeb.BillingWebhookController do
   | duplicate of a `:processed`/`:ignored` or live `:processing` event | 200 | we already have it; anything else makes the provider retry work we've done |
   | duplicate of a `:received`/`:failed` (or stale `:processing`) event | 200 | acked **after** re-enqueueing its job (the job is unique, so a pending one is not doubled) |
   | duplicate whose row cannot be read or re-enqueued | 500 | the provider must retry |
+  | duplicate whose status this release does not know (#3508) | 500 | it may not be settled; the provider must retry |
   | unhandled event type | 200 | success from the provider's view; no row written |
   | recorded and enqueued | 200 | |
-  | record/enqueue failure | 500 | we have *not* durably accepted it, so the provider must retry. The only 5xx |
+  | record/enqueue failure | 500 | we have *not* durably accepted it, so the provider must retry |
 
   Recording and enqueueing are one transaction (`WebhookEvent`'s `:receive`), so a
   failed enqueue leaves no row and the redelivery starts clean. A crash **after**
@@ -128,10 +129,18 @@ defmodule KilnCMSWeb.BillingWebhookController do
     # actor.
     case Billing.webhook_event_by_event_id(id, authorize?: false, not_found_error?: false) do
       {:ok, %WebhookEvent{} = row} ->
-        if WebhookEvent.redeliverable?(row) do
-          enqueue(conn, row)
-        else
-          send_resp(conn, :ok, "")
+        cond do
+          WebhookEvent.held?(row) ->
+            # Not known to be settled, so not acked: the provider tries again,
+            # and a release that knows the value can answer (#3508).
+            Logger.error("billing webhook: event #{id} is in a state this release does not know")
+            send_resp(conn, :internal_server_error, "")
+
+          WebhookEvent.redeliverable?(row) ->
+            enqueue(conn, row)
+
+          true ->
+            send_resp(conn, :ok, "")
         end
 
       _missing_or_error ->

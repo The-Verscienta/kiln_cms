@@ -113,6 +113,19 @@ defmodule KilnCMS.Accounts.SiteSsoInvitationTest do
     |> Enum.filter(&(&1.type == type))
   end
 
+  test "the custom role the invitation names is in the site's log (#4042)",
+       %{org: org, domain: domain, platform_admin: platform_admin} do
+    role = Accounts.create_role!(%{name: "Desk", org_id: org.id}, actor: platform_admin)
+    email = "desk@#{domain}"
+    invitation!(org, email, platform_admin, %{role_id: role.id})
+
+    assert {:ok, user} = Admission.admit(org.id, claims(email))
+
+    assert [event] = events(org, platform_admin, :member_custom_role_changed)
+    assert event.target_id == user.id
+    assert event.metadata == %{"change" => "assigned", "role_id" => role.id}
+  end
+
   describe "under invite-only" do
     setup do
       invite_only!()

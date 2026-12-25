@@ -333,13 +333,8 @@ defmodule KilnCMS.UnknownTriggeredValuesTest do
       assert read!(SiteBranding, row).theme == %UnknownAtom{value: unknown()}
       assert KilnCMS.Branding.for_org(org_id()).theme == :standard
 
-      opts = [tenant: org_id(), authorize?: false]
-
-      # The trigger's read and its action, without its policy check: the
-      # resource's own write policy refuses the trigger's update today,
-      # whatever the theme.
-      assert [due] = Ash.read!(SiteBranding, [action: :with_app_icon] ++ opts)
-      assert CMS.reverify_site_branding_app_icon!(due, opts).app_icon_verify_failures == 1
+      run!(SiteBranding, :reverify_app_icon)
+      assert read!(SiteBranding, row).app_icon_verify_failures == 1
       assert stored("site_branding", row, "theme") == unknown()
     end
   end
@@ -448,7 +443,7 @@ defmodule KilnCMS.UnknownTriggeredValuesTest do
       do: perform_job(Federation.DeliveryWorker, %{delivery_id: row.id, org_id: org_id()})
 
     for column <- ~w(activity_type state) do
-      test "#{column} loads, and neither the prune nor a delete fails on it" do
+      test "#{column} loads, and the prune still deletes an aged row" do
         column = unquote(column)
         aged = federation!(%{inserted_at: ago(4000)}) |> set!("federation_deliveries", column)
         recent = federation!() |> set!("federation_deliveries", column)
@@ -457,15 +452,8 @@ defmodule KilnCMS.UnknownTriggeredValuesTest do
                  %UnknownAtom{value: unknown()}
 
         run!(Federation.Delivery, :prune_deliveries)
+        refute exists?("federation_deliveries", aged)
         assert exists?("federation_deliveries", recent)
-
-        # The trigger's own destroy, on the row its worker would load: the
-        # resource's policies don't admit the trigger yet, so the run above
-        # selects no row, whatever its state.
-        assert :ok =
-                 Federation.Delivery
-                 |> read!(aged)
-                 |> Ash.destroy(authorize?: false, tenant: org_id())
       end
     end
 

@@ -201,7 +201,8 @@ Adding an endpoint, changing its URL, switching it on or off, changing its
 events and deleting it are each recorded in the site's **Security log**
 (`/editor/security-log`) as **Webhook endpoint changed**, with who did it and
 the endpoint's id, never the URL. When its URL starts receiving events that
-carry unpublished content, the entry names them
+carry unpublished content, or `form.submitted`, which carries what visitors
+typed into a form, the entry names them
 ([The security log](security-events.md#what-is-recorded)). Kiln switching an
 endpoint off after repeated failures ([Auto-disable](#auto-disable)) is not
 recorded there.

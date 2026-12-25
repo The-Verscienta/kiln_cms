@@ -448,7 +448,8 @@ decisions, and the reason beside each:
   sub-fields and `fields` the rest. An item naming a type the site no longer
   defines is `nil`, so it drops out, as any value that does not fit does. The
   nesting cap is `FieldDefinition.max_flexible_depth/0`, not the group cap.
-  Both `settings` and `fields` carry `GraphqlLimits.list_complexity/3`.
+  Both `settings` and `fields` are priced as lists of five rows
+  (`GraphqlLimits.custom_values_complexity/3`).
 - **Schema export: the union is a def, the field carries a `$ref`.** Each
   field's items become `flex_<type>_<field>` (a `oneOf` over `flex_*` member
   defs, one per item type, discriminated by `_type`), not an inline union per
@@ -482,11 +483,30 @@ decisions, and the reason beside each:
 now a `$ref` to the union: a validating consumer is stricter (closed members,
 `_type` required). There is no migration.
 
-**Left open.** `fields(names:)` prices every name at the whole selection, so the
-generated fragment is over the default `max_complexity` of 200 with or without
-flexible items (one `multiple` string field: 631; with a flexible field: 1241).
-That predates this PR and is a follow-up, so no test asserts the fragment's
-complexity.
+**Closed later: the fragment's cost (#3346).** `fields(names:)` priced every
+name at the whole selection, so no generated fragment with a list, group or
+flexible field ran under the complexity cap of 200 (one `multiple` string field:
+631; with a flexible field: 1241). The cap stays at 200. What changed:
+
+- **A value is priced at its dearest type, not at all of them.** A value has one
+  object type, so `GraphqlLimits` counts what every value selects plus the most
+  expensive `... on X`. That never undercuts what the selection resolves for a
+  value, and never exceeds the old price. It does not look a name's kind up:
+  that would read the definitions before the document is accepted and show a
+  stranger the kind of a private field.
+- **The fragment reads each field in its own call.** The price cannot tell which
+  name has which kind, so a string list sharing a call with a flexible field
+  costs as much as it: the mix below would cost 349 for its three such fields in
+  one call, and costs 141 in three.
+  `<Type>CustomFields` therefore has a property per field, not one `fields`.
+- **The fragment selects only the kinds a field holds**, from annotations on the
+  `graphql: true` export (`x-kiln-graphql-item-kind`, `-sub-kinds`,
+  `-setting-kinds`). A value of a kind it does not select has a `__typename` and
+  a `name` alone, and the Swift and Kotlin models decode it as unknown, so a
+  sub-field added later does not break a shipped app.
+- **The mix that fits is stated and tested**: ten scalars, a string list, a
+  group and a flexible field with settings, for one record (151). A larger type splits the
+  query (`docs/headless-graphql-api.md`).
 
 ## What was rejected
 

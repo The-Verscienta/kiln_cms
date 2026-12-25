@@ -34,7 +34,8 @@ defmodule KilnCMSWeb.SurfaceTest do
     /editor/experiments
     /editor/experiments/:id
     /editor/federation /editor/feeds /editor/fields /editor/fields/export.json /editor/fields/sync /editor/forms
-    /editor/forms/:id /editor/forms/:id/entries/export.csv /editor/forms/settings
+    /editor/forms/:id /editor/forms/:id/entries/:entry_id/files/:file_id
+    /editor/forms/:id/entries/export.csv /editor/forms/settings
     /editor/funnels /editor/funnels/:id /editor/governance /editor/governance/:type/:id
     /editor/governance/:type/:id/export.csv /editor/governance/:type/:id/export.json
     /editor/governance/health.csv /editor/human-verification /editor/inbox /editor/instance-security-log

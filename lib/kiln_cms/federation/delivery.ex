@@ -45,6 +45,10 @@ defmodule KilnCMS.Federation.Delivery do
         list_tenants KilnCMS.Accounts.ListOrgIds
         where expr(inserted_at <= ago(^@retention_days, :day))
         worker_read_action :read
+        # One job per row on the shared `:default` queue. Last in line there, so
+        # a large backlog (the first prune that ever ran, #4057) holds up
+        # nothing else, security alerts included.
+        worker_priority 9
         worker_module_name KilnCMS.Federation.Delivery.Workers.PruneDeliveries
         scheduler_module_name KilnCMS.Federation.Delivery.Schedulers.PruneDeliveries
       end
@@ -71,6 +75,11 @@ defmodule KilnCMS.Federation.Delivery do
   # those: pruning the ledger is the scheduled trigger's job, and a system
   # actor cannot delete a row that records whether a POST went out.
   policies do
+    # The prune trigger runs as a system job. Above the policies it has to skip.
+    bypass AshOban.Checks.AshObanInteraction do
+      authorize_if always()
+    end
+
     policy action_type(:read) do
       authorize_if KilnCMS.CMS.Checks.OrgEditor
       authorize_if {KilnCMS.Checks.SystemActor, subsystem: :federation}

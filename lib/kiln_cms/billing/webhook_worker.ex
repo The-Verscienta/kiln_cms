@@ -63,6 +63,7 @@ defmodule KilnCMS.Billing.WebhookWorker do
 
   alias KilnCMS.Billing
   alias KilnCMS.Billing.Subscriptions
+  alias KilnCMS.Billing.WebhookEvent
 
   # Generous for one event (a provider call or two at 15 s each, plus a
   # transaction) yet far below `WebhookEvent.reclaim_after_ms/0` (10 min).
@@ -105,7 +106,7 @@ defmodule KilnCMS.Billing.WebhookWorker do
         {:cancel, :event_gone}
 
       {:ok, event} ->
-        claim_and_process(event)
+        if WebhookEvent.held?(event), do: hold(event), else: claim_and_process(event)
 
       {:error, reason} ->
         {:error, reason}
@@ -114,6 +115,17 @@ defmodule KilnCMS.Billing.WebhookWorker do
 
   @impl Oban.Worker
   def backoff(%Oban.Job{attempt: attempt}), do: KilnCMS.Mail.backoff_seconds(attempt)
+
+  # A status or provider a newer release wrote (#3508). Nothing is claimed or
+  # applied: the payload may not mean here what it means there. An error, not a
+  # cancel, so a node that knows the value can take one of the later attempts.
+  defp hold(event) do
+    message =
+      "status #{event.status} or provider #{event.provider} is not known to this release"
+
+    Logger.error("billing webhook #{event.provider_event_id}: not applied, #{message}")
+    {:error, message}
+  end
 
   defp claim_and_process(event) do
     case Billing.claim_webhook_event(event, actor: Billing.system()) do

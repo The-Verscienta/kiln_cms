@@ -388,14 +388,24 @@ defmodule KilnCMS.DocumentProcessor do
   `{:error, :unavailable}` when no capable qpdf is installed. Callers must
   treat that as a failed upload, not as "store it as it came" — see the
   moduledoc.
+
+  ## Options
+
+    * `:strict` (default `false`) - for a file from a stranger (part of
+      #2263). Refuses what an editor's upload is let through with: a PDF that is
+      encrypted although it opens without a password (one that restricts
+      printing or changes) is `{:error, :restricted}`, since a malware scanner
+      may not be able to look inside; one that needs a password is
+      `{:error, :encrypted}`; and one whose per-object metadata could not be
+      read, and so not removed, is `{:error, :strip_failed}`.
   """
   # `path` is a LiveView upload's own server-generated temp file, and the
   # destination is one we generate — same false positive as `validate_upload/1`.
   # sobelow_skip ["Traversal.FileModule"]
-  @spec strip_metadata(Path.t()) :: {:ok, Path.t()} | {:error, term()}
-  def strip_metadata(path) when is_binary(path) do
+  @spec strip_metadata(Path.t(), strict: boolean()) :: {:ok, Path.t()} | {:error, term()}
+  def strip_metadata(path, opts \\ []) when is_binary(path) do
     if available?() do
-      run_qpdf(path)
+      run_qpdf(path, Keyword.get(opts, :strict, false))
     else
       {:error, :unavailable}
     end
@@ -405,14 +415,34 @@ defmodule KilnCMS.DocumentProcessor do
   # temp dir — the traversal warning on the `File.rm` below is the same false
   # positive the rest of the media pipeline carries.
   # sobelow_skip ["Traversal.FileModule"]
-  defp run_qpdf(path) do
+  defp run_qpdf(path, strict?) do
     out = Path.join(System.tmp_dir!(), "#{Ecto.UUID.generate()}-stripped.pdf")
-    strip_to(path, out)
+
+    case {object_prune_args(path), strict?} do
+      {{:error, reason}, true} ->
+        {:error, reason}
+
+      {{:ok, %{encrypted?: true, update_path: update_path}}, true} ->
+        if update_path, do: File.rm(update_path)
+        {:error, :restricted}
+
+      # The document-level strip still runs, which is strictly better than
+      # refusing an upload because a metadata *extra* could not be read.
+      {{:error, _reason}, false} ->
+        strip_to(path, out, nil)
+
+      {{:ok, %{update_path: update_path}}, _strict?} ->
+        strip_to(path, out, update_path)
+    end
+  rescue
+    error ->
+      Logger.warning("DocumentProcessor.strip_metadata failed for #{path}: #{inspect(error)}")
+      {:error, :strip_failed}
   end
 
   # sobelow_skip ["Traversal.FileModule"]
-  defp strip_to(path, out) do
-    {update_args, update_path} = object_prune_args(path)
+  defp strip_to(path, out, update_path) do
+    update_args = if update_path, do: ["--update-from-json=" <> update_path], else: []
 
     try do
       case qpdf(base_args() ++ update_args ++ [path, out]) do
@@ -462,10 +492,10 @@ defmodule KilnCMS.DocumentProcessor do
   defp base_args,
     do: ["--remove-info", "--remove-metadata", "--decode-level=none"]
 
-  # The per-object half (#918). Returns `{args, temp_path_to_clean_up}`, and
-  # `{[], nil}` whenever there is nothing to prune — in which case the
-  # document-level strip still runs, which is strictly better than refusing an
-  # upload because a metadata *extra* could not be read.
+  # The per-object half (#918). `update_path` is a temp file for the caller to
+  # clean up, or nil when there is nothing to prune. `encrypted?` is what the
+  # trailer says, whether or not the file needs a password to open. An error is
+  # "could not look", which only a strict strip refuses.
   #
   # The dump goes to a FILE, not stdout. `qpdf/1` merges stderr into stdout so a
   # failure message is never lost, and qpdf emits `WARNING:` lines for any file
@@ -483,31 +513,39 @@ defmodule KilnCMS.DocumentProcessor do
              qpdf(["--json-output=2", "--json-stream-data=none", path, json_path]),
            {:ok, raw} <- File.read(json_path),
            {:ok, decoded} <- Jason.decode(raw),
-           {:ok, pruned} when pruned != %{} <- prune_objects(decoded),
-           update <- %{"qpdf" => [header(decoded), pruned]},
-           update_path <-
-             Path.join(System.tmp_dir!(), "#{Ecto.UUID.generate()}-prune.json"),
-           :ok <- File.write(update_path, Jason.encode!(update)) do
-        {["--update-from-json=" <> update_path], update_path}
+           {:ok, pruned} <- prune_objects(decoded),
+           {:ok, update_path} <- write_update(decoded, pruned) do
+        {:ok, %{update_path: update_path, encrypted?: encrypted?(decoded)}}
       else
         # Distinguished from "nothing to prune" so a silent skip is visible.
-        {:ok, empty} when empty == %{} ->
-          {[], nil}
-
         other ->
-          Logger.warning(
-            "PDF object prune unavailable for #{path} (#{inspect(other)}); " <>
-              "document-level strip still applied"
-          )
-
-          {[], nil}
+          Logger.warning("PDF object prune unavailable for #{path} (#{inspect(other)})")
+          {:error, prune_error(other)}
       end
     after
       File.rm(json_path)
     end
   end
 
+  defp prune_error({output, _code}) when is_binary(output),
+    do: if(output =~ ~r/invalid password/i, do: :encrypted, else: :strip_failed)
+
+  defp prune_error(_other), do: :strip_failed
+
+  defp write_update(_decoded, pruned) when pruned == %{}, do: {:ok, nil}
+
+  # sobelow_skip ["Traversal.FileModule"]
+  defp write_update(decoded, pruned) do
+    update_path = Path.join(System.tmp_dir!(), "#{Ecto.UUID.generate()}-prune.json")
+    update = %{"qpdf" => [header(decoded), pruned]}
+
+    with :ok <- File.write(update_path, Jason.encode!(update)), do: {:ok, update_path}
+  end
+
   defp header(%{"qpdf" => [header | _rest]}), do: header
+
+  defp encrypted?(%{"qpdf" => [_header, objects]}),
+    do: match?(%{"trailer" => %{"value" => %{"/Encrypt" => _}}}, objects)
 
   # Every `obj:N 0 R` entry carrying a pruned key at any depth, rewritten
   # without it.

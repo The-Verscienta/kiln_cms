@@ -102,6 +102,15 @@ Every summary line below that was shortened links to its own entry there.
 - **Building Kiln yourself now needs Elixir 1.20.5 on OTP 29.2.1.**
   The Dockerfile brings its own, so an image build needs nothing. An overlay that builds from source should move its `.tool-versions` too. No migration.
   ([long form](docs/changelog/unreleased.md#toolchain-otp-29-2-upgrade))
+- **If you generate GraphQL types from `GET /api/schema`, regenerating gives each list, group, image or other non-simple field a property of its own.**
+  The `fields` property is gone. Files you already generated keep working.
+  ([#3346](https://github.com/The-Verscienta/kiln_cms/issues/3346) · [long form](docs/changelog/unreleased.md#generated-graphql-fields-upgrade))
+- **The first night after the upgrade starts deleting fediverse delivery log rows older than 30 days.**
+  Only sites that use federation are affected. Export `federation_deliveries` first if you want to keep them.
+  ([#4057](https://github.com/The-Verscienta/kiln_cms/issues/4057) · [long form](docs/changelog/unreleased.md#federation-delivery-prune-upgrade))
+- **Check each site's app icon: the nightly re-check now works.**
+  A site whose icon can't be fetched goes back to the stock icon after two failed nights. Your servers need outbound HTTPS to the icon hosts.
+  ([#4058](https://github.com/The-Verscienta/kiln_cms/issues/4058) · [long form](docs/changelog/unreleased.md#app-icon-recheck-upgrade))
 
 ### Added
 
@@ -144,6 +153,12 @@ Every summary line below that was shortened links to its own entry there.
 - **A malware scanner for file uploads to come: Kiln can talk to ClamAV's `clamd`, set with `CLAMAV_HOST` or `CLAMAV_SOCKET`.**
   Off by default, and nothing uses it until forms can take files.
   ([#2263](https://github.com/The-Verscienta/kiln_cms/issues/2263) · [long form](docs/changelog/unreleased.md#malware-scanner))
+- **The security log records changes to a member's custom role, and who downloaded a translation file or the security log itself.**
+  Role ids, never names. A webhook endpoint that starts receiving form answers has that named.
+  ([#4042](https://github.com/The-Verscienta/kiln_cms/issues/4042) · [long form](docs/changelog/unreleased.md#custom-role-and-download-events))
+- **Groundwork for file uploads on forms: private storage for a file attached to an entry, deleted with its entry.**
+  Only site admins can download it. Forms can't take files yet. One migration, which only adds a table.
+  ([#2263](https://github.com/The-Verscienta/kiln_cms/issues/2263) · [long form](docs/changelog/unreleased.md#form-entry-files))
 
 ### Changed
 
@@ -345,6 +360,25 @@ Every summary line below that was shortened links to its own entry there.
 - **After a rollback, a value only the newer release knows no longer breaks form entries, deliveries, analytics, branding or accounts.**
   Eleven columns load such a value. Entries and deliveries whose status is unknown are held. Roles and content states are still to be converted.
   ([#3508](https://github.com/The-Verscienta/kiln_cms/issues/3508) · [long form](docs/changelog/unreleased.md#background-job-values-from-a-newer-release))
+- **The GraphQL fragments `GET /api/schema` generates for custom fields now run under the server's complexity limit.**
+  Ten simple fields, a list, a group and a flexible field fit in one query. A larger type splits its query.
+  ([#3346](https://github.com/The-Verscienta/kiln_cms/issues/3346) · [long form](docs/changelog/unreleased.md#generated-graphql-fragment-cost))
+- **The generated Swift and Kotlin models no longer fail on a response with an image, reference or nested flexible field inside a flexible item.**
+  ([#3346](https://github.com/The-Verscienta/kiln_cms/issues/3346) · [long form](docs/changelog/unreleased.md#generated-models-unread-values))
+- **After a rollback, a value only the newer release knows no longer breaks billing events, idempotency keys, releases or content with an expiry action.**
+  Nothing is charged, granted, run again, published or deleted because of one.
+  ([#3508](https://github.com/The-Verscienta/kiln_cms/issues/3508) · [long form](docs/changelog/unreleased.md#billing-release-and-expiry-values-from-a-newer-release))
+- **An `Idempotency-Key` no longer lets racing retries run a write twice.**
+  A key used again after its 24 hours runs the write once, not on every retry until the hourly cleanup.
+  ([#3508](https://github.com/The-Verscienta/kiln_cms/issues/3508) · [long form](docs/changelog/unreleased.md#idempotency-key-racing-retries))
+- **The editor's expiry badge says whether content will be unpublished, archived or only flagged.**
+  ([#3508](https://github.com/The-Verscienta/kiln_cms/issues/3508) · [long form](docs/changelog/unreleased.md#expiry-badge-names-the-action))
+- **The nightly prune of the fediverse delivery log deletes rows older than 30 days.**
+  It had deleted nothing.
+  ([#4057](https://github.com/The-Verscienta/kiln_cms/issues/4057) · [long form](docs/changelog/unreleased.md#federation-delivery-prune))
+- **The nightly app icon re-check runs and stores its result.**
+  Every run had been refused.
+  ([#4058](https://github.com/The-Verscienta/kiln_cms/issues/4058) · [long form](docs/changelog/unreleased.md#app-icon-recheck))
 
 ### Security
 

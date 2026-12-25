@@ -52,6 +52,11 @@ and review submissions in the same builder.
   Entries can also be deleted on a schedule
   ([Delete old entries automatically](#delete-old-entries-automatically))
   or by email address ([Erase entries by email address](#erase-entries-by-email-address)).
+- `FormFile` — a file attached to a submission (part of #2263). **Nothing
+  creates one yet**: a file field and the public upload come later. The file is
+  in private storage, admin-only to download, and goes with its submission,
+  whichever of the ways above that is deleted. See
+  [Data flows](data-flows.md) for what is kept and for how long.
 - `FormSpamSettings` — one row per org, a disallowed-keyword list for the
   spam scorer below. Admin-only, never delivered.
 - `SiteEmbedSettings` — one row per org, this org's default `frame-ancestors`
@@ -1988,6 +1993,9 @@ The address is never recorded or logged.
 
 What it does not reach:
 
+- **An address inside an attached file.** An entry's files are deleted with it,
+  but Kiln doesn't look inside files for the address. (Forms can't take files
+  yet: that is a later part of #2263.)
 - **Mail already sent.** Notification and confirmation emails already
   delivered keep their copies. One not sent yet finds no entry and sends
   nothing.

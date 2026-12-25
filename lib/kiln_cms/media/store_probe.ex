@@ -10,6 +10,9 @@ defmodule KilnCMS.Media.StoreProbe do
   And for the callers that copy a file to an item's other store and then delete
   the original (#4020, #4024): `public_dir_ready/1` and `private_dir_ready/1`
   before the copy is stored, and `confirm_copy/4` after.
+
+  `check/2` also takes the files attached to form entries (`KilnCMS.CMS.FormFile`),
+  which are always private.
   """
 
   alias KilnCMS.{Media, Storage}
@@ -50,7 +53,11 @@ defmodule KilnCMS.Media.StoreProbe do
 
   @doc "Which copy of `item` is its original."
   @spec copy(struct()) :: :public | :private
-  def copy(item), do: if(Media.private_original?(item), do: :private, else: :public)
+  def copy(item) do
+    if is_struct(item, KilnCMS.CMS.FormFile) or Media.private_original?(item),
+      do: :private,
+      else: :public
+  end
 
   @doc """
   The verdict on each of `items`, in order, asked at the same time. One that
@@ -150,7 +157,7 @@ defmodule KilnCMS.Media.StoreProbe do
   defp read(%{image_backend: name}) when is_binary(name), do: :not_probed
 
   defp read(item) do
-    if Media.private_original?(item),
+    if copy(item) == :private,
       do: Storage.fetch_private_range(item.storage_key, 0, 0, item),
       else: Storage.fetch_range(item.storage_key, 0, 0, item)
   end

@@ -394,13 +394,23 @@ export type KilnDocument =
 // A string, integer, float, boolean, date or datetime field is read as an
 // alias of its accessor (`price: customFloat(name: "price")`) and is typed
 // here. Every other kind (list, group, reference, media, geolocation, json) has no scalar
-// accessor, so those names are read together through
-// `fields(names: [...])`, which returns `CustomFieldValue`s; narrow them on
+// accessor, so the field is read as an alias of `fields(names: ["..."])`: a
+// list of one `CustomFieldValue`, or an empty one. Narrow it on
 // `__typename`. Values arrive under per-kind aliases (`asString`, `asInt`,
 // ...) because GraphQL forbids one response key with several types. The
 // fragment goes one level into lists and groups, and into a flexible
 // field's items (`FlexibleItemValue`: `id`, `type`, its `settings` and its
 // `fields`) without following a nested flexible field or group.
+//
+// It selects only the kinds a field could hold when this file was generated.
+// Any other value (a media value inside a flexible item, a sub-field of a
+// kind added since) has its `__typename` and `name` and nothing else, so
+// check for that where a site's fields can change under a running client.
+//
+// The server refuses a document over a complexity of 200. If a type's
+// fragment is over it, put some of its lines in a second query: each line
+// stands alone. A flexible field that is over it alone can read `settings`
+// in one query and `fields` in the other.
 //
 // A field that is unknown, deleted, private to the reader or of another
 // kind than the accessor is `null` (or absent from `fields`), so the
@@ -454,8 +464,10 @@ export type KilnCustomFieldValue =
       name: string;
       id: string | null;
       type: string;
-      settings: KilnCustomFieldValue[];
-      fields: KilnCustomFieldValue[];
+      /** Selected only when an item type has a setting. */
+      settings?: KilnCustomFieldValue[];
+      /** Selected only when an item type has a sub-field that is not a setting. */
+      fields?: KilnCustomFieldValue[];
     };
 
 /** On `Post`. */
@@ -475,7 +487,23 @@ export interface PostCustomFields {
   subtitle: string | null;
   summary: string | null;
   tier: string | null;
-  fields: KilnCustomFieldValue[];
+  contacts: KilnCustomFieldValue[];
+  dosages: KilnCustomFieldValue[];
+  eventDates: KilnCustomFieldValue[];
+  extra: KilnCustomFieldValue[];
+  gallery: KilnCustomFieldValue[];
+  office: KilnCustomFieldValue[];
+  parent: KilnCustomFieldValue[];
+  priceBand: KilnCustomFieldValue[];
+  properties: KilnCustomFieldValue[];
+  related: KilnCustomFieldValue[];
+  scores: KilnCustomFieldValue[];
+  sections: KilnCustomFieldValue[];
+  seo: KilnCustomFieldValue[];
+  source: KilnCustomFieldValue[];
+  specs: KilnCustomFieldValue[];
+  synonyms: KilnCustomFieldValue[];
+  where: KilnCustomFieldValue[];
 }
 
 export const PostCustomFieldsFragment = `
@@ -495,112 +523,37 @@ fragment PostCustomFields on Post {
   subtitle: customString(name: "subtitle")
   summary: customString(name: "summary")
   tier: customString(name: "tier")
-  fields(names: ["contacts", "dosages", "event_dates", "extra", "gallery", "office", "parent", "price_band", "properties", "related", "scores", "sections", "seo", "source", "specs", "synonyms", "where"]) {
-    __typename
-    name
-    ... on StringValue { asString: value }
-    ... on IntValue { asInt: value }
-    ... on FloatValue { asFloat: value }
-    ... on BooleanValue { asBoolean: value }
-    ... on DateValue { asDate: value }
-    ... on DateTimeValue { asDateTime: value }
-    ... on GeolocationValue { lat lng label zoom }
-    ... on JsonValue { asJson: value }
-    ... on ReferenceValue { ids }
-    ... on MediaValue { id url alt width height mimeType focal { x y } variants { label width height format url bytes cropped } }
-    ... on ListValue {
-      items {
-        __typename
-        name
-        ... on StringValue { asString: value }
-        ... on IntValue { asInt: value }
-        ... on FloatValue { asFloat: value }
-        ... on BooleanValue { asBoolean: value }
-        ... on DateValue { asDate: value }
-        ... on DateTimeValue { asDateTime: value }
-        ... on GeolocationValue { lat lng label zoom }
-        ... on JsonValue { asJson: value }
-        ... on ReferenceValue { ids }
-        ... on MediaValue { id url alt width height mimeType focal { x y } variants { label width height format url bytes cropped } }
-        ... on GroupValue { fields { __typename name ... on StringValue { asString: value } ... on IntValue { asInt: value } ... on FloatValue { asFloat: value } ... on BooleanValue { asBoolean: value } ... on DateValue { asDate: value } ... on DateTimeValue { asDateTime: value } ... on GeolocationValue { lat lng label zoom } ... on JsonValue { asJson: value } } }
-        ... on FlexibleItemValue { id type settings { __typename name ... on StringValue { asString: value } ... on IntValue { asInt: value } ... on FloatValue { asFloat: value } ... on BooleanValue { asBoolean: value } ... on DateValue { asDate: value } ... on DateTimeValue { asDateTime: value } ... on GeolocationValue { lat lng label zoom } ... on JsonValue { asJson: value } } fields { __typename name ... on StringValue { asString: value } ... on IntValue { asInt: value } ... on FloatValue { asFloat: value } ... on BooleanValue { asBoolean: value } ... on DateValue { asDate: value } ... on DateTimeValue { asDateTime: value } ... on GeolocationValue { lat lng label zoom } ... on JsonValue { asJson: value } } }
-      }
-    }
-    ... on GroupValue {
-      fields {
-        __typename
-        name
-        ... on StringValue { asString: value }
-        ... on IntValue { asInt: value }
-        ... on FloatValue { asFloat: value }
-        ... on BooleanValue { asBoolean: value }
-        ... on DateValue { asDate: value }
-        ... on DateTimeValue { asDateTime: value }
-        ... on GeolocationValue { lat lng label zoom }
-        ... on JsonValue { asJson: value }
-        ... on ReferenceValue { ids }
-        ... on MediaValue { id url alt width height mimeType focal { x y } variants { label width height format url bytes cropped } }
-      }
-    }
-  }
+  contacts: fields(names: ["contacts"]) { __typename name ... on ListValue { items { __typename name ... on StringValue { asString: value } } } }
+  dosages: fields(names: ["dosages"]) { __typename name ... on ListValue { items { __typename name ... on GroupValue { fields { __typename name ... on StringValue { asString: value } ... on FloatValue { asFloat: value } } } } } }
+  eventDates: fields(names: ["event_dates"]) { __typename name ... on ListValue { items { __typename name ... on DateValue { asDate: value } } } }
+  extra: fields(names: ["extra"]) { __typename name ... on JsonValue { asJson: value } }
+  gallery: fields(names: ["gallery"]) { __typename name ... on ListValue { items { __typename name ... on MediaValue { id url alt width height mimeType focal { x y } variants { label width height format url bytes cropped } } } } }
+  office: fields(names: ["office"]) { __typename name ... on JsonValue { asJson: value } }
+  parent: fields(names: ["parent"]) { __typename name ... on ReferenceValue { ids } }
+  priceBand: fields(names: ["price_band"]) { __typename name ... on JsonValue { asJson: value } }
+  properties: fields(names: ["properties"]) { __typename name ... on ListValue { items { __typename name ... on StringValue { asString: value } } } }
+  related: fields(names: ["related"]) { __typename name ... on ListValue { items { __typename name ... on ReferenceValue { ids } } } }
+  scores: fields(names: ["scores"]) { __typename name ... on ListValue { items { __typename name ... on IntValue { asInt: value } } } }
+  sections: fields(names: ["sections"]) { __typename name ... on ListValue { items { __typename name ... on FlexibleItemValue { id type settings { __typename name ... on StringValue { asString: value } } fields { __typename name ... on StringValue { asString: value } ... on IntValue { asInt: value } } } } } }
+  seo: fields(names: ["seo"]) { __typename name ... on GroupValue { fields { __typename name ... on StringValue { asString: value } ... on BooleanValue { asBoolean: value } } } }
+  source: fields(names: ["source"]) { __typename name ... on JsonValue { asJson: value } }
+  specs: fields(names: ["specs"]) { __typename name ... on JsonValue { asJson: value } }
+  synonyms: fields(names: ["synonyms"]) { __typename name ... on ListValue { items { __typename name ... on StringValue { asString: value } } } }
+  where: fields(names: ["where"]) { __typename name ... on GeolocationValue { lat lng label zoom } }
 }
 `;
 
 /** On `Entry` with `typeName: "review"`. */
 export interface ReviewCustomFields {
   verdict: string | null;
-  fields: KilnCustomFieldValue[];
+  score: KilnCustomFieldValue[];
+  scores: KilnCustomFieldValue[];
 }
 
 export const ReviewCustomFieldsFragment = `
 fragment ReviewCustomFields on Entry {
   verdict: customString(name: "verdict")
-  fields(names: ["score", "scores"]) {
-    __typename
-    name
-    ... on StringValue { asString: value }
-    ... on IntValue { asInt: value }
-    ... on FloatValue { asFloat: value }
-    ... on BooleanValue { asBoolean: value }
-    ... on DateValue { asDate: value }
-    ... on DateTimeValue { asDateTime: value }
-    ... on GeolocationValue { lat lng label zoom }
-    ... on JsonValue { asJson: value }
-    ... on ReferenceValue { ids }
-    ... on MediaValue { id url alt width height mimeType focal { x y } variants { label width height format url bytes cropped } }
-    ... on ListValue {
-      items {
-        __typename
-        name
-        ... on StringValue { asString: value }
-        ... on IntValue { asInt: value }
-        ... on FloatValue { asFloat: value }
-        ... on BooleanValue { asBoolean: value }
-        ... on DateValue { asDate: value }
-        ... on DateTimeValue { asDateTime: value }
-        ... on GeolocationValue { lat lng label zoom }
-        ... on JsonValue { asJson: value }
-        ... on ReferenceValue { ids }
-        ... on MediaValue { id url alt width height mimeType focal { x y } variants { label width height format url bytes cropped } }
-        ... on GroupValue { fields { __typename name ... on StringValue { asString: value } ... on IntValue { asInt: value } ... on FloatValue { asFloat: value } ... on BooleanValue { asBoolean: value } ... on DateValue { asDate: value } ... on DateTimeValue { asDateTime: value } ... on GeolocationValue { lat lng label zoom } ... on JsonValue { asJson: value } } }
-      }
-    }
-    ... on GroupValue {
-      fields {
-        __typename
-        name
-        ... on StringValue { asString: value }
-        ... on IntValue { asInt: value }
-        ... on FloatValue { asFloat: value }
-        ... on BooleanValue { asBoolean: value }
-        ... on DateValue { asDate: value }
-        ... on DateTimeValue { asDateTime: value }
-        ... on GeolocationValue { lat lng label zoom }
-        ... on JsonValue { asJson: value }
-        ... on ReferenceValue { ids }
-        ... on MediaValue { id url alt width height mimeType focal { x y } variants { label width height format url bytes cropped } }
-      }
-    }
-  }
+  score: fields(names: ["score"]) { __typename name ... on JsonValue { asJson: value } }
+  scores: fields(names: ["scores"]) { __typename name ... on ListValue { items { __typename name ... on JsonValue { asJson: value } } } }
 }
 `;

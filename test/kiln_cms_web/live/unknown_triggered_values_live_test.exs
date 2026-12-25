@@ -1,7 +1,7 @@
 defmodule KilnCMSWeb.UnknownTriggeredValuesLiveTest do
   @moduledoc """
   The screens and exports that show an atom column of an AshOban-triggered
-  resource, with a value a newer release wrote in it (#3508, part B). Each
+  resource, with a value a newer release wrote in it (#3508, parts B and C). Each
   renders, shows the stored text where it shows the column, and offers nothing
   that would act on a status it doesn't know.
   """
@@ -131,6 +131,65 @@ defmodule KilnCMSWeb.UnknownTriggeredValuesLiveTest do
     assert render_click(lv, "redeliver", %{"id" => row.id}) =~ "redeliver that webhook."
     assert is_nil(NewerReleaseRows.stored_row("webhook_deliveries", row.id)["redelivered_at"])
     assert length(CMS.list_webhook_deliveries!(tenant: ctx.org_id, authorize?: false)) == 2
+  end
+
+  test "Releases lists a release in an unknown state, and offers nothing that moves it", ctx do
+    page = CMS.create_page!(%{title: "Held", slug: "utvl-#{uniq()}"}, actor: ctx.admin)
+
+    [held, open] =
+      for name <- ~w(held open),
+          do: CMS.create_release!(%{name: "#{name}-#{uniq()}"}, actor: ctx.admin)
+
+    CMS.add_release_item!(
+      %{release_id: held.id, content_type: "page", content_id: page.id, action: :publish},
+      actor: ctx.admin
+    )
+
+    set!(held, "content_releases", "state")
+
+    {:ok, lv, _html} = live(ctx.conn, ~p"/editor/releases")
+    assert has_element?(lv, "tr", held.name)
+    assert has_element?(lv, "tr", unknown())
+
+    for view <- ~w(published closed) do
+      {:ok, _lv, html} = live(ctx.conn, ~p"/editor/releases?#{[view: view]}")
+      refute html =~ held.name
+    end
+
+    {:ok, lv, html} = live(ctx.conn, ~p"/editor/releases/#{held.id}")
+    {:ok, open_lv, _html} = live(ctx.conn, ~p"/editor/releases/#{open.id}")
+    assert html =~ unknown()
+
+    for event <- ~w(archive delete), do: assert(has_element?(open_lv, ~s([phx-click="#{event}"])))
+
+    for event <- ~w(archive delete publish_now unschedule roll_back reopen abandon remove_item) do
+      refute has_element?(lv, ~s([phx-click="#{event}"])), event
+    end
+
+    # Events sent past the missing buttons change nothing.
+    for event <- ~w(archive delete publish_now unschedule roll_back reopen abandon),
+        do: render_click(lv, event)
+
+    assert NewerReleaseRows.stored_row("content_releases", held.id)["state"] == unknown()
+
+    # The record's own editor, which names the release holding it.
+    assert {:ok, _lv, _html} = live(ctx.conn, ~p"/editor/content/page/#{page.id}")
+  end
+
+  test "the list and the editor show an unknown expiry action as stored; the calendar loads",
+       ctx do
+    soon = DateTime.add(DateTime.utc_now(), 3600)
+    page = CMS.create_page!(%{title: "Embargo", slug: "utvl-#{uniq()}"}, actor: ctx.admin)
+    page = Ash.Seed.update!(page, %{state: :published, unpublish_at: soon})
+    set!(page, "pages", "expiry_action")
+
+    {:ok, lv, _html} = live(ctx.conn, ~p"/editor")
+    assert has_element?(lv, "#page-#{page.id} span:has(> #unpublish-page-#{page.id})", unknown())
+
+    {:ok, lv, _html} = live(ctx.conn, ~p"/editor/content/page/#{page.id}")
+    assert has_element?(lv, "span:has(> #scheduled-unpublish-badge)", unknown())
+
+    assert {:ok, _lv, _html} = live(ctx.conn, ~p"/editor/calendar")
   end
 
   test "Federation shows the stored activity type and state", ctx do
