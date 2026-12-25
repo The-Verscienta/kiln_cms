@@ -152,6 +152,9 @@ defmodule KilnCMS.Readback do
   defp public?(audience, hash) when is_atom(audience) and not is_nil(audience),
     do: audience == :public and unlocked?(hash)
 
+  # An audience this release doesn't know (#3508) is not public: no anonymous
+  # read returns the record.
+  defp public?(%KilnCMS.Types.UnknownAtom{}, _hash), do: false
   defp public?(_not_loaded, _hash), do: nil
 
   defp unlocked?(nil), do: true

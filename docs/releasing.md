@@ -1285,7 +1285,7 @@ unknown `status` still holds the backup, below) and
 `reason` and `trigger` (ADR 0121, new as `KnownAtom`; a request in an unknown
 state is open in no sense, and an unknown outcome closes no request) are
 already `KnownAtom`.
-So are sixteen columns of AshOban-triggered resources (#3508, below), and
+So is every atom column of an AshOban-triggered resource (#3508, below), and
 six settings of a custom field, `FieldDefinition.width`, `format`,
 `on_target_delete`, `schema_org_property`, `localization` and
 `default_source` (#3890, below).
@@ -1339,14 +1339,15 @@ A trigger's worker loads the whole row, so an unknown value in a plain `:atom`
 column fails the job even when the `where` never reads that column, and the
 scheduler queues it again for as long as the row matches.
 `test/kiln_cms/triggered_atom_columns_test.exs` therefore fails on any plain
-`:atom` column of a core resource a trigger runs on, unless it is on that
-test's exception list. It doesn't check an overlay's own domains.
+`:atom` column of a core resource a trigger runs on. Its exception list is
+empty, and the test fails if anything is put on it: a new column on one of
+those resources is a `KnownAtom` from its first release. It doesn't check an
+overlay's own domains.
 
-The list holds the columns #3508 hasn't converted yet, roles, audiences and
-content states among them, and only shrinks. A new value in one of those still
-breaks an older release, so convert the column a release before adding one.
-What this release does with a value it doesn't know, in the columns converted
-so far:
+What this release does with a value it doesn't know, column by column. The
+columns that carry access (roles, audiences, a membership's status and a
+record's workflow state) follow under "A column that grants access",
+below:
 
 | Column | A row with a value this release doesn't know |
 | --- | --- |
@@ -1400,6 +1401,81 @@ so far:
   names it matches the stored text. None of the other columns is in the
   JSON:API or GraphQL schema. The CSV export of a form's entries and the
   governance trail's exports give the stored text.
+
+#### A column that grants access
+
+A role, an audience, a membership's status and a content record's workflow
+state decide who reads and who writes. For these the rule is one line: **a
+value this release doesn't know grants nothing.** Readers name the values
+that give access (`role in [:editor, :admin]`, `state == :published`), never
+the ones that don't (`role != :viewer`, `state != :draft`), because an
+`UnknownAtom` is unequal to every atom and would pass the second kind. The
+SQL twin of each check follows the same rule, since Postgres compares the
+stored text.
+
+| Column | A row with a value this release doesn't know |
+| --- | --- |
+| `User.role`, `OrgMembership.role` | is no tier: `KilnCMS.Accounts.RoleGrant.effective_role/1` answers `nil`, and the account has no access to the console or to anything a tier gives, on no roster and under no policy. A live temporary role this release knows still applies. An account with an unknown `User.role` and a membership keeps the membership's tier. |
+| `User.granted_role`, `OrgMembership.granted_role` | raises nothing: the standing role holds. The grant still ends on its date, and the expiry trigger clears it. |
+| `User.audiences`, `OrgMembership.audiences` | the unknown entry opens nothing; the entries this release knows still do. It stays while nothing rewrites the list. A change to the person's audiences under **Accounts**, or a paid membership starting or ending, writes the list again without it, and the `audiences_changed` event on the security log names what was dropped. |
+| `OrgMembership.status` | is not `:active`: the membership gives no tier, no audiences and no seat on a roster. Nobody can approve it here; **Accounts** shows it as awaiting approval. While the console shares an origin, a platform admin can't remove it, as with a pending one. |
+| `Invitation.role` | can't be accepted or re-sent: its link answers that the invitation is no longer valid. **Team** lists it as "No access". Revoking it works, and so does its expiry. |
+| `state` of every content type | is not public. Delivery, the published reads of both APIs, search, feeds, the sitemap and webhooks all go by `state == :published`. Staff still read the record in the console and through the APIs. No scheduled job, transition, release or bulk action moves it. An edit is refused with a message that says why, and so are trashing it, restoring it from the trash and deleting it for good; only the system's own bookkeeping (search text, embeddings, computed fields) and the trash's deletion by age still write it. A release that holds it fails instead of shipping. Content exports leave it out. |
+| `audience` of every content type | is gated, and no reader holds it: not a visitor, not a member, and not an account whose own audiences hold the same stored text. It has no paywall teaser: its address answers 404 to a visitor. Staff read it. The editor offers the stored value, and saving anything else keeps it. Blocks that expand a record into another page treat it as public-only content would be on a gated host: nothing gated is expanded. |
+
+- **An account can be locked out by a rollback.** If the newer release gave
+  someone a role this one doesn't know, they have no access until a platform
+  admin chooses a role for them under **Accounts** or **Team**, or you roll
+  forward. The select offers the stored value, so the form never shows a role
+  the account doesn't have. **Team** saves the rest of the form and keeps
+  it; **Accounts** refuses a save until a role is chosen. Choosing a role this release knows is recorded
+  as a grant on the security log, with the stored text as the previous role.
+- **A site can be left without an admin.** The last-admin checks count only
+  tiers this release knows. If every admin of a site holds an unknown role,
+  nobody administers it until a platform admin grants one. A platform admin
+  whose own `User.role` is unknown can't. If that is every platform admin,
+  the first-run setup page stays closed (an unknown role counts as an admin
+  there), and the way back is to roll forward or to set a role from
+  `bin/kiln_cms remote`.
+- **A password for an account with an unknown role** meets the admin rules,
+  the strictest, since the role may be a privileged one where it was written.
+- **A pre-1.0 account with an unknown `User.role` is not given its
+  default-site membership.** An invitation to another site, a paid
+  membership and a site's single sign-on each create that row first, and
+  each is refused until someone chooses a role for the account. A payment
+  event that needs it retries on its usual schedule. An unknown entry in
+  `User.audiences` is left on the account and not copied to the membership.
+- **An invitation to a site where the person's membership has an unknown
+  status** is refused, and stays open.
+- **Removing a person's last membership** lowers an unknown `User.role` to
+  `:viewer` and ends an unknown temporary role, as it does for an editor
+  (`KilnCMS.Accounts.Changes.RevokeLegacyTier`). The newer release finds the
+  account a viewer.
+- **Erasure is not blocked by an unknown tier on a membership**, and takes it
+  away with the rest. The automatic erasure of an unconfirmed registration
+  leaves an account with an unknown `User.role` alone: it erases only plain
+  viewers.
+- **An audience taken out of `config :kiln_cms, :audiences` reads the same
+  way.** Records and people that still hold it load, the audience opens
+  nothing, and the record is read by staff only. Before this, such a row
+  failed to load at all. Choose another audience for the record, or put the
+  audience back.
+- **Copies fail closed.** Duplicating a record whose audience is unknown,
+  making a translation of it, importing it and restoring one of its versions
+  are all refused, because each writes the audience as input, and input stays
+  strict. Choose an audience this release knows first.
+- **The API schemas don't change.** `state` and `audience` (JSON:API, GraphQL
+  and MCP) answer the stored text to a caller that may read the record, which
+  is outside the documented list; a client that validates responses against
+  the OpenAPI enum will reject it. Accounts and memberships are in neither
+  API. A write that names an unknown value is refused, and a filter that
+  names it matches the stored text.
+- **Three neighbours are still plain `:atom`**: `ReleaseItem.prior_state`,
+  `MediaItem.audience` and `Newsletter.Segment.audience`. None is on a
+  triggered resource, so the test above doesn't cover them. A release item
+  records the state its record had, so a new workflow state needs
+  `prior_state` converted a release ahead as well; a new audience can't be
+  added at all without a config change on every node.
 
 **A column that decides what may be deleted** needs every reader to treat an
 `UnknownAtom` as "not mine, leave it". `Backups.Run.origin` is the example

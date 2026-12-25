@@ -369,7 +369,8 @@ defmodule KilnCMS.CMS.Releases do
   end
 
   defp apply_item(item, actor, opts) do
-    with {:ok, record} <- fetch_record(item, opts) do
+    with {:ok, record} <- fetch_record(item, opts),
+         :ok <- known_state(record) do
       prior = %{state: record.state, version: Map.get(record, :published_version_id)}
 
       case classify_record(item, record) do
@@ -378,6 +379,15 @@ defmodule KilnCMS.CMS.Releases do
         {:error, _reason} = error -> error
       end
     end
+  end
+
+  # A record in a state a newer release wrote (#3508) blocks the release, as
+  # an unpublishable item does: it is neither "already down" nor publishable,
+  # and its state can't be recorded as the item's `prior_state`.
+  defp known_state(%{state: state}) do
+    if state in KilnCMS.CMS.Content.states(),
+      do: :ok,
+      else: {:error, "is in a state this release of Kiln does not know (#{state})"}
   end
 
   defp transition(item, record, prior, actor, opts) do
@@ -581,7 +591,14 @@ defmodule KilnCMS.CMS.Releases do
   defp take_down(item, %{state: :published} = record, actor, opts),
     do: run_transition(item.content_type, "unpublish", record, actor, opts)
 
-  defp take_down(_item, _record, _actor, _opts), do: {:ok, []}
+  defp take_down(_item, %{state: state}, _actor, _opts)
+       when state in [:draft, :in_review, :archived],
+       do: {:ok, []}
+
+  # A state a newer release wrote (#3508): not known to be down, so not
+  # recorded as undone.
+  defp take_down(_item, %{state: state}, _actor, _opts),
+    do: {:error, "is in a state this release of Kiln does not know (#{state})"}
 
   defp maybe_restore_version(%{prior_version_id: nil}, _record, _actor, _opts), do: {:ok, []}
 
@@ -675,8 +692,9 @@ defmodule KilnCMS.CMS.Releases do
     end
   end
 
-  defp classify_record(%{action: :unpublish}, %{state: state}) when state != :published,
-    do: {:skip, :already_in_state}
+  defp classify_record(%{action: :unpublish}, %{state: state})
+       when state in [:draft, :in_review, :archived],
+       do: {:skip, :already_in_state}
 
   defp classify_record(%{action: :publish}, %{state: state})
        when state not in [:draft, :in_review] do

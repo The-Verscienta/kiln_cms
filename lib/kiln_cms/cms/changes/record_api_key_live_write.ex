@@ -144,9 +144,10 @@ defmodule KilnCMS.CMS.Changes.RecordApiKeyLiveWrite do
   defp source_state(link, changeset) do
     case PayloadLinks.locate(link.source_id, changeset.to_tenant || changeset.tenant) do
       {:ok, source} ->
-        if Map.get(source, :state) != :published and not is_nil(Map.get(source, :scheduled_at)),
-          do: "scheduled",
-          else: Map.get(source, :state)
+        if Map.get(source, :state) in [:draft, :in_review] and
+             not is_nil(Map.get(source, :scheduled_at)),
+           do: "scheduled",
+           else: Map.get(source, :state)
 
       :error ->
         nil

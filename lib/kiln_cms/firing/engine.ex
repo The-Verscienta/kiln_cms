@@ -204,7 +204,11 @@ defmodule KilnCMS.Firing.Engine do
     case Map.get(document, :audience) do
       nil -> []
       :public -> []
-      audience -> [audience]
+      audience when is_atom(audience) -> [audience]
+      # One this release doesn't know (#3508): expanded as the public sees it.
+      # No reader holds it (`Scoping.audiences/2`), and the list is a filter
+      # value, which the column refuses.
+      _unknown -> []
     end
   end
 

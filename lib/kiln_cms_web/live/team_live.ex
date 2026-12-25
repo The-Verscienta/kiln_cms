@@ -348,7 +348,7 @@ defmodule KilnCMSWeb.TeamLive do
       when is_map(params) and is_map(socket.assigns.member_edit) do
     if admin?(socket) do
       edit = socket.assigns.member_edit
-      {form, scope} = validate_scoped(edit, member_params(params))
+      {form, scope} = validate_scoped(edit, params |> member_params() |> keep_unknown_tier(edit))
 
       # "Currently inherited" follows the custom role picked in this form, not
       # the one stored: switching the role changes what the axes fall back to.
@@ -374,7 +374,7 @@ defmodule KilnCMSWeb.TeamLive do
       when is_map(params) and is_map(socket.assigns.member_edit) do
     edit = socket.assigns.member_edit
 
-    case submit_scoped(edit, member_params(params)) do
+    case submit_scoped(edit, params |> member_params() |> keep_unknown_tier(edit)) do
       {:ok, membership} ->
         # Read before the reload: the warning is about the tier just given.
         warning = promotion(socket, edit, membership.role)
@@ -962,6 +962,16 @@ defmodule KilnCMSWeb.TeamLive do
 
   defp member_params(params), do: Map.replace(params, "role_id", presence(params["role_id"]))
 
+  # A tier a newer release wrote (#3508), left as it is by a save that didn't
+  # choose another: the column refuses it as input, and the update writes only
+  # what it is given.
+  defp keep_unknown_tier(%{"role" => tier} = params, %{
+         role: %KilnCMS.Types.UnknownAtom{value: tier}
+       }),
+       do: Map.delete(params, "role")
+
+  defp keep_unknown_tier(params, _edit), do: params
+
   # Per-org tiers are LIVE (#419): the membership tier governs this site.
   defp tier_hint do
     gettext(
@@ -1183,7 +1193,7 @@ defmodule KilnCMSWeb.TeamLive do
             field={@edit.form[:role]}
             type="select"
             label={gettext("Site tier")}
-            options={tier_options()}
+            options={RoleDisplay.role_options(@membership.role)}
           />
           <.input
             field={@edit.form[:role_id]}

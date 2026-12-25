@@ -206,8 +206,12 @@ defmodule KilnCMS.Accounts.Changes.RevokeLegacyTier do
   # A live grant below admin only. An expired one already grants nothing, and
   # the expiry sweep clears it. A temporary platform admin keeps that grant, as
   # a standing one keeps its role, and is `:viewer` once it runs out.
+  #
+  # `RoleGrant.unexpired?/1`, not `live?/1`: a grant of a tier this release
+  # does not know (#3508) elevates nobody here, but a release that knows it
+  # would honour what is left of it.
   defp end_grant(user, context) do
-    if RoleGrant.live?(user) and user.granted_role != :admin do
+    if RoleGrant.unexpired?(user) and user.granted_role != :admin do
       # authorize?: false — a system write the removal makes on the removed
       # account's behalf (see the moduledoc), authorized once as the
       # membership's `:destroy`; it can only clear a grant, never confer one.
@@ -217,8 +221,11 @@ defmodule KilnCMS.Accounts.Changes.RevokeLegacyTier do
     end
   end
 
+  # Anything but `:viewer` (a standing admin never gets here, `revoke/2`): a
+  # role this release does not know (#3508) is no tier here, and is demoted
+  # with the rest rather than left for a release that knows it.
   defp demote(user, context) do
-    if RoleGrant.elevation?(user.role, :viewer) do
+    if user.role != :viewer do
       # authorize?: false — as `end_grant/2`: authorized once as the
       # membership's `:destroy`, and it writes only `role: :viewer`, the tier
       # every signed-up account holds.

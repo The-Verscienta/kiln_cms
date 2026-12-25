@@ -29,6 +29,8 @@ defmodule KilnCMS.Accounts.Validations.RemovalReducesPower do
 
   def validate(_changeset, _opts, _context), do: :ok
 
+  # Anything but `:active`, a status this release does not know (#3508)
+  # included: such a row grants nothing while it exists, as a pending one does.
   defp check(%{status: status}) when status != :active,
     do: {:error, field: :status, message: refusal()}
 

@@ -327,6 +327,11 @@ defmodule KilnCMS.Accounts.Invitations do
 
         %{status: :active} = membership ->
           raise_role(membership, invitation, context)
+
+        # A status a newer release wrote (#3508): not this release's row to
+        # approve or to raise.
+        _unknown_status ->
+          {:error, :membership_status_unknown}
       end
     end
   end

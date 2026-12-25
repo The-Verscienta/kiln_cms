@@ -2163,7 +2163,11 @@ defmodule KilnCMS.Accounts.User do
     # `public?` for the API schema, but never leaked on the author byline: the
     # field policy below restricts role reads to admins / the user themselves
     # (#183), so anonymous and bearer-other API callers can't read it.
-    attribute :role, :atom do
+    #
+    # A `KnownAtom` (#3508), as `granted_role` and `audiences` below are: a
+    # value a newer release wrote loads, and grants nothing
+    # (`KilnCMS.Accounts.RoleGrant.tier/1`, `Scoping.audiences/2`).
+    attribute :role, KilnCMS.Types.KnownAtom do
       constraints one_of: [:admin, :editor, :viewer]
       default :viewer
       allow_nil? false
@@ -2179,7 +2183,7 @@ defmodule KilnCMS.Accounts.User do
     # Access-control config, so `public? false` like `audiences`: it reaches no
     # API surface, and the field policy above therefore cannot cover it (field
     # policies only apply to public fields). See the comment there.
-    attribute :granted_role, :atom do
+    attribute :granted_role, KilnCMS.Types.KnownAtom do
       constraints one_of: [:admin, :editor, :viewer]
       public? false
     end
@@ -2196,7 +2200,7 @@ defmodule KilnCMS.Accounts.User do
     # copies it onto a membership after each deploy — and 2.0 may drop it.
     # Billing still writes the cross-org union here (`Entitlements`), and the
     # GDPR export reports it. Not `public?` — access-control data.
-    attribute :audiences, {:array, :atom} do
+    attribute :audiences, {:array, KilnCMS.Types.KnownAtom} do
       constraints items: [one_of: KilnCMS.CMS.Audiences.all()]
       default []
       allow_nil? false

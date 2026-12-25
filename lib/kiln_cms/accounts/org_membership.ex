@@ -855,7 +855,10 @@ defmodule KilnCMS.Accounts.OrgMembership do
     uuid_primary_key :id
 
     # The per-org authoring role (mirrors `User.role`). Least-privileged default.
-    attribute :role, :atom do
+    # A `KnownAtom` (#3508), as `granted_role`, `audiences` and `status` below
+    # are: a value a newer release wrote loads, and grants nothing
+    # (`KilnCMS.Accounts.RoleGrant.tier/1`, `KilnCMS.Accounts.Scoping`).
+    attribute :role, KilnCMS.Types.KnownAtom do
       constraints one_of: [:admin, :editor, :viewer]
       default :viewer
       allow_nil? false
@@ -867,7 +870,7 @@ defmodule KilnCMS.Accounts.OrgMembership do
     # standing tier, `KilnCMS.Accounts.Scoping.effective_tier/2` applies this one
     # while it is live, and expiry is a comparison rather than a scheduled write.
     # See KilnCMS.Accounts.RoleGrant.
-    attribute :granted_role, :atom do
+    attribute :granted_role, KilnCMS.Types.KnownAtom do
       constraints one_of: [:admin, :editor, :viewer]
       public? false
     end
@@ -877,7 +880,7 @@ defmodule KilnCMS.Accounts.OrgMembership do
     end
 
     # The per-org read axis (mirrors `User.audiences` — see KilnCMS.CMS.Audiences).
-    attribute :audiences, {:array, :atom} do
+    attribute :audiences, {:array, KilnCMS.Types.KnownAtom} do
       constraints items: [one_of: KilnCMS.CMS.Audiences.all()]
       default []
       allow_nil? false
@@ -925,8 +928,9 @@ defmodule KilnCMS.Accounts.OrgMembership do
     # that predates registration approval and every one written since by any
     # path but a queued registration; `:pending` awaits a site admin; `:rejected`
     # was turned away and is kept. `KilnCMS.Accounts.Scoping` treats a row that is
-    # not `:active` as no tier, no audiences and no scope on its site.
-    attribute :status, :atom do
+    # not `:active` as no tier, no audiences and no scope on its site. That
+    # includes a status this release does not know (#3508).
+    attribute :status, KilnCMS.Types.KnownAtom do
       constraints one_of: [:active, :pending, :rejected]
       default :active
       allow_nil? false

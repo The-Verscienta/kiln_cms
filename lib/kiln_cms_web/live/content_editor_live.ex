@@ -8222,8 +8222,19 @@ defmodule KilnCMSWeb.ContentEditorLive do
           |> update(:hidden_fields, &Enum.uniq(&1 ++ hidden))
           |> update(:field_definitions, fn shown -> Enum.reject(shown, &(&1.name in hidden)) end)
 
-    {drop_custom_fields(params, hidden), socket}
+    {params |> drop_custom_fields(hidden) |> keep_unknown_audience(record), socket}
   end
+
+  # An audience this release doesn't know (a newer release's, or one taken out
+  # of the configured list, #3508), left as it is by a change or a save that
+  # didn't choose another: the select offers it by its stored text, the column
+  # refuses that text as input, and a write names only what it is given.
+  defp keep_unknown_audience(%{"audience" => audience} = params, %{
+         audience: %KilnCMS.Types.UnknownAtom{value: audience}
+       }),
+       do: Map.delete(params, "audience")
+
+  defp keep_unknown_audience(params, _record), do: params
 
   defp drop_custom_fields(%{"custom_fields" => %{} = custom} = params, names),
     do: %{params | "custom_fields" => Map.drop(custom, names)}
