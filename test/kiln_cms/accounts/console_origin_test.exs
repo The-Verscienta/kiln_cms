@@ -84,7 +84,8 @@ defmodule KilnCMS.Accounts.ConsoleOriginTest do
                {Accounts.OrgMembership, :destroy},
                {Accounts.Invitation, :revoke},
                {Backups.DestinationConfig, :destroy},
-               {Backups.DestinationConfig, :reorder}
+               {Backups.DestinationConfig, :reorder},
+               {KilnCMS.Security.UpgradeRequest, :cancel}
              ]
     end
 

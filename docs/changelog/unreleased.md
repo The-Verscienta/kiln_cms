@@ -126,6 +126,17 @@ carries the reasoning.
   - **Cutting the next minor fails until it has an entry in `rel/release_manifest.exs`.** That is on purpose: a minor must say whether it asks anything of the operator.
   - No migration, no new environment variable.
 
+<a id="upgrade-requests"></a>
+
+- **The database gains the upgrade request and the upgrade report, the first in-app piece of one-button upgrades.** Nothing uses them yet: there is no button, no updater and no route that reaches them ([ADR 0121](../decisions/0121-a-running-kiln-only-asks-for-an-upgrade-and-an-updater-outside-it-verifies-the-signed-release-and-swaps-the-image.md), stage 2).
+  - **An upgrade request** is a platform admin's wish to move to one named final version. It holds no image, digest or URL. At most one is open at a time; a pending one times out after an hour and a claimed one after two.
+  - **An upgrade report** is what the updater will write: upgraded, refused, failed or rolled back, with a reason from a fixed list and no free text. A final report closes the request it names.
+  - **Who can do what.** A signed-in platform admin asks, cancels and reads. An API key can do none of it, whatever its access. The updater, which is not a user, can read the open request, claim it and write reports, and nothing else.
+  - **Six new entries in the installation's security log:** upgrade requested, claimed, canceled, expired, closed, and report received. Reading a request records nothing.
+  - **A staging copy** drops both tables' rows when it is scrubbed.
+  - One expand-only migration, `add_upgrade_requests_and_reports`, adds two tables. A sweep runs every five minutes to mark timed-out requests. No new environment variable.
+  - **For developers.** `KilnCMS.Security.UpgradeRequest` and `KilnCMS.Security.UpgradeReport` are in the existing `KilnCMS.Security` domain, so an overlay project's `:ash_domains` list does not change. `KilnCMS.Security.Updater` is the actor.
+
 <a id="backup-setup-encryption-step"></a>
 
 - **Backup setup has an Encryption step (#3824).** Encrypting backups arrived in 1.18 with only environment variables and a guide. The setup page (`/editor/backups/setup`, platform admins) now helps you get a key and says what to do with it. It is the fourth of five steps, before **First backup**, so the first backup can already be encrypted.

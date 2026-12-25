@@ -99,7 +99,7 @@ count that can't be told), `Accounts.Checks.PlatformAdmin` does not match:
   `revoke`; `User` and `OrgMembership` `revoke_temporary_role` and
   `expire_role_grant`; `InstanceSessions` `sign_out_everyone`;
   `OrgMembership` `destroy`; `Invitation` `revoke`; `DestinationConfig`
-  `destroy` and `reorder`. A generic action that only reads operational
+  `destroy` and `reorder`; `Security.UpgradeRequest` `cancel`. A generic action that only reads operational
   state (`PluginHealthReport` `cached`, `Backups.Run` `check_download`) counts
   as a read, and `PluginHealthReport` `check`, the one entry of
   `ConsoleOrigin.power_neutral/0`, stays allowed (#3863);
@@ -310,6 +310,7 @@ everyone, the anonymous visitor included (published `:public` content, a
 | `Security.PlatformAlertSettings` | `read` **only** | `read`: `:security_alerts` | Which platform alert kinds a platform admin turned off (#2245; today only `api_key_rate_limited` can be). The alert delivery (`Changes.DeliverAlert`, as `Security.alerts_system/0`) reads the one tenant-less row with `authorize_with: :error`; a refused or failed read is logged and treated as every kind on, the direction that still alerts. Narrowed inside the read policy with `forbid_unless action(:read)`. `save` stays a platform admin's (`PlatformAdmin`); a site admin, the default site's included, can neither read nor write it. |
 | `Security.AlertDispatch` | `prune`, `undelivered_platform_notices`, `deliver_alert` **only** | `prune`, `undelivered_platform_notices`, `deliver_alert`: `:operator` | One security alert to deliver (#2245). `Security.AlertGate` claims a row in raw SQL inside the audit event's transaction, and the resource's AshOban triggers deliver it (`deliver_alert`, `deliver_summary`, `mark_failed` on exhausted attempts) under the AshOban interaction bypass. The scheduled prune deletes rows a day past their window; the actor is admitted so an operator or a test can run it by hand. The pre-rollback drain (#3509, `Security.PlatformNoticeDrain`, `KilnCMS.Release.drain_platform_notices/1`) reads `undelivered_platform_notices` with `authorize_with: :error` and runs `deliver_alert` on a row only while it is a `platform_notice`, not marked failed and less than a day old (the alert trigger's window): v1.13.0 cannot load such a row, so one left pending at a rollback is never sent. The delivery is the trigger's own action, locked and stamp-checked, so it never sends twice. No create action exists; the plain `read`, `deliver_summary`, `mark_failed` and `deliver_alert` on any other row are forbidden to everyone, admin included. |
 | `Security.CrawlerSighting` | `prune` **only** | `prune`: `:operator` | When the 404 guard first saw a crawler claim from a client outside the engine's published list (#2852), one row per client and engine for the instance, the client stored only as an HMAC under a key derived from `SECRET_KEY_BASE` (#3501, `Keys.ClientDigest`). `Security.CrawlerSightingStore` records and reads a sighting in raw SQL on the request path of an anonymous client, so no action serves that path. The scheduled prune deletes lapsed sightings; the actor is admitted so an operator or a test can run it by hand. `read` is forbidden to everyone, admin included. |
+| `Security.UpgradeRequest` | `slot_for_update`, `for_update`, `timed_out`, `expire`, `close` **only** | `slot_for_update`, `for_update`, `timed_out`, `expire`, `close`: `:upgrades` | One-button upgrades ([ADR 0121](decisions/0121-a-running-kiln-only-asks-for-an-upgrade-and-an-updater-outside-it-verifies-the-signed-release-and-swaps-the-image.md)): a platform admin's wish that the installation be upgraded. As `Security.upgrades_system/0`: a new request locks the row holding the one slot (`slot_for_update`) and expires it when its time ran out (`expire`), inside the request's transaction; `Security.UpgradeRequestSweepWorker` reads the rows past their time (`timed_out`) and expires them; a terminal `Security.UpgradeReport` locks the request it names (`for_update`) and closes it (`close`), inside the report's transaction. Every one of those reads passes `authorize_with: :error`, so a refused read refuses the request, fails the report or sweeps nothing, never "no open request". The actor is refused `read`, `list`, `open`, `request`, `cancel` and `claim`: asking and cancelling stay a platform admin's, so a person is on those events, and claiming stays the updater's. A separate subsystem from `:security`, so the code that moves a request cannot write, rewrite or prune the log. |
 | `CMS.FeedSettings` | `read` **only** | `read`: `:feeds` | `KilnCMS.Feeds` resolves a site's syndication policy for anonymous feed readers (#1659). A refused read would be "no row", the operator config, cached for the TTL, which can turn full content on for a site that switched it off, so the read fails closed to `Feeds.unavailable/0`, uncached. Saving the row stays an admin act. Granted through `OrgSettings`' `system_actions:`. |
 | `CMS.SiteCompliance` | `read` **only** | `read`: `:compliance` | `Compliance.Settings` resolves a site's claim-checking rules and publish gate for the editor panel and the publish path (#1659). Fails closed to `Settings.unavailable/0`, uncached, for the same reason as `FeedSettings`. Saving the row stays an admin act. Granted through `OrgSettings`' `system_actions:`. |
 | `CMS.SiteAdminAllowlist` | `read`, `operator_override` **only** | `read`: `:admin_allowlist`, `:operator` · `operator_override`: `:operator` | The admin allowlist (#2248). The gates (`Security.AdminAllowlist`, on every console and sign-in request, LiveView join and collab connect) read a site's list as the `:admin_allowlist` actor and cache it; the read passes `authorize_with: :error`, so a refused read is an infrastructure failure that fails closed (503, uncached) rather than reading as "no list". The save's audit change reads the previous list as the same actor, in the transaction, and so does the check whether the save narrows the list and must wait for confirmation (#2494), with the row locked. `:operator` is `KilnCMS.Release.admin_allowlist/1`, the way back in when a list has locked the admins out: it lists, and runs `operator_override`, which can only add an entry to a list that is on or empty it, and records `admin_allowlist_overridden`. An org admin is refused `operator_override`; saving the list stays an admin act. Granted through `OrgSettings`' `system_actions:`. |
@@ -2016,6 +2017,65 @@ A temporary platform admin grant reads the whole log, older events included,
 until it expires. Append-only for people, as `Security.Event` is. The page
 (`/editor/instance-security-log`) and its CSV re-check `platform_admin?`
 themselves. Not exposed over JSON:API, GraphQL or MCP.
+
+## One-button upgrades — `Security.UpgradeRequest`, `Security.UpgradeReport` (ADR 0121)
+
+`Security.UpgradeRequest`:
+
+| Action | platform admin | updater | site admin (any site, default included) | editor | viewer | anonymous | System actor |
+|--------|:--------------:|:-------:|:---------------------------------------:|:------:|:------:|:---------:|:------------:|
+| `read`, `list` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| `open` | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| `request` | ✅¹ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| `cancel` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| `claim` | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| `slot_for_update`, `for_update`, `timed_out`, `expire`, `close` | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | `:upgrades` |
+
+`Security.UpgradeReport`:
+
+| Action | platform admin | updater | site admin (any site, default included) | editor | viewer | anonymous | System actor |
+|--------|:--------------:|:-------:|:---------------------------------------:|:------:|:------:|:---------:|:------------:|
+| `read`, `list` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| `report` | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+
+¹ Not while the console shares an origin with several organizations' sites
+([above](#platform-admin-power-while-the-console-shares-an-origin)). `cancel`
+is in `ConsoleOrigin.power_reducing/0` and stays allowed: it only takes a
+wish away.
+
+Both are tenant-less and gated on the effective platform role
+(`Accounts.Checks.PlatformAdmin`, never `OrgAdmin`), so a site admin, the
+default site's included, reads and writes nothing.
+
+**No API key.** Every ✅ in the platform admin column is for a signed-in
+person. Each of those policies starts with
+`forbid_if AshAuthentication.Checks.UsingApiKey`, so a platform admin's key
+is refused `request`, `cancel`, `read`, `list` and `open` on a request and
+`read` and `list` on a report, whatever its access (`read`, `draft_write`
+or `read_write`): a refused read answers nothing, or `Forbidden` under
+`authorize_with: :error`. Asking for an upgrade or withdrawing one is done
+in the console, so the event names a person who was there. The forbid does
+not reach the updater's `open`: the updater is not an account and carries no
+key.
+
+The **updater** is `%KilnCMS.Security.Updater{}`, the actor of the program
+outside the app that swaps the image. It is not a person: it has no `:id` and
+no `:role`, so `Scoping.effective_tier/2` answers `:none` and no check
+written for people admits it. `Security.Checks.Updater` is its only grant,
+and these two resources are the only ones that name it
+(`test/kiln_cms/security/updater_test.exs`). It reads the open request, the
+one that is pending or claimed with its time not run out, judged on the
+database's clock in a read that writes nothing; claims it; and writes
+reports. It cannot list requests, read a report, ask or cancel.
+
+`claim`, `cancel`, `expire` and `close` lock the row and judge its state and
+time as locked, reading the database's clock once the lock is held. A refusal by the row is
+`Security.Errors.UpgradeRequestRefused`, not a permission refusal. The
+credential on a claim and on a report is the actor's own, never an input,
+and a claimed request is closed only by a terminal report from the
+credential that claimed it. Every change is recorded in the instance
+security log, in its own transaction; no read is. Neither resource has a
+destroy, a report has no update, and neither is on JSON:API, GraphQL or MCP.
 
 ## Security alerts — `SiteSecurityAlerts`, `AlertDispatch` (#2245)
 
