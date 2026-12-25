@@ -74,6 +74,13 @@ defmodule KilnCMSWeb.OverviewProvenanceWarningTest do
     assert Provenance.key_available?()
   end
 
+  @tag :ml_dsa
+  test "the button makes the ML-DSA-65 key too (#3829)", %{conn: conn} do
+    {:ok, view, _html} = conn |> log_in(:admin) |> live(~p"/editor/overview")
+    view |> element("#overview-provenance-generate") |> render_click()
+    assert Provenance.MlDsaKey.status() == :available
+  end
+
   # #3699: a generated key no SECRET_KEY_BASE opens. Generate would fail on
   # the singleton row, so the strip gives the recovery step instead.
   test "a stored key that can't be decrypted gets the recovery step, not Generate", %{conn: conn} do
@@ -179,6 +186,67 @@ defmodule KilnCMSWeb.OverviewProvenanceWarningTest do
       refute html =~ "Signing key generated"
       assert {:error, _none} = Provenance.stored_key()
       assert has_element?(view, "#overview-provenance-revoked")
+    end
+  end
+
+  describe "both signatures required (#3829)" do
+    import KilnCMS.Test.ProvenanceKeys
+
+    @strip "#overview-provenance-both-signatures"
+
+    setup do
+      configure!()
+      ml_dsa_supported!(true)
+      require_both!(true)
+      :ok
+    end
+
+    test "with no ML-DSA-65 key is its own strip, with what to do about it", %{conn: conn} do
+      conn = log_in(conn, :admin)
+
+      for {cause, advice} <- [
+            {fn -> :ok end, "ten minutes after it starts"},
+            {fn -> store!(public_only()) end, "Mount a new one"},
+            {fn ->
+               KilnCMS.Repo.delete_all(KilnCMS.Provenance.SigningKey)
+               store!(public_only(), %{sealed_public_key: "whatever"})
+             end, "PREVIOUS_SECRET_KEY_BASE"},
+            {fn -> ml_dsa_supported!(false) end, "Erlang/OTP 29.2"},
+            {fn ->
+               ml_dsa_supported!(true)
+               lose_signing_keys_table!()
+             end, "could not be read"}
+          ] do
+        cause.()
+        {:ok, view, _html} = live(conn, ~p"/editor/overview")
+        assert has_element?(view, @strip, advice)
+        assert has_element?(view, @strip, "KILN_PROVENANCE_REQUIRE_BOTH_SIGNATURES")
+        refute has_element?(view, "#overview-provenance-warning")
+      end
+    end
+
+    test "is not shown to an editor, with the setting off, or beside no RSA key", %{conn: conn} do
+      {:ok, view, _html} = build_conn() |> log_in(:editor) |> live(~p"/editor/overview")
+      refute has_element?(view, @strip)
+
+      conn = log_in(conn, :admin)
+      require_both!(false)
+      {:ok, view, _html} = live(conn, ~p"/editor/overview")
+      refute has_element?(view, @strip)
+
+      require_both!(true)
+      configure_keys!(signing_key: {:env, %{"var" => "KILN_TEST_UNSET_OV"}})
+      {:ok, view, _html} = live(conn, ~p"/editor/overview")
+      refute has_element?(view, @strip)
+      assert has_element?(view, "#overview-provenance-warning")
+    end
+
+    @tag :ml_dsa
+    test "is gone once there is a key", %{conn: conn} do
+      {:ok, key} = KilnCMS.Keys.Signing.generate(:mldsa65)
+      store_pair!(key)
+      {:ok, view, _html} = conn |> log_in(:admin) |> live(~p"/editor/overview")
+      refute has_element?(view, @strip)
     end
   end
 end

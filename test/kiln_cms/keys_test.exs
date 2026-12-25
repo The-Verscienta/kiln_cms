@@ -89,6 +89,16 @@ defmodule KilnCMS.KeysTest do
       refute message =~ "KILN_PROVENANCE_RETIRED_KEY_FILES"
     end
 
+    test "a manifest that can't be settled is described, with the setting that decides" do
+      for reason <- [:signature_required, :signature_not_checked] do
+        message = Keys.describe_error(reason)
+        assert message =~ "KILN_PROVENANCE_REQUIRE_BOTH_SIGNATURES"
+        assert message =~ "ML-DSA-65"
+      end
+
+      refute Keys.describe_error(:keys_unavailable) =~ "key source error"
+    end
+
     test "rsa_public_key_from_pem accepts either half and agrees on the key" do
       pem = Keys.generate_rsa_pem()
       {:ok, private_key} = Keys.rsa_private_key(pem)

@@ -89,12 +89,12 @@ Full flow, recipe, and the serve step live in
       only by: `DATABASE_URL` → the clone, a **fresh** `SECRET_KEY_BASE`, a staging
       hostname, and outbound integrations left **off** (no `MAIL_MODE`; Meilisearch
       `enabled: false`; `KilnCMS.Storage.Local`). Never give it production's
-      `S3_*`, `KILN_PROVENANCE_PRIVATE_KEY` / `KILN_PROVENANCE_KEY_FILE`
-      (a mounted key signs as production, whatever the scrub removed) or
+      `S3_*`, `KILN_PROVENANCE_PRIVATE_KEY` / `KILN_PROVENANCE_KEY_FILE` /
+      `KILN_PROVENANCE_ML_DSA_KEY_FILE` (a mounted key signs as production, whatever the scrub removed) or
       `KILN_GOVERNANCE_WITNESS*` (staging's checkpoints would be published
       beside production's)
       ([Serving the clone](staging-environments.md#serving-the-clone)).
-      The clone generates a signing key of its own from its first boot.
+      The clone generates signing keys of its own from its first boot.
       The scrub has removed each site's own bucket credentials and switched
       its own storage off, so existing media loads read-only from
       production's public URLs and new uploads stay on staging

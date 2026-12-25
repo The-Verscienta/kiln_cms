@@ -15,6 +15,7 @@ defmodule KilnCMS.Staging.ScrubProvenanceTest do
 
   alias KilnCMS.Provenance
   alias KilnCMS.Provenance.GenerateKeyWorker
+  alias KilnCMS.Provenance.GenerateMlDsaKeyWorker
   alias KilnCMS.Provenance.KeyRegistry
   alias KilnCMS.Provenance.Signer
   alias KilnCMS.Repo
@@ -77,12 +78,8 @@ defmodule KilnCMS.Staging.ScrubProvenanceTest do
     )
   end
 
-  defp key_jobs do
-    Repo.all(
-      from j in Oban.Job,
-        where: j.worker == "KilnCMS.Provenance.GenerateKeyWorker",
-        select: j.args
-    )
+  defp key_jobs(worker \\ GenerateKeyWorker) do
+    Repo.all(from j in Oban.Job, where: j.worker == ^inspect(worker), select: j.args)
   end
 
   defp run_key_job, do: GenerateKeyWorker.perform(%Oban.Job{args: %{}})
@@ -235,6 +232,35 @@ defmodule KilnCMS.Staging.ScrubProvenanceTest do
     assert Scrub.run([]).provenance_signing_keys_removed == 2
     assert KeyRegistry.additional() == []
     assert Repo.aggregate(Provenance.SigningKey, :count) == 0
+  end
+
+  # Queued with the RSA key's job, and made after it whichever runs first.
+  test "the ML-DSA-65 key's job is queued on the same condition (#3829)" do
+    import KilnCMS.Test.ProvenanceKeys
+    ml_dsa_supported!(true)
+
+    configure_keys!(enabled: false)
+    Scrub.run([])
+    assert key_jobs(GenerateMlDsaKeyWorker) == []
+
+    configure_keys!(enabled: true)
+    Scrub.run([])
+    assert key_jobs(GenerateMlDsaKeyWorker) == [%{}]
+    assert {:snooze, _seconds} = GenerateMlDsaKeyWorker.perform(%Oban.Job{args: %{}})
+  end
+
+  @tag :ml_dsa
+  test "a scrubbed clone gets an ML-DSA-65 key of its own (#3829)" do
+    {:ok, :generated} = Provenance.ensure_key(platform_admin())
+    [%{key_id: production}] = KeyRegistry.additional()
+
+    assert Scrub.run([]).provenance_signing_keys_removed == 1
+    assert KeyRegistry.additional() == []
+    assert :ok = run_key_job()
+    assert :ok = GenerateMlDsaKeyWorker.perform(%Oban.Job{args: %{}})
+
+    assert [%{key_id: staging, status: :active}] = KeyRegistry.additional()
+    refute staging == production
   end
 
   test "a re-scrub of a clone that has its own key removes it again" do

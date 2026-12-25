@@ -178,7 +178,7 @@ defmodule KilnCMS.Provenance.SigningKeyTest do
 
     # Still reported: it may be a typo as well as one of the unread keys.
     assert [{"provenance_revoked_key_unmatched", message}] = KeyRegistry.revocation_report()
-    assert message =~ "could not be read"
+    assert message =~ "could be read just now"
 
     # The RSA signature is sound, but the other might not be: no verdict.
     assert {:unverifiable, %{"reason" => nil, "signatures" => signatures}} =

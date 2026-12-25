@@ -9,11 +9,13 @@ defmodule KilnCMS.Provenance do
   A consumer independently verifies "this exact content came from us, unaltered,
   at version N, disclosed as human/AI" against a published public key.
 
-  Manifests are derived *statelessly* from the immutable artifact (no extra
-  table, the firing hot path is untouched): re-deriving a manifest for the same
-  artifact yields the same bytes, because the artifact is immutable per publish
-  and the signature is deterministic. A later phase may persist manifests at
-  fire-time to pin the signer/key as-of-publish (see docs/provenance.md).
+  A manifest is signed with RSA and, when there is a key for it, with ML-DSA-65
+  as well (#3829; `KilnCMS.Provenance.MlDsaKey` for the key,
+  `KilnCMS.Provenance.Verdict` for the shape and what it is worth). It is stored
+  beside the artifact as it is fired. An artifact fired before 1.7 has none, and
+  gets one derived from its body on request: the same claim each time, but not
+  the same bytes, because an ML-DSA-65 signature is randomised. Don't compare
+  two of those or take a digest of one.
 
   **On by default since 1.7** (#1929). `/setup` generates a signing key
   (`KilnCMS.Provenance.Settings`) unless one is mounted, and every fire stores
@@ -24,18 +26,82 @@ defmodule KilnCMS.Provenance do
   (`KILN_PROVENANCE_ENABLED=false`) still turns all of it off and 404s the
   endpoints.
   """
+  require Logger
 
   alias KilnCMS.Firing.Engine
+  alias KilnCMS.Keys
+  alias KilnCMS.Keys.Signing
   alias KilnCMS.Provenance.Canonical
+  alias KilnCMS.Provenance.KeyRegistry
+  alias KilnCMS.Provenance.MlDsaKey
   alias KilnCMS.Provenance.Signer
   alias KilnCMS.Provenance.Verdict
 
   @manifest_version "1.0"
   @disclosures ~w(human ai_assisted ai_generated)
+  @rsa_alone_logged {__MODULE__, :rsa_alone_logged}
 
   @doc "Whether signed provenance is enabled (`config … KilnCMS.Provenance, enabled:`)."
   @spec enabled?() :: boolean()
   def enabled?, do: Keyword.get(config(), :enabled, true)
+
+  @doc """
+  Whether only a manifest with both signatures is taken for verified
+  (`:require_both_signatures`, `KILN_PROVENANCE_REQUIRE_BOTH_SIGNATURES`; off by
+  default). About manifests alone: what governance signs has one RSA signature
+  either way. `KilnCMS.Provenance.Verdict` has the rules.
+  """
+  @spec require_both_signatures?() :: boolean()
+  def require_both_signatures?, do: config()[:require_both_signatures] == true
+
+  @doc """
+  The algorithms a manifest must carry a signature by, and `signed_with` name, to
+  be verified here. Each must verify, except that one by an RSA key in the
+  `revoked` list is not counted when the ML-DSA-65 one is valid. A manifest from
+  before `signed_with` has none, and is verified by its RSA signature while that
+  is the only one required.
+  """
+  @spec required_signatures() :: [String.t()]
+  def required_signatures do
+    if require_both_signatures?(),
+      do: [Signing.alg(:rsa), Signing.alg(:mldsa65)],
+      else: [Signing.alg(:rsa)]
+  end
+
+  @doc """
+  With both signatures required, why what is fired now gets only one, and so
+  can't be verified: the `t:KilnCMS.Provenance.MlDsaKey.problem/0`. `nil` when it
+  gets both, when one is enough, and with no RSA key either: nothing is signed
+  then, which is reported by itself (`key_status/0`).
+  """
+  @spec both_signatures_problem() :: nil | MlDsaKey.problem()
+  def both_signatures_problem do
+    if enabled?() and require_both_signatures?() and key_available?() do
+      with :available <- MlDsaKey.status(), do: nil
+    end
+  end
+
+  @doc """
+  `both_signatures_problem/0` for the boot report, as `{source, message}` pairs
+  for `KilnCMS.Config.Report.warn/2`.
+  """
+  @spec both_signatures_report() :: [{String.t(), String.t()}]
+  def both_signatures_report do
+    case both_signatures_problem() do
+      nil ->
+        []
+
+      problem ->
+        [
+          {"provenance_both_signatures_impossible",
+           "KILN_PROVENANCE_REQUIRE_BOTH_SIGNATURES is on and nothing can be signed with " <>
+             "ML-DSA-65, so what is published now can't be verified. " <>
+             MlDsaKey.describe(problem) <>
+             " Turn the setting off until there is a key, and re-fire what was " <>
+             "published meanwhile once there is."}
+        ]
+    end
+  end
 
   @doc """
   The PEM of the key `/setup` generated, decrypted, or `{:error,
@@ -64,7 +130,7 @@ defmodule KilnCMS.Provenance do
     # policy is for people (platform admins).
     with {:ok, %{private_key_encrypted: encrypted}} <-
            KilnCMS.Firing.get_provenance_settings(authorize?: false),
-         {:ok, pem} <- KilnCMS.Keys.Vault.decrypt(encrypted) do
+         {:ok, pem} <- Keys.Vault.decrypt(encrypted) do
       :persistent_term.put({__MODULE__, :stored_key}, pem)
       {:ok, pem}
     else
@@ -85,8 +151,6 @@ defmodule KilnCMS.Provenance do
   defp warn_undecryptable_once do
     unless :persistent_term.get({__MODULE__, :undecryptable_logged}, false) do
       :persistent_term.put({__MODULE__, :undecryptable_logged}, true)
-
-      require Logger
 
       Logger.warning(
         "Provenance: the generated signing key cannot be decrypted with SECRET_KEY_BASE " <>
@@ -111,9 +175,11 @@ defmodule KilnCMS.Provenance do
   # on a clone (`KilnCMS.Staging.Scrub`, #2974); and the worker that generates
   # staging's own. Node-local: other nodes keep their cache until restarted.
   # Also re-arms the undecryptable-key warning, and the ones about ignored
-  # `SigningKey` rows, so a key that goes bad again after this is reported again.
+  # `SigningKey` rows and about signing with RSA alone, so a key that goes bad
+  # again after this is reported again.
   def forget_stored_key do
     KilnCMS.Provenance.StoredKeys.forget_logged()
+    :persistent_term.erase(@rsa_alone_logged)
     :persistent_term.erase({__MODULE__, :undecryptable_logged})
     :persistent_term.erase({__MODULE__, :stored_key})
   end
@@ -129,14 +195,16 @@ defmodule KilnCMS.Provenance do
   that would sign is revoked (`KilnCMS.Provenance.KeyRegistry.revoked/0`), so
   nothing signs until a new key is mounted; `:undecryptable` when nothing is
   mounted and the generated key is stored but no configured
-  `SECRET_KEY_BASE` opens it (#3699); or `:missing` when no key resolves.
+  `SECRET_KEY_BASE` opens it (#3699); or `:missing` when no key resolves, or the
+  one that does can't sign.
   Generating a key only helps when it is `:missing`: the generated key's row
   is a singleton and is never replaced.
   """
   @spec key_status() :: :available | {:revoked, String.t()} | :undecryptable | :missing
   def key_status do
-    case KilnCMS.Provenance.KeyRegistry.current() do
-      {:ok, _entry} ->
+    # The key as it would sign, so one that loads and can't is not `:available`.
+    case Signer.signing_key() do
+      {:ok, _key} ->
         :available
 
       {:error, {:revoked_key_id, key_id}} ->
@@ -148,9 +216,13 @@ defmodule KilnCMS.Provenance do
   end
 
   @doc """
-  Generate and store the instance's signing key, as `actor` (a platform
-  admin), unless a key already resolves. `/setup` calls it for the admin it
-  has just created. `{:ok, :exists}` when there was nothing to do, and
+  Generate and store the instance's signing keys, as `actor` (a platform
+  admin), unless they already resolve: the RSA one, which the result is about,
+  and beside it the ML-DSA-65 one (#3829). Failing to make the second is logged
+  and changes nothing else: manifests are then signed with RSA alone.
+
+  `/setup` calls it for the admin it has just created. `{:ok, :exists}` when
+  there was no RSA key to make, and
   `{:error, {:revoked_key_id, id}}` when the key that would sign is revoked:
   the fix is a mounted key, not a generated one. `{:error,
   :stored_key_undecryptable}` when the generated key is stored but cannot be
@@ -158,6 +230,25 @@ defmodule KilnCMS.Provenance do
   """
   @spec ensure_key(term()) :: {:ok, :exists | :generated} | {:error, term()}
   def ensure_key(actor) do
+    with {:ok, _done} = result <- ensure_rsa_key(actor) do
+      if enabled?(), do: ensure_ml_dsa_key(MlDsaKey.status(), actor)
+      result
+    end
+  end
+
+  defp ensure_ml_dsa_key(:missing, actor) do
+    with {:error, reason} <- MlDsaKey.generate(actor: actor) do
+      Logger.warning(
+        "Could not generate an ML-DSA-65 provenance signing key: #{MlDsaKey.describe(reason)}"
+      )
+    end
+  end
+
+  # Nothing to do, or nothing an operator has to.
+  defp ensure_ml_dsa_key(done, _actor) when done in [:available, :unsupported], do: :ok
+  defp ensure_ml_dsa_key(problem, _actor), do: Logger.warning(MlDsaKey.describe(problem))
+
+  defp ensure_rsa_key(actor) do
     case enabled?() && key_status() do
       :missing ->
         case KilnCMS.Firing.generate_provenance_key(actor: actor) do
@@ -178,8 +269,10 @@ defmodule KilnCMS.Provenance do
 
   @doc """
   The manifest to store with an artifact as it is fired, or `nil` — provenance
-  off, or no key (the artifact is then served `unsigned`). Never raises: a
-  signing failure must not fail the fire.
+  off, or no RSA key (the artifact is then served `unsigned`). Never raises: a
+  signing failure must not fail the fire. A database error while a key is read
+  still can, when the fire runs in a caller's transaction: Postgres refuses
+  whatever comes after it there.
 
   `body` is hashed as it will read back from the database (a JSON round trip),
   which is what every later verification hashes.
@@ -201,28 +294,42 @@ defmodule KilnCMS.Provenance do
     end
   rescue
     error ->
-      require Logger
       Logger.warning("Provenance: could not sign a fired artifact: #{Exception.message(error)}")
       nil
   end
 
   @doc """
+  Resolve the keys the manifests of one fire are signed with, before any of them
+  is written. For `KilnCMS.Firing.Engine`, inside a `KeyRegistry.with_cache/1`
+  scope, which keeps the answer (a failure as well): a key that turns up or goes
+  away part way through doesn't leave a document's surfaces signed differently.
+  Never raises, like `sign_fired/4`.
+  """
+  @spec resolve_signing_keys() :: :ok
+  def resolve_signing_keys do
+    if enabled?(), do: signing_keys()
+    :ok
+  rescue
+    # `sign_fired/4` meets it again and says so.
+    _error -> :ok
+  end
+
+  @doc """
   The verdict on a fired artifact against the manifest stored with it:
 
-    * `:verified` — the body hashes to the manifest's hash and the signature
-      verifies against the key it names;
+    * `:verified` — the body hashes to the manifest's hash and its signatures
+      are enough (`KilnCMS.Provenance.Verdict`);
     * `:tampered` — either check fails against a key we hold, or the
       signatures are not the ones the manifest says it was made with;
     * `:unsigned` — no manifest was stored (fired before 1.7, or with no key);
     * `:unverifiable` — signed with a key this instance no longer holds
       (`{:unknown_key_id, _}`), or with a revoked one (`{:revoked_key_id, _}`).
       Not holding or not trusting a key says nothing about the content, so it
-      is never reported as tampering. The result is `%{"reason" => reason,
-      "signatures" => signatures}`, the reason being `"unknown_key"`,
-      `"revoked_key"`, or `nil` for anything else.
-
-  `KilnCMS.Provenance.Verdict` has the rules for a manifest with two
-  signatures.
+      is never reported as tampering. Also, with both signatures required, a
+      manifest with no ML-DSA-65 one, or with one this server can't check. The
+      result is `%{"reason" => reason, "signatures" => signatures}`, the reason
+      being `"unknown_key"`, `"revoked_key"`, `"signature_required"`,
+      `"signature_not_checked"`, or `nil` when a key could not be read.
   """
   @spec verdict(%{manifest: map() | nil, body: map()}) ::
           {:verified | :tampered | :unsigned | :unverifiable, map() | nil}
@@ -243,6 +350,8 @@ defmodule KilnCMS.Provenance do
 
   defp reason_code({:unknown_key_id, _key_id}), do: "unknown_key"
   defp reason_code({:revoked_key_id, _key_id}), do: "revoked_key"
+  defp reason_code(:signature_required), do: "signature_required"
+  defp reason_code(:signature_not_checked), do: "signature_not_checked"
   defp reason_code(_other), do: nil
 
   @doc """
@@ -295,7 +404,7 @@ defmodule KilnCMS.Provenance do
     normalized =
       value
       |> String.split(~r/[\s,]+/, trim: true)
-      |> Enum.map(&KilnCMS.Provenance.KeyRegistry.normalize_key_id/1)
+      |> Enum.map(&KeyRegistry.normalize_key_id/1)
 
     # Positions, not values: whatever was pasted here by mistake (a PEM line,
     # say) must not be echoed into the boot log.
@@ -368,7 +477,11 @@ defmodule KilnCMS.Provenance do
   @doc """
   Build a signed manifest for `artifact` (a `PublishedArtifact` row) belonging
   to `document`. Returns `{:ok, manifest_map}` or `{:error, reason}` when the
-  signing key can't be resolved.
+  RSA signing key can't be resolved.
+
+  `signed_with` names the signatures it was made with, and is itself signed.
+  Without an ML-DSA-65 key, or if signing with it fails, that is RSA alone; the
+  reason is logged once per node.
   """
   @spec manifest_for(map(), struct()) :: {:ok, map()} | {:error, term()}
   def manifest_for(artifact, document) do
@@ -402,16 +515,76 @@ defmodule KilnCMS.Provenance do
         )
     }
 
-    with {:ok, key_id} <- Signer.key_id(),
-         {:ok, signature} <- Signer.sign(Canonical.encode(unsigned)) do
-      manifest =
-        Map.put(unsigned, "signature", %{
-          "alg" => "rsa-sha256",
-          "key_id" => key_id,
-          "value" => signature
-        })
+    KeyRegistry.with_cache(fn ->
+      with {:ok, rsa, ml_dsa} <- signing_keys(), do: sign_manifest(unsigned, rsa, ml_dsa)
+    end)
+  end
 
-      {:ok, manifest}
+  # Each key with its id, so a signature is by the very key it names.
+  defp signing_keys do
+    with {:ok, rsa} <- Signer.signing_key() do
+      case MlDsaKey.fetch() do
+        {:ok, ml_dsa} ->
+          {:ok, rsa, ml_dsa}
+
+        {:error, problem} ->
+          log_rsa_alone_once(problem, MlDsaKey.describe(problem))
+          {:ok, rsa, nil}
+      end
+    end
+  end
+
+  defp sign_manifest(unsigned, rsa, ml_dsa) do
+    names = for key <- [rsa, ml_dsa], key, do: signature_name(key)
+    unsigned = Map.put(unsigned, "signed_with", names)
+    payload = Canonical.encode(unsigned)
+
+    with {:ok, signature} <- signature(rsa, payload) do
+      case ml_dsa && signature(ml_dsa, payload) do
+        nil ->
+          {:ok, Map.put(unsigned, "signature", signature)}
+
+        {:ok, second} ->
+          forget_rsa_alone_logged()
+          {:ok, Map.put(unsigned, "signature", Map.put(signature, "additional", [second]))}
+
+        # `signed_with` must not name a signature that isn't there, and is
+        # under the RSA one: start again without it.
+        {:error, reason} ->
+          log_rsa_alone_once(
+            {:signing_failed, reason},
+            "Signing with ML-DSA-65 failed: #{Keys.describe_error(reason)}."
+          )
+
+          sign_manifest(unsigned, rsa, nil)
+      end
+    end
+  end
+
+  # Signing with both again, so the next time it stops is news. Erased only when
+  # set: every `:persistent_term` write is felt by the whole node.
+  defp forget_rsa_alone_logged do
+    if :persistent_term.get(@rsa_alone_logged, nil),
+      do: :persistent_term.erase(@rsa_alone_logged)
+  end
+
+  defp signature_name(%{key_id: key_id, private_key: private_key}),
+    do: %{"alg" => Signing.alg(private_key), "key_id" => key_id}
+
+  defp signature(%{private_key: private_key} = key, payload) do
+    with {:ok, raw} <- Signing.sign(private_key, payload),
+         do: {:ok, Map.put(signature_name(key), "value", Base.encode64(raw))}
+  end
+
+  # Every manifest asks, so once per reason on this node. Info where it is no
+  # fault: a key not made yet, or a runtime that can't have one.
+  defp log_rsa_alone_once(reason, detail) do
+    logged = :persistent_term.get(@rsa_alone_logged, [])
+
+    unless reason in logged do
+      :persistent_term.put(@rsa_alone_logged, [reason | logged])
+      level = if reason in [:missing, :unsupported], do: :info, else: :warning
+      Logger.log(level, "Provenance: manifests get an RSA signature alone. " <> detail)
     end
   end
 
@@ -420,7 +593,7 @@ defmodule KilnCMS.Provenance do
 
   @doc """
   Verify a manifest against an artifact `body`: the hash must match the body's
-  canonical digest (unaltered) and the signature must verify (authentic).
+  canonical digest (unaltered) and the signatures must be enough (authentic).
   Returns a verdict map; both checks must pass for `"verified" => true`.
 
   The signature is checked against the key the manifest **names**
@@ -434,6 +607,9 @@ defmodule KilnCMS.Provenance do
   (`signed_with`) is judged on both; see `KilnCMS.Provenance.Verdict`. The
   result's `"signatures"` lists what came of each, `"key_id"` stays the RSA
   one, and `"authentic"` is `nil` when an altered body is all there is to go on.
+
+  With both signatures required, a manifest that rests on RSA alone is
+  `{:error, :signature_required}` or `{:error, :signature_not_checked}`.
   """
   @spec verify(map(), map()) :: {:ok, map()} | {:error, term()}
   def verify(manifest, body) do
@@ -446,7 +622,7 @@ defmodule KilnCMS.Provenance do
   @doc """
   The ids of the keys a manifest says it was signed with, the RSA one first, or
   `nil` for no manifest (or one that names no key). Stored beside the manifest
-  (`published_artifacts.manifest_key_ids`) for `coverage/1` to count from.
+  (`published_artifacts.manifest_key_ids`) for `coverage/2` to count from.
   """
   @spec manifest_key_ids(term()) :: [String.t()] | nil
   def manifest_key_ids(%{"signature" => %{"key_id" => key_id} = signature})
@@ -467,27 +643,40 @@ defmodule KilnCMS.Provenance do
   surface is fired and signed together). `verifiable` is a stored manifest
   whose keys this instance can judge it by (`KilnCMS.Provenance.Verdict`) —
   the active key or a registered retired one; a manifest naming a key we no
-  longer hold is `signed` but not `verifiable`. No signature is checked here.
-  `org_id` scopes it to one site; `nil` counts the instance.
+  longer hold is `signed` but not `verifiable`. With both signatures required,
+  one signed with RSA alone isn't either. `both_signed` is how many would be
+  verifiable with that required, whether it is or not: turning it on is safe
+  once that is all of them. No signature is checked here. `org_id` scopes it to
+  one site; `nil` counts the instance.
 
   The key ids come from `manifest_key_ids`. Reading them out of the manifest
   means fetching each one from where Postgres keeps large values, so that is
   only for the rows fired before the column existed. A release from before it,
   running after a rollback, replaces a manifest and not its ids, so such a row
-  is counted by its earlier keys until it is next fired.
+  is counted by its earlier keys until it is next fired. `key_ids: :manifest`
+  reads every row's manifest instead, which is slower and always right.
   """
-  @spec coverage(Ecto.UUID.t() | nil) :: %{
+  @spec coverage(Ecto.UUID.t() | nil, key_ids: :column | :manifest) :: %{
           total: non_neg_integer(),
           signed: non_neg_integer(),
           verifiable: non_neg_integer(),
+          both_signed: non_neg_integer(),
           share: float()
         }
-  # The only interpolation is a constant clause; the org id is a bound
+  # The only interpolations are constant clauses; the org id is a bound
   # parameter.
   # sobelow_skip ["SQL.Query"]
-  def coverage(org_id \\ nil) do
+  def coverage(org_id \\ nil, opts \\ []) do
     {scope, params} =
       if org_id, do: {"AND org_id = $1", [Ecto.UUID.dump!(org_id)]}, else: {"", []}
+
+    # Reading every manifest can outlast the pool's usual limit on a large
+    # instance, and only an operator asks for it.
+    {column, query_opts} =
+      case Keyword.get(opts, :key_ids, :column) do
+        :column -> {"WHEN manifest_key_ids IS NOT NULL THEN manifest_key_ids", []}
+        :manifest -> {"", [timeout: :infinity]}
+      end
 
     %{rows: rows} =
       KilnCMS.Repo.query!(
@@ -495,7 +684,7 @@ defmodule KilnCMS.Provenance do
         SELECT
           CASE
             WHEN manifest IS NULL THEN NULL
-            WHEN manifest_key_ids IS NOT NULL THEN manifest_key_ids
+            #{column}
             WHEN manifest -> 'signature' ->> 'key_id' IS NULL THEN NULL
             ELSE (manifest -> 'signature' ->> 'key_id') || ARRAY(
               SELECT jsonb_path_query(manifest, '$.signature.additional[*].key_id') #>> '{}'
@@ -506,30 +695,32 @@ defmodule KilnCMS.Provenance do
         WHERE surface = 'json' #{scope}
         GROUP BY 1
         """,
-        params
+        params,
+        query_opts
       )
 
-    {total, signed, verifiable} =
-      KilnCMS.Provenance.KeyRegistry.with_cache(fn -> Enum.reduce(rows, {0, 0, 0}, &tally/2) end)
+    counts = %{total: 0, signed: 0, verifiable: 0, both_signed: 0}
+    counts = KeyRegistry.with_cache(fn -> Enum.reduce(rows, counts, &tally/2) end)
+    share = if counts.total == 0, do: 0.0, else: counts.verifiable / counts.total
+    Map.put(counts, :share, share)
+  end
+
+  # One `coverage/2` row, `[key_ids | nil, count]`, into its counts.
+  defp tally([nil, n], counts), do: %{counts | total: counts.total + n}
+
+  defp tally([key_ids, n], counts) do
+    count = fn counted? -> if counted?, do: n, else: 0 end
 
     %{
-      total: total,
-      signed: signed,
-      verifiable: verifiable,
-      share: if(total == 0, do: 0.0, else: verifiable / total)
+      total: counts.total + n,
+      signed: counts.signed + n,
+      verifiable: counts.verifiable + count.(Verdict.verifiable?(key_ids)),
+      both_signed: counts.both_signed + count.(Verdict.verifiable?(key_ids, true))
     }
   end
 
-  # One `coverage/1` row: `[key_ids | nil, count]` into `{total, signed, verifiable}`.
-  defp tally([nil, n], {total, signed, verifiable}), do: {total + n, signed, verifiable}
-
-  defp tally([key_ids, n], {total, signed, verifiable}) do
-    judged = if Verdict.verifiable?(key_ids), do: n, else: 0
-    {total + n, signed + n, verifiable + judged}
-  end
-
   @doc """
-  `[:kiln_cms, :provenance, :coverage]` with `coverage/1`'s numbers for the
+  `[:kiln_cms, :provenance, :coverage]` with `coverage/2`'s numbers for the
   instance, for the telemetry poller (`KilnCMSWeb.Telemetry`). Emits nothing
   when the count cannot be read (no database yet, or a test's sandbox).
   """

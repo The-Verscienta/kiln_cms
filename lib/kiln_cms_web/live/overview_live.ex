@@ -704,6 +704,42 @@ defmodule KilnCMSWeb.OverviewLive do
           </span>
         </.overview_strip>
 
+        <%!-- Both signatures are required of a manifest and there is no
+              ML-DSA-65 key to make the second with (#3829), so what is
+              published now reads `unverifiable`. --%>
+        <.overview_strip
+          :if={@provenance_both_problem}
+          id="overview-provenance-both-signatures"
+          tone_class="border-warning/30 bg-warning/5"
+          icon="hero-finger-print"
+          icon_class="text-warning-ink"
+        >
+          <span class="block text-sm font-medium">
+            {gettext(
+              "Newly published content can't be verified: two signatures are required, and there is no ML-DSA-65 key to make the second."
+            )}
+          </span>
+          <span class="block text-xs text-base-content/70">
+            {ml_dsa_key_advice(@provenance_both_problem)}
+          </span>
+          <span class="block text-xs text-base-content/70">
+            {gettext(
+              "Until then, you can set KILN_PROVENANCE_REQUIRE_BOTH_SIGNATURES to false. Once there is a key, re-fire what was published without one."
+            )}
+          </span>
+          <span class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-medium">
+            <a
+              href="https://github.com/The-Verscienta/kiln_cms/blob/main/docs/provenance.md#require-both-signatures"
+              target="_blank"
+              rel="noopener"
+              class="underline"
+            >
+              {gettext("How provenance works")}
+              <span class="sr-only">{gettext("(opens in a new tab)")}</span>
+            </a>
+          </span>
+        </.overview_strip>
+
         <%!-- An experiment that cannot convert (#1008). Distinct from the
               backup strip above and deliberately a *warning*, not an error: the
               site is fine, the measurement is not. Admin-only for the same
@@ -1312,7 +1348,40 @@ defmodule KilnCMSWeb.OverviewLive do
     |> assign(:provenance_unsigned?, status in [:missing, :undecryptable])
     |> assign(:provenance_undecryptable?, status == :undecryptable)
     |> assign(:provenance_revoked_key, revoked_key)
+    |> assign(
+      :provenance_both_problem,
+      if(socket.assigns.platform_admin?, do: KilnCMS.Provenance.both_signatures_problem())
+    )
   end
+
+  # What to do about each `t:KilnCMS.Provenance.MlDsaKey.problem/0`. The key's id
+  # or the file at fault is in the boot log, which says it in English.
+  defp ml_dsa_key_advice(:missing),
+    do:
+      gettext(
+        "Kiln makes the key about ten minutes after it starts. If that has passed, restart it, or mount a key and set KILN_PROVENANCE_ML_DSA_KEY_FILE to its path."
+      )
+
+  defp ml_dsa_key_advice(:unsupported),
+    do:
+      gettext(
+        "This server can't use ML-DSA-65 keys: that needs Erlang/OTP 29.2 on OpenSSL 3.5, which the official image has."
+      )
+
+  defp ml_dsa_key_advice(:undecryptable),
+    do:
+      gettext(
+        "The stored key can't be decrypted. If SECRET_KEY_BASE was changed, set PREVIOUS_SECRET_KEY_BASE to the old secret and run mix kiln.vault.reencrypt. If it is lost, mount a new key and set KILN_PROVENANCE_ML_DSA_KEY_FILE to its path."
+      )
+
+  defp ml_dsa_key_advice(:unavailable),
+    do: gettext("The stored key could not be read from the database just now.")
+
+  defp ml_dsa_key_advice(_revoked_rejected_or_unreadable),
+    do:
+      gettext(
+        "The key is revoked or can't be used, and the server log says which. Mount a new one and set KILN_PROVENANCE_ML_DSA_KEY_FILE to its path."
+      )
 
   # Platform admins only (#2219): the strips are theirs alone, and the status
   # reads the run history as well as the manifest, which nobody else's home

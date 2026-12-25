@@ -101,6 +101,17 @@ carries the reasoning.
   - **Disk space.** Postgres reuses the freed space but doesn't return it to the system by itself.
   - No migration.
 
+<a id="ml-dsa-signing-key-upgrade"></a>
+
+- **Kiln generates an ML-DSA-65 signing key and stores it in your database, also where you mounted your RSA key (#3829).** About ten minutes after the first boot, an install with provenance on and an RSA key gets a second key, for the new second signature on published content. It is stored encrypted under `SECRET_KEY_BASE`. If you mount your RSA key to keep signing keys out of the database, this is a change for you.
+  - **What the new key can do.** It can't vouch for content by itself: a manifest also needs a valid signature by your RSA key. The exception is an RSA key you revoke, after which the manifests it signed rest on the ML-DSA-65 signature alone.
+  - **If you mount your RSA key, `SECRET_KEY_BASE` now matters to your manifests.** Lose it, or change it without `mix kiln.vault.reencrypt`, and the generated key no longer opens. Content signed with both then reads `unverifiable`, although its RSA signature is valid, until you fire it again or [register the key's public half](../provenance.md#check-the-key-and-try-again). Before, that couldn't happen with a mounted RSA key.
+  - **To use a key of your own instead,** set `KILN_PROVENANCE_ML_DSA_KEY_FILE` in the same deploy as the upgrade. Make the file with `openssl genpkey -algorithm ML-DSA-65 -out kiln-provenance-ml-dsa.pem` (OpenSSL 3.5 or later) and put it on every node. Nothing is generated while it is set ([steps](../provenance.md#mount-an-ml-dsa-65-key-of-your-own)). If you mount it later, the generated key stays in the database as retired. Revoke it if you don't want it trusted, and re-fire your content.
+  - **To have no second signature,** set `config :kiln_cms, :ml_dsa_key_generation_on_boot, false` in source, before you upgrade. There is no environment variable for it.
+  - **Nothing else to do.** Existing content keeps its RSA signature and stays `verified`. It gets the second one when it is next fired, or with `mix kiln.refire_all`. Leave `KILN_PROVENANCE_REQUIRE_BOTH_SIGNATURES` off until that is done.
+  - **Rolling back is safe.** The older release checks the RSA signature of the new manifests and ignores the rest. It fires with RSA alone, so after you upgrade again, re-fire your content before you require both signatures.
+  - No migration beyond [the one that adds the table](#ml-dsa-content-signing-keys).
+
 <a id="app-icon-recheck-upgrade"></a>
 
 - **Check each site's app icon (#4058).** The nightly re-check now works. If an icon can't be fetched, is no longer a square PNG or JPEG of at least 512×512, or its host has left `CSP_IMG_SRC`, the site goes back to the stock icon after two failed nights in a row. Nobody is notified. The URL is kept, and the icon returns the next night it can be measured, or when someone saves `/editor/branding`. Your servers need outbound HTTPS to the hosts that serve these icons.
@@ -265,13 +276,24 @@ carries the reasoning.
 
 <a id="ml-dsa-content-signing-keys"></a>
 
-- **Groundwork for post-quantum content signatures: Kiln can store, publish and check ML-DSA-65 signing keys (part of #3829).** Published content is signed with RSA, which a large enough quantum computer could forge, and a manifest is meant to be checked for years. A manifest will be able to carry an ML-DSA-65 signature beside its RSA one. **Nothing generates such a key or signs with one yet**: manifests keep their shape and their single RSA signature, and there is nothing to turn on. The checking half ships first, so that servers and verifiers can read the second signature before any content has one.
-  - **`GET /api/provenance/public-key`** has a new `additional_keys`: the ML-DSA-65 keys, with the same fields as `keys`. `keys` stays RSA only, because some tools fail on any other kind. It is `[]` unless you registered such a key. If the stored keys can't be read, the field is left out and the answer isn't cacheable.
+- **Kiln can store, publish and check ML-DSA-65 content-signing keys (first part of #3829).** This is the checking half of [post-quantum content signatures](#ml-dsa-signed-manifests), which are in this release too. Published content is signed with RSA, which a large enough quantum computer could forge, and a manifest is meant to be checked for years. A manifest can therefore carry an ML-DSA-65 signature beside its RSA one.
+  - **`GET /api/provenance/public-key`** has a new `additional_keys`: the ML-DSA-65 keys, with the same fields as `keys`. `keys` stays RSA only, because some tools fail on any other kind. If a key can't be read, the field is left out and the answer isn't cacheable.
   - **Both verify endpoints** have a new `signatures`: the algorithm, key id and `result` of each signature. `status` keeps its four values, and existing manifests get the verdict they always got.
-  - **If you wrote your own verifier,** ignore fields you don't know but leave them in the bytes you verify, and compare a manifest's `signed_with` list with the signatures it carries. [Manifests with two signatures](../provenance.md#manifests-with-two-signatures) has the shape, the verdict rules and [what a second signature does not protect against yet](../provenance.md#what-a-second-signature-does-not-protect-against-yet).
-  - **Settings.** `KILN_PROVENANCE_RETIRED_KEY_FILES` and `:retired_keys` also take ML-DSA-65 public keys, and `KILN_PROVENANCE_REVOKED_KEY_IDS` covers them. No new variable.
-  - **Upgrading.** One expand-only migration, `add_provenance_signing_keys`, adds an empty table and a nullable column, `published_artifacts.manifest_key_ids`. The ordinary migrate step is all it needs: nothing to backfill or re-fire. The staging scrub empties the new table, and `mix kiln.vault.reencrypt` covers its two sealed columns.
-  - **Rolling back is safe.** The older release ignores the table and the column, and skips an ML-DSA-65 file in the retired list with a warning. Artifacts it fires are counted by their earlier keys in `mix kiln.provenance.coverage` after you upgrade again, until they are next fired.
+  - **If you wrote your own verifier,** ignore fields you don't know but leave them in the bytes you verify, and compare a manifest's `signed_with` list with the signatures it carries. [Verifying independently](../provenance.md#verifying-independently) has a script that does it.
+  - **Settings.** `KILN_PROVENANCE_RETIRED_KEY_FILES` and `:retired_keys` also take ML-DSA-65 public keys, and `KILN_PROVENANCE_REVOKED_KEY_IDS` covers them.
+  - **Upgrading.** One expand-only migration, `add_provenance_signing_keys`, adds an empty table and a nullable column, `published_artifacts.manifest_key_ids`. The ordinary migrate step is all it needs. The staging scrub empties the new table, and `mix kiln.vault.reencrypt` covers its two sealed columns.
+  - **Rolling back is safe.** The older release ignores the table and the column, and skips an ML-DSA-65 file in the retired list with a warning. Artifacts it fires are counted by their earlier keys in the coverage telemetry after you upgrade again, until they are next fired.
+
+<a id="ml-dsa-signed-manifests"></a>
+
+- **Published content is signed with ML-DSA-65 as well as RSA, and you can require both signatures (second part of #3829).** Every manifest fired while there is an ML-DSA-65 key has both. Without a usable one it has RSA alone and says so, and publishing carries on.
+  - **The key** is made at `/setup`, or about ten minutes after boot on an existing install. `KILN_PROVENANCE_ML_DSA_KEY_FILE` mounts one of your own, which then signs instead. A key that exists and can't sign is reported and never replaced: mount a new one. [Where the key comes from](../provenance.md#where-the-ml-dsa-65-key-comes-from) lists each problem. The staging scrub has the clone make its own.
+  - **By default the second signature is an addition.** An RSA signature alone still verifies, because everything fired before this has only that, so by default a forged RSA signature still passes. `KILN_PROVENANCE_REQUIRE_BOTH_SIGNATURES=true` changes it: such a manifest is then `unverifiable`, with the new reason `signature_required`, or `signature_not_checked` on a server without ML-DSA-65. Fire all content again before you turn it on ([steps](../provenance.md#require-both-signatures)).
+  - **What counts as verified.** With an ML-DSA-65 signature there, both must be valid, except that the RSA key may be revoked. Revoking an RSA key therefore leaves those manifests on the ML-DSA-65 signature alone. An RSA key id this instance has never held doesn't verify.
+  - **`GET /api/provenance/public-key`** has a new `required_signatures`, so someone checking a copy can apply the same rule. The field is only as trustworthy as the TLS connection it came over. While the active RSA key is revoked, the `503` also carries `additional_keys` and `required_signatures`.
+  - **`mix kiln.provenance.coverage`** has a new line, "Both signatures": how many published artifacts would verify with both required. The telemetry gauge is `kiln_cms.provenance.coverage.both_signed`.
+  - **Manifests are about 4.5 KB larger**, for each surface of each document. ML-DSA-65 signatures are randomised, so the manifest of an artifact fired before 1.7, which is signed on request, differs each time. Don't hash or compare manifests.
+  - **Unchanged.** History anchors, checkpoints and version signatures have an RSA signature only and ignore the setting. Rotating the generated ML-DSA-65 key is still to come.
 
 ## Changed
 

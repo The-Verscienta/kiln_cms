@@ -15,8 +15,9 @@ defmodule KilnCMS.Provenance.Verdict do
                     "additional": [{"alg": "ml-dsa-65", "key_id": "sha256:…", "value": "…"}]}
 
   `signature` is not itself signed, so without `signed_with` a stripped
-  signature would leave no trace. A manifest with neither field rests on RSA
-  alone and is judged as it always was.
+  signature would leave no trace. Kiln has written it since it could sign with
+  ML-DSA-65, also when it signs with RSA alone. A manifest with neither field is
+  an older one and rests on RSA alone.
 
   ## The verdict
 
@@ -26,25 +27,39 @@ defmodule KilnCMS.Provenance.Verdict do
        hold; or the signatures are not the ones `signed_with` names. Input of
        the wrong shape is `{:error, :malformed_manifest}`, which `verdict/1`
        reports as tampered too.
-    2. `:verified`: a valid ML-DSA-65 signature, whatever became of the RSA
-       key; or a valid RSA one, when `signed_with` names no ML-DSA-65
-       signature or this runtime can't check it.
-    3. `:unverifiable`: anything else. A valid RSA signature beside an
-       ML-DSA-65 one by a key we don't hold, can't look up or no longer trust
-       is here, not above.
+    2. `:verified`: a valid ML-DSA-65 signature beside an RSA one that is valid
+       or whose key is revoked; or, unless both signatures are required, a valid
+       RSA one when no ML-DSA-65 signature is named or this runtime can't check
+       it.
+    3. `:unverifiable`: anything else. A valid signature beside one by a key we
+       don't hold, can't look up or (for ML-DSA-65) no longer trust is here, not
+       above.
+
+  Revoking an RSA key is the operator's own statement, and the way on when RSA
+  is broken, so the manifests it signed then rest on ML-DSA-65 alone. A key id
+  we have never held states nothing: anyone can write one, so it doesn't let the
+  ML-DSA-65 key vouch by itself.
 
   An algorithm this release doesn't know is `"not_checked"` when `signed_with`
   names it, and never decides, so a later release can add one.
 
-  ## What this does not stop yet
+  ## Requiring both
 
-  Someone who can forge RSA can leave `signed_with` out and sign alone, and that
-  is `:verified`, as every manifest made before `signed_with` has to be. The
-  second signature protects against a broken RSA only once a rule says since
-  when no key signs alone: revoking the RSA key helps until the next one.
+  Someone who can forge RSA can leave the ML-DSA-65 signature out, naming RSA
+  only or nothing, and that is `:verified` as every older manifest is. With
+  `:require_both_signatures` on
+  (`KilnCMS.Provenance.require_both_signatures?/0`), RSA alone no longer counts:
+
+    * no ML-DSA-65 signature named: `:unverifiable`, `:signature_required`, with
+      a `"not_signed"` outcome for it;
+    * one this runtime can't check: `:unverifiable`, `:signature_not_checked`.
+
+  Not `:tampered`: an older manifest looks like this, and so does one made while
+  there was no ML-DSA-65 key.
   """
 
   alias KilnCMS.Keys.Signing
+  alias KilnCMS.Provenance
   alias KilnCMS.Provenance.Canonical
   alias KilnCMS.Provenance.KeyRegistry
   alias KilnCMS.Provenance.Signer
@@ -60,7 +75,8 @@ defmodule KilnCMS.Provenance.Verdict do
   `signed_with`, not there); `"unexpected"` (there, not named);
   `"key_mismatch"` (there, under another key id); `"unknown_key"`;
   `"revoked_key"`; `"key_unavailable"` (the stored keys can't be read just now);
-  or `"not_checked"`.
+  `"not_checked"`; or `"not_signed"` (there is no ML-DSA-65 signature and one is
+  required; its `"key_id"` is nil).
   """
   @type signature :: %{String.t() => String.t() | nil}
 
@@ -73,7 +89,9 @@ defmodule KilnCMS.Provenance.Verdict do
   `{:ok, status, result}` when there is a verdict, `result` being what
   `KilnCMS.Provenance.verify/2` returns. `{:error, reason, signatures}` when
   there is none, `reason` naming the first key at fault, a revoked one before
-  an unknown one. Never raises on a manifest decoded from JSON.
+  an unknown one; with no key at fault `:keys_unavailable`, and then
+  `:signature_required` or `:signature_not_checked`. Never raises on a manifest
+  decoded from JSON.
   """
   @spec evaluate(term(), map()) :: outcome()
   def evaluate(%{"signature" => %{} = signature} = manifest, body) do
@@ -84,7 +102,7 @@ defmodule KilnCMS.Provenance.Verdict do
 
   def evaluate(_manifest, _body), do: malformed()
 
-  ## No `signed_with`: RSA only, exactly as before it existed
+  ## No `signed_with`: RSA only
 
   defp rsa_alone(manifest, %{"value" => value} = signature, body) when is_binary(value),
     do: rsa_alone(manifest, value, signature["key_id"], body)
@@ -96,7 +114,7 @@ defmodule KilnCMS.Provenance.Verdict do
     case Signer.verify(payload(manifest), value, key_id) do
       {:ok, authentic} ->
         result = if authentic, do: "valid", else: "invalid"
-        conclude(manifest, body, authentic, [outcome(@rsa, key_id, result)])
+        settle(manifest, body, [outcome(@rsa, key_id, result)])
 
       {:error, reason} ->
         {:error, reason, [outcome(@rsa, key_id, unresolved(reason))]}
@@ -112,17 +130,32 @@ defmodule KilnCMS.Provenance.Verdict do
          {:ok, present} <- present(signature) do
       payload = payload(manifest)
 
-      signatures =
+      settle(
+        manifest,
+        body,
         Enum.map(named, &check(&1, present, payload)) ++ unexpected(present, named)
-
-      case rank(signatures) do
-        :verified -> conclude(manifest, body, true, signatures)
-        :tampered -> conclude(manifest, body, false, signatures)
-        :unverifiable -> unverifiable(manifest, body, signatures)
-      end
+      )
     else
       :error -> malformed()
     end
+  end
+
+  defp settle(manifest, body, signatures) do
+    both? = Provenance.require_both_signatures?()
+    signatures = if both?, do: name_absent(signatures), else: signatures
+
+    case rank(signatures, both?) do
+      :verified -> conclude(manifest, body, true, signatures)
+      :tampered -> conclude(manifest, body, false, signatures)
+      :unverifiable -> unverifiable(manifest, body, signatures)
+    end
+  end
+
+  # Only where the absence is what decides.
+  defp name_absent(signatures) do
+    if rank(signatures, false) == :verified and not Enum.any?(signatures, &(&1["alg"] == @ml_dsa)),
+      do: signatures ++ [outcome(@ml_dsa, nil, "not_signed")],
+      else: signatures
   end
 
   # An altered body is tampering whoever signed the hash.
@@ -213,20 +246,21 @@ defmodule KilnCMS.Provenance.Verdict do
   ## Ranking
 
   @doc """
-  The verdict a set of signature outcomes gives, the hash aside. See the
-  moduledoc.
+  The verdict a set of signature outcomes gives, the hash aside; `both?` is
+  whether both signatures are required. See the moduledoc.
   """
-  @spec rank([signature()]) :: :verified | :tampered | :unverifiable
-  def rank(signatures) do
+  @spec rank([signature()], boolean()) :: :verified | :tampered | :unverifiable
+  def rank(signatures, both?) do
     results = Map.new(signatures, &{&1["alg"], &1["result"]})
 
-    cond do
-      Enum.any?(signatures, &(&1["result"] in @tampered)) -> :tampered
-      results[@ml_dsa] == "valid" -> :verified
-      results[@rsa] == "valid" and results[@ml_dsa] in [nil, "not_checked"] -> :verified
-      true -> :unverifiable
-    end
+    if Enum.any?(signatures, &(&1["result"] in @tampered)),
+      do: :tampered,
+      else: rank(results[@rsa], results[@ml_dsa], both?)
   end
+
+  defp rank(rsa, "valid", _both?) when rsa in ["valid", "revoked_key"], do: :verified
+  defp rank("valid", ml_dsa, false) when ml_dsa in [nil, "not_checked"], do: :verified
+  defp rank(_rsa, _ml_dsa, _both?), do: :unverifiable
 
   @doc """
   Whether sound signatures by these keys would verify here: the RSA key's id,
@@ -234,16 +268,19 @@ defmodule KilnCMS.Provenance.Verdict do
   For counting manifests without checking each one.
 
   Ids carry no algorithm, so an id after the first is taken for an ML-DSA-65
-  key's, the only other kind there is.
+  key's, the only other kind there is. `both?` is whether both signatures are
+  required, and is the setting when left out.
   """
-  @spec verifiable?([String.t() | nil]) :: boolean()
-  def verifiable?([rsa | additional]) do
+  @spec verifiable?([String.t() | nil], boolean()) :: boolean()
+  def verifiable?(key_ids, both? \\ Provenance.require_both_signatures?())
+
+  def verifiable?([rsa | additional], both?) do
     [expected(@rsa, rsa) | Enum.map(additional, &expected(@ml_dsa, &1))]
-    |> rank()
+    |> rank(both?)
     |> Kernel.==(:verified)
   end
 
-  def verifiable?([]), do: false
+  def verifiable?([], _both?), do: false
 
   defp expected(alg, key_id) when is_binary(key_id) do
     result =
@@ -275,7 +312,7 @@ defmodule KilnCMS.Provenance.Verdict do
      }}
   end
 
-  # Only reached with a revoked, unknown or unavailable key among them: anything
+  # The last clause is an ML-DSA-65 signature this runtime can't check: anything
   # else ranks as verified or tampered.
   defp reason(signatures) do
     find = fn result -> Enum.find(signatures, &(&1["result"] == result)) end
@@ -283,7 +320,9 @@ defmodule KilnCMS.Provenance.Verdict do
     cond do
       revoked = find.("revoked_key") -> {:revoked_key_id, revoked["key_id"]}
       unknown = find.("unknown_key") -> {:unknown_key_id, unknown["key_id"]}
-      true -> :keys_unavailable
+      find.("key_unavailable") -> :keys_unavailable
+      find.("not_signed") -> :signature_required
+      true -> :signature_not_checked
     end
   end
 

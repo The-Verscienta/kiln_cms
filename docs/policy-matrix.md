@@ -674,12 +674,14 @@ credentials.
 | read, `generate` | ✅ | ❌ | ❌ | ❌ | ❌ |
 
 The stored ML-DSA-65 content-signing keys (#3829) are platform-admin-only, for
-the same reason as `Provenance.Settings`: the rows are tenant-less. Nothing in
-Kiln runs `generate` yet: no screen, task or job calls it, and nothing signs
-with these keys. It takes no input, and it fails while another key of the same
-algorithm is active, so an active key is never replaced. There is no update or
-destroy. Verification reads the public halves as the system
-(`authorize?: false` via `KilnCMS.Provenance.StoredKeys`).
+the same reason as `Provenance.Settings`: the rows are tenant-less. `/setup` and
+the console overview's button run `generate` as the admin at the screen. The
+background job `KilnCMS.Provenance.GenerateMlDsaKeyWorker` runs it as the system
+(`authorize?: false`), because a job has no actor. It takes no input, and it fails
+while another key of the same algorithm is active, so an active key is never
+replaced. There is no update or destroy. Signing and verification read the rows as
+the system (`authorize?: false` via `KilnCMS.Provenance.MlDsaKey` and
+`KilnCMS.Provenance.StoredKeys`).
 
 ## Billing settings — `Billing.Settings`
 

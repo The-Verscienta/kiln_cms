@@ -16064,6 +16064,11 @@ msgstr "Kiln ve la dirección de un proxy, no la tuya, así que no puede saber s
 msgid "Kiln is seeing a proxy's address, not yours: a forwarding header arrived that nothing is configured to trust. Either Kiln runs behind a proxy that TRUSTED_PROXIES (or CLIENT_IP_HEADER) does not name, or a proxy on your side added the header. Fix that before turning on the admin allowlist."
 msgstr "Kiln está viendo la dirección de un proxy, no la tuya: llegó una cabecera de reenvío en la que no se ha configurado confiar. O bien Kiln funciona detrás de un proxy que TRUSTED_PROXIES (o CLIENT_IP_HEADER) no nombra, o un proxy de tu lado añadió la cabecera. Corrígelo antes de activar la lista de redes permitidas."
 
+#: lib/kiln_cms_web/live/overview_live.ex
+#, elixir-autogen, elixir-format
+msgid "Kiln makes the key about ten minutes after it starts. If that has passed, restart it, or mount a key and set KILN_PROVENANCE_ML_DSA_KEY_FILE to its path."
+msgstr "Kiln crea la clave unos diez minutos después de arrancar. Si ya han pasado, reinícialo, o monta una clave y pon su ruta en KILN_PROVENANCE_ML_DSA_KEY_FILE."
+
 #: lib/kiln_cms_web/live/social_live.ex
 #, elixir-autogen, elixir-format
 msgid "Kiln posts at most once per document per account per publish, and never retries an announcement whose outcome was unclear — a duplicate post cannot be taken back."
@@ -18143,6 +18148,11 @@ msgstr "Las nuevas subidas van al almacenamiento del despliegue."
 #, elixir-autogen, elixir-format
 msgid "Newest first"
 msgstr "Más recientes primero"
+
+#: lib/kiln_cms_web/live/overview_live.ex
+#, elixir-autogen, elixir-format
+msgid "Newly published content can't be verified: two signatures are required, and there is no ML-DSA-65 key to make the second."
+msgstr "El contenido que se publica ahora no se puede verificar: se exigen dos firmas y no hay clave ML-DSA-65 para hacer la segunda."
 
 #: lib/kiln_cms_web/console_nav.ex
 #: lib/kiln_cms_web/live/account_live.ex
@@ -30232,6 +30242,11 @@ msgstr "No se pudo aceptar la invitación. Inténtalo de nuevo."
 msgid "The key authenticates as this account and gets its role. It defaults to you; pick another user only to mint a key on their behalf."
 msgstr "La clave se autentica como esta cuenta y obtiene su rol. Por defecto eres tú; elige a otro usuario solo para crear una clave en su nombre."
 
+#: lib/kiln_cms_web/live/overview_live.ex
+#, elixir-autogen, elixir-format
+msgid "The key is revoked or can't be used, and the server log says which. Mount a new one and set KILN_PROVENANCE_ML_DSA_KEY_FILE to its path."
+msgstr "La clave está revocada o no se puede usar; el registro del servidor indica cuál de las dos. Monta una nueva y pon su ruta en KILN_PROVENANCE_ML_DSA_KEY_FILE."
+
 #: lib/kiln_cms_web/console_nav.ex
 #: lib/kiln_cms_web/live/site_push_live.ex
 #, elixir-autogen, elixir-format
@@ -31072,6 +31087,16 @@ msgstr "El principio de un texto, cortado a una longitud."
 #, elixir-autogen, elixir-format
 msgid "The stored items couldn't be counted. Any that exist are removed permanently, and this can't be undone."
 msgstr "No se pudieron contar los elementos almacenados. Los que existan se eliminan permanentemente y no se puede deshacer."
+
+#: lib/kiln_cms_web/live/overview_live.ex
+#, elixir-autogen, elixir-format
+msgid "The stored key can't be decrypted. If SECRET_KEY_BASE was changed, set PREVIOUS_SECRET_KEY_BASE to the old secret and run mix kiln.vault.reencrypt. If it is lost, mount a new key and set KILN_PROVENANCE_ML_DSA_KEY_FILE to its path."
+msgstr "La clave guardada no se puede descifrar. Si se cambió SECRET_KEY_BASE, pon el secreto anterior en PREVIOUS_SECRET_KEY_BASE y ejecuta mix kiln.vault.reencrypt. Si se ha perdido, monta una clave nueva y pon su ruta en KILN_PROVENANCE_ML_DSA_KEY_FILE."
+
+#: lib/kiln_cms_web/live/overview_live.ex
+#, elixir-autogen, elixir-format
+msgid "The stored key could not be read from the database just now."
+msgstr "La clave guardada no se ha podido leer de la base de datos en este momento."
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
@@ -32493,6 +32518,11 @@ msgstr "Este servidor no puede cifrar copias de seguridad, así que no genera cl
 #, elixir-autogen, elixir-format
 msgid "This server can't read that file."
 msgstr "Este servidor no puede leer ese archivo."
+
+#: lib/kiln_cms_web/live/overview_live.ex
+#, elixir-autogen, elixir-format
+msgid "This server can't use ML-DSA-65 keys: that needs Erlang/OTP 29.2 on OpenSSL 3.5, which the official image has."
+msgstr "Este servidor no puede usar claves ML-DSA-65: hace falta Erlang/OTP 29.2 con OpenSSL 3.5, que la imagen oficial incluye."
 
 #: lib/kiln_cms_web/live/bot_budgets_live.ex
 #, elixir-autogen, elixir-format
@@ -33937,6 +33967,11 @@ msgstr "Hasta que alguien sea administrador de este sitio a través de su membre
 #, elixir-autogen, elixir-format
 msgid "Until then, the stock spec describes every core route:"
 msgstr "Mientras tanto, la especificación base describe todas las rutas del núcleo:"
+
+#: lib/kiln_cms_web/live/overview_live.ex
+#, elixir-autogen, elixir-format
+msgid "Until then, you can set KILN_PROVENANCE_REQUIRE_BOTH_SIGNATURES to false. Once there is a key, re-fire what was published without one."
+msgstr "Mientras tanto, puedes poner KILN_PROVENANCE_REQUIRE_BOTH_SIGNATURES en false. Cuando haya una clave, vuelve a generar lo que se publicó sin ella."
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format

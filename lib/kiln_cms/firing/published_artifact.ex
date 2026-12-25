@@ -233,7 +233,7 @@ defmodule KilnCMS.Firing.PublishedArtifact do
     attribute :manifest, :map
 
     # The ids of the keys that signed `manifest`, the RSA one first (#3829), so
-    # `KilnCMS.Provenance.coverage/1` can count without reading the manifests.
+    # `KilnCMS.Provenance.coverage/2` can count without reading the manifests.
     # nil with no manifest, and on a row fired before this column existed.
     # Written by `Changes.StampManifestKeyIds`, never by a caller.
     attribute :manifest_key_ids, {:array, :string}, writable?: false

@@ -377,6 +377,7 @@ defmodule KilnCMS.Application do
       enqueue_private_args_scrub()
       enqueue_section_layout_sweep()
       enqueue_stranded_release_item_sweep()
+      enqueue_ml_dsa_key_generation()
       {:ok, pid}
     end
   end
@@ -472,6 +473,15 @@ defmodule KilnCMS.Application do
   defp enqueue_stranded_release_item_sweep do
     if Application.get_env(:kiln_cms, :stranded_release_item_sweep_on_boot, true) do
       KilnCMS.CMS.StrandedReleaseItemSweep.enqueue()
+    end
+  end
+
+  # An install set up before #3829 has no ML-DSA-65 content-signing key and
+  # gets one here: see `KilnCMS.Provenance.GenerateMlDsaKeyWorker`. Off in
+  # `:test` and `:e2e` for the committed-`oban_jobs` reason above.
+  defp enqueue_ml_dsa_key_generation do
+    if Application.get_env(:kiln_cms, :ml_dsa_key_generation_on_boot, true) do
+      KilnCMS.Provenance.GenerateMlDsaKeyWorker.enqueue()
     end
   end
 
@@ -1065,12 +1075,17 @@ defmodule KilnCMS.Application do
   # KeyRegistry and Signer add no line of their own per call; the callers that
   # sign on a write (version rows, anchors, checkpoints) keep the per-write
   # "stored UNSIGNED" line they already log for a missing key.
-  # `probe/2`: the generated key is a database read that must not stop a node
+  # Then the ML-DSA-65 key (#3829): the one that would sign is revoked, or the
+  # mounted one can't be used, so manifests carry an RSA signature alone. Last,
+  # that both are required and there is no ML-DSA-65 key.
+  # `probe/2`: a generated key is a database read that must not stop a node
   # starting.
   defp warn_if_provenance_revocation do
     if KilnCMS.Provenance.enabled?() do
       []
       |> KilnCMS.Config.Report.probe(&KilnCMS.Provenance.KeyRegistry.revocation_report/0)
+      |> Kernel.++(KilnCMS.Config.Report.probe([], &KilnCMS.Provenance.MlDsaKey.boot_report/0))
+      |> Kernel.++(KilnCMS.Config.Report.probe([], &KilnCMS.Provenance.both_signatures_report/0))
       |> Enum.each(fn {source, message} -> KilnCMS.Config.Report.warn(source, message) end)
     end
   end

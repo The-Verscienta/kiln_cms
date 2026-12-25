@@ -126,7 +126,8 @@ defmodule KilnCMS.Staging do
   end
 
   # The scrub removes the generated signing key (#2974), but a mounted one
-  # (`KILN_PROVENANCE_PRIVATE_KEY` / `KILN_PROVENANCE_KEY_FILE`) wins over it
+  # (`KILN_PROVENANCE_PRIVATE_KEY` / `KILN_PROVENANCE_KEY_FILE`, or
+  # `KILN_PROVENANCE_ML_DSA_KEY_FILE` for the ML-DSA-65 one) wins over it
   # and lives in the environment, out of the scrub's reach. One resolving here
   # usually means this is production's environment (a release `eval` on the
   # production host): say so, because the staging application must not be
@@ -138,7 +139,8 @@ defmodule KilnCMS.Staging do
     shell.("""
 
     Warning: a provenance signing key is mounted in this environment
-    (KILN_PROVENANCE_PRIVATE_KEY or KILN_PROVENANCE_KEY_FILE). A mounted key
+    (KILN_PROVENANCE_PRIVATE_KEY, KILN_PROVENANCE_KEY_FILE or
+    KILN_PROVENANCE_ML_DSA_KEY_FILE). A mounted key
     wins over the database, so a staging application given production's signs
     as production whatever the scrub removed. Do not give the application
     serving this clone production's KILN_PROVENANCE_* variables: leave them

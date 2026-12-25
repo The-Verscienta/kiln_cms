@@ -42,9 +42,12 @@ defmodule KilnCMS.Provenance.KeyRegistry do
   ## ML-DSA-65 keys
 
   A manifest may carry an ML-DSA-65 signature beside its RSA one (#3829). Those
-  keys come from `KilnCMS.Provenance.SigningKey` rows that pass their check
+  keys come from the mounted one (`KilnCMS.Provenance.MlDsaKey`), from
+  `KilnCMS.Provenance.SigningKey` rows that pass their check
   (`KilnCMS.Provenance.StoredKeys`), and from the two retired lists, which take
-  an ML-DSA-65 public PEM as well as an RSA one. They have lookups of their
+  an ML-DSA-65 public PEM as well as an RSA one. While a key is mounted no
+  stored one is published as active, whether or not the mounted one can be
+  used: it is the one that signs, or nothing does. They have lookups of their
   own: `additional/0`, and `manifest_verifier/2`, which takes the algorithm
   too. `current/0`, `retired/0` and `verifier/1` are RSA only, because history
   anchors, checkpoints and version signatures are: to `verifier/1` an ML-DSA-65
@@ -74,7 +77,8 @@ defmodule KilnCMS.Provenance.KeyRegistry do
     * is never published: `retired/0` and `additional/0` leave it out, and
       `current/0` answers
       the same error when the active key is the revoked one;
-    * never signs: `KilnCMS.Provenance.Signer.sign/1` refuses it.
+    * never signs: `KilnCMS.Provenance.Signer` and
+      `KilnCMS.Provenance.MlDsaKey` refuse it.
 
   An id is `sha256:` and 64 hex digits, as `key_id/1` gives it; case,
   surrounding space and the `sha256:` prefix itself are optional. A malformed
@@ -108,6 +112,7 @@ defmodule KilnCMS.Provenance.KeyRegistry do
 
   alias KilnCMS.Keys
   alias KilnCMS.Keys.Signing
+  alias KilnCMS.Provenance.MlDsaKey
   alias KilnCMS.Provenance.StoredKeys
 
   @cache_key __MODULE__.Cache
@@ -151,7 +156,9 @@ defmodule KilnCMS.Provenance.KeyRegistry do
   #
   # The map is read again after `compute.()`, which may itself resolve another
   # cached value: written to the snapshot from before, that one would be lost.
-  defp cached(key, compute, store? \\ fn _ -> true end) do
+  @doc false
+  # Public for `KilnCMS.Provenance.MlDsaKey`, which resolves in the same scope.
+  def cached(key, compute, store? \\ fn _ -> true end) do
     case Process.get(@cache_key) do
       nil ->
         compute.()
@@ -278,17 +285,18 @@ defmodule KilnCMS.Provenance.KeyRegistry do
   end
 
   @doc """
-  Every ML-DSA-65 key that can verify a manifest: the stored ones, the active
-  one first, then those in the two retired lists. Revoked keys are left out,
-  and a stored row that fails its check was never in.
+  Every ML-DSA-65 key that can verify a manifest: the active one first (the
+  mounted one, or else the stored one), then the other stored ones, then those
+  in the two retired lists. Revoked keys are left out, and a stored row that
+  fails its check was never in. Nor is a mounted key that can't be read.
 
-  Without the stored ones when their table can't be read; `read_additional/0`
-  tells that apart from there being none.
+  Without the stored ones when their table can't be read, or the mounted one
+  when it can't be; `read_additional/0` tells that apart from there being none.
   """
   @spec additional() :: [additional_entry()]
   def additional, do: read_additional() |> elem(1)
 
-  @doc "`additional/0`, as `:incomplete` when the stored keys could not be read."
+  @doc "`additional/0`, as `:incomplete` when a stored or mounted key could not be read."
   @spec read_additional() :: {:ok | :incomplete, [additional_entry()]}
   def read_additional do
     revoked = revoked()
@@ -305,20 +313,36 @@ defmodule KilnCMS.Provenance.KeyRegistry do
         {:error, :unavailable} -> {:incomplete, []}
       end
 
+    {read, mounted, stored} =
+      case MlDsaKey.mounted() do
+        nil ->
+          {read, [], stored}
+
+        {:ok, %{private_key: key}} ->
+          {read, [describe_additional(key.public, :active)], retire(stored)}
+
+        {:error, _unusable} ->
+          {:incomplete, [], retire(stored)}
+      end
+
     configured =
       for {:mldsa65, _key} = public <- configured_retired(),
           do: describe_additional(public, :retired)
 
-    # A stored key also registered by its public half is published once, with
-    # the stored row's status.
-    {read, Enum.uniq_by(stored ++ configured, & &1.key_id)}
+    # The same key can be there more than once (stored, and also registered by
+    # its public half, or mounted). It is published once, as the first of them.
+    {read, Enum.uniq_by(mounted ++ stored ++ configured, & &1.key_id)}
   end
+
+  defp retire(entries), do: Enum.map(entries, &%{&1 | status: :retired})
 
   @doc """
   The public key for a manifest's signature by algorithm `alg` and key
   `key_id`, with the errors `verifier/1` gives. A key id of the other
   algorithm's is an unknown one. `{:error, :keys_unavailable}` when the stored
-  keys could not be read and it is none of the others: it may well be ours.
+  keys or the mounted ML-DSA-65 one could not be read and it is none of the
+  others: it may well be ours. `{:error, :ml_dsa_unavailable}` when that is
+  because this runtime can't use the mounted one.
   """
   @spec manifest_verifier(String.t(), String.t()) :: {:ok, Signing.public()} | {:error, term()}
   def manifest_verifier("rsa-sha256", key_id) when is_binary(key_id) do
@@ -332,9 +356,17 @@ defmodule KilnCMS.Provenance.KeyRegistry do
       case {Enum.find(keys, &(&1.key_id == key_id and &1.alg == alg)), read} do
         {%{public_key: public_key}, _read} -> {:ok, public_key}
         {nil, :ok} -> {:error, {:unknown_key_id, key_id}}
-        {nil, :incomplete} -> {:error, :keys_unavailable}
+        {nil, :incomplete} -> {:error, unread_reason()}
       end
     end
+  end
+
+  # A mounted key this runtime can't derive is one it couldn't check a signature
+  # by either, which is not a key that went missing.
+  defp unread_reason do
+    if MlDsaKey.mounted() == {:error, :unsupported},
+      do: :ml_dsa_unavailable,
+      else: :keys_unavailable
   end
 
   @doc """
@@ -475,6 +507,7 @@ defmodule KilnCMS.Provenance.KeyRegistry do
       unmatched_report(revoked, MapSet.new([active | others]), read)
   end
 
+  # The RSA key. `KilnCMS.Provenance.MlDsaKey.boot_report/0` has the other.
   defp active_report(active, revoked) do
     if MapSet.member?(revoked, active) do
       [
@@ -487,12 +520,12 @@ defmodule KilnCMS.Provenance.KeyRegistry do
     end
   end
 
-  # Said even with the stored keys unread: a typo leaves a key trusted that was
+  # Said even with a key unread: a typo leaves a key trusted that was
   # meant to be revoked.
   defp unmatched_report(revoked, known, read) do
     unread =
       if read == :incomplete,
-        do: " The stored ML-DSA-65 keys could not be read just now, so it may be one of those.",
+        do: " Not every ML-DSA-65 key could be read just now, so it may be one of those.",
         else: ""
 
     for key_id <- Enum.sort(MapSet.to_list(revoked)), not MapSet.member?(known, key_id) do

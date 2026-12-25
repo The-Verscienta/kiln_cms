@@ -111,7 +111,7 @@ so that nothing on the clone does so later on production's behalf.
 | **Storage profiles** (a site's own object storage) | scrubbed (`storage_credentials_scrubbed`) | Each profile's access key id becomes `scrubbed` and its encrypted secret is emptied, so nothing on the clone can write to, read through or delete from production's buckets, even with production's `SECRET_KEY_BASE`. The endpoint, bucket and public URL stay: the files production uploaded keep loading from there (#2973, [Media on a scrubbed clone](#media-on-a-scrubbed-clone)). |
 | **Site storage settings** | deactivated (`site_storages_disabled`) | Each site's own object storage is switched off, so new uploads go to the staging host's storage until you give staging a bucket of its own (#2973). |
 | **Content-signing key** | purged (`provenance_key_removed`) | The generated provenance key is production's signing identity. The scrub deletes it and, on every run while provenance is on, queues a job that generates the clone's own once the staging application runs it, under staging's own `SECRET_KEY_BASE`, with no one having to press anything. Staging then signs versions, anchors and manifests as itself: nothing it signs verifies against production's public key (#2974). A key **mounted** in the environment (`KILN_PROVENANCE_PRIVATE_KEY`, `KILN_PROVENANCE_KEY_FILE`) wins over the database and is out of the scrub's reach: never give the staging application production's ([Serving the clone](#serving-the-clone)). The scrub prints a warning when one resolves where it runs. |
-| **ML-DSA-65 signing keys** | purged (`provenance_signing_keys_removed`) | Production's post-quantum signing identity, retired keys included, so the clone neither signs with nor publishes them (#3829). Production has none yet, because this release doesn't generate them, so expect `0`. Public halves registered with `KILN_PROVENANCE_RETIRED_KEY_FILES` are in the environment, out of the scrub's reach. |
+| **ML-DSA-65 signing keys** | purged (`provenance_signing_keys_removed`) | Production's post-quantum signing identity, retired keys included, so the clone neither signs with nor publishes them (#3829). A second queued job generates the clone's own, under the same conditions as the key above. An ML-DSA-65 key **mounted** with `KILN_PROVENANCE_ML_DSA_KEY_FILE` is out of the scrub's reach: never give the staging application production's. Public halves registered with `KILN_PROVENANCE_RETIRED_KEY_FILES` are in the environment, out of the scrub's reach. |
 | **Per-site mail relays** | purged (`mail_relays_purged`) | Production's relay host, username, encrypted password and From address. A site with no row falls back to the staging host's own mail configuration, as the mail settings purge does. |
 | **Per-site SSO providers** | purged (`sso_providers_purged`) | Production's identity provider (issuer, client id) and its encrypted client secret. |
 | **IndexNow settings** | purged (`index_now_settings_purged`) | Each site's IndexNow key is production's identity with the search engines. Without the row IndexNow is off on the clone; a site that turns it on there gets a key of its own. |
@@ -150,10 +150,11 @@ from production:
 
 - **`S3_*`**: uploads to a site without a bucket of its own would land in production's
   operator bucket ([Media on a scrubbed clone](#media-on-a-scrubbed-clone)).
-- **`KILN_PROVENANCE_PRIVATE_KEY` / `KILN_PROVENANCE_KEY_FILE`**: a mounted signing key
+- **`KILN_PROVENANCE_PRIVATE_KEY` / `KILN_PROVENANCE_KEY_FILE` /
+  `KILN_PROVENANCE_ML_DSA_KEY_FILE`**: a mounted signing key
   wins over the database, so staging would sign as production whatever the scrub
-  removed. Leave them unset (staging generates a key of its own, below) or mount a
-  staging key. The scrub prints "Warning: a provenance signing key is mounted in this
+  removed. Leave them unset (staging generates keys of its own, below) or mount
+  staging keys. The scrub prints "Warning: a provenance signing key is mounted in this
   environment" when one resolves where it runs.
 - **`BACKUP_ENCRYPTION_KEY` / `BACKUP_ENCRYPTION_KEY_FILE`**: whoever holds production's
   key can read every production backup encrypted to it. Give staging a key of its own, or
@@ -163,14 +164,17 @@ from production:
   endpoint, beside production's own. Leave `KILN_GOVERNANCE_WITNESS` unset (or `none`)
   on staging, or point it at a staging sink.
 
-**Staging's signing key.** While provenance is on, the scrub queues one job
-(`KilnCMS.Provenance.GenerateKeyWorker`) as its very last step, on a re-run too. The staging
-application runs it from its own queue once it boots and generates a key sealed under
-staging's `SECRET_KEY_BASE`. The scrub can't generate that key itself: it may run with
+**Staging's signing keys.** While provenance is on, the scrub queues two jobs as its very
+last step, on a re-run too: `KilnCMS.Provenance.GenerateKeyWorker` for the RSA key, and
+`KilnCMS.Provenance.GenerateMlDsaKeyWorker` for the ML-DSA-65 one. The staging
+application runs them from its own queue once it boots and generates keys sealed under
+staging's `SECRET_KEY_BASE`. The scrub can't generate them itself: it may run with
 production's `SECRET_KEY_BASE` (a release `eval` on the production host), and a key
-sealed under it is one staging could never read. The job does nothing when a key already
-resolves, such as one staging mounts. If it can't run, the console's overview shows the
-usual "no signing key" strip, whose **Generate** button does the same.
+sealed under it is one staging could never read. Each job does nothing when a key of its
+kind already resolves, such as one staging mounts. The second waits up to about five
+minutes for the RSA key. If the RSA job can't run, the console's overview shows the usual
+"no signing key" strip, whose **Generate** button makes both keys. If only the ML-DSA-65
+key is missing, the next boot queues that job again.
 
 ### Media on a scrubbed clone
 
@@ -578,7 +582,8 @@ scrubbed database — no new build, no new service definition:
    - outbound integrations left **off** (default): no `MAIL_MODE`, `KilnCMS.Search.Meilisearch`
      `enabled: false`, `KilnCMS.Storage.Local`,
    - **none** of production's `S3_*`, `KILN_PROVENANCE_PRIVATE_KEY` /
-     `KILN_PROVENANCE_KEY_FILE` or `KILN_GOVERNANCE_WITNESS*` (see
+     `KILN_PROVENANCE_KEY_FILE` / `KILN_PROVENANCE_ML_DSA_KEY_FILE` or
+     `KILN_GOVERNANCE_WITNESS*` (see
      [Serving the clone](#serving-the-clone)).
    - **not** production's backup settings: leave `BACKUP_RCLONE_REMOTE` and any
      `RCLONE_CONFIG*` variables unset (or point them at a staging remote), and give

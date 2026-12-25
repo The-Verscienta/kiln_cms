@@ -505,8 +505,10 @@ defmodule KilnCMS.Firing.Engine do
     fired_at = DateTime.utc_now()
 
     try do
-      # One key resolution for every surface's manifest, not one per signature.
+      # One resolution of each signing key for every surface's manifest, made
+      # before the first surface is written.
       KilnCMS.Provenance.KeyRegistry.with_cache(fn ->
+        KilnCMS.Provenance.resolve_signing_keys()
         Enum.each(@surfaces, &persist_surface(document, type, org_id, artifacts, &1, fired_at))
       end)
     after
