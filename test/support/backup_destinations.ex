@@ -297,6 +297,8 @@ defmodule KilnCMS.Test.BackupDestinations do
 
     defp behave("present", _settings, _token), do: {:ok, :already_present}
     defp behave("ok_weird", _settings, _token), do: {:ok, :weird}
+    # What only Kiln's own S3 adapter may answer a retention delete (#3918).
+    defp behave("kept", _settings, _token), do: {:ok, {:kept, :locked_or_refused}}
     defp behave("deadline", _settings, _token), do: {:error, :deadline}
 
     defp behave("req", settings, _token) do

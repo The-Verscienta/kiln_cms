@@ -16,7 +16,8 @@ defmodule KilnCMS.Backups.Destination.S3.Errors do
       `XAmzContentSHA256Mismatch`, a `307`, a connection failure or timeout,
       and every other `4xx`;
     * **upload_gone**: `NoSuchUpload`;
-    * **not_found**: `NoSuchKey`, and a `404` with no code (a `HEAD`).
+    * **not_found**: `NoSuchKey`, `NoSuchVersion`, and a `404` with no code
+      (a `HEAD`).
 
   The message is this module's own sentence. A code is named in it only when
   it is in the table, and the store's `<Message>` is never read: an
@@ -63,6 +64,10 @@ defmodule KilnCMS.Backups.Destination.S3.Errors do
   @transient ~w(SlowDown InternalError ServiceUnavailable RequestTimeout BadDigest
                 XAmzContentSHA256Mismatch OperationAborted TooManyRequests)
 
+  # What a store without an API answers (#3918): named, so a caller can tell
+  # "this store has no such call" from a failure worth retrying.
+  @unsupported ~w(NotImplemented MethodNotAllowed)
+
   @region ~r/\A[a-z0-9-]{1,40}\z/
 
   @doc """
@@ -103,7 +108,7 @@ defmodule KilnCMS.Backups.Destination.S3.Errors do
           message: "the store no longer has the upload (NoSuchUpload)"
         }
 
-      code == "NoSuchKey" or (status == 404 and code == nil) ->
+      code in ["NoSuchKey", "NoSuchVersion"] or (status == 404 and code == nil) ->
         %Error{class: :not_found, code: code, status: status, message: "the file is not there"}
 
       true ->
@@ -111,9 +116,12 @@ defmodule KilnCMS.Backups.Destination.S3.Errors do
     end
   end
 
-  defp by_status(status, code) do
-    named = if code in @transient, do: code
+  defp by_status(status, code), do: by_status(status, code, named(code))
 
+  defp named(code) when code in @transient or code in @unsupported, do: code
+  defp named(_code), do: nil
+
+  defp by_status(status, code, named) do
     cond do
       status == 307 ->
         transient(nil, status, "the store redirected the request for now (HTTP 307)")
@@ -194,6 +202,41 @@ defmodule KilnCMS.Backups.Destination.S3.Errors do
   def retry_class(%Error{class: :transient}), do: :transient
   def retry_class(%Error{class: :permanent}), do: :permanent
   def retry_class(_other), do: :final
+
+  @doc """
+  Whether `error` says the store has no such call (#3918): `NotImplemented`
+  or `MethodNotAllowed`, or a bare `501` or `405`. Asking again changes
+  nothing, so a caller that can do without the call treats it as final.
+  """
+  @spec unsupported?(term()) :: boolean()
+  def unsupported?(%Error{code: code}) when code in @unsupported, do: true
+  def unsupported?(%Error{status: status, code: nil}) when status in [405, 501], do: true
+  def unsupported?(_other), do: false
+
+  @doc """
+  Whether `error` is the store declining this one request, with the key
+  pair, the clock, the region and the bucket all accepted (#3918): an
+  `AccessDenied`, or any other `4xx` whose code this module has no entry
+  for (MinIO answers a delete of a locked version `400 InvalidRequest`),
+  but not a missing object, a timeout or a request to slow down. Asking
+  again changes nothing. What a refusal means is the caller's: a version
+  the store won't delete is kept, never an error and never deleted.
+  """
+  @spec refused?(term()) :: boolean()
+  def refused?(%Error{status: status, code: code})
+      when status in 400..499 and status not in [404, 408, 429] and
+             code in [nil, "AccessDenied"],
+      do: true
+
+  def refused?(_other), do: false
+
+  @doc """
+  Whether `error` is a `403` that names no fault of the key pair, clock or
+  region: access denied to this request.
+  """
+  @spec denied?(term()) :: boolean()
+  def denied?(%Error{status: 403, code: code}) when code in [nil, "AccessDenied"], do: true
+  def denied?(_other), do: false
 
   @doc """
   An error as `Kiln.BackupDestination` answers it: `{:permanent, message}`

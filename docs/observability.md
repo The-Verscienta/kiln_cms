@@ -904,7 +904,7 @@ move it to an API key. The sign-ins themselves are in the security log as
 ## Backups
 
 In-app backups, the last-good and hold markers, retention and the in-app
-backup schedules emit `[:kiln_cms, :backups, …]` events. Four of them are in
+backup schedules emit `[:kiln_cms, :backups, …]` events. Five of them are in
 `KilnCMSWeb.Telemetry.metrics/0` (#2487, #2931), each labeled by a small
 enumeration and nothing else:
 
@@ -912,6 +912,7 @@ enumeration and nothing else:
 |--------|------|-------|--------|
 | `kiln_cms_backups_retention_skipped_count` | counter | `scope` (`local`, `destination`) | Retention passes that deleted nothing because they couldn't start. Backups build up while it rises. |
 | `kiln_cms_backups_retention_stopped_count` | counter | `scope` | Retention passes that stopped part-way through deleting. |
+| `kiln_cms_backups_retention_store_kept_count` | sum of `count` | `scope` (`destination`) | Old backups retention chose that an S3 destination would not delete: a version under Object Lock, or a key that may not delete. They stay in the bucket and are tried again after the next backup. Not a failed pass, and expected on a [ransomware-resistant setup](backups.md#a-ransomware-resistant-setup). |
 | `kiln_cms_backups_hold_deleted_outside_count` | sum of `count` | `scope` (`local`) | Backups a schedule or an editor operation keeps found deleted outside the app, usually by a host `scripts/backup.sh` older than the hold markers. |
 | `kiln_cms_backups_notice_failed_count` | counter | `kind` (`retention`, `held_deleted`) | Warnings that couldn't be recorded, so the Backups page and Home don't show them. The log line and the events above still fire. |
 

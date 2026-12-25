@@ -62,17 +62,50 @@ defmodule KilnCMS.Backups.Destination.Sftp.Files do
   nothing below it is looked up.
 
   Every call resolves the base this way before it builds a path, so a
-  listing, a read and a delete find what a send wrote.
+  listing, a read and a delete find what a send wrote. A retention pass
+  resolves it once, with its listing, and its deletes use that spelling
+  (`KilnCMS.Backups.Destination.Sftp.delete/3`, #3765).
   """
   @spec resolve_base(Session.t(), Target.t()) :: {:ok, Target.t()} | {:error, term()}
   def resolve_base(session, %Target{segments: segments} = target) do
-    if Enum.all?(segments, &ascii?/1) do
+    if ascii_base?(target) do
       {:ok, target}
     else
       with {:ok, resolved} <- resolve(session, "", segments, []),
            do: {:ok, %{target | segments: resolved}}
     end
   end
+
+  @doc """
+  Whether no folder of `target`'s base can have another spelling: every
+  segment is plain ASCII, so `resolve_base/2` asks the server nothing.
+  """
+  @spec ascii_base?(Target.t()) :: boolean()
+  def ascii_base?(%Target{segments: segments}), do: Enum.all?(segments, &ascii?/1)
+
+  @doc """
+  Whether `resolved` is `target`'s base in the server's spelling: as many
+  folders, each the stored one in some Unicode composition. What a retention
+  pass remembered (`KilnCMS.Backups.Destination.Pass`) is used only when
+  this holds, so nothing remembered can name another place.
+  """
+  @spec spelling_of?(term(), Target.t()) :: boolean()
+  def spelling_of?(resolved, %Target{segments: segments}) when is_list(resolved) do
+    length(resolved) == length(segments) and
+      Enum.all?(Enum.zip(resolved, segments), fn {name, segment} ->
+        is_binary(name) and nfc(name) == segment
+      end)
+  end
+
+  def spelling_of?(_resolved, _target), do: false
+
+  @doc """
+  Whether `target`'s base folder answers under the spelling it has: `true`,
+  `false`, or `{:error, reason}` when the server can't say. One stat,
+  following links as every look at the base does.
+  """
+  @spec base_present?(Session.t(), Target.t()) :: boolean() | {:error, term()}
+  def base_present?(session, %Target{} = target), do: present?(session, Target.base(target))
 
   defp resolve(_session, _parent, [], acc), do: {:ok, Enum.reverse(acc)}
 
@@ -456,11 +489,28 @@ defmodule KilnCMS.Backups.Destination.Sftp.Files do
   """
   @spec delete_in(Session.t(), Target.t(), String.t(), String.t()) :: :ok | {:error, term()}
   def delete_in(session, target, subdir, name) do
+    with {:ok, _how} <- delete_in_told(session, target, subdir, name), do: :ok
+  end
+
+  @doc """
+  `delete_in/4`, saying which it was: `{:ok, :deleted}` when this call
+  removed the file, `{:ok, :gone}` when it was not there (and its folder
+  was). A retention pass that used a remembered spelling of the base checks
+  a `:gone` against the server before it believes it (#3765).
+  """
+  @spec delete_in_told(Session.t(), Target.t(), String.t(), String.t()) ::
+          {:ok, :deleted | :gone} | {:error, term()}
+  def delete_in_told(session, target, subdir, name) do
     what = "#{subdir}/#{name}"
 
     with :ok <- subdir_not_linked(session, target, subdir),
          :gone <- delete_or_gone(session, Target.file(target, subdir, name), what),
-         do: subdir_present(session, target, subdir, what)
+         :ok <- subdir_present(session, target, subdir, what) do
+      {:ok, :gone}
+    else
+      :ok -> {:ok, :deleted}
+      {:error, _reason} = error -> error
+    end
   end
 
   defp delete_or_gone(session, path, what) do

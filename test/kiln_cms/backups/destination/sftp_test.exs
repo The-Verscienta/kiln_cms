@@ -17,7 +17,7 @@ defmodule KilnCMS.Backups.Destination.SftpTest do
   alias Kiln.BackupDestination.Config
   alias KilnCMS.Backups
   alias KilnCMS.Backups.Destination
-  alias KilnCMS.Backups.Destination.Sftp
+  alias KilnCMS.Backups.Destination.{Pass, Sftp}
   alias KilnCMS.Backups.Destination.Sftp.{Credentials, Files, Session, Target, Upload}
   alias KilnCMS.Backups.DestinationConfig
   alias KilnCMS.Security
@@ -790,6 +790,214 @@ defmodule KilnCMS.Backups.Destination.SftpTest do
 
       assert {:error, {:permanent, message}} = Files.spelling([nfc, nfd], nfc)
       assert message =~ "differ only in Unicode composition"
+    end
+  end
+
+  describe "a retention pass's list/2 and delete/3 (#3765)" do
+    @base "/volume1/Sauvegardes Société/kiln"
+    @nfc "Sauvegardes Société"
+
+    defp stats do
+      receive do
+        {:sftp_stat, path} -> [path | stats()]
+      after
+        0 -> []
+      end
+    end
+
+    # What the server was asked about the base's folders: `{stats, listings
+    # of the folder that holds the one spelled otherwise}`. A listing of a
+    # backup folder itself is the call's work, not a lookup.
+    defp lookups do
+      {length(stats()), Enum.count(listed(), &String.ends_with?(&1, "/volume1"))}
+    end
+
+    defp names(count),
+      do: for(n <- 1..count, do: "kiln-db-2026010#{n}-000000.dump")
+
+    # The base on the server in NFD, as macOS and some NAS software make it,
+    # with `count` backups in it. Answers `{config, volume, nfd, names}`.
+    defp nfd_base!(server, tmp, count) do
+      volume = Path.join(server.root, "volume1")
+      nfd = :unicode.characters_to_nfd_binary(@nfc)
+      File.mkdir_p!(Path.join(volume, nfd))
+      config = trusted_config(server, stored_destination(server, @base))
+
+      names = names(count)
+      for name <- names, do: assert(:ok = Sftp.put(config, local_file(tmp, name, 10), []))
+      _sent = lookups()
+      {config, volume, nfd, names}
+    end
+
+    # Renamed in two steps: a file system that treats both compositions as
+    # one name (APFS) would take a direct rename for no change.
+    defp respell!(volume, from, to) do
+      File.rename!(Path.join(volume, from), Path.join(volume, "moving"))
+      File.rename!(Path.join(volume, "moving"), Path.join(volume, to))
+      assert SftpServer.raw_names(volume) == [to]
+    end
+
+    @tag server: [exact_names: true]
+    test "the listing resolves the base once, and no delete asks again, however many", %{
+      server: server,
+      tmp_dir: tmp
+    } do
+      {config, volume, nfd, names} = nfd_base!(server, tmp, 4)
+
+      # What one call costs without a pass: every folder of the base looked
+      # at, and the parent of the one spelled otherwise listed.
+      assert :ok = Sftp.delete(config, %{subdir: "db", name: "kiln-db-none.dump"})
+      assert {3, 1} = one_call = lookups()
+
+      pass = Pass.new()
+      assert {:ok, listing} = Sftp.list(config, pass: pass)
+      assert Enum.map(listing, & &1.name) == names
+      assert lookups() == one_call
+
+      for name <- names do
+        assert :ok = Sftp.delete(config, %{subdir: "db", name: name}, pass: pass)
+      end
+
+      assert lookups() == {0, 0}
+      assert File.ls!(Path.join([volume, nfd, "kiln", "db"])) == []
+      assert SftpServer.raw_names(volume) == [nfd]
+    end
+
+    @tag server: [exact_names: true]
+    test "a folder renamed between passes is found by the next", %{server: server, tmp_dir: tmp} do
+      {config, volume, nfd, [first, second]} = nfd_base!(server, tmp, 2)
+
+      one = Pass.new()
+      assert {:ok, [_, _]} = Sftp.list(config, pass: one)
+      assert :ok = Sftp.delete(config, %{subdir: "db", name: first}, pass: one)
+      Pass.close(one)
+
+      respell!(volume, nfd, @nfc)
+
+      two = Pass.new()
+      assert {:ok, [%{name: ^second}]} = Sftp.list(config, pass: two)
+      assert :ok = Sftp.delete(config, %{subdir: "db", name: second}, pass: two)
+      assert File.ls!(Path.join([volume, @nfc, "kiln", "db"])) == []
+
+      # And back: a pass never starts from what an earlier one remembered.
+      respell!(volume, @nfc, nfd)
+      assert {:ok, []} = Sftp.list(config, pass: Pass.new())
+      assert SftpServer.raw_names(volume) == [nfd]
+    end
+
+    @tag server: [exact_names: true]
+    test "a folder renamed during a pass: the delete asks once more and finds the file", %{
+      server: server,
+      tmp_dir: tmp
+    } do
+      {config, volume, nfd, [first, second, third]} = nfd_base!(server, tmp, 3)
+
+      pass = Pass.new()
+      assert {:ok, [_, _, _]} = Sftp.list(config, pass: pass)
+      assert :ok = Sftp.delete(config, %{subdir: "db", name: first}, pass: pass)
+      _so_far = lookups()
+
+      respell!(volume, nfd, @nfc)
+
+      # One look at the remembered base, then one resolution.
+      assert :ok = Sftp.delete(config, %{subdir: "db", name: second}, pass: pass)
+      assert {4, 0} = lookups()
+      assert File.ls!(Path.join([volume, @nfc, "kiln", "db"])) == [third]
+
+      # The new spelling is the one remembered now.
+      assert :ok = Sftp.delete(config, %{subdir: "db", name: third}, pass: pass)
+      assert lookups() == {0, 0}
+      assert File.ls!(Path.join([volume, @nfc, "kiln", "db"])) == []
+    end
+
+    @tag server: [exact_names: true]
+    test "a base gone mid-pass is an error: its files are never counted as deleted", %{
+      server: server,
+      tmp_dir: tmp
+    } do
+      {config, volume, nfd, [first]} = nfd_base!(server, tmp, 1)
+
+      pass = Pass.new()
+      assert {:ok, [_]} = Sftp.list(config, pass: pass)
+      File.rename!(Path.join(volume, nfd), Path.join(volume, "unmounted"))
+
+      assert {:error, message} = Sftp.delete(config, %{subdir: "db", name: first}, pass: pass)
+      assert message =~ "no longer on the server"
+      assert message =~ "was not counted as deleted"
+      assert File.exists?(Path.join([volume, "unmounted", "kiln", "db", first]))
+    end
+
+    @tag server: [exact_names: true]
+    test "a folder renamed and another put in its place mid-pass: the file is deleted where " <>
+           "the path now leads, not passed off as gone",
+         %{server: server, tmp_dir: tmp} do
+      {config, volume, nfd, [first]} = nfd_base!(server, tmp, 1)
+
+      pass = Pass.new()
+      assert {:ok, [_]} = Sftp.list(config, pass: pass)
+
+      respell!(volume, nfd, @nfc)
+      File.mkdir_p(Path.join([volume, nfd, "kiln", "db"]))
+
+      # Only a file system that tells the two compositions apart (Linux; not
+      # macOS's APFS) can hold both folders, and only there is this the case.
+      if length(SftpServer.raw_names(volume)) == 2 do
+        assert :ok = Sftp.delete(config, %{subdir: "db", name: first}, pass: pass)
+        refute File.exists?(Path.join([volume, @nfc, "kiln", "db", first]))
+      end
+    end
+
+    @tag server: [exact_names: true]
+    test "a pass holding anything but the stored path in another composition is ignored", %{
+      server: server,
+      tmp_dir: tmp
+    } do
+      {config, volume, nfd, [first, second, third]} = nfd_base!(server, tmp, 3)
+      elsewhere = Path.join([server.root, "elsewhere", "db"])
+      File.mkdir_p!(elsewhere)
+      File.write!(Path.join(elsewhere, first), "another installation's")
+
+      {:ok, target} = Target.parse(config.settings)
+      key = {:sftp_base, target.host, target.port, target.username, target.segments}
+
+      for {planted, name} <- [
+            {["elsewhere"], first},
+            {["volume1", "elsewhere", "kiln"], second},
+            {:not_a_path, third}
+          ] do
+        pass = Pass.new()
+        Pass.put(pass, key, planted)
+        assert :ok = Sftp.delete(config, %{subdir: "db", name: name}, pass: pass)
+        # Resolved afresh, as without a pass, and remembered right.
+        assert Pass.get(pass, key) == {:ok, ["volume1", nfd, "kiln"]}
+      end
+
+      assert File.read!(Path.join(elsewhere, first)) == "another installation's"
+      assert File.ls!(Path.join([volume, nfd, "kiln", "db"])) == []
+    end
+
+    test "an all-ASCII base is never looked up, and a pass that is gone changes nothing", %{
+      server: server,
+      tmp_dir: tmp
+    } do
+      config = config(server)
+      assert :ok = Sftp.put(config, local_file(tmp, @db, 10), [])
+      _sent = lookups()
+
+      pass = Pass.new()
+      assert {:ok, [%{name: @db}]} = Sftp.list(config, pass: pass)
+      Pass.close(pass)
+      assert :ok = Sftp.delete(config, %{subdir: "db", name: @db}, pass: pass)
+      assert :ok = Sftp.delete(config, %{subdir: "db", name: @db}, [])
+      assert lookups() == {0, 0}
+      assert File.ls!(remote(server, "db")) == []
+    end
+
+    test "delete/3 refuses a name that is not a backup's", %{server: server} do
+      assert {:error, _reason} =
+               Sftp.delete(config(server), %{subdir: "db", name: "../x"}, pass: Pass.new())
+
+      assert lookups() == {0, 0}
     end
   end
 
