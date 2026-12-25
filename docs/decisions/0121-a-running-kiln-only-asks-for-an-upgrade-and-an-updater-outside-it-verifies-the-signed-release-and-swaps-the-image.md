@@ -52,8 +52,8 @@ a version number.
 **2. An updater outside the app does the work.** It is a small program the
 operator installs next to the deployment: on the host for the reference
 Compose stack, or as a scheduled job for a managed platform. It polls the app
-over HTTP with a credential that can do two things only: read the pending
-request and report what the updater did. The app never connects to the
+over HTTP with a credential that can do three things only: read the open
+request, claim it, and report what the updater did. The app never connects to the
 updater, so the updater listens on nothing.
 
 **3. Nothing the app says is an input to a safety decision.** The app can be
@@ -130,7 +130,7 @@ share discovery, verification and policy. Only the last step differs.
 | The app (remote code execution) | n/a | The same. It cannot name an image, lie about the running version, or delay an automatic patch, and it has no credential that deploys anything |
 | kilncms.dev or its admin key | Can show false release news | Can announce genuine releases early. Cannot hide one from the updater, which also lists the registry's tags, and cannot withdraw one |
 | The registry account, or a tag moved by hand | Every site on a floating tag runs the attacker's image on its next pull | Cannot install anything unsigned. Can hide releases and withdrawals from the updater until someone notices the registry and the feed disagree, which the updater reports |
-| The updater's credential | n/a | Can read the pending wish and forge displayed status |
+| The updater's credential | n/a | Can read the open wish, and forge displayed status. Can also claim each button press and close it with a forged report, so the button does nothing until the credential is revoked. Cannot install anything, and cannot hold back an automatic patch |
 | The release workflow, or the right to push a version tag | Everything | Everything. This is the trust root |
 
 The last row does not improve, and the record should not pretend it does. An

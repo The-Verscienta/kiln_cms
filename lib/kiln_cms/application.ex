@@ -676,6 +676,12 @@ defmodule KilnCMS.Application do
     {:form_file_sweep_cron, KilnCMS.Forms.FileSweepWorker, "KILN_FORM_FILE_SWEEP_CRON",
      "files of form entries are deleted only by the job each deletion queues: one whose " <>
        "job failed, and an upload that never became an entry, are kept forever. See #2263."},
+    # No environment variable yet: the key is set in config only, so the
+    # third element names it for the warning.
+    {:upgrade_request_sweep_cron, KilnCMS.Security.UpgradeRequestSweepWorker,
+     "config :kiln_cms, :upgrade_request_sweep_cron",
+     "upgrade requests whose time ran out will NOT be marked expired, nor the event " <>
+       "recorded, until the next request is made. See ADR 0121."},
     # Only ever set when KILN_DEMO_RESET=confirm (config/runtime.exs).
     {:demo_reset_cron, KilnCMS.Demo.ResetWorker, "KILN_DEMO_RESET_CRON",
      "the demo will NOT reset on a schedule. See docs/demo-mode.md."}

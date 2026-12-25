@@ -184,21 +184,46 @@ patch line. For a minor it is normally empty.
 An Ash resource, installation-wide and not tenant-scoped, in the app's
 database.
 
-- Fields: target version, who asked, when, state (`pending`, `claimed`,
-  `cancelled`, `expired`), timestamps.
+- Fields: target version, when, state (`pending`, `claimed`, `cancelled`,
+  `expired`, `closed`), an expiry time, timestamps. Who asked is in the
+  security event and not on the row, so the row has no reference to a user
+  (as backup runs and holds have none).
 - It names a version and nothing else. No image reference, digest or URL.
-- At most one is open at a time. A `pending` request expires after an hour,
-  and a `claimed` one after the updater's own time budget, so neither a
-  forgotten wish nor a stuck one stays open.
+  The version is a final `X.Y.Z` and is checked strictly: the updater will
+  put it in an image reference.
+- At most one is open at a time. A `pending` request expires after an hour
+  (a setting, because a scheduled workflow in stage 4 is often late), and a
+  `claimed` one after a fixed two hours, so neither a forgotten wish nor a
+  stuck one stays open. The expiry is a stored time. A read compares it with
+  the database's clock and writes nothing; create, claim and cancel lock the
+  open row and judge it as locked, and create marks a timed-out row
+  `expired` before it inserts. A periodic sweep only tidies and records the
+  event.
+- A claim carries a random id from the updater. The same id again gets the
+  same answer, so a lost response does not strand the updater; another id is
+  refused.
+- `closed` is set by the updater's terminal report (`upgraded`, `refused`,
+  `failed`, `rolled_back`), so a five-minute upgrade does not hold the slot
+  for two hours. A refusal closes a pending request at once. Only the
+  credential that claimed a request can close it. This is the one thing a
+  report decides; everything else about a report is display.
 - Policies: a platform admin creates and cancels; the updater's credential
   reads the open one and claims it; nobody else reads it. Every change is a
-  security event.
+  security event, and no poll is.
 
 A second resource, the **upgrade report**, is what the updater writes: what
 it did or refused, for which version, when, and a reason from a fixed list.
-Reports are for display. No decision reads one, so a forged report (by a
-stolen credential, or by an admin who minted one) changes a page and nothing
-else. A report carries no log lines: container output can hold secrets, so it
+Reports are for display, with the one exception above: a terminal report
+closes the request it names. So a forged report (by a stolen credential, or
+by an admin who minted one) changes a page and can swallow a button press,
+and nothing else. A report that names a request already expired, cancelled
+or closed is still stored: a large database can outlast the budget, and the
+page must not say "expired" on a site that upgraded. Outcomes and reasons
+are stored as known atoms. A value this release does not know is accepted
+and stored as "unknown" (an outcome) or "other" (a reason), and the name
+itself is not kept, because the updater and the app are different versions
+by design and a report must never be refused for it. An unknown outcome
+closes nothing. The JSON is versioned and additive-only. A report carries no log lines: container output can hold secrets, so it
 stays in the updater's log on the host.
 
 Automatic patches do not use the request. The updater applies them on its
@@ -210,11 +235,17 @@ Additive migrations only: two new tables.
 ### The updater's credential
 
 It can read and claim the open request and write reports, and nothing else.
-Two ways to build it, to be chosen at implementation: a new scope on the
-existing API keys (`ApiKey.access`, which already supports binding a key to
-networks), or a separate credential. The scope is preferred if policies can
-hold it to exactly these actions; a second credential system is not worth
-having otherwise.
+It is a credential of its own, not a scope on the API keys (decided
+2026-12-24). An API key signs in as its owner, and the content policies do
+not refuse a read by scope, so a scope that signs in would read everything a
+platform admin can. A scope that signs in as nothing and is looked up by a
+dedicated plug would work, but it splits the list of scopes on the most
+sensitive resource and gives the credential an owner it does not have. The
+separate credential resolves to an actor that is not a user, with no `id`
+and no `role`, which no existing policy admits. It keeps what the API keys
+have: hash-only storage, a token shown once, binding to networks, revocation
+by a restore, and purging from a staging copy. Its token does not start with
+`kiln_`, and its routes have a pipeline of their own.
 
 ### The updater
 
@@ -605,10 +636,20 @@ image and refuses images that are not published releases.
   Not done: the `release` type on kilncms.dev has no `security_fix` field
   until someone adds it in `/editor/types`. Until then the script says so
   and publishes as before, and no site shows the label.
+- **Stage 2, the design of the request, the report and the credential
+  (2026-12-24).** A critic pass on the in-app piece changed seven things,
+  all now in "The upgrade request" and "The updater's credential" above: the
+  resources live in the existing `KilnCMS.Security` domain (a new domain
+  breaks every overlay project's domain list); the credential is its own
+  kind; expiry is a stored time and no read writes; a claim is idempotent; a
+  terminal report closes its request; the routes have their own pipeline;
+  outcomes and reasons tolerate values from a newer updater. It ships as two
+  pull requests: the request and the report first, then the credential and
+  the endpoints. The heartbeat and "what is available" status the System
+  page needs is a separate single-row resource, built with that page.
 
 ## Still open
 
-- Whether the updater's credential is a new API key scope or its own kind.
 - Each managed platform's digest-deploy call.
 
 ## Issues to file

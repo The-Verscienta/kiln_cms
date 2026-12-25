@@ -290,8 +290,14 @@ approving an account held after a database restore
 (`restore_hold_approved`), a platform admin resetting a person's two-step
 sign-in (`second_factor_reset`; #2536, which is also written to the site's
 log), failed password sign-ins across many accounts of the installation
-(`sign_in_velocity_exceeded`, with no person behind it), and a platform admin
-downloading this log as CSV (`security_log_exported`; #4042). A site's log is readable by that
+(`sign_in_velocity_exceeded`, with no person behind it), a platform admin
+downloading this log as CSV (`security_log_exported`; #4042), and the six
+events of a [one-button upgrade](#one-button-upgrades): a platform admin
+asking for one or withdrawing the request (`upgrade_requested`,
+`upgrade_request_cancelled`), and, with no person behind them, the updater
+claiming the request, a report closing it, its time running out and a report
+arriving (`upgrade_request_claimed`, `upgrade_request_closed`,
+`upgrade_request_expired`, `upgrade_report_received`). A site's log is readable by that
 site's admins, who need not be platform admins, so these go to a separate
 **instance security log** instead (#2541).
 
@@ -361,8 +367,8 @@ event ([Platform notices](security-alerts.md#platform-notices)).
 Every type below goes to a site's log except `backup_canceled`, the three
 `backup_schedule_*` types, the `backup_destination_*` types,
 `backup_downloaded`, `backup_hold_released`, `platform_alerts_changed`,
-`all_sessions_revoked_everywhere`, `restore_hold_approved` and
-`sign_in_velocity_exceeded`, which go to the
+`all_sessions_revoked_everywhere`, `restore_hold_approved`,
+`sign_in_velocity_exceeded` and the six `upgrade_*` types, which go to the
 [instance log](#the-instance-log). `second_factor_reset` goes to both: the
 log of the site whose console it was done on, and the instance log.
 `security_log_exported` goes to the log that was downloaded.
@@ -447,6 +453,12 @@ a type may carry only the keys below; anything else is dropped.
 | `member_custom_role_changed` | Member custom role changed | The [custom role](granular-rbac.md#scope-a-custom-role) of a member of the site changed (#4042): assigned, replaced by another or taken away. Written for every way that happens: an edit on **Team**, a membership added or removed, an accepted invitation that names a role (by its link or through single sign-on), a write from code, and deleting the role, which records one event for each member who held it. Never written when the member's custom role came out as it was. The person is the admin, or nobody for an accepted invitation or a write from code that names none; the target is the account (target type `user`), or none when a deleted role was held by an erased account, and the log is the membership's own site's. Ids only, never the role's name. Raises no security alert | `change`, `role_id`, `previous_role_id`, `via` (see below) |
 | `translations_exported` | Translation file exported | An editor or admin downloaded content for translation as [XLIFF](localization-workflows.md) (#4042), which can hold unpublished text. Written once when the file has been sent or breaks off. The person is whoever downloaded it; the target is the item (target type `content`), or none for a file of several. Never the text or the file name. Raises no security alert | `format` (`xliff`), `type` (the content types in the file, comma-joined), `rows` (how many items), `target_locale` (the language to translate into) |
 | `security_log_exported` | Security log exported | An admin downloaded this log with **Download CSV** (#4042), written once when the download ends, finished or not, so a file does not hold its own entry. A download of the [instance log](#the-instance-log) is an event of the same name there, and in no site's log. The person is the admin; there is no target. Raises no security alert | `format` (`csv`), `type` (the event type it was filtered by; absent for all), `rows` (events written), `outcome` (`complete`, `disconnected`, `row_limit` or `failed`). That it was filtered by a person is not kept |
+| `upgrade_requested` | Upgrade requested | A platform admin asked for the installation to be [upgraded to a version](#one-button-upgrades) ([ADR 0121](decisions/0121-a-running-kiln-only-asks-for-an-upgrade-and-an-updater-outside-it-verifies-the-signed-release-and-swaps-the-image.md)). In the [instance log](#the-instance-log), never a site's. The person is the admin; the target is the request (target type `upgrade_request`). The row itself names no one, so this event is the only record of who asked. Raises no security alert | `target_version` |
+| `upgrade_request_cancelled` | Upgrade request canceled | A platform admin withdrew a pending [upgrade request](#one-button-upgrades), before the updater claimed it. In the instance log. The person is the admin; the target is the request | `target_version` |
+| `upgrade_request_claimed` | Upgrade request claimed by the updater | The updater took a pending [upgrade request](#one-button-upgrades). In the instance log. No person: the updater is not an account. The target is the request. A claim repeated under the same claim id changes nothing and records nothing | `target_version`, `claim_id` (the random id the updater sent), `credential_id` (the updater's credential) |
+| `upgrade_request_closed` | Upgrade request closed by a report | A terminal report from the updater ended an open [upgrade request](#one-button-upgrades), written with the report's own `upgrade_report_received`. In the instance log. No person. The target is the request | `target_version`, `outcome` (the report's), `credential_id` (the reporting credential), `was` (`pending` or `claimed`) |
+| `upgrade_request_expired` | Upgrade request expired | An [upgrade request](#one-button-upgrades) ran out of time: a pending one after an hour, a claimed one two hours after its claim. Written when the sweep marks it, or when the next request takes its place, which can be later than the moment it stopped being open. In the instance log. No person. The target is the request | `target_version`, `was` (`pending` or `claimed`) |
+| `upgrade_report_received` | Upgrade report received | The updater reported what it did or refused ([one-button upgrades](#one-button-upgrades)). In the instance log. No person. The target is the report (target type `upgrade_report`). A report is stored and recorded whether or not the request it names is still open. Raises no security alert | `outcome` (`upgraded`, `refused`, `failed`, `rolled_back`, or `unknown` for one this release has no name for), `reason`, `from_version`, `to_version`, `trigger` (`button`, `automatic`, or `unknown` for one this release has no name for), `request_id`, `credential_id`, `closed_request` (whether it closed the request it names) |
 | `form_entries_exported` | Form entries exported | An admin downloaded a form's entries with **Export CSV** on its **Entries** tab (#3816), written once when the download ends, finished or not. The person is the admin; the target is the form (target type `form`). Never an entry's data. Raises no security alert | `form_id`, `form_slug`, `rows` (entries sent), `outcome` (`complete`, or `disconnected` when the browser went away), `state` (the status it was filtered by: `new`, `reviewed` or `spam`; absent for all) |
 | `form_file_downloaded` | Form entry file downloaded | An admin downloaded a file attached to a form entry (part of #2263), one event per download. The person is the admin; the target is the file's row (target type `form_file`). Never the file's name, which can be a person's, and never the entry's data. Raises no security alert | `form_id`, `entry_id`, `file_id` |
 | `governance_exported` | Governance trail exported | An admin downloaded a content item's [governance trail](governance-dashboard.md) as JSON or CSV, or the site's [content health](content-lifecycles.md) list as CSV (#3816). The person is the admin; the target of a trail is the item (target type `content`), and the health list has none (its row reads **Content health list exported**). Never what the file said. Raises no security alert | `kind` (`trail` or `health`), `format` (`csv` or `json`), `type` (the item's content type, for a trail), `rows` (items listed, for the health list) |
@@ -883,6 +895,30 @@ to one, take it over the same way (#2594) and record the same events, with
 came from (the default site when it names none). A reset or a magic link on a
 confirmed account removes nothing and records none of these.
 
+### One-button upgrades
+
+A platform admin can ask for the installation to be upgraded, and a program
+outside the app, the updater, does the work and reports back ([ADR 0121](decisions/0121-a-running-kiln-only-asks-for-an-upgrade-and-an-updater-outside-it-verifies-the-signed-release-and-swaps-the-image.md)). The request, the report
+and the updater's actor exist; the button, the updater's credential and its
+endpoints do not yet, so nothing writes these events on a deployed site
+until they do.
+
+Six events cover it, all in the [instance log](#the-instance-log):
+
+- `upgrade_requested` and `upgrade_request_cancelled` name the platform
+  admin who asked or withdrew. The request's own row names no one, so these
+  events are the only record of who it was, and erasing that account clears
+  the name from them like any other event.
+- `upgrade_request_claimed`, `upgrade_request_closed`,
+  `upgrade_request_expired` and `upgrade_report_received` have no person.
+  The first, second and fourth carry `credential_id`, the id of the
+  updater's credential, so a forged report can be traced to the credential
+  that sent it.
+
+Nothing is recorded when the updater polls for an open request, when a page
+reads one, or when a claim is repeated under the same claim id. A report
+carries no free text and no log lines, so neither does its event.
+
 ### API key live writes
 
 Tags, categories, tag groups and payload links have no draft and no version
@@ -1084,6 +1120,12 @@ All sites write through `KilnCMS.Security.Recorder` (`record/2` in txn,
 | `governance_exported` | `lib/kiln_cms_web/controllers/governance_controller.ex`, for `GET /editor/governance/:type/:id/export.json` and `export.csv`, and `GET /editor/governance/health.csv`, with the request's context | after commit, best effort, once the answer is sent or breaks off. Not written for a refusal or a `HEAD` |
 | `translations_exported` | `lib/kiln_cms_web/controllers/translations_export_controller.ex`, for `GET /editor/translations/export.xlf`, with the request's context | after commit, best effort, once the answer is sent or breaks off. A failed write is logged and counted, never a failed download. Not written for a refusal or a `HEAD` |
 | `security_log_exported` | `lib/kiln_cms_web/controllers/security_log_export_controller.ex`, for `GET /editor/security-log/export.csv` (the site's log) and `GET /editor/instance-security-log/export.csv` (the instance log), with the request's context | after commit, best effort, once the download ends: finished, the client gone, or a read that raised (recorded and re-raised). Not written for a refusal or a `HEAD` |
+| `upgrade_requested` | `KilnCMS.Security.Changes.Record` on `Security.UpgradeRequest` `:request` (`lib/kiln_cms/security/upgrade_request.ex`) | in txn, with the request: if the event cannot be written no request is stored; `scope: :instance` |
+| `upgrade_request_cancelled` | `KilnCMS.Security.Changes.Record` on `Security.UpgradeRequest` `:cancel` | in txn, with the cancel; `scope: :instance` |
+| `upgrade_request_claimed` | `KilnCMS.Security.Changes.Record` on `Security.UpgradeRequest` `:claim`, run with the updater's credential as the actor | in txn, with the claim; `scope: :instance`. Not written for a claim answered with the row as it stood (the same claim id again) |
+| `upgrade_request_expired` | `KilnCMS.Security.Changes.Record` on `Security.UpgradeRequest` `:expire`, run by `KilnCMS.Security.UpgradeRequestSweepWorker` and by `:request` (`lib/kiln_cms/security/upgrade_request/changes/take_slot.ex`) before it inserts, both as `Security.upgrades_system/0` | in txn, with the row's move to `expired`; from `:request`, in the new request's transaction; `scope: :instance` |
+| `upgrade_request_closed` | `KilnCMS.Security.Changes.Record` on `Security.UpgradeRequest` `:close`, run only by `Security.UpgradeReport` `:report` (`lib/kiln_cms/security/upgrade_report/changes/receive.ex`) as `Security.upgrades_system/0` | in txn, with the report: the request's close, this event, the report and `upgrade_report_received` commit together or not at all; `scope: :instance` |
+| `upgrade_report_received` | `lib/kiln_cms/security/upgrade_report/changes/receive.ex`, on `Security.UpgradeReport` `:report`, through `Recorder.record/2` | in txn, with the report: if the event cannot be written the report is not stored; `scope: :instance` |
 | `form_entries_deleted` | `CMS.FormSubmission` `:prune_expired` (`lib/kiln_cms/cms/form_submission/prune_expired.ex`), run daily for every form by `KilnCMS.Forms.RetentionWorker` as the `:form_retention` system actor, and `:erase_by_email` (`lib/kiln_cms/cms/form_submission/erase_by_email.ex`), called by `KilnCMSWeb.FormSettingsLive` | erasure: in txn with the delete (a delete that cannot be logged rolls back). Retention: one event per form per run, written after its batches of 1,000 (each its own transaction, #3813) with their sum, and also when a batch fails part-way, with what went before it; only when it deleted something. Never the address or entry data |
 | `form_entry_held_wrong_host` | `lib/kiln_cms/forms/wrong_host_hold.ex` (`KilnCMS.Forms.WrongHostHold.record/1`), called by `KilnCMS.Forms.submit/3` after it stores an entry whose `challenge` is `wrong_host` | after the entry is stored, best effort: a failure is logged and never reaches the visitor. A read for the form's existing event first; only when there is none, a transaction takes a per-form advisory lock, reads again and records, so concurrent first holds on any nodes record one. Never the submitter's address |
 

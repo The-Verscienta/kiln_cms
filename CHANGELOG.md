@@ -123,6 +123,9 @@ Every summary line below that was shortened links to its own entry there.
 - **Each release image carries a signed release manifest, a release can be withdrawn with a signed statement, and the System page marks a newer release that is a security fix.**
   Nothing acts on the manifest yet. A patch release may no longer carry a contract-phase migration.
   ([long form](docs/changelog/unreleased.md#release-manifest))
+- **The database gains the upgrade request and the upgrade report, the first in-app piece of one-button upgrades.**
+  Nothing uses them yet. One expand-only migration adds two tables; the installation's security log gains six entry types.
+  ([long form](docs/changelog/unreleased.md#upgrade-requests))
 - **Backup setup has an Encryption step: it checks a key you made offline, or makes one and shows it once, then says what to set on each server.**
   Recommended, not required; encryption is still turned on by the `BACKUP_ENCRYPTION_*` variables and a restart. No migration.
   ([#3824](https://github.com/The-Verscienta/kiln_cms/issues/3824) · [long form](docs/changelog/unreleased.md#backup-setup-encryption-step))

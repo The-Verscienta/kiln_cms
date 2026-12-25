@@ -128,6 +128,8 @@ defmodule KilnCMS.Staging.Scrub do
           backup_notices_purged: non_neg_integer(),
           backup_uploads_purged: non_neg_integer(),
           backup_operation_holds_purged: non_neg_integer(),
+          upgrade_requests_purged: non_neg_integer(),
+          upgrade_reports_purged: non_neg_integer(),
           storage_markers_purged: non_neg_integer(),
           oban_jobs_purged: non_neg_integer(),
           admin_provisioned: String.t() | nil
@@ -200,6 +202,11 @@ defmodule KilnCMS.Staging.Scrub do
     # Deleted as rows, so no hold's own `.keep` removal runs; the jobs that
     # would do one go with `oban_jobs`.
     {:backup_operation_holds_purged, KilnCMS.Backups.OperationHold},
+    # One-button upgrades (ADR 0121): production's open wish and what
+    # production's updater reported. A clone has its own version and its own
+    # updater, if any; an open request copied over would be claimed by it.
+    {:upgrade_requests_purged, KilnCMS.Security.UpgradeRequest},
+    {:upgrade_reports_purged, KilnCMS.Security.UpgradeReport},
     # The security audit log (#2241) holds raw IPs, user agents and email
     # snapshots of the production sign-ins: personal data a clone must not carry.
     {:security_events_purged, KilnCMS.Security.Event},
