@@ -22,7 +22,8 @@ defmodule KilnCMS.Backups.Destination.Pass do
   answer turns out wrong asks again.
   """
 
-  @opaque t :: :ets.table()
+  @typedoc "A pass: the table its process owns."
+  @type t :: :ets.table()
 
   @doc "A new, empty pass, owned by the calling process."
   @spec new() :: t()
