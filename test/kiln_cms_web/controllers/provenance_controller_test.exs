@@ -129,6 +129,18 @@ defmodule KilnCMSWeb.ProvenanceControllerTest do
     assert first["public_key_b64"] == KilnCMS.Keys.Signing.spki_b64(active)
   end
 
+  test "a public-key answer missing keys it couldn't read is not cached", %{conn: conn} do
+    KilnCMS.Repo.query!(
+      "ALTER TABLE provenance_signing_keys RENAME TO provenance_signing_keys_gone"
+    )
+
+    conn = get(conn, ~p"/api/provenance/public-key")
+    info = json_response(conn, 200)
+    assert [%{"alg" => "rsa-sha256"}] = info["keys"]
+    refute Map.has_key?(info, "additional_keys")
+    assert get_resp_header(conn, "cache-control") == ["no-store"]
+  end
+
   describe "revoking a key you no longer trust" do
     # Rotate to a fresh active key, keeping the outgoing one registered as
     # retired by its public half. Returns the outgoing key's id.

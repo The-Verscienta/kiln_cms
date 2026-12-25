@@ -472,7 +472,9 @@ defmodule KilnCMS.Provenance do
 
   The key ids come from `manifest_key_ids`. Reading them out of the manifest
   means fetching each one from where Postgres keeps large values, so that is
-  only for the rows fired before the column existed.
+  only for the rows fired before the column existed. A release from before it,
+  running after a rollback, replaces a manifest and not its ids, so such a row
+  is counted by its earlier keys until it is next fired.
   """
   @spec coverage(Ecto.UUID.t() | nil) :: %{
           total: non_neg_integer(),

@@ -99,7 +99,7 @@ defmodule KilnCMS.Provenance.SigningKeyTest do
 
     defp forge(:unprefixed_seal) do
       public = public_only()
-      unprefixed = "ml-dsa-65" <> Signing.public_to_pem(public)
+      unprefixed = "ml-dsa-65" <> <<0>> <> Base.decode64!(Signing.spki_b64(public))
       store!(public, %{sealed_public_key: Vault.encrypt(unprefixed)})
     end
 
@@ -159,13 +159,31 @@ defmodule KilnCMS.Provenance.SigningKeyTest do
   end
 
   # DDL inside the sandbox's transaction, rolled back with it.
-  test "a table that isn't there yet is no keys" do
-    store!(public_only())
+  test "keys that can't be read are not reported as gone", %{rsa: rsa} do
+    public = public_only()
+    store!(public)
+    body = %{"title" => "Trusted"}
+    manifest = sign([rsa, public], body)
+    revoked = "sha256:" <> String.duplicate("0", 64)
+    configure_keys!(revoked_key_ids: [revoked])
+    assert [{"provenance_revoked_key_unmatched", _}] = KeyRegistry.revocation_report()
+
     Repo.query!("ALTER TABLE provenance_signing_keys RENAME TO provenance_signing_keys_gone")
 
     assert StoredKeys.load() == {:error, :unavailable}
     assert KeyRegistry.additional() == []
-    assert {:ok, %{"additional_keys" => []}} = Signer.public_key_info()
+    assert {:ok, %{"keys" => [_rsa]} = info} = Signer.public_key_info()
+    refute Map.has_key?(info, "additional_keys")
+
+    # The revoked id may be one of the unread keys, not a typo.
+    assert KeyRegistry.revocation_report() == []
+
+    # The RSA signature is sound, but the other might not be: no verdict.
+    assert {:unverifiable, %{"reason" => nil, "signatures" => signatures}} =
+             KilnCMS.Provenance.verdict(%{manifest: manifest, body: body})
+
+    assert Enum.map(signatures, & &1["result"]) == ["valid", "key_unavailable"]
+    assert KilnCMS.Provenance.verify(manifest, body) == {:error, :keys_unavailable}
   end
 
   describe "the registry" do

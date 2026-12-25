@@ -30,11 +30,18 @@ defmodule KilnCMS.Provenance.Verdict do
        key; or a valid RSA one, when `signed_with` names no ML-DSA-65
        signature or this runtime can't check it.
     3. `:unverifiable`: anything else. A valid RSA signature beside an
-       ML-DSA-65 one by a key we don't hold or no longer trust is here, not
-       above: its absence is what an attacker who broke RSA would leave.
+       ML-DSA-65 one by a key we don't hold, can't look up or no longer trust
+       is here, not above.
 
   An algorithm this release doesn't know is `"not_checked"` when `signed_with`
   names it, and never decides, so a later release can add one.
+
+  ## What this does not stop yet
+
+  Someone who can forge RSA can leave `signed_with` out and sign alone, and that
+  is `:verified`, as every manifest made before `signed_with` has to be. The
+  second signature protects against a broken RSA only once the RSA key is
+  revoked, or a rule says since when no key signs alone.
   """
 
   alias KilnCMS.Keys.Signing
@@ -52,7 +59,8 @@ defmodule KilnCMS.Provenance.Verdict do
   `"valid"`; `"invalid"` (fails against a key we hold); `"missing"` (named in
   `signed_with`, not there); `"unexpected"` (there, not named);
   `"key_mismatch"` (there, under another key id); `"unknown_key"`;
-  `"revoked_key"`; or `"not_checked"`.
+  `"revoked_key"`; `"key_unavailable"` (the stored keys can't be read just now);
+  or `"not_checked"`.
   """
   @type signature :: %{String.t() => String.t() | nil}
 
@@ -199,6 +207,7 @@ defmodule KilnCMS.Provenance.Verdict do
 
   defp unresolved({:unknown_key_id, _key_id}), do: "unknown_key"
   defp unresolved({:revoked_key_id, _key_id}), do: "revoked_key"
+  defp unresolved(:keys_unavailable), do: "key_unavailable"
   defp unresolved(_not_checkable), do: "not_checked"
 
   ## Ranking
@@ -266,15 +275,15 @@ defmodule KilnCMS.Provenance.Verdict do
      }}
   end
 
-  # Only reached with an unknown or a revoked key among them: anything else
-  # ranks as verified or tampered.
+  # Only reached with a revoked, unknown or unavailable key among them: anything
+  # else ranks as verified or tampered.
   defp reason(signatures) do
     find = fn result -> Enum.find(signatures, &(&1["result"] == result)) end
 
     cond do
       revoked = find.("revoked_key") -> {:revoked_key_id, revoked["key_id"]}
       unknown = find.("unknown_key") -> {:unknown_key_id, unknown["key_id"]}
-      true -> :not_checked
+      true -> :keys_unavailable
     end
   end
 

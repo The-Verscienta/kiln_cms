@@ -50,7 +50,7 @@ defmodule KilnCMSWeb.ProvenanceController do
           signing_recovered()
 
           conn
-          |> put_resp_header("cache-control", "public, max-age=#{@max_age_seconds}")
+          |> put_resp_header("cache-control", public_key_cache_control(info))
           |> json(info)
 
         # The active key is revoked and nothing replaces it yet. Still a 503
@@ -70,6 +70,12 @@ defmodule KilnCMSWeb.ProvenanceController do
       disabled(conn)
     end
   end
+
+  # An answer missing the keys that could not be read is for this caller only.
+  defp public_key_cache_control(%{"additional_keys" => _read}),
+    do: "public, max-age=#{@max_age_seconds}"
+
+  defp public_key_cache_control(_incomplete), do: "no-store"
 
   # The manifest stored at fire time when there is one (#1929). An artifact
   # fired before 1.7 has none and gets one derived from its body, as before.

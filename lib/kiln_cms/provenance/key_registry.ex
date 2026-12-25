@@ -282,21 +282,27 @@ defmodule KilnCMS.Provenance.KeyRegistry do
   one first, then those in the two retired lists. Revoked keys are left out,
   and a stored row that fails its check was never in.
 
-  Empty when the table can't be read, like a key that isn't there.
+  Without the stored ones when their table can't be read; `read_additional/0`
+  tells that apart from there being none.
   """
   @spec additional() :: [additional_entry()]
-  def additional do
+  def additional, do: read_additional() |> elem(1)
+
+  @doc "`additional/0`, as `:incomplete` when the stored keys could not be read."
+  @spec read_additional() :: {:ok | :incomplete, [additional_entry()]}
+  def read_additional do
     revoked = revoked()
-    Enum.reject(resolve_additional(), &MapSet.member?(revoked, &1.key_id))
+    {read, keys} = resolve_additional()
+    {read, Enum.reject(keys, &MapSet.member?(revoked, &1.key_id))}
   end
 
   # Revoked ones included, like `resolve_retired/0`.
   defp resolve_additional do
     # Only a read that worked is kept, for the reason `current/0`'s is.
-    stored =
+    {read, stored} =
       case cached(:stored_additional, &StoredKeys.load/0, &ok?/1) do
-        {:ok, keys} -> Enum.map(keys, &describe_additional(&1.public, &1.status))
-        {:error, _unavailable} -> []
+        {:ok, keys} -> {:ok, Enum.map(keys, &describe_additional(&1.public, &1.status))}
+        {:error, :unavailable} -> {:incomplete, []}
       end
 
     configured =
@@ -305,13 +311,14 @@ defmodule KilnCMS.Provenance.KeyRegistry do
 
     # A stored key also registered by its public half is published once, with
     # the stored row's status.
-    Enum.uniq_by(stored ++ configured, & &1.key_id)
+    {read, Enum.uniq_by(stored ++ configured, & &1.key_id)}
   end
 
   @doc """
   The public key for a manifest's signature by algorithm `alg` and key
   `key_id`, with the errors `verifier/1` gives. A key id of the other
-  algorithm's is an unknown one.
+  algorithm's is an unknown one. `{:error, :keys_unavailable}` when the stored
+  keys could not be read and it is none of the others: it may well be ours.
   """
   @spec manifest_verifier(String.t(), String.t()) :: {:ok, Signing.public()} | {:error, term()}
   def manifest_verifier("rsa-sha256", key_id) when is_binary(key_id) do
@@ -320,9 +327,12 @@ defmodule KilnCMS.Provenance.KeyRegistry do
 
   def manifest_verifier(alg, key_id) when is_binary(alg) and is_binary(key_id) do
     with :ok <- check_revoked(key_id) do
-      case Enum.find(additional(), &(&1.key_id == key_id and &1.alg == alg)) do
-        %{public_key: public_key} -> {:ok, public_key}
-        nil -> {:error, {:unknown_key_id, key_id}}
+      {read, keys} = read_additional()
+
+      case {Enum.find(keys, &(&1.key_id == key_id and &1.alg == alg)), read} do
+        {%{public_key: public_key}, _read} -> {:ok, public_key}
+        {nil, :ok} -> {:error, {:unknown_key_id, key_id}}
+        {nil, :incomplete} -> {:error, :keys_unavailable}
       end
     end
   end
@@ -458,8 +468,14 @@ defmodule KilnCMS.Provenance.KeyRegistry do
         {:error, _none} -> nil
       end
 
-    others = Enum.map(resolve_retired() ++ resolve_additional(), & &1.key_id)
-    active_report(active, revoked) ++ unmatched_report(revoked, MapSet.new([active | others]))
+    {read, additional} = resolve_additional()
+    others = Enum.map(resolve_retired() ++ additional, & &1.key_id)
+
+    # With the stored keys unread, an id that matches nothing may be one of them.
+    unmatched =
+      if read == :ok, do: unmatched_report(revoked, MapSet.new([active | others])), else: []
+
+    active_report(active, revoked) ++ unmatched
   end
 
   defp active_report(active, revoked) do

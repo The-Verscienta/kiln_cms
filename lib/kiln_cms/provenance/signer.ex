@@ -71,7 +71,9 @@ defmodule KilnCMS.Provenance.Signer do
 
   `additional_keys` lists the ML-DSA-65 keys the same way, for the signatures a
   manifest carries beside its RSA one (#3829). Apart from `keys`, because a
-  consumer that loads each of those as an RSA key would fail on one.
+  consumer that loads each of those as an RSA key would fail on one. Left out,
+  not empty, when the stored keys can't be read: an empty list would tell a
+  consumer to drop a key it already has.
 
   `revoked` lists the ids of revoked keys (ids only), so a consumer that cached
   one of them learns to stop trusting it. A revoked key is in neither list, and
@@ -92,10 +94,9 @@ defmodule KilnCMS.Provenance.Signer do
            describe(current, "rsa-sha256", "active")
            | Enum.map(KeyRegistry.retired(), &describe(&1, "rsa-sha256", "retired"))
          ],
-         "additional_keys" =>
-           Enum.map(KeyRegistry.additional(), &describe(&1, &1.alg, Atom.to_string(&1.status))),
          "revoked" => KeyRegistry.revoked() |> MapSet.to_list() |> Enum.sort()
-       }}
+       }
+       |> Map.merge(additional_keys())}
     end
   end
 
@@ -111,6 +112,16 @@ defmodule KilnCMS.Provenance.Signer do
       |> Keys.rsa_public_key()
       |> Keys.rsa_public_key_der_b64()
       |> KeyRegistry.key_id()
+
+  defp additional_keys do
+    case KeyRegistry.read_additional() do
+      {:ok, keys} ->
+        %{"additional_keys" => Enum.map(keys, &describe(&1, &1.alg, Atom.to_string(&1.status)))}
+
+      {:incomplete, _keys} ->
+        %{}
+    end
+  end
 
   defp describe(entry, alg, status) do
     %{
