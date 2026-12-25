@@ -49,6 +49,7 @@ import {FlashAutoDismiss} from "./flash_auto_dismiss"
 import {SavedTicker} from "./saved_ticker"
 import {TabKeys} from "./tab_keys"
 import {ReferencePicker} from "./reference_picker"
+import {PersonFilter} from "./person_filter"
 import {FieldConditions} from "./field_conditions"
 import {BodyImageUploader} from "./body_image_uploader"
 import {keepUnsavedLine} from "./kept_line"
@@ -83,6 +84,9 @@ const Hooks = {
   // Combobox keys and drag-to-reorder for a reference custom field — see
   // assets/js/reference_picker.js.
   ReferencePicker,
+  // Combobox keys for the content list's person filter (#3937) — see
+  // assets/js/person_filter.js.
+  PersonFilter,
   // Show/hide and required-when for conditional custom fields (#2277) — see
   // assets/js/field_conditions.js.
   FieldConditions,

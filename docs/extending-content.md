@@ -1376,6 +1376,10 @@ Filtering by it, as an editor or admin:
 Anyone who may not see the field gets the error for an unknown field, so a
 value cannot be probed. The list is not sortable.
 
+In the content list you pick the person by name instead of sending an id:
+see "Filter by a person" under
+[Filter and sort the content list by custom fields](#filter-and-sort-the-content-list-by-custom-fields).
+
 ### Filter and sort the content list by custom fields
 
 With one content type listed, editors and admins can narrow the content list
@@ -1391,7 +1395,8 @@ carries them, and "Load more" keeps them.
 2. Click **More filters**. Under **Field conditions** pick a **Field**, a
    **Condition** and a **Value**, then click **Add condition**. The list
    narrows at once, a chip such as `Price ≥ 10` joins the others above the
-   list, and the count updates.
+   list, and the count updates. For a person field the **Value** is a search
+   box over the site's people (see "Filter by a person" below).
 3. Add up to four conditions. Adding the same field and condition again
    replaces the earlier one; two conditions on one field with different
    operators (a range: "At least" and "At most") both count.
@@ -1418,7 +1423,8 @@ What each field type offers (the **Condition** menu):
 | date | Is, From, Until, Empty or not |
 | datetime | From, Until, Empty or not (whole days, both ends included) |
 | select | Is (one of its options), Empty or not |
-| reference, user, media | Is (the target's id, a UUID), Empty or not |
+| reference, media | Is (the target's id, a UUID), Empty or not |
+| user | Is (a person picked from the site's people), Empty or not |
 | email, telephone, slug | Is, Contains, Empty or not |
 | color | Is, Empty or not |
 | time | Is, From, Until, Empty or not |
@@ -1440,9 +1446,61 @@ have** the rows whose list does not hold it (a row with no list included),
 and **Number of items** the rows holding exactly that many items (a whole
 number; a row with no list holds 0). The value is checked as one item of the
 list: a list of terms offers its options, a number list takes a number, a
-list of people takes a person's id (a UUID). A list of date-times has no
+list of people takes a person picked from the site's people. A list of
+date-times has no
 **Has**, since the list asks by whole days and each item is one instant. A
 chip reads `Herbs has sage` or `Herbs item count = 2`.
+
+**Filter by a person.** For a person field (a **User** field, holding one
+person or several) you choose the value from the site's people; you do not
+type an id. A reference or media field still takes its target's id (a UUID).
+Starting from the content list with one type chosen and **More filters**
+open:
+
+1. Under **Field conditions**, pick the person field in **Field**, and in
+   **Condition** pick **Is** (for a field holding several people: **Has** or
+   **Doesn't have**). **Value** becomes a search box reading *Search by name,
+   or a full email address*. **Number of items** keeps its number box and
+   **Empty or not** its menu.
+2. Click the box. A list opens with the site's people in name order: every
+   admin and every member of the site, whatever their role. It shows 20 at a
+   time; a last line such as *7 more — keep typing* counts the rest.
+3. Type part of a name. The list narrows as you type, whatever the case.
+   *No one matches* means nobody on the site fits.
+4. Click a person, or press Down or Up to move through the list and Enter to
+   choose. The list closes and the box holds the person's name. Escape, Tab
+   or a click elsewhere closes the list without choosing.
+5. Click **Add condition**, or press Enter in the box. The list narrows and
+   a chip such as `Owner is Alex Kim` appears (`Reviewers has Alex Kim`,
+   `Reviewers doesn't have Alex Kim` for several people).
+
+What the list of people shows, and why:
+
+- **A name, or an email for someone without one.** A person who has set no
+  name is listed by their email address, as in the person field of the
+  content editor, and is found by any part of it. The email of a person who
+  has a name is never shown.
+- **A person with a name is found by email only when you type their whole
+  address.** Part of an address finds nobody, so the box cannot be used to
+  work out a colleague's address a few characters at a time.
+- **People who share a name** each get the first characters of their account
+  id after it, `Alex Kim (a3f9)`, at least four and as many as it takes to
+  tell them apart. The chip carries the same ending, and keeps it whole when
+  a long name is cut to fit.
+- **Typing again after choosing drops the choice.** Only a pick sets the
+  value, so text you typed yourself is never sent as a person.
+- **The people are read again each time the list loads.** Someone who joined
+  or left the site is offered, or not, from the next load on.
+- **Someone who is not on the site cannot be picked**, including a person
+  who left it and whose id records still hold. A link or a saved view can
+  still name them (see `cf` below): the condition filters as before and its
+  chip reads `Owner is Unknown person`. The chip says the same for an id
+  that never existed and for an account on another site, so it tells you
+  nothing about who is behind an id. (A column of the same field shows
+  *Unavailable* for such a person.)
+- Under a read restriction (`field_read_grants`) that hides the field from
+  you, the field is not in the **Field** menu at all, as for any other
+  condition.
 
 "Contains" is a case-insensitive substring match; `%` and `_` in the value
 mean themselves. "Empty or not" asks *Empty* or *Has a value*. A value is at most
@@ -1534,7 +1592,13 @@ the JSON 403 either way.
 
 - *That field filter is not valid here.* The field, condition or value is not
   one the type offers (for example text typed into a number, or a select value
-  that is not an option).
+  that is not an option). For a person field: the person you picked was
+  removed from the site after the list loaded. The box stops offering them;
+  pick someone else.
+- *Pick a person from the list* (shown by the browser on the **Value** box
+  of a person field, not at the top of the page). The box holds text that is
+  not a choice from the list, or nothing. Choose a person; the condition is
+  not sent until you do.
 - *A list holds at most 4 field filters, and they must fit a saved view.* Remove
   a chip first, or shorten a long value.
 - *The field filter or sort could no longer be applied, so it was cleared.* The
@@ -1564,6 +1628,20 @@ reading the old form. Anything that is not valid for the single
 type in play (unknown or private field, an op the type does not offer, a value
 that does not cast, more than four conditions) reads as absent, never an error.
 
+For a `:user` field the value is the person's account id, with `eq` on a
+single person and `has` / `has_none` on several:
+
+```
+type=page&cf=owner:eq:6f1c2a0e-8f0b-4c53-9a55-0d0a4d6b3c11
+```
+
+A URL or a saved view accepts any id in UUID form, on the site or not, so
+links and views saved before the picker existed keep working. Only the
+add-a-condition form checks that the person is on the site, and it refuses
+any other id with *That field filter is not valid here.* An id that is not
+one of the site's people filters by that id all the same, and its chip
+reads `Unknown person`.
+
 Parsing and encoding are in `KilnCMSWeb.EditorLive.Filters`
 (`conditions/1`, `field_sort/1`, `add_condition/5`, `dropped_conditions/2`).
 `KilnCMS.CMS.ListFieldQuery.arguments/3` is the only place that turns the list's
@@ -1571,6 +1649,15 @@ conditions into the read arguments `custom_filter` / `custom_sort` of
 `CustomFieldQuery` (see [JSON:API](json-api.md)); `ContentTypes.list!/2` and
 `count!/2` pass them through the `arguments:` option, and `count!/2` accepts a
 `limit` in `query:` to bound a count.
+
+The person picker is `KilnCMSWeb.EditorLive.PersonFilter`: `roster/2` reads
+the site's people (the same accounts the content editor's person input
+offers, through `KilnCMSWeb.ContentEditor.Shared.site_roster/2`, keeping
+only each one's id, name and email), `search/2` matches them, and `label/2`
+and `chip_label/3` name an id. The read happens only when the listed type
+has a `:user` field the list can filter and you can read. The query side is
+unchanged: a condition still reaches `custom_filter` as an id. The keyboard
+handling is the `PersonFilter` hook in `assets/js/person_filter.js`.
 
 ### Export the content list as CSV or JSON
 
