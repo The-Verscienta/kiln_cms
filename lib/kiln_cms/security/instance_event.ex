@@ -118,7 +118,15 @@ defmodule KilnCMS.Security.InstanceEvent do
     :upgrade_request_expired,
     # The updater reported what it did or refused. No actor; the target is
     # the report (`KilnCMS.Security.UpgradeReport`).
-    :upgrade_report_received
+    :upgrade_report_received,
+    # The updater's credential (`KilnCMS.Security.UpdaterCredential`): a
+    # platform admin minted one or revoked one; the target is the credential.
+    :updater_credential_minted,
+    :updater_credential_revoked,
+    # A live credential was presented from outside its own networks
+    # (`KilnCMS.Security.UpdaterAuth`). No actor. At most once per credential
+    # per alert window on each node.
+    :updater_credential_network_refused
   ]
 
   @metadata_keys %{
@@ -175,10 +183,14 @@ defmodule KilnCMS.Security.InstanceEvent do
     # `outcome`: the closing report's; `credential_id`: the reporting
     # credential; `was`: `pending` or `claimed`.
     upgrade_request_closed: ~w(target_version outcome credential_id was),
-    upgrade_request_expired: ~w(target_version was),
+    upgrade_request_expired: ~w(target_version was reason),
     # `closed_request`: whether the report closed the request it names.
     upgrade_report_received:
-      ~w(outcome reason from_version to_version trigger request_id credential_id closed_request)
+      ~w(outcome reason from_version to_version trigger request_id credential_id closed_request),
+    # `cidrs`: how many networks the credential is bound to, never which.
+    updater_credential_minted: ~w(name cidrs),
+    updater_credential_revoked: ~w(name),
+    updater_credential_network_refused: ~w(name)
   }
 
   # Alerts: `backup_destination_host_key_mismatch` and

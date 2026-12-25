@@ -1,8 +1,9 @@
 defmodule KilnCMS.Test.Upgrades do
   @moduledoc """
   Fixtures for one-button upgrades (ADR 0121,
-  `KilnCMS.Security.UpgradeRequest` and `KilnCMS.Security.UpgradeReport`):
-  the actors, a request walked to a state through the resource's own
+  `KilnCMS.Security.UpgradeRequest`, `KilnCMS.Security.UpgradeReport` and
+  `KilnCMS.Security.UpdaterCredential`): the actors, a credential, a request
+  walked to a state through the resource's own
   actions, and a request put past its time or into a state this release
   doesn't know, out of band.
   """
@@ -54,8 +55,58 @@ defmodule KilnCMS.Test.Upgrades do
     ]
   end
 
-  @doc "An updater actor, with a credential id of its own unless given."
-  def updater(credential_id \\ Ash.UUID.generate()), do: Updater.new(credential_id)
+  @doc """
+  An updater actor. With no id it stands for a live credential minted for
+  it (`credential!/2`): a claim judges the credential's row, so a made-up id
+  claims nothing. Give an id to name a credential yourself, one that does
+  not exist included.
+  """
+  def updater, do: Updater.new(credential!().id)
+  def updater(credential_id), do: Updater.new(credential_id)
+
+  @doc """
+  An updater credential minted by `admin` (a new one unless given), with its
+  token in `credential.__metadata__.plaintext_token`. `attrs` override the
+  name, the expiry (30 days) and the networks (none).
+  """
+  def credential!(attrs \\ %{}, admin \\ nil) do
+    %{name: "host updater", expires_at: DateTime.add(DateTime.utc_now(), 30, :day)}
+    |> Map.merge(attrs)
+    |> Security.mint_updater_credential!(actor: admin || user(:admin))
+  end
+
+  @doc "The token `credential!/2` returned with `credential`."
+  def token(credential), do: Ash.Resource.get_metadata(credential, :plaintext_token)
+
+  @doc "Sets a time column of the credential, out of band, `seconds` from the database's now."
+  def credential_time!(%{id: id} = credential, column, seconds)
+      when column in ["expires_at", "last_used_at"] and is_integer(seconds) do
+    Repo.query!(
+      "UPDATE updater_credentials SET #{column} = (now() AT TIME ZONE 'UTC') + " <>
+        "make_interval(secs => $1) WHERE id = $2",
+      [seconds, Ecto.UUID.dump!(id)]
+    )
+
+    credential
+  end
+
+  @doc "The credential's row as stored, read with no policy in the way."
+  def stored_credential(%{id: id}) do
+    %{rows: [[token_hash, token_prefix, revoked_at, last_used_at, expires_at]]} =
+      Repo.query!(
+        "SELECT token_hash, token_prefix, revoked_at, last_used_at, expires_at " <>
+          "FROM updater_credentials WHERE id = $1",
+        [Ecto.UUID.dump!(id)]
+      )
+
+    %{
+      token_hash: token_hash,
+      token_prefix: token_prefix,
+      revoked_at: revoked_at,
+      last_used_at: last_used_at,
+      expires_at: expires_at
+    }
+  end
 
   @doc "A claim id, as the updater makes one up."
   def claim_id, do: Ash.UUID.generate()

@@ -34056,6 +34056,21 @@ msgstr ""
 msgid "Updated until %{date}"
 msgstr ""
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Updater credential created"
+msgstr ""
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Updater credential refused outside its networks"
+msgstr ""
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Updater credential revoked"
+msgstr ""
+
 #: lib/kiln_cms_web/live/system_live.ex
 #, elixir-autogen, elixir-format, fuzzy
 msgid "Updates"
@@ -39499,6 +39514,11 @@ msgstr ""
 #: lib/kiln_cms/cms/validations/form_field_condition.ex
 #, elixir-autogen, elixir-format
 msgid "the conditions of %{fields} test this field in a way this type can't answer: change those conditions first"
+msgstr ""
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "the credential that claimed it was revoked"
 msgstr ""
 
 #: lib/kiln_cms_web/live/backup_destinations_live.ex

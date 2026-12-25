@@ -112,15 +112,21 @@
 # pg_restore, then ALWAYS end the stored access in the target, whatever
 # pg_restore returned: every session, remember-me, password-reset, magic-link
 # and other sign-in token is marked revoked, every API key is revoked, and
-# every pending invitation is expired. Rows are kept; nothing is deleted. Each
-# of the three tables (public.tokens, public.api_keys, public.invitations) is
-# ended in a transaction of its own. Then the staff accounts are held (below),
+# every pending invitation is expired. So is what a one-button upgrade
+# stores: every credential of the updater is revoked, and every upgrade
+# request that has not ended is marked expired, so a restore brings back
+# neither a credential revoked since the backup nor a request cancelled
+# since. Rows are kept; nothing is deleted. Each of the five tables
+# (public.tokens, public.api_keys, public.invitations,
+# public.updater_credentials, public.upgrade_requests) is ended in a
+# transaction of its own; a dump from before a table existed has none, and
+# there is then nothing to end. Then the staff accounts are held (below),
 # and a separate check, on new connections, confirms that none of the stored
 # access is live and that every staff account but the kept admin is held.
 #
 # Holding staff accounts. Unless RESTORE_KEEP_ACCOUNTS=1, `db`, `drill` and
 # `end-access` hold every staff account except the one RESTORE_KEEP_ADMIN
-# names, in one transaction of its own, after the three above (a failed hold
+# names, in one transaction of its own, after the five above (a failed hold
 # never undoes them): the account's password hash is replaced with the
 # sentinel `!kiln-restore-held:<UTC time>`, which is no bcrypt hash, so no
 # password matches it on any release, and its passkeys are deleted. Second
@@ -921,9 +927,15 @@ SQL_NOW="(pg_catalog.statement_timestamp() AT TIME ZONE 'utc')"
 SQL_TOKENS_LIVE="purpose IS NULL OR purpose NOT IN ('revocation', 'pending_sign_in')"
 SQL_KEYS_LIVE="revoked_at IS NULL"
 SQL_INVITES_LIVE="expires_at > ${SQL_NOW} - interval '1 hour'"
+SQL_UPDATER_LIVE="revoked_at IS NULL"
+# Every request not in a state that has ended: pending and claimed today,
+# and any state a later release adds.
+SQL_UPGRADES_LIVE="state NOT IN ('cancelled', 'expired', 'closed')"
 SQL_END_TOKENS="${SQL_BEGIN} LOCK TABLE public.tokens IN SHARE ROW EXCLUSIVE MODE; UPDATE public.tokens SET purpose = 'revocation' WHERE ${SQL_TOKENS_LIVE}; COMMIT;"
 SQL_END_KEYS="${SQL_BEGIN} LOCK TABLE public.api_keys IN SHARE ROW EXCLUSIVE MODE; UPDATE public.api_keys SET revoked_at = ${SQL_NOW} WHERE ${SQL_KEYS_LIVE}; COMMIT;"
 SQL_END_INVITES="${SQL_BEGIN} LOCK TABLE public.invitations IN SHARE ROW EXCLUSIVE MODE; UPDATE public.invitations SET expires_at = ${SQL_NOW} - interval '1 day' WHERE ${SQL_INVITES_LIVE}; COMMIT;"
+SQL_END_UPDATER="${SQL_BEGIN} LOCK TABLE public.updater_credentials IN SHARE ROW EXCLUSIVE MODE; UPDATE public.updater_credentials SET revoked_at = ${SQL_NOW} WHERE ${SQL_UPDATER_LIVE}; COMMIT;"
+SQL_END_UPGRADES="${SQL_BEGIN} LOCK TABLE public.upgrade_requests IN SHARE ROW EXCLUSIVE MODE; UPDATE public.upgrade_requests SET state = 'expired' WHERE ${SQL_UPGRADES_LIVE}; COMMIT;"
 
 # $1 = variable to set, $2 = table. The table's relkind (cast to text: it is
 # a "char"), or `-` when there is none.
@@ -942,22 +954,28 @@ sql_relkind SQL_K_TOKENS tokens
 sql_relkind SQL_K_KEYS api_keys
 sql_relkind SQL_K_INVITES invitations
 sql_relkind SQL_K_MIGRATIONS schema_migrations
+sql_relkind SQL_K_UPDATER updater_credentials
+sql_relkind SQL_K_UPGRADES upgrade_requests
 sql_column SQL_C_TOKENS tokens purpose "$SQL_TEXT_TYPES"
 sql_column SQL_C_KEYS api_keys revoked_at "$SQL_TS_TYPE"
 sql_column SQL_C_INVITES invitations expires_at "$SQL_TS_TYPE"
-SQL_INVENTORY="/* kiln-restore:inventory */ ${SQL_SESSION} SELECT 'tokens=' || ${SQL_K_TOKENS} || ' api_keys=' || ${SQL_K_KEYS} || ' invitations=' || ${SQL_K_INVITES} || ' migrations=' || ${SQL_K_MIGRATIONS} || ' tokens.purpose=' || ${SQL_C_TOKENS} || ' api_keys.revoked_at=' || ${SQL_C_KEYS} || ' invitations.expires_at=' || ${SQL_C_INVITES};"
-INVENTORY_RE='^tokens=([a-z-]) api_keys=([a-z-]) invitations=([a-z-]) migrations=([a-z-]) tokens\.purpose=(ok|bad|-) api_keys\.revoked_at=(ok|bad|-) invitations\.expires_at=(ok|bad|-)$'
+sql_column SQL_C_UPDATER updater_credentials revoked_at "$SQL_TS_TYPE"
+sql_column SQL_C_UPGRADES upgrade_requests state "$SQL_TEXT_TYPES"
+SQL_INVENTORY="/* kiln-restore:inventory */ ${SQL_SESSION} SELECT 'tokens=' || ${SQL_K_TOKENS} || ' api_keys=' || ${SQL_K_KEYS} || ' invitations=' || ${SQL_K_INVITES} || ' migrations=' || ${SQL_K_MIGRATIONS} || ' tokens.purpose=' || ${SQL_C_TOKENS} || ' api_keys.revoked_at=' || ${SQL_C_KEYS} || ' invitations.expires_at=' || ${SQL_C_INVITES} || ' updater_credentials=' || ${SQL_K_UPDATER} || ' upgrade_requests=' || ${SQL_K_UPGRADES} || ' updater_credentials.revoked_at=' || ${SQL_C_UPDATER} || ' upgrade_requests.state=' || ${SQL_C_UPGRADES};"
+INVENTORY_RE='^tokens=([a-z-]) api_keys=([a-z-]) invitations=([a-z-]) migrations=([a-z-]) tokens\.purpose=(ok|bad|-) api_keys\.revoked_at=(ok|bad|-) invitations\.expires_at=(ok|bad|-) updater_credentials=([a-z-]) upgrade_requests=([a-z-]) updater_credentials\.revoked_at=(ok|bad|-) upgrade_requests\.state=(ok|bad|-)$'
 
-# Reads the target's three tables on a new connection. Sets HAS_TOKENS,
-# HAS_KEYS and HAS_INVITES to `yes` (a table its cleanup can end), `no` (not
-# there: nothing stored to end) or `bad` (there, but not in a shape the
-# cleanup can safely update), and HAS_MIGRATIONS to yes/no. Returns 1 when
-# the tables cannot be read at all.
+# Reads the target's five tables on a new connection. Sets HAS_TOKENS,
+# HAS_KEYS, HAS_INVITES, HAS_UPDATER and HAS_UPGRADES to `yes` (a table its
+# cleanup can end), `no` (not there: nothing stored to end) or `bad` (there,
+# but not in a shape the cleanup can safely update), and HAS_MIGRATIONS to
+# yes/no. Returns 1 when the tables cannot be read at all.
 read_inventory() {
   local out
   HAS_TOKENS=bad
   HAS_KEYS=bad
   HAS_INVITES=bad
+  HAS_UPDATER=bad
+  HAS_UPGRADES=bad
   HAS_MIGRATIONS=no
   if ! out="$(query_sql "$SQL_INVENTORY")"; then return 1; fi
   [[ "$out" =~ $INVENTORY_RE ]] || return 1
@@ -965,9 +983,13 @@ read_inventory() {
   local k_invites="${BASH_REMATCH[3]}" k_migrations="${BASH_REMATCH[4]}"
   local c_tokens="${BASH_REMATCH[5]}" c_keys="${BASH_REMATCH[6]}"
   local c_invites="${BASH_REMATCH[7]}"
+  local k_updater="${BASH_REMATCH[8]}" k_upgrades="${BASH_REMATCH[9]}"
+  local c_updater="${BASH_REMATCH[10]}" c_upgrades="${BASH_REMATCH[11]}"
   table_state HAS_TOKENS "$k_tokens" "$c_tokens"
   table_state HAS_KEYS "$k_keys" "$c_keys"
   table_state HAS_INVITES "$k_invites" "$c_invites"
+  table_state HAS_UPDATER "$k_updater" "$c_updater"
+  table_state HAS_UPGRADES "$k_upgrades" "$c_upgrades"
   case "$k_migrations" in
     r | p) HAS_MIGRATIONS=yes ;;
   esac
@@ -1349,18 +1371,20 @@ hold_accounts() {
 }
 
 # Ends stored access in every table that can safely be updated, each in its
-# own transaction, and tries all three even when one fails. Returns 0 only if
+# own transaction, and tries all five even when one fails. Returns 0 only if
 # every table Kiln needs was there in a usable shape and every update
 # committed.
 end_access() {
   local ok=0
   if ! read_inventory; then
-    warn "error: could not read the target's tokens, api_keys and invitations tables"
+    warn "error: could not read the target's tokens, api_keys, invitations, updater_credentials and upgrade_requests tables"
     return 1
   fi
   end_table tokens "$HAS_TOKENS" "$SQL_END_TOKENS" || ok=1
   end_table api_keys "$HAS_KEYS" "$SQL_END_KEYS" || ok=1
   end_table invitations "$HAS_INVITES" "$SQL_END_INVITES" || ok=1
+  end_table updater_credentials "$HAS_UPDATER" "$SQL_END_UPDATER" || ok=1
+  end_table upgrade_requests "$HAS_UPGRADES" "$SQL_END_UPGRADES" || ok=1
   if [ "$HAS_TOKENS" = no ]; then
     warn "error: public.tokens is missing: this does not look like a Kiln database"
     ok=1
@@ -1400,7 +1424,8 @@ check_access() {
     return 1
   fi
   if [ "$HAS_TOKENS" != yes ] || [ "$HAS_MIGRATIONS" != yes ] ||
-    [ "$HAS_KEYS" = bad ] || [ "$HAS_INVITES" = bad ]; then
+    [ "$HAS_KEYS" = bad ] || [ "$HAS_INVITES" = bad ] ||
+    [ "$HAS_UPDATER" = bad ] || [ "$HAS_UPGRADES" = bad ]; then
     warn "error: the access check found tables missing or in an unexpected shape"
     return 1
   fi
@@ -1419,6 +1444,20 @@ check_access() {
   else
     sql+=" || ' invitations=absent'"
     expected+=" invitations=absent"
+  fi
+  if [ "$HAS_UPDATER" = yes ]; then
+    sql+=" || ' updater_credentials=' || (SELECT pg_catalog.count(*) FROM public.updater_credentials WHERE ${SQL_UPDATER_LIVE})::text"
+    expected+=" updater_credentials=0"
+  else
+    sql+=" || ' updater_credentials=absent'"
+    expected+=" updater_credentials=absent"
+  fi
+  if [ "$HAS_UPGRADES" = yes ]; then
+    sql+=" || ' upgrade_requests=' || (SELECT pg_catalog.count(*) FROM public.upgrade_requests WHERE ${SQL_UPGRADES_LIVE})::text"
+    expected+=" upgrade_requests=0"
+  else
+    sql+=" || ' upgrade_requests=absent'"
+    expected+=" upgrade_requests=absent"
   fi
   sql+=" || ' migration=' || (SELECT pg_catalog.count(*) FROM public.schema_migrations WHERE version = 20260621222514)::text"
   expected+=" migration=1"
@@ -1481,7 +1520,7 @@ end_and_check_access() {
   local ended=0
   ACCESS_OK=0
   HOLD_STATE=""
-  say "==> Ending stored access (sessions, sign-in links, API keys, invitations)"
+  say "==> Ending stored access (sessions, sign-in links, API keys, invitations, updater credentials, upgrade requests)"
   end_access || ended=1
   if [ "$HOLD" = 1 ]; then hold_accounts; fi
   say "==> Checking that none is left"
@@ -1719,7 +1758,7 @@ cmd_end_access() {
   [ "$active" = 0 ] ||
     die "a pg_restore is still connected to ${TARGET_DB}: wait for it to finish (or stop it) first — nothing was ended"
   if read_inventory; then
-    counts="tables: tokens=${HAS_TOKENS} api_keys=${HAS_KEYS} invitations=${HAS_INVITES}"
+    counts="tables: tokens=${HAS_TOKENS} api_keys=${HAS_KEYS} invitations=${HAS_INVITES} updater_credentials=${HAS_UPDATER} upgrade_requests=${HAS_UPGRADES}"
   else
     counts="the tables could not be read"
   fi
@@ -1738,8 +1777,9 @@ cmd_end_access() {
   fi
   phrase="END ALL ACCESS IN ${TARGET_DB}"
   warn "This ends ALL stored access in database '${TARGET_DB}' (${counts}):" \
-    "every session, sign-in link and remember-me token, every API key and every" \
-    "pending invitation, including any issued since it was restored."
+    "every session, sign-in link and remember-me token, every API key, every" \
+    "pending invitation, every credential of the updater and every open upgrade" \
+    "request, including any issued since it was restored."
   if [ "$HOLD" = 1 ]; then
     warn "It also holds every staff account but the admin RESTORE_KEEP_ADMIN names," \
       "including any approved since the restore: their passwords stop working and" \

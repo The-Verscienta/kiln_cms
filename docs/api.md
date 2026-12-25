@@ -105,6 +105,7 @@ The JSON:API is one of several headless surfaces. Pick the one that fits:
 | **Key rotation** | `POST /api/keys/rotate` | A drafts-only key with a self-rotation window swaps itself for a fresh one; the old key is revoked. | [headless-consumer-guide.md](headless-consumer-guide.md#keeping-the-key-alive-self-rotation) |
 | **Security posture** | `GET /api/security/posture` | The console's Security posture checks as JSON, for monitoring. A site administrator's JWT or API key (never a `draft_write` key), behind the site's admin allowlist; no check's details. | [§ Security posture (monitoring)](#security-posture-monitoring) |
 | **Plugin health** | `GET /api/security/plugin-health`, `POST /api/security/plugin-health/check` | Every installed plugin's health (integrity against hex.pm, security notices, abandonment) as JSON, for monitoring, from the server's cache; the `GET` never asks hex.pm. The `POST` starts a check on the server that answers, at most one forced check a minute per server, so a monitor can fill a cold cache. A platform administrator's JWT or API key (never a `draft_write` key, and for the `POST` not a `read` key; a site administrator is refused), behind the admin allowlist of the host's site. | [§ Plugin health (monitoring)](#plugin-health-monitoring), [§ Start a plugin health check](#start-a-plugin-health-check) |
+| **Updater** | `GET /api/updater/request`, `POST /api/updater/request/claim`, `POST /api/updater/reports` | For the program outside the app that carries out a one-button upgrade, not for API clients: the open upgrade request, a claim on it, and a report of what was done. The updater's own credential only. No shipped updater uses them yet. | [§ Updater endpoints](#updater-endpoints) |
 | **MCP** | `/mcp` | Model Context Protocol server for LLM authoring clients; **API key required**. | [mcp.md](mcp.md) |
 | **Forms** | `GET /api/forms/:slug`, `POST /api/forms/:slug`, `<script src="…/embed.js">` | A form's schema and JSON submission, or an auto-resizing iframe on any site. | [§ Embeddable forms](#embeddable-forms) |
 | **Visual editing** | `<script src="…/bridge.js">` | In-context edit overlay for an external front end (annotated preview + deep-link + live push). | [visual-editing-bridge.md](visual-editing-bridge.md) |
@@ -3471,6 +3472,177 @@ carries `Timing-Allow-Origin`, which Kiln does not send. The header carries
 no content, but it does say how long each part of a search took. An install
 that does not want that public can strip `server-timing` at its proxy.
 
+## Updater endpoints
+
+> **Not in use yet.** These three routes are the app's side of one-button
+> upgrades ([ADR 0121](decisions/0121-a-running-kiln-only-asks-for-an-upgrade-and-an-updater-outside-it-verifies-the-signed-release-and-swaps-the-image.md)).
+> No shipped updater calls them, and the console has no page that creates
+> the credential they need, so on a deployed site every call answers `401`.
+> They are documented so the contract is fixed before the updater ships.
+
+The updater is a program that runs on the host, outside the app. A platform
+admin asks for an upgrade in the console; the updater reads that request,
+claims it, verifies the signed release on its own, swaps the image, and
+reports what happened. The app never runs the upgrade.
+
+These are not part of the content API. They are not in the OpenAPI document,
+grant no cross-origin access, and accept no API key, JWT or session.
+
+### Authenticate as the updater
+
+Send the updater's credential as a bearer:
+
+```http
+Authorization: Bearer kilnup_…
+```
+
+The token starts with `kilnup_`, is shown once when a platform admin creates
+the credential, always has an expiry, and may be bound to addresses or
+ranges it can be used from. Anything else gets one answer, whatever was
+wrong (no token, an unknown, revoked or expired one, an address outside the
+credential's networks, or an API key, JWT or session cookie instead):
+
+```http
+HTTP/1.1 401 Unauthorized
+www-authenticate: Bearer error="invalid_token"
+
+{"errors":[{"code":"invalid_updater_token","detail":"A valid updater token is required.", …}]}
+```
+
+The body is the [error envelope](#error-responses) every API error uses.
+The routes are not behind the console's admin allowlist: the credential's
+own networks limit where it works. Every answer, refusals included, carries
+`cache-control: private, no-store`.
+
+### Read the open request
+
+`GET /api/updater/request` answers the request waiting for the updater, or
+`null` when there is none. It writes nothing and records nothing, so it is
+safe to poll, within the [rate limit](#rate-limits).
+
+```json
+{
+  "version": 1,
+  "request": {
+    "id": "7b0c6a0e-5d0b-4c58-9d5e-0e3f1f0c2a11",
+    "target_version": "1.19.0",
+    "state": "pending",
+    "expires_at": "2026-12-25T15:04:05Z",
+    "claimed_by_me": false
+  }
+}
+```
+
+| Field | Meaning |
+|-------|---------|
+| `id` | The request's id. Send it as `request_id` in a report. |
+| `target_version` | The version the admin asked for, a final `X.Y.Z`. |
+| `state` | `pending` (nobody has claimed it) or `claimed`. Treat any other value as "not mine to start". |
+| `expires_at` | When the request stops being open (UTC, to the second): an hour after it was asked for by default (the operator can set it from one minute to 24 hours), or two hours after its claim. |
+| `claimed_by_me` | `true` when this credential holds the claim. |
+
+A request that was cancelled, closed by a report, or ran out of time is not
+open, and the answer is `"request": null`. So is one whose claim was
+given up because the credential that claimed it was revoked.
+
+### Claim the request
+
+`POST /api/updater/request/claim` takes the open request, so that two
+updaters cannot both act on it.
+
+```json
+{"claim_id": "0f8f6a52-2f0e-4f5c-9f0b-6a1d0c9d3e77"}
+```
+
+`claim_id` is a random id the updater makes up: 16 to 64 letters, digits,
+`_` and `-`. A UUID will do. Keep it until the upgrade is over. The answer
+is `200` with the same body as the read, now `"state": "claimed"` and
+`"claimed_by_me": true`.
+
+Sending the same `claim_id` from the same credential again answers `200`
+with the same request, unchanged, so a lost answer does not strand the
+updater: repeat the call.
+
+### Report what happened
+
+`POST /api/updater/reports` stores what the updater did or refused.
+
+```json
+{
+  "outcome": "upgraded",
+  "reason": null,
+  "trigger": "button",
+  "from_version": "1.18.1",
+  "to_version": "1.19.0",
+  "request_id": "7b0c6a0e-5d0b-4c58-9d5e-0e3f1f0c2a11"
+}
+```
+
+| Field | Required | Meaning |
+|-------|----------|---------|
+| `outcome` | yes | A lowercase name: `upgraded`, `refused`, `failed` or `rolled_back`. A name this release does not know is stored as `unknown`, not refused. |
+| `trigger` | yes | A lowercase name: `button` or `automatic`. An unknown one is stored as `unknown`. |
+| `reason` | no | A lowercase name for why, when the outcome is not `upgraded`. An unknown one is stored as `other`. No free text. |
+| `from_version`, `to_version` | for `upgraded`, `failed` and `rolled_back` | Final `X.Y.Z` versions. Both are required when the outcome is `upgraded`, `failed` or `rolled_back`; a `refused` report, or one with an outcome this release does not know, may leave them out. |
+| `request_id` | no | The request this report is about. Leave it out for an upgrade no request asked for. |
+
+The answer is `201`:
+
+```json
+{
+  "version": 1,
+  "report": {
+    "id": "c1b6f3a2-8a43-4a0e-b9a6-1f1f8f3f1d20",
+    "outcome": "upgraded",
+    "reason": null,
+    "trigger": "button",
+    "from_version": "1.18.1",
+    "to_version": "1.19.0",
+    "request_id": "7b0c6a0e-5d0b-4c58-9d5e-0e3f1f0c2a11",
+    "reported_at": "2026-12-25T14:20:11Z"
+  },
+  "closed_request": true
+}
+```
+
+`closed_request` says whether this report ended the request it names. It
+does when the report's outcome is terminal and the request is one this
+credential may close: a pending one, or one this credential claimed. A
+report is stored either way, so `false` is not an error.
+
+### Updater status codes
+
+A request meets these in order, and the first that applies answers:
+
+| Status | `code` | When |
+|--------|--------|------|
+| `429` | `too_many_requests` | The `auth` bucket for the client's address is spent ([Rate limits](#rate-limits)), with `retry-after`. Checked before the credential. |
+| `401` | `invalid_updater_token` | No valid updater token, as above. A claim also answers this, with the same headers and body, when its credential was revoked or expired while the claim was being made, a repeat of an earlier claim included: the credential is checked again once the request is locked. |
+| `422` | `invalid_claim_id` | A claim whose `claim_id` is missing or not of that shape. |
+| `404` | `no_open_request` | A claim when no request is open: none was asked for, or it was cancelled, closed or ran out of time. |
+| `409` | `claimed_by_another` | A claim of a request already held under another `claim_id`, or by another credential. |
+| `422` | `invalid_report` | A report with no `outcome` or `trigger`, a value that is not a string or not a lowercase name, a version that is not a final `X.Y.Z`, no `from_version` or `to_version` when the outcome is `upgraded`, `failed` or `rolled_back`, or a `request_id` that is not a UUID. |
+| `503` | `temporarily_unavailable` | A well-formed report that could not be stored just now, with `retry-after: 5`: its security event could not be written, or the request it names ended while the report was closing it. Nothing was changed. Send the same report again. |
+| `200` / `201` | | The request (or `null`), the claimed request, or the stored report. |
+
+A body that is not JSON at all answers `400`, as on every route, and a
+request that does not accept JSON answers `406`. An unexpected failure
+answers `500` `internal_server_error`; nothing was changed, so call again.
+
+### What an updater can rely on
+
+- The endpoints are labelled **Experimental** in the
+  [stability table](overlay-contract.md) until an updater ships that uses
+  them. They are built to the rules below, and are meant to become covered
+  as they stand.
+- `version` is `1`. Fields are only ever added under it; none is removed,
+  renamed or retyped. Ignore fields you do not know.
+- `state`, `outcome`, `reason` and `trigger` are open sets: a later release
+  may add values. Do not fail on one you do not know.
+- Error `code` values listed above are stable.
+- The credential reaches these three routes and nothing else. Every other
+  API route refuses it like an unknown token.
+
 ## Rate limits
 
 API and auth endpoints are rate-limited per client IP (Hammer fixed window).
@@ -3481,7 +3653,7 @@ Over the limit returns **429** with a `retry-after` header.
 | `api`  | `/api/json/*`, `GET /api/content/:type/:slug` (fired artifacts), `GET /api/locales`, `GET /api/search`, `GET /api/site`, `GET /api/security/posture`, `GET /api/security/plugin-health`, `POST /api/security/plugin-health/check` | 120 requests / minute |
 | `feed_join` | `GET /api/feed` connects (and `HEAD`) — charged **first**, then `api` too. Over it, the answer is a `200` with `event: busy`, not a `429` ([§ Change feed](#change-feed-sse)) | 60 connects / minute |
 | `gql`  | `/gql`          | 60 requests / minute  |
-| `auth` | sign-in / auth, and `POST /api/keys/rotate` | 40 requests / minute  |
+| `auth` | sign-in / auth, `POST /api/keys/rotate`, and the three [updater endpoints](#updater-endpoints) | 40 requests / minute  |
 | `docs` | `/api/json/swaggerui` | 60 requests / minute |
 | `unlock` | `POST /api/content/:type/:slug/unlock` (and the built-in site's lock form) | 10 requests / minute |
 | `media_transform` | `GET /media/:id/t/:ops` (every request) | 1,200 requests / minute |

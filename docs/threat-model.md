@@ -70,6 +70,7 @@ the router so preflights are answered before route matching).
 | Security posture (monitoring) | `GET /api/security/posture` (#2521) | **JWT or API key of an administrator of the request's site required** (never a `:draft_write` key); behind the site's admin allowlist, checked first | `:api` |
 | Plugin health (monitoring) | `GET /api/security/plugin-health` (#2571) | **JWT or API key of a platform administrator required** (a site administrator is refused; never a `:draft_write` key); behind the host site's admin allowlist, checked first; answers from the node's cache and never makes an outbound request | `:api` |
 | Plugin health check (monitoring) | `POST /api/security/plugin-health/check` (#3136) | **JWT or `read_write` API key of a platform administrator required** (a site administrator, a `read` key and a `:draft_write` key are refused; allowed while the console shares an origin, ADR 0093 `power_neutral/0`); behind the host site's admin allowlist, checked first; starts a forced plugin health check on the node in the background (hex.pm and the notices feed), at most once a minute per node, a floor shared with **Check plugins now**; answers `202` at once (`503` when nothing could be started) and logs the caller's id | `:api` |
+| Updater endpoints | `GET /api/updater/request`, `POST /api/updater/request/claim`, `POST /api/updater/reports` ([ADR 0121](decisions/0121-a-running-kiln-only-asks-for-an-upgrade-and-an-updater-outside-it-verifies-the-signed-release-and-swaps-the-image.md)) | **the updater's credential required** (`Authorization: Bearer kilnup_…`); a session, a JWT and an API key are refused as no credential at all. A pipeline of its own: no session, no CSRF, no CORS, and **not** behind the admin allowlist (the credential has its own networks) | `:auth` |
 | Public forms | `GET /api/forms/:slug`, `POST /forms/:slug`, `POST /api/forms/:slug` | none (no CSRF by design) | `:form`; the autoresponder also has a per-address budget per site (`KilnCMS.Forms.AutoresponderThrottle`) and hourly ceilings per site and per deployment, its own pool; past them only the autoresponder is withheld |
 | Form embed | `GET /forms/:slug/embed` | none | `:delivery` (framing CSP) |
 | Form page | `GET /forms/:slug` (#2138): not a route, the last fallback of `/:type/:slug` delivery; active forms of the serving org only | none | `:delivery` (site CSP) |
@@ -992,6 +993,83 @@ opt-in: a key with no networks works from anywhere.
   too. (3) A bridge socket is checked when it connects, not again while it
   stays open. (4) A release before #2494 ignores the networks: rolling back
   lets a bound key in from anywhere.
+
+### The updater's credential and endpoints (ADR 0121)
+
+`KilnCMS.Security.UpdaterCredential`, `KilnCMS.Security.UpdaterAuth`,
+`KilnCMSWeb.Plugs.UpdaterAuth`, `KilnCMSWeb.UpdaterController`. The program
+outside the app that swaps the image reads the open upgrade request, claims
+it and reports back over three routes
+([reference](api.md#updater-endpoints)). No shipped updater calls them yet,
+and no page creates a credential yet, so on a deployed site they answer
+`401` to everyone.
+
+- **Asset.** The claim on an upgrade request, and the reports the System
+  page will show. Not the upgrade itself: the updater verifies the signed
+  release manifest on its own, so the app cannot make it install anything
+  the release key did not sign, and neither can someone who steals this
+  credential.
+- **A credential of its own.** A token that starts with `kilnup_`, 32 random
+  bytes, stored only as a SHA-256 hash and shown once. It belongs to no
+  account and no site, always expires (at most 365 days), and can be bound
+  to up to 100 addresses or ranges. Only a signed-in platform admin can
+  create, list or revoke one; an API key cannot, whatever its access.
+- **It opens nothing else.** The token is not an API key (it does not start
+  with `kiln_`) and not a JWT, so JSON:API, GraphQL, `/mcp` and the rest of
+  `/api` refuse it as they refuse any unknown bearer. Its actor,
+  `%KilnCMS.Security.Updater{}`, has no id and no role; the only policies
+  that name it are `open` and `claim` on a request and `report` on a report
+  (`test/kiln_cms/security/updater_test.exs`). It cannot ask for an upgrade,
+  cancel one, list requests, read reports, or read or revoke credentials.
+- **Nothing else opens them.** The routes sit on a pipeline that loads no
+  session and reads no API key or JWT. A platform admin's cookie, token or
+  key gets the same `401` as no credential.
+- **One refusal.** No token, a malformed one, an unknown, revoked or expired
+  one, one presented outside its networks, and a credential of another kind
+  all get the same status, headers and body, so whoever holds a stolen token
+  cannot tell that it is still live. The lookup is by the token's hash, and
+  nothing before it depends on the token's content except the `kilnup_`
+  prefix and a length cap.
+- **Outside the admin allowlist, on purpose.** The updater runs on the host
+  and calls the site's public address, which an allowlist of the admins'
+  office networks would refuse. The credential's own networks do that job,
+  resolved from the same client address as an API key's
+  ([above](#api-keys-bound-to-networks-2494)), and fail closed when no
+  address can be seen.
+- **No cross-origin access.** `Plugs.ApiCORS` answers nothing for
+  `/api/updater/*`: no `access-control-allow-origin`, and a preflight gets
+  no grant. A token is a bearer, so CORS is not what protects it, but no
+  page has a reason to call these routes.
+- **Rate limited before the credential is looked at.** The `:auth` bucket,
+  per address, so guessing tokens and polling both spend it. Every answer is
+  `cache-control: private, no-store`.
+- **Recorded.** Creating and revoking a credential, in the instance security
+  log, with the admin who did it. A live credential presented from outside
+  its networks, once per credential per 15 minutes on each server
+  (`updater_credential_network_refused`). Not a successful use (the updater
+  polls; the row keeps the last use to the minute) and not an unknown,
+  revoked or expired token, which anyone can send.
+- **A restore and a staging clone end them.** `restore.sh` revokes every
+  credential and expires every open request in a restored database
+  ([what a restore ends](backups.md#what-a-database-restore-ends-and-what-it-does-not));
+  the [staging scrub](staging-environments.md) deletes the credentials.
+- **Revoking releases the claim.** An admin cannot cancel a claimed request
+  (the real updater may be mid-swap), so `revoke` also ends the open request
+  that credential claimed, as `expired`, in the revoke's own transaction
+  (`upgrade_request_expired`, `reason: credential_revoked`). The button
+  works again at once. A claim reads its credential again once it holds the
+  request's lock, so a claim racing the revoke either commits first and is
+  released by it, or waits and is refused: no revoked credential is left
+  holding an open request.
+- **Residual risks.** (1) A stolen live token, used from inside its networks
+  or with none set, can claim the open request and write false reports. The
+  claim blocks the button, and keeps the real updater from claiming, until
+  it runs out (two hours) or the credential is revoked, which releases it.
+  Each claim and report names the credential in the security log. (2) The address is
+  the one Kiln resolves, so a credential's networks are only as good as
+  `TRUSTED_PROXIES` or `CLIENT_IP_HEADER`, as for an API key. (3) A release
+  before this one has no such table: rolling back leaves the rows unused,
+  and the routes gone.
 
 ### Scanner 404 blocking (#2253)
 
@@ -4107,8 +4185,8 @@ the console flow:
 - **Threat.** A restored database brings every account back as it stood
   when the backup was taken: the editor removed since, the admin whose
   password leaked since, with the passwords and passkeys they had then.
-  Ending the restored sessions, API keys and invitations does not touch
-  those credentials.
+  Ending the restored sessions, API keys, invitations and updater
+  credentials does not touch those credentials.
 - **Mitigation: a hold, written by the script.** `restore.sh db`, `drill` and
   `end-access` hold every account that is staff in the restored database,
   except the one admin `RESTORE_KEEP_ADMIN` names (required for `db` and

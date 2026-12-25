@@ -272,6 +272,11 @@ defmodule KilnCMSWeb.SecurityLog do
   def type_label(:upgrade_request_closed), do: gettext("Upgrade request closed by a report")
   def type_label(:upgrade_request_expired), do: gettext("Upgrade request expired")
   def type_label(:upgrade_report_received), do: gettext("Upgrade report received")
+  def type_label(:updater_credential_minted), do: gettext("Updater credential created")
+  def type_label(:updater_credential_revoked), do: gettext("Updater credential revoked")
+
+  def type_label(:updater_credential_network_refused),
+    do: gettext("Updater credential refused outside its networks")
 
   def type_label(:api_key_reuse_detected), do: gettext("Rotated API key used again")
   def type_label(:ip_block_refused), do: gettext("Blocked address refused")
@@ -675,6 +680,9 @@ defmodule KilnCMSWeb.SecurityLog do
   def metadata_value_label(:audiences_changed, "via", "edit"), do: gettext("membership edit")
   def metadata_value_label(:audiences_changed, "via", "create"), do: gettext("new membership")
   def metadata_value_label(:audiences_changed, "via", "billing"), do: gettext("billing")
+
+  def metadata_value_label(:upgrade_request_expired, "reason", "credential_revoked"),
+    do: gettext("the credential that claimed it was revoked")
 
   def metadata_value_label(_type, "via", "admin"), do: gettext("an admin")
   def metadata_value_label(_type, "via", "server"), do: gettext("the server")

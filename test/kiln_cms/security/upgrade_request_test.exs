@@ -268,7 +268,7 @@ defmodule KilnCMS.Security.UpgradeRequestTest do
 
     test "the same claim id again from the same credential, written in upper case" do
       id = claim_id()
-      credential_id = Ash.UUID.generate()
+      credential_id = credential!().id
       {:ok, first} = claim(request!(), Updater.new(credential_id), id)
 
       shouting = Updater.new(String.upcase(credential_id))

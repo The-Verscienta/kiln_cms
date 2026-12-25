@@ -647,6 +647,18 @@ image and refuses images that are not published releases.
   pull requests: the request and the report first, then the credential and
   the endpoints. The heartbeat and "what is available" status the System
   page needs is a separate single-row resource, built with that page.
+- **Stage 2, in the app, items 1 and 3 (2026-12-25).** The request and the
+  report merged first; the credential, its plug and the three endpoints
+  follow. What the credential keeps from the API keys: a hash and no token,
+  binding to networks, revocation by a restore, purging from a staging
+  copy. A restore also ends every open request. The routes are outside the
+  console's admin allowlist, because the updater calls the site's public
+  address, and are labelled Experimental until an updater ships. **Not
+  built yet: any way to create a credential from the console.** It comes
+  with the System page, so until then the endpoints cannot be used on a
+  real site. Left in stage 2: the policy command, the System page with the
+  button and the credential's controls, mail, the script, and the
+  end-to-end job.
 
 ## Still open
 

@@ -128,7 +128,7 @@ carries the reasoning.
 
 <a id="upgrade-requests"></a>
 
-- **The database gains the upgrade request and the upgrade report, the first in-app piece of one-button upgrades.** Nothing uses them yet: there is no button, no updater and no route that reaches them ([ADR 0121](../decisions/0121-a-running-kiln-only-asks-for-an-upgrade-and-an-updater-outside-it-verifies-the-signed-release-and-swaps-the-image.md), stage 2).
+- **The database gains the upgrade request and the upgrade report, the first in-app piece of one-button upgrades.** Nothing uses them yet: there is no button and no updater. The endpoints an updater will reach them through are the next entry ([ADR 0121](../decisions/0121-a-running-kiln-only-asks-for-an-upgrade-and-an-updater-outside-it-verifies-the-signed-release-and-swaps-the-image.md), stage 2).
   - **An upgrade request** is a platform admin's wish to move to one named final version. It holds no image, digest or URL. At most one is open at a time; a pending one times out after an hour and a claimed one after two.
   - **An upgrade report** is what the updater will write: upgraded, refused, failed or rolled back, with a reason from a fixed list and no free text. A final report closes the request it names.
   - **Who can do what.** A signed-in platform admin asks, cancels and reads. An API key can do none of it, whatever its access. The updater, which is not a user, can read the open request, claim it and write reports, and nothing else.
@@ -136,6 +136,17 @@ carries the reasoning.
   - **A staging copy** drops both tables' rows when it is scrubbed.
   - One expand-only migration, `add_upgrade_requests_and_reports`, adds two tables. A sweep runs every five minutes to mark timed-out requests. No new environment variable.
   - **For developers.** `KilnCMS.Security.UpgradeRequest` and `KilnCMS.Security.UpgradeReport` are in the existing `KilnCMS.Security` domain, so an overlay project's `:ash_domains` list does not change. `KilnCMS.Security.Updater` is the actor.
+
+<a id="updater-credential"></a>
+
+- **The updater has a credential and three endpoints, the second in-app piece of one-button upgrades.** No updater exists yet and the console has no way to create the credential, so nothing calls them ([ADR 0121](../decisions/0121-a-running-kiln-only-asks-for-an-upgrade-and-an-updater-outside-it-verifies-the-signed-release-and-swaps-the-image.md), stage 2).
+  - **The credential** is its own kind, not an API key. Its token starts with `kilnup_`, is shown once when it is made, and is stored only as a hash. It expires within a year at most, can be bound to networks like an API key, and can do three things: read the open upgrade request, claim it, and write a report. It signs in as no user, so it reads no content and reaches no other API.
+  - **The endpoints** are `GET /api/updater/request`, `POST /api/updater/request/claim` and `POST /api/updater/reports` ([Updater endpoints](../api.md#updater-endpoints)). They are **Experimental**. They answer the same 401 whatever was wrong with the token, are rate limited with sign-in, and are not behind the console's admin IP allowlist: an updater runs on the host and calls the site's public address.
+  - **Revoking a credential** also releases a request it had claimed, so a stolen token cannot hold the button for the two hours a claim lasts.
+  - **A restore** revokes every updater credential and ends every open upgrade request, as it already revokes API keys, so it brings back neither a revoked credential nor a wish that was since cancelled. **A staging copy** drops the credentials when it is scrubbed.
+  - **Three new entries in the installation's security log:** credential created, credential revoked, and a credential presented from outside its networks. A token nobody issued records nothing.
+  - One expand-only migration, `add_updater_credentials`, adds one table. No new environment variable.
+  - **For developers.** `KilnCMS.Security.UpdaterCredential` is in the existing `KilnCMS.Security` domain. `KilnCMSWeb.Plugs.UpdaterAuth` turns the token into a `KilnCMS.Security.Updater` actor on a router pipeline of its own.
 
 <a id="backup-setup-encryption-step"></a>
 

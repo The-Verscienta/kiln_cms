@@ -287,12 +287,14 @@ defmodule KilnCMS.Scripts.RestoreDbTest do
         File.rm(ctx.log)
         assert {out, 0} = restore(ctx, [command, ctx.dump], drill_url()), command
 
-        assert Enum.take(sql_calls(ctx), 11) == [
+        assert Enum.take(sql_calls(ctx), 13) == [
                  "<current_database>",
                  "<inventory>",
                  "<end:tokens>",
                  "<end:api_keys>",
                  "<end:invitations>",
+                 "<end:updater_credentials>",
+                 "<end:upgrade_requests>",
                  "<accounts>",
                  "<keeper>",
                  "<hold>",
@@ -446,11 +448,79 @@ defmodule KilnCMS.Scripts.RestoreDbTest do
       assert Enum.any?(calls(ctx), &("<check>" in &1))
     end
 
+    test "the updater's credentials and the open upgrade requests are ended too (ADR 0121)",
+         ctx do
+      {out, 0} = restore(ctx, ["db", ctx.dump], drill_url())
+
+      assert out =~ "ended: public.updater_credentials"
+      assert out =~ "ended: public.upgrade_requests"
+
+      assert out =~
+               "checked: tokens=0 api_keys=0 invitations=0 updater_credentials=0 upgrade_requests=0 migration=1"
+    end
+
+    test "a backup from before one-button upgrades has neither table: absent, exit 0", ctx do
+      for command <- ["db", "drill"] do
+        File.rm(ctx.log)
+
+        {out, 0} =
+          restore(ctx, [command, ctx.dump], drill_url(), [{"STUB_PSQL_UPGRADES", "absent"}])
+
+        assert out =~ "absent: public.updater_credentials (nothing stored to end)", command
+        assert out =~ "absent: public.upgrade_requests (nothing stored to end)", command
+        assert out =~ "updater_credentials=absent upgrade_requests=absent migration=1", command
+        assert out =~ @line, command
+        refute "<end:updater_credentials>" in sql_calls(ctx), command
+        refute "<end:upgrade_requests>" in sql_calls(ctx), command
+        # The three older tables are ended as before.
+        assert "<end:invitations>" in sql_calls(ctx), command
+      end
+    end
+
+    test "an upgrade table that cannot be ended, or is left live: exit 3, the rest still ended",
+         ctx do
+      for extra <- [
+            [{"STUB_PSQL_FAIL", "end:updater_credentials"}],
+            [{"STUB_PSQL_FAIL", "end:upgrade_requests"}],
+            [
+              {"STUB_PSQL_CHECK",
+               "tokens=0 api_keys=0 invitations=0 updater_credentials=1 upgrade_requests=0 migration=1 unheld_staff=0 held_passkeys=0 keeper=1 held=2"}
+            ],
+            [
+              {"STUB_PSQL_CHECK",
+               "tokens=0 api_keys=0 invitations=0 updater_credentials=0 upgrade_requests=1 migration=1 unheld_staff=0 held_passkeys=0 keeper=1 held=2"}
+            ],
+            # The check a release before these tables printed.
+            [
+              {"STUB_PSQL_CHECK",
+               "tokens=0 api_keys=0 invitations=0 migration=1 unheld_staff=0 held_passkeys=0 keeper=1 held=2"}
+            ]
+          ] do
+        File.rm(ctx.log)
+        {out, 3} = restore(ctx, ["db", ctx.dump], drill_url(), extra)
+
+        assert out =~ "OLD ACCESS MAY STILL WORK", inspect(extra)
+        refute out =~ @line, inspect(extra)
+        assert "<end:tokens>" in sql_calls(ctx), inspect(extra)
+        assert "<end:upgrade_requests>" in sql_calls(ctx), inspect(extra)
+        assert "<check>" in sql_calls(ctx), inspect(extra)
+      end
+    end
+
     test "a check that finds live access, or does not run: exit 3, no status line", ctx do
       for extra <- [
-            [{"STUB_PSQL_CHECK", "tokens=2 api_keys=0 invitations=0 migration=1"}],
-            [{"STUB_PSQL_CHECK", "tokens=0 api_keys=0 invitations=0 migration=0"}],
-            [{"STUB_PSQL_CHECK", "tokens=0 api_keys=0 invitations=0 migration=1 extra"}],
+            [
+              {"STUB_PSQL_CHECK",
+               "tokens=2 api_keys=0 invitations=0 updater_credentials=0 upgrade_requests=0 migration=1"}
+            ],
+            [
+              {"STUB_PSQL_CHECK",
+               "tokens=0 api_keys=0 invitations=0 updater_credentials=0 upgrade_requests=0 migration=0"}
+            ],
+            [
+              {"STUB_PSQL_CHECK",
+               "tokens=0 api_keys=0 invitations=0 updater_credentials=0 upgrade_requests=0 migration=1 extra"}
+            ],
             [{"STUB_PSQL_FAIL", "check"}]
           ] do
         {out, 3} = restore(ctx, ["db", ctx.dump], drill_url(), extra)
@@ -486,7 +556,10 @@ defmodule KilnCMS.Scripts.RestoreDbTest do
     test "end-access: a cleanup or check that fails is exit 3, with no status line", ctx do
       for extra <- [
             [{"STUB_PSQL_FAIL", "end:api_keys"}],
-            [{"STUB_PSQL_CHECK", "tokens=1 api_keys=0 invitations=0 migration=1"}]
+            [
+              {"STUB_PSQL_CHECK",
+               "tokens=1 api_keys=0 invitations=0 updater_credentials=0 upgrade_requests=0 migration=1"}
+            ]
           ] do
         {out, 3} =
           restore(
@@ -720,21 +793,24 @@ defmodule KilnCMS.Scripts.RestoreDbTest do
             [{"STUB_PSQL_ACCOUNTS", "users=r"}],
             [
               {"STUB_PSQL_CHECK",
-               "tokens=0 api_keys=0 invitations=0 migration=1 unheld_staff=1 held_passkeys=0 keeper=1 held=2"}
+               "tokens=0 api_keys=0 invitations=0 updater_credentials=0 upgrade_requests=0 migration=1 unheld_staff=1 held_passkeys=0 keeper=1 held=2"}
             ],
             [
               {"STUB_PSQL_CHECK",
-               "tokens=0 api_keys=0 invitations=0 migration=1 unheld_staff=0 held_passkeys=1 keeper=1 held=2"}
+               "tokens=0 api_keys=0 invitations=0 updater_credentials=0 upgrade_requests=0 migration=1 unheld_staff=0 held_passkeys=1 keeper=1 held=2"}
             ],
             [
               {"STUB_PSQL_CHECK",
-               "tokens=0 api_keys=0 invitations=0 migration=1 unheld_staff=0 held_passkeys=0 keeper=0 held=2"}
+               "tokens=0 api_keys=0 invitations=0 updater_credentials=0 upgrade_requests=0 migration=1 unheld_staff=0 held_passkeys=0 keeper=0 held=2"}
             ],
             [
               {"STUB_PSQL_CHECK",
-               "tokens=0 api_keys=0 invitations=0 migration=1 unheld_staff=0 held_passkeys=0 keeper=1"}
+               "tokens=0 api_keys=0 invitations=0 updater_credentials=0 upgrade_requests=0 migration=1 unheld_staff=0 held_passkeys=0 keeper=1"}
             ],
-            [{"STUB_PSQL_CHECK", "tokens=0 api_keys=0 invitations=0 migration=1"}]
+            [
+              {"STUB_PSQL_CHECK",
+               "tokens=0 api_keys=0 invitations=0 updater_credentials=0 upgrade_requests=0 migration=1"}
+            ]
           ] do
         File.rm(ctx.log)
         {out, 3} = restore(ctx, ["db", ctx.dump], drill_url(), extra)
@@ -856,6 +932,8 @@ defmodule KilnCMS.Scripts.RestoreDbTest do
                "<end:tokens>",
                "<end:api_keys>",
                "<end:invitations>",
+               "<end:updater_credentials>",
+               "<end:upgrade_requests>",
                "<accounts>",
                "<keeper>",
                "<hold>",

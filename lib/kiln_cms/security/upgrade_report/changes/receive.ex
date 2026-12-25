@@ -13,7 +13,9 @@ defmodule KilnCMS.Security.UpgradeReport.Changes.Receive do
       or claimed by another credential is left as it is, and the report is
       stored all the same;
     * records `upgrade_report_received` in the instance security log, saying
-      whether a request was closed.
+      whether a request was closed, and says the same on the report it
+      returns (`report.__metadata__.closed_request?`), for the answer the
+      updater gets.
 
   The request is read and closed as `KilnCMS.Security.upgrades_system/0`:
   the updater's own grants stop at the open request and its claim. A read or
@@ -37,7 +39,7 @@ defmodule KilnCMS.Security.UpgradeReport.Changes.Receive do
     |> Ash.Changeset.after_action(fn changeset, report ->
       with {:ok, closed?} <- close_request(report),
            :ok <- record(changeset, report, closed?) do
-        {:ok, report}
+        {:ok, Ash.Resource.put_metadata(report, :closed_request?, closed?)}
       end
     end)
   end

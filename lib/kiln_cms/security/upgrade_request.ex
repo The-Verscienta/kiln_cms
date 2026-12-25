@@ -239,6 +239,28 @@ defmodule KilnCMS.Security.UpgradeRequest do
               metadata: &__MODULE__.metadata/2}
     end
 
+    # The credential that claimed it was revoked: the claim is given up, so
+    # the slot is free at once instead of when the claim's two hours run
+    # out. `UpdaterCredential`'s `:revoke` runs this in its own transaction,
+    # and nothing else does. `credential_id` is the revoked credential, which
+    # must be the one holding the claim.
+    update :release do
+      accept []
+      require_atomic? false
+
+      argument :credential_id, :uuid, allow_nil?: false
+
+      change get_and_lock_for_update()
+      change {Changes.End, to: :expired, release?: true}
+
+      change {Record,
+              type: :upgrade_request_expired,
+              scope: :instance,
+              mode: :in_transaction,
+              target: &__MODULE__.target/2,
+              metadata: &__MODULE__.metadata/2}
+    end
+
     # A terminal report ends the request: `UpgradeReport`'s `:report` runs
     # this in its own transaction, and nothing else does. `credential_id` is
     # the reporting credential, which must be the one that claimed a claimed
@@ -296,9 +318,9 @@ defmodule KilnCMS.Security.UpgradeRequest do
       authorize_if KilnCMS.Security.Checks.Updater
     end
 
-    # Expiring, closing and the locked reads behind them: closed to every
+    # Expiring, releasing, closing and the locked reads behind them: closed to every
     # person and to the updater.
-    policy action([:slot_for_update, :for_update, :timed_out, :expire, :close]) do
+    policy action([:slot_for_update, :for_update, :timed_out, :expire, :release, :close]) do
       authorize_if {KilnCMS.Checks.SystemActor, subsystem: :upgrades}
     end
 
@@ -362,6 +384,13 @@ defmodule KilnCMS.Security.UpgradeRequest do
       message "an upgrade request is already open"
     end
   end
+
+  @doc """
+  Whether `claim_id` is one `:claim` takes: 16 to 64 letters, digits,
+  underscores and hyphens, which a uuid is.
+  """
+  @spec claim_id?(term()) :: boolean()
+  def claim_id?(claim_id), do: is_binary(claim_id) and Regex.match?(@claim_id, claim_id)
 
   @doc "Every state."
   @spec states() :: [atom()]
@@ -441,7 +470,9 @@ defmodule KilnCMS.Security.UpgradeRequest do
         Ash.Changeset.get_argument(changeset, :credential_id) ||
           request.claimed_by_credential_id,
       "outcome" => Ash.Changeset.get_argument(changeset, :outcome),
-      "was" => changeset.context[:upgrade_request_was]
+      "was" => changeset.context[:upgrade_request_was],
+      "reason" =>
+        if(changeset.context[:upgrade_request_released?] == true, do: "credential_revoked")
     }
   end
 
