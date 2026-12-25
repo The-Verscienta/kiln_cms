@@ -872,6 +872,8 @@ defmodule KilnCMS.CMS.Content do
         change filter(expr(not is_nil(^ref(:archived_at))))
         # No FK can reach the chunk table from every content table (#1940).
         change KilnCMS.CMS.Changes.DeleteChunkEmbeddings
+        # Nor the block event log, which holds the document's bodies.
+        change KilnCMS.CMS.Changes.DeleteBlockEvents
         # Each connecting `:reference` field's `on_target_delete` rule (R5):
         # `:restrict` refuses the purge, `:clear` takes this record out of
         # every referrer's value. `:keep` leaves the broken reference.
@@ -4479,6 +4481,14 @@ defmodule KilnCMS.CMS.Content do
         change KilnCMS.CMS.Changes.RecordChangeNote, on: [:update]
 
         change KilnCMS.CMS.Changes.RecordChangeSeverity, on: [:update]
+
+        # The block event log (D14): what this write did to the document's
+        # live `blocks`, appended in its transaction. Global, not per action:
+        # `blocks` is also written from `before_action` hooks and by actions
+        # that accept no content. After every change that can touch `blocks`,
+        # so its hook reads the stored row last; no hook at all for a type the
+        # log does not record. See the change module.
+        change KilnCMS.CMS.Changes.RecordBlockEvents, on: [:create, :update]
 
         # What a read restriction hides from an editor (#2281) is left out of
         # the record a write RETURNS too (JSON:API, GraphQL, MCP and the

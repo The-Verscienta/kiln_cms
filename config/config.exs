@@ -1246,6 +1246,12 @@ config :kiln_cms, :media_derive_sweep_cron, "35 * * * *"
 # `false` turns it off.
 config :kiln_cms, :form_file_sweep_cron, "20 * * * *"
 
+# Block event retention (`KilnCMS.History.PruneWorker`): deletes a document's
+# events below its newest snapshot older than the retention window
+# (`KILN_DOCUMENT_EVENT_RETENTION_DAYS`, 90 by default, `0` keeps everything)
+# daily, off-peak. `false` turns it off.
+config :kiln_cms, :document_event_prune_cron, "10 4 * * *"
+
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.
 import_config "#{config_env()}.exs"

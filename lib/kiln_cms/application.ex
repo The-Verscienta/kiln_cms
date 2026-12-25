@@ -670,6 +670,9 @@ defmodule KilnCMS.Application do
     {:readback_sweep_cron, KilnCMS.Readback.SweepWorker, "KILN_READBACK_SWEEP_CRON",
      "read-back checks whose webhook or job was lost will stay open instead of being " <>
        "picked up again. See #3951."},
+    {:document_event_prune_cron, KilnCMS.History.PruneWorker, "KILN_DOCUMENT_EVENT_PRUNE_CRON",
+     "block events (document_events) will NOT be deleted at the end of their " <>
+       "retention, so the table grows with every save. See docs/data-flows.md."},
     {:billing_webhook_purge_cron, KilnCMS.Billing.WebhookEventPurgeWorker,
      "KILN_BILLING_WEBHOOK_PURGE_CRON",
      "recorded payment-provider webhook events (customer emails and names) will NOT be " <>

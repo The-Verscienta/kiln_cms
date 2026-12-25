@@ -15,7 +15,7 @@ defmodule Mix.Tasks.Kiln.PromoteData do
   In one transaction this moves the type's entries (ids preserved — taggings
   and content links keep working) and their version history into the compiled
   type's tables, purges its stale `:entry` artifacts/edges (re-fired on
-  demand), re-scopes its custom-field definitions to the compiled type, and
+  demand), re-files their block events under the compiled type, re-scopes its custom-field definitions to the compiled type, and
   archives the `TypeDefinition`. See `KilnCMS.CMS.Promotion`.
 
   ## Options

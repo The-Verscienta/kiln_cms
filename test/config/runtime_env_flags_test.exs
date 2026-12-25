@@ -87,6 +87,7 @@ defmodule KilnCMS.Config.RuntimeEnvFlagsTest do
             KILN_PRIVATE_ARGS_SCRUB_CRON KILN_FORM_RETENTION_CRON KILN_REGISTRATION_EXPIRY_CRON
             KILN_BILLING_WEBHOOK_PURGE_CRON KILN_BILLING_WEBHOOK_EVENT_RETENTION_DAYS
             KILN_BILLING_RECONCILE_CRON KILN_MEDIA_DERIVE_SWEEP_CRON KILN_FORM_FILE_SWEEP_CRON
+            KILN_DOCUMENT_EVENT_PRUNE_CRON KILN_DOCUMENT_EVENT_RETENTION_DAYS
             KILN_MEDIA_ROOT MEDIA_DIR S3_PUBLIC_BASE_URL
             PORT POOL_SIZE SMTP_PORT S3_ENDPOINT_HOST S3_ENDPOINT_SCHEME S3_ENDPOINT_PORT
             AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
@@ -859,6 +860,44 @@ defmodule KilnCMS.Config.RuntimeEnvFlagsTest do
       assert purge_cron.("15 2 * * *") == "15 2 * * *"
       assert purge_cron.("false") == "false"
       assert purge_cron.(nil) == nil
+    end
+  end
+
+  describe "KILN_DOCUMENT_EVENT_RETENTION_DAYS / KILN_DOCUMENT_EVENT_PRUNE_CRON" do
+    defp document_event_retention_io(value) do
+      {config, stderr} = eval_io(%{"KILN_DOCUMENT_EVENT_RETENTION_DAYS" => value}, :prod)
+      {get_in(config, [:kiln_cms, :document_event_retention_days]), stderr}
+    end
+
+    test "days are written, and 0 keeps everything" do
+      assert {0, ""} = document_event_retention_io("0")
+      assert {30, ""} = document_event_retention_io(" 30 ")
+    end
+
+    test "unset writes nothing, so the 90-day default stands" do
+      assert {nil, ""} = document_event_retention_io(nil)
+    end
+
+    test "negative, too large, or not a number warns and writes nothing" do
+      for value <- ["-1", "ninety", "36501"] do
+        {written, stderr} = document_event_retention_io(value)
+        assert written == nil, "#{inspect(value)} was written"
+
+        assert stderr =~ "KILN_DOCUMENT_EVENT_RETENTION_DAYS",
+               "#{inspect(value)} was silent"
+      end
+    end
+
+    test "the prune schedule is overridable, and `false` turns it off" do
+      prune_cron = fn value ->
+        %{"KILN_DOCUMENT_EVENT_PRUNE_CRON" => value}
+        |> eval()
+        |> get_in([:kiln_cms, :document_event_prune_cron])
+      end
+
+      assert prune_cron.("15 2 * * *") == "15 2 * * *"
+      assert prune_cron.("false") == "false"
+      assert prune_cron.(nil) == nil
     end
   end
 

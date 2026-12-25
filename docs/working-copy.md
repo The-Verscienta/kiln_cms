@@ -731,6 +731,25 @@ so the preview cannot promise something the restore does not do. The preview
 reads as the signed-in user and writes, notifies and records a severity for
 nothing; only the confirm does.
 
+
+### The Changes list
+
+Under the version history, the history panel lists the document's recent
+saves that changed its blocks, newest first: when, who, and what the save did
+("2 blocks edited · 1 block added"). Choose *View* on one to see the blocks as
+that save left them. It is read-only. To bring an earlier state back, restore
+a version from the list above it.
+
+- It shows blocks only. The title, SEO fields and custom fields are in the
+  version comparison.
+- It lists up to 30 saves and reaches back as far as the block event log is
+  kept (`KILN_DOCUMENT_EVENT_RETENTION_DAYS`, 90 days by default), and no
+  further back than the release that started recording it.
+- Edits to a published document appear when they are published, as one save.
+- A fragment block is left out of a past state.
+- You see it if you can see the document's version history. An editor whose
+  read scope does not cover the document's type sees neither.
+
 ## Shared fields across locales
 
 With field-level localization (#1327, [localization workflows](localization-workflows.md)),

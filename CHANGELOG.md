@@ -117,6 +117,9 @@ Every summary line below that was shortened links to its own entry there.
 
 ### Added
 
+- **The content editor's History panel lists a document's recent saves under Changes, and shows the blocks as any of them left the document.**
+  Read-only: who saved, when, and how many blocks were edited, added, removed or moved. For whoever can read the document's version history.
+  ([long form](docs/changelog/unreleased.md#editor-changes-list))
 - **The release image carries a signed statement of where it was built, and publishing it waits for a maintainer's approval.**
   `gh attestation verify` checks an image against this repository's release workflow and the version's tag. Images up to 1.18.1 have none.
   ([#3909](https://github.com/The-Verscienta/kiln_cms/issues/3909) · [long form](docs/changelog/unreleased.md#release-image-provenance))
@@ -179,6 +182,10 @@ Every summary line below that was shortened links to its own entry there.
 
 - **The release image runs OTP 29.2.1 and Elixir 1.20.5, which carry upstream security fixes, on Debian packages from 2026-12-18.**
   ([long form](docs/changelog/unreleased.md#toolchain-otp-29-2))
+- **Saving a document of any content type now writes the block event log (`document_events`), which nothing wrote before; only a site's admins can read it directly, where editors could.**
+  Each save of a page, post, generated type or entry appends what it changed. A daily job deletes a document's events below its newest snapshot older than 90 days (`KILN_DOCUMENT_EVENT_RETENTION_DAYS`, `0` keeps all). One migration, an index.
+  ([long form](docs/changelog/unreleased.md#block-events-recorded-on-save))
+
 - **Crawler verification counts an answered reverse (PTR) lookup as the DNS resolver working.**
   With the smart 404 guard on, more unproven crawler claims can count during a partial DNS failure.
   ([#2840](https://github.com/The-Verscienta/kiln_cms/issues/2840) · [long form](docs/changelog/unreleased.md#crawler-resolver-health))

@@ -84,6 +84,7 @@ config :kiln_cms,
   form_retention_cron: false,
   registration_expiry_cron: false,
   billing_webhook_purge_cron: false,
+  document_event_prune_cron: false,
   billing_reconcile_cron: false,
   media_derive_sweep_cron: false,
   form_file_sweep_cron: false

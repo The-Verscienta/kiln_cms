@@ -138,6 +138,27 @@ msgid_plural "%{count} backups, the last on %{at}"
 msgstr[0] "%{count} sauvegarde, la dernière le %{at}"
 msgstr[1] "%{count} sauvegardes, la dernière le %{at}"
 
+#: lib/kiln_cms_web/components/content_editor/changes_components.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} block added"
+msgid_plural "%{count} blocks added"
+msgstr[0] "%{count} bloc ajouté"
+msgstr[1] "%{count} blocs ajoutés"
+
+#: lib/kiln_cms_web/components/content_editor/changes_components.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} block edited"
+msgid_plural "%{count} blocks edited"
+msgstr[0] "%{count} bloc modifié"
+msgstr[1] "%{count} blocs modifiés"
+
+#: lib/kiln_cms_web/components/content_editor/changes_components.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} block removed"
+msgid_plural "%{count} blocks removed"
+msgstr[0] "%{count} bloc supprimé"
+msgstr[1] "%{count} blocs supprimés"
+
 #: lib/kiln_cms_web/live/overview_live.ex
 #, elixir-autogen, elixir-format
 msgid "%{count} block with an unresolved discussion"
@@ -2695,6 +2716,11 @@ msgstr "Une phrase secrète est définie. Laissez vide pour la conserver."
 msgid "A password that has appeared in a breach is among the first an attacker tries. Refusing one for administrators closes that door."
 msgstr "Un mot de passe apparu dans une fuite est parmi les premiers qu'un attaquant essaie. Le refuser aux administrateurs ferme cette porte."
 
+#: lib/kiln_cms_web/components/content_editor/changes_components.ex
+#, elixir-autogen, elixir-format
+msgid "A past state, after the save by %{who}. Read-only: nothing here is restored."
+msgstr "Un état antérieur, après l’enregistrement de %{who}. Lecture seule : rien n’est restauré ici."
+
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
 msgid "A path is used exactly as you write it. Without a language at the start, published pages open in the site's default language. Some other pages, such as membership, use the visitor's saved language."
@@ -4914,6 +4940,11 @@ msgstr "Un autre éditeur modifie l'image sociale en ce moment."
 msgid "Another editor is editing this block right now."
 msgstr "Un autre éditeur travaille sur ce bloc en ce moment."
 
+#: lib/kiln_cms_web/live/content_editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "Another person"
+msgstr "Une autre personne"
+
 #: lib/kiln_cms_web/components/content_editor/block_canvas_components.ex
 #, elixir-autogen, elixir-format
 msgid "Answer"
@@ -6217,6 +6248,11 @@ msgstr "Bloqué. Les abonnés correspondants ont été supprimés."
 msgid "Blocks"
 msgstr "Blocs"
 
+#: lib/kiln_cms_web/components/content_editor/changes_components.ex
+#, elixir-autogen, elixir-format
+msgid "Blocks as of %{time}"
+msgstr "Blocs au %{time}"
+
 #: lib/kiln_cms_web/live/compliance_live.ex
 #, elixir-autogen, elixir-format
 msgid "Blocks publishing"
@@ -6226,6 +6262,11 @@ msgstr "Bloque la publication"
 #, elixir-autogen, elixir-format
 msgid "Blocks publishing (error)"
 msgstr "Bloque la publication (erreur)"
+
+#: lib/kiln_cms_web/components/content_editor/changes_components.ex
+#, elixir-autogen, elixir-format
+msgid "Blocks reordered"
+msgstr "Blocs réordonnés"
 
 #: lib/kiln_cms_web/components/layouts.ex
 #: lib/kiln_cms_web/controllers/content_controller.ex
@@ -6845,6 +6886,11 @@ msgstr "Modifié par quelqu'un d'autre"
 #, elixir-autogen, elixir-format
 msgid "Changed on Hex since this build"
 msgstr "Modifié sur Hex depuis cette compilation"
+
+#: lib/kiln_cms_web/components/content_editor/changes_components.ex
+#, elixir-autogen, elixir-format
+msgid "Changes"
+msgstr "Modifications"
 
 #: lib/kiln_cms_web/live/accounts_live.ex
 #, elixir-autogen, elixir-format
@@ -8211,6 +8257,11 @@ msgstr "Modèle de contenu"
 #, elixir-autogen, elixir-format
 msgid "Content no longer exists"
 msgstr "Le contenu n'existe plus"
+
+#: lib/kiln_cms_web/components/content_editor/changes_components.ex
+#, elixir-autogen, elixir-format
+msgid "Content saved"
+msgstr "Contenu enregistré"
 
 #: lib/kiln_cms_web/live/organize_live.ex
 #, elixir-autogen, elixir-format
@@ -11207,6 +11258,11 @@ msgstr "Chaque page et article dispose ici d'une piste d'audit dès qu'il existe
 msgid "Each publish and withdrawal, who approved it, and when the CDN and every webhook endpoint caught up. Times are UTC."
 msgstr "Chaque publication et retrait, qui l'a approuvé, et quand le CDN et chaque endpoint de webhook ont suivi. Heures en UTC."
 
+#: lib/kiln_cms_web/components/content_editor/changes_components.ex
+#, elixir-autogen, elixir-format
+msgid "Each save that changed the blocks. View one to see the blocks as it left them."
+msgstr "Chaque enregistrement qui a modifié les blocs. Ouvrez-en un pour voir les blocs tels qu’il les a laissés."
+
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
 msgid "Each submission is mailed here. Leave blank for no notification."
@@ -11221,6 +11277,11 @@ msgstr "Chaque niveau accorde une audience. Configurez le prix dans le tableau d
 #, elixir-autogen, elixir-format
 msgid "Each value used once."
 msgstr "Chaque valeur n’est utilisée qu’une fois."
+
+#: lib/kiln_cms_web/components/content_editor/changes_components.ex
+#, elixir-autogen, elixir-format
+msgid "Earlier changes are no longer kept."
+msgstr "Les modifications plus anciennes ne sont plus conservées."
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
@@ -18419,6 +18480,11 @@ msgstr "Aucune sauvegarde n’a encore été enregistrée."
 msgid "No backups yet"
 msgstr "Aucune sauvegarde pour l’instant"
 
+#: lib/kiln_cms_web/components/content_editor/changes_components.ex
+#, elixir-autogen, elixir-format
+msgid "No block changes recorded yet."
+msgstr "Aucune modification de bloc enregistrée pour l’instant."
+
 #: lib/kiln_cms_web/components/content_editor/block_canvas_components.ex
 #, elixir-autogen, elixir-format
 msgid "No blocks match."
@@ -20613,6 +20679,11 @@ msgstr "Envoyé uniquement si le formulaire comporte un champ e-mail que le visi
 #, elixir-autogen, elixir-format
 msgid "Only the %{count} most recently updated published documents were scanned; there may be more."
 msgstr "Seuls les %{count} documents publiés les plus récemment mis à jour ont été analysés ; il peut y en avoir d'autres."
+
+#: lib/kiln_cms_web/components/content_editor/changes_components.ex
+#, elixir-autogen, elixir-format
+msgid "Only the most recent saves are listed."
+msgstr "Seuls les enregistrements les plus récents sont affichés."
 
 #: lib/kiln_cms_web/components/scope_pickers.ex
 #, elixir-autogen, elixir-format
@@ -28344,6 +28415,11 @@ msgstr "Règle de synonymes enregistrée. La recherche l'utilise dès la prochai
 msgid "System"
 msgstr "Système"
 
+#: lib/kiln_cms_web/live/content_editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "System or API"
+msgstr "Système ou API"
+
 #: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "System requirements"
@@ -29909,6 +29985,11 @@ msgstr "La description fait environ %{pixels}px de large, au-delà des %{max}px 
 #, elixir-autogen, elixir-format
 msgid "The destinations this backup couldn't read were skipped: no stored destination it has no entry for is enabled now."
 msgstr "Les destinations que cette sauvegarde n’a pas pu lire ont été ignorées : aucune destination enregistrée pour laquelle elle n’a pas d’entrée n’est activée maintenant."
+
+#: lib/kiln_cms_web/components/content_editor/changes_components.ex
+#, elixir-autogen, elixir-format
+msgid "The document had no blocks after this save."
+msgstr "Le document n’avait aucun bloc après cet enregistrement."
 
 #: lib/kiln_cms_web/live/experiment_live.ex
 #, elixir-autogen, elixir-format
@@ -34542,6 +34623,7 @@ msgstr "Vidéo de votre médiathèque — utilisez Intégration pour YouTube ou 
 msgid "Video: MP4, WebM up to 500 MB · Audio: MP3, M4A up to 100 MB · Captions: WebVTT"
 msgstr "Vidéo : MP4, WebM jusqu'à 500 Mo · Audio : MP3, M4A jusqu'à 100 Mo · Sous-titres : WebVTT"
 
+#: lib/kiln_cms_web/components/content_editor/changes_components.ex
 #: lib/kiln_cms_web/live/social_live.ex
 #, elixir-autogen, elixir-format
 msgid "View"
@@ -34591,6 +34673,11 @@ msgstr "Voir le site"
 #, elixir-autogen, elixir-format
 msgid "View site (opens in a new tab)"
 msgstr "Voir le site (s'ouvre dans un nouvel onglet)"
+
+#: lib/kiln_cms_web/components/content_editor/changes_components.ex
+#, elixir-autogen, elixir-format
+msgid "View the blocks as of %{time}"
+msgstr "Voir les blocs au %{time}"
 
 #: lib/kiln_cms_web/live/overview_live.ex
 #, elixir-autogen, elixir-format

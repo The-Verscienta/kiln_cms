@@ -1,7 +1,7 @@
 defmodule KilnCMSWeb.ContentEditor.InspectorHistoryComponent do
   @moduledoc """
-  The inspector rail's History panel (#1311): translations coverage and the
-  version history with compare/restore. Markup moved verbatim from
+  The inspector rail's History panel (#1311): translations coverage, the
+  version history with compare/restore, and the read-only Changes list. Markup moved verbatim from
   `KilnCMSWeb.ContentEditorLive.render/1`; the panel stays mounted and is
   toggled by CSS only (never `:if`). Events are untargeted, so they land on
   the enclosing LiveView.
@@ -12,6 +12,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorHistoryComponent do
   import KilnCMSWeb.ContentEditor.InspectorComponents,
     only: [compare_toggle: 1, inspector_panel_attrs: 1, inspector_section: 1]
 
+  import KilnCMSWeb.ContentEditor.ChangesComponents, only: [changes_section: 1]
   import KilnCMSWeb.ContentEditor.Shared, only: [version_label: 1]
 
   @impl true
@@ -140,6 +141,10 @@ defmodule KilnCMSWeb.ContentEditor.InspectorHistoryComponent do
           </button>
         </div>
       </.inspector_section>
+
+      <%!-- The block event log's saves, read-only. `nil` until this tab is
+            first opened, and for a reader who is shown none. --%>
+      <.changes_section :if={@changes} changes={@changes} />
     </div>
     """
   end
