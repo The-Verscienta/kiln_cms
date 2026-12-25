@@ -20,7 +20,9 @@ defmodule KilnCMS.Security do
   And one-button upgrades (ADR 0121): `KilnCMS.Security.UpgradeRequest`, a
   platform admin's wish that the installation be upgraded, and
   `KilnCMS.Security.UpgradeReport`, what the updater outside the app says it
-  did. They live here, not in a domain of their own, because a new domain
+  did, and `KilnCMS.Security.UpdaterCredential`, what the updater presents
+  (`KilnCMS.Security.UpdaterAuth` turns it into the
+  `KilnCMS.Security.Updater` actor). They live here, not in a domain of their own, because a new domain
   would have to be added to every overlay project's `:ash_domains` list.
 
   `KilnCMS.Security.IpBlocklist` and `KilnCMS.Security.Cidr` live in the same
@@ -133,6 +135,7 @@ defmodule KilnCMS.Security do
       define :get_upgrade_request_for_update, action: :for_update, args: [:id]
       define :list_timed_out_upgrade_requests, action: :timed_out
       define :expire_upgrade_request, action: :expire
+      define :release_upgrade_request, action: :release
       define :close_upgrade_request, action: :close
     end
 
@@ -142,6 +145,28 @@ defmodule KilnCMS.Security do
       define :list_upgrade_reports, action: :list
       define :get_upgrade_report, action: :read, get_by: [:id]
       define :report_upgrade, action: :report
+    end
+
+    # The updater's credential (ADR 0121): minted, listed and revoked by a
+    # platform admin. `KilnCMS.Security.UpdaterAuth` looks a presented one up
+    # and notes its use as `upgrades_system/0`.
+    resource KilnCMS.Security.UpdaterCredential do
+      define :mint_updater_credential, action: :mint
+      define :list_updater_credentials, action: :list
+      define :get_updater_credential, action: :read, get_by: [:id]
+      define :revoke_updater_credential, action: :revoke
+      # As `upgrades_system/0`.
+      define :live_updater_credential_by_token_hash,
+        action: :live_by_token_hash,
+        args: [:token_hash],
+        not_found_error?: false
+
+      define :live_updater_credential,
+        action: :live_by_id,
+        args: [:id],
+        not_found_error?: false
+
+      define :touch_updater_credential_last_used, action: :touch_last_used
     end
   end
 
@@ -175,8 +200,9 @@ defmodule KilnCMS.Security do
     do: KilnCMS.SystemActor.with_override(:security_alerts, actor, fun)
 
   @doc """
-  The actor upgrade requests (ADR 0121) are expired and closed as: a
-  `KilnCMS.SystemActor` labelled `:upgrades`. Separate from `system/0`, so
+  The actor upgrade requests (ADR 0121) are expired and closed as, and the
+  one a presented `KilnCMS.Security.UpdaterCredential` is looked up and
+  noted as used as: a `KilnCMS.SystemActor` labelled `:upgrades`. Separate from `system/0`, so
   the code that moves a request cannot record, rewrite or prune the log, and
   the log's writer cannot move a request. Honours `with_upgrades_actor/2`.
   """

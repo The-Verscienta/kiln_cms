@@ -10,11 +10,14 @@ defmodule KilnCMS.Security.Errors.UpgradeRequestRefused do
       ran out;
     * `:claimed`: it is claimed, so it can no longer be cancelled;
     * `:claimed_by_another`: it is claimed under another claim id, or by
-      another credential.
+      another credential;
+    * `:credential_not_live`: the credential claiming it was revoked or
+      expired by the time the claim held the request's lock.
   """
   use Splode.Error, fields: [:reason], class: :invalid
 
-  @type reason :: :already_open | :not_open | :claimed | :claimed_by_another
+  @type reason ::
+          :already_open | :not_open | :claimed | :claimed_by_another | :credential_not_live
 
   @impl true
   def message(%{reason: :already_open}), do: "an upgrade request is already open"
@@ -23,6 +26,9 @@ defmodule KilnCMS.Security.Errors.UpgradeRequestRefused do
 
   def message(%{reason: :claimed_by_another}),
     do: "the upgrade request is claimed under another claim"
+
+  def message(%{reason: :credential_not_live}),
+    do: "the credential claiming the upgrade request is no longer live"
 
   def message(_error), do: "the upgrade request refused the change"
 

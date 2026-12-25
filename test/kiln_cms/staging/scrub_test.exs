@@ -128,6 +128,23 @@ defmodule KilnCMS.Staging.ScrubTest do
       assert Repo.aggregate(KilnCMS.Analytics.SearchQuery, :count) == 0
     end
 
+    test "purges the updater's credentials (ADR 0121)" do
+      credential =
+        KilnCMS.Security.mint_updater_credential!(
+          %{name: "production host", expires_at: DateTime.add(DateTime.utc_now(), 86_400)},
+          actor: admin()
+        )
+
+      token = Ash.Resource.get_metadata(credential, :plaintext_token)
+      assert {:ok, _updater} = KilnCMS.Security.UpdaterAuth.authenticate(token, nil)
+
+      summary = Scrub.run([])
+
+      assert summary.updater_credentials_purged == 1
+      assert Repo.aggregate(KilnCMS.Security.UpdaterCredential, :count) == 0
+      assert KilnCMS.Security.UpdaterAuth.authenticate(token, nil) == :error
+    end
+
     test "de-activates webhook endpoints so a clone never fires at prod consumers" do
       admin = admin()
 

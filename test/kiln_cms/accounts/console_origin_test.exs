@@ -85,7 +85,8 @@ defmodule KilnCMS.Accounts.ConsoleOriginTest do
                {Accounts.Invitation, :revoke},
                {Backups.DestinationConfig, :destroy},
                {Backups.DestinationConfig, :reorder},
-               {KilnCMS.Security.UpgradeRequest, :cancel}
+               {KilnCMS.Security.UpgradeRequest, :cancel},
+               {KilnCMS.Security.UpdaterCredential, :revoke}
              ]
     end
 

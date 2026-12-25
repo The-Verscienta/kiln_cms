@@ -9885,7 +9885,7 @@ backups are. Work from the copy you kept outside Kiln
 
    ```text
    ==> Checking that none is left
-       checked: tokens=0 api_keys=0 invitations=0 migration=1 unheld_staff=0 held_passkeys=0 keeper=1
+       checked: tokens=0 api_keys=0 invitations=0 updater_credentials=0 upgrade_requests=0 migration=1 unheld_staff=0 held_passkeys=0 keeper=1
        held: 4 accounts
    ```
 
@@ -9964,8 +9964,10 @@ Partial-loss variants: single-table mishaps can restore selectively
 (`pg_restore --table=…` from the same `-Fc` dump into a scratch DB, then copy
 rows over); content-level mistakes usually don't need backups at all — prefer
 in-app version restore / trash first. Never copy rows of `tokens`,
-`api_keys` or `invitations` from a dump into a live database: they are the
-sessions, sign-in links, API keys and invitations of the moment the backup
+`api_keys`, `invitations`, `updater_credentials` or `upgrade_requests` from
+a dump into a live database: they are the
+sessions, sign-in links, API keys, invitations, updater credentials and
+upgrade requests of the moment the backup
 was taken. If any were copied, stop every Kiln server and run
 [`restore.sh end-access`](#end-the-access-in-a-database-restored-another-way)
 on that database.
@@ -10011,16 +10013,29 @@ accounts in a transaction of its own:
 | `tokens` | Every row whose purpose is not already `revocation` is marked `revocation`: browser sessions, API bearer tokens, remember-me cookies, password-reset, magic-link, confirmation and unlock links, the short-lived sign-in token, held two-factor sign-ins, and any purpose a plugin uses | Every row. Earlier revocations and the records of spent two-factor sign-ins are unchanged |
 | `api_keys` | Every key not yet revoked is revoked, at the time of the restore (UTC) | Every row, its hash, scope, expiry and rotation history; earlier revocations keep their time |
 | `invitations` | Every invitation still open, or expired less than an hour ago, gets an expiry a day in the past | Every row. Inviting the same address again sends a new link |
+| `updater_credentials` | Every credential of the updater ([ADR 0121](decisions/0121-a-running-kiln-only-asks-for-an-upgrade-and-an-updater-outside-it-verifies-the-signed-release-and-swaps-the-image.md)) not yet revoked is revoked, at the time of the restore (UTC), expired or not | Every row, its hash, networks and expiry; earlier revocations keep their time |
+| `upgrade_requests` | Every upgrade request that has not ended (pending or claimed, whether or not its time has run out) is marked `expired` | Every row, with its target version, claim and times; a request already cancelled, closed or expired stays as it ended. Upgrade reports are not touched |
 | `users` | Each staff account except the admin `RESTORE_KEEP_ADMIN` names is **held**: its password hash is replaced with `!kiln-restore-held:<UTC time>`, which no password matches | Every row. Role, temporary grants, audiences, authenticator app, recovery codes and every other column. An account already held in the backup keeps its hold and its time |
 | `passkeys` | Every passkey of a held account is deleted | Every other account's passkeys |
 
-The three access tables lose no row; the held accounts' passkeys are the
+The five access tables lose no row; the held accounts' passkeys are the
 only rows deleted. Only these tables in the `public` schema are touched; a
 table of the same name in another schema is not Kiln's and is left alone. A
-dump from before API keys, invitations or passkeys existed has no such
-table, and the script reports it as absent. If `public.tokens` is missing,
-the target is not a Kiln database: the other two are still ended, and the
-run fails. No table, column or extension is created.
+dump from before API keys, invitations, passkeys or one-button upgrades
+existed has no such table, and the script reports it as absent. If
+`public.tokens` is missing, the target is not a Kiln database: the other
+four are still ended, and the run fails. No table, column or extension is
+created.
+
+A restore ends every upgrade request that is not already cancelled, expired
+or closed.
+
+**Why the upgrade tables.** A credential revoked since the backup would work
+again, and a request cancelled since would be open again for the updater to
+claim, so both are ended like a key. After a restore, create a new
+credential for the updater and ask for the upgrade again if it is still
+wanted. No security event is written for these: the restored database's
+log is the backup's.
 
 **Who is held.** An account is staff, and so held, when any of these is
 true of it in the restored database:
@@ -10056,7 +10071,7 @@ What that means in the console is in
 
 A separate check then connects again and confirms that every table Kiln
 needs is there, that its first authentication migration is recorded, that
-nothing in the three access tables is still live, that no staff account but
+nothing in the five access tables is still live, that no staff account but
 the kept admin is unheld, that no held account has a passkey left, and that
 the kept admin is still exactly one usable admin. It prints only counts,
 never a row: not even the kept admin's email.
@@ -10268,7 +10283,9 @@ still closed:
    once it is approved.
 6. **API keys and invitations:** all of them are now revoked or expired.
    Issue new keys only after checking their owner and scope, and resend only
-   the invitations still wanted.
+   the invitations still wanted. The updater's credentials are revoked and
+   any open upgrade request is expired too: the updater needs a new
+   credential before it can be used again.
 7. **Plugins and overlays:** their own users, tokens, keys and jobs. The
    hold covers Kiln's own sign-in only.
 

@@ -219,6 +219,18 @@ defmodule KilnCMSWeb.Router do
     plug KilnCMSWeb.Plugs.RateLimit, :auth
   end
 
+  # The updater's own routes (ADR 0121), and nothing else's: the program
+  # outside the app that swaps the image presents a credential of its own
+  # (`Bearer kilnup_…`, `KilnCMS.Security.UpdaterCredential`). Never `:api`:
+  # `ApiKeyAuth` there answers 401 for a bearer it does not know. No session,
+  # no JWT, no API key, so nothing but that credential is read. On the `:auth`
+  # bucket, like the other routes that judge a credential themselves.
+  pipeline :updater do
+    plug :accepts, ["json"]
+    plug KilnCMSWeb.Plugs.RateLimit, :auth
+    plug KilnCMSWeb.Plugs.UpdaterAuth
+  end
+
   # MCP (Model Context Protocol) — LLM authoring clients (docs/mcp.md).
   # API-key-only, `required?: true`: unlike `:api` there is no anonymous or JWT
   # access here, a missing/invalid `Bearer kiln_…` key is a 401. What a key may
@@ -1089,6 +1101,20 @@ defmodule KilnCMSWeb.Router do
     pipe_through :api_auth
 
     post "/rotate", ApiKeyRotationController, :rotate
+  end
+
+  # The updater (ADR 0121): read and claim the open upgrade request, write a
+  # report. Deliberately NOT behind the admin allowlist: the updater runs on
+  # the host and calls the site's public address, and its credential has
+  # networks of its own (`allowed_cidrs`). `:no_store` first, so the 401 and
+  # the 429 carry it too. No cross-origin access: `KilnCMSWeb.Plugs.ApiCORS`
+  # leaves `/api/updater` alone.
+  scope "/api/updater", KilnCMSWeb do
+    pipe_through [:no_store, :updater]
+
+    get "/request", UpdaterController, :show
+    post "/request/claim", UpdaterController, :claim
+    post "/reports", UpdaterController, :report
   end
 
   # MCP server for LLM authoring clients (docs/mcp.md). The tool list comes

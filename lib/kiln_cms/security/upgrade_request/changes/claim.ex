@@ -17,9 +17,28 @@ defmodule KilnCMS.Security.UpgradeRequest.Changes.Claim do
 
   The credential comes from the actor (`KilnCMS.Security.Updater`), never
   from input. An actor without one is refused whatever the policy said.
+
+  ## The credential is judged again, under the lock
+
+  The plug admitted the credential before this transaction began, and an
+  admin may have revoked it since. So once the request's lock is held, the
+  credential is read again (`:live_by_id`, as
+  `KilnCMS.Security.upgrades_system/0`, on the database's clock), and a
+  credential that is no longer live claims nothing, a repeat of its own
+  earlier claim included: `:credential_not_live`. A read that is refused or
+  fails fails the claim.
+
+  With `KilnCMS.Security.UpdaterCredential`'s `:revoke`, which writes
+  `revoked_at` and then locks the row holding the slot in one transaction,
+  that leaves no order in which a revoked credential holds an open request.
+  If the claim has the request's lock first, it commits, and the revoke,
+  which waited for that lock, sees the claim and releases it. If the revoke
+  has it first, the claim waits, and its read here, a new statement after
+  the revoke committed, finds the credential revoked.
   """
   use Ash.Resource.Change
 
+  alias KilnCMS.Security
   alias KilnCMS.Security.Errors.UpgradeRequestRefused
   alias KilnCMS.Security.Updater
   alias KilnCMS.Security.UpgradeRequest
@@ -31,7 +50,7 @@ defmodule KilnCMS.Security.UpgradeRequest.Changes.Claim do
       now = Clock.now()
       claim_id = Ash.Changeset.get_argument(changeset, :claim_id)
 
-      case judge(request, claim_id, context.actor, now) do
+      case request |> judge(claim_id, context.actor, now) |> while_live(context.actor) do
         {:claim, credential_id} ->
           changeset
           |> Ash.Changeset.force_change_attribute(:state, :claimed)
@@ -50,6 +69,9 @@ defmodule KilnCMS.Security.UpgradeRequest.Changes.Claim do
 
         {:refuse, reason} ->
           Ash.Changeset.add_error(changeset, UpgradeRequestRefused.exception(reason: reason))
+
+        {:error, error} ->
+          Ash.Changeset.add_error(changeset, error)
       end
     end)
   end
@@ -65,6 +87,21 @@ defmodule KilnCMS.Security.UpgradeRequest.Changes.Claim do
   end
 
   defp judge(_request, _claim_id, _actor, _now), do: {:refuse, :not_open}
+
+  # A verdict that would hand the request to the credential, or answer it
+  # as its holder, stands only while the credential is live.
+  defp while_live({:refuse, _reason} = refusal, _actor), do: refusal
+
+  defp while_live(verdict, %Updater{credential_id: credential_id}) do
+    case Security.live_updater_credential(credential_id,
+           actor: Security.upgrades_system(),
+           authorize_with: :error
+         ) do
+      {:ok, %{id: ^credential_id}} -> verdict
+      {:ok, nil} -> {:refuse, :credential_not_live}
+      {:error, error} -> {:error, error}
+    end
+  end
 
   defp same_claim?(request, claim_id, credential_id),
     do: request.claim_id == claim_id and request.claimed_by_credential_id == credential_id

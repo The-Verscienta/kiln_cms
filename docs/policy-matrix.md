@@ -99,7 +99,8 @@ count that can't be told), `Accounts.Checks.PlatformAdmin` does not match:
   `revoke`; `User` and `OrgMembership` `revoke_temporary_role` and
   `expire_role_grant`; `InstanceSessions` `sign_out_everyone`;
   `OrgMembership` `destroy`; `Invitation` `revoke`; `DestinationConfig`
-  `destroy` and `reorder`; `Security.UpgradeRequest` `cancel`. A generic action that only reads operational
+  `destroy` and `reorder`; `Security.UpgradeRequest` `cancel`;
+  `Security.UpdaterCredential` `revoke`. A generic action that only reads operational
   state (`PluginHealthReport` `cached`, `Backups.Run` `check_download`) counts
   as a read, and `PluginHealthReport` `check`, the one entry of
   `ConsoleOrigin.power_neutral/0`, stays allowed (#3863);
@@ -310,7 +311,8 @@ everyone, the anonymous visitor included (published `:public` content, a
 | `Security.PlatformAlertSettings` | `read` **only** | `read`: `:security_alerts` | Which platform alert kinds a platform admin turned off (#2245; today only `api_key_rate_limited` can be). The alert delivery (`Changes.DeliverAlert`, as `Security.alerts_system/0`) reads the one tenant-less row with `authorize_with: :error`; a refused or failed read is logged and treated as every kind on, the direction that still alerts. Narrowed inside the read policy with `forbid_unless action(:read)`. `save` stays a platform admin's (`PlatformAdmin`); a site admin, the default site's included, can neither read nor write it. |
 | `Security.AlertDispatch` | `prune`, `undelivered_platform_notices`, `deliver_alert` **only** | `prune`, `undelivered_platform_notices`, `deliver_alert`: `:operator` | One security alert to deliver (#2245). `Security.AlertGate` claims a row in raw SQL inside the audit event's transaction, and the resource's AshOban triggers deliver it (`deliver_alert`, `deliver_summary`, `mark_failed` on exhausted attempts) under the AshOban interaction bypass. The scheduled prune deletes rows a day past their window; the actor is admitted so an operator or a test can run it by hand. The pre-rollback drain (#3509, `Security.PlatformNoticeDrain`, `KilnCMS.Release.drain_platform_notices/1`) reads `undelivered_platform_notices` with `authorize_with: :error` and runs `deliver_alert` on a row only while it is a `platform_notice`, not marked failed and less than a day old (the alert trigger's window): v1.13.0 cannot load such a row, so one left pending at a rollback is never sent. The delivery is the trigger's own action, locked and stamp-checked, so it never sends twice. No create action exists; the plain `read`, `deliver_summary`, `mark_failed` and `deliver_alert` on any other row are forbidden to everyone, admin included. |
 | `Security.CrawlerSighting` | `prune` **only** | `prune`: `:operator` | When the 404 guard first saw a crawler claim from a client outside the engine's published list (#2852), one row per client and engine for the instance, the client stored only as an HMAC under a key derived from `SECRET_KEY_BASE` (#3501, `Keys.ClientDigest`). `Security.CrawlerSightingStore` records and reads a sighting in raw SQL on the request path of an anonymous client, so no action serves that path. The scheduled prune deletes lapsed sightings; the actor is admitted so an operator or a test can run it by hand. `read` is forbidden to everyone, admin included. |
-| `Security.UpgradeRequest` | `slot_for_update`, `for_update`, `timed_out`, `expire`, `close` **only** | `slot_for_update`, `for_update`, `timed_out`, `expire`, `close`: `:upgrades` | One-button upgrades ([ADR 0121](decisions/0121-a-running-kiln-only-asks-for-an-upgrade-and-an-updater-outside-it-verifies-the-signed-release-and-swaps-the-image.md)): a platform admin's wish that the installation be upgraded. As `Security.upgrades_system/0`: a new request locks the row holding the one slot (`slot_for_update`) and expires it when its time ran out (`expire`), inside the request's transaction; `Security.UpgradeRequestSweepWorker` reads the rows past their time (`timed_out`) and expires them; a terminal `Security.UpgradeReport` locks the request it names (`for_update`) and closes it (`close`), inside the report's transaction. Every one of those reads passes `authorize_with: :error`, so a refused read refuses the request, fails the report or sweeps nothing, never "no open request". The actor is refused `read`, `list`, `open`, `request`, `cancel` and `claim`: asking and cancelling stay a platform admin's, so a person is on those events, and claiming stays the updater's. A separate subsystem from `:security`, so the code that moves a request cannot write, rewrite or prune the log. |
+| `Security.UpgradeRequest` | `slot_for_update`, `for_update`, `timed_out`, `expire`, `release`, `close` **only** | `slot_for_update`, `for_update`, `timed_out`, `expire`, `release`, `close`: `:upgrades` | One-button upgrades ([ADR 0121](decisions/0121-a-running-kiln-only-asks-for-an-upgrade-and-an-updater-outside-it-verifies-the-signed-release-and-swaps-the-image.md)): a platform admin's wish that the installation be upgraded. As `Security.upgrades_system/0`: a new request locks the row holding the one slot (`slot_for_update`) and expires it when its time ran out (`expire`), inside the request's transaction; `Security.UpgradeRequestSweepWorker` reads the rows past their time (`timed_out`) and expires them; a terminal `Security.UpgradeReport` locks the request it names (`for_update`) and closes it (`close`), inside the report's transaction. The first `revoke` of a `Security.UpdaterCredential` locks the slot's holder (`slot_for_update`) and, when that credential claimed it, ends it (`release`), inside the revoke's transaction. Every one of those reads passes `authorize_with: :error`, so a refused read refuses the request, fails the report or sweeps nothing, never "no open request". The actor is refused `read`, `list`, `open`, `request`, `cancel` and `claim`: asking and cancelling stay a platform admin's, so a person is on those events, and claiming stays the updater's. A separate subsystem from `:security`, so the code that moves a request cannot write, rewrite or prune the log. |
+| `Security.UpdaterCredential` | `live_by_token_hash`, `live_by_id`, `touch_last_used` **only** | `live_by_token_hash`, `live_by_id`, `touch_last_used`: `:upgrades` | The updater's credential ([ADR 0121](decisions/0121-a-running-kiln-only-asks-for-an-upgrade-and-an-updater-outside-it-verifies-the-signed-release-and-swaps-the-image.md)). `KilnCMS.Security.UpdaterAuth`, called by `KilnCMSWeb.Plugs.UpdaterAuth` on the three `/api/updater` routes, looks a presented token up by its hash (`live_by_token_hash`, which answers only a credential that is neither revoked nor expired on the database's clock, without its hash) and notes that it was used (`touch_last_used`, a filtered atomic update that writes at most once a minute per credential). Both run as `Security.upgrades_system/0`, because the caller has no actor yet: the lookup is what makes one. `Security.UpgradeRequest` `:claim` asks the same judgement by id (`live_by_id`) once it holds the request's lock, also as `Security.upgrades_system/0` and with `authorize_with: :error`: the updater actor may not read credentials, its own included. The lookup passes `authorize_with: :error`, so a refused read raises and the request fails instead of reading as an unknown token. `mint`, `revoke`, `read` and `list` are a signed-in platform admin's. |
 | `CMS.FeedSettings` | `read` **only** | `read`: `:feeds` | `KilnCMS.Feeds` resolves a site's syndication policy for anonymous feed readers (#1659). A refused read would be "no row", the operator config, cached for the TTL, which can turn full content on for a site that switched it off, so the read fails closed to `Feeds.unavailable/0`, uncached. Saving the row stays an admin act. Granted through `OrgSettings`' `system_actions:`. |
 | `CMS.SiteCompliance` | `read` **only** | `read`: `:compliance` | `Compliance.Settings` resolves a site's claim-checking rules and publish gate for the editor panel and the publish path (#1659). Fails closed to `Settings.unavailable/0`, uncached, for the same reason as `FeedSettings`. Saving the row stays an admin act. Granted through `OrgSettings`' `system_actions:`. |
 | `CMS.SiteAdminAllowlist` | `read`, `operator_override` **only** | `read`: `:admin_allowlist`, `:operator` · `operator_override`: `:operator` | The admin allowlist (#2248). The gates (`Security.AdminAllowlist`, on every console and sign-in request, LiveView join and collab connect) read a site's list as the `:admin_allowlist` actor and cache it; the read passes `authorize_with: :error`, so a refused read is an infrastructure failure that fails closed (503, uncached) rather than reading as "no list". The save's audit change reads the previous list as the same actor, in the transaction, and so does the check whether the save narrows the list and must wait for confirmation (#2494), with the row locked. `:operator` is `KilnCMS.Release.admin_allowlist/1`, the way back in when a list has locked the admins out: it lists, and runs `operator_override`, which can only add an entry to a list that is on or empty it, and records `admin_allowlist_overridden`. An org admin is refused `operator_override`; saving the list stays an admin act. Granted through `OrgSettings`' `system_actions:`. |
@@ -2046,7 +2048,7 @@ until it expires. Append-only for people, as `Security.Event` is. The page
 (`/editor/instance-security-log`) and its CSV re-check `platform_admin?`
 themselves. Not exposed over JSON:API, GraphQL or MCP.
 
-## One-button upgrades — `Security.UpgradeRequest`, `Security.UpgradeReport` (ADR 0121)
+## One-button upgrades — `Security.UpgradeRequest`, `Security.UpgradeReport`, `Security.UpdaterCredential` (ADR 0121)
 
 `Security.UpgradeRequest`:
 
@@ -2057,7 +2059,7 @@ themselves. Not exposed over JSON:API, GraphQL or MCP.
 | `request` | ✅¹ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | `cancel` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | `claim` | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| `slot_for_update`, `for_update`, `timed_out`, `expire`, `close` | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | `:upgrades` |
+| `slot_for_update`, `for_update`, `timed_out`, `expire`, `release`, `close` | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | `:upgrades` |
 
 `Security.UpgradeReport`:
 
@@ -2066,20 +2068,31 @@ themselves. Not exposed over JSON:API, GraphQL or MCP.
 | `read`, `list` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | `report` | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
+`Security.UpdaterCredential`:
+
+| Action | platform admin | updater | site admin (any site, default included) | editor | viewer | anonymous | System actor |
+|--------|:--------------:|:-------:|:---------------------------------------:|:------:|:------:|:---------:|:------------:|
+| `read`, `list` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| `mint` | ✅¹ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| `revoke` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| `live_by_token_hash`, `live_by_id`, `touch_last_used` | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | `:upgrades` |
+
 ¹ Not while the console shares an origin with several organizations' sites
 ([above](#platform-admin-power-while-the-console-shares-an-origin)). `cancel`
-is in `ConsoleOrigin.power_reducing/0` and stays allowed: it only takes a
-wish away.
+on a request and `revoke` on a credential are in
+`ConsoleOrigin.power_reducing/0` and stay allowed: one only takes a wish
+away, the other only ends a credential.
 
-Both are tenant-less and gated on the effective platform role
+All three are tenant-less and gated on the effective platform role
 (`Accounts.Checks.PlatformAdmin`, never `OrgAdmin`), so a site admin, the
 default site's included, reads and writes nothing.
 
 **No API key.** Every ✅ in the platform admin column is for a signed-in
 person. Each of those policies starts with
 `forbid_if AshAuthentication.Checks.UsingApiKey`, so a platform admin's key
-is refused `request`, `cancel`, `read`, `list` and `open` on a request and
-`read` and `list` on a report, whatever its access (`read`, `draft_write`
+is refused `request`, `cancel`, `read`, `list` and `open` on a request,
+`read` and `list` on a report, and `mint`, `revoke`, `read` and `list` on a
+credential, whatever its access (`read`, `draft_write`
 or `read_write`): a refused read answers nothing, or `Forbidden` under
 `authorize_with: :error`. Asking for an upgrade or withdrawing one is done
 in the console, so the event names a person who was there. The forbid does
@@ -2104,6 +2117,41 @@ and a claimed request is closed only by a terminal report from the
 credential that claimed it. Every change is recorded in the instance
 security log, in its own transaction; no read is. Neither resource has a
 destroy, a report has no update, and neither is on JSON:API, GraphQL or MCP.
+
+**The credential.** `Security.UpdaterCredential` is what the updater
+presents: a token that starts with `kilnup_`, stored only as a SHA-256 hash
+and returned once, by `mint`. It has a name, an expiry (required, in the
+future and at most 365 days away), and optionally up to 100 addresses or
+ranges it may be used from, validated as an API key's are. It belongs to no
+account and no site. No read returns the hash, to anyone: every read action
+deselects it. `revoke` is idempotent: a second revoke answers the row as it
+stood and records nothing. `mint` and the first `revoke` are recorded in the
+instance security log, in the action's transaction
+(`updater_credential_minted`, `updater_credential_revoked`).
+
+**A revoke releases the claim.** An admin cannot cancel a claimed request,
+so the first `revoke` of a credential also ends the open request that
+credential claimed: as `Security.upgrades_system/0`, in the revoke's
+transaction, it locks the row holding the slot (`slot_for_update`) and marks
+it `expired` (`release`, which records `upgrade_request_expired` with
+`reason: credential_revoked`), whether or not the claim's time has run out.
+A new request can be made at once. A pending request and one claimed by
+another credential are untouched, a second revoke releases nothing, and if
+the release is refused or fails the revoke does not commit.
+
+**A claim judges its credential again.** The plug admits a credential before
+the claim's transaction begins. Once `claim` holds the request's lock it
+reads the credential again (`live_by_id`, on the database's clock) and a
+credential revoked or expired since claims nothing, a repeat of its own
+earlier claim included (`UpgradeRequestRefused`, `credential_not_live`).
+`revoke` writes `revoked_at` and then locks the slot in one transaction, so
+whichever of the two takes the request's lock first, no revoked credential
+is left holding an open request
+(`test/kiln_cms/security/upgrade_request_race_test.exs`). No action
+changes a credential's name, networks or expiry, and none deletes one. The
+updater actor itself reaches no action of this resource: it cannot read,
+mint or revoke credentials, its own included. The three routes that accept
+the credential are in [api.md](api.md#updater-endpoints).
 
 ## Security alerts — `SiteSecurityAlerts`, `AlertDispatch` (#2245)
 

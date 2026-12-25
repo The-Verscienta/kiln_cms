@@ -131,6 +131,7 @@ defmodule KilnCMS.Staging.Scrub do
           backup_operation_holds_purged: non_neg_integer(),
           upgrade_requests_purged: non_neg_integer(),
           upgrade_reports_purged: non_neg_integer(),
+          updater_credentials_purged: non_neg_integer(),
           storage_markers_purged: non_neg_integer(),
           oban_jobs_purged: non_neg_integer(),
           admin_provisioned: String.t() | nil
@@ -208,6 +209,9 @@ defmodule KilnCMS.Staging.Scrub do
     # updater, if any; an open request copied over would be claimed by it.
     {:upgrade_requests_purged, KilnCMS.Security.UpgradeRequest},
     {:upgrade_reports_purged, KilnCMS.Security.UpgradeReport},
+    # Production's updater credentials: live secrets, as API keys are, and
+    # production's updater must not be able to ask a clone anything.
+    {:updater_credentials_purged, KilnCMS.Security.UpdaterCredential},
     # The security audit log (#2241) holds raw IPs, user agents and email
     # snapshots of the production sign-ins: personal data a clone must not carry.
     {:security_events_purged, KilnCMS.Security.Event},

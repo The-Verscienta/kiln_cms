@@ -9,6 +9,11 @@ defmodule KilnCMS.Security.UpgradeRequest.Changes.End do
       refused (`:claimed`): the updater may already be swapping the image.
     * `:expired`: from a pending or claimed request whose time ran out, and
       from no other.
+    * `:expired` with `release?: true`: from a claimed request whose
+      `claimed_by_credential_id` is the action's `credential_id` argument,
+      its time run out or not. That credential was revoked, so nothing may
+      act on its claim any more (`:release`). The changeset's context says
+      so (`:upgrade_request_released?`), for the event.
     * `:closed`: from an open pending request, or from an open claimed one
       whose `claimed_by_credential_id` is the action's `credential_id`
       argument. Another credential is refused (`:claimed_by_another`), and
@@ -36,14 +41,19 @@ defmodule KilnCMS.Security.UpgradeRequest.Changes.End do
   @impl true
   def change(changeset, opts, _context) do
     to = Keyword.fetch!(opts, :to)
+    release? = Keyword.get(opts, :release?, false) == true
+    how = if release?, do: :released, else: to
 
     Ash.Changeset.before_action(changeset, fn %{data: request} = changeset ->
       now = Clock.now()
 
-      case judge(to, request, changeset, now) do
+      case judge(how, request, changeset, now) do
         :ok ->
           changeset
-          |> Ash.Changeset.set_context(%{upgrade_request_was: Atom.to_string(request.state)})
+          |> Ash.Changeset.set_context(%{
+            upgrade_request_was: Atom.to_string(request.state),
+            upgrade_request_released?: release?
+          })
           |> Ash.Changeset.force_change_attribute(:state, to)
           |> stamp(to, now)
 
@@ -63,6 +73,16 @@ defmodule KilnCMS.Security.UpgradeRequest.Changes.End do
 
   defp judge(:expired, request, _changeset, now) do
     if UpgradeRequest.timed_out?(request, now), do: :ok, else: {:refuse, :not_open}
+  end
+
+  # Whatever its time: the claim's holder is gone.
+  defp judge(:released, request, changeset, _now) do
+    credential_id = Ash.Changeset.get_argument(changeset, :credential_id)
+
+    if request.state == :claimed and is_binary(credential_id) and
+         request.claimed_by_credential_id == credential_id,
+       do: :ok,
+       else: {:refuse, :not_open}
   end
 
   defp judge(:closed, request, changeset, now) do

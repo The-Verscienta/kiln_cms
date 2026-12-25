@@ -2,7 +2,8 @@ defmodule KilnCMS.Security.UpgradeRequestRaceTest do
   @moduledoc """
   Two sessions on the installation's one upgrade request at once (ADR 0121):
   the unique index decides between two admins pressing the button together,
-  and the row lock between a claim and a cancel. Each test makes them meet:
+  and the row lock between a claim and a cancel, and between a claim and
+  the revocation of the credential claiming. Each test makes them meet:
   one session stays in a transaction that has written but not committed, and
   the other is let go only after Postgres says it waits for it.
 
@@ -27,18 +28,25 @@ defmodule KilnCMS.Security.UpgradeRequestRaceTest do
 
   setup do
     admins = unboxed(fn -> {Upgrades.user(:admin), Upgrades.user(:admin)} end)
-    types = Enum.map(Upgrades.upgrade_types(), &Atom.to_string/1)
+    credential = unboxed(fn -> Upgrades.credential!(%{}, elem(admins, 0)) end)
+
+    types =
+      Enum.map(
+        Upgrades.upgrade_types() ++ [:updater_credential_minted, :updater_credential_revoked],
+        &Atom.to_string/1
+      )
 
     on_exit(fn ->
       unboxed(fn ->
         ids = admins |> Tuple.to_list() |> Enum.map(&Ecto.UUID.dump!(&1.id))
         Repo.delete_all(from(r in "upgrade_requests"))
+        Repo.delete_all(from(c in "updater_credentials"))
         Repo.delete_all(from(e in "instance_security_events", where: e.type in ^types))
         Repo.delete_all(from(u in "users", where: u.id in ^ids))
       end)
     end)
 
-    %{admins: admins}
+    %{admins: admins, credential: credential, updater: Upgrades.updater(credential.id)}
   end
 
   # `fun` in a transaction that stays open, its writes uncommitted, until
@@ -123,15 +131,14 @@ defmodule KilnCMS.Security.UpgradeRequestRaceTest do
     assert stored_states() == ["pending"]
   end
 
-  test "a cancel that meets a claim waits for it, and is then refused", %{admins: {one, _two}} do
+  test "a cancel that meets a claim waits for it, and is then refused",
+       %{admins: {one, _two}, updater: updater} do
     request =
       unboxed(fn -> Security.request_upgrade!(%{target_version: "1.18.2"}, actor: one) end)
 
     claim =
       hold_open!(fn ->
-        Security.claim_upgrade_request!(request, %{claim_id: Upgrades.claim_id()},
-          actor: Upgrades.updater()
-        )
+        Security.claim_upgrade_request!(request, %{claim_id: Upgrades.claim_id()}, actor: updater)
       end)
 
     cancel = blocked_by!(claim, fn -> Security.cancel_upgrade_request(request, actor: one) end)
@@ -143,7 +150,8 @@ defmodule KilnCMS.Security.UpgradeRequestRaceTest do
     assert stored_states() == ["claimed"]
   end
 
-  test "a claim that meets a cancel waits for it, and is then refused", %{admins: {one, _two}} do
+  test "a claim that meets a cancel waits for it, and is then refused",
+       %{admins: {one, _two}, updater: updater} do
     request =
       unboxed(fn -> Security.request_upgrade!(%{target_version: "1.18.2"}, actor: one) end)
 
@@ -151,9 +159,7 @@ defmodule KilnCMS.Security.UpgradeRequestRaceTest do
 
     claim =
       blocked_by!(cancel, fn ->
-        Security.claim_upgrade_request(request, %{claim_id: Upgrades.claim_id()},
-          actor: Upgrades.updater()
-        )
+        Security.claim_upgrade_request(request, %{claim_id: Upgrades.claim_id()}, actor: updater)
       end)
 
     assert %{state: :cancelled} = commit!(cancel)
@@ -161,5 +167,59 @@ defmodule KilnCMS.Security.UpgradeRequestRaceTest do
     assert {:error, error} = Task.await(claim, 20_000)
     assert UpgradeRequestRefused.reason(error) == :not_open
     assert stored_states() == ["cancelled"]
+  end
+
+  defp live_credentials do
+    unboxed(fn ->
+      Repo.all(from(c in "updater_credentials", where: is_nil(c.revoked_at), select: c.id))
+    end)
+  end
+
+  # The revoke has written `revoked_at` and holds the slot's lock; the claim
+  # waits for that lock, and reads the credential only once it has it.
+  test "a claim that meets the revocation of its credential waits, and claims nothing",
+       %{admins: {one, _two}, credential: credential, updater: updater} do
+    request =
+      unboxed(fn -> Security.request_upgrade!(%{target_version: "1.18.2"}, actor: one) end)
+
+    revoke = hold_open!(fn -> Security.revoke_updater_credential!(credential, actor: one) end)
+
+    claim =
+      blocked_by!(revoke, fn ->
+        Security.claim_upgrade_request(request, %{claim_id: Upgrades.claim_id()}, actor: updater)
+      end)
+
+    assert %{revoked_at: %DateTime{}} = commit!(revoke)
+
+    assert {:error, error} = Task.await(claim, 20_000)
+    assert UpgradeRequestRefused.reason(error) == :credential_not_live
+    assert stored_states() == ["pending"]
+    assert live_credentials() == []
+  end
+
+  # The claim holds the request's lock, uncommitted; the revoke has written
+  # `revoked_at` and waits for the slot. It then sees the claim and ends it.
+  test "a revocation that meets its credential's claim waits, and releases it",
+       %{admins: {one, _two}, credential: credential, updater: updater} do
+    request =
+      unboxed(fn -> Security.request_upgrade!(%{target_version: "1.18.2"}, actor: one) end)
+
+    claim =
+      hold_open!(fn ->
+        Security.claim_upgrade_request!(request, %{claim_id: Upgrades.claim_id()}, actor: updater)
+      end)
+
+    revoke =
+      blocked_by!(claim, fn -> Security.revoke_updater_credential(credential, actor: one) end)
+
+    assert %{state: :claimed} = commit!(claim)
+
+    assert {:ok, %{revoked_at: %DateTime{}}} = Task.await(revoke, 20_000)
+    assert stored_states() == ["expired"]
+    assert live_credentials() == []
+
+    # The slot is free at once.
+    assert %{state: :pending} =
+             unboxed(fn -> Security.request_upgrade!(%{target_version: "1.18.3"}, actor: one) end)
   end
 end
