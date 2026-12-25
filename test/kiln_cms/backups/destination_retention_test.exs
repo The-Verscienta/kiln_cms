@@ -2185,6 +2185,294 @@ defmodule KilnCMS.Backups.DestinationRetentionTest do
     end
   end
 
+  describe "run_on_destination/3 on an S3 bucket that keeps versions (#3918)" do
+    alias KilnCMS.Test.FakeS3
+
+    # The fake store stamps every object 2026-11-17: a pass well after it.
+    @later DateTime.to_unix(~U[2027-06-01 12:00:00Z])
+
+    setup %{key: key} do
+      config = %Config{
+        id: nil,
+        key: key,
+        kind: "s3",
+        settings: %{
+          "endpoint" => "https://s3.test",
+          "region" => "us-east-1",
+          "bucket" => "kiln-backups",
+          "prefix" => "site/a",
+          "path_style" => true
+        },
+        secrets: %{"access_key_id" => "AKIDTESTKEY123", "secret_access_key" => "s3-secret-test"}
+      }
+
+      %{config: config}
+    end
+
+    defp object(name), do: "site/a/db/" <> name
+
+    # Each unit sent twice, so every file has an older version; @c is the
+    # newest and stays.
+    defp seed_s3(store, key, stamps \\ [@a, @f, @b, @c]) do
+      for stamp <- stamps do
+        run!(stamp, [key])
+
+        for name <- dump_and_sidecar(stamp),
+            body <- ["first", "again"],
+            do: FakeS3.put_object(store, object(name), body)
+      end
+
+      :ok
+    end
+
+    defp status(stamp, key),
+      do: stored(stamp).artifacts |> hd() |> get_in([Access.key(:destinations), key, "status"])
+
+    defp left(store, stamp),
+      do: for(name <- dump_and_sidecar(stamp), do: length(FakeS3.versions(store, object(name))))
+
+    test "the versions of the units it deletes go with them; the units it keeps are untouched", %{
+      dir: dir,
+      config: config
+    } do
+      store = FakeS3.start(versioning: true)
+      seed_s3(store, config.key)
+
+      assert {:ok, result} = prune(dir, config, now: @later)
+
+      assert %{units: 3, store_kept: [], versions_remain: [], stopped: nil} = result
+      assert length(result.deleted) == 6
+
+      for stamp <- [@a, @f, @b] do
+        assert left(store, stamp) == [0, 0]
+        assert status(stamp, config.key) == "pruned"
+      end
+
+      assert left(store, @c) == [2, 2]
+      assert status(@c, config.key) == "ok"
+      assert FakeS3.count(store, :delete_object) == 0
+      refute Enum.any?(FakeS3.header_names(store), &String.contains?(&1, "bypass"))
+
+      # A second pass finds nothing old there.
+      assert {:ok, %{deleted: [], units: 0}} = prune(dir, config, now: @later)
+    end
+
+    test "a locked unit is kept, not deleted and not a failure; the pass goes on, and takes " <>
+           "it once the lock ends",
+         %{dir: dir, config: config} do
+      store = FakeS3.start(versioning: true)
+      seed_s3(store, config.key)
+      [dump, sidecar] = dump_and_sidecar(@f)
+      FakeS3.lock(store, object(dump))
+
+      assert {:ok, result} = prune(dir, config, now: @later)
+
+      assert %{units: 2, stopped: nil, versions_remain: []} = result
+
+      assert result.store_kept == [
+               %{stamp: @f, kind: :db, name: dump, reason: :locked_or_refused, removed: 0}
+             ]
+
+      # The locked file is whole and still listed; its sidecar was not
+      # touched; nothing of the unit is marked pruned; no marker was added.
+      assert left(store, @f) == [2, 2]
+      refute dump in result.deleted
+      refute sidecar in result.deleted
+      assert status(@f, config.key) == "ok"
+      assert FakeS3.count(store, :delete_object) == 0
+
+      # The units after it in the plan went all the same.
+      assert left(store, @a) == [0, 0]
+      assert left(store, @b) == [0, 0]
+
+      assert [line] = KilnCMS.Backups.Steps.store_lines("Bucket", result)
+      assert line =~ "left 1 old backup(s) the store would not delete: db #{@f}"
+      assert line =~ "Object Lock"
+      assert line =~ "were not counted as deleted"
+
+      assert KilnCMS.Backups.Steps.removed_text(result) ==
+               "removed 4 file(s) from 2 backup(s)"
+
+      FakeS3.unlock(store, object(dump))
+
+      assert {:ok, %{units: 1, store_kept: [], deleted: deleted}} =
+               prune(dir, config, now: @later)
+
+      assert Enum.sort(deleted) == Enum.sort([dump, sidecar])
+      assert left(store, @f) == [0, 0]
+      assert status(@f, config.key) == "pruned"
+    end
+
+    test "a unit kept part-way is counted in part, never as a whole backup", %{
+      dir: dir,
+      config: config
+    } do
+      store = FakeS3.start(versioning: true)
+      seed_s3(store, config.key, [@a, @c])
+      [dump, sidecar] = dump_and_sidecar(@a)
+      FakeS3.lock(store, object(sidecar))
+
+      assert {:ok, result} = prune(dir, config, now: @later)
+
+      assert %{units: 0, deleted: [^dump], stopped: nil} = result
+      assert [%{stamp: @a, name: ^sidecar, removed: 1}] = result.store_kept
+      assert left(store, @a) == [0, 2]
+
+      assert KilnCMS.Backups.Steps.removed_text(result) ==
+               "removed 1 file(s): 0 backup(s) in full, 1 in part"
+    end
+
+    test "a key that may not list versions: deleted as before, and the pass says versions remain",
+         %{dir: dir, config: config} do
+      store = FakeS3.start(versioning: true)
+      seed_s3(store, config.key)
+      FakeS3.inject(store, :list_versions, {:error, 403, "AccessDenied"}, times: :infinity)
+
+      assert {:ok, result} = prune(dir, config, now: @later)
+
+      assert %{units: 0, store_kept: [], stopped: nil} = result
+      assert length(result.deleted) == 6
+      assert Enum.map(result.versions_remain, & &1.stamp) == [@a, @f, @b]
+
+      # Asked once in the pass, then one DeleteObject per file, as before.
+      assert FakeS3.count(store, :list_versions) == 1
+      assert FakeS3.count(store, :delete_object) == 6
+      assert left(store, @a) == [3, 3]
+      assert status(@a, config.key) == "pruned"
+
+      assert [line] = KilnCMS.Backups.Steps.store_lines("Bucket", result)
+      assert line =~ "took 6 file(s) of 3 backup(s) out of the listing"
+      assert line =~ "s3:ListBucketVersions"
+      assert line =~ "lifecycle rule"
+    end
+
+    test "an unversioned bucket and that key see one refused listing and today's deletes", %{
+      dir: dir,
+      config: config
+    } do
+      store = FakeS3.start()
+      seed_s3(store, config.key)
+      FakeS3.inject(store, :list_versions, {:error, 403, "AccessDenied"}, times: :infinity)
+
+      assert {:ok, %{units: 3, store_kept: [], versions_remain: [], stopped: nil} = result} =
+               prune(dir, config, now: @later)
+
+      assert length(result.deleted) == 6
+      assert KilnCMS.Backups.Steps.store_lines("Bucket", result) == []
+
+      asked = store |> FakeS3.requests() |> Enum.map(&elem(&1, 0)) |> Enum.frequencies()
+      assert asked == %{list_objects: 2, list_versions: 1, delete_object: 6}
+    end
+
+    test "a store without the versions call is asked once in the pass, then pruned as before", %{
+      dir: dir,
+      config: config
+    } do
+      store = FakeS3.start()
+      seed_s3(store, config.key)
+      FakeS3.inject(store, :list_versions, {:error, 501, "NotImplemented"}, times: :infinity)
+
+      assert {:ok, %{units: 3, versions_remain: [], stopped: nil}} =
+               prune(dir, config, now: @later)
+
+      assert FakeS3.count(store, :list_versions) == 1
+      assert FakeS3.count(store, :delete_object) == 6
+    end
+
+    test "a key that may not delete: every unit kept, none deleted or marked, and no failure", %{
+      dir: dir,
+      config: config
+    } do
+      store = FakeS3.start()
+      seed_s3(store, config.key)
+      FakeS3.inject(store, :list_versions, {:error, 403, "AccessDenied"}, times: :infinity)
+      FakeS3.inject(store, :delete_object, {:error, 403, "AccessDenied"}, times: :infinity)
+
+      assert {:ok, result} = prune(dir, config, now: @later)
+
+      assert %{deleted: [], units: 0, stopped: nil, versions_remain: []} = result
+
+      assert Enum.map(result.store_kept, &{&1.stamp, &1.reason}) ==
+               Enum.map([@a, @f, @b], &{&1, :delete_refused})
+
+      for stamp <- [@a, @f, @b], do: assert(status(stamp, config.key) == "ok")
+      # One try per unit: its sidecar is not asked for after the dump stays.
+      assert FakeS3.count(store, :delete_object) == 3
+
+      assert [line] = KilnCMS.Backups.Steps.store_lines("Bucket", result)
+      assert line =~ "left 3 old backup(s) the store would not delete"
+      assert line =~ "s3:DeleteObject"
+    end
+
+    test "a key that may list versions but not delete them names the permission", %{
+      dir: dir,
+      config: config
+    } do
+      store = FakeS3.start()
+      seed_s3(store, config.key)
+      FakeS3.inject(store, :delete_version, {:error, 403, "AccessDenied"}, times: :infinity)
+
+      assert {:ok, %{deleted: [], units: 0, stopped: nil} = result} =
+               prune(dir, config, now: @later)
+
+      assert length(result.store_kept) == 3
+      assert FakeS3.count(store, :delete_object) == 0
+      assert [line] = KilnCMS.Backups.Steps.store_lines("Bucket", result)
+      assert line =~ "s3:DeleteObjectVersion"
+    end
+
+    test "a delete that fails for another reason stops the pass, as before", %{
+      dir: dir,
+      config: config
+    } do
+      store = FakeS3.start(versioning: true)
+      seed_s3(store, config.key)
+      FakeS3.inject(store, :delete_version, {:error, 500, "InternalError"}, times: :infinity)
+
+      assert {:ok, %{deleted: [], units: 0, store_kept: [], stopped: {:delete, name, reason}}} =
+               prune(dir, config, now: @later)
+
+      assert name == hd(dump_and_sidecar(@a))
+      assert reason =~ "HTTP 500"
+      assert left(store, @a) == [2, 2]
+      assert status(@a, config.key) == "ok"
+    end
+
+    test "a dry run names what the store kept as nothing, and asks for no version", %{
+      dir: dir,
+      config: config
+    } do
+      store = FakeS3.start(versioning: true)
+      seed_s3(store, config.key)
+
+      assert {:ok, %{deleted: [], units: 0, store_kept: [], versions_remain: [], plan: plan}} =
+               prune(dir, config, now: @later, dry_run: true)
+
+      assert length(plan.delete) == 3
+      assert FakeS3.count(store, :list_versions) == 0
+      assert left(store, @a) == [2, 2]
+    end
+
+    test "only Kiln's own S3 adapter may say a file was kept: from any other it is a failure", %{
+      dir: dir,
+      key: key
+    } do
+      run!(@a, [key])
+      run!(@b, [key])
+
+      config =
+        fake(key, %{
+          "entries" => listed(@a) ++ listed(@b),
+          "delete_mode" => "kept"
+        })
+
+      assert {:ok, %{deleted: [], units: 0, store_kept: [], stopped: {:delete, _name, reason}}} =
+               prune(dir, config)
+
+      assert reason =~ "kept"
+    end
+  end
+
   describe "the off-site step" do
     @describetag :pg_tools
 

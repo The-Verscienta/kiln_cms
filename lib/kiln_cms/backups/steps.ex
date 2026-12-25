@@ -2973,8 +2973,11 @@ defmodule KilnCMS.Backups.Steps do
         destination_pass(ctx, entry, result)
         {left, other_directory} = left_behind(entry, result)
 
+        store_kept_event(entry, result)
+
         rec
         |> log_pruned(label, result)
+        |> log_store_lines(label, result)
         |> log_not_sent_here(entry, left)
         |> log_other_directory(entry, other_directory)
         |> Recorder.put_run_destination(entry["key"], %{pruned: result.units})
@@ -3025,21 +3028,135 @@ defmodule KilnCMS.Backups.Steps do
 
   defp log_pruned(rec, _label, %{deleted: [], stopped: nil}), do: rec
 
-  defp log_pruned(rec, label, %{deleted: names, units: units, stopped: nil}),
-    do:
-      Recorder.log(rec, :info, "offsite", "Retention on #{label} " <> removed_text(names, units))
+  defp log_pruned(rec, label, %{stopped: nil} = result),
+    do: Recorder.log(rec, :info, "offsite", "Retention on #{label} " <> removed_text(result))
 
-  defp log_pruned(rec, label, %{deleted: names, units: units, stopped: reason}) do
+  defp log_pruned(rec, label, %{stopped: reason} = result) do
     message =
       "Retention on #{label} " <>
-        removed_text(names, units) <> ", then stopped: #{Retention.describe(reason)}"
+        removed_text(result) <> ", then stopped: #{Retention.describe(reason)}"
 
     Logger.error("Backup " <> message)
     Recorder.log(rec, :error, "offsite", message)
   end
 
-  defp removed_text(names, units),
-    do: "removed #{length(names)} file(s) from #{units} backup(s)"
+  # `units` are the backups that went whole. One the store kept part of, or
+  # whose older versions it still holds (#3918), is counted apart, so a pass
+  # never reads as "removed 1 file(s) from 0 backup(s)".
+  @doc false
+  @spec removed_text(map()) :: String.t()
+  def removed_text(%{deleted: names, units: units} = result) do
+    case part_units(result) do
+      0 -> "removed #{length(names)} file(s) from #{units} backup(s)"
+      part -> "removed #{length(names)} file(s): #{units} backup(s) in full, #{part} in part"
+    end
+  end
+
+  defp part_units(result) do
+    kept = for %{removed: removed} = unit <- store_kept(result), removed > 0, do: unit
+
+    (versions_remain(result) ++ kept)
+    |> Enum.map(&{&1.kind, &1.stamp})
+    |> Enum.uniq()
+    |> length()
+  end
+
+  defp store_kept(result), do: Map.get(result, :store_kept, [])
+  defp versions_remain(result), do: Map.get(result, :versions_remain, [])
+
+  defp log_store_lines(rec, label, result) do
+    label
+    |> store_lines(result)
+    |> Enum.reduce(rec, &Recorder.log(&2, :warn, "offsite", &1))
+  end
+
+  @doc false
+  # What an S3 destination itself held on to in a pass (#3918), as the run's
+  # log says it: first the files that left the listing while the bucket still
+  # holds versions of them, then, one line per cause, the units the store
+  # would not delete (a version under Object Lock, a key that may not
+  # delete). None is a failure and none raises a notice: the pass went on,
+  # and tries a kept unit again after the next backup. Said on every run it
+  # happens, so an admin sees what stays there and why. Public for the tests.
+  @spec store_lines(String.t() | nil, map()) :: [String.t()]
+  def store_lines(label, result) do
+    versions_remain_lines(label, versions_remain(result)) ++
+      (result
+       |> store_kept()
+       |> Enum.group_by(& &1.reason)
+       |> Enum.sort()
+       |> Enum.map(fn {reason, units} -> store_kept_line(label, reason, units) end))
+  end
+
+  defp store_kept_line(label, reason, units) do
+    shown = units |> Enum.map(&"#{&1.kind} #{&1.stamp}") |> Enum.uniq()
+    more = if length(shown) > 10, do: ", and #{length(shown) - 10} more", else: ""
+
+    "Retention on #{label} left #{length(shown)} old backup(s) the store would not delete: " <>
+      Enum.join(Enum.take(shown, 10), ", ") <> more <> ". " <> store_kept_text(reason)
+  end
+
+  @doc false
+  # Why the store kept a unit, and what removes it. Public for the tests.
+  @spec store_kept_text(atom()) :: String.t()
+  def store_kept_text(:locked_or_refused),
+    do:
+      "A version of each is locked (Object Lock), or the key may not delete versions " <>
+        "(s3:DeleteObjectVersion). They are still in the bucket and were not counted as " <>
+        "deleted; a locked version goes when its lock ends or by the bucket's lifecycle " <>
+        "rule, and Kiln tries again after the next backup"
+
+  def store_kept_text(:delete_refused),
+    do:
+      "The key may not delete there (s3:DeleteObject). They are still in the bucket and " <>
+        "were not counted as deleted; let a lifecycle rule on the bucket expire old backups " <>
+        "and turn this destination's retention off, or let the key delete"
+
+  def store_kept_text(:unlisted_version),
+    do:
+      "The store's list of versions doesn't show them, though they are there, so Kiln " <>
+        "can't tell what a delete would leave behind. They were left and not counted as " <>
+        "deleted; a lifecycle rule on the bucket removes them"
+
+  def store_kept_text(_other),
+    do: "They are still there and were not counted as deleted"
+
+  # A versioned bucket and a key that may not list versions: each delete
+  # only added a delete marker.
+  defp versions_remain_lines(_label, []), do: []
+
+  defp versions_remain_lines(label, units) do
+    files = units |> Enum.flat_map(& &1.files) |> length()
+
+    [
+      "Retention on #{label} took #{files} file(s) of #{length(units)} backup(s) out of " <>
+        "the listing, but the bucket still holds versions of them: it keeps versions, " <>
+        "and the key may not list them (s3:ListBucketVersions), or one was written " <>
+        "meanwhile. A lifecycle rule for noncurrent versions removes them; with " <>
+        "s3:ListBucketVersions and s3:DeleteObjectVersion Kiln removes them itself"
+    ]
+  end
+
+  # Counted, never a failure: `retention.stopped` and the notice are for a
+  # pass that broke off.
+  defp store_kept_event(entry, result) do
+    kept = store_kept(result)
+    remain = versions_remain(result)
+
+    if kept != [] or remain != [] do
+      :telemetry.execute(
+        [:kiln_cms, :backups, :retention, :store_kept],
+        %{count: length(kept), versions_remain: length(remain)},
+        %{
+          scope: :destination,
+          destination: entry["key"],
+          reasons: kept |> Enum.map(& &1.reason) |> Enum.uniq() |> Enum.sort()
+        }
+      )
+    end
+
+    :ok
+  end
 
   # Old enough to go, but not this backup directory's to delete: said on
   # every run, so an admin sharing a bucket sees what is piling up there.

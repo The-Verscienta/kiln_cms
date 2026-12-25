@@ -476,6 +476,13 @@ defmodule KilnCMSWeb.Telemetry do
           "Backup retention passes that stopped part-way through deleting, by scope " <>
             "(local / destination)"
       ),
+      sum("kiln_cms.backups.retention.store_kept.count",
+        tags: [:scope],
+        description:
+          "Old backups retention chose that an S3 destination would not delete (a version " <>
+            "under Object Lock, a key that may not delete), by scope. They stay in the " <>
+            "bucket and are tried again; not a failed pass (#3918)"
+      ),
       sum("kiln_cms.backups.hold.deleted_outside.count",
         tags: [:scope],
         description:

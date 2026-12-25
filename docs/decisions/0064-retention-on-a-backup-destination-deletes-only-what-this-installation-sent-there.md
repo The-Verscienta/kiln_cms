@@ -298,6 +298,71 @@ Of two adapters with one kind the first registered wins, so a missing list or
 nothing, since their destination's credentials could be another plugin's.
 After a crash they are still sent to, as before, but not pruned.
 
+## Added 2026-12-25: versions in a bucket, and a base path looked up once per pass (#3918, #3765)
+
+**A delete on a versioned bucket deleted nothing.** `DeleteObject` without
+a version id adds a delete marker; every version stays and is billed. The
+owner decided Kiln removes the versions of what it prunes. The rule above
+still decides *what* is pruned. This section is only about *how* one file
+of a chosen unit is removed from an S3 destination
+(`KilnCMS.Backups.Destination.S3.Versions`):
+
+- **Exact keys only.** Versions are listed with the file's key as the
+  prefix, and only entries whose key equals it are taken. Nothing is ever
+  deleted by prefix, and no file retention did not choose is touched.
+- **Older versions and delete markers first, the current version last, each
+  by its version id.** A delete without a version id is never sent once
+  versions were listed, so a refused delete can't leave a marker that hides
+  a backup the bucket still holds.
+- **A store that refuses keeps the unit, and that is not a failure.** A
+  locked version, a key without `s3:DeleteObjectVersion` or without
+  `s3:DeleteObject`: the unit is not recorded as pruned, the pass goes on,
+  the next pass tries again, and the run's log names the unit and the
+  reason. No failure notice is raised, since a no-delete key and a locked
+  bucket are set up on purpose.
+- **No governance bypass, ever.** Kiln sends no
+  `x-amz-bypass-governance-retention` header, and the guide never tells
+  the reader to grant `s3:BypassGovernanceRetention`. A lock the server's
+  key can lift is no protection against a server that was taken over.
+- **A key that may not list versions gets today's delete.** If the store's
+  answer then shows a delete marker or a version id, the unit is logged as
+  "versions remain" and not counted as fully pruned. A store without the
+  versions call (`NotImplemented`, `MethodNotAllowed`) is asked once per
+  pass and not retried.
+- **When in doubt, keep.** A truncated listing with no marker to continue
+  from, a listing that never ends, or a file that exists while its version
+  list is empty: nothing is deleted.
+- **Not gone back for:** versions left behind markers by earlier releases,
+  and the Test's probe versions. A lifecycle rule for noncurrent versions
+  is documented for both.
+
+The result is richer than `:ok`, and only the core S3 adapter may give it:
+the plugin SDK's `delete/2` is unchanged, and any other adapter answering
+that way is treated as a failed delete.
+
+Two key policies are documented, and they are opposites: one adds
+`s3:ListBucketVersions` and `s3:DeleteObjectVersion`, and says that
+without Object Lock a stolen key can then destroy every version; the other
+grants no delete at all and leaves retention to a lifecycle rule. Neither
+has been run against a real bucket yet (#3089), and the guide says so.
+
+**An SFTP base path with non-ASCII folders was resolved again for every
+call (#3765).** The server's spelling of each folder (NFC or NFD) is now
+looked up once per retention pass and remembered for that pass only
+(`KilnCMS.Backups.Destination.Pass`), in memory, never stored. The memory
+may save lookups and nothing else:
+
+- a remembered spelling is used only if it is a spelling of the configured
+  path;
+- an error under it is followed by one check that the base is still there;
+  if it is not, the path is looked up once more and the call retried;
+- "the file is already gone" under a remembered spelling is believed only
+  after the path was looked up again and is the same. A folder renamed
+  during a pass therefore never reads as "nothing to prune", and a stale
+  spelling never deletes anywhere else.
+
+WebDAV still resolves per call.
+
 ## When to revisit
 
 - If pruning `BACKUP_RCLONE_REMOTE` should apply to cron-made backups too,

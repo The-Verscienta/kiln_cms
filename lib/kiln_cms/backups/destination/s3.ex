@@ -34,13 +34,19 @@ defmodule KilnCMS.Backups.Destination.S3 do
   `s3:ListBucket`, `s3:AbortMultipartUpload` and `s3:ListMultipartUploadParts`
   on the bucket and prefix. Without `s3:ListBucket` a missing object answers
   `403` rather than `404`, which reads as refused access.
+
+  Retention deletes through `delete/3`, the core's own, which in a versioned
+  bucket removes the versions of the files it deletes
+  (`KilnCMS.Backups.Destination.S3.Versions`, #3918). That takes
+  `s3:ListBucketVersions` and `s3:DeleteObjectVersion` as well; a key
+  without them deletes as before, and the pass says that versions remain.
   """
 
   use Kiln.BackupDestination
 
   alias Kiln.BackupDestination.Config
   alias KilnCMS.Backups.Destination.RemotePath
-  alias KilnCMS.Backups.Destination.S3.{Client, Endpoint, Errors, Multipart, Xml}
+  alias KilnCMS.Backups.Destination.S3.{Client, Endpoint, Errors, Multipart, Versions, Xml}
   alias KilnCMS.Backups.Destination.S3.Errors.Error
 
   @subdirs ["db", "media"]
@@ -156,6 +162,38 @@ defmodule KilnCMS.Backups.Destination.S3 do
          {:ok, client} <- client(config, []) do
       client
       |> delete_key(Endpoint.object_key(client.endpoint, subdir, name))
+      |> reason()
+    end
+  end
+
+  @doc """
+  `delete/2` for a retention pass (#3918), the core's own: a plugin's
+  adapter has no such function, and `delete/2` is unchanged. In a versioned
+  bucket it deletes the file's versions and delete markers too
+  (`KilnCMS.Backups.Destination.S3.Versions`), and it says what the store
+  held on to instead of calling it deleted:
+
+    * `:ok` — the file and every version of it are gone;
+    * `{:ok, :versions_remain}` — the file left the listing, and the bucket
+      still holds versions of it;
+    * `{:ok, {:kept, reason}}` — the store would not delete it (a version
+      under Object Lock, a key that may not delete); it is still listed;
+    * `{:error, reason}` — the call failed.
+
+  Options: `:pass` (`KilnCMS.Backups.Destination.Pass`), which remembers
+  for the pass that the store or the key has no versions listing;
+  `:deadline`, which no retry runs past.
+  """
+  @spec delete(Config.t(), %{subdir: String.t(), name: String.t()}, keyword()) ::
+          :ok
+          | {:ok, :versions_remain}
+          | {:ok, {:kept, Versions.kept()}}
+          | {:error, term()}
+  def delete(config, %{subdir: subdir, name: name}, opts) when is_list(opts) do
+    with :ok <- safe_ref(subdir, name),
+         {:ok, client} <- client(config, opts) do
+      client
+      |> Versions.prune(Endpoint.object_key(client.endpoint, subdir, name), opts[:pass])
       |> reason()
     end
   end

@@ -2438,7 +2438,7 @@ defmodule KilnCMS.Backups.Retention do
   defp list_args(%Config{kind: "sftp"}, opts), do: [[pass: opts[:pass]]]
   defp list_args(_config, _opts), do: []
 
-  defp delete_args(%Config{kind: kind}, ref, deadline, pass) when kind in ["sftp"],
+  defp delete_args(%Config{kind: kind}, ref, deadline, pass) when kind in ["sftp", "s3"],
     do: [ref, [pass: pass, deadline: deadline]]
 
   defp delete_args(_config, ref, _deadline, _pass), do: [ref]
