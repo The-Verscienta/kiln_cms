@@ -16,11 +16,23 @@ defmodule KilnCMS.Forms.Availability do
   until a submission is refused, and only the submission decides it, under a
   lock (`KilnCMS.CMS.Changes.EnforceFormEntryLimits`). The visitor then reads
   the same closed message.
+
+  ## A form that needs a file it can't take (#2263)
+
+  A form with a **required** file field is closed while its site can't take
+  files (`KilnCMS.Forms.Uploads.available?/1`: no malware scanner, no private
+  storage, or no tool to clean a PDF): `uploads_status/1`, reason
+  `:uploads_off`. It is not part of `status/2`, which stays a function of the
+  form and the clock and is asked about forms whose fields are not loaded.
+  A page asks it when it renders, and a page from the cache may be out of
+  date either way, so the submission asks again and is what decides.
   """
   use Gettext, backend: KilnCMSWeb.Gettext
 
+  alias KilnCMS.Forms.Uploads
+
   @typedoc "Why a form is closed."
-  @type reason :: :inactive | :not_open_yet | :ended | :full
+  @type reason :: :inactive | :not_open_yet | :ended | :full | :uploads_off
 
   @doc """
   `:open`, or `{:closed, reason}` from `form`'s `active` flag and schedule at
@@ -54,6 +66,27 @@ defmodule KilnCMS.Forms.Availability do
     end
   end
 
+  @doc """
+  `{:closed, :uploads_off}` when `form` (fields loaded) has a required file
+  field and its site can't take files now, else `:open`. See the moduledoc.
+  """
+  @spec uploads_status(map()) :: :open | {:closed, :uploads_off}
+  def uploads_status(form) do
+    if Uploads.required_file_field?(form) and not Uploads.available?(Map.get(form, :org_id)),
+      do: {:closed, :uploads_off},
+      else: :open
+  end
+
+  @doc """
+  `status/2`, then `uploads_status/1`: every reason a page can know `form`
+  (fields loaded) is closed for.
+  """
+  @spec render_status(map(), DateTime.t()) ::
+          :open | {:closed, :inactive | :not_open_yet | :ended | :uploads_off}
+  def render_status(form, now \\ DateTime.utc_now()) do
+    with :open <- status(form, now), do: uploads_status(form)
+  end
+
   @doc "Whether `form` has a schedule at all, so its open state can change with the clock."
   @spec scheduled?(map()) :: boolean()
   def scheduled?(form),
@@ -72,10 +105,17 @@ defmodule KilnCMS.Forms.Availability do
 
   @doc """
   What a visitor reads while `form` is closed: its `closed_message`, or a
-  translated default that fits `reason`.
+  translated default that fits `reason`. A form closed because it can't take
+  files (`:uploads_off`) always reads the default.
   """
   @spec closed_text(map(), reason() | nil) :: String.t()
-  def closed_text(form, reason \\ nil) do
+  def closed_text(form, reason \\ nil)
+
+  # Never the form's own message: an admin wrote that for a form they closed,
+  # and this one is closed by the server it runs on.
+  def closed_text(_form, :uploads_off), do: default_text(:uploads_off)
+
+  def closed_text(form, reason) do
     case Map.get(form, :closed_message) do
       message when is_binary(message) and message != "" -> message
       _none -> default_text(reason)
@@ -84,10 +124,15 @@ defmodule KilnCMS.Forms.Availability do
 
   defp default_text(:not_open_yet), do: gettext("This form isn't open yet.")
   defp default_text(:full), do: gettext("This form has received all the entries it can take.")
+
+  defp default_text(:uploads_off),
+    do: gettext("This form can't take files right now, so it is closed. Try again later.")
+
   defp default_text(_reason), do: gettext("This form is no longer accepting submissions.")
 
   @doc "`reason` as the JSON API spells it."
   @spec reason_text(reason()) :: String.t()
-  def reason_text(reason) when reason in [:inactive, :not_open_yet, :ended, :full],
-    do: Atom.to_string(reason)
+  def reason_text(reason)
+      when reason in [:inactive, :not_open_yet, :ended, :full, :uploads_off],
+      do: Atom.to_string(reason)
 end

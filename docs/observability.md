@@ -472,8 +472,10 @@ the `result="error"` share.
 ## Malware scans
 
 Every `KilnCMS.AntiVirus.scan/1` (#2263) emits one event,
-`[:kiln_cms, :antivirus, :scan]`. Nothing in Kiln scans files yet, so today
-there are none. The event never carries a file name or a signature's name.
+`[:kiln_cms, :antivirus, :scan]`. The files visitors send with a public form
+are what is scanned ([Take a file on a form](forms.md#take-a-file-on-a-form)):
+a PDF or an image twice, as it arrived and as it is stored, and an Office
+file once. The event never carries a file name or a signature's name.
 
 - **Measurement:** `:duration` (native units), waiting for a free slot included.
 - `:result` -- `:clean`, `:infected`, or `:error` (the file could not be
@@ -489,6 +491,39 @@ The metrics `kiln_cms.antivirus.scan.count` (tags `result`, `reason`) and
 [`KilnCMSWeb.Telemetry.metrics/0`](../lib/kiln_cms_web/telemetry.ex). Every
 infected file and every failed scan also logs a warning starting "Antivirus:",
 an infected one with the signature's name.
+
+## Form file uploads
+
+Each file a visitor sends with a form (#2263) emits one event when it has
+been checked, `[:kiln_cms, :forms, :upload]`, from
+`KilnCMS.Forms.Uploads`. It says how the file ended and nothing else: no
+file name, size, form or site.
+
+- **Measurement:** `count`, always `1`.
+- `:result` -- one of:
+
+| `result` | The file |
+| --- | --- |
+| `:accepted` | passed every check and the scan, and goes on to be stored |
+| `:infected` | was refused by the scanner |
+| `:not_scanned` | could not be scanned: the scanner didn't answer, was busy or isn't set up. Compare with `reason` on the scan event above |
+| `:unreadable` | could not have its metadata removed (a damaged file, mostly) |
+| `:strip_unavailable` | is a PDF, and the server has no usable `qpdf` |
+| `:macros` | is an Office file with macros |
+| `:encrypted`, `:restricted` | is protected by a password, or a PDF that limits its use |
+| `:unsupported_type`, `:empty`, `:too_large` | is no accepted type, has no bytes or is over the size limit. Rare here: these are normally refused earlier, before the event |
+| `:not_stored` | passed, and the store then refused it. Emitted after the file's `:accepted` |
+
+A file refused before anything reads it emits nothing: one that is too
+large, empty or of no accepted type by its first bytes, one on a submission
+whose other fields or human check failed, and one over a byte budget
+([File limits](forms.md#file-limits)). So the event counts scanner and
+storage work, not attempts.
+
+It is exported as the counter `kiln_cms.forms.upload.count`, tagged by
+`result`. Worth an alert: a rising share of `:not_scanned` (the
+scanner is down, so every file is refused) and any `:not_stored`, which
+also logs a warning that names the form's id and never the file.
 
 ## Human verification
 

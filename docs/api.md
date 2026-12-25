@@ -2395,14 +2395,39 @@ Optional attributes:
 
 **Schema.** `GET /api/forms/:slug` returns each field as `name`, `label`,
 `type`, `required`, `options`, `help_text`, `placeholder`, `default_value`,
-`width`, `min`, `max`, `step` and `condition`. `type` is one of `string`, `text`, `email`,
-`integer`, `boolean`, `date`, `select`, `radio`, `checkboxes`, `phone`, `url`,
-`hidden`, `number`, `rating`; treat a type you do not know as `text`, since the
-list only grows. `options` is filled for `select`, `radio` and `checkboxes`
+`width`, `min`, `max`, `step`, `condition`, `supported`, `accept` and
+`max_bytes`. `type` is one of `string`, `text`, `email`,
+`integer`, `boolean`, `date`, `time`, `datetime`, `select`, `radio`,
+`checkboxes`, `phone`, `url`, `hidden`, `number`, `rating`, `file`; treat a
+type you do not know as `text`, since the list only grows. `options` is filled for `select`, `radio` and `checkboxes`
 (`[]` otherwise). `min`/`max`/`step` are `null` except on `number` (the bounds
 and step the admin set, each possibly `null`) and `rating` (`min` is `1`,
 `max` the star count, `5` when unset). The keys are additive: older clients
 ignore them. Each type's accepted input is in [forms.md](forms.md#field-types).
+
+**File fields** (#2263). A `file` field is a file upload, which this API
+does not take: files go through Kiln's own HTML form only. The schema lists
+the field so a front end can show that it exists:
+
+```json
+{
+  "name": "cv",
+  "label": "Your CV",
+  "type": "file",
+  "required": false,
+  "supported": false,
+  "accept": ".docx,.gif,.jpeg,.jpg,.pdf,.png,.pptx,.webp,.xlsx",
+  "max_bytes": 5000000
+}
+```
+
+`supported` is `false` for a `file` field and `true` for every other;
+`accept` (an `<input accept>` value) and `max_bytes` (the largest file, in
+bytes) are `null` except on a `file` field. All three are additive: an older
+server sends none of them. Leave an unsupported field out of what you
+submit. When one is `required`, the form can't be submitted through the API
+at all (below): link to the form's own page, `/forms/:slug`, or embed it.
+See [Take a file on a form](forms.md#take-a-file-on-a-form).
 
 **Whether the form takes submissions** (#2264). Four more top-level keys,
 additive like the rest:
@@ -2410,7 +2435,8 @@ additive like the rest:
 - `accepting`: `true` while the form takes submissions by its open/close
   schedule and its active flag. A form that holds its maximum number of
   entries still reads `true`: Kiln counts entries only when a submission
-  arrives, and refuses that one.
+  arrives, and refuses that one. A form with a required file field reads
+  `false` while its site can't take files (#2263).
 - `closed_message`: the text to show in place of the fields while
   `accepting` is `false` (the form's own message, or Kiln's default), and
   `null` while it is `true`.
@@ -2500,6 +2526,26 @@ An email address that has already sent the form as often as its
 per-address limit allows is refused on its email field:
 `{"ok": false, "errors": {"email": "has already been used to send this form"}}`
 ([Limit how many entries a form takes](forms.md#limit-how-many-entries-a-form-takes)).
+
+**A form that needs a file** (#2263). `POST /api/forms/:slug` takes no file,
+whatever the body's content type. A form with a `required` file field that
+is open by its schedule answers `422`, whatever was sent:
+
+```json
+{
+  "ok": false,
+  "code": "file_upload_unsupported",
+  "errors": {"form": "has a required file upload, which can't be sent through the API"}
+}
+```
+
+A form whose file fields are all optional is taken without them. A value
+sent under such a field's name is refused on that field, so nobody believes
+a file arrived: `{"ok": false, "errors": {"cv": "can't be sent through the
+API"}}` for a file in a multipart body, and `"must be a file"` for text.
+While the site can't take files at all, the schema of a form with a required
+file field reads `"accepting": false`; a submission to it answers the same
+`file_upload_unsupported`.
 
 **A closed form** (#2264), one before its opening time, from its closing
 time, full, or inactive with a closed message, answers `422`:
@@ -3659,6 +3705,19 @@ Over the limit returns **429** with a `retry-after` header.
 | `media_transform` | `GET /media/:id/t/:ops` (every request) | 1,200 requests / minute |
 | `media_render` | `GET /media/:id/t/:ops` that misses the derivative cache (each is a render) | 120 renders / minute |
 | `media_upload` | `/api/media/*` (uploads, URL imports, direct-upload begin/complete) — charged **on top of** `api` | 60 requests / minute |
+| `form` | `POST /forms/:slug` and `POST /api/forms/:slug` (form submissions); newsletter sign-up shares it | 20 requests / minute |
+
+Two more budgets count **bytes**, not requests, and answer no 429: the files
+sent with form submissions (#2263). Over one, the HTML form comes back with
+"Too many files were sent recently. Try again in a few minutes." Both are
+counted on each node, so a cluster admits that much per node.
+
+| Bucket | Counts | Limit |
+|--------|--------|-------|
+| `form_upload_bytes` | bytes of files sent with form submissions, per client IP, across all forms | 40 MB / minute |
+| `form_upload_form_bytes` | bytes of files sent to one form, whoever sends them | 2 GB / 10 minutes |
+
+See [File limits](forms.md#file-limits).
 
 ### Serving a public read-only API
 

@@ -92,8 +92,8 @@ end
 
 # ## Malware scanner (ClamAV, part of #2263)
 #
-# Off unless one of CLAMAV_HOST and CLAMAV_SOCKET is set, and nothing uses it
-# until forms can take file uploads. Both set is refused rather than resolved:
+# Off unless one of CLAMAV_HOST and CLAMAV_SOCKET is set. Forms take no file
+# without it (`KilnCMS.Forms.Uploads`). Both set is refused rather than resolved:
 # picking one would leave an operator believing the other is in use. A refused
 # configuration leaves scanning off (every scan answers an error, so every file
 # is refused), warns at boot, and shows in the `core.antivirus` posture check;

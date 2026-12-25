@@ -1290,6 +1290,17 @@ six settings of a custom field, `FieldDefinition.width`, `format`,
 `on_target_delete`, `schema_org_property`, `localization` and
 `default_source` (#3890, below).
 
+**Readable is not the same as honoured.** `KnownAtom` keeps the older release
+reading the row; it can't make it do what the new value means. Say in the
+upgrade note what the older node does with it. `FormField.field_type` is the
+example: `page_break` (#2266) and `file` (#2263) were each added without a
+migration, and a node on an older release skips a field of a type it doesn't
+know. For a `file` field that means a page it draws has no file input and a
+submission it takes stores no file, even when the field is required. So the
+note for such a value reads: add file fields only once every node runs the
+new release, and switch off the forms that need a file before rolling back
+([Before you upgrade or roll back file fields](forms.md#before-you-upgrade-or-roll-back-file-fields)).
+
 **A setting whose value readers branch on** needs one documented fallback, and
 one function that answers it. A reader that tests for the value it leaves out
 (`format != :plain`, `not is_nil(default_source)`) takes an `UnknownAtom` for

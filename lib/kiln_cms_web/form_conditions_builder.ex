@@ -89,10 +89,23 @@ defmodule KilnCMSWeb.FormConditionsBuilder do
   def blank_row(targets) do
     case targets do
       [target | _rest] ->
-        %{"field" => target.name, "op" => "eq", "value" => default_value(target)}
+        %{
+          "field" => target.name,
+          "op" => default_op(target.field_type),
+          "value" => default_value(target)
+        }
 
       [] ->
         %{"field" => "", "op" => "eq", "value" => ""}
+    end
+  end
+
+  # "eq", or the first operator a field that can't take it can: a file
+  # upload (#2263) is only ever tested for a file being there.
+  defp default_op(type) do
+    case ops_for(type) do
+      [] -> "eq"
+      ops -> if "eq" in ops, do: "eq", else: "not_empty"
     end
   end
 
@@ -118,7 +131,7 @@ defmodule KilnCMSWeb.FormConditionsBuilder do
   @doc """
   Take the posted `condition` params into `state`. A row whose field changed
   gets a value that field can take, and an operator it can't use falls back
-  to "eq".
+  to "eq", or to "not_empty" for a field that can't take "eq" (a file upload).
   """
   @spec apply_params(t(), map() | nil, [map()]) :: t()
   def apply_params(state, %{} = params, targets) do
@@ -155,7 +168,7 @@ defmodule KilnCMSWeb.FormConditionsBuilder do
     target = Enum.find(targets, &(&1.name == field))
     type = target && target.field_type
     op = to_string(posted["op"] || "eq")
-    op = if op in ops_for(type), do: op, else: "eq"
+    op = if op in ops_for(type), do: op, else: default_op(type)
 
     value =
       if before && before["field"] != field && target,

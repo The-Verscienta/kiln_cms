@@ -642,8 +642,12 @@ defmodule KilnClient do
   `"rating"`). `"type"` is one of `"string"`, `"text"`, `"email"`,
   `"integer"`, `"boolean"`, `"date"`, `"time"` (`"14:30"`), `"datetime"`
   (`"2026-12-01T14:30"`), `"select"`, `"radio"`, `"checkboxes"`,
-  `"phone"`, `"url"`, `"hidden"`, `"number"` and `"rating"`; the list only
-  grows, so treat a type you do not know as `"text"`. Newer servers add
+  `"phone"`, `"url"`, `"hidden"`, `"number"`, `"rating"` and `"file"`; the
+  list only grows, so treat a type you do not know as `"text"`. A `"file"`
+  field is a file upload, which the API does not take: newer servers mark it
+  `"supported" => false` (with `"accept"`, its file extensions, and
+  `"max_bytes"`), `submit_form/3` refuses a value sent for it, and a form
+  with a required one can't be submitted through the API. Newer servers add
   `"challenge"`: `nil`, or the form's
   human-verification check (`"provider"`, `"site_key"`, `"script_url"`,
   `"global"`, `"onload_param"`, `"render_options"`, `"action"`,

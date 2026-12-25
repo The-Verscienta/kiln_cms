@@ -30,7 +30,10 @@ defmodule KilnCMS.CMS.FormField do
   # input: it splits the form into steps, its `label` the step's title and
   # its `help_text` the step's description. Every reader of a form's input
   # fields skips it (`KilnCMS.Forms.Logic.input_fields/1`); a release without
-  # it loads it as an `UnknownAtom` and shows the form on one page.
+  # it loads it as an `UnknownAtom` and shows the form on one page. `:file`
+  # (#2263) takes one uploaded file (`KilnCMS.Forms.Uploads`): the entry's
+  # `data` holds its name, and a `KilnCMS.CMS.FormFile` row its bytes. A
+  # release without it skips the field, and so stores no file.
   @field_types [
     :string,
     :text,
@@ -48,6 +51,7 @@ defmodule KilnCMS.CMS.FormField do
     :hidden,
     :number,
     :rating,
+    :file,
     :page_break
   ]
 

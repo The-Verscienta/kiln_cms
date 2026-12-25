@@ -3,8 +3,8 @@ defmodule KilnCMS.Forms.Files do
   Files a visitor attaches to a form entry: checking one, storing it, and
   letting go of it (part of #2263). The row is `KilnCMS.CMS.FormFile`.
 
-  **Nothing calls `accept/2`, `store/3` or `attach/2` yet.** The form field and
-  the public upload that will come later do, in this order:
+  `KilnCMS.Forms.Uploads` and `KilnCMS.Forms.submit/3` call these for a form's
+  file fields (`:file`), in this order:
 
       {:ok, accepted} = Files.accept(upload.path, upload.filename)
       {:ok, file} = Files.store(accepted, form, "cv")
@@ -113,6 +113,10 @@ defmodule KilnCMS.Forms.Files do
   @spec max_bytes() :: pos_integer()
   def max_bytes, do: @max_bytes
 
+  @doc "Every extension an accepted file may have, as a file input's `accept` lists them."
+  @spec extensions() :: [String.t()]
+  def extensions, do: @extensions |> Map.values() |> List.flatten() |> Enum.sort()
+
   # ── Checking ───────────────────────────────────────────────────────────────
 
   @doc """
@@ -142,6 +146,19 @@ defmodule KilnCMS.Forms.Files do
 
   # `path` is the server's own temporary file, here and below, never user input.
   # sobelow_skip ["Traversal.FileModule"]
+  @doc """
+  Whether the file at `path` could be accepted at all, from its size and its
+  first bytes alone: `:ok`, or the refusal `accept/2` would give. Reads twelve
+  bytes, so it costs nothing to ask before anything is charged or scanned.
+  """
+  @spec precheck(Path.t()) ::
+          :ok | {:error, :empty | :too_large | :unsupported_type | :unreadable}
+  def precheck(path) when is_binary(path) do
+    with {:ok, _size} <- size(path, @max_bytes),
+         {:ok, _type} <- type(path),
+         do: :ok
+  end
+
   defp size(path, max) do
     case File.stat(path) do
       {:ok, %{type: :regular, size: 0}} -> {:error, :empty}
@@ -349,6 +366,32 @@ defmodule KilnCMS.Forms.Files do
   end
 
   # ── Letting go ─────────────────────────────────────────────────────────────
+
+  @doc """
+  Gives up stored `files` whose entry was refused: each becomes due for the
+  sweep now instead of in an hour, and a sweep is queued. Never raises: a row
+  it can't mark is still deleted after the hour.
+  """
+  @spec release([FormFile.t()]) :: :ok
+  def release([]), do: :ok
+
+  def release([%FormFile{org_id: org_id} | _] = files) do
+    for file <- files,
+        do: CMS.release_form_file(file, actor: Forms.system(), tenant: org_id)
+
+    # A minute on, and one job for the minute: refusals come in bursts, and
+    # this must not queue a job for each.
+    %{org_id: org_id, released: true}
+    |> FileSweepWorker.new(
+      schedule_in: 60,
+      unique: [period: 60, keys: [:org_id, :released], states: :scheduled]
+    )
+    |> Oban.insert()
+
+    :ok
+  rescue
+    _error -> :ok
+  end
 
   @doc """
   Queues the sweep for the site `org_id` if deleting entries has left files

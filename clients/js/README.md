@@ -341,6 +341,16 @@ at a time if you like, but call `submitForm` once, at the end, with every
 step's answers. See
 [Split a form into steps](https://github.com/The-Verscienta/kiln_cms/blob/main/docs/forms.md#split-a-form-into-steps).
 
+A field with `type: "file"` is a file upload (kiln_cms#2263), which the API
+does not take: its `supported` is `false`, and `accept` and `max_bytes` say
+what Kiln's own HTML form would take. Leave it out of `submitForm`: a value
+sent under its name is refused on that field. A form with a `required` file
+field can't be submitted through the API at all: `submitForm` throws
+`KilnValidationError` (422), whose parsed `body` holds
+`code: "file_upload_unsupported"` and whose `fieldErrors()` has `form`. Send the visitor to the form's own page
+instead. Older servers send no `supported`. See
+[Take a file on a form](https://github.com/The-Verscienta/kiln_cms/blob/main/docs/forms.md#take-a-file-on-a-form).
+
 A form whose schema has a `challenge` asks for a human-verification check
 (the operator's provider: Cloudflare Turnstile, reCAPTCHA v2 or a plugin's).
 Load `challenge.script_url`; when `challenge.onload_param` is set, append

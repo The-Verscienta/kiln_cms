@@ -399,6 +399,51 @@ defmodule KilnCMS.Forms.FileSweepWorkerTest do
 
       assert due |> Enum.take(2) |> Enum.all?(&(&1.id not in claimed))
     end
+
+    # The store reads, so every probe says the file is there: that must not
+    # clear the count of deletes it refused.
+    test "to delete, though it has the files, is left alone after three", ctx do
+      files = for _ <- 1..5, do: released!(ctx.form)
+      tried = :counters.new(1, [])
+
+      HookedStorage.install(%{
+        delete_private:
+          {:before,
+           fn _key ->
+             :counters.add(tried, 1, 1)
+             {:error, :eacces}
+           end}
+      })
+
+      assert %{deleted: 0, failed: 3} = run(ctx.org)
+      assert :counters.get(tried, 1) == 3
+      assert Enum.all?(files, &(row(&1) && on_disk?(&1)))
+      assert length(for file <- files, row(file).sweep_claimed_at, do: file) == 3
+
+      # The next run starts counting again.
+      assert %{deleted: 0, failed: 3} = run(ctx.org)
+      assert :counters.get(tried, 1) == 6
+    end
+
+    test "to delete twice, then deletes one, is counted from nothing again", ctx do
+      files = for _ <- 1..7, do: released!(ctx.form)
+      tried = :counters.new(1, [])
+
+      # Refused, refused, deleted, then refused for good.
+      HookedStorage.install(%{
+        delete_private:
+          {:before,
+           fn _key ->
+             :counters.add(tried, 1, 1)
+             if :counters.get(tried, 1) == 3, do: :ok, else: {:error, :eacces}
+           end}
+      })
+
+      assert %{deleted: 1, failed: 5} = run(ctx.org)
+      # Two, the one that worked, and three more: the seventh file is not tried.
+      assert :counters.get(tried, 1) == 6
+      assert Enum.count(files, &row/1) == 6
+    end
   end
 
   describe "a file that isn't there" do

@@ -71,7 +71,7 @@ the router so preflights are answered before route matching).
 | Plugin health (monitoring) | `GET /api/security/plugin-health` (#2571) | **JWT or API key of a platform administrator required** (a site administrator is refused; never a `:draft_write` key); behind the host site's admin allowlist, checked first; answers from the node's cache and never makes an outbound request | `:api` |
 | Plugin health check (monitoring) | `POST /api/security/plugin-health/check` (#3136) | **JWT or `read_write` API key of a platform administrator required** (a site administrator, a `read` key and a `:draft_write` key are refused; allowed while the console shares an origin, ADR 0093 `power_neutral/0`); behind the host site's admin allowlist, checked first; starts a forced plugin health check on the node in the background (hex.pm and the notices feed), at most once a minute per node, a floor shared with **Check plugins now**; answers `202` at once (`503` when nothing could be started) and logs the caller's id | `:api` |
 | Updater endpoints | `GET /api/updater/request`, `POST /api/updater/request/claim`, `POST /api/updater/reports` ([ADR 0121](decisions/0121-a-running-kiln-only-asks-for-an-upgrade-and-an-updater-outside-it-verifies-the-signed-release-and-swaps-the-image.md)) | **the updater's credential required** (`Authorization: Bearer kilnup_…`); a session, a JWT and an API key are refused as no credential at all. A pipeline of its own: no session, no CSRF, no CORS, and **not** behind the admin allowlist (the credential has its own networks) | `:auth` |
-| Public forms | `GET /api/forms/:slug`, `POST /forms/:slug`, `POST /api/forms/:slug` | none (no CSRF by design) | `:form`; the autoresponder also has a per-address budget per site (`KilnCMS.Forms.AutoresponderThrottle`) and hourly ceilings per site and per deployment, its own pool; past them only the autoresponder is withheld |
+| Public forms | `GET /api/forms/:slug`, `POST /forms/:slug`, `POST /api/forms/:slug` | none (no CSRF by design) | `:form`; files sent with a form also have byte budgets, `form_upload_bytes` per address and `form_upload_form_bytes` per form (#2263); the autoresponder also has a per-address budget per site (`KilnCMS.Forms.AutoresponderThrottle`) and hourly ceilings per site and per deployment, its own pool; past them only the autoresponder is withheld |
 | Form embed | `GET /forms/:slug/embed` | none | `:delivery` (framing CSP) |
 | Form page | `GET /forms/:slug` (#2138): not a route, the last fallback of `/:type/:slug` delivery; active forms of the serving org only | none | `:delivery` (site CSP) |
 | Preview | `/preview/:token`, `/preview/:token/live`, `/preview/release/:token` | signed token *is* the credential | `:preview` |
@@ -2359,10 +2359,57 @@ for providers.
 
 #### Files attached to form entries
 
-Part of #2263: storage, deletion and download exist; the form field and the
-public upload don't, so no visitor can send a file yet.
-`KilnCMS.Forms.Files`, `KilnCMS.CMS.FormFile`, `KilnCMS.Forms.FileSweepWorker`,
-`KilnCMSWeb.FormFileDownloadController`.
+#2263: an anonymous visitor can send one file per **File upload** field of a
+public HTML form ([Take a file on a form](forms.md#take-a-file-on-a-form)).
+`KilnCMS.Forms.Uploads`, `KilnCMS.Forms.UploadBudget`, `KilnCMS.Forms.Files`,
+`KilnCMS.CMS.FormFile`, `KilnCMS.CMS.Changes.AttachFormFiles`,
+`KilnCMS.Forms.FileSweepWorker`, `KilnCMSWeb.FormFileDownloadController`.
+
+- **Who can send one.** Anyone, with no account, through `POST /forms/:slug`
+  (and its language-prefixed and embedded variants). `POST /api/forms/:slug`
+  takes none: it refuses a form with a required file field
+  (`file_upload_unsupported`) and a file sent for an optional one.
+- **Nothing reads a file before the cheap refusals.** In order: the schedule
+  and the honeypot; every other field; each file's real size on disk (never
+  the declared one) and its type by its first twelve bytes; 8 MB for the
+  submission; the human check; whether the form is already full; the byte
+  budgets. Only then is a file scanned. Every file is checked and scanned
+  before the first is stored, so a refused second file leaves no first one.
+- **A file needs a passed check where the form asks for one.** A submission
+  without a file may be held when its check was not passed (ADR 0021); one
+  with a file is refused instead, also when the provider could not be asked.
+  Holding it would scan and store whatever anyone sends without solving the
+  check, for as long as Spam is kept. A form with the check off takes files
+  unchecked, and the builder warns its admin.
+- **Volume.** The endpoint reads at most 8 MB of files per request and
+  answers 413 past it. `:form` admits 20 requests a minute per address, which
+  alone would be 160 MB a minute of scanning, so bytes have budgets of their
+  own: 40 MB a minute per address (`form_upload_bytes`) and 2 GB in ten
+  minutes per form (`form_upload_form_bytes`), charged with real sizes before
+  anything is read. Both are node-local flood ceilings: a cluster admits
+  that much per node. The scanner's own cap (4 scans at once, 16 waiting,
+  per node) still applies.
+- **Attached in the entry's own transaction.** The files are stored first
+  and linked by the create itself; a refused entry releases them
+  (`FormFile`'s `:release`, the `:forms` actor only), and the sweep deletes
+  them about a minute later. The form pipeline still can't delete a file.
+- **Uploads off.** With no scanner, no usable `qpdf` or no private storage,
+  an optional file field is not drawn and a form with a required one is
+  closed. A scanner that is set up and down closes nothing: each file is
+  refused with "try again later".
+- **What an answer gives away.** A file the scanner refused reads like a
+  damaged one ("couldn't be accepted. It may be damaged or unsafe"), and no
+  signature name reaches the visitor. A form closed because its site can't
+  take files says so, with a fixed text that doesn't say what is missing:
+  so a visitor learns that this site can't take files now, and not whether
+  it lacks a scanner, `qpdf` or storage. The reason is shown in the builder
+  only. Accepted: the alternative, a form that looks open and refuses every
+  file, costs every real visitor an upload.
+- **What leaves with the entry.** The file's cleaned name, in `data`. The
+  notification email, the autoresponder, the `form.submitted` webhook and
+  the CSV export carry that name; none carries the file or a link to it.
+  There are no signed links. Telemetry (`[:kiln_cms, :forms, :upload]`)
+  carries the result alone, and no log line has a file name or storage key.
 
 - **What is taken.** PDF, `.docx`, `.xlsx`, `.pptx`, JPEG, PNG, GIF and WebP, by
   the file's bytes, up to 5 MB. Macros, encryption and the old Office formats
@@ -2398,6 +2445,9 @@ public upload don't, so no visitor can send a file yet.
   and can be switched off) and clamped on every read
   (`KilnCMS.Challenge.form_required?/2`). Form writes stay admin-only; the
   system actor cannot write it. Tested per role and across sites.
+- **With a file, refused, not held** (#2263). What follows holds a
+  submission without a file. One with a file is refused unless the check
+  was passed: see the section "Files attached to form entries".
 - **Held, not refused.** No token, a token solved on a host this deployment
   does not serve, a token the provider could not check (timeout,
   transport, `5xx`, `429`, crash, unreadable secret) and a check this node
@@ -4357,8 +4407,10 @@ Residual risks:
 
 ### Malware scanner (part of #2263)
 
-`KilnCMS.AntiVirus` sends files to the operator's ClamAV daemon. **No surface
-reaches it yet**; it is built for file uploads on public forms.
+`KilnCMS.AntiVirus` sends files to the operator's ClamAV daemon. One surface
+reaches it: files sent by anonymous visitors through a public form's file
+field, and only after the checks listed under
+the section "Files attached to form entries".
 
 - **It fails closed.** A file is clean only when the whole of it was sent and
   the daemon then answered exactly `stream: OK`. Not configured, unreachable,
