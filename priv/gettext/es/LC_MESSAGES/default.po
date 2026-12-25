@@ -7411,6 +7411,11 @@ msgstr "Ciudad"
 msgid "City or town"
 msgstr "Ciudad o localidad"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Claim ID"
+msgstr "ID de la toma"
+
 #: lib/kiln_cms_web/console_nav.ex
 #: lib/kiln_cms_web/live/compliance_live.ex
 #: lib/kiln_cms_web/live/governance_live.ex
@@ -7561,6 +7566,11 @@ msgstr "Cerrados"
 #, elixir-autogen, elixir-format
 msgid "Closed (collapsed)"
 msgstr "Cerrada (plegada)"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Closed the request"
+msgstr "Cerró la solicitud"
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
@@ -9473,6 +9483,11 @@ msgstr "Crear claves está desactivado. Solo ves tus propias claves y aún puede
 #, elixir-autogen, elixir-format
 msgid "Creating…"
 msgstr "Creando…"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Credential ID"
+msgstr "ID de la credencial"
 
 #: lib/kiln_cms_web/live/accounts_live.ex
 #, elixir-autogen, elixir-format
@@ -13669,6 +13684,11 @@ msgstr "Ruta de origen"
 #, elixir-autogen, elixir-format
 msgid "From the %{plugin} plugin"
 msgstr "Del plugin %{plugin}"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "From version"
+msgstr "Versión de origen"
 
 #: lib/kiln_cms_web/live/presentation_live.ex
 #, elixir-autogen, elixir-format
@@ -23963,6 +23983,11 @@ msgstr "¿Reprocesar todas las imágenes de la biblioteca? Los originales no se 
 msgid "Reprocessing the library in the background. Originals are untouched; new variants appear as jobs finish."
 msgstr "Reprocesando la biblioteca en segundo plano. Los originales no se tocan; las nuevas variantes aparecen a medida que terminan los trabajos."
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Request ID"
+msgstr "ID de la solicitud"
+
 #: lib/kiln_cms_web/controllers/sign_in_unlock_html/invalid.html.heex
 #, elixir-autogen, elixir-format
 msgid "Request a new link"
@@ -28474,6 +28499,11 @@ msgstr "Slug de destino"
 #, elixir-autogen, elixir-format
 msgid "Target type"
 msgstr "Tipo de destino"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Target version"
+msgstr "Versión de destino"
 
 #: lib/kiln_cms_web/live/automation_live/config_fields.ex
 #, elixir-autogen, elixir-format
@@ -33129,6 +33159,11 @@ msgstr "Para enviar alertas a otro sistema, suscribe un endpoint de webhook a lo
 msgid "To show editors a label, write it after a bar:"
 msgstr "Para mostrar una etiqueta a los editores, escríbala después de una barra:"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "To version"
+msgstr "Versión de llegada"
+
 #: lib/kiln_cms_web/live/calendar_live.ex
 #, elixir-autogen, elixir-format
 msgid "Today"
@@ -33319,6 +33354,11 @@ msgstr "Rango de tendencia"
 #, elixir-autogen, elixir-format
 msgid "Tries"
 msgstr "Prueba"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Trigger"
+msgstr "Desencadenante"
 
 #: lib/kiln_cms_web/live/settings_live.ex
 #, elixir-autogen, elixir-format
@@ -34021,6 +34061,36 @@ msgstr "Actualizado hasta el %{date}"
 msgid "Updates"
 msgstr "Actualizaciones"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Upgrade report received"
+msgstr "Informe de actualización recibido"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Upgrade request canceled"
+msgstr "Solicitud de actualización cancelada"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Upgrade request claimed by the updater"
+msgstr "Solicitud de actualización tomada por el actualizador"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Upgrade request closed by a report"
+msgstr "Solicitud de actualización cerrada por un informe"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Upgrade request expired"
+msgstr "Solicitud de actualización caducada"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Upgrade requested"
+msgstr "Actualización solicitada"
+
 #: lib/kiln_cms_web/live/branding_live.ex
 #, elixir-autogen, elixir-format
 msgid "Upload"
@@ -34683,6 +34753,11 @@ msgstr "Advertencia"
 #, elixir-autogen, elixir-format
 msgid "Warnings and errors"
 msgstr "Avisos y errores"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Was"
+msgstr "Estado anterior"
 
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format

@@ -56,6 +56,36 @@ defmodule KilnCMSWeb.SecurityLogMetadataTest do
     assert SecurityLog.metadata_key_label("brand_new_key") == "Brand new key"
   end
 
+  test "the upgrade events' keys have labels of their own (ADR 0121)" do
+    for {key, label} <- [
+          {"target_version", "Target version"},
+          {"claim_id", "Claim ID"},
+          {"credential_id", "Credential ID"},
+          {"was", "Was"},
+          {"closed_request", "Closed the request"},
+          {"from_version", "From version"},
+          {"to_version", "To version"},
+          {"trigger", "Trigger"},
+          {"request_id", "Request ID"}
+        ] do
+      assert SecurityLog.metadata_key_label(key) == label
+    end
+
+    event = %{
+      type: :upgrade_report_received,
+      metadata: %{"outcome" => "upgraded", "trigger" => "button", "closed_request" => true}
+    }
+
+    assert SecurityLog.metadata(event, :instance) == [
+             {"outcome", "upgraded"},
+             {"trigger", "button"},
+             {"closed_request", true}
+           ]
+
+    assert SecurityLog.metadata_value_label(:upgrade_report_received, "closed_request", true) ==
+             "Yes"
+  end
+
   test "translates the values whose meaning depends on the type" do
     assert SecurityLog.metadata_value_label(:second_factor_policy_changed, "via", "console") ==
              "server console"

@@ -1280,7 +1280,11 @@ as `KnownAtom`; an unknown value reads as `:failures`),
 (#2220), `Backups.Run.origin` (#2225), `Backups.Lock.step` (#2225,
 below) and `Backups.OperationHold.operation`, `status` and `components`
 (#2228, new as `KnownAtom`; `components` is a `{:array, KnownAtom}`, and an
-unknown `status` still holds the backup, below) are already `KnownAtom`.
+unknown `status` still holds the backup, below) and
+`Security.UpgradeRequest.state` and `Security.UpgradeReport.outcome`,
+`reason` and `trigger` (ADR 0121, new as `KnownAtom`; a request in an unknown
+state is open in no sense, and an unknown outcome closes no request) are
+already `KnownAtom`.
 So are sixteen columns of AshOban-triggered resources (#3508, below), and
 six settings of a custom field, `FieldDefinition.width`, `format`,
 `on_target_delete`, `schema_org_property`, `localization` and

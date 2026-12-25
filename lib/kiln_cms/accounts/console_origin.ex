@@ -15,7 +15,7 @@ defmodule KilnCMS.Accounts.ConsoleOrigin do
     * **every write**, except the closed list in `power_reducing/0`: actions
       that only take power away, so a script running them can't gain
       anything, and an operator under attack can still stop a backup, revoke
-      a key or end a grant. A write added later is refused until someone adds
+      a key, end a grant or withdraw an upgrade request. A write added later is refused until someone adds
       it here on purpose;
     * **reads of personal data**, the resources in `personal_data/0`. A
       refused read falls through to the resource's own policies (a user still
@@ -76,7 +76,10 @@ defmodule KilnCMS.Accounts.ConsoleOrigin do
       {Accounts.Invitation, :revoke},
       # Delete or reorder backup destinations.
       {Backups.DestinationConfig, :destroy},
-      {Backups.DestinationConfig, :reorder}
+      {Backups.DestinationConfig, :reorder},
+      # Withdraw a pending upgrade request (ADR 0121). Asking for one stays
+      # refused.
+      {KilnCMS.Security.UpgradeRequest, :cancel}
     ]
   end
 

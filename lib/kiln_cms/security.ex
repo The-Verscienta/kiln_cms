@@ -17,6 +17,12 @@ defmodule KilnCMS.Security do
   cached health for monitoring, and the trigger that fills a node's cache
   (#3136), platform administrators only.
 
+  And one-button upgrades (ADR 0121): `KilnCMS.Security.UpgradeRequest`, a
+  platform admin's wish that the installation be upgraded, and
+  `KilnCMS.Security.UpgradeReport`, what the updater outside the app says it
+  did. They live here, not in a domain of their own, because a new domain
+  would have to be added to every overlay project's `:ash_domains` list.
+
   `KilnCMS.Security.IpBlocklist` and `KilnCMS.Security.Cidr` live in the same
   namespace but are unrelated to this domain.
 
@@ -111,6 +117,32 @@ defmodule KilnCMS.Security do
       define :cached_plugin_health, action: :cached
       define :check_plugin_health, action: :check
     end
+
+    # One-button upgrades (ADR 0121): a platform admin's wish that the
+    # installation be upgraded. The updater reads `open` and claims it;
+    # expiring and closing are the `:upgrades` system actor's.
+    resource KilnCMS.Security.UpgradeRequest do
+      define :list_upgrade_requests, action: :list
+      define :get_upgrade_request, action: :read, get_by: [:id]
+      define :open_upgrade_request, action: :open, not_found_error?: false
+      define :request_upgrade, action: :request
+      define :claim_upgrade_request, action: :claim
+      define :cancel_upgrade_request, action: :cancel
+      # As `upgrades_system/0`.
+      define :list_upgrade_requests_holding_slot, action: :slot_for_update
+      define :get_upgrade_request_for_update, action: :for_update, args: [:id]
+      define :list_timed_out_upgrade_requests, action: :timed_out
+      define :expire_upgrade_request, action: :expire
+      define :close_upgrade_request, action: :close
+    end
+
+    # What the updater reports (ADR 0121): append-only, written by the
+    # updater's credential, read by platform admins.
+    resource KilnCMS.Security.UpgradeReport do
+      define :list_upgrade_reports, action: :list
+      define :get_upgrade_report, action: :read, get_by: [:id]
+      define :report_upgrade, action: :report
+    end
   end
 
   @doc """
@@ -141,6 +173,22 @@ defmodule KilnCMS.Security do
   @spec with_alerts_actor(term(), (-> result)) :: result when result: term()
   def with_alerts_actor(actor, fun),
     do: KilnCMS.SystemActor.with_override(:security_alerts, actor, fun)
+
+  @doc """
+  The actor upgrade requests (ADR 0121) are expired and closed as: a
+  `KilnCMS.SystemActor` labelled `:upgrades`. Separate from `system/0`, so
+  the code that moves a request cannot record, rewrite or prune the log, and
+  the log's writer cannot move a request. Honours `with_upgrades_actor/2`.
+  """
+  @spec upgrades_system() :: KilnCMS.SystemActor.t() | nil
+  def upgrades_system, do: KilnCMS.SystemActor.resolve(:upgrades)
+
+  @doc false
+  # Test seam: run `fun` with `upgrades_system/0` answering `actor`, so a test
+  # can take the grant away and prove a request or a report fails closed.
+  @spec with_upgrades_actor(term(), (-> result)) :: result when result: term()
+  def with_upgrades_actor(actor, fun),
+    do: KilnCMS.SystemActor.with_override(:upgrades, actor, fun)
 
   @doc """
   Scrub every event a now-erased user is the actor or the target of, across all

@@ -1154,6 +1154,18 @@ config :kiln_cms, :backup_scheduler_cron, "* * * * *"
 # here for the same reason as the lines above.
 config :kiln_cms, :backup_hold_sweep_cron, "*/5 * * * *"
 
+# When upgrade requests whose time ran out are marked expired (ADR 0121,
+# `KilnCMS.Security.UpgradeRequestSweepWorker`). One read, and it only
+# tidies: a timed-out request is closed to every read and write already.
+# `false` disables it. Down here for the same reason as the lines above.
+config :kiln_cms, :upgrade_request_sweep_cron, "*/5 * * * *"
+
+# How long a pending upgrade request stays open before it expires, in
+# seconds (ADR 0121, `KilnCMS.Security.UpgradeRequest.pending_ttl_s/0`). An
+# hour. Read as 60 below a minute and as 86_400 above 24 hours. A claimed
+# request's two hours are fixed and not set here.
+config :kiln_cms, :upgrade_request_pending_ttl_s, 3600
+
 # When one node fetches the search engines' published crawler IP ranges
 # (#2586, KilnCMS.CrawlerVerification.RangesWorker) and sends them to the
 # others. Every 6 hours; a list stays fresh for 24, so three runs in a row may

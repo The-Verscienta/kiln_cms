@@ -104,7 +104,21 @@ defmodule KilnCMS.Security.InstanceEvent do
     :sign_in_velocity_exceeded,
     # A platform admin downloaded this log as CSV (#4042). A site log's
     # download is an event of the same name in that site's log.
-    :security_log_exported
+    :security_log_exported,
+    # One-button upgrades (ADR 0121). A platform admin asked for an upgrade
+    # to a version, or withdrew the request; the target is the request
+    # (`KilnCMS.Security.UpgradeRequest`).
+    :upgrade_requested,
+    :upgrade_request_cancelled,
+    # The updater claimed the request, or a terminal report of its closed
+    # it. No actor: the updater is not a person. Its credential is named.
+    :upgrade_request_claimed,
+    :upgrade_request_closed,
+    # A request's time ran out. No actor.
+    :upgrade_request_expired,
+    # The updater reported what it did or refused. No actor; the target is
+    # the report (`KilnCMS.Security.UpgradeReport`).
+    :upgrade_report_received
   ]
 
   @metadata_keys %{
@@ -153,7 +167,18 @@ defmodule KilnCMS.Security.InstanceEvent do
     sign_in_velocity_exceeded:
       ~w(failures distinct window_minutes challenge installation_challenge),
     # As in a site's log (`KilnCMS.Security.Event`).
-    security_log_exported: ~w(format type rows outcome)
+    security_log_exported: ~w(format type rows outcome),
+    upgrade_requested: ~w(target_version),
+    upgrade_request_cancelled: ~w(target_version),
+    # `claim_id`: the id the updater sent; `credential_id`: its credential.
+    upgrade_request_claimed: ~w(target_version claim_id credential_id),
+    # `outcome`: the closing report's; `credential_id`: the reporting
+    # credential; `was`: `pending` or `claimed`.
+    upgrade_request_closed: ~w(target_version outcome credential_id was),
+    upgrade_request_expired: ~w(target_version was),
+    # `closed_request`: whether the report closed the request it names.
+    upgrade_report_received:
+      ~w(outcome reason from_version to_version trigger request_id credential_id closed_request)
   }
 
   # Alerts: `backup_destination_host_key_mismatch` and
