@@ -59,6 +59,7 @@ defmodule KilnCMSWeb.BrandingLive do
   alias KilnCMS.CMS
   alias KilnCMS.CMS.Validations.BrandTokens
   alias KilnCMS.Media.Ingest
+  alias KilnCMS.Types.UnknownAtom
 
   import Ash.Expr, only: [expr: 1]
   import KilnCMSWeb.ContentEditor.MediaPickerComponents, only: [image_picker: 1]
@@ -124,8 +125,14 @@ defmodule KilnCMSWeb.BrandingLive do
   end
 
   def handle_event("save", %{"branding" => params}, socket) when is_map(params) do
-    attrs = Map.new(@fields, fn field -> {field, blank_to_nil(params[field])} end)
-    {icon_size, icon_problem} = measure_app_icon(attrs, socket.assigns.row)
+    attrs =
+      @fields
+      |> Map.new(fn field -> {field, blank_to_nil(params[field])} end)
+      |> keep_unknown_theme(socket.assigns.row)
+
+    # The row as it is now, not as this page loaded it: the nightly re-check may
+    # have cleared or updated the size since (#4058).
+    {icon_size, icon_problem} = measure_app_icon(attrs, current_row(socket))
 
     case CMS.save_site_branding(Map.put(attrs, "app_icon_size", icon_size),
            actor: socket.assigns.current_user,
@@ -384,8 +391,10 @@ defmodule KilnCMSWeb.BrandingLive do
 
       # Same URL, already measured — the bytes behind it could have changed, but
       # re-fetching on every unrelated branding save would make editing the site
-      # name depend on a third-party CDN being up.
-      row && row.app_icon_url == url && is_integer(row.app_icon_size) ->
+      # name depend on a third-party CDN being up. Not once a nightly re-check
+      # has failed: the save resets that count, so it has to measure.
+      row && row.app_icon_url == url && is_integer(row.app_icon_size) &&
+          row.app_icon_verify_failures == 0 ->
         {row.app_icon_size, nil}
 
       true ->
@@ -553,9 +562,21 @@ defmodule KilnCMSWeb.BrandingLive do
     end
   end
 
+  # A preset a newer release added (#3508), left as it is by a save that didn't
+  # choose another: the column refuses it as input, and the upsert writes only
+  # the attributes it is given.
+  defp keep_unknown_theme(%{"theme" => theme} = attrs, %{theme: %UnknownAtom{value: theme}}),
+    do: Map.delete(attrs, "theme")
+
+  defp keep_unknown_theme(attrs, _row), do: attrs
+
   # Select options for the theme presets, first (:standard) as the fallback the
-  # resolver applies to a blank column.
-  defp theme_options do
+  # resolver applies to a blank column, plus the stored one when this release
+  # doesn't know it (#3508), by its stored text.
+  defp theme_options(%{theme: %UnknownAtom{value: value}}),
+    do: theme_options(nil) ++ [{value, value}]
+
+  defp theme_options(_row) do
     labels = %{
       standard: gettext("Standard — the stock look"),
       editorial: gettext("Editorial — serif, narrower reading column"),
@@ -841,7 +862,7 @@ defmodule KilnCMSWeb.BrandingLive do
               field={@form[:theme]}
               type="select"
               label={gettext("Theme")}
-              options={theme_options()}
+              options={theme_options(@row)}
               hint={gettext("Typography and page width for the public pages.")}
             />
 

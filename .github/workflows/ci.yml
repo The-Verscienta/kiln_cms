@@ -105,7 +105,7 @@ jobs:
           --health-retries 5
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Mix (toolchain, cache, deps, compile)
         # The one job that SAVES the cache; every other restores. Warnings as
@@ -247,7 +247,7 @@ jobs:
 
       - name: Upload search eval report
         if: ${{ !cancelled() && hashFiles('search-eval.json') != '' }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: search-eval-report
           path: search-eval.json
@@ -344,14 +344,16 @@ jobs:
       MIX_TEST_PARTITION: ${{ matrix.partition }}
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Check the matrix agrees with SHARD_COUNT
         # `strategy.job-total` is the matrix's real size, `include:` rows and
         # all — the number `--partitions` would silently be wrong about.
+        env:
+          JOB_TOTAL: ${{ strategy.job-total }}
         run: |
-          if [ "${{ strategy.job-total }}" != "$SHARD_COUNT" ] || [ "$MIX_TEST_PARTITION" -gt "$SHARD_COUNT" ]; then
-            echo "::error::SHARD_COUNT is $SHARD_COUNT but the test matrix has ${{ strategy.job-total }} jobs (this one is partition $MIX_TEST_PARTITION). Fix the list or the count; they must agree."
+          if [ "$JOB_TOTAL" != "$SHARD_COUNT" ] || [ "$MIX_TEST_PARTITION" -gt "$SHARD_COUNT" ]; then
+            echo "::error::SHARD_COUNT is $SHARD_COUNT but the test matrix has $JOB_TOTAL jobs (this one is partition $MIX_TEST_PARTITION). Fix the list or the count; they must agree."
             exit 1
           fi
 
@@ -418,7 +420,7 @@ jobs:
 
       - name: Restore cached apt packages (qpdf, ffmpeg)
         id: apt-cache
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/kiln-apt
           key: ${{ steps.apt-key.outputs.prefix }}${{ steps.apt-key.outputs.image }}-${{ hashFiles('scripts/ci/apt_install_cached.sh') }}
@@ -441,7 +443,7 @@ jobs:
 
       - name: Save the apt package cache
         if: matrix.partition == 1 && steps.apt-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/kiln-apt
           key: ${{ steps.apt-cache.outputs.cache-primary-key }}
@@ -477,7 +479,7 @@ jobs:
         # there is nothing to upload, the shard is already red, and
         # `coverage` refuses to merge N-1 files.
         if: ${{ !cancelled() && hashFiles('cover/shard-*.coverdata') != '' }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverdata-${{ matrix.partition }}
           path: cover/shard-${{ matrix.partition }}.coverdata
@@ -496,10 +498,10 @@ jobs:
       # 2 and 4); a job that never existed does not turn `needs.test.result`
       # red, so `ci` counts these instead. Independent of coverage on purpose.
       - name: Write this shard's success marker
-        run: mkdir -p shard-ok && echo "${{ github.run_attempt }}" > "shard-ok/shard-ok-$MIX_TEST_PARTITION"
+        run: mkdir -p shard-ok && echo "$GITHUB_RUN_ATTEMPT" > "shard-ok/shard-ok-$MIX_TEST_PARTITION"
 
       - name: Upload this shard's success marker
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: shard-ok-${{ matrix.partition }}
           path: shard-ok/shard-ok-${{ matrix.partition }}
@@ -525,7 +527,7 @@ jobs:
     # the shards' data and runs the reporters; nothing here boots the app.
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Mix (toolchain, cache, deps, compile)
         # The same cache the shards compiled from. That matters here more
@@ -534,7 +536,7 @@ jobs:
         uses: ./.github/actions/setup-mix
 
       - name: Download every shard's coverage data
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: coverdata-*
           # A sibling of cover/, not cover/ itself: cover/ is what the report
@@ -567,7 +569,7 @@ jobs:
 
       - name: Upload coverage report
         if: ${{ !cancelled() && hashFiles('cover/excoveralls.json') != '' }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-report
           path: cover/
@@ -587,7 +589,7 @@ jobs:
     # minutes the check itself takes plus a compile, in parallel with
     # everything else instead of after it.
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Mix (toolchain, cache, deps)
         # No compile step: `mix dialyzer` compiles the project itself.
@@ -596,7 +598,7 @@ jobs:
           compile: none
 
       - name: Cache Dialyzer PLTs
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: priv/plts
           key: ${{ runner.os }}-plt-${{ hashFiles('.tool-versions') }}-${{ hashFiles('mix.lock') }}
@@ -640,7 +642,9 @@ jobs:
   #     required check it would block every PR whenever it flakes or main is
   #     red on it. Add it here once its failures are down to real regressions.
   #   - deps_audit: the advisory database moves on its own schedule (#51), so
-  #     it can go red on a PR that changed nothing about dependencies.
+  #     it can go red on a PR that changed nothing about dependencies. What a
+  #     red audit does stop is a release: release.yml publishes no image
+  #     (#3908).
   #   - image, qpdf_metadata_stripping, optimize_images_script,
   #     backup_scripts_portability: see each job.
   #
@@ -686,7 +690,7 @@ jobs:
         run: echo "$RESULTS"
 
       # For the shard check below: the script, not the app.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Every shard that succeeded uploaded `shard-ok-N` (see `test`).
       # download-artifact does not fail when the pattern matches fewer
@@ -695,7 +699,7 @@ jobs:
       # markers missing and fails, so neither can turn into a pass.
       - name: Download the test shards' success markers
         continue-on-error: true
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: shard-ok-*
           path: shard-ok
@@ -708,7 +712,7 @@ jobs:
       # only re-run that recreates a job that never existed.
       - name: Fail unless every test shard reported success
         if: ${{ !cancelled() }}
-        run: scripts/ci/check_shard_markers.sh shard-ok "$SHARD_COUNT" "${{ github.run_id }}"
+        run: scripts/ci/check_shard_markers.sh shard-ok "$SHARD_COUNT" "$GITHUB_RUN_ID"
 
       # `needs.test.result` is the matrix's combined result, so one red shard
       # is enough. `skipped` is listed although nothing above is conditional
@@ -725,88 +729,14 @@ jobs:
   # changed nothing about dependencies. Kept separate, that failure reads as
   # "a new CVE landed" instead of burying the format/credo/sobelow/test results
   # for an unrelated change — the way the in-job gettext gate already does.
+  #
+  # The audit itself is dependency-audit.yml, which the nightly run and
+  # release.yml call too (#3908): this job only shows a PR what it would hit.
   deps_audit:
-    name: Dependency audit (mix_audit + hex.audit)
-    runs-on: ubuntu-24.04
-
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Set up Elixir/OTP
-        uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
-        with:
-          # Reads .tool-versions — the single source of truth (#600). Do not
-          # restate the versions here; `mix kiln.toolchain.check` guards the
-          # two places that genuinely cannot read it (mix.exs, Dockerfile).
-          version-file: .tool-versions
-          # Required by setup-beam whenever version-file is used: it refuses to
-          # guess. Suits us — .tool-versions carries exact versions precisely so
-          # the Dockerfile can mirror them.
-          version-type: strict
-
-      # OTP 29.1.1's `:httpc` caps response headers at 10240 bytes, and GitHub's
-      # release downloads send more, so a deps-cache miss failed fetching
-      # precompiled NIFs (y_ex, lazy_html, vix) and tailwind. Same lift as the
-      # Dockerfile; see the escript. Skipped on a checkout that predates it.
-      - name: Lift httpc's header limit (OTP 29.1.1)
-        run: |
-          script="$GITHUB_WORKSPACE/rel/docker/httpc_header_limit.escript"
-          if [ -f "$script" ]; then escript "$script"; else echo "::notice::no $script in this checkout; httpc left stock"; fi
-
-      - name: Cache deps and _build
-        uses: actions/cache@v6
-        with:
-          path: |
-            deps
-            _build
-          key: ${{ runner.os }}-audit-mix-${{ hashFiles('.tool-versions') }}-${{ hashFiles('mix.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-audit-mix-${{ hashFiles('.tool-versions') }}-
-
-      # `mix deps.audit` reads mix.lock only — it never compiles the app, so this
-      # job needs no database and no asset build.
-      - name: Install dependencies
-        run: mix deps.get
-
-      # mix_audit clones the advisory database into ~/.local/share at *run* time
-      # and discards the exit status of its own git commands
-      # (MixAudit.Repo.synchronize/0). If that clone fails — offline runner,
-      # GitHub outage — the advisory set is empty and `mix deps.audit` reports
-      # "No vulnerabilities found" and exits 0. A gate that silently passes
-      # because it checked nothing is worse than no gate, so fetch the database
-      # here and fail loudly when it is missing or empty.
-      - name: Fetch advisory database
-        run: |
-          set -euo pipefail
-          db="$HOME/.local/share/elixir-security-advisories-mirego"
-          git clone --quiet https://github.com/mirego/elixir-security-advisories.git "$db"
-          count=$(find "$db/packages" -name '*.yml' | wc -l)
-          echo "Advisory database: $count advisories"
-          if [ "$count" -eq 0 ]; then
-            echo "::error::Advisory database is empty — the audit would pass vacuously."
-            exit 1
-          fi
-
-      - name: Dependency audit
-        run: mix deps.audit
-
-      # A second database, because the first one lagged: on 2026-09-18 mirego's
-      # mirror carried none of the 89 advisories (six CRITICAL, all in
-      # ash_authentication) that Hex's own advisory feed listed against the
-      # v0.9.0 lock. `mix hex.audit` reads that feed and exits non-zero on any
-      # advisory or retirement; the acknowledgement list lives in mix.exs.
-      - name: Hex advisory audit
-        run: mix hex.audit
-
-      # examples/phoenix_showcase is not in the release image, but it is
-      # offered as a template for decoupled frontends, so whoever copies it
-      # inherits its lock. Nothing else in CI builds it, and by 2026-10-16 it
-      # had gathered 23 advisories (phoenix, bandit, plug, mint, …) unseen.
-      - name: Hex advisory audit (examples/phoenix_showcase)
-        working-directory: examples/phoenix_showcase
-        run: |
-          mix deps.get
-          mix hex.audit
+    name: Dependency audit
+    uses: ./.github/workflows/dependency-audit.yml
+    with:
+      scope: all
 
   # Also its own job, for the same reason `deps_audit` is (#53). `mix docs` is
   # the only thing in CI that checks documentation cross-references — a dead
@@ -828,7 +758,7 @@ jobs:
       MIX_ENV: dev
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Elixir/OTP
         uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
@@ -855,7 +785,7 @@ jobs:
       # test profile (`consolidate_protocols` differs, and esbuild/tailwind are
       # runtime deps only in `:dev`), so sharing that job's key would thrash it.
       - name: Cache deps and _build
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             deps
@@ -865,7 +795,7 @@ jobs:
             ${{ runner.os }}-docs-mix-${{ hashFiles('.tool-versions') }}-
 
       - name: Install dependencies
-        run: mix deps.get
+        run: mix deps.get --check-locked
 
       # A cold _build downloads NIFs and libvips from GitHub's release CDN;
       # see the same step in .github/actions/setup-mix (#2804).
@@ -902,7 +832,7 @@ jobs:
       # output is the reference whatever a developer's machine produced.
       - name: Upload the regenerated API specs
         if: ${{ failure() && hashFiles('docs/api/*') != '' }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: api-specs
           path: ${{ runner.temp }}/api-specs
@@ -974,7 +904,7 @@ jobs:
         working-directory: clients/elixir/kiln_client
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Elixir/OTP
         uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
@@ -998,7 +928,7 @@ jobs:
           if [ -f "$script" ]; then escript "$script"; else echo "::notice::no $script in this checkout; httpc left stock"; fi
 
       - name: Cache deps and _build
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             clients/elixir/kiln_client/deps
@@ -1008,7 +938,7 @@ jobs:
             ${{ runner.os }}-client-mix-${{ hashFiles('.tool-versions') }}-
 
       - name: Install dependencies
-        run: mix deps.get
+        run: mix deps.get --check-locked
 
       - name: Check formatting
         run: mix format --check-formatted
@@ -1037,7 +967,7 @@ jobs:
         working-directory: sdk/kiln_plugin
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Elixir/OTP
         uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
@@ -1056,7 +986,7 @@ jobs:
           if [ -f "$script" ]; then escript "$script"; else echo "::notice::no $script in this checkout; httpc left stock"; fi
 
       - name: Cache deps, _build and PLTs
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             sdk/kiln_plugin/deps
@@ -1069,7 +999,7 @@ jobs:
             ${{ runner.os }}-plugin-sdk-${{ hashFiles('.tool-versions') }}-
 
       - name: Install dependencies
-        run: mix deps.get
+        run: mix deps.get --check-locked
 
       - name: Check formatting
         run: mix format --check-formatted
@@ -1093,7 +1023,7 @@ jobs:
         env:
           MIX_ENV: dev
         run: |
-          mix deps.get
+          mix deps.get --check-locked
           mix docs --warnings-as-errors
 
       - name: Build the Hex package
@@ -1113,7 +1043,7 @@ jobs:
         # `deps.compile kiln_plugin` compiles the SDK before Spark exists and
         # fails "module Spark.Dsl.Verifier is not loaded" (#2927).
         run: |
-          mix deps.get
+          mix deps.get --check-locked
           mix format --check-formatted
           mix deps.compile kiln_plugin --include-children
           mix compile --warnings-as-errors
@@ -1128,10 +1058,10 @@ jobs:
         working-directory: clients/js
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .tool-versions
           cache: npm
@@ -1139,8 +1069,11 @@ jobs:
             clients/js/package-lock.json
             examples/astro-blog/package-lock.json
 
+      # `--ignore-scripts` as a flag, where the other npm projects have an
+      # `.npmrc` (#3910): in this package the setting would also switch off
+      # `prepublishOnly`, the gate on a publish from a checkout.
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Lint (eslint + prettier)
         run: npm run lint
@@ -1192,7 +1125,7 @@ jobs:
           --health-retries 5
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Elixir/OTP
         uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
@@ -1216,12 +1149,12 @@ jobs:
           if [ -f "$script" ]; then escript "$script"; else echo "::notice::no $script in this checkout; httpc left stock"; fi
 
       - name: Set up Node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .tool-versions
 
       - name: Cache deps and _build
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             deps
@@ -1231,7 +1164,7 @@ jobs:
             ${{ runner.os }}-mix-e2e-${{ hashFiles('.tool-versions') }}-
 
       - name: Cache Playwright browsers
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
           # The browser list is part of the key, not just the lockfile: adding
@@ -1242,7 +1175,7 @@ jobs:
           key: ${{ runner.os }}-playwright-chromium-webkit-firefox-${{ hashFiles('e2e/package.json') }}
 
       - name: Install Elixir dependencies
-        run: mix deps.get
+        run: mix deps.get --check-locked
 
       - name: Install E2E dependencies + browsers
         working-directory: e2e
@@ -1353,7 +1286,7 @@ jobs:
 
       - name: Upload report
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: playwright-report
           path: e2e/playwright-report/
@@ -1367,7 +1300,7 @@ jobs:
       # finished.
       - name: Upload test results (screenshots, traces)
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: playwright-test-results
           path: e2e/test-results/
@@ -1406,7 +1339,7 @@ jobs:
       MIX_TEST_PARTITION: strict
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Elixir/OTP
         uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
@@ -1430,7 +1363,7 @@ jobs:
           if [ -f "$script" ]; then escript "$script"; else echo "::notice::no $script in this checkout; httpc left stock"; fi
 
       - name: Cache deps and strict build
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             deps
@@ -1445,7 +1378,7 @@ jobs:
         run: |
           mix local.hex --force
           mix local.rebar --force
-          mix deps.get
+          mix deps.get --check-locked
 
       # A cold _build downloads NIFs and libvips from GitHub's release CDN;
       # see the same step in .github/actions/setup-mix (#2804).
@@ -1522,7 +1455,7 @@ jobs:
       MIX_TEST_PARTITION: ml
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Elixir/OTP
         uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
@@ -1547,7 +1480,7 @@ jobs:
 
       - name: Cache deps and ML build
         id: ml-cache
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             deps
@@ -1567,7 +1500,7 @@ jobs:
         run: |
           mix local.hex --force
           mix local.rebar --force
-          mix deps.get
+          mix deps.get --check-locked
 
       - name: Check unused deps are unlocked
         # The full tree, so this is the one leg that can tell an unused lock
@@ -1680,7 +1613,7 @@ jobs:
       MIX_TEST_PARTITION: overlay
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Elixir/OTP
         uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
@@ -1704,7 +1637,7 @@ jobs:
           if [ -f "$script" ]; then escript "$script"; else echo "::notice::no $script in this checkout; httpc left stock"; fi
 
       - name: Cache deps and overlay build
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             deps
@@ -1715,7 +1648,7 @@ jobs:
         run: |
           mix local.hex --force
           mix local.rebar --force
-          mix deps.get
+          mix deps.get --check-locked
 
       - name: Activate the example overlay
         # Mirrors the Dockerfile's PROJECT=example activation: the
@@ -1821,7 +1754,7 @@ jobs:
       DOCKER_BUILD_RECORD_UPLOAD: false
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -1971,7 +1904,7 @@ jobs:
             exit 1
           }
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Elixir/OTP
         uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
@@ -1990,7 +1923,7 @@ jobs:
           if [ -f "$script" ]; then escript "$script"; else echo "::notice::no $script in this checkout; httpc left stock"; fi
 
       - name: Cache deps and _build
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             deps
@@ -2000,7 +1933,7 @@ jobs:
             ${{ runner.os }}-trixie-mix-${{ hashFiles('.tool-versions') }}-
 
       - name: Install dependencies
-        run: mix deps.get
+        run: mix deps.get --check-locked
 
       # A cold _build downloads NIFs and libvips from GitHub's release CDN;
       # see the same step in .github/actions/setup-mix (#2804).
@@ -2028,7 +1961,7 @@ jobs:
     outputs:
       image: ${{ steps.tag.outputs.image }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: Dockerfile
           sparse-checkout-cone-mode: false
@@ -2098,7 +2031,7 @@ jobs:
           apt_get install -y --no-install-recommends \
             git build-essential ca-certificates postgresql-client
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Before anything is compiled: the image's own OTP says what it offers.
       # The same check test_helper.exs makes, here so a builder without
@@ -2123,7 +2056,7 @@ jobs:
           if [ -f "$script" ]; then escript "$script"; else echo "::notice::no $script in this checkout; httpc left stock"; fi
 
       - name: Cache deps and _build
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             deps
@@ -2136,7 +2069,7 @@ jobs:
         run: |
           mix local.hex --force
           mix local.rebar --force
-          mix deps.get
+          mix deps.get --check-locked
 
       - name: Compile dependencies (retrying a failed download)
         run: sh rel/docker/retry_download.sh mix deps.loadpaths
@@ -2157,6 +2090,9 @@ jobs:
             test/kiln_cms/backups/verify_test.exs \
             test/kiln_cms/backups/restore/decrypt_test.exs \
             test/kiln_cms/crypto \
+            test/kiln_cms/keys/signing_test.exs \
+            test/kiln_cms/provenance/signing_key_test.exs \
+            test/kiln_cms/provenance/verdict_test.exs \
             test/kiln_cms/security/posture/checks/post_quantum_test.exs \
             test/kiln_cms/accounts/operator_sso \
             test/kiln_cms_web/operator_sso_ml_dsa_test.exs
@@ -2199,7 +2135,7 @@ jobs:
             resizer: magick
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Ubuntu leg: the same cached, wall-clock-bounded apt install as the
       # test job's qpdf/ffmpeg step (see that step and the script's header).
@@ -2213,7 +2149,7 @@ jobs:
       - name: Restore cached apt packages (imagemagick, webp)
         if: matrix.container == ''
         id: apt-cache
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/kiln-apt
           key: ${{ steps.apt-key.outputs.prefix }}${{ steps.apt-key.outputs.image }}-${{ hashFiles('scripts/ci/apt_install_cached.sh') }}
@@ -2234,7 +2170,7 @@ jobs:
 
       - name: Save the apt package cache
         if: matrix.container == '' && steps.apt-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/kiln-apt
           key: ${{ steps.apt-cache.outputs.cache-primary-key }}
@@ -2256,13 +2192,17 @@ jobs:
       # changed; that is a finding to report, not something to paper over
       # with a symlink.
       - name: Show the ImageMagick binaries
+        env:
+          RESIZER: ${{ matrix.resizer }}
+          LEG_OS: ${{ matrix.os }}
+          IM_MAJOR: ${{ matrix.im }}
         run: |
           for bin in magick convert identify cwebp dwebp; do
             printf '%-9s %s\n' "$bin" "$(command -v "$bin" || echo '(not installed)')"
           done
-          command -v "${{ matrix.resizer }}" >/dev/null || {
-            echo "::error::${{ matrix.resizer }} is not on PATH on ${{ matrix.os }}" \
-                 "after installing imagemagick; this leg cannot test ImageMagick ${{ matrix.im }}."
+          command -v "$RESIZER" >/dev/null || {
+            echo "::error::$RESIZER is not on PATH on $LEG_OS" \
+                 "after installing imagemagick; this leg cannot test ImageMagick $IM_MAJOR."
             exit 1
           }
 
@@ -2342,7 +2282,7 @@ jobs:
       KILN_REQUIRE_BUSYBOX: "1"
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Mix (toolchain, cache, deps, compile)
         uses: ./.github/actions/setup-mix
@@ -2360,7 +2300,7 @@ jobs:
 
       - name: Restore cached apt packages (libarchive-tools, busybox-static, bison)
         id: apt-cache
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/kiln-apt
           key: ${{ steps.apt-key.outputs.prefix }}${{ steps.apt-key.outputs.image }}-${{ hashFiles('scripts/ci/apt_install_cached.sh') }}
@@ -2378,7 +2318,7 @@ jobs:
 
       - name: Save the apt package cache
         if: matrix.bash32 && steps.apt-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/kiln-apt
           key: ${{ steps.apt-cache.outputs.cache-primary-key }}
@@ -2393,7 +2333,7 @@ jobs:
       - name: Restore the bash 3.2 build
         if: matrix.bash32
         id: bash32-cache
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/kiln-bash32
           key: bash-3.2.57-${{ steps.bash32-key.outputs.os }}-${{ hashFiles('scripts/ci/build_bash32.sh') }}
@@ -2452,7 +2392,7 @@ jobs:
 
       # `--only shell_portability` selects by module tag, not by a file list:
       # a script test file opts in with `@moduletag :shell_portability`
-      # (those whose scripts claim bash 3.2; not the publish_* tests, which
+      # (those whose scripts claim bash 3.2; not the kilncms.dev publishers, which
       # run on GitHub's runners only), and a new test in one of them is
       # covered without editing this file. `--only` is `--include` plus
       # `--exclude test`, so it would also force-include a test in those
@@ -2460,7 +2400,7 @@ jobs:
       # `:pg_tools`, …); none does today. `@tag :skip` still skips.
       - name: Save the bash 3.2 build
         if: matrix.bash32 && steps.bash32-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/kiln-bash32
           key: ${{ steps.bash32-cache.outputs.cache-primary-key }}

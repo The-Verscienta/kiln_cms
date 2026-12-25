@@ -97,7 +97,7 @@ The JSON:API is one of several headless surfaces. Pick the one that fits:
 | **Menus** | `GET /api/menus`, `GET /api/menus/:key` | Resolved navigation trees with live URLs. | [navigation-menus.md](navigation-menus.md) |
 | **Related content** | `GET /api/content/:type/:slug/related` | Published documents semantically closest to this one (empty when semantic search is off). | [rag.md](rag.md) |
 | **Ask your content** | `GET /api/ask?q=` | Cited published passages, plus a generated plain-text answer with `[n]` citations when a generator is configured. | [rag.md](rag.md) |
-| **Provenance** | `GET /api/provenance/verify/:type/:slug`, `GET /api/provenance/:type/:slug`, `…/verify`, `GET /api/provenance/public-key` | Whether an artifact is `verified`, `tampered` or `unsigned`, and the signed manifests behind the answer. On by default since 1.7; 404 when an operator switches provenance off. | [provenance.md](provenance.md) |
+| **Provenance** | `GET /api/provenance/verify/:type/:slug`, `GET /api/provenance/:type/:slug`, `…/verify`, `GET /api/provenance/public-key` | Whether an artifact is `verified`, `tampered`, `unsigned` or `unverifiable`, what came of each signature, and the signed manifests behind the answer. On by default since 1.7; 404 when an operator switches provenance off. | [provenance.md](provenance.md) |
 | **Locales** | `GET /api/locales` | Configured content locales, the default, and each locale's fallback chain. | [§ Locale discovery](#locale-discovery), [§ Locale fallback](#locale-fallback) |
 | **Site defaults** | `GET /api/site` | The site's name, X (Twitter) handle and default share image, for the link-preview tags a front end renders when a document has none of its own. No credential needed; shared-cacheable. | [§ Site defaults](#site-defaults) |
 | **Schema** | `GET /api/schema` | JSON Schema for the fired `json` payloads — generate types, validate responses. | [§ Schema discovery](#schema-discovery-typed-clients) |
@@ -1272,12 +1272,37 @@ curl -s "http://localhost:4000/api/content/post/$POST_ID/revisions?limit=10" \
   moves content fields only, never workflow state — restoring a published
   document's old text does not unpublish it — and is itself recorded as a new
   revision, which the response carries:
-  `{"data": {"id", "type", "state", "restored_version_id", "revision": {…}}}`.
-  A restore that cannot land (a category or media item deleted since that
-  version) answers `422` `restore_failed`, naming the field. A restore does not
-  bring back every custom field value: which ones it leaves out is in
-  [Comparing and restoring versions](working-copy.md#comparing-and-restoring-versions),
-  and the response doesn't list them, so compare `custom_fields` afterwards.
+  `{"data": {"id", "type", "state", "restored_version_id", "revision": {…}, "left_out": []}}`.
+  A restore that cannot land (the version's content no longer passes a check a
+  save would run) answers `422` `restore_failed`, naming the field.
+  One that names a record the caller may not read answers `403`.
+- **A restore can leave values out** (#3995). A value its field can't hold any
+  more, or that names a record since deleted, does not stop the restore: the
+  rest lands and `left_out` lists what didn't, one entry per field, sorted by
+  field. It is `[]` when everything came back. The rules are in
+  [What a restore leaves out](working-copy.md#what-a-restore-leaves-out).
+
+  ```json
+  "left_out": [
+    {"field": "size", "reason": "invalid", "message": "…"}
+  ]
+  ```
+
+  `field` is the custom field's name, or `category_id` or `featured_image_id`.
+  `message` is for people, names the field and the part of it, and never holds
+  the value. `reason` is one of these; more can be added:
+
+  | `reason` | Meaning |
+  | --- | --- |
+  | `invalid` | The field can't hold the value, or part of it. That includes a record of a type the field no longer names |
+  | `gone` | The record it names no longer exists |
+  | `taken` | The field is unique and another record has the value |
+  | `missing` | The field is required and the version has no value for it |
+  | `undeclared` | No field declares the key any more, or the value is of an earlier field of that name |
+
+  Check it after a restore: a `200` alone no longer means every value came
+  back. A required field can be blank afterwards, and the next write that sends
+  `custom_fields` has to fill it.
 - **A restore that loses a race is refused whole.** The route reads the
   document and restores onto what it read, and the restore only lands while
   the row still has that read's `lock_version` and workflow `state` (#2532).
@@ -3521,6 +3546,7 @@ workflow routes included, and on `POST /gql`.
 | The same key and the same request, after the first finished | The stored response, byte for byte, with `idempotency-replayed: true`. Nothing runs again |
 | The same key with a different request | `422 idempotency_key_reused` |
 | The same key while the first request is still running | `409 idempotency_request_in_progress`, with `retry-after: 1` |
+| The same key, when a newer release stored a result this one can't read (after a rollback, or during a rolling deploy) | `409 idempotency_request_in_progress`, with `retry-after: 60`. The request isn't run again; the answer stays the same until the key is pruned or the newer release is back |
 | A key that is empty, longer than 255 characters, or not printable ASCII | `400 idempotency_key_invalid` |
 
 - **"The same request"** means the same method, path, query string and body.
@@ -3528,12 +3554,14 @@ workflow routes included, and on `POST /gql`.
   with different key order or whitespace still matches.
 - **Keys are scoped to the authenticated user.** Two callers can't replay, or
   collide with, each other's keys. Anonymous requests ignore the header.
-- **Kept for 24 hours**, then pruned. A key reused after that runs as new.
+- **Kept for 24 hours**, then pruned. A key reused after that runs as new, and
+  is kept for another 24 hours from then.
 - **What is stored:** every 2xx, and the 4xx that describe the request itself
   (validation errors, 404, 412). A 401 or 403 is not stored, so fixing a
   credential and retrying with the same key works; neither are 409, 429, any
   5xx, or a response body over 1 MB. For those, retrying with the same key runs
-  the request again.
+  the request again. GraphQL reports an error of a mutation with a 200, so it is
+  stored: to retry after a `conflict` or `precondition_failed`, use a new key.
 - A request that crashes before it answers leaves its key in progress; after
   60 seconds a retry takes it over and runs.
 
@@ -3554,7 +3582,11 @@ string (`"422"`, never `"unprocessable_entity"`) — safe to `parseInt` — and
 widget details on a sign-in's `challenge_required`
 ([Human verification](#human-verification)); ignore members you do not use.
 
-You get it from the headless sign-in, fired-artifact (`not_found` /
+The JSON:API content writes answer a lost race the same way, with a `409`
+`conflict`, and a failed `If-Match` with a `412` `precondition_failed`
+([Concurrency](json-api.md#concurrency-etag-and-if-match)).
+
+You get this shape from the headless sign-in, fired-artifact (`not_found` /
 `artifact_compiling`), related-content, provenance, form-schema and
 form-submission, visual-editing (`not_found`, `ambiguous_locale`,
 `invalid_preview`, `temporarily_unavailable`;

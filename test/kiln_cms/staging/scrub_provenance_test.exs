@@ -225,6 +225,18 @@ defmodule KilnCMS.Staging.ScrubProvenanceTest do
     assert Provenance.key_available?()
   end
 
+  test "every ML-DSA-65 key goes too, retired ones included (#3829)" do
+    import KilnCMS.Test.ProvenanceKeys
+
+    store!(public_only())
+    store!(public_only(), %{status: :retired})
+    assert length(KeyRegistry.additional()) == 2
+
+    assert Scrub.run([]).provenance_signing_keys_removed == 2
+    assert KeyRegistry.additional() == []
+    assert Repo.aggregate(Provenance.SigningKey, :count) == 0
+  end
+
   test "a re-scrub of a clone that has its own key removes it again" do
     {:ok, :generated} = Provenance.ensure_key(platform_admin())
     assert Scrub.run([]).provenance_key_removed == 1

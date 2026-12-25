@@ -649,6 +649,7 @@ behind a profile so you can enable exactly what you turned on:
 |---------|----------------------|-----------------|-------|
 | **Object storage** (S3, R2, B2, Wasabi, MinIO) | `S3_BUCKET` + `S3_PUBLIC_BASE_URL` + `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`; `S3_ENDPOINT_HOST` for anything non-AWS | `storage` (MinIO) | **Recommended for any Docker deployment.** The Local adapter writes under the release's own `priv/uploads` (`/app/lib/kiln_cms-<version>/priv/uploads` in the image), a path that changes with every version bump, so persisting it across image upgrades means re-mounting a volume per release. Object storage sidesteps that and lets a CDN serve the bytes. [`media-pipeline.md`](media-pipeline.md#production-storage-and-cdn) is the guide; the CDN hostname goes in `CSP_IMG_SRC`. |
 | **Meilisearch** (typo-tolerant, faceted search) | `MEILI_URL` (+ `MEILI_MASTER_KEY`, `MEILI_INDEX`) — then backfill the index once from the running release: `bin/kiln_cms rpc 'KilnCMS.Search.Meilisearch.reindex_all()'` (`mix kiln.meili.reindex` is the same thing from a checkout) | `search` | Postgres full-text search is the default and stays available. Run Meilisearch with `MEILI_ENV=production` and a real master key (16+ bytes) — it refuses to start otherwise. [`meilisearch.md`](meilisearch.md). |
+| **ClamAV** (malware scanner) | `CLAMAV_HOST=clamav` (or `CLAMAV_SOCKET`) | `antivirus` | **Nothing uses it yet**: it is for file uploads on public forms, which are still to come. It needs 3 to 4 GB of memory, so the profile is not part of `all`. `clamd` has no password and no encryption, so keep it on a private network and never publish its port. The settings it needs, and why, are in [environment-variables.md](environment-variables.md#malware-scanner-clamav-2263); once it is up, **Malware scanner** on the [Security posture](security-posture.md#malware-scanner) page says so. |
 | **Dragonfly / Redis** (shared cache) | Nothing yet — see note | `cache` | Kiln's caches are in-process by decision (D2: minimal ops). **Nothing in the app reads a Redis/Dragonfly URL** — a shared tier-2 cache is a documented intention (`KilnCMS.Firing.Cache`), not a setting you can point at this service. Cross-node cache busts travel over native PubSub: settings, code injection, branding, and since 1.15.0 every content write that changes what is published. They are best effort, and the TTL is the backstop. The profile is kept for parity with the dev compose file; on a single node it does nothing for you. Don't run it expecting a speedup. |
 
 Multi-node itself needs no broker: Phoenix PubSub is native, Oban is
@@ -967,6 +968,15 @@ What this does not tell you:
 
 A fork verifies against its own repository and workflow path.
 
+From the release after 1.18.1 the image carries a second statement, the
+release manifest, which says whether the release is a security fix and
+what an updater may do with it. Add `--predicate-type
+https://kilncms.dev/attestations/release-manifest/v1` to the command to
+verify and read it ([The release manifest](releasing.md#the-release-manifest)).
+A release the maintainers withdrew carries a third, with the predicate type
+`https://kilncms.dev/attestations/release-withdrawal/v1`
+([Withdrawing a release](releasing.md#withdrawing-a-release)).
+
 Why this exists, and what will read it: [ADR 0121](decisions/0121-a-running-kiln-only-asks-for-an-upgrade-and-an-updater-outside-it-verifies-the-signed-release-and-swaps-the-image.md).
 
 ## Upgrading a deployment
@@ -1041,6 +1051,8 @@ are easy to miss because nothing visible waits on them:
   ([Media pipeline](media-pipeline.md#after-a-storage-outage)), and the hourly
   reaper that removes [held uploads that can't be
   stripped](media-pipeline.md#a-held-upload-whose-strip-ran-out-of-attempts).
+  Also the job that deletes the files of deleted form entries: without the
+  queue those files are never deleted. (Forms can't take files yet.)
   Without it their jobs wait for ever, and such an item stays without them until
   you [ask by hand](media-pipeline.md#process-media-again-by-hand).
 

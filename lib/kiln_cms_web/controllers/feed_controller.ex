@@ -201,9 +201,14 @@ defmodule KilnCMSWeb.FeedController do
     org = Tenant.current_org(conn)
     key = Cache.feed_key(org.id, cache_scope(descriptor, scope), feed_format)
 
-    Cache.fetch(key, @cache_ttl, fn ->
-      org |> entries(descriptor, scope) |> serialize(org, descriptor, scope, feed_format)
-    end)
+    Cache.fetch(
+      key,
+      @cache_ttl,
+      fn ->
+        org |> entries(descriptor, scope) |> serialize(org, descriptor, scope, feed_format)
+      end,
+      began: Tenant.resolution_began(conn)
+    )
   end
 
   # Namespaced so a type's own feed and a scoped one cannot collide, and so

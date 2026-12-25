@@ -338,8 +338,36 @@ defmodule KilnCMS.Keys do
 
   def describe_error(:pkcs8_unsupported),
     do:
-      "PKCS#8 (\"BEGIN PRIVATE KEY\") is not supported — convert with: " <>
+      "PKCS#8 (\"BEGIN PRIVATE KEY\") is not supported — convert an RSA key with: " <>
         "openssl rsa -in key.pem -traditional -out key-pkcs1.pem"
+
+  # `KilnCMS.Keys.Signing`
+  def describe_error(:pkcs8_v2_unsupported),
+    do:
+      "the key file also carries a public key (PKCS#8 version 2), which is not supported — " <>
+        "export the private key alone"
+
+  def describe_error(:encrypted_key_unsupported),
+    do: "the key file is encrypted with a passphrase, which is not supported"
+
+  def describe_error(:rsa_key_unusable),
+    do: "the RSA key file is damaged: what it signs doesn't verify — generate a new key"
+
+  def describe_error(:unsupported_key_type), do: "not an RSA or ML-DSA-65 key"
+
+  def describe_error(:ml_dsa_size_unsupported),
+    do: "an ML-DSA key of another size — only ML-DSA-65 is supported"
+
+  def describe_error(:ml_dsa_seed_missing),
+    do:
+      "the ML-DSA-65 key file has no seed, and it can't be recovered — generate a new key with: " <>
+        "openssl genpkey -algorithm ML-DSA-65 -out key.pem"
+
+  def describe_error(:ml_dsa_key_mismatch),
+    do: "the ML-DSA-65 key file holds a seed and a key that don't belong together"
+
+  def describe_error(:ml_dsa_unavailable),
+    do: "this Erlang/OTP can't use ML-DSA-65 keys — it needs OTP 29.2 on OpenSSL 3.5"
 
   def describe_error(:invalid_pem), do: "not a valid PEM-encoded private key"
   def describe_error(:not_an_rsa_private_key), do: "not an RSA private key"

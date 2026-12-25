@@ -454,6 +454,46 @@ defmodule Mix.Tasks.Kiln.Migrations.CheckTest do
     end
   end
 
+  describe "in a patch release (ADR 0121)" do
+    @marker "# kiln:contract-ok since v0.11.0 — nothing reads posts.legacy after 0.11"
+
+    test "a contract marker excuses nothing: each op it covered is reported" do
+      up = """
+      #{@marker}
+      alter table(:posts) do
+        remove :legacy
+        remove :older
+      end
+      """
+
+      assert [] == rules(migration(up))
+      assert [:contract_in_patch, :contract_in_patch] == rules(migration(up), patch: true)
+    end
+
+    test "an unmarked contract step keeps its own rule" do
+      assert [:drop_table] == rules(migration("drop table(:posts)"), patch: true)
+    end
+
+    test "a lock marker still excuses an index build" do
+      up = """
+      # kiln:lock-ok — table is created empty in this same release
+      create index(:entries, [:slug])
+      """
+
+      assert [:index_on_large_table] ==
+               rules(migration("create index(:entries, [:slug])"), patch: true)
+
+      assert [] == rules(migration(up), patch: true)
+    end
+
+    test "patch_base/1 is the previous patch of the line" do
+      assert {:ok, "v1.18.1"} == Check.patch_base(Version.parse!("1.18.2"))
+      assert {:ok, "v1.18.1"} == Check.patch_base(Version.parse!("1.18.2-rc.1"))
+      assert :not_a_patch == Check.patch_base(Version.parse!("1.19.0"))
+      assert :not_a_patch == Check.patch_base(Version.parse!("2.0.0-rc.1"))
+    end
+  end
+
   describe "large_tables/0" do
     # A row per published document and surface (#3933).
     test "covers the fired artifacts" do
@@ -601,6 +641,90 @@ defmodule Mix.Tasks.Kiln.Migrations.CheckTest do
     test "a base that does not resolve is an error, not a pass", %{dir: dir} do
       assert_raise Mix.Error, ~r/does not resolve/, fn ->
         run_in(dir, ["--base", "origin/nope"])
+      end
+    end
+
+    # A patch release in the making: the base is tagged v0.12.0 and mix.exs
+    # moves to 0.12.1.
+    defp start_patch(dir, version \\ "0.12.1") do
+      git!(dir, ["tag", "v0.12.0"])
+
+      File.write!(
+        Path.join(dir, "mix.exs"),
+        ~s|defmodule X.MixProject do\n  @version "#{version}"\nend\n|
+      )
+    end
+
+    @marked """
+    # kiln:contract-ok since v0.11.0 — nothing reads posts.legacy after 0.11
+    alter table(:posts) do
+      remove :legacy
+    end
+    """
+
+    test "--patch-release: a marked contract step is red in a patch release", %{dir: dir} do
+      start_patch(dir)
+      path = "priv/repo/migrations/20300101000000_contract.exs"
+      File.write!(Path.join(dir, path), migration(@marked))
+
+      # The same tree passes the per-PR check: the marker is well formed.
+      run_in(dir, ["--base", "v0.12.0"])
+      assert_received {:mix_shell, :info, [ok]}
+      assert ok =~ "none breaks the running release"
+
+      assert_raise Mix.Error, ~r/A patch release carries no contract-phase migration/, fn ->
+        run_in(dir, ["--patch-release"])
+      end
+
+      assert_received {:mix_shell, :error, [line]}
+      assert line =~ path
+      assert line =~ "[contract_in_patch]"
+      assert line =~ "does not excuse this in a patch release"
+    end
+
+    test "--patch-release: an additive migration is green, against the previous patch's tag",
+         %{dir: dir} do
+      start_patch(dir)
+
+      File.write!(
+        Path.join(dir, "priv/repo/migrations/20300101000000_add.exs"),
+        migration("alter table(:posts) do\n  add :subtitle, :text\nend")
+      )
+
+      run_in(dir, ["--patch-release"])
+      assert_received {:mix_shell, :info, [msg]}
+      assert msg =~ "1 new migration(s), none breaks the running release"
+    end
+
+    test "--patch-release: a candidate of a patch is judged like the patch", %{dir: dir} do
+      start_patch(dir, "0.12.1-rc.1")
+      File.write!(Path.join(dir, "priv/repo/migrations/20300101000000_c.exs"), migration(@marked))
+
+      assert_raise Mix.Error, fn -> run_in(dir, ["--patch-release"]) end
+    end
+
+    test "--patch-release: a minor release is not checked, and says so", %{dir: dir} do
+      File.write!(Path.join(dir, "priv/repo/migrations/20300101000000_c.exs"), migration(@marked))
+
+      run_in(dir, ["--patch-release"])
+      assert_received {:mix_shell, :info, [msg]}
+      assert msg =~ "0.12.0 is not a patch release"
+    end
+
+    test "--patch-release: fails when the previous patch's tag is not there", %{dir: dir} do
+      File.write!(
+        Path.join(dir, "mix.exs"),
+        ~s|defmodule X.MixProject do\n  @version "0.12.1"\nend\n|
+      )
+
+      assert_raise Mix.Error, ~r/base ref "v0.12.0" does not resolve/, fn ->
+        run_in(dir, ["--patch-release"])
+      end
+    end
+
+    test "--patch-release takes no paths", %{dir: dir} do
+      assert_raise Mix.Error, ~r/takes no paths/, fn ->
+        run_in(dir, ["--patch-release", "priv/repo/migrations"])
       end
     end
   end

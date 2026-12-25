@@ -51,6 +51,10 @@ defmodule KilnCMS.CMS.OrgSettings do
     * `:admin_columns` — AshAdmin `table_columns`; when given, the
       `AshAdmin.Resource` extension and its `admin` block are emitted.
     * `:extensions` — further Ash extensions (`AshOban`, `AshPaperTrail.Resource`).
+      With `AshOban`, the `AshOban.Checks.AshObanInteraction` bypass is emitted
+      *above* the read and write policies, so the resource's triggers run
+      (#4058). A bypass in the resource's own body would land below them, and
+      a bypass only skips the policies after it.
     * `:domain` — defaults to `KilnCMS.CMS`.
     * `:audit` — the security audit event (#2241) every person's write to the row
       records, in the transaction: `:org_setting` (the default;
@@ -244,6 +248,17 @@ defmodule KilnCMS.CMS.OrgSettings do
         end
       end
 
+    # The resource's triggers run with no actor (#4058). Matched on the context
+    # AshOban's own scheduler and worker set, so it admits no person.
+    oban_bypass =
+      if Enum.any?(extra_extensions, &(Macro.expand(&1, __CALLER__) == AshOban)) do
+        quote do
+          bypass AshOban.Checks.AshObanInteraction do
+            authorize_if always()
+          end
+        end
+      end
+
     # The system grant, spliced into both policies (or `nil`, a no-op).
     system_clauses = system_clauses(system_actions)
 
@@ -302,6 +317,9 @@ defmodule KilnCMS.CMS.OrgSettings do
       end
 
       policies do
+        # First: a bypass skips only the policies below it.
+        unquote(oban_bypass)
+
         policy action_type(:read) do
           authorize_if unquote(read_check)
           unquote(system_clauses)

@@ -35,6 +35,11 @@ defmodule KilnCMS.Notifications.TaskMailWorker do
   (`KilnCMS.Mail.suppressed?/2`, #3036), is sent nothing. A list that cannot
   be read fails the job, which retries.
 
+  All of the above holds in both modes of
+  `KilnCMS.Notifications.MailContents`. Under `:minimal` the mail that is then
+  sent is that module's: no title, note, name, date, count or link to a
+  document. It is asked when the job runs, so queued mail follows the setting.
+
   A skip finishes the job (`:ok`, logged with the job id and the reason), not
   a cancel, so it is not listed as a delivery failure on `/editor/mail`. A
   read that fails, including a refused one, fails the job, which retries.
@@ -68,6 +73,7 @@ defmodule KilnCMS.Notifications.TaskMailWorker do
   alias KilnCMS.Mail
   alias KilnCMS.Notifications
   alias KilnCMS.Notifications.Link
+  alias KilnCMS.Notifications.MailContents
 
   # The cancel reason of a pre-1.11 job, shown on /editor/mail and
   # /editor/site-mail (first line, at most 240 characters with Oban's prefix;
@@ -88,18 +94,10 @@ defmodule KilnCMS.Notifications.TaskMailWorker do
     with {:ok, user} <- Notifications.mail_recipient(user_id, nil),
          {:ok, task} <- open_task(task_id, user, tenant),
          :ok <- not_suppressed(to_string(user.email), tenant) do
-      %{
-        "to" => to_string(user.email),
-        "task_id" => task.id,
-        "content_type" => task.content_type,
-        "content_id" => task.content_id,
-        "block_id" => task.block_id,
-        "org_id" => tenant,
-        "due_on" => task.due_on && Date.to_iso8601(task.due_on),
-        "note" => task.note,
-        "actor_name" => Notifications.actor_name_now(args["actor_id"])
-      }
-      |> deliver_assigned(job)
+      case MailContents.mode() do
+        :minimal -> deliver_minimal(:inbox, user, tenant, job)
+        :full -> deliver_assigned(args, task, user, job)
+      end
     else
       {:skip, reason} -> skip(job, reason)
       {:error, error} -> {:error, error}
@@ -113,9 +111,16 @@ defmodule KilnCMS.Notifications.TaskMailWorker do
     with {:ok, user} <- Notifications.mail_recipient(user_id, nil),
          {:ok, items} <- open_items(args["items"], user, tenant),
          :ok <- not_suppressed(to_string(user.email), tenant) do
-      args
-      |> Map.merge(%{"to" => to_string(user.email), "items" => items})
-      |> deliver_digest(job)
+      case MailContents.mode() do
+        # A digest writes no inbox row, so its mail opens the task list.
+        :minimal ->
+          deliver_minimal(:tasks, user, tenant, job)
+
+        :full ->
+          args
+          |> Map.merge(%{"to" => to_string(user.email), "items" => items})
+          |> deliver_digest(job)
+      end
     else
       {:skip, reason} -> skip(job, reason)
       {:error, error} -> {:error, error}
@@ -149,19 +154,47 @@ defmodule KilnCMS.Notifications.TaskMailWorker do
     :ok
   end
 
-  defp deliver_assigned(args, %Oban.Job{id: id}) do
-    args
-    |> build_assigned_email()
-    |> Mail.ensure_message_id("task-#{id}")
-    # Through the site's own relay when it has one (#1322).
-    |> Mail.deliver_for_worker(org_id: args["org_id"])
+  # Not given the task or the digest's lines, so it can't quote them. The
+  # Message-ID prefix is `WorkflowMailWorker`'s too, so the header doesn't say
+  # which kind of mail this is.
+  defp deliver_minimal(page, user, tenant, %Oban.Job{id: id}) do
+    with {:ok, email} <- MailContents.minimal_email(tenant, page) do
+      email
+      |> addressed(to_string(user.email))
+      |> Mail.ensure_message_id("notification-#{id}")
+      |> Mail.deliver_for_worker(org_id: tenant)
+    end
+  end
+
+  defp deliver_assigned(args, task, user, %Oban.Job{id: id}) do
+    tenant = args["org_id"]
+
+    with {:ok, org} <- MailContents.site(tenant) do
+      %{
+        "to" => to_string(user.email),
+        "task_id" => task.id,
+        "content_type" => task.content_type,
+        "content_id" => task.content_id,
+        "block_id" => task.block_id,
+        "org_id" => tenant,
+        "due_on" => task.due_on && Date.to_iso8601(task.due_on),
+        "note" => task.note,
+        "actor_name" => Notifications.actor_name_now(args["actor_id"])
+      }
+      |> build_assigned_email(org)
+      |> Mail.ensure_message_id("task-#{id}")
+      # Through the site's own relay when it has one (#1322).
+      |> Mail.deliver_for_worker(org_id: tenant)
+    end
   end
 
   defp deliver_digest(args, %Oban.Job{id: id}) do
-    args
-    |> build_digest_email()
-    |> Mail.ensure_message_id("task-digest-#{id}")
-    |> Mail.deliver_for_worker(org_id: args["org_id"])
+    with {:ok, org} <- MailContents.site(args["org_id"]) do
+      args
+      |> build_digest_email(org)
+      |> Mail.ensure_message_id("task-digest-#{id}")
+      |> Mail.deliver_for_worker(org_id: args["org_id"])
+    end
   end
 
   # The task as it is now, read as the notifier's system actor, which
@@ -261,12 +294,13 @@ defmodule KilnCMS.Notifications.TaskMailWorker do
   @impl Oban.Worker
   def timeout(_job), do: Mail.attempt_timeout()
 
-  defp build_assigned_email(args) do
+  defp build_assigned_email(args, org) do
     title = content_title(args["content_type"], args["content_id"], args["org_id"])
     block_id = args["block_id"]
 
-    url =
-      editor_url(args["content_type"], args["content_id"], block_id)
+    # `?comment=<block_id>` is the editor's landing param (the shared preview's
+    # pins use it), so a block task's email opens the same drawer a pin does.
+    url = Link.editor_url(args["content_type"], args["content_id"], block_id, org)
 
     body = """
     <p>#{h(actor_display(args["actor_name"]))} assigned you a task on <strong>#{h(title)}</strong>.</p>
@@ -276,7 +310,8 @@ defmodule KilnCMS.Notifications.TaskMailWorker do
     <p><a href="#{url}">#{if block_id, do: "Open that block in the editor", else: "Open it in the editor"}</a>.</p>
     """
 
-    base(args["to"])
+    new()
+    |> addressed(args["to"])
     |> subject(plain("Task assigned: #{title}"))
     |> html_body(body)
   end
@@ -319,13 +354,13 @@ defmodule KilnCMS.Notifications.TaskMailWorker do
     _unknown_type -> ""
   end
 
-  defp build_digest_email(args) do
+  defp build_digest_email(args, org) do
     items = args["items"] || []
 
     rows =
       Enum.map_join(items, "\n", fn item ->
         title = content_title(item["content_type"], item["content_id"], args["org_id"])
-        url = editor_url(item["content_type"], item["content_id"])
+        url = Link.editor_url(item["content_type"], item["content_id"], nil, org)
         status = if overdue?(item["due_on"]), do: "overdue", else: "due soon"
 
         """
@@ -340,10 +375,11 @@ defmodule KilnCMS.Notifications.TaskMailWorker do
     <ul>
     #{rows}
     </ul>
-    <p><a href="#{url(~p"/editor/tasks")}">View your tasks</a>.</p>
+    <p><a href="#{Link.site_url(~p"/editor/tasks", org)}">View your tasks</a>.</p>
     """
 
-    base(args["to"])
+    new()
+    |> addressed(args["to"])
     |> subject(
       plain("Your task digest: #{length(items)} #{plural(length(items), "item", "items")}")
     )
@@ -391,8 +427,8 @@ defmodule KilnCMS.Notifications.TaskMailWorker do
   defp plural(1, singular, _plural), do: singular
   defp plural(_n, _singular, plural), do: plural
 
-  defp base(to) do
-    new()
+  defp addressed(email, to) do
+    email
     |> from(Application.fetch_env!(:kiln_cms, :email_from))
     |> to(to)
   end
@@ -410,11 +446,4 @@ defmodule KilnCMS.Notifications.TaskMailWorker do
   # WorkflowMailWorker.plain/1: an editor-supplied title reaching subject/2
   # unescaped is a header-injection risk, see #468).
   defp plain(value), do: value |> to_string() |> String.replace(~r/[\r\n]+/, " ")
-
-  # `?comment=<block_id>` is the editor's existing landing param (the shared
-  # preview's pins already use it), so a block task's email opens the same
-  # drawer a pin does rather than needing a second deep-link vocabulary. Owned
-  # by `KilnCMS.Notifications.Link` since #1320, so this email, the workflow
-  # email and the in-app inbox row all resolve to the same URL.
-  defp editor_url(kind, id, block_id \\ nil), do: Link.editor_url(kind, id, block_id)
 end

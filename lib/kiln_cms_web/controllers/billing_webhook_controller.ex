@@ -29,15 +29,17 @@ defmodule KilnCMSWeb.BillingWebhookController do
   | Condition | Code | Why |
   |---|---|---|
   | billing not configured | 404 | don't confirm the route exists on an unconfigured instance |
+  | billing set up, but a secret can't be read | 404 | the same answer, so a caller learns nothing; the log says which secret and why (`KilnCMS.Billing.UnreadableKeys`, #4035), once a day per node while the reason stays the same |
   | missing raw body | 400 | reader misconfiguration; must be loud |
   | missing/invalid signature | 400 | the provider's convention. Not 401/403, which invite retry loops and read as a WAF block |
   | malformed payload, or no id/type | 400 | genuine malformation, post-verification |
   | duplicate of a `:processed`/`:ignored` or live `:processing` event | 200 | we already have it; anything else makes the provider retry work we've done |
   | duplicate of a `:received`/`:failed` (or stale `:processing`) event | 200 | acked **after** re-enqueueing its job (the job is unique, so a pending one is not doubled) |
   | duplicate whose row cannot be read or re-enqueued | 500 | the provider must retry |
+  | duplicate whose status this release does not know (#3508) | 500 | it may not be settled; the provider must retry |
   | unhandled event type | 200 | success from the provider's view; no row written |
   | recorded and enqueued | 200 | |
-  | record/enqueue failure | 500 | we have *not* durably accepted it, so the provider must retry. The only 5xx |
+  | record/enqueue failure | 500 | we have *not* durably accepted it, so the provider must retry |
 
   Recording and enqueueing are one transaction (`WebhookEvent`'s `:receive`), so a
   failed enqueue leaves no row and the redelivery starts clean. A crash **after**
@@ -50,14 +52,19 @@ defmodule KilnCMSWeb.BillingWebhookController do
 
   alias KilnCMS.Billing
   alias KilnCMS.Billing.Subscriptions
+  alias KilnCMS.Billing.UnreadableKeys
   alias KilnCMS.Billing.WebhookEvent
 
   @signature_header "stripe-signature"
 
   def stripe(conn, _params) do
     if Billing.configured?() do
+      UnreadableKeys.rearm(:webhook)
       handle(conn)
     else
+      # Logged when a secret is set up but can't be read (#4035): the provider's
+      # deliveries are lost until it is fixed, and the answer can't say so.
+      UnreadableKeys.warn(:webhook)
       send_resp(conn, :not_found, "")
     end
   end
@@ -122,10 +129,18 @@ defmodule KilnCMSWeb.BillingWebhookController do
     # actor.
     case Billing.webhook_event_by_event_id(id, authorize?: false, not_found_error?: false) do
       {:ok, %WebhookEvent{} = row} ->
-        if WebhookEvent.redeliverable?(row) do
-          enqueue(conn, row)
-        else
-          send_resp(conn, :ok, "")
+        cond do
+          WebhookEvent.held?(row) ->
+            # Not known to be settled, so not acked: the provider tries again,
+            # and a release that knows the value can answer (#3508).
+            Logger.error("billing webhook: event #{id} is in a state this release does not know")
+            send_resp(conn, :internal_server_error, "")
+
+          WebhookEvent.redeliverable?(row) ->
+            enqueue(conn, row)
+
+          true ->
+            send_resp(conn, :ok, "")
         end
 
       _missing_or_error ->

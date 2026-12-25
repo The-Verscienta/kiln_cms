@@ -52,6 +52,11 @@ and review submissions in the same builder.
   Entries can also be deleted on a schedule
   ([Delete old entries automatically](#delete-old-entries-automatically))
   or by email address ([Erase entries by email address](#erase-entries-by-email-address)).
+- `FormFile` — a file attached to a submission (part of #2263). **Nothing
+  creates one yet**: a file field and the public upload come later. The file is
+  in private storage, admin-only to download, and goes with its submission,
+  whichever of the ways above that is deleted. See
+  [Data flows](data-flows.md) for what is kept and for how long.
 - `FormSpamSettings` — one row per org, a disallowed-keyword list for the
   spam scorer below. Admin-only, never delivered.
 - `SiteEmbedSettings` — one row per org, this org's default `frame-ancestors`
@@ -1760,6 +1765,11 @@ a number of times (#2264). You need the **admin** role.
   for the same reason.
 - **Lowering the limit below the stored count** makes the form full at once.
   No entry is deleted.
+- **After a rollback, an entry can have a status only the newer release
+  knows** (#3508). The **Entries** tab shows the stored status. Until a
+  release that knows it runs again, the entry counts toward neither limit,
+  no notification or confirmation email is sent for it, and you can't mark it
+  as spam or reviewed. You can still delete it.
 
 ### How Maximum entries per email address counts
 
@@ -1983,6 +1993,9 @@ The address is never recorded or logged.
 
 What it does not reach:
 
+- **An address inside an attached file.** An entry's files are deleted with it,
+  but Kiln doesn't look inside files for the address. (Forms can't take files
+  yet: that is a later part of #2263.)
 - **Mail already sent.** Notification and confirmation emails already
   delivered keep their copies. One not sent yet finds no entry and sends
   nothing.

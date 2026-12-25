@@ -1159,7 +1159,14 @@ defmodule KilnCMSWeb.ContentEditorLive do
   def handle_info({KilnCMSWeb.ContentEditor.ReferencePicker, {:item, at, sub, op, arg}}, socket)
       when is_binary(at) and is_binary(sub) and op in [:put, :remove] do
     value = if op == :put and is_binary(arg), do: arg, else: ""
-    {:noreply, put_item_value(socket, at, sub, :reference, value)}
+
+    if item_value_editable?(socket, at, sub, :reference) do
+      {:noreply, put_item_value(socket, at, sub, :reference, value)}
+    else
+      {name, _segments} = FlexibleItems.parse(at)
+      key = FlexibleItems.dom_key(at) <> "-" <> sub
+      {:noreply, refuse_reference(socket, name, key)}
+    end
   end
 
   def handle_info(
@@ -4676,15 +4683,17 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # what is rendered. A preview is offered only to someone whose restore could
   # succeed: `Ash.can?` is blind to the field-grant refusal (it lives in a
   # change, not a policy), so that is checked by hand in `restore_refusal/1`.
+  #
+  # Both steps save the text still waiting for autosave first
+  # (`settle_before_restore/1`, #3969): it is then in the history, and what the
+  # preview compares with is what is on screen.
   def handle_event("restore", %{"version_id" => version_id}, socket) when is_binary(version_id) do
     with :ok <- restore_refusal(socket),
-         {:ok, preview} <- build_restore_preview(socket, version_id),
-         [] <- restore_cards_lost(socket, preview) do
-      {:noreply, assign(socket, :restore_preview, preview)}
+         {:ok, socket} <- settle_before_restore(socket) do
+      {:noreply, preview_restore(socket, version_id)}
     else
-      [_ | _] = lost -> {:noreply, refuse_restore_for_cards(socket, lost)}
       {:refused, message} -> {:noreply, put_flash(socket, :error, message)}
-      :error -> {:noreply, put_flash(socket, :error, gettext("Couldn't restore that version."))}
+      {:error, socket} -> {:noreply, socket}
     end
   end
 
@@ -4696,29 +4705,166 @@ defmodule KilnCMSWeb.ContentEditorLive do
       when is_binary(version_id) do
     with :ok <- restore_refusal(socket),
          %{version_id: ^version_id, error: nil} = shown <- socket.assigns.restore_preview,
-         {:ok, fresh} <- build_restore_preview(socket, version_id),
-         # Asked again: a card may have been edited since the preview.
-         [] <- restore_cards_lost(socket, fresh) do
-      if same_restore?(shown, fresh) do
-        {:noreply, run_restore(socket, version_id)}
-      else
-        # The document or the schema moved since the preview was drawn: what
-        # would be restored is no longer what the editor agreed to.
-        {:noreply,
-         socket
-         |> assign(:restore_preview, fresh)
-         |> put_flash(:info, gettext("That version changed since the preview. Review it again."))}
-      end
+         {:ok, socket} <- settle_before_restore(socket) do
+      {:noreply, confirm_restore(socket, version_id, shown)}
     else
-      [_ | _] = lost -> {:noreply, refuse_restore_for_cards(socket, lost)}
       {:refused, message} -> {:noreply, put_flash(socket, :error, message)}
-      :error -> {:noreply, put_flash(socket, :error, gettext("Couldn't restore that version."))}
+      {:error, socket} -> {:noreply, assign(socket, :restore_preview, nil)}
       # No preview for this version (a forged or stale confirm): nothing to do.
       _no_preview -> {:noreply, socket}
     end
   end
 
-  defp run_restore(socket, version_id) do
+  defp preview_restore(socket, version_id) do
+    case restorable_preview(socket, version_id) do
+      {:ok, preview} -> assign(socket, :restore_preview, preview)
+      {:error, socket} -> socket
+    end
+  end
+
+  # Asked again: a card or a setting may have been edited since the preview.
+  defp confirm_restore(socket, version_id, shown) do
+    case restorable_preview(socket, version_id) do
+      {:ok, fresh} ->
+        if same_restore?(shown, fresh) do
+          run_restore(socket, version_id)
+        else
+          # The document or the schema moved since the preview was drawn: what
+          # would be restored is no longer what the editor agreed to.
+          socket
+          |> assign(:restore_preview, fresh)
+          |> put_flash(:info, gettext("That version changed since the preview. Review it again."))
+        end
+
+      {:error, socket} ->
+        socket
+    end
+  end
+
+  # The preview, or the socket saying why this version can't be restored over
+  # what this session holds.
+  defp restorable_preview(socket, version_id) do
+    with {:ok, preview} <- build_restore_preview(socket, version_id),
+         [] <- restore_cards_lost(socket, preview),
+         false <- restore_reverts_settings?(socket, preview) do
+      {:ok, preview}
+    else
+      [_ | _] = lost ->
+        {:error, refuse_restore_for_cards(socket, lost)}
+
+      true ->
+        {:error,
+         socket
+         |> assign(:restore_preview, nil)
+         |> put_flash(
+           :error,
+           gettext(
+             "That version would change settings, and you have settings that aren't saved. Save them first, then restore again."
+           )
+         )}
+
+      :version_gone ->
+        {:error,
+         socket
+         |> assign(:restore_preview, nil)
+         |> load_versions()
+         |> put_flash(
+           :error,
+           gettext(
+             "That version is no longer in the history: a newer autosave replaced it. Pick a version from the updated list."
+           )
+         )}
+
+      :error ->
+        {:error, put_flash(socket, :error, gettext("Couldn't restore that version."))}
+    end
+  end
+
+  # A restore rebuilds the form, so text only this form holds is saved first
+  # (#3969). Where there is no autosave to do it (in review, scheduled, archived)
+  # or another editor's session saves the shared text (`:synced`, which leaves a
+  # title typed here unsaved, and whose form here can be behind theirs), the
+  # person saves it.
+  # Gone: the banner's own message says so, and there is nothing to reload.
+  defp settle_before_restore(%{assigns: %{gone: true}} = socket), do: {:error, socket}
+
+  defp settle_before_restore(%{assigns: %{conflict: true}} = socket),
+    do: {:error, put_flash(socket, :error, restore_conflict_message())}
+
+  defp settle_before_restore(%{assigns: %{save_state: :saved}} = socket), do: {:ok, socket}
+
+  defp settle_before_restore(
+         %{assigns: %{save_state: state, form_version: form_version}} = socket
+       )
+       when state in [:pending, :error] do
+    socket = socket |> cancel_autosave_timer() |> do_autosave()
+
+    cond do
+      # The message for a refused save, unless the record is gone, says "before
+      # saving". This person was restoring.
+      socket.assigns.conflict ->
+        settle_before_restore(socket)
+
+      socket.assigns.save_state != :saved ->
+        {:error,
+         put_flash(
+           socket,
+           :error,
+           gettext("Couldn't save your latest changes — fix the errors below, then try again.")
+         )}
+
+      # A peer's save came in right behind it, and the form is now theirs.
+      socket.assigns.form_version != form_version ->
+        {:error,
+         put_flash(
+           socket,
+           :error,
+           gettext("Someone else's changes were just loaded. Check them, then restore again.")
+         )}
+
+      true ->
+        {:ok, socket}
+    end
+  end
+
+  defp settle_before_restore(socket),
+    do: {:error, put_flash(socket, :error, gettext("Save your changes first."))}
+
+  defp restore_conflict_message do
+    gettext(
+      "Someone changed this content after you opened it, so the version wasn't restored. Reload latest, then restore again."
+    )
+  end
+
+  # Unsaved Settings go back on the restored form (`keep_settings_edits/3`),
+  # which posts every setting. Over a version with other settings that would
+  # undo the restore at the next Save.
+  defp restore_reverts_settings?(%{assigns: %{settings_dirty?: true}} = socket, %{
+         error: nil,
+         restored: restored
+       }) do
+    %{record: record, field_definitions: definitions} = socket.assigns
+    # Derived from the text as well, and no one's edit.
+    computed = for %{field_type: :computed, name: name} <- definitions, do: name
+
+    restored_settings(record, computed) != restored_settings(restored, computed)
+  end
+
+  defp restore_reverts_settings?(_socket, _preview), do: false
+
+  # `restored` is a plan: the tags and related content a restored working copy
+  # holds are in its `working_fields` only.
+  defp restored_settings(record, computed) do
+    {settings, _links, _passphrase} = settings_side(record)
+
+    held =
+      for {argument, _relationship} <- WorkingCopy.held_relationships(record.__struct__),
+          do: Map.get(WorkingCopy.held_fields(record), to_string(argument))
+
+    {Map.update(settings, :custom_fields, %{}, &Map.drop(&1 || %{}, computed)), held}
+  end
+
+  defp run_restore(%{assigns: previous} = socket, version_id) do
     result =
       restore_version(
         socket.assigns.kind,
@@ -4734,6 +4880,8 @@ defmodule KilnCMSWeb.ContentEditorLive do
         # Re-read rather than adopted: a restore can bring back a working
         # copy's held tags and related content (#1815), and the pickers show
         # those from what `fetch!/4` loads, not from the action's result.
+        # What was left out is on that result alone.
+        left_out = RestoreVersion.left_out(record)
         record = fetch!(socket.assigns.kind, record.id, socket.assigns.actor, record.org_id)
 
         socket
@@ -4746,7 +4894,8 @@ defmodule KilnCMSWeb.ContentEditorLive do
         |> assign(:compare, nil)
         |> assign(:compare_pick, [])
         |> assign(:card_notice, nil)
-        |> put_flash(:info, gettext("Restored that version."))
+        |> keep_settings_edits(previous.form, previous.settings_dirty?)
+        |> put_flash(:info, restored_message(socket, left_out))
 
       # `:restore_version` carries the optimistic lock (#2532): a page changed
       # since this session loaded it is refused rather than restored onto a
@@ -4755,19 +4904,28 @@ defmodule KilnCMSWeb.ContentEditorLive do
       # page still there gets a restore-specific one (#2618).
       {:error, error} ->
         if stale_conflict?(error),
-          do:
-            flag_conflict(
-              socket,
-              gettext(
-                "Someone changed this content after you opened it, so the version wasn't restored. Reload latest, then restore again."
-              )
-            ),
+          do: flag_conflict(socket, restore_conflict_message()),
           else: put_flash(socket, :error, restore_error_message(error))
 
       _ ->
         put_flash(socket, :error, gettext("Couldn't restore that version."))
     end
   end
+
+  defp restored_message(_socket, []), do: gettext("Restored that version.")
+
+  defp restored_message(socket, left_out) do
+    ngettext(
+      "Restored that version, without %{count} field's value: %{names}.",
+      "Restored that version, without the values of %{count} fields: %{names}.",
+      length(left_out),
+      names: Enum.map_join(left_out, ", ", &left_out_label(socket, &1.field))
+    )
+  end
+
+  defp left_out_label(_socket, "category_id"), do: gettext("Category")
+  defp left_out_label(_socket, "featured_image_id"), do: gettext("Featured image")
+  defp left_out_label(socket, name), do: custom_field_label(socket, name)
 
   # Whether this actor may restore a version of this record, or the message to
   # show instead. Mirrors what the action will do: the policy chain (`Ash.can?`)
@@ -4958,42 +5116,10 @@ defmodule KilnCMSWeb.ContentEditorLive do
     plan = RestoreVersion.preview(record, version_id, opts)
     label = restore_version_label(socket.assigns.versions, version_id)
 
-    if plan.errors == [] do
-      resource = record.__struct__
-      planned = struct(record, plan.values)
-
-      diff =
-        VersionDiff.between(
-          VersionSnapshot.current(record),
-          VersionSnapshot.current(planned),
-          resource
-        )
-
-      {:ok,
-       %{
-         version_id: version_id,
-         label: label,
-         # The record as the restore would leave it (`restore_cards_lost/2`).
-         restored: planned,
-         diff: diff,
-         definitions: Map.new(socket.assigns.field_definitions, &{&1.name, &1}),
-         display:
-           FieldDisplay.context(socket.assigns.field_definitions, diff, actor, record.org_id),
-         dropped: plan.dropped,
-         error: nil
-       }}
-    else
-      {:ok,
-       %{
-         version_id: version_id,
-         label: label,
-         restored: nil,
-         diff: nil,
-         definitions: %{},
-         display: nil,
-         dropped: [],
-         error: restore_error_message(plan.errors)
-       }}
+    cond do
+      plan.errors == [] -> {:ok, restore_preview_of(socket, plan, version_id, label)}
+      RestoreVersion.version_gone?(plan) -> :version_gone
+      true -> {:ok, failed_restore_preview(plan, version_id, label)}
     end
   rescue
     error ->
@@ -5004,6 +5130,45 @@ defmodule KilnCMSWeb.ContentEditorLive do
       :error
   end
 
+  defp restore_preview_of(socket, plan, version_id, label) do
+    %{record: record, actor: actor, field_definitions: definitions} = socket.assigns
+    planned = struct(record, plan.values)
+
+    diff =
+      VersionDiff.between(
+        VersionSnapshot.current(record),
+        VersionSnapshot.current(planned),
+        record.__struct__
+      )
+
+    %{
+      version_id: version_id,
+      label: label,
+      # The record as the restore would leave it (`restore_cards_lost/2`).
+      restored: planned,
+      diff: diff,
+      definitions: Map.new(definitions, &{&1.name, &1}),
+      display: FieldDisplay.context(definitions, diff, actor, record.org_id),
+      dropped: plan.dropped,
+      left_out: plan.left_out,
+      error: nil
+    }
+  end
+
+  defp failed_restore_preview(plan, version_id, label) do
+    %{
+      version_id: version_id,
+      label: label,
+      restored: nil,
+      diff: nil,
+      definitions: %{},
+      display: nil,
+      dropped: [],
+      left_out: [],
+      error: restore_error_message(plan.errors)
+    }
+  end
+
   defp restore_version_label(versions, version_id) do
     case Enum.find(versions, &(&1.id == version_id)) do
       nil -> gettext("Selected version")
@@ -5012,7 +5177,9 @@ defmodule KilnCMSWeb.ContentEditorLive do
   end
 
   defp same_restore?(shown, fresh),
-    do: shown.diff == fresh.diff and shown.dropped == fresh.dropped and is_nil(fresh.error)
+    do:
+      Map.take(shown, [:diff, :dropped, :left_out]) ==
+        Map.take(fresh, [:diff, :dropped, :left_out]) and is_nil(fresh.error)
 
   # Apply a picked media item to whatever the picker was opened for. Shared by
   # the "pick_image" handlers above and `route_picked_item/2` below (an
@@ -5839,10 +6006,25 @@ defmodule KilnCMSWeb.ContentEditorLive do
 
     if editable?,
       do: put_custom_field_param(socket, name, if(op == :put, do: arg, else: "")),
-      else: socket
+      else: refuse_reference(socket, name, name)
   end
 
   defp edit_single_reference(socket, _op, _name, _arg), do: socket
+
+  # Nothing was written, so nothing would re-render the picker keyed `key` and
+  # its dropdown would keep the refused option: it is told, and says why
+  # (#4033). One that has left the page hears nothing.
+  defp refuse_reference(socket, name, key) do
+    readable_only? =
+      not socket.assigns.may_write? or name in Map.get(socket.assigns, :read_only_fields, [])
+
+    send_update(KilnCMSWeb.ContentEditor.ReferencePicker,
+      id: "reference-picker-" <> key,
+      refused: if(readable_only?, do: :forbidden, else: :locked)
+    )
+
+    socket
+  end
 
   # Swap `id` with its neighbour; at either end it stays where it is.
   defp move_id(ids, id, dir) do
@@ -5903,8 +6085,8 @@ defmodule KilnCMSWeb.ContentEditorLive do
     end
   end
 
-  # A restore can fail for a reason the editor can act on — a category deleted or
-  # a media item trashed since the version was written (#691) — and collapsing
+  # A restore can fail for a reason the editor can act on — blocks that no longer
+  # pass a check a save would run — and collapsing
   # every failure into one flash left them with a dead end instead of a fix.
   defp restore_error_message(error) do
     error
@@ -6933,7 +7115,22 @@ defmodule KilnCMSWeb.ContentEditorLive do
       |> put_flash(:error, hidden_cascade_message(title, custom_field_label(socket, name)))
       |> note_cascade_saved(cascade.saved)
     else
-      _in_sight -> put_flash(socket, :error, cascade_message(cascade.saved, title))
+      _in_sight -> put_flash(socket, :error, cascade_place(socket, cascade, title))
+    end
+  end
+
+  # The field's section can be collapsed, which only the browser knows, so the
+  # message says where the card is (#3969).
+  defp cascade_place(socket, cascade, title) do
+    message = cascade_message(cascade.saved, title)
+
+    case Map.get(cascade, :card) do
+      {name, _picker_id, _key} ->
+        message <>
+          " " <> gettext("It is in “%{field}”.", field: custom_field_label(socket, name))
+
+      _none ->
+        message
     end
   end
 
@@ -9919,7 +10116,11 @@ defmodule KilnCMSWeb.ContentEditorLive do
           :if={!@gone}
           type="button"
           phx-click="reload_conflict"
-          data-confirm={gettext("Reload and discard your unsaved changes?")}
+          data-confirm={
+            gettext(
+              "Reload the latest version? Unsaved changes to this document are discarded. Unsaved changes to related records are kept."
+            )
+          }
           class="btn btn-sm btn-warning-fill"
         >
           {gettext("Reload latest")}

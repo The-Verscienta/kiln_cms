@@ -220,6 +220,16 @@ defmodule KilnCMS.Accounts.InvitationAcceptedEventTest do
 
         assert Accounts.get_org_membership!(owner.id, site.id, authorize?: false).role_id ==
                  role.id
+
+        # And the membership's own event (#4042). Nobody gave it but the link.
+        assert [event] =
+                 Enum.filter(
+                   events(site.id, :member_custom_role_changed),
+                   &(&1.target_id == owner.id)
+                 )
+
+        assert event.metadata == %{"change" => "assigned", "role_id" => role.id}
+        assert event.actor_id == nil
       end
 
       refute Enum.any?(accepted(site.id), &Map.has_key?(&1.metadata, "custom_role"))

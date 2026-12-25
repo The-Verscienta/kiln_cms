@@ -85,7 +85,8 @@ config :kiln_cms,
   billing_webhook_purge_cron: false,
   document_event_prune_cron: false,
   billing_reconcile_cron: false,
-  media_derive_sweep_cron: false
+  media_derive_sweep_cron: false,
+  form_file_sweep_cron: false
 
 # No journey checks a crawler against a published range list, and a browser
 # run must make no outbound request to a search engine (#2586): nothing

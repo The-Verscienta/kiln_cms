@@ -658,6 +658,7 @@ defmodule KilnCMSWeb.ReferenceInlineGuardsTest do
       settle(lv)
 
       assert error_flash(lv) =~ "Fix it below"
+      assert error_flash(lv) =~ "It is in “"
       refute has_element?(lv, "#card-notice")
     end
   end
@@ -1409,6 +1410,131 @@ defmodule KilnCMSWeb.ReferenceInlineGuardsTest do
       assert has_element?(lv, ~s(#{@pick_select}[data-current="#{ctx.a.id}"]))
       assert has_element?(lv, ~s(#{@pick_select} option[value="#{ctx.a.id}"][selected]))
       refute has_element?(lv, ~s(#{@pick_select} option[value="#{ctx.b.id}"][selected]))
+    end
+
+    # ── #4033, #4044: the reason, seen and announced once ──
+
+    @refusal "#custom-field-rgd_pick-refusal"
+
+    defp choose(lv, page) do
+      lv
+      |> element(@pick_select)
+      |> render_change(%{"_kiln_ref_pick" => %{"rgd_pick" => page.id}})
+    end
+
+    defp save_card(lv, page),
+      do: lv |> element("#cf-ref-rgd_pick-#{page.id}-inline-save") |> render_click()
+
+    # Refused with `reason` in the one status region, and nowhere else.
+    defp assert_refused(lv, reason) do
+      assert has_element?(lv, "#{@refusal}[role=status] p", reason)
+      refute has_element?(lv, "#{@refusal}.sr-only")
+      html = render(lv)
+      assert length(String.split(html, reason)) == 2
+    end
+
+    defp refute_refused(lv) do
+      # The region itself stays, so filling it is announced.
+      assert has_element?(lv, "#{@refusal}[role=status]")
+      refute has_element?(lv, "#{@refusal} p")
+    end
+
+    defp opened_and_typed(ctx, typed) do
+      lv = open_editor(build_conn(), ctx.admin, ctx.post)
+      refute_refused(lv)
+      toggle(lv, "rgd_pick", ctx.a)
+      edit(lv, "rgd_pick", ctx.a, %{"title" => typed})
+      lv
+    end
+
+    test "unsaved edits: says so, and the next choice that goes through clears it", ctx do
+      lv = opened_and_typed(ctx, "Unsaved")
+      choose(lv, ctx.b)
+      assert_refused(lv, "Save or discard the changes to this record before removing it.")
+
+      # The same refusal again is a new node, so it is announced again.
+      assert has_element?(lv, "#{@refusal}-1")
+      choose(lv, ctx.b)
+      assert has_element?(lv, "#{@refusal}-2")
+      refute has_element?(lv, "#{@refusal}-1")
+
+      discard(lv, "rgd_pick", ctx.a)
+      choose(lv, ctx.b)
+      render(lv)
+      assert has_element?(lv, ~s(#{@pick_select}[data-current="#{ctx.b.id}"]))
+      refute_refused(lv)
+    end
+
+    test "the reason goes once the card no longer holds the record", ctx do
+      lv = opened_and_typed(ctx, "Unsaved")
+      choose(lv, ctx.b)
+      save_card(lv, ctx.a)
+      render(lv)
+      refute_refused(lv)
+    end
+
+    test "a failed check: asks to fix it", ctx do
+      lv = opened_and_typed(ctx, " ")
+      save_card(lv, ctx.a)
+      choose(lv, ctx.b)
+      assert_refused(lv, "This record has problems and was not saved.")
+    end
+
+    test "changed since it was opened: asks to reload it", ctx do
+      lv = opened_and_typed(ctx, "Mine")
+      CMS.update_page!(ctx.a, %{title: "Theirs"}, actor: ctx.admin)
+      save_card(lv, ctx.a)
+      choose(lv, ctx.b)
+
+      assert_refused(
+        lv,
+        "This record changed since you opened it, so your changes were not saved."
+      )
+
+      lv |> element("#cf-ref-rgd_pick-#{ctx.a.id} [data-inline-reload]") |> render_click()
+      render(lv)
+      refute_refused(lv)
+    end
+
+    test "no permission: says the record can't be changed", ctx do
+      lv = opened_and_typed(ctx, "Mine")
+
+      # What the card reports when its write is refused by a policy, which
+      # takes a permission that goes between its own check and the write.
+      Phoenix.LiveView.send_update(lv.pid, KilnCMSWeb.ContentEditor.ReferencePicker,
+        id: "reference-picker-rgd_pick",
+        inline_event: {:dirty, ctx.a.id, :forbidden}
+      )
+
+      choose(lv, ctx.b)
+      assert_refused(lv, "Discard the changes before removing it.")
+    end
+
+    test "a save that failed for another reason says that, not that a check failed", ctx do
+      lv = opened_and_typed(ctx, "Mine")
+
+      # A database error or a crash in a hook, as the card reports it.
+      Phoenix.LiveView.send_update(lv.pid, KilnCMSWeb.ContentEditor.ReferencePicker,
+        id: "reference-picker-rgd_pick",
+        inline_event: {:dirty, ctx.a.id, :failed}
+      )
+
+      choose(lv, ctx.b)
+      assert_refused(lv, "This record could not be saved.")
+    end
+
+    test "the reason is in the page's language", ctx do
+      {:ok, lv, _html} =
+        build_conn()
+        |> log_in(ctx.admin)
+        |> Plug.Conn.put_session("locale", "es")
+        |> live(~p"/editor/content/post/#{ctx.post.id}")
+
+      toggle(lv, "rgd_pick", ctx.a)
+      edit(lv, "rgd_pick", ctx.a, %{"title" => "Unsaved"})
+      choose(lv, ctx.b)
+
+      assert_refused(lv, "Guarde o descarte los cambios de este registro antes de quitarlo.")
     end
 
     test "the refused option the select posted is ignored by the next change and Save",

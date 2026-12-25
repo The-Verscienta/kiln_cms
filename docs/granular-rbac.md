@@ -408,6 +408,26 @@ What the pickers store:
   axes match custom types only through `entry`: such a key allows nothing.
   This is display only: the stored values are still the keys.
 
+### A field rename can copy account grants onto a membership
+
+Per-field grants can be set on the account itself, which applies on every site
+where neither the membership nor its custom role has a list for the type. When a
+custom field named in such a list is renamed, Kiln writes the account's list for
+that type onto the person's membership of the field's site, with the new name
+(#3903). They can do there what they could before, and the account's list still
+serves their other sites, where the old name may be another field. Write and read
+grants are copied separately. A membership or custom role that has its own list,
+even an empty one, gets no copy.
+
+**The copy stays.** On `/editor/team` the list shows as the member's own, and from
+then on a change to the account's list, or a list added to their custom role, no
+longer reaches this member for that type. To go back to following those, edit the
+member and set the type to **Inherit**.
+
+An account with no membership on any site follows the rename through its own list
+(fields of the default site only). Its open pages reconnect once, so they use the
+new name. The person stays signed in.
+
 ### Scope a custom role
 
 Start on `/editor/team` as a platform admin, in the **Custom roles** section.
@@ -451,6 +471,10 @@ A save, an import or a delete that changes a role's field grants is in the
 site's **Security log** as **Role field grants changed**, with who did it, how
 many entries and content types changed, and whether the role now allows more
 than before ([The security log](security-events.md#what-is-recorded)).
+
+Giving a member a custom role, another one or none is recorded there too, as
+**Member custom role changed**, with who did it, the member and the roles' ids,
+never their names. Deleting a role records one for each member who held it.
 
 ### Override one member's scope
 

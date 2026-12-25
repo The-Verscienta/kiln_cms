@@ -200,19 +200,34 @@ defmodule KilnCMS.SchemaExport.FlexibleTest do
       assert member["properties"]["see_also"]["x-kiln-target-types"] == ["post"]
     end
 
-    test "the graphql annotations name the item kind of a flexible field only" do
+    test "the graphql annotations name the kinds inside a list, a group and a flexible field" do
       admin = admin()
       three_levels!(admin)
       define(admin, %{content_type: :post, name: "synonyms", field_type: :string, multiple: true})
+      box = define(admin, %{content_type: :post, name: "box", field_type: :group})
+      sub(admin, box, "weight", :float)
+      sub(admin, box, "label", :string)
+      sub(admin, box, "height", :float)
       document = SchemaExport.json_schema(graphql: true)
 
       sections = custom_field(document, "sections")
       assert sections["x-kiln-graphql-kind"] == "list"
       assert sections["x-kiln-graphql-item-kind"] == "flexible_item"
+      assert sections["x-kiln-graphql-sub-kinds"] == ["int", "list", "string"]
+      assert sections["x-kiln-graphql-setting-kinds"] == ["string"]
+
+      assert %{
+               "x-kiln-graphql-kind" => "group",
+               "x-kiln-graphql-sub-kinds" => ["float", "string"]
+             } =
+               group = custom_field(document, "box")
+
+      refute Map.has_key?(group, "x-kiln-graphql-item-kind")
 
       synonyms = custom_field(document, "synonyms")
       assert synonyms["x-kiln-graphql-kind"] == "list"
-      refute Map.has_key?(synonyms, "x-kiln-graphql-item-kind")
+      assert synonyms["x-kiln-graphql-item-kind"] == "string"
+      refute Map.has_key?(synonyms, "x-kiln-graphql-sub-kinds")
     end
   end
 
@@ -327,21 +342,24 @@ defmodule KilnCMS.SchemaExport.FlexibleTest do
   end
 
   describe "the generated GraphQL selection" do
-    test "a flexible field is selected one level deep and nothing else grows" do
+    test "a flexible field is selected one level deep, in the kinds its item types have" do
       three_levels!(admin())
       document = SchemaExport.json_schema(graphql: true)
 
       for emit <- [&TypeScript.emit_graphql/1, &Swift.emit_graphql/1, &Kotlin.emit_graphql/1] do
         out = emit.(document)
 
+        # `cols`, the nested flexible field, is named by the row and not read.
         assert out =~
-                 "... on FlexibleItemValue { id type settings { __typename name"
-
-        assert out =~ ~s|fields(names: ["sections"])|
+                 ~s|sections: fields(names: ["sections"]) { __typename name ... on ListValue { | <>
+                   "items { __typename name ... on FlexibleItemValue { id type " <>
+                   "settings { __typename name ... on StringValue { asString: value } } " <>
+                   "fields { __typename name ... on StringValue { asString: value } " <>
+                   "... on IntValue { asInt: value } } } } } }"
       end
     end
 
-    test "a fragment without a flexible field is unchanged" do
+    test "a fragment without a flexible field selects no flexible item" do
       admin = admin()
 
       define(admin, %{content_type: :post, name: "tags_list", field_type: :string, multiple: true})

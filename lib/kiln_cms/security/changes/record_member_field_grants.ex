@@ -40,7 +40,8 @@ defmodule KilnCMS.Security.Changes.RecordMemberFieldGrants do
   role, and one taken away may not. A membership's event therefore compares
   what the three resolve to, before and after. Both sides use the custom role
   the row ends up with: the event speaks of the grants, not of a role assigned
-  in the same save.
+  in the same save, which is an event of its own
+  (`KilnCMS.Security.Changes.RecordMemberCustomRole`).
 
   It compares grants and nothing else: not the tier or type scopes beside them,
   nor, for a new membership, what the person could do before they had one.

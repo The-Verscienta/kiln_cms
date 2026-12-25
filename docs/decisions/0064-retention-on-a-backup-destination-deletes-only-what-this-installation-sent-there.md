@@ -274,6 +274,30 @@ refused as well: letting it through made blanking a setting the way to unpin
 a destination. One whose stored settings already answer `:unknown` stays
 editable, since there is no place to hold it to.
 
+## Added 2026-12-24: the other static callbacks (#4043)
+
+`backup_destinations/0`, `kind/0`, `label/0`, `fields/0` and `supports/0`
+are plugin code too, and are now asked the same way: every adapter at once,
+each callback in its own process, under a deadline of a second for the
+lists and another for the adapters. One pass (a page, a save, one
+destination's step) asks once and works from those answers
+(`KilnCMS.Backups.Destination.Answers`). The backup step asks again after
+the files are sent, before it lists or deletes, so an answer from before a
+long upload never licenses a delete.
+
+`supports/0` has three readings, not two. "It can't list and delete" means
+there is no retention there, and clears the notice about it. No answer means
+nothing of the kind: retention is skipped (`plugin_unanswered`), the notice
+stays, and nothing is listed, deleted or recorded as pruned. A crash counts
+as no answer here, unlike for `location/1`: a crashed `location/1` leaves
+the destination as it was before the callback existed, while a crashed
+`supports/0` read as "no" would hide that retention stopped.
+
+Of two adapters with one kind the first registered wins, so a missing list or
+`kind/0` leaves every later adapter in doubt. After a timeout they are given
+nothing, since their destination's credentials could be another plugin's.
+After a crash they are still sent to, as before, but not pruned.
+
 ## When to revisit
 
 - If pruning `BACKUP_RCLONE_REMOTE` should apply to cron-made backups too,

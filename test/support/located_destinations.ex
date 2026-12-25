@@ -11,7 +11,7 @@ defmodule KilnCMS.Test.LocatedDestinations do
 
   @doc """
   Install `adapters` as the only ones besides Kiln's own until the test ends.
-  `location_timeout_ms:` shortens the deadline `location/1` gets.
+  `callback_timeout_ms:` shortens the deadline `location/1` gets.
   """
   @spec install!([module()], keyword()) :: :ok
   def install!(adapters, opts \\ []) do

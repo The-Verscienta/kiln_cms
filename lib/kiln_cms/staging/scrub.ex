@@ -94,6 +94,7 @@ defmodule KilnCMS.Staging.Scrub do
           tiers_deactivated: non_neg_integer(),
           newsletter_segment_memberships_purged: non_neg_integer(),
           newsletter_subscribers_purged: non_neg_integer(),
+          form_files_purged: non_neg_integer(),
           form_submissions_purged: non_neg_integer(),
           form_notify_emails_cleared: non_neg_integer(),
           suppressed_recipients_purged: non_neg_integer(),
@@ -112,6 +113,7 @@ defmodule KilnCMS.Staging.Scrub do
           storage_credentials_scrubbed: non_neg_integer(),
           site_storages_disabled: non_neg_integer(),
           provenance_key_removed: non_neg_integer(),
+          provenance_signing_keys_removed: non_neg_integer(),
           webhook_deliveries_purged: non_neg_integer(),
           mail_relays_purged: non_neg_integer(),
           sso_providers_purged: non_neg_integer(),
@@ -142,12 +144,13 @@ defmodule KilnCMS.Staging.Scrub do
   # Then, for the same reason, the rest of what lets a clone act as production
   # on someone else's infrastructure: the keys to each site's own object
   # storage (#2973), where a clone could write or delete production's files,
-  # and the content-signing key (#2974), with which it signs as production.
+  # and the content-signing keys (#2974, #3829), with which it signs as production.
   # Each has a `rewrite/1` clause below.
   @identities_next [
     {:storage_credentials_scrubbed, :scrubbed, KilnCMS.CMS.StorageProfile},
     {:site_storages_disabled, :deactivated, KilnCMS.CMS.SiteStorage},
-    {:provenance_key_removed, :purged, KilnCMS.Provenance.Settings}
+    {:provenance_key_removed, :purged, KilnCMS.Provenance.Settings},
+    {:provenance_signing_keys_removed, :purged, KilnCMS.Provenance.SigningKey}
   ]
 
   # Whole-table purges, in the order they run: a child before its parent, so
@@ -212,6 +215,11 @@ defmodule KilnCMS.Staging.Scrub do
     # live confirm and unsubscribe tokens. Their segment memberships go first.
     {:newsletter_segment_memberships_purged, KilnCMS.Newsletter.SegmentMembership},
     {:newsletter_subscribers_purged, KilnCMS.Newsletter.Subscriber},
+    # Files attached to form entries (part of #2263), before the entries they
+    # belong to. The rows only: a clone given production's `S3_*` shares its
+    # private bucket, so nothing here may delete a file. With no row left, the
+    # clone's sweep has nothing to delete either.
+    {:form_files_purged, KilnCMS.CMS.FormFile},
     # Form submissions are free-form visitor input: whatever a contact form
     # asked for, names and addresses included.
     {:form_submissions_purged, KilnCMS.CMS.FormSubmission},
@@ -749,6 +757,14 @@ defmodule KilnCMS.Staging.Scrub do
     KilnCMS.Provenance.forget_stored_key()
     {count, _} = Repo.delete_all(KilnCMS.Provenance.Settings)
     KilnCMS.Provenance.forget_stored_key()
+    count
+  end
+
+  # The ML-DSA-65 keys (#3829), for the same reason: retired ones too, whose
+  # public halves the clone would otherwise publish as its own. Nothing caches
+  # these, and nothing generates staging one yet.
+  defp rewrite(:provenance_signing_keys_removed) do
+    {count, _} = Repo.delete_all(KilnCMS.Provenance.SigningKey)
     count
   end
 

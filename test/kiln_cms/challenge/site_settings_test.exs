@@ -540,9 +540,6 @@ defmodule KilnCMS.Challenge.SiteSettingsTest do
 
     test "keys changed behind a node's cache hold the entry and drop the cache", ctx do
       save!(ctx.org, ctx.admin)
-      # The save's own broadcast comes back to this node too, and would drop what
-      # the next line caches.
-      :sys.get_state(KilnCMS.Cache.ClusterBust)
       stale = SiteSettings.for_org(ctx.org.id)
 
       KilnCMS.Repo.update_all(

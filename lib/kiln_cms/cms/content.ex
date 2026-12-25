@@ -3054,6 +3054,8 @@ defmodule KilnCMS.CMS.Content do
           # read. A no-op without either.
           argument :expected_lock_version, :integer
           change KilnCMS.CMS.Changes.CheckExpectedVersion
+          # Over the APIs, a lost race is a conflict, not a not-found (#4030).
+          change KilnCMS.CMS.Changes.ReportWriteConflict
           # Optimistic concurrency: only apply if the in-memory `lock_version`
           # still matches the row, incrementing it on success. Two editors saving
           # the same draft no longer silently clobber each other — the loser gets
@@ -3458,6 +3460,8 @@ defmodule KilnCMS.CMS.Content do
           # read. A no-op without either.
           argument :expected_lock_version, :integer
           change KilnCMS.CMS.Changes.CheckExpectedVersion
+          # Over the APIs, a lost race is a conflict, not a not-found (#4030).
+          change KilnCMS.CMS.Changes.ReportWriteConflict
           # A workflow transition takes no content input, and its UPDATE is a
           # compare-and-swap on the current state — see `:return_to_draft` for the
           # full rationale (#873); this closes the same two gaps on the other three
@@ -3476,6 +3480,8 @@ defmodule KilnCMS.CMS.Content do
           # read. A no-op without either.
           argument :expected_lock_version, :integer
           change KilnCMS.CMS.Changes.CheckExpectedVersion
+          # Over the APIs, a lost race is a conflict, not a not-found (#4030).
+          change KilnCMS.CMS.Changes.ReportWriteConflict
           # A workflow transition takes no content input. Without this the action
           # inherits `default_accept` (17 attributes), so `PATCH
           # /:id/return-to-draft` with a populated `attributes` object would write
@@ -3521,6 +3527,8 @@ defmodule KilnCMS.CMS.Content do
           # read. A no-op without either.
           argument :expected_lock_version, :integer
           change KilnCMS.CMS.Changes.CheckExpectedVersion
+          # Over the APIs, a lost race is a conflict, not a not-found (#4030).
+          change KilnCMS.CMS.Changes.ReportWriteConflict
           # The row's own custom fields and the current definitions, under the
           # row's lock (#3876): this action takes no optimistic lock, so the
           # struct may predate a field rename. BEFORE the gates that read them.
@@ -3719,6 +3727,8 @@ defmodule KilnCMS.CMS.Content do
           # read. A no-op without either.
           argument :expected_lock_version, :integer
           change KilnCMS.CMS.Changes.CheckExpectedVersion
+          # Over the APIs, a lost race is a conflict, not a not-found (#4030).
+          change KilnCMS.CMS.Changes.ReportWriteConflict
           # No content input, and a compare-and-swap on state (#879) — see
           # `:return_to_draft`.
           accept []
@@ -4428,6 +4438,12 @@ defmodule KilnCMS.CMS.Content do
         # later mistaken for a derived one and rewritten by a move.
         change KilnCMS.CMS.Changes.TrackAliasDerivation, on: [:create, :update]
 
+        # An entry's type is its parent's and its children's (#4028): a change
+        # of type is refused while it has either, and a move reads both types
+        # again under a lock. Locks rows, so its hooks come after
+        # `GuardNewFieldValues`'. Nothing to do on a compiled type.
+        change KilnCMS.CMS.Changes.HoldEntryType, on: [:create, :update]
+
         # Block field policies (#51): `editable_by` on a `Kiln.Block` field was
         # enforced only by the editor filtering the fields it renders, so the
         # write API / MCP / GraphQL could set an admin-only field as an editor.
@@ -5127,7 +5143,10 @@ defmodule KilnCMS.CMS.Content do
         # `:flag` is the reason the two scheduler triggers below both exclude
         # it in their `where` — a flagged record is never picked up by either,
         # so no worker has to know how to do nothing.
-        attribute :expiry_action, :atom do
+        #
+        # A `KnownAtom` (#3508): an action this release doesn't know is in
+        # neither `where` either, so it acts as `:flag` does.
+        attribute :expiry_action, KilnCMS.Types.KnownAtom do
           allow_nil? false
           default :unpublish
           public? true

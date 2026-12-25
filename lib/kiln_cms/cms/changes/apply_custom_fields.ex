@@ -188,6 +188,7 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   alias KilnCMS.CMS.PrivateFields
   alias KilnCMS.CMS.ReferenceSelection
   alias KilnCMS.CMS.ReferenceSnapshots
+  alias KilnCMS.CMS.RestoredValues
   alias KilnCMS.CMS.ScalarLists
   alias KilnCMS.CMS.UniqueValues
   alias KilnCMS.CMS.WorkingCopy
@@ -553,23 +554,37 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   It runs against an EMPTY base, not the record's current map: a restore is a
   wholesale replacement (the compare view reports a key added since the target
   as *added*), so a key absent from the restored map falls to its default — the
-  record lands in a shape an ordinary save could also produce. Errors it raises
-  (a now-dangling media id) fail the restore, the same stance
-  `featured_image_id` already takes.
+  record lands in a shape an ordinary save could also produce.
 
   It restores in `:drop` mode: a snapshot predates whatever definition was
   deleted since, and a restore must not fail over a key that was perfectly
   valid when it was written — nor reinstate one, which is the whole point of
   #710.
+
+  ## Values a field can no longer hold
+
+  By default one refuses the write: publishing a working copy must not put a
+  document live without a value its editor sees. `refusals: :leave_out`, for a
+  version restore alone (#3995), brings back what it can instead
+  (`KilnCMS.CMS.RestoredValues`) and says what it could not: `left_out/1`. A
+  `required` field is then left blank rather than given its default.
   """
-  @spec apply_restored(Ash.Changeset.t(), Ash.Resource.Change.Context.t()) :: Ash.Changeset.t()
-  def apply_restored(changeset, context) do
+  @spec apply_restored(Ash.Changeset.t(), Ash.Resource.Change.Context.t(), keyword()) ::
+          Ash.Changeset.t()
+  def apply_restored(changeset, context, opts \\ []) do
     # A restored or promoted map was valid when it was written; a constraint
     # tightened since (#2276) is for the next edit, not a reason to fail this.
     changeset
-    |> Ash.Changeset.set_context(%{custom_fields_constraints: :skip})
+    |> Ash.Changeset.set_context(%{
+      custom_fields_constraints: :skip,
+      kiln_leave_out_refused?: opts[:refusals] == :leave_out
+    })
     |> apply_definitions(%{}, :drop, context)
   end
+
+  @doc "What `apply_restored/3` left out with `refusals: :leave_out`, sorted by field."
+  @spec left_out(Ash.Changeset.t()) :: [RestoredValues.entry()]
+  def left_out(changeset), do: changeset.context[:kiln_left_out] || []
 
   # How this write treats a supplied `custom_fields` key no `FieldDefinition`
   # declares: `:strict` (the default) refuses it; `:drop` discards it with a
@@ -672,12 +687,10 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
       |> defer_required(changeset)
       |> defer_private(blind?)
 
-    {cleaned, errors} =
-      Enum.reduce(
-        editable,
-        {%{}, []},
-        &accumulate(&1, supplied, existing, {read_opts, mode, check?}, &2, refs)
-      )
+    {changeset, cleaned, errors} =
+      settle_editable(changeset, editable, supplied, blind?, read_opts, fn def, acc ->
+        accumulate(def, supplied, existing, {read_opts, mode, check?}, acc, refs)
+      end)
 
     {cleaned, errors} =
       apply_computed(computed, changeset, cleaned, errors, PrivateFields.names(defs))
@@ -699,7 +712,73 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
     |> stash_defaulted(defaulted)
     |> note_dropped(dropped)
     |> then(fn cs -> Enum.reduce(errors, cs, &Ash.Changeset.add_error(&2, &1)) end)
-    |> UniqueValues.register(defs, blind?: blind?)
+    |> register_unique(defs, blind?)
+  end
+
+  # The editable values: a restore keeps what it can, any other write is refused.
+  defp settle_editable(changeset, editable, supplied, blind?, read_opts, accumulate) do
+    if leave_out_refused?(changeset) do
+      bring_back(changeset, editable, supplied, read_opts, blind?)
+    else
+      {cleaned, errors} = Enum.reduce(editable, {%{}, []}, accumulate)
+      {changeset, cleaned, errors}
+    end
+  end
+
+  defp leave_out_refused?(changeset),
+    do: changeset.context[:kiln_leave_out_refused?] == true
+
+  # `bring_back/5` has settled them already, before the formulas ran.
+  defp register_unique(changeset, defs, blind?) do
+    if leave_out_refused?(changeset),
+      do: changeset,
+      else: UniqueValues.register(changeset, defs, blind?: blind?)
+  end
+
+  # A version restore's editable values (`RestoredValues`): what the fields can
+  # hold, less what another record has claimed since. The formulas run after
+  # this, so none of them derives a value from one that was left out.
+  defp bring_back(changeset, editable, supplied, read_opts, blind?) do
+    env = %{
+      blank?: &blank_for?/2,
+      attempt: &attempt(&1, &2, read_opts),
+      read_opts: read_opts
+    }
+
+    {cleaned, left} =
+      Enum.reduce(editable, {%{}, []}, fn def, {cleaned, left} ->
+        {value, problems} = RestoredValues.bring_back(def, supplied[def.name], env)
+        left = List.wrap(RestoredValues.entry(def, problems)) ++ left
+
+        case value do
+          {:ok, value} -> {Map.put(cleaned, def.name, value), left}
+          :none -> {cleaned, left}
+        end
+      end)
+
+    case UniqueValues.taken(changeset, editable, cleaned, blind?: blind?) do
+      {:ok, taken} ->
+        entries =
+          for def <- editable, def.name in taken, do: RestoredValues.entry(def, [{nil, :taken}])
+
+        left = Enum.reject(left, &(&1.field in taken)) ++ entries
+        left = Enum.sort_by(left, & &1.field)
+
+        {Ash.Changeset.set_context(changeset, %{kiln_left_out: left}), Map.drop(cleaned, taken),
+         []}
+
+      {:error, error} ->
+        {changeset, cleaned, [error]}
+    end
+  end
+
+  # One value as a write that skips the constraints coerces it.
+  defp attempt(def, raw, read_opts) do
+    env = %{read_opts: read_opts, refs: :resolve, stored: nil}
+
+    def
+    |> resolve_field(raw, env, {:drop, :skip})
+    |> with_links(def, raw, nil, {read_opts, :drop, false})
   end
 
   # The editor's scaffold create (`KilnCMSWeb.ContentEditor.NewDraft`) writes a

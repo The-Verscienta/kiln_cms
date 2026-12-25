@@ -583,6 +583,28 @@ image and refuses images that are not published releases.
   admins can bypass the environment's reviewer (as on the `npm` and `hex`
   environments), and agents still share the owner's admin token, so neither
   setting separates an agent from the owner yet.
+- **Stage 1, the manifest, the patch rule, withdrawal and the feed's marker
+  (2026-12-24).** `Kiln.Release.Manifest` and `mix kiln.release.manifest`
+  build the manifest from the release's CHANGELOG section and the
+  declarations in `rel/release_manifest.exs`. `release.yml` builds it in a
+  job with no permission to publish, before the approval, and the image job
+  signs it for the pushed digest under the predicate type
+  `https://kilncms.dev/attestations/release-manifest/v1`, with its clock
+  moved to the moment of publishing. `mix kiln.migrations.check
+  --patch-release` runs in the same first job. `withdraw-release.yml` signs
+  a withdrawal behind the same approval; it is run from the release's own
+  tag, which is the only ref the environment accepts and which puts the
+  version in the certificate. The release feed gains an optional
+  `security_fix` field and the System page shows it as a label. Three
+  things the updater must do follow from how this was built:
+  - require that a withdrawal's `version` equals the version in the source
+    ref of the certificate that signed it;
+  - refuse a digest that carries more than one manifest;
+  - never read the feed's `security_fix`: it is unsigned.
+
+  Not done: the `release` type on kilncms.dev has no `security_fix` field
+  until someone adds it in `/editor/types`. Until then the script says so
+  and publishes as before, and no site shows the label.
 
 ## Still open
 

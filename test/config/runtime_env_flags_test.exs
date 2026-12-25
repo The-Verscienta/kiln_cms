@@ -47,7 +47,8 @@ defmodule KilnCMS.Config.RuntimeEnvFlagsTest do
   # docs/environment-variables.md instructs to set KILN_UPDATE_REPO, would
   # otherwise get a red suite for a reason unrelated to what is asserted.
   @vars ~w(
-            KILN_CRYPTO_PROFILE KILN_PUSH_PAYLOAD OIDC_ID_TOKEN_ALG
+            KILN_CRYPTO_PROFILE KILN_PUSH_PAYLOAD KILN_WORKFLOW_MAIL_CONTENTS OIDC_ID_TOKEN_ALG
+            CLAMAV_HOST CLAMAV_SOCKET CLAMAV_PORT CLAMAV_TIMEOUT_MS
             DATABASE_SSL DATABASE_SSL_CACERTFILE ECTO_IPV6 PHX_SERVER
             VISUAL_EDITING_ENABLED KILN_UPDATE_CHECK KILN_ANALYTICS_REFERRERS
             KILN_ANALYTICS_LOW_COUNT_THRESHOLD
@@ -85,7 +86,7 @@ defmodule KilnCMS.Config.RuntimeEnvFlagsTest do
             KILN_CRAWLER_VERIFICATION KILN_CRAWLER_RANGES KILN_CRAWLER_RANGES_CRON
             KILN_PRIVATE_ARGS_SCRUB_CRON KILN_FORM_RETENTION_CRON KILN_REGISTRATION_EXPIRY_CRON
             KILN_BILLING_WEBHOOK_PURGE_CRON KILN_BILLING_WEBHOOK_EVENT_RETENTION_DAYS
-            KILN_BILLING_RECONCILE_CRON KILN_MEDIA_DERIVE_SWEEP_CRON
+            KILN_BILLING_RECONCILE_CRON KILN_MEDIA_DERIVE_SWEEP_CRON KILN_FORM_FILE_SWEEP_CRON
             KILN_DOCUMENT_EVENT_PRUNE_CRON KILN_DOCUMENT_EVENT_RETENTION_DAYS
             KILN_MEDIA_ROOT MEDIA_DIR S3_PUBLIC_BASE_URL
             PORT POOL_SIZE SMTP_PORT S3_ENDPOINT_HOST S3_ENDPOINT_SCHEME S3_ENDPOINT_PORT
@@ -321,6 +322,27 @@ defmodule KilnCMS.Config.RuntimeEnvFlagsTest do
     test "any other value stops the node from booting" do
       assert_raise ArgumentError, ~r/KILN_PUSH_PAYLOAD="minimum" is not a payload/, fn ->
         eval(%{"KILN_PUSH_PAYLOAD" => "minimum"})
+      end
+    end
+  end
+
+  describe "KILN_WORKFLOW_MAIL_CONTENTS" do
+    defp mail_contents(vars),
+      do: vars |> eval() |> get_in([:kiln_cms, KilnCMS.Notifications.MailContents, :mode])
+
+    test "unset or blank leaves it to the crypto profile" do
+      assert mail_contents(%{}) == nil
+      assert mail_contents(%{"KILN_WORKFLOW_MAIL_CONTENTS" => " "}) == nil
+    end
+
+    test "full and minimal, in any case" do
+      assert mail_contents(%{"KILN_WORKFLOW_MAIL_CONTENTS" => "minimal"}) == :minimal
+      assert mail_contents(%{"KILN_WORKFLOW_MAIL_CONTENTS" => " Full "}) == :full
+    end
+
+    test "any other value stops the node from booting" do
+      assert_raise ArgumentError, ~r/KILN_WORKFLOW_MAIL_CONTENTS="none" is not a setting/, fn ->
+        eval(%{"KILN_WORKFLOW_MAIL_CONTENTS" => "none"})
       end
     end
   end

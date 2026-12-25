@@ -24,6 +24,15 @@ carries the reasoning.
   - **Rolling deploy and rollback.** A node on the previous release ignores the setting and names the event and the content type, in pushes already queued too. No push has ever held a title.
   - No migration.
 
+<a id="minimal-workflow-mail-upgrade"></a>
+
+- **With `KILN_CRYPTO_PROFILE=pq_required`, workflow and task mail stops saying what it is about after this upgrade.** Review requests, published and changes-requested notices, comments, mentions and task assignments all read "New notification in Kiln" and link to the inbox. The daily task digest reads "You have open tasks in Kiln" and links to the task list. Under `pq_preferred`, the default profile, nothing changes.
+  - **To keep today's mail,** set `KILN_WORKFLOW_MAIL_CONTENTS=full` before you upgrade.
+  - **Tell your team.** Mail filters that match "Review requested" or a title stop matching.
+  - **Check your automation rules.** Their email isn't covered and can still hold a title. [Running Kiln for health data](../post-quantum.md#running-kiln-for-health-data), step 6, says how to keep it out.
+  - **Rolling deploy and rollback.** A node on the previous release ignores the setting and sends the full mail, queued and retrying mail included. Don't rely on the setting until every node runs this release. Before a rollback, let the `mail` queue drain; mail queued after it holds the title again.
+  - No migration.
+
 <a id="site-own-human-verification-keys-upgrade"></a>
 
 - **Decide whether site admins may add a human-verification provider to their forms (#2505).** After the upgrade a site admin can add a provider's script (Cloudflare's or Google's) to their own public pages, even where you configured no provider, unless you set `CHALLENGE_FORMS=false`. It also makes your servers call that provider. `CHALLENGE_FORMS=false` also stops every form that asks for a check today. Otherwise allow outbound HTTPS to `challenges.cloudflare.com` and `www.recaptcha.net`. The migration only adds a table, `site_challenge_settings`. Ask site admins to save keys only once every node runs the new release. Rolling back is safe: the older release ignores the table, and every site's forms use your provider again, or ask for nothing if you have none.
@@ -50,9 +59,51 @@ carries the reasoning.
 
 - **Upgrade with your media volumes mounted (#4024).** Within an hour Kiln marks them, and from then on refuses uploads while one is away. If a deploy empties your media volume each time (a Kubernetes `emptyDir`, a tmpfs, an anonymous Docker volume), move media to a volume that lasts, or uploads fail after each deploy. On S3, keep lifecycle rules from expiring `kiln-store-marker` in the private bucket. When you move to another bucket, turn the held-upload reaper off from before the first sync until after the last one ([Bucket markers](../media-pipeline.md#bucket-markers)). A deployment with its own `queues:` list needs `media_maintenance`, which now also runs the held-upload reaper.
 
+<a id="api-write-conflict-upgrade"></a>
+
+- **Check API clients that treat not-found on a write as "gone" (#4030).** If a client deletes its copy, or creates the record again, when an update answers `404` / `not_found`, a lost race no longer lands there. Handle `409` / `conflict` as "read the record again and retry". With `Idempotency-Key`, JSON:API runs the same key again, because a 409 is not stored. GraphQL needs a new key, because its conflict is an HTTP 200, which is stored and replayed.
+
+<a id="project-lock-check-upgrade"></a>
+
+- **An overlay with its own dependencies needs an up-to-date `config/project.lock` to build its image (#3910).** The image build now runs `mix deps.get --check-locked`, so it fails with "Your mix.lock is out of date" instead of choosing versions during the build. If you ship `config/project_deps.exs`, run `mix deps.get` in the core checkout and commit `config/project.lock` in your overlay before you rebuild. A build with a `project_deps.exs` and no `project.lock` still resolves versions as before. Without a `project_deps.exs` there is nothing to do, unless you changed the core's `mix.exs` without its lock.
+
 <a id="site-registration-closed-upgrade"></a>
 
 - **Run `mix ash.migrate` (`site_registration.registration_closed`, `NOT NULL DEFAULT false`), and have site admins close registration only once every node runs this release.** The migration only adds the column, and nothing changes for any site until an admin ticks **Close registration on this site** on **Registrations**. An older node does not read the column, so during a rolling deploy it still takes sign-ups on a closed site, still gives first memberships through the site's own single sign-on, and still confirms accounts that signed up earlier. Rolling back is safe for the data: the older release ignores the column. It also reopens every site that was closed, for as long as it runs. A site that must stay closed across a rollback needs the deployment-wide switch (`config :kiln_cms, :registration_enabled, false`, a rebuild) until you upgrade again.
+
+<a id="plugin-callbacks-deadline-upgrade"></a>
+
+- **Check your backup destination plugins answer at once (#4043).** An adapter whose `kind/0` or `fields/0` takes more than a second can't have destinations added or their settings changed, and one whose `kind/0` or plugin list does isn't sent to either. An adapter whose `supports/0` is late, raises or answers something other than a list is still sent to, but isn't pruned, and now shows a retention notice where it used to be treated as unable to prune. A plugin whose list or `kind/0` is missing also stops pruning on the destinations of plugins registered after it. Run `mix kiln.plugins.doctor` before you deploy. No migration and no environment variable.
+
+<a id="toolchain-otp-29-2-upgrade"></a>
+
+- **Building Kiln yourself now needs Elixir 1.20.5 on OTP 29.2.1**, up from
+  1.20.4 on 29.1.1. `.tool-versions` has the exact pair. If you run the release
+  image, or build it from the Dockerfile, there is nothing to install. An
+  overlay that builds Kiln from source should move its own `.tool-versions` to
+  match. There is no migration, and rolling back needs no extra step.
+
+  An SFTP backup destination may notice one thing: OTP's SSH client now decodes
+  host keys and signatures more strictly, as OpenSSH does. A server that sends a
+  malformed one is refused.
+
+<a id="generated-graphql-fields-upgrade"></a>
+
+- **The generated `<Type>CustomFields` types have a property per field (#3346).** This affects the `typescript-graphql`, `swift-graphql` and `kotlin-graphql` formats, when you next regenerate. A list, group, reference, image, geolocation, JSON or flexible field used to arrive in one `fields` array; now `synonyms` is `post.synonyms`, a list of one value or an empty one. It is optional in Swift (`post.synonyms?.first`). In TypeScript, a flexible item's `settings` and `fields` are optional too.
+  - **Who is affected.** The old fragment was over the complexity limit for any type with such a field, so only a client that trimmed the query by hand can have used the type. Update both together: in Kotlin, a trimmed query that still asks for `fields` can leave the new properties empty without an error.
+  - Regenerating is not needed for this upgrade. No server field changed.
+
+<a id="federation-delivery-prune-upgrade"></a>
+
+- **The first night after the upgrade starts deleting old fediverse delivery log rows (#4057).** The 30-day limit was documented, but the job never deleted anything, so a site that federates still has every row since it was switched on. Only sites that use federation are affected.
+  - **To keep the old rows,** export `federation_deliveries` before you upgrade. To see how many will go: `SELECT count(*) FROM federation_deliveries WHERE inserted_at < now() - interval '30 days';`
+  - **What to expect.** The job starts at 03:40 UTC and queues one background job per row on the `default` queue, behind everything else there. On a development machine, queueing 100,000 rows took about 5 minutes' worth of work. A very large backlog can take more than one night. The finished jobs stay in `oban_jobs` for 7 days.
+  - **Disk space.** Postgres reuses the freed space but doesn't return it to the system by itself.
+  - No migration.
+
+<a id="app-icon-recheck-upgrade"></a>
+
+- **Check each site's app icon (#4058).** The nightly re-check now works. If an icon can't be fetched, is no longer a square PNG or JPEG of at least 512×512, or its host has left `CSP_IMG_SRC`, the site goes back to the stock icon after two failed nights in a row. Nobody is notified. The URL is kept, and the icon returns the next night it can be measured, or when someone saves `/editor/branding`. Your servers need outbound HTTPS to the hosts that serve these icons.
 
 ## Added
 
@@ -63,6 +114,17 @@ carries the reasoning.
   - **Publishing waits for an approval.** The job runs in a `release` environment with a required reviewer, and the signing certificate records the environment's name. A maintainer approves each release and release candidate on the run's page ([Cutting a release](../releasing.md#cutting-a-release), step 6).
   - **Not in this change:** a signed list of the image's packages, a vulnerability scan, and base images pinned by digest. They are the rest of #3909.
   - This is the first step of one-button upgrades ([ADR 0121](../decisions/0121-a-running-kiln-only-asks-for-an-upgrade-and-an-updater-outside-it-verifies-the-signed-release-and-swaps-the-image.md)): an updater can only refuse an image nobody signed once images are signed.
+
+<a id="release-manifest"></a>
+
+- **Each release image carries a signed release manifest, a release can be withdrawn with a signed statement, and the System page marks a newer release that is a security fix.** The rest of stage 1 of one-button upgrades ([ADR 0121](../decisions/0121-a-running-kiln-only-asks-for-an-upgrade-and-an-updater-outside-it-verifies-the-signed-release-and-swaps-the-image.md)). No updater exists yet, so nothing acts on any of this; it ships first so that every release an updater meets later already has it.
+  - **The manifest** says whether the release is a security fix and which advisories it closes, what an operator must do beyond swapping the image, which versions it can be rolled back to, and whether it may be applied unattended. `mix kiln.release.manifest` builds it from the release's `CHANGELOG.md` section and the declarations in `rel/release_manifest.exs`; `release.yml` signs it for the image's digest. Read one with `gh attestation verify … --predicate-type https://kilncms.dev/attestations/release-manifest/v1` ([The release manifest](../releasing.md#the-release-manifest)). Releases up to 1.18.1 have none.
+  - **A patch release carries no contract-phase migration**, marked `kiln:contract-ok` or not. `mix kiln.migrations.check --patch-release` checks it against the previous patch's tag, and the release workflow runs it before anything is published ([Patch releases and backports](../releasing.md#patch-releases-and-backports)).
+  - **Withdrawing a release** is a workflow run from the release's tag, behind the same approval as publishing. It tells an updater not to apply the release unattended and changes nothing else ([Withdrawing a release](../releasing.md#withdrawing-a-release)).
+  - **On the System page** (`/editor/system`, platform admins), "Update available" has a red **Security fix** badge when the release list on kilncms.dev marks the newer release as one, and **Includes security fixes** when an earlier release you have not taken was. It is a label: it repeats the release list, which is not signed, and does not say this installation is affected. The **Security notices** line still answers that.
+  - **Maintainers of a fork that publishes its own release feed:** add an optional boolean field `security_fix` to the `release` type, then run `elixir scripts/publish_releases.exs --all`. Without the field, releases are published as before and the run says the field is missing.
+  - **Cutting the next minor fails until it has an entry in `rel/release_manifest.exs`.** That is on purpose: a minor must say whether it asks anything of the operator.
+  - No migration, no new environment variable.
 
 <a id="backup-setup-encryption-step"></a>
 
@@ -93,10 +155,32 @@ carries the reasoning.
   - **`full`** is what Kiln sent before: what happened, the content type's name, a link to a filtered list and the site's icon.
   - **Unset,** it is `minimal` under `KILN_CRYPTO_PROFILE=pq_required` and `full` otherwise. Any other value stops boot.
   - **When it applies.** The setting is read when a push is sent, so pushes that are queued or retrying follow it.
-  - **Several sites.** A notification doesn't say which site it is about, and tapping it opens the inbox of the site the device subscribed on. Each site's inbox shows only its own.
+  - **Several sites.** A notification doesn't say which site it is about, and tapping it opens the inbox of the site the device subscribed on. Each site's inbox lists only its own, and [says where else you have unread notifications](#inbox-other-sites).
   - **What still shows.** The push service still sees which server sent the push, to which device and when.
   - **For developers.** `KilnCMS.Push.Payload` decides, and `KilnCMS.Push.Worker` asks it just before encrypting. The service worker reads a new `renotify` key.
   - Upgrading: [the upgrade note](#minimal-push-payloads-upgrade).
+
+<a id="inbox-other-sites"></a>
+
+- **The inbox says when you have unread notifications on your other sites (#3825).** A push reaches all your devices whichever site it is about, and with `KILN_PUSH_PAYLOAD=minimal` it opens the inbox of the site the device subscribed on, which could be empty with no hint where to look. For example, `/editor/inbox` now shows "3 unread on Clinic B", with a link to that site's unread inbox.
+  - **Which sites.** Those you are an editor or admin of now, through a membership of the site. A site you were removed from isn't listed, even if notifications are still stored there. A platform admin is told only about sites they are a member of.
+  - **Without `KILN_CONSOLE_HOST`,** when there are several organizations, the inbox says only that another of your sites has unread notifications, not which or how many. The console then shares an address with the sites, and script that a site's admin adds could read it.
+  - **Only on the inbox.** The bell and its number still count the current site. If Kiln is already open on the device, tapping a push only brings it to the front, so open the inbox yourself.
+  - No migration and no new setting.
+
+<a id="minimal-workflow-mail"></a>
+
+- **Workflow and task mail can leave out what it is about.** Mail crosses relays whose key exchange Kiln can't choose, so one recorded today could be read by a future quantum computer. `KILN_WORKFLOW_MAIL_CONTENTS=minimal` sends the same mail for every event: "New notification in Kiln", with a link to the reader's inbox, where the detail is read over TLS. The daily task digest has no inbox row, so it says "You have open tasks in Kiln" and links to the task list.
+  - **`full`** is what Kiln sent before: the document's title, who acted, the start of the comment or the task's note, and a link to the document.
+  - **Unset,** it is `minimal` under `KILN_CRYPTO_PROFILE=pq_required` and `full` otherwise. Any other value stops boot.
+  - **When it applies.** The setting is read when a mail is sent, so queued and retrying mail follows it. Who gets the mail doesn't change.
+  - **Why the link goes to the inbox.** A document's address names its content type, and "hiv-intake" says enough.
+  - **What still shows.** The relay sees the sender, the recipient, the time and the link's host, which names the site.
+  - **Language.** Minimal mail is in the installation's default language and has a plain-text part. Full mail is still in English.
+  - **Not covered.** Automation rules' email, whose address an administrator chose. Registration, webhook, security and backup mail is unchanged too.
+  - **On the settings page.** `/editor/settings` says so under **Email notifications** when mail is minimal.
+  - **For developers.** `KilnCMS.Notifications.MailContents` decides, and `WorkflowMailWorker` and `TaskMailWorker` ask it after their recipient checks.
+  - Upgrading: [the upgrade note](#minimal-workflow-mail-upgrade). Details: [What workflow and task mail says](../environment-variables.md#what-workflow-and-task-mail-says).
 
 <a id="custom-where-several-conditions"></a>
 
@@ -141,7 +225,60 @@ carries the reasoning.
   - **Governance trail exported** (`governance_exported`): who, the content item and the format, for a JSON or CSV trail. A download of the content health list is recorded with the number of items.
   - Never what a file said. Refused downloads and `HEAD` requests record nothing. Neither raises a security alert. No migration. After a rollback, the older release lists the new events as "Unrecognized event". See [The security log](../security-events.md#what-is-recorded).
 
+<a id="data-export-custom-role"></a>
+
+- **The personal-data export names the custom role on each site membership (#3033).** Each entry under `site_memberships` in **Export my data** has a new `custom_role`: the role's name, or `null` when the membership has none. The role's description and grants are not included. People still can't read roles; the export reads only the names of the roles on the person's own memberships. See *Access / portability* in [data-flows.md](../data-flows.md).
+
+<a id="malware-scanner"></a>
+
+- **A malware scanner, ahead of file uploads on forms** (part of #2263). `KilnCMS.AntiVirus` sends a file to the operator's ClamAV daemon over TCP or a Unix socket. No file reaches it until forms take files. A file is clean only when all of it was sent and the daemon answered exactly `stream: OK`; not configured, down, slow, busy, over a limit, a cut or unknown answer and a crash all refuse it. One deadline (`CLAMAV_TIMEOUT_MS`, 30 seconds) covers the whole scan, and at most 4 run at once on a node. `CLAMAV_HOST` and `CLAMAV_SOCKET` together are refused, not resolved. Security posture has a new **Malware scanner** line: not applicable until a scanner is set up, then Review when it doesn't answer or its signatures are more than 7 days old. The compose files have an `antivirus` profile, which needs 3 to 4 GB of memory. `clamd` has no password and no encryption, and by default answers `OK` for files it gave up on: keep it on a private network and set the `clamd.conf` options in the environment variables guide.
+
+<a id="custom-role-and-download-events"></a>
+
+- **The security log records custom role changes and two more downloads (#4042).** A custom role decides what a member may edit and read, and changing it left no record.
+  - **Member custom role changed** (`member_custom_role_changed`): a member was given a custom role, another one, or none. It is written for a change on **Team** or over the API, an accepted invitation, single sign-on, a removed membership, and a deleted role, which records one entry for each member who held it. It holds the roles' ids, never their names. If the entry can't be written, the change isn't made.
+  - **Translation file exported** (`translations_exported`): who downloaded an XLIFF file, how many items, their content types and the target language. The file can hold unpublished text.
+  - **Security log exported** (`security_log_exported`): who downloaded the log as CSV, the type filter, how many rows and whether the download finished. It never says which person the log was filtered by. The instance log records its own downloads.
+  - **Webhook endpoint changed** now names `form.submitted` when an endpoint's URL starts receiving it, because it carries what visitors typed. New endpoints are subscribed to it by default.
+  - Analytics, redirect and field definition downloads are still not recorded; [The security log](../security-events.md) gives the reasons.
+  - None of the new events raises a security alert. No migration. After a rollback, the older release lists them as "Unrecognized event".
+
+<a id="form-entry-files"></a>
+
+- **Files attached to form entries: storage, deletion and download** (part of #2263). Nothing creates such a file yet; the form field and the public upload come later.
+  - **What will be accepted.** PDF, Word, Excel, PowerPoint, JPEG, PNG, GIF and WebP up to 5 MB, told by the file's bytes. Macros, encrypted files and the old `.doc`, `.xls` and `.ppt` are refused, and so is every file when no malware scanner answers. Metadata is removed from images and PDFs, not from Office files.
+  - **Private.** The file goes to the site's private storage, and only an admin of the site can download it. Each download is a `form_file_downloaded` event in the security log: ids, never the file name.
+  - **Deleted with its entry**, whether by hand, the spam prune, retention, erasure by address or deleting the form, by a job queued with the deletion. An hourly job deletes what is left and uploads that never became an entry.
+  - **New setting.** [`KILN_FORM_FILE_SWEEP_CRON`](../environment-variables.md), default `20 * * * *`. `false` turns the hourly job off. It runs on the `media_maintenance` queue.
+  - **Backups.** Deleting an entry doesn't remove its files from a backup or from a bucket that keeps old versions.
+
+<a id="ml-dsa-content-signing-keys"></a>
+
+- **Groundwork for post-quantum content signatures: Kiln can store, publish and check ML-DSA-65 signing keys (part of #3829).** Published content is signed with RSA, which a large enough quantum computer could forge, and a manifest is meant to be checked for years. A manifest will be able to carry an ML-DSA-65 signature beside its RSA one. **Nothing generates such a key or signs with one yet**: manifests keep their shape and their single RSA signature, and there is nothing to turn on. The checking half ships first, so that servers and verifiers can read the second signature before any content has one.
+  - **`GET /api/provenance/public-key`** has a new `additional_keys`: the ML-DSA-65 keys, with the same fields as `keys`. `keys` stays RSA only, because some tools fail on any other kind. It is `[]` unless you registered such a key. If the stored keys can't be read, the field is left out and the answer isn't cacheable.
+  - **Both verify endpoints** have a new `signatures`: the algorithm, key id and `result` of each signature. `status` keeps its four values, and existing manifests get the verdict they always got.
+  - **If you wrote your own verifier,** ignore fields you don't know but leave them in the bytes you verify, and compare a manifest's `signed_with` list with the signatures it carries. [Manifests with two signatures](../provenance.md#manifests-with-two-signatures) has the shape, the verdict rules and [what a second signature does not protect against yet](../provenance.md#what-a-second-signature-does-not-protect-against-yet).
+  - **Settings.** `KILN_PROVENANCE_RETIRED_KEY_FILES` and `:retired_keys` also take ML-DSA-65 public keys, and `KILN_PROVENANCE_REVOKED_KEY_IDS` covers them. No new variable.
+  - **Upgrading.** One expand-only migration, `add_provenance_signing_keys`, adds an empty table and a nullable column, `published_artifacts.manifest_key_ids`. The ordinary migrate step is all it needs: nothing to backfill or re-fire. The staging scrub empties the new table, and `mix kiln.vault.reencrypt` covers its two sealed columns.
+  - **Rolling back is safe.** The older release ignores the table and the column, and skips an ML-DSA-65 file in the retired list with a warning. Artifacts it fires are counted by their earlier keys in `mix kiln.provenance.coverage` after you upgrade again, until they are next fired.
+
 ## Changed
+
+<a id="toolchain-otp-29-2"></a>
+
+- **The release image runs OTP 29.2.1 and Elixir 1.20.5**, up from 29.1.1 and
+  1.20.4, and CI tests on the same pair. Both carry upstream security fixes;
+  see the [OTP 29.2 notes](https://github.com/erlang/otp/releases/tag/OTP-29.2)
+  and the [Elixir 1.20.5 changelog](https://github.com/elixir-lang/elixir/blob/v1.20.5/CHANGELOG.md).
+  The builder and runner bases move to Debian's trixie-20261218.
+
+  OTP 29.2 can also derive an ML-DSA public key from its 32-byte seed, which
+  29.1.1 could not. Post-quantum signing keys
+  ([#3828](https://github.com/The-Verscienta/kiln_cms/issues/3828)) need that;
+  nothing in Kiln signs with one yet.
+
+  `:httpc` still caps response headers at 10240 bytes in 29.2.1, so the
+  build-time patch for GitHub's release downloads stays.
 
 <a id="block-events-recorded-on-save"></a>
 
@@ -212,6 +349,22 @@ carries the reasoning.
 <a id="plugin-location-untold-edit"></a>
 
 - **An edit after which a backup plugin can't tell where its destination writes is refused (#3864).** Blanking a setting the plugin needed used to turn off the rule that a destination can't be moved. A destination whose saved settings already don't tell can still be edited.
+
+<a id="api-write-conflict"></a>
+
+- **A JSON:API or GraphQL write that loses a race to another write answers a conflict instead of not-found (#4030).** The server reads a record and then writes it. When someone saved, published, unpublished or archived it in between, nothing was written, but the client got a `404` `not_found` for a record that was still there. JSON:API now answers `409` with code `conflict`, and GraphQL an error with that code. `meta` (or `vars`) holds the record's current `etag`, `lock_version`, `state` and `current_state`.
+  - It covers updates and the submit, return, publish and unpublish calls of every content type. A publish that meets a mere save still succeeds.
+  - A record that was trashed or deleted meanwhile, or that the caller can no longer read, is still not-found. A failed `If-Match` or `expectedLockVersion` is still `precondition_failed`.
+  - GraphQL's `add*References`, `remove*References` and `move*Reference` answered `invalid_state_transition` in this case. They now answer `conflict` or `not_found` too.
+  - An overlay's own API-routed action keeps answering not-found unless it declares `KilnCMS.CMS.Changes.ReportWriteConflict` ([overlay contract](../overlay-contract.md)).
+
+<a id="restore-leaves-out"></a>
+
+- **Restoring a version brings back everything it can and lists what it left out (#3995).** One value a field could no longer hold used to refuse the whole restore. The value is now converted where changing the field's type would convert it, and left out otherwise; the rest is restored. The preview lists what can't come back and why, under *These values can't be brought back*, and the message after the restore names the fields. This covers options since removed, media, documents and people that no longer exist, unique values another record has taken, and a category or featured image that is gone. In a list or a group only the part that doesn't fit is missing. A required field can be blank after a restore; the next save asks for it. **Publish changes** still refuses such a value. `POST /api/content/:type/:id/revisions/:version_id/restore` answers with `left_out`, one entry per field with `field`, `reason` and `message`, and `[]` when everything came back. A release rollback lands the same way and logs the fields it left out.
+
+<a id="entry-type-held-by-the-tree"></a>
+
+- **An entry's type is held by its place in the content tree (#4028).** Sending another `type_definition_id` for an entry of an admin-defined type used to leave it under a parent of the old type, and its children under it. It is now refused, with an error on `type_definition_id` (a `400` over JSON:API), while the entry has a parent or documents beneath it. Documents in the trash count: an admin restores and moves them, or deletes them permanently. A move made at the same moment as a change of type is refused too. **If a script changes the type of nested entries, move them to the top level in the editor first.** Pairs of two types from before this release stay as they are, can be edited, and can be moved to the top level. No migration. See [Change the type of an entry](../extending-content.md#change-the-type-of-an-entry).
 
 ## Fixed
 
@@ -455,3 +608,108 @@ carries the reasoning.
 
 - **`POST /api/security/plugin-health/check` answers `503` when the server couldn't start a check (#3863).** With no free background task it answered `202` `in_flight`, and a monitor polled for a check that never ran. It now answers `temporarily_unavailable` with `retry-after: 5`, and the attempt doesn't use up the once-a-minute limit.
 
+<a id="site-mail-links"></a>
+
+- **Workflow and task mail for a site other than the default one links to that site's console.** The console shows the site its host belongs to, but every link in this mail used the installation's main address. On an installation with several sites, a review request, a published or changes-requested notice, a comment, a mention, a task assignment or a task digest from a second site opened the default site's console, where the document isn't.
+  - **Where the links go now.** To the site's own domain, or `<slug>.<base host>` if it has none. With `KILN_CONSOLE_HOST` set, to the site's console host, `<slug>.<console host>`. Invitations already link this way. Someone signed in only on the main address has to sign in on the site's host.
+  - **The default site's links are unchanged,** and so is minimal mail, which already linked to the site's own host.
+  - **When it applies.** The link is built when a mail is sent, so queued and retrying mail gets the right one. If the site can't be read then, the job fails and is retried. Mail already sent keeps its old link.
+  - **For developers.** `KilnCMS.Notifications.Link.editor_url` now takes the organization as its fourth argument, `nil` for the default site, and the two- and three-argument forms are gone. `Link.site_url/2` builds the URL of any console path on a site's console.
+  - No migration, no setting.
+
+<a id="own-cache-bust"></a>
+
+- **A page or setting read just after a save is cached the first time (#3695).** A save clears its cached values on its own node and tells the other nodes to do the same. The message also came back to the node that sent it, which cleared them again a moment later and refused to store anything read in between, so the next request read the database once more. That node now ignores its own message. It still acts on it if the first clear ran inside a transaction or couldn't be recorded. Other nodes behave as before, and a cluster can run old and new releases together.
+  - **Old addresses.** A sitemap, news sitemap, feed, calendar or `llms.txt` requested while a site's slug or domain was being changed could be cached with the old address for up to five minutes. It is now served once and not stored.
+  - **Metrics.** Expect `kiln_cms.cache.fill_discarded.count` with `reason="busted"` to drop on nodes that take writes.
+
+<a id="billing-webhook-unreadable-keys"></a>
+
+- **Refused payment webhooks are logged when the billing keys can't be read, and Disconnect is offered then (#4035).** When a billing secret was set up but unreadable, for example after a `SECRET_KEY_BASE` change or with a variable gone, the webhook endpoint answered the provider `404` and logged nothing. It still answers `404`, and now logs a warning that names the secret and the reason, never the key: when the reason changes, then about once a day per node. The billing sweep's warning (#3992) is limited separately, so requests to the public endpoint can't silence it. On `/editor/billing`, **Disconnect** was hidden unless both secrets could be read; it now shows whenever either is set up. It also clears a secret another admin stored after the page was opened, which used to stay in place. Disconnect deletes the stored secrets for good, so after a `SECRET_KEY_BASE` change follow the [rotation procedure](../secrets-rotation.md#secret_key_base) instead. See [When the reconcile cannot read its credentials](../memberships.md#when-the-reconcile-cannot-read-its-credentials).
+
+<a id="restore-keeps-unsaved"></a>
+
+- **Restoring a version no longer drops unsaved text and settings (#3969).** The editor saves text that is waiting for autosave before it shows the preview, and again before it restores, so the text is in the history. If it can't be saved, nothing is restored. Unsaved settings on a live document stay on screen, unless the version would change settings: the editor then asks you to save them first. **Reload latest** now says that unsaved changes to related records are kept, and the message about a related record that couldn't be saved names the field it is in.
+
+<a id="rename-copies-account-grants"></a>
+
+- **A field rename keeps grants set on the account (#3903).** Field grants set on an account apply on every site where the membership and its custom role have none for the type. A rename left them on the old name when the account belonged to several sites, or when the field was on a site other than the default one, so the editor could no longer edit the renamed field, or see it if it was private. Kiln now writes the account's list for that type, with the new name, onto the membership of the field's site, in the rename's own transaction.
+  - **The copy stays.** It shows as the member's own list on the Team page, and later changes to the account's or the role's list for that type no longer reach that member. Set the type to **Inherit** to undo it.
+  - **Open pages.** A member's open pages use the new name within seconds. An account with no membership on any site is reconnected once, without signing in again.
+  - Grants left behind by an earlier rename are not repaired: set them again on the Team page. No migration. See [A field rename can copy account grants onto a membership](../granular-rbac.md#a-field-rename-can-copy-account-grants-onto-a-membership).
+
+<a id="refused-choice-says-why"></a>
+
+- **A refused choice in a reference field says why, under the field (#4033, #4044).** Choosing another record in a dropdown could be refused, and the dropdown went back with the reason given only to screen readers, or not at all. The reason now shows under the dropdown, in the console's language, and is announced once.
+  - **What it tells you.** The current record's card has unsaved edits, failed a check, couldn't be saved, may not be changed or is out of date; the record you chose is full or no longer available; or the field itself can't be changed. Removing a record whose card has unsaved edits says so in the same place.
+  - **When it goes.** When a later choice goes through, or the card is saved, discarded or reloaded.
+  - **Dropdown.** It also goes back to its record when the one you chose was full or gone. Before, it kept showing the refused one, though the field was unchanged.
+  - **Role changes.** Text typed in a card is no longer dropped by the next choice when your role ended and the record had changed meanwhile.
+
+<a id="plugin-callbacks-deadline"></a>
+
+- **A backup destination plugin that blocks or crashes no longer holds up a backup, a save or the Destinations tab (#4043).** #3864 put a deadline on `location/1` only. `backup_destinations/0`, `kind/0`, `label/0`, `fields/0` and `supports/0` still ran in Kiln's own process with no limit, and a crash in `supports/0` read as "can't list and delete", which cleared the destination's retention notice. They now run in processes of their own, all at once, with a second for the plugins' lists and another for their adapters, once per page, save or destination step. A missing answer is its own answer: retention is skipped (`plugin_unanswered`), nothing is listed, deleted or marked pruned, and a save that needs the answer is refused. A backup asks again after its uploads, before it deletes. The Destinations tab names the plugin and the callback, and a destination whose settings can't be read can still be renamed, disabled or have pruning turned off. Kiln's own kinds ask no plugin.
+
+<a id="webdav-unlisted-folder"></a>
+
+- **A WebDAV destination no longer creates a second folder that looks like the first (#4040).** Servers can hold `Société` in either of two Unicode forms. When the folder wasn't there as Kiln stores it and its parent couldn't be listed, Kiln created it, possibly beside the real one. It now creates nothing and says to let the account list the parent folder, as SFTP destinations have since #3766. Paths of plain ASCII letters, and folders found as stored, need no list access.
+
+<a id="background-job-values-from-a-newer-release"></a>
+
+- **After a rollback, a value only the newer release knows no longer breaks the records that background jobs work on (#3508).** If a newer release had stored such a value in one of eleven columns, every read of that row failed on the older one. Screens that listed it broke, and a nightly job that picked it up failed on every attempt and was queued again. The row now loads, and this release does the following with it:
+  - **Form entries.** An entry whose status is unknown is held. It isn't mailed, doesn't count toward the form's entry limits, isn't deleted as spam and can't be marked as spam or reviewed. **Entries** shows the stored status. You can delete it, and the form's retention and an erasure still do. A form that was full may take entries again. An unknown human-verification result is shown as stored.
+  - **Webhook deliveries.** One whose status is unknown isn't sent and has no **Redeliver**. It stays in the log past the 30 days, payload included, until a release that knows the status runs again.
+  - **Federation deliveries.** One in an unknown state isn't sent. One with an unknown activity type is sent as stored.
+  - **Propagation records.** One of an unknown kind is left out of the numbers and the governance trail. One whose CDN purge status is unknown stays open.
+  - **Referrer analytics.** An unknown source hides the referrer breakdown of that page and day, and of any total that includes it, because the other figures would give its count away.
+  - **Branding.** An unknown theme shows as the standard theme. Saving another setting keeps the stored one.
+  - **Accounts.** An unknown sidebar setting shows every screen, and an unknown status mark setting shows words. An expired temporary role is still removed.
+  - **Held mail and deliveries don't wait forever.** Their jobs retry on the usual schedule: about 81 minutes for form mail, about two minutes for most webhooks, about a day for a retraction. After that they are not sent, and rolling forward doesn't queue them again.
+  - **Not covered yet.** Other columns of records that background jobs work on still fail on an unknown value. Among them are roles, membership status, audiences and content states. They are converted in a later part of #3508.
+  - No migration. This helps rollbacks to this release or later; earlier releases still fail on such a value. See [New values in an atom column](../releasing.md#new-values-in-an-atom-column).
+
+<a id="generated-graphql-fragment-cost"></a>
+
+- **Generated GraphQL fragments fit the complexity limit (#3346).** The fragment for a type with even one list field cost 631 against a limit of 200, so the server refused it. Two things changed. The server now prices a custom-field value at the most expensive type the query covers, because a value has only one type; it used to add all of them up. No query costs more than before. The fragment now reads each field on its own line and selects only the kinds that field holds. Ten simple fields, a list of strings, a group and a flexible field with settings fit in one query for one record, and that mix is tested. The limit is still 200: the [GraphQL guide](../headless-graphql-api.md#generate-types-and-fragments-for-your-site) lists what each field costs and how to split a larger type.
+
+<a id="generated-models-unread-values"></a>
+
+- **Generated Swift and Kotlin models read a value they don't know (#3346).** The models failed on a whole response when a flexible item held an image, a reference or a nested flexible field, which the fragment doesn't read. Such a value now decodes as unknown, and so does a sub-field of a kind added after you generated the file.
+
+<a id="billing-release-and-expiry-values-from-a-newer-release"></a>
+
+- **After a rollback, a value only the newer release knows no longer breaks billing events, idempotency keys, releases or content with an expiry action (#3508).** Every read of such a row failed on the older release. The row now loads, and this release does the following with it:
+  - **Payment events.** An event whose status or provider is unknown isn't applied, so it grants and cancels nothing. Its job retries for about 15 hours, and a redelivery of an event in an unknown status is answered `500` so that the provider tries again. The server logs each attempt.
+  - **Idempotency keys.** A retry with a key whose status is unknown gets `409 idempotency_request_in_progress` with `retry-after: 60`. Before, the write ran a second time.
+  - **Releases.** One in an unknown state isn't shipped, rolled back, archived or deleted, and its items can't be changed. **Releases** lists it under **Planned** with the stored state.
+  - **Expiry actions.** Content with an unknown one stays published past its date and is marked expired. After a rollback, check for content that must not be read past its date and take it down by hand.
+  - **APIs.** `expiry_action` and a release's `state` answer the stored text.
+  - No migration. This helps rollbacks to this release or later. Roles, audiences, membership status and content states are converted in the last part of #3508. See [New values in an atom column](../releasing.md#new-values-in-an-atom-column).
+
+<a id="idempotency-key-racing-retries"></a>
+
+- **An `Idempotency-Key` no longer lets racing retries run a write twice (#3508).** Two retries could both take over an abandoned request, and a slow request could overwrite the record of the one that replaced it. A key reused after its 24 hours ran the write again on every retry until the hourly cleanup; it now runs once and is kept for another 24 hours.
+
+<a id="expiry-badge-names-the-action"></a>
+
+- **The editor's expiry badge names what will happen (#3508).** It said "Unpublishes" for content set to be archived or flagged, too.
+
+<a id="federation-delivery-prune"></a>
+
+- **The nightly prune of the fediverse delivery log deletes rows older than 30 days (#4057).** `KilnCMS.Federation.Delivery` had a trigger but no policy that admits AshOban, so the scheduler found no rows and nothing was reported. A test now checks that every resource with a trigger admits its own jobs.
+
+<a id="app-icon-recheck"></a>
+
+- **The nightly app icon re-check runs and stores its result (#4058).** The bypass on `SiteBranding` came after the policy that refused the write. `KilnCMS.CMS.OrgSettings` now puts it first for any settings resource that uses AshOban. The re-check also leaves an icon alone if it was replaced while the old one was being fetched, still runs when a stored image host is no longer allowed, and changes page ETags only when the icon's size changed. A branding page left open overnight no longer puts back the old size.
+
+## Security
+
+<a id="dependency-audit-release-gate"></a>
+
+- **A release image isn't published while its dependency audit fails, and the audit runs every night (#3908, #3910, #3911).** The audit ran only when someone pushed, and nothing stopped a release while it was red.
+  - **Coverage.** Every `mix.lock` in the repository is checked against two advisory databases, and every `package-lock.json` with `npm audit` for high and critical advisories. Before, two of the five Mix lockfiles were checked and no npm one.
+  - **Nightly.** A run on `main` keeps one issue open while the audit fails and closes it when it passes.
+  - **Releases.** The release workflow audits the root `mix.lock` and the production dependencies in `assets/` on the tagged commit, and publishes no image when that fails. A maintainer can override it with a stated reason, which the run records. On a pull request the audit still only reports.
+  - **Installs.** CI and the image build hold to the committed lockfiles, and npm runs no install scripts.
+  - **npm advisories.** Dependabot groups its pull requests for them, and opens no routine npm updates.
+  - **Actions.** Every GitHub Action, GitHub's own included, is pinned to a commit, and a test fails on one that isn't.

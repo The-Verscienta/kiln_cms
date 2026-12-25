@@ -272,7 +272,9 @@ build if a resource is ever registered without that authorizer.
   replaced after its first document and a plug can override the HTTP ones.
   To-many relationships without a `limit` are priced at five rows each, so a
   relationship cycle (`relatedPosts`, `featuredImage { featuredPosts }`) cannot
-  nest for free. A batched `/gql` body may carry 10 operations at most, and each
+  nest for free. A custom-field value (`fields(names:)`) is priced at the most
+  expensive type its selection covers, once per name, without looking the name
+  up, so a refusal says nothing about which fields exist. A batched `/gql` body may carry 10 operations at most, and each
   is charged to `:gql` (`KilnCMSWeb.Plugs.GraphqlBatchLimit`). Introspection is
   refused in production by a pipeline phase that reads the parsed document, so
   a batched body and a socket document are checked like a single query. Each
@@ -313,6 +315,16 @@ build if a resource is ever registered without that authorizer.
   event can sometimes be guessed; `full`, the default otherwise, names the
   event and the content type; and a node on an earlier release always sends
   that.
+- **What workflow and task mail says** — mail crosses relays whose key
+  exchange Kiln can't choose, so it can be recorded and decrypted later.
+  `KilnCMS.Notifications.MailContents` sends only a link to the inbox (or the
+  task list) under `KILN_WORKFLOW_MAIL_CONTENTS=minimal`, the default under
+  `KILN_CRYPTO_PROFILE=pq_required`: no title, name, comment, event, content
+  type or id, in the subject, either body or the Message-ID. **Residual:** the
+  relay sees the sender, the recipient, the time and the link's host, which
+  names the site; the digest reads differently from the rest; `full`, the
+  default otherwise, holds all of it; automation rules' email is not covered;
+  and a node on an earlier release always sends the full mail.
 - **Session cookies** — signed *and* encrypted, `SameSite=Lax`, `http_only`, and
   `secure` in production. Wherever `secure` is on, the cookie is also
   **`__Host-`-prefixed** (`__Host-_kiln_cms_key`), which is what makes it
@@ -432,8 +444,9 @@ build if a resource is ever registered without that authorizer.
   `X-Content-Type-Options: nosniff`.
 - **Static analysis & dependencies** — Credo, Sobelow, Dialyzer, and two
   dependency audits (`mix deps.audit` against mirego's advisory mirror,
-  `mix hex.audit` against Hex's own feed) in CI and `mix precommit`, failing
-  the build on a known-vulnerable locked dependency. CodeQL code scanning
+  `mix hex.audit` against Hex's own feed) in CI and `mix precommit`, plus
+  `npm audit` on the JavaScript locks in CI. They run every night too, and no
+  release image is published while the audit of its locks fails. CodeQL code scanning
   covers the JavaScript/TypeScript (editor, client, embed scripts) and the
   workflows in CI; it can't read Elixir.
 
@@ -2266,6 +2279,34 @@ for providers.
      longer `window` only the current window is read, and installation-wide
      pressure ends when the window it was over in ends.
 
+#### Files attached to form entries
+
+Part of #2263: storage, deletion and download exist; the form field and the
+public upload don't, so no visitor can send a file yet.
+`KilnCMS.Forms.Files`, `KilnCMS.CMS.FormFile`, `KilnCMS.Forms.FileSweepWorker`,
+`KilnCMSWeb.FormFileDownloadController`.
+
+- **What is taken.** PDF, `.docx`, `.xlsx`, `.pptx`, JPEG, PNG, GIF and WebP, by
+  the file's bytes, up to 5 MB. Macros, encryption and the old Office formats
+  are refused. A malware scan is required: with no scanner, or one that gives no
+  answer, every file is refused. The scan runs before `qpdf` or libvips opens the
+  file, and again on the bytes that are stored, which `store/3` compares by
+  SHA-256.
+- **What an admin gets.** Always a download, with `nosniff`, `no-store` and a
+  `sandbox` policy; never a page or a preview. A clean scan is no promise:
+  signatures lag, and a document can still carry a link to a phishing page.
+- **Who gets it.** Admins of the site. All others get a 404, as for an id that
+  doesn't exist. Every download is recorded, best effort.
+- **A row is a capability**: it names a private file to serve and to delete. So
+  no person can write one, and the pipeline that takes uploads can't delete.
+- **Left over.** A macro-free Word file can name a template at another address,
+  which Word may fetch, macros included, when an admin opens it. Ordinary files
+  made from a company template do the same, so it isn't refused.
+  Author and company names inside Office files are not removed.
+  Copies in backups and in a versioned bucket outlive an erasure (see
+  [Data flows](data-flows.md)). A file missing from a store Kiln can't confirm
+  keeps its row, with the visitor's file name cleared.
+
 #### Human verification on public forms
 
 `KilnCMS.Challenge.Gate.form/3`, `KilnCMS.CMS.Validations.ChallengeAvailable`,
@@ -3872,6 +3913,17 @@ and [ADR 0029](decisions/0029-security-alert-email-stays-english-until-accounts-
   admin sees only "N unread platform alerts" with a link to the default
   site's inbox: no headline, site name or address, because that console is
   another site's origin (residual risk 16).
+- **An inbox says little about a person's other sites.** `/editor/inbox`
+  tells an editor or admin of several sites how many unread notifications
+  wait on each of the others, as a site name, a number and a link, and only
+  for sites they are an active member of at that moment
+  (`KilnCMS.Notifications.unread_on_other_sites/2`). While the console shares
+  an origin with several organizations' sites, or that can't be told, it says
+  only that there are some: a name or a number would tell the admin of the
+  site it is read on where else that person works (residual risk 16). With a
+  console host, what remains is that the other site's admin allowlist,
+  second-factor requirement and idle timeout were not applied to the session
+  that reads its name and number, so nothing more than those may be shown.
 - **Rate-limit alerts cannot be spent by forged keys.** See "A key used
   beyond its normal rate" under GraphQL, JSON:API and REST above.
 - **Residual risks.** (1) A notice goes to the site's member admins, so it
@@ -4224,6 +4276,35 @@ Residual risks:
   with one keeps production's ping URL. That release has no ping worker and
   sends nothing, but the clone pings production's check once rolled
   forward, unless it is scrubbed again first.
+
+### Malware scanner (part of #2263)
+
+`KilnCMS.AntiVirus` sends files to the operator's ClamAV daemon. **No surface
+reaches it yet**; it is built for file uploads on public forms.
+
+- **It fails closed.** A file is clean only when the whole of it was sent and
+  the daemon then answered exactly `stream: OK`. Not configured, unreachable,
+  slow, busy, cut short, too long, an unknown answer, an `OK` seen while the
+  file is still being sent, and a crash in the client are all errors, and a caller must refuse on them.
+- **One daemon can't hold a request.** One deadline covers the wait for a slot,
+  the name lookup, the connection, every send and every read, so a peer that answers a byte at a
+  time gains nothing. At most 4 scans run at once on a node and 16 wait; the
+  slot of a killed request is freed.
+- **The address is the operator's**, from the environment and never from a
+  site's settings, so it is not an SSRF vector and private addresses are
+  allowed.
+- **What the daemon writes is untrusted.** A reply is capped at 4 KB, and a
+  signature's name loses its control characters before it is logged.
+- **Residual: the link is plain.** `clamd` has no password and no encryption.
+  Whoever controls the network between Kiln and the daemon can read the files
+  and answer `OK`. Use a socket or a private network.
+- **Residual: `OK` is only as good as the daemon's settings.** By default
+  `clamd` answers `OK` for a file it stopped scanning at one of its limits, and
+  for one it can't decrypt, and nothing in its protocol tells Kiln. The
+  settings that change that are in
+  [environment-variables.md](environment-variables.md#malware-scanner-clamav-2263).
+- **Residual: signatures.** A scanner finds what it has a signature for. A
+  clean file is not a safe one.
 
 ### Other outbound calls
 `Kiln.Updates` (the kilncms.dev release feed, then GitHub releases;
@@ -5714,16 +5795,24 @@ run, because the two databases are not the same: on 2026-09-18 the mirror
 knew none of the 89 advisories — six CRITICAL, all in `ash_authentication` —
 that Hex listed against the v0.9.0 lock. They run:
 
-- in CI, as its own **Dependency audit** job in
-  [`.github/workflows/ci.yml`](../.github/workflows/ci.yml), and
-- locally as part of `mix precommit`.
+- in CI, as its own **Dependency audit** job, on every `mix.lock` in the
+  repository. That job also runs `npm audit` on every `package-lock.json`, for
+  high and critical advisories;
+- every night on `main`
+  ([`dependency-audit-nightly.yml`](../.github/workflows/dependency-audit-nightly.yml)),
+  which keeps an issue open while the audit fails;
+- on every release tag, for the root `mix.lock` and the production
+  dependencies in `assets/`. A failure there stops the image from being
+  published, unless a maintainer runs the workflow by hand with a reason
+  ([releasing.md](releasing.md#cutting-a-release)); and
+- locally as part of `mix precommit` (the two Mix audits).
 
-A new advisory affecting a locked dependency fails the build — including on a PR
-that changed no dependencies, since the advisory database moves independently of
-this repo. It is a separate job so that failure does not bury the lint and test
-results of an unrelated change. Remediate by upgrading the dependency; if no
-fixed version exists, document the accepted risk and acknowledge the advisory
-(mix_audit's ignore options; the `:hex` section of `mix.exs` for `hex.audit`)
+A new advisory affecting a locked dependency fails the CI job — including on a
+PR that changed no dependencies, since the advisory database moves independently
+of this repo. It is a separate job, and not a required one, so that failure
+neither buries the lint and test results of an unrelated change nor blocks it.
+Remediate by upgrading the dependency; if no fixed version exists, document the
+accepted risk and acknowledge the advisory (mix_audit's ignore options; the `:hex` section of `mix.exs` for `hex.audit`)
 rather than dropping the check.
 
 The CI job fetches the advisory database explicitly before auditing. mix_audit

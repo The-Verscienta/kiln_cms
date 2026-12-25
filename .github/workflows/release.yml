@@ -19,6 +19,19 @@ on:
     # image either. `v*.*.*` requires all three components; `v*` would match
     # things like `v-wip`.
     tags: ["v*.*.*"]
+  # The way past a red dependency audit (#3908), on purpose and with a reason:
+  #
+  #   gh workflow run release.yml --ref vX.Y.Z -f audit_override="why"
+  #
+  # It publishes the tag it is run on, like a push of that tag; `gate` refuses
+  # any other ref. An advisory that has no fixed release yet is better
+  # acknowledged in mix.exs's `ignore_advisories`, where it is reviewed.
+  workflow_dispatch:
+    inputs:
+      audit_override:
+        description: "Why this release is published although the dependency audit fails (shown in the run's summary)"
+        required: true
+        type: string
 
 # A second push of the same tag would otherwise race itself for the same
 # registry tag. Not cancel-in-progress: a half-pushed manifest is worse than a
@@ -29,21 +42,122 @@ concurrency:
 
 permissions:
   contents: read
-  # Push to ghcr.io as GITHUB_TOKEN. No PAT, no org secret: the token is
-  # minted per run and expires with it.
-  packages: write
-  # The OIDC token Sigstore exchanges for the short-lived certificate that
-  # signs the image's provenance statement (#3909). The certificate, not this
-  # file, is what a verifier reads: it names this workflow, the tag, the
-  # commit and the `release` environment below.
-  id-token: write
-  # Write that statement to this repository's attestation store.
-  attestations: write
 
 jobs:
+  # The locks the image is built from, checked on the tagged commit (#3908).
+  # A backstop: a tag is public, and `mix kiln.update` offers it, before this
+  # runs. The check that counts comes before tagging (docs/releasing.md).
+  audit:
+    name: Dependency audit
+    uses: ./.github/workflows/dependency-audit.yml
+    with:
+      scope: shipped
+
+  # Go or no-go, in a script so a test can assert it
+  # (test/scripts/publish_gate_test.exs). `!cancelled()` because it has to run
+  # after a failed audit too: to say why nothing was published, or to accept
+  # the override.
+  gate:
+    name: May this be published?
+    needs: audit
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      attempt: ${{ steps.decide.outputs.attempt }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Decide
+        id: decide
+        # The ref and the reason are free text: `env`, never `${{ }}` in the
+        # script.
+        shell: bash
+        env:
+          REF: ${{ github.ref }}
+          EVENT: ${{ github.event_name }}
+          AUDIT_RESULT: ${{ needs.audit.result }}
+          OVERRIDE: ${{ inputs.audit_override }}
+        run: |
+          scripts/release/publish_gate.sh >> "$GITHUB_STEP_SUMMARY"
+          echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+  # The release manifest: what an updater may do with this release (ADR 0121).
+  # Built here, in a job with no permission to publish or sign, so that a
+  # release whose manifest cannot be built fails before anyone is asked to
+  # approve it, and so that compiling the project and its dependencies never
+  # happens in the job that holds the signing token. `image` attests the file
+  # this job uploads.
+  manifest:
+    name: Build the release manifest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      # The build the main gate caches; `setup-mix` restores it.
+      MIX_ENV: test
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The patch check below diffs against the previous patch's tag.
+          fetch-depth: 0
+
+      - name: Set up Mix (toolchain, cache, deps, compile)
+        uses: ./.github/actions/setup-mix
+
+      # A patch release carries no contract-phase migration, marked or not:
+      # an updater may apply a patch unattended and roll it back by swapping
+      # the image. Checks nothing for a minor or major release. A backstop
+      # like the audit: `docs/releasing.md` runs it before the tag is pushed.
+      - name: A patch release carries no contract migration
+        run: mix kiln.migrations.check --patch-release
+
+      - name: Build the manifest
+        # The ref is free text: `env`, never `${{ }}` in the script. The task
+        # refuses a tag that does not name the version in mix.exs.
+        env:
+          REF: ${{ github.ref_name }}
+        run: |
+          mix kiln.release.manifest --tag "$REF" --out release-manifest.json
+          {
+            echo "### Release manifest"
+            echo
+            echo '```json'
+            cat release-manifest.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-manifest
+          path: release-manifest.json
+          if-no-files-found: error
+          retention-days: 7
+
   image:
     name: Publish release image to GHCR
+    needs: [gate, manifest]
+    # `gate` and `manifest` decide. The default condition, `success()`, looks
+    # at every job upstream and not only at `needs`, so a failed audit would
+    # skip this job even when `gate` accepted the override. A failed, skipped
+    # or cancelled `gate` or `manifest` is not `success`, so nothing is
+    # published then.
+    if: ${{ !cancelled() && needs.gate.result == 'success' && needs.manifest.result == 'success' }}
     runs-on: ubuntu-24.04
+
+    permissions:
+      contents: read
+      # Push to ghcr.io as GITHUB_TOKEN. No PAT, no org secret: the token is
+      # minted per run and expires with it. This job only.
+      packages: write
+      # The OIDC token Sigstore exchanges for the short-lived certificate that
+      # signs the image's provenance statement (#3909). The certificate, not
+      # this file, is what a verifier reads: it names this workflow, the tag,
+      # the commit and the `release` environment below.
+      id-token: write
+      # Write that statement to this repository's attestation store.
+      attestations: write
 
     # Nothing is built or pushed until a required reviewer approves the run
     # (Settings → Environments → release), as `release-clients.yml` does for
@@ -69,7 +183,18 @@ jobs:
     timeout-minutes: 90
 
     steps:
-      - uses: actions/checkout@v7
+      # "Re-run failed jobs" on this job alone keeps the gate's old answer, for
+      # up to 30 days, so an advisory published since would go unseen.
+      - name: Refuse an earlier attempt's audit
+        env:
+          GATE_ATTEMPT: ${{ needs.gate.outputs.attempt }}
+        run: |
+          if [ "$GATE_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]; then
+            echo "::error::The dependency audit ran in attempt ${GATE_ATTEMPT:-?}, not in this one ($GITHUB_RUN_ATTEMPT). Re-run ALL jobs, so the locks are audited again."
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -214,10 +339,41 @@ jobs:
       # runs. A release candidate is signed too; a verifier that wants final
       # releases only refuses a `-` in the tag.
       - name: Attest build provenance
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ghcr.io/the-verscienta/kiln_cms
           subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+
+      # The release manifest, signed for the same digest (ADR 0121). It is a
+      # second statement with a predicate type of its own, so a verifier asks
+      # for it by type and the provenance above is untouched.
+      #
+      # One manifest per digest, issued here and never again: an updater
+      # refuses a digest that carries two, so a registry cannot offer an
+      # older, more permissive one. Re-running this job builds a new image
+      # with a new digest, which gets its own.
+      - name: Fetch the release manifest
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-manifest
+          path: ${{ runner.temp }}/manifest
+
+      - name: Set the manifest's clock to now
+        # The manifest was built before the approval, which can take hours;
+        # its delay before automatic application counts from publishing.
+        run: |
+          scripts/release/stamp_manifest.sh "$RUNNER_TEMP/manifest/release-manifest.json" \
+            > "$RUNNER_TEMP/release-manifest.json"
+          cat "$RUNNER_TEMP/release-manifest.json"
+
+      - name: Attest the release manifest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ghcr.io/the-verscienta/kiln_cms
+          subject-digest: ${{ steps.build.outputs.digest }}
+          predicate-type: https://kilncms.dev/attestations/release-manifest/v1
+          predicate-path: ${{ runner.temp }}/release-manifest.json
           push-to-registry: true
 
       # A retried download, as an annotation on the run (#2805). Same step as

@@ -263,6 +263,10 @@ and similar mail travel through relays Kiln does not control. Add a
 per-form or site-wide "notify without contents" option ("New submission —
 view it in Kiln"), on by default under the strict profile.
 
+*As built:* a choice on each form (#3826), and `KILN_WORKFLOW_MAIL_CONTENTS`
+for the whole installation's review, publishing, comment and task mail.
+Automation rules' email is left to the administrator who writes the rule.
+
 **2.4 `SECRET_KEY_BASE` strength.** The vault, cookies and tokens are only as
 strong as this secret. Warn at boot if it has less than 256 bits of entropy
 (for example, it is shorter than 64 characters or was obviously not random).
@@ -276,18 +280,56 @@ Document rotation (`docs/secrets-rotation.md` already covers the mechanics).
 `:crypto.generate_key(:mldsa65, …)` and PEM/PKCS#8 encoding. The OID handling
 must follow the IETF LAMPS documents for ML-DSA in X.509, not ad-hoc bytes.
 
-**3.2 Dual-signed provenance manifests.** The manifest's `"alg": "rsa-sha256"`
-becomes a list of signatures, for example `[{alg: "rsa-sha256", kid}, {alg:
-"ml-dsa-65", kid}]`.
+Built as `KilnCMS.Keys.Signing` (#3828). OTP writes the standard forms itself, so
+Kiln has no key encoding of its own. Deriving a public key from the seed needs OTP
+29.2. Nothing signs with ML-DSA until the rest of 3.2 is built. DKIM and federation stay RSA only.
 
-- Verifiers accept a manifest if all the signatures they understand verify.
-  Old verifiers keep working on the RSA signature.
-- Published verification keys gain the ML-DSA key.
+**3.2 Dual-signed provenance manifests.** A manifest gains an ML-DSA-65
+signature beside its RSA one. Manifests are meant to be checked years later, so
+this is the one signature surface worth moving before a quantum computer exists.
+
+- Old verifiers keep working on the RSA signature.
 - The canonicalisation (`provenance/canonical.ex`) is unchanged.
-- `GenerateKeyWorker` creates both keys at `/setup`. Existing installs get an
-  ML-DSA key on upgrade through the same worker.
-- Manifests are meant to be checked years later, so this is the one signature
-  surface worth moving before a quantum computer exists.
+- Shape settled 2026-12-24: `signature` stays the RSA one that old verifiers read,
+  and the ML-DSA one goes inside it, under `additional`. Every verifier drops
+  `signature` before it checks the rest, so old ones still pass. A signed
+  `signed_with` list names each algorithm and its key, so a removed signature
+  or a swapped key id is noticed.
+- A valid ML-DSA signature is enough, even with the RSA key revoked or unknown.
+  RSA alone is enough only when `signed_with` doesn't name ML-DSA, or when the
+  runtime can't check ML-DSA. A signature that fails against a key Kiln holds is
+  always tampering.
+- ML-DSA keys are published in their own list, `additional_keys`. Every entry in
+  `keys` has always been RSA, and some tools fail on any other kind.
+
+*Built (#3829, first part):* storing, publishing and verifying.
+[provenance.md](../provenance.md#manifests-with-two-signatures) describes it.
+
+- `KilnCMS.Provenance.SigningKey`, a table for ML-DSA-65 keys, and
+  `KilnCMS.Provenance.StoredKeys`, which checks a row before it is trusted.
+- `additional_keys` on `/api/provenance/public-key`. The two retired-key lists
+  take ML-DSA-65 public keys, and revocation covers them.
+- `KilnCMS.Provenance.Verdict`, the rules above, and `signatures` on the two
+  verify endpoints.
+- `published_artifacts.manifest_key_ids`, so the coverage count doesn't read
+  every manifest.
+
+*Left:* no install has an ML-DSA key and no manifest has a second signature
+until these are built.
+
+- **Generation:** a key at `/setup`, and one for existing installs through a
+  background job after the upgrade; also a mounted key of the operator's own.
+- **Signing:** `signed_with` and the ML-DSA signature on each fire. Whatever
+  signs has to check that the private half derives the sealed public key.
+- **Staging:** a new key for the clone after the scrub, which deletes
+  production's.
+- **Rotation** (3.3) for ML-DSA keys.
+
+*Open:* when RSA alone stops being enough. Someone who can forge RSA can leave
+`signed_with` out and sign alone, and that manifest is `verified`, as every
+older one has to be. Until a rule says since when no key signs alone, the second
+signature doesn't protect against a broken RSA. See
+question 5 under [Open questions](#open-questions-for-the-owner).
 
 **3.3 Key rotation and revocation for provenance keys.** A `kid` on every
 signature, a published key history, and a "retire" that keeps old public keys
@@ -403,3 +445,8 @@ on 5. Issue 8 can run alongside Phase 1.
    history) but it is the larger, riskier build.
 4. **Which hosting platforms do medical customers actually use?** Phase 1.3
    should verify those first.
+5. **From when does an RSA signature alone stop counting?** A manifest without
+   `signed_with` has to go on verifying while older ones exist (3.2). Closing
+   that gap takes either revoking the RSA key after a full re-fire (a
+   replacement RSA key opens it again), or a rule that says since when no key
+   signs alone.

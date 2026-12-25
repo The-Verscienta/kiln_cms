@@ -88,6 +88,8 @@ defmodule KilnCMS.Firing.PublishedArtifact do
         :fired_at,
         :manifest
       ]
+
+      change KilnCMS.Firing.Changes.StampManifestKeyIds
     end
 
     # Re-fire named documents on request (#2048) — `KilnCMS.Firing.refire/3`,
@@ -229,6 +231,12 @@ defmodule KilnCMS.Firing.PublishedArtifact do
     # tampered one (`KilnCMS.Provenance.verdict/1`); a manifest re-derived from
     # the current body would always match it.
     attribute :manifest, :map
+
+    # The ids of the keys that signed `manifest`, the RSA one first (#3829), so
+    # `KilnCMS.Provenance.coverage/1` can count without reading the manifests.
+    # nil with no manifest, and on a row fired before this column existed.
+    # Written by `Changes.StampManifestKeyIds`, never by a caller.
+    attribute :manifest_key_ids, {:array, :string}, writable?: false
   end
 
   relationships do

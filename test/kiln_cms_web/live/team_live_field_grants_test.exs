@@ -302,6 +302,49 @@ defmodule KilnCMSWeb.TeamLiveFieldGrantsTest do
     assert event.user_agent == "grants-test-agent"
   end
 
+  test "a member's custom role, and losing it to a deletion, are in the security log with the request (#4042)",
+       %{conn: conn, admin: admin} do
+    role = create_role!(%{name: "Desk #{System.unique_integer([:positive])}"})
+
+    membership =
+      Ash.Seed.seed!(Accounts.OrgMembership, %{
+        user_id: seed(:editor).id,
+        organization_id: Accounts.default_org_id(),
+        role: :editor
+      })
+
+    conn = Plug.Conn.put_req_header(conn, "user-agent", "roles-test-agent")
+    {:ok, view, _html} = live(conn, ~p"/editor/team")
+    render_click(view, "edit_member", %{"id" => membership.id})
+
+    view
+    |> form("#edit-member-#{membership.id}", %{"member" => %{"role_id" => role.id}})
+    |> render_submit()
+
+    assert reload_membership(membership).role_id == role.id
+
+    render_click(view, "delete_role", %{"id" => role.id})
+    assert reload_membership(membership).role_id == nil
+
+    events =
+      KilnCMS.Security.list_events!(%{type: :member_custom_role_changed},
+        actor: admin,
+        tenant: membership.organization_id
+      )
+
+    assert Enum.sort_by(events, & &1.metadata["change"]) |> Enum.map(& &1.metadata) == [
+             %{"change" => "assigned", "role_id" => role.id},
+             %{"change" => "removed", "previous_role_id" => role.id, "via" => "role_deleted"}
+           ]
+
+    for event <- events do
+      assert event.actor_id == admin.id
+      assert event.target_id == membership.user_id
+      assert is_binary(event.ip)
+      assert event.user_agent == "roles-test-agent"
+    end
+  end
+
   test "a stale custom-field name is shown as not found and survives an untouched save",
        %{conn: conn} do
     role =

@@ -1457,7 +1457,8 @@ editor may set them
 
 An entry of an admin-defined type is created on `/api/json/entries` with the
 type's `type_definition_id`. A `PATCH` with another type's id moves the entry
-to that type, which drops some custom fields
+to that type, which drops some custom fields. It is a `400` while the entry has a
+parent or documents beneath it in the content tree
 ([Change the type of an entry](extending-content.md#change-the-type-of-an-entry)). The
 type registry is read-only over the API:
 
@@ -1828,11 +1829,34 @@ curl -s -X PATCH http://localhost:4000/api/json/posts/<uuid> \
   use one, because the `400` is stored and replayed.
   [What a save meets while a field changes](extending-content.md#what-a-save-meets-while-a-field-changes)
   has the other cases.
-- **A `PATCH` whose record changes state under it writes nothing**, with or
-  without `If-Match`. If someone publishes, unpublishes or archives the record
-  in the moment between the request reading it and writing it, the answer is a
-  `404` `not_found`, as when another save gets in between. Read the record
-  again: if it is still there, look at its `state` and resend.
+- **A `PATCH` whose record changes under it writes nothing and gets a `409`**
+  `conflict` (#4030). It needs no `If-Match`: the server itself reads the
+  record and then writes it, and someone can save, publish, unpublish or
+  archive it in between. The error says what the record is now:
+
+  ```jsonc
+  {
+    "errors": [{
+      "status": "409",
+      "code": "conflict",
+      "detail": "This content was changed by someone else while the request was running, so nothing was written. Read it again and retry.",
+      "meta": { "etag": "\"5-draft\"", "lock_version": 5, "state": "draft", "current_state": "draft" }
+    }]
+  }
+  ```
+
+  Read the record again, look at its `state` and content, and resend if the
+  change still makes sense. The same `Idempotency-Key` runs again, because a
+  `409` is not stored. Three things to know:
+  - It covers `PATCH /:id` and the four workflow routes. A workflow route only
+    conflicts with a change of `state`, so a `/publish` that meets a mere save
+    still publishes.
+  - If the record was trashed or deleted meanwhile, or your credential can no
+    longer read it, the answer is a `404` `not_found`, as for an id that never
+    existed.
+  - With an `If-Match`, a record that moved on is a `412`, not a `409`. If it was
+    trashed, or you can no longer read it, `etag`, `lock_version` and `state` in
+    `meta` are `null`.
 - The check runs inside the write's transaction, against the row locked for
   update, so a save that lands between your request arriving and the write
   cannot slip past it.

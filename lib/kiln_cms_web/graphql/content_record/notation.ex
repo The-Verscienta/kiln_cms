@@ -116,7 +116,8 @@ defmodule KilnCMSWeb.Graphql.ContentRecord.Notation do
       The custom fields `names` (at most 50), each as a `CustomFieldValue`
       narrowed with `... on FloatValue { value }`. A name that is unknown,
       empty, private to the reader or of no value is left out. Priced at one
-      plus the child's price per name.
+      plus, per name, the selection every value shares and the most expensive
+      of its `... on` types.
       """
       field :fields, non_null(list_of(non_null(:custom_field_value))) do
         arg :names, non_null(list_of(non_null(:string)))

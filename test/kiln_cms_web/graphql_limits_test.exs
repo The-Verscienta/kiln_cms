@@ -121,7 +121,7 @@ defmodule KilnCMSWeb.GraphqlLimitsTest do
   end
 
   describe "typed custom fields (#2290)" do
-    test "fields(names:) is priced at one plus the child once per name" do
+    test "fields(names:) is priced at one plus one value per name" do
       assert GraphqlLimits.custom_fields_complexity(%{names: ["a", "b", "c"]}, 2, nil) == 7
       assert GraphqlLimits.custom_fields_complexity(%{names: []}, 2, nil) == 1
       assert GraphqlLimits.custom_fields_complexity(%{names: ["a"]}, 0, nil) == 2
@@ -185,17 +185,74 @@ defmodule KilnCMSWeb.GraphqlLimitsTest do
       refute Map.has_key?(gql(conn, %{query: one_level}), "errors")
     end
 
-    # The fragment the typed export generates for a flexible field must be a
-    # valid document, under the token limit, and select a flexible item one
-    # level deep (`SchemaExport.GraphQL`), not through its nested flexible
-    # fields.
-    #
-    # Its complexity is NOT asserted against `max_complexity`: `fields(names:)`
-    # prices every name at the whole selection, and that selection was already
-    # over the cap before flexible items (a single `multiple` string field is
-    # 631 against 200, measured on `/gql`), so the generated fragments only run
-    # with a raised cap. See the report on #2282 PR 5.
-    test "the generated fragment for a flexible field is a valid, small document", %{conn: _conn} do
+    test "a value pays for the dearest of its object types, not for all of them" do
+      # name + max(string 1, media 3) instead of name + 1 + 3.
+      assert fields_price(
+               ~s|{ name ... on StringValue { value } ... on MediaValue { id url alt } }|
+             ) ==
+               1 + 4
+
+      # Two fragments on one type both run, so they add up.
+      assert fields_price(
+               ~s|{ ... on MediaValue { id url } ... on StringValue { value } ... on MediaValue { alt } }|
+             ) == 1 + 3
+
+      # Inside a list, on every row.
+      assert fields_price("""
+             { ... on ListValue { items { name ... on StringValue { value } ... on IntValue { value } } }
+               ... on GroupValue { fields { name } } }
+             """) == 1 + 5 * 2
+    end
+
+    test "what runs for every value, or cannot be told apart, is added up" do
+      for selection <- [
+            "{ ... on CustomFieldValue { a: name } ... on StringValue { value } b: name }",
+            "{ ... { a: name } ... on StringValue { value } b: name }",
+            "{ ... on CustomFieldValue { ... on IntValue { value } ... on StringValue { value } } name }"
+          ] do
+        assert fields_price(selection) == 1 + 3, selection
+      end
+
+      spreads = """
+      fragment S on StringValue { value }
+      fragment I on IntValue { value }
+      """
+
+      assert fields_price("{ name ...S ...I }", spreads) == 1 + 3
+    end
+
+    # The bound that matters: whatever a selection is made of, its price is no
+    # less than what it resolves for a value of the worst type (`worst/1`, an
+    # independent reading of which fragments apply), and no more than the sum
+    # Absinthe would charge, which is what every document paid before #3346.
+    test "over random selections, the price covers the worst value and never exceeds the sum" do
+      gaps =
+        for _ <- 1..400 do
+          Process.put(:next_alias, 0)
+          Process.put(:fragments, [])
+          selection = random_selection(3)
+          text = render(selection)
+
+          price = fields_price(text, Enum.join(Process.get(:fragments), "\n"))
+          worst = 1 + max(worst(selection), 1)
+          sum = 1 + max(sum(selection), 1)
+
+          assert worst <= price and price <= sum,
+                 "worst #{worst}, priced #{price}, sum #{sum}: #{text}"
+
+          unless summed?(selection), do: assert(price == worst, text)
+          sum - price
+        end
+
+      assert Enum.any?(gaps, &(&1 > 0))
+      assert Enum.any?(gaps, &(&1 == 0))
+    end
+  end
+
+  # What `GET /api/schema?format=typescript-graphql` (and `swift-`, `kotlin-`)
+  # generates for a type, run over HTTP against real content (#3346).
+  describe "the generated custom-field fragment" do
+    setup do
       admin =
         Ash.Seed.seed!(User, %{
           email: "gql-limits-flex-#{System.unique_integer([:positive])}@example.com",
@@ -204,50 +261,293 @@ defmodule KilnCMSWeb.GraphqlLimitsTest do
           role: :admin
         })
 
-      define = fn attrs ->
-        CMS.create_field_definition!(Map.merge(%{label: "Field"}, attrs), actor: admin)
-      end
+      %{admin: admin}
+    end
 
-      sections = define.(%{content_type: :post, name: "sections", field_type: :flexible})
-      hero = define.(%{name: "hero", field_type: :group, flex_of_id: sections.id})
-      define.(%{name: "headline", field_type: :string, group_of_id: hero.id})
-
-      define.(%{
-        name: "background",
-        field_type: :string,
-        group_of_id: hero.id,
-        item_setting: true
-      })
-
-      nested = define.(%{name: "cols", field_type: :flexible, group_of_id: hero.id})
-      define.(%{name: "text", field_type: :group, flex_of_id: nested.id})
-
-      define.(%{content_type: :post, name: "price", field_type: :float})
-      define.(%{content_type: :post, name: "synonyms", field_type: :string, multiple: true})
-
-      document = KilnCMS.SchemaExport.json_schema(graphql: true)
-
-      [section] =
-        document
-        |> KilnCMS.SchemaExport.Walk.model()
-        |> KilnCMS.SchemaExport.GraphQL.types(& &1)
-        |> Enum.filter(&(&1.on == "Post"))
-
-      fragment = KilnCMS.SchemaExport.GraphQL.fragment("PostCustomFields", section)
-      assert fragment =~ "... on FlexibleItemValue { id type settings"
-      assert length(String.split(fragment, "... on FlexibleItemValue")) == 2
-
-      query = "{ publishedPosts(limit: 1) { results { ...PostCustomFields } } }\n" <> fragment
-
+    # The mix the guide states: docs/headless-graphql-api.md, "Generate types
+    # and fragments for your site".
+    test "ten scalars, a list, a group and a flexible field fit in one query", %{
+      conn: conn,
+      admin: admin
+    } do
+      slug = stated_mix!(admin)
+      query = by_slug(slug, fragment())
+      assert complexity(query) <= GraphqlLimits.max_complexity()
       assert {:ok, tokens} = Absinthe.Lexer.tokenize(query)
       assert length(tokens) < GraphqlLimits.token_limit()
 
-      # Every field and fragment type in it exists in the schema.
-      assert {:ok, %{data: %{"publishedPosts" => %{"results" => []}}} = result} =
-               Absinthe.run(query, KilnCMSWeb.GraphqlSchema, context: %{actor: nil})
+      assert %{"data" => %{"postBySlug" => post}} = body = gql(conn, %{query: query})
+      refute Map.has_key?(body, "errors")
 
-      refute Map.has_key?(result, :errors)
+      assert post["scalar1"] == "one"
+      assert post["scalar2"] == nil
+
+      assert [%{"__typename" => "ListValue", "items" => items}] = post["synonyms"]
+      assert Enum.map(items, & &1["asString"]) == ["a", "b"]
+
+      assert [%{"__typename" => "GroupValue", "fields" => values}] = post["seo"]
+
+      assert Enum.sort_by(values, & &1["name"]) == [
+               %{"__typename" => "StringValue", "name" => "heading", "asString" => "H"},
+               %{"__typename" => "BooleanValue", "name" => "no_index", "asBoolean" => true}
+             ]
+
+      assert [%{"items" => [%{"type" => "hero", "id" => id} = item]}] = post["sections"]
+      assert is_binary(id)
+      assert [%{"name" => "background", "asString" => "dark"}] = item["settings"]
+
+      assert Map.new(
+               item["fields"],
+               &{&1["name"], &1["asString"] || &1["asInt"] || &1["asFloat"]}
+             ) ==
+               %{"headline" => "Hi", "columns" => 3, "ratio" => 0.5}
     end
+
+    # The refusals a generated fragment meets: they are the limit working.
+    test "one repeating group more is refused, and the query split in two runs", %{
+      conn: conn,
+      admin: admin
+    } do
+      slug = stated_mix!(admin)
+      dosages = define!(admin, %{name: "dosages", field_type: :group, multiple: true})
+      sub!(admin, dosages, "amount", :float)
+      whole = fragment()
+
+      refused = gql(conn, %{query: by_slug(slug, whole)})
+      refute Map.has_key?(refused, "data")
+      assert Enum.any?(messages(refused), &(&1 =~ "is too complex"))
+
+      # The way out the guide gives: some lines in a second query.
+      [head | lines] = String.split(whole, "\n", trim: true)
+      {flexible, rest} = lines |> Enum.drop(-1) |> Enum.split_with(&(&1 =~ "sections:"))
+      assert length(flexible) == 1
+
+      for half <- [flexible, rest] do
+        query = by_slug(slug, Enum.join([head | half] ++ ["}"], "\n"))
+        refute Map.has_key?(gql(conn, %{query: query}), "errors"), query
+      end
+    end
+
+    test "the fragment over a default page of records is refused", %{conn: conn, admin: admin} do
+      define!(admin, %{name: "synonyms", field_type: :string, multiple: true})
+
+      page = fn args ->
+        "{ publishedPosts#{args} { results { ...PostCustomFields } } }\n" <> fragment()
+      end
+
+      assert Enum.any?(messages(gql(conn, %{query: page.("")})), &(&1 =~ "is too complex"))
+      refute Map.has_key?(gql(conn, %{query: page.("(limit: 10)")}), "errors")
+    end
+
+    # A record of a type with the fields of the stated mix; its slug.
+    defp stated_mix!(admin) do
+      for n <- 1..10, do: define!(admin, %{name: "scalar#{n}", field_type: :string})
+      define!(admin, %{name: "synonyms", field_type: :string, multiple: true})
+      seo = define!(admin, %{name: "seo", field_type: :group})
+      sub!(admin, seo, "heading", :string)
+      sub!(admin, seo, "no_index", :boolean)
+      hero = flexible!(admin, "sections", "hero")
+      sub!(admin, hero, "headline", :string)
+      sub!(admin, hero, "columns", :integer)
+      sub!(admin, hero, "ratio", :float)
+      sub!(admin, hero, "background", :string, %{item_setting: true})
+
+      publish!(admin, %{
+        "scalar1" => "one",
+        "synonyms" => ["a", "b"],
+        "seo" => %{"heading" => "H", "no_index" => true},
+        "sections" => [
+          %{
+            "_type" => "hero",
+            "headline" => "Hi",
+            "columns" => 3,
+            "ratio" => 0.5,
+            "_settings" => %{"background" => "dark"}
+          }
+        ]
+      })
+    end
+
+    defp define!(admin, attrs) do
+      CMS.create_field_definition!(Map.merge(%{label: "Field", content_type: :post}, attrs),
+        actor: admin
+      )
+    end
+
+    defp sub!(admin, parent, name, type, extra \\ %{}) do
+      CMS.create_field_definition!(
+        Map.merge(%{label: "Field", name: name, field_type: type, group_of_id: parent.id}, extra),
+        actor: admin
+      )
+    end
+
+    defp flexible!(admin, name, item_type) do
+      field = define!(admin, %{name: name, field_type: :flexible})
+
+      CMS.create_field_definition!(
+        %{label: "Item", name: item_type, field_type: :group, flex_of_id: field.id},
+        actor: admin
+      )
+    end
+
+    defp publish!(admin, custom_fields) do
+      slug = "generated-#{System.unique_integer([:positive])}"
+
+      %{title: "T", slug: slug, custom_fields: custom_fields}
+      |> CMS.create_post!(actor: admin)
+      |> CMS.publish_post!(%{}, actor: admin)
+
+      slug
+    end
+
+    defp fragment do
+      KilnCMS.SchemaExport.json_schema(graphql: true)
+      |> KilnCMS.SchemaExport.Walk.model()
+      |> KilnCMS.SchemaExport.GraphQL.types(& &1)
+      |> Enum.find(&(&1.on == "Post"))
+      |> then(&KilnCMS.SchemaExport.GraphQL.fragment("PostCustomFields", &1))
+    end
+
+    defp by_slug(slug, fragment),
+      do:
+        ~s|{ postBySlug(slug: "#{slug}", locale: "en") { title ...PostCustomFields } }\n| <>
+          fragment
+  end
+
+  # The analysed blueprint of a document, priced as `/gql` prices it.
+  defp analysed(query) do
+    pipeline =
+      KilnCMSWeb.GraphqlSchema
+      |> Absinthe.Pipeline.for_document(GraphqlLimits.options())
+      |> Absinthe.Pipeline.upto(Absinthe.Phase.Document.Complexity.Analysis)
+
+    {:ok, blueprint, _phases} = Absinthe.Pipeline.run(query, pipeline)
+    blueprint
+  end
+
+  defp complexity(query), do: hd(analysed(query).operations).complexity
+
+  # The price of one name's `fields(names:)` with `selection`.
+  defp fields_price(selection, fragments \\ "") do
+    query =
+      ~s|{ postBySlug(slug: "x", locale: "en") { fields(names: ["a"]) #{selection} } }\n| <>
+        fragments
+
+    # The operation's own `fields`: a `GroupValue` in a fragment has one too.
+    [%{selections: [%{selections: [%{name: "fields", complexity: price}]}]}] =
+      analysed(query).operations
+
+    price
+  end
+
+  # -- Random selections over `CustomFieldValue` -------------------------------
+  #
+  # `{:leaf, name}`, `{:rows, name, selection}`, `{:on, type, selection}`,
+  # `{:every, how, selection}` (a fragment every value runs) and
+  # `{:spread, type, selection}`. Every field gets an alias of its own.
+
+  @leaves %{
+    "StringValue" => ["value"],
+    "IntValue" => ["value"],
+    "MediaValue" => ["id", "url", "alt", "width"],
+    "ListValue" => [],
+    "GroupValue" => [],
+    "FlexibleItemValue" => ["id", "type"]
+  }
+  @rows %{
+    "ListValue" => ["items"],
+    "GroupValue" => ["fields"],
+    "FlexibleItemValue" => ["settings", "fields"]
+  }
+  @types Map.keys(@leaves)
+
+  defp random_selection(depth) do
+    for _ <- 1..Enum.random(1..4) do
+      case Enum.random([:leaf, :on, :on, :on, :every, :spread]) do
+        :leaf ->
+          {:leaf, "name"}
+
+        :every when depth > 0 ->
+          {:every, Enum.random([:interface, :bare]), random_selection(depth - 1)}
+
+        kind when kind in [:on, :spread] ->
+          random_branch(kind, Enum.random(@types), depth)
+
+        _too_deep ->
+          {:leaf, "__typename"}
+      end
+    end
+  end
+
+  defp random_branch(kind, type, depth) do
+    leaves = for name <- ["name" | @leaves[type]], Enum.random([true, false]), do: {:leaf, name}
+
+    rows =
+      for name <- Map.get(@rows, type, []), depth > 0 do
+        {:rows, name, random_selection(depth - 1)}
+      end
+
+    {kind, type, if(leaves ++ rows == [], do: [{:leaf, "name"}], else: leaves ++ rows)}
+  end
+
+  defp render(selection), do: "{ " <> Enum.map_join(selection, " ", &render_node/1) <> " }"
+
+  defp render_node({:leaf, name}), do: "a#{next()}: #{name}"
+  defp render_node({:rows, name, inner}), do: "a#{next()}: #{name} #{render(inner)}"
+  defp render_node({:on, type, inner}), do: "... on #{type} #{render(inner)}"
+  defp render_node({:every, :interface, inner}), do: "... on CustomFieldValue #{render(inner)}"
+  defp render_node({:every, :bare, inner}), do: "... #{render(inner)}"
+
+  defp render_node({:spread, type, inner}) do
+    name = "F#{next()}"
+    text = "fragment #{name} on #{type} #{render(inner)}"
+    # A fragment is defined after the ones it spreads.
+    Process.put(:fragments, Process.get(:fragments) ++ [text])
+    "...#{name}"
+  end
+
+  defp next do
+    n = Process.get(:next_alias) + 1
+    Process.put(:next_alias, n)
+    n
+  end
+
+  # The fields resolved for one value of the type that costs the most.
+  defp worst(selection), do: @types |> Enum.map(&resolved(selection, &1)) |> Enum.max()
+
+  defp resolved(selection, type) do
+    selection
+    |> Enum.map(fn
+      {:leaf, name} -> leaf_cost(name)
+      {:rows, _name, inner} -> 5 * max(worst(inner), 1)
+      {:every, _how, inner} -> resolved(inner, type)
+      {_on_or_spread, ^type, inner} -> resolved(inner, type)
+      {_on_or_spread, _another, _inner} -> 0
+    end)
+    |> Enum.sum()
+  end
+
+  # Absinthe prices `__typename` at nothing: it is read off the type.
+  defp leaf_cost("__typename"), do: 0
+  defp leaf_cost(_name), do: 1
+
+  defp sum(selection) do
+    selection
+    |> Enum.map(fn
+      {:leaf, name} -> leaf_cost(name)
+      {:rows, _name, inner} -> 5 * max(sum(inner), 1)
+      {_fragment, _type, inner} -> sum(inner)
+    end)
+    |> Enum.sum()
+  end
+
+  # Whether the selection holds a fragment that stays in the sum.
+  defp summed?(selection) do
+    Enum.any?(selection, fn
+      {:leaf, _name} -> false
+      {kind, _type, _inner} when kind in [:every, :spread] -> true
+      {_rows_or_on, _name, inner} -> summed?(inner)
+    end)
   end
 
   describe "the socket" do

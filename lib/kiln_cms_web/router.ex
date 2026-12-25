@@ -186,6 +186,8 @@ defmodule KilnCMSWeb.Router do
     # Headless draft mode (#1887): a preview token becomes a read grant for the
     # one record it names. After the auth plugs, so it adds to the actor.
     plug KilnCMSWeb.Plugs.PreviewGrant
+    # Which API this is, for the answer to a write that lost a race (409).
+    plug KilnCMSWeb.Plugs.JsonApiSurface
     # `If-Match` on a single-record write → the action's version check (412).
     plug KilnCMSWeb.Plugs.IfMatch
     # `X-Kiln-On-Behalf-Of` on a create: provenance for a draft-write key (#2273).
@@ -904,6 +906,10 @@ defmodule KilnCMSWeb.Router do
     # controller (submissions are visitor-provided data, frequently PII;
     # FormSubmission's own policy is admin-only).
     get "/editor/forms/:id/entries/export.csv", FormEntriesExportController, :export_csv
+
+    # One file attached to a form entry (part of #2263): admin-gated in the
+    # controller and by `FormFile`'s own policy.
+    get "/editor/forms/:id/entries/:entry_id/files/:file_id", FormFileDownloadController, :show
 
     # Analytics export (#618, phase 1) — streamed file downloads, editor-gated
     # (not admin-only like governance above: `AnalyticsLive` itself is

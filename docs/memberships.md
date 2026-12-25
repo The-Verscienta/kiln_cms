@@ -86,7 +86,12 @@ the same one the DKIM key uses:
 
 "Test connection" performs a live credential check and records which account the
 keys belong to, so a mistyped key fails at setup rather than at a member's first
-checkout. "Disconnect" clears both secrets and returns the instance to inert.
+checkout. "Disconnect" clears both secrets and returns the instance to inert. It
+is offered whenever a secret is set up, also when only one of the two is, or
+when Kiln can't read it. It deletes the stored secrets for good, so it is not the
+fix after a `SECRET_KEY_BASE` change: the
+[rotation procedure](secrets-rotation.md#secret_key_base) can still recover them
+until you disconnect.
 
 ### 2. Tiers
 
@@ -456,6 +461,14 @@ from undoing a later change.
 
 Not covered by the sweeper:
 
+- An event whose `status` or `provider` a newer release of Kiln wrote, met after
+  a rollback (#3508). It isn't applied, re-enqueued or given up on, so
+  `gave_up_at` stays empty. The server logs
+  `billing webhook evt_…: not applied, …is not known to this release` for each
+  attempt of its job, and a redelivery of an event in an unknown status gets a
+  `500`. Go back to the newer release. Its sweeper picks up an event that is still
+  `received` or `failed`; resend one in any other status from the provider's
+  dashboard if its job has used its attempts.
 - A membership with no ordering stamp (`last_provider_event_at`, set by every
   event applied since 1.12) has nothing to order a redriven event against.
   Within the 3 days, a redriven event older than a change made since can
@@ -608,7 +621,12 @@ Billing is set up, but Kiln can't read the API key, the webhook signing
 secret, or both; the line names which, and never shows the key. Until it is
 fixed, memberships whose events were lost are not checked. The rest of billing
 is off too: no tiers are offered, checkout and the webhook route answer `404`,
-so new provider events are refused.
+so new provider events are refused. The webhook route logs that in its own line,
+for the same reasons, when a delivery is refused:
+
+```text
+billing webhook: refused with 404, provider events are not received until this is fixed: billing is set up, but the API key can't be read (environment variable STRIPE_SECRET_KEY is not set)
+```
 
 | Reason in the line | What to do |
 |---|---|
@@ -617,9 +635,11 @@ so new provider events are refused.
 | `cannot read … (enoent)` or another file error | Put the file back, or fix its mount or permissions. |
 | `the configured source exists but is empty` | The variable or file holds only whitespace. Put the secret in it. |
 
-The warning comes when the reason changes, then about once a day while it stays
-the same, on each node that runs the sweep, and again after a restart. The job
-itself succeeds, and emits no telemetry event. Nothing is logged when billing
+Each of the two warnings comes when its reason changes, then about once a day
+while it stays the same, on each node (that runs the sweep, or that a delivery
+reaches), and again after a restart. They are counted apart, so neither silences
+the other. The sweep's job itself succeeds, and emits no telemetry event. Neither
+line is logged when billing
 was never set up, was disconnected, or has one secret stored and the other
 never entered.
 
@@ -688,7 +708,8 @@ once they are older than the retention period (#3303):
   that were received more than `KILN_BILLING_WEBHOOK_EVENT_RETENTION_DAYS`
   days ago (30 by default, at least 7).
 - **What is kept:** an event that is still `received`, `processing` or
-  `failed`, and one the sweeper gave up on, whatever its age. Each is the
+  `failed`, one the sweeper gave up on, and one in a status this release
+  doesn't know, whatever its age. Each is the
   record of an event that was never applied, so it stays until an operator
   resolves it ([The webhook sweeper](#the-webhook-sweeper)). Once a resend
   settles it, it is deleted with the rest when it is past the period.
@@ -878,7 +899,9 @@ failed, the reason in `error`. You need read access to the database.
 What you can run into:
 
 - **No row at all.** Kiln answered the delivery without recording it: billing
-  was not configured (`404`), the signature did not verify (`400`), or the
+  was not configured, or
+  [its secrets can't be read](#when-the-reconcile-cannot-read-its-credentials)
+  (`404`; the second is logged), the signature did not verify (`400`), or the
   event type is not one of the four in [Webhook setup](#webhook-setup) (`200`,
   nothing recorded). The provider's dashboard shows the response code for each
   delivery.

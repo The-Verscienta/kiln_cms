@@ -201,7 +201,8 @@ Adding an endpoint, changing its URL, switching it on or off, changing its
 events and deleting it are each recorded in the site's **Security log**
 (`/editor/security-log`) as **Webhook endpoint changed**, with who did it and
 the endpoint's id, never the URL. When its URL starts receiving events that
-carry unpublished content, the entry names them
+carry unpublished content, or `form.submitted`, which carries what visitors
+typed into a form, the entry names them
 ([The security log](security-events.md#what-is-recorded)). Kiln switching an
 endpoint off after repeated failures ([Auto-disable](#auto-disable)) is not
 recorded there.
@@ -1016,6 +1017,10 @@ Delivery rows are retained for **30 days**, then pruned by a nightly job (per
 org, so one site's retention sweep never touches another's history). A failed
 retraction is the exception: it is kept, because it is on the document's
 governance trail.
+
+After a rollback, a delivery can have a status only the newer release knows.
+It is shown with its stored status and no **Redeliver**. It isn't sent, and it
+is kept past the 30 days, until a release that knows the status runs again.
 
 Each row is one delivery to one endpoint, and `delivered_at` is when that
 endpoint answered 2xx. For an `unpublished`, the latest `delivered_at` across

@@ -466,7 +466,9 @@ UI" workflow, scoped to fields.
   also moves what names the field by its key, in the same transaction (#3374):
   the per-field write and read grants of the site's roles and memberships
   (and, on the default site, the user-level grants of accounts with no other
-  site), the conditions and field sort of the site's saved views of that
+  site; a member who works by their user-level grants gets
+  [a copy on this site's membership](granular-rbac.md#a-field-rename-can-copy-account-grants-onto-a-membership)),
+  the conditions and field sort of the site's saved views of that
   type, and the custom-field columns editors picked for that type's content
   list on that site. A saved view that names no type (saved where the list has
   only one) moves too, unless another field of the site has the old name.
@@ -595,8 +597,10 @@ be removed. Add a new field and copy them into it with
 
 **Getting a removed value back.** A value that was saved on a document can still
 be looked up in its [version history](working-copy.md#comparing-and-restoring-versions).
-A value that was only in unpublished changes can't. An older version that holds
-a removed value can't be restored: copy the value out by hand.
+A value that was only in unpublished changes can't. Restoring an
+older version brings back everything else and
+[lists the removed value](working-copy.md#what-a-restore-leaves-out): copy it out
+by hand.
 
 **While it runs**, saving a document that uses the field may wait or fail. That
 includes the first pass, before Kiln asks. The document can be saved again
@@ -733,10 +737,20 @@ A value sent in the same request is stored under the new type. A held working
 copy is treated the same way. The dropped values stay in version history, and
 restoring a version from before the move leaves them out again.
 
-The entry keeps its place in the content tree, and so do its children. A parent
-is meant to be of the same type, and nothing can be placed under an entry whose
-parent isn't. So move the entry, and each of its children, to a parent of its
-own type or to the top level.
+An entry with a place in the content tree keeps its type (#4028), because a
+parent has to be of its children's type. The request is refused, with an error on
+`type_definition_id`, while the entry has:
+
+- **A parent**, live or in the trash. In the editor, move the entry to the top
+  level, then change its type.
+- **Documents beneath it**, live or in the trash. Move the live ones out in the
+  editor. A document in the trash can't be moved: an admin restores it and then
+  moves it, or [deletes it permanently](trash.md#delete-permanently). The error doesn't say how many
+  there are or what they are called, as you may not be allowed to read them.
+
+Entries moved to another type before this check may still sit under a parent of
+another type. They can be edited, and moved to the top level or under a parent of
+their own type, but nothing can be placed beneath them until then.
 
 An editor with a `field_grants` list for either type needs
 `type_definition_id`, and every other field the request changes, in both
@@ -3344,11 +3358,37 @@ What the editor can see go wrong:
   before the parent. Wait, then click again.
 - *Save or discard the changes to this record before closing it.* The card
   has unsaved edits.
-- A dropdown goes back to the record it had. You chose another record in a
-  field shown as a dropdown while the current record's card has unsaved edits,
-  so the change was refused. No message is visible; a screen reader hears
-  *Save or discard the changes to this record before removing it.* Save the
-  card or discard its changes, then choose again.
+- **A dropdown goes back to the record it had, and the reason shows under it.**
+  You chose another record in a field shown as a dropdown, or removed a row,
+  and the change was refused. The message is in the console's language, a screen
+  reader reads it out once, and it goes when the next choice goes through or
+  the card it is about is saved, discarded or reloaded. It is one of:
+  - *Save or discard the changes to this record before removing it.* The
+    current record's card has unsaved edits. Save the card or discard its
+    changes, then choose again.
+  - *This record has problems and was not saved. Fix them or discard the
+    changes before removing it.* The card was saved and a check failed. The
+    messages are under its inputs.
+  - *This record could not be saved. Try again, or discard the changes before
+    removing it.* The save failed on the server's side, not on what you typed.
+  - *This record changed since you opened it, so your changes were not saved.
+    Reload it before removing it.* It was saved somewhere else: by someone
+    else, in another tab or in another card. Choose **Reload this record** in
+    the card; your edits in it are dropped.
+  - *You can't change this record. Discard the changes before removing it.*
+    The record's own permissions refused the card's save.
+
+  A dropdown without record cards refuses too, and says so in the same place:
+  - *That record is full: N of N connected. Choose another.* It reached the
+    field's `max_sources`.
+  - *That record is no longer one you can choose here. Choose another.* It was
+    deleted or trashed, or stopped matching what the field accepts, after the
+    list was read.
+  - *There are now too many records to list, so your choice was not made.* The
+    field passed 100 records and shows the search from here on.
+  - *This field is shared between translations and can't be changed here, so
+    your choice was not made.* Change it in the source version.
+  - *Your role can see this field but not change it.*
 - *Save or discard the changes to the related records first.* You chose
   **Restore** or **Restore this version** on one of the parent's versions, or
   **Reload latest**, and the page it would bring no longer lists a record

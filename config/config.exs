@@ -1214,6 +1214,11 @@ config :kiln_cms, :readback_sweep_cron, "*/10 * * * *"
 # duration or variants of items whose job gave up. `false` turns it off.
 config :kiln_cms, :media_derive_sweep_cron, "35 * * * *"
 
+# Files attached to form entries (part of #2263, `KilnCMS.Forms.FileSweepWorker`):
+# hourly, deletes those whose entry is gone and uploads that never became one.
+# `false` turns it off.
+config :kiln_cms, :form_file_sweep_cron, "20 * * * *"
+
 # Block event retention (`KilnCMS.History.PruneWorker`): deletes a document's
 # events below its newest snapshot older than the retention window
 # (`KILN_DOCUMENT_EVENT_RETENTION_DAYS`, 90 by default, `0` keeps everything)

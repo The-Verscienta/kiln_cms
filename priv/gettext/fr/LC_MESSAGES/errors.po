@@ -26,6 +26,11 @@ msgstr "\"%{key}\" n'est pas un détail de cette connexion (détails : %{names})
 msgid "%{field} %{message}"
 msgstr "%{field} %{message}"
 
+#: lib/kiln_cms/cms/restored_values.ex
+#, elixir-autogen, elixir-format
+msgid "%{field} can't hold the value that version has"
+msgstr "%{field} n'accepte pas la valeur de cette version"
+
 #: lib/kiln_cms/cms/field_constraints.ex
 #, elixir-autogen, elixir-format
 msgid "%{field} doesn't match its JSON Schema: %{reasons}"
@@ -36,10 +41,20 @@ msgstr "%{field} ne correspond pas à son schéma JSON : %{reasons}"
 msgid "%{field} doesn't match the required format"
 msgstr "%{field} ne correspond pas au format requis"
 
+#: lib/kiln_cms/cms/restored_values.ex
+#, elixir-autogen, elixir-format
+msgid "%{field} holds a value another record already uses"
+msgstr "%{field} a une valeur déjà utilisée par un autre enregistrement"
+
 #: lib/kiln_cms/cms/unique_values.ex
 #, elixir-autogen, elixir-format
 msgid "%{field} holds a value another record already uses. Change it, then try again"
 msgstr "%{field} contient une valeur déjà utilisée par un autre enregistrement. Modifiez-la, puis réessayez"
+
+#: lib/kiln_cms/cms/restored_values.ex
+#, elixir-autogen, elixir-format
+msgid "%{field} holds a value no field takes any more"
+msgstr "%{field} a une valeur qu'aucun champ n'accepte plus"
 
 #: lib/kiln_cms/cms/unique_values.ex
 #, elixir-autogen, elixir-format
@@ -50,6 +65,11 @@ msgstr "%{field} est déjà utilisé"
 #, elixir-autogen, elixir-format
 msgid "%{field} is being changed by another save at the same time. Try again"
 msgstr "%{field} est modifié par une autre sauvegarde en même temps. Réessayez"
+
+#: lib/kiln_cms/cms/restored_values.ex
+#, elixir-autogen, elixir-format
+msgid "%{field} is required, and that version has no value for it"
+msgstr "%{field} est obligatoire et cette version n'a pas de valeur pour lui"
 
 #: lib/kiln_cms/cms/field_constraints.ex
 #, elixir-autogen, elixir-format
@@ -85,10 +105,36 @@ msgstr "%{field} doit être au plus %{max}"
 msgid "%{field} must be one of the palette colors"
 msgstr "%{field} doit être l'une des couleurs de la palette"
 
+#: lib/kiln_cms/cms/changes/restore_version.ex
+#: lib/kiln_cms/cms/restored_values.ex
+#, elixir-autogen, elixir-format
+msgid "%{field} names something that no longer exists"
+msgstr "%{field} désigne un élément qui n'existe plus"
+
 #: lib/kiln_cms/cms/field_constraints.ex
 #, elixir-autogen, elixir-format
 msgid "%{field}: %{message}"
 msgstr "%{field} : %{message}"
+
+#: lib/kiln_cms/cms/restored_values.ex
+#, elixir-autogen, elixir-format
+msgid "%{field}: can't be held by the field: %{parts}"
+msgstr "%{field} : le champ ne l'accepte pas : %{parts}"
+
+#: lib/kiln_cms/cms/restored_values.ex
+#, elixir-autogen, elixir-format
+msgid "%{field}: no field takes it any more: %{parts}"
+msgstr "%{field} : plus aucun champ ne l'accepte : %{parts}"
+
+#: lib/kiln_cms/cms/restored_values.ex
+#, elixir-autogen, elixir-format
+msgid "%{field}: no longer exists: %{parts}"
+msgstr "%{field} : n'existe plus : %{parts}"
+
+#: lib/kiln_cms/cms/restored_values.ex
+#, elixir-autogen, elixir-format
+msgid "%{field}: required, but empty in that version: %{parts}"
+msgstr "%{field} : obligatoire, mais vide dans cette version : %{parts}"
 
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex
 #, elixir-autogen, elixir-format
@@ -245,10 +291,25 @@ msgstr "FREQ %{value} n'est pas pris en charge — utilisez DAILY, WEEKLY, MONTH
 msgid "INTERVAL must be a positive whole number"
 msgstr "INTERVAL doit être un nombre entier supérieur à 0"
 
+#: lib/kiln_cms/cms/restored_values.ex
+#, elixir-autogen, elixir-format
+msgid "No field holds the value stored as “%{key}” any more"
+msgstr "Aucun champ ne contient plus la valeur enregistrée sous « %{key} »"
+
 #: lib/kiln_cms/cms/validations/webhook_format_events.ex
 #, elixir-autogen, elixir-format
 msgid "Slack endpoints can only receive security events"
 msgstr "les endpoints Slack ne peuvent recevoir que des événements de sécurité"
+
+#: lib/kiln_cms/cms/changes/restore_version.ex
+#, elixir-autogen, elixir-format
+msgid "The category from that version no longer exists"
+msgstr "La catégorie de cette version n'existe plus"
+
+#: lib/kiln_cms/cms/changes/restore_version.ex
+#, elixir-autogen, elixir-format
+msgid "The featured image from that version no longer exists"
+msgstr "L'image à la une de cette version n'existe plus"
 
 #: lib/kiln_cms/cms/field_value_lock.ex
 #, elixir-autogen, elixir-format
@@ -274,6 +335,11 @@ msgstr "une clé contient au plus %{max} caractères"
 #, elixir-autogen, elixir-format
 msgid "a key may not contain \"=\""
 msgstr "une clé ne peut pas contenir \"=\""
+
+#: lib/kiln_cms/backups/destination_config/validations/adapter_settings.ex
+#, elixir-autogen, elixir-format
+msgid "a plugin didn't answer in time, or failed, when asked about this kind of destination; nothing was saved, try again"
+msgstr "un plugin n’a pas répondu à temps, ou a échoué, quand Kiln l’a interrogé sur ce type de destination ; rien n’a été enregistré, réessayez"
 
 #: lib/kiln_cms/cms/field_types/key_value.ex
 #, elixir-autogen, elixir-format
@@ -643,6 +709,7 @@ msgid "is still associated with this entry"
 msgstr "est toujours associé à cette entrée"
 
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#: lib/kiln_cms/cms/restored_values.ex
 #, elixir-autogen, elixir-format
 msgid "item %{position}"
 msgstr "élément %{position}"

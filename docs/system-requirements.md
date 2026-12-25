@@ -44,6 +44,7 @@ keep each behind a profile:
 |---|---|---|
 | S3-compatible object storage (MinIO in compose) | `storage` | Media that survives redeploys and serves from a CDN. Any S3 API works. A large upload's default pace, `S3_UPLOAD_MIN_BYTES_PER_SECOND`, suits an uplink of about 1 Mbit/s or more; lower it on a slower one ([environment-variables.md](environment-variables.md)). It also sets how long a deferred audio or video metadata strip may run, up to 2 hours, so a 500 MB video needs about 1.1 Mbit/s ([media-pipeline.md](media-pipeline.md#large-objects)) |
 | Meilisearch v1.11 | `search` | An alternative search backend; Postgres full-text is the default and is what search is tuned on |
+| ClamAV (`clamd`) | `antivirus` | Malware scanning, for file uploads on public forms. **Nothing uses it yet.** Give it 3 to 4 GB of memory of its own, which is more than Kiln itself needs: it holds every signature in memory, and twice that while it reloads them. The profile is not part of `all`. It needs outbound HTTPS to ClamAV's servers for its signatures ([environment-variables.md](environment-variables.md#malware-scanner-clamav-2263)) |
 | Dragonfly / Redis | `cache` | Nothing today: Kiln's caches are in-process by decision (D2) and cross-node busts travel over native PubSub. Kept for parity only |
 
 **Multi-node** needs no broker: PubSub is native, Oban is Postgres-backed,
@@ -124,7 +125,7 @@ Dockerfile (Coolify, Render) all do the same thing.
 |---|---|---|---|
 | RAM | 2 GB (marginal) | 4 GB | Peak is `mix deps.compile`, not the app: the Ash ecosystem compiles in one BEAM. The Dockerfile caps the build BEAM to two schedulers so a small host is not OOM-killed |
 | Disk | 3 GB free | 6 GB | The builder stage pulls the dep tree and `node_modules`; the final image is a slim Debian trixie with the release only |
-| Toolchain | Pulled by the Dockerfile | | `hexpm/elixir:1.20.4-erlang-29.1.1` on Debian trixie as the builder, with Node 22.23.5 copied in from the `node:22.23.5-trixie-slim` image; nothing to install on the host but Docker. Builder and runner stay on trixie (OpenSSL 3.5) so the release offers post-quantum key exchange; the runner stage fails the build when it doesn't ([deploy.md](deploy.md#building-the-image)) |
+| Toolchain | Pulled by the Dockerfile | | `hexpm/elixir:1.20.5-erlang-29.2.1` on Debian trixie as the builder, with Node 22.23.5 copied in from the `node:22.23.5-trixie-slim` image; nothing to install on the host but Docker. Builder and runner stay on trixie (OpenSSL 3.5) so the release offers post-quantum key exchange; the runner stage fails the build when it doesn't ([deploy.md](deploy.md#building-the-image)) |
 | Network | Hex, npm, GitHub, Debian and PostgreSQL apt mirrors, `downloads.rclone.org` | | A build behind a proxy needs `HEX_MIRROR` and npm config as usual. The `rclone` stage downloads one pinned release and fails the build if its SHA-256 does not match the one in the `Dockerfile`. Precompiled NIFs and the tailwind binary come from GitHub releases; a failed download is retried for about 4 minutes before the build fails, tunable with the `KILN_FETCH_ATTEMPTS` and `KILN_FETCH_BACKOFF` build args ([deploy.md](deploy.md#building-the-image)) |
 
 ## Running the backup scripts on the host
@@ -178,7 +179,7 @@ says how to run the other legs locally.
 
 | | Requirement | Notes |
 |---|---|---|
-| Elixir / OTP | **1.20.4 on OTP 29.1.1**, exactly as `.tool-versions` says; `mix.exs` requires `~> 1.20` | The floor is 1.20 rather than 1.19 because 1.20's `mix format` breaks some lines differently, so a tree formatted on one fails the other's formatting check. CI and the release image run the same pins, so the dialyzer that runs in CI is the one you run locally |
+| Elixir / OTP | **1.20.5 on OTP 29.2.1**, exactly as `.tool-versions` says; `mix.exs` requires `~> 1.20` | The floor is 1.20 rather than 1.19 because 1.20's `mix format` breaks some lines differently, so a tree formatted on one fails the other's formatting check. CI and the release image run the same pins, so the dialyzer that runs in CI is the one you run locally |
 | Node.js | **22.23.5**, pinned in `.tool-versions` and read by CI and the Dockerfile (`NODE_VERSION`) | Only for building assets: the editor bundles TipTap from `assets/node_modules`. Not needed at runtime. An overlay that builds Kiln from source should pin the same version in its own `.tool-versions`. The `examples/astro-blog` consumer needs 22.23.4 or later (astro 7.4.7) |
 | Postgres | 17 with `vector`, via `docker compose up -d postgres` | The compose file runs `pgvector/pgvector:pg17`. Two test suites running at once against one server can exhaust Postgres's default 100 connections; raise `max_connections` or run them one at a time |
 | Docker | Any recent Docker or compatible | For Postgres and the optional profiles; the app itself runs on the host |

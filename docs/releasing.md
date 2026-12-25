@@ -203,6 +203,34 @@ agents and stops before committing. The steps:
    version and the deploy templates, the change was never canaried: cut
    another candidate, or say in the release commit why it needs none.
 
+   **The dependency audit must be green on the locks you are about to
+   release.** It isn't part of the required check, so a green pull request
+   doesn't prove it. Run it on `main` (or on the release branch) and wait for
+   it:
+
+   ```bash
+   gh workflow run dependency-audit-nightly.yml --ref main -f scope=shipped
+   gh run list --workflow dependency-audit-nightly.yml --event workflow_dispatch \
+     --json headSha,headBranch,status,conclusion,createdAt --limit 3
+   ```
+
+   Check that the run you read is the one you started: its time and `headSha`.
+   A new run takes a few seconds to appear in the list.
+
+   `shipped` is what the image runs: the root `mix.lock` and the production
+   dependencies in `assets/`. For a red one, upgrade the dependency. If no
+   fixed release exists, acknowledge the advisory with the reason it doesn't
+   matter here: in [`mix.exs`](../mix.exs) (`hex: [ignore_advisories: …]`) for
+   `mix hex.audit`, and with `--ignore-advisory-ids` in the script for
+   `mix deps.audit` if it reports it too. npm has no such list, so an npm
+   advisory without a fix needs the override in step 6.
+   `scripts/ci/audit_dependencies.sh --shipped` runs the same checks locally.
+
+   The nightly run audits every lockfile in the repository, and keeps an open
+   issue, "Nightly dependency audit is failing", while one is red. A finding
+   there that isn't in what we ship (the SDKs, the examples, a development
+   tool) doesn't hold up a release. Fix it on its own.
+
    The [documentation pass](#documenting-a-release) must be finished too: the
    guides checked, the What's new guide written, and the known issues
    recorded.
@@ -301,7 +329,23 @@ agents and stops before committing. The steps:
    git grep -nE '(^|[^0-9.])v?0\.9\.0([^0-9.]|$)'   # the version you just left
    ```
 
-5. **Commit, tag, push.**
+   Then write the release's entry in
+   [`rel/release_manifest.exs`](https://github.com/The-Verscienta/kiln_cms/blob/main/rel/release_manifest.exs)
+   and build the manifest, which is what the release workflow will do with
+   the tag ([The release manifest](#the-release-manifest)):
+
+   ```bash
+   mix kiln.release.manifest
+   mix kiln.migrations.check --patch-release   # checks nothing unless this is a patch
+   ```
+
+   A minor or major release with no entry fails here, and would fail in the
+   release workflow after the tag is public.
+
+5. **Commit, tag, push.** Don't tag while the `shipped` audit from step 1 is
+   red, and run it again if `mix.lock` or `assets/package-lock.json` changed
+   since. This is the check that counts: `mix kiln.update` offers a tag as soon
+   as it is pushed, whatever the release workflow says about it afterwards.
 
    ```bash
    git commit -am "chore: release vX.Y.Z"
@@ -329,10 +373,28 @@ agents and stops before committing. The steps:
    waits with it. After the push the job signs a statement of where the
    image was built, and its summary prints the image's digest.
 
+   Before the approval is asked for, a `manifest` job builds the
+   [release manifest](#the-release-manifest) and, for a patch, checks that
+   it carries no contract-phase migration. If that job fails nothing is
+   published: fix the tree and cut the next patch, as for a failed audit.
+   After the push the image job signs the manifest for the same digest.
+
    **Then verify the statement**, with the command in
    [Verifying the published image](deploy.md#verifying-the-published-image).
-   A release whose image does not verify is not finished: re-run the failed
-   job, which builds, pushes and signs again.
+   A release whose image does not verify is not finished: re-run all jobs,
+   which audits, builds, pushes and signs again.
+
+   It audits the tagged commit's `mix.lock` and the production dependencies in
+   `assets/` first, and publishes nothing when that fails. If a download
+   failed, re-run all jobs: the image job refuses an audit from an earlier
+   attempt. If an advisory landed between step 1 and the
+   tag, take the fix and cut the next patch. To publish anyway, say why:
+
+   ```bash
+   gh workflow run release.yml --ref vX.Y.Z -f audit_override="why this ships"
+   ```
+
+   The reason is shown in the run's summary. This only works on a release tag.
 
    The version bump in `mix.exs` invalidates the dep layer, but the build
    reads `main`'s cache for the rest: v0.9.0's took about nine minutes. Check
@@ -421,8 +483,8 @@ skips pre-releases, and each one has an explicit way in.
    `### Breaking` into the pre-release's notes (step 4) and say so where the
    candidate is announced. From 0.12 on, the notes print as described.
 
-3. **Tag and push** as in [step 5](#cutting-a-release), with the candidate's
-   name. `release.yml` publishes the image as `X.Y.Z-rc.N` only: `latest`
+3. **Audit, tag and push** as in [steps 1 and 5](#cutting-a-release), with the
+   candidate's name. `release.yml` publishes the image as `X.Y.Z-rc.N` only: `latest`
    stays on the previous final release, so `docker pull …:latest` and the
    `:latest` references in the README are unaffected.
 
@@ -519,6 +581,115 @@ The client SDKs follow the same rule: a `client-js-vX.Y.Z-rc.N` tag publishes
 to npm under the `next` dist-tag rather than `latest`, and Hex never resolves
 a `kiln_client` pre-release unless a requirement names one.
 
+## The release manifest
+
+Every release image carries a second signed statement beside its build
+provenance: the release manifest. It tells an updater what it may do with
+the release without asking anyone ([ADR 0121](decisions/0121-a-running-kiln-only-asks-for-an-upgrade-and-an-updater-outside-it-verifies-the-signed-release-and-swaps-the-image.md)). No updater
+exists yet, so today the manifest is read by nobody. It is written from the
+first release on so that every release an updater will ever meet has one.
+
+`mix kiln.release.manifest` prints it for the version in `mix.exs`:
+
+```json
+{
+  "schema": 1,
+  "version": "1.19.1",
+  "released_at": "2027-01-06T14:00:00Z",
+  "security": {"fix": true, "advisories": ["GHSA-xxxx-xxxx-xxxx"]},
+  "auto_apply": {"from": ">= 1.19.0 and < 1.19.1", "not_before": "2027-01-06T20:00:00Z"},
+  "rollback_to": ">= 1.19.0 and < 1.19.1",
+  "operator_action": [],
+  "notes_url": "https://github.com/The-Verscienta/kiln_cms/releases/tag/v1.19.1"
+}
+```
+
+It is built from two files in the tagged tree:
+
+- **`CHANGELOG.md`.** `security.fix` is true when the release's section has
+  a `### Security` heading, and `security.advisories` are the `GHSA-…`
+  identifiers that section names. Nothing to write.
+- **`rel/release_manifest.exs`**, a map of version to what a person declares
+  about that release. The file's header has an example of every key.
+
+What to declare:
+
+| Key | Write it when | If you leave it out |
+| --- | --- | --- |
+| `operator_action` | Always, for a minor or major release and its candidates. A list with one line per thing an operator must do beyond swapping the image, taken from the release's Upgrade notes. `[]` says there is nothing. | The build fails for a minor or major. A patch means `[]`. |
+| `rollback_to` | You have read the release's "Rolling back past …" notes and the previous release runs on this release's database. A version requirement, like `">= 1.19.0 and < 1.19.1"`. | An updater has no automatic way back and says so before it upgrades. |
+| `auto_apply` | A final patch that is a security fix and asks nothing of the operator. `true` means every earlier patch of its minor, six hours after publishing. `%{from: "…", delay_hours: 1}` changes either. | The release is never applied unattended. |
+| `security`, `advisories` | The changelog is wrong for this purpose: a `### Security` section that holds hardening and no fix (`security: false`), or an advisory the section does not name. | The changelog decides. |
+
+Every default is the careful one: a forgotten key makes an updater do less.
+The build refuses a declaration that contradicts itself, such as
+`auto_apply` on a minor release, on a release that is not a security fix,
+or on one with an `operator_action` of its own.
+
+`operator_action` is cumulative. The manifest lists every declared action
+from the first release of the previous minor on, each with the version that
+introduced it, because a site may be several releases behind the one it
+upgrades to. So keep the entries of the current and the previous minor in
+the file.
+
+In the release workflow the manifest is built before the approval and
+signed after it. `released_at` and `auto_apply.not_before` are moved to the
+moment of publishing, so the hours an approval waits are not taken out of
+the delay.
+
+To read a published release's manifest:
+
+```bash
+gh attestation verify oci://ghcr.io/the-verscienta/kiln_cms:X.Y.Z \
+  --repo The-Verscienta/kiln_cms \
+  --signer-workflow The-Verscienta/kiln_cms/.github/workflows/release.yml \
+  --source-ref refs/tags/vX.Y.Z \
+  --deny-self-hosted-runners \
+  --predicate-type https://kilncms.dev/attestations/release-manifest/v1 \
+  --format json --jq '.[].verificationResult.statement.predicate'
+```
+
+Releases up to 1.18.1 have none.
+
+## Withdrawing a release
+
+For a release that turns out to be broken while sites are still taking it
+automatically. A withdrawal is a signed statement for the release image's
+digest that tells an updater not to apply it unattended. It does nothing
+else: the image stays published, a site already on the release stays on it,
+and an admin can still choose it. To replace the release, cut the next
+patch.
+
+Run it from the release's own tag, with one line an admin will read:
+
+```bash
+gh workflow run withdraw-release.yml --ref vX.Y.Z -f reason="Breaks sign-in on sites with SSO"
+```
+
+Then approve the run, as for a release. It needs the same `release`
+environment, which only deploys from `v*.*.*` tags, so a run from a branch
+is refused. The job finds the digest behind the registry's `X.Y.Z` tag,
+checks that digest has the provenance `release.yml` signed for `vX.Y.Z`,
+and signs
+`{"schema": 1, "version": "X.Y.Z", "withdrawn_at": "…", "scope": "auto_apply", "reason": "…"}`
+for it, under the predicate type
+`https://kilncms.dev/attestations/release-withdrawal/v1`.
+
+- **Only a final release** can be withdrawn. A candidate is never applied
+  automatically.
+- **Only a release whose tag has the workflow.** Releases up to 1.18.1
+  cannot be withdrawn this way, and have no manifest for an updater to act
+  on either.
+- **There is no undo.** A statement in a transparency log cannot be taken
+  back. Cut the next patch.
+- **It is not an advisory.** A release with a security flaw gets a GitHub
+  security advisory, which is what sites show their admins
+  ([Security notices for Kiln](security-posture.md#security-notices-for-kiln)).
+
+Why this is a signed statement and not a field on the kilncms.dev release
+feed: the feed is content written with an API key, and whoever held that
+key could stop security patches on every site at once.
+
 ## Patch releases and backports
 
 [`.github/SECURITY.md`](https://github.com/The-Verscienta/kiln_cms/blob/main/.github/SECURITY.md#supported-versions)
@@ -529,6 +700,16 @@ after 1.0.0's release date, so there is no `0.12.x` backport once 1.0.0 is
 out. There are no long-lived maintenance branches. Each patch is cut from a
 short-lived branch off the line's newest tag, and the branch is deleted
 afterwards. v0.9.1 was the first patch cut this way.
+
+**A patch carries no contract-phase migration.** No drop, rename, retype
+or `NOT NULL`, whether or not it is marked `kiln:contract-ok`
+([ADR 0121](decisions/0121-a-running-kiln-only-asks-for-an-upgrade-and-an-updater-outside-it-verifies-the-signed-release-and-swaps-the-image.md)). A patch is the release an
+updater may apply unattended and undo by putting the previous image back,
+and the previous patch must still run on the database afterwards. `mix
+kiln.migrations.check --patch-release` compares the tree with the previous
+patch's tag and fails on one; the release workflow runs it before anything
+is published. A fix that needs a contract step ships its expand half in the
+patch and the contract in the next minor.
 
 **When `main` will do.** A patch carries fixes only. If everything on `main`
 since the line's newest tag is a fix, cut the patch from `main` as in
@@ -552,6 +733,18 @@ for the previous minor, use a branch:
    `CHANGELOG.md` and `docs/changelog/unreleased.md` only: take the tag's
    version of each, then add just this patch's entries and long-form blocks.
 
+   A tag's workflows run from the tag's own files. If the line's tag has no
+   `.github/workflows/dependency-audit.yml`, its `release.yml` publishes
+   without an audit, and its actions aren't pinned to commits, which GitHub
+   refuses to run once the repository requires pinned actions. Cherry-pick
+   those changes from `main` as well, before the fix. They can conflict where
+   a workflow changed since the tag; what matters is that every `uses:` is
+   pinned and that `release.yml` has its audit:
+
+   ```bash
+   git log --oneline --reverse --no-merges -E --grep '\(#(3908|3910|3911)\)' origin/main
+   ```
+
 3. **Get CI on the exact tree.** `ci.yml` runs on pushes to `main` and on pull
    requests to any base, so push a base branch at the tag and open the release
    branch as a PR against it. Title it "don't merge": it exists only for the
@@ -565,11 +758,20 @@ for the previous minor, use a branch:
 
 4. **Cut it on the branch**: steps 2 to 4 of
    [Cutting a release](#cutting-a-release), with a `## [1.0.3]` section,
-   `--condense`, and the `mix.exs` and API spec bump. For a patch on the
+   `--condense`, the `mix.exs` and API spec bump, and the two manifest
+   commands that end step 4. A security patch that asks nothing of the
+   operator may declare `auto_apply`
+   ([The release manifest](#the-release-manifest)). For a patch on the
    previous minor, leave the deploy templates and the README's version line
    alone: they follow the latest line, and `main` owns them.
 
-5. **Tag the branch and push only the tag.**
+5. **Audit the branch, then tag it and push only the tag.** Push the branch
+   first, so the audit reads the commit you are about to tag, and wait for
+   green as in step 1 of [Cutting a release](#cutting-a-release):
+
+   ```bash
+   gh workflow run dependency-audit-nightly.yml --ref release/v1.0.3 -f scope=shipped
+   ```
 
    ```bash
    git tag v1.0.3
@@ -1006,6 +1208,14 @@ another reason, such as a table that is small everywhere, use
 `# kiln:lock-ok — <reason>`. A malformed marker is itself a failure. So is
 a marker that names an unshipped release, or one that excuses nothing.
 
+`--patch-release` is the release-time form. It compares the tree with the
+previous patch's tag (`v1.19.0` when `mix.exs` says `1.19.1`) and fails on
+any contract-phase step among the migrations added since, marked or not. A
+`kiln:lock-ok` marker still excuses a lock. It checks nothing when the
+version is a minor, a major or a pre-release, and it fails when the
+previous patch's tag is not in the checkout, so fetch tags first. See
+[Patch releases and backports](#patch-releases-and-backports).
+
 ### Columns the reporting views pin
 
 The SQL reporting views (`kiln_reporting_v1`, [reporting.md](reporting.md))
@@ -1071,7 +1281,8 @@ as `KnownAtom`; an unknown value reads as `:failures`),
 below) and `Backups.OperationHold.operation`, `status` and `components`
 (#2228, new as `KnownAtom`; `components` is a `{:array, KnownAtom}`, and an
 unknown `status` still holds the backup, below) are already `KnownAtom`.
-So are six settings of a custom field, `FieldDefinition.width`, `format`,
+So are sixteen columns of AshOban-triggered resources (#3508, below), and
+six settings of a custom field, `FieldDefinition.width`, `format`,
 `on_target_delete`, `schema_org_property`, `localization` and
 `default_source` (#3890, below).
 
@@ -1119,6 +1330,72 @@ load, re-queued for as long as the row is under a day old
 delivery trigger leaves out. Name the values a trigger handles rather than
 the ones it skips (`in`, not `not in`), so a value a later release adds is
 never picked up.
+
+A trigger's worker loads the whole row, so an unknown value in a plain `:atom`
+column fails the job even when the `where` never reads that column, and the
+scheduler queues it again for as long as the row matches.
+`test/kiln_cms/triggered_atom_columns_test.exs` therefore fails on any plain
+`:atom` column of a core resource a trigger runs on, unless it is on that
+test's exception list. It doesn't check an overlay's own domains.
+
+The list holds the columns #3508 hasn't converted yet, roles, audiences and
+content states among them, and only shrinks. A new value in one of those still
+breaks an older release, so convert the column a release before adding one.
+What this release does with a value it doesn't know, in the columns converted
+so far:
+
+| Column | A row with a value this release doesn't know |
+| --- | --- |
+| `Analytics.ReferrerDay.source` | gets no line, and hides the whole breakdown of that page and day: the other sources would otherwise give its count away by subtraction. A total that includes that day is hidden too. |
+| `FormSubmission.status` | is held: not mailed (a queued mail job retries), not counted toward the form's entry limits, not pruned as spam, and not re-marked. **Entries** shows the stored text. Deleting it, the form's own retention and an erasure still work. |
+| `FormSubmission.challenge` | is shown as its stored text. |
+| `Propagation.kind` | is in none of the propagation numbers and beside no transition on the governance trail. It still settles. |
+| `Propagation.cdn_status` | is not settled, since the purge may still be running. It counts as open. |
+| `SiteBranding.theme` | is drawn in the standard theme. **Branding** offers the stored value, and saving another setting keeps it. |
+| `WebhookDelivery.status` | is not sent (its job retries), pruned, scrubbed or offered for redelivery. **Webhooks** and the governance trail show the stored text. |
+| `Federation.Delivery.activity_type` | is delivered as stored. |
+| `Federation.Delivery.state` | is not sent (its job retries). |
+| `Billing.WebhookEvent.status` and `provider` | is not applied (its job retries), and the sweeper neither re-enqueues it nor gives up on it. A redelivery that finds an unknown status is answered `500`, not acknowledged. An unknown status is never purged; an unknown provider doesn't stop the purge of a settled event. |
+| `IdempotentRequest.status` | is neither run again nor replayed: a retry with the key gets a `409` until the hourly prune deletes the row. |
+| `ContentRelease.state` | is not scheduled, shipped, rolled back, archived or deleted, and its items can't be edited. They keep holding their records. **Releases** lists it under **Planned** with the stored text. An `/mcp` edit of a record it holds is refused, since it may be about to go live. |
+| `expiry_action` of every content type | acts as `:flag`: nothing takes the record down when `unpublish_at` passes, and its health is `:expired`. The content list and the editor show the stored text; the calendar plots it as an expiry. |
+| `User.nav_preset` | gets the full sidebar, as `:everything` does. |
+| `User.status_marks` | gets status marks in words, as `:words` does. |
+
+- **A held job doesn't wait forever.** It retries on its usual schedule: five
+  attempts for form mail (about 81 minutes) and for most webhook deliveries
+  (about two minutes), about a day for a retraction, twelve attempts for a
+  federation delivery, eight for a payment event (about 15 hours). A content
+  release's job is put back for ten minutes, then fails. During a rolling
+  deploy, a node that knows the value can take it until then. Once the attempts
+  run out, nothing is sent. The row stays as it was, and rolling forward doesn't
+  queue the job again, with one exception: the newer release's sweeper picks up
+  a payment event that is still `received` or `failed`
+  ([The webhook sweeper](memberships.md#the-webhook-sweeper)).
+- **A trigger that goes by age alone still runs.** The deletes of referrer
+  buckets, propagation records and idempotency keys read none of these
+  columns, and the retention they enforce holds for any value. A scheduled
+  publish goes by its own date, whatever the `expiry_action`. The end of an
+  expired temporary role goes by its date too: an unknown sidebar preference
+  must not leave a role in place.
+- **A delivery with an unknown status outlives the webhook log's 30 days**,
+  payload included, because it may be a failed retraction, or something else
+  its release keeps. A release that knows the status decides when it goes.
+- **An entry limit can be exceeded** by the entries this release doesn't
+  count. A form that was full may take entries again.
+- **Content past its date stays public** when its `expiry_action` is unknown.
+  After a rollback, look for published records past their `unpublish_at` and
+  take down by hand any that must not be read.
+- **One of these tables also has a database check.** `billing_webhook_events`
+  refuses a status or provider that isn't in its `CHECK` constraints, so a
+  release that adds one needs a migration that widens the constraint, too. A
+  rollback leaves the wider constraint in place.
+- **The API schemas don't change.** `expiry_action` (JSON:API, GraphQL and MCP)
+  and a release's `state` (JSON:API) answer the stored text, which is outside
+  the documented list. A write that names it is refused; a filter that
+  names it matches the stored text. None of the other columns is in the
+  JSON:API or GraphQL schema. The CSV export of a form's entries and the
+  governance trail's exports give the stored text.
 
 **A column that decides what may be deleted** needs every reader to treat an
 `UnknownAtom` as "not mine, leave it". `Backups.Run.origin` is the example

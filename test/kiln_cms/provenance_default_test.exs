@@ -317,11 +317,111 @@ defmodule KilnCMS.ProvenanceDefaultTest do
     {:ok, _} = Provenance.ensure_key(actor)
     page = publish!(actor)
 
-    KilnCMS.Repo.query!(
-      "UPDATE published_artifacts SET manifest = jsonb_set(manifest, '{signature,key_id}', '\"sha256:gone\"') WHERE document_id = $1",
-      [Ecto.UUID.dump!(page.id)]
-    )
+    # As a row this release fires has it, then as one fired before the ids had
+    # a column of their own (#3829).
+    for key_ids <- ["ARRAY['sha256:gone']", "NULL"] do
+      KilnCMS.Repo.query!(
+        "UPDATE published_artifacts SET manifest = jsonb_set(manifest, '{signature,key_id}', '\"sha256:gone\"'), manifest_key_ids = #{key_ids} WHERE document_id = $1",
+        [Ecto.UUID.dump!(page.id)]
+      )
 
-    assert %{total: 1, signed: 1, verifiable: 0} = Provenance.coverage(page.org_id)
+      assert %{total: 1, signed: 1, verifiable: 0} = Provenance.coverage(page.org_id)
+    end
+  end
+
+  describe "manifest_key_ids (#3829)" do
+    import KilnCMS.Test.ProvenanceKeys, only: [public_only: 0, store!: 1]
+
+    defp key_ids(page) do
+      %{rows: rows} =
+        KilnCMS.Repo.query!(
+          "SELECT DISTINCT manifest IS NULL, manifest_key_ids FROM published_artifacts WHERE document_id = $1",
+          [Ecto.UUID.dump!(page.id)]
+        )
+
+      rows
+    end
+
+    defp upsert_manifest!(page, manifest) do
+      KilnCMS.Firing.upsert_artifact!(
+        %{
+          document_type: :page,
+          document_id: page.id,
+          surface: :json,
+          body: %{},
+          fired_at: DateTime.utc_now(),
+          manifest: manifest
+        },
+        actor: KilnCMS.SystemActor.new(:firing),
+        tenant: page.org_id
+      )
+    end
+
+    test "is written with each fire and cleared by an unsigned one" do
+      actor = admin()
+      {:ok, _} = Provenance.ensure_key(actor)
+      page = publish!(actor)
+      {:ok, %{key_id: key_id}} = KeyRegistry.current()
+      assert key_ids(page) == [[false, [key_id]]]
+
+      cfg = Application.get_env(:kiln_cms, Provenance)
+      Application.put_env(:kiln_cms, Provenance, Keyword.put(cfg, :revoked_key_ids, [key_id]))
+      KilnCMS.Firing.refire!("page", [page.id], actor: actor, tenant: page.org_id)
+      drain_oban()
+
+      assert key_ids(page) == [[true, nil]]
+      assert %{total: 1, signed: 0, verifiable: 0} = Provenance.coverage(page.org_id)
+    end
+
+    test "names both keys, and coverage needs both, with or without the column" do
+      actor = admin()
+      {:ok, _} = Provenance.ensure_key(actor)
+      page = publish!(actor)
+      {:ok, %{key_id: rsa_id}} = KeyRegistry.current()
+      public = public_only()
+      id = KilnCMS.Test.ProvenanceKeys.key_id(public)
+
+      upsert_manifest!(page, %{
+        "signature" => %{"key_id" => rsa_id, "additional" => [%{"key_id" => id}]}
+      })
+
+      assert %{manifest_key_ids: [^rsa_id, ^id]} =
+               KilnCMS.Firing.get_artifact!(:page, page.id, :json,
+                 actor: KilnCMS.SystemActor.new(:firing),
+                 tenant: page.org_id
+               )
+
+      assert %{signed: 1, verifiable: 0} = Provenance.coverage(page.org_id)
+      store!(public)
+      assert %{signed: 1, verifiable: 1} = Provenance.coverage(page.org_id)
+
+      KilnCMS.Repo.query!("UPDATE published_artifacts SET manifest_key_ids = NULL")
+      assert %{signed: 1, verifiable: 1} = Provenance.coverage(page.org_id)
+      KilnCMS.Repo.delete_all(KilnCMS.Provenance.SigningKey)
+      assert %{signed: 1, verifiable: 0} = Provenance.coverage(page.org_id)
+    end
+
+    test "coverage survives a hostile manifest on a row with no ids" do
+      actor = admin()
+      {:ok, _} = Provenance.ensure_key(actor)
+      page = publish!(actor)
+      {:ok, %{key_id: rsa_id}} = KeyRegistry.current()
+
+      for signature <- [
+            nil,
+            1,
+            "x",
+            [],
+            %{"key_id" => 1},
+            %{"key_id" => rsa_id, "additional" => nil},
+            %{"key_id" => rsa_id, "additional" => "x"},
+            %{"key_id" => rsa_id, "additional" => [1, nil, %{}, %{"key_id" => nil}]}
+          ] do
+        upsert_manifest!(page, %{"signature" => signature})
+        assert %{total: 1} = Provenance.coverage(page.org_id)
+        KilnCMS.Repo.query!("UPDATE published_artifacts SET manifest_key_ids = NULL")
+        assert %{total: 1} = Provenance.coverage(page.org_id)
+      end
+    end
   end
 end

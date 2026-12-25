@@ -100,6 +100,38 @@ defmodule KilnCMS.CMS.UniqueValues do
     end
   end
 
+  @doc """
+  The unique fields among `defs` whose value in `fields` another record already
+  has, for a version restore, which leaves those out (#3995). In a
+  `before_action` it first takes every lock `register/3` would, so what it
+  answers holds until the write commits; in a preview it only looks.
+
+  `{:error, error}` when a lock could not be had, or when the writer may not be
+  told which field it is.
+  """
+  @spec taken(Ash.Changeset.t(), [map()], map(), keyword()) ::
+          {:ok, [String.t()]} | {:error, Exception.t()}
+  def taken(changeset, defs, fields, opts) do
+    opts = Keyword.put(opts, :kind, :restored)
+    unique = Enum.filter(defs, &(unique_def?(&1) and not FieldDefinition.held_list?(&1)))
+    scope = scope(changeset)
+    claims = claims(changeset, unique, fields, opts)
+
+    with :ok <- lock_now(changeset, claims, scope, opts) do
+      taken = Enum.filter(claims, &taken?(scope, &1))
+
+      case Enum.find(taken, &(not &1.named?)) do
+        nil -> {:ok, Enum.map(taken, & &1.name)}
+        claim -> {:error, conflict(claim, :restored)}
+      end
+    end
+  end
+
+  defp lock_now(%{phase: :before_action}, claims, scope, opts),
+    do: claims |> Enum.map(&{&1, key(scope, &1)}) |> lock(opts)
+
+  defp lock_now(_preview, _claims, _scope, _opts), do: :ok
+
   @doc "Whether `def` asks for unique values."
   @spec unique_def?(map()) :: boolean()
   def unique_def?(def), do: FieldConstraints.unique?(Map.get(def, :validation))

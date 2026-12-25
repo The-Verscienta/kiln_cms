@@ -48,7 +48,8 @@ defmodule KilnCMS.Demo.Blobs do
 
   # Every storage key the application writes lives on `media_items`: the
   # original in `storage_key`, each derived file (responsive variants, the A/V
-  # poster) as `variants.<label>.key`. Raw SQL rather than an Ash read so
+  # poster) as `variants.<label>.key`. Except the files attached to form
+  # entries (#2263), which are on `form_files`. Raw SQL rather than an Ash read so
   # soft-deleted (archived) rows count — their files are still referenced — and
   # so no policy or tenant scoping can hide a row.
   #
@@ -62,6 +63,8 @@ defmodule KilnCMS.Demo.Blobs do
     CASE WHEN jsonb_typeof(m.variants) = 'object' THEN m.variants ELSE '{}'::jsonb END
   ) AS v
   WHERE v.value ->> 'key' IS NOT NULL
+  UNION
+  SELECT storage_key FROM form_files
   """
 
   @doc """
@@ -100,6 +103,10 @@ defmodule KilnCMS.Demo.Blobs do
     CASE WHEN jsonb_typeof(m.variants) = 'object' THEN m.variants ELSE '{}'::jsonb END
   ) AS v
   WHERE v.value ->> 'key' IS NOT NULL AND m.image_backend IS NULL AND m.storage_profile_id IS NULL
+  UNION
+  SELECT storage_key FROM form_files
+  -- An unlinked row may name a file never stored, or one just deleted.
+  WHERE storage_profile_id IS NULL AND form_submission_id IS NOT NULL
   """
 
   @check_concurrency 8

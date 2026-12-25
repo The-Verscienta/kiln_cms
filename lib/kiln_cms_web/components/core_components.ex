@@ -206,6 +206,9 @@ defmodule KilnCMSWeb.CoreComponents do
   """
   def expiry_verb(:archive), do: gettext("Archives")
   def expiry_verb(:flag), do: gettext("Flagged expired")
+  # One a newer release wrote (#3508): its stored name, never a promise that
+  # this release will unpublish the record.
+  def expiry_verb(%KilnCMS.Types.UnknownAtom{value: value}), do: value
   def expiry_verb(_unpublish), do: gettext("Unpublishes")
 
   @doc """

@@ -234,6 +234,15 @@ if cron = System.get_env("KILN_MEDIA_DERIVE_SWEEP_CRON") do
   config :kiln_cms, :media_derive_sweep_cron, cron
 end
 
+# ## Files attached to form entries (part of #2263)
+#
+# When files whose form entry is gone, and uploads that never became an entry,
+# are deleted (`KilnCMS.Forms.FileSweepWorker`). Hourly by default; `false`
+# turns it off. A deletion still queues the job for its own files.
+if cron = System.get_env("KILN_FORM_FILE_SWEEP_CRON") do
+  config :kiln_cms, :form_file_sweep_cron, cron
+end
+
 # ## Block event retention
 #
 # At the end of the file: docs/environment-variables.md links to lines here,

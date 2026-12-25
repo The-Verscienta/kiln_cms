@@ -12,15 +12,30 @@ defmodule KilnCMS.SchemaExport.GraphQL do
     * a string, integer, float, boolean, date or datetime field is read as an
       alias of its scalar accessor (`price: customFloat(name: "price")`) and
       typed per language;
-    * every other kind is read, together, through `fields(names: [...])`, which
-      returns `CustomFieldValue`s narrowed on `__typename`. A flexible field
-  (`x-kiln-graphql-item-kind: "flexible_item"`) is one of these, and its items
-  are selected one level deep.
+    * a field of any other kind is read, alone, as an alias of
+      `fields(names: ["…"])`, which returns a list of at most one
+      `CustomFieldValue`, narrowed on `__typename`. Its selection names only the
+      kinds the field can hold (the `x-kiln-graphql-item-kind`, `-sub-kinds` and
+      `-setting-kinds` annotations).
+
+  One call per field, not one for all of them, because `fields(names:)` prices
+  every name at the dearest kind its selection covers
+  (`KilnCMSWeb.GraphqlLimits.custom_fields_complexity/3`): sharing a call, a list
+  of strings costs as much as the flexible field beside it, and a list, a group
+  and a flexible field together are over the cap (#3346).
 
   This module owns the part that is the same in every language: which types get
-  a section, the alias each scalar field is read under (and the collision
-  rules), and the text of the GraphQL fragment. A language spells the result
-  type and embeds the fragment.
+  a section, the alias each field is read under (and the collision rules), and
+  the text of the GraphQL fragment. A language spells the result type and embeds
+  the fragment.
+
+  ## How deep a selection goes
+
+  One level into a list and into a group. A repeating group's rows and a
+  flexible field's items (#2282) are read one level further, scalar kinds only.
+  A value below that, or of a kind the field gained after the export, arrives as
+  its `__typename` and `name` alone, which the Swift and Kotlin models decode as
+  an unknown value.
   """
 
   alias KilnCMS.SchemaExport.Walk
@@ -33,6 +48,18 @@ defmodule KilnCMS.SchemaExport.GraphQL do
                        state published publishedAt insertedAt updatedAt references referencedBy
                        customString customInt customFloat customBoolean customDate customDateTime)
 
+  # The rest of a content type's own fields. The alias of a field read through
+  # `fields(names:)` avoids these too, and any `related<Type>s`: a custom list
+  # named `tags` read beside the record's `tags` would be one response key for
+  # two things. A scalar's alias does not avoid them, since those names are in
+  # clients already. `GraphQLEmittersTest` holds this list to the schema.
+  @record_fields ~w(authorId blockIds category categoryId createdViaKeyId createdViaKeyName dueAt
+                    effectiveReviewAfterDays effectiveSeoDescription effectiveSeoTitle expiryAction
+                    featuredImage featuredImageId health highlight lastReviewedAt latestEditAt
+                    latestEditSeverity lockVersion nofollow noindex onBehalfOf path
+                    readingTimeMinutes reviewAfterDays scheduledAt tags typeDefinitionId
+                    unpublishAt wordCount)
+
   @scalar_accessors %{
     "string" => "customString",
     "int" => "customInt",
@@ -42,10 +69,36 @@ defmodule KilnCMS.SchemaExport.GraphQL do
     "datetime" => "customDateTime"
   }
 
+  # What every value is told apart by.
+  @common "__typename name"
+
+  # The selection of each kind that holds no further `CustomFieldValue`s. The
+  # aliases are per kind because GraphQL forbids one response key with several
+  # types.
+  @parts %{
+    "string" => "... on StringValue { asString: value }",
+    "int" => "... on IntValue { asInt: value }",
+    "float" => "... on FloatValue { asFloat: value }",
+    "boolean" => "... on BooleanValue { asBoolean: value }",
+    "date" => "... on DateValue { asDate: value }",
+    "datetime" => "... on DateTimeValue { asDateTime: value }",
+    "geolocation" => "... on GeolocationValue { lat lng label zoom }",
+    "json" => "... on JsonValue { asJson: value }",
+    "reference" => "... on ReferenceValue { ids }",
+    "media" =>
+      "... on MediaValue { id url alt width height mimeType focal { x y } " <>
+        "variants { label width height format url bytes cropped } }"
+  }
+
+  # The kinds read in a repeating group's row and a flexible item, and the ones
+  # read one level up.
+  @row_kinds ~w(string int float boolean date datetime geolocation json)
+  @leaf_kinds @row_kinds ++ ~w(reference media)
+
   @typedoc """
   One content type's section. `scalars` and `others` are the custom fields
   (annotated, so readable over GraphQL), split by whether the kind has a scalar
-  accessor; each scalar carries its `:alias`.
+  accessor; each carries its `:alias`.
   """
   @type section :: %{
           decl: map(),
@@ -74,14 +127,16 @@ defmodule KilnCMS.SchemaExport.GraphQL do
     |> Enum.reject(fn {_decl, custom} -> custom == [] end)
     |> Enum.map(fn {decl, custom} ->
       {scalars, others} =
-        Enum.split_with(custom, &Map.has_key?(@scalar_accessors, &1.graphql_kind))
+        custom
+        |> Enum.split_with(&scalar?/1)
+        |> put_aliases()
 
       %{
         decl: decl,
         base: base_name.(decl.name),
         on: decl.graphql["type"],
         type_name: decl.graphql["type_name"],
-        scalars: put_aliases(scalars),
+        scalars: scalars,
         others: others
       }
     end)
@@ -96,7 +151,10 @@ defmodule KilnCMS.SchemaExport.GraphQL do
     selection =
       Enum.map(scalars, fn field ->
         "  #{field.alias}: #{accessor(field.graphql_kind)}(name: #{inspect(field.key)})"
-      end) ++ fields_selection(others)
+      end) ++
+        Enum.map(others, fn field ->
+          "  #{field.alias}: fields(names: [#{inspect(field.key)}]) { #{value_selection(field)} }"
+        end)
 
     "fragment #{name} on #{on} {\n#{Enum.join(selection, "\n")}\n}"
   end
@@ -108,90 +166,95 @@ defmodule KilnCMS.SchemaExport.GraphQL do
     end
   end
 
+  defp scalar?(field), do: Map.has_key?(@scalar_accessors, field.graphql_kind)
+
   # Aliases must be unique within one fragment: `Macro.camelize/1` is not
   # injective (`foo_bar` and `foo__bar` both give `fooBar`), so a taken alias
-  # gets a numeric suffix.
-  defp put_aliases(fields) do
-    {fields, _taken} =
-      Enum.map_reduce(fields, MapSet.new(), fn field, taken ->
-        base = field_alias(field.key)
+  # gets a numeric suffix. The scalars are named first.
+  defp put_aliases({scalars, others}) do
+    {scalars, taken} =
+      Enum.map_reduce(
+        scalars,
+        MapSet.new(),
+        &put_alias(&1, &2, fn a -> a in @reserved_aliases end)
+      )
 
-        alias_name =
-          Enum.find(
-            [base | Enum.map(2..1000, &"#{base}#{&1}")],
-            &(not MapSet.member?(taken, &1))
-          )
+    taken = MapSet.union(taken, MapSet.new(@reserved_aliases ++ @record_fields))
 
-        {Map.put(field, :alias, alias_name), MapSet.put(taken, alias_name)}
-      end)
+    {others, _taken} =
+      Enum.map_reduce(others, taken, &put_alias(&1, &2, fn a -> record_field?(a) end))
 
-    fields
+    {scalars, others}
+  end
+
+  defp put_alias(field, taken, shadows?) do
+    base = field_alias(field.key, shadows?)
+
+    alias_name =
+      Enum.find(
+        [base | Enum.map(2..1000, &"#{base}#{&1}")],
+        &(not MapSet.member?(taken, &1))
+      )
+
+    {Map.put(field, :alias, alias_name), MapSet.put(taken, alias_name)}
   end
 
   # Every field name is `[a-z][a-z0-9_]*` (`FieldDefinition`), a valid GraphQL name.
-  defp field_alias(key) do
-    <<first::utf8, rest::binary>> = Macro.camelize(key)
+  defp field_alias(key, shadows?) do
+    pascal = <<first::utf8, rest::binary>> = Macro.camelize(key)
     camel = String.downcase(<<first::utf8>>) <> rest
 
-    if camel in @reserved_aliases, do: "custom" <> Macro.camelize(key), else: camel
+    if shadows?.(camel), do: "custom" <> pascal, else: camel
   end
 
-  defp fields_selection([]), do: []
+  # `related…s` is `relatedPosts`, `relatedLinks`, and one per type a project adds.
+  defp record_field?(name),
+    do: name in @reserved_aliases or name in @record_fields or name =~ ~r/^related[A-Z].*s$/
 
-  defp fields_selection(others) do
-    names = Enum.map_join(others, ", ", &inspect(&1.key))
+  # The selection of one field's value under `fields(names:)`.
+  defp value_selection(%{graphql_kind: "list"} = field) do
+    item =
+      case field.graphql_item_kind do
+        "group" -> group_part(field.graphql_sub_kinds, @row_kinds)
+        "flexible_item" -> flexible_item_part(field)
+        kind -> parts(kind && [kind], @leaf_kinds)
+      end
 
-    flexible? = Enum.any?(others, &(&1.graphql_item_kind == "flexible_item"))
-
-    ["  fields(names: [#{names}]) {", value_selection(2, flexible?), "  }"]
+    "#{@common} ... on ListValue { items { #{join([@common, item])} } }"
   end
 
-  # The selection under `fields(names:)`, as lines already indented. One level
-  # into lists and groups; a row of a repeating group is a `GroupValue` item.
-  # A flexible field's item (#2282) is a `FlexibleItemValue`: its `id`, `type`
-  # and, one level down, its settings and fields. Only when the section reads a
-  # flexible field, so the selection of every other fragment is unchanged.
-  defp value_selection(indent, flexible?) do
-    row_parts = if flexible?, do: [group_row(), flexible_item()], else: [group_row()]
-    items = ["... on ListValue {", "  items {"] ++ indent_lines(value_parts() ++ row_parts, 4)
-    group = ["... on GroupValue {", "  fields {"] ++ indent_lines(value_parts(), 4)
+  defp value_selection(%{graphql_kind: "group"} = field),
+    do: join([@common, group_part(field.graphql_sub_kinds, @leaf_kinds)])
 
-    (value_parts() ++ items ++ ["  }", "}"] ++ group ++ ["  }", "}"])
-    |> indent_lines(indent * 2)
-    |> Enum.join("\n")
+  defp value_selection(%{graphql_kind: kind}), do: join([@common, parts([kind], @leaf_kinds)])
+
+  defp group_part(kinds, allowed),
+    do: "... on GroupValue { #{sub_selection("fields", kinds, allowed)} }"
+
+  # `settings` and `fields` only when some item type has such a sub-field: each
+  # is a list the server prices at five rows, inside a list priced at five.
+  defp flexible_item_part(field) do
+    subs =
+      for {name, kinds} <- [
+            {"settings", field.graphql_setting_kinds},
+            {"fields", field.graphql_sub_kinds}
+          ],
+          kinds != [],
+          do: sub_selection(name, kinds, @row_kinds)
+
+    "... on FlexibleItemValue { #{join(["id type" | subs])} }"
   end
 
-  defp indent_lines(lines, n), do: Enum.map(lines, &(String.duplicate(" ", n) <> &1))
+  defp sub_selection(name, kinds, allowed),
+    do: "#{name} { #{join([@common, parts(kinds, allowed)])} }"
 
-  defp value_parts do
-    ["__typename", "name"] ++ scalar_parts() ++ ["... on ReferenceValue { ids }", media_part()]
+  # In `allowed`'s order. A kind it does not list (a list or group inside a row)
+  # is not selected. `nil`, from a document without the annotation, is every kind.
+  defp parts(kinds, allowed) do
+    allowed
+    |> Enum.filter(&(is_nil(kinds) or &1 in kinds))
+    |> Enum.map_join(" ", &Map.fetch!(@parts, &1))
   end
 
-  defp scalar_parts do
-    [
-      "... on StringValue { asString: value }",
-      "... on IntValue { asInt: value }",
-      "... on FloatValue { asFloat: value }",
-      "... on BooleanValue { asBoolean: value }",
-      "... on DateValue { asDate: value }",
-      "... on DateTimeValue { asDateTime: value }",
-      "... on GeolocationValue { lat lng label zoom }",
-      "... on JsonValue { asJson: value }"
-    ]
-  end
-
-  defp media_part,
-    do:
-      "... on MediaValue { id url alt width height mimeType focal { x y } " <>
-        "variants { label width height format url bytes cropped } }"
-
-  defp flexible_item do
-    parts = Enum.join(scalar_parts(), " ")
-
-    "... on FlexibleItemValue { id type " <>
-      "settings { __typename name #{parts} } fields { __typename name #{parts} } }"
-  end
-
-  defp group_row,
-    do: "... on GroupValue { fields { __typename name #{Enum.join(scalar_parts(), " ")} } }"
+  defp join(parts), do: parts |> Enum.reject(&(&1 == "")) |> Enum.join(" ")
 end

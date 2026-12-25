@@ -56,7 +56,7 @@ unchanged below):
 - **Item references are `:keep`, uncapped, with no inverse or link fields**;
   the GraphQL/JSON:API reference edits stay top-level.
 - **Not changed here: `SchemaExport`'s GraphQL fragment for a repeating
-  group's rows.** `SchemaExport.GraphQL.group_row/0` selects scalar values
+  group's rows.** `SchemaExport.GraphQL` selects scalar values
   only; a row's media or reference is not fetched by the generated fragment.
   PR 5 selects a flexible item's settings and fields the same way (scalar
   values, one level), so a media or reference sub-field is not fetched by the
@@ -78,12 +78,10 @@ unchanged below):
   into an item.
 - JSON:API's `?include=field_definitions.item_types` works, nested down to the
   depth cap; PR 1 to 3 had it refused.
-- **Found, not fixed:** `custom_fields_complexity` prices every
+- **Found here, fixed in #3346** (ADR 0065): `custom_fields_complexity` priced every
   `fields(names:)` name at the whole selection. Even one `multiple` string
-  field's generated fragment costs 631 against the default `max_complexity` of
-  200, and a flexible field makes it 1241, so the generated fragments only run
-  with a raised cap. This predates PR 5, so it is a follow-up and no test
-  asserts the fragment's complexity.
+  field's generated fragment cost 631 against the `max_complexity` of 200, and
+  a flexible field made it 1241, so no such fragment ran.
 
 **Where PR 6 differs from this plan** (the code is right; this text is
 unchanged below):

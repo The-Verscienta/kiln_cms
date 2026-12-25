@@ -228,6 +228,28 @@ defmodule KilnCMSWeb.Tenant do
     """
   end
 
+  @doc """
+  Note on `conn` that its site is about to be resolved. For
+  `KilnCMSWeb.Plugs.SetTenant`; read back with `resolution_began/1`.
+  """
+  @spec put_resolution_began(Plug.Conn.t()) :: Plug.Conn.t()
+  def put_resolution_began(conn),
+    do: Plug.Conn.put_private(conn, :kiln_resolution_began, KilnCMS.Cache.FillGuard.begin())
+
+  @doc """
+  The `KilnCMS.Cache.FillGuard` token taken before this request's site was
+  resolved, or `nil` for a conn that never went through
+  `KilnCMSWeb.Plugs.SetTenant`.
+
+  Pass it as `KilnCMS.Cache.fetch/4`'s `:began` when the cached body is built
+  from `current_org/1` or anything else the request read before the fetch. A
+  sitemap holds the site's domain: without the token, a request that resolved
+  the site just before a domain change would store a sitemap of the old domain
+  just after it.
+  """
+  @spec resolution_began(Plug.Conn.t()) :: integer() | nil
+  def resolution_began(conn), do: conn.private[:kiln_resolution_began]
+
   # Enough to identify the caller, and nothing more. The argument is normally a
   # conn or a socket, whose `inspect/1` prints request headers — so this message,
   # which ends up in logs and in Sentry, must never carry the value itself.

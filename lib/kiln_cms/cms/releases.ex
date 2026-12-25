@@ -83,6 +83,7 @@ defmodule KilnCMS.CMS.Releases do
 
   alias KilnCMS.AfterCommit
   alias KilnCMS.CMS
+  alias KilnCMS.CMS.Changes.RestoreVersion
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.CMS.WorkingCopy
   alias KilnCMS.Repo
@@ -586,13 +587,35 @@ defmodule KilnCMS.CMS.Releases do
 
   defp maybe_restore_version(%{prior_version_id: version_id} = item, record, actor, opts) do
     if drifted?(item, record) do
-      notified(
+      restored =
         ContentTypes.restore_version(item.content_type, record, version_id, acting(opts, actor))
-      )
+
+      note_left_out(restored, item)
+      notified(restored)
     else
       {:ok, []}
     end
   end
+
+  # A value its field no longer takes is left out rather than keeping the whole
+  # release up (#3995). Nobody is watching a rollback, so it is logged: the
+  # names, never the values, and only once the rollback has committed.
+  defp note_left_out(restored, item) when elem(restored, 0) == :ok do
+    case RestoreVersion.left_out(elem(restored, 1)) do
+      [] ->
+        :ok
+
+      left_out ->
+        AfterCommit.run(fn ->
+          Logger.warning(
+            "Release item #{item.id}: rolling back #{item.content_type} #{item.content_id} " <>
+              "left out #{Enum.map_join(left_out, ", ", &"#{&1.field} (#{&1.reason})")}"
+          )
+        end)
+    end
+  end
+
+  defp note_left_out(_refused, _item), do: :ok
 
   # Only reconstruct the prior body when the record actually changed after the
   # release touched it. Republishing an untouched record already yields exactly

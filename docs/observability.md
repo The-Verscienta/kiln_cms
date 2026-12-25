@@ -120,11 +120,13 @@ and `reason`). Each unmarked bust also logs a warning,
 A steady `busted` rate tracks how often rules, hosts, content and settings
 change; any `bust_unmarked` is worth a look at the node's cache processes.
 
-The guard works on the node it runs on. A bust reaches every node only where
-the cache sends it through `KilnCMS.Cache.ClusterBust` (code injection,
-branding, the feed policy, the `<head>` generation and a few others); a
-per-record content bust after a publish or an edit runs on the node that did
-the write, and other nodes serve their copy until its TTL. The content cache's
+The guard works on the node it runs on. Each bust counts once per node: the
+node that did the write doesn't act on its own cluster message (#3695). A bust
+reaches the other nodes where the cache sends it through
+`KilnCMS.Cache.ClusterBust`: a site's settings, and since 1.15.0 a publish, an
+unpublish or another change to published content. A re-fire wave or an
+automation rule clears a page on its own node only, and the others serve their
+copy until its TTL. The content cache's
 lookups are still counted by `kiln_cms.cache.content.count`, tagged `result`
 `hit`, `miss`, `coalesced` or `error`; a discarded fill counts as a `miss` or
 `coalesced` there and as `busted` here.
@@ -466,6 +468,27 @@ set: `config :kiln_cms, KilnCMS.Accounts.BreachedPassword, sign_in_deadline:
 (tags `result`, `action`, `enforcement`) is defined in
 [`KilnCMSWeb.Telemetry.metrics/0`](../lib/kiln_cms_web/telemetry.ex); alert on
 the `result="error"` share.
+
+## Malware scans
+
+Every `KilnCMS.AntiVirus.scan/1` (#2263) emits one event,
+`[:kiln_cms, :antivirus, :scan]`. Nothing in Kiln scans files yet, so today
+there are none. The event never carries a file name or a signature's name.
+
+- **Measurement:** `:duration` (native units), waiting for a free slot included.
+- `:result` -- `:clean`, `:infected`, or `:error` (the file could not be
+  vouched for, and is refused).
+- `:reason` -- on `:error`: `:not_configured`, `:invalid_config`, `:busy`,
+  `:unreachable`, `:timeout`, `:connection_lost`, `:size_limit`,
+  `:limits_exceeded`, `:too_small`, `:scanner_error`, `:unexpected_reply`,
+  `:unreadable_file` or `:failed`, explained in `KilnCMS.AntiVirus`;
+  otherwise `:none`.
+
+The metrics `kiln_cms.antivirus.scan.count` (tags `result`, `reason`) and
+`kiln_cms.antivirus.scan.duration` (tag `result`) are defined in
+[`KilnCMSWeb.Telemetry.metrics/0`](../lib/kiln_cms_web/telemetry.ex). Every
+infected file and every failed scan also logs a warning starting "Antivirus:",
+an infected one with the signature's name.
 
 ## Human verification
 
@@ -998,6 +1021,7 @@ those lines repeating every hour. What to watch instead:
 | `failed` above 0 in several runs in a row | The provider is failing, or refuses the credentials. On a single-site install an outage shows as `failed` 3, since that site's turn ends there |
 | The warning `billing reconcile: stopped early, with 4 more organization(s) not reached. …` | The run ended before every site was swept: refused credentials, an outage across sites, or the 20-minute limit. The rest of the line says which |
 | The warning `billing reconcile: skipped, no membership is checked until this is fixed: …` | Billing is set up, but a credential can't be read, so runs check nothing and emit no event. The line names the secret and the reason; it comes when the reason changes, then about once a day per node ([what to do](memberships.md#when-the-reconcile-cannot-read-its-credentials)) |
+| The warning `billing webhook: refused with 404, provider events are not received until this is fixed: …` | The same cause, met by a provider's delivery: events are refused and have to be resent from the provider's dashboard once it is fixed. It has its own once-a-day limit per node |
 | `ignored` staying above 0 | Rows only an operator can settle. A settled answer stands for about 6 hours, so each such row counts in about one run in six ([how to list them](memberships.md#see-what-the-reconcile-found)) |
 | `backlog` staying above 0 | A site has more due rows than its runs get through. Rows an early stop left out are not counted in it |
 | The job fails with `billing reconcile incomplete for orgs […]` | A site's rows could not be read, or a check could not be saved. The error gives the sites' ids, and a log line at `error` gives the cause |
