@@ -2026,6 +2026,165 @@ defmodule KilnCMS.Backups.DestinationRetentionTest do
 
   # -- after a real backup -----------------------------------------------------
 
+  describe "run_on_destination/3 on an SFTP base path with non-ASCII folders (#3765)" do
+    @describetag :tmp_dir
+
+    @accented "/volume1/Sauvegardes Société/kiln"
+
+    setup do
+      previous = Application.get_env(:kiln_cms, Sftp, [])
+      Application.put_env(:kiln_cms, Sftp, Keyword.put(previous, :private_hosts, ["127.0.0.1"]))
+      server = SftpServer.start!(exact_names: true)
+
+      on_exit(fn ->
+        Application.put_env(:kiln_cms, Sftp, previous)
+        SftpServer.stop(server)
+      end)
+
+      # The folder as macOS or a NAS made it: decomposed, where the path is
+      # stored composed.
+      nfd = :unicode.characters_to_nfd_binary("Sauvegardes Société")
+      db = Path.join([server.root, "volume1", nfd, "kiln", "db"])
+      File.mkdir_p!(db)
+
+      config = %Config{
+        id: nil,
+        key: "dest:" <> Ecto.UUID.generate(),
+        kind: "sftp",
+        settings: %{
+          "host" => "127.0.0.1",
+          "port" => server.port,
+          "username" => SftpServer.user(),
+          "path" => @accented,
+          Sftp.algorithm_key() => server.type,
+          Sftp.fingerprint_key() => server.fingerprint
+        },
+        secrets: %{"password" => SftpServer.password()}
+      }
+
+      %{server: server, db: db, nfd: nfd, config: config}
+    end
+
+    # `count` old units on the server, each sent by this backup directory,
+    # plus the newest, which every pass keeps.
+    defp seed_accented(db, key, count) do
+      stamps = for n <- 1..(count + 1), do: "202001#{String.pad_leading("#{n}", 2, "0")}-000000"
+      old = @now - 400 * @day
+
+      for stamp <- stamps do
+        run!(stamp, [key])
+
+        for name <- dump_and_sidecar(stamp) do
+          File.write!(Path.join(db, name), "x")
+          File.touch!(Path.join(db, name), old)
+        end
+      end
+
+      stamps
+    end
+
+    # What the server was asked about the base's folders since the last call:
+    # `{stats, listings of a base folder}`.
+    defp base_lookups(server) do
+      {length(drain(:sftp_stat)),
+       :sftp_list |> drain() |> Enum.count(&(&1 == physical(server.root) <> "/volume1"))}
+    end
+
+    defp drain(tag) do
+      receive do
+        {^tag, path} -> [path | drain(tag)]
+      after
+        0 -> []
+      end
+    end
+
+    defp physical(dir) do
+      {path, 0} = System.cmd("pwd", ["-P"], cd: dir)
+      String.trim_trailing(path, "\n")
+    end
+
+    test "a pass resolves the base once, whether it prunes one unit or six", %{
+      dir: dir,
+      server: server,
+      db: db,
+      config: config
+    } do
+      [one, _newest] = seed_accented(db, config.key, 1)
+      _seeding = base_lookups(server)
+
+      assert {:ok, %{units: 1, stopped: nil}} = prune(dir, config)
+      assert {3, 1} = for_one = base_lookups(server)
+      refute File.exists?(Path.join(db, "kiln-db-#{one}.dump"))
+
+      # Six more old units (the last pass's newest is now one of them).
+      stamps = for n <- 10..15, do: "202002#{n}-000000"
+
+      for stamp <- stamps do
+        run!(stamp, [config.key])
+
+        for name <- dump_and_sidecar(stamp) do
+          File.write!(Path.join(db, name), "x")
+          File.touch!(Path.join(db, name), @now - 400 * @day)
+        end
+      end
+
+      assert {:ok, %{units: 6, deleted: deleted, stopped: nil}} = prune(dir, config)
+      assert length(deleted) == 12
+      assert base_lookups(server) == for_one
+
+      # All from the folder as the server spells it; no twin was made.
+      assert File.ls!(db) |> Enum.sort() == dump_and_sidecar(List.last(stamps)) |> Enum.sort()
+      assert length(SftpServer.raw_names(Path.join(server.root, "volume1"))) == 1
+    end
+
+    test "a folder renamed between passes is still found and pruned", %{
+      dir: dir,
+      server: server,
+      db: db,
+      nfd: nfd,
+      config: config
+    } do
+      [first, second, _newest] = seed_accented(db, config.key, 2)
+
+      # Only the first unit is old enough for the first pass.
+      for name <- dump_and_sidecar(second), do: File.touch!(Path.join(db, name), @now)
+      assert {:ok, %{units: 1, stopped: nil}} = prune(dir, config)
+
+      key = config.key
+      assert [%{destinations: %{^key => %{"status" => "pruned"}}} | _] = stored(first).artifacts
+
+      volume = Path.join(server.root, "volume1")
+      File.rename!(Path.join(volume, nfd), Path.join(volume, "moving"))
+      File.rename!(Path.join(volume, "moving"), Path.join(volume, "Sauvegardes Société"))
+      assert SftpServer.raw_names(volume) == ["Sauvegardes Société"]
+
+      assert {:ok, %{units: 1, deleted: deleted, stopped: nil}} =
+               prune(dir, config, now: @now + 30 * @day)
+
+      assert Enum.sort(deleted) == Enum.sort(dump_and_sidecar(second))
+      refute File.exists?(Path.join([volume, "Sauvegardes Société", "kiln", "db", hd(deleted)]))
+      assert SftpServer.raw_names(volume) == ["Sauvegardes Société"]
+    end
+
+    test "a base that is gone is a skipped pass, never 'nothing to prune' marked as pruned", %{
+      dir: dir,
+      server: server,
+      db: db,
+      nfd: nfd,
+      config: config
+    } do
+      [first, _newest] = seed_accented(db, config.key, 1)
+      volume = Path.join(server.root, "volume1")
+      File.rename!(Path.join(volume, nfd), Path.join(volume, "unmounted"))
+
+      # Nothing is listed there, so nothing is deleted or marked.
+      assert {:ok, %{deleted: [], units: 0}} = prune(dir, config)
+
+      assert stored(first).artifacts |> hd() |> get_in([Access.key(:destinations), config.key]) ==
+               %{"status" => "ok"}
+    end
+  end
+
   describe "the off-site step" do
     @describetag :pg_tools
 

@@ -11,7 +11,10 @@ defmodule KilnCMS.Test.SftpServer do
   Every authentication attempt is reported to the test process as
   `{:sftp_auth, method, user}`, and every write's size as
   `{:sftp_write, bytes}`, so a test can assert that no credential reached
-  the server, or that no write was too large.
+  the server, or that no write was too large. Every listing is reported as
+  `{:sftp_list, path}` and every stat that follows links as
+  `{:sftp_stat, path}`, with the path as the server sees it (under its
+  root), so a test can count what resolving a path cost.
 
   Start with `start!/1`; stop with `stop/1` (the `on_exit` is the caller's).
   """
@@ -112,9 +115,13 @@ defmodule KilnCMS.Test.SftpServer do
     def read_link_info(path, test),
       do: exact(path, test, fn -> :ssh_sftpd_file.read_link_info(path, []) end)
 
+    # Every stat that follows links is reported, as `{:sftp_stat, path}`:
+    # what resolving a base path costs (#3765).
     @impl true
-    def read_file_info(path, test),
-      do: exact(path, test, fn -> :ssh_sftpd_file.read_file_info(path, []) end)
+    def read_file_info(path, {test, _delay, _exact_root, _unlistable} = state) do
+      send(test, {:sftp_stat, :unicode.characters_to_binary(path)})
+      exact(path, state, fn -> :ssh_sftpd_file.read_file_info(path, []) end)
+    end
 
     @impl true
     def rename(from, to, test) do
