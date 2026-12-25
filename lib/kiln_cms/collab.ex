@@ -8,8 +8,8 @@ defmodule KilnCMS.Collab do
 
   Nothing calls `apply_op/4` yet. The editor subscribes via `subscribe/2` for
   the other messages below and saves through the content actions, and it is
-  those saves that write the event log: every write that changes a page's or
-  post's live blocks records what changed
+  those saves that write the event log: every write that changes a document's
+  live blocks records what changed
   (`KilnCMS.CMS.Changes.RecordBlockEvents`). An event `apply_op/4` appended
   carries no `"head"` digest, so the next save of that document starts its log
   over from a snapshot of the stored blocks.

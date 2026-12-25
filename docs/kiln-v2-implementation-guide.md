@@ -560,10 +560,10 @@ prose patches sync. No CRDT (explicitly deferred).
 > deferral.
 >
 > **Since (2026-12):** events are recorded from saves, not from collab ops.
-> Every write that changes a page's or post's live `blocks` appends the
-> difference to the log in its own transaction
-> (`KilnCMS.CMS.Changes.RecordBlockEvents`); entries and generated types are
-> not recorded yet.
+> Every write that changes a document's live `blocks` appends the difference
+> to the log in its own transaction (`KilnCMS.CMS.Changes.RecordBlockEvents`),
+> on every content tier: pages, posts, generated types, and entries of
+> admin-defined types (recorded under `:entry`).
 >
 > Files: `lib/kiln_cms/history.ex`, `lib/kiln_cms/history/document_event.ex`,
 > migration `add_document_events`; test `test/kiln_cms/history/history_test.exs`.

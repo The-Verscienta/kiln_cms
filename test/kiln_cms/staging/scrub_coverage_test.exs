@@ -45,7 +45,7 @@ defmodule KilnCMS.Staging.ScrubCoverageTest do
     "content_views" => "aggregate view counts, no visitor identifiers",
     "document_chunk_embeddings" => "search vectors derived from content",
     "document_events" =>
-      "content change log, holding the block bodies of pages and posts, which are kept as content; actors are accounts, which are anonymized",
+      "content change log, holding the block bodies of every content type's documents, which are kept as content; actors are accounts, which are anonymized",
     "entries" => "content",
     "entries_versions" => "content history",
     "external_links" => "link-checker results for URLs in content",

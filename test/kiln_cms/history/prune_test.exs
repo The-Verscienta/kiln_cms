@@ -105,6 +105,32 @@ defmodule KilnCMS.History.PruneTest do
       assert seqs(doc) == [4, 5, 6, 7, 8]
     end
 
+    test "prunes the events of a content type the project no longer compiles" do
+      # Its stored name is no atom in this VM, so the row cannot load through
+      # the `document_type` attribute: built at runtime to keep it that way.
+      gone = "gone_type_" <> Integer.to_string(uniq())
+      doc = log([{:block_added, 200}, {:snapshot, 100}, {:block_added, 10}])
+      id = Ecto.UUID.dump!(doc.id)
+
+      KilnCMS.Repo.query!(
+        "UPDATE document_events SET document_type = $1 WHERE document_id = $2",
+        [gone, id]
+      )
+
+      # A neighbour of a known type in the same org is still pruned with it.
+      neighbour = log([{:block_added, 200}, {:snapshot, 100}, {:block_added, 10}])
+
+      assert {:ok, 2} = History.prune()
+
+      assert %{rows: [[2], [3]]} =
+               KilnCMS.Repo.query!(
+                 "SELECT seq FROM document_events WHERE document_id = $1 ORDER BY seq",
+                 [id]
+               )
+
+      assert seqs(neighbour) == [2, 3]
+    end
+
     test "each document is judged by its own snapshots, in its own org" do
       other = org("prune-other")
 
@@ -223,6 +249,57 @@ defmodule KilnCMS.History.PruneTest do
       assert replay(doc) == stored
       assert Enum.map(stored, & &1["text"]) == ["Three", "Four"]
     end
+
+    test "an entry's log is pruned like a page's, and its next save follows on" do
+      admin = user(:admin)
+      opts = [actor: admin, tenant: org("prune-entries").id]
+      heading = fn text -> %{"_type" => "heading", "text" => text, "level" => 2} end
+
+      definition =
+        CMS.create_type_definition!(%{name: "prune_gadget_#{uniq()}", label: "Gadget"}, opts)
+
+      entry =
+        CMS.ContentTypes.create!(
+          definition.name,
+          %{title: "Pruned", slug: "prune-#{uniq()}", blocks: [heading.("One")]},
+          opts
+        )
+
+      doc = %{id: entry.id, org_id: entry.org_id, type: :entry}
+
+      entry = CMS.update_entry!(entry, %{blocks: [heading.("Two")]}, opts)
+      [two] = replay(doc)
+      entry = CMS.update_entry!(entry, %{blocks: [Map.put(two, "text", "Three")]}, opts)
+      assert seqs(doc) == [1, 2, 3]
+
+      KilnCMS.Repo.query!(
+        "UPDATE document_events SET inserted_at = $1 WHERE document_id = $2 AND seq <= 2",
+        [days_ago(120), Ecto.UUID.dump!(entry.id)]
+      )
+
+      before = replay(doc)
+      assert {:ok, 1} = History.prune(org_id: entry.org_id)
+      assert seqs(doc) == [2, 3]
+      assert replay(doc) == before
+
+      [three] = before
+      entry = CMS.update_entry!(entry, %{blocks: [three, heading.("Four")]}, opts)
+
+      assert [_, _, %{seq: 4, kind: :block_added}] =
+               History.events_for!(:entry, entry.id,
+                 actor: History.system(),
+                 tenant: entry.org_id
+               )
+
+      stored =
+        entry.id
+        |> CMS.get_entry!(authorize?: false, tenant: entry.org_id)
+        |> Map.fetch!(:blocks)
+        |> TypedBlocks.canonical()
+
+      assert replay(doc) == stored
+      assert Enum.map(stored, & &1["text"]) == ["Three", "Four"]
+    end
   end
 
   describe "who may prune" do
@@ -248,7 +325,7 @@ defmodule KilnCMS.History.PruneTest do
         assert [%{seq: 2}] = History.old_snapshots!(days_ago(90), [actor: actor] ++ opts)
 
         assert [%{seq: 1}] =
-                 History.events_below!(doc.type, doc.id, 2, [actor: actor] ++ opts)
+                 History.events_below!(to_string(doc.type), doc.id, 2, [actor: actor] ++ opts)
       end
 
       for actor <- [nil, user(:editor), KilnCMS.SystemActor.new(:accounts)] do
@@ -257,7 +334,7 @@ defmodule KilnCMS.History.PruneTest do
         end
 
         assert_raise Ash.Error.Forbidden, fn ->
-          History.events_below!(doc.type, doc.id, 2, [actor: actor] ++ opts)
+          History.events_below!(to_string(doc.type), doc.id, 2, [actor: actor] ++ opts)
         end
       end
     end
@@ -281,22 +358,22 @@ defmodule KilnCMS.History.PruneTest do
 
     test "one org's failure does not leave the others unpruned" do
       spec = [{:block_added, 200}, {:snapshot, 100}]
-      # Orgs on both sides of the failing one, whatever order they are walked in.
       first = log(spec, org("prune-first").id)
-      broken = log(spec, org("prune-broken").id)
       last = log(spec, org("prune-last").id)
       ours = log(spec)
 
-      # A stored type the resource cannot load makes that org's read raise.
-      KilnCMS.Repo.query!(
-        "UPDATE document_events SET document_type = 'prune_test_unloadable' WHERE document_id = $1",
-        [Ecto.UUID.dump!(broken.id)]
-      )
+      # An org whose read raises, between two that prune: an id that is no
+      # uuid cannot be a tenant. (A stored type with no atom used to do this,
+      # and no longer stops anything.)
+      broken = "not-an-org-id"
+      orgs = [first.org_id, broken, last.org_id, ours.org_id]
 
       message =
-        assert_raise RuntimeError, ~r/document event prune incomplete/, fn -> History.prune() end
+        assert_raise RuntimeError, ~r/document event prune incomplete/, fn ->
+          History.prune(org_id: orgs)
+        end
 
-      assert message.message =~ broken.org_id
+      assert message.message =~ broken
       refute message.message =~ first.org_id
 
       for doc <- [first, last, ours], do: assert(seqs(doc) == [2])

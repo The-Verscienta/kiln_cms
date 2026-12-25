@@ -9,11 +9,14 @@ defmodule KilnCMS.History.DocumentEvent do
 
   ## Who writes them
 
-  Every write that changes a page's or post's live `blocks` column records
-  what changed, inside that write's transaction
-  (`KilnCMS.CMS.Changes.RecordBlockEvents`): a `:snapshot` of the whole list,
-  or one event per top-level block added, removed, updated or moved. The
-  working copy of a published document is not recorded until it is published.
+  Every write that changes a document's live `blocks` column records what
+  changed, inside that write's transaction
+  (`KilnCMS.CMS.Changes.RecordBlockEvents`), on every content tier: pages,
+  posts, each generated type under its own `document_type`, and every entry
+  of an admin-defined type under `:entry`. What is recorded is a `:snapshot`
+  of the whole list, or one event per top-level block added, removed, updated
+  or moved. The working copy of a published document is not recorded until it
+  is published.
   `KilnCMS.Collab.apply_op/4` appends the same kinds, and nothing calls it yet.
 
   The last event of every recorded batch carries `"head"` in its payload, a
@@ -27,7 +30,10 @@ defmodule KilnCMS.History.DocumentEvent do
   Block bodies, drafts included. Reads are therefore the organization's
   admins' and the History API's; an editor's reach over one content type
   (`KilnCMS.CMS.Checks.ReadableContentType`) is not consulted here, so editors
-  read none. A document's events are deleted with it when it is purged.
+  read none. The content editor's Changes list goes through the History API
+  (`KilnCMS.History.changes/3`) instead, for the one document the page has
+  open and a reader whose scope covers its type. A document's events are
+  deleted with it when it is purged.
 
   ## How long they are kept
 
@@ -121,14 +127,18 @@ defmodule KilnCMS.History.DocumentEvent do
     # One document's events below a sequence number: what the prune deletes
     # once it has found the snapshot to keep. Oldest first, so a prune that
     # stops halfway leaves a log whose remaining numbers are contiguous.
+    #
+    # The type is its stored name, a string, compared as text: the prune must
+    # also reach the events of a content type the project no longer compiles,
+    # whose name is no atom in this VM and could be neither loaded nor cast.
     read :below_seq do
-      argument :document_type, :atom, allow_nil?: false
+      argument :document_type, :string, allow_nil?: false
       argument :document_id, :uuid, allow_nil?: false
       argument :seq, :integer, allow_nil?: false
 
       filter expr(
-               document_type == ^arg(:document_type) and document_id == ^arg(:document_id) and
-                 seq < ^arg(:seq)
+               document_type_name == ^arg(:document_type) and
+                 document_id == ^arg(:document_id) and seq < ^arg(:seq)
              )
 
       prepare build(sort: [seq: :asc])
@@ -181,6 +191,13 @@ defmodule KilnCMS.History.DocumentEvent do
     end
   end
 
+  validations do
+    # `:entry` or a compiled content type. `:media` is not a document and is
+    # refused: no `only_target` is given.
+    validate {KilnCMS.Firing.Validations.KnownDocumentType, attributes: [:document_type]},
+      on: [:create]
+  end
+
   # Multi-tenancy (epic #336): an event belongs to the same site as the document
   # it records. `global?: true` keeps the tenant optional; the append/read system
   # jobs (`KilnCMS.History.system/0`) carry the document's org. The `:doc_seq` identity
@@ -204,10 +221,17 @@ defmodule KilnCMS.History.DocumentEvent do
       public? false
     end
 
-    attribute :document_type, :atom,
-      allow_nil?: false,
-      constraints: [one_of: [:page, :post]],
-      public?: true
+    # Which content tier the document is in: a compiled type's atom, or
+    # `:entry`. Checked against the registry when an event is appended (see
+    # `validations`), not by a `one_of` here: a compile-time list leaves out
+    # every generated type, and reading the registry at compile time would
+    # make this resource and the CMS domain wait on each other.
+    #
+    # A `KnownAtom` (#2605): the events of a type the project has since
+    # removed, or that a newer release added before a rollback, name no atom
+    # here. They load as `KilnCMS.Types.UnknownAtom` instead of failing every
+    # read that meets one.
+    attribute :document_type, KilnCMS.Types.KnownAtom, allow_nil?: false, public?: true
 
     attribute :document_id, :uuid, allow_nil?: false, public?: true
     attribute :seq, :integer, allow_nil?: false, public?: true
@@ -246,6 +270,11 @@ defmodule KilnCMS.History.DocumentEvent do
     # The digest a batch's last event carries, read without its payload: a
     # snapshot's payload is the whole document, and every save asks for this.
     calculate :head, :string, expr(fragment("(? ->> 'head')", payload))
+
+    # `document_type` as stored. The attribute loads as an atom, and a row
+    # whose content type has since been removed from the project names no
+    # existing atom, so it fails to load; the retention prune reads this.
+    calculate :document_type_name, :string, expr(fragment("(?)::text", document_type))
   end
 
   identities do

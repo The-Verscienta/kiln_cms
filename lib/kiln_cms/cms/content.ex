@@ -4482,7 +4482,7 @@ defmodule KilnCMS.CMS.Content do
 
         change KilnCMS.CMS.Changes.RecordChangeSeverity, on: [:update]
 
-        # The block event log (D14): what this write did to a page's or post's
+        # The block event log (D14): what this write did to the document's
         # live `blocks`, appended in its transaction. Global, not per action:
         # `blocks` is also written from `before_action` hooks and by actions
         # that accept no content. After every change that can touch `blocks`,

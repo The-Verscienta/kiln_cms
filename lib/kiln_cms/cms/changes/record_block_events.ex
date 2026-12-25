@@ -1,8 +1,9 @@
 defmodule KilnCMS.CMS.Changes.RecordBlockEvents do
   @moduledoc """
-  Records what a write did to a page's or post's live `blocks` column in the
-  block event log (decision D14), so that `KilnCMS.History.replay/3`
-  reproduces the column after every write.
+  Records what a write did to a document's live `blocks` column in the block
+  event log (decision D14), so that `KilnCMS.History.replay/3` reproduces the
+  column after every write. Every content tier: pages, posts, each generated
+  type, and the entries of the admin-defined ones.
 
   Registered once, `on: [:create, :update]`, in the content resources'
   `changes` block rather than on the actions that accept `blocks`: the column
@@ -14,8 +15,15 @@ defmodule KilnCMS.CMS.Changes.RecordBlockEvents do
   Only the live column. A working copy (`working_blocks`) is recorded when it
   is published or folded, as the change to `blocks` that makes.
 
-  Only the types `KilnCMS.History.DocumentEvent` can name. Every other content
-  type, entries and generated types included, gets no hook at all.
+  ## The document type
+
+  `document_type/1` names the log a resource's rows are recorded under, as
+  `KilnCMS.Firing` names its artifacts: a compiled type under its own atom,
+  and every entry under `:entry`, whichever admin-defined type it belongs to
+  (an entry's id is unique across them). A compiled type whose domain is not
+  in `:content_domains` is in no registry `KilnCMS.History.DocumentEvent`
+  could check its name against, so it gets no hook at all and its saves
+  record nothing.
 
   ## The pre-image
 
@@ -71,11 +79,9 @@ defmodule KilnCMS.CMS.Changes.RecordBlockEvents do
 
   require Ash.Query
 
+  alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.CMS.TypedBlocks
   alias KilnCMS.History
-
-  # The document types `KilnCMS.History.DocumentEvent.document_type` allows.
-  @recorded [:page, :post]
 
   # A batch that would cross a multiple of this is one snapshot instead.
   @snapshot_every 50
@@ -102,14 +108,28 @@ defmodule KilnCMS.CMS.Changes.RecordBlockEvents do
   end
 
   @doc """
-  The `document_type` `resource`'s events are recorded under, or `nil` for a
-  content type the log does not cover.
+  The `document_type` `resource`'s events are recorded under: `:entry` for the
+  generic entry tier, a compiled content type's own atom, and `nil` for a
+  resource that is neither or a compiled type no registry lists.
+
+  The entry tier is asked for first. It exports `__kiln_dynamic_entry__/0` and
+  not `__kiln_content_type__/0`, so a test for the second alone leaves every
+  entry unrecorded.
   """
-  @spec document_type(Ash.Resource.t()) :: :page | :post | nil
+  @spec document_type(Ash.Resource.t()) :: atom() | nil
   def document_type(resource) do
-    if function_exported?(resource, :__kiln_content_type__, 0) and
-         resource.__kiln_content_type__() in @recorded,
-       do: resource.__kiln_content_type__()
+    cond do
+      function_exported?(resource, :__kiln_dynamic_entry__, 0) -> :entry
+      function_exported?(resource, :__kiln_content_type__, 0) -> registered(resource)
+      true -> nil
+    end
+  end
+
+  # What `KilnCMS.Firing.Validations.KnownDocumentType` admits on the append,
+  # asked here first: an append it refused would fail the save.
+  defp registered(resource) do
+    type = resource.__kiln_content_type__()
+    if ContentTypes.type?(type), do: type
   end
 
   # Matched by module name, not `%User{}`: the struct would make every content

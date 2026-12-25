@@ -31,17 +31,20 @@ defmodule KilnCMSWeb.ContentEditorLive do
     only: [block_discussion: 1, discussion_state: 3]
 
   import KilnCMSWeb.VersionDiffComponents, only: [restore_preview: 1, version_compare: 1]
+  import KilnCMSWeb.ContentEditor.ChangesComponents, only: [change_preview: 1]
 
   alias KilnCMS.Accounts
   alias KilnCMS.Accounts.Scoping
   alias KilnCMS.CMS
   alias KilnCMS.CMS.ChangeNotes
   alias KilnCMS.CMS.Changes.ApplyCustomFields
+  alias KilnCMS.CMS.Changes.RecordBlockEvents
   alias KilnCMS.CMS.Changes.RestoreVersion
   alias KilnCMS.CMS.ContentCopy
   alias KilnCMS.CMS.ContentLinks
   alias KilnCMS.CMS.ContentTree
   alias KilnCMS.CMS.ContentTypes
+  alias KilnCMS.CMS.EditorialReadScope
   alias KilnCMS.CMS.Errors.ReleaseFull
   alias KilnCMS.CMS.FieldConstraints
   alias KilnCMS.CMS.FieldDefinition
@@ -58,6 +61,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
   alias KilnCMS.CMS.WorkingCopy
   alias KilnCMS.Collab
   alias KilnCMS.Collab.FieldLock
+  alias KilnCMS.History
   alias KilnCMS.Keys.Vault
   alias KilnCMS.Media.Ingest
   alias KilnCMS.Notifications
@@ -316,6 +320,8 @@ defmodule KilnCMSWeb.ContentEditorLive do
     |> assign(:compare, nil)
     |> assign(:compare_pick, [])
     |> assign(:restore_preview, nil)
+    |> assign(:changes, nil)
+    |> assign(:change_preview, nil)
     |> close_conflicts()
     |> close_severity()
     |> reset_picker()
@@ -650,6 +656,11 @@ defmodule KilnCMSWeb.ContentEditorLive do
     # confirm. Both Restore buttons post "restore"; only "confirm_restore"
     # writes, and only for the version this preview shows.
     |> assign(:restore_preview, nil)
+    # The History panel's Changes list (the block event log's saves) and the
+    # past state one of them is previewing. `nil` until the History tab is
+    # opened (`refresh_changes/1`), and for a reader who is shown none.
+    |> assign(:changes, nil)
+    |> assign(:change_preview, nil)
     # Right inspector rail (Theme A): which panel is showing. All panels stay
     # mounted (form fields must survive submit) — the tab only toggles CSS
     # visibility, never `:if`. Always mounts as `:preview` here (even for
@@ -2082,7 +2093,64 @@ defmodule KilnCMSWeb.ContentEditorLive do
     socket
     |> assign(:versions, versions)
     |> refresh_compare(versions)
+    |> refresh_changes()
   end
+
+  # The History panel's Changes list: the record's recent saves, from the
+  # block event log. Read only while that panel is showing: when it is opened
+  # (`show_inspector_tab/2`) and, through `load_versions/1`, after each save
+  # and reload. Never at mount on another tab, so an editor who does not open
+  # History pays no query for it.
+  defp refresh_changes(socket) do
+    if socket.assigns[:inspector_tab] == :history and socket.assigns[:record],
+      do: assign(socket, :changes, read_changes(socket)),
+      else: socket
+  end
+
+  # `nil` for a reader who is shown no list (`changes_visible?/1`); an empty
+  # list for a type whose saves record nothing.
+  #
+  # The document is the one this page loaded as the signed-in user, under
+  # their org: id, type and org all come from assigns, never from an event.
+  # `History.changes/3` reads as the system actor and would answer for any
+  # document it was handed.
+  defp read_changes(socket) do
+    %{record: record, current_org: org} = socket.assigns
+
+    if changes_visible?(socket) do
+      changes =
+        case RecordBlockEvents.document_type(record.__struct__) do
+          nil -> %{saves: [], older: :none}
+          type -> History.changes(type, record.id, org_id: Accounts.org_id(org))
+        end
+
+      names = Map.new(socket.assigns.assignable_users, fn {label, id} -> {id, label} end)
+      %{changes | saves: Enum.map(changes.saves, &Map.put(&1, :who, change_author(&1, names)))}
+    end
+  end
+
+  # Who the Changes list is for: whoever reads this type's editorial work,
+  # the rule the record's version history follows (`ReadableContentType` in
+  # `KilnCMS.CMS.VersionPolicies`), since the log holds the same block bodies,
+  # drafts included. An editor scoped away from the type can still open a
+  # published document of it and must not see its drafts here. Asked through
+  # `EditorialReadScope`, not `Ash.can?` on the version read: that policy has
+  # a filter check beside it, so `can?` answers "maybe" for everyone.
+  #
+  # `blocks` is never among the hidden fields today (a read restriction hides
+  # private custom fields only, `KilnCMS.CMS.HiddenFields`). Asked anyway: if
+  # it ever is, this list must not be the way around it.
+  defp changes_visible?(socket) do
+    %{kind: kind, actor: actor, current_org: org, hidden_fields: hidden} = socket.assigns
+
+    "blocks" not in hidden and EditorialReadScope.reader?(actor, org, to_string(kind))
+  end
+
+  # The roster the task picker already holds: this site's editors and admins
+  # who read the type. A save by anyone else (a removed member, an editor
+  # since scoped away) is not named.
+  defp change_author(%{actor_id: nil}, _names), do: gettext("System or API")
+  defp change_author(%{actor_id: id}, names), do: Map.get(names, id, gettext("Another person"))
 
   # The record was re-read, so anything derived from it is stale. Two ways that
   # bites an open comparison:
@@ -4675,6 +4743,44 @@ defmodule KilnCMSWeb.ContentEditorLive do
 
   def handle_event("close_compare", _params, socket) do
     {:noreply, assign(socket, :compare, nil)}
+  end
+
+  # Preview the blocks as one listed save left them. Read-only.
+  #
+  # The seq is client-sent, so it is looked up in the list, read again here:
+  # that asks `changes_visible?/1` again (a forged event arrives whatever is
+  # rendered), and admits only a save's last event. Any other number is a cut
+  # inside a save, a state the document never held, or no event of this
+  # document at all, and is ignored. A list held since before a retention
+  # prune could also name a save the log can no longer replay.
+  def handle_event("preview_change", %{"seq" => seq}, socket) when is_binary(seq) do
+    socket = assign(socket, :changes, read_changes(socket))
+    record = socket.assigns.record
+
+    with %{saves: saves} <- socket.assigns.changes,
+         {seq, ""} <- Integer.parse(seq),
+         %{} = save <- Enum.find(saves, &(&1.seq == seq)) do
+      blocks =
+        History.replay(RecordBlockEvents.document_type(record.__struct__), record.id,
+          upto_seq: seq,
+          org_id: Accounts.org_id(socket.assigns.current_org)
+        )
+
+      {:noreply,
+       assign(socket, :change_preview, %{
+         at: save.at,
+         who: save.who,
+         html: past_state_html(blocks)
+       })}
+    else
+      _not_a_listed_save -> {:noreply, socket}
+    end
+  end
+
+  def handle_event("preview_change", _params, socket), do: {:noreply, socket}
+
+  def handle_event("close_change_preview", _params, socket) do
+    {:noreply, assign(socket, :change_preview, nil)}
   end
 
   # Restore is two steps (#2294): "restore" (both buttons, the compare modal's
@@ -7393,9 +7499,12 @@ defmodule KilnCMSWeb.ContentEditorLive do
   defp show_inspector_tab(socket, tab) do
     socket = assign(socket, :inspector_tab, tab)
 
-    if tab == :preview and socket.assigns[:preview_stale],
-      do: refresh_preview(socket),
-      else: socket
+    cond do
+      tab == :preview and socket.assigns[:preview_stale] -> refresh_preview(socket)
+      # The Changes list is read when History is opened, not before.
+      tab == :history -> refresh_changes(socket)
+      true -> socket
+    end
   end
 
   # Open Settings and focus one of its URL inputs (`"slug"` / `"path_alias"`).
@@ -11221,6 +11330,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
               may_write?={@may_write?}
               translations={@translations}
               versions={@versions}
+              changes={@changes}
               current_pick={@current_pick}
               compare_pick={@compare_pick}
               can_restore?={@can_restore?}
@@ -11283,6 +11393,8 @@ defmodule KilnCMSWeb.ContentEditorLive do
       />
 
       <.restore_preview :if={@restore_preview} preview={@restore_preview} />
+
+      <.change_preview :if={@change_preview} preview={@change_preview} />
     </Layouts.console>
     """
   end

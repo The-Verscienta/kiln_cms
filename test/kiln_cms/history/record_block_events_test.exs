@@ -1,8 +1,9 @@
 defmodule KilnCMS.History.RecordBlockEventsTest do
   @moduledoc """
-  Every write that changes a page's or post's live `blocks` column records
-  events (`KilnCMS.CMS.Changes.RecordBlockEvents`), so that
-  `History.replay/3` reproduces the column (decision D14).
+  Every write that changes a document's live `blocks` column records events
+  (`KilnCMS.CMS.Changes.RecordBlockEvents`), so that `History.replay/3`
+  reproduces the column (decision D14). On every content tier: `:entry` here
+  is an entry of an admin-defined type, created in an organization of its own.
 
   The invariant is asserted after every step, against the row read back, never
   against the record a write returned: that record holds the caller's own
@@ -14,6 +15,7 @@ defmodule KilnCMS.History.RecordBlockEventsTest do
 
   alias KilnCMS.CMS
   alias KilnCMS.CMS.Changes.RecordBlockEvents
+  alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.CMS.TypedBlocks
   alias KilnCMS.History
 
@@ -39,22 +41,49 @@ defmodule KilnCMS.History.RecordBlockEventsTest do
   # The code interfaces differ only by the type in their name.
   defp cms(type, verb, args), do: apply(CMS, :"#{verb}_#{type}!", args)
 
+  # A write as `actor`, in the document's own organization.
+  defp as(actor, record), do: [actor: actor, tenant: record.org_id]
+
   defp restore_version(type, record, version, admin),
     do:
-      apply(CMS, :"restore_#{type}_version!", [record, %{version_id: version.id}, [actor: admin]])
+      apply(CMS, :"restore_#{type}_version!", [
+        record,
+        %{version_id: version.id},
+        as(admin, record)
+      ])
 
   defp save_working_copy(type, record, blocks, admin),
     do:
       apply(CMS, :"save_#{type}_working_copy!", [
         record,
         %{working_blocks: blocks},
-        [actor: admin]
+        as(admin, record)
       ])
 
   defp publish_changes(type, record, admin),
-    do: apply(CMS, :"publish_#{type}_changes!", [record, %{}, [actor: admin]])
+    do: apply(CMS, :"publish_#{type}_changes!", [record, %{}, as(admin, record)])
 
-  defp create(type, admin, blocks, opts \\ []) do
+  defp create(type, admin, blocks, opts \\ [])
+
+  # An entry of an admin-defined type made for it, in `opts[:tenant]` or an
+  # organization made for it too.
+  defp create(:entry, admin, blocks, opts) do
+    opts =
+      [actor: admin]
+      |> Keyword.merge(opts)
+      |> Keyword.put_new_lazy(:tenant, fn -> org("rbe-entries").id end)
+
+    definition =
+      CMS.create_type_definition!(%{name: "rbe_gadget_#{uniq()}", label: "Gadget"}, opts)
+
+    ContentTypes.create!(
+      definition.name,
+      %{title: "Doc #{uniq()}", slug: slug(), blocks: blocks},
+      opts
+    )
+  end
+
+  defp create(type, admin, blocks, opts) do
     cms(type, :create, [
       %{title: "Doc #{uniq()}", slug: slug(), blocks: blocks},
       Keyword.merge([actor: admin], opts)
@@ -88,22 +117,24 @@ defmodule KilnCMS.History.RecordBlockEventsTest do
   # and the oEmbed worker write. Neither action has a code interface.
   defp write(record, action, blocks, opts) do
     record
-    |> Ash.Changeset.for_update(action, %{blocks: blocks}, opts)
+    |> Ash.Changeset.for_update(
+      action,
+      %{blocks: blocks},
+      Keyword.put_new(opts, :tenant, record.org_id)
+    )
     |> Ash.update!()
   end
 
   defp versions(type, record) do
-    lister = if type == :page, do: :list_page_versions!, else: :list_post_versions!
-
     CMS
-    |> apply(lister, [[authorize?: false, tenant: record.org_id]])
+    |> apply(:"list_#{type}_versions!", [[authorize?: false, tenant: record.org_id]])
     |> Enum.filter(&(&1.version_source_id == record.id))
     |> Enum.sort_by(& &1.version_inserted_at, DateTime)
   end
 
   # Rewrite the column around the log, as `BlockBackfill`'s `update_all` does.
   defp rewrite_column!(type, record, sql) do
-    table = if type == :page, do: "pages", else: "posts"
+    table = %{page: "pages", post: "posts", entry: "entries"}[type]
 
     %{num_rows: 1} =
       KilnCMS.Repo.query!("UPDATE #{table} SET blocks = #{sql} WHERE id = $1", [
@@ -111,7 +142,7 @@ defmodule KilnCMS.History.RecordBlockEventsTest do
       ])
   end
 
-  for type <- [:page, :post] do
+  for type <- [:page, :post, :entry] do
     describe "#{type}: replay equals the stored blocks" do
       test "after every write of an editing session" do
         type = unquote(type)
@@ -123,24 +154,24 @@ defmodule KilnCMS.History.RecordBlockEventsTest do
         [one, two] = stored(type, doc)
 
         # Add in the middle.
-        doc = cms(type, :update, [doc, %{blocks: [one, heading("New"), two]}, [actor: admin]])
+        doc = cms(type, :update, [doc, %{blocks: [one, heading("New"), two]}, as(admin, doc)])
         assert_log_matches_row(type, doc)
         assert List.last(kinds(type, doc)) == :block_added
         [one, new, two] = stored(type, doc)
 
         # Edit one.
         edited = Map.put(one, "text", "One, edited")
-        doc = cms(type, :update, [doc, %{blocks: [edited, new, two]}, [actor: admin]])
+        doc = cms(type, :update, [doc, %{blocks: [edited, new, two]}, as(admin, doc)])
         assert_log_matches_row(type, doc)
         assert List.last(kinds(type, doc)) == :block_updated
 
         # Reorder.
-        doc = cms(type, :update, [doc, %{blocks: [two, edited, new]}, [actor: admin]])
+        doc = cms(type, :update, [doc, %{blocks: [two, edited, new]}, as(admin, doc)])
         assert_log_matches_row(type, doc)
         assert List.last(kinds(type, doc)) == :blocks_reordered
 
         # Remove.
-        doc = cms(type, :update, [doc, %{blocks: [two, edited]}, [actor: admin]])
+        doc = cms(type, :update, [doc, %{blocks: [two, edited]}, as(admin, doc)])
         assert_log_matches_row(type, doc)
         assert List.last(kinds(type, doc)) == :block_removed
 
@@ -151,7 +182,7 @@ defmodule KilnCMS.History.RecordBlockEventsTest do
           cms(type, :update, [
             doc,
             %{blocks: [heading("Front"), new, again, heading("Back")]},
-            [actor: admin]
+            as(admin, doc)
           ])
 
         assert_log_matches_row(type, doc)
@@ -177,7 +208,7 @@ defmodule KilnCMS.History.RecordBlockEventsTest do
 
         # Publishing writes no block, and records none.
         count = length(events(type, doc))
-        doc = cms(type, :publish, [doc, %{}, [actor: admin]])
+        doc = cms(type, :publish, [doc, %{}, as(admin, doc)])
         assert_log_matches_row(type, doc)
         assert length(events(type, doc)) == count
 
@@ -195,7 +226,7 @@ defmodule KilnCMS.History.RecordBlockEventsTest do
         # Unpublish folds a pending working copy into the row.
         held = stored(type, doc) ++ [heading("Folded")]
         doc = save_working_copy(type, doc, held, admin)
-        doc = cms(type, :unpublish, [doc, %{}, [actor: admin]])
+        doc = cms(type, :unpublish, [doc, %{}, as(admin, doc)])
         assert_log_matches_row(type, doc)
         assert %{"text" => "Folded"} = List.last(stored(type, doc))
 
@@ -217,7 +248,7 @@ defmodule KilnCMS.History.RecordBlockEventsTest do
         [one, _two] = stored(type, stale)
 
         # Another writer drops the second block and adds a third.
-        cms(type, :update, [stale, %{blocks: [one, heading("Three")]}, [actor: admin]])
+        cms(type, :update, [stale, %{blocks: [one, heading("Three")]}, as(admin, stale)])
         [one, three] = stored(type, stale)
 
         # No optimistic lock on this action, so the stale struct still writes.
@@ -234,7 +265,7 @@ defmodule KilnCMS.History.RecordBlockEventsTest do
         # A write that leaves the column alone returns the caller's old blocks;
         # the log follows the row.
         count = length(events(type, stale))
-        returned = cms(type, :publish, [stale, %{}, [actor: admin]])
+        returned = cms(type, :publish, [stale, %{}, as(admin, stale)])
         assert Enum.map(TypedBlocks.canonical(returned.blocks), & &1["text"]) == ["One", "Two"]
         assert length(events(type, stale)) == count
         assert_log_matches_row(type, stale)
@@ -285,29 +316,32 @@ defmodule KilnCMS.History.RecordBlockEventsTest do
       assert_log_matches_row(:page, page)
     end
 
-    test "an entry, or any type the log does not name" do
+    test "a resource that is no content type" do
+      assert RecordBlockEvents.document_type(CMS.Category) == nil
+      assert RecordBlockEvents.document_type(CMS.TypeDefinition) == nil
+    end
+  end
+
+  describe "the document type" do
+    test "a compiled type is recorded under its own atom, the entry tier under :entry" do
+      assert RecordBlockEvents.document_type(CMS.Page) == :page
+      assert RecordBlockEvents.document_type(CMS.Post) == :post
+      assert RecordBlockEvents.document_type(CMS.Entry) == :entry
+
+      # Every resource that carries a block tree, a project overlay's
+      # generated types included when one is compiled in.
+      for {type, resource} <- ContentTypes.blocks_resources() do
+        assert RecordBlockEvents.document_type(resource) == type
+      end
+    end
+
+    test "an entry's events are under :entry, whatever its admin-defined type is called" do
       admin = user(:admin)
+      entry = create(:entry, admin, [heading("Gadget")])
+      entry = CMS.update_entry!(entry, %{blocks: [heading("Changed")]}, as(admin, entry))
 
-      definition =
-        CMS.create_type_definition!(
-          %{name: "rbe_gadget_#{uniq()}", label: "Gadget", plural_label: "Gadgets"},
-          actor: admin,
-          tenant: default_org()
-        )
-
-      entry =
-        CMS.create_entry!(
-          %{
-            title: "A gadget",
-            slug: slug(),
-            type_definition_id: definition.id,
-            blocks: [heading("Gadget")]
-          },
-          actor: admin,
-          tenant: default_org()
-        )
-
-      entry = CMS.update_entry!(entry, %{blocks: [heading("Changed")]}, actor: admin)
+      assert kinds(:entry, entry) == [:snapshot, :snapshot]
+      assert_log_matches_row(:entry, entry)
 
       for type <- [:page, :post] do
         assert [] ==
@@ -316,11 +350,116 @@ defmodule KilnCMS.History.RecordBlockEventsTest do
                    tenant: entry.org_id
                  )
       end
+    end
 
-      assert RecordBlockEvents.document_type(CMS.Entry) == nil
-      assert RecordBlockEvents.document_type(CMS.Category) == nil
-      assert RecordBlockEvents.document_type(CMS.Page) == :page
-      assert RecordBlockEvents.document_type(CMS.Post) == :post
+    test "an append names a content tier: an unknown type, a dynamic type's name and :media are refused" do
+      org_id = default_org()
+      id = Ash.UUID.generate()
+      admin = user(:admin)
+      entry = create(:entry, admin, [], tenant: org_id)
+      name = String.to_atom(CMS.get_type_definition!(entry.type_definition_id, actor: admin).name)
+
+      for type <- [:rbe_no_such_type, :media, name] do
+        assert {:error, %Ash.Error.Invalid{} = error} =
+                 History.record(type, id, :snapshot, %{"blocks" => []}, org_id: org_id)
+
+        assert Exception.message(error) =~ "unknown content type: #{inspect(type)}"
+
+        assert {:error, %Ash.Error.Invalid{}} =
+                 History.record_batch(type, id, [{:snapshot, %{"blocks" => []}}],
+                   after_seq: 0,
+                   org_id: org_id
+                 )
+
+        assert [] == History.events_for!(type, id, actor: History.system(), tenant: org_id)
+      end
+
+      for type <- [:page, :post, :entry] do
+        assert {:ok, %{seq: 1}} =
+                 History.record(type, id, :snapshot, %{"blocks" => []}, org_id: org_id)
+      end
+    end
+  end
+
+  describe "an entry" do
+    test "that predates the log gets its stored blocks as a baseline at its first save" do
+      admin = user(:admin)
+      entry = create(:entry, admin, [heading("Old"), heading("Older")])
+      before = stored(:entry, entry)
+
+      # As a document saved before entries were recorded: blocks, and no log.
+      :ok = History.purge_document(:entry, entry.id, org_id: entry.org_id)
+      assert History.latest(:entry, entry.id, entry.org_id) == nil
+      assert replay(:entry, entry) == []
+
+      [old, older] = before
+      edited = [Map.put(old, "text", "Old, edited"), older]
+      entry = CMS.update_entry!(entry, %{blocks: edited}, as(admin, entry))
+
+      assert kinds(:entry, entry) == [:snapshot, :block_updated]
+      assert replay(:entry, entry, upto_seq: 1) == before
+      assert_log_matches_row(:entry, entry)
+
+      # In step from here on.
+      entry = CMS.update_entry!(entry, %{blocks: [older]}, as(admin, entry))
+      assert List.last(kinds(:entry, entry)) == :block_removed
+      assert_log_matches_row(:entry, entry)
+    end
+
+    test "that predates the log and held no blocks starts at a snapshot of its first" do
+      admin = user(:admin)
+      entry = create(:entry, admin, [])
+      assert History.latest(:entry, entry.id, entry.org_id) == nil
+
+      entry = CMS.update_entry!(entry, %{blocks: [heading("First")]}, as(admin, entry))
+
+      assert kinds(:entry, entry) == [:snapshot]
+      assert_log_matches_row(:entry, entry)
+    end
+
+    test "with a plugin's block and a custom one is recorded like any other" do
+      admin = user(:admin)
+
+      checklist = %{
+        "_type" => "checklist",
+        "title" => "Before launch",
+        "items" => [%{"task" => "Proofread", "owner" => "Sam"}]
+      }
+
+      custom = %{"_type" => "custom", "legacy_type" => "rbe_widget", "data" => %{"n" => 1}}
+
+      entry = create(:entry, admin, [checklist, custom, heading("Tail")])
+      assert_log_matches_row(:entry, entry)
+      [checklist, custom, tail] = stored(:entry, entry)
+      assert %{"_type" => "checklist", "items" => [%{"task" => "Proofread"}]} = checklist
+
+      items = checklist["items"] ++ [%{"task" => "Ship", "owner" => "Ada"}]
+      blocks = [Map.put(checklist, "items", items), custom, tail]
+      entry = CMS.update_entry!(entry, %{blocks: blocks}, as(admin, entry))
+
+      assert kinds(:entry, entry) == [:snapshot, :block_updated]
+      assert_log_matches_row(:entry, entry)
+    end
+
+    test "purged takes its events with it, and leaves another entry's" do
+      admin = user(:admin)
+      gone = create(:entry, admin, [heading("Gone")])
+      kept = create(:entry, admin, [heading("Kept")], tenant: gone.org_id)
+
+      CMS.destroy_entry!(gone, as(admin, gone))
+      assert kinds(:entry, gone) == [:snapshot]
+
+      [trashed] =
+        CMS.list_trashed_entries!(
+          authorize?: false,
+          tenant: gone.org_id,
+          query: [filter: [id: gone.id]]
+        )
+
+      CMS.purge_entry!(trashed, as(admin, gone))
+
+      assert events(:entry, gone) == []
+      assert kinds(:entry, kept) == [:snapshot]
     end
   end
 

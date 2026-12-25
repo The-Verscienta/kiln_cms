@@ -11,17 +11,19 @@ defmodule KilnCMS.CMS.Changes.DeleteBlockEvents do
   purge back. A soft delete does not run this: a restore brings the document
   back with its history.
 
-  A no-op for a content type the log does not record
-  (`KilnCMS.CMS.Changes.RecordBlockEvents.document_type/1`).
+  Every content tier, an entry included. The type is the resource's own, not
+  `KilnCMS.CMS.Changes.RecordBlockEvents.document_type/1`: that one answers
+  `nil` for a compiled type whose domain has left `:content_domains`, and
+  such a type may have recorded events while it was registered. A delete
+  appends nothing, so it needs no registry to agree.
   """
   use Ash.Resource.Change
 
-  alias KilnCMS.CMS.Changes.RecordBlockEvents
   alias KilnCMS.History
 
   @impl true
   def change(changeset, _opts, _context) do
-    case RecordBlockEvents.document_type(changeset.resource) do
+    case own_type(changeset.resource) do
       nil ->
         changeset
 
@@ -30,6 +32,14 @@ defmodule KilnCMS.CMS.Changes.DeleteBlockEvents do
           :ok = History.purge_document(type, record.id, org_id: record.org_id)
           {:ok, record}
         end)
+    end
+  end
+
+  defp own_type(resource) do
+    cond do
+      function_exported?(resource, :__kiln_dynamic_entry__, 0) -> :entry
+      function_exported?(resource, :__kiln_content_type__, 0) -> resource.__kiln_content_type__()
+      true -> nil
     end
   end
 end

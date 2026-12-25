@@ -83,6 +83,70 @@ defmodule KilnCMS.History.StrictTenancyTest do
     assert [] = History.events_for!(:page, page.id, actor: History.system(), tenant: org_id)
   end
 
+  test "an entry's saves are recorded, replayed, pruned and purged under its own org" do
+    org_id = org("history-strict-entry").id
+
+    admin =
+      Ash.Seed.seed!(KilnCMS.Accounts.User, %{
+        email: "history-strict-entry-#{System.unique_integer([:positive])}@example.com",
+        hashed_password: Bcrypt.hash_pwd_salt("password123456"),
+        confirmed_at: DateTime.utc_now(),
+        role: :admin
+      })
+
+    opts = [actor: admin, tenant: org_id]
+    heading = %{"_type" => "heading", "text" => "One", "level" => 2}
+
+    definition =
+      KilnCMS.CMS.create_type_definition!(
+        %{name: "strict_gadget_#{System.unique_integer([:positive])}", label: "Gadget"},
+        opts
+      )
+
+    entry =
+      KilnCMS.CMS.ContentTypes.create!(
+        definition.name,
+        %{
+          title: "Strict",
+          slug: "history-strict-#{System.unique_integer([:positive])}",
+          blocks: [heading]
+        },
+        opts
+      )
+
+    assert entry.org_id == org_id
+
+    events = fn ->
+      History.events_for!(:entry, entry.id, actor: History.system(), tenant: org_id)
+    end
+
+    [one] = History.replay(:entry, entry.id, org_id: org_id)
+    entry = KilnCMS.CMS.update_entry!(entry, %{blocks: [Map.put(one, "text", "Two")]}, opts)
+
+    assert [%{"text" => "Two"}] = History.replay(:entry, entry.id, org_id: org_id)
+    assert [:snapshot, :block_updated] = Enum.map(events.(), & &1.kind)
+
+    # A document that predates the log: its first save reads no events, under
+    # its org, and baselines.
+    assert :ok = History.purge_document(:entry, entry.id, org_id: org_id)
+    assert [] = events.()
+    [two] = KilnCMS.CMS.TypedBlocks.canonical(entry.blocks)
+    entry = KilnCMS.CMS.update_entry!(entry, %{blocks: [Map.put(two, "text", "Three")]}, opts)
+    assert [:snapshot, :block_updated] = Enum.map(events.(), & &1.kind)
+    assert [%{"text" => "Two"}] = History.replay(:entry, entry.id, org_id: org_id, upto_seq: 1)
+    assert [%{"text" => "Three"}] = History.replay(:entry, entry.id, org_id: org_id)
+
+    assert {:ok, 0} = History.prune(org_id: org_id)
+
+    KilnCMS.CMS.destroy_entry!(entry, opts)
+
+    [trashed] =
+      KilnCMS.CMS.list_trashed_entries!(Keyword.put(opts, :query, filter: [id: entry.id]))
+
+    KilnCMS.CMS.purge_entry!(trashed, opts)
+    assert [] = events.()
+  end
+
   test "the retention prune runs org by org, under each document's own org" do
     org_id = org("history-strict-prune").id
     other_id = org("history-strict-prune-other").id

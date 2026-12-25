@@ -1099,8 +1099,9 @@ KilnCMS keeps two overlapping history substrates, both of which can reference a
 user:
 
 - **`document_events`** — append-only block-level events powering fine-grained
-  history and time-travel. Every save that changes the live blocks of a page
-  or post appends what changed: a snapshot of the block list, or one event per
+  history and time-travel. Every save that changes the live blocks of a
+  document (a page, a post, a generated content type, an entry of an
+  admin-defined type) appends what changed: a snapshot of the block list, or one event per
   block added, removed, updated or moved. The payloads are block content,
   drafts included, so only the organization's admins read them. Each event
   carries `actor_id`, the user who made the save (the owner, for a save

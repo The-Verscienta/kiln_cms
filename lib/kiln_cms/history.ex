@@ -4,11 +4,16 @@ defmodule KilnCMS.History do
 
   `record/5` appends a block-level event; `replay/3` folds events into the block
   tree at a point in time (full history / time-travel); `preview_at/3` renders a
-  past state for a read-only time-travel preview.
+  past state for a read-only time-travel preview; `changes/3` lists a
+  document's recent saves (`KilnCMS.History.Changes`), which the content
+  editor's History panel shows.
 
-  A save of a page or post records what it changed through `latest/3` and
-  `record_batch/4` (`KilnCMS.CMS.Changes.RecordBlockEvents`), in the save's own
-  transaction, and `purge_document/3` deletes a hard-deleted document's events.
+  A save of a document on any content tier (a page, a post, a generated type,
+  an entry of an admin-defined type) records what it changed through
+  `latest/3` and `record_batch/4` (`KilnCMS.CMS.Changes.RecordBlockEvents`), in
+  the save's own transaction, and `purge_document/3` deletes a hard-deleted
+  document's events. A `document_type` is a compiled type's atom, or `:entry`
+  for every entry.
   `prune/1` deletes what a document's newest snapshot older than
   `retention_days/0` has superseded (`KilnCMS.History.PruneWorker`, daily).
   Blocks are stored and compared in one form,
@@ -55,6 +60,7 @@ defmodule KilnCMS.History do
   alias KilnCMS.Blocks
   alias KilnCMS.CMS.TypedBlocks
   alias KilnCMS.ErrorSummary
+  alias KilnCMS.History.Changes
   alias KilnCMS.History.DocumentEvent
 
   # See `with_actor/2`.
@@ -232,6 +238,44 @@ defmodule KilnCMS.History do
     end
   end
 
+  # Saves the Changes list shows, and the events read to find them. A batch
+  # is at most `RecordBlockEvents.snapshot_every/0` events and a baseline, so
+  # the second covers the first with room to spare.
+  @changes_limit 30
+  @changes_event_limit 1_500
+
+  @doc """
+  A document's recent saves, newest first, as `KilnCMS.History.Changes` groups
+  its events: who saved, when, and how many blocks each save added, removed,
+  edited or moved. `replay/3` with a save's `seq` as `:upto_seq` answers the
+  blocks as that save left them. `opts` takes `:org_id`, the document's site,
+  and `:limit` (default #{@changes_limit}).
+
+  Runs as `system/0`, for any document it is given: **the caller decides who
+  may ask**. The content editor asks for the record it has already read as
+  the signed-in user, and only when that user may read the record's version
+  history, which holds the same bodies.
+
+  No payload is read: a snapshot's is the whole document. Fails closed, like
+  every read here.
+  """
+  @spec changes(atom(), term(), keyword()) :: Changes.t()
+  def changes(document_type, document_id, opts \\ []) do
+    events =
+      document_type
+      |> for_document(document_id, opts[:org_id])
+      |> Ash.Query.sort([seq: :desc], prepend?: true)
+      |> Ash.Query.limit(@changes_event_limit)
+      |> Ash.Query.select([:seq, :kind, :actor_id, :inserted_at])
+      |> Ash.Query.load(:head)
+      |> Ash.read!(authorize_with: :error)
+
+    Changes.list(events,
+      limit: Keyword.get(opts, :limit, @changes_limit),
+      complete?: length(events) < @changes_event_limit
+    )
+  end
+
   @doc """
   Append `events` (`{kind, payload}` pairs) with consecutive sequence numbers
   after `:after_seq`, the `seq` `latest/3` answered (0 for a document with no
@@ -337,7 +381,7 @@ defmodule KilnCMS.History do
 
   Options:
 
-    * `:org_id` - prune one org (default: every org).
+    * `:org_id` - prune one org, or a list of them (default: every org).
     * `:retention_days` - the window, in place of `retention_days/0`. `0`
       keeps forever and deletes nothing.
     * `:older_than` - an explicit `DateTime` cutoff instead.
@@ -363,7 +407,9 @@ defmodule KilnCMS.History do
         {:ok, 0}
 
       cutoff ->
-        org_ids = if org_id = opts[:org_id], do: [org_id], else: KilnCMS.Accounts.list_org_ids()
+        org_ids =
+          if org_id = opts[:org_id], do: List.wrap(org_id), else: KilnCMS.Accounts.list_org_ids()
+
         chunk = Keyword.get(opts, :chunk_size, @prune_chunk)
 
         {deleted, failed} =
@@ -426,7 +472,11 @@ defmodule KilnCMS.History do
   defp newest_old_snapshots(org_id, cutoff, chunk) do
     DocumentEvent
     |> Ash.Query.for_read(:old_snapshots, %{before: cutoff}, actor: system(), tenant: org_id)
-    |> Ash.Query.select([:document_type, :document_id, :seq])
+    # The type by its stored name, never the atom attribute: one row of a
+    # content type the project no longer compiles would fail to load and stop
+    # the whole org's prune.
+    |> Ash.Query.select([:document_id, :seq])
+    |> Ash.Query.load(:document_type_name)
     # In the order of the partial index on snapshots, so each page is a range
     # of it; sorted by id, the planner walks the primary key across every org.
     |> Ash.Query.sort(inserted_at: :asc)
@@ -434,7 +484,7 @@ defmodule KilnCMS.History do
     |> Enum.reduce(%{}, fn event, newest ->
       Map.update(
         newest,
-        {event.document_type, event.document_id},
+        {event.document_type_name, event.document_id},
         event.seq,
         &Kernel.max(&1, event.seq)
       )

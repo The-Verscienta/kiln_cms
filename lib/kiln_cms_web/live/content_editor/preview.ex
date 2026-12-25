@@ -403,6 +403,23 @@ defmodule KilnCMSWeb.ContentEditor.Preview do
     |> Enum.map(fn {block, html} -> {Map.get(block, :id), Phoenix.HTML.raw(html)} end)
   end
 
+  @doc """
+  The Preview panel's render of a block list the event log replayed
+  (`KilnCMS.History.replay/3`, canonical maps): one `{block_id, safe_html}`
+  per block, through the same serializers and the same rich-text sanitizer as
+  the live preview. Stored blocks were sanitized when they were saved; an
+  event may predate a rule the sanitizer has gained since.
+
+  A fragment block renders nothing here. The live preview inlines what its
+  target holds now, which is not what a past state of this document held.
+  """
+  def past_state_html(blocks) when is_list(blocks) do
+    blocks
+    |> Enum.map(&sanitize_preview_block/1)
+    |> KilnCMS.CMS.TypedBlocks.to_typed()
+    |> preview_html()
+  end
+
   # `AshPhoenix.Form.params/1` plus a guaranteed `"blocks"` list. Params only
   # carry *touched* nested forms, so a freshly loaded record (no `phx-change`
   # yet) has no `"blocks"` key (or a nil one). Injecting children or a rich body into that

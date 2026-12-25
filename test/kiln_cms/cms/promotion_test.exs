@@ -134,6 +134,77 @@ defmodule KilnCMS.CMS.PromotionTest do
            )
   end
 
+  test "promote!/2 re-files the moved entries' block events under the compiled type" do
+    actor = admin()
+    definition = define_type!(actor)
+    bystander = define_type!(actor)
+    heading = fn text -> %{"_type" => "heading", "text" => text, "level" => 2} end
+
+    events =
+      &KilnCMS.History.events_for!(&1, &2.id,
+        actor: KilnCMS.History.system(),
+        tenant: definition.org_id
+      )
+
+    entry =
+      ContentTypes.create!(
+        definition.name,
+        %{title: "Logged", slug: slug(), blocks: [heading.("One")]},
+        actor: actor
+      )
+
+    [one] = KilnCMS.History.replay(:entry, entry.id)
+    {:ok, entry} = CMS.update_entry(entry, %{blocks: [one, heading.("Two")]}, actor: actor)
+    before = KilnCMS.History.replay(:entry, entry.id)
+    assert [%{kind: :snapshot}, %{kind: :block_added}] = events.(:entry, entry)
+
+    unrelated =
+      ContentTypes.create!(
+        bystander.name,
+        %{title: "Stays", slug: slug(), blocks: [heading.("Mine")]},
+        actor: actor
+      )
+
+    # Another site's event that names the same id is not this promotion's.
+    other_org = KilnCMS.OrgFixtures.org("promotion-events-other")
+
+    Ash.Seed.seed!(KilnCMS.History.DocumentEvent, %{
+      org_id: other_org.id,
+      document_type: :entry,
+      document_id: entry.id,
+      seq: 1,
+      kind: :snapshot,
+      payload: %{"blocks" => []}
+    })
+
+    assert {:ok, %{entries: 1}} = Promotion.promote!(definition.name, into: :page)
+
+    assert [%{document_type: :entry}] =
+             KilnCMS.History.events_for!(:entry, entry.id,
+               actor: KilnCMS.History.system(),
+               tenant: other_org.id
+             )
+
+    # The same events, under the type the document is now saved and purged as.
+    assert events.(:entry, entry) == []
+    assert [%{kind: :snapshot, seq: 1}, %{kind: :block_added, seq: 2}] = events.(:page, entry)
+    assert KilnCMS.History.replay(:page, entry.id) == before
+
+    # An entry that did not move keeps its log where it was.
+    assert [%{kind: :snapshot}] = events.(:entry, unrelated)
+    assert events.(:page, unrelated) == []
+
+    # The log is at the moved row: its next save is a diff, not a new baseline.
+    page = CMS.get_page!(entry.id, actor: actor)
+    [one, _two] = before
+    CMS.update_page!(page, %{blocks: [one]}, actor: actor)
+
+    assert [%{kind: :snapshot}, %{kind: :block_added}, %{kind: :block_removed, seq: 3}] =
+             events.(:page, entry)
+
+    assert KilnCMS.History.replay(:page, entry.id) == [one]
+  end
+
   test "promote! demands a compiled target and guides toward the generator" do
     actor = admin()
     definition = define_type!(actor)
