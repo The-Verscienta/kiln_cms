@@ -434,7 +434,7 @@ defmodule KilnCMSWeb.FormUploadTest do
           "cv" => %{"path" => "/etc/passwd", "filename" => "x.pdf"}
         })
 
-      assert %{"errors" => %{"cv" => "must be a file"}} = json_response(conn, 422)
+      assert %{"errors" => %{"cv" => "can't be sent through the API"}} = json_response(conn, 422)
       refute_received {:scanned, _path}
       assert file_rows() == []
     end

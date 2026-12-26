@@ -1590,8 +1590,8 @@ just after they came back. The submission decides each time.
   The status is `422`. Send the visitor to the form's own page instead
   ([Share a form at its own address](#share-a-form-at-its-own-address)).
 - A form with an **optional** file field is taken without it. Anything sent
-  under the field's name is refused on that field: `can't be sent through
-  the API` for a file in a multipart body, `must be a file` for text.
+  under the field's name (a file in a multipart body, text, a list, a map)
+  is refused on that field with `can't be sent through the API`.
 - While the form can't take files
   ([When the site cannot take files](#when-the-site-cannot-take-files),
   which includes a form with no human check), a form with a required file
@@ -2803,8 +2803,7 @@ language. The JSON endpoint keeps returning the short English fragments as its
 
 A file field's messages are under
 [What visitors see on a form with a file field](#what-visitors-see-on-a-form-with-a-file-field). The JSON endpoint takes no file,
-so of those it returns only `can't be sent through the API` and
-`must be a file`
+so of those it returns only `can't be sent through the API`
 ([File fields over the API](#file-fields-over-the-api)).
 
 The number keeps the server's form (`0.5`, never `0,5`) in every language,

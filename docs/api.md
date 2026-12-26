@@ -2544,7 +2544,7 @@ is open by its schedule answers `422`, whatever was sent:
 A form whose file fields are all optional is taken without them. A value
 sent under such a field's name is refused on that field, so nobody believes
 a file arrived: `{"ok": false, "errors": {"cv": "can't be sent through the
-API"}}` for a file in a multipart body, and `"must be a file"` for text.
+API"}}`, whether it was a file in a multipart body, text, a list or a map.
 While the form can't take files at all (its site can't, or the form is not
 held to a human check), the schema of a form with a required
 file field reads `"accepting": false`; a submission to it answers the same
