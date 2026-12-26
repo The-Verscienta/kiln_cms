@@ -2523,6 +2523,11 @@ msgstr ""
 msgid "A field's type is being changed. Wait until that is done, then try again."
 msgstr ""
 
+#: lib/kiln_cms_web/components/block_components.ex
+#, elixir-autogen, elixir-format
+msgid "A file can't be sent this way. Use the form on its own page."
+msgstr ""
+
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
 msgid "A fixed value"
