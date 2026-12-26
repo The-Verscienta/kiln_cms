@@ -5342,7 +5342,9 @@ the password in the clear.
 - the server's host key fingerprint, to compare with what Kiln reads. On
   the server, run `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` (or
   the `.pub` of the key type the server uses). It prints
-  `256 SHA256:… root@host (ED25519)`.
+  `256 SHA256:… root@host (ED25519)`. The server needs an Ed25519, ECDSA or RSA
+  key. Kiln can't use OpenSSH's post-quantum host keys (`ssh-mldsa44-ed25519`)
+  yet, so if you add one, keep the older key beside it.
 
 **Steps:**
 
@@ -5696,7 +5698,7 @@ On **Check host key**, a Test or a backup:
 | "the server's host key changed (offered …, trusted …); …" | See [When the server's host key changes](#when-the-servers-host-key-changes). |
 | "the server no longer offers its trusted … host key, or no algorithm Kiln accepts (Kiln refuses SHA-1); …" | Check and trust its key again. If that fails too, update the server's SSH configuration. |
 | "the server refused the username and credentials" | Check the username and re-enter the password or key on **Edit**. The server's own message is never shown. |
-| "the server offers no host key or algorithm Kiln accepts (Kiln refuses SHA-1)" (on **Check host key**) | A very old server, or a host key type Kiln doesn't trust (DSA). Update its SSH configuration. |
+| "the server offers no host key or algorithm Kiln accepts (Kiln refuses SHA-1)" (on **Check host key**) | A very old server, or a server with only host key types Kiln doesn't trust (DSA, or a post-quantum one such as `ssh-mldsa44-ed25519`). Update its SSH configuration, or give it an Ed25519 host key as well. |
 | "couldn't connect to the server (connection refused)", "(timed out)", "(unreachable)" | Retried three times within the step; check the host, the port and the firewall. |
 | "the server didn't open an SFTP session (is the SFTP subsystem on?)" | Enable the `sftp` subsystem in the server's `sshd_config`. |
 | "…: permission denied on the server", "…: the server is out of space or over its quota", "creating the path: the server refused (SFTP failure)" | The account can't write there, or the disk is full. These fail the destination at once. |
