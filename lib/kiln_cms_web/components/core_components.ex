@@ -523,6 +523,13 @@ defmodule KilnCMSWeb.CoreComponents do
   attr :id, :string, required: true, doc: "id of the dialog panel; `-title` labels it"
   attr :on_close, :string, required: true, doc: "event pushed by Escape, the scrim and the ✕"
   attr :variant, :atom, default: :dialog, values: [:dialog, :drawer, :compact]
+
+  attr :wrap_title, :boolean,
+    default: false,
+    doc:
+      "wrap a long title onto further lines instead of cutting it with an ellipsis; " <>
+        "for a title whose end is the part that tells it apart (a time, an id)"
+
   attr :rest, :global
 
   slot :title, required: true
@@ -551,7 +558,12 @@ defmodule KilnCMSWeb.CoreComponents do
       >
         <div class="flex items-start justify-between gap-4 border-b border-base-content/10 p-4">
           <div class="min-w-0">
-            <h2 id={"#{@id}-title"} class="truncate text-lg font-medium">{render_slot(@title)}</h2>
+            <h2
+              id={"#{@id}-title"}
+              class={[if(@wrap_title, do: "break-words", else: "truncate"), "text-lg font-medium"]}
+            >
+              {render_slot(@title)}
+            </h2>
             <div :if={@subtitle != []} class="mt-1 text-sm text-base-content/70">
               {render_slot(@subtitle)}
             </div>

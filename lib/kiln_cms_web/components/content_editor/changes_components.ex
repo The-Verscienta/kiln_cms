@@ -79,7 +79,9 @@ defmodule KilnCMSWeb.ContentEditor.ChangesComponents do
 
   def change_preview(assigns) do
     ~H"""
-    <.modal id="change-preview-dialog" on_close="close_change_preview">
+    <%!-- The title ends in the save's time, the part that names it: wrapped,
+         not cut, where a phone's width or a longer translation runs out. --%>
+    <.modal id="change-preview-dialog" on_close="close_change_preview" wrap_title>
       <:title>{gettext("Blocks as of %{time}", time: timestamp(@preview.at))}</:title>
       <:subtitle>
         <%!-- No wrap, and the sentence in its own box: as a bare text node
