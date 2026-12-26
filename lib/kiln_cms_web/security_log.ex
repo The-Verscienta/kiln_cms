@@ -278,6 +278,9 @@ defmodule KilnCMSWeb.SecurityLog do
   def type_label(:updater_credential_network_refused),
     do: gettext("Updater credential refused outside its networks")
 
+  def type_label(:provenance_key_rotated), do: gettext("Provenance signing key rotated")
+  def type_label(:provenance_key_forgotten), do: gettext("Retired provenance signing key deleted")
+
   def type_label(:api_key_reuse_detected), do: gettext("Rotated API key used again")
   def type_label(:ip_block_refused), do: gettext("Blocked address refused")
   def type_label(:api_key_rate_limited), do: gettext("API key hit a rate limit")
@@ -596,9 +599,11 @@ defmodule KilnCMSWeb.SecurityLog do
   def metadata_key_label("method"), do: gettext("Method")
   def metadata_key_label("minutes"), do: gettext("Minutes")
   def metadata_key_label("name"), do: gettext("Name")
+  def metadata_key_label("new_key_id"), do: gettext("New key ID")
   def metadata_key_label("node"), do: gettext("Node")
   def metadata_key_label("offered_fingerprint"), do: gettext("Offered fingerprint")
   def metadata_key_label("ok"), do: gettext("Succeeded")
+  def metadata_key_label("old_key_id"), do: gettext("Previous key ID")
   def metadata_key_label("operation"), do: gettext("Operation")
   def metadata_key_label("outcome"), do: gettext("Outcome")
   def metadata_key_label("passkeys"), do: gettext("Passkeys")

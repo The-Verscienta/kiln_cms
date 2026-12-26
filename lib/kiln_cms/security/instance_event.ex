@@ -126,7 +126,13 @@ defmodule KilnCMS.Security.InstanceEvent do
     # A live credential was presented from outside its own networks
     # (`KilnCMS.Security.UpdaterAuth`). No actor. At most once per credential
     # per alert window on each node.
-    :updater_credential_network_refused
+    :updater_credential_network_refused,
+    # A platform admin, or the operator on the server (no actor, `via:
+    # "release"`), replaced the stored ML-DSA-65 provenance key, or deleted a
+    # retired one that no secret opens (#3829). The target is the new key's
+    # row, or the deleted one (`KilnCMS.Provenance.SigningKey`).
+    :provenance_key_rotated,
+    :provenance_key_forgotten
   ]
 
   @metadata_keys %{
@@ -190,7 +196,10 @@ defmodule KilnCMS.Security.InstanceEvent do
     # `cidrs`: how many networks the credential is bound to, never which.
     updater_credential_minted: ~w(name cidrs),
     updater_credential_revoked: ~w(name),
-    updater_credential_network_refused: ~w(name)
+    updater_credential_network_refused: ~w(name),
+    # Key ids, which are public.
+    provenance_key_rotated: ~w(old_key_id new_key_id via),
+    provenance_key_forgotten: ~w(key_id via)
   }
 
   # Alerts: `backup_destination_host_key_mismatch` and

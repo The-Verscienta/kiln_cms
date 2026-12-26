@@ -321,7 +321,7 @@ this is the one signature surface worth moving before a quantum computer exists.
 - **Generation:** a key at `/setup`, and one for existing installs through a
   background job about ten minutes after boot. A key of the operator's own can be
   mounted with `KILN_PROVENANCE_ML_DSA_KEY_FILE`, and is then the only one that
-  signs. A key that exists is never replaced.
+  signs. A key that exists is never replaced by itself.
 - **Signing:** `signed_with` and the ML-DSA signature on each fire
   (`KilnCMS.Provenance.MlDsaKey`). The stored private half has to derive the
   sealed public key. With no usable key the manifest has RSA alone and says so.
@@ -331,7 +331,7 @@ this is the one signature surface worth moving before a quantum computer exists.
   and `both_signed` in the coverage count, which says when it is safe to turn on.
   `required_signatures` on `/api/provenance/public-key` tells outside verifiers.
 
-*Left:* **rotation** (3.3) for the generated ML-DSA key.
+*Built (#3829, third part):* rotating the generated ML-DSA key. See 3.3.
 
 *Settled:* when RSA alone stops being enough. It does when the operator says so,
 after a full re-fire, and not by a date or by itself. See question 5 under
@@ -341,6 +341,20 @@ version signatures stay RSA only, whatever the setting.
 **3.3 Key rotation and revocation for provenance keys.** A `kid` on every
 signature, a published key history, and a "retire" that keeps old public keys
 verifiable.
+
+*Built.* Key ids, the published lists and revocation came before this plan. The
+generated ML-DSA-65 key can now be replaced
+([provenance.md](../provenance.md#rotate-the-generated-ml-dsa-65-key)):
+
+- **Rotate** makes a new key, retires the old one and erases its private half, in
+  one transaction with its entry in the instance security log. From the console's
+  Content signing page, or from a shell on the server.
+- **Retired keys keep verifying.** Rotating revokes nothing and never vouches again
+  for a row that failed its check.
+- **Forget** deletes a retired key that no configured secret opens, and no other.
+
+The generated RSA key still has no rotate action: history anchors and version
+signatures rest on it, and they can't be signed again. Mounting a key takes its place.
 
 **3.4 SFTP host keys.** Accept new host-key types when OTP adds them. Nothing
 to build until then; host-key pinning only needs to resist a live attacker.

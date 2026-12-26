@@ -103,7 +103,7 @@ defmodule KilnCMSWeb.OverviewProvenanceWarningTest do
     assert has_element?(
              view,
              "#overview-provenance-undecryptable",
-             "KILN_PROVENANCE_RETIRED_KEY_FILES"
+             "re-fire existing content"
            )
 
     assert has_element?(view, "#overview-provenance-undecryptable", "PREVIOUS_SECRET_KEY_BASE")
@@ -206,11 +206,11 @@ defmodule KilnCMSWeb.OverviewProvenanceWarningTest do
 
       for {cause, advice} <- [
             {fn -> :ok end, "ten minutes after it starts"},
-            {fn -> store!(public_only()) end, "Mount a new one"},
+            {fn -> store!(public_only()) end, "then rotate the key"},
             {fn ->
                KilnCMS.Repo.delete_all(KilnCMS.Provenance.SigningKey)
                store!(public_only(), %{sealed_public_key: "whatever"})
-             end, "PREVIOUS_SECRET_KEY_BASE"},
+             end, "If it is lost, rotate the key"},
             {fn -> ml_dsa_supported!(false) end, "Erlang/OTP 29.2"},
             {fn ->
                ml_dsa_supported!(true)
@@ -221,7 +221,26 @@ defmodule KilnCMSWeb.OverviewProvenanceWarningTest do
         {:ok, view, _html} = live(conn, ~p"/editor/overview")
         assert has_element?(view, @strip, advice)
         assert has_element?(view, @strip, "KILN_PROVENANCE_REQUIRE_BOTH_SIGNATURES")
+        assert has_element?(view, "#{@strip} a[href='/editor/content-signing']")
         refute has_element?(view, "#overview-provenance-warning")
+      end
+    end
+
+    @tag :ml_dsa
+    test "offers rotation for a revoked stored key, and not for a mounted one", %{conn: conn} do
+      conn = log_in(conn, :admin)
+      {:ok, key} = KilnCMS.Keys.Signing.generate(:mldsa65)
+      %{key_id: id} = store_pair!(key)
+      configure_keys!(revoked_key_ids: [id])
+      {:ok, view, _html} = live(conn, ~p"/editor/overview")
+      assert has_element?(view, @strip, "Rotate it")
+
+      # The same revoked key, mounted, and then a file that isn't one.
+      for pem <- [KilnCMS.Keys.Signing.private_to_pem(key), "not a key"] do
+        mount_ml_dsa!(pem)
+        {:ok, view, _html} = live(conn, ~p"/editor/overview")
+        assert has_element?(view, @strip, "Mount a new one")
+        refute has_element?(view, @strip, "otate")
       end
     end
 

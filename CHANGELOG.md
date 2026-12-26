@@ -195,6 +195,9 @@ Every summary line below that was shortened links to its own entry there.
 - **A form can take a file: the new File upload field.**
   One file per field on Kiln's HTML forms, taken only after a passed human check, then scanned, cleaned and kept private. Site admins download it from the Entries tab.
   ([#2263](https://github.com/The-Verscienta/kiln_cms/issues/2263) · [long form](docs/changelog/unreleased.md#form-file-field))
+- **A platform admin can rotate the ML-DSA-65 key Kiln generated, at Configure → Outbound → Content signing or from a shell, and what the old key signed keeps verifying.**
+  Save the new public key outside the database. Rotating doesn't revoke: if the key leaked, also list its id in `KILN_PROVENANCE_REVOKED_KEY_IDS`. No migration.
+  ([#3829](https://github.com/The-Verscienta/kiln_cms/issues/3829) · [long form](docs/changelog/unreleased.md#ml-dsa-key-rotation))
 
 ### Changed
 

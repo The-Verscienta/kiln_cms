@@ -2096,12 +2096,16 @@ jobs:
             test/kiln_cms/provenance/generate_ml_dsa_key_worker_test.exs \
             test/kiln_cms/provenance/manifest_signing_test.exs \
             test/kiln_cms/provenance/ml_dsa_key_test.exs \
+            test/kiln_cms/provenance/rotate_signing_key_race_test.exs \
+            test/kiln_cms/provenance/rotate_signing_key_test.exs \
             test/kiln_cms/provenance/signing_key_test.exs \
             test/kiln_cms/provenance/verdict_test.exs \
+            test/kiln_cms/release_provenance_keys_test.exs \
             test/kiln_cms/security/posture/checks/post_quantum_test.exs \
             test/kiln_cms/staging/scrub_provenance_test.exs \
             test/kiln_cms/accounts/operator_sso \
             test/kiln_cms_web/controllers/provenance_controller_test.exs \
+            test/kiln_cms_web/live/content_signing_live_test.exs \
             test/kiln_cms_web/live/overview_provenance_warning_test.exs \
             test/kiln_cms_web/operator_sso_ml_dsa_test.exs
 
