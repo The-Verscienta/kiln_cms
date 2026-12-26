@@ -808,6 +808,13 @@ defmodule KilnCMS.Backups.Destination.SftpTest do
     # What the server was asked about the base's folders: `{stats, listings
     # of the folder that holds the one spelled otherwise}`. A listing of a
     # backup folder itself is the call's work, not a lookup.
+    #
+    # The stats are those that reach the server's file handler. OTP's SFTP
+    # server looks a path up on its own file system first and answers a
+    # missing one itself, so a stat of a spelling that is not there is
+    # counted on macOS (APFS finds the folder by either composition, and the
+    # handler then refuses it) and not on Linux. No test may assert an
+    # absolute number that includes one.
     defp lookups do
       {length(stats()), Enum.count(listed(), &String.ends_with?(&1, "/volume1"))}
     end
@@ -844,10 +851,11 @@ defmodule KilnCMS.Backups.Destination.SftpTest do
     } do
       {config, volume, nfd, names} = nfd_base!(server, tmp, 4)
 
-      # What one call costs without a pass: every folder of the base looked
+      # What one call costs without a pass: the folders of the base looked
       # at, and the parent of the one spelled otherwise listed.
       assert :ok = Sftp.delete(config, %{subdir: "db", name: "kiln-db-none.dump"})
-      assert {3, 1} = one_call = lookups()
+      assert {stats, 1} = one_call = lookups()
+      assert stats > 0
 
       pass = Pass.new()
       assert {:ok, listing} = Sftp.list(config, pass: pass)
@@ -899,9 +907,17 @@ defmodule KilnCMS.Backups.Destination.SftpTest do
 
       respell!(volume, nfd, @nfc)
 
-      # One look at the remembered base, then one resolution.
+      # What one resolution costs now, by a call without a pass.
+      assert :ok = Sftp.delete(config, %{subdir: "db", name: "kiln-db-none.dump"})
+      assert {resolution, 0} = lookups()
+      assert resolution > 0
+
+      # One look at the remembered base, then one resolution. The look is at
+      # a folder that is gone, so it is counted only where the server's file
+      # system finds it under the other spelling (see `lookups/0`).
       assert :ok = Sftp.delete(config, %{subdir: "db", name: second}, pass: pass)
-      assert {4, 0} = lookups()
+      assert {asked, 0} = lookups()
+      assert asked in [resolution, resolution + 1]
       assert File.ls!(Path.join([volume, @nfc, "kiln", "db"])) == [third]
 
       # The new spelling is the one remembered now.
