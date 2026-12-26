@@ -2112,8 +2112,11 @@ defmodule KilnCMS.Backups.DestinationRetentionTest do
       [one, _newest] = seed_accented(db, config.key, 1)
       _seeding = base_lookups(server)
 
+      # Not an absolute number: a stat of a spelling that is not there
+      # reaches the test server's counter on macOS and not on Linux.
       assert {:ok, %{units: 1, stopped: nil}} = prune(dir, config)
-      assert {3, 1} = for_one = base_lookups(server)
+      assert {stats, 1} = for_one = base_lookups(server)
+      assert stats > 0
       refute File.exists?(Path.join(db, "kiln-db-#{one}.dump"))
 
       # Six more old units (the last pass's newest is now one of them).
