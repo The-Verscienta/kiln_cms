@@ -783,6 +783,10 @@ defmodule KilnCMSWeb.Router do
       # site (a canceled backup). Platform admins only: the page refuses anyone
       # else at mount, and `Security.InstanceEvent`'s policy decides every row.
       live "/editor/instance-security-log", InstanceSecurityLogLive, :index
+      # The keys that sign published content, and rotating the ML-DSA-65 one
+      # (#3829). Platform admins only: the page refuses anyone else at mount and
+      # on each event, and `Provenance.SigningKey`'s policies decide the writes.
+      live "/editor/content-signing", ContentSigningLive, :index
       # Which security events alert the site's admins, and how (#2245).
       # Admin-only by the tier gate AND the `CMS.SiteSecurityAlerts` policy.
       live "/editor/security-alerts", SecurityAlertsLive, :index

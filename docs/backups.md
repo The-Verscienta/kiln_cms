@@ -10083,6 +10083,9 @@ subscribers whose audiences come from a membership tier, keep their
 passwords and passkeys. Plugin and overlay tables are not touched
 either: review any credentials they store
 ([Approve the held accounts before reopening](#approve-the-held-accounts-before-reopening)).
+The keys that sign published content come back as they were too. If you rotated the
+ML-DSA-65 one since the backup, the old key is active again and the new one is gone:
+follow [After you restore an older database](provenance.md#after-you-restore-an-older-database).
 
 Every connection the script makes uses `--no-password`: a password that the
 URL, `PGPASSWORD` or `~/.pgpass` doesn't supply is an error before anything

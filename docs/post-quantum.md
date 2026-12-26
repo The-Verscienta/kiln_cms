@@ -151,7 +151,9 @@ A [provenance manifest](provenance.md) says who published a page and what it sai
 and is meant to be checked for years. A later quantum computer could undermine that
 by forging one for content you never published. Each manifest therefore has an ML-DSA-65 signature beside its RSA one,
 from a key Kiln generates or
-[one you mount](provenance.md#mount-an-ml-dsa-65-key-of-your-own).
+[one you mount](provenance.md#mount-an-ml-dsa-65-key-of-your-own). A platform admin
+can [rotate the generated one](provenance.md#rotate-the-generated-ml-dsa-65-key), and
+what the old key signed keeps verifying.
 
 The second signature counts for little until you ask for it, because older content
 has RSA alone. Once everything has been fired again,

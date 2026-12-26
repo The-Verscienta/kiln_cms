@@ -86,6 +86,19 @@ defmodule KilnCMSWeb.SecurityLogMetadataTest do
              "Yes"
   end
 
+  test "a provenance key rotation shows both key ids, and the server when it was done there" do
+    event = %{
+      type: :provenance_key_rotated,
+      metadata: %{"old_key_id" => "sha256:a", "new_key_id" => "sha256:b", "via" => "release"}
+    }
+
+    assert SecurityLog.metadata_items(event, :instance) == [
+             {"old_key_id", "Previous key ID", "sha256:a"},
+             {"new_key_id", "New key ID", "sha256:b"},
+             {"via", "Via", "the server"}
+           ]
+  end
+
   test "translates the values whose meaning depends on the type" do
     assert SecurityLog.metadata_value_label(:second_factor_policy_changed, "via", "console") ==
              "server console"

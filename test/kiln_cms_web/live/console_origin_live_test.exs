@@ -101,7 +101,8 @@ defmodule KilnCMSWeb.ConsoleOriginLiveTest do
     test "every platform-admin page shows the notice", %{conn: conn} do
       # /editor/mail last, for the reason above (#3146).
       for path <-
-            ~w(/editor/accounts /editor/api-keys /editor/billing /editor/system /editor/team
+            ~w(/editor/accounts /editor/api-keys /editor/billing /editor/content-signing
+               /editor/system /editor/team
                /editor/backups/schedules /editor/backups/settings /editor/backups/setup
                /editor/security-alerts /editor/mail) do
         {:ok, view, _html} = live(conn, path)

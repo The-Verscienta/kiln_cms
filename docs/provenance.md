@@ -216,7 +216,7 @@ fired**:
 
 | `reason` | Meaning | What to do |
 |---|---|---|
-| `unknown_key` | The manifest names a key this instance does not hold | Register the key's public half as retired ([Key rotation](#key-rotation)) |
+| `unknown_key` | The manifest names a key this instance does not hold, or holds in a database row it doesn't trust | Fire the document again. If the key was one you mounted, you can register its public half as retired instead ([Key rotation](#key-rotation)). Never register a key you can't vouch for ([how to tell](#register-a-public-half-from-the-database)) |
 | `revoked_key` | The manifest names a key the operator revoked | Re-fire the document to sign it with the current key ([Revoke a key you no longer trust](#revoke-a-key-you-no-longer-trust)) |
 | `signature_required` | Both signatures are required, and the manifest has no ML-DSA-65 one | Re-fire the document while there is an ML-DSA-65 key ([Require both signatures](#require-both-signatures)) |
 | `signature_not_checked` | Both signatures are required, and this server can't check ML-DSA-65 | Run it on OTP 29.2 with OpenSSL 3.5, as the official image does |
@@ -396,15 +396,16 @@ Ask a running node what state the key is in:
 /app/bin/kiln_cms rpc "IO.inspect(KilnCMS.Provenance.MlDsaKey.status())"
 ```
 
-`:available` means new manifests get both signatures. Anything else is a problem
-from this table:
+`:available` means the key can sign, so new manifests get both signatures as long as
+the RSA key works too. Anything else is a problem from this table. A platform admin
+sees the same in the console, under **Configure → Outbound → Content signing**.
 
 | Status | Meaning | What to do |
 |---|---|---|
 | `:missing` | No key has been made yet | Wait ten minutes after a restart, or run the job now (below) |
-| `:undecryptable` | `SECRET_KEY_BASE` doesn't open the stored key | If the secret was changed, set `PREVIOUS_SECRET_KEY_BASE` to the old one and run `mix kiln.vault.reencrypt`. If the old one is lost, mount a new key |
-| `:rejected` | The stored key's private half is missing, or its parts don't belong together. The row was changed outside Kiln | Find out what changed it, and mount a new key |
-| `{:revoked, id}` | The key that would sign is [revoked](#revoke-a-key-you-no-longer-trust) | Mount a new key |
+| `:undecryptable` | `SECRET_KEY_BASE` doesn't open the stored key | If the secret was changed, set `PREVIOUS_SECRET_KEY_BASE` to the old one and run `mix kiln.vault.reencrypt`. If the old one is lost, [rotate the key](#rotate-the-generated-ml-dsa-65-key) |
+| `:rejected` | The stored key's private half is missing, or its parts don't belong together. The row was changed outside Kiln | Find out what changed it, then [rotate the key](#rotate-the-generated-ml-dsa-65-key) |
+| `{:revoked, id}` | The key that would sign is [revoked](#revoke-a-key-you-no-longer-trust) | If Kiln generated it, [rotate it](#rotate-the-generated-ml-dsa-65-key). If you mounted it, mount another |
 | `{:unreadable, reason}` | `KILN_PROVENANCE_ML_DSA_KEY_FILE` names a file that can't be read or holds no usable ML-DSA-65 key | Correct the path or the file. The boot log says what is wrong with it |
 | `:unavailable` | The database couldn't be read just now | Ask again |
 | `:unsupported` | This server can't use ML-DSA-65 | Run Kiln on OTP 29.2 with OpenSSL 3.5, as the official image does |
@@ -419,17 +420,54 @@ the job by hand once every node is upgraded:
 It prints `:ok` when it is done or has nothing to do, so check the status again.
 `{:snooze, 30}` means there is no RSA key yet, or this node can't use ML-DSA-65.
 
-**Kiln never replaces a key that exists.** A generated key that can't sign stays
-where it is, and no other is made beside it. Mounting a new key is the way out.
-There is no rotate action for the generated key yet. A mounted key that can't be
-used isn't replaced by the generated one either: manifests get an RSA signature
-alone until you correct it.
+**Kiln never replaces a key by itself.** A generated key that can't sign stays
+where it is, and no other is made beside it. For a stored key, the way out is to
+[rotate it](#rotate-the-generated-ml-dsa-65-key). That works for one that can't be
+decrypted, was altered or is revoked. A mounted key that can't be used isn't replaced
+by the generated one either: manifests get an RSA signature alone until you correct it.
 
-If the stored key can't be decrypted, what it signed reads `unknown_key`, even
-though the RSA signature is valid. Re-fire that content, or register the key's
-public half, which is stored in the clear
-(`SELECT public_key_pem FROM provenance_signing_keys;`), in
-`KILN_PROVENANCE_RETIRED_KEY_FILES`.
+What a broken key signed is a separate question:
+
+- **Only the private half is lost or doesn't open.** The key can't sign, and what it
+  signed still verifies.
+- **The public half doesn't open with any `SECRET_KEY_BASE` you have set.** What the
+  key signed reads `unknown_key`, even though the RSA signature is valid. If you
+  still have the old secret, set it and re-encrypt, and the content verifies again.
+  If you don't, rotate the key and fire that content again.
+- **The row was changed outside Kiln.** What the key signed reads `unknown_key` if
+  the public half no longer passes its check. Rotate the key and fire that content
+  again.
+
+### Register a public half from the database
+
+The `public_key_pem` column holds the public half in the clear, for the ML-DSA-65
+keys (`provenance_signing_keys`) and for the generated RSA key
+(`provenance_settings`). Listing it in `KILN_PROVENANCE_RETIRED_KEY_FILES` tells Kiln
+to trust everything that key signed. Kiln can't check that for you, and anyone who
+can write to your database can put another key there. So prefer to fire the content
+again once there is a sound key (`mix kiln.refire_all`, or `KilnCMS.Firing.Sweep.run()`
+over `rpc`).
+
+- **Never register a key from a row that was changed outside Kiln.** The Content
+  signing page says so about an ML-DSA-65 key: "the key's row was changed outside
+  Kiln".
+- **If the row only doesn't open,** register the key only after you have checked its
+  id against a copy kept outside the database:
+
+  1. Save the column's value as `old.pub.pem`.
+  2. Work out its id:
+
+     ```bash
+     openssl pkey -pubin -in old.pub.pem -outform DER | openssl dgst -sha256
+     ```
+  3. Compare the 64 hex digits with the id in a copy from before the trouble: the
+     public half you saved after rotating, a saved answer of
+     `GET /api/provenance/public-key`, or a manifest that someone else kept. The
+     `key_id` column beside the key proves nothing.
+  4. Only if they are the same, put the file on every node, add its path to
+     `KILN_PROVENANCE_RETIRED_KEY_FILES` and restart.
+
+  With no such copy, don't register the key.
 
 ### How the verdict is reached
 
@@ -692,16 +730,211 @@ never "whatever is signing today". Rotating the signing key would otherwise
 blind everything signed before the rotation, which is the opposite of what an
 audit trail is for.
 
-**Moving off the generated key needs no step.** Mount a key of your own and
-it signs from then on; the key `/setup` generated stays in the database and
-`KeyRegistry` lists it as retired, so everything it signed keeps verifying.
-The generated key itself has no rotate action: replacing it in place would
-blind what it signed. If you no longer trust the generated key, mount a key
-of your own and revoke the generated one as well
+Which steps apply depends on the key:
+
+| Key | How to replace it |
+|---|---|
+| The ML-DSA-65 key Kiln generated | [Rotate it](#rotate-the-generated-ml-dsa-65-key) in the console or from a shell |
+| The RSA key `/setup` generated | [Mount a key of your own](#move-off-the-generated-rsa-key). It has no rotate action |
+| A key you mounted, of either kind | [Register its public half, then mount another](#rotate-a-key-you-mounted) |
+
+If the old key leaked, follow
+[Revoke a key you no longer trust](#revoke-a-key-you-no-longer-trust): replacing a key
+doesn't stop Kiln from trusting the old one.
+
+### Rotate the generated ML-DSA-65 key
+
+This makes a new key and retires the old one. Do it when your policy asks for a new
+key now and then, when the key can't sign any more
+([the states](#check-the-key-and-try-again)), or when it leaked.
+
+**It can't be undone:** the old key's private half is erased.
+
+**If `SECRET_KEY_BASE` leaked, change that first** and restart every node on the new
+one ([how](secrets-rotation.md#secret_key_base)). The new key is encrypted under the
+secret the server is running with. Made too early, it is protected by the leaked one.
+
+You need to be a platform admin. An admin of one site can't open the page.
+
+1. **Open Configure → Outbound → Content signing** (`/editor/content-signing`). The
+   **ML-DSA-65 key** card shows the key's id, a badge such as **Signs new content**,
+   and whether what the key signed can be verified. Write the id down if the key
+   leaked: you need it to revoke it.
+2. **Select Rotate key**, and confirm. The question says what happens to content the
+   old key signed.
+3. **Save the new public key.** The page says "Key rotated. New content is signed with
+   the new key." and shows a card, **The new key**. Select **Copy the public key** and
+   save it as a file outside the database, for example in your password manager. If
+   you ever [restore an older backup](#after-you-restore-an-older-database), it lets you
+   go on verifying what the new key signed.
+4. **Look at the old key** under **Retired ML-DSA-65 keys**. "Does it still verify?"
+   says **Yes** if it did before.
+5. **Check what others see.** Answers are cached for five minutes, so an outside
+   verifier may need that long to see the new key:
+
+   ```bash
+   curl -fsS https://example.com/api/provenance/public-key \
+     | jq '[.additional_keys[] | {key_id, status}]'
+   ```
+
+   ```json
+   [
+     { "key_id": "sha256:9b2e…", "status": "active" },
+     { "key_id": "sha256:77e0…", "status": "retired" }
+   ]
+   ```
+
+After an ordinary rotation you are done. There is nothing to restart and nothing to
+fire again. If the old key could not sign, fire again what was published meanwhile: it
+has an RSA signature alone.
+
+#### From a shell
+
+Use this when you can't use the console. While the console shares its address with
+the sites of several organizations (`KILN_CONSOLE_HOST` unset), the page shows the
+keys and no button, and the shell is the only way.
+
+1. **See which key there is.** This changes nothing:
+
+   ```bash
+   /app/bin/kiln_cms rpc 'KilnCMS.Release.rotate_provenance_signing_key()'
+   ```
+
+   ```
+   The stored ML-DSA-65 provenance signing key is sha256:77e0…
+   It signs manifests.
+   What it signed can be verified.
+   Nothing changed. To replace it, which erases its private half and can't be undone:
+     bin/kiln_cms rpc 'KilnCMS.Release.rotate_provenance_signing_key("sha256:77e0…")'
+   ```
+2. **Run the command it printed,** with the full id. If the key's id was altered in
+   the database, the printed command has the id of its row instead, a UUID. Both work.
+
+   ```
+   Rotated the ML-DSA-65 provenance signing key. The new one is sha256:9b2e…
+   What the old one signed can be verified.
+   This doesn't revoke the old one. If it leaked, list its id in KILN_PROVENANCE_REVOKED_KEY_IDS, restart every node, and fire that content again.
+   Keep a copy of the new public half outside the database. An outside verifier may need five minutes to see it. This is in the instance security log.
+   ```
+3. **Save the new public half** outside the database:
+
+   ```bash
+   curl -fsS https://example.com/api/provenance/public-key \
+     | jq -r '.additional_keys[] | select(.status == "active") | .public_key_pem' \
+     > kiln-provenance-ml-dsa.pub.pem
+   ```
+
+   Check that it is the new one: this prints the digits of the new id. If it doesn't,
+   you got a cached answer. Wait five minutes and fetch it again.
+
+   ```bash
+   openssl pkey -pubin -in kiln-provenance-ml-dsa.pub.pem -outform DER | openssl dgst -sha256
+   ```
+
+Use `rpc` on a running node, never `eval`. `rpc` exits with 0 even when the rotation is
+refused. A script that must fail then matches the result:
+
+```bash
+/app/bin/kiln_cms rpc '{:ok, _} = KilnCMS.Release.rotate_provenance_signing_key("sha256:77e0…")'
+```
+
+#### What rotating does and doesn't do
+
+- **Every node uses the new key at once.** Keys are read from the database. A document
+  that is being fired at that moment may still get the old key's signature.
+- **Old content verifies afterwards only if it could before.** The old public half is
+  kept as it was. If it didn't open, or its row was changed, rotating doesn't make it
+  good again. Fire that content again.
+- **It doesn't revoke the old key.** Kiln goes on trusting it, as a retired key.
+- **The erased private half can still exist elsewhere:** in database backups, in WAL
+  archives, and in the table's own files until Postgres vacuums them. It is encrypted
+  there, under the `SECRET_KEY_BASE` of that time. If someone may have both, revoke the
+  key.
+- **It doesn't touch the RSA key,** nor the signatures on a document's history, which
+  are RSA only.
+- **It is recorded** in the [instance security log](security-events.md#the-instance-log)
+  as "Provenance signing key rotated", with both ids. If that can't be written, nothing
+  is rotated.
+
+#### When a rotation is refused
+
+The console puts the reason where the button would be, or in a message after you
+select it. The shell prints `The signing key was not rotated:` and the reason. Nothing
+has changed, except that after "The database could not be read or written" you have to
+look which key is in use.
+
+| The console says | The shell says | What to do |
+|---|---|---|
+| Content signing is off, so no key can be rotated. | `provenance is off, so no signing key is replaced` | Turn `KILN_PROVENANCE_ENABLED` back on first |
+| A mounted key can't be rotated here, and a new stored key would not sign while one is mounted. … | `an ML-DSA-65 key is mounted (…), so a new stored one would not sign. …` | [Mount another key](#rotate-a-key-you-mounted) |
+| This server can't use ML-DSA-65 keys: … | `this server can't make one: …` | Run Kiln on OTP 29.2 with OpenSSL 3.5, as the official image does |
+| There is no stored key to rotate yet. | `there is no active stored ML-DSA-65 provenance signing key to replace` | [Have Kiln make one](#check-the-key-and-try-again) |
+| Nothing was changed: the key this page was showing is no longer the one in use. … | `the key named is not the active stored ML-DSA-65 provenance signing key. …` | Someone else, or an earlier click, may have rotated it. Look at the active key before you try again |
+| The database could not be read or written. … | `the database could not be read or written. …` | Check which key is active, then try again |
+| Only platform administrators can change the signing keys. | | Ask a platform admin |
+| That's off while the console shares its address with your organizations' sites. … | | [Use the shell](#rotate-the-generated-ml-dsa-65-key) (under "From a shell"), or set `KILN_CONSOLE_HOST` |
+| | `No stored provenance signing key has the id …` | Copy the full id from the first command |
+| | `This needs the running application …` | Use `rpc`, not `eval` |
+
+**While a key is mounted,** the one Kiln generated stays in the database, private half
+included, and can't be rotated. It signs nothing, and what it signed keeps verifying.
+If you don't want it trusted, [revoke its id](#revoke-a-key-you-no-longer-trust).
+
+### Forget a retired key
+
+A retired key stays in the database, because checking what it signed needs its public
+half. One case is different: a key whose public half opens with no `SECRET_KEY_BASE`
+you have. It verifies nothing, and `mix kiln.vault.reencrypt` reports it as unreadable
+every time. You can delete such a key, and only such a key.
+
+**Do it only when the old secret is lost for good.** Until then, setting it as
+`PREVIOUS_SECRET_KEY_BASE` and re-encrypting brings the key back. Once deleted, nothing
+does.
+
+- **In the console:** on **Content signing**, find the key under **Retired ML-DSA-65
+  keys** and select **Forget**. The button is there only for a key that can be
+  forgotten. Confirm, and the page says "Retired key deleted."
+- **From a shell,** with the key's id or the row id that re-encrypting printed:
+
+  ```bash
+  /app/bin/kiln_cms rpc 'KilnCMS.Release.forget_provenance_signing_key("sha256:77e0…")'
+  ```
+
+If you registered the key's public half in `KILN_PROVENANCE_RETIRED_KEY_FILES`, what it
+signed still verifies. Keep it listed there. A deletion is in the instance security log
+as "Retired provenance signing key deleted".
+
+It is refused for the key in use ("Rotate it before you forget it"), for one that still
+opens, and for one whose row was changed outside Kiln, which is left for you to look at.
+
+### After you restore an older database
+
+A database from before the rotation has the old key as the active one again, private
+half included. The new key isn't in it, so Kiln no longer publishes or accepts it, and
+copies of content signed with it stop verifying.
+
+1. **Keep every revoked id listed.** The restored deployment needs the same
+   `KILN_PROVENANCE_REVOKED_KEY_IDS`, or a leaked key is trusted again.
+2. **Register the newer key.** Put the public half you saved after rotating on every
+   node, add its path to `KILN_PROVENANCE_RETIRED_KEY_FILES` and restart. Skip this if
+   that key is revoked.
+3. **Rotate again,** as above, and save the new public half.
+4. **If the old key is revoked, fire the published content again.** The restored content
+   carries its signature.
+
+### Move off the generated RSA key
+
+The RSA key `/setup` generated has no rotate action. History anchors, checkpoints and
+version signatures rest on it as well as manifests, and those can't be signed again.
+Mount a key of your own instead. It signs from then on. The generated key stays in the
+database and `KeyRegistry` lists it as retired, so everything it signed keeps verifying
+with no further step. If you no longer trust the generated key, revoke it as well
 ([Revoke a key you no longer trust](#revoke-a-key-you-no-longer-trust)).
 
-Rotating a key you mounted is the case below. Register the outgoing key's
-**public half** — from the environment:
+### Rotate a key you mounted
+
+Register the outgoing key's **public half** before you mount the new one. From the
+environment:
 
 ```bash
 KILN_PROVENANCE_RETIRED_KEY_FILES=/etc/kiln/keys/2025-provenance.pub.pem,/etc/kiln/keys/2024.pub.pem
@@ -742,9 +975,8 @@ status `retired`, and verify a manifest's second signature only: history
 anchors, checkpoints and version signatures are RSA. Register the public half of
 a mounted ML-DSA-65 key before you replace it
 ([how to make the file](#mount-an-ml-dsa-65-key-of-your-own)). A generated one
-needs no step: once a mounted key takes its place, it is listed as retired. A
-rotate action for the generated key is planned
-([#3829](https://github.com/The-Verscienta/kiln_cms/issues/3829)). The other ML-DSA sizes (44 and 87) are not accepted. A
+needs no such step: it is listed as retired once a mounted key takes its place, or once
+you [rotate it](#rotate-the-generated-ml-dsa-65-key). The other ML-DSA sizes (44 and 87) are not accepted. A
 release older than this one logs a warning for the entry and skips it.
 
 An entry that can't be read is logged and skipped, so one bad path can't take
@@ -769,7 +1001,7 @@ verify. Revoking a key by its id stops that. A revoked key:
   `/api/provenance/public-key`, and its id is listed in `revoked` instead.
 - **never signs.** If it is the active RSA key, nothing is signed until a new key
   is mounted. If it is the active ML-DSA-65 key, manifests get an RSA signature
-  alone until then.
+  alone until there is a new one: mounted, or made by rotating the generated key.
 
 That holds however the key is registered: a retired key file, the key
 `/setup` generated (which is otherwise trusted as retired once a mounted key
@@ -778,12 +1010,19 @@ manifest with two signatures whose ML-DSA-65 key is revoked reads
 `unverifiable`, even if its RSA signature is valid. You need to be able to change the
 deployment's environment and restart it. Nothing in the console revokes a key.
 
+For the ML-DSA-65 key Kiln generated, follow
+[If the generated ML-DSA-65 key leaked](#if-the-generated-ml-dsa-65-key-leaked), where
+the order matters. For any other key:
+
 1. **Find the key's id.** An id is `sha256:` and 64 hex digits. Look it up
    in one of these places:
    - `keys[].key_id` on `GET /api/provenance/public-key` (`additional_keys[]`
      for an ML-DSA-65 key), or `signature.key_id` in a manifest the key signed.
+   - On **Configure → Outbound → Content signing** in the console, for platform
+     admins: the RSA key, the ML-DSA-65 key and the retired ones.
    - For the key `/setup` generated, run `SELECT key_id FROM provenance_settings;`,
-     or `SELECT key_id FROM provenance_signing_keys;` for the ML-DSA-65 one.
+     or `SELECT key_id, status FROM provenance_signing_keys;` for the ML-DSA-65 ones,
+     which has a row for each retired key too.
    - From the key's public half:
      `openssl pkey -pubin -in old.pub.pem -outform DER | openssl dgst -sha256`
      prints the 64 hex digits. The `sha256:` prefix is optional in the variable.
@@ -793,10 +1032,10 @@ deployment's environment and restart it. Nothing in the console revokes a key.
    revocation. Revoking the active key without a replacement leaves the
    instance with nothing to sign with: new fires are served `unsigned`, history
    anchors and version rows are stored unsigned, and the public key answers
-   `503`. For an ML-DSA-65 key, mount the replacement with
+   `503`. For an ML-DSA-65 key you mounted, mount the replacement with
    `KILN_PROVENANCE_ML_DSA_KEY_FILE`
-   ([how](#mount-an-ml-dsa-65-key-of-your-own)). Kiln doesn't generate another one
-   in its place.
+   ([how](#mount-an-ml-dsa-65-key-of-your-own)). Kiln doesn't make another one
+   in its place by itself.
 3. **List the id in `KILN_PROVENANCE_REVOKED_KEY_IDS`.** Separate several ids
    with commas or whitespace. Case and surrounding space don't matter, and a
    repeated id counts once:
@@ -853,6 +1092,39 @@ deployment's environment and restart it. Nothing in the console revokes a key.
    where it was.
 6. **Keep the id listed for good.** See [Keep the revocation in place](#keep-the-revocation-in-place).
 
+### If the generated ML-DSA-65 key leaked
+
+Do these in order. You need to be a platform admin, or have a shell on the server, and
+be able to change the deployment's environment.
+
+1. **If `SECRET_KEY_BASE` leaked too, change it first** and restart every node on the
+   new one ([secrets-rotation.md](secrets-rotation.md#secret_key_base)). The stored key
+   can't be read without that secret, so if this key leaked, the secret probably did.
+2. **Rotate the key** ([how](#rotate-the-generated-ml-dsa-65-key)), and note the old id.
+   Rotating before revoking means there is a key to sign with all along.
+3. **Revoke the old id.** Add it to `KILN_PROVENANCE_REVOKED_KEY_IDS` on every node.
+4. **Restart every node.** Until a node restarts, it still trusts the old key.
+   Afterwards `GET /api/provenance/public-key` lists the old id in `revoked`, and the
+   `active` entry of `additional_keys[]` is the new key.
+5. **Fire all published content again,** and only now. A node that still runs with an
+   old `SECRET_KEY_BASE` can't open the new key and would sign with RSA alone.
+
+   ```bash
+   /app/bin/kiln_cms rpc "KilnCMS.Firing.Sweep.run()"   # mix kiln.refire_all
+   ```
+
+   Between steps 4 and 5, content the old key signed reads `unverifiable` with
+   `"reason": "revoked_key"`, although its RSA signature is valid.
+6. **Keep the old id listed for good.** The private half is erased from the live row, and
+   can still be in backups, in WAL archives and in the table's files until Postgres
+   vacuums them. Anyone who can open it can go on signing with it.
+
+If `SECRET_KEY_BASE` leaked, the generated RSA key may have as well. Mount a new one and
+revoke the generated one, in the same deploy as step 3
+([Move off the generated RSA key](#move-off-the-generated-rsa-key)). With only one of the
+two revoked you are not done: a manifest whose RSA key alone is revoked still verifies on
+its ML-DSA-65 signature.
+
 ### What re-firing can't re-sign
 
 A re-fire signs artifacts again. It can't re-sign the records whose
@@ -879,9 +1151,9 @@ Nothing un-revokes a key except removing its id from both lists, and then
 the key is trusted again: its signatures verify and it is published as
 retired. So keep the id listed for as long as anything it signed may exist:
 
-- **after you unmount the key or delete its file.** The key `/setup` generated
-  stays in the database whatever you mount, so it is trusted again the moment
-  its id leaves the list.
+- **after you rotate or unmount the key, or delete its file.** The key `/setup`
+  generated stays in the database whatever you mount, and so does each ML-DSA-65 key
+  you rotated out. Each is trusted again the moment its id leaves the list.
 - **when you roll back.** A release older than the one that added revocation
   ignores `KILN_PROVENANCE_REVOKED_KEY_IDS` and trusts the key again.
 - **on every restore and disaster-recovery deployment.** A restored database
@@ -892,8 +1164,8 @@ A revoked id that names none of the instance's keys (not the active key, a
 retired one, the generated one, or an ML-DSA-65 one) logs a warning at each boot:
 `The revoked provenance key id sha256:… names none of this instance's keys.
 Unless it is a key you have since unmounted, check it for a typo
-(KILN_PROVENANCE_REVOKED_KEY_IDS or :revoked_key_ids).` After you unmount a
-revoked key, that warning is expected. Leave the id listed. If a node can't
+(KILN_PROVENANCE_REVOKED_KEY_IDS or :revoked_key_ids).` After you unmount or
+[forget](#forget-a-retired-key) a revoked key, that warning is expected. Leave the id listed. If a node can't
 read the stored ML-DSA-65 keys at boot, the warning says so, because the id may
 be one of theirs.
 
@@ -960,9 +1232,11 @@ line are written per node.
   }
   ```
 - **The boot log says `The ML-DSA-65 provenance signing key sha256:… is revoked, so
-  it signs nothing.`** You revoked it without mounting another. New manifests have an
+  it signs nothing.`** You revoked it and there is no other. New manifests have an
   RSA signature alone, and with
-  [both required](#require-both-signatures) they can't be verified.
+  [both required](#require-both-signatures) they can't be verified. If Kiln generated
+  the key, [rotate it](#rotate-the-generated-ml-dsa-65-key). If you mounted it, mount
+  another.
 - **The boot log names a revoked id that matches none of the instance's
   keys.** Check it for a typo, or see
   [Keep the revocation in place](#keep-the-revocation-in-place) if you
@@ -1028,19 +1302,19 @@ slower and always right. Verdicts are not affected.
 - `KilnCMS.Provenance` — config + manifest build/verify.
 - `KilnCMS.Provenance.Canonical` — deterministic JSON + SHA-256 digest.
 - `KilnCMS.Provenance.Signer` — RSA sign/verify + public-key info via `KilnCMS.Keys`.
-- `KilnCMS.Provenance.MlDsaKey` — which ML-DSA-65 key signs, and what state it is in.
+- `KilnCMS.Provenance.MlDsaKey` — which ML-DSA-65 key signs, what state it is in, and
+  rotating or forgetting a generated one.
 - `KilnCMS.Provenance.GenerateMlDsaKeyWorker` — generates that key where there is none.
 - `KilnCMS.Provenance.Verdict` — what a manifest's signatures add up to.
 - `KilnCMS.Provenance.KeyRegistry` — resolves which key verifies a given `key_id`.
 - `KilnCMS.Provenance.SigningKey` — the generated ML-DSA-65 keys.
 - `KilnCMS.Provenance.StoredKeys` — checks each stored key before anything trusts it.
 - `KilnCMSWeb.ProvenanceController` — the public endpoints.
+- `KilnCMSWeb.ContentSigningLive` — the console's Content signing page.
 
 ## Scope & Phase 2
 
 Multi-key verification shipped (see [Key rotation](#key-rotation)). Still open:
 
-- **Rotating the generated ML-DSA-65 key.** Until then, mounting a key takes its
-  place ([#3829](https://github.com/The-Verscienta/kiln_cms/issues/3829)).
 - **Signer identity** is a configured string. Tying it to the authenticated
   publisher (per-user keys) is future work.

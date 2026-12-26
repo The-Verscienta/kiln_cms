@@ -11,12 +11,14 @@ defmodule KilnCMS.Provenance.Settings do
   database-provider DKIM key, and rotated with it by
   `mix kiln.vault.reencrypt`.
 
-  There is no rotate action on purpose. A manifest names the key that signed
-  it, and replacing this one would leave every manifest signed with it
-  unverifiable unless its public half were registered as retired first. An
-  operator who wants another key mounts it and registers this one's public
-  half (the `public_key_pem` attribute) through
-  `KILN_PROVENANCE_RETIRED_KEY_FILES`.
+  There is no rotate action on purpose. The row holds one key, and history
+  anchors, checkpoints and version signatures rest on it as well as manifests.
+  An operator who wants another key mounts it: this one then stays here, and
+  `KilnCMS.Provenance.KeyRegistry` lists it as retired, so what it signed keeps
+  verifying. If no secret opens it any more, register its public half
+  (`public_key_pem`) only after checking its key id against a copy kept outside
+  the database (`docs/provenance.md`). The ML-DSA-65 keys are in
+  `KilnCMS.Provenance.SigningKey`, which has a `:rotate`.
 
   The one thing that removes the row is the staging scrub
   (`KilnCMS.Staging.Scrub`, #2974): on a clone of production it deletes it,

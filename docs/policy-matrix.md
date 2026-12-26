@@ -226,6 +226,7 @@ everyone, the anonymous visitor included (published `:public` content, a
 | `Firing.ReferenceEdge` | `read`, `from_source`, `to_target`, `upsert`, `destroy` | `destroy`, `read`, `from_source`, `to_target`, `upsert`: `:firing` | The re-fire wave rebuilds a document's outgoing edges on every fire and walks them backwards to find referrers. The graph is derived from the document itself and has no caller-facing write path (`forbid_if always()` for everyone, admin included), so the fire path was the only thing the old bypass existed for. |
 | `Firing.PublishedArtifact` | `read`, `for_document`, `get_surface`, `upsert`, `destroy`, `refire` | `read`, `for_document`, `get_surface`: `:delivery`, `:firing` · `destroy`, `upsert`: `:firing` · `refire`: `:overlay` | The firing engine is the only writer an artifact has ever had, and unpublish is the only destroyer. `refire` (#2048, `KilnCMS.Firing.refire/3`) is the covered way for an overlay's own code — a handler for another install's webhook, with no person behind it — to re-fire named documents, so it admits the `:overlay` label (and editors); it only queues the normal fire job, which then writes as `:firing`. On read the actor is admitted **alongside** `Checks.DocumentReadable`, not instead of it: delivery settles the audience question on the *document* first (`Firing.Delivery.resolve/5`) and then fetches the body by id, so re-running the document check there with the anonymous actor would refuse every gated page delivery had just unlocked. |
 | `Firing.SyncExposure` | all (`read`, `for_documents`, `record`) | `read`, `record`, `for_documents`: `:feed`, `:sync` | The record of which document ids Kiln has disclosed to anonymous callers. Written by the sync API as `:sync` for each upsert it serves (`GET /api/sync`, `KilnCMS.Firing.Sync`, and `KilnCMS.Firing.SyncExposureBackfill`, which walks the sync snapshot to record what is already public), and by the change feed's publisher as `:feed` before it shows a public `published` / `updated` event to anonymous `GET /api/feed` streams (`KilnCMS.Delivery.Feed`, #2275). A sync tombstone may name only an id recorded here, and so may a feed `withdrawn`, except the ordinary unpublish of a still-public document; the table is what keeps a never-public draft, gated or locked document out of a delta and off the stream. No person has a read or write path — `forbid_if always()` for everyone, admin included. |
+| `Provenance.SigningKey` | `rotate`, `forget` **only** | `rotate`, `forget`: `:release_provenance_keys` | The stored ML-DSA-65 content-signing keys (#3829), from a shell on the server: `KilnCMS.Release.rotate_provenance_signing_key/1` replaces the active key and `forget_provenance_signing_key/1` deletes a retired one that no secret opens, as `Provenance.MlDsaKey.shell/0`, because an operator there has no account to act as. Each records its event in the instance security log with no person and `via` `release`. The label may not read or `generate`: the release functions look the row up themselves (`authorize?: false`), and the action reads it again before it writes. |
 | `CMS.TypeDefinition` | every read (`read`, `by_name`, `archived`, `get_by_id_including_archived`) | `read`, `archived`, `get_by_id_including_archived`, `by_name`: `:cms_registry`, `:firing`, `:operator`, `:promotion` | Read-only. The fire path resolves a dynamic document's public type name and its schema.org `@type` from its definition. Writing one is still admin-only. |
 | `CMS.FieldDefinition` | `read`, `for_type`, `for_definition`, `inverse_of`, `refresh_time_dependent` | `read`, `for_type`, `for_definition`, `inverse_of`: `:cms_bookkeeping`, `:cms_registry`, `:computed_fields`, `:events`, `:firing`, `:localization`, `:schema_export` · `refresh_time_dependent`: `:computed_fields` | Read-only, plus the daily computed-field refresh. `refresh_time_dependent` (`Computed.DailyRefresh`) is the scheduled action that moves `today()` formulas to the site's new day; it walks every org, so it sits ABOVE the admin bypass and admits only the scheduler (`AshObanInteraction`) and `:computed_fields` (an operator running it by hand) — no admin. It reads the computed definitions as `:computed_fields` with `authorize_with: :error`, since a refused read would freeze every countdown silently. Firing needs the field schema to turn a document's `custom_fields` values into JSON-LD, and every content write validates against it (`Changes.ApplyCustomFields`, as `CMS.Bookkeeping.system/0`, #1659, with `authorize_with: :error` — a filtered "no definitions" would drop every stored value). Field-level localization (#1327, `:localization`) reads each field's `localization` mode to know which values to share between locale variants or fill along the fallback chain. Which reverse fields a type shows (R4, `inverse_of`) is read as `:cms_registry` by `CMS.ReverseFields` — the editor, GraphQL's `referencedBy(inverse:)` and the schema export — and by `Validations.InverseName` to keep the names unique. Defining a field is still admin-only. |
 | `CMS.FieldSection` | every read (`read`, `for_type`, `for_definition`) | `read`, `for_type`, `for_definition`: `:schema_export` | Read-only. How each section of a type's custom fields is laid out in the editor (#2280); the schema export reports a fieldset or tab layout as `x-kiln-section-display`, reading it as it reads the field definitions — `authorize_with: :error`, so a refused read fails the export instead of dropping the annotation. Laying out a section is admin-only. |
@@ -674,16 +675,30 @@ credentials.
 | Action | platform admin | site admin (not platform admin) | editor | viewer | anonymous |
 |--------|:-----:|:-----:|:------:|:------:|:---------:|
 | read, `generate` | ✅ | ❌ | ❌ | ❌ | ❌ |
+| `rotate`, `forget` | ✅ (never with an API key) | ❌ | ❌ | ❌ | ❌ |
 
 The stored ML-DSA-65 content-signing keys (#3829) are platform-admin-only, for
 the same reason as `Provenance.Settings`: the rows are tenant-less. `/setup` and
 the console overview's button run `generate` as the admin at the screen. The
 background job `KilnCMS.Provenance.GenerateMlDsaKeyWorker` runs it as the system
 (`authorize?: false`), because a job has no actor. It takes no input, and it fails
-while another key of the same algorithm is active, so an active key is never
-replaced. There is no update or destroy. Signing and verification read the rows as
-the system (`authorize?: false` via `KilnCMS.Provenance.MlDsaKey` and
-`KilnCMS.Provenance.StoredKeys`).
+while another key of the same algorithm is active, so it never replaces an active
+key. Signing and verification read the rows as the system (`authorize?: false` via
+`KilnCMS.Provenance.MlDsaKey` and `KilnCMS.Provenance.StoredKeys`).
+
+`rotate` is a create: it makes a new key, retires the active one whose row
+`replaced_id` names and erases that one's private half, in one transaction. `forget`
+is the only destroy: it deletes a retired row whose public half opens with none of the
+configured secrets, and refuses any other. A platform admin runs both from **Content
+signing** (`/editor/content-signing`), and an operator from a shell on the server, as
+the `:release_provenance_keys` system actor
+([The system actor](#the-system-actor)). Both write their event to the instance
+security log in the same transaction
+([security-events.md](security-events.md#provenance-signing-keys)). There is no
+`update`, and no action that only retires a key, because that would leave nothing
+signing. No API reaches any of these actions. While the console shares an origin with
+several organizations' sites, a platform admin may only read, and the shell still works
+([code-injection.md](code-injection.md)).
 
 ## Billing settings — `Billing.Settings`
 

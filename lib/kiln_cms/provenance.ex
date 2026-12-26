@@ -165,9 +165,9 @@ defmodule KilnCMS.Provenance do
   # The console strip (`KilnCMSWeb.OverviewLive`) says the same, translated.
   defp undecryptable_recovery do
     "Set PREVIOUS_SECRET_KEY_BASE to the old secret and run mix kiln.vault.reencrypt, " <>
-      "or, if it is lost, mount a new key with KILN_PROVENANCE_KEY_FILE and register the " <>
-      "stored key's public half (SELECT public_key_pem FROM provenance_settings) in " <>
-      "KILN_PROVENANCE_RETIRED_KEY_FILES so what it signed still verifies."
+      "or, if it is lost, mount a new key with KILN_PROVENANCE_KEY_FILE and re-fire existing " <>
+      "content. docs/provenance.md says when it is safe to register the stored key's public " <>
+      "half instead."
   end
 
   @doc false

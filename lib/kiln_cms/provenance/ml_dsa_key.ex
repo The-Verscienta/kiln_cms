@@ -1,7 +1,7 @@
 defmodule KilnCMS.Provenance.MlDsaKey do
   @moduledoc """
   The ML-DSA-65 key that signs manifests beside the RSA one (#3829): which key
-  it is, what state it is in, and generating one.
+  it is, what state it is in, and generating, rotating and forgetting one.
 
   ## Which key
 
@@ -25,12 +25,17 @@ defmodule KilnCMS.Provenance.MlDsaKey do
   Nothing here is cached beyond a `KilnCMS.Provenance.KeyRegistry.with_cache/1`
   scope: decrypting and expanding a key takes well under a millisecond. Inside
   a scope `fetch/0` resolves once and keeps a failure too, so one fire signs
-  every surface alike. Revocation is read on every call.
+  every surface alike. Revocation is read on every call. `state/0`, `rotate/2`
+  and `forget/2` look for themselves instead, scope or not.
   """
+  require Logger
+
   alias KilnCMS.Keys
   alias KilnCMS.Keys.Signing
   alias KilnCMS.Keys.Vault
+  alias KilnCMS.Provenance.Errors.SigningKeyRefused
   alias KilnCMS.Provenance.KeyRegistry
+  alias KilnCMS.Provenance.SigningKey
   alias KilnCMS.Provenance.StoredKeys
 
   @alg "ml-dsa-65"
@@ -69,6 +74,55 @@ defmodule KilnCMS.Provenance.MlDsaKey do
           | {:revoked, String.t()}
           | {:unreadable, term()}
           | :unsupported
+
+  @typedoc """
+  What `state/0` answers:
+
+    * `:source`: `:mounted`, `:stored`, or `:none` when nothing is mounted and
+      no stored key is active. `:stored`, with no `:key_id`, when the stored
+      keys could not be read.
+    * `:row_id`: the stored key's row, which `rotate/2` takes. `nil` for any
+      other.
+    * `:key_id`: as the key derives it, or for a stored one as its row has it.
+      `nil` for a mounted key that can't be used.
+    * `:problem`: what `status/0` says, or `nil` when the key signs.
+    * `:revoked?`: whether `:key_id` is revoked. `:problem` names one thing, and
+      a key can be revoked and unusable at once.
+    * `:public_half`: for a stored key that was read, whether its public half
+      passes `StoredKeys.check/1`. It says nothing of the private half. Whether
+      the key's signatures verify also depends on the configuration:
+      `verifies/4`.
+    * `:rotation_refusal`: `rotation_refusal/0`.
+  """
+  @type state :: %{
+          source: :mounted | :stored | :none,
+          row_id: Ecto.UUID.t() | nil,
+          key_id: String.t() | nil,
+          problem: problem() | nil,
+          revoked?: boolean(),
+          public_half: :ok | :undecryptable | :mismatch | nil,
+          rotation_refusal: SigningKeyRefused.reason() | nil
+        }
+
+  @typedoc """
+  What `verifies/4` answers:
+
+    * `:yes`: the key's signatures verify here, now and after a rotation.
+    * `:signatures_only`: they do, but there is no usable RSA key, and a manifest
+      needs its RSA signature too, or that key's revocation
+      (`KilnCMS.Provenance.Verdict`). So this promises nothing for the content.
+    * `:revoked`, `:mismatch`, `:undecryptable`: they don't, and this is why.
+    * `:unsupported`: this runtime can't check them.
+    * `:unavailable`: it could not be found out.
+  """
+  @type verifies ::
+          :yes
+          | :signatures_only
+          | :revoked
+          | :mismatch
+          | :undecryptable
+          | :unsupported
+          | :unavailable
 
   @doc """
   The key to sign with and its id, resolved together, or why there is none.
@@ -138,7 +192,9 @@ defmodule KilnCMS.Provenance.MlDsaKey do
   defp mounted_reason({:invalid_key_source, _source}), do: :not_a_key_source
   defp mounted_reason(reason), do: reason
 
-  defp stored do
+  defp stored, do: with({:ok, row} <- active_row(), do: open(row))
+
+  defp active_row do
     # authorize?: false — signing has no actor of its own, as with
     # `KilnCMS.Provenance.stored_key/0`. The row goes no further than this
     # module.
@@ -147,7 +203,7 @@ defmodule KilnCMS.Provenance.MlDsaKey do
            query: [select: @columns, filter: [alg: @alg, status: :active]]
          ) do
       {:ok, []} -> {:error, :missing}
-      {:ok, [row]} -> open(row)
+      {:ok, [row]} -> {:ok, row}
       {:error, _reason} -> {:error, :unavailable}
     end
   rescue
@@ -188,6 +244,109 @@ defmodule KilnCMS.Provenance.MlDsaKey do
   end
 
   @doc """
+  Which key is the one to sign with, and all there is to say of it. For a page
+  or a person: it carries no key material, and `fetch/0` is what signs.
+  """
+  @spec state() :: state()
+  def state do
+    case read_mounted() do
+      nil -> stored_state(active_row())
+      {:ok, %{key_id: key_id}} = mounted -> build_state(:mounted, %{key_id: key_id}, mounted, nil)
+      {:error, _problem} = error -> build_state(:mounted, %{}, error, nil)
+    end
+  end
+
+  defp stored_state({:ok, row}) do
+    public_half = with {:ok, _public} <- StoredKeys.check(row), do: :ok
+    build_state(:stored, row, open(row), public_half)
+  end
+
+  defp stored_state({:error, :missing} = error), do: build_state(:none, %{}, error, nil)
+  defp stored_state({:error, _unread} = error), do: build_state(:stored, %{}, error, nil)
+
+  defp build_state(source, key, resolved, public_half) do
+    key_id = Map.get(key, :key_id)
+
+    # As `resolve/0` has it: on such a runtime nothing else matters.
+    resolved = if supported?(), do: resolved, else: {:error, :unsupported}
+
+    %{
+      source: source,
+      row_id: Map.get(key, :id),
+      key_id: key_id,
+      problem: with(:available <- status(unless_revoked(resolved)), do: nil),
+      revoked?: is_binary(key_id) and KeyRegistry.check_revoked(key_id) != :ok,
+      public_half: with({:error, reason} <- public_half, do: reason),
+      rotation_refusal: rotation_refusal()
+    }
+  end
+
+  @doc """
+  Whether what a key signed verifies here, or why not (`t:verifies/0`). `nil`
+  without a key id.
+
+  `public_half` is what `StoredKeys.check/1` said of the key's row, as in
+  `t:state/0`. `additional` is `KeyRegistry.additional/0` and `rsa_status`
+  `KilnCMS.Provenance.key_status/0`, for the caller to read once for many keys.
+
+  A row whose own copy doesn't open still verifies if its public half is
+  registered as retired. One that was changed outside Kiln is never vouched for:
+  its id may be another key's.
+  """
+  @spec verifies(
+          String.t() | nil,
+          :ok | :undecryptable | :mismatch | nil,
+          [KeyRegistry.additional_entry()],
+          :available | {:revoked, String.t()} | :undecryptable | :missing
+        ) :: verifies() | nil
+  def verifies(nil, _public_half, _additional, _rsa_status), do: nil
+
+  def verifies(key_id, public_half, additional, rsa_status) do
+    cond do
+      KeyRegistry.check_revoked(key_id) != :ok -> :revoked
+      public_half == :mismatch -> :mismatch
+      not supported?() -> :unsupported
+      Enum.any?(additional, &(&1.key_id == key_id)) -> verifies_beside(rsa_status)
+      public_half == :undecryptable -> :undecryptable
+      true -> :unavailable
+    end
+  end
+
+  # A valid ML-DSA-65 signature is enough beside an RSA key that is revoked
+  # (`KilnCMS.Provenance.Verdict`), and not beside one that isn't held.
+  defp verifies_beside(status) when status in [:missing, :undecryptable], do: :signatures_only
+  defp verifies_beside(_available_or_revoked), do: :yes
+
+  @doc """
+  Why the stored key can't be rotated now, or `nil` when it can be. What
+  `rotate/2` itself goes by, so a button that asks this offers what works.
+  """
+  @spec rotation_refusal() :: SigningKeyRefused.reason() | nil
+  def rotation_refusal do
+    case replaceable() do
+      {:ok, _row} -> nil
+      {:error, reason} -> reason
+    end
+  end
+
+  @doc false
+  # The active stored row, if it may be replaced. For `rotation_refusal/0` and
+  # `SigningKey.Changes.CheckRotation`.
+  @spec replaceable() :: {:ok, SigningKey.t()} | {:error, SigningKeyRefused.reason()}
+  def replaceable do
+    cond do
+      not KilnCMS.Provenance.enabled?() -> {:error, :disabled}
+      mounted?() -> {:error, :mounted}
+      not supported?() -> {:error, :unsupported}
+      true -> active_row()
+    end
+  end
+
+  # One that is configured and can't be read counts: it is still the only key
+  # considered.
+  defp mounted?, do: Keys.fetch(:provenance_ml_dsa) != {:error, :not_configured}
+
+  @doc """
   Generate the stored key. For a caller that has just seen `:missing`; `opts`
   go to the platform-admin action (`actor:`, or `authorize?: false`).
 
@@ -220,6 +379,78 @@ defmodule KilnCMS.Provenance.MlDsaKey do
       problem -> {:error, problem}
     end
   end
+
+  @doc """
+  Replace the active stored key, whose row `row_id` must name, with a new one.
+  `opts` go to the platform-admin action: `actor:`, and `context:` with the
+  request (`KilnCMS.Security.Recorder.context/1`) for the security log.
+
+  The old key's private half is erased, and its public half goes on verifying if
+  it did before. In a `KeyRegistry.with_cache/1` scope that resolved the old key,
+  `fetch/0` answers with it until the scope ends.
+
+  An error is a `KilnCMS.Provenance.Errors.SigningKeyRefused`, whose `reason`
+  says why, or Ash's own, `Ash.Error.Forbidden` among them. Nothing has changed
+  then, except that after `:unavailable` one can't be sure.
+  """
+  @spec rotate(Ecto.UUID.t(), keyword()) :: {:ok, SigningKey.t()} | {:error, Exception.t()}
+  def rotate(row_id, opts),
+    do: change_row(fn -> KilnCMS.Firing.rotate_provenance_signing_key(row_id, opts) end)
+
+  @doc """
+  Delete a retired stored key whose sealed public half opens with none of the
+  configured secrets. `opts` and errors as for `rotate/2`. A platform admin reads
+  the rows with `KilnCMS.Firing.list_provenance_signing_keys/1`.
+  """
+  @spec forget(SigningKey.t(), keyword()) :: :ok | {:error, Exception.t()}
+  def forget(%SigningKey{} = row, opts),
+    do: change_row(fn -> KilnCMS.Firing.forget_provenance_signing_key(row, opts) end)
+
+  defp change_row(fun) do
+    with {:error, error} <- fun.() do
+      case {SigningKeyRefused.reason(error), error} do
+        {nil, %Ash.Error.Unknown{errors: errors}} ->
+          log_failure(errors)
+          refused(:unavailable)
+
+        {nil, _refused_or_invalid} ->
+          {:error, error}
+
+        {reason, _error} ->
+          refused(reason)
+      end
+    end
+  rescue
+    _error in [Postgrex.Error, DBConnection.ConnectionError] -> refused(:unavailable)
+  end
+
+  # What the database said, as far as its first paragraph: the detail after it
+  # can repeat the row that failed, with the sealed private half in it.
+  defp log_failure(errors) do
+    for %{error: "" <> text} <- errors do
+      [said | _detail] = String.split(text, "\n\n", parts: 2)
+      Logger.error("Provenance: changing a stored signing key failed: #{said}")
+    end
+  end
+
+  defp refused(reason), do: {:error, SigningKeyRefused.exception(reason: reason)}
+
+  @doc """
+  Whether `row` can be forgotten: what `forget/2` itself goes by. It needs the
+  row's `sealed_public_key`.
+  """
+  @spec forgettable?(SigningKey.t()) :: boolean()
+  def forgettable?(%SigningKey{} = row),
+    do: is_nil(SigningKey.Changes.CheckForgettable.refusal(row))
+
+  @doc """
+  The actor of an operator at a shell on the server
+  (`KilnCMS.Release.rotate_provenance_signing_key/1` and
+  `forget_provenance_signing_key/1`), admitted to `SigningKey`'s `:rotate` and
+  `:forget` and to nothing else.
+  """
+  @spec shell() :: KilnCMS.SystemActor.t()
+  def shell, do: KilnCMS.SystemActor.new(:release_provenance_keys)
 
   @doc """
   The boot report, as `{source, message}` pairs for
@@ -262,13 +493,14 @@ defmodule KilnCMS.Provenance.MlDsaKey do
     do:
       "The stored ML-DSA-65 provenance signing key can't be decrypted with SECRET_KEY_BASE, so " <>
         "it signs nothing. If that was rotated, set PREVIOUS_SECRET_KEY_BASE to the old secret " <>
-        "and run mix kiln.vault.reencrypt. Otherwise " <> mount()
+        "and run mix kiln.vault.reencrypt. If the old secret is lost, " <>
+        rotate_or_mount()
 
   def describe(:rejected),
     do:
       "The stored ML-DSA-65 provenance signing key signs nothing: its private half is missing, " <>
-        "or its parts don't belong together, so the row was changed outside Kiln. To sign " <>
-        "with ML-DSA-65 again, " <> mount()
+        "or its parts don't belong together, so the row was changed outside Kiln. Find out " <>
+        "what changed it. To sign with ML-DSA-65 again, " <> rotate_or_mount()
 
   def describe(:unavailable),
     do: "The stored ML-DSA-65 provenance signing key could not be read from the database."
@@ -276,7 +508,7 @@ defmodule KilnCMS.Provenance.MlDsaKey do
   def describe({:revoked, key_id}),
     do:
       "The ML-DSA-65 provenance signing key #{key_id} is revoked, so it signs nothing. To sign " <>
-        "with ML-DSA-65 again, " <> mount()
+        "with ML-DSA-65 again, " <> if(mounted?(), do: mount() <> ".", else: rotate_or_mount())
 
   def describe({:unreadable, reason}),
     do:
@@ -287,5 +519,11 @@ defmodule KilnCMS.Provenance.MlDsaKey do
   def describe(:unsupported),
     do: "No manifest gets an ML-DSA-65 signature: #{Keys.describe_error(:ml_dsa_unavailable)}."
 
-  defp mount, do: "mount a new key with KILN_PROVENANCE_ML_DSA_KEY_FILE."
+  # With no argument it says what to do and changes nothing.
+  defp rotate_or_mount,
+    do:
+      "rotate the key (bin/kiln_cms rpc " <>
+        "'KilnCMS.Release.rotate_provenance_signing_key()' says how), or " <> mount() <> "."
+
+  defp mount, do: "mount a new key with KILN_PROVENANCE_ML_DSA_KEY_FILE"
 end

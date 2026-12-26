@@ -630,6 +630,30 @@ defmodule KilnCMSWeb.ConsoleNav do
             icon: "hero-cpu-chip",
             description: gettext("When something is published, do this."),
             keywords: ["rules", "trigger", "reaction", "workflow", "if this then that"]
+          },
+          # The signature content carries when it leaves (#3829). One set of keys
+          # for every site, so platform admins only, though not in Operations:
+          # that is at seven items.
+          %{
+            platform: true,
+            key: :content_signing,
+            label: gettext("Content signing"),
+            path: ~p"/editor/content-signing",
+            icon: "hero-finger-print",
+            description:
+              gettext("The keys that sign every site's published content, and rotating them."),
+            keywords: [
+              "provenance",
+              "signature",
+              "signing key",
+              "rotate",
+              "revoke",
+              "ml-dsa",
+              "rsa",
+              "post-quantum",
+              "c2pa",
+              "verify"
+            ]
           }
         ]
       },
