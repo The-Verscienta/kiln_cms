@@ -82,11 +82,16 @@ defmodule KilnCMSWeb.ContentEditor.ChangesComponents do
     <.modal id="change-preview-dialog" on_close="close_change_preview">
       <:title>{gettext("Blocks as of %{time}", time: timestamp(@preview.at))}</:title>
       <:subtitle>
-        <span class="flex flex-wrap items-center gap-1.5">
-          <.icon name="hero-clock" class="size-4 shrink-0" />
-          {gettext("A past state, after the save by %{who}. Read-only: nothing here is restored.",
-            who: @preview.who
-          )}
+        <%!-- No wrap, and the sentence in its own box: as a bare text node
+             beside a wrapping icon it dropped to the next line whole on a
+             narrow screen, leaving the icon alone above it. --%>
+        <span class="flex items-start gap-1.5">
+          <.icon name="hero-clock" class="mt-0.5 size-4 shrink-0" />
+          <span id="change-preview-note" class="min-w-0">
+            {gettext("A past state, after the save by %{who}. Read-only: nothing here is restored.",
+              who: @preview.who
+            )}
+          </span>
         </span>
       </:subtitle>
 
