@@ -899,6 +899,9 @@ defmodule KilnCMS.Forms do
       {:ok, upload, bytes} when uploads == :on -> {:ok, {:upload, upload, bytes}}
       {:ok, _upload, _bytes} when uploads == :headless -> {:error, @uploads_headless}
       {:ok, _upload, _bytes} -> {:error, @uploads_off}
+      # On a route that takes no file, whatever was sent for the field (text,
+      # a list, a map) hears the one thing that is true of it there.
+      {:error, _message} when uploads == :headless -> {:error, @uploads_headless}
       {:error, message} -> {:error, message}
     end
   end

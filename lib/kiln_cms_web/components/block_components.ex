@@ -1242,6 +1242,11 @@ defmodule KilnCMSWeb.BlockComponents do
   defp form_error_message("is empty"), do: gettext("This file is empty.")
   defp form_error_message("takes one file only"), do: gettext("Choose one file only.")
 
+  # The JSON route's refusal for anything sent to a file field. An HTML form
+  # never gets it; it has a sentence so that none falls through in English.
+  defp form_error_message("can't be sent through the API"),
+    do: gettext("A file can't be sent this way. Use the form on its own page.")
+
   defp form_error_message("is too large"),
     do:
       gettext("This file is too large: %{max} MB at most.",
