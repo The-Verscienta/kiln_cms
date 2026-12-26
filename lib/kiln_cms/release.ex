@@ -3,6 +3,10 @@ defmodule KilnCMS.Release do
   Used for executing DB release tasks when run in production without Mix
   installed.
   """
+  alias KilnCMS.Provenance
+  alias KilnCMS.Provenance.Errors.SigningKeyRefused
+  alias KilnCMS.Provenance.MlDsaKey
+
   @app :kiln_cms
 
   @needs_running_node """
@@ -1303,6 +1307,270 @@ defmodule KilnCMS.Release do
         {:error, "Could not reset the two-step sign-in: #{Exception.message(error)}"}
     end
   end
+
+  @doc """
+  Replace the ML-DSA-65 provenance signing key Kiln generated (#3829), named by
+  its key id or its row's id, with a new one. With no argument it prints the key's
+  id, its state and this call, and changes nothing. The call it prints names the
+  row when the key id was altered.
+
+      bin/kiln_cms rpc 'KilnCMS.Release.rotate_provenance_signing_key()'
+      bin/kiln_cms rpc 'KilnCMS.Release.rotate_provenance_signing_key("sha256:4f1c…")'
+
+  The old key's private half is erased, so this can't be undone. What it signed
+  can be verified if it could before, and this says whether it could. Otherwise
+  that content has to be fired again. It doesn't revoke the old key. If the key leaked, list
+  its id in `KILN_PROVENANCE_REVOKED_KEY_IDS` too. Refused while an ML-DSA-65 key
+  is mounted, with provenance off, and on a runtime without ML-DSA-65.
+
+  It runs `KilnCMS.Provenance.SigningKey`'s `:rotate` as the
+  `:release_provenance_keys` system actor, which may rotate and forget these keys
+  and nothing else, and records `provenance_key_rotated` with `via: release` and
+  no actor in the instance security log, in the same transaction.
+
+  Through `rpc`, not `eval`: another process may have another `SECRET_KEY_BASE`,
+  or not see a mounted key, and would put a key in place that the servers can't
+  use. Prints what it did and returns `{:ok, key_id}`, the active key's id after
+  the call (`nil` when there is none), or `{:error, message}`. `rpc` exits 0
+  whatever this returns; a script that must fail on an error matches the result:
+
+      bin/kiln_cms rpc '{:ok, _} = KilnCMS.Release.rotate_provenance_signing_key("sha256:4f1c…")'
+  """
+  @spec rotate_provenance_signing_key(String.t() | nil) ::
+          {:ok, String.t() | nil} | {:error, String.t()}
+  def rotate_provenance_signing_key(key_id \\ nil),
+    do: run_rotate_provenance_signing_key(key_id, serving?())
+
+  # `serving?` is an argument only so the test can take the `eval` branch.
+  @doc false
+  def run_rotate_provenance_signing_key(key_id, serving?) do
+    result =
+      cond do
+        not serving? -> {:error, @needs_running_node}
+        is_nil(key_id) -> show_provenance_signing_key(MlDsaKey.state())
+        is_binary(key_id) -> do_rotate_provenance_signing_key(String.trim(key_id))
+        true -> {:error, "Give the id of the key to replace as a string."}
+      end
+
+    with {:error, message} <- result, do: IO.puts(message)
+    result
+  end
+
+  # Not "there is none": one may be signing.
+  defp show_provenance_signing_key(%{source: :stored, key_id: nil}),
+    do: {:error, MlDsaKey.describe(:unavailable)}
+
+  defp show_provenance_signing_key(state) do
+    rsa_status = Provenance.key_status()
+
+    IO.puts(
+      case state do
+        %{source: :mounted, key_id: nil} -> "An ML-DSA-65 provenance signing key is mounted."
+        %{source: :mounted} -> "The ML-DSA-65 provenance signing key is mounted: #{state.key_id}"
+        %{source: :none} -> "No stored ML-DSA-65 provenance signing key was found."
+        _stored -> "The stored ML-DSA-65 provenance signing key is #{shown_key_id(state.key_id)}"
+      end
+    )
+
+    Enum.each(provenance_signing(state.problem, rsa_status), &IO.puts/1)
+    with "" <> said <- what_it_signed(verifies(state, rsa_status), "it"), do: IO.puts(said)
+    show_provenance_rotation(state)
+    {:ok, state.key_id}
+  end
+
+  # Whether the key signs: that takes provenance on and a usable RSA key as well.
+  defp provenance_signing(problem, rsa_status) do
+    said =
+      [
+        if(not Provenance.enabled?(), do: "Provenance is off, so no manifest is signed."),
+        if(problem, do: MlDsaKey.describe(problem)),
+        rsa_problem(rsa_status)
+      ]
+      |> Enum.reject(&is_nil/1)
+
+    if said == [], do: ["It signs manifests."], else: said
+  end
+
+  defp rsa_problem(:available), do: nil
+
+  defp rsa_problem(status) do
+    why =
+      case status do
+        {:revoked, key_id} -> "the RSA key #{key_id} is revoked"
+        :undecryptable -> "the RSA key can't be decrypted with SECRET_KEY_BASE"
+        :missing -> "there is no usable RSA key"
+      end
+
+    "No manifest is signed without the RSA key, and #{why}."
+  end
+
+  defp verifies(state, rsa_status) do
+    MlDsaKey.verifies(
+      state.key_id,
+      state.public_half,
+      Provenance.KeyRegistry.additional(),
+      rsa_status
+    )
+  end
+
+  # `whose` is "it" or "the old one".
+  defp what_it_signed(verifies, whose) do
+    cant = "What #{whose} signed can't be verified"
+
+    case verifies do
+      :yes ->
+        "What #{whose} signed can be verified."
+
+      :signatures_only ->
+        "The signatures #{whose} made can still be checked. Whether the content verifies also " <>
+          "depends on the RSA key, and there is no usable one."
+
+      :revoked ->
+        "#{cant}, because the key is revoked. Fire that content again to sign it with a new key."
+
+      :mismatch ->
+        "#{cant}, because the key's row was changed outside Kiln. Fire that content again to " <>
+          "sign it with a new key."
+
+      :undecryptable ->
+        "#{cant}, because no configured SECRET_KEY_BASE opens the key. Set the old secret and " <>
+          "re-encrypt, or fire that content again to sign it with a new key."
+
+      :unavailable ->
+        "Whether what #{whose} signed can be verified could not be checked."
+
+      # `nil` is no key to speak of. `:unsupported` has been said.
+      _nothing_to_say ->
+        nil
+    end
+  end
+
+  defp show_provenance_rotation(%{rotation_refusal: nil} = state) do
+    id = if well_formed_key_id?(state.key_id), do: state.key_id, else: state.row_id
+
+    IO.puts("""
+    Nothing changed. To replace it, which erases its private half and can't be undone:
+      bin/kiln_cms rpc 'KilnCMS.Release.rotate_provenance_signing_key("#{id}")'\
+    """)
+  end
+
+  defp show_provenance_rotation(%{rotation_refusal: reason}),
+    do: IO.puts("Nothing changed. It can't be rotated: #{refusal(reason)}.")
+
+  # A stored key's id is a column in the clear, so on an altered row it can be
+  # anything, and what is printed here gets pasted into a shell.
+  defp shown_key_id(key_id),
+    do: if(well_formed_key_id?(key_id), do: key_id, else: inspect(key_id))
+
+  defp well_formed_key_id?(key_id),
+    do: Provenance.KeyRegistry.normalize_key_id(key_id) == {:ok, key_id}
+
+  defp do_rotate_provenance_signing_key(id) do
+    # Asked first: afterwards the active key is another one.
+    before = MlDsaKey.state()
+
+    with nil <- before.rotation_refusal,
+         {:ok, row} <- provenance_signing_key_row(id),
+         {:ok, %{key_id: new}} <- MlDsaKey.rotate(row.id, actor: MlDsaKey.shell()) do
+      verifies = verifies(before, Provenance.key_status())
+      IO.puts("Rotated the ML-DSA-65 provenance signing key. The new one is #{new}")
+      IO.puts(what_it_signed(verifies, "the old one"))
+
+      if verifies != :revoked do
+        IO.puts(
+          "This doesn't revoke the old one. If it leaked, list its id in " <>
+            "KILN_PROVENANCE_REVOKED_KEY_IDS, restart every node, and fire that content again."
+        )
+      end
+
+      IO.puts(
+        "Keep a copy of the new public half outside the database. An outside verifier may " <>
+          "need five minutes to see it. This is in the instance security log."
+      )
+
+      {:ok, new}
+    else
+      {:error, "" <> message} -> {:error, message}
+      {:error, error} -> {:error, not_rotated(describe_key_error(error))}
+      reason -> {:error, not_rotated(refusal(reason) <> ".")}
+    end
+  end
+
+  defp not_rotated(why), do: "The signing key was not rotated: " <> why
+
+  @doc """
+  Delete a retired ML-DSA-65 provenance signing key that no configured secret
+  opens (#3829), named by its key id, or by the row id
+  `KilnCMS.Release.reencrypt_vault/1` reports it by.
+
+      bin/kiln_cms rpc 'KilnCMS.Release.forget_provenance_signing_key("sha256:4f1c…")'
+
+  Only for a key whose old `SECRET_KEY_BASE` is lost for good: with that secret,
+  re-encrypting brings the key back, and once deleted nothing does. Such a key
+  verifies nothing, unless its public half is registered as retired in the
+  configuration, and re-encrypting reports it as unreadable every time. An
+  active key is refused (rotate it first), and so is one that opens.
+
+  Runs and records as `rotate_provenance_signing_key/1` does
+  (`provenance_key_forgotten`), and through `rpc` for the same reason. Returns
+  `{:ok, key_id}` or `{:error, message}`.
+  """
+  @spec forget_provenance_signing_key(String.t()) :: {:ok, String.t()} | {:error, String.t()}
+  def forget_provenance_signing_key(key_id),
+    do: run_forget_provenance_signing_key(key_id, serving?())
+
+  # `serving?` is an argument only so the test can take the `eval` branch.
+  @doc false
+  def run_forget_provenance_signing_key(key_id, serving?) do
+    result =
+      with true <- serving? || {:error, @needs_running_node},
+           {:ok, row} <- provenance_signing_key_row(key_id) do
+        case MlDsaKey.forget(row, actor: MlDsaKey.shell()) do
+          :ok ->
+            IO.puts("Deleted the retired signing key #{shown_key_id(row.key_id)}.")
+            IO.puts("This is in the instance security log.")
+            {:ok, row.key_id}
+
+          {:error, error} ->
+            {:error, "The signing key was not deleted: #{describe_key_error(error)}"}
+        end
+      end
+
+    with {:error, message} <- result, do: IO.puts(message)
+    result
+  end
+
+  defp provenance_signing_key_row(id) when is_binary(id) do
+    id = String.trim(id)
+
+    filter =
+      case Ecto.UUID.cast(id) do
+        {:ok, uuid} -> [id: uuid]
+        :error -> [key_id: id]
+      end
+
+    # authorize?: false — the operator's lookup at a shell on the host, only to
+    # name the row; the action authorizes and reads it again under a lock.
+    case KilnCMS.Firing.list_provenance_signing_keys(
+           authorize?: false,
+           query: [select: [:id, :key_id], filter: filter]
+         ) do
+      {:ok, [row]} -> {:ok, row}
+      {:ok, []} -> {:error, "No stored provenance signing key has the id #{id}."}
+      {:error, _reason} -> {:error, "The stored signing keys could not be read."}
+    end
+  end
+
+  defp provenance_signing_key_row(_other), do: {:error, "Give the key's id as a string."}
+
+  defp describe_key_error(error) do
+    case SigningKeyRefused.reason(error) do
+      nil -> Exception.message(error)
+      reason -> refusal(reason) <> "."
+    end
+  end
+
+  defp refusal(reason), do: Exception.message(SigningKeyRefused.exception(reason: reason))
 
   # `serving?` is an argument only so the test can take the `eval` branch.
   @doc false

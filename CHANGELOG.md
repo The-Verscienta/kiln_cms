@@ -180,6 +180,9 @@ Every summary line below that was shortened links to its own entry there.
 - **Published content is signed with post-quantum ML-DSA-65 as well as RSA, and `KILN_PROVENANCE_REQUIRE_BOTH_SIGNATURES` can require both.**
   Off by default, and then an RSA signature alone still counts. Re-fire all content before you turn it on. `KILN_PROVENANCE_ML_DSA_KEY_FILE` mounts a key of your own.
   ([#3829](https://github.com/The-Verscienta/kiln_cms/issues/3829) · [long form](docs/changelog/unreleased.md#ml-dsa-signed-manifests))
+- **A platform admin can rotate the ML-DSA-65 key Kiln generated, at Configure → Outbound → Content signing or from a shell, and what the old key signed keeps verifying.**
+  Save the new public key outside the database. Rotating doesn't revoke: if the key leaked, also list its id in `KILN_PROVENANCE_REVOKED_KEY_IDS`. No migration.
+  ([#3829](https://github.com/The-Verscienta/kiln_cms/issues/3829) · [long form](docs/changelog/unreleased.md#ml-dsa-key-rotation))
 
 ### Changed
 

@@ -1914,6 +1914,7 @@ msgstr "(no encontrado)"
 #: lib/kiln_cms_web/live/bot_budgets_live.ex
 #: lib/kiln_cms_web/live/content_editor/inspector_settings_component.ex
 #: lib/kiln_cms_web/live/content_editor_live.ex
+#: lib/kiln_cms_web/live/content_signing_live.ex
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #: lib/kiln_cms_web/live/form_live.ex
 #: lib/kiln_cms_web/live/form_settings_live.ex
@@ -2656,6 +2657,11 @@ msgstr "Un menú que se abre al hacer clic: compacto para cualquier número de o
 msgid "A migration that goes wrong without a backup taken just before it can only be undone from an older backup."
 msgstr "Una migración que sale mal sin una copia de seguridad hecha justo antes solo se puede deshacer desde una copia más antigua."
 
+#: lib/kiln_cms_web/content_signing_phrases.ex
+#, elixir-autogen, elixir-format
+msgid "A mounted key can't be rotated here, and a new stored key would not sign while one is mounted. To replace it, mount another key and restart."
+msgstr "Una clave montada no se puede rotar aquí, y una clave guardada nueva no firmaría mientras haya una montada. Para sustituirla, monta otra clave y reinicia."
+
 #: lib/kiln_cms/security/alert_text.ex
 #, elixir-autogen, elixir-format
 msgid "A new administrator"
@@ -2930,6 +2936,11 @@ msgstr "Un segundo factor protege tu cuenta aunque alguien conozca tu contraseñ
 #, elixir-autogen, elixir-format
 msgid "A second factor was removed"
 msgstr "Se eliminó un segundo factor"
+
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "A second signature, made to withstand quantum computers."
+msgstr "Una segunda firma, pensada para resistir a los ordenadores cuánticos."
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
@@ -3602,6 +3613,7 @@ msgstr "Acción"
 
 #: lib/kiln_cms_web/components/core_components.ex
 #: lib/kiln_cms_web/live/billing_live.ex
+#: lib/kiln_cms_web/live/content_signing_live.ex
 #: lib/kiln_cms_web/live/federation_live.ex
 #: lib/kiln_cms_web/live/search_synonym_live.ex
 #, elixir-autogen, elixir-format
@@ -4644,6 +4656,11 @@ msgstr "También se busca como:"
 msgid "Also set, from the file"
 msgstr "También establecido, desde el archivo"
 
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Also trusted as retired, because this server's configuration lists their public halves:"
+msgstr "También se consideran retiradas y de confianza, porque la configuración de este servidor incluye sus mitades públicas:"
+
 #: lib/kiln_cms_web/live/compliance_live.ex
 #, elixir-autogen, elixir-format
 msgid "Also use the rules this deployment ships"
@@ -5075,6 +5092,11 @@ msgstr "Cualquiera puede leer estos valores en el código fuente de la página, 
 #, elixir-autogen, elixir-format
 msgid "Anyone who can reach the metrics port can read it."
 msgstr "Cualquiera que llegue al puerto de métricas puede leerlo."
+
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Anyone who checks signatures outside Kiln may need up to five minutes to see the new key."
+msgstr "Quien compruebe las firmas fuera de Kiln puede tardar hasta cinco minutos en ver la clave nueva."
 
 #: lib/kiln_cms_web/live/setup_live.ex
 #, elixir-autogen, elixir-format
@@ -8263,6 +8285,23 @@ msgstr "El contenido ya no existe"
 msgid "Content saved"
 msgstr "Contenido guardado"
 
+#: lib/kiln_cms_web/console_nav.ex
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#: lib/kiln_cms_web/live/overview_live.ex
+#, elixir-autogen, elixir-format
+msgid "Content signing"
+msgstr "Firma del contenido"
+
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Content signing is off (KILN_PROVENANCE_ENABLED is false). New content is not signed, and the public verification addresses answer “not found”."
+msgstr "La firma del contenido está desactivada (KILN_PROVENANCE_ENABLED es false). El contenido nuevo no se firma, y las direcciones públicas de verificación responden «no encontrado»."
+
+#: lib/kiln_cms_web/content_signing_phrases.ex
+#, elixir-autogen, elixir-format
+msgid "Content signing is off, so no key can be rotated."
+msgstr "La firma del contenido está desactivada, así que no se puede rotar ninguna clave."
+
 #: lib/kiln_cms_web/live/organize_live.ex
 #, elixir-autogen, elixir-format
 msgid "Content tagged %{tag}"
@@ -8406,6 +8445,7 @@ msgid "Copied off-site to %{ok} of %{total} destinations"
 msgstr "Copiada fuera del servidor en %{ok} de %{total} destinos"
 
 #: lib/kiln_cms_web/live/content_editor_live.ex
+#: lib/kiln_cms_web/live/content_signing_live.ex
 #: lib/kiln_cms_web/live/mail_settings_live.ex
 #, elixir-autogen, elixir-format
 msgid "Copied to clipboard."
@@ -8452,6 +8492,11 @@ msgstr "Copiar enlace de vista previa"
 msgid "Copy signing secret for %{url}"
 msgstr "Copiar el secreto de firma de %{url}"
 
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Copy the public key"
+msgstr "Copiar la clave pública"
+
 #: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Copy the recipient"
@@ -8481,6 +8526,11 @@ msgstr "Copiando fuera del sitio"
 #, elixir-autogen, elixir-format
 msgid "Copying off-site (%{index} of %{total}: %{name})"
 msgstr "Copiando fuera del sitio (%{index} de %{total}: %{name})"
+
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Could not be checked"
+msgstr "No se pudo comprobar"
 
 #: lib/kiln_cms/security/posture/checks/plugin_health.ex
 #, elixir-autogen, elixir-format
@@ -10819,6 +10869,11 @@ msgstr "Documentos de este lanzamiento"
 #, elixir-autogen, elixir-format
 msgid "Documents: PDF, Word, Excel, PowerPoint, ZIP up to 25 MB"
 msgstr "Documentos: PDF, Word, Excel, PowerPoint, ZIP hasta 25 MB"
+
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Does it still verify?"
+msgstr "¿Todavía verifica?"
 
 #: lib/kiln_cms_web/live/editor_live.ex
 #, elixir-autogen, elixir-format
@@ -13497,6 +13552,21 @@ msgstr "Para alguien que perdió su aplicación de autenticación y todos sus c�
 msgid "Forever"
 msgstr "Siempre"
 
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Forget"
+msgstr "Olvidar"
+
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Forget the key %{key_id}"
+msgstr "Olvidar la clave %{key_id}"
+
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Forget the retired key %{key_id}? This is final."
+msgstr "¿Olvidar la clave retirada %{key_id}? Es definitivo."
+
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Form"
@@ -13887,6 +13957,11 @@ msgstr "Generar clave"
 #, elixir-autogen, elixir-format
 msgid "Generate the key offline (recommended)"
 msgstr "Generar la clave sin conexión (recomendado)"
+
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Generated by Kiln and stored in the database"
+msgstr "Generada por Kiln y guardada en la base de datos"
 
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format
@@ -14730,6 +14805,7 @@ msgstr "Frecuencia"
 msgid "How often an event repeats, such as every Tuesday. Use it alongside a date & time range, which says when it starts."
 msgstr "Con qué frecuencia se repite un evento, por ejemplo cada martes. Úselo junto a un intervalo de fecha y hora, que indica cuándo empieza."
 
+#: lib/kiln_cms_web/live/content_signing_live.ex
 #: lib/kiln_cms_web/live/overview_live.ex
 #, elixir-autogen, elixir-format
 msgid "How provenance works"
@@ -15616,6 +15692,11 @@ msgstr "Invitado por %{name}."
 msgid "Is"
 msgstr "Es"
 
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Is it revoked?"
+msgstr "¿Está revocada?"
+
 #: lib/kiln_cms/cms/address_formats.ex
 #, elixir-autogen, elixir-format
 msgid "Island"
@@ -16023,6 +16104,7 @@ msgstr "Clave"
 msgid "Key %{key} · locale %{locale} · served at %{path}"
 msgstr "Clave %{key} · idioma %{locale} · servido en %{path}"
 
+#: lib/kiln_cms_web/live/content_signing_live.ex
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Key ID"
@@ -16054,10 +16136,20 @@ msgstr "Hay una clave presente. La clave privada nunca se muestra."
 msgid "Key revoked."
 msgstr "Clave revocada."
 
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Key rotated."
+msgstr "Clave rotada."
+
 #: lib/kiln_cms_web/live/site_push_live.ex
 #, elixir-autogen, elixir-format
 msgid "Key rotated. Devices that used the old key have to turn notifications on again."
 msgstr "Clave rotada. Los dispositivos que usaban la clave anterior tienen que volver a activar las notificaciones."
+
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Key rotated. New content is signed with the new key."
+msgstr "Clave rotada. El contenido nuevo se firma con la clave nueva."
 
 #: lib/kiln_cms_web/live/mail_settings_live.ex
 #, elixir-autogen, elixir-format
@@ -16079,6 +16171,11 @@ msgstr "Atajos de teclado"
 #, elixir-autogen, elixir-format
 msgid "Keys"
 msgstr "Claves"
+
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Keys that were rotated out. They sign nothing, and stay to verify what they signed. You can forget one only when no configured SECRET_KEY_BASE opens it."
+msgstr "Claves que se sustituyeron al rotar. No firman nada y se conservan para verificar lo que firmaron. Solo puedes olvidar una cuando ningún SECRET_KEY_BASE configurado la abre."
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
@@ -16105,6 +16202,11 @@ msgstr "Kiln %{version} está disponible; esta es la %{current}."
 msgid "Kiln (signed JSON)"
 msgstr "Kiln (JSON firmado)"
 
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Kiln also stores a key it generated, which doesn't sign while one is mounted:"
+msgstr "Kiln también guarda una clave que generó, que no firma mientras haya una montada:"
+
 #: lib/kiln_cms_web/live/admin_allowlist_live.ex
 #, elixir-autogen, elixir-format
 msgid "Kiln can't see your real address."
@@ -16125,7 +16227,7 @@ msgstr "Kiln ve la dirección de un proxy, no la tuya, así que no puede saber s
 msgid "Kiln is seeing a proxy's address, not yours: a forwarding header arrived that nothing is configured to trust. Either Kiln runs behind a proxy that TRUSTED_PROXIES (or CLIENT_IP_HEADER) does not name, or a proxy on your side added the header. Fix that before turning on the admin allowlist."
 msgstr "Kiln está viendo la dirección de un proxy, no la tuya: llegó una cabecera de reenvío en la que no se ha configurado confiar. O bien Kiln funciona detrás de un proxy que TRUSTED_PROXIES (o CLIENT_IP_HEADER) no nombra, o un proxy de tu lado añadió la cabecera. Corrígelo antes de activar la lista de redes permitidas."
 
-#: lib/kiln_cms_web/live/overview_live.ex
+#: lib/kiln_cms_web/content_signing_phrases.ex
 #, elixir-autogen, elixir-format
 msgid "Kiln makes the key about ten minutes after it starts. If that has passed, restart it, or mount a key and set KILN_PROVENANCE_ML_DSA_KEY_FILE to its path."
 msgstr "Kiln crea la clave unos diez minutos después de arrancar. Si ya han pasado, reinícialo, o monta una clave y pon su ruta en KILN_PROVENANCE_ML_DSA_KEY_FILE."
@@ -16974,6 +17076,11 @@ msgstr "Repetir en bucle"
 msgid "MCP server for AI assistants"
 msgstr "Servidor MCP para asistentes de IA"
 
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "ML-DSA-65 key"
+msgstr "Clave ML-DSA-65"
+
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #: lib/kiln_cms_web/live/type_definition_live.ex
@@ -17557,10 +17664,16 @@ msgstr "Más vistos"
 msgid "Mount a key and set KILN_PROVENANCE_KEY_FILE to its path, or generate one here. Then re-fire existing content to sign it."
 msgstr "Monta una clave y define KILN_PROVENANCE_KEY_FILE con su ruta, o genera una aquí. Después vuelve a generar el contenido existente para firmarlo."
 
+#: lib/kiln_cms_web/live/content_signing_live.ex
 #: lib/kiln_cms_web/live/overview_live.ex
 #, elixir-autogen, elixir-format
 msgid "Mount a new key and set KILN_PROVENANCE_KEY_FILE to its path. Then re-fire existing content to sign it with the new key."
 msgstr "Monta una clave nueva y define KILN_PROVENANCE_KEY_FILE con su ruta. Después vuelve a generar el contenido existente para firmarlo con la clave nueva."
+
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Mounted on the server"
+msgstr "Montada en el servidor"
 
 #: lib/kiln_cms_web/live/media_live.ex
 #, elixir-autogen, elixir-format
@@ -18058,6 +18171,21 @@ msgstr "Nombre de la nueva categoría"
 msgid "New comment"
 msgstr "Nuevo comentario"
 
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "New content gets a second signature with this key, beside the RSA one."
+msgstr "El contenido nuevo recibe una segunda firma con esta clave, junto a la RSA."
+
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "New content is not signed: this key signs beside the RSA one, and there is no usable RSA key."
+msgstr "El contenido nuevo no se firma: esta clave firma junto a la RSA, y no hay ninguna clave RSA utilizable."
+
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "New content is signed with the RSA key only."
+msgstr "El contenido nuevo se firma solo con la clave RSA."
+
 #: lib/kiln_cms_web/live/calendar_live.ex
 #, elixir-autogen, elixir-format
 msgid "New content on %{date}"
@@ -18097,6 +18225,11 @@ msgstr "Las nuevas imágenes subidas van a él una vez eliminados sus metadatos.
 #, elixir-autogen, elixir-format
 msgid "New key"
 msgstr "Clave nueva"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "New key ID"
+msgstr "ID de la clave nueva"
 
 #: lib/kiln_cms_web/live/index_now_live.ex
 #, elixir-autogen, elixir-format
@@ -18210,6 +18343,7 @@ msgstr "Las nuevas subidas van al almacenamiento del despliegue."
 msgid "Newest first"
 msgstr "Más recientes primero"
 
+#: lib/kiln_cms_web/live/content_signing_live.ex
 #: lib/kiln_cms_web/live/overview_live.ex
 #, elixir-autogen, elixir-format
 msgid "Newly published content can't be verified: two signatures are required, and there is no ML-DSA-65 key to make the second."
@@ -18306,6 +18440,7 @@ msgstr "Siguiente: configúrala en cada nodo"
 #: lib/kiln_cms_web/components/content_editor/plain_field.ex
 #: lib/kiln_cms_web/components/content_editor/reverse_field.ex
 #: lib/kiln_cms_web/live/accounts_live.ex
+#: lib/kiln_cms_web/live/content_signing_live.ex
 #: lib/kiln_cms_web/live/editor_live.ex
 #: lib/kiln_cms_web/live/editor_live/field_cells.ex
 #: lib/kiln_cms_web/security_log.ex
@@ -18815,6 +18950,16 @@ msgstr "Aún no hay elementos"
 #, elixir-autogen, elixir-format
 msgid "No items yet."
 msgstr "Aún no hay elementos."
+
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "No key has been retired."
+msgstr "No se ha retirado ninguna clave."
+
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "No key yet"
+msgstr "Todavía no hay clave"
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #: lib/kiln_cms_web/live/form_builder_live.ex
@@ -19354,6 +19499,21 @@ msgstr "No, los editores solo eligen lo que existe"
 msgid "No. %{position} in its list"
 msgstr "N.º %{position} en su lista"
 
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "No: it is revoked"
+msgstr "No: está revocada"
+
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "No: its row was changed outside Kiln"
+msgstr "No: su fila se modificó fuera de Kiln"
+
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "No: no configured SECRET_KEY_BASE opens it"
+msgstr "No: ningún SECRET_KEY_BASE configurado la abre"
+
 #: lib/kiln_cms_web/live/registrations_live.ex
 #, elixir-autogen, elixir-format
 msgid "Nobody can sign up here, and this site's single sign-on lets in only people who already belong to it. Anyone who signed up earlier and hasn't confirmed their email address can no longer confirm it. Invitations still work, and people who already belong keep signing in."
@@ -19558,6 +19718,11 @@ msgstr "No fuera del servidor"
 msgid "Not on Hex"
 msgstr "No está en Hex"
 
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Not on this server: it can't use ML-DSA-65"
+msgstr "En este servidor no: no puede usar ML-DSA-65"
+
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
 msgid "Not open yet"
@@ -19628,6 +19793,11 @@ msgstr "No definido en el entorno"
 #, elixir-autogen, elixir-format
 msgid "Not set up: the deployment has no provider, and this site has no keys"
 msgstr "Sin configurar: el despliegue no tiene proveedor y este sitio no tiene claves"
+
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Not signing"
+msgstr "No firma"
 
 #: lib/kiln_cms_web/controllers/page_html/developers.html.heex
 #, elixir-autogen, elixir-format
@@ -19886,6 +20056,11 @@ msgstr "No se aplicó nada. Vea los problemas abajo."
 #, elixir-autogen, elixir-format
 msgid "Nothing was changed: %{reason}."
 msgstr "No se cambió nada: %{reason}."
+
+#: lib/kiln_cms_web/content_signing_phrases.ex
+#, elixir-autogen, elixir-format
+msgid "Nothing was changed: the key this page was showing is no longer the one in use. It may have been rotated already."
+msgstr "No se cambió nada: la clave que mostraba esta página ya no es la que está en uso. Puede que ya se haya rotado."
 
 #: lib/kiln_cms_web/live/automation_live/preview.ex
 #, elixir-autogen, elixir-format
@@ -20610,6 +20785,11 @@ msgstr "Solo los editores y administradores ven el valor. Queda fuera del sitio,
 msgid "Only editors and admins see this"
 msgstr "Solo lo ven los editores y administradores"
 
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Only its own signatures"
+msgstr "Solo sus propias firmas"
+
 #: lib/kiln_cms_web/components/content_editor/reference_picker.ex
 #, elixir-autogen, elixir-format
 msgid "Only offering: %{conditions}"
@@ -20629,6 +20809,11 @@ msgstr "Solo hay un idioma configurado: añada idiomas en config :kiln_cms, :i18
 #, elixir-autogen, elixir-format
 msgid "Only platform administrators can change the platform's security alerts."
 msgstr "Solo los administradores de la plataforma pueden cambiar las alertas de seguridad de la plataforma."
+
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Only platform administrators can change the signing keys."
+msgstr "Solo los administradores de la plataforma pueden cambiar las claves de firma."
 
 #: lib/kiln_cms_web/live/instance_security_log_live.ex
 #, elixir-autogen, elixir-format
@@ -22149,6 +22334,11 @@ msgstr "Clave anterior"
 
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
+msgid "Previous key ID"
+msgstr "ID de la clave anterior"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
 msgid "Previous label"
 msgstr "Etiqueta anterior"
 
@@ -22337,6 +22527,11 @@ msgstr "Proponiendo…"
 msgid "Protected"
 msgstr "Protegida"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Provenance signing key rotated"
+msgstr "Clave de firma de procedencia rotada"
+
 #: lib/kiln_cms_web/live/billing_live.ex
 #: lib/kiln_cms_web/live/site_ai_live.ex
 #: lib/kiln_cms_web/live/site_challenge_live.ex
@@ -22386,6 +22581,11 @@ msgstr "URL pública"
 #, elixir-autogen, elixir-format
 msgid "Public forms and the submissions they collect."
 msgstr "Formularios públicos y los envíos que recogen."
+
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Public key"
+msgstr "Clave pública"
 
 #: lib/kiln_cms_web/live/system_live.ex
 #, elixir-autogen, elixir-format
@@ -22641,6 +22841,11 @@ msgstr "Cita"
 #, elixir-autogen, elixir-format
 msgid "RFC 9116 recommends an expiry less than a year ahead, so a forgotten file goes stale."
 msgstr "La RFC 9116 recomienda una caducidad a menos de un año, para que un archivo olvidado quede obsoleto."
+
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "RSA key"
+msgstr "Clave RSA"
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #: lib/kiln_cms_web/live/form_builder_live.ex
@@ -24044,6 +24249,11 @@ msgstr "Reemplazada"
 msgid "Replaces the key pair. Every device subscribed with the current key is removed, and has to turn notifications on again."
 msgstr "Sustituye el par de claves. Se elimina cada dispositivo suscrito con la clave actual, que tendrá que volver a activar las notificaciones."
 
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Replaces the stored key with a new one and keeps the old one's public half, so what it signed can still be verified if it could before."
+msgstr "Sustituye la clave guardada por una nueva y conserva la mitad pública de la anterior, para que lo que firmó se siga pudiendo verificar si antes se podía."
+
 #: lib/kiln_cms_web/live/redirect_live.ex
 #, elixir-autogen, elixir-format
 msgid "Repoint"
@@ -24412,6 +24622,26 @@ msgstr "La retención se omitió en la copia del %{date}: %{reason}. No se borr�
 msgid "Retired"
 msgstr "Retirado"
 
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Retired ML-DSA-65 keys"
+msgstr "Claves ML-DSA-65 retiradas"
+
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Retired key deleted."
+msgstr "Clave retirada eliminada."
+
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Retired on"
+msgstr "Retirada el"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Retired provenance signing key deleted"
+msgstr "Clave de firma de procedencia retirada eliminada"
+
 #: lib/kiln_cms_web/notification_text.ex
 #, elixir-autogen, elixir-format
 msgid "Retraction not delivered"
@@ -24585,6 +24815,7 @@ msgid "Revoke this key? Clients using it will stop working."
 msgstr "¿Revocar esta clave? Los clientes que la usen dejarán de funcionar."
 
 #: lib/kiln_cms_web/live/api_key_live.ex
+#: lib/kiln_cms_web/live/content_signing_live.ex
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Revoked"
@@ -24676,6 +24907,7 @@ msgstr "Revirtiendo"
 msgid "Rolling the release back…"
 msgstr "Revirtiendo el lanzamiento…"
 
+#: lib/kiln_cms_web/live/content_signing_live.ex
 #: lib/kiln_cms_web/live/mail_settings_live.ex
 #: lib/kiln_cms_web/live/site_push_live.ex
 #, elixir-autogen, elixir-format
@@ -24707,6 +24939,12 @@ msgstr "Rotar secreto de %{url}"
 msgid "Rotate the DKIM key? You must publish the new DNS record before signed mail verifies again."
 msgstr "¿Rotar la clave DKIM? Debe publicar el nuevo registro DNS antes de que el correo firmado vuelva a verificarse."
 
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Rotate the ML-DSA-65 key? This can't be undone: the old key's private half is erased."
+msgstr "¿Rotar la clave ML-DSA-65? No se puede deshacer: la mitad privada de la clave anterior se borra."
+
+#: lib/kiln_cms_web/live/content_signing_live.ex
 #: lib/kiln_cms_web/live/site_push_live.ex
 #, elixir-autogen, elixir-format
 msgid "Rotate the key"
@@ -24759,6 +24997,7 @@ msgstr "Se rota sola hasta el %{date}"
 msgid "Rotating backup keys"
 msgstr "Rotar las claves de las copias de seguridad"
 
+#: lib/kiln_cms_web/live/content_signing_live.ex
 #: lib/kiln_cms_web/live/webhook_live.ex
 #, elixir-autogen, elixir-format
 msgid "Rotating…"
@@ -24858,10 +25097,11 @@ msgstr "Gestionar el despliegue, no solo este sitio."
 msgid "Running…"
 msgstr "Ejecutando…"
 
+#: lib/kiln_cms_web/live/content_signing_live.ex
 #: lib/kiln_cms_web/live/overview_live.ex
 #, elixir-autogen, elixir-format
-msgid "SECRET_KEY_BASE has changed since the key was generated. Set PREVIOUS_SECRET_KEY_BASE to the old secret and run mix kiln.vault.reencrypt. If it is lost, mount a new key with KILN_PROVENANCE_KEY_FILE and add the stored key's public half (public_key_pem in provenance_settings) to KILN_PROVENANCE_RETIRED_KEY_FILES, so what it signed still verifies."
-msgstr "SECRET_KEY_BASE ha cambiado desde que se generó la clave. Define PREVIOUS_SECRET_KEY_BASE con el secreto anterior y ejecuta mix kiln.vault.reencrypt. Si se ha perdido, monta una clave nueva con KILN_PROVENANCE_KEY_FILE y añade la mitad pública de la clave guardada (public_key_pem en provenance_settings) a KILN_PROVENANCE_RETIRED_KEY_FILES, para que lo que firmó se siga verificando."
+msgid "SECRET_KEY_BASE has changed since the key was generated. Set PREVIOUS_SECRET_KEY_BASE to the old secret and run mix kiln.vault.reencrypt. If it is lost, mount a new key with KILN_PROVENANCE_KEY_FILE, then re-fire existing content to sign it with the new key."
+msgstr "SECRET_KEY_BASE ha cambiado desde que se generó la clave. Define PREVIOUS_SECRET_KEY_BASE con el secreto anterior y ejecuta mix kiln.vault.reencrypt. Si se ha perdido, monta una clave nueva con KILN_PROVENANCE_KEY_FILE y vuelve a generar el contenido existente para firmarlo con la clave nueva."
 
 #: lib/kiln_cms_web/live/content_editor/inspector_settings_component.ex
 #, elixir-autogen, elixir-format
@@ -25215,6 +25455,11 @@ msgstr "Guarda los filtros corregidos como una vista nueva"
 #, elixir-autogen, elixir-format
 msgid "Save the recipient below in a file on every node and point BACKUP_ENCRYPTION_RECIPIENT_FILE at it (the value is about 1,950 characters), or set BACKUP_ENCRYPTION_RECIPIENT to it. Then restart each node: this step turns Done once this server reads it."
 msgstr "Guarda el destinatario de abajo en un archivo en cada nodo y apunta BACKUP_ENCRYPTION_RECIPIENT_FILE a él (el valor tiene unos 1950 caracteres), o asigna su valor a BACKUP_ENCRYPTION_RECIPIENT. Después reinicia cada nodo: este paso pasa a Hecho cuando este servidor lo lee."
+
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Save this public key outside the database. If you ever restore an older backup, it is what lets you go on verifying content signed with the new key."
+msgstr "Guarda esta clave pública fuera de la base de datos. Si algún día restauras una copia de seguridad más antigua, es lo que te permitirá seguir verificando el contenido firmado con la clave nueva."
 
 #: lib/kiln_cms_web/live/billing_live.ex
 #, elixir-autogen, elixir-format
@@ -26720,6 +26965,11 @@ msgstr "Mostrar el panel Cumplimiento en el editor"
 msgid "Show the full IP address in alerts"
 msgstr "Mostrar la dirección IP completa en las alertas"
 
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Show the public key"
+msgstr "Mostrar la clave pública"
+
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
 msgid "Show this field"
@@ -27159,6 +27409,11 @@ msgstr "Se registró en este sitio"
 msgid "Signed-out socket closed"
 msgstr "Conexión cerrada tras cierre de sesión"
 
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Signing is off"
+msgstr "Firma desactivada"
+
 #: lib/kiln_cms_web/live/federation_live.ex
 #, elixir-autogen, elixir-format
 msgid "Signing key"
@@ -27194,6 +27449,11 @@ msgstr "Secreto de firma copiado."
 #, elixir-autogen, elixir-format
 msgid "Signing secret replaced. Copy the new secret into your receiver; the old one no longer works."
 msgstr "Secreto de firma reemplazado. Copie el nuevo secreto en su receptor; el anterior ya no funciona."
+
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Signs new content"
+msgstr "Firma el contenido nuevo"
 
 #: lib/kiln_cms_web/live/content_editor/inspector_settings_component.ex
 #, elixir-autogen, elixir-format
@@ -29269,6 +29529,11 @@ msgstr "Ese elemento ya no está en el calendario: recargue para ver por qué."
 msgid "That item no longer exists."
 msgstr "Ese elemento ya no existe."
 
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "That key is no longer there."
+msgstr "Esa clave ya no existe."
+
 #: lib/kiln_cms_web/live/menu_live.ex
 #, elixir-autogen, elixir-format
 msgid "That menu no longer exists."
@@ -29901,6 +30166,11 @@ msgstr "La base de datos y los medios subidos, y cuándo se guardaron por últim
 msgid "The database and, on local storage, your uploaded media."
 msgstr "La base de datos y, con almacenamiento local, los archivos que has subido."
 
+#: lib/kiln_cms_web/content_signing_phrases.ex
+#, elixir-autogen, elixir-format
+msgid "The database could not be read or written. Check which key is in use before you try again."
+msgstr "No se pudo leer o escribir en la base de datos. Comprueba qué clave está en uso antes de volver a intentarlo."
+
 #: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "The database every day at 03:00, kept 14 days; files every week at 04:00, kept 28 days (%{zone})."
@@ -30323,16 +30593,46 @@ msgstr "No se pudo aceptar la invitación. Inténtalo de nuevo."
 msgid "The key authenticates as this account and gets its role. It defaults to you; pick another user only to mint a key on their behalf."
 msgstr "La clave se autentica como esta cuenta y obtiene su rol. Por defecto eres tú; elige a otro usuario solo para crear una clave en su nombre."
 
-#: lib/kiln_cms_web/live/overview_live.ex
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "The key could not be deleted."
+msgstr "No se pudo eliminar la clave."
+
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "The key could not be rotated."
+msgstr "No se pudo rotar la clave."
+
+#: lib/kiln_cms_web/content_signing_phrases.ex
 #, elixir-autogen, elixir-format
 msgid "The key is revoked or can't be used, and the server log says which. Mount a new one and set KILN_PROVENANCE_ML_DSA_KEY_FILE to its path."
 msgstr "La clave está revocada o no se puede usar; el registro del servidor indica cuál de las dos. Monta una nueva y pon su ruta en KILN_PROVENANCE_ML_DSA_KEY_FILE."
+
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "The key is revoked, so what it signed can't be verified either way."
+msgstr "La clave está revocada, así que lo que firmó no se puede verificar en ningún caso."
+
+#: lib/kiln_cms_web/content_signing_phrases.ex
+#, elixir-autogen, elixir-format
+msgid "The key is revoked. Rotate it to put a new one in its place."
+msgstr "La clave está revocada. Rótala para poner una nueva en su lugar."
 
 #: lib/kiln_cms_web/console_nav.ex
 #: lib/kiln_cms_web/live/site_push_live.ex
 #, elixir-autogen, elixir-format
 msgid "The key this site's review notifications are signed with."
 msgstr "La clave con la que se firman las notificaciones de revisión de este sitio."
+
+#: lib/kiln_cms_web/console_nav.ex
+#, elixir-autogen, elixir-format
+msgid "The keys that sign every site's published content, and rotating them."
+msgstr "Las claves que firman el contenido publicado de todos los sitios y su rotación."
+
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "The keys this installation signs published content with, for every site on it. Private keys are never shown."
+msgstr "Las claves con las que esta instalación firma el contenido publicado, para todos sus sitios. Las claves privadas nunca se muestran."
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
@@ -30531,6 +30831,11 @@ msgstr "La nueva lista de direcciones de administración está confirmada y ya s
 msgid "The new backup key"
 msgstr "La nueva clave de las copias de seguridad"
 
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "The new key"
+msgstr "La clave nueva"
+
 #: lib/kiln_cms_web/live/admin_allowlist_live.ex
 #, elixir-autogen, elixir-format
 msgid "The new list doesn't include your address %{ip}, so you can't confirm it from here."
@@ -30565,6 +30870,11 @@ msgstr "El número redondeado, a un entero o a cierto número de decimales."
 #, elixir-autogen, elixir-format
 msgid "The off-site copy couldn't be checked"
 msgstr "No se pudo comprobar la copia externa"
+
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "The old key stays revoked."
+msgstr "La clave anterior sigue revocada."
 
 #: lib/kiln_cms_web/live/governance_live.ex
 #, elixir-autogen, elixir-format
@@ -31043,6 +31353,21 @@ msgstr "No se pudo cambiar la barra lateral."
 msgid "The sign-in pause on your account is lifted. You may be asked to complete a check, or to wait a minute if your network is busy."
 msgstr "Se ha levantado la pausa de inicio de sesión de tu cuenta. Puede que se te pida completar una verificación, o esperar un minuto si tu red está ocupada."
 
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "The signatures it made can still be checked afterwards, because this server's configuration lists its public half. Keep it listed there."
+msgstr "Las firmas que hizo se podrán seguir comprobando después, porque la configuración de este servidor incluye su mitad pública. Mantenla ahí."
+
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "The signatures it made can still be checked. Whether the content can be verified also depends on the RSA key, and there is no usable one."
+msgstr "Las firmas que hizo todavía se pueden comprobar. Que el contenido se pueda verificar depende también de la clave RSA, y no hay ninguna utilizable."
+
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "The signatures the old key made can still be checked afterwards. Whether the content can be verified also depends on the RSA key, and there is no usable one."
+msgstr "Las firmas que hizo la clave anterior se podrán seguir comprobando después. Que el contenido se pueda verificar depende también de la clave RSA, y no hay ninguna utilizable."
+
 #: lib/kiln_cms_web/live/overview_live.ex
 #, elixir-autogen, elixir-format
 msgid "The signing key could not be generated."
@@ -31169,15 +31494,30 @@ msgstr "El principio de un texto, cortado a una longitud."
 msgid "The stored items couldn't be counted. Any that exist are removed permanently, and this can't be undone."
 msgstr "No se pudieron contar los elementos almacenados. Los que existan se eliminan permanentemente y no se puede deshacer."
 
-#: lib/kiln_cms_web/live/overview_live.ex
+#: lib/kiln_cms_web/content_signing_phrases.ex
 #, elixir-autogen, elixir-format
 msgid "The stored key can't be decrypted. If SECRET_KEY_BASE was changed, set PREVIOUS_SECRET_KEY_BASE to the old secret and run mix kiln.vault.reencrypt. If it is lost, mount a new key and set KILN_PROVENANCE_ML_DSA_KEY_FILE to its path."
 msgstr "La clave guardada no se puede descifrar. Si se cambió SECRET_KEY_BASE, pon el secreto anterior en PREVIOUS_SECRET_KEY_BASE y ejecuta mix kiln.vault.reencrypt. Si se ha perdido, monta una clave nueva y pon su ruta en KILN_PROVENANCE_ML_DSA_KEY_FILE."
 
-#: lib/kiln_cms_web/live/overview_live.ex
+#: lib/kiln_cms_web/content_signing_phrases.ex
+#, elixir-autogen, elixir-format
+msgid "The stored key can't be decrypted. If SECRET_KEY_BASE was changed, set PREVIOUS_SECRET_KEY_BASE to the old secret and run mix kiln.vault.reencrypt. If it is lost, rotate the key."
+msgstr "La clave guardada no se puede descifrar. Si se cambió SECRET_KEY_BASE, pon el secreto anterior en PREVIOUS_SECRET_KEY_BASE y ejecuta mix kiln.vault.reencrypt. Si se ha perdido, rota la clave."
+
+#: lib/kiln_cms_web/content_signing_phrases.ex
 #, elixir-autogen, elixir-format
 msgid "The stored key could not be read from the database just now."
 msgstr "La clave guardada no se ha podido leer de la base de datos en este momento."
+
+#: lib/kiln_cms_web/content_signing_phrases.ex
+#, elixir-autogen, elixir-format
+msgid "The stored key's private half is missing, or its parts don't belong together, so its row was changed outside Kiln. Find out what changed it, then rotate the key."
+msgstr "Falta la mitad privada de la clave guardada, o sus partes no se corresponden, así que su fila se modificó fuera de Kiln. Averigua qué la modificó y después rota la clave."
+
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "The stored keys could not be read from the database just now."
+msgstr "No se han podido leer ahora las claves guardadas en la base de datos."
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
@@ -31453,6 +31793,21 @@ msgstr "Hay un problema con tu envío"
 #, elixir-autogen, elixir-format
 msgid "There is no pending list to confirm. It may have lapsed after 10 minutes: save it again."
 msgstr "No hay ninguna lista pendiente de confirmar. Puede que haya caducado a los 10 minutos: guárdala de nuevo."
+
+#: lib/kiln_cms_web/content_signing_phrases.ex
+#, elixir-autogen, elixir-format
+msgid "There is no stored key to rotate yet."
+msgstr "Todavía no hay ninguna clave guardada que rotar."
+
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "There is no usable RSA key, so published content is served unsigned. Mount one and set KILN_PROVENANCE_KEY_FILE to its path, or generate one from the Home page."
+msgstr "No hay ninguna clave RSA utilizable, así que el contenido publicado se sirve sin firmar. Monta una y define KILN_PROVENANCE_KEY_FILE con su ruta, o genera una desde la página Inicio."
+
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "There is no usable RSA key. Mount one and set KILN_PROVENANCE_KEY_FILE to its path, or generate one from the Home page once signing is on."
+msgstr "No hay ninguna clave RSA utilizable. Monta una y define KILN_PROVENANCE_KEY_FILE con su ruta, o genera una desde la página Inicio cuando la firma esté activada."
 
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #: lib/kiln_cms_web/live/seo_bulk_live.ex
@@ -31995,6 +32350,11 @@ msgstr "La cadena de este documento se ancló antes de que se asignara el orden 
 msgid "This document's checkpoint entry could not be read — it cannot be verified"
 msgstr "No se ha podido leer la entrada del punto de control de este documento: no se puede verificar"
 
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "This does not revoke the old key. If it leaked, also list its id in KILN_PROVENANCE_REVOKED_KEY_IDS and restart."
+msgstr "Esto no revoca la clave anterior. Si se filtró, añade también su ID a KILN_PROVENANCE_REVOKED_KEY_IDS y reinicia."
+
 #: lib/kiln_cms_web/controllers/backup_download_controller.ex
 #, elixir-autogen, elixir-format
 msgid "This download link has expired: it works for one minute. Go back to Backups and click Download again."
@@ -32294,6 +32654,26 @@ msgstr "El tipo de este elemento ya no existe en este campo, así que no se pued
 msgid "This keeps floods and runaway crawlers from costing you capacity. It is not access control: any client can claim to be a browser or Googlebot. To ask a crawler to stay out, use this site's robots.txt rules; to refuse one, use Blocked addresses."
 msgstr "Esto evita que las avalanchas y los rastreadores descontrolados te cuesten capacidad. No es control de acceso: cualquier cliente puede decir que es un navegador o Googlebot. Para pedir a un rastreador que no entre, usa las reglas de robots.txt de este sitio; para rechazarlo, usa Direcciones bloqueadas."
 
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "This key can't be rotated here. A key you mount with KILN_PROVENANCE_KEY_FILE replaces it."
+msgstr "Esta clave no se puede rotar aquí. La sustituye una clave que montes con KILN_PROVENANCE_KEY_FILE."
+
+#: lib/kiln_cms_web/content_signing_phrases.ex
+#, elixir-autogen, elixir-format
+msgid "This key is in use. Rotate it before you forget it."
+msgstr "Esta clave está en uso. Rótala antes de olvidarla."
+
+#: lib/kiln_cms_web/content_signing_phrases.ex
+#, elixir-autogen, elixir-format
+msgid "This key still opens, and checking what it signed may need it. It was kept."
+msgstr "Esta clave todavía se abre, y puede hacer falta para comprobar lo que firmó. Se ha conservado."
+
+#: lib/kiln_cms_web/content_signing_phrases.ex
+#, elixir-autogen, elixir-format
+msgid "This key's row was changed outside Kiln, so it was kept. Find out what changed it."
+msgstr "La fila de esta clave se modificó fuera de Kiln, así que se ha conservado. Averigua qué la modificó."
+
 #: lib/kiln_cms_web/controllers/sign_in_unlock_html/show.html.heex
 #, elixir-autogen, elixir-format
 msgid "This lifts the pause on signing in to your account. It doesn't sign you in: you sign in as usual afterwards."
@@ -32590,6 +32970,11 @@ msgstr "Este segmento sigue a su nivel de membresía y no se puede eliminar aqu�
 msgid "This segment has no confirmed subscribers. Pick another segment, or add and confirm subscribers first."
 msgstr "Este segmento no tiene suscriptores confirmados. Elige otro segmento, o añade y confirma suscriptores primero."
 
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "This server can't check what it signed."
+msgstr "Este servidor no puede comprobar lo que firmó."
+
 #: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "This server can't encrypt backups, so it doesn't generate keys."
@@ -32600,7 +32985,7 @@ msgstr "Este servidor no puede cifrar copias de seguridad, así que no genera cl
 msgid "This server can't read that file."
 msgstr "Este servidor no puede leer ese archivo."
 
-#: lib/kiln_cms_web/live/overview_live.ex
+#: lib/kiln_cms_web/content_signing_phrases.ex
 #, elixir-autogen, elixir-format
 msgid "This server can't use ML-DSA-65 keys: that needs Erlang/OTP 29.2 on OpenSSL 3.5, which the official image has."
 msgstr "Este servidor no puede usar claves ML-DSA-65: hace falta Erlang/OTP 29.2 con OpenSSL 3.5, que la imagen oficial incluye."
@@ -34069,6 +34454,11 @@ msgstr "Hasta que elijas una de estas opciones, nada de lo enlazado se puede eli
 msgid "Until you do, submissions to forms that ask for a check are held in Spam, even when the visitor completed it. Review them there before they are deleted."
 msgstr "Hasta entonces, los envíos a formularios que piden una comprobación quedan retenidos en Spam, aunque el visitante la haya completado. Revísalos allí antes de que se eliminen."
 
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Until you do, the old SECRET_KEY_BASE could still bring the key back, and with it what it signed. Afterwards nothing can."
+msgstr "Hasta que lo hagas, el SECRET_KEY_BASE anterior todavía podría recuperar la clave y, con ella, lo que firmó. Después, nada podrá hacerlo."
+
 #: lib/kiln_cms_web/components/content_editor/inspector_components.ex
 #: lib/kiln_cms_web/components/content_editor/reference_inline.ex
 #: lib/kiln_cms_web/components/content_editor/reference_picker.ex
@@ -35131,6 +35521,26 @@ msgstr "Qué añade"
 msgid "What it adds is not listed."
 msgstr "Lo que añade no aparece en la lista."
 
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "What it signed can be verified."
+msgstr "Lo que firmó se puede verificar."
+
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "What it signed can't be verified, because no configured SECRET_KEY_BASE opens the key. Set the old secret and re-encrypt, or re-fire that content once there is a new key."
+msgstr "Lo que firmó no se puede verificar, porque ningún SECRET_KEY_BASE configurado abre la clave. Define el secreto anterior y vuelve a cifrar, o vuelve a generar ese contenido cuando haya una clave nueva."
+
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "What it signed can't be verified, because the key is revoked. Re-fire that content to sign it with a new key."
+msgstr "Lo que firmó no se puede verificar, porque la clave está revocada. Vuelve a generar ese contenido para firmarlo con una clave nueva."
+
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "What it signed can't be verified, because the key's row was changed outside Kiln. Re-fire that content once there is a new key."
+msgstr "Lo que firmó no se puede verificar, porque la fila de la clave se modificó fuera de Kiln. Vuelve a generar ese contenido cuando haya una clave nueva."
+
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
 #, elixir-autogen, elixir-format
 msgid "What kind of destination?"
@@ -35165,6 +35575,16 @@ msgstr "Qué significan los colores"
 #, elixir-autogen, elixir-format
 msgid "What the email contains"
 msgstr "Qué contiene el correo"
+
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "What the old key signed can't be verified now, and rotating doesn't change that. Re-fire that content afterwards to sign it with the new key."
+msgstr "Lo que firmó la clave anterior no se puede verificar ahora, y rotarla no lo cambia. Después, vuelve a generar ese contenido para firmarlo con la clave nueva."
+
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "What the old key signed keeps verifying."
+msgstr "Lo que firmó la clave anterior se sigue verificando."
 
 #: lib/kiln_cms_web/live/system_live.ex
 #, elixir-autogen, elixir-format
@@ -35407,6 +35827,11 @@ msgstr "No se pudo saber si esta copia de seguridad todavía se está escribiend
 #, elixir-autogen, elixir-format
 msgid "Whether this site makes people set up two-step sign-in, and who it covers that hasn't yet."
 msgstr "Si este sitio obliga a configurar el inicio de sesión en dos pasos, y quién de los afectados aún no lo ha hecho."
+
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Whether what it signed can be verified could not be checked just now."
+msgstr "No se ha podido comprobar ahora si lo que firmó se puede verificar."
 
 #: lib/kiln_cms_web/live/robots_txt_live.ex
 #, elixir-autogen, elixir-format
@@ -35750,6 +36175,7 @@ msgstr "Archivo XLIFF para importar"
 #: lib/kiln_cms_web/components/computed_builder_components.ex
 #: lib/kiln_cms_web/components/content_editor/plain_field.ex
 #: lib/kiln_cms_web/components/content_editor/reverse_field.ex
+#: lib/kiln_cms_web/live/content_signing_live.ex
 #: lib/kiln_cms_web/live/editor_live.ex
 #: lib/kiln_cms_web/live/editor_live/field_cells.ex
 #: lib/kiln_cms_web/security_log.ex

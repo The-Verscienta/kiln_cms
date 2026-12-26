@@ -634,7 +634,7 @@ defmodule KilnCMSWeb.OverviewLive do
               class="block text-xs text-base-content/70"
             >
               {gettext(
-                "SECRET_KEY_BASE has changed since the key was generated. Set PREVIOUS_SECRET_KEY_BASE to the old secret and run mix kiln.vault.reencrypt. If it is lost, mount a new key with KILN_PROVENANCE_KEY_FILE and add the stored key's public half (public_key_pem in provenance_settings) to KILN_PROVENANCE_RETIRED_KEY_FILES, so what it signed still verifies."
+                "SECRET_KEY_BASE has changed since the key was generated. Set PREVIOUS_SECRET_KEY_BASE to the old secret and run mix kiln.vault.reencrypt. If it is lost, mount a new key with KILN_PROVENANCE_KEY_FILE, then re-fire existing content to sign it with the new key."
               )}
             </span>
           <% else %>
@@ -708,7 +708,7 @@ defmodule KilnCMSWeb.OverviewLive do
               ML-DSA-65 key to make the second with (#3829), so what is
               published now reads `unverifiable`. --%>
         <.overview_strip
-          :if={@provenance_both_problem}
+          :if={@provenance_both_advice}
           id="overview-provenance-both-signatures"
           tone_class="border-warning/30 bg-warning/5"
           icon="hero-finger-print"
@@ -720,7 +720,7 @@ defmodule KilnCMSWeb.OverviewLive do
             )}
           </span>
           <span class="block text-xs text-base-content/70">
-            {ml_dsa_key_advice(@provenance_both_problem)}
+            {@provenance_both_advice}
           </span>
           <span class="block text-xs text-base-content/70">
             {gettext(
@@ -728,6 +728,13 @@ defmodule KilnCMSWeb.OverviewLive do
             )}
           </span>
           <span class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-medium">
+            <.link
+              id="overview-provenance-content-signing"
+              navigate={~p"/editor/content-signing"}
+              class="underline"
+            >
+              {gettext("Content signing")}
+            </.link>
             <a
               href="https://github.com/The-Verscienta/kiln_cms/blob/main/docs/provenance.md#require-both-signatures"
               target="_blank"
@@ -1349,39 +1356,21 @@ defmodule KilnCMSWeb.OverviewLive do
     |> assign(:provenance_undecryptable?, status == :undecryptable)
     |> assign(:provenance_revoked_key, revoked_key)
     |> assign(
-      :provenance_both_problem,
-      if(socket.assigns.platform_admin?, do: KilnCMS.Provenance.both_signatures_problem())
+      :provenance_both_advice,
+      if(socket.assigns.platform_admin?,
+        do: both_signatures_advice(KilnCMS.Provenance.both_signatures_problem())
+      )
     )
   end
 
-  # What to do about each `t:KilnCMS.Provenance.MlDsaKey.problem/0`. The key's id
-  # or the file at fault is in the boot log, which says it in English.
-  defp ml_dsa_key_advice(:missing),
-    do:
-      gettext(
-        "Kiln makes the key about ten minutes after it starts. If that has passed, restart it, or mount a key and set KILN_PROVENANCE_ML_DSA_KEY_FILE to its path."
-      )
+  # What to do about it, or nil when there is nothing wrong. Rotating is offered
+  # only for a stored key that can be: a mounted one can't.
+  defp both_signatures_advice(nil), do: nil
 
-  defp ml_dsa_key_advice(:unsupported),
-    do:
-      gettext(
-        "This server can't use ML-DSA-65 keys: that needs Erlang/OTP 29.2 on OpenSSL 3.5, which the official image has."
-      )
-
-  defp ml_dsa_key_advice(:undecryptable),
-    do:
-      gettext(
-        "The stored key can't be decrypted. If SECRET_KEY_BASE was changed, set PREVIOUS_SECRET_KEY_BASE to the old secret and run mix kiln.vault.reencrypt. If it is lost, mount a new key and set KILN_PROVENANCE_ML_DSA_KEY_FILE to its path."
-      )
-
-  defp ml_dsa_key_advice(:unavailable),
-    do: gettext("The stored key could not be read from the database just now.")
-
-  defp ml_dsa_key_advice(_revoked_rejected_or_unreadable),
-    do:
-      gettext(
-        "The key is revoked or can't be used, and the server log says which. Mount a new one and set KILN_PROVENANCE_ML_DSA_KEY_FILE to its path."
-      )
+  defp both_signatures_advice(problem) do
+    rotatable? = is_nil(KilnCMS.Provenance.MlDsaKey.state().rotation_refusal)
+    KilnCMSWeb.ContentSigningPhrases.ml_dsa_advice(problem, rotatable?)
+  end
 
   # Platform admins only (#2219): the strips are theirs alone, and the status
   # reads the run history as well as the manifest, which nobody else's home

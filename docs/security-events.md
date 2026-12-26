@@ -294,7 +294,10 @@ log), failed password sign-ins across many accounts of the installation
 downloading this log as CSV (`security_log_exported`; #4042), the three
 events of the [updater's credential](#one-button-upgrades)
 (`updater_credential_minted`, `updater_credential_revoked`,
-`updater_credential_network_refused`), and the six
+`updater_credential_network_refused`), a [provenance signing
+key](#provenance-signing-keys) rotated or a retired one deleted
+(`provenance_key_rotated`, `provenance_key_forgotten`; #3829, with no person
+when it was done from a shell on the server), and the six
 events of a [one-button upgrade](#one-button-upgrades): a platform admin
 asking for one or withdrawing the request (`upgrade_requested`,
 `upgrade_request_cancelled`), and, with no person behind them, the updater
@@ -371,7 +374,8 @@ Every type below goes to a site's log except `backup_canceled`, the three
 `backup_schedule_*` types, the `backup_destination_*` types,
 `backup_downloaded`, `backup_hold_released`, `platform_alerts_changed`,
 `all_sessions_revoked_everywhere`, `restore_hold_approved`,
-`sign_in_velocity_exceeded` and the six `upgrade_*` types, which go to the
+`sign_in_velocity_exceeded`, the three `updater_credential_*` types, the two
+`provenance_key_*` types and the six `upgrade_*` types, which go to the
 [instance log](#the-instance-log). `second_factor_reset` goes to both: the
 log of the site whose console it was done on, and the instance log.
 `security_log_exported` goes to the log that was downloaded.
@@ -464,6 +468,8 @@ a type may carry only the keys below; anything else is dropped.
 | `updater_credential_minted` | Updater credential created | A platform admin created a credential for the [updater](#one-button-upgrades) ([ADR 0121](decisions/0121-a-running-kiln-only-asks-for-an-upgrade-and-an-updater-outside-it-verifies-the-signed-release-and-swaps-the-image.md)). In the [instance log](#the-instance-log). The person is the admin; the target is the credential (target type `updater_credential`). The token is in no event | `name`, `cidrs` (how many addresses or ranges it is bound to; `0` means anywhere) |
 | `updater_credential_revoked` | Updater credential revoked | A platform admin revoked an updater credential. In the instance log. The person is the admin; the target is the credential. A repeat revoke records nothing | `name` |
 | `updater_credential_network_refused` | Updater credential refused outside its networks | A live updater credential bound to its own networks was presented from an address outside them, or with no address Kiln could see. The request got the `401` an unknown token gets. In the instance log. No person (whoever presented it is not known to be the updater); the target is the credential, the IP the request's. At most one per credential per alert window on each server. Raises no alert | `name` |
+| `provenance_key_rotated` | Provenance signing key rotated | The ML-DSA-65 key Kiln generated for signing published content was [replaced with a new one](provenance.md#rotate-the-generated-ml-dsa-65-key) (#3829), from the **Content signing** page or from a shell on the server. In the [instance log](#the-instance-log). The person is the platform admin, or none from a shell. The target is the new key's row (target type `provenance_signing_key`). Raises no security alert | `old_key_id`, `new_key_id` (key ids, which are public), `via` (`release` from a shell on the server; absent otherwise) |
+| `provenance_key_forgotten` | Retired provenance signing key deleted | A retired ML-DSA-65 key that no configured `SECRET_KEY_BASE` opens was [deleted](provenance.md#forget-a-retired-key) (#3829), in the same two ways. In the instance log. The person is the platform admin, or none from a shell. The target is the deleted key's row (target type `provenance_signing_key`). Raises no security alert | `key_id`, `via` (as above) |
 | `upgrade_report_received` | Upgrade report received | The updater reported what it did or refused ([one-button upgrades](#one-button-upgrades)). In the instance log. No person. The target is the report (target type `upgrade_report`). A report is stored and recorded whether or not the request it names is still open. Raises no security alert | `outcome` (`upgraded`, `refused`, `failed`, `rolled_back`, or `unknown` for one this release has no name for), `reason`, `from_version`, `to_version`, `trigger` (`button`, `automatic`, or `unknown` for one this release has no name for), `request_id`, `credential_id`, `closed_request` (whether it closed the request it names) |
 | `form_entries_exported` | Form entries exported | An admin downloaded a form's entries with **Export CSV** on its **Entries** tab (#3816), written once when the download ends, finished or not. The person is the admin; the target is the form (target type `form`). Never an entry's data. Raises no security alert | `form_id`, `form_slug`, `rows` (entries sent), `outcome` (`complete`, or `disconnected` when the browser went away), `state` (the status it was filtered by: `new`, `reviewed` or `spam`; absent for all) |
 | `form_file_downloaded` | Form entry file downloaded | An admin downloaded a file attached to a form entry (part of #2263), one event per download. The person is the admin; the target is the file's row (target type `form_file`). Never the file's name, which can be a person's, and never the entry's data. Raises no security alert | `form_id`, `entry_id`, `file_id` |
@@ -949,6 +955,23 @@ that is unknown, malformed, revoked or expired: anyone on the internet can
 send one, so an event for each would let a stranger fill the log, as with
 an unknown API key.
 
+### Provenance signing keys
+
+`provenance_key_rotated` and `provenance_key_forgotten` are in the
+[instance log](#the-instance-log), because the keys sign for every site
+([provenance.md](provenance.md#key-rotation)).
+
+- Each is written in the same transaction as the change. If the event can't be
+  written, the key is not rotated or deleted.
+- From a shell on the server there is no person to name, so the event has none
+  and shows `Via: the server`. Find out who was on the server another way.
+- A key id is the fingerprint of a public key and no secret. On a row that was
+  changed outside Kiln it can be any text: the event then holds that text, cut to
+  200 characters, or leaves it out when it is blank.
+- A refused rotation or deletion records nothing. Nor does the first key Kiln
+  makes, or a key id added to `KILN_PROVENANCE_REVOKED_KEY_IDS`: that is a change
+  of the deployment's environment.
+
 ### API key live writes
 
 Tags, categories, tag groups and payload links have no draft and no version
@@ -1153,6 +1176,8 @@ All sites write through `KilnCMS.Security.Recorder` (`record/2` in txn,
 | `updater_credential_minted` | `KilnCMS.Security.Changes.Record` on `Security.UpdaterCredential` `:mint` (`lib/kiln_cms/security/updater_credential.ex`) | in txn, with the credential: if the event cannot be written no credential is stored; `scope: :instance` |
 | `updater_credential_revoked` | `KilnCMS.Security.Changes.Record` on `Security.UpdaterCredential` `:revoke` | in txn, with the revoke; only when the credential was not already revoked, judged on the locked row; `scope: :instance` |
 | `updater_credential_network_refused` | `lib/kiln_cms/security/updater_auth.ex`, called from `KilnCMSWeb.Plugs.UpdaterAuth` on the three `/api/updater` routes | after commit, off the request path; recorded at most once per credential per alert window on each server (`KilnCMSWeb.RateLimit`, per node); `scope: :instance`; `user: nil` |
+| `provenance_key_rotated` | `KilnCMS.Security.Changes.Record` on `Provenance.SigningKey` `:rotate` (`lib/kiln_cms/provenance/signing_key.ex`), called through `KilnCMS.Provenance.MlDsaKey.rotate/2` by `KilnCMSWeb.ContentSigningLive` with the page's request context and by `KilnCMS.Release.rotate_provenance_signing_key/1` as `SystemActor.new(:release_provenance_keys)` | in txn, with the new key and the old one's retirement: if the event cannot be written the old key stays active; `scope: :instance`; `via: release` and no person from a shell |
+| `provenance_key_forgotten` | `KilnCMS.Security.Changes.Record` on `Provenance.SigningKey` `:forget`, called through `KilnCMS.Provenance.MlDsaKey.forget/2` by the same page and by `KilnCMS.Release.forget_provenance_signing_key/1` | in txn, with the delete, judged on the locked row; `scope: :instance`; `via: release` and no person from a shell |
 | `upgrade_requested` | `KilnCMS.Security.Changes.Record` on `Security.UpgradeRequest` `:request` (`lib/kiln_cms/security/upgrade_request.ex`) | in txn, with the request: if the event cannot be written no request is stored; `scope: :instance` |
 | `upgrade_request_cancelled` | `KilnCMS.Security.Changes.Record` on `Security.UpgradeRequest` `:cancel` | in txn, with the cancel; `scope: :instance` |
 | `upgrade_request_claimed` | `KilnCMS.Security.Changes.Record` on `Security.UpgradeRequest` `:claim`, run with the updater's credential as the actor | in txn, with the claim; `scope: :instance`. Not written for a claim answered with the row as it stood (the same claim id again) |

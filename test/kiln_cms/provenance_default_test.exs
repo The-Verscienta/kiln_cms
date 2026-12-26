@@ -205,7 +205,9 @@ defmodule KilnCMS.ProvenanceDefaultTest do
         end)
 
       assert length(String.split(log, "signing key cannot be decrypted")) == 2
-      assert log =~ "KILN_PROVENANCE_RETIRED_KEY_FILES"
+      assert log =~ "re-fire existing content"
+      # Registering a public half read from the row is not advised as it stands.
+      refute log =~ "SELECT public_key_pem"
     end
 
     test "is not reported once a key is mounted" do
